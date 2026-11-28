@@ -41,6 +41,9 @@ type Config struct {
 	CalendarServiceURI string `env:"CALENDAR_SERVICE_URI" envDefault:""`
 	// CalendarServiceWorkloadAPITargetPath optional SPIFFE path for mesh.
 	CalendarServiceWorkloadAPITargetPath string `env:"CALENDAR_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:""`
-	// CalendarDirect when true uses plain HTTP (local/dev) without OAuth mesh.
+	// CalendarDirect when true dials calendar over Frame's HTTP client, which
+	// attaches this app's OAuth2 token (requested audiences must include
+	// /calendar). The mesh path does the same automatically while the
+	// platform service catalog has no calendar entry.
 	CalendarDirect bool `env:"CALENDAR_SERVICE_DIRECT" envDefault:"false"`
 }

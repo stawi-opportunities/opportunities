@@ -3,10 +3,9 @@ package calendarclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"strings"
 
 	"connectrpc.com/connect"
 	apis "github.com/antinvestor/common/v2"
@@ -17,18 +16,22 @@ import (
 )
 
 // Service identity constants for platform registration.
-// Platform common.servicecatalog should add ServiceCalendar = "calendar" with
-// AudiencePath "/calendar". Until then, NewClient may fall back to ServiceJobs
-// when CALENDAR_OAUTH_SERVICE_ID=jobs (temporary product mesh).
 const (
 	ServiceID    = "calendar"
 	AudiencePath = "/calendar"
 	DefaultPort  = "8096"
 )
 
-// NewClient dials CalendarService at endpoint via the platform connection stack.
-// ServiceID for OAuth audience defaults to "calendar"; if catalog lacks it, set
-// CALENDAR_OAUTH_SERVICE_ID=jobs to use ServiceJobs until common is updated.
+// ErrNotInCatalog means the platform service catalog has no calendar entry,
+// so the mesh client cannot derive the /calendar audience. Callers dial with
+// NewDirectClient over Frame's authenticated HTTP client instead, which
+// requests the app's configured OAUTH2 audiences (include /calendar).
+var ErrNotInCatalog = errors.New("calendarclient: service catalog has no calendar entry")
+
+// NewClient dials CalendarService through the platform connection stack
+// with the catalog's calendar audience. It never borrows another service's
+// identity: earlier versions fell back to ServiceJobs, whose /jobs token
+// calendar refuses. Returns ErrNotInCatalog when the catalog lacks calendar.
 func NewClient(
 	ctx context.Context,
 	cfg any,
@@ -38,14 +41,9 @@ func NewClient(
 	if endpoint == "" {
 		return nil, nil
 	}
-	sid := servicecatalog.ServiceID(strings.TrimSpace(os.Getenv("CALENDAR_OAUTH_SERVICE_ID")))
-	if sid == "" {
-		// Prefer jobs as temporary known catalog id for product mesh; override with calendar when catalog ships.
-		if _, err := servicecatalog.DefinitionFor(servicecatalog.ServiceID(ServiceID)); err == nil {
-			sid = servicecatalog.ServiceID(ServiceID)
-		} else {
-			sid = servicecatalog.ServiceJobs
-		}
+	sid := servicecatalog.ServiceID(ServiceID)
+	if _, err := servicecatalog.DefinitionFor(sid); err != nil {
+		return nil, ErrNotInCatalog
 	}
 	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
 		Endpoint:              endpoint,
