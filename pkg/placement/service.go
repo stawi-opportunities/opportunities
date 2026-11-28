@@ -3,6 +3,7 @@ package placement
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -19,6 +20,13 @@ type Embedder interface {
 	Embed(ctx context.Context, text string) ([]float32, error)
 }
 
+// IndexStore is the slice of *matching.IndexStore placement uses.
+type IndexStore interface {
+	Get(ctx context.Context, candidateID string) (*matching.CandidateIndex, error)
+	Upsert(ctx context.Context, ci matching.CandidateIndex) error
+	UpsertFilters(ctx context.Context, candidateID string, f matching.IndexFilters) error
+}
+
 // Service rebuilds placement profiles and refreshes the match index vector.
 // CV binaries live in the files service; this layer only holds the summary.
 type Service struct {
@@ -28,8 +36,9 @@ type Service struct {
 	// Profiles optional: persist file-id reference on candidate_profiles.
 	Profiles ProfileStore
 	Embedder Embedder
-	// Index optional: patch filters + embedding when available.
-	Index *matching.IndexStore
+	// Index optional: patch filters + embedding when available. Leave it nil
+	// (not a typed nil pointer) when there is no match index.
+	Index IndexStore
 	// Svc + EmbedQueue publish CandidateEmbeddingV1 for gap-fill consumers.
 	Svc        *frame.Service
 	EmbedQueue string
@@ -213,7 +222,19 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 				RerankText:     doc.RerankText,
 				Enabled:        true,
 			}
-			if existing, gErr := s.Index.Get(ctx, candidateID); gErr == nil && existing != nil {
+			existing, gErr := s.Index.Get(ctx, candidateID)
+			if gErr != nil && !errors.Is(gErr, matching.ErrNotFound) {
+				// A read failure is not "no row": upserting defaults would
+				// replace the stored filters, caps and enabled flag.
+				if in.StrictEmbed {
+					return nil, fmt.Errorf("placement: match index read failed: %w", gErr)
+				}
+				util.Log(ctx).WithError(gErr).WithField("candidate_id", candidateID).
+					Warn("placement: match index read failed; index not updated")
+				return &RebuildResult{Document: doc, Version: version, Embedded: false}, nil
+			}
+			if gErr == nil && existing != nil {
+				ci.Enabled = existing.Enabled
 				ci.MinScore = existing.MinScore
 				if existing.DailyCap > 0 {
 					ci.DailyCap = existing.DailyCap

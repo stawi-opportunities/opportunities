@@ -118,3 +118,58 @@ func TestReverseKNN_HardCountriesWithoutPreferenceReturnsAllCountries(t *testing
 		require.ElementsMatch(t, []string{"opp_KE", "opp_NG"}, ids, "countries=%#v", countries)
 	}
 }
+
+// HardCountries must treat the candidate's "remote" entry and opportunities
+// with an empty country the way fan-out does: "remote" accepts any country,
+// and an opportunity without a country is not excluded.
+func TestReverseKNN_HardCountriesRemoteAndEmptyCountry(t *testing.T) {
+	db, ctx := setupStoreDB(t)
+	knn := matching.NewKNN(db)
+
+	_, err := db.ExecContext(ctx, `
+		ALTER TABLE opportunities
+			ADD COLUMN IF NOT EXISTS embedding vector(1024),
+			ADD COLUMN IF NOT EXISTS kind TEXT,
+			ADD COLUMN IF NOT EXISTS country TEXT,
+			ADD COLUMN IF NOT EXISTS first_seen_at TIMESTAMPTZ DEFAULT now()
+	`)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	for i, c := range []string{"KE", "NG", ""} {
+		id := "opp_" + c
+		if c == "" {
+			id = "opp_none"
+		}
+		_, err := db.ExecContext(ctx, `
+			INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, posted_at, status, hidden, embedding, country, first_seen_at)
+			VALUES ($1::varchar(20), $1::text, 'job', $1::text, 'https://example.test/apply/' || $1::text, now(), 'active', false, $2::vector, $3, $4)
+		`, id, vectorLiteralFor(unitVec(1024, i)), c, now)
+		require.NoError(t, err)
+	}
+
+	cases := []struct {
+		name      string
+		countries []string
+		want      []string
+	}{
+		{name: "remote accepts every country", countries: []string{"remote"}, want: []string{"opp_KE", "opp_NG", "opp_none"}},
+		{name: "country filter keeps opportunities without a country", countries: []string{"KE"}, want: []string{"opp_KE", "opp_none"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hits, err := knn.ReverseKNN(ctx, matching.ReverseKNNParams{
+				CandidateEmbedding: unitVec(1024, 0),
+				Countries:          tc.countries,
+				HardCountries:      true,
+				Since:              now.Add(-time.Hour),
+				Limit:              10,
+			})
+			require.NoError(t, err)
+			ids := make([]string, 0, len(hits))
+			for _, h := range hits {
+				ids = append(ids, h.OpportunityID)
+			}
+			require.ElementsMatch(t, tc.want, ids)
+		})
+	}
+}

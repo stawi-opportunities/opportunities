@@ -75,9 +75,16 @@ func (s *sqlCandidateText) QueryText(ctx context.Context, candidateID string) (s
 	return strings.TrimSpace(strings.Join(parts, " ")), nil
 }
 
+// CandidateIndexStore is the slice of *matching.IndexStore the consumer uses.
+type CandidateIndexStore interface {
+	Get(ctx context.Context, candidateID string) (*matching.CandidateIndex, error)
+	Upsert(ctx context.Context, ci matching.CandidateIndex) error
+	CandidatePlanAndSubscription(ctx context.Context, candidateID string) (planID, subscription string, err error)
+}
+
 // CandidateChangeConsumerDeps gathers the deps for one consumer.
 type CandidateChangeConsumerDeps struct {
-	IndexStore *matching.IndexStore
+	IndexStore CandidateIndexStore
 	KNN        *matching.KNN
 	Store      *matching.Store
 	EventLog   *matching.EventLog
@@ -153,7 +160,17 @@ func (c *CandidateChangeConsumer) handleOnce(ctx context.Context, payload []byte
 		_ = json.Unmarshal(payload, &embEnv)
 		src := strings.TrimSpace(embEnv.Payload.Source)
 		existing, gErr := c.deps.IndexStore.Get(ctx, candidateID)
-		personaOwned := gErr == nil && existing != nil && strings.TrimSpace(existing.RerankText) != ""
+		switch {
+		case gErr == nil:
+		case errors.Is(gErr, matching.ErrNotFound):
+			existing = nil
+		default:
+			// A read failure is not "no row": upserting defaults here would
+			// widen the candidate's filters and could overwrite a persona
+			// vector. Fail so the event is redelivered.
+			return fmt.Errorf("matching: candidate change read index %s: %w", candidateID, gErr)
+		}
+		personaOwned := existing != nil && strings.TrimSpace(existing.RerankText) != ""
 		skipVectorUpsert := personaOwned && src != eventsv1.EmbeddingSourcePersona
 		if skipVectorUpsert {
 			util.Log(ctx).WithField("candidate_id", candidateID).WithField("source", src).
@@ -169,7 +186,8 @@ func (c *CandidateChangeConsumer) handleOnce(ctx context.Context, payload []byte
 				Kinds:       []string{"job"},
 				Enabled:     true,
 			}
-			if gErr == nil && existing != nil {
+			if existing != nil {
+				ci.Enabled = existing.Enabled
 				if existing.MinScore > 0 {
 					ci.MinScore = existing.MinScore
 				}
@@ -210,7 +228,7 @@ func (c *CandidateChangeConsumer) handleOnce(ctx context.Context, payload []byte
 }
 
 // planEntitlements maps subscription + plan_id to caps (free-proof when unpaid).
-func planEntitlements(ctx context.Context, idx *matching.IndexStore, candidateID string) billing.Entitlements {
+func planEntitlements(ctx context.Context, idx CandidateIndexStore, candidateID string) billing.Entitlements {
 	if idx == nil {
 		return billing.EntitlementsFor("")
 	}
