@@ -203,3 +203,21 @@ func TestEnsureDetails_SkipsDetailsThatAreNotEmailsOrPhones(t *testing.T) {
 		t.Fatalf("CreateContact calls = %d, want 2", f.creates)
 	}
 }
+
+// Phone extensions are dropped before CreateContact; the MSISDN must be
+// the number itself.
+func TestEnsureDetails_StripsPhoneExtension(t *testing.T) {
+	f := &fakeProfile{byDetail: map[string]*profilev1.ContactObject{}, byID: map[string]*profilev1.ContactObject{}}
+	dir := &Service{Client: f}
+
+	refs, err := dir.EnsureDetails(context.Background(), []string{"+254 712 345 678 ext 12", "+254 712 345 678"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 1 || refs[0].Detail != "+254 712 345 678" {
+		t.Fatalf("refs = %+v, want one contact +254 712 345 678", refs)
+	}
+	if f.creates != 1 {
+		t.Fatalf("CreateContact calls = %d, want 1 (extension variant is the same number)", f.creates)
+	}
+}

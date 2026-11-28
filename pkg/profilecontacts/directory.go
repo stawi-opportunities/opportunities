@@ -131,10 +131,16 @@ func (s *Service) EnsureDetails(
 		// Only emails and plausible phone numbers become contacts. CV
 		// timelines ("2021-2026"), dates and free text would otherwise be
 		// stored on the profile as MSISDN contacts.
-		if !contactdetail.IsEmail(detail) && !contactdetail.IsPhone(detail) {
-			log.WithField("detail_len", len(detail)).
-				Debug("profilecontacts: skipping detail that is neither email nor phone")
-			continue
+		kind := "email"
+		if !contactdetail.IsEmail(detail) {
+			phone, ok := contactdetail.Phone(detail)
+			if !ok {
+				log.WithField("detail_len", len(detail)).
+					Debug("profilecontacts: skipping detail that is neither email nor phone")
+				continue
+			}
+			// Extensions are dropped: the contact is the number itself.
+			detail, kind = phone, "phone"
 		}
 		key := detailKey(detail)
 		if _, ok := seenDetail[key]; ok {
@@ -148,7 +154,8 @@ func (s *Service) EnsureDetails(
 		}
 		resp, cErr := s.Client.CreateContact(ctx, connect.NewRequest(req))
 		if cErr != nil {
-			log.WithError(cErr).WithField("contact", detail).
+			// The detail is personal data; log only its kind.
+			log.WithError(cErr).WithField("contact_kind", kind).
 				Warn("profilecontacts: CreateContact failed")
 			if firstErr == nil {
 				firstErr = cErr

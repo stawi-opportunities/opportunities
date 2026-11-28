@@ -18,9 +18,9 @@ import (
 // cvFieldsWire mirrors CVFields with tolerant field types.
 type cvFieldsWire struct {
 	Name               looseString  `json:"name"`
-	Email              looseString  `json:"email"`
+	Email              looseStrings `json:"email"`
 	Emails             looseStrings `json:"emails"`
-	Phone              looseString  `json:"phone"`
+	Phone              looseStrings `json:"phone"`
 	Phones             looseStrings `json:"phones"`
 	Location           looseString  `json:"location"`
 	CurrentTitle       looseString  `json:"current_title"`
@@ -64,10 +64,10 @@ type educationWire struct {
 func (w *cvFieldsWire) toFields() *CVFields {
 	f := &CVFields{
 		Name:               string(w.Name),
-		Email:              string(w.Email),
-		Emails:             []string(w.Emails),
-		Phone:              string(w.Phone),
-		Phones:             []string(w.Phones),
+		Email:              first(w.Email),
+		Emails:             append(rest(w.Email), w.Emails...),
+		Phone:              first(w.Phone),
+		Phones:             append(rest(w.Phone), w.Phones...),
 		Location:           string(w.Location),
 		CurrentTitle:       string(w.CurrentTitle),
 		Bio:                string(w.Bio),
@@ -109,6 +109,22 @@ func (w *cvFieldsWire) toFields() *CVFields {
 		})
 	}
 	return f
+}
+
+// first and rest split a single-value field the model returned as a list:
+// the first entry is the primary value, the rest join the plural list.
+func first(xs []string) string {
+	if len(xs) == 0 {
+		return ""
+	}
+	return xs[0]
+}
+
+func rest(xs []string) []string {
+	if len(xs) < 2 {
+		return nil
+	}
+	return append([]string(nil), xs[1:]...)
 }
 
 // looseString accepts a string, number, bool or null; a list of scalars

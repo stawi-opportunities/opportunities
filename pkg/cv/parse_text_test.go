@@ -99,3 +99,15 @@ Graduated 2013-11-30
 		t.Fatalf("phones = %q (primary %q), want none: year ranges and dates are not phone numbers", got.Phones, got.Phone)
 	}
 }
+
+func TestParseContactFromText_IgnoresMonthYearRanges(t *testing.T) {
+	text := `Mary Achieng
+mary@example.com
+Analyst 2019-01 - 2021-03
+Intern 05.2018 – 06.2020
+`
+	got := ParseContactFromText(text)
+	if len(got.Phones) != 0 {
+		t.Fatalf("phones = %q, want none", got.Phones)
+	}
+}

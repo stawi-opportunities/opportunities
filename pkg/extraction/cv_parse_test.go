@@ -119,6 +119,26 @@ func TestParseCVResponse_ToleratesModelTypeDrift(t *testing.T) {
 			check: func(t *testing.T, f *CVFields) { eq(t, "remote_preference", f.RemotePreference, "remote") },
 		},
 		{
+			name: "list given for the single email and phone spills into the lists",
+			raw:  `{"email":["Jane@Example.com","jane.alt@example.org"],"phone":["+254 712 345 678","2021-2026","+254 700 111 222 ext 5"]}`,
+			check: func(t *testing.T, f *CVFields) {
+				eq(t, "email", f.Email, "jane@example.com")
+				eq(t, "emails", f.Emails, []string{"jane.alt@example.org", "jane@example.com"})
+				eq(t, "phone", f.Phone, "+254 712 345 678")
+				eq(t, "phones", f.Phones, []string{"+254 700 111 222", "+254 712 345 678"})
+			},
+		},
+		{
+			name:  "currency must be a 3-letter code",
+			raw:   `{"currency":"Kenyan shillings"}`,
+			check: func(t *testing.T, f *CVFields) { eq(t, "currency", f.Currency, "") },
+		},
+		{
+			name:  "currency symbol is dropped",
+			raw:   `{"currency":"$"}`,
+			check: func(t *testing.T, f *CVFields) { eq(t, "currency", f.Currency, "") },
+		},
+		{
 			name: "fenced JSON",
 			raw:  "```json\n{\"name\":\"Jane\",\"salary_min\":1}\n```",
 			check: func(t *testing.T, f *CVFields) {

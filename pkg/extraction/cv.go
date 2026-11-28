@@ -249,6 +249,20 @@ func parseCVResponse(raw string) (*CVFields, error) {
 // ("2021") or noise, not a career length.
 const maxYearsExperience = 70
 
+// currencyRE is an ISO 4217 code.
+var currencyRE = regexp.MustCompile(`^[A-Z]{3}$`)
+
+// validPhones keeps plausible phone numbers, extensions stripped.
+func validPhones(xs []string) []string {
+	out := make([]string, 0, len(xs))
+	for _, x := range xs {
+		if p, ok := contactdetail.Phone(x); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func filterStrings(xs []string, keep func(string) bool) []string {
 	out := xs[:0]
 	for _, x := range xs {
@@ -277,6 +291,9 @@ func normalizeCVFields(f *CVFields) {
 	f.SalaryMin = strings.TrimSpace(f.SalaryMin)
 	f.SalaryMax = strings.TrimSpace(f.SalaryMax)
 	f.Currency = strings.ToUpper(strings.TrimSpace(f.Currency))
+	if !currencyRE.MatchString(f.Currency) {
+		f.Currency = ""
+	}
 	f.RemotePreference = strings.ToLower(strings.TrimSpace(f.RemotePreference))
 	switch f.RemotePreference {
 	case "remote", "hybrid", "onsite":
@@ -290,11 +307,9 @@ func normalizeCVFields(f *CVFields) {
 	if f.Email != "" && !contactdetail.IsEmail(f.Email) {
 		f.Email = ""
 	}
-	if f.Phone != "" && !contactdetail.IsPhone(f.Phone) {
-		f.Phone = ""
-	}
+	f.Phone, _ = contactdetail.Phone(f.Phone)
 	f.Emails = filterStrings(dedupeFold(append(f.Emails, f.Email), true), contactdetail.IsEmail)
-	f.Phones = filterStrings(dedupeFold(append(f.Phones, f.Phone), false), contactdetail.IsPhone)
+	f.Phones = dedupeFold(validPhones(append(f.Phones, f.Phone)), false)
 	if f.Email == "" && len(f.Emails) > 0 {
 		f.Email = f.Emails[0]
 	}
