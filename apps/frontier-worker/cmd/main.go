@@ -137,10 +137,12 @@ func main() {
 	)
 	if infBase != "" {
 		howToApply = extraction.New(extraction.Config{
-			BaseURL:    infBase,
-			APIKey:     infKey,
-			Model:      infModel,
-			HTTPClient: &http.Client{Timeout: time.Duration(cfg.InferenceTimeoutSec) * time.Second},
+			BaseURL:             infBase,
+			APIKey:              infKey,
+			Model:               infModel,
+			MaxOutputTokens:     cfg.InferenceMaxOutputTokens,
+			ContextWindowTokens: cfg.InferenceContextTokens,
+			HTTPClient:          &http.Client{Timeout: time.Duration(cfg.InferenceTimeoutSec) * time.Second},
 		})
 		log.WithField("url", infBase).WithField("model", infModel).Info("frontier-worker: how_to_apply peel enabled")
 	}

@@ -92,6 +92,9 @@ type Extractor struct {
 
 	client HTTPDoer
 
+	maxOutputTokens     int
+	contextWindowTokens int
+
 	llm      LLM
 	registry *opportunity.Registry
 }
@@ -129,6 +132,8 @@ func New(cfg Config) *Extractor {
 		rerankModel:          cfg.RerankModel,
 		rerankDialect:        strings.ToLower(strings.TrimSpace(cfg.RerankDialect)),
 		client:               hc,
+		maxOutputTokens:      cfg.MaxOutputTokens,
+		contextWindowTokens:  cfg.ContextWindowTokens,
 		registry:             cfg.Registry,
 	}
 	e.llm = chatLLM{e: e}

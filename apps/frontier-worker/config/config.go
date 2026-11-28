@@ -33,20 +33,26 @@ type Config struct {
 	ScrapeDoSuper   bool   `env:"SCRAPEDO_SUPER" envDefault:"false"`
 	ScrapeDoGeoCode string `env:"SCRAPEDO_GEOCODE"`
 
-	DequeueBatch    int           `env:"DEQUEUE_BATCH" envDefault:"5"`
-	MaxAttempts     int           `env:"MAX_ATTEMPTS" envDefault:"5"`
-	IdleTickSeconds int           `env:"IDLE_TICK_SECONDS" envDefault:"5"`
+	DequeueBatch       int           `env:"DEQUEUE_BATCH" envDefault:"5"`
+	MaxAttempts        int           `env:"MAX_ATTEMPTS" envDefault:"5"`
+	IdleTickSeconds    int           `env:"IDLE_TICK_SECONDS" envDefault:"5"`
 	IngestMaxPending   int64         `env:"INGEST_MAX_PENDING" envDefault:"100000"`
 	IngestMaxOldestAge time.Duration `env:"INGEST_MAX_OLDEST_AGE" envDefault:"30m"`
 
 	// Inference back-end for peeling how_to_apply after accept. Empty
 	// disables peel (listings keep a combined description until backfill).
 	// InferenceProvider: nvidia | google | custom (see pkg/extraction).
-	InferenceProvider   string `env:"INFERENCE_PROVIDER" envDefault:""`
-	InferenceBaseURL    string `env:"INFERENCE_BASE_URL" envDefault:""`
-	InferenceAPIKey     string `env:"INFERENCE_API_KEY" envDefault:""`
-	InferenceModel      string `env:"INFERENCE_MODEL" envDefault:""`
-	InferenceTimeoutSec int    `env:"INFERENCE_TIMEOUT_SEC" envDefault:"120"`
+	InferenceProvider string `env:"INFERENCE_PROVIDER" envDefault:""`
+	InferenceBaseURL  string `env:"INFERENCE_BASE_URL" envDefault:""`
+	InferenceAPIKey   string `env:"INFERENCE_API_KEY" envDefault:""`
+	InferenceModel    string `env:"INFERENCE_MODEL" envDefault:""`
+	// InferenceMaxOutputTokens caps max_tokens on chat requests.
+	InferenceMaxOutputTokens int `env:"INFERENCE_MAX_OUTPUT_TOKENS" envDefault:"8192"`
+	// InferenceContextTokens is the chat model's context length. When set,
+	// max_tokens is lowered so prompt plus output fit, and prompts that
+	// cannot fit fail fast instead of the model answering 400. 0 disables.
+	InferenceContextTokens int `env:"INFERENCE_CONTEXT_TOKENS" envDefault:"0"`
+	InferenceTimeoutSec    int `env:"INFERENCE_TIMEOUT_SEC" envDefault:"120"`
 }
 
 // Load parses env into Config using Frame's env loader.

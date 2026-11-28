@@ -24,6 +24,12 @@ type CandidatesConfig struct {
 	InferenceBaseURL  string `env:"INFERENCE_BASE_URL" envDefault:""`
 	InferenceAPIKey   string `env:"INFERENCE_API_KEY"  envDefault:""`
 	InferenceModel    string `env:"INFERENCE_MODEL"    envDefault:""`
+	// InferenceMaxOutputTokens caps max_tokens on chat requests.
+	InferenceMaxOutputTokens int `env:"INFERENCE_MAX_OUTPUT_TOKENS" envDefault:"8192"`
+	// InferenceContextTokens is the chat model's context length. When set,
+	// max_tokens is lowered so prompt plus output fit, and prompts that
+	// cannot fit fail fast instead of the model answering 400. 0 disables.
+	InferenceContextTokens int `env:"INFERENCE_CONTEXT_TOKENS" envDefault:"0"`
 
 	// Embeddings — optional, graceful no-op when empty.
 	// EmbeddingProvider: nvidia | google | custom.

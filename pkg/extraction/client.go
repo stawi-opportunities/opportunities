@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
@@ -157,6 +158,14 @@ type Config struct {
 	BaseURL string
 	APIKey  string
 	Model   string
+	// MaxOutputTokens caps max_tokens on chat requests
+	// (INFERENCE_MAX_OUTPUT_TOKENS). 0 uses DefaultMaxOutputTokens.
+	MaxOutputTokens int
+	// ContextWindowTokens is the chat model's context length
+	// (INFERENCE_CONTEXT_TOKENS). When >0, max_tokens is lowered so prompt
+	// plus output fit, and a prompt that cannot fit fails before the
+	// request instead of the model answering 400. 0 disables the check.
+	ContextWindowTokens int
 
 	EmbeddingBaseURL string
 	EmbeddingAPIKey  string
@@ -211,15 +220,15 @@ func (e *Extractor) chat(ctx context.Context, prompt string, expectJSON bool) (s
 	if e.baseURL == "" {
 		return "", fmt.Errorf("chat: no inference base URL configured")
 	}
+	maxTokens, err := e.outputTokensFor(prompt)
+	if err != nil {
+		return "", err
+	}
 	body := map[string]any{
-		"model":    e.model,
-		"messages": []map[string]string{{"role": "user", "content": prompt}},
-		"stream":   false,
-		// Headroom for the largest JSON outputs: a full extraction recipe maps
-		// rules for ~50 fields (selectors + transforms + fallbacks) and overran
-		// 4096, truncating the JSON ("unexpected end of JSON input"). 8192 fits
-		// recipes and ordinary extractions still stop early.
-		"max_tokens": 8192,
+		"model":      e.model,
+		"messages":   []map[string]string{{"role": "user", "content": prompt}},
+		"stream":     false,
+		"max_tokens": maxTokens,
 	}
 	if expectJSON {
 		body["response_format"] = map[string]string{"type": "json_object"}
@@ -544,4 +553,37 @@ func (e *Extractor) waitForEmbeddingTurn(ctx context.Context) (func(), error) {
 	}
 	e.embeddingLast = time.Now()
 	return release, nil
+}
+
+// DefaultMaxOutputTokens is headroom for the largest JSON outputs: a full
+// extraction recipe maps rules for ~50 fields and overran 4096 tokens,
+// truncating the JSON. Ordinary extractions still stop early.
+const DefaultMaxOutputTokens = 8192
+
+// minOutputTokens is the smallest useful completion budget.
+const minOutputTokens = 256
+
+// estimatePromptTokens over-estimates the prompt's token count (about three
+// characters per token, plus chat-template overhead) so the clamp errs on
+// the side of a smaller completion rather than a 400 from the model.
+func estimatePromptTokens(prompt string) int64 {
+	return int64(utf8.RuneCountInString(prompt))/3 + 32
+}
+
+// outputTokensFor returns max_tokens for a chat request: the configured cap,
+// lowered to fit the context window when one is configured.
+func (e *Extractor) outputTokensFor(prompt string) (int64, error) {
+	limit := int64(e.maxOutputTokens)
+	if limit <= 0 {
+		limit = DefaultMaxOutputTokens
+	}
+	if e.contextWindowTokens <= 0 {
+		return limit, nil
+	}
+	remaining := int64(e.contextWindowTokens) - estimatePromptTokens(prompt)
+	if remaining < minOutputTokens {
+		return 0, fmt.Errorf("chat: prompt (~%d tokens) does not fit the %d-token context window (INFERENCE_CONTEXT_TOKENS)",
+			estimatePromptTokens(prompt), e.contextWindowTokens)
+	}
+	return min(limit, remaining), nil
 }

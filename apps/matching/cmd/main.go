@@ -181,6 +181,8 @@ func main() {
 			BaseURL:             infBase,
 			APIKey:              infKey,
 			Model:               infModel,
+			MaxOutputTokens:     cfg.InferenceMaxOutputTokens,
+			ContextWindowTokens: cfg.InferenceContextTokens,
 			EmbeddingBaseURL:    embBase,
 			EmbeddingAPIKey:     embKey,
 			EmbeddingModel:      embModel,
