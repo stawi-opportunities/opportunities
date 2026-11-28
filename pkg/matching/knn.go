@@ -165,8 +165,8 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 
 	rows, err := k.db.QueryContext(ctx, reverseKNNSQL,
 		vectorLiteral(p.CandidateEmbedding), p.Since,
-		hardKinds, pq.Array(p.Kinds),
-		hardCountries, pq.Array(p.Countries),
+		hardKinds, pq.Array(textArray(p.Kinds)),
+		hardCountries, pq.Array(textArray(p.Countries)),
 		p.MaxDistance, limit)
 	if err != nil {
 		return nil, fmt.Errorf("matching: reverse knn: %w", err)

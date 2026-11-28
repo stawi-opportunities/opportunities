@@ -97,7 +97,7 @@ func (s *IndexStore) Upsert(ctx context.Context, ci CandidateIndex) error {
 	_, err := s.db.ExecContext(ctx, upsertIndexSQL,
 		ci.CandidateID, vectorLiteral(ci.Embedding),
 		ci.MinScore, ci.DailyCap, ci.WeeklyCap,
-		pq.Array(ci.Kinds), pq.Array(ci.Countries),
+		pq.Array(kindsOrDefault(ci.Kinds)), pq.Array(textArray(ci.Countries)),
 		floor, ci.RemoteOnly, ci.RerankText, ci.Enabled,
 	)
 	if err != nil {
@@ -132,10 +132,7 @@ func (s *IndexStore) UpsertFilters(ctx context.Context, candidateID string, f In
 	if f.SalaryFloorUSD != nil {
 		floor = *f.SalaryFloorUSD
 	}
-	kinds := f.Kinds
-	if len(kinds) == 0 {
-		kinds = []string{"job"}
-	}
+	kinds := kindsOrDefault(f.Kinds)
 	res, err := s.db.ExecContext(ctx, `
 UPDATE candidate_match_indexes SET
     kinds = $2,
@@ -144,7 +141,7 @@ UPDATE candidate_match_indexes SET
     remote_only = $5,
     updated_at = now()
 WHERE candidate_id = $1
-`, candidateID, pq.Array(kinds), pq.Array(f.Countries), floor, f.RemoteOnly)
+`, candidateID, pq.Array(kinds), pq.Array(textArray(f.Countries)), floor, f.RemoteOnly)
 	if err != nil {
 		return fmt.Errorf("matching: index filter upsert: %w", err)
 	}
@@ -223,3 +220,26 @@ func parseVectorLiteral(s string) []float32 {
 // ParseVectorLiteral exports the textual-vector parser for callers that read
 // pgvector columns directly. Errors are silent — bad input yields a nil slice.
 func ParseVectorLiteral(s string) []float32 { return parseVectorLiteral(s) }
+
+// textArray returns xs with blank entries dropped, never nil. pq.Array(nil)
+// binds SQL NULL, which the NOT NULL text[] columns reject and which makes
+// cardinality() NULL instead of 0 in filters; an empty array is the stored
+// form of "no preference" (any country / any value).
+func textArray(xs []string) []string {
+	out := make([]string, 0, len(xs))
+	for _, x := range xs {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// kindsOrDefault returns the candidate's kinds, or the column default
+// {job} when none are set.
+func kindsOrDefault(kinds []string) []string {
+	if k := textArray(kinds); len(k) > 0 {
+		return k
+	}
+	return []string{"job"}
+}
