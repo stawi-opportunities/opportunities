@@ -2,6 +2,7 @@ package queueurl_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/pitabwire/frame/v2"
@@ -24,7 +25,7 @@ func TestValidatePublisher(t *testing.T) {
 		{name: "jetstream without subjects", url: "nats://nats:4222/svc.x?jetstream=true&stream_name=svc_x", wantErr: "stream_subjects"},
 		{name: "gcp pubsub", url: "gcppubsub://project/topic"},
 		{name: "empty", url: "", wantErr: "empty"},
-		{name: "unparseable", url: "nats://%zz", wantErr: "parse"},
+		{name: "unparseable", url: "nats://%zz", wantErr: "not a valid URL"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,4 +52,24 @@ func TestRegisterPublisher_InvalidURLFailsServiceStart(t *testing.T) {
 	err := svc.Run(ctx, "")
 
 	require.ErrorContains(t, err, "stream_name")
+}
+
+func TestValidatePublisher_ParseErrorDoesNotLeakPassword(t *testing.T) {
+	for _, raw := range []string{
+		"nats://user:pa/ss@nats:4222/subj",
+		"nats://user:p%zzss@nats:4222/subj",
+		"nats://user:pa ss@nats:4222/subj",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			err := queueurl.ValidatePublisher("ref", raw)
+			if err == nil {
+				t.Skip("parses; nothing to leak in an error")
+			}
+			for _, frag := range []string{"pa/ss", "pa", "ss@", "zzss", "pa ss"} {
+				if strings.Contains(err.Error(), frag) {
+					t.Fatalf("error %q leaks %q", err, frag)
+				}
+			}
+		})
+	}
 }

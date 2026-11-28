@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -116,7 +115,9 @@ func cloneWithBody(req *http.Request, body []byte) *http.Request {
 func NewProxyDoer(proxyURL, caCertPEM string, timeout time.Duration) (doer HTTPDoer, insecure bool, err error) {
 	u, perr := url.Parse(proxyURL)
 	if perr != nil {
-		return nil, false, fmt.Errorf("parse unblocker proxy url %s: %w", redact.URL(proxyURL), errors.Unwrap(perr))
+		// url.Parse error text quotes fragments of the input (an "invalid
+		// port" holds part of the password), so never surface it.
+		return nil, false, fmt.Errorf("unblocker proxy url %s is not a valid URL", redact.URL(proxyURL))
 	}
 	if u.Host == "" {
 		return nil, false, fmt.Errorf("unblocker proxy url has no host: %q", redact.URL(proxyURL))

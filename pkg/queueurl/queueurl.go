@@ -9,12 +9,12 @@ package queueurl
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 
 	"github.com/pitabwire/frame/v2"
+	"github.com/stawi-opportunities/opportunities/pkg/redact"
 )
 
 // ValidatePublisher returns an error when a publisher URL cannot work on its
@@ -27,7 +27,9 @@ func ValidatePublisher(ref, raw string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("publisher %s: parse queue URL: %w", ref, errors.Unwrap(err))
+		// url.Parse error text quotes fragments of the input, which may be
+		// part of the password; report the redacted URL only.
+		return fmt.Errorf("publisher %s: queue URL %s is not a valid URL", ref, redact.URL(raw))
 	}
 	if !strings.EqualFold(u.Scheme, "nats") {
 		return nil

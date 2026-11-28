@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/redact"
 )
 
 // brightDataAPI is Bright Data's Web Unlocker request endpoint. Like scrape.do
@@ -51,14 +53,14 @@ func NewBrightDataDoer(apiKey, zone, country string, httpDoer HTTPDoer, timeout 
 func parseBrightDataURL(raw string) (apiKey, zone, country string, err error) {
 	u, perr := url.Parse(raw)
 	if perr != nil {
-		return "", "", "", fmt.Errorf("brightdata: parse url: %w", perr)
+		return "", "", "", fmt.Errorf("brightdata: url %s is not a valid URL", redact.URL(raw))
 	}
 	if u.User == nil || u.User.Username() == "" {
-		return "", "", "", fmt.Errorf("brightdata: missing api token in %q (want brightdata-api://<token>@<zone>)", raw)
+		return "", "", "", fmt.Errorf("brightdata: missing api token in %q (want brightdata-api://<token>@<zone>)", redact.URL(raw))
 	}
 	zone = u.Host
 	if zone == "" {
-		return "", "", "", fmt.Errorf("brightdata: missing zone in %q", raw)
+		return "", "", "", fmt.Errorf("brightdata: missing zone in %q", redact.URL(raw))
 	}
 	return u.User.Username(), zone, u.Query().Get("country"), nil
 }
