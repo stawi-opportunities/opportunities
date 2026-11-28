@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pitabwire/frame/v2"
@@ -38,6 +40,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/services"
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
+	"github.com/stawi-opportunities/opportunities/pkg/trustagedefs"
 )
 
 func main() {
@@ -115,10 +118,17 @@ func main() {
 		// migrations or Helm upgrades. Per-source schedules fall back to
 		// the in-process overdue loop when Trustage is down.
 		if cfg.TrustageURL != "" && cfg.TrustageWorkflowsDir != "" {
+			// Rendering errors (unknown namespace, unresolved placeholder,
+			// bad auth mode) are configuration bugs: fail the Job rather
+			// than sync definitions that can never authenticate.
+			renderedDir, renderErr := renderTrustageWorkflows(ctx, &cfg)
+			if renderErr != nil {
+				log.WithError(renderErr).Fatal("trustage workflow definitions could not be rendered")
+			}
 			trustageCli, cliErr := services.NewTrustageWorkflowClient(ctx, &cfg, cfg.TrustageURL)
 			if cliErr != nil {
 				log.WithError(cliErr).Warn("trustage workflow client init failed; continuing after DB migrate")
-			} else if syncErr := workflows.SyncFromDir(ctx, trustageCli, cfg.TrustageWorkflowsDir); syncErr != nil {
+			} else if syncErr := workflows.SyncFromDir(ctx, trustageCli, renderedDir); syncErr != nil {
 				log.WithError(syncErr).Warn("trustage workflow sync failed; continuing after DB migrate")
 			}
 		}
@@ -392,7 +402,11 @@ func main() {
 	// match the source's live status; a boot reconcile + the
 	// POST /admin/sources/schedules/reconcile backstop heal drift.
 	var scheduleClient service.WorkflowClient
-	if cfg.SourceSchedulesEnabled && cfg.TrustageURL != "" {
+	scheduleTarget, targetErr := resolveScheduleTarget(&cfg)
+	if cfg.SourceSchedulesEnabled && cfg.TrustageURL != "" && targetErr != nil {
+		log.WithError(targetErr).Error("source-schedules: cannot build per-source schedules; per-source schedules disabled")
+	}
+	if cfg.SourceSchedulesEnabled && cfg.TrustageURL != "" && targetErr == nil {
 		if cli, cliErr := services.NewTrustageWorkflowClient(ctx, &cfg, cfg.TrustageURL); cliErr != nil {
 			log.WithError(cliErr).Error("source-schedules: trustage client init failed; per-source schedules disabled")
 		} else {
@@ -405,7 +419,7 @@ func main() {
 	// status. Only wired when scheduling is on (scheduleClient != nil).
 	if scheduleClient != nil {
 		handlers = append(handlers,
-			service.NewSourceSchedulingHandler(scheduleClient, sourceRepo, cfg.CrawlBaseURL))
+			service.NewSourceSchedulingHandler(scheduleClient, sourceRepo, scheduleTarget))
 		log.WithField("topic", eventsv1.TopicSourceSchedulingChanged).
 			Info("source-schedules: scheduling-changed handler wired")
 	}
@@ -431,8 +445,9 @@ func main() {
 	// RequireAdmin rejects every request (fail closed) instead of serving
 	// stop/pause/backfill to anyone.
 	adminHandler := httpmw.RequireAdmin(httpmw.AdminAuthConfig{
-		Authenticator: authenticator,
-		SharedSecret:  cfg.AdminToken,
+		Authenticator:  authenticator,
+		SharedSecret:   cfg.AdminToken,
+		ServiceCallers: httpmw.ParseServiceCallers(cfg.AdminServiceCallers),
 	}, adminMux)
 	switch {
 	case authenticator == nil && cfg.AdminToken == "":
@@ -477,7 +492,7 @@ func main() {
 				log.WithError(err).Warn("source-schedules: boot reconcile ListAll failed")
 				return
 			}
-			service.ReconcileSourceSchedules(rctx, scheduleClient, all, cfg.CrawlBaseURL)
+			service.ReconcileSourceSchedules(rctx, scheduleClient, all, scheduleTarget)
 		}()
 	}
 
@@ -641,7 +656,7 @@ func main() {
 	// Schedule reconcile backstop: Trustage fires this periodically to heal
 	// drift between sources.status and the per-source Trustage schedules.
 	adminMux.HandleFunc("POST /admin/sources/schedules/reconcile",
-		service.ScheduleReconcileHandler(sourceRepo, scheduleClient, cfg.CrawlBaseURL))
+		service.ScheduleReconcileHandler(sourceRepo, scheduleClient, scheduleTarget))
 
 	// Overdue catch-up sweep: dispatches sources at least an hour past due —
 	// the ticks the per-source schedules lost to a closed backpressure gate,
@@ -787,4 +802,46 @@ func (c *sourceStateChecker) CheckHealth() error {
 	}
 	_ = fmt.Sprintf("active=%d degraded=%d paused=%d", active, degraded, paused)
 	return nil
+}
+
+// resolveScheduleTarget builds where per-source crawl workflows call back and
+// how their step authenticates (CRAWL_BASE_URL, TRUSTAGE_WORKFLOW_AUTH).
+func resolveScheduleTarget(cfg *crawlerconfig.CrawlerConfig) (service.ScheduleTarget, error) {
+	auth, err := trustagedefs.NewStepAuth(cfg.TrustageWorkflowAuth, cfg.AdminToken)
+	if err != nil {
+		return service.ScheduleTarget{}, err
+	}
+	base := strings.TrimRight(strings.TrimSpace(cfg.CrawlBaseURL), "/")
+	if base == "" {
+		ns, nsErr := trustagedefs.ResolveNamespace(cfg.WorkflowNamespace, trustagedefs.DefaultServiceAccountNamespaceFile)
+		if nsErr != nil {
+			return service.ScheduleTarget{}, fmt.Errorf("CRAWL_BASE_URL is unset and %w", nsErr)
+		}
+		base = "http://opportunities-crawler." + ns + ".svc"
+	}
+	return service.ScheduleTarget{BaseURL: base, Auth: auth}, nil
+}
+
+// renderTrustageWorkflows renders TRUSTAGE_WORKFLOWS_DIR for this namespace
+// and auth mode into a temporary directory and returns it.
+func renderTrustageWorkflows(ctx context.Context, cfg *crawlerconfig.CrawlerConfig) (string, error) {
+	auth, err := trustagedefs.NewStepAuth(cfg.TrustageWorkflowAuth, cfg.AdminToken)
+	if err != nil {
+		return "", err
+	}
+	ns, err := trustagedefs.ResolveNamespace(cfg.WorkflowNamespace, trustagedefs.DefaultServiceAccountNamespaceFile)
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp("", "trustage-workflows-")
+	if err != nil {
+		return "", fmt.Errorf("create render dir: %w", err)
+	}
+	n, err := trustagedefs.RenderDir(cfg.TrustageWorkflowsDir, dir, trustagedefs.Vars{Namespace: ns}, auth)
+	if err != nil {
+		return "", err
+	}
+	util.Log(ctx).WithField("definitions", n).WithField("namespace", ns).
+		WithField("auth", auth.Mode()).Info("trustage workflow definitions rendered")
+	return dir, nil
 }

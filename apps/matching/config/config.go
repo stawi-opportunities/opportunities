@@ -168,6 +168,11 @@ type CandidatesConfig struct {
 	// /_admin/* via X-Admin-Token (or Authorization: Bearer). Required
 	// in production alongside or instead of admin-role JWTs.
 	AdminSharedSecret string `env:"ADMIN_SHARED_SECRET" envDefault:""`
+	// AdminServiceCallers lists the service_name claims of internal platform
+	// services allowed to call /_admin/* with their own service token
+	// (Trustage steps with auth mode "service"). Empty accepts any internal
+	// service whose token carries this app's audience.
+	AdminServiceCallers string `env:"ADMIN_SERVICE_CALLERS" envDefault:""`
 
 	// Billing / payments. BillingServiceURI points at the co-deployed
 	// service-payment + service-billing pod (set live to

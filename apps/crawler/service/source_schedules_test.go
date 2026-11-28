@@ -12,23 +12,45 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/trustagedefs"
 )
+
+func serviceAuth(t *testing.T) trustagedefs.StepAuth {
+	t.Helper()
+	a, err := trustagedefs.NewStepAuth(trustagedefs.AuthModeService, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func testTarget(t *testing.T) ScheduleTarget {
+	t.Helper()
+	return ScheduleTarget{BaseURL: "http://crawler", Auth: serviceAuth(t)}
+}
 
 // fakeWorkflowClient records the schedule RPCs the sync logic makes and serves
 // a canned set of "existing" active workflows keyed by name.
 type fakeWorkflowClient struct {
-	existing map[string]string // name -> id (active)
-	crons    map[string]string // name -> existing cron (for drift tests; "" → drift)
-	created  []string          // workflow names created
-	archived []string          // workflow ids archived
+	existing map[string]string                // name -> id (active)
+	crons    map[string]string                // name -> existing cron (for drift tests; "" → drift)
+	auths    map[string]trustagedefs.StepAuth // name -> auth on the stored step; absent → none
+	lastDSL  *structpb.Struct                 // most recently created DSL
+	created  []string                         // workflow names created
+	archived []string                         // workflow ids archived
 }
 
 func (f *fakeWorkflowClient) ListWorkflows(_ context.Context, req *connect.Request[workflowv1.ListWorkflowsRequest]) (*connect.Response[workflowv1.ListWorkflowsResponse], error) {
 	name := req.Msg.GetName()
 	items := []*workflowv1.WorkflowDefinition{}
 	if id, ok := f.existing[name]; ok {
+		input := map[string]any{"url": "http://crawler/admin/sources/x/crawl", "method": "POST"}
+		if a, ok := f.auths[name]; ok {
+			a.Apply(input)
+		}
 		dsl, _ := structpb.NewStruct(map[string]any{
 			"name":      name,
+			"steps":     []any{map[string]any{"call": map[string]any{"action": "http.request", "input": input}}},
 			"schedules": []any{map[string]any{"cron_expr": f.crons[name]}},
 		})
 		items = append(items, &workflowv1.WorkflowDefinition{
@@ -41,6 +63,7 @@ func (f *fakeWorkflowClient) ListWorkflows(_ context.Context, req *connect.Reque
 func (f *fakeWorkflowClient) CreateWorkflow(_ context.Context, req *connect.Request[workflowv1.CreateWorkflowRequest]) (*connect.Response[workflowv1.CreateWorkflowResponse], error) {
 	name := req.Msg.GetDsl().GetFields()["name"].GetStringValue()
 	f.created = append(f.created, name)
+	f.lastDSL = req.Msg.GetDsl()
 	return connect.NewResponse(&workflowv1.CreateWorkflowResponse{
 		Workflow: &workflowv1.WorkflowDefinition{Id: "wf_" + name, Name: name},
 	}), nil
@@ -119,7 +142,7 @@ func TestCronForInterval_SpreadsHourPhase(t *testing.T) {
 
 func TestEnsureSourceSchedule_CreatesWhenAbsent(t *testing.T) {
 	f := &fakeWorkflowClient{existing: map[string]string{}}
-	if err := EnsureSourceSchedule(context.Background(), f, src("s1", domain.SourceActive, 3600), "http://crawler"); err != nil {
+	if err := EnsureSourceSchedule(context.Background(), f, src("s1", domain.SourceActive, 3600), testTarget(t)); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	if len(f.created) != 1 || f.created[0] != workflowName("s1") {
@@ -132,8 +155,9 @@ func TestEnsureSourceSchedule_SkipsWhenPresent(t *testing.T) {
 	f := &fakeWorkflowClient{
 		existing: map[string]string{name: "wf_s1"},
 		crons:    map[string]string{name: cronForInterval(3600, "s1")}, // matching cadence
+		auths:    map[string]trustagedefs.StepAuth{name: serviceAuth(t)},
 	}
-	if err := EnsureSourceSchedule(context.Background(), f, src("s1", domain.SourceActive, 3600), "http://crawler"); err != nil {
+	if err := EnsureSourceSchedule(context.Background(), f, src("s1", domain.SourceActive, 3600), testTarget(t)); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	if len(f.created) != 0 || len(f.archived) != 0 {
@@ -147,7 +171,7 @@ func TestEnsureSourceSchedule_RecreatesOnCadenceDrift(t *testing.T) {
 		existing: map[string]string{name: "wf_s1"},
 		crons:    map[string]string{name: "5 */1 * * *"}, // stale 1h cron (pre-floor)
 	}
-	if err := EnsureSourceSchedule(context.Background(), f, src("s1", domain.SourceActive, 3600), "http://crawler"); err != nil {
+	if err := EnsureSourceSchedule(context.Background(), f, src("s1", domain.SourceActive, 3600), testTarget(t)); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
 	if len(f.archived) != 1 || len(f.created) != 1 {
@@ -174,7 +198,7 @@ func TestReconcile_EnsuresActiveArchivesInactive(t *testing.T) {
 		src("active2", domain.SourceDegraded, 7200),
 		src("paused1", domain.SourcePaused, 3600),
 	}
-	ensured, archived, failed := ReconcileSourceSchedules(context.Background(), f, sources, "http://crawler")
+	ensured, archived, failed := ReconcileSourceSchedules(context.Background(), f, sources, testTarget(t))
 	if failed != 0 {
 		t.Fatalf("failed=%d, want 0", failed)
 	}
@@ -186,5 +210,49 @@ func TestReconcile_EnsuresActiveArchivesInactive(t *testing.T) {
 	}
 	if len(f.archived) != 1 || f.archived[0] != "wf_paused1" {
 		t.Fatalf("expected archive of wf_paused1, got %v", f.archived)
+	}
+}
+
+func TestBuildSourceCrawlDSL_CarriesConfiguredAuth(t *testing.T) {
+	tokenAuth, err := trustagedefs.NewStepAuth(trustagedefs.AuthModeAdminToken, "s3cret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		auth trustagedefs.StepAuth
+	}{
+		{name: "service", auth: serviceAuth(t)},
+		{name: "admin token", auth: tokenAuth},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dsl, err := buildSourceCrawlDSL(src("s1", domain.SourceActive, 3600), ScheduleTarget{BaseURL: "http://crawler", Auth: tc.auth})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := trustagedefs.SignatureOf(dsl); got != tc.auth.Signature() {
+				t.Fatalf("per-source DSL auth = %q, want %q (an unauthenticated step gets 401)", got, tc.auth.Signature())
+			}
+		})
+	}
+}
+
+func TestEnsureSourceSchedule_RecreatesOnAuthDrift(t *testing.T) {
+	// A schedule created before steps carried auth has the right cadence but
+	// would 401 forever; it must be replaced.
+	name := workflowName("s1")
+	f := &fakeWorkflowClient{
+		existing: map[string]string{name: "wf_s1"},
+		crons:    map[string]string{name: cronForInterval(3600, "s1")},
+	}
+	if err := EnsureSourceSchedule(context.Background(), f, src("s1", domain.SourceActive, 3600), testTarget(t)); err != nil {
+		t.Fatalf("ensure: %v", err)
+	}
+	if len(f.archived) != 1 || len(f.created) != 1 {
+		t.Fatalf("expected archive+recreate on auth drift, got created=%v archived=%v", f.created, f.archived)
+	}
+	if got := trustagedefs.SignatureOf(f.lastDSL); got != trustagedefs.AuthModeService {
+		t.Fatalf("recreated DSL auth = %q, want service", got)
 	}
 }

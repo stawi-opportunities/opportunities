@@ -28,7 +28,7 @@ func TestSourceSchedulingHandler_ActiveSource_EnsuresSchedule(t *testing.T) {
 	getter := &fakeSourceGetter{rows: map[string]*domain.Source{
 		"s1": src("s1", domain.SourceActive, 3600),
 	}}
-	h := NewSourceSchedulingHandler(f, getter, "http://crawler")
+	h := NewSourceSchedulingHandler(f, getter, testTarget(t))
 
 	if err := h.Execute(context.Background(), schedulingPayload(t, "s1")); err != nil {
 		t.Fatalf("execute: %v", err)
@@ -45,7 +45,7 @@ func TestSourceSchedulingHandler_PausedSource_ArchivesSchedule(t *testing.T) {
 	getter := &fakeSourceGetter{rows: map[string]*domain.Source{
 		"s1": src("s1", domain.SourcePaused, 3600),
 	}}
-	h := NewSourceSchedulingHandler(f, getter, "http://crawler")
+	h := NewSourceSchedulingHandler(f, getter, testTarget(t))
 
 	if err := h.Execute(context.Background(), schedulingPayload(t, "s1")); err != nil {
 		t.Fatalf("execute: %v", err)
@@ -62,7 +62,7 @@ func TestSourceSchedulingHandler_MissingSource_ArchivesSchedule(t *testing.T) {
 	// Source no longer exists (hard-deleted); any live schedule is archived.
 	f := &fakeWorkflowClient{existing: map[string]string{workflowName("s1"): "wf_s1"}}
 	getter := &fakeSourceGetter{rows: map[string]*domain.Source{}} // GetByID -> nil
-	h := NewSourceSchedulingHandler(f, getter, "http://crawler")
+	h := NewSourceSchedulingHandler(f, getter, testTarget(t))
 
 	if err := h.Execute(context.Background(), schedulingPayload(t, "s1")); err != nil {
 		t.Fatalf("execute: %v", err)
@@ -76,7 +76,7 @@ func TestSourceSchedulingHandler_MissingSource_ArchivesSchedule(t *testing.T) {
 }
 
 func TestSourceSchedulingHandler_Validate_RejectsEmpty(t *testing.T) {
-	h := NewSourceSchedulingHandler(&fakeWorkflowClient{}, &fakeSourceGetter{}, "http://crawler")
+	h := NewSourceSchedulingHandler(&fakeWorkflowClient{}, &fakeSourceGetter{}, testTarget(t))
 	empty := json.RawMessage(nil)
 	if err := h.Validate(context.Background(), &empty); err == nil {
 		t.Fatal("expected error on empty payload")

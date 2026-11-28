@@ -22,11 +22,11 @@
       "call": {
         "action": "http.request",
         "input": {
-          "url": "http://opportunities-matching.product-opportunities.svc/_admin/cv/stale_nudge",
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/cv/stale_nudge",
           "method": "POST",
+          "auth": {"mode": "service"},
           "headers": {
-            "Content-Type": "application/json",
-            "X-Admin-Token": "${ADMIN_SHARED_SECRET}"
+            "Content-Type": "application/json"
           },
           "body": {}
         },

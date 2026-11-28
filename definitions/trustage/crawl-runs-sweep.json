@@ -22,8 +22,9 @@
       "call": {
         "action": "http.request",
         "input": {
-          "url": "http://opportunities-crawler.product-opportunities.svc/admin/crawl/runs/sweep",
+          "url": "http://opportunities-crawler.${NAMESPACE}.svc/admin/crawl/runs/sweep",
           "method": "POST",
+          "auth": {"mode": "service"},
           "headers": {
             "Content-Type": "application/json"
           },

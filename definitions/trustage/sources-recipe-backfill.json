@@ -22,8 +22,9 @@
       "call": {
         "action": "http.request",
         "input": {
-          "url": "http://opportunities-crawler.product-opportunities.svc/admin/recipes/backfill",
+          "url": "http://opportunities-crawler.${NAMESPACE}.svc/admin/recipes/backfill",
           "method": "POST",
+          "auth": {"mode": "service"},
           "headers": {
             "Content-Type": "application/json"
           },

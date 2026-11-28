@@ -22,8 +22,9 @@
       "call": {
         "action": "http.request",
         "input": {
-          "url": "http://opportunities-crawler.product-opportunities.svc/admin/sources/health-decay",
+          "url": "http://opportunities-crawler.${NAMESPACE}.svc/admin/sources/health-decay",
           "method": "POST",
+          "auth": {"mode": "service"},
           "headers": {
             "Content-Type": "application/json"
           },

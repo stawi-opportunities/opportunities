@@ -22,8 +22,9 @@
       "call": {
         "action": "http.request",
         "input": {
-          "url": "http://opportunities-crawler.product-opportunities.svc/admin/sources/quality-reset",
+          "url": "http://opportunities-crawler.${NAMESPACE}.svc/admin/sources/quality-reset",
           "method": "POST",
+          "auth": {"mode": "service"},
           "headers": {
             "Content-Type": "application/json"
           },

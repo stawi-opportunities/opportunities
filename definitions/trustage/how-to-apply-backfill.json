@@ -22,8 +22,9 @@
       "call": {
         "action": "http.request",
         "input": {
-          "url": "http://opportunities-crawler.product-opportunities.svc/admin/how-to-apply/backfill?limit=25",
+          "url": "http://opportunities-crawler.${NAMESPACE}.svc/admin/how-to-apply/backfill?limit=25",
           "method": "POST",
+          "auth": {"mode": "service"},
           "headers": {
             "Content-Type": "application/json"
           },

@@ -22,11 +22,11 @@
       "call": {
         "action": "http.request",
         "input": {
-          "url": "http://opportunities-matching.product-opportunities.svc/_admin/matches/weekly_digest",
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/matches/weekly_digest",
           "method": "POST",
+          "auth": {"mode": "service"},
           "headers": {
-            "Content-Type": "application/json",
-            "X-Admin-Token": "${ADMIN_SHARED_SECRET}"
+            "Content-Type": "application/json"
           },
           "body": {
             "cadence": "auto"

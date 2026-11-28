@@ -82,22 +82,50 @@ Dunning renew: `BILLING_RENEWAL_RETRY_DELAYS_HOURS` / `BILLING_RENEWAL_MAX_ATTEM
 Settle polls: `BILLING_SETTLEMENT_RETRY_DELAYS_MINUTES` / `BILLING_SETTLEMENT_MAX_ATTEMPTS`.  
 Flutterwave **v4 OAuth only** for COF renewals.
 
-The crawler migration job synchronizes every JSON definition in this directory
-through Trustage. Definitions and their schedules are idempotent.
+The crawler migration job renders and synchronizes every top-level JSON
+definition in this directory through Trustage. Definitions and their schedules
+are idempotent: an unchanged definition is skipped, a changed one becomes the
+next version and replaces the active one. `examples/` holds documentation-only
+definitions that are never synced (`billing-settle.json`: real settle
+workflows are created per invoice by service-billing).
+
+## Rendering
+
+Definitions are templates. Before syncing, the crawler (`pkg/trustagedefs`):
+
+- replaces `${NAMESPACE}` with `WORKFLOW_NAMESPACE`, else `POD_NAMESPACE`, else
+  the pod's service-account namespace. Any other `${...}` fails the migration
+  Job: Trustage only expands `{{ payload/metadata/vars }}` templates, so a
+  literal `${...}` would be sent verbatim.
+- sets the authentication of every `http.request` step from
+  `TRUSTAGE_WORKFLOW_AUTH`, replacing whatever the file declares.
+
+The per-source crawl workflows the crawler creates at runtime
+(`opportunities.source.crawl.<id>`) use the same auth mode. Existing schedules
+whose auth differs (for example ones created before steps carried auth) are
+archived and recreated by the next reconcile.
 
 ## Authentication
 
-Matching `/_admin/*` endpoints require either:
+`TRUSTAGE_WORKFLOW_AUTH=service` (default, recommended). Each step declares
+`"auth": {"mode": "service"}` and Trustage attaches its own short-lived OAuth2
+service token. Nothing secret is stored in Trustage. Requirements:
 
-- `X-Admin-Token: <ADMIN_SHARED_SECRET>` (preferred for Trustage), or
-- a Bearer JWT with the `admin` role.
+- Trustage: `TRUSTAGE_SERVICE_AUTH_HOSTS` lists
+  `opportunities-matching.<namespace>.svc` and
+  `opportunities-crawler.<namespace>.svc`, and Trustage's OAuth2 client
+  requests audiences that include the matching (`/matching`) and crawler
+  (`/opportunities-crawler`) resource audiences.
+- matching and crawler: OAuth2/JWT verification enabled. `/_admin/*` (matching)
+  and `/admin/*` (crawler) accept a verified token with the `internal` role and
+  a `service_name` claim. Set `ADMIN_SERVICE_CALLERS` to Trustage's
+  `service_name` to accept only Trustage; empty accepts any internal platform
+  service whose token carries the app's audience.
 
-Set `ADMIN_SHARED_SECRET` on the matching service and inject the same value
-into Trustage workflow secrets so `${ADMIN_SHARED_SECRET}` in the JSON headers
-resolves. Without a secret (or JWT), admin routes fail closed (401).
+`TRUSTAGE_WORKFLOW_AUTH=admin_token` (fallback). Each step sends
+`X-Admin-Token: <ADMIN_TOKEN>` (crawler env). Matching's `ADMIN_SHARED_SECRET`
+must hold the same value. Trustage stores the token in plain text in its
+workflow rows, so rotating it means changing the secret and re-running the
+crawler migration Job (definitions change, so new versions are synced).
 
-Billing internal routes require:
-
-- `X-Admin-Token: <BILLING_INTERNAL_ADMIN_TOKEN>` (or Bearer), and
-- Trustage secrets: `BILLING_INTERNAL_URL` (e.g. `http://service-payment-billing.finance.svc:80`),
-  `BILLING_INTERNAL_ADMIN_TOKEN` matching the billing service env.
+Admin routes also still accept a Bearer JWT with the `admin` role.

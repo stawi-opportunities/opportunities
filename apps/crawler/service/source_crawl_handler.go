@@ -244,14 +244,14 @@ type SourceScheduleReconciler interface {
 // inactive → archive). Trustage fires this periodically as the drift backstop;
 // the per-mutation hooks keep it instant in the common path. No-op (200) when
 // the Trustage client isn't configured.
-func ScheduleReconcileHandler(lister SourceScheduleReconciler, client WorkflowClient, crawlBaseURL string) http.HandlerFunc {
+func ScheduleReconcileHandler(lister SourceScheduleReconciler, client WorkflowClient, target ScheduleTarget) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
 			return
 		}
 		ctx := r.Context()
-		if client == nil || crawlBaseURL == "" {
+		if client == nil || target.BaseURL == "" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "skipped": "trustage not configured"})
 			return
@@ -261,7 +261,7 @@ func ScheduleReconcileHandler(lister SourceScheduleReconciler, client WorkflowCl
 			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
 			return
 		}
-		ensured, archived, failed := ReconcileSourceSchedules(ctx, client, sources, crawlBaseURL)
+		ensured, archived, failed := ReconcileSourceSchedules(ctx, client, sources, target)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok": failed == 0, "ensured": ensured, "archived": archived, "failed": failed,

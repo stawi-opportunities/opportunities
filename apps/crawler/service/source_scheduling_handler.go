@@ -19,16 +19,16 @@ import (
 // trusting the event to say "ensure" or "remove") makes the handler idempotent
 // and order-independent — replays and out-of-order delivery converge.
 type SourceSchedulingHandler struct {
-	client       WorkflowClient
-	getter       SourceGetter
-	crawlBaseURL string
+	client WorkflowClient
+	getter SourceGetter
+	target ScheduleTarget
 }
 
 // NewSourceSchedulingHandler wires the handler from the Trustage WorkflowClient,
 // a source getter, and the in-cluster crawl base URL the per-source schedules
 // POST back to.
-func NewSourceSchedulingHandler(client WorkflowClient, getter SourceGetter, crawlBaseURL string) *SourceSchedulingHandler {
-	return &SourceSchedulingHandler{client: client, getter: getter, crawlBaseURL: crawlBaseURL}
+func NewSourceSchedulingHandler(client WorkflowClient, getter SourceGetter, target ScheduleTarget) *SourceSchedulingHandler {
+	return &SourceSchedulingHandler{client: client, getter: getter, target: target}
 }
 
 // Name implements frame.EventI.
@@ -81,7 +81,7 @@ func (h *SourceSchedulingHandler) Execute(ctx context.Context, payload any) erro
 		return nil
 	}
 	if scheduleActive(src) {
-		if eerr := EnsureSourceSchedule(ctx, h.client, src, h.crawlBaseURL); eerr != nil {
+		if eerr := EnsureSourceSchedule(ctx, h.client, src, h.target); eerr != nil {
 			return fmt.Errorf("source-scheduling: ensure: %w", eerr)
 		}
 		log.WithField("status", src.Status).Debug("source-scheduling: schedule ensured")

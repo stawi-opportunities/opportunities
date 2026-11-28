@@ -3,6 +3,7 @@ package httpmw
 import (
 	"crypto/subtle"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/pitabwire/frame/v2/security"
@@ -17,13 +18,46 @@ type AdminAuthConfig struct {
 	// SharedSecret accepts X-Admin-Token / Authorization: Bearer <secret>
 	// for machine callers (Trustage cron). Empty disables secret auth.
 	SharedSecret string
+	// ServiceCallers restricts which internal platform services may call
+	// admin routes with their own service token (Trustage steps declared
+	// with auth mode "service"). A verified JWT counts as a service caller
+	// when it carries the "internal" role and a service_name claim (the
+	// identity token hook sets service_name only for internal service
+	// accounts). Empty accepts any internal service whose token is valid
+	// for this app's audience; non-empty also requires service_name to be
+	// listed.
+	ServiceCallers []string
 	// AllowUnauthenticated is for unit tests only. Never set in production.
 	AllowUnauthenticated bool
 }
 
-// RequireAdmin gates a handler on either:
-//  1. a shared secret in X-Admin-Token / Authorization Bearer (Trustage), or
-//  2. a verified JWT with the "admin" role.
+// ParseServiceCallers splits a comma-separated ADMIN_SERVICE_CALLERS value.
+func ParseServiceCallers(raw string) []string {
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func isAllowedServiceCaller(claims *security.AuthenticationClaims, allowed []string) bool {
+	if claims == nil || !claims.IsInternalSystem() {
+		return false
+	}
+	name := strings.TrimSpace(claims.GetServiceName())
+	if name == "" {
+		return false
+	}
+	return len(allowed) == 0 || slices.Contains(allowed, name)
+}
+
+// RequireAdmin gates a handler on any of:
+//  1. a shared secret in X-Admin-Token / Authorization Bearer,
+//  2. a verified JWT with the "admin" role, or
+//  3. a verified internal service token accepted by ServiceCallers
+//     (Trustage workflow steps with auth mode "service").
 //
 // Shared-secret checks run BEFORE JWT middleware so Trustage callers that
 // only present X-Admin-Token are not rejected by the JWT verifier.
@@ -59,6 +93,10 @@ func RequireAdmin(cfg AdminAuthConfig, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if isAllowedServiceCaller(claims, cfg.ServiceCallers) {
+			next.ServeHTTP(w, r)
+			return
+		}
 
 		if cfg.AllowUnauthenticated {
 			next.ServeHTTP(w, r)
@@ -69,7 +107,7 @@ func RequireAdmin(cfg AdminAuthConfig, next http.Handler) http.Handler {
 			ProblemJSON(w, http.StatusUnauthorized, "unauthorized", "admin authentication required")
 			return
 		}
-		ProblemJSON(w, http.StatusForbidden, "forbidden", "admin role or valid admin token required")
+		ProblemJSON(w, http.StatusForbidden, "forbidden", "admin role, allowed internal service, or valid admin token required")
 	})
 
 	// Outer handler: accept shared secret without JWT; otherwise optionally

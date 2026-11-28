@@ -14,7 +14,18 @@ import (
 	workflowv1 "github.com/antinvestor/service-trustage/gen/go/workflow/v1"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/trustagedefs"
 )
+
+// ScheduleTarget is where per-source crawl workflows call back and how their
+// step authenticates. Every step carries auth: Trustage sends nothing on its
+// own, and the crawler's /admin routes reject anonymous callers.
+type ScheduleTarget struct {
+	// BaseURL is the in-cluster crawler URL (CRAWL_BASE_URL).
+	BaseURL string
+	// Auth is the configured TRUSTAGE_WORKFLOW_AUTH.
+	Auth trustagedefs.StepAuth
+}
 
 // SchedulePrefix namespaces every per-source crawl workflow in Trustage so the
 // reconcile pass can tell our schedules apart from other workflows.
@@ -96,9 +107,16 @@ func cronForInterval(crawlIntervalSec int, sourceID string) string {
 // single source: a scheduled HTTP POST to the crawler's per-source crawl
 // endpoint. Mirrors the shape of definitions/trustage/scheduler-tick.json but
 // scoped to one source and fired at the source's own cadence.
-func buildSourceCrawlDSL(s *domain.Source, crawlBaseURL string) (*structpb.Struct, error) {
+func buildSourceCrawlDSL(s *domain.Source, target ScheduleTarget) (*structpb.Struct, error) {
 	name := workflowName(s.ID)
-	url := fmt.Sprintf("%s/admin/sources/%s/crawl", crawlBaseURL, s.ID)
+	url := fmt.Sprintf("%s/admin/sources/%s/crawl", target.BaseURL, s.ID)
+	input := map[string]any{
+		"url":     url,
+		"method":  "POST",
+		"headers": map[string]any{"Content-Type": "application/json"},
+		"body":    map[string]any{},
+	}
+	target.Auth.Apply(input)
 	m := map[string]any{
 		"version":     "1.0",
 		"name":        name,
@@ -117,13 +135,8 @@ func buildSourceCrawlDSL(s *domain.Source, crawlBaseURL string) (*structpb.Struc
 					"initial_backoff":  "10s",
 				},
 				"call": map[string]any{
-					"action": "http.request",
-					"input": map[string]any{
-						"url":     url,
-						"method":  "POST",
-						"headers": map[string]any{"Content-Type": "application/json"},
-						"body":    map[string]any{},
-					},
+					"action":     "http.request",
+					"input":      input,
 					"output_var": "crawl_result",
 				},
 			},
@@ -146,17 +159,21 @@ func buildSourceCrawlDSL(s *domain.Source, crawlBaseURL string) (*structpb.Struc
 // statuses, (b) just (re)activate one that already exists, and (c) treat a
 // create that loses the unique-name race as "already exists" and activate the
 // winner instead of erroring.
-func EnsureSourceSchedule(ctx context.Context, client WorkflowClient, s *domain.Source, crawlBaseURL string) error {
+func EnsureSourceSchedule(ctx context.Context, client WorkflowClient, s *domain.Source, target ScheduleTarget) error {
 	name := workflowName(s.ID)
 	desiredCron := cronForInterval(s.CrawlIntervalSec, s.ID)
+	desiredAuth := target.Auth.Signature()
 
-	id, active, cron, err := findWorkflow(ctx, client, name)
+	id, active, cron, authSig, err := findWorkflow(ctx, client, name)
 	if err != nil {
 		return err
 	}
+	// Auth drift (a schedule created before steps carried auth, or with a
+	// rotated admin token) is treated like cadence drift: replace it.
+	upToDate := cron == desiredCron && authSig == desiredAuth
 	if active {
-		if cron == desiredCron {
-			return nil // already scheduled at the right cadence
+		if upToDate {
+			return nil // already scheduled at the right cadence and auth
 		}
 		// Cadence changed (e.g. the MinCrawlIntervalHours floor): Trustage has
 		// no UpdateWorkflow, so archive the stale-cron workflow and recreate.
@@ -165,7 +182,7 @@ func EnsureSourceSchedule(ctx context.Context, client WorkflowClient, s *domain.
 		}
 		// fall through to create at the new cadence
 	} else if id != "" {
-		if cron == desiredCron {
+		if upToDate {
 			return activate(ctx, client, name, id) // draft at the right cadence → activate
 		}
 		if aerr := ArchiveWorkflowByName(ctx, client, name); aerr != nil {
@@ -174,7 +191,7 @@ func EnsureSourceSchedule(ctx context.Context, client WorkflowClient, s *domain.
 		// fall through to create at the new cadence
 	}
 
-	dsl, err := buildSourceCrawlDSL(s, crawlBaseURL)
+	dsl, err := buildSourceCrawlDSL(s, target)
 	if err != nil {
 		return fmt.Errorf("schedules: build dsl %s: %w", name, err)
 	}
@@ -184,7 +201,7 @@ func EnsureSourceSchedule(ctx context.Context, client WorkflowClient, s *domain.
 			return fmt.Errorf("schedules: create %s: %w", name, err)
 		}
 		// Lost the create race to another replica; activate the winner.
-		id, active, _, lerr := findWorkflow(ctx, client, name)
+		id, active, _, _, lerr := findWorkflow(ctx, client, name)
 		if lerr != nil {
 			return lerr
 		}
@@ -197,12 +214,12 @@ func EnsureSourceSchedule(ctx context.Context, client WorkflowClient, s *domain.
 }
 
 // findWorkflow looks up a workflow by exact name across all statuses. Returns
-// the id of a usable (non-archived) one, whether it is already active, and the
-// cron of its first schedule (for cadence-drift detection).
-func findWorkflow(ctx context.Context, client WorkflowClient, name string) (id string, active bool, cron string, err error) {
+// the id of a usable (non-archived) one, whether it is already active, the
+// cron of its first schedule and its step auth signature (for drift detection).
+func findWorkflow(ctx context.Context, client WorkflowClient, name string) (id string, active bool, cron, authSig string, err error) {
 	resp, err := client.ListWorkflows(ctx, connect.NewRequest(&workflowv1.ListWorkflowsRequest{Name: name}))
 	if err != nil {
-		return "", false, "", fmt.Errorf("schedules: list %s: %w", name, err)
+		return "", false, "", "", fmt.Errorf("schedules: list %s: %w", name, err)
 	}
 	for _, it := range resp.Msg.GetItems() {
 		if it.GetName() != name {
@@ -210,14 +227,15 @@ func findWorkflow(ctx context.Context, client WorkflowClient, name string) (id s
 		}
 		switch it.GetStatus() {
 		case workflowv1.WorkflowStatus_WORKFLOW_STATUS_ACTIVE:
-			return it.GetId(), true, cronFromDSL(it.GetDsl()), nil
+			return it.GetId(), true, cronFromDSL(it.GetDsl()), trustagedefs.SignatureOf(it.GetDsl()), nil
 		case workflowv1.WorkflowStatus_WORKFLOW_STATUS_ARCHIVED:
 			continue // can't reactivate an archived def; a fresh create handles it
 		default:
-			id, cron = it.GetId(), cronFromDSL(it.GetDsl()) // draft/unspecified → activatable
+			// draft/unspecified → activatable
+			id, cron, authSig = it.GetId(), cronFromDSL(it.GetDsl()), trustagedefs.SignatureOf(it.GetDsl())
 		}
 	}
-	return id, false, cron, nil
+	return id, false, cron, authSig, nil
 }
 
 // cronFromDSL extracts schedules[0].cron_expr from a workflow DSL, or "".
@@ -283,12 +301,12 @@ func ArchiveWorkflowByName(ctx context.Context, client WorkflowClient, name stri
 // archives — without enumerating all of Trustage. Best-effort per source: one
 // failure is logged and reconcile continues so a single bad source can't block
 // the rest. Returns the (ensured, archived, failed) counts.
-func ReconcileSourceSchedules(ctx context.Context, client WorkflowClient, sources []*domain.Source, crawlBaseURL string) (ensured, archived, failed int) {
+func ReconcileSourceSchedules(ctx context.Context, client WorkflowClient, sources []*domain.Source, target ScheduleTarget) (ensured, archived, failed int) {
 	log := util.Log(ctx)
 	for _, s := range sources {
 		var err error
 		if scheduleActive(s) {
-			if err = EnsureSourceSchedule(ctx, client, s, crawlBaseURL); err == nil {
+			if err = EnsureSourceSchedule(ctx, client, s, target); err == nil {
 				ensured++
 			}
 		} else {
