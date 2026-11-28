@@ -1450,6 +1450,8 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 		WeeklyJobsDigest: cfg.MessageTemplateWeeklyJobsDigest,
 		CVStaleNudge:     cfg.MessageTemplateCVStaleNudge,
 		ATSReport:        cfg.MessageTemplateATSReport,
+
+		ATSInterviewScheduled: cfg.MessageTemplateATSInterviewScheduled,
 	}
 	if err := notify.EnsureFromConfig(ctx, cli, tpls); err != nil {
 		log.WithError(err).Fatal("setup: ensure notification templates")

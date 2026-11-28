@@ -8,6 +8,9 @@ type Templates struct {
 	WeeklyJobsDigest string
 	CVStaleNudge     string
 	ATSReport        string
+	// ATSInterviewScheduled must match the ATS app's
+	// MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED.
+	ATSInterviewScheduled string
 }
 
 // Ready returns the matches-ready template (every-match alert).
@@ -33,4 +36,9 @@ func (t Templates) CVStale() string {
 // ATSReportEmail returns the paid CV ATS report email template.
 func (t Templates) ATSReportEmail() string {
 	return OrDefault(t.ATSReport, DefaultTemplateATSReport)
+}
+
+// ATSInterviewScheduledTemplate returns the ATS interview-booked template.
+func (t Templates) ATSInterviewScheduledTemplate() string {
+	return OrDefault(t.ATSInterviewScheduled, DefaultTemplateATSInterviewScheduled)
 }

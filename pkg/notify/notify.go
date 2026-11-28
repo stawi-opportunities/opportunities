@@ -31,6 +31,9 @@ const (
 	DefaultTemplateCVStaleNudge     = "template.opportunities.cv.stale_nudge"
 	// DefaultTemplateATSReport is the paid $2 CV ATS report email template.
 	DefaultTemplateATSReport = "template.opportunities.cv.ats_report"
+	// DefaultTemplateATSInterviewScheduled is sent by the ATS when an
+	// interview is booked (apps/ats MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED).
+	DefaultTemplateATSInterviewScheduled = "template.opportunities.ats.interview.scheduled"
 )
 
 // Message is one templated outbound notification — same fields profile uses

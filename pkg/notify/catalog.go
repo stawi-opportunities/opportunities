@@ -123,13 +123,29 @@ func Catalog(cfg Templates) []Definition {
 				"text": "Your ATS report is ready. Score: {{if .overall_score}}{{printf \"%.0f\" .overall_score}}{{end}}. Dashboard: {{.dashboard_url}}\n",
 			},
 		},
+		{
+			Name:         cfg.ATSInterviewScheduledTemplate(),
+			LanguageCode: "en",
+			Description:  "ATS: candidate interview booked (sent by the ATS app; variables job_title, slot_start, slot_end, book_url, ics).",
+			Data: map[string]string{
+				"subject": "Interview scheduled{{if .job_title}}: {{.job_title}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Your interview{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}} is booked.</p>
+  {{if .slot_start}}<p>When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}</p>{{end}}
+  {{if .book_url}}<p><a href="{{.book_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">View or reschedule</a></p>{{end}}
+  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities · A calendar invite is attached when your email client supports it.</p>
+</body></html>`,
+				"text": "Your interview{{if .job_title}} for {{.job_title}}{{end}} is booked.\n{{if .slot_start}}When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}\n{{end}}{{if .book_url}}Details: {{.book_url}}\n{{end}}",
+			},
+		},
 	}
 }
 
 // RequiredTemplateNames is the default set of template ids (no env overrides).
 func RequiredTemplateNames() []string {
 	empty := Templates{}
-	out := make([]string, 0, 5)
+	out := make([]string, 0, 6)
 	for _, d := range Catalog(empty) {
 		out = append(out, d.Name)
 	}

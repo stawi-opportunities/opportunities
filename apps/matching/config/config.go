@@ -202,6 +202,9 @@ type CandidatesConfig struct {
 	MessageTemplateCVStaleNudge     string `env:"MESSAGE_TEMPLATE_CV_STALE_NUDGE" envDefault:"template.opportunities.cv.stale_nudge"`
 	// MessageTemplateATSReport is the paid $2 CV ATS report email (HTML attachment).
 	MessageTemplateATSReport string `env:"MESSAGE_TEMPLATE_ATS_REPORT" envDefault:"template.opportunities.cv.ats_report"`
+	// MessageTemplateATSInterviewScheduled is created by this setup Job for
+	// the ATS app, which sends it; keep it equal to the ATS app's value.
+	MessageTemplateATSInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
 	// BillingWebhookSecret enables HMAC-SHA256 verification of the
 	// service-payment completion webhook (X-Payment-Signature header over
 	// the raw body). Empty disables verification (dev/test only).
