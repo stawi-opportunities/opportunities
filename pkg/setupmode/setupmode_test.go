@@ -34,3 +34,32 @@ func TestShouldMigrate(t *testing.T) {
 		})
 	}
 }
+
+// Frame opens the migration pool (prepared statements off) only when its own
+// flags say migrate; the legacy variable must be folded into DO_MIGRATION.
+func TestPromoteLegacyMigrate(t *testing.T) {
+	cases := []struct {
+		name   string
+		legacy string
+		cfg    config.ConfigurationDefault
+		want   bool
+	}{
+		{name: "legacy unset leaves DO_MIGRATION off", want: false},
+		{name: "legacy true turns DO_MIGRATION on", legacy: "true", want: true},
+		{name: "legacy 1 turns DO_MIGRATION on", legacy: "1", want: true},
+		{name: "legacy false leaves DO_MIGRATION off", legacy: "false", want: false},
+		{name: "legacy garbage leaves DO_MIGRATION off", legacy: "yes please", want: false},
+		{name: "legacy false never clears DO_MIGRATION", legacy: "false", cfg: config.ConfigurationDefault{DatabaseMigrate: true}, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(LegacyMigrateEnv, tc.legacy)
+			cfg := tc.cfg
+			PromoteLegacyMigrate(&cfg)
+			if cfg.DatabaseMigrate != tc.want {
+				t.Fatalf("DatabaseMigrate = %v, want %v", cfg.DatabaseMigrate, tc.want)
+			}
+		})
+	}
+	PromoteLegacyMigrate(nil) // must not panic
+}

@@ -112,6 +112,24 @@ func ValkeyContainer(t *testing.T, ctx context.Context) string {
 // before running migrations). The container is torn down via t.Cleanup.
 func PostgresContainerNoMigrate(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
+	dsn := PostgresDSN(t, ctx)
+	db, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	require.Eventually(t, func() bool { return db.PingContext(ctx) == nil },
+		60*time.Second, 250*time.Millisecond, "postgres ping")
+
+	return db
+}
+
+// PostgresDSN boots an empty PostgreSQL 16 + pgvector container (see
+// PostgresContainerNoMigrate) and returns its connection string. Use it when
+// the code under test opens its own connections (e.g. a Frame datastore
+// running the production migrate path). The container is torn down via
+// t.Cleanup.
+func PostgresDSN(t *testing.T, ctx context.Context) string {
+	t.Helper()
 
 	req := testcontainers.ContainerRequest{
 		Image:        "pgvector/pgvector:pg16",
@@ -121,7 +139,8 @@ func PostgresContainerNoMigrate(t *testing.T, ctx context.Context) *sql.DB {
 			"POSTGRES_PASSWORD": "test",
 			"POSTGRES_DB":       "opportunities_test",
 		},
-		WaitingFor: tcwait.ForListeningPort("5432/tcp").
+		WaitingFor: tcwait.ForLog("database system is ready to accept connections").
+			WithOccurrence(2).
 			WithStartupTimeout(90 * time.Second),
 	}
 	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
@@ -136,16 +155,8 @@ func PostgresContainerNoMigrate(t *testing.T, ctx context.Context) *sql.DB {
 	port, err := c.MappedPort(ctx, "5432/tcp")
 	require.NoError(t, err)
 
-	dsn := fmt.Sprintf("postgres://test:test@%s:%s/opportunities_test?sslmode=disable",
+	return fmt.Sprintf("postgres://test:test@%s:%s/opportunities_test?sslmode=disable",
 		host, port.Port())
-	db, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-
-	require.Eventually(t, func() bool { return db.PingContext(ctx) == nil },
-		60*time.Second, 250*time.Millisecond, "postgres ping")
-
-	return db
 }
 
 // ApplyCapabilitySQLDir applies every *.sql file in the given directory in

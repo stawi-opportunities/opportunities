@@ -31,6 +31,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/redact"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
@@ -144,7 +145,7 @@ func main() {
 			ContextWindowTokens: cfg.InferenceContextTokens,
 			HTTPClient:          &http.Client{Timeout: time.Duration(cfg.InferenceTimeoutSec) * time.Second},
 		})
-		log.WithField("url", infBase).WithField("model", infModel).Info("frontier-worker: how_to_apply peel enabled")
+		log.WithField("url", redact.URL(infBase)).WithField("model", infModel).Info("frontier-worker: how_to_apply peel enabled")
 	}
 
 	handler := frontiersvc.NewHandler(frontiersvc.Deps{

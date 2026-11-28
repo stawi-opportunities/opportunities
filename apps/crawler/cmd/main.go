@@ -37,6 +37,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
+	"github.com/stawi-opportunities/opportunities/pkg/redact"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/seeds"
 	"github.com/stawi-opportunities/opportunities/pkg/services"
@@ -60,6 +61,10 @@ func main() {
 	if err := httpmw.ValidateSharedSecret("ADMIN_TOKEN", cfg.AdminToken); err != nil {
 		util.Log(ctx).WithError(err).Fatal("crawler: invalid admin token")
 	}
+
+	// Frame opens its migration pool only for flags it knows; fold the
+	// legacy DO_DATABASE_MIGRATE in first (see setupmode.PromoteLegacyMigrate).
+	setupmode.PromoteLegacyMigrate(&cfg.ConfigurationDefault)
 
 	// Build Frame options.
 	opts := []frame.Option{
@@ -239,7 +244,7 @@ func main() {
 			// httpDoer, which timed out every real extraction mid-generation.
 			HTTPClient: &http.Client{Timeout: time.Duration(cfg.InferenceTimeoutSec) * time.Second},
 		})
-		log.WithField("url", infBase).WithField("model", infModel).Info("AI extraction enabled")
+		log.WithField("url", redact.URL(infBase)).WithField("model", infModel).Info("AI extraction enabled")
 	}
 
 	// Connector registry.

@@ -34,6 +34,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
+	"github.com/stawi-opportunities/opportunities/pkg/redact"
 )
 
 func main() {
@@ -127,7 +128,7 @@ func main() {
 			util.Log(ctx).Warn("worker: MATCHING_FANOUT_QUEUE_URL unset — Path A fan-out not published")
 		}
 		util.Log(ctx).WithField("model", embModel).WithField("dims", cfg.EmbeddingDimensions).
-			WithField("publish", embedURL).WithField("subscribe", embedSubURL).
+			WithField("publish", redact.URL(embedURL)).WithField("subscribe", redact.URL(embedSubURL)).
 			Info("worker: opportunity embedding via Frame Queue")
 	} else {
 		util.Log(ctx).Warn("worker: embedding queue disabled (need EMBEDDING_BASE_URL + WORKER_EMBED_QUEUE_URL + credentials)")

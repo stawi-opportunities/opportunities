@@ -36,6 +36,7 @@ import (
 	scholarshipm "github.com/stawi-opportunities/opportunities/apps/matching/service/matchers/scholarship"
 	tenderm "github.com/stawi-opportunities/opportunities/apps/matching/service/matchers/tender"
 	matchingv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/matching/v1"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/migrate"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/archive"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
@@ -47,7 +48,6 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
-	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
@@ -55,6 +55,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
+	"github.com/stawi-opportunities/opportunities/pkg/redact"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 	"github.com/stawi-opportunities/opportunities/pkg/services"
@@ -72,6 +73,10 @@ func main() {
 	if err := httpmw.ValidateSharedSecret("ADMIN_SHARED_SECRET", cfg.AdminSharedSecret); err != nil {
 		util.Log(ctx).WithError(err).Fatal("candidates: invalid admin shared secret")
 	}
+
+	// Frame opens its migration pool only for flags it knows; fold the
+	// legacy DO_DATABASE_MIGRATE in first (see setupmode.PromoteLegacyMigrate).
+	setupmode.PromoteLegacyMigrate(&cfg.ConfigurationDefault)
 
 	opts := []frame.Option{
 		frame.WithConfig(&cfg),
@@ -126,21 +131,9 @@ func main() {
 	// ordinary tables; capability SQL adds pgvector support. The job exits after
 	// migration instead of starting the service.
 	if setupmode.ShouldMigrate(&cfg) {
-		// Product Neon schema: catalog serving tables + candidate/matching/billing.
-		// Do NOT AutoMigrate crawl queue tables here (those stay on cluster CNPG).
-		models := []any{
-			&domain.CandidateProfile{},
-			&domain.CandidateApplication{},
-			&domain.OpportunityFlag{},
-			&jobqueue.OpportunityRecord{},
-			&jobqueue.OpportunityIdentityRecord{},
-			&jobqueue.OpportunitySourceRecord{},
-		}
-		models = append(models, matching.Schema()...)
-		models = append(models, applications.Schema()...)
-		models = append(models, savedjobs.Schema()...)
-		models = append(models, billing.Schema()...)
-		if err := pool.Migrate(ctx, cfg.GetDatabaseMigrationPath(), models...); err != nil {
+		// Product schema: catalog serving tables + candidate/matching/billing,
+		// applied on Frame's migration pool (see migrate.Run).
+		if err := migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()); err != nil {
 			log.WithError(err).Fatal("migrate failed")
 		}
 		log.Info("migration complete")
@@ -213,7 +206,7 @@ func main() {
 			// (PooledReranker, Embed/Prompt) bound each request.
 			HTTPClient: svc.HTTPClientManager().Client(ctx, frameclient.WithHTTPNoAuth()),
 		})
-		log.WithField("url", infBase).Info("AI extraction enabled")
+		log.WithField("url", redact.URL(infBase)).Info("AI extraction enabled")
 	}
 
 	// --- Production adapters (Tasks 13-17) ---
@@ -256,7 +249,7 @@ func main() {
 			log.WithError(nErr).Warn("notify: notification client init failed; user mail degraded until fixed")
 		} else {
 			notificationCli = cli
-			log.WithField("uri", uri).Info("notify: service-notification client enabled")
+			log.WithField("uri", redact.URL(uri)).Info("notify: service-notification client enabled")
 		}
 	} else {
 		log.Warn("notify: NOTIFICATION_SERVICE_URI unset ΓÇö candidate notifications will not be queued")
@@ -380,6 +373,12 @@ func main() {
 		log.Warn("candidates: no extractor configured - cv-extract/improve/embed subscribers disabled; uploads will archive + enqueue but not enrich")
 	}
 
+	// Domain events matching emits but does not consume (matches-ready,
+	// cv-improved, stale nudge, weekly digest) come back on this service's
+	// events queue. Without a handler the strict events manager nacks them
+	// and the queue redelivers them forever; ack them explicitly.
+	svc.Init(ctx, frame.WithRegisterEvents(eventv1.DomainEventSinks()...))
+
 	// --- Debouncer (shared by Phase-2 and Phase-4 paths) ---
 	// Constructed here so both the candidate-change consumers (Phase 2) and
 	// the /api/me/* extension routes (Phase 4) share the same distributed
@@ -392,7 +391,7 @@ func main() {
 		}
 		if valkey != nil {
 			deb = valkey
-			log.WithField("url", cfg.ValkeyURL).Info("matching: valkey debouncer enabled")
+			log.WithField("url", redact.URL(cfg.ValkeyURL)).Info("matching: valkey debouncer enabled")
 		}
 	}
 
@@ -479,7 +478,7 @@ func main() {
 					DefaultMinScore: cfg.MatchingMinScore,
 				})
 				svc.Init(ctx, frame.WithRegisterSubscriber(foRef, foURI, foConsumer))
-				log.WithField("queue", foRef).WithField("uri", foURI).
+				log.WithField("queue", foRef).WithField("uri", redact.URL(foURI)).
 					Info("matching: Path A fan-out LIVE ΓÇö new jobs ΓåÆ conversation-grounded candidate_matches (weekly+daily caps)")
 			}
 		} else {
@@ -542,7 +541,7 @@ func main() {
 		}
 		if platClients != nil && platClients.Files != nil {
 			cvFiles = &placement.FilesServiceStore{Client: platClients.Files}
-			log.WithField("uri", cfg.FileServiceURI).Info("placement: CV binaries via platform files service")
+			log.WithField("uri", redact.URL(cfg.FileServiceURI)).Info("placement: CV binaries via platform files service")
 		} else if cfg.FileServiceURI != "" {
 			log.Warn("placement: FILE_SERVICE_URI set but files client unavailable ΓÇö using R2 archive")
 		} else {
@@ -550,7 +549,7 @@ func main() {
 		}
 		if platClients != nil && platClients.Profile != nil {
 			contactDir = profilecontacts.New(platClients.Profile)
-			log.WithField("uri", cfg.ProfileServiceURI).
+			log.WithField("uri", redact.URL(cfg.ProfileServiceURI)).
 				Info("profilecontacts: platform ProfileService enabled for CV contact sync")
 		} else if cfg.ProfileServiceURI != "" {
 			log.Warn("profilecontacts: PROFILE_SERVICE_URI set but client unavailable — CV contacts stay local only")
@@ -712,7 +711,7 @@ func main() {
 			Placement: placementSvc,
 			Profiles:  profileCV,
 		})
-		util.Log(ctx).WithField("uri", cfg.ChatAgentServiceURI).Info("me/chat: using platform chat-agent")
+		util.Log(ctx).WithField("uri", redact.URL(cfg.ChatAgentServiceURI)).Info("me/chat: using platform chat-agent")
 	} else {
 		util.Log(ctx).Error("me/chat: CHAT_AGENT_ENABLED and CHAT_AGENT_SERVICE_URI are required — no local fallback")
 		chatHandler = httpv1.MeChatAgentHandler(nil)
@@ -823,8 +822,8 @@ func main() {
 			CheckoutInternalToken: cfg.CheckoutInternalToken,
 			CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
 		})
-		log.WithField("payment_uri", cfg.BillingServiceURI).
-			WithField("checkout_uri", cfg.CheckoutServiceURI).
+		log.WithField("payment_uri", redact.URL(cfg.BillingServiceURI)).
+			WithField("checkout_uri", redact.URL(cfg.CheckoutServiceURI)).
 			WithField("checkout_token_set", strings.TrimSpace(cfg.CheckoutInternalToken) != "").
 			Info("billing: payment gateway enabled (hosted checkout preferred)")
 	} else {
@@ -837,7 +836,7 @@ func main() {
 				CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
 			})
 			billingEnabled = true
-			log.WithField("checkout_uri", cfg.CheckoutServiceURI).
+			log.WithField("checkout_uri", redact.URL(cfg.CheckoutServiceURI)).
 				WithField("checkout_token_set", strings.TrimSpace(cfg.CheckoutInternalToken) != "").
 				Info("billing: hosted checkout gateway enabled without payment client")
 		} else {

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/pitabwire/frame/v2/datastore"
@@ -20,8 +21,15 @@ import (
 // apps/matching against product Neon — not here.
 //
 // pool.Migrate AutoMigrates models before applying PostgreSQL-specific SQL.
+// It runs on Frame's migration pool (prepared statements off) because the
+// capability SQL files hold several statements each, which PostgreSQL
+// refuses to prepare (SQLSTATE 42601).
 func Migrate(ctx context.Context, dbManager datastore.Manager, migrationsDirPath string) error {
-	dbPool := dbManager.GetPool(ctx, datastore.DefaultPoolName)
+	dbPool := dbManager.GetPool(ctx, datastore.DefaultMigrationPoolName)
+	if dbPool == nil {
+		return errors.New("crawl migrate: migration pool is not initialised " +
+			"(process is not in setup/migrate mode; see pkg/setupmode)")
+	}
 	return migratePool(ctx, dbPool, migrationsDirPath)
 }
 

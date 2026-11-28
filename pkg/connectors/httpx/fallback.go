@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/pitabwire/util"
+
+	"github.com/stawi-opportunities/opportunities/pkg/redact"
 )
 
 // defaultBlockStatuses are the responses we treat as "the origin (or its
@@ -113,10 +116,10 @@ func cloneWithBody(req *http.Request, body []byte) *http.Request {
 func NewProxyDoer(proxyURL, caCertPEM string, timeout time.Duration) (doer HTTPDoer, insecure bool, err error) {
 	u, perr := url.Parse(proxyURL)
 	if perr != nil {
-		return nil, false, fmt.Errorf("parse unblocker proxy url: %w", perr)
+		return nil, false, fmt.Errorf("parse unblocker proxy url %s: %w", redact.URL(proxyURL), errors.Unwrap(perr))
 	}
 	if u.Host == "" {
-		return nil, false, fmt.Errorf("unblocker proxy url has no host: %q", proxyURL)
+		return nil, false, fmt.Errorf("unblocker proxy url has no host: %q", redact.URL(proxyURL))
 	}
 
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}

@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/pitabwire/frame/v2"
+	"github.com/pitabwire/frame/v2/config"
 )
 
 // LegacyMigrateEnv is the pre-Frame-setup variable that deploy manifests and
@@ -22,4 +23,18 @@ func ShouldMigrate(cfg any) bool {
 	}
 	v, err := strconv.ParseBool(os.Getenv(LegacyMigrateEnv))
 	return err == nil && v
+}
+
+// PromoteLegacyMigrate folds the legacy DO_DATABASE_MIGRATE flag into
+// Frame's own DO_MIGRATION flag. Call it before frame.WithDatastore: Frame
+// only opens the migration pool (prepared statements off, required for
+// multi-statement SQL files) when it sees DO_MIGRATION, argv migrate/setup
+// or DO_SETUP, and it does not know the legacy variable.
+func PromoteLegacyMigrate(cfg *config.ConfigurationDefault) {
+	if cfg == nil {
+		return
+	}
+	if v, err := strconv.ParseBool(os.Getenv(LegacyMigrateEnv)); err == nil && v {
+		cfg.DatabaseMigrate = true
+	}
 }
