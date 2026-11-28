@@ -445,9 +445,10 @@ func main() {
 	// RequireAdmin rejects every request (fail closed) instead of serving
 	// stop/pause/backfill to anyone.
 	adminHandler := httpmw.RequireAdmin(httpmw.AdminAuthConfig{
-		Authenticator:  authenticator,
-		SharedSecret:   cfg.AdminToken,
-		ServiceCallers: httpmw.ParseServiceCallers(cfg.AdminServiceCallers),
+		Authenticator:   authenticator,
+		SharedSecret:    cfg.AdminToken,
+		ServiceCallers:  httpmw.ParseServiceCallers(cfg.AdminServiceCallers),
+		ServiceAudience: cfg.GetResourceAudience(),
 	}, adminMux)
 	switch {
 	case authenticator == nil && cfg.AdminToken == "":

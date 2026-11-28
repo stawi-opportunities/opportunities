@@ -18,15 +18,18 @@ type AdminAuthConfig struct {
 	// SharedSecret accepts X-Admin-Token / Authorization: Bearer <secret>
 	// for machine callers (Trustage cron). Empty disables secret auth.
 	SharedSecret string
-	// ServiceCallers restricts which internal platform services may call
+	// ServiceCallers lists the internal platform services allowed to call
 	// admin routes with their own service token (Trustage steps declared
-	// with auth mode "service"). A verified JWT counts as a service caller
-	// when it carries the "internal" role and a service_name claim (the
-	// identity token hook sets service_name only for internal service
-	// accounts). Empty accepts any internal service whose token is valid
-	// for this app's audience; non-empty also requires service_name to be
-	// listed.
+	// with auth mode "service"), by the token's service_name claim. A token
+	// is accepted only when it carries the "internal" role, a listed
+	// service_name (the identity token hook sets service_name only for
+	// internal service accounts) and ServiceAudience. Empty allows no
+	// service callers (fail closed).
 	ServiceCallers []string
+	// ServiceAudience is this app's own resource audience
+	// (OAUTH2_RESOURCE_AUDIENCE). Service tokens must list it in aud. Empty
+	// allows no service callers.
+	ServiceAudience string
 	// AllowUnauthenticated is for unit tests only. Never set in production.
 	AllowUnauthenticated bool
 }
@@ -42,15 +45,15 @@ func ParseServiceCallers(raw string) []string {
 	return out
 }
 
-func isAllowedServiceCaller(claims *security.AuthenticationClaims, allowed []string) bool {
-	if claims == nil || !claims.IsInternalSystem() {
+func isAllowedServiceCaller(claims *security.AuthenticationClaims, allowed []string, audience string) bool {
+	if claims == nil || len(allowed) == 0 || strings.TrimSpace(audience) == "" || !claims.IsInternalSystem() {
 		return false
 	}
 	name := strings.TrimSpace(claims.GetServiceName())
-	if name == "" {
+	if name == "" || !slices.Contains(allowed, name) {
 		return false
 	}
-	return len(allowed) == 0 || slices.Contains(allowed, name)
+	return slices.Contains(claims.Audience, audience)
 }
 
 // RequireAdmin gates a handler on any of:
@@ -93,7 +96,7 @@ func RequireAdmin(cfg AdminAuthConfig, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if isAllowedServiceCaller(claims, cfg.ServiceCallers) {
+		if isAllowedServiceCaller(claims, cfg.ServiceCallers, cfg.ServiceAudience) {
 			next.ServeHTTP(w, r)
 			return
 		}

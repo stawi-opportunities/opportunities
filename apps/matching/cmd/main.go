@@ -491,9 +491,10 @@ func main() {
 	}
 	authMW := httpmw.NewCandidateAuth(authenticator)
 	adminAuth := httpmw.AdminAuthConfig{
-		Authenticator:  authenticator,
-		SharedSecret:   cfg.AdminSharedSecret,
-		ServiceCallers: httpmw.ParseServiceCallers(cfg.AdminServiceCallers),
+		Authenticator:   authenticator,
+		SharedSecret:    cfg.AdminSharedSecret,
+		ServiceCallers:  httpmw.ParseServiceCallers(cfg.AdminServiceCallers),
+		ServiceAudience: cfg.GetResourceAudience(),
 	}
 	if authenticator == nil && cfg.AdminSharedSecret == "" {
 		log.Warn("matching: /_admin/* has no authenticator and no ADMIN_SHARED_SECRET ΓÇö admin routes will reject all requests (fail closed)")

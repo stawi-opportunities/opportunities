@@ -86,9 +86,11 @@ func (f fakeAuthenticator) Authenticate(ctx context.Context, token string, _ ...
 	return cp.ClaimsToContext(ctx), nil
 }
 
-func serviceClaims(serviceName string, roles ...string) *security.AuthenticationClaims {
+const testAudience = "https://api.example.test/matching"
+
+func serviceClaims(serviceName string, audience []string, roles ...string) *security.AuthenticationClaims {
 	c := &security.AuthenticationClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: "profile-" + serviceName},
+		RegisteredClaims: jwt.RegisteredClaims{Subject: "profile-" + serviceName, Audience: audience},
 		ServiceName:      serviceName,
 	}
 	c.Roles = roles
@@ -97,36 +99,45 @@ func serviceClaims(serviceName string, roles ...string) *security.Authentication
 
 func TestRequireAdmin_ServiceCallers(t *testing.T) {
 	t.Parallel()
+	aud := []string{testAudience, "https://api.example.test/profile"}
 	auth := fakeAuthenticator{
-		"trustage-token":   serviceClaims("service_trustage", "internal"),
-		"files-token":      serviceClaims("service_files", "internal"),
-		"no-name-token":    serviceClaims("", "internal"),
-		"external-token":   serviceClaims("partner_bot", "external"),
-		"user-token":       serviceClaims("", "user"),
-		"admin-user-token": serviceClaims("", "admin"),
+		"trustage-token":     serviceClaims("trustage", aud, "internal"),
+		"trustage-other-aud": serviceClaims("trustage", []string{"https://api.example.test/files"}, "internal"),
+		"trustage-no-aud":    serviceClaims("trustage", nil, "internal"),
+		"files-token":        serviceClaims("service_files", aud, "internal"),
+		"no-name-token":      serviceClaims("", aud, "internal"),
+		"external-token":     serviceClaims("trustage", aud, "external"),
+		"user-token":         serviceClaims("", aud, "user"),
+		"admin-user-token":   serviceClaims("", aud, "admin"),
 	}
+	trustage := []string{"trustage"}
 	tests := []struct {
-		name    string
-		callers []string
-		token   string
-		want    int
+		name     string
+		callers  []string
+		audience string
+		token    string
+		want     int
 	}{
-		{name: "internal service, no allow-list", token: "trustage-token", want: http.StatusOK},
-		{name: "internal service in allow-list", callers: []string{"service_trustage"}, token: "trustage-token", want: http.StatusOK},
-		{name: "internal service not in allow-list", callers: []string{"service_trustage"}, token: "files-token", want: http.StatusForbidden},
-		{name: "internal role without service name is not a service", token: "no-name-token", want: http.StatusForbidden},
-		{name: "external service account", token: "external-token", want: http.StatusForbidden},
-		{name: "ordinary user", token: "user-token", want: http.StatusForbidden},
-		{name: "admin role still accepted", callers: []string{"service_trustage"}, token: "admin-user-token", want: http.StatusOK},
-		{name: "unverifiable token", token: "forged", want: http.StatusForbidden},
+		{name: "listed caller with this app's audience", callers: trustage, audience: testAudience, token: "trustage-token", want: http.StatusOK},
+		{name: "empty allow-list refuses every service token", audience: testAudience, token: "trustage-token", want: http.StatusForbidden},
+		{name: "other internal service refused", callers: trustage, audience: testAudience, token: "files-token", want: http.StatusForbidden},
+		{name: "token for another audience refused", callers: trustage, audience: testAudience, token: "trustage-other-aud", want: http.StatusForbidden},
+		{name: "token without audience refused", callers: trustage, audience: testAudience, token: "trustage-no-aud", want: http.StatusForbidden},
+		{name: "unset admin audience refuses service tokens", callers: trustage, token: "trustage-token", want: http.StatusForbidden},
+		{name: "internal role without service name refused", callers: []string{""}, audience: testAudience, token: "no-name-token", want: http.StatusForbidden},
+		{name: "external service account refused", callers: trustage, audience: testAudience, token: "external-token", want: http.StatusForbidden},
+		{name: "ordinary user refused", callers: trustage, audience: testAudience, token: "user-token", want: http.StatusForbidden},
+		{name: "admin role still accepted", callers: trustage, audience: testAudience, token: "admin-user-token", want: http.StatusOK},
+		{name: "unverifiable token refused", callers: trustage, audience: testAudience, token: "forged", want: http.StatusForbidden},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := httpmw.RequireAdmin(httpmw.AdminAuthConfig{
-				Authenticator:  auth,
-				SharedSecret:   "s3cret",
-				ServiceCallers: tc.callers,
+				Authenticator:   auth,
+				SharedSecret:    "s3cret",
+				ServiceCallers:  tc.callers,
+				ServiceAudience: tc.audience,
 			}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 			req := httptest.NewRequest(http.MethodPost, "/_admin/x", nil)
 			req.Header.Set("Authorization", "Bearer "+tc.token)

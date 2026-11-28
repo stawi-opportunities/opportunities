@@ -116,11 +116,16 @@ service token. Nothing secret is stored in Trustage. Requirements:
   `opportunities-crawler.<namespace>.svc`, and Trustage's OAuth2 client
   requests audiences that include the matching (`/matching`) and crawler
   (`/opportunities-crawler`) resource audiences.
+- Trustage v0.6.4 attaches its token only to steps that declare
+  `auth: {mode: service}` (rendering adds it to every step) **and** whose host
+  is in `TRUSTAGE_SERVICE_AUTH_HOSTS`; any other step fails with
+  `SERVICE_AUTH_HOST_NOT_ALLOWED`.
 - matching and crawler: OAuth2/JWT verification enabled. `/_admin/*` (matching)
-  and `/admin/*` (crawler) accept a verified token with the `internal` role and
-  a `service_name` claim. Set `ADMIN_SERVICE_CALLERS` to Trustage's
-  `service_name` to accept only Trustage; empty accepts any internal platform
-  service whose token carries the app's audience.
+  and `/admin/*` (crawler) accept a verified token only when it carries the
+  `internal` role, a `service_name` listed in `ADMIN_SERVICE_CALLERS` (default
+  `trustage`, the name of Trustage's tenancy service account), and the app's
+  own `OAUTH2_RESOURCE_AUDIENCE` in `aud`. An empty `ADMIN_SERVICE_CALLERS`
+  accepts no service tokens.
 
 `TRUSTAGE_WORKFLOW_AUTH=admin_token` (fallback). Each step sends
 `X-Admin-Token: <ADMIN_TOKEN>` (crawler env). Matching's `ADMIN_SHARED_SECRET`
