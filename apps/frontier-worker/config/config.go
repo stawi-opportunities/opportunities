@@ -15,7 +15,7 @@ type Config struct {
 
 	// OpportunityKindsDir is the on-disk fallback when R2-backed
 	// definitions aren't configured. Mirrors apps/crawler.
-	OpportunityKindsDir string `env:"OPPORTUNITY_KINDS_DIR" envDefault:"./definitions/opportunity-kinds"`
+	OpportunityKindsDir string `env:"OPPORTUNITY_KINDS_DIR" envDefault:"/etc/opportunity-kinds"`
 
 	// UserAgent for outbound HTTP. Mirrors crawler.
 	UserAgent string `env:"USER_AGENT" envDefault:"StawiBot/1.0 (+https://stawi.org)"`

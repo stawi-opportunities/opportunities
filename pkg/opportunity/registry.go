@@ -72,7 +72,7 @@ func (r *Registry) Replace(other *Registry) {
 func LoadFromDir(dir string) (*Registry, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("opportunity: read %s: %w", dir, err)
+		return nil, fmt.Errorf("opportunity: read kinds directory %s (set OPPORTUNITY_KINDS_DIR to the opportunity-kinds definitions; images ship them at /etc/opportunity-kinds): %w", dir, err)
 	}
 	reg := NewRegistry()
 	for _, e := range entries {
@@ -94,6 +94,9 @@ func LoadFromDir(dir string) (*Registry, error) {
 		if err := reg.register(s); err != nil {
 			return nil, fmt.Errorf("opportunity: %s: %w", path, err)
 		}
+	}
+	if len(reg.Known()) == 0 {
+		return nil, fmt.Errorf("opportunity: no kind definitions (*.yaml) in %s (set OPPORTUNITY_KINDS_DIR to the opportunity-kinds definitions)", dir)
 	}
 	return reg, nil
 }

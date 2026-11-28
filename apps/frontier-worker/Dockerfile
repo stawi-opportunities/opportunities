@@ -47,5 +47,7 @@ LABEL org.opencontainers.image.source=$REPOSITORY
 
 WORKDIR /
 COPY --from=builder /app/binary /frontier-worker
+# Opportunity kinds registry (OPPORTUNITY_KINDS_DIR default).
+COPY ./definitions/opportunity-kinds /etc/opportunity-kinds
 
 ENTRYPOINT ["/frontier-worker"]

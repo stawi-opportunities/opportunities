@@ -56,5 +56,8 @@ COPY --from=builder /app/definitions/trustage /workflows
 # Bundled stock extraction recipes (public API boards). LoadDefault()
 # probes /etc/stock-recipes when STOCK_RECIPES_DIR is unset.
 COPY --from=builder /app/definitions/stock-recipes /etc/stock-recipes
+# Opportunity kinds registry (OPPORTUNITY_KINDS_DIR default); loaded before
+# migrate and at runtime.
+COPY ./definitions/opportunity-kinds /etc/opportunity-kinds
 
 ENTRYPOINT ["/crawler"]

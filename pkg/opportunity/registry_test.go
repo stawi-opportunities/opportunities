@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
@@ -148,5 +149,29 @@ func TestRegistry_Replace_SwapsContents(t *testing.T) {
 	}
 	if _, ok := old.Lookup("old"); ok {
 		t.Fatal("after Replace, old kind still present")
+	}
+}
+
+func TestLoadFromDir_FailsClearlyWithoutKinds(t *testing.T) {
+	tests := []struct {
+		name string
+		dir  func(t *testing.T) string
+	}{
+		{name: "missing directory", dir: func(t *testing.T) string { return filepath.Join(t.TempDir(), "absent") }},
+		{name: "directory without kind YAMLs", dir: func(t *testing.T) string {
+			d := t.TempDir()
+			if err := os.WriteFile(filepath.Join(d, "README.md"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return d
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := LoadFromDir(tc.dir(t))
+			if err == nil || !strings.Contains(err.Error(), "OPPORTUNITY_KINDS_DIR") {
+				t.Fatalf("err = %v, want an error naming OPPORTUNITY_KINDS_DIR", err)
+			}
+		})
 	}
 }
