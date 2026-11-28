@@ -124,17 +124,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		}
 	}
 
-	var productDB *sql.DB
-	if pdb, err := openOptionalSQL(ctx, cfg.ProductDatabaseURL); err != nil {
-		log.WithError(err).Warn("ats: product DB open failed; projection-only publish")
-	} else {
-		productDB = pdb
+	if os.Getenv("ATS_PRODUCT_DATABASE_URL") != "" {
+		log.Warn("ats: ATS_PRODUCT_DATABASE_URL is ignored; the product catalog dual-write was removed (its SQL never matched the product schema)")
 	}
-
-	publisher := business.ProjectionPublisher{
-		Projections: projections,
-		ProductDB:   productDB,
-	}
+	publisher := business.ProjectionPublisher{Projections: projections}
 
 	notifyClient, err := setupNotificationClient(ctx, cfg)
 	if err != nil {

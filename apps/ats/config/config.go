@@ -30,9 +30,6 @@ type Config struct {
 	// When empty, matching uses the primary ATS datastore (no-op if tables absent).
 	MatchingDatabaseURL string `env:"ATS_MATCHING_DATABASE_URL" envDefault:""`
 
-	// ProductDatabaseURL optional dual-write target for public opportunities board.
-	ProductDatabaseURL string `env:"ATS_PRODUCT_DATABASE_URL" envDefault:""`
-
 	// OutboxPollIntervalSeconds between outbox drain cycles (default 15).
 	OutboxPollIntervalSeconds int `env:"ATS_OUTBOX_POLL_SECONDS" envDefault:"15"`
 

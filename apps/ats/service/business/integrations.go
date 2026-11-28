@@ -198,12 +198,12 @@ func keywordScore(tokens []string, doc string) float32 {
 	return 0.35 + 0.65*(hits/total)
 }
 
-// ProjectionPublisher persists published listings in ATS DB for board consumers.
-// When ProductDB is set and has opportunities-compatible insert, dual-writes.
+// ProjectionPublisher persists published listings in the ATS database for
+// board consumers. It does not write the product catalog: the former
+// dual-write SQL (id/location/source_ref columns) never matched the product
+// opportunities schema and only produced warnings.
 type ProjectionPublisher struct {
 	Projections repository.JobProjectionRepository
-	// ProductDB optional product catalog connection for dual-write.
-	ProductDB *sql.DB
 }
 
 func (p ProjectionPublisher) Publish(ctx context.Context, job *models.Job) (string, error) {
@@ -232,11 +232,6 @@ func (p ProjectionPublisher) Publish(ctx context.Context, job *models.Job) (stri
 	if err := p.Projections.UpsertPublished(ctx, proj); err != nil {
 		return "", err
 	}
-	if p.ProductDB != nil {
-		if err := dualWriteOpportunity(ctx, p.ProductDB, job, oppID); err != nil {
-			util.Log(ctx).WithError(err).Warn("ats: product dual-write failed; projection remains published in ATS")
-		}
-	}
 	return oppID, nil
 }
 
@@ -244,37 +239,7 @@ func (p ProjectionPublisher) Unpublish(ctx context.Context, job *models.Job) err
 	if job == nil || p.Projections == nil {
 		return nil
 	}
-	if err := p.Projections.MarkUnpublished(ctx, job.TenantID, job.PartitionID, job.ID); err != nil {
-		return err
-	}
-	if p.ProductDB != nil && job.OpportunityID != "" {
-		if err := dualUnpublishOpportunity(ctx, p.ProductDB, job.OpportunityID); err != nil {
-			util.Log(ctx).WithError(err).Warn("ats: product unpublish dual-write failed")
-		}
-	}
-	return nil
-}
-
-func dualWriteOpportunity(ctx context.Context, db *sql.DB, job *models.Job, oppID string) error {
-	// Best-effort insert into product opportunities if schema matches common columns.
-	// Safe no-op when table/columns differ.
-	_, err := db.ExecContext(ctx, `
-INSERT INTO opportunities (id, title, description, location, kind, status, source_ref, created_at, updated_at)
-VALUES ($1, $2, $3, $4, 'job', 'active', $5, NOW(), NOW())
-ON CONFLICT (id) DO UPDATE SET
-  title = EXCLUDED.title,
-  description = EXCLUDED.description,
-  location = EXCLUDED.location,
-  status = 'active',
-  updated_at = NOW()`,
-		oppID, job.Title, job.Description, job.Location, "ats:"+job.ID)
-	return err
-}
-
-func dualUnpublishOpportunity(ctx context.Context, db *sql.DB, oppID string) error {
-	_, err := db.ExecContext(ctx, `
-UPDATE opportunities SET status = 'closed', updated_at = NOW() WHERE id = $1`, oppID)
-	return err
+	return p.Projections.MarkUnpublished(ctx, job.TenantID, job.PartitionID, job.ID)
 }
 
 // LedgerBillingEmitter records a durable billing ref for results-based hire charges.
