@@ -10,6 +10,8 @@ import (
 
 	"github.com/ledongthuc/pdf"
 	"github.com/nguyenthenguyen/docx"
+
+	"github.com/stawi-opportunities/opportunities/pkg/contactdetail"
 )
 
 // CVFields holds the structured profile fields extracted from a CV.
@@ -231,11 +233,30 @@ func parseCVResponse(raw string) (*CVFields, error) {
 		raw = strings.TrimSuffix(raw, "```")
 		raw = strings.TrimSpace(raw)
 	}
-	var fields CVFields
-	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+	// Only output that is not a JSON object fails; field-level type drift
+	// is absorbed by the tolerant wire types (see cv_decode.go).
+	if !strings.HasPrefix(raw, "{") {
+		return nil, fmt.Errorf("cv: model output is not a JSON object")
+	}
+	var wire cvFieldsWire
+	if err := json.Unmarshal([]byte(raw), &wire); err != nil {
 		return nil, fmt.Errorf("cv: unmarshal cv fields: %w", err)
 	}
-	return &fields, nil
+	return wire.toFields(), nil
+}
+
+// maxYearsExperience bounds years_experience; larger values are a year
+// ("2021") or noise, not a career length.
+const maxYearsExperience = 70
+
+func filterStrings(xs []string, keep func(string) bool) []string {
+	out := xs[:0]
+	for _, x := range xs {
+		if keep(x) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // normalizeCVFields dedupes contact arrays and backfills primary email/phone.
@@ -251,8 +272,29 @@ func normalizeCVFields(f *CVFields) {
 	f.Location = strings.TrimSpace(f.Location)
 	f.Education = strings.TrimSpace(f.Education)
 
-	f.Emails = dedupeFold(append(f.Emails, f.Email), true)
-	f.Phones = dedupeFold(append(f.Phones, f.Phone), false)
+	f.Seniority = strings.TrimSpace(f.Seniority)
+	f.PrimaryIndustry = strings.TrimSpace(f.PrimaryIndustry)
+	f.SalaryMin = strings.TrimSpace(f.SalaryMin)
+	f.SalaryMax = strings.TrimSpace(f.SalaryMax)
+	f.Currency = strings.ToUpper(strings.TrimSpace(f.Currency))
+	f.RemotePreference = strings.ToLower(strings.TrimSpace(f.RemotePreference))
+	switch f.RemotePreference {
+	case "remote", "hybrid", "onsite":
+	default:
+		f.RemotePreference = ""
+	}
+	if f.YearsExperience < 0 || f.YearsExperience > maxYearsExperience {
+		f.YearsExperience = 0
+	}
+
+	if f.Email != "" && !contactdetail.IsEmail(f.Email) {
+		f.Email = ""
+	}
+	if f.Phone != "" && !contactdetail.IsPhone(f.Phone) {
+		f.Phone = ""
+	}
+	f.Emails = filterStrings(dedupeFold(append(f.Emails, f.Email), true), contactdetail.IsEmail)
+	f.Phones = filterStrings(dedupeFold(append(f.Phones, f.Phone), false), contactdetail.IsPhone)
 	if f.Email == "" && len(f.Emails) > 0 {
 		f.Email = f.Emails[0]
 	}

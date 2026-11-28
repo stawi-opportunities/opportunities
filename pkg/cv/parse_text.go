@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/stawi-opportunities/opportunities/pkg/contactdetail"
 )
 
 // ParsedContact holds contact details scraped from raw CV text without LLM.
@@ -57,9 +59,9 @@ func ParseContactFromText(text string) ParsedContact {
 			if strings.Contains(m, "@") {
 				continue
 			}
-			// Skip pure years / long numeric IDs without separators when too short span.
+			// Year ranges ("2021-2026") and dates match the loose pattern.
 			p := normalizePhone(m)
-			if p == "" {
+			if p == "" || !contactdetail.IsPhone(p) {
 				continue
 			}
 			out.Phones = appendUniqueFold(out.Phones, p)

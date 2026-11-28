@@ -23,6 +23,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/stawi-opportunities/opportunities/pkg/contactdetail"
 )
 
 // MaxContactsPerSync caps how many distinct CV details we CreateContact per call.
@@ -124,6 +126,14 @@ func (s *Service) EnsureDetails(
 		}
 		detail := strings.TrimSpace(raw)
 		if detail == "" {
+			continue
+		}
+		// Only emails and plausible phone numbers become contacts. CV
+		// timelines ("2021-2026"), dates and free text would otherwise be
+		// stored on the profile as MSISDN contacts.
+		if !contactdetail.IsEmail(detail) && !contactdetail.IsPhone(detail) {
+			log.WithField("detail_len", len(detail)).
+				Debug("profilecontacts: skipping detail that is neither email nor phone")
 			continue
 		}
 		key := detailKey(detail)

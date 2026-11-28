@@ -86,3 +86,16 @@ Something
 		t.Fatalf("certs=%v", certs)
 	}
 }
+
+func TestParseContactFromText_IgnoresYearRangesAndDates(t *testing.T) {
+	text := `John Otieno
+john@example.com
+Software Engineer, Acme 2021-2026
+Developer, Beta 2014 - 2018
+Graduated 2013-11-30
+`
+	got := ParseContactFromText(text)
+	if len(got.Phones) != 0 || got.Phone != "" {
+		t.Fatalf("phones = %q (primary %q), want none: year ranges and dates are not phone numbers", got.Phones, got.Phone)
+	}
+}
