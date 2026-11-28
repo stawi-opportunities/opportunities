@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -178,8 +179,18 @@ func parseSalaryClamped(s string) int {
 	lower = strings.ReplaceAll(lower, ",", "")
 	lower = strings.TrimSpace(lower)
 	n, err := strconv.ParseFloat(lower, 64)
-	if err != nil || n < 0 {
+	if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
 		return 0
 	}
-	return int(n * float64(mult))
+	// Clamp before converting: int(1e30) is undefined and wraps to a
+	// negative or garbage salary.
+	if v := n * float64(mult); v < maxSalary {
+		return int(v)
+	}
+	return maxSalary
 }
+
+// maxSalary caps a parsed CV salary. It is far above any real annual figure
+// in any currency the product handles, and keeps the int (and the real
+// column it ends up in) well-defined.
+const maxSalary = 2_000_000_000

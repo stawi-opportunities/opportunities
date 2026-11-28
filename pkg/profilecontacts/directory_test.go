@@ -178,3 +178,46 @@ func TestNilDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// CV text yields year ranges and dates that a loose pattern reads as phone
+// numbers; they must never be created as MSISDN contacts.
+func TestEnsureDetails_SkipsDetailsThatAreNotEmailsOrPhones(t *testing.T) {
+	f := &fakeProfile{byDetail: map[string]*profilev1.ContactObject{}, byID: map[string]*profilev1.ContactObject{}}
+	dir := &Service{Client: f}
+
+	refs, err := dir.EnsureDetails(context.Background(), []string{
+		"2021-2026", "2014 - 2018", "2021-05-01", "Nairobi, Kenya",
+		"jane@example.com", "+254 712 345 678",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range refs {
+		got = append(got, r.Detail)
+	}
+	if len(got) != 2 || got[0] != "jane@example.com" || got[1] != "+254 712 345 678" {
+		t.Fatalf("synced details = %q, want only the email and the phone", got)
+	}
+	if f.creates != 2 {
+		t.Fatalf("CreateContact calls = %d, want 2", f.creates)
+	}
+}
+
+// Phone extensions are dropped before CreateContact; the MSISDN must be
+// the number itself.
+func TestEnsureDetails_StripsPhoneExtension(t *testing.T) {
+	f := &fakeProfile{byDetail: map[string]*profilev1.ContactObject{}, byID: map[string]*profilev1.ContactObject{}}
+	dir := &Service{Client: f}
+
+	refs, err := dir.EnsureDetails(context.Background(), []string{"+254 712 345 678 ext 12", "+254 712 345 678"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 1 || refs[0].Detail != "+254 712 345 678" {
+		t.Fatalf("refs = %+v, want one contact +254 712 345 678", refs)
+	}
+	if f.creates != 1 {
+		t.Fatalf("CreateContact calls = %d, want 1 (extension variant is the same number)", f.creates)
+	}
+}

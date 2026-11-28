@@ -23,6 +23,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/stawi-opportunities/opportunities/pkg/contactdetail"
 )
 
 // MaxContactsPerSync caps how many distinct CV details we CreateContact per call.
@@ -126,6 +128,20 @@ func (s *Service) EnsureDetails(
 		if detail == "" {
 			continue
 		}
+		// Only emails and plausible phone numbers become contacts. CV
+		// timelines ("2021-2026"), dates and free text would otherwise be
+		// stored on the profile as MSISDN contacts.
+		kind := "email"
+		if !contactdetail.IsEmail(detail) {
+			phone, ok := contactdetail.Phone(detail)
+			if !ok {
+				log.WithField("detail_len", len(detail)).
+					Debug("profilecontacts: skipping detail that is neither email nor phone")
+				continue
+			}
+			// Extensions are dropped: the contact is the number itself.
+			detail, kind = phone, "phone"
+		}
 		key := detailKey(detail)
 		if _, ok := seenDetail[key]; ok {
 			continue
@@ -138,7 +154,8 @@ func (s *Service) EnsureDetails(
 		}
 		resp, cErr := s.Client.CreateContact(ctx, connect.NewRequest(req))
 		if cErr != nil {
-			log.WithError(cErr).WithField("contact", detail).
+			// The detail is personal data; log only its kind.
+			log.WithError(cErr).WithField("contact_kind", kind).
 				Warn("profilecontacts: CreateContact failed")
 			if firstErr == nil {
 				firstErr = cErr

@@ -138,7 +138,7 @@ WHERE status = 'active'
   AND embedding IS NOT NULL
   AND first_seen_at > $2
   AND ( NOT $3::bool OR cardinality($4::text[]) = 0 OR kind = ANY($4) )
-  AND ( NOT $5::bool OR cardinality($6::text[]) = 0 OR country IS NULL OR country = ANY($6) )
+  AND ( NOT $5::bool OR cardinality($6::text[]) = 0 OR 'remote' = ANY($6) OR COALESCE(country, '') = '' OR country = ANY($6) )
   AND ( $7::float8 <= 0 OR (embedding <=> $1::vector) <= $7::float8 )
 ORDER BY embedding <=> $1::vector
 LIMIT $8
@@ -165,8 +165,8 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 
 	rows, err := k.db.QueryContext(ctx, reverseKNNSQL,
 		vectorLiteral(p.CandidateEmbedding), p.Since,
-		hardKinds, pq.Array(p.Kinds),
-		hardCountries, pq.Array(p.Countries),
+		hardKinds, pq.Array(textArray(p.Kinds)),
+		hardCountries, pq.Array(textArray(p.Countries)),
 		p.MaxDistance, limit)
 	if err != nil {
 		return nil, fmt.Errorf("matching: reverse knn: %w", err)

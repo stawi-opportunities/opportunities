@@ -575,10 +575,14 @@ func main() {
 		Files:        cvFiles,
 		Profiles:     profileCV,
 		Embedder:     placementEmbedder,
-		Index:        matchIndexStore,
 		Svc:          svc,
 		EmbedQueue:   cfg.CandidateEmbeddingQueueName,
 		ModelVersion: cfg.EmbeddingModel,
+	}
+	if matchIndexStore != nil {
+		// Assign only a real store: a nil *IndexStore in the interface
+		// field would pass placement's nil checks and panic on use.
+		placementSvc.Index = matchIndexStore
 	}
 
 	uploadDeps := httpv1.UploadDeps{
