@@ -54,6 +54,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
+	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 	"github.com/stawi-opportunities/opportunities/pkg/services"
@@ -340,10 +341,10 @@ func main() {
 		improvePub := queuePublisherURL(cfg.CVImproveQueueURL, cfg.CVImprovePublishURL, cfg.GCPProject)
 		embedPub := queuePublisherURL(cfg.CVEmbedQueueURL, cfg.CVEmbedPublishURL, cfg.GCPProject)
 		svc.Init(ctx,
-			frame.WithRegisterPublisher(eventsv1.SubjectCVExtract, extractPub),
-			frame.WithRegisterPublisher(eventsv1.SubjectCVImprove, improvePub),
-			frame.WithRegisterPublisher(eventsv1.SubjectCVEmbed, embedPub),
-			frame.WithRegisterPublisher(cfg.CandidateEmbeddingQueueName, cfg.CandidateEmbeddingQueueURI),
+			queueurl.RegisterPublisher(eventsv1.SubjectCVExtract, extractPub),
+			queueurl.RegisterPublisher(eventsv1.SubjectCVImprove, improvePub),
+			queueurl.RegisterPublisher(eventsv1.SubjectCVEmbed, embedPub),
+			queueurl.RegisterPublisher(cfg.CandidateEmbeddingQueueName, cfg.CandidateEmbeddingQueueURI),
 			frame.WithRegisterSubscriber(eventsv1.SubjectCVExtract, cfg.CVExtractQueueURL, extractH),
 			frame.WithRegisterSubscriber(eventsv1.SubjectCVImprove, cfg.CVImproveQueueURL, improveH),
 			frame.WithRegisterSubscriber(eventsv1.SubjectCVEmbed, cfg.CVEmbedQueueURL, embedH),
@@ -359,8 +360,8 @@ func main() {
 		// later replay) - explicitly degraded mode.
 		extractPub := queuePublisherURL(cfg.CVExtractQueueURL, cfg.CVExtractPublishURL, cfg.GCPProject)
 		svc.Init(ctx,
-			frame.WithRegisterPublisher(eventsv1.SubjectCVExtract, extractPub),
-			frame.WithRegisterPublisher(cfg.CandidateEmbeddingQueueName, cfg.CandidateEmbeddingQueueURI),
+			queueurl.RegisterPublisher(eventsv1.SubjectCVExtract, extractPub),
+			queueurl.RegisterPublisher(cfg.CandidateEmbeddingQueueName, cfg.CandidateEmbeddingQueueURI),
 			frame.WithRegisterEvents(prefMatchH),
 		)
 		log.Warn("candidates: no extractor configured - cv-extract/improve/embed subscribers disabled; uploads will archive + enqueue but not enrich")
@@ -413,6 +414,7 @@ func main() {
 			}
 		}
 
+		svc.Init(ctx, deadLetterPublisherOption(&cfg))
 		dlqPub := &queuePublisherAdapter{svc: svc}
 		dlq := matchingv1.NewDLQGuard(dlqPub, eventsv1.SubjectMatchingDeadletter, cfg.MatchingDLQThreshold)
 
@@ -1097,6 +1099,13 @@ func main() {
 // It publishes raw bytes directly onto the named queue subject so the DLQGuard
 // can drop poisoned messages without re-encoding them.
 type queuePublisherAdapter struct{ svc *frame.Service }
+
+// deadLetterPublisherOption registers the publisher the DLQ guard writes to.
+// The queue manager resolves SubjectMatchingDeadletter as a publisher name,
+// so it must be registered or every dead-letter publish fails.
+func deadLetterPublisherOption(cfg *candidatesconfig.CandidatesConfig) frame.Option {
+	return queueurl.RegisterPublisher(eventsv1.SubjectMatchingDeadletter, cfg.MatchingDeadletterQueueURL)
+}
 
 func (a *queuePublisherAdapter) Publish(ctx context.Context, subject string, payload []byte) error {
 	return a.svc.QueueManager().Publish(ctx, subject, payload)

@@ -147,7 +147,11 @@ type CandidatesConfig struct {
 	MatchingInvokeLimitManaged int  `env:"MATCHING_INVOKE_LIMIT_MANAGED" envDefault:"100"`
 	MatchingRerankerEnabled    bool `env:"MATCHING_RERANKER_ENABLED"         envDefault:"false"`
 	MatchingDLQThreshold       int  `env:"MATCHING_DLQ_THRESHOLD"            envDefault:"5"`
-	MatchingDebounceTTLSeconds int  `env:"MATCHING_DEBOUNCE_TTL_SECONDS"     envDefault:"60"`
+	// MatchingDeadletterQueueURL is the publisher for messages the DLQ guard
+	// drops after MATCHING_DLQ_THRESHOLD attempts. With NATS, include the
+	// stream_* parameters so the stream is created at startup.
+	MatchingDeadletterQueueURL string `env:"MATCHING_DEADLETTER_QUEUE_URL" envDefault:"mem://svc.opportunities.matching.deadletter"`
+	MatchingDebounceTTLSeconds int    `env:"MATCHING_DEBOUNCE_TTL_SECONDS"     envDefault:"60"`
 	// PooledReranker bounds: a cloud cross-encoder over RERANK_TOP_K docs
 	// takes seconds, so the per-call timeout must be generous (the old
 	// hardcoded 1s timed out → reranker silently fell back to bi-encoder).

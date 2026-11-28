@@ -33,6 +33,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 )
 
 func main() {
@@ -111,14 +112,14 @@ func main() {
 		embedH := workersvc.NewEmbedHandler(store, ex)
 		processor.WithEmbedPublisher(workersvc.NewFrameEmbedPublisher(svc, eventsv1.SubjectWorkerEmbed))
 		initOpts = append(initOpts,
-			frame.WithRegisterPublisher(eventsv1.SubjectWorkerEmbed, embedURL),
+			queueurl.RegisterPublisher(eventsv1.SubjectWorkerEmbed, embedURL),
 			frame.WithRegisterSubscriber(eventsv1.SubjectWorkerEmbed, embedSubURL, embedH),
 		)
 		if fanOutURL != "" {
 			// Path A: after embed, publish to matching so new jobs fan out live.
 			embedH.WithFanOutPublisher(workersvc.NewFrameFanOutPublisher(svc, eventsv1.SubjectOpportunityFanOut))
 			initOpts = append(initOpts,
-				frame.WithRegisterPublisher(eventsv1.SubjectOpportunityFanOut, fanOutURL),
+				queueurl.RegisterPublisher(eventsv1.SubjectOpportunityFanOut, fanOutURL),
 			)
 			util.Log(ctx).WithField("queue", eventsv1.SubjectOpportunityFanOut).
 				Info("worker: opportunity fan-out publish enabled")
