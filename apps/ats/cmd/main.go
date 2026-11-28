@@ -25,6 +25,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
+	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 )
 
@@ -214,7 +215,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		return nil, err
 	}
 	log.Info("ats: Connect API mounted (ats.v1.AtsService, namespace service_ats)")
-	return []frame.Option{frame.WithHTTPHandler(handlers.CORSMiddleware(mux))}, nil
+	return []frame.Option{frame.WithHTTPHandler(httpmw.CORS(httpmw.ParseOrigins(cfg.CORSAllowedOrigins), mux))}, nil
 }
 
 func setupCalendarClient(

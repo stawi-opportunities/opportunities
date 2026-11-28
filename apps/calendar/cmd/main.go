@@ -18,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/handlers"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 )
 
@@ -165,5 +166,5 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *calconfig.Config)
 		return nil, err
 	}
 	log.Info("calendar: Connect API mounted (calendar.v1.CalendarService)")
-	return []frame.Option{frame.WithHTTPHandler(handlers.CORSMiddleware(mux))}, nil
+	return []frame.Option{frame.WithHTTPHandler(httpmw.CORS(httpmw.ParseOrigins(cfg.CORSAllowedOrigins), mux))}, nil
 }

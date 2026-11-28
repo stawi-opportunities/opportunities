@@ -23,6 +23,12 @@ type Config struct {
 	// MessageTemplateInterviewScheduled is the notification template name.
 	MessageTemplateInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
 
+	// CORSAllowedOrigins is the comma-separated list of browser origins
+	// allowed to call this API with credentials: exact origins
+	// ("https://opportunities.stawi.org") or wildcard subdomains
+	// ("https://*.stawi.org"). Empty sets no CORS headers (the edge owns CORS).
+	CORSAllowedOrigins string `env:"CORS_ALLOWED_ORIGINS" envDefault:""`
+
 	// PublicSiteURL is used for deep links in interview emails.
 	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://opportunities.stawi.org"`
 
