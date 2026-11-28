@@ -174,7 +174,15 @@ func main() {
 	infKey := firstCSVToken(cfg.InferenceAPIKey)
 	infBase, infModel, infKey := extraction.ResolveInference(
 		cfg.InferenceProvider, cfg.InferenceBaseURL, cfg.InferenceModel, infKey)
-	if infBase != "" && infKey != "" {
+	// A custom provider (the in-cluster AI gateway) needs no key; only
+	// hosted providers do. A disabled backend is logged loudly: without it
+	// CV extraction, improvement and embedding never run.
+	inferenceOK, inferenceWhy := extraction.InferenceReady(cfg.InferenceProvider, infBase, infKey)
+	if !inferenceOK {
+		log.WithField("reason", inferenceWhy).
+			Error("candidates: AI inference disabled - CV extraction, improvement and embedding will not run")
+	}
+	if inferenceOK {
 		embBase, embModel, embKey := extraction.ResolveEmbedding(
 			cfg.EmbeddingProvider, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingAPIKey)
 		extractor = extraction.New(extraction.Config{

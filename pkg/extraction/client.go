@@ -587,3 +587,21 @@ func (e *Extractor) outputTokensFor(prompt string) (int64, error) {
 	}
 	return min(limit, remaining), nil
 }
+
+// InferenceReady reports whether a resolved chat backend (see
+// ResolveInference) can be used, and why not. A custom (or unset) provider
+// needs only a base URL: self-hosted gateways such as the in-cluster AI
+// gateway or Ollama take no API key. Hosted providers (nvidia, google)
+// reject keyless requests, so they also need a key.
+func InferenceReady(provider, baseURL, apiKey string) (bool, string) {
+	if strings.TrimSpace(baseURL) == "" {
+		return false, "INFERENCE_BASE_URL is empty"
+	}
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case ProviderNVIDIA, "nim", "build.nvidia", ProviderGoogle, "gemini", "google-ai":
+		if strings.TrimSpace(apiKey) == "" {
+			return false, "INFERENCE_PROVIDER " + provider + " requires INFERENCE_API_KEY"
+		}
+	}
+	return true, ""
+}
