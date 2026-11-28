@@ -18,8 +18,12 @@ import (
 //	INFERENCE_MODEL=meta/llama-3.1-8b-instruct
 //	INFERENCE_API_KEY from Vault nvidia_api_key
 type HowToApplyBackfillDeps struct {
-	DB     *sql.DB
-	Peeler howtoapply.Peeler
+	// DB holds the opportunities table (the product database; see
+	// howtoapply.ResolveTargetDB). Nil when unavailable.
+	DB *sql.DB
+	// Unavailable explains why DB is nil; it is returned with 503.
+	Unavailable string
+	Peeler      howtoapply.Peeler
 	// Limit is the default max rows per tick when the request omits limit.
 	Limit int
 }
@@ -36,7 +40,13 @@ func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 		ctx := r.Context()
 		log := util.Log(ctx)
 		if deps.DB == nil {
-			http.Error(w, `{"error":"database not configured"}`, http.StatusBadGateway)
+			reason := deps.Unavailable
+			if reason == "" {
+				reason = "database not configured"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": reason})
 			return
 		}
 		if deps.Peeler == nil {

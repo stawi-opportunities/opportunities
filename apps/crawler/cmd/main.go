@@ -13,6 +13,7 @@ import (
 
 	"github.com/pitabwire/frame/v2"
 	"github.com/pitabwire/frame/v2/datastore"
+	"github.com/pitabwire/frame/v2/datastore/pool"
 	"github.com/pitabwire/frame/v2/events"
 	"github.com/pitabwire/frame/v2/security"
 	"github.com/pitabwire/util"
@@ -28,6 +29,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/geocode"
+	"github.com/stawi-opportunities/opportunities/pkg/howtoapply"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
@@ -60,6 +62,9 @@ func main() {
 	opts := []frame.Option{
 		frame.WithConfig(&cfg),
 		frame.WithDatastore(),
+	}
+	if dsn := strings.TrimSpace(cfg.ProductDatabaseURL); dsn != "" {
+		opts = append(opts, frame.WithDatastoreConnectionWithName(productPoolName, dsn, false))
 	}
 
 	// Create the Frame service.
@@ -713,17 +718,22 @@ func main() {
 
 	// Admin: peel how_to_apply via NVIDIA Build (same INFERENCE_* as recipes).
 	// Trustage: definitions/trustage/how-to-apply-backfill.json every 15m.
-	var howToApplySQL *sql.DB
-	if gdb := dbFn(ctx, false); gdb != nil {
-		if sdb, err := gdb.DB(); err == nil {
-			howToApplySQL = sdb
-		}
+	// The opportunities table lives in the product database, not the crawl
+	// database, in the split deployment (PRODUCT_DATABASE_URL).
+	howToApplySQL, howToApplyErr := howtoapply.ResolveTargetDB(ctx,
+		sqlDBFromPool(ctx, svc.DatastoreManager().GetPool(ctx, productPoolName)),
+		sqlDBFromPool(ctx, pool))
+	howToApplyUnavailable := ""
+	if howToApplyErr != nil {
+		howToApplyUnavailable = howToApplyErr.Error()
+		log.WithError(howToApplyErr).Warn("how-to-apply backfill disabled")
 	}
 	adminMux.HandleFunc("POST /admin/how-to-apply/backfill",
 		service.HowToApplyBackfillHandler(service.HowToApplyBackfillDeps{
-			DB:     howToApplySQL,
-			Peeler: extractor,
-			Limit:  cfg.HowToApplyBackfillLimit,
+			DB:          howToApplySQL,
+			Unavailable: howToApplyUnavailable,
+			Peeler:      extractor,
+			Limit:       cfg.HowToApplyBackfillLimit,
 		}))
 
 	// Admin: authoritative PostgreSQL ingestion pressure.
@@ -845,4 +855,23 @@ func renderTrustageWorkflows(ctx context.Context, cfg *crawlerconfig.CrawlerConf
 	util.Log(ctx).WithField("definitions", n).WithField("namespace", ns).
 		WithField("auth", auth.Mode()).Info("trustage workflow definitions rendered")
 	return dir, nil
+}
+
+// productPoolName is the Frame datastore pool for PRODUCT_DATABASE_URL.
+const productPoolName = "product"
+
+// sqlDBFromPool unwraps a Frame pool to *sql.DB, or nil.
+func sqlDBFromPool(ctx context.Context, p pool.Pool) *sql.DB {
+	if p == nil {
+		return nil
+	}
+	gdb := p.DB(ctx, false)
+	if gdb == nil {
+		return nil
+	}
+	sdb, err := gdb.DB()
+	if err != nil {
+		return nil
+	}
+	return sdb
 }

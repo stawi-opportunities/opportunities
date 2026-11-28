@@ -137,6 +137,12 @@ type CrawlerConfig struct {
 
 	// Trustage workflow loader — syncs definitions baked into the image
 	// at /workflows into Trustage during the migration Job.
+	// ProductDatabaseURL is the product (matching) database that holds the
+	// opportunities table, used by POST /admin/how-to-apply/backfill. Use the
+	// direct (non-pooler) DSN. Empty uses DATABASE_URL only when it holds
+	// opportunities (single-database dev setups).
+	ProductDatabaseURL string `env:"PRODUCT_DATABASE_URL" envDefault:""`
+
 	TrustageURL          string `env:"TRUSTAGE_URL" envDefault:""`
 	TrustageWorkflowsDir string `env:"TRUSTAGE_WORKFLOWS_DIR" envDefault:"/workflows"`
 	// WorkflowNamespace replaces ${NAMESPACE} in the workflow definitions
