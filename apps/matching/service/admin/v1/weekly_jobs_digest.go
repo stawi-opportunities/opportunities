@@ -58,11 +58,13 @@ type WeeklyStatsLister interface {
 
 // WeeklyJobsDigestDeps bundles collaborators.
 type WeeklyJobsDigestDeps struct {
-	Svc      *frame.Service
-	Lister   UnpaidCandidateLister
-	Jobs     NewJobsLister
-	Stats    WeeklyStatsLister
-	PlansURL string // e.g. "https://jobs.stawi.org/pricing/"
+	Svc    *frame.Service
+	Lister UnpaidCandidateLister
+	Jobs   NewJobsLister
+	Stats  WeeklyStatsLister
+	// PlansURL is the pricing page linked from the digest. Empty derives
+	// <PublicSiteURL>/pricing/ (see ResolvePlansURL).
+	PlansURL string
 	// Window is the look-back for "new jobs this week". Defaults to
 	// 7 * 24h.
 	Window time.Duration
@@ -108,10 +110,7 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 	if jobLimit <= 0 {
 		jobLimit = 10
 	}
-	plansURL := deps.PlansURL
-	if plansURL == "" {
-		plansURL = "https://jobs.stawi.org/pricing/"
-	}
+	plansURL := ResolvePlansURL(deps.PlansURL, deps.PublicSiteURL)
 	loc := deps.Location
 	if loc == nil {
 		loc = time.UTC
@@ -361,4 +360,19 @@ func inferKinds(r *domain.CandidateProfile) []string {
 		return nil
 	}
 	return kinds
+}
+
+// defaultPlansURL is used only when neither PLANS_URL nor PUBLIC_SITE_URL is set.
+const defaultPlansURL = "https://opportunities.stawi.org/pricing/"
+
+// ResolvePlansURL returns plansURL when set, else <publicSiteURL>/pricing/,
+// else the opportunities site's pricing page.
+func ResolvePlansURL(plansURL, publicSiteURL string) string {
+	if p := strings.TrimSpace(plansURL); p != "" {
+		return p
+	}
+	if site := strings.TrimRight(strings.TrimSpace(publicSiteURL), "/"); site != "" {
+		return site + "/pricing/"
+	}
+	return defaultPlansURL
 }

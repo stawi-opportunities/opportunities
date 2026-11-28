@@ -96,8 +96,8 @@ type CandidatesConfig struct {
 
 	// PlansURL is embedded into the weekly-jobs-digest event so the
 	// notification service's email template doesn't have to assume the
-	// host. Defaults to production; preview deploys override via env.
-	PlansURL string `env:"PLANS_URL" envDefault:"https://jobs.stawi.org/pricing/"`
+	// host. Empty derives <PUBLIC_SITE_URL>/pricing/.
+	PlansURL string `env:"PLANS_URL" envDefault:""`
 
 	// Digest schedule (who receives summaries on each Trustage fire).
 	// Trustage cron_expr in definitions/trustage/*-digest.json is the
