@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/pitabwire/frame/v2"
-	fconfig "github.com/pitabwire/frame/v2/config"
 	"github.com/pitabwire/frame/v2/datastore"
 	"github.com/pitabwire/frame/v2/events"
 	"github.com/pitabwire/frame/v2/security"
@@ -30,6 +29,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
+	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
@@ -48,9 +48,9 @@ func main() {
 	// to the same log stream as the rest of the service, then exits
 	// with Fatal semantics. A panic on startup works but produces a
 	// goroutine trace in an otherwise-clean log view.
-	cfg, err := fconfig.FromEnv[crawlerconfig.CrawlerConfig]()
+	cfg, err := oidcboot.Load[crawlerconfig.CrawlerConfig](ctx)
 	if err != nil {
-		util.Log(ctx).WithError(err).Fatal("crawler: config parse failed")
+		util.Log(ctx).WithError(err).Fatal("crawler: config or OIDC discovery load failed")
 	}
 
 	// Build Frame options.

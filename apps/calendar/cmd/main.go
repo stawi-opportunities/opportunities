@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/config"
 	"github.com/pitabwire/frame/v2/datastore"
 	"github.com/pitabwire/frame/v2/security"
 	"github.com/pitabwire/frame/v2/setup"
@@ -19,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/handlers"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 )
 
 func main() {
@@ -26,11 +26,11 @@ func main() {
 	ctx := context.Background()
 	log := util.Log(ctx)
 
-	cfg, err := config.FromEnv[calconfig.Config]()
+	cfg, err := oidcboot.Load[calconfig.Config](ctx)
 	if err != nil {
 		// Never fall back to a zero Config: it drops envDefault values such as
 		// AUTH_REQUIRE_JWT=true and would silently enable header auth.
-		log.WithError(err).Fatal("calendar: invalid configuration")
+		log.WithError(err).Fatal("calendar: invalid configuration or OIDC discovery failed")
 	}
 	if cfg.Name() == "" {
 		cfg.ServiceName = serviceName

@@ -29,6 +29,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
@@ -89,9 +90,9 @@ type flagsAdmin struct {
 func registerFlagsAdmin(ctx context.Context, mux *http.ServeMux, jm JobsBackend) {
 	log := util.Log(ctx)
 
-	fc, err := fconfig.FromEnv[fconfig.ConfigurationDefault]()
+	fc, err := oidcboot.Load[fconfig.ConfigurationDefault](ctx)
 	if err != nil {
-		log.WithError(err).Warn("flags admin: frame config parse failed; flag endpoints disabled")
+		log.WithError(err).Warn("flags admin: frame config or OIDC discovery load failed; flag endpoints disabled")
 		return
 	}
 

@@ -49,6 +49,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
+	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
@@ -134,9 +135,9 @@ func (a *sourcesAdmin) notifyScheduling(ctx context.Context, sourceID string) {
 func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfig, reg *opportunity.Registry, loader *definitions.R2Loader, emitScheduling schedulingEmitFn, dispatchCrawl crawlDispatchFn, generateRecipe recipeGenerateFn) {
 	log := util.Log(ctx)
 
-	fc, err := fconfig.FromEnv[fconfig.ConfigurationDefault]()
+	fc, err := oidcboot.Load[fconfig.ConfigurationDefault](ctx)
 	if err != nil {
-		log.WithError(err).Warn("source admin: frame config parse failed; admin endpoints disabled")
+		log.WithError(err).Warn("source admin: frame config or OIDC discovery load failed; admin endpoints disabled")
 		return
 	}
 

@@ -19,7 +19,6 @@ import (
 	"github.com/antinvestor/common/v2/servicecatalog"
 	"github.com/pitabwire/frame/v2"
 	frameclient "github.com/pitabwire/frame/v2/client"
-	fconfig "github.com/pitabwire/frame/v2/config"
 	"github.com/pitabwire/frame/v2/datastore"
 	"github.com/pitabwire/frame/v2/security"
 	"github.com/pitabwire/util"
@@ -51,6 +50,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
@@ -64,9 +64,9 @@ import (
 func main() {
 	ctx := context.Background()
 
-	cfg, err := fconfig.FromEnv[candidatesconfig.CandidatesConfig]()
+	cfg, err := oidcboot.Load[candidatesconfig.CandidatesConfig](ctx)
 	if err != nil {
-		util.Log(ctx).WithError(err).Fatal("candidates: config parse failed")
+		util.Log(ctx).WithError(err).Fatal("candidates: config or OIDC discovery load failed")
 	}
 
 	opts := []frame.Option{
