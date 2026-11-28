@@ -215,7 +215,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		return nil, err
 	}
 	log.Info("ats: Connect API mounted (ats.v1.AtsService, namespace service_ats)")
-	return []frame.Option{frame.WithHTTPHandler(httpmw.CORS(httpmw.ParseOrigins(cfg.CORSAllowedOrigins), mux))}, nil
+	origins, err := httpmw.ParseOrigins(cfg.CORSAllowedOrigins)
+	if err != nil {
+		return nil, err
+	}
+	return []frame.Option{frame.WithHTTPHandler(httpmw.CORS(origins, mux))}, nil
 }
 
 func setupCalendarClient(

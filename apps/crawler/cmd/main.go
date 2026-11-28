@@ -57,6 +57,9 @@ func main() {
 	if err != nil {
 		util.Log(ctx).WithError(err).Fatal("crawler: config or OIDC discovery load failed")
 	}
+	if err := httpmw.ValidateSharedSecret("ADMIN_TOKEN", cfg.AdminToken); err != nil {
+		util.Log(ctx).WithError(err).Fatal("crawler: invalid admin token")
+	}
 
 	// Build Frame options.
 	opts := []frame.Option{
@@ -135,6 +138,9 @@ func main() {
 				log.WithError(cliErr).Warn("trustage workflow client init failed; continuing after DB migrate")
 			} else if syncErr := workflows.SyncFromDir(ctx, trustageCli, renderedDir); syncErr != nil {
 				log.WithError(syncErr).Warn("trustage workflow sync failed; continuing after DB migrate")
+			}
+			if rmErr := os.RemoveAll(renderedDir); rmErr != nil {
+				log.WithError(rmErr).Warn("could not remove rendered workflow definitions")
 			}
 		}
 		log.Info("migration complete")
@@ -852,6 +858,7 @@ func renderTrustageWorkflows(ctx context.Context, cfg *crawlerconfig.CrawlerConf
 	}
 	n, err := trustagedefs.RenderDir(cfg.TrustageWorkflowsDir, dir, trustagedefs.Vars{Namespace: ns}, auth)
 	if err != nil {
+		_ = os.RemoveAll(dir)
 		return "", err
 	}
 	util.Log(ctx).WithField("definitions", n).WithField("namespace", ns).

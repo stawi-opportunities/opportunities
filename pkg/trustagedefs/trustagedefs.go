@@ -32,6 +32,8 @@ import (
 	"strings"
 
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
 // Step auth modes (TRUSTAGE_WORKFLOW_AUTH).
@@ -65,10 +67,14 @@ func NewStepAuth(mode, adminToken string) (StepAuth, error) {
 	case "", AuthModeService:
 		return StepAuth{mode: AuthModeService}, nil
 	case AuthModeAdminToken:
-		if strings.TrimSpace(adminToken) == "" {
+		token := strings.TrimSpace(adminToken)
+		if token == "" {
 			return StepAuth{}, errors.New("trustage workflow auth admin_token requires ADMIN_TOKEN")
 		}
-		return StepAuth{mode: AuthModeAdminToken, token: adminToken}, nil
+		if err := httpmw.ValidateSharedSecret("ADMIN_TOKEN", token); err != nil {
+			return StepAuth{}, fmt.Errorf("trustage workflow auth admin_token: %w", err)
+		}
+		return StepAuth{mode: AuthModeAdminToken, token: token}, nil
 	default:
 		return StepAuth{}, fmt.Errorf("unknown trustage workflow auth mode %q (want %q or %q)",
 			mode, AuthModeService, AuthModeAdminToken)
@@ -162,6 +168,11 @@ func RenderDir(src, dst string, vars Vars, auth StepAuth) (int, error) {
 	if auth.mode == "" {
 		return 0, errors.New("trustagedefs: step auth is not configured")
 	}
+	if vars.Namespace != "" {
+		if err := validateNamespace(vars.Namespace); err != nil {
+			return 0, fmt.Errorf("trustagedefs: %w", err)
+		}
+	}
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		return 0, fmt.Errorf("trustagedefs: read %s: %w", src, err)
@@ -190,25 +201,52 @@ func renderFile(path string, vars Vars, auth StepAuth) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	var def any
+	if err := json.Unmarshal(raw, &def); err != nil {
+		return nil, fmt.Errorf("parse: %w", err)
+	}
+	// Substitute inside decoded string values, never in the raw text, so a
+	// value cannot change the JSON structure.
 	var missing []string
-	expanded := placeholderRE.ReplaceAllStringFunc(string(raw), func(m string) string {
-		name := placeholderRE.FindStringSubmatch(m)[1]
-		val, ok := vars.lookup(name)
-		if !ok {
-			missing = append(missing, name)
-			return m
-		}
-		return val
-	})
+	def = expandPlaceholders(def, vars.lookup, &missing)
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("unresolved placeholder(s) %s", strings.Join(missing, ", "))
 	}
-	var def map[string]any
-	if err := json.Unmarshal([]byte(expanded), &def); err != nil {
-		return nil, fmt.Errorf("parse: %w", err)
-	}
 	applyToSteps(def, auth)
 	return json.MarshalIndent(def, "", "  ")
+}
+
+// expandPlaceholders replaces ${NAME} in every string value (and map key) of
+// a decoded JSON document. Unknown or unset names are appended to missing.
+func expandPlaceholders(node any, lookup func(string) (string, bool), missing *[]string) any {
+	expand := func(str string) string {
+		return placeholderRE.ReplaceAllStringFunc(str, func(m string) string {
+			name := placeholderRE.FindStringSubmatch(m)[1]
+			val, ok := lookup(name)
+			if !ok {
+				*missing = append(*missing, name)
+				return m
+			}
+			return val
+		})
+	}
+	switch v := node.(type) {
+	case string:
+		return expand(v)
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, child := range v {
+			out[expand(k)] = expandPlaceholders(child, lookup, missing)
+		}
+		return out
+	case []any:
+		for i, child := range v {
+			v[i] = expandPlaceholders(child, lookup, missing)
+		}
+		return v
+	default:
+		return v
+	}
 }
 
 // applyToSteps walks the definition and applies auth to every http.request
@@ -231,21 +269,34 @@ func applyToSteps(node any, auth StepAuth) {
 	}
 }
 
+// namespaceRE is a Kubernetes namespace name: a DNS-1123 label.
+var namespaceRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
+func validateNamespace(ns string) error {
+	if len(ns) > 63 || !namespaceRE.MatchString(ns) {
+		return fmt.Errorf("namespace %q is not a DNS-1123 label (lowercase alphanumerics and '-', at most 63 characters)", ns)
+	}
+	return nil
+}
+
 // ResolveNamespace returns the namespace for ${NAMESPACE}: explicit when
 // set, else POD_NAMESPACE, else the pod's service-account namespace file.
+// The result must be a DNS-1123 label.
 func ResolveNamespace(explicit, serviceAccountFile string) (string, error) {
-	if ns := strings.TrimSpace(explicit); ns != "" {
-		return ns, nil
+	ns := strings.TrimSpace(explicit)
+	if ns == "" {
+		ns = strings.TrimSpace(os.Getenv("POD_NAMESPACE"))
 	}
-	if ns := strings.TrimSpace(os.Getenv("POD_NAMESPACE")); ns != "" {
-		return ns, nil
-	}
-	if serviceAccountFile != "" {
+	if ns == "" && serviceAccountFile != "" {
 		if raw, err := os.ReadFile(serviceAccountFile); err == nil {
-			if ns := strings.TrimSpace(string(raw)); ns != "" {
-				return ns, nil
-			}
+			ns = strings.TrimSpace(string(raw))
 		}
 	}
-	return "", errors.New("namespace unknown: set WORKFLOW_NAMESPACE (or POD_NAMESPACE)")
+	if ns == "" {
+		return "", errors.New("namespace unknown: set WORKFLOW_NAMESPACE (or POD_NAMESPACE)")
+	}
+	if err := validateNamespace(ns); err != nil {
+		return "", err
+	}
+	return ns, nil
 }

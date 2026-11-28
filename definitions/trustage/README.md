@@ -127,10 +127,42 @@ service token. Nothing secret is stored in Trustage. Requirements:
   own `OAUTH2_RESOURCE_AUDIENCE` in `aud`. An empty `ADMIN_SERVICE_CALLERS`
   accepts no service tokens.
 
+**Confused deputy.** In service mode, Trustage's token is what authorises
+the call, not the workflow's author. Anyone who can create or activate a
+Trustage workflow can make Trustage call any host in
+`TRUSTAGE_SERVICE_AUTH_HOSTS` with that token, which includes the
+opportunities admin endpoints (crawl control, digests, billing reconcile).
+Required mitigations:
+
+- Only platform service accounts hold Trustage workflow-create/activate
+  permissions (`workflow_manage` on `service_trustage`); no end user or
+  partner account may.
+- `TRUSTAGE_SERVICE_AUTH_HOSTS` lists exactly
+  `opportunities-matching.<namespace>.svc` and
+  `opportunities-crawler.<namespace>.svc` for opportunities, never a wildcard
+  or a broader host.
+- `ADMIN_SERVICE_CALLERS` stays `trustage` (no other service), and the admin
+  routes stay unrouted at the edge.
+
 `TRUSTAGE_WORKFLOW_AUTH=admin_token` (fallback). Each step sends
 `X-Admin-Token: <ADMIN_TOKEN>` (crawler env). Matching's `ADMIN_SHARED_SECRET`
 must hold the same value. Trustage stores the token in plain text in its
 workflow rows, so rotating it means changing the secret and re-running the
 crawler migration Job (definitions change, so new versions are synced).
 
+In admin_token mode the token must be at least 16 bytes (after trimming);
+the crawler and matching refuse to start with a blank or shorter
+`ADMIN_TOKEN` / `ADMIN_SHARED_SECRET`. The same confused-deputy property
+applies: any Trustage workflow author can read the stored token.
+
 Admin routes also still accept a Bearer JWT with the `admin` role.
+
+## Rollout order
+
+Deploy the Trustage settings above (service-auth hosts and token audiences)
+**before** the crawler version that renders `auth: {mode: service}` runs its
+migration Job or reconciles per-source schedules. Otherwise every rendered
+step fails with `SERVICE_AUTH_HOST_NOT_ALLOWED` or 401/403. The migration
+Job also needs the namespace (`WORKFLOW_NAMESPACE`, `POD_NAMESPACE` or the
+service-account token mount) and a writable `/tmp` (an emptyDir under a
+read-only root filesystem) to render into.

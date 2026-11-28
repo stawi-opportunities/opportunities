@@ -2,6 +2,7 @@ package httpmw
 
 import (
 	"crypto/subtle"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -69,22 +70,28 @@ func isAllowedServiceCaller(claims *security.AuthenticationClaims, allowed []str
 // AllowUnauthenticated is false, every request is rejected with 401 so
 // misconfigured deploys fail closed rather than open.
 func RequireAdmin(cfg AdminAuthConfig, next http.Handler) http.Handler {
+	// A blank or weak secret never authenticates (ValidateSharedSecret
+	// rejects it at startup; this is the backstop).
+	secret := strings.TrimSpace(cfg.SharedSecret)
+	if ValidateSharedSecret("shared secret", secret) != nil {
+		secret = ""
+	}
+	matchesSecret := func(token string) bool {
+		return secret != "" && token != "" &&
+			subtle.ConstantTimeCompare([]byte(token), []byte(secret)) == 1
+	}
+
 	core := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Shared secret path (Trustage / internal automation) — no JWT required.
-		if cfg.SharedSecret != "" {
-			token := r.Header.Get("X-Admin-Token")
-			if token == "" {
-				if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-					token = strings.TrimPrefix(auth, "Bearer ")
-				}
-			}
-			if token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(cfg.SharedSecret)) == 1 {
+		if secret != "" {
+			token, viaHeader := presentedSecret(r)
+			if matchesSecret(token) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			// If the request only had a secret attempt (no Bearer JWT shape),
 			// fail here rather than falling through to JWT.
-			if r.Header.Get("X-Admin-Token") != "" {
+			if viaHeader && token != "" {
 				ProblemJSON(w, http.StatusForbidden, "forbidden", "invalid admin token")
 				return
 			}
@@ -116,29 +123,58 @@ func RequireAdmin(cfg AdminAuthConfig, next http.Handler) http.Handler {
 	// Outer handler: accept shared secret without JWT; otherwise optionally
 	// run JWT verification so role checks see claims.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cfg.SharedSecret != "" {
-			token := r.Header.Get("X-Admin-Token")
-			if token == "" {
-				if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-					// Could be JWT or shared secret — try secret first.
-					token = strings.TrimPrefix(auth, "Bearer ")
-				}
-			}
-			if token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(cfg.SharedSecret)) == 1 {
-				next.ServeHTTP(w, r)
-				return
-			}
+		if token, _ := presentedSecret(r); matchesSecret(token) {
+			next.ServeHTTP(w, r)
+			return
 		}
 
-		if cfg.Authenticator != nil && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			// Only invoke JWT middleware when a Bearer token is present and
-			// it is not the shared secret (already handled above).
+		if cfg.Authenticator != nil && bearerToken(r) != "" {
+			// Only invoke JWT middleware when a non-empty Bearer token is
+			// present and it is not the shared secret (handled above).
 			securityhttp.AuthenticationMiddleware(core, cfg.Authenticator).ServeHTTP(w, r)
 			return
 		}
 
 		core.ServeHTTP(w, r)
 	})
+}
+
+// minSharedSecretBytes is the shortest shared secret accepted.
+const minSharedSecretBytes = 16
+
+// ValidateSharedSecret checks an admin shared secret at startup. Empty means
+// secret auth is disabled and is valid. A whitespace-only value or one
+// shorter than 16 bytes after trimming is rejected. name (the env var) is
+// used in the error; the secret itself never is.
+func ValidateSharedSecret(name, secret string) error {
+	if secret == "" {
+		return nil
+	}
+	trimmed := strings.TrimSpace(secret)
+	if trimmed == "" {
+		return fmt.Errorf("%s is set but blank; unset it to disable shared-secret admin auth", name)
+	}
+	if len(trimmed) < minSharedSecretBytes {
+		return fmt.Errorf("%s is too short (%d bytes; at least %d required)", name, len(trimmed), minSharedSecretBytes)
+	}
+	return nil
+}
+
+// presentedSecret returns the trimmed admin secret a request presents:
+// X-Admin-Token, else the Bearer token. viaHeader reports X-Admin-Token.
+func presentedSecret(r *http.Request) (token string, viaHeader bool) {
+	if t := strings.TrimSpace(r.Header.Get("X-Admin-Token")); t != "" {
+		return t, true
+	}
+	return bearerToken(r), false
+}
+
+func bearerToken(r *http.Request) string {
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "Bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
 }
 
 // RequireAdminFunc is RequireAdmin for http.HandlerFunc registrations.

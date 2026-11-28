@@ -12,7 +12,8 @@ import (
 
 func TestCORS_AllowList(t *testing.T) {
 	t.Parallel()
-	allowed := httpmw.ParseOrigins("https://opportunities.example.org, https://*.example.org ,")
+	allowed, err := httpmw.ParseOrigins("https://opportunities.example.org, https://*.example.org ,")
+	require.NoError(t, err)
 	tests := []struct {
 		name        string
 		method      string
@@ -77,4 +78,40 @@ func TestCORS_EmptyAllowListSetsNoHeaders(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"))
+}
+
+func TestParseOrigins_Validation(t *testing.T) {
+	t.Parallel()
+	valid := []string{
+		"",
+		"https://opportunities.example.org",
+		"http://localhost:5173",
+		"https://opportunities.example.org/",
+		"https://*.example.org",
+		"https://*.stawi.co.ke",
+	}
+	for _, raw := range valid {
+		_, err := httpmw.ParseOrigins(raw)
+		require.NoError(t, err, raw)
+	}
+	invalid := []string{
+		"*",
+		"opportunities.example.org",
+		"ftp://example.org",
+		"https://",
+		"https://example.org/path",
+		"https://example.org?x=1",
+		"https://user@example.org",
+		"http://*.example.org",
+		"https://*.org",
+		"https://*",
+		"https://*.*.example.org",
+		"https://a*.example.org",
+		"https://*.example.org:8443x",
+	}
+	for _, raw := range invalid {
+		_, err := httpmw.ParseOrigins(raw)
+		require.Error(t, err, raw)
+		require.ErrorContains(t, err, "CORS_ALLOWED_ORIGINS")
+	}
 }

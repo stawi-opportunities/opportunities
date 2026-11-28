@@ -59,7 +59,8 @@ func TestNewStepAuth(t *testing.T) {
 	}{
 		{name: "default is service", mode: "", want: trustagedefs.AuthModeService},
 		{name: "service", mode: "service", want: trustagedefs.AuthModeService},
-		{name: "admin token", mode: "admin_token", token: "t0k", want: trustagedefs.AuthModeAdminToken},
+		{name: "admin token", mode: "admin_token", token: "0123456789abcdef", want: trustagedefs.AuthModeAdminToken},
+		{name: "weak admin token", mode: "admin_token", token: "t0k", wantErr: "too short"},
 		{name: "admin token needs a token", mode: "admin_token", wantErr: "ADMIN_TOKEN"},
 		{name: "unknown mode", mode: "bearer", wantErr: "unknown"},
 	}
@@ -103,7 +104,7 @@ func TestRenderDir_ServiceAuth(t *testing.T) {
 func TestRenderDir_AdminTokenAuth(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	writeDef(t, src, "sweep.json", defWithPlaceholders)
-	auth, err := trustagedefs.NewStepAuth("admin_token", "s3cret")
+	auth, err := trustagedefs.NewStepAuth("admin_token", "s3cret-0123456789")
 	require.NoError(t, err)
 
 	_, err = trustagedefs.RenderDir(src, dst, trustagedefs.Vars{Namespace: "dev-opportunities"}, auth)
@@ -111,7 +112,7 @@ func TestRenderDir_AdminTokenAuth(t *testing.T) {
 	require.NoError(t, err)
 	in := readStepInput(t, filepath.Join(dst, "sweep.json"))
 	require.NotContains(t, in, "auth")
-	require.Equal(t, "s3cret", in["headers"].(map[string]any)["X-Admin-Token"])
+	require.Equal(t, "s3cret-0123456789", in["headers"].(map[string]any)["X-Admin-Token"])
 }
 
 func TestRenderDir_RejectsUnresolvedPlaceholders(t *testing.T) {
@@ -166,8 +167,8 @@ func TestRenderDir_ShippedDefinitions(t *testing.T) {
 
 func TestStepAuth_ApplyAndSignature(t *testing.T) {
 	svc, _ := trustagedefs.NewStepAuth("service", "")
-	tokA, _ := trustagedefs.NewStepAuth("admin_token", "a")
-	tokB, _ := trustagedefs.NewStepAuth("admin_token", "b")
+	tokA, _ := trustagedefs.NewStepAuth("admin_token", "aaaaaaaaaaaaaaaa")
+	tokB, _ := trustagedefs.NewStepAuth("admin_token", "bbbbbbbbbbbbbbbb")
 
 	for _, a := range []trustagedefs.StepAuth{svc, tokA, tokB} {
 		input := map[string]any{"url": "http://x", "headers": map[string]any{"Content-Type": "application/json"}}
@@ -221,4 +222,37 @@ func TestResolveNamespace(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestResolveNamespace_RejectsInvalidLabels(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, ns := range []string{
+		"Prod-Opportunities",
+		"prod_opportunities",
+		"prod.opportunities",
+		"-prod",
+		"prod-",
+		strings.Repeat("a", 64),
+		`prod","auth":{"mode":"none"},"x":"`,
+	} {
+		t.Run(ns, func(t *testing.T) {
+			t.Setenv("POD_NAMESPACE", "")
+			_, err := trustagedefs.ResolveNamespace(ns, missing)
+			require.ErrorContains(t, err, "DNS-1123")
+		})
+	}
+	t.Setenv("POD_NAMESPACE", "")
+	got, err := trustagedefs.ResolveNamespace(strings.Repeat("a", 63), missing)
+	require.NoError(t, err)
+	require.Len(t, got, 63)
+}
+
+func TestRenderDir_RejectsInvalidNamespace(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	writeDef(t, src, "sweep.json", defWithPlaceholders)
+	auth, _ := trustagedefs.NewStepAuth("service", "")
+
+	_, err := trustagedefs.RenderDir(src, dst, trustagedefs.Vars{Namespace: `x","auth":{"mode":"none"}`}, auth)
+
+	require.ErrorContains(t, err, "DNS-1123")
 }

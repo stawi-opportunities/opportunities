@@ -1,7 +1,12 @@
 package httpmw
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -16,15 +21,62 @@ const (
 // ("https://*.example.org", matching any subdomain but not the apex).
 type OriginAllowList []string
 
-// ParseOrigins splits a comma-separated CORS_ALLOWED_ORIGINS value.
-func ParseOrigins(raw string) OriginAllowList {
+// ParseOrigins parses a comma-separated CORS_ALLOWED_ORIGINS value. Each
+// entry must be an origin (scheme http or https, host, optional port; no
+// path, query or user info) or https://*.<domain> where domain has at least
+// one dot (so a wildcard can never cover a whole public suffix like *.org).
+// An invalid entry is an error so the app fails at startup.
+func ParseOrigins(raw string) (OriginAllowList, error) {
 	var out OriginAllowList
 	for _, p := range strings.Split(raw, ",") {
-		if p = strings.TrimRight(strings.TrimSpace(p), "/"); p != "" {
-			out = append(out, strings.ToLower(p))
+		p = strings.ToLower(strings.TrimRight(strings.TrimSpace(p), "/"))
+		if p == "" {
+			continue
+		}
+		if err := validateOriginEntry(p); err != nil {
+			return nil, fmt.Errorf("CORS_ALLOWED_ORIGINS entry %q: %w", p, err)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+var hostLabelRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
+func validateOriginEntry(entry string) error {
+	if rest, ok := strings.CutPrefix(entry, "https://*."); ok {
+		labels := strings.Split(rest, ".")
+		if len(labels) < 2 {
+			return errors.New("wildcard must be https://*.<domain> with at least one dot in the domain")
+		}
+		for _, l := range labels {
+			if !hostLabelRE.MatchString(l) {
+				return fmt.Errorf("invalid domain label %q in wildcard", l)
+			}
+		}
+		return nil
+	}
+	if strings.Contains(entry, "*") {
+		return errors.New("wildcards are only allowed as https://*.<domain>")
+	}
+	u, err := url.Parse(entry)
+	if err != nil {
+		return errors.New("not a valid origin")
+	}
+	switch {
+	case u.Scheme != "http" && u.Scheme != "https":
+		return errors.New("scheme must be http or https")
+	case u.Hostname() == "":
+		return errors.New("host is required")
+	case u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "":
+		return errors.New("an origin has no user info, path, query or fragment")
+	}
+	if port := u.Port(); port != "" {
+		if _, perr := strconv.Atoi(port); perr != nil {
+			return errors.New("invalid port")
 		}
 	}
-	return out
+	return nil
 }
 
 // Allows reports whether origin is in the list.
@@ -54,12 +106,19 @@ func (l OriginAllowList) Allows(origin string) bool {
 }
 
 // CORS answers browser cross-origin requests for origins in allowed only.
-// Credentialed CORS headers are never sent to an origin outside the list
-// (reflecting any Origin with credentials let every site call the API with
-// the user's cookies or tokens). A disallowed preflight gets 403; other
-// requests pass through without CORS headers, so the browser blocks the
-// response. An empty list sets no CORS headers at all (an edge proxy owns
-// CORS).
+//
+//   - An allowed origin gets Access-Control-Allow-Origin (the exact origin)
+//     with credentials; a preflight from it gets 204 with the allowed
+//     methods and headers.
+//   - A preflight (OPTIONS with Origin and Access-Control-Request-Method)
+//     from any other origin gets 403 without CORS headers. With an empty
+//     list every preflight gets 403, so an edge proxy must answer
+//     preflights when it owns CORS.
+//   - Any other request from a disallowed origin is served without CORS
+//     headers, so the browser withholds the response.
+//
+// Vary: Origin is always set. Reflecting every Origin with credentials (the
+// old behaviour) let any website call the API with the user's credentials.
 func CORS(allowed OriginAllowList, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Origin")

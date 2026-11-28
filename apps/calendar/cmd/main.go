@@ -166,5 +166,9 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *calconfig.Config)
 		return nil, err
 	}
 	log.Info("calendar: Connect API mounted (calendar.v1.CalendarService)")
-	return []frame.Option{frame.WithHTTPHandler(httpmw.CORS(httpmw.ParseOrigins(cfg.CORSAllowedOrigins), mux))}, nil
+	origins, err := httpmw.ParseOrigins(cfg.CORSAllowedOrigins)
+	if err != nil {
+		return nil, err
+	}
+	return []frame.Option{frame.WithHTTPHandler(httpmw.CORS(origins, mux))}, nil
 }

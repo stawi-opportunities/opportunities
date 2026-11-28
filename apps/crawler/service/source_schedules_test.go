@@ -214,7 +214,7 @@ func TestReconcile_EnsuresActiveArchivesInactive(t *testing.T) {
 }
 
 func TestBuildSourceCrawlDSL_CarriesConfiguredAuth(t *testing.T) {
-	tokenAuth, err := trustagedefs.NewStepAuth(trustagedefs.AuthModeAdminToken, "s3cret")
+	tokenAuth, err := trustagedefs.NewStepAuth(trustagedefs.AuthModeAdminToken, "s3cret-0123456789")
 	if err != nil {
 		t.Fatal(err)
 	}

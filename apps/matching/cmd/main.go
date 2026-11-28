@@ -69,6 +69,9 @@ func main() {
 	if err != nil {
 		util.Log(ctx).WithError(err).Fatal("candidates: config or OIDC discovery load failed")
 	}
+	if err := httpmw.ValidateSharedSecret("ADMIN_SHARED_SECRET", cfg.AdminSharedSecret); err != nil {
+		util.Log(ctx).WithError(err).Fatal("candidates: invalid admin shared secret")
+	}
 
 	opts := []frame.Option{
 		frame.WithConfig(&cfg),
