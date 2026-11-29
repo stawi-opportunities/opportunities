@@ -201,10 +201,10 @@ type CrawlerConfig struct {
 	// AdminServiceCallers lists the service_name claims of internal platform
 	// services allowed to call the admin routes with their own service token
 	// (Trustage steps with auth mode "service"). The token must also carry
-	// this app's OAUTH2_RESOURCE_AUDIENCE. Trustage's service account is
-	// named "trustage" in tenancy, which the token hook emits as
+	// this app's OAUTH2_RESOURCE_AUDIENCE. Trustage's tenancy service
+	// account is named "service_trustage", which the token hook emits as
 	// service_name. Empty allows no service callers.
-	AdminServiceCallers string `env:"ADMIN_SERVICE_CALLERS" envDefault:"trustage"`
+	AdminServiceCallers string `env:"ADMIN_SERVICE_CALLERS" envDefault:"service_trustage"`
 
 	// Recipe generation knobs. RECIPE_ENABLED defaults on so active
 	// extraction recipes (structured, deterministic) are preferred over

@@ -101,16 +101,16 @@ func TestRequireAdmin_ServiceCallers(t *testing.T) {
 	t.Parallel()
 	aud := []string{testAudience, "https://api.example.test/profile"}
 	auth := fakeAuthenticator{
-		"trustage-token":     serviceClaims("trustage", aud, "internal"),
-		"trustage-other-aud": serviceClaims("trustage", []string{"https://api.example.test/files"}, "internal"),
-		"trustage-no-aud":    serviceClaims("trustage", nil, "internal"),
+		"trustage-token":     serviceClaims("service_trustage", aud, "internal"),
+		"trustage-other-aud": serviceClaims("service_trustage", []string{"https://api.example.test/files"}, "internal"),
+		"trustage-no-aud":    serviceClaims("service_trustage", nil, "internal"),
 		"files-token":        serviceClaims("service_files", aud, "internal"),
 		"no-name-token":      serviceClaims("", aud, "internal"),
-		"external-token":     serviceClaims("trustage", aud, "external"),
+		"external-token":     serviceClaims("service_trustage", aud, "external"),
 		"user-token":         serviceClaims("", aud, "user"),
 		"admin-user-token":   serviceClaims("", aud, "admin"),
 	}
-	trustage := []string{"trustage"}
+	trustage := []string{"service_trustage"}
 	tests := []struct {
 		name     string
 		callers  []string

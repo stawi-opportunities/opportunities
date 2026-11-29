@@ -123,7 +123,8 @@ service token. Nothing secret is stored in Trustage. Requirements:
 - matching and crawler: OAuth2/JWT verification enabled. `/_admin/*` (matching)
   and `/admin/*` (crawler) accept a verified token only when it carries the
   `internal` role, a `service_name` listed in `ADMIN_SERVICE_CALLERS` (default
-  `trustage`, the name of Trustage's tenancy service account), and the app's
+  `service_trustage`, the name of Trustage's tenancy service account, which
+  the token hook emits as `service_name`), and the app's
   own `OAUTH2_RESOURCE_AUDIENCE` in `aud`. An empty `ADMIN_SERVICE_CALLERS`
   accepts no service tokens.
 
@@ -141,7 +142,7 @@ Required mitigations:
   `opportunities-matching.<namespace>.svc` and
   `opportunities-crawler.<namespace>.svc` for opportunities, never a wildcard
   or a broader host.
-- `ADMIN_SERVICE_CALLERS` stays `trustage` (no other service), and the admin
+- `ADMIN_SERVICE_CALLERS` stays `service_trustage` (no other service), and the admin
   routes stay unrouted at the edge.
 
 `TRUSTAGE_WORKFLOW_AUTH=admin_token` (fallback). Each step sends
