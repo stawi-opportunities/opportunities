@@ -112,8 +112,11 @@ ON CONFLICT (dedupe_key) DO NOTHING`,
 	return nil
 }
 
-// deliver sends a with what the candidate may see now. id, when set, is the
-// outbox row id: the notification service stores a repeated id once.
+// deliver sends a with what the candidate may see now: for an unpaid one
+// only the matches on their free shortlist, plus a locked count capped at
+// the preview, and nothing when none of the alert's matches is unlocked. id,
+// when set, is the outbox row id: the notification service stores a
+// repeated id once.
 func (d *Dispatcher) deliver(ctx context.Context, a Alert, id string) error {
 	view, err := d.FreeTier.View(ctx, a.CandidateID, a.CandidateID)
 	if err != nil {
@@ -133,15 +136,22 @@ func (d *Dispatcher) deliver(ctx context.Context, a Alert, id string) error {
 		}
 		matches = append(matches, row)
 	}
+	count := len(a.Matches)
+	if !view.Paid {
+		if len(matches) == 0 {
+			return nil // nothing in this alert is on their free shortlist
+		}
+		count = len(matches) + min(len(a.Matches)-len(matches), view.Limits.LockedPreview)
+	}
 	vars := map[string]any{
 		"candidate_id":   a.CandidateID,
 		"match_batch_id": a.BatchID,
-		"count":          float64(len(a.Matches)),
+		"count":          float64(count),
 		"dashboard_url":  strings.TrimRight(d.SiteURL, "/") + "/dashboard/#matches",
 		"matches":        matches,
 	}
 	if !view.Paid {
-		vars["locked_count"] = float64(len(a.Matches) - len(matches))
+		vars["locked_count"] = float64(count - len(matches))
 	}
 	profileID := a.CandidateID
 	if d.ProfileID != nil {

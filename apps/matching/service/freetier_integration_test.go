@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -171,6 +172,16 @@ func (e *tierEnv) pages(path, cand string) []map[string]any {
 		if next == "" {
 			return out
 		}
+		// The cursor is readable base64 JSON: keep it decoded in the page so
+		// the leak checks see it, and an unpaid cursor carries no score.
+		raw, err := base64.URLEncoding.DecodeString(next)
+		require.NoError(e.t, err)
+		page["decoded_cursor"] = string(raw)
+		if strings.HasPrefix(cand, "free") {
+			var c map[string]any
+			require.NoError(e.t, json.Unmarshal(raw, &c))
+			require.EqualValues(e.t, 0, c["s"], "%s: an unpaid cursor carries a score", path)
+		}
 	}
 	e.t.Fatalf("%s: endless pagination", path)
 	return nil
@@ -250,9 +261,7 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 				require.EqualValues(t, preview, page["locked_count"], path)
 			}
 			requireNothingOf(t, path, raw.String(), locked)
-			if !strings.Contains(path, "limit=1") {
-				require.Equal(t, unlocked, oppIDs(rows), path)
-			}
+			require.Equal(t, unlocked, oppIDs(rows), path)
 			for _, r := range rows {
 				require.NotContains(t, r, "score", path)
 				require.NotContains(t, r, "apply_url", path)
@@ -264,7 +273,7 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 		e := e.with(t)
 		var raw strings.Builder
 		var rows []map[string]any
-		for _, page := range e.pages("/me/opportunities?filter=all&limit=2", "free-1") {
+		for _, page := range e.pages("/me/opportunities?filter=all&limit=1", "free-1") {
 			b, _ := json.Marshal(page)
 			raw.Write(b)
 			rows = append(rows, items(page)...)

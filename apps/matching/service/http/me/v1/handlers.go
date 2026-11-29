@@ -189,12 +189,18 @@ func listMatches(d *Deps) http.HandlerFunc {
 		}
 		statuses := parseStatuses(r.URL.Query().Get("status"))
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		page, err := d.Matches.ListByCandidate(r.Context(), matching.ListByCandidateParams{
+		params := matching.ListByCandidateParams{
 			CandidateID: cand,
 			Statuses:    statuses,
 			Cursor:      r.URL.Query().Get("cursor"),
 			Limit:       limit,
-		})
+		}
+		if !view.Paid {
+			// Only the unlocked matches are read, in one page: a cursor would
+			// carry a score.
+			params.OnlyOpportunities, params.Cursor, params.Limit = view.Unlocked(), "", 200
+		}
+		page, err := d.Matches.ListByCandidate(r.Context(), params)
 		if err != nil {
 			ProblemFromError(w, err)
 			return
@@ -207,6 +213,7 @@ func listMatches(d *Deps) http.HandlerFunc {
 		}
 		body := map[string]any{"items": items, "next_cursor": page.NextCursor, "has_more": page.HasMore}
 		if !view.Paid {
+			body["next_cursor"], body["has_more"] = "", false
 			body["locked_count"] = view.LockedCount
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -510,10 +517,14 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, err)
 			return
 		}
-		paid := false
-		switch strings.ToLower(strings.TrimSpace(sub)) {
-		case "paid", "past_due", "trial":
-			paid = true
+		paid, err := d.FreeTier.Paid(ctx, profileID)
+		if err != nil {
+			ProblemFromError(w, err)
+			return
+		}
+		if d.FreeTier == nil {
+			// No free tier configured: the subscription decides the caps.
+			paid = billing.EntitlementsForProfile(sub, planID).Priority != "proof"
 		}
 
 		idx, err := loadMatchIndex(ctx, d.IndexStore, profileID, matchKey)
@@ -593,12 +604,18 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, runErr)
 			return
 		}
+		written, above := res.MatchesWritten, res.ScoredAboveMin
+		if !paid && d.FreeTier != nil {
+			// The free tier never learns how many matches lie beyond it.
+			most := d.FreeTier.Limits.VisibleMatches + d.FreeTier.Limits.LockedPreview
+			written, above = min(written, most), min(above, most)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":               true,
-			"matches_written":  res.MatchesWritten,
+			"matches_written":  written,
 			"opps_scanned":     res.OppsScanned,
-			"scored_above_min": res.ScoredAboveMin,
+			"scored_above_min": above,
 			"run_id":           res.RunID,
 			"min_score":        minScore,
 			"reason":           res.Reason,

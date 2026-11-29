@@ -153,7 +153,8 @@ func (MatchNotificationReceiptRecord) TableName() string { return "match_notific
 type MatchAlertOutboxRecord struct {
 	ID          string `gorm:"primaryKey;type:varchar(20)"`
 	CandidateID string `gorm:"type:text;not null;index"`
-	// DedupeKey makes a redelivered match run enqueue its alert once.
+	// DedupeKey (candidate|match batch) enqueues one alert per candidate and
+	// match run; a rerun with a new batch id is a new alert.
 	DedupeKey     string          `gorm:"type:text;not null;uniqueIndex"`
 	Payload       json.RawMessage `gorm:"type:jsonb;not null"`
 	Status        string          `gorm:"type:varchar(20);not null;default:pending;index:match_alert_outbox_due_idx,priority:1"`

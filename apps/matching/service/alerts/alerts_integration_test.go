@@ -162,6 +162,16 @@ func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, n, "a delivered alert is not sent again")
 
+	// An alert whose only match is locked (a new job below their shortlist)
+	// is settled without a send.
+	lockedOnly := alerts.Alert{CandidateID: "free-1", BatchID: "batch-locked", Matches: []alerts.Match{free.Matches[4]}}
+	require.NoError(t, d.Send(ctx, lockedOnly))
+	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET next_attempt_at = now() - interval '1 second' WHERE dedupe_key = 'free-1|batch-locked'`)
+	require.NoError(t, err)
+	_, err = d.DeliverDue(ctx, 10)
+	require.NoError(t, err)
+	require.Empty(t, capture.take(), "nothing of a locked-only alert is sent")
+
 	// Alerts turned off while one waited: it is dropped, not sent.
 	quiet := seed(t, ctx, db, "free-2", "free", true, 2)
 	require.NoError(t, d.Send(ctx, quiet))

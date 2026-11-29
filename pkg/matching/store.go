@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // Store owns reads and writes against candidate_matches.
@@ -211,6 +213,9 @@ type ListByCandidateParams struct {
 	Statuses    []MatchStatus // empty defaults to [new, viewed, applying]
 	Cursor      string        // opaque; returned by the previous page as NextCursor
 	Limit       int           // default 50, max 200
+	// OnlyOpportunities, when non-nil, limits the page to matches on these
+	// opportunities (an unpaid candidate's unlocked shortlist).
+	OnlyOpportunities []string
 }
 
 // ListByCandidatePage is the result envelope.
@@ -246,15 +251,20 @@ func (s *Store) ListByCandidate(ctx context.Context, p ListByCandidateParams) (L
 
 	args := []any{p.CandidateID, statusStrs}
 	where := "candidate_id = $1 AND status = ANY($2)"
+	if p.OnlyOpportunities != nil {
+		args = append(args, pq.StringArray(p.OnlyOpportunities))
+		where += fmt.Sprintf(" AND opportunity_id = ANY($%d)", len(args))
+	}
 	if p.Cursor != "" {
 		cur, err := decodeCursor(p.Cursor)
 		if err != nil {
 			return ListByCandidatePage{}, fmt.Errorf("matching: cursor: %w", err)
 		}
+		n := len(args)
 		args = append(args, cur.Score, cur.CreatedAt, cur.MatchID)
-		where += ` AND (
-            (score, created_at, match_id) < ($3, $4::timestamptz, $5)
-        )`
+		where += fmt.Sprintf(` AND (
+            (score, created_at, match_id) < ($%d, $%d::timestamptz, $%d)
+        )`, n+1, n+2, n+3)
 	}
 	args = append(args, limit+1)
 	q := `
@@ -511,6 +521,12 @@ type ListOpportunitiesParams struct {
 	// MinScore floors FilterMatches rows (effective score). 0 → 0.70 for matches.
 	// Ignored for starred/applied/all (those surfaces are not score-first shortlists).
 	MinScore float64
+	// Free, for an unpaid candidate, serves matches only on the Unlocked
+	// opportunities: other matches are left out, a saved or applied row
+	// loses its link to them, and scores are 0 outside FilterMatches so the
+	// cursor carries no fit score.
+	Free     bool
+	Unlocked []string
 }
 
 // ListOpportunitiesPage is the result envelope for the unified feed.
@@ -554,35 +570,52 @@ func (s *Store) ListOpportunitiesForCandidate(ctx context.Context, p ListOpportu
 	}
 
 	var baseCTE string
-	// args always start with candidate_id; matches also binds min_score as $2.
 	args := []any{p.CandidateID}
+	bind := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	// Free tier: matches only on the unlocked opportunities, and no scores
+	// outside the matches shortlist.
+	onlyUnlocked, onlyUnlockedM, rowScore := "", "", effScore
+	if p.Free {
+		ph := bind(pq.StringArray(p.Unlocked))
+		onlyUnlocked = " AND opportunity_id = ANY(" + ph + ")"
+		onlyUnlockedM = " AND m.opportunity_id = ANY(" + ph + ")"
+		if p.Filter != FilterMatches {
+			rowScore = "0"
+		}
+	}
+	mScore := "COALESCE(m.rerank_score, m.score, 0)"
+	if rowScore == "0" {
+		mScore = "0"
+	}
 	switch p.Filter {
 	case FilterMatches:
-		args = append(args, minScore)
 		baseCTE = `
 WITH base AS (
-  SELECT match_id, opportunity_id, ` + effScore + ` AS score, created_at
+  SELECT match_id, opportunity_id, ` + rowScore + ` AS score, created_at
   FROM candidate_matches
   WHERE candidate_id = $1
-    AND ` + matchActive + `
-    AND ` + effScore + ` >= $2
+    AND ` + matchActive + onlyUnlocked + `
+    AND ` + effScore + ` >= ` + bind(minScore) + `
 )`
 	case FilterStarred:
 		baseCTE = `
 WITH base AS (
-  SELECT m.match_id, s.opportunity_id, COALESCE(m.rerank_score, m.score, 0) AS score, s.created_at
+  SELECT m.match_id, s.opportunity_id, ` + mScore + ` AS score, s.created_at
   FROM candidate_saved_jobs s
   LEFT JOIN candidate_matches m
-    ON m.candidate_id = s.candidate_id AND m.opportunity_id = s.opportunity_id AND m.` + matchActive + `
+    ON m.candidate_id = s.candidate_id AND m.opportunity_id = s.opportunity_id AND m.` + matchActive + onlyUnlockedM + `
   WHERE s.candidate_id = $1
 )`
 	case FilterApplied:
 		baseCTE = `
 WITH base AS (
-  SELECT m.match_id, a.opportunity_id, COALESCE(m.rerank_score, m.score, 0) AS score, COALESCE(a.submitted_at, a.created_at) AS created_at
+  SELECT m.match_id, a.opportunity_id, ` + mScore + ` AS score, COALESCE(a.submitted_at, a.created_at) AS created_at
   FROM applications a
   LEFT JOIN candidate_matches m
-    ON m.candidate_id = a.candidate_id AND m.opportunity_id = a.opportunity_id AND m.` + matchActive + `
+    ON m.candidate_id = a.candidate_id AND m.opportunity_id = a.opportunity_id AND m.` + matchActive + onlyUnlockedM + `
   WHERE a.candidate_id = $1
 )`
 	default: // FilterAll
@@ -590,19 +623,19 @@ WITH base AS (
 WITH base AS (
   SELECT DISTINCT ON (opportunity_id) match_id, opportunity_id, score, created_at
   FROM (
-    SELECT match_id, opportunity_id, ` + effScore + ` AS score, created_at FROM candidate_matches
-      WHERE candidate_id = $1 AND ` + matchActive + `
+    SELECT match_id, opportunity_id, ` + rowScore + ` AS score, created_at FROM candidate_matches
+      WHERE candidate_id = $1 AND ` + matchActive + onlyUnlocked + `
     UNION ALL
     SELECT m.match_id, s.opportunity_id, 0 AS score, s.created_at
       FROM candidate_saved_jobs s
       LEFT JOIN candidate_matches m
-        ON m.candidate_id = s.candidate_id AND m.opportunity_id = s.opportunity_id AND m.` + matchActive + `
+        ON m.candidate_id = s.candidate_id AND m.opportunity_id = s.opportunity_id AND m.` + matchActive + onlyUnlockedM + `
       WHERE s.candidate_id = $1
     UNION ALL
     SELECT m.match_id, a.opportunity_id, 0 AS score, COALESCE(a.submitted_at, a.created_at) AS created_at
       FROM applications a
       LEFT JOIN candidate_matches m
-        ON m.candidate_id = a.candidate_id AND m.opportunity_id = a.opportunity_id AND m.` + matchActive + `
+        ON m.candidate_id = a.candidate_id AND m.opportunity_id = a.opportunity_id AND m.` + matchActive + onlyUnlockedM + `
       WHERE a.candidate_id = $1
   ) combined
   ORDER BY opportunity_id, score DESC, match_id ASC NULLS LAST
@@ -615,16 +648,8 @@ WITH base AS (
 		if err != nil {
 			return ListOpportunitiesPage{}, fmt.Errorf("matching: cursor: %w", err)
 		}
-		args = append(args, cur.Score, cur.CreatedAt, cur.MatchID)
-		// Matches bind min_score as $2 → cursor starts at $3; otherwise $2.
-		scorePH, createdPH, idPH := 2, 3, 4
-		if p.Filter == FilterMatches {
-			scorePH, createdPH, idPH = 3, 4, 5
-		}
-		cursorWhere = fmt.Sprintf(
-			" AND (b.score, b.created_at, b.opportunity_id) < ($%d, $%d::timestamptz, $%d)",
-			scorePH, createdPH, idPH,
-		)
+		cursorWhere = " AND (b.score, b.created_at, b.opportunity_id) < (" +
+			bind(cur.Score) + ", " + bind(cur.CreatedAt) + "::timestamptz, " + bind(cur.MatchID) + ")"
 	}
 	args = append(args, limit+1)
 

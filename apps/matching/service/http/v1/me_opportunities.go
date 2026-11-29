@@ -118,13 +118,25 @@ func OpportunitiesHandler(deps OpportunitiesDeps) http.HandlerFunc {
 			return
 		}
 
-		page, err := deps.Store.ListOpportunitiesForCandidate(ctx, matching.ListOpportunitiesParams{
+		params := matching.ListOpportunitiesParams{
 			CandidateID: candidateID,
 			Filter:      filter,
 			Cursor:      r.URL.Query().Get("cursor"),
 			Limit:       limit,
 			MinScore:    minScore,
-		})
+		}
+		if !view.Paid {
+			// Locked matches never reach this handler, and cursors carry no
+			// score; the unlocked shortlist is one page.
+			params.Free, params.Unlocked = true, view.Unlocked()
+			if filter == matching.FilterMatches {
+				params.Cursor = ""
+				if params.Limit < view.Limits.VisibleMatches {
+					params.Limit = view.Limits.VisibleMatches
+				}
+			}
+		}
+		page, err := deps.Store.ListOpportunitiesForCandidate(ctx, params)
 		if err != nil {
 			log.WithError(err).WithField("candidate_id", candidateID).WithField("filter", string(filter)).
 				Error("me/opportunities: list failed")

@@ -164,6 +164,16 @@ func (g *Gate) Paid(ctx context.Context, subject string) (bool, error) {
 // Allows reports whether the match on opportunityID is shown in full.
 func (v View) Allows(opportunityID string) bool { return v.Paid || v.unlocked[opportunityID] }
 
+// Unlocked lists the opportunity ids of an unpaid view's unlocked matches
+// (never nil; empty when none or when paid).
+func (v View) Unlocked() []string {
+	out := make([]string, 0, len(v.unlocked))
+	for id := range v.unlocked {
+		out = append(out, id)
+	}
+	return out
+}
+
 // ShowFitScore reports whether fit scores are served.
 func (v View) ShowFitScore() bool { return v.Paid || v.Limits.FitScore }
 

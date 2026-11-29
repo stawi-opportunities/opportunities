@@ -660,7 +660,7 @@ func main() {
 	var meSubMatches httpv1.MatchSummarizer
 	if gdb := dbFn(ctx, true); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
-			meSubMatches = matching.NewStore(sqlDB)
+			meSubMatches = httpv1.FreeTierSummaries{Inner: matching.NewStore(sqlDB), Gate: freeGate}
 		} else {
 			log.WithError(dbErr).Warn("me/subscription: sql.DB unwrap failed; counts will be zero")
 		}

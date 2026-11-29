@@ -11,6 +11,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -159,4 +160,29 @@ func statusFromCandidate(c *domain.CandidateProfile) string {
 		return "none"
 	}
 	return billing.DashboardStatus(string(c.Subscription), c.SubscriptionID)
+}
+
+// FreeTierSummaries caps an unpaid candidate's match counters at what the
+// free tier shows (visible + locked preview), so GET /me/subscription and
+// GET /billing/usage-history never reveal how many matches lie beyond it.
+type FreeTierSummaries struct {
+	Inner MatchSummarizer
+	Gate  *freetier.Gate
+}
+
+// SubscriptionSummary implements MatchSummarizer.
+func (f FreeTierSummaries) SubscriptionSummary(ctx context.Context, candidateID string) (queued, deliveredThisWeek int, err error) {
+	queued, deliveredThisWeek, err = f.Inner.SubscriptionSummary(ctx, candidateID)
+	if err != nil {
+		return 0, 0, err
+	}
+	paid, err := f.Gate.Paid(ctx, candidateID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !paid {
+		most := f.Gate.Limits.VisibleMatches + f.Gate.Limits.LockedPreview
+		queued, deliveredThisWeek = min(queued, most), min(deliveredThisWeek, most)
+	}
+	return queued, deliveredThisWeek, nil
 }
