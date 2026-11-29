@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -225,7 +226,7 @@ type Config struct {
 // drop the flag at the call site.
 func (e *Extractor) chat(ctx context.Context, prompt string, expectJSON bool) (string, error) {
 	if e.baseURL == "" {
-		return "", fmt.Errorf("chat: no inference base URL configured")
+		return "", unavailable(ReasonAuthOrConfig, 0, errors.New("chat: no inference base URL configured"))
 	}
 	maxTokens, err := e.outputTokensFor(prompt)
 	if err != nil {
@@ -264,7 +265,8 @@ func (e *Extractor) chat(ctx context.Context, prompt string, expectJSON bool) (s
 			return "", werr
 		}
 	}
-	return "", fmt.Errorf("chat: rate-limited after %d attempts: %w", maxAttempts, lastErr)
+	_, status := UnavailableReason(lastErr)
+	return "", unavailable(ReasonRateOr5xx, status, fmt.Errorf("chat: rate-limited after %d attempts: %w", maxAttempts, lastErr))
 }
 
 // chatAttempt makes one chat completion request while holding a chat slot.
@@ -287,17 +289,22 @@ func (e *Extractor) chatAttempt(ctx context.Context, raw []byte) (content, retry
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return "", "", true, fmt.Errorf("chat: request: %w", err)
+		return "", "", true, unavailable(ReasonTransport, 0, fmt.Errorf("chat: request: %w", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", resp.Header.Get("Retry-After"), false, fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b))
+		return "", resp.Header.Get("Retry-After"), false,
+			unavailable(ReasonRateOr5xx, resp.StatusCode, fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b)))
 	}
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", "", true, fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b))
+		err := fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b))
+		if reason := endpointStatusReason(resp.StatusCode); reason != "" {
+			err = unavailable(reason, resp.StatusCode, err)
+		}
+		return "", "", true, err
 	}
 
 	var out struct {
@@ -326,8 +333,81 @@ func (e *Extractor) acquireChatSlot(ctx context.Context) (func(), error) {
 	case e.chatSlots <- struct{}{}:
 		return func() { <-e.chatSlots }, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("chat: waiting for an inference slot: %w", ctx.Err())
+		return nil, unavailable(ReasonCancelled, 0, fmt.Errorf("chat: waiting for an inference slot: %w", ctx.Err()))
 	}
+}
+
+// ErrUnavailable marks a chat failure that says nothing about the request's
+// content: the endpoint is down, overloaded (429/5xx after retries),
+// misconfigured or refusing us (401/403/404/408), or the caller gave up
+// waiting for a slot. A backfill must not count it against the listing.
+// Errors about this prompt or answer (400, a malformed or empty answer) are
+// not ErrUnavailable.
+var ErrUnavailable = errors.New("inference unavailable")
+
+// IsUnavailable reports whether err is ErrUnavailable or a context
+// cancellation / deadline.
+func IsUnavailable(err error) bool {
+	return errors.Is(err, ErrUnavailable) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// Reasons an inference call was unavailable (UnavailableReason; the
+// howtoapply.peel.unavailable metric's reason label).
+const (
+	// ReasonTransport: the endpoint did not answer (connection, client
+	// timeout, 408).
+	ReasonTransport = "transport"
+	// ReasonRateOr5xx: 429 or 5xx after retries.
+	ReasonRateOr5xx = "rate_or_5xx"
+	// ReasonAuthOrConfig: 401/403/404 or no endpoint configured; needs an
+	// operator, waiting will not fix it.
+	ReasonAuthOrConfig = "auth_or_config"
+	// ReasonCancelled: the caller gave up (context cancelled or past its
+	// deadline, including while waiting for an inference slot).
+	ReasonCancelled = "cancelled"
+)
+
+// UnavailableError is an ErrUnavailable with its reason and HTTP status.
+type UnavailableError struct {
+	Reason string
+	Status int // HTTP status, 0 when there was no response
+	Err    error
+}
+
+func (e *UnavailableError) Error() string        { return ErrUnavailable.Error() + ": " + e.Err.Error() }
+func (e *UnavailableError) Unwrap() error        { return e.Err }
+func (e *UnavailableError) Is(target error) bool { return target == ErrUnavailable }
+
+func unavailable(reason string, status int, err error) error {
+	return &UnavailableError{Reason: reason, Status: status, Err: err}
+}
+
+// UnavailableReason returns why err is unavailable and its HTTP status, or
+// "" when err is not an availability error.
+func UnavailableReason(err error) (reason string, status int) {
+	var ue *UnavailableError
+	if errors.As(err, &ue) {
+		return ue.Reason, ue.Status
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return ReasonCancelled, 0
+	}
+	if errors.Is(err, ErrUnavailable) {
+		return ReasonTransport, 0
+	}
+	return "", 0
+}
+
+// endpointStatusReason: the reason for a non-200 status that is about the
+// endpoint or our access to it, not about this prompt; "" otherwise.
+func endpointStatusReason(code int) string {
+	switch code {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return ReasonAuthOrConfig
+	case http.StatusRequestTimeout:
+		return ReasonTransport
+	}
+	return ""
 }
 
 // backoffWait sleeps before a retry: the provider's Retry-After when

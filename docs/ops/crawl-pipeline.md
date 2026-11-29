@@ -66,6 +66,38 @@ Workers claim with `FOR UPDATE SKIP LOCKED` and a bounded lease. One transaction
 
 Failures use bounded exponential retry, then `dead`.
 
+## How-to-apply peel
+
+Application instructions are paywalled: they belong in `opportunities.how_to_apply`, not the public description. A model call ("peel") separates them. Crawl does not peel inline (`HOW_TO_APPLY_INLINE=false`, crawler and frontier-worker); the crawler's backfill peels stored rows at a bounded rate.
+
+**What an unpeeled listing shows** — `HOW_TO_APPLY_UNPEELED_MODE` on the worker:
+
+| Mode | Public description until peeled | Exposure |
+|------|---------------------------------|----------|
+| `hold` (code default) | a short placeholder; the raw text waits in the private `description_raw` | none |
+| `excerpt` | the opening ~280 characters as plain text | instructions near the top can leak |
+| `publish` | the raw text | instructions are public until peeled |
+
+Current decision: deploy with `publish`, and switch to `hold` once the backlog (`howtoapply.backlog.rows`, or `backlog_total` in the tick log) is near zero. The legacy backlog is the reason. In `hold`, every older row that was never peeled switches to the placeholder on its next recrawl.
+
+**Edits.** A peeled row keeps its peeled description. When the same source sends a new content hash, the edit goes to `description_raw`, the row is marked `stale`, and the backfill re-peels stale rows first (in `publish` mode the edit is shown at once). A row whose peel fails 5 times on its content (an unusable or empty answer, a 400) is marked `failed` and leaves the backlog. Failures that are not about the row cost it nothing. These are the endpoint being down, 429/5xx after retries, 401/403/404/408, a timeout or a slot wait, and they are counted as `unavailable`.
+- A row that comes back unavailable is set aside for 15 minutes so other rows get their turn.
+- Two different unavailable rows in one tick, or one auth/config error, make the tick an **outage**. The tick stops, and the in-process loop backs off: the wait doubles from the interval, up to 30 minutes, until the endpoint answers.
+- A row that is unavailable on 10 ticks in a row that were not outages counts as one content failure. This covers a prompt that can never be served.
+
+**Alerts.**
+- `howtoapply.peel.unavailable{reason}` counts unavailable peels by reason: `transport`, `rate_or_5xx`, `auth_or_config` or `cancelled`. Page on any increase of `reason="auth_or_config"`. It means a bad `INFERENCE_API_KEY` or model, or a gateway route; waiting will not fix it. Each one is also logged at Error with its HTTP status.
+- The loop logs `inference unavailable for over an hour` at Error once an outage lasts more than an hour. Alert on that log line too.
+
+**Rate.** The crawler runs the backfill in-process every `HOW_TO_APPLY_BACKFILL_INTERVAL` (default `1m`, `0` disables it). A tick whose peels and failures fill the limit starts the next one at once, so a backlog drains back to back. A row too short to peel (under 80 characters after trimming whitespace, measured the same way in SQL and Go) is published and marked `none`; it costs no model call and does not count toward an immediate re-run. The Trustage tick (`definitions/trustage/how-to-apply-backfill.json`, every 15 min) also runs; it passes no limit, so the env governs.
+- `HOW_TO_APPLY_BACKFILL_LIMIT` (default 25) sets the rows per tick.
+- `HOW_TO_APPLY_BACKFILL_CONCURRENCY` (default 2) sets the rows in flight per tick.
+- `INFERENCE_MAX_CONCURRENCY` (default 2) caps the model calls per process.
+
+Rows are claimed with a 15-minute lease, renewed every 5 minutes while the peel runs (including while it waits for an inference slot), so the loop, the Trustage tick and replicas never peel the same row. Each replica is capped separately, so N crawler replicas can hold N × `INFERENCE_MAX_CONCURRENCY` model calls. Lower the concurrency if user-facing chat or matching slows down.
+
+**Rollout order.** Deploy and run the matching setup Job first. It adds `description_raw` under a 5s `lock_timeout` and builds the backlog index `CONCURRENTLY`. Then deploy the crawler, which runs the backfill. Deploy the worker, which starts holding listings, last. If the worker has to go first, pause the backfill (the Trustage schedule and `HOW_TO_APPLY_BACKFILL_INTERVAL=0`) until the crawler is updated. An older backfill does not know `description_raw`. The placeholder is too short for it to select, and the new code treats any row that still has raw text as unpeeled.
+
 ## Full-crawl reconciliation
 
 After the iterator exhausts, lineage not seen since the run started becomes inactive. An opportunity is hidden only when it has no active source.

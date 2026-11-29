@@ -1,7 +1,7 @@
 {
   "version": "1.0",
   "name": "opportunities.how-to-apply.backfill",
-  "description": "Every 15 min — peels paywalled application instructions from opportunity descriptions via NVIDIA Build (INFERENCE_* on the crawler: integrate.api.nvidia.com / meta/llama-3.1-8b-instruct). Processes a small batch (limit=25) of active rows that lack how_to_apply. Idempotent: rows already peeld (how_to_apply set or attributes.how_to_apply_peel in none|ok) are skipped. Scales by raising limit or firing more often; uses the same inference tier as recipe generation.",
+  "description": "Every 15 min — peels paywalled application instructions out of opportunity descriptions via the crawler's inference client (INFERENCE_*). Batch size is HOW_TO_APPLY_BACKFILL_LIMIT and parallelism HOW_TO_APPLY_BACKFILL_CONCURRENCY on the crawler (no limit in the URL, so the env governs). Rows are leased, so this tick, the crawler's in-process loop (HOW_TO_APPLY_BACKFILL_INTERVAL) and replicas never peel a row twice. Edited listings are re-peeled first, then the newest.",
   "input": {},
   "config": {},
   "timeout": "15m",
@@ -22,7 +22,7 @@
       "call": {
         "action": "http.request",
         "input": {
-          "url": "http://opportunities-crawler.${NAMESPACE}.svc/admin/how-to-apply/backfill?limit=25",
+          "url": "http://opportunities-crawler.${NAMESPACE}.svc/admin/how-to-apply/backfill",
           "method": "POST",
           "auth": {"mode": "service"},
           "headers": {

@@ -16,6 +16,7 @@ import (
 
 	candidatesconfig "github.com/stawi-opportunities/opportunities/apps/matching/config"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/migrate"
+	"github.com/stawi-opportunities/opportunities/pkg/howtoapply"
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
@@ -114,6 +115,17 @@ func (s *MigrateSuite) TestRun_FreshDatabaseAppliesFullMigrationSet() {
 				WHERE table_name = 'candidate_profiles'
 				  AND column_name = 'legacy_emails_unmigrated'`).Scan(&emailsCol).Error)
 			s.Equal(1, emailsCol, "20260808_0026 then 0028 must leave legacy_emails_unmigrated")
+
+			// The private raw-text column and the CONCURRENTLY-built
+			// how-to-apply backlog index exist, and the index is valid.
+			var rawCol int
+			s.Require().NoError(db.Raw(`SELECT count(*) FROM information_schema.columns
+				WHERE table_name = 'opportunities' AND column_name = 'description_raw'`).Scan(&rawCol).Error)
+			s.Equal(1, rawCol, "opportunities.description_raw")
+			var validIdx []bool
+			s.Require().NoError(db.Raw(`SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+				WHERE c.relname = ?`, howtoapply.BacklogIndexName).Scan(&validIdx).Error)
+			s.Equal([]bool{true}, validIdx, "the backlog index is built and valid")
 
 			// Idempotent re-run (setup Job retried after success).
 			s.Require().NoError(migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))

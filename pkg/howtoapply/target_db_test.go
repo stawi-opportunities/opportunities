@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	framepool "github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/testcontainers/testcontainers-go"
@@ -24,6 +24,7 @@ type TargetDBSuite struct {
 	container *tcpostgres.PostgresContainer
 	crawl     *sql.DB
 	product   *sql.DB
+	pools     []framepool.Pool
 }
 
 func TestTargetDBSuite(t *testing.T) {
@@ -45,8 +46,7 @@ func (s *TargetDBSuite) SetupSuite() {
 
 	crawlDSN, err := c.ConnectionString(ctx, "sslmode=disable")
 	s.Require().NoError(err)
-	s.crawl, err = sql.Open("pgx", crawlDSN)
-	s.Require().NoError(err)
+	s.crawl = s.framePoolDB(ctx, crawlDSN)
 	_, err = s.crawl.ExecContext(ctx, `CREATE TABLE crawl_runs (id text primary key)`)
 	s.Require().NoError(err)
 	_, err = s.crawl.ExecContext(ctx, `CREATE DATABASE product`)
@@ -56,8 +56,7 @@ func (s *TargetDBSuite) SetupSuite() {
 	s.Require().NoError(err)
 	port, err := c.MappedPort(ctx, "5432/tcp")
 	s.Require().NoError(err)
-	s.product, err = sql.Open("pgx", "postgres://test:test@"+host+":"+port.Port()+"/product?sslmode=disable")
-	s.Require().NoError(err)
+	s.product = s.framePoolDB(ctx, "postgres://test:test@"+host+":"+port.Port()+"/product?sslmode=disable")
 	_, err = s.product.ExecContext(ctx, `
 CREATE TABLE opportunities (
   canonical_id text primary key, slug text, kind text, title text, description text,
@@ -70,12 +69,20 @@ VALUES ('c1', 'backend-engineer', 'job', 'Backend Engineer', repeat('Build servi
 	s.Require().NoError(err)
 }
 
+// framePoolDB connects through a Frame pool, as the crawler and worker do in
+// production (pgx simple protocol, per-transaction tenancy binding).
+func (s *TargetDBSuite) framePoolDB(ctx context.Context, dsn string) *sql.DB {
+	fp := framepool.NewPool(ctx, framepool.WithConnection(dsn, false))
+	s.Require().NoError(fp.AddConnection(ctx, framepool.WithConnection(dsn, false)))
+	db, err := fp.DB(ctx, false).DB()
+	s.Require().NoError(err)
+	s.pools = append(s.pools, fp)
+	return db
+}
+
 func (s *TargetDBSuite) TearDownSuite() {
-	if s.crawl != nil {
-		_ = s.crawl.Close()
-	}
-	if s.product != nil {
-		_ = s.product.Close()
+	for _, fp := range s.pools {
+		fp.Close(context.Background())
 	}
 	if s.container != nil {
 		_ = s.container.Terminate(context.Background())
@@ -115,6 +122,8 @@ func (s *TargetDBSuite) TestRunReadsAndWritesTheProductDB() {
 	ctx := context.Background()
 	db, err := howtoapply.ResolveTargetDB(ctx, s.product, s.crawl)
 	s.Require().NoError(err)
+	// Setup (matching migrate, or the CLI) owns the columns; Run never alters.
+	s.Require().NoError(howtoapply.EnsureColumn(ctx, db))
 
 	res, err := howtoapply.Run(ctx, db, stubPeeler{}, howtoapply.BackfillOptions{Limit: 5})
 
