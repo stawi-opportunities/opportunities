@@ -139,6 +139,10 @@ type OutboxMessage struct {
 	Status         string `gorm:"type:varchar(20);not null;default:'pending';index" json:"status"`
 	IdempotencyKey string `gorm:"type:varchar(120);not null;uniqueIndex" json:"idempotency_key"`
 	Attempts       int    `gorm:"not null;default:0" json:"attempts"`
+	// LeaseUntil and ClaimToken are set while one sender holds the row
+	// (status sending). An expired lease is reclaimed by the next drain.
+	LeaseUntil *time.Time `gorm:"index" json:"lease_until,omitempty"`
+	ClaimToken string     `gorm:"type:varchar(40);not null;default:''" json:"-"`
 }
 
 func (OutboxMessage) TableName() string { return "ats_outbox" }
@@ -197,6 +201,7 @@ func (IdempotencyRecord) TableName() string { return "ats_idempotency_keys" }
 
 const (
 	OutboxPending                = "pending"
+	OutboxSending                = "sending"
 	OutboxSent                   = "sent"
 	OutboxFailed                 = "failed"
 	OutboxKindInterviewScheduled = "interview.scheduled"

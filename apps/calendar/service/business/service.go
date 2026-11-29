@@ -620,26 +620,32 @@ func (s *Service) importBusy(ctx context.Context, sc Scope, c *models.ExternalCo
 	return n, nil
 }
 
+// exportLease is how long one drain holds an export row before another may
+// retry it (a drain that dies mid-export loses it after this).
+const exportLease = 5 * time.Minute
+
 // DrainExportOutbox pushes pending export actions. Returns (sent, errors).
+// Both entry points (the sync worker and TriggerSync) and every pod go
+// through the same claim, so a row is exported by one drain.
 func (s *Service) DrainExportOutbox(ctx context.Context, limit int) (int, int) {
 	if s.SyncOutbox == nil {
 		return 0, 0
 	}
-	rows, err := s.SyncOutbox.ListPending(ctx, limit)
+	rows, err := s.SyncOutbox.Claim(ctx, limit, exportLease)
 	if err != nil {
-		util.Log(ctx).WithError(err).Warn("calendar: list sync outbox")
+		util.Log(ctx).WithError(err).Warn("calendar: claim sync outbox")
 		return 0, 1
 	}
 	sent, errs := 0, 0
 	for _, row := range rows {
 		if err := s.deliverExport(ctx, row); err != nil {
 			errs++
-			if markErr := s.SyncOutbox.MarkFailed(ctx, row.ID, row.Attempts+1, err.Error()); markErr != nil {
+			if markErr := s.SyncOutbox.MarkFailed(ctx, row.ID, row.ClaimToken, err.Error()); markErr != nil {
 				util.Log(ctx).WithError(markErr).WithField("outbox_id", row.ID).Warn("calendar: sync outbox mark failed")
 			}
 			continue
 		}
-		if err := s.SyncOutbox.MarkSent(ctx, row.ID); err != nil {
+		if err := s.SyncOutbox.MarkSent(ctx, row.ID, row.ClaimToken); err != nil {
 			util.Log(ctx).WithError(err).WithField("outbox_id", row.ID).Warn("calendar: sync outbox mark sent")
 		}
 		sent++

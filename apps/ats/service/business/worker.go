@@ -22,6 +22,8 @@ type OutboxWorker struct {
 	Interval time.Duration
 	// Batch size per cycle.
 	Batch int
+	// Lease is how long a claimed row is held; zero uses OutboxLease.
+	Lease time.Duration
 }
 
 // Run loops until ctx is cancelled. Safe to start once per process.
@@ -55,23 +57,26 @@ func (w *OutboxWorker) Run(ctx context.Context) {
 }
 
 func (w *OutboxWorker) drain(ctx context.Context, batch int) {
-	rows, err := w.Outbox.ListPending(ctx, batch)
+	lease := w.Lease
+	if lease <= 0 {
+		lease = OutboxLease
+	}
+	rows, err := w.Outbox.Claim(ctx, batch, lease)
 	if err != nil {
-		util.Log(ctx).WithError(err).Warn("ats: outbox list pending")
+		util.Log(ctx).WithError(err).Warn("ats: outbox claim")
 		return
 	}
 	for _, msg := range rows {
+		log := util.Log(ctx).WithField("outbox_id", msg.ID).WithField("attempts", msg.Attempts)
 		if err := w.deliver(ctx, msg); err != nil {
-			attempts := msg.Attempts + 1
-			if markErr := w.Outbox.MarkFailed(ctx, msg.ID, attempts); markErr != nil {
-				util.Log(ctx).WithError(markErr).WithField("outbox_id", msg.ID).Warn("ats: outbox mark failed")
+			log.WithError(err).Warn("ats: outbox deliver failed")
+			if markErr := w.Outbox.MarkFailed(ctx, msg.ID, msg.ClaimToken); markErr != nil {
+				log.WithError(markErr).Warn("ats: outbox mark failed")
 			}
-			util.Log(ctx).WithError(err).WithField("outbox_id", msg.ID).
-				WithField("attempts", attempts).Warn("ats: outbox deliver failed")
 			continue
 		}
-		if err := w.Outbox.MarkSent(ctx, msg.ID); err != nil {
-			util.Log(ctx).WithError(err).WithField("outbox_id", msg.ID).Warn("ats: outbox mark sent")
+		if err := w.Outbox.MarkSent(ctx, msg.ID, msg.ClaimToken); err != nil {
+			log.WithError(err).Warn("ats: outbox mark sent")
 		}
 	}
 }
@@ -89,7 +94,7 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 	if err := json.Unmarshal([]byte(msg.PayloadJSON), &payload); err != nil {
 		return err
 	}
-	msgOut := interviewMessage(w.Template, payload)
+	msgOut := interviewMessage(w.Template, msg.ID, payload)
 	if msgOut.ProfileID == "" {
 		// Nothing to deliver; treat as done.
 		return nil

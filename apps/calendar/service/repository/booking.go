@@ -9,6 +9,7 @@ import (
 	"github.com/pitabwire/frame/v2/datastore"
 	"github.com/pitabwire/frame/v2/datastore/pool"
 	"github.com/pitabwire/frame/v2/workerpool"
+	"github.com/pitabwire/util"
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
@@ -259,34 +260,75 @@ func (r *syncOutboxRepository) ListPending(ctx context.Context, limit int) ([]*m
 	return out, nil
 }
 
-func (r *syncOutboxRepository) MarkSent(ctx context.Context, id string) error {
-	return r.setState(ctx, id, map[string]any{"status": models.OutboxSent, "attempts": gorm.Expr("attempts + 1")})
-}
+const syncOutboxMaxAttempts = 10
 
-func (r *syncOutboxRepository) MarkFailed(ctx context.Context, id string, attempts int, errMsg string) error {
-	status := models.OutboxPending
-	if attempts >= 10 {
-		status = models.OutboxFailed
+// claimSyncOutboxSQL leases deliverable rows to one drain in one statement
+// (FOR UPDATE SKIP LOCKED) and counts the attempt in SQL.
+const claimSyncOutboxSQL = `
+UPDATE cal_sync_outbox SET
+	status = 'sending',
+	claim_token = @token,
+	lease_until = now() + make_interval(secs => @lease),
+	attempts = attempts + 1,
+	modified_at = now(),
+	version = version + 1
+WHERE id IN (
+	SELECT id FROM cal_sync_outbox
+	WHERE deleted_at IS NULL
+	  AND (status = 'pending' OR (status = 'sending' AND lease_until < now()))
+	ORDER BY created_at
+	FOR UPDATE SKIP LOCKED
+	LIMIT @limit
+)
+RETURNING *`
+
+func (r *syncOutboxRepository) Claim(ctx context.Context, limit int, lease time.Duration) ([]*models.SyncOutbox, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
 	}
-	return r.setState(ctx, id, map[string]any{"status": status, "attempts": attempts, "last_error": errMsg})
+	var out []*models.SyncOutbox
+	err := r.Pool().DB(ctx, false).Raw(claimSyncOutboxSQL, map[string]any{
+		"token": util.IDString(),
+		"lease": lease.Seconds(),
+		"limit": limit,
+	}).Scan(&out).Error
+	if err != nil {
+		return nil, fmt.Errorf("calendar: claim sync outbox: %w", err)
+	}
+	return out, nil
 }
 
-// setState updates one sync-outbox row by id through Table, not
-// Model(&models.SyncOutbox{}): Frame's data.BaseModel.BeforeSave gives an
-// empty model a fresh id and GORM adds it to the WHERE clause, so a
-// Model-based update matched no row and the export was retried forever.
-func (r *syncOutboxRepository) setState(ctx context.Context, id string, values map[string]any) error {
+func (r *syncOutboxRepository) MarkSent(ctx context.Context, id, claimToken string) error {
+	return r.release(ctx, id, claimToken, map[string]any{"status": models.OutboxSent})
+}
+
+func (r *syncOutboxRepository) MarkFailed(ctx context.Context, id, claimToken, errMsg string) error {
+	return r.release(ctx, id, claimToken, map[string]any{
+		"status": gorm.Expr("CASE WHEN attempts >= ? THEN ? ELSE ? END",
+			syncOutboxMaxAttempts, models.OutboxFailed, models.OutboxPending),
+		"last_error": errMsg,
+	})
+}
+
+// release updates a row only while the caller holds it (status sending and
+// its claim token), through Table, not Model(&models.SyncOutbox{}): Frame's
+// data.BaseModel.BeforeSave gives an empty model a fresh id and GORM adds it
+// to the WHERE clause, so a Model-based update matched no row.
+func (r *syncOutboxRepository) release(ctx context.Context, id, claimToken string, values map[string]any) error {
+	values["claim_token"] = ""
+	values["lease_until"] = nil
 	values["modified_at"] = time.Now().UTC()
 	values["version"] = gorm.Expr("version + 1")
 	res := r.Pool().DB(ctx, false).
 		Table(models.SyncOutbox{}.TableName()).
-		Where("id = ? AND deleted_at IS NULL", id).
+		Where("id = ? AND deleted_at IS NULL AND status = ? AND claim_token = ? AND claim_token <> ''",
+			id, models.OutboxSending, claimToken).
 		Updates(values)
 	if res.Error != nil {
 		return fmt.Errorf("calendar: update sync outbox %s: %w", id, res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return fmt.Errorf("%w: sync outbox %s", models.ErrNotFound, id)
+		return fmt.Errorf("%w: sync outbox %s is not held by this drain", models.ErrNotFound, id)
 	}
 	return nil
 }

@@ -307,46 +307,71 @@ func (n NotificationNotifier) EnqueueInterviewScheduled(
 	if err != nil {
 		return fmt.Errorf("ats: encode interview notification: %w", err)
 	}
-	// The outbox row is the durable intent; the immediate send below is a
-	// fast path that closes it. The outbox worker retries whatever stays
-	// pending.
-	var row *models.OutboxMessage
-	if n.Outbox != nil {
-		row = &models.OutboxMessage{
-			Kind:           models.OutboxKindInterviewScheduled,
-			PayloadJSON:    string(raw),
-			IdempotencyKey: "interview.scheduled:" + interview.ID,
-			Status:         models.OutboxPending,
+	sendNow := n.Notify != nil && application.ProfileID != ""
+	if n.Outbox == nil {
+		if sendNow {
+			if err := notify.Send(ctx, n.Notify, interviewMessage(n.Template, "", payload)); err != nil {
+				util.Log(ctx).WithError(err).WithField("interview_id", interview.ID).
+					Warn("ats: interview notify send failed (no outbox configured)")
+			}
 		}
-		if err := n.Outbox.Create(ctx, row); err != nil {
-			util.Log(ctx).WithError(err).WithField("interview_id", interview.ID).
-				Warn("ats: interview notification intent not recorded")
-			row = nil
-		}
-	}
-	if n.Notify == nil || application.ProfileID == "" {
 		return nil
 	}
-	if err := notify.Send(ctx, n.Notify, interviewMessage(n.Template, payload)); err != nil {
+	// The outbox row is the durable intent. When it can send now, the booking
+	// creates the row already leased to itself, so a concurrent drain (this
+	// pod or another during a rollout) skips it; the drain retries whatever
+	// this send does not close.
+	row := &models.OutboxMessage{
+		Kind:           models.OutboxKindInterviewScheduled,
+		PayloadJSON:    string(raw),
+		IdempotencyKey: "interview.scheduled:" + interview.ID,
+		Status:         models.OutboxPending,
+	}
+	var createErr error
+	if sendNow {
+		createErr = n.Outbox.CreateClaimed(ctx, row, OutboxLease)
+	} else {
+		createErr = n.Outbox.Create(ctx, row)
+	}
+	if createErr != nil {
+		// Usually the intent already exists (re-delivery): its row is the
+		// drain's to deliver, so do not send a second time here.
+		util.Log(ctx).WithError(createErr).WithField("interview_id", interview.ID).
+			Warn("ats: interview notification intent not recorded")
+		return nil
+	}
+	if !sendNow {
+		return nil
+	}
+	if err := notify.Send(ctx, n.Notify, interviewMessage(n.Template, row.ID, payload)); err != nil {
 		util.Log(ctx).WithError(err).WithField("interview_id", interview.ID).
 			Warn("ats: interview notify send failed; the outbox worker retries")
+		if markErr := n.Outbox.MarkFailed(ctx, row.ID, row.ClaimToken); markErr != nil {
+			util.Log(ctx).WithError(markErr).WithField("outbox_id", row.ID).
+				Warn("ats: interview notification not released for retry; the lease expiry does it")
+		}
 		return nil
 	}
-	if row != nil {
-		if err := n.Outbox.MarkSent(ctx, row.ID); err != nil {
-			util.Log(ctx).WithError(err).WithField("outbox_id", row.ID).
-				Warn("ats: interview notification sent but outbox row not closed")
-		}
+	if err := n.Outbox.MarkSent(ctx, row.ID, row.ClaimToken); err != nil {
+		util.Log(ctx).WithError(err).WithField("outbox_id", row.ID).
+			Warn("ats: interview notification sent but outbox row not closed")
 	}
 	return nil
 }
 
+// OutboxLease is how long one sender holds an outbox row; a sender that dies
+// mid-send loses it after this and the next drain retries the row. It is well
+// above the notification client's request timeout.
+const OutboxLease = 2 * time.Minute
+
 // interviewMessage builds the interview.scheduled notification from the
 // outbox payload, so the immediate send and the outbox worker deliver the
-// same message.
-func interviewMessage(template string, payload map[string]any) notify.Message {
+// same message. id is the outbox row id: service-notification stores the
+// notification under it, so a repeated delivery of the same row is dropped.
+func interviewMessage(template, id string, payload map[string]any) notify.Message {
 	profileID, _ := payload["profile_id"].(string)
 	return notify.Message{
+		ID:        id,
 		Template:  notify.OrDefault(template, notify.DefaultTemplateATSInterviewScheduled),
 		ProfileID: profileID,
 		Variables: payload,

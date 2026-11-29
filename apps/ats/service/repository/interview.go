@@ -9,6 +9,7 @@ import (
 	"github.com/pitabwire/frame/v2/datastore"
 	"github.com/pitabwire/frame/v2/datastore/pool"
 	"github.com/pitabwire/frame/v2/workerpool"
+	"github.com/pitabwire/util"
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
@@ -194,51 +195,90 @@ func (r *outboxRepository) ListPending(ctx context.Context, limit int) ([]*model
 	return out, nil
 }
 
-// MarkSent closes a pending intent after a successful delivery.
-func (r *outboxRepository) MarkSent(ctx context.Context, id string) error {
-	return r.setState(ctx, id, true, map[string]any{
-		"status":   models.OutboxSent,
-		"attempts": gorm.Expr("attempts + 1"),
-	})
-}
-
-// MarkFailed records a failed delivery attempt; the intent stays pending
-// until the attempt ceiling, then fails.
-func (r *outboxRepository) MarkFailed(ctx context.Context, id string, attempts int) error {
-	status := models.OutboxPending
-	if attempts >= outboxMaxAttempts {
-		status = models.OutboxFailed
-	}
-	return r.setState(ctx, id, false, map[string]any{
-		"status":   status,
-		"attempts": attempts,
-	})
-}
-
 const outboxMaxAttempts = 8
 
-// setState updates one outbox row by id.
+// claimOutboxSQL leases deliverable rows to one caller in one statement:
+// FOR UPDATE SKIP LOCKED keeps concurrent drains (and pods) off each other's
+// rows, and the attempt is counted in SQL rather than from a stale read.
+const claimOutboxSQL = `
+UPDATE ats_outbox SET
+	status = 'sending',
+	claim_token = @token,
+	lease_until = now() + make_interval(secs => @lease),
+	attempts = attempts + 1,
+	modified_at = now(),
+	version = version + 1
+WHERE id IN (
+	SELECT id FROM ats_outbox
+	WHERE deleted_at IS NULL
+	  AND (status = 'pending' OR (status = 'sending' AND lease_until < now()))
+	ORDER BY created_at
+	FOR UPDATE SKIP LOCKED
+	LIMIT @limit
+)
+RETURNING *`
+
+func (r *outboxRepository) Claim(ctx context.Context, limit int, lease time.Duration) ([]*models.OutboxMessage, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var out []*models.OutboxMessage
+	err := r.Pool().DB(ctx, false).Raw(claimOutboxSQL, map[string]any{
+		"token": util.IDString(),
+		"lease": lease.Seconds(),
+		"limit": limit,
+	}).Scan(&out).Error
+	if err != nil {
+		return nil, fmt.Errorf("ats: claim outbox: %w", err)
+	}
+	return out, nil
+}
+
+func (r *outboxRepository) CreateClaimed(ctx context.Context, msg *models.OutboxMessage, lease time.Duration) error {
+	until := time.Now().UTC().Add(lease)
+	msg.Status = models.OutboxSending
+	msg.ClaimToken = util.IDString()
+	msg.LeaseUntil = &until
+	msg.Attempts = 1
+	return r.Create(ctx, msg)
+}
+
+// MarkSent closes a row the caller holds after a successful delivery.
+func (r *outboxRepository) MarkSent(ctx context.Context, id, claimToken string) error {
+	return r.release(ctx, id, claimToken, map[string]any{"status": models.OutboxSent})
+}
+
+// MarkFailed returns a held row to pending for a retry, or fails it once the
+// claims have used up the attempt ceiling.
+func (r *outboxRepository) MarkFailed(ctx context.Context, id, claimToken string) error {
+	return r.release(ctx, id, claimToken, map[string]any{
+		"status": gorm.Expr("CASE WHEN attempts >= ? THEN ? ELSE ? END",
+			outboxMaxAttempts, models.OutboxFailed, models.OutboxPending),
+	})
+}
+
+// release updates a row only while the caller holds it (status sending and
+// its claim token): a holder whose lease expired and was reclaimed, or a
+// second mark after the first, changes nothing and gets an error.
 //
-// It deliberately goes through Table, not Model(&models.OutboxMessage{}):
-// Frame's data.BaseModel.BeforeSave generates an id for an empty model, and
-// GORM then adds that fresh id to the WHERE clause, so a Model-based update
-// matched no row and silently did nothing (the row stayed pending with 0
-// attempts forever). A miss is reported instead of swallowed.
-func (r *outboxRepository) setState(ctx context.Context, id string, onlyPending bool, values map[string]any) error {
+// It goes through Table, not Model(&models.OutboxMessage{}): Frame's
+// data.BaseModel.BeforeSave gives an empty model a fresh id and GORM adds it
+// to the WHERE clause, so a Model-based update matched no row.
+func (r *outboxRepository) release(ctx context.Context, id, claimToken string, values map[string]any) error {
+	values["claim_token"] = ""
+	values["lease_until"] = nil
 	values["modified_at"] = time.Now().UTC()
 	values["version"] = gorm.Expr("version + 1")
-	q := r.Pool().DB(ctx, false).
+	res := r.Pool().DB(ctx, false).
 		Table(models.OutboxMessage{}.TableName()).
-		Where("id = ? AND deleted_at IS NULL", id)
-	if onlyPending {
-		q = q.Where("status = ?", models.OutboxPending)
-	}
-	res := q.Updates(values)
+		Where("id = ? AND deleted_at IS NULL AND status = ? AND claim_token = ? AND claim_token <> ''",
+			id, models.OutboxSending, claimToken).
+		Updates(values)
 	if res.Error != nil {
 		return fmt.Errorf("ats: update outbox %s: %w", id, res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return fmt.Errorf("%w: outbox %s (pending=%t)", models.ErrNotFound, id, onlyPending)
+		return fmt.Errorf("%w: outbox %s is not held by this sender", models.ErrNotFound, id)
 	}
 	return nil
 }

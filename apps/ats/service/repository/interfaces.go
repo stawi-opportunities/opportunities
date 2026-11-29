@@ -59,8 +59,17 @@ type HireOutcomeRepository interface {
 type OutboxRepository interface {
 	datastore.BaseRepository[*models.OutboxMessage]
 	ListPending(ctx context.Context, limit int) ([]*models.OutboxMessage, error)
-	MarkSent(ctx context.Context, id string) error
-	MarkFailed(ctx context.Context, id string, attempts int) error
+	// Claim leases up to limit deliverable rows (pending, or sending with an
+	// expired lease) to one caller and counts the attempt. Concurrent
+	// claimers never get the same row.
+	Claim(ctx context.Context, limit int, lease time.Duration) ([]*models.OutboxMessage, error)
+	// CreateClaimed inserts msg already leased to the caller (status
+	// sending, one attempt), so a concurrent drain skips it.
+	CreateClaimed(ctx context.Context, msg *models.OutboxMessage, lease time.Duration) error
+	// MarkSent and MarkFailed release a row the caller holds (status
+	// sending and its claim token); anything else is an error.
+	MarkSent(ctx context.Context, id, claimToken string) error
+	MarkFailed(ctx context.Context, id, claimToken string) error
 }
 
 // AiRunRepository stores AI audit rows.

@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -178,4 +179,100 @@ func (s *BusinessSuite) TestHoldConfirmAndExternalSync() {
 
 	_, _, err = deps.Svc.CancelBooking(actor, confirmed.ID, "reschedule")
 	require.NoError(t, err)
+}
+
+// I1: the calendar's two drain entry points (the sync worker and TriggerSync)
+// can run at once, on one pod or two; each export intent is exported once.
+func (s *BusinessSuite) TestConcurrentExportDrains_ExportEachBookingOnce() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	deps.Memory.ExportDelay = 20 * time.Millisecond
+	actor := ClaimsContext(ctx, "t1", "p1", "user-2")
+
+	res, err := deps.Svc.EnsureResource(actor, business.EnsureResourceInput{
+		Type: "person", SubjectKind: "profile", SubjectID: "prof_conc", Timezone: "UTC",
+	})
+	require.NoError(t, err)
+	_, err = deps.Svc.SetAvailability(actor, business.SetAvailabilityInput{
+		ResourceID: res.ID, Timezone: "UTC", Rules: weekdays9to5(),
+	})
+	require.NoError(t, err)
+	_, err = deps.Svc.UpsertExternalConnection(actor, business.UpsertConnectionInput{
+		ResourceID: res.ID, Provider: "memory", ExternalCalendarID: "primary", ExportBookings: true,
+	})
+	require.NoError(t, err)
+	slots, err := deps.Svc.ListSlots(actor, []string{res.ID}, 30, time.Time{}, time.Time{})
+	require.NoError(t, err)
+	booked := 0
+	var lastEnd time.Time
+	for _, sl := range slots {
+		if booked == 3 {
+			break
+		}
+		if sl.Start.Before(lastEnd) {
+			continue // overlaps the previous booking
+		}
+		_, _, err := deps.Svc.CreateBooking(actor, business.CreateBookingInput{
+			Lines: []models.BookingLine{{ResourceID: res.ID}},
+			Start: sl.Start, End: sl.End,
+			Status: models.BookingConfirmed, IdempotencyKey: "conc-" + sl.Start.String(),
+		})
+		require.NoError(t, err)
+		lastEnd = sl.End
+		booked++
+	}
+	require.Equal(t, 3, booked)
+
+	var wg sync.WaitGroup
+	sent := make([]int, 3)
+	for i := range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sent[i], _ = deps.Svc.DrainExportOutbox(ctx, 100)
+		}()
+	}
+	wg.Wait()
+
+	require.Equal(t, 3, sent[0]+sent[1]+sent[2], "each pending export is delivered by one drain")
+	require.Equal(t, 3, deps.Memory.ExportCalls(), "no booking is exported twice")
+	again, _ := deps.Svc.DrainExportOutbox(ctx, 100)
+	require.Zero(t, again)
+}
+
+// A drain that died holding export rows loses them when the lease expires;
+// the next drain exports them.
+func (s *BusinessSuite) TestExportDrain_RetriesRowsOfAnExpiredLease() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	actor := ClaimsContext(ctx, "t1", "p1", "user-3")
+	res, err := deps.Svc.EnsureResource(actor, business.EnsureResourceInput{
+		Type: "person", SubjectKind: "profile", SubjectID: "prof_lease", Timezone: "UTC",
+	})
+	require.NoError(t, err)
+	_, err = deps.Svc.SetAvailability(actor, business.SetAvailabilityInput{ResourceID: res.ID, Timezone: "UTC", Rules: weekdays9to5()})
+	require.NoError(t, err)
+	_, err = deps.Svc.UpsertExternalConnection(actor, business.UpsertConnectionInput{
+		ResourceID: res.ID, Provider: "memory", ExternalCalendarID: "primary", ExportBookings: true,
+	})
+	require.NoError(t, err)
+	slots, err := deps.Svc.ListSlots(actor, []string{res.ID}, 30, time.Time{}, time.Time{})
+	require.NoError(t, err)
+	_, _, err = deps.Svc.CreateBooking(actor, business.CreateBookingInput{
+		Lines: []models.BookingLine{{ResourceID: res.ID}}, Start: slots[0].Start, End: slots[0].End,
+		Status: models.BookingConfirmed, IdempotencyKey: "lease-1",
+	})
+	require.NoError(t, err)
+
+	crashed, err := deps.SyncOutbox.Claim(ctx, 100, time.Second)
+	require.NoError(t, err)
+	require.NotEmpty(t, crashed)
+	sent, _ := deps.Svc.DrainExportOutbox(ctx, 100)
+	require.Zero(t, sent, "a live lease is not taken over")
+
+	time.Sleep(1100 * time.Millisecond)
+	sent, errs := deps.Svc.DrainExportOutbox(ctx, 100)
+	require.Zero(t, errs)
+	require.Equal(t, len(crashed), sent)
+	require.Error(t, deps.SyncOutbox.MarkSent(ctx, crashed[0].ID, crashed[0].ClaimToken), "the expired holder no longer owns the row")
 }

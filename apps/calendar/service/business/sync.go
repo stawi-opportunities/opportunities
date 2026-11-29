@@ -3,6 +3,7 @@ package business
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/pitabwire/util"
@@ -95,6 +96,18 @@ func (n NoopProvider) DeleteExport(context.Context, *models.ExternalConnection, 
 // It stores exported events and can re-import them as busy.
 type MemoryProvider struct {
 	Events map[string]models.ExternalEvent // key: external event id
+	// ExportDelay holds each export (tests use it to overlap drains).
+	ExportDelay time.Duration
+
+	mu          sync.Mutex
+	exportCalls int
+}
+
+// ExportCalls counts ExportBooking calls.
+func (m *MemoryProvider) ExportCalls() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.exportCalls
 }
 
 func NewMemoryProvider() *MemoryProvider {
@@ -105,6 +118,8 @@ func (m *MemoryProvider) Name() string { return "memory" }
 func (m *MemoryProvider) Ready() bool  { return true }
 
 func (m *MemoryProvider) ImportBusy(_ context.Context, conn *models.ExternalConnection, from, to time.Time) ([]ImportedBusy, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var out []ImportedBusy
 	for id, ev := range m.Events {
 		if !ev.End.After(from) || !ev.Start.Before(to) {
@@ -122,6 +137,12 @@ func (m *MemoryProvider) ImportBusy(_ context.Context, conn *models.ExternalConn
 }
 
 func (m *MemoryProvider) ExportBooking(_ context.Context, _ *models.ExternalConnection, event models.ExternalEvent) (string, error) {
+	if m.ExportDelay > 0 {
+		time.Sleep(m.ExportDelay)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.exportCalls++
 	id := event.ExternalEventID
 	if id == "" {
 		id = "mem_" + event.UID
@@ -135,6 +156,8 @@ func (m *MemoryProvider) ExportBooking(_ context.Context, _ *models.ExternalConn
 }
 
 func (m *MemoryProvider) DeleteExport(_ context.Context, _ *models.ExternalConnection, externalEventID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.Events, externalEventID)
 	return nil
 }

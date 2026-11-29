@@ -39,6 +39,8 @@ type Deps struct {
 	Svc    *business.Service
 	Frame  *frame.Service
 	Memory *business.MemoryProvider
+	// SyncOutbox is the export outbox the service drains.
+	SyncOutbox repository.SyncOutboxRepository
 }
 
 func (s *CalendarBaseTestSuite) CreateService(t *testing.T) (context.Context, *Deps) {
@@ -86,6 +88,7 @@ func (s *CalendarBaseTestSuite) CreateService(t *testing.T) (context.Context, *D
 	mem := business.NewMemoryProvider()
 	providers := business.ProviderRegistry{"memory": mem}
 
+	syncOutbox := repository.NewSyncOutboxRepository(ctx, dbPool, workMan)
 	biz := business.NewService(business.Deps{
 		Resources:    repository.NewResourceRepository(ctx, dbPool, workMan),
 		Availability: repository.NewAvailabilityRepository(ctx, dbPool, workMan),
@@ -93,11 +96,11 @@ func (s *CalendarBaseTestSuite) CreateService(t *testing.T) (context.Context, *D
 		Bookings:     repository.NewBookingRepository(ctx, dbPool, workMan),
 		Lines:        repository.NewBookingLineRepository(ctx, dbPool, workMan),
 		Connections:  repository.NewExternalConnectionRepository(ctx, dbPool, workMan),
-		SyncOutbox:   repository.NewSyncOutboxRepository(ctx, dbPool, workMan),
+		SyncOutbox:   syncOutbox,
 		Providers:    providers,
 	})
 
-	return ctx, &Deps{Svc: biz, Frame: svc, Memory: mem}
+	return ctx, &Deps{Svc: biz, Frame: svc, Memory: mem, SyncOutbox: syncOutbox}
 }
 
 func ClaimsContext(ctx context.Context, tenant, partition, profile string) context.Context {
