@@ -523,7 +523,7 @@ func (p *jobsPostgres) Search(
 	sort string,
 	limit int,
 	offset int,
-	_ map[string]any,
+	aggs map[string]any,
 ) ([]job, int, map[string]map[string]int, error) {
 	db, err := p.sqlDB(ctx, true)
 	if err != nil {
@@ -584,7 +584,7 @@ func (p *jobsPostgres) Search(
 			}
 			// Negative BM25 scores → ASC is most relevant first.
 			scoreExpr = `search_tsv <@> to_bm25query(to_tsvector('english', $` + intToStr(qIdx) + `), 'opportunities_search_bm25')`
-			orderBy = scoreExpr + ` ASC, posted_at DESC NULLS LAST, last_seen_at DESC NULLS LAST`
+			orderBy = titleMatchExpr(qIdx) + ` DESC, ` + scoreExpr + ` ASC, posted_at DESC NULLS LAST, last_seen_at DESC NULLS LAST`
 			switch sort {
 			case "recent", "posted_at", "quality":
 				orderBy = `posted_at DESC NULLS LAST, ` + scoreExpr + ` ASC, last_seen_at DESC NULLS LAST`
@@ -596,7 +596,7 @@ func (p *jobsPostgres) Search(
 		} else {
 			// Test DBs / CNPG without lakebase_text: same search_tsv, ts_rank DESC.
 			scoreExpr = `ts_rank(search_tsv, websearch_to_tsquery('english', $` + intToStr(qIdx) + `))`
-			orderBy = scoreExpr + ` DESC, posted_at DESC NULLS LAST, last_seen_at DESC NULLS LAST`
+			orderBy = titleMatchExpr(qIdx) + ` DESC, ` + scoreExpr + ` DESC, posted_at DESC NULLS LAST, last_seen_at DESC NULLS LAST`
 			switch sort {
 			case "recent", "posted_at", "quality":
 				orderBy = `posted_at DESC NULLS LAST, ` + scoreExpr + ` DESC, last_seen_at DESC NULLS LAST`
@@ -661,8 +661,22 @@ func (p *jobsPostgres) Search(
 		total = len(hits)
 	}
 
+	// Facets are only computed when the caller asks for aggregations: the
+	// feed tiers and the related rail page the same backend several times
+	// per request and resolve facets once themselves (or not at all).
+	if aggs == nil {
+		return hits, total, nil, nil
+	}
 	facets, _ := p.Facets(ctx)
 	return hits, total, facets, nil
+}
+
+// titleMatchExpr is true when the query matches the title itself. Relevance
+// ordering puts those rows first: someone searching "nurse" wants nursing
+// roles before listings that only mention nurses in the body, which BM25 or
+// ts_rank over the whole search_tsv cannot tell apart.
+func titleMatchExpr(qIdx int) string {
+	return `(to_tsvector('english', coalesce(title, '')) @@ websearch_to_tsquery('english', $` + intToStr(qIdx) + `))`
 }
 
 // lakebaseBM25Available reports whether lakebase_text ranking can be used.

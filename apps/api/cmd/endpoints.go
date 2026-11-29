@@ -26,68 +26,14 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 		ctx := req.Context()
 		qs := req.URL.Query()
 
-		q := strings.TrimSpace(qs.Get("q"))
-		// Active-row filtering is enforced by the PostgreSQL backend;
-		// caller-supplied filters compose on top of it.
-		filter := append([]map[string]any{}, activeFilter()...)
+		q := searchText(qs)
+		filter := listingFilters(qs)
 		if v := strings.ToUpper(strings.TrimSpace(qs.Get("country"))); v != "" {
 			filter = append(filter, map[string]any{"equals": map[string]any{"country": v}})
 		}
-		// `remote_type` → `geo_scope` (schema column) for callers that
-		// still use the old query-string name. New callers should send
-		// `geo_scope=...` directly.
-		if v := strings.TrimSpace(qs.Get("geo_scope")); v != "" {
-			filter = append(filter, map[string]any{"equals": map[string]any{"geo_scope": v}})
-		} else if v := strings.TrimSpace(qs.Get("remote_type")); v != "" {
-			filter = append(filter, map[string]any{"equals": map[string]any{"geo_scope": v}})
-		}
-		if v := strings.TrimSpace(qs.Get("employment_type")); v != "" {
-			filter = append(filter, map[string]any{"equals": map[string]any{"employment_type": v}})
-		}
-		// Category labels live under attributes.categories (string array).
-		// Match the public slug case-insensitively via the equals path.
-		if v := strings.TrimSpace(qs.Get("category")); v != "" {
-			filter = append(filter, map[string]any{
-				"equals": map[string]any{"categories": v},
-			})
-		}
-		if v := strings.TrimSpace(qs.Get("seniority")); v != "" {
-			filter = append(filter, map[string]any{"equals": map[string]any{"seniority": v}})
-		}
-		if v := strings.TrimSpace(qs.Get("kind")); v != "" {
-			filter = append(filter, map[string]any{"equals": map[string]any{"kind": v}})
-		}
-		// `salary_min`/`salary_max` → `amount_min`/`amount_max` (universal
-		// monetary columns in the polymorphic schema).
-		if v := qs.Get("salary_min"); v != "" {
-			if n, err := strconv.Atoi(v); err == nil {
-				filter = append(filter, map[string]any{"range": map[string]any{"amount_min": map[string]any{"gte": n}}})
-			}
-		}
-		if v := qs.Get("salary_max"); v != "" {
-			if n, err := strconv.Atoi(v); err == nil {
-				filter = append(filter, map[string]any{"range": map[string]any{"amount_max": map[string]any{"lte": n}}})
-			}
-		}
 
 		limit := parseLimit(qs.Get("limit"), 20, 50)
-		offset := 0
-		if v := strings.TrimSpace(qs.Get("offset")); v != "" {
-			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-				offset = n
-			}
-		}
-		// cursor is the next offset as a decimal string (SPA page navigation).
-		if cur := strings.TrimSpace(qs.Get("cursor")); cur != "" {
-			if n, err := strconv.Atoi(cur); err == nil && n >= 0 {
-				offset = n
-			}
-		}
-
-		boolQ := map[string]any{"filter": filter}
-		if q != "" {
-			boolQ["must"] = []map[string]any{{"match": map[string]any{"*": q}}}
-		}
+		offset := parseOffset(qs)
 
 		// Default sort is newest-first so browse and filtered lists surface
 		// fresh roles. Explicit "relevance" is only meaningful with a query.
@@ -112,7 +58,6 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 			"field_of_study":  map[string]any{"terms": map[string]any{"field": "field_of_study", "size": 32}},
 			"degree_level":    map[string]any{"terms": map[string]any{"field": "degree_level", "size": 8}},
 		}
-		_ = boolQ // composed into the backend Search via filter slice below
 		hits, total, rawFacets, err := jm.Search(ctx, q, filter, sort, limit, offset, aggs)
 		if err != nil {
 			http.Error(w, `{"error":"search failed: `+err.Error()+`"}`, http.StatusBadGateway)
@@ -419,16 +364,19 @@ func jobStatsHandler(jm JobsBackend) http.HandlerFunc {
 // feedTier matches the FeedTier type the SPA imports from
 // ui/app/src/types/search.ts. Field names use snake_case to match the
 // SPA's JSON parsing; cursor + has_more drive client-side pagination
-// for the "Load more" affordance.
+// for the "Load more" affordance. The tier-page response
+// (TierPageResponse) reads the next-page token as cursor_next, so both
+// spellings carry the same value.
 type feedTier struct {
-	ID        string         `json:"id"`
-	Label     string         `json:"label"`
-	Jobs      []searchResult `json:"jobs"`
-	Cursor    string         `json:"cursor"`
-	HasMore   bool           `json:"has_more"`
-	Country   string         `json:"country,omitempty"`
-	Countries []string       `json:"countries,omitempty"`
-	Language  string         `json:"language,omitempty"`
+	ID         string         `json:"id"`
+	Label      string         `json:"label"`
+	Jobs       []searchResult `json:"jobs"`
+	Cursor     string         `json:"cursor"`
+	CursorNext string         `json:"cursor_next"`
+	HasMore    bool           `json:"has_more"`
+	Country    string         `json:"country,omitempty"`
+	Countries  []string       `json:"countries,omitempty"`
+	Language   string         `json:"language,omitempty"`
 }
 
 // feedContext matches FeedContext on the SPA side. The geo-IP-derived
@@ -451,75 +399,93 @@ type feedResponse struct {
 	Sort    string                  `json:"sort"`
 }
 
+// feedSort resolves the ordering of a feed request. A query ranks by
+// relevance unless the caller picked a different order: the SPA sends
+// sort=recent by default, which on a query would bury the best matches
+// under whatever was posted last.
+func feedSort(q, sort string) string {
+	sort = strings.TrimSpace(sort)
+	if q != "" && (sort == "" || sort == "recent") {
+		return "relevance"
+	}
+	if sort == "" {
+		return "recent"
+	}
+	return sort
+}
+
+// loadFeedTier runs one tier's query: the shared filters, the query text and
+// the sort, one page from offset. The cursor is the next offset when more
+// rows match.
+func loadFeedTier(ctx context.Context, jm JobsBackend, id, label, q string, filter []map[string]any, sort string, limit, offset int) (feedTier, error) {
+	rows, total, _, err := jm.Search(ctx, q, filter, sort, limit, offset, nil)
+	if err != nil {
+		return feedTier{}, err
+	}
+	tier := feedTier{ID: id, Label: label, Jobs: toSearchResults(rows, nil)}
+	if next := offset + len(rows); len(rows) > 0 && next < total {
+		tier.HasMore = true
+		tier.Cursor = strconv.Itoa(next)
+		tier.CursorNext = tier.Cursor
+	}
+	return tier, nil
+}
+
 // feedHandler returns the home-page tiered feed in the shape the
-// front-end SPA expects (see ui/app/src/types/search.ts FeedResponse).
-// Previous response (root-level `country`, tiers with `name`/`results`)
-// caused the SPA to crash with "Cannot read properties of undefined
-// (reading 'country')" because it dereferenced `context.country` and
-// expected `tiers[].id`/`jobs` not `name`/`results`. This rewrite
-// produces the exact wire shape the SPA imports.
+// front-end SPA expects (see ui/app/src/types/search.ts FeedResponse):
+// a "Near you" tier for the visitor's country (the country parameter, else
+// CF-IPCountry) and a "Global" tier. The query (q, plus the l "where" text)
+// and the listing filters (category, employment_type, remote_type,
+// seniority, kind, salary) apply to every tier, and a query ranks by
+// relevance. Tiers with no matching listing are left out, so a search that
+// matches nothing returns no tiers and the SPA shows its empty state.
 func feedHandler(jm JobsBackend) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 		qs := req.URL.Query()
 
-		country := strings.ToUpper(qs.Get("country"))
+		country := strings.ToUpper(strings.TrimSpace(qs.Get("country")))
 		if country == "" {
-			country = strings.ToUpper(req.Header.Get("CF-IPCountry"))
+			country = strings.ToUpper(strings.TrimSpace(req.Header.Get("CF-IPCountry")))
 		}
-		perTier := parseLimit(qs.Get("per_tier"), 20, 30)
-		sort := qs.Get("sort")
-		if sort == "" {
-			sort = "recent"
+		limitParam := qs.Get("tier_limit")
+		if limitParam == "" {
+			limitParam = qs.Get("per_tier")
 		}
+		perTier := parseLimit(limitParam, 20, 30)
+		q := searchText(qs)
+		sort := feedSort(q, qs.Get("sort"))
+		filter := listingFilters(qs)
 
 		resp := feedResponse{
-			Context: feedContext{
-				Country:   country,
-				Languages: []string{},
-				Region:    "",
-			},
-			Tiers:  []feedTier{},
-			Facets: map[string][]facetEntry{},
-			Sort:   sort,
+			Context: feedContext{Country: country, Languages: []string{}},
+			Tiers:   []feedTier{},
+			Facets:  map[string][]facetEntry{},
+			Sort:    sort,
 		}
 
 		if country != "" {
-			localFilter := append(activeFilter(),
+			localFilter := append(append([]map[string]any{}, filter...),
 				map[string]any{"equals": map[string]any{"country": country}})
-			local, err := jm.SearchFiltered(ctx, localFilter, perTier+1, "posted_at")
+			local, err := loadFeedTier(ctx, jm, "local", "Near you", q, localFilter, sort, perTier, 0)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadGateway)
 				return
 			}
-			hasMore := len(local) > perTier
-			if hasMore {
-				local = local[:perTier]
+			local.Country = country
+			if len(local.Jobs) > 0 {
+				resp.Tiers = append(resp.Tiers, local)
 			}
-			resp.Tiers = append(resp.Tiers, feedTier{
-				ID:      "local",
-				Label:   "Near you",
-				Jobs:    toSearchResults(local, nil),
-				Country: country,
-				HasMore: hasMore,
-			})
 		}
 
-		global, err := jm.Latest(ctx, perTier+1)
+		global, err := loadFeedTier(ctx, jm, "global", "Global", q, filter, sort, perTier, 0)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		hasMoreGlobal := len(global) > perTier
-		if hasMoreGlobal {
-			global = global[:perTier]
+		if len(global.Jobs) > 0 {
+			resp.Tiers = append(resp.Tiers, global)
 		}
-		resp.Tiers = append(resp.Tiers, feedTier{
-			ID:      "global",
-			Label:   "Global",
-			Jobs:    toSearchResults(global, nil),
-			HasMore: hasMoreGlobal,
-		})
 
 		// Best-effort facets — failure here should not blank out the
 		// feed since results are the more important payload.
@@ -534,8 +500,9 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 }
 
 // feedTierHandler returns one page of a specific tier (used by the
-// SPA's "Load more" button). Response shape mirrors TierPageResponse
-// in ui/app/src/types/search.ts.
+// SPA's "Load more" button), under the same query, filters and sort as
+// the feed. The SPA passes back the cursor it was given. Response shape
+// mirrors TierPageResponse in ui/app/src/types/search.ts.
 func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
@@ -545,11 +512,13 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 			tierName = qs.Get("id")
 		}
 		limit := parseLimit(qs.Get("limit"), 20, 50)
+		q := searchText(qs)
+		sort := feedSort(q, qs.Get("sort"))
 
-		filter := append([]map[string]any{}, activeFilter()...)
+		filter := listingFilters(qs)
 		respCountry := ""
 		if tierName == "local" {
-			country := strings.ToUpper(qs.Get("country"))
+			country := strings.ToUpper(strings.TrimSpace(qs.Get("country")))
 			if country == "" {
 				http.Error(w, `{"error":"country required for local tier"}`, http.StatusBadRequest)
 				return
@@ -558,24 +527,15 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 			respCountry = country
 		}
 
-		rows, err := jm.SearchFiltered(ctx, filter, limit+1, "posted_at")
+		tier, err := loadFeedTier(ctx, jm, tierName, tierName, q, filter, sort, limit, parseOffset(qs))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		hasMore := len(rows) > limit
-		if hasMore {
-			rows = rows[:limit]
-		}
+		tier.Country = respCountry
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(feedTier{
-			ID:      tierName,
-			Label:   tierName,
-			Jobs:    toSearchResults(rows, nil),
-			Country: respCountry,
-			HasMore: hasMore,
-		})
+		_ = json.NewEncoder(w).Encode(tier)
 	}
 }
 

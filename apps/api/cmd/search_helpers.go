@@ -5,10 +5,70 @@
 package main
 
 import (
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// searchText is the free-text query of a listing request: the "what" (q)
+// and the "where" (l) together, as the SPA's searchQueryText builds it.
+// Both match the full-text index, which covers title, body, employer and
+// location.
+func searchText(qs url.Values) string {
+	parts := make([]string, 0, 2)
+	for _, key := range []string{"q", "l"} {
+		if v := strings.TrimSpace(qs.Get(key)); v != "" {
+			parts = append(parts, v)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// listingFilters builds the filter clauses every listing endpoint (search,
+// feed, feed tier) honours from the query string, except country: the feed
+// uses country to pick its local tier, search uses it as a plain filter.
+func listingFilters(qs url.Values) []map[string]any {
+	filter := append([]map[string]any{}, activeFilter()...)
+	equals := func(col, v string) {
+		if v = strings.TrimSpace(v); v != "" {
+			filter = append(filter, map[string]any{"equals": map[string]any{col: v}})
+		}
+	}
+	// remote_type is the SPA's name for the geo_scope column.
+	if v := strings.TrimSpace(qs.Get("geo_scope")); v != "" {
+		equals("geo_scope", v)
+	} else {
+		equals("geo_scope", qs.Get("remote_type"))
+	}
+	equals("employment_type", qs.Get("employment_type"))
+	// Category labels live under attributes.categories; matched
+	// case-insensitively, so the lower-case slug works.
+	equals("categories", qs.Get("category"))
+	equals("seniority", qs.Get("seniority"))
+	equals("kind", qs.Get("kind"))
+	// salary_min / salary_max map onto the universal amount columns.
+	if n, err := strconv.Atoi(strings.TrimSpace(qs.Get("salary_min"))); err == nil {
+		filter = append(filter, map[string]any{"range": map[string]any{"amount_min": map[string]any{"gte": n}}})
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(qs.Get("salary_max"))); err == nil {
+		filter = append(filter, map[string]any{"range": map[string]any{"amount_max": map[string]any{"lte": n}}})
+	}
+	return filter
+}
+
+// parseOffset reads the page offset: cursor (the SPA's opaque next-page
+// token, a decimal offset) wins over offset. Invalid values mean 0.
+func parseOffset(qs url.Values) int {
+	offset := 0
+	for _, key := range []string{"offset", "cursor"} {
+		if n, err := strconv.Atoi(strings.TrimSpace(qs.Get(key))); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+	return offset
+}
 
 // activeFilter returns an empty filter slice. The Postgres backend
 // applies activePred() automatically in every query, so callers do not
