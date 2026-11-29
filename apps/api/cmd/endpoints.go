@@ -311,51 +311,41 @@ func categoryJobsHandler(jm JobsBackend) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		slug := strings.TrimSpace(req.PathValue("slug"))
 		if slug == "" {
-			http.Error(w, `{"error":"missing category"}`, http.StatusBadRequest)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing category"})
 			return
 		}
-		limit := parseLimit(req.URL.Query().Get("limit"), 20, 100)
-		// Fetch one extra to signal has_more. Cursor is last_seen_at ISO for simplicity.
+		qs := req.URL.Query()
+		limit := parseLimit(qs.Get("limit"), 20, 100)
 		filter := []map[string]any{
 			{"equals": map[string]any{"categories": slug}},
+			allTimeFilter(),
 		}
 		// A category can span kinds (education): ?kind= narrows it.
-		if kind := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("kind"))); kind != "" {
+		if kind := strings.ToLower(strings.TrimSpace(qs.Get("kind"))); kind != "" {
 			filter = append(filter, map[string]any{"equals": map[string]any{"kind": kind}})
 		}
-		if cur := strings.TrimSpace(req.URL.Query().Get("cursor")); cur != "" {
-			if t, err := time.Parse(time.RFC3339, cur); err == nil {
-				filter = append(filter, map[string]any{
-					"range": map[string]any{"last_seen_at": map[string]any{"lte": t.UTC().Format(time.RFC3339)}},
-				})
-			}
-		}
-		// Newest postings first (posted_at), not crawl last_seen.
-		rows, err := jm.SearchFiltered(req.Context(), filter, limit+1, "posted_at")
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+		// Newest postings first, paged with the same keyset cursors as
+		// search (canonical_id breaks posted_at ties), so pages never
+		// repeat or skip rows.
+		after, offset := pageParams(qs)
+		page, err := jm.SearchPage(req.Context(), searchRequest{
+			Filter: filter, Sort: "recent", Limit: limit, After: after, Offset: offset,
+		})
+		if errors.Is(err, errBadCursor) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
 			return
 		}
-		hasMore := len(rows) > limit
-		if hasMore {
-			rows = rows[:limit]
-		}
-		cursorNext := ""
-		if hasMore && len(rows) > 0 {
-			// Approximate next page: last row's posted/last_seen isn't on job;
-			// use posted_at when present else empty (client stops).
-			last := rows[len(rows)-1]
-			if last.PostedAt != nil {
-				cursorNext = last.PostedAt.UTC().Format(time.RFC3339)
-			}
+		if err != nil {
+			util.Log(req.Context()).WithError(err).Error("api: category listings failed")
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "query failed"})
+			return
 		}
 		w.Header().Set("Cache-Control", "public, max-age=30")
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"category":    slug,
-			"results":     toSearchResults(rows, nil),
-			"has_more":    hasMore,
-			"cursor_next": cursorNext,
+			"results":     toSearchResults(page.Hits, nil),
+			"has_more":    page.Next != "",
+			"cursor_next": page.Next,
 		})
 	}
 }
