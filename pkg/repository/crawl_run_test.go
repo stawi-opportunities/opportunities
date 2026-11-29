@@ -366,4 +366,10 @@ func TestCrawlRun_Attempt_CountsOnlyFailedSlices(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, got.Attempt)
 	assert.Equal(t, "b", got.Owner)
+
+	// A persisted page is progress: the count resets.
+	require.NoError(t, repo.Progress(ctx, run.ID, "b", json.RawMessage(`{}`), 11, "", ttl))
+	got, err = repo.GetByID(ctx, run.ID)
+	require.NoError(t, err)
+	assert.Zero(t, got.Attempt)
 }

@@ -156,9 +156,11 @@ func (r *CrawlRunRepository) Claim(
 }
 
 // Progress persists per-page state and renews the lease so an actively-running
-// slice is never reclaimed by the watchdog. Counters are accumulated in the
-// handler and flushed at slice end (Yield/Complete), not per page. Returns
-// ErrRunLeaseLost when owner no longer holds the run.
+// slice is never reclaimed by the watchdog. A persisted page is progress, so
+// it resets attempt: only slices (or owners) that die or fail before
+// advancing accumulate toward the stuck ceiling. Counters are accumulated in
+// the handler and flushed at slice end (Yield/Complete), not per page.
+// Returns ErrRunLeaseLost when owner no longer holds the run.
 func (r *CrawlRunRepository) Progress(
 	ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration,
 ) error {
@@ -166,6 +168,7 @@ func (r *CrawlRunRepository) Progress(
 	updates := map[string]any{
 		"cursor":           datatypesOrNil(cursor),
 		"page_idx":         pageIdx,
+		"attempt":          0,
 		"last_progress_at": now,
 		"lease_expires_at": now.Add(leaseTTL),
 		"updated_at":       now,
@@ -182,8 +185,9 @@ func (r *CrawlRunRepository) Progress(
 // so the watchdog won't re-emit before the in-flight continuation is consumed.
 //
 // failed reports a slice that ended on an error: it counts as an attempt. A
-// productive slice resets the count, so attempt is the number of consecutive
-// slices without progress and a long healthy run never reaches the ceiling.
+// clean slice resets the count (as does every persisted page), so attempt is
+// the number of consecutive failed slices or lost owners without progress and
+// a long healthy run never reaches the ceiling.
 func (r *CrawlRunRepository) Yield(
 	ctx context.Context, id, owner string, failed bool, cursor json.RawMessage, pageIdx int, lastURL string,
 	leaseTTL time.Duration, dFound, dEmitted, dRejected int,

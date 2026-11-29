@@ -94,8 +94,9 @@ type CrawlRequestDeps struct {
 	// continuations unconditionally (test paths).
 	Admitter Admitter
 
-	// Owner identifies this process as the holder of a run's lease (e.g. the
-	// pod name). Two consumers can't both drive a run's slice concurrently.
+	// Owner identifies this process (e.g. the pod name). Each slice holds the
+	// run's lease under its own token, Owner + ":" + a per-message id, so two
+	// deliveries of one continuation to the same pod cannot both drive it.
 	Owner string
 
 	// SliceMaxPages / SliceMaxSeconds bound one slice (one NATS message): the
@@ -340,10 +341,13 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	if leaseTTL <= 0 {
 		leaseTTL = 5 * time.Minute
 	}
+	// The lease token is per slice: a redelivered continuation handled by
+	// another goroutine of this pod must lose the claim, not share it.
+	sliceOwner := h.deps.Owner + ":" + xid.New().String()
 	var run *domain.CrawlRun
 	if h.deps.RunRepo != nil {
 		if req.RunID != "" {
-			claimed, ok, cErr := h.deps.RunRepo.Claim(ctx, req.RunID, h.deps.Owner, leaseTTL)
+			claimed, ok, cErr := h.deps.RunRepo.Claim(ctx, req.RunID, sliceOwner, leaseTTL)
 			if cErr != nil {
 				return fmt.Errorf("crawl.request: claim run: %w", cErr)
 			}
@@ -353,7 +357,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 			}
 			run = claimed
 		} else {
-			opened, started, sErr := h.deps.RunRepo.StartRun(ctx, src.ID, req.ScheduledAt, h.deps.Owner, leaseTTL)
+			opened, started, sErr := h.deps.RunRepo.StartRun(ctx, src.ID, req.ScheduledAt, sliceOwner, leaseTTL)
 			if sErr != nil {
 				return fmt.Errorf("crawl.request: start run: %w", sErr)
 			}
@@ -473,7 +477,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 			if cp := cpi.Checkpoint(); cp != nil {
 				runCursor, runPageIdx, runLastURL = cp.Cursor, cp.PageIdx, cp.LastURL
 				if run != nil && h.deps.RunRepo != nil {
-					if err := h.deps.RunRepo.Progress(ctx, run.ID, h.deps.Owner, cp.Cursor, cp.PageIdx, cp.LastURL, leaseTTL); err != nil {
+					if err := h.deps.RunRepo.Progress(ctx, run.ID, sliceOwner, cp.Cursor, cp.PageIdx, cp.LastURL, leaseTTL); err != nil {
 						if errors.Is(err, repository.ErrRunLeaseLost) {
 							leaseLost = true
 							return true
@@ -618,7 +622,7 @@ pages:
 	//     the source for a fresh pass on its next scheduled tick.
 	//   - lease lost: another worker owns the run now; leave it alone.
 	if run != nil && h.deps.RunRepo != nil {
-		owner := h.deps.Owner
+		owner := sliceOwner
 		switch {
 		case leaseLost:
 			log.WithField("run_id", run.ID).Warn("crawl.request: run lease lost to another worker; abandoning this slice")
