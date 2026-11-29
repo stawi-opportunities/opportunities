@@ -105,3 +105,52 @@ func TestPrepare_FillsKindAndCountry(t *testing.T) {
 	require.NotNil(t, opp.AnchorLocation)
 	require.Equal(t, "TZ", opp.AnchorLocation.Country)
 }
+
+// A board listing with no stated location or closing date (BrighterMonday's
+// "Unspecified": Andorra and crawl day + 30) is stored with the source's
+// country, no deadline, a clean title, and a derived category.
+func TestAccept_CleansBoardPlaceholders(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 29, 13, 0, 0, 0, time.UTC)
+	synthetic := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind:           "job",
+			Title:          "JUNIOR SOFTWARE ENGINEER &amp; TESTER",
+			IssuingEntity:  "Sheer Logic",
+			Description:    "This is a long enough description for the verify gate to accept the job posting fully.",
+			ApplyURL:       "https://www.brightermonday.co.ke/listings/junior-software-engineer-x1",
+			AnchorLocation: &domain.Location{Country: "AD", Region: "Andorra"},
+			Deadline:       &synthetic,
+		},
+		Source: testSource(),
+		Kinds:  jobRegistry(t),
+		Now:    func() time.Time { return now },
+	})
+	require.Nil(t, res.Rejected)
+	got := res.Accepted
+	require.Equal(t, "Junior Software Engineer & Tester", got.Title)
+	require.Equal(t, "KE", got.AnchorCountry)
+	require.Empty(t, got.AnchorRegion)
+	require.Equal(t, "KE", got.Attributes["location_text"])
+	require.NotContains(t, got.Attributes, "deadline")
+	require.Equal(t, []string{"programming"}, got.Attributes["categories"])
+}
+
+func TestAccept_KeepsExtractedCategories(t *testing.T) {
+	t.Parallel()
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind:          "job",
+			Title:         "Registered Nurse",
+			IssuingEntity: "Acme Clinic",
+			Description:   "This is a long enough description for the verify gate to accept the job posting fully.",
+			ApplyURL:      "https://jobs.example.com/postings/rn-1",
+			Categories:    []string{" Healthcare ", ""},
+		},
+		Source: testSource(),
+		Kinds:  jobRegistry(t),
+	})
+	require.Nil(t, res.Rejected)
+	require.Equal(t, []string{"Healthcare"}, res.Accepted.Attributes["categories"])
+}

@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // activeFilter returns an empty filter slice. The Postgres backend
@@ -56,9 +58,9 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 	out := searchResult{
 		ID:             id,
 		Slug:           id,
-		Title:          j.Title,
+		Title:          domain.CleanTitle(j.Title),
 		ApplyURL:       j.ApplyURL,
-		Company:        j.IssuingEntity,
+		Company:        domain.DecodeEntities(j.IssuingEntity),
 		Description:    j.Description,
 		LocationText:   buildLocationText(j),
 		Country:        j.Country,
@@ -75,6 +77,9 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 	}
 	if len(j.Categories) > 0 && categoryLabel != nil {
 		out.Category = categoryLabel(j.Categories[0])
+	}
+	if out.Category == "" {
+		out.Category = j.Category
 	}
 	return out
 }

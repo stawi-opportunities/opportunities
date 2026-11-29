@@ -248,7 +248,8 @@ func ApplyURLIdentity(raw string) string {
 // NiceToHaveSkills, ToolsFrameworks, ...) live under ext.Attributes and are
 // read via the AttrString / AttrStringSlice / AttrFloat helpers.
 func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country, sourceBoard, language string, scrapedAt time.Time) JobVariant {
-	// 1. Trim all text fields.
+	// 1. Trim all text fields. Identity (hard key, content hash) is computed
+	// from the listing as extracted; the display forms are cleaned after.
 	title := strings.TrimSpace(ext.Title)
 	company := strings.TrimSpace(ext.IssuingEntity)
 	location := strings.TrimSpace(ext.LocationText)
@@ -294,7 +295,6 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		}
 		location = strings.Join(parts, ", ")
 	}
-	country = resolvedCountry
 
 	currency := strings.ToUpper(ext.Currency)
 	remoteType := strings.ToLower(ext.AttrString("remote_type"))
@@ -325,6 +325,38 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	}
 	hardKey := domain.BuildHardKey(company, title, location, postingKey)
 
+	// 7b. Display cleanup, after identity: entity-decoded, recased titles
+	// and employer names, and no board placeholders (Andorra for "no
+	// location"). Hashing the cleaned values instead would fork every
+	// existing row of an affected listing into a new canonical.
+	title = domain.CleanTitle(title)
+	company = domain.DecodeEntities(company)
+	if domain.IsPlaceholderCountry(resolvedCountry) {
+		fallback := strings.ToUpper(strings.TrimSpace(country))
+		if domain.IsPlaceholderCountry(fallback) {
+			fallback = ""
+		}
+		placeholderName := domain.PlaceholderCountryName(resolvedCountry)
+		resolvedCountry = fallback
+		if strings.EqualFold(region, placeholderName) {
+			region = ""
+		}
+		if strings.EqualFold(city, placeholderName) {
+			city = ""
+		}
+		parts := make([]string, 0, 2)
+		for _, p := range []string{city, region, resolvedCountry} {
+			if p != "" {
+				parts = append(parts, p)
+			}
+		}
+		if location == "" || strings.Contains(strings.ToLower(location), strings.ToLower(placeholderName)) {
+			location = strings.Join(parts, ", ")
+		}
+	}
+
+	country = resolvedCountry
+
 	_ = sourceBoard // reserved for future board-level provenance
 
 	// 8. Resolve language from plain text of the description (not HTML tags).
@@ -342,7 +374,7 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	// Deadline is now *time.Time on ExternalOpportunity. JobVariant still
 	// carries a free-form string (RFC3339 if present, blank otherwise).
 	deadlineStr := ""
-	if ext.Deadline != nil && !ext.Deadline.IsZero() {
+	if ext.Deadline != nil && !ext.Deadline.IsZero() && !IsBoardDefaultDeadline(*ext.Deadline, scrapedAt) {
 		deadlineStr = ext.Deadline.UTC().Format(time.RFC3339)
 	}
 
@@ -414,4 +446,25 @@ func attrBool(ext domain.ExternalOpportunity, key string) bool {
 		return strings.EqualFold(strings.TrimSpace(v), "true")
 	}
 	return false
+}
+
+// boardDefaultDeadlineDays is the expiry boards stamp on a listing that
+// states no closing date: BrighterMonday and its sister boards render
+// validThrough as the day of the request plus 30 days.
+const boardDefaultDeadlineDays = 30
+
+// IsBoardDefaultDeadline reports whether deadline is a board's synthetic
+// expiry rather than one the employer set: it falls on the day the page was
+// crawled plus 30 days (allowing half a day for the board's timezone). Such
+// a date moves forward on every crawl and says nothing about when
+// applications close, so it is not stored.
+func IsBoardDefaultDeadline(deadline, scrapedAt time.Time) bool {
+	if scrapedAt.IsZero() {
+		return false
+	}
+	day := scrapedAt.UTC().Truncate(24 * time.Hour)
+	lo := day.AddDate(0, 0, boardDefaultDeadlineDays-1).Add(12 * time.Hour)
+	hi := day.AddDate(0, 0, boardDefaultDeadlineDays+1)
+	d := deadline.UTC()
+	return !d.Before(lo) && d.Before(hi)
 }

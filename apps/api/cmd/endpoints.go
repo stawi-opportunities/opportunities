@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/counters"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/publish"
 )
@@ -230,10 +231,10 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"schema_version": 1,
 			"id":             j.CanonicalID, "slug": j.Slug, "kind": j.Kind,
-			"title": j.Title, "description": descHTML,
+			"title": domain.CleanTitle(j.Title), "description": descHTML,
 			// Public flag only — how_to_apply body is on GET /me/opportunities/{id}/apply.
 			"has_how_to_apply": j.HasHowToApply,
-			"issuing_entity":   j.IssuingEntity, "apply_url": j.ApplyURL,
+			"issuing_entity":   domain.DecodeEntities(j.IssuingEntity), "apply_url": j.ApplyURL,
 			"posted_at": j.PostedAt, "deadline": j.Deadline,
 			"anchor_location": map[string]any{"country": j.Country, "region": j.Region, "city": j.City},
 			"remote":          j.Remote, "geo_scope": j.GeoScope,

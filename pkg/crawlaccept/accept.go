@@ -118,6 +118,11 @@ func Accept(in Input) Result {
 			attrs["categories"] = cats
 		}
 	}
+	// Jobs without extracted categories get the functional category the
+	// public /categories pages browse by (domain.JobCategory slugs).
+	if _, ok := attrs["categories"]; !ok && kind == "job" {
+		attrs["categories"] = []string{string(domain.DeriveCategory(variant.Title, opp.AttrString("industry")))}
+	}
 	if variant.Region != "" {
 		attrs["region"] = variant.Region
 	}

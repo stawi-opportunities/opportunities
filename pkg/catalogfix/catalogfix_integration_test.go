@@ -1,0 +1,141 @@
+//go:build integration
+
+package catalogfix_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
+	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
+)
+
+type row struct {
+	id, source, kind, title, issuer, country, region string
+	deadline                                         *time.Time
+	attrs                                            map[string]any
+}
+
+type stored struct {
+	Title, Issuer, Country, Region, LocationText string
+	Deadline                                     *time.Time
+	Attrs                                        map[string]any
+}
+
+func seed(t *testing.T, ctx context.Context, db *sql.DB, lastSeen time.Time, rows []row) {
+	t.Helper()
+	for _, r := range rows {
+		if r.attrs == nil {
+			r.attrs = map[string]any{}
+		}
+		raw, err := json.Marshal(r.attrs)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, `INSERT INTO opportunities
+			(canonical_id, slug, kind, source_id, title, issuing_entity, country, region, apply_url,
+			 deadline, last_seen_at, first_seen_at, attributes)
+			VALUES ($1::text, 'slug-'||$1::text, $2, NULLIF($3,''), $4, NULLIF($5,''), NULLIF($6,''), NULLIF($7,''),
+			 'https://x.test/'||$1::text, $8, $9, $9, $10::jsonb)`,
+			r.id, r.kind, r.source, r.title, r.issuer, r.country, r.region, r.deadline, lastSeen, string(raw))
+		require.NoError(t, err)
+	}
+}
+
+func load(t *testing.T, ctx context.Context, db *sql.DB, id string) stored {
+	t.Helper()
+	var (
+		s                       stored
+		issuer, country, region sql.NullString
+		deadline                sql.NullTime
+		raw                     []byte
+	)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT title, issuing_entity, country, region, deadline, attributes
+		FROM opportunities WHERE canonical_id = $1`, id).Scan(&s.Title, &issuer, &country, &region, &deadline, &raw))
+	s.Issuer, s.Country, s.Region = issuer.String, country.String, region.String
+	if deadline.Valid {
+		d := deadline.Time.UTC()
+		s.Deadline = &d
+	}
+	require.NoError(t, json.Unmarshal(raw, &s.Attrs))
+	s.LocationText, _ = s.Attrs["location_text"].(string)
+	return s
+}
+
+func TestRun_RepairsExistingCatalogRows(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
+	require.NoError(t, err)
+
+	lastSeen := time.Date(2026, 11, 29, 13, 34, 0, 0, time.UTC)
+	synthetic := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	real := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	seed(t, ctx, db, lastSeen, []row{
+		// BrighterMonday "Unspecified": Andorra, crawl day + 30, shouted title.
+		{id: "bm-1", source: "bm-ke", kind: "job", title: "IT OFFICER – SOFTWARE DEVELOPMENT &amp; DIGITAL TRANSFORMATION",
+			issuer: "Esquire &amp; Co", country: "AD", region: "Andorra", deadline: &synthetic,
+			attrs: map[string]any{"deadline": "2026-12-29T00:00:00Z", "country": "AD", "region": "Andorra",
+				"location_text": "Andorra, AD", "title": "IT OFFICER – SOFTWARE DEVELOPMENT &amp; DIGITAL TRANSFORMATION"}},
+		// Siblings of the same source tell us its country.
+		{id: "bm-2", source: "bm-ke", kind: "job", title: "Sales Executive", issuer: "Acme", country: "KE", region: "Kenya", deadline: &real,
+			attrs: map[string]any{"deadline": "2026-12-15T00:00:00Z"}},
+		{id: "bm-3", source: "bm-ke", kind: "job", title: "Data Analyst", issuer: "Acme", country: "KE", region: "Kenya"},
+		{id: "bm-4", source: "bm-ke", kind: "job", title: "Boiler Operator", issuer: "Acme", country: "UG"},
+		// An Andorra row of a source with no other country is left unknown.
+		{id: "lone", source: "lone-src", kind: "job", title: "Teacher", issuer: "School", country: "AD", region: "Andorra"},
+		// Already clean, categorised, and a non-job: untouched.
+		{id: "ok", source: "other", kind: "job", title: "Senior QA Engineer (AWS)", issuer: "Beta", country: "NG",
+			attrs: map[string]any{"categories": []string{"Programming"}}},
+		{id: "sch", source: "other", kind: "scholarship", title: "MASTERS SCHOLARSHIP", country: "NG"},
+	})
+
+	rep, err := catalogfix.Run(ctx, g)
+	require.NoError(t, err)
+
+	bm1 := load(t, ctx, db, "bm-1")
+	require.Equal(t, "IT Officer – Software Development & Digital Transformation", bm1.Title)
+	require.Equal(t, bm1.Title, bm1.Attrs["title"])
+	require.Equal(t, "Esquire & Co", bm1.Issuer)
+	require.Equal(t, "KE", bm1.Country, "the source's dominant country replaces the placeholder")
+	require.Empty(t, bm1.Region)
+	require.Equal(t, "KE", bm1.Attrs["country"])
+	require.NotContains(t, bm1.Attrs, "region")
+	require.Equal(t, "KE", bm1.LocationText)
+	require.Nil(t, bm1.Deadline, "crawl day + 30 is the board's default")
+	require.NotContains(t, bm1.Attrs, "deadline")
+	require.Equal(t, []any{"programming"}, bm1.Attrs["categories"])
+
+	bm2 := load(t, ctx, db, "bm-2")
+	require.NotNil(t, bm2.Deadline, "a real deadline stays")
+	require.Equal(t, real, *bm2.Deadline)
+	require.Equal(t, "2026-12-15T00:00:00Z", bm2.Attrs["deadline"])
+	require.Equal(t, []any{"sales"}, bm2.Attrs["categories"])
+	require.Equal(t, []any{"data"}, load(t, ctx, db, "bm-3").Attrs["categories"])
+
+	lone := load(t, ctx, db, "lone")
+	require.Empty(t, lone.Country)
+	require.Empty(t, lone.Region)
+
+	ok := load(t, ctx, db, "ok")
+	require.Equal(t, "Senior QA Engineer (AWS)", ok.Title)
+	require.Equal(t, []any{"Programming"}, ok.Attrs["categories"])
+	sch := load(t, ctx, db, "sch")
+	require.Equal(t, "Masters Scholarship", sch.Title)
+	require.NotContains(t, sch.Attrs, "categories", "only jobs use the job categories")
+
+	require.Equal(t, 2, rep.Titles)
+	require.Equal(t, 2, rep.Locations)
+	require.Equal(t, 1, rep.Deadlines)
+	require.Equal(t, 5, rep.Categories)
+
+	// Idempotent: a second run changes nothing.
+	again, err := catalogfix.Run(ctx, g)
+	require.NoError(t, err)
+	require.Equal(t, catalogfix.Report{}, again)
+}

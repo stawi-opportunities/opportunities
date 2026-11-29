@@ -1,0 +1,268 @@
+// Package catalogfix repairs serving rows written before the ingest
+// normalisation learned to clean them: entity-escaped and shouted titles,
+// a board's placeholder country (Andorra for "no location"), a board's
+// synthetic deadline (crawl day + 30), and job rows with no category.
+//
+// Run is an idempotent data fixture. The product setup Job runs it after
+// the schema migration, so every release repairs whatever older code left
+// behind, and a second run changes nothing.
+package catalogfix
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+)
+
+// batchSize bounds each read and update transaction on the live table.
+const batchSize = 500
+
+// Report counts the rows each repair changed.
+type Report struct {
+	Titles     int `json:"titles"`
+	Locations  int `json:"locations"`
+	Deadlines  int `json:"deadlines"`
+	Categories int `json:"categories"`
+}
+
+// Run applies every repair to the opportunities table of db.
+func Run(ctx context.Context, db *gorm.DB) (Report, error) {
+	db = db.WithContext(ctx)
+	var rep Report
+	var err error
+	if rep.Titles, err = fixTitles(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: titles: %w", err)
+	}
+	if rep.Locations, err = fixPlaceholderCountries(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: locations: %w", err)
+	}
+	if rep.Deadlines, err = fixBoardDefaultDeadlines(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: deadlines: %w", err)
+	}
+	if rep.Categories, err = fixCategories(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: categories: %w", err)
+	}
+	return rep, nil
+}
+
+type titleRow struct {
+	CanonicalID   string
+	Title         string
+	IssuingEntity *string
+}
+
+// fixTitles decodes entities and recases shouted titles (domain.CleanTitle)
+// and decodes employer names. Candidates are rows with an entity or a run
+// of four capitals; the Go cleaner decides what actually changes.
+func fixTitles(db *gorm.DB) (int, error) {
+	changed, after := 0, ""
+	for {
+		var rows []titleRow
+		if err := db.Raw(`SELECT canonical_id, title, issuing_entity FROM opportunities
+			WHERE canonical_id > ?
+			  AND (title ~ '&#{0,1}[0-9A-Za-z]+;' OR title ~ '[[:upper:]]{4}' OR issuing_entity ~ '&#{0,1}[0-9A-Za-z]+;')
+			ORDER BY canonical_id LIMIT ?`, after, batchSize).Scan(&rows).Error; err != nil {
+			return changed, err
+		}
+		if len(rows) == 0 {
+			return changed, nil
+		}
+		after = rows[len(rows)-1].CanonicalID
+		err := db.Transaction(func(tx *gorm.DB) error {
+			for _, r := range rows {
+				title := domain.CleanTitle(r.Title)
+				issuer := r.IssuingEntity
+				if issuer != nil {
+					clean := domain.DecodeEntities(*issuer)
+					issuer = &clean
+				}
+				if title == r.Title && (issuer == nil || *issuer == *r.IssuingEntity) {
+					continue
+				}
+				patch := map[string]any{"title": title}
+				if issuer != nil {
+					patch["issuing_entity"] = *issuer
+				}
+				if err := updateRow(tx, r.CanonicalID, `title = ?, issuing_entity = ?`, []any{title, issuer}, patch, nil); err != nil {
+					return err
+				}
+				changed++
+			}
+			return nil
+		})
+		if err != nil {
+			return changed, err
+		}
+	}
+}
+
+type placeholderRow struct {
+	CanonicalID string
+	Country     string
+	SourceID    *string
+	City        *string
+	Region      *string
+}
+
+// fixPlaceholderCountries replaces a placeholder country with the country
+// most of the same source's other listings carry (a national board's
+// listings are local), or clears it when the source has no other country.
+// A region or city that only repeats the placeholder's name is cleared.
+func fixPlaceholderCountries(db *gorm.DB) (int, error) {
+	codes := domain.PlaceholderCountryCodes()
+	changed := 0
+	for {
+		var rows []placeholderRow
+		if err := db.Raw(`SELECT canonical_id, country, source_id, city, region FROM opportunities
+			WHERE upper(country) IN ? ORDER BY canonical_id LIMIT ?`, codes, batchSize).Scan(&rows).Error; err != nil {
+			return changed, err
+		}
+		if len(rows) == 0 {
+			return changed, nil
+		}
+		err := db.Transaction(func(tx *gorm.DB) error {
+			for _, r := range rows {
+				var country *string
+				if r.SourceID != nil {
+					var cc []string
+					if err := tx.Raw(`SELECT upper(country) FROM opportunities
+						WHERE source_id = ? AND country IS NOT NULL AND btrim(country) <> '' AND upper(country) NOT IN ?
+						GROUP BY upper(country) ORDER BY count(*) DESC, upper(country) LIMIT 1`,
+						*r.SourceID, codes).Scan(&cc).Error; err != nil {
+						return err
+					}
+					if len(cc) == 1 {
+						country = &cc[0]
+					}
+				}
+				name := domain.PlaceholderCountryName(r.Country)
+				region, city := keepUnless(r.Region, name), keepUnless(r.City, name)
+				patch := map[string]any{}
+				drop := []string{}
+				setOrDrop(patch, &drop, "country", country)
+				setOrDrop(patch, &drop, "region", region)
+				setOrDrop(patch, &drop, "city", city)
+				if loc := locationText(city, region, country); loc != "" {
+					patch["location_text"] = loc
+				} else {
+					drop = append(drop, "location_text")
+				}
+				if err := updateRow(tx, r.CanonicalID, `country = ?, region = ?, city = ?`, []any{country, region, city}, patch, drop); err != nil {
+					return err
+				}
+				changed++
+			}
+			return nil
+		})
+		if err != nil {
+			return changed, err
+		}
+	}
+}
+
+// fixBoardDefaultDeadlines clears deadlines that are a board's expiry
+// default: the day of the last crawl plus 30 days (see
+// normalize.IsBoardDefaultDeadline; every crawl rewrites the deadline, so
+// the stored one dates from the last observation).
+func fixBoardDefaultDeadlines(db *gorm.DB) (int, error) {
+	res := db.Exec(`UPDATE opportunities
+		SET deadline = NULL, attributes = attributes - 'deadline', updated_at = now()
+		WHERE deadline >= date_trunc('day', last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '29 days 12 hours'
+		  AND deadline <  date_trunc('day', last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '31 days'`)
+	return int(res.RowsAffected), res.Error
+}
+
+type categoryRow struct {
+	CanonicalID string
+	Title       string
+	Industry    *string
+}
+
+// fixCategories gives job rows without categories their derived functional
+// category, as ingest now does (domain.DeriveCategory).
+func fixCategories(db *gorm.DB) (int, error) {
+	changed := 0
+	for {
+		var rows []categoryRow
+		if err := db.Raw(`SELECT canonical_id, title, attributes->>'industry' AS industry FROM opportunities
+			WHERE kind = 'job' AND attributes->'categories' IS NULL
+			ORDER BY canonical_id LIMIT ?`, batchSize).Scan(&rows).Error; err != nil {
+			return changed, err
+		}
+		if len(rows) == 0 {
+			return changed, nil
+		}
+		err := db.Transaction(func(tx *gorm.DB) error {
+			for _, r := range rows {
+				industry := ""
+				if r.Industry != nil {
+					industry = *r.Industry
+				}
+				patch := map[string]any{"categories": []string{string(domain.DeriveCategory(r.Title, industry))}}
+				if err := updateRow(tx, r.CanonicalID, "", nil, patch, nil); err != nil {
+					return err
+				}
+				changed++
+			}
+			return nil
+		})
+		if err != nil {
+			return changed, err
+		}
+	}
+}
+
+// updateRow sets the given columns (setCols is a "col = ?, ..." list with
+// colArgs, or empty) and merges patch into attributes after removing the
+// drop keys.
+func updateRow(tx *gorm.DB, id, setCols string, colArgs []any, patch map[string]any, drop []string) error {
+	rawPatch, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	if drop == nil {
+		drop = []string{}
+	}
+	rawDrop, err := json.Marshal(drop)
+	if err != nil {
+		return err
+	}
+	if setCols != "" {
+		setCols += ", "
+	}
+	args := append(append([]any{}, colArgs...), string(rawDrop), string(rawPatch), id)
+	return tx.Exec(`UPDATE opportunities SET `+setCols+`
+		attributes = (attributes - ARRAY(SELECT jsonb_array_elements_text(?::jsonb))) || ?::jsonb,
+		updated_at = now()
+		WHERE canonical_id = ?`, args...).Error
+}
+
+func keepUnless(v *string, name string) *string {
+	if v == nil || strings.TrimSpace(*v) == "" || strings.EqualFold(strings.TrimSpace(*v), name) {
+		return nil
+	}
+	return v
+}
+
+func setOrDrop(patch map[string]any, drop *[]string, key string, v *string) {
+	if v == nil {
+		*drop = append(*drop, key)
+		return
+	}
+	patch[key] = *v
+}
+
+func locationText(parts ...*string) string {
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != nil && *p != "" {
+			out = append(out, *p)
+		}
+	}
+	return strings.Join(out, ", ")
+}
