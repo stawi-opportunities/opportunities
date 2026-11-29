@@ -10,9 +10,11 @@ import "strings"
 //
 // Entitled (product access): paid, trial, past_due (dunning grace) and
 // legacy rows that stored "active". Soft-cancel keeps the tier paid until
-// the period ends. A non-empty subscription id on an otherwise free row is a
-// webhook race: billing activated the user, so they are active.
-func DashboardStatus(subscription, subscriptionID string) string {
+// the period ends. Only the tier decides: a demoted subscriber
+// (FinalizeExpiredPaidAccess sets free and keeps subscription_id as the
+// billing link) is not paid, and activation writes the tier and the id in
+// one update, so an id never stands in for the tier.
+func DashboardStatus(subscription string) string {
 	switch strings.ToLower(strings.TrimSpace(subscription)) {
 	case "paid", "trial", "active":
 		return "active"
@@ -21,20 +23,23 @@ func DashboardStatus(subscription, subscriptionID string) string {
 	case "cancelled", "canceled":
 		return "cancelled"
 	default:
-		if strings.TrimSpace(subscriptionID) != "" {
-			return "active"
-		}
 		return "none"
 	}
 }
 
 // Entitled reports whether the candidate gets the paid product rather than
 // the free tier.
-func Entitled(subscription, subscriptionID string) bool {
-	switch DashboardStatus(subscription, subscriptionID) {
+func Entitled(subscription string) bool {
+	switch DashboardStatus(subscription) {
 	case "active", "past_due":
 		return true
 	default:
 		return false
 	}
+}
+
+// EntitledTiers lists the stored subscription values Entitled accepts, for
+// queries that select entitled candidates in SQL.
+func EntitledTiers() []string {
+	return []string{"paid", "trial", "active", "past_due"}
 }

@@ -23,7 +23,8 @@ type OpportunityFeedStore interface {
 
 type OpportunitiesDeps struct {
 	Store OpportunityFeedStore
-	// FreeTier limits what an unpaid candidate sees (nil: no limit).
+	// FreeTier limits what an unpaid candidate sees (nil fails closed:
+	// everyone gets the free tier).
 	FreeTier *freetier.Gate
 }
 

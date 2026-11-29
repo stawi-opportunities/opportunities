@@ -28,7 +28,8 @@ type StarUnstarStore interface {
 // SavedJobsDeps bundles the inputs the handler needs.
 type SavedJobsDeps struct {
 	Store StarUnstarStore
-	// FreeTier caps an unpaid candidate's saved jobs (nil: no cap).
+	// FreeTier caps an unpaid candidate's saved jobs (nil fails closed:
+	// everyone is capped).
 	FreeTier *freetier.Gate
 }
 
@@ -89,7 +90,7 @@ func savedJobsStar(deps SavedJobsDeps, w http.ResponseWriter, r *http.Request) {
 	if paid {
 		err = deps.Store.Star(ctx, candidateID, oppID)
 	} else {
-		saved, err = deps.Store.StarCapped(ctx, candidateID, oppID, deps.FreeTier.Limits.SavedJobsLimit)
+		saved, err = deps.Store.StarCapped(ctx, candidateID, oppID, deps.FreeTier.Lim().SavedJobsLimit)
 	}
 	if err != nil {
 		log.WithError(err).WithField("candidate_id", candidateID).WithField("opportunity_id", oppID).
@@ -99,7 +100,7 @@ func savedJobsStar(deps SavedJobsDeps, w http.ResponseWriter, r *http.Request) {
 	}
 	if !saved {
 		httpmw.ProblemJSON(w, http.StatusPaymentRequired, "saved_jobs_limit",
-			fmt.Sprintf("the free plan saves up to %d jobs; remove one or upgrade to save more", deps.FreeTier.Limits.SavedJobsLimit))
+			fmt.Sprintf("the free plan saves up to %d jobs; remove one or upgrade to save more", deps.FreeTier.Lim().SavedJobsLimit))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

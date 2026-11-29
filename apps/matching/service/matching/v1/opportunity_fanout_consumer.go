@@ -37,7 +37,7 @@ type OpportunityFanOutConsumerDeps struct {
 	// PublicSiteURL for dashboard links in template variables.
 	PublicSiteURL string
 	// Alerts delivers the match alert (delayed for unpaid candidates). Nil:
-	// an immediate alert through NotificationCli.
+	// no alert.
 	Alerts *alerts.Dispatcher
 	// DefaultMinScore floors when index min_score is unset (unused in FanOut —
 	// candidates carry MinScore on the KNN hit). Kept for symmetry/logging.
@@ -141,7 +141,6 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 	if len(res.NewMatches) == 0 {
 		return
 	}
-	site := strings.TrimRight(c.deps.PublicSiteURL, "/")
 	for _, m := range res.NewMatches {
 		row := eventsv1.MatchRow{
 			CanonicalID: m.OpportunityID,
@@ -172,20 +171,12 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 		} else {
 			continue
 		}
-		if c.deps.NotificationCli == nil {
+		if c.deps.Alerts == nil {
 			util.Log(ctx).WithField("candidate_id", m.CandidateID).
-				Warn("opportunity_fanout: notification client nil — match alert not sent")
+				Warn("opportunity_fanout: no alert dispatcher — match alert not sent")
 			continue
 		}
-		alerter := c.deps.Alerts
-		if alerter == nil {
-			db := c.deps.DB
-			alerter = &alerts.Dispatcher{
-				Notify: c.deps.NotificationCli, Templates: c.deps.Templates, SiteURL: site,
-				ProfileID: func(ctx context.Context, cand string) string { return notify.ProfileID(ctx, db, cand) },
-			}
-		}
-		if err := alerter.Send(ctx, alerts.Alert{CandidateID: m.CandidateID, BatchID: res.RunID, Matches: []alerts.Match{{
+		if err := c.deps.Alerts.Send(ctx, alerts.Alert{CandidateID: m.CandidateID, BatchID: res.RunID, Matches: []alerts.Match{{
 			CanonicalID: row.CanonicalID, Title: row.Title, Company: row.Company, ApplyURL: row.ApplyURL, Score: row.Score,
 		}}}); err != nil {
 			util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).

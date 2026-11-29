@@ -898,6 +898,7 @@ func main() {
 				Notify:        notificationCli,
 				Template:      cfg.MessageTemplateATSReport,
 				PublicSiteURL: cfg.PublicSiteURL,
+				FreeTier:      freeGate,
 			}
 			billingActivator = billingActivator.WithOneTimeFulfiller(&httpv1.ATSReportFulfiller{Deps: atsReportDeps})
 			mux.Handle("POST /me/tools/ats-report", authMW(httpv1.ATSReportCheckoutHandler(atsReportDeps)))

@@ -29,6 +29,8 @@ func TestDefault_IsUIDataFreeTier(t *testing.T) {
 	require.EqualValues(t, want["savedJobsLimit"], l.SavedJobsLimit)
 	require.Equal(t, want["directApply"], l.DirectApply)
 	require.Equal(t, want["fitScore"], l.FitScore)
+	require.Equal(t, want["atsReportFullMatches"], l.ATSReportFullMatches)
+	require.False(t, l.ATSReportFullMatches, "the safe default until the owner decides")
 	require.Equal(t, time.Duration(l.AlertDelayHours)*time.Hour, l.AlertDelay())
 }
 
@@ -104,9 +106,20 @@ func TestGate_View(t *testing.T) {
 	_, err = g.View(ctx, "paid-user", "paid-user")
 	require.Error(t, err)
 
-	// No gate configured: the product is not limited (tests, local dev).
+	// No gate configured fails closed: unpaid, nothing unlocked, capped.
 	var none *freetier.Gate
 	v, err = none.View(ctx, "x", "x")
+	require.NoError(t, err)
+	require.False(t, v.Paid)
+	require.False(t, v.Allows("a"))
+	require.False(t, v.ShowFitScore())
+	paid, err := none.Paid(ctx, "x")
+	require.NoError(t, err)
+	require.False(t, paid)
+	require.Equal(t, freetier.Default(), none.Lim())
+
+	// AllPaid is the explicit opt-out.
+	v, err = freetier.AllPaid().View(ctx, "x", "x")
 	require.NoError(t, err)
 	require.True(t, v.Paid)
 }

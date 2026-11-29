@@ -46,7 +46,7 @@ type PreferenceMatchDeps struct {
 	// PublicSiteURL for dashboard links in template variables.
 	PublicSiteURL string
 	// Alerts delivers the match alert (delayed for unpaid candidates). Nil:
-	// an immediate alert through NotificationCli.
+	// no alert.
 	Alerts *alerts.Dispatcher
 }
 
@@ -66,12 +66,6 @@ type PreferenceMatchHandler struct {
 func NewPreferenceMatchHandler(deps PreferenceMatchDeps) *PreferenceMatchHandler {
 	if deps.TopK <= 0 {
 		deps.TopK = 50
-	}
-	if deps.Alerts == nil {
-		deps.Alerts = &alerts.Dispatcher{
-			Notify: deps.NotificationCli, Templates: deps.Templates,
-			ProfileID: deps.ProfileID, SiteURL: deps.PublicSiteURL,
-		}
 	}
 	return &PreferenceMatchHandler{deps: deps}
 }
@@ -187,7 +181,7 @@ func (h *PreferenceMatchHandler) Execute(ctx context.Context, payload any) error
 
 		// User notify only when match_alerts; always via NotificationService.Send.
 		wants := h.deps.WantsAlerts != nil && h.deps.WantsAlerts(ctx, in.CandidateID)
-		if wants {
+		if wants && h.deps.Alerts != nil {
 			if err := h.deps.Alerts.Send(ctx, alert); err != nil {
 				log.WithError(err).WithField("kind", kind).Warn("preference-match: match alert failed")
 			}

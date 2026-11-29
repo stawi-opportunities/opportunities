@@ -15,6 +15,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frametest"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 )
 
 // fakeCandidateStore implements the reader interface used by the match handler.
@@ -83,7 +84,8 @@ func TestMatchHandlerReturnsScoredTopK(t *testing.T) {
 		"locations":    map[string]any{"cities": []string{"KE"}, "remote_ok": true},
 	})
 	handler := MatchHandler(MatchDeps{
-		Svc: svc,
+		Svc:      svc,
+		FreeTier: freetier.AllPaid(), // the paid product
 		Store: &fakeCandidateStore{
 			emb:   eventsv1.CandidateEmbeddingV1{CandidateID: "cnd_1", CVVersion: 2, Vector: []float32{0.1, 0.2, 0.3}},
 			prefs: eventsv1.PreferencesUpdatedV1{CandidateID: "cnd_1", OptIns: map[string]json.RawMessage{"job": jobBlob}},

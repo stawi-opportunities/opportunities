@@ -83,10 +83,11 @@ type MatchDeps struct {
 	ProfileID func(ctx context.Context, candidateID string) string
 	// PublicSiteURL for dashboard links in template variables.
 	PublicSiteURL string
-	// FreeTier limits what an unpaid candidate sees (nil: no limit).
+	// FreeTier limits what an unpaid candidate sees (nil fails closed:
+	// everyone gets the free tier).
 	FreeTier *freetier.Gate
 	// Alerts delivers the match alert (delayed for unpaid candidates). Nil:
-	// an immediate alert through NotificationCli.
+	// no alert.
 	Alerts *alerts.Dispatcher
 }
 
@@ -214,12 +215,6 @@ func MatchHandler(deps MatchDeps) http.HandlerFunc {
 			})
 		}
 		alerter := deps.Alerts
-		if alerter == nil {
-			alerter = &alerts.Dispatcher{
-				Notify: deps.NotificationCli, Templates: deps.Templates,
-				ProfileID: deps.ProfileID, SiteURL: deps.PublicSiteURL,
-			}
-		}
 		go func() {
 			emitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -232,7 +227,7 @@ func MatchHandler(deps MatchDeps) http.HandlerFunc {
 				}
 			}
 			// User notify only when match_alerts; always via NotificationService.Send.
-			if wants {
+			if wants && alerter != nil {
 				if err := alerter.Send(emitCtx, alert); err != nil {
 					util.Log(emitCtx).WithError(err).Warn("match: match alert failed")
 				}

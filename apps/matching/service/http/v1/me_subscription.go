@@ -159,7 +159,7 @@ func statusFromCandidate(c *domain.CandidateProfile) string {
 	if c == nil {
 		return "none"
 	}
-	return billing.DashboardStatus(string(c.Subscription), c.SubscriptionID)
+	return billing.DashboardStatus(string(c.Subscription))
 }
 
 // FreeTierSummaries caps an unpaid candidate's match counters at what the
@@ -181,7 +181,7 @@ func (f FreeTierSummaries) SubscriptionSummary(ctx context.Context, candidateID 
 		return 0, 0, err
 	}
 	if !paid {
-		most := f.Gate.Limits.VisibleMatches + f.Gate.Limits.LockedPreview
+		most := f.Gate.Lim().VisibleMatches + f.Gate.Lim().LockedPreview
 		queued, deliveredThisWeek = min(queued, most), min(deliveredThisWeek, most)
 	}
 	return queued, deliveredThisWeek, nil

@@ -64,8 +64,8 @@ type Dispatcher struct {
 	// UpgradeURL is the pricing page a free-tier teaser links to (empty:
 	// <SiteURL>/pricing/).
 	UpgradeURL string
-	// FreeTier decides who waits and what they see (nil: every alert is
-	// immediate and complete).
+	// FreeTier decides who waits and what they see (nil fails closed: every
+	// candidate is unpaid).
 	FreeTier *freetier.Gate
 	// DB holds match_alert_outbox. Required when FreeTier delays alerts.
 	DB func(ctx context.Context, readOnly bool) *gorm.DB
@@ -81,7 +81,7 @@ func (d *Dispatcher) Send(ctx context.Context, a Alert) error {
 	if d == nil || d.Notify == nil || len(a.Matches) == 0 {
 		return nil
 	}
-	if d.FreeTier == nil || d.FreeTier.Limits.AlertDelay() <= 0 {
+	if d.FreeTier.Lim().AlertDelay() <= 0 {
 		return d.deliver(ctx, a, "")
 	}
 	paid, err := d.FreeTier.Paid(ctx, a.CandidateID)
@@ -92,7 +92,7 @@ func (d *Dispatcher) Send(ctx context.Context, a Alert) error {
 	if err == nil && paid {
 		return d.deliver(ctx, a, "")
 	}
-	return d.enqueue(ctx, a, d.FreeTier.Limits.AlertDelay())
+	return d.enqueue(ctx, a, d.FreeTier.Lim().AlertDelay())
 }
 
 func (d *Dispatcher) enqueue(ctx context.Context, a Alert, delay time.Duration) error {

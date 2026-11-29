@@ -32,6 +32,11 @@ type Limits struct {
 	DirectApply bool `json:"directApply"`
 	// FitScore keeps the per-job fit score.
 	FitScore bool `json:"fitScore"`
+	// ATSReportFullMatches gives an unpaid buyer of the one-time ATS report
+	// every matched job with scores and apply links. False: the report
+	// covers only their free shortlist, without scores or apply links, plus
+	// the locked count.
+	ATSReportFullMatches bool `json:"atsReportFullMatches"`
 }
 
 // AlertDelay is how long a match alert waits.
@@ -91,20 +96,37 @@ func (r SQLTier) Paid(ctx context.Context, subject string) (bool, error) {
 	if r.DB == nil {
 		return false, errors.New("free tier: no database")
 	}
-	var sub, subID string
+	var sub string
 	err := r.DB.QueryRowContext(ctx, `
-SELECT COALESCE(subscription, ''), COALESCE(subscription_id, '')
+SELECT COALESCE(subscription, '')
   FROM candidate_profiles
  WHERE (profile_id = $1 OR id = $1) AND deleted_at IS NULL
  ORDER BY CASE WHEN profile_id = $1 THEN 0 ELSE 1 END
- LIMIT 1`, subject).Scan(&sub, &subID)
+ LIMIT 1`, subject).Scan(&sub)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("free tier: subscription lookup: %w", err)
 	}
-	return billing.Entitled(sub, subID), nil
+	return billing.Entitled(sub), nil
+}
+
+type everyonePaid struct{}
+
+func (everyonePaid) Paid(context.Context, string) (bool, error) { return true, nil }
+
+// AllPaid is a gate that treats every subject as paid: the explicit opt-out
+// for tests and tools that exercise the paid product. Production wires a
+// SQLTier gate.
+func AllPaid() *Gate {
+	return &Gate{Limits: Default(), Tier: everyonePaid{}, Shortlist: noShortlist{}}
+}
+
+type noShortlist struct{}
+
+func (noShortlist) FreeShortlist(context.Context, string, int, int) (matching.FreeShortlist, error) {
+	return matching.FreeShortlist{}, nil
 }
 
 // Gate applies the limits to one request.
@@ -123,11 +145,11 @@ type View struct {
 }
 
 // View resolves the subject's tier and, for an unpaid one, the shortlist of
-// candidateID (the key their matches are stored under). A nil gate does not
-// limit anything.
+// candidateID (the key their matches are stored under). A nil gate fails
+// closed: unpaid, with nothing unlocked.
 func (g *Gate) View(ctx context.Context, subject, candidateID string) (View, error) {
 	if g == nil {
-		return View{Paid: true}, nil
+		return View{Limits: Default(), unlocked: map[string]bool{}}, nil
 	}
 	if g.Tier == nil || g.Shortlist == nil {
 		return View{}, errors.New("free tier: gate is not configured")
@@ -150,10 +172,18 @@ func (g *Gate) View(ctx context.Context, subject, candidateID string) (View, err
 	return v, nil
 }
 
-// Paid resolves only the tier (no shortlist). A nil gate is paid.
+// Lim returns the gate's limits; a nil gate has the shipped defaults.
+func (g *Gate) Lim() Limits {
+	if g == nil {
+		return Default()
+	}
+	return g.Limits
+}
+
+// Paid resolves only the tier (no shortlist). A nil gate is not paid.
 func (g *Gate) Paid(ctx context.Context, subject string) (bool, error) {
 	if g == nil {
-		return true, nil
+		return false, nil
 	}
 	if g.Tier == nil {
 		return false, errors.New("free tier: gate is not configured")

@@ -23,11 +23,24 @@ func TestDashboardStatusAndEntitled(t *testing.T) {
 		{"canceled", "", "cancelled", false},
 		{"free", "", "none", false},
 		{"", "", "none", false},
-		{"free", "sub_1", "active", true}, // webhook race: billing activated them
+		{"free", "sub_1", "none", false}, // lapsed: demoted to free, the subscription id is history
 		{"weird", "", "none", false},
+		{"cancelled", "", "cancelled", false},
 	}
 	for _, c := range cases {
-		require.Equal(t, c.status, billing.DashboardStatus(c.subscription, c.subscriptionID), "%q/%q", c.subscription, c.subscriptionID)
-		require.Equal(t, c.entitled, billing.Entitled(c.subscription, c.subscriptionID), "%q/%q", c.subscription, c.subscriptionID)
+		_ = c.subscriptionID // the id never decides
+		require.Equal(t, c.status, billing.DashboardStatus(c.subscription), "%q/%q", c.subscription, c.subscriptionID)
+		require.Equal(t, c.entitled, billing.Entitled(c.subscription), "%q/%q", c.subscription, c.subscriptionID)
+	}
+}
+
+// EntitledTiers is exactly the set of stored values Entitled accepts.
+func TestEntitledTiers(t *testing.T) {
+	for _, v := range billing.EntitledTiers() {
+		require.True(t, billing.Entitled(v), v)
+	}
+	for _, v := range []string{"free", "cancelled", "canceled", "", "x"} {
+		require.NotContains(t, billing.EntitledTiers(), v)
+		require.False(t, billing.Entitled(v), v)
 	}
 }

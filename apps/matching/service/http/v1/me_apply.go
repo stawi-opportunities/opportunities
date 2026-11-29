@@ -10,6 +10,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -87,7 +88,7 @@ func ApplyDetailsHandler(deps ApplyDetailsDeps) http.HandlerFunc {
 			Slug:          slug,
 			ApplyURL:      applyURL,
 		}
-		if statusFromCandidate(cand) == "active" {
+		if cand != nil && billing.Entitled(string(cand.Subscription)) {
 			out.HowToApply = howToApply
 		} else {
 			out.Locked = true

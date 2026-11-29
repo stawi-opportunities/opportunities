@@ -163,13 +163,11 @@ func EntitlementsFor(plan PlanID) Entitlements {
 // Free/cancelled/empty subscription always get free-proof caps even if
 // onboard stored a sellable plan_id (value-before-pay honesty).
 func EntitlementsForProfile(subscription, planID string) Entitlements {
-	switch strings.ToLower(strings.TrimSpace(subscription)) {
-	case "paid", "past_due", "trial":
-		if strings.TrimSpace(planID) == "" {
-			return EntitlementsFor(PlanStarter)
-		}
-		return EntitlementsFor(PlanID(planID))
-	default:
+	if !Entitled(subscription) {
 		return EntitlementsFor("")
 	}
+	if strings.TrimSpace(planID) == "" {
+		return EntitlementsFor(PlanStarter)
+	}
+	return EntitlementsFor(PlanID(planID))
 }

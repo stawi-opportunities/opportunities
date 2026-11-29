@@ -88,13 +88,15 @@ func TestSubscriptionHandler_StatusMapping(t *testing.T) {
 			wantPlanValue: "starter",
 		},
 		{
-			name: "subscription_id recovery when tier blank",
+			// The tier alone decides: a demoted (lapsed) subscriber keeps the
+			// subscription id as the billing link and is not paid.
+			name: "subscription id without a paid tier is not paid",
 			candidate: &domain.CandidateProfile{
-				Subscription:   "",
+				Subscription:   "free",
 				SubscriptionID: "sub_abc",
 				PlanID:         "starter",
 			},
-			wantStatus:    "active",
+			wantStatus:    "none",
 			wantPlanValue: "starter",
 		},
 		{

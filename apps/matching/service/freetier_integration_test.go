@@ -409,6 +409,39 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 		}
 	})
 
+	t.Run("ats report: the free shortlist only, unless the config allows all", func(t *testing.T) {
+		e := e.with(t)
+		gate := &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: e.db}, Shortlist: matching.NewStore(e.db)}
+		deps := httpv1.ATSReportDeps{DB: e.db, Matches: matching.NewStore(e.db), FreeTier: gate}
+
+		jobs, limited, lockedN, err := httpv1.ATSReportJobs(e.ctx, deps, "free-1", 15)
+		require.NoError(t, err)
+		require.True(t, limited)
+		ids := make([]string, 0, len(jobs))
+		for _, j := range jobs {
+			ids = append(ids, j.OpportunityID)
+			require.Zero(t, j.Score)
+			require.Empty(t, j.ApplyURL)
+		}
+		require.ElementsMatch(t, unlocked[1:], ids, "the shortlist minus the dismissed one")
+		require.Equal(t, preview, lockedN)
+		requireNothingOf(t, "ats report", fmt.Sprintf("%+v", jobs), locked)
+
+		jobs, limited, lockedN, err = httpv1.ATSReportJobs(e.ctx, deps, "paid-1", 15)
+		require.NoError(t, err)
+		require.False(t, limited)
+		require.Len(t, jobs, tierMatches)
+		require.Zero(t, lockedN)
+		require.NotZero(t, jobs[0].Score)
+		require.NotEmpty(t, jobs[0].ApplyURL)
+
+		gate.Limits.ATSReportFullMatches = true
+		jobs, limited, _, err = httpv1.ATSReportJobs(e.ctx, deps, "free-1", 15)
+		require.NoError(t, err)
+		require.False(t, limited)
+		require.Greater(t, len(jobs), visible, "the owner's switch gives free users the full report")
+	})
+
 	t.Run("paid gets everything", func(t *testing.T) {
 		e := e.with(t)
 		all := listingIDs("paid-1", 1, tierMatches)

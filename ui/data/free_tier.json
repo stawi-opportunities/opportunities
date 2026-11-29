@@ -5,5 +5,8 @@
   "alertDelayHours": 48,
   "savedJobsLimit": 10,
   "directApply": false,
-  "fitScore": false
+  "fitScore": false,
+  "atsReportFullMatches": false,
+  "_atsReportFullMatches": "The paid one-time ATS report: false gives an unpaid buyer only their free shortlist (no scores or apply links) plus the locked count; true gives them every matched job with scores. Pending the owner's decision.",
+  "_jobFitTool": "The job-fit tool (POST /me/tools/job-fit, a fit score for a job the user supplies) and the CV ATS score stay free for everyone: they are deliberate free tools, not the match shortlist."
 }

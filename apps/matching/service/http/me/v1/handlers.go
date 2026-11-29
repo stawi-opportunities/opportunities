@@ -56,8 +56,8 @@ type Deps struct {
 	// Placement rebuilds persona + embedding when the match index has no vector
 	// (CV upload may have completed structure but embed lagged/failed).
 	Placement *placement.Service
-	// FreeTier limits what an unpaid candidate sees of their matches (nil:
-	// no limit).
+	// FreeTier limits what an unpaid candidate sees of their matches (nil
+	// fails closed: everyone gets the free tier).
 	FreeTier *freetier.Gate
 
 	Now   func() time.Time
@@ -522,10 +522,6 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, err)
 			return
 		}
-		if d.FreeTier == nil {
-			// No free tier configured: the subscription decides the caps.
-			paid = billing.EntitlementsForProfile(sub, planID).Priority != "proof"
-		}
 
 		idx, err := loadMatchIndex(ctx, d.IndexStore, profileID, matchKey)
 		if err != nil && !errors.Is(err, matching.ErrNotFound) {
@@ -605,9 +601,9 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			return
 		}
 		written, above := res.MatchesWritten, res.ScoredAboveMin
-		if !paid && d.FreeTier != nil {
+		if !paid {
 			// The free tier never learns how many matches lie beyond it.
-			most := d.FreeTier.Limits.VisibleMatches + d.FreeTier.Limits.LockedPreview
+			most := d.FreeTier.Lim().VisibleMatches + d.FreeTier.Lim().LockedPreview
 			written, above = min(written, most), min(above, most)
 		}
 		w.Header().Set("Content-Type", "application/json")

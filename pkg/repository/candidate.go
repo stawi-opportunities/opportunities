@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
@@ -161,11 +162,8 @@ func (r *CandidateRepository) ListPaidActive(ctx context.Context, limit int) ([]
 	var candidates []*domain.CandidateProfile
 	err := r.db(ctx, true).
 		Where("status = ?", domain.CandidateActive).
-		Where("subscription IN ?", []domain.SubscriptionTier{
-			domain.SubscriptionPaid,
-			domain.SubscriptionPastDue,
-			domain.SubscriptionTrial,
-		}).
+		// The entitlement rule of every free-tier limit (billing.Entitled).
+		Where("subscription IN ?", billing.EntitledTiers()).
 		Order("id ASC").
 		Limit(limit).
 		Find(&candidates).Error
