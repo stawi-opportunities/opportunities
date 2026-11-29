@@ -42,6 +42,7 @@ require (
 	github.com/markusmobius/go-trafilatura v1.12.2
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/mmcdole/gofeed v1.4.0
+	github.com/panjf2000/ants/v2 v2.12.1
 	github.com/pitabwire/frame/v3 v3.0.6
 	github.com/pitabwire/util v0.9.1
 	github.com/prometheus/client_golang v1.25.0
@@ -172,7 +173,6 @@ require (
 	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/ory/keto/proto v0.13.0-alpha.0.0.20260420082854-eb334a7a5cf0 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
-	github.com/panjf2000/ants/v2 v2.12.1 // indirect
 	github.com/pitabwire/natspubsub v0.8.5 // indirect
 	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
 	github.com/prometheus/client_model v0.6.3 // indirect

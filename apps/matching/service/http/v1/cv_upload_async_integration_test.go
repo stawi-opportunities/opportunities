@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/panjf2000/ants/v2"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/frametests"
 	"github.com/pitabwire/frame/v3/workerpool"
@@ -744,29 +745,56 @@ func (s *CVUploadAsyncSuite) TestPurgeDeletesOldFinishedJobs() {
 	s.Zero(attempts, "old upload attempts are purged too")
 }
 
-// fullPool is a worker pool that refuses every job, as Frame's
-// non-blocking pool does when queue consumers have filled it.
-type fullPool struct{ submits atomic.Int32 }
-
-func (p *fullPool) Submit(context.Context, func()) error {
-	p.submits.Add(1)
-	return errors.New("pool overload")
+// busyPool refuses jobs with Frame's pool-overload error, as the
+// non-blocking pool does when queue consumers have filled it, until
+// acceptAfter submits (0: never), then runs them.
+type busyPool struct {
+	submits     atomic.Int32
+	acceptAfter int32
 }
-func (p *fullPool) Shutdown() {}
 
-type fullPoolManager struct{ pool *fullPool }
+func (p *busyPool) Submit(_ context.Context, task func()) error {
+	n := p.submits.Add(1)
+	if p.acceptAfter == 0 || n <= p.acceptAfter {
+		return fmt.Errorf("submit: %w", ants.ErrPoolOverload)
+	}
+	go task()
+	return nil
+}
+func (p *busyPool) Shutdown() {}
 
-func (m fullPoolManager) GetPool() (workerpool.WorkerPool, error) { return m.pool, nil }
-func (m fullPoolManager) StopError(context.Context, error)        {}
-func (m fullPoolManager) Shutdown(context.Context) error          { return nil }
+type busyPoolManager struct{ pool *busyPool }
 
-// Without a heartbeat the reaper would fail a live job: a full pool makes
-// the consumer hand the job back and retry instead of running unwatched.
+func (m busyPoolManager) GetPool() (workerpool.WorkerPool, error) { return m.pool, nil }
+func (m busyPoolManager) StopError(context.Context, error)        {}
+func (m busyPoolManager) Shutdown(context.Context) error          { return nil }
+
+// Short pool pressure is waited out, not answered with a nack that would
+// spend a delivery attempt.
+func (s *CVUploadAsyncSuite) TestBusyWorkerPoolIsWaitedOut() {
+	model := &scriptedStructure{fields: &extraction.CVFields{Name: "Jane"}}
+	cvs := s.service(model)
+	pool := &busyPool{acceptAfter: 5}
+	cvs.Workers = busyPoolManager{pool: pool}
+	id := s.newCandidate()
+	_, env := s.upload(cvs, id)
+
+	_, err := cvs.StructureCV(s.ctx, structureIn(env))
+
+	s.Require().NoError(err)
+	s.EqualValues(6, pool.submits.Load())
+	s.Equal(candidatestore.CVStructureDone, s.job(env.StructureJobID).Status)
+}
+
+// Without a heartbeat the reaper would fail a live job: a pool that stays
+// full past the wait makes the consumer hand the job back and retry
+// instead of running unwatched.
 func (s *CVUploadAsyncSuite) TestFullWorkerPoolReleasesTheJobForRetry() {
 	model := &scriptedStructure{fields: &extraction.CVFields{Name: "Jane"}}
 	cvs := s.service(model)
-	pool := &fullPool{}
-	cvs.Workers = fullPoolManager{pool: pool}
+	pool := &busyPool{}
+	cvs.Workers = busyPoolManager{pool: pool}
+	cvs.HeartbeatSubmitWait = 200 * time.Millisecond
 	id := s.newCandidate()
 	_, env := s.upload(cvs, id)
 
@@ -870,6 +898,39 @@ func (s *CVUploadAsyncSuite) TestUnqueuedNewerUploadDoesNotSupersede() {
 
 	s.Require().NoError(err)
 	s.Equal(candidatestore.CVStructureDone, s.job(env.StructureJobID).Status)
+}
+
+// Even past the status grace period, a newer upload that never reached
+// the queue does not supersede: its enqueue may yet fail, and the older
+// CV would then be lost.
+func (s *CVUploadAsyncSuite) TestOldReservedNewerUploadDoesNotSupersede() {
+	model := &scriptedStructure{fields: &extraction.CVFields{Name: "Jane", CurrentTitle: "SRE"}}
+	cvs := s.service(model)
+	id := s.newCandidate()
+	_, env := s.upload(cvs, id)
+	newer, err := s.jobs.Reserve(s.ctx, id, 0, time.Time{})
+	s.Require().NoError(err)
+	_, err = s.db.ExecContext(s.ctx, `UPDATE cv_structure_jobs SET created_at = now() + interval '1 second' - interval '2 minutes' WHERE id = $1`, newer)
+	s.Require().NoError(err)
+	_, err = s.db.ExecContext(s.ctx, `UPDATE cv_structure_jobs SET created_at = now() - interval '3 minutes' WHERE id = $1`, env.StructureJobID)
+	s.Require().NoError(err)
+	s.Equal(newer, s.getCV(cvs, id)["structure_job_id"], "status reads count the old reservation")
+
+	_, err = cvs.StructureCV(s.ctx, structureIn(env))
+
+	s.Require().NoError(err)
+	s.Equal(candidatestore.CVStructureDone, s.job(env.StructureJobID).Status, "not superseded by an unqueued job")
+	s.EqualValues(1, model.calls.Load())
+
+	// Once the newer upload is queued it does supersede.
+	s.Require().NoError(s.jobs.MarkQueued(s.ctx, newer))
+	older, err := s.jobs.Reserve(s.ctx, id, 0, time.Time{})
+	s.Require().NoError(err)
+	_, err = s.db.ExecContext(s.ctx, `UPDATE cv_structure_jobs SET status = 'processing', created_at = now() - interval '5 minutes' WHERE id = $1`, older)
+	s.Require().NoError(err)
+	_, err = cvs.StructureCV(s.ctx, cvupload.StructureInput{JobID: older, CandidateID: id, Text: cvText})
+	s.Require().ErrorIs(err, cvupload.ErrStructureRejected)
+	s.Equal("superseded", s.job(older).ErrorCode)
 }
 
 func (s *CVUploadAsyncSuite) TestRedeliveryReportsWhetherDownstreamWasPublished() {

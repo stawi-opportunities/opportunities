@@ -118,3 +118,47 @@ func TestCandidateRepository_Transaction_DraftSurvivesOnRollback(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"step":2,"fields":{"target_job_title":"PM"}}`, string(got))
 }
+
+// The primary read and the compare-and-set address the same row as
+// GetOnboardingDraft: the live row whose profile_id matches, ahead of a
+// legacy row whose id is that value, and never a soft-deleted row.
+func TestCandidateRepository_DraftPrimaryAndCASPickTheSameRow(t *testing.T) {
+	g, sqlDB, ctx := setupCandidateDB(t)
+	repo := repository.NewCandidateRepository(func(ctx context.Context, _ bool) *gorm.DB { return g.WithContext(ctx) })
+	const pid = "prof_1"
+	// A legacy row keyed by the profile id itself, a soft-deleted row with
+	// the profile_id, and the live row with the profile_id.
+	_, err := sqlDB.ExecContext(ctx, `
+		INSERT INTO candidate_profiles (id, profile_id, onboarding_draft) VALUES ($1, '', '{"who":"legacy"}');
+	`, pid)
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO candidate_profiles (id, profile_id, onboarding_draft, deleted_at)
+		VALUES ('cand_deleted', $1, '{"who":"deleted"}', now());
+	`, pid)
+	require.NoError(t, err)
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO candidate_profiles (id, profile_id, onboarding_draft) VALUES ('cand_live', $1, '{"who":"live"}');
+	`, pid)
+	require.NoError(t, err)
+
+	replica, err := repo.GetOnboardingDraft(ctx, pid)
+	require.NoError(t, err)
+	primary, err := repo.GetOnboardingDraftPrimary(ctx, pid)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"who":"live"}`, string(replica))
+	require.JSONEq(t, string(replica), string(primary))
+
+	ok, err := repo.CompareAndSetOnboardingDraft(ctx, pid, primary, []byte(`{"who":"live","n":2}`))
+	require.NoError(t, err)
+	require.True(t, ok)
+	for id, want := range map[string]string{
+		"cand_live":    `{"who":"live","n":2}`,
+		pid:            `{"who":"legacy"}`,
+		"cand_deleted": `{"who":"deleted"}`,
+	} {
+		var got string
+		require.NoError(t, sqlDB.QueryRowContext(ctx, `SELECT onboarding_draft::text FROM candidate_profiles WHERE id = $1`, id).Scan(&got))
+		require.JSONEq(t, want, got, "row %s", id)
+	}
+}

@@ -99,6 +99,9 @@ type Service struct {
 	// Workers runs the sectioning heartbeat (Frame's worker pool); nil
 	// skips the heartbeat.
 	Workers workerpool.Manager
+	// HeartbeatSubmitWait bounds waiting for a full pool to take the
+	// heartbeat; 0 uses a quarter of HeartbeatStaleAfter.
+	HeartbeatSubmitWait time.Duration
 	// Now is the clock; nil uses time.Now.
 	Now func() time.Time
 }

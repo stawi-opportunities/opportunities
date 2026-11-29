@@ -26,9 +26,12 @@ const (
 	// or queue retry would have reached it. Queued jobs are otherwise left
 	// to the queue.
 	QueuedBackstop = 24 * time.Hour
-	// heartbeatSubmitAttempts / heartbeatSubmitBackoff retry a full pool.
-	heartbeatSubmitAttempts = 4
-	heartbeatSubmitBackoff  = 100 * time.Millisecond
+	// A full pool is retried with back-off from heartbeatSubmitBackoff up
+	// to heartbeatSubmitBackoffMax, for at most heartbeatSubmitMaxWait:
+	// well under HeartbeatStaleAfter, so the claim stays fresh meanwhile.
+	heartbeatSubmitBackoff    = 5 * time.Millisecond
+	heartbeatSubmitBackoffMax = 250 * time.Millisecond
+	heartbeatSubmitMaxWait    = HeartbeatStaleAfter / 4
 	// heartbeatStopWait bounds waiting for the heartbeat job to end.
 	heartbeatStopWait = 5 * time.Second
 	// JobRetention is how long finished jobs are kept.
@@ -211,11 +214,7 @@ func (s *Service) heartbeat(ctx context.Context, jobID string) (stop func(), err
 			}
 		}
 	})
-	// The pool is non-blocking: a full pool refuses at once, and queue
-	// consumers can fill it, so retry briefly before giving up.
-	if err := retry(ctx, heartbeatSubmitAttempts, heartbeatSubmitBackoff, func() error {
-		return workerpool.SubmitJob(hbCtx, s.Workers, job)
-	}); err != nil {
+	if err := s.submitWithBackPressure(hbCtx, job); err != nil {
 		cancel()
 		return nil, errors.Join(ErrHeartbeatUnavailable, err)
 	}
@@ -230,9 +229,49 @@ func (s *Service) heartbeat(ctx context.Context, jobID string) (stop func(), err
 	}, nil
 }
 
+// submitWithBackPressure submits job, waiting with back-off while the pool
+// stays full and ctx is alive, as Frame's queue subscriber does: handing
+// the message back at once would spend a delivery attempt per busy moment
+// and reach MaxDeliver under sustained load without any work done. It
+// gives up after HeartbeatSubmitWait (default heartbeatSubmitMaxWait; the
+// claim must not go stale) or
+// on any error other than a full pool.
+func (s *Service) submitWithBackPressure(ctx context.Context, job workerpool.Job[struct{}]) error {
+	err := workerpool.SubmitJob(ctx, s.Workers, job)
+	if !workerpool.IsPoolOverload(err) {
+		return err
+	}
+	maxWait := s.HeartbeatSubmitWait
+	if maxWait <= 0 {
+		maxWait = heartbeatSubmitMaxWait
+	}
+	deadline := time.NewTimer(maxWait)
+	defer deadline.Stop()
+	delay := heartbeatSubmitBackoff
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return err
+		case <-timer.C:
+		}
+		err = workerpool.SubmitJob(ctx, s.Workers, job)
+		if !workerpool.IsPoolOverload(err) {
+			return err
+		}
+		delay = min(delay*2, heartbeatSubmitBackoffMax)
+		timer.Reset(delay)
+	}
+}
+
 // isLatestJob reports whether in is the candidate's newest upload.
 func (s *Service) isLatestJob(ctx context.Context, in StructureInput) bool {
-	latest, err := s.Jobs.LatestReported(ctx, in.CandidateID)
+	// Only a newer job known to be queued supersedes: a reserved one may
+	// still fail to enqueue, and the older upload must not be lost to it.
+	latest, err := s.Jobs.LatestQueued(ctx, in.CandidateID)
 	return err != nil || latest.ID == in.JobID
 }
 

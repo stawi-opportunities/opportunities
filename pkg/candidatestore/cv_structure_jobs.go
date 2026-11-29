@@ -124,8 +124,14 @@ type CVJobRepository interface {
 	Finish(ctx context.Context, id, status string, filled []string, errorCode string) (bool, error)
 	Get(ctx context.Context, id string) (*CVStructureJobRecord, error)
 	// LatestReported returns the candidate's newest job that reached the
-	// queue (not reserved, not enqueue_failed). It reads the primary.
+	// queue (not reserved, not enqueue_failed), counting a reserved job
+	// older than reservedGrace as queued, for status reads. It reads the
+	// primary.
 	LatestReported(ctx context.Context, candidateID string) (*CVStructureJobRecord, error)
+	// LatestQueued returns the candidate's newest job known to be on the
+	// queue (never a reserved one, however old: its enqueue may still
+	// fail). Supersession decisions use it.
+	LatestQueued(ctx context.Context, candidateID string) (*CVStructureJobRecord, error)
 	// Reap fails running jobs whose heartbeat is older than heartbeatBefore
 	// and processing jobs created before queuedBefore.
 	Reap(ctx context.Context, heartbeatBefore, queuedBefore time.Time) (int64, error)
@@ -324,6 +330,20 @@ func (r *cvJobRepository) LatestReported(ctx context.Context, candidateID string
 	}
 	if err != nil {
 		return nil, fmt.Errorf("candidatestore: read latest cv structure job: %w", err)
+	}
+	return &job, nil
+}
+
+func (r *cvJobRepository) LatestQueued(ctx context.Context, candidateID string) (*CVStructureJobRecord, error) {
+	var job CVStructureJobRecord
+	err := r.db(ctx, false).WithContext(ctx).
+		Where("candidate_id = ? AND status <> ? AND error_code <> ?", candidateID, CVStructureReserved, CVJobEnqueueFailed).
+		Order("created_at DESC, id DESC").First(&job).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrCVStructureJobNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("candidatestore: read latest queued cv structure job: %w", err)
 	}
 	return &job, nil
 }
