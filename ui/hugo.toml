@@ -27,8 +27,7 @@ title = "Stawi CV"
   #
   # oidcRedirectURI is intentionally *not* pinned to a single host. config.ts
   # falls back to `${window.location.origin}/auth/callback/`, so sign-in
-  # completes on whichever host the user is on (stawicv.com; the old hosts
-  # opportunities.stawi.org and jobs.stawi.org 301 to it). Origin-scoped sessionStorage and
+  # completes on whichever host the user is on (stawicv.com, previews). Origin-scoped sessionStorage and
   # IndexedDB mean the PKCE verifier and tokens cannot cross origins — if we
   # hardcoded one host here, sign-in from the other alias would land tokens
   # on the wrong origin and the dashboard would show "Sign in to continue"
