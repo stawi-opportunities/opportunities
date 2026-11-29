@@ -4,6 +4,7 @@ package notify
 // Same idea as profile's MessageTemplateContactVerification env field.
 type Templates struct {
 	MatchesReady     string
+	MatchesFree      string
 	MatchesDigest    string
 	WeeklyJobsDigest string
 	CVStaleNudge     string
@@ -16,6 +17,12 @@ type Templates struct {
 // Ready returns the matches-ready template (every-match alert).
 func (t Templates) Ready() string {
 	return OrDefault(t.MatchesReady, DefaultTemplateMatchesReady)
+}
+
+// Free returns the free-tier match alert template (unlocked matches plus a
+// teaser for the locked ones).
+func (t Templates) Free() string {
+	return OrDefault(t.MatchesFree, DefaultTemplateMatchesFree)
 }
 
 // Digest returns the paid-subscriber match digest template.

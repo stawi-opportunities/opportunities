@@ -209,6 +209,7 @@ type CandidatesConfig struct {
 	// Message templates registered in service-notification (profile-style
 	// MESSAGE_TEMPLATE_* config; override without code changes).
 	MessageTemplateMatchesReady     string `env:"MESSAGE_TEMPLATE_MATCHES_READY" envDefault:"template.opportunities.matches.ready"`
+	MessageTemplateMatchesFree      string `env:"MESSAGE_TEMPLATE_MATCHES_FREE" envDefault:"template.opportunities.matches.free"`
 	MessageTemplateMatchesDigest    string `env:"MESSAGE_TEMPLATE_MATCHES_DIGEST" envDefault:"template.opportunities.matches.digest"`
 	MessageTemplateWeeklyJobsDigest string `env:"MESSAGE_TEMPLATE_WEEKLY_JOBS_DIGEST" envDefault:"template.opportunities.weekly_jobs.digest"`
 	MessageTemplateCVStaleNudge     string `env:"MESSAGE_TEMPLATE_CV_STALE_NUDGE" envDefault:"template.opportunities.cv.stale_nudge"`

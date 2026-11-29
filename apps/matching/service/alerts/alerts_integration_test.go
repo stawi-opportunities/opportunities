@@ -22,6 +22,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
 
@@ -101,10 +102,11 @@ func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
 	limits := freetier.Default()
 	require.Positive(t, limits.AlertDelayHours, "the shipped free tier delays alerts")
 	d := &alerts.Dispatcher{
-		Notify:   cli,
-		SiteURL:  "https://site.test",
-		FreeTier: &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)},
-		DB:       func(context.Context, bool) *gorm.DB { return g },
+		Notify:     cli,
+		SiteURL:    "https://site.test",
+		UpgradeURL: "https://site.test/pricing/",
+		FreeTier:   &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)},
+		DB:         func(context.Context, bool) *gorm.DB { return g },
 		WantsAlerts: func(ctx context.Context, cand string) bool {
 			var on bool
 			return db.QueryRowContext(ctx, `SELECT match_alerts FROM candidate_profiles WHERE id = $1`, cand).Scan(&on) == nil && on
@@ -115,6 +117,8 @@ func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
 	require.NoError(t, d.Send(ctx, paid))
 	got := capture.take()
 	require.Len(t, got, 1, "a paid alert is immediate")
+	require.Equal(t, notify.DefaultTemplateMatchesReady, got[0].GetTemplate())
+	require.NotContains(t, got[0].GetPayload().AsMap(), "teaser")
 	ms := matchesOf(t, got[0])
 	require.Len(t, ms, 5)
 	require.Contains(t, ms[0], "score")
@@ -144,9 +148,12 @@ func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
 	require.Equal(t, 1, n)
 	got = capture.take()
 	require.Len(t, got, 1)
+	require.Equal(t, notify.DefaultTemplateMatchesFree, got[0].GetTemplate())
 	vars := got[0].GetPayload().AsMap()
 	require.EqualValues(t, 5, vars["count"])
 	require.EqualValues(t, 2, vars["locked_count"])
+	require.Equal(t, "You have 2 new matches. Upgrade to see them", vars["teaser"], "the locked part is a teaser")
+	require.Equal(t, "https://site.test/pricing/", vars["upgrade_url"])
 	ms = matchesOf(t, got[0])
 	require.Len(t, ms, limits.VisibleMatches, "only the unlocked matches")
 	for i, m := range ms {
@@ -162,15 +169,49 @@ func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, n, "a delivered alert is not sent again")
 
-	// An alert whose only match is locked (a new job below their shortlist)
-	// is settled without a send.
-	lockedOnly := alerts.Alert{CandidateID: "free-1", BatchID: "batch-locked", Matches: []alerts.Match{free.Matches[4]}}
+	// An alert whose matches are all locked becomes a pure teaser after the
+	// delay: a count and the upgrade link, nothing of the jobs.
+	lockedOnly := alerts.Alert{CandidateID: "free-1", BatchID: "batch-locked", Matches: []alerts.Match{free.Matches[3], free.Matches[4]}}
 	require.NoError(t, d.Send(ctx, lockedOnly))
+	require.Empty(t, capture.take(), "a teaser waits the delay too")
 	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET next_attempt_at = now() - interval '1 second' WHERE dedupe_key = 'free-1|batch-locked'`)
+	require.NoError(t, err)
+	n, err = d.DeliverDue(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	got = capture.take()
+	require.Len(t, got, 1)
+	require.Equal(t, notify.DefaultTemplateMatchesFree, got[0].GetTemplate())
+	vars = got[0].GetPayload().AsMap()
+	require.Equal(t, "You have 2 new matches. Upgrade to see them", vars["teaser"])
+	require.Equal(t, "https://site.test/pricing/", vars["upgrade_url"])
+	require.EqualValues(t, 2, vars["locked_count"])
+	require.Empty(t, matchesOf(t, got[0]))
+	for _, leak := range []string{"free-1-o04", "free-1-o05", "Title", "0.9", "x.test"} {
+		require.NotContains(t, fmt.Sprint(vars), leak, "the teaser carries nothing of a locked job")
+	}
+
+	// One locked match reads in the singular; a large batch is capped at
+	// the locked preview.
+	one := alerts.Alert{CandidateID: "free-1", BatchID: "batch-one", Matches: []alerts.Match{free.Matches[4]}}
+	many := alerts.Alert{CandidateID: "free-1", BatchID: "batch-many"}
+	for i := 0; i < 20; i++ {
+		many.Matches = append(many.Matches, alerts.Match{CanonicalID: fmt.Sprintf("elsewhere-%d", i), Title: "T", Score: 0.9})
+	}
+	require.NoError(t, d.Send(ctx, one))
+	require.NoError(t, d.Send(ctx, many))
+	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET next_attempt_at = now() - interval '1 second' WHERE status = 'pending'`)
 	require.NoError(t, err)
 	_, err = d.DeliverDue(ctx, 10)
 	require.NoError(t, err)
-	require.Empty(t, capture.take(), "nothing of a locked-only alert is sent")
+	teasers := map[string]bool{}
+	for _, msg := range capture.take() {
+		teasers[fmt.Sprint(msg.GetPayload().AsMap()["teaser"])] = true
+	}
+	require.Equal(t, map[string]bool{
+		"You have 1 new match. Upgrade to see it":                                         true,
+		fmt.Sprintf("You have %d new matches. Upgrade to see them", limits.LockedPreview): true,
+	}, teasers)
 
 	// Alerts turned off while one waited: it is dropped, not sent.
 	quiet := seed(t, ctx, db, "free-2", "free", true, 2)

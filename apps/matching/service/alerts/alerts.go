@@ -61,6 +61,9 @@ type Dispatcher struct {
 	// ProfileID maps candidate id to the platform profile id (nil: same id).
 	ProfileID func(ctx context.Context, candidateID string) string
 	SiteURL   string
+	// UpgradeURL is the pricing page a free-tier teaser links to (empty:
+	// <SiteURL>/pricing/).
+	UpgradeURL string
 	// FreeTier decides who waits and what they see (nil: every alert is
 	// immediate and complete).
 	FreeTier *freetier.Gate
@@ -112,9 +115,18 @@ ON CONFLICT (dedupe_key) DO NOTHING`,
 	return nil
 }
 
+// teaser is the free-tier line for n locked matches.
+func teaser(n int) string {
+	if n == 1 {
+		return "You have 1 new match. Upgrade to see it"
+	}
+	return fmt.Sprintf("You have %d new matches. Upgrade to see them", n)
+}
+
 // deliver sends a with what the candidate may see now: for an unpaid one
-// only the matches on their free shortlist, plus a locked count capped at
-// the preview, and nothing when none of the alert's matches is unlocked. id,
+// (template matches.free) only the matches on their free shortlist, and for
+// the locked rest a teaser with the count, capped at the preview, and the
+// upgrade link. id,
 // when set, is the outbox row id: the notification service stores a
 // repeated id once.
 func (d *Dispatcher) deliver(ctx context.Context, a Alert, id string) error {
@@ -136,30 +148,37 @@ func (d *Dispatcher) deliver(ctx context.Context, a Alert, id string) error {
 		}
 		matches = append(matches, row)
 	}
-	count := len(a.Matches)
-	if !view.Paid {
-		if len(matches) == 0 {
-			return nil // nothing in this alert is on their free shortlist
-		}
-		count = len(matches) + min(len(a.Matches)-len(matches), view.Limits.LockedPreview)
-	}
+	site := strings.TrimRight(d.SiteURL, "/")
+	count, template := len(a.Matches), d.Templates.Ready()
 	vars := map[string]any{
 		"candidate_id":   a.CandidateID,
 		"match_batch_id": a.BatchID,
-		"count":          float64(count),
-		"dashboard_url":  strings.TrimRight(d.SiteURL, "/") + "/dashboard/#matches",
+		"dashboard_url":  site + "/dashboard/#matches",
 		"matches":        matches,
 	}
 	if !view.Paid {
-		vars["locked_count"] = float64(count - len(matches))
+		// The locked part is only a teaser: how many (capped at the
+		// preview) and where to upgrade, nothing of the jobs.
+		locked := min(len(a.Matches)-len(matches), view.Limits.LockedPreview)
+		count, template = len(matches)+locked, d.Templates.Free()
+		vars["locked_count"] = float64(locked)
+		if locked > 0 {
+			vars["teaser"] = teaser(locked)
+			upgrade := d.UpgradeURL
+			if upgrade == "" {
+				upgrade = site + "/pricing/"
+			}
+			vars["upgrade_url"] = upgrade
+		}
 	}
+	vars["count"] = float64(count)
 	profileID := a.CandidateID
 	if d.ProfileID != nil {
 		profileID = d.ProfileID(ctx, a.CandidateID)
 	}
 	return notify.Send(ctx, d.Notify, notify.Message{
 		ID:          id,
-		Template:    d.Templates.Ready(),
+		Template:    template,
 		ProfileID:   profileID,
 		Variables:   vars,
 		Priority:    notificationv1.PRIORITY_HIGH,

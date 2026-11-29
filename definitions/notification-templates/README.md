@@ -7,6 +7,7 @@ The matching service **ensures** they exist during setup/migrate
 | Template id | Env override | Used by |
 |-------------|--------------|---------|
 | `template.opportunities.matches.ready` | `MESSAGE_TEMPLATE_MATCHES_READY` | Per-match alerts (`match_alerts`) |
+| `template.opportunities.matches.free` | `MESSAGE_TEMPLATE_MATCHES_FREE` | Free-tier match alerts (after the free-tier delay): unlocked matches plus an upgrade teaser for the locked ones |
 | `template.opportunities.matches.digest` | `MESSAGE_TEMPLATE_MATCHES_DIGEST` | Paid match digest (≤3 unseen) |
 | `template.opportunities.weekly_jobs.digest` | `MESSAGE_TEMPLATE_WEEKLY_JOBS_DIGEST` | Free weekly jobs re-engagement |
 | `template.opportunities.cv.stale_nudge` | `MESSAGE_TEMPLATE_CV_STALE_NUDGE` | CV freshness Trustage job |

@@ -262,6 +262,7 @@ func main() {
 	}
 	notifyTemplates := notify.Templates{
 		MatchesReady:     cfg.MessageTemplateMatchesReady,
+		MatchesFree:      cfg.MessageTemplateMatchesFree,
 		MatchesDigest:    cfg.MessageTemplateMatchesDigest,
 		WeeklyJobsDigest: cfg.MessageTemplateWeeklyJobsDigest,
 		CVStaleNudge:     cfg.MessageTemplateCVStaleNudge,
@@ -312,6 +313,7 @@ func main() {
 		Templates:   notifyTemplates,
 		ProfileID:   profileIDForCandidate,
 		SiteURL:     cfg.PublicSiteURL,
+		UpgradeURL:  adminv1.ResolvePlansURL(cfg.PlansURL, cfg.PublicSiteURL),
 		FreeTier:    freeGate,
 		DB:          dbFn,
 		WantsAlerts: wantsMatchAlerts,
@@ -1504,6 +1506,7 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 	}
 	tpls := notify.Templates{
 		MatchesReady:     cfg.MessageTemplateMatchesReady,
+		MatchesFree:      cfg.MessageTemplateMatchesFree,
 		MatchesDigest:    cfg.MessageTemplateMatchesDigest,
 		WeeklyJobsDigest: cfg.MessageTemplateWeeklyJobsDigest,
 		CVStaleNudge:     cfg.MessageTemplateCVStaleNudge,
