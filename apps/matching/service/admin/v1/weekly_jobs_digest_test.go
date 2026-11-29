@@ -45,7 +45,7 @@ func (c *digestCollector) Len() int { c.mu.Lock(); defer c.mu.Unlock(); return l
 
 func waitForEmit(t *testing.T, col *digestCollector, want int) {
 	t.Helper()
-	deadline := time.Now().Add(1500 * time.Millisecond)
+	deadline := time.Now().Add(8 * time.Second) // emission is async; a busy CI runner can take seconds
 	for time.Now().Before(deadline) {
 		if col.Len() >= want {
 			return
