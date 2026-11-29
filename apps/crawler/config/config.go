@@ -24,6 +24,18 @@ type CrawlerConfig struct {
 	// every real extraction ("Client.Timeout exceeded while awaiting headers").
 	InferenceTimeoutSec int `env:"INFERENCE_TIMEOUT_SEC" envDefault:"120"`
 
+	// HowToApplyInline peels how_to_apply with a synchronous model call for
+	// every accepted listing during crawl (HOW_TO_APPLY_INLINE). Off by
+	// default: under crawl volume it floods the shared GPU and starves
+	// user-facing chat and matching. The scheduled how-to-apply backfill
+	// (POST /admin/how-to-apply/backfill) peels stored rows at a bounded rate.
+	HowToApplyInline bool `env:"HOW_TO_APPLY_INLINE" envDefault:"false"`
+	// InferenceMaxConcurrency caps simultaneous chat calls this process makes
+	// to the inference back-end (INFERENCE_MAX_CONCURRENCY). Callers beyond
+	// the cap wait for a slot (or their ctx) instead of queueing on the model
+	// server, where they would time out and waste GPU work. 0 disables.
+	InferenceMaxConcurrency int `env:"INFERENCE_MAX_CONCURRENCY" envDefault:"2"`
+
 	// RecipeBackfillLimit caps how many recipe-less sources the backfill cron
 	// enqueues for generation per run. Each generation makes several LLM calls,
 	// so enqueuing all sources at once bursts past a shared inference tier's
@@ -53,6 +65,11 @@ type CrawlerConfig struct {
 	// resumable across slices and process restarts.
 	CrawlSliceMaxPages   int `env:"CRAWL_SLICE_MAX_PAGES" envDefault:"50"`
 	CrawlSliceMaxSeconds int `env:"CRAWL_SLICE_MAX_SECONDS" envDefault:"120"`
+
+	// CrawlHostInterval spaces recipe-crawl requests to one host (listing,
+	// detail and sitemap fetches), shared by every source in the process.
+	// A recipe's pagination.delay_ms can only slow a host further.
+	CrawlHostInterval time.Duration `env:"CRAWL_HOST_INTERVAL" envDefault:"1s"`
 
 	// CrawlRunLeaseTTLSec is the per-source run lease. Renewed every page so a
 	// slow page never expires a live slice; a crashed owner's lease lapses
@@ -237,4 +254,22 @@ type CrawlerConfig struct {
 	// OpportunityKindsDir is the directory holding the opportunity-kinds YAML
 	// registry. Mounted as a ConfigMap in production at this path.
 	OpportunityKindsDir string `env:"OPPORTUNITY_KINDS_DIR" envDefault:"/etc/opportunity-kinds"`
+}
+
+// leaseSliceMarginSec is the slack the run lease keeps over a slice: a slice
+// can overrun its budget by the fetch in flight when the deadline passes.
+const leaseSliceMarginSec = 60
+
+// EffectiveRunLeaseTTLSec is CrawlRunLeaseTTLSec, raised to at least
+// CrawlSliceMaxSeconds plus a margin: a shorter lease lets the watchdog take
+// a run away from a live pod mid-slice. clamped reports the raise.
+func (c CrawlerConfig) EffectiveRunLeaseTTLSec() (sec int, clamped bool) {
+	slice := c.CrawlSliceMaxSeconds
+	if slice <= 0 {
+		slice = 120
+	}
+	if floor := slice + leaseSliceMarginSec; c.CrawlRunLeaseTTLSec < floor {
+		return floor, true
+	}
+	return c.CrawlRunLeaseTTLSec, false
 }

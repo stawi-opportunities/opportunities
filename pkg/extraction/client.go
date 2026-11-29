@@ -166,6 +166,13 @@ type Config struct {
 	// plus output fit, and a prompt that cannot fit fails before the
 	// request instead of the model answering 400. 0 disables the check.
 	ContextWindowTokens int
+	// ChatMaxConcurrency bounds simultaneous chat completion calls made
+	// through this Extractor (INFERENCE_MAX_CONCURRENCY). Every chat path
+	// (extraction, recipe generation, how_to_apply peel, backfill) shares
+	// the one semaphore, so a process that builds one Extractor is bounded
+	// process-wide. A caller waiting for a slot gives up when its ctx ends.
+	// 0 disables the limit.
+	ChatMaxConcurrency int
 
 	EmbeddingBaseURL string
 	EmbeddingAPIKey  string
@@ -243,56 +250,84 @@ func (e *Extractor) chat(ctx context.Context, prompt string, expectJSON bool) (s
 	const maxAttempts = 4
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, e.baseURL+"/v1/chat/completions", bytes.NewReader(raw))
-		if rerr != nil {
-			return "", fmt.Errorf("chat: new request: %w", rerr)
+		content, retryAfter, done, aerr := e.chatAttempt(ctx, raw)
+		if done {
+			return content, aerr
 		}
-		req.Header.Set("Content-Type", "application/json")
-		if e.apiKey != "" {
-			req.Header.Set("Authorization", "Bearer "+e.apiKey)
+		lastErr = aerr
+		if attempt == maxAttempts {
+			break
 		}
-		resp, derr := e.client.Do(req)
-		if derr != nil {
-			return "", fmt.Errorf("chat: request: %w", derr)
+		// The slot is released during backoff so a rate-limited call does
+		// not hold capacity other callers could use.
+		if werr := backoffWait(ctx, attempt, retryAfter); werr != nil {
+			return "", werr
 		}
-
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-			ra := resp.Header.Get("Retry-After")
-			_ = resp.Body.Close()
-			lastErr = fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b))
-			if attempt == maxAttempts {
-				break
-			}
-			if werr := backoffWait(ctx, attempt, ra); werr != nil {
-				return "", werr
-			}
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-			_ = resp.Body.Close()
-			return "", fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b))
-		}
-
-		var out struct {
-			Choices []struct {
-				Message struct {
-					Content string `json:"content"`
-				} `json:"message"`
-			} `json:"choices"`
-		}
-		derr = json.NewDecoder(resp.Body).Decode(&out)
-		_ = resp.Body.Close()
-		if derr != nil {
-			return "", fmt.Errorf("chat: decode: %w", derr)
-		}
-		if len(out.Choices) == 0 {
-			return "", fmt.Errorf("chat: empty choices")
-		}
-		return extractJSONPayload(out.Choices[0].Message.Content), nil
 	}
 	return "", fmt.Errorf("chat: rate-limited after %d attempts: %w", maxAttempts, lastErr)
+}
+
+// chatAttempt makes one chat completion request while holding a chat slot.
+// done=false means the status was retryable (429/5xx); err then describes it
+// and retryAfter carries the provider's Retry-After header.
+func (e *Extractor) chatAttempt(ctx context.Context, raw []byte) (content, retryAfter string, done bool, err error) {
+	release, err := e.acquireChatSlot(ctx)
+	if err != nil {
+		return "", "", true, err
+	}
+	defer release()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.baseURL+"/v1/chat/completions", bytes.NewReader(raw))
+	if err != nil {
+		return "", "", true, fmt.Errorf("chat: new request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if e.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+e.apiKey)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return "", "", true, fmt.Errorf("chat: request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", resp.Header.Get("Retry-After"), false, fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b))
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return "", "", true, fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b))
+	}
+
+	var out struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return "", "", true, fmt.Errorf("chat: decode: %w", err)
+	}
+	if len(out.Choices) == 0 {
+		return "", "", true, fmt.Errorf("chat: empty choices")
+	}
+	return extractJSONPayload(out.Choices[0].Message.Content), "", true, nil
+}
+
+// acquireChatSlot takes one of the ChatMaxConcurrency slots, waiting until
+// one frees up or ctx ends. With no limit configured it returns at once.
+func (e *Extractor) acquireChatSlot(ctx context.Context) (func(), error) {
+	if e.chatSlots == nil {
+		return func() {}, nil
+	}
+	select {
+	case e.chatSlots <- struct{}{}:
+		return func() { <-e.chatSlots }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("chat: waiting for an inference slot: %w", ctx.Err())
+	}
 }
 
 // backoffWait sleeps before a retry: the provider's Retry-After when

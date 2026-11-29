@@ -91,6 +91,9 @@ type Extractor struct {
 	rerankDialect string
 
 	client HTTPDoer
+	// chatSlots bounds in-flight chat calls (Config.ChatMaxConcurrency);
+	// nil means unlimited.
+	chatSlots chan struct{}
 
 	maxOutputTokens     int
 	contextWindowTokens int
@@ -116,7 +119,12 @@ func New(cfg Config) *Extractor {
 	if cfg.EmbeddingMaxConcurrency > 0 {
 		embeddingSlots = make(chan struct{}, cfg.EmbeddingMaxConcurrency)
 	}
+	var chatSlots chan struct{}
+	if cfg.ChatMaxConcurrency > 0 {
+		chatSlots = make(chan struct{}, cfg.ChatMaxConcurrency)
+	}
 	e := &Extractor{
+		chatSlots:            chatSlots,
 		baseURL:              strings.TrimRight(cfg.BaseURL, "/"),
 		apiKey:               cfg.APIKey,
 		model:                cfg.Model,

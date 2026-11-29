@@ -71,3 +71,48 @@ func TestPeelAccepted_FailOpen(t *testing.T) {
 		t.Fatal(p.HowToApply)
 	}
 }
+
+func TestPeelInline(t *testing.T) {
+	body := strings.Repeat("Public role details go here. ", 8) + "\nEmail apply@x.test"
+	tests := []struct {
+		name      string
+		enabled   bool
+		peeler    *fakePeeler
+		wantCalls int
+		wantHow   string
+		wantDesc  string
+		wantErr   bool
+	}{
+		{name: "off: no inference call, payload untouched", enabled: false,
+			peeler: &fakePeeler{clean: "Public only", how: "Email apply@x.test"}, wantCalls: 0, wantDesc: body},
+		{name: "on: peels", enabled: true,
+			peeler: &fakePeeler{clean: "Public only", how: "Email apply@x.test"}, wantCalls: 1, wantHow: "Email apply@x.test", wantDesc: "Public only"},
+		{name: "on: peel error leaves payload untouched", enabled: true,
+			peeler: &fakePeeler{err: errors.New("inference timeout")}, wantCalls: 1, wantDesc: body, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &eventsv1.VariantIngestedV1{Title: "Eng", Kind: "job", Attributes: map[string]any{"description": body}}
+			err := PeelInline(context.Background(), p, tc.peeler, tc.enabled)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if tc.peeler.calls != tc.wantCalls {
+				t.Fatalf("peel calls = %d, want %d", tc.peeler.calls, tc.wantCalls)
+			}
+			if p.HowToApply != tc.wantHow {
+				t.Fatalf("HowToApply = %q, want %q", p.HowToApply, tc.wantHow)
+			}
+			if p.Attributes["description"] != tc.wantDesc {
+				t.Fatalf("description = %v", p.Attributes["description"])
+			}
+		})
+	}
+}
+
+func TestPeelInline_NilPeelerIsANoOp(t *testing.T) {
+	p := &eventsv1.VariantIngestedV1{Attributes: map[string]any{"description": strings.Repeat("x", 200)}}
+	if err := PeelInline(context.Background(), p, nil, true); err != nil {
+		t.Fatal(err)
+	}
+}

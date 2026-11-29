@@ -53,6 +53,18 @@ type Config struct {
 	// cannot fit fail fast instead of the model answering 400. 0 disables.
 	InferenceContextTokens int `env:"INFERENCE_CONTEXT_TOKENS" envDefault:"0"`
 	InferenceTimeoutSec    int `env:"INFERENCE_TIMEOUT_SEC" envDefault:"120"`
+
+	// HowToApplyInline peels how_to_apply with a synchronous model call for
+	// every accepted listing during crawl (HOW_TO_APPLY_INLINE). Off by
+	// default: under crawl volume it floods the shared GPU and starves
+	// user-facing chat and matching. The scheduled how-to-apply backfill
+	// (POST /admin/how-to-apply/backfill) peels stored rows at a bounded rate.
+	HowToApplyInline bool `env:"HOW_TO_APPLY_INLINE" envDefault:"false"`
+	// InferenceMaxConcurrency caps simultaneous chat calls this process makes
+	// to the inference back-end (INFERENCE_MAX_CONCURRENCY). Callers beyond
+	// the cap wait for a slot (or their ctx) instead of queueing on the model
+	// server, where they would time out and waste GPU work. 0 disables.
+	InferenceMaxConcurrency int `env:"INFERENCE_MAX_CONCURRENCY" envDefault:"2"`
 }
 
 // Load parses env into Config using Frame's env loader.

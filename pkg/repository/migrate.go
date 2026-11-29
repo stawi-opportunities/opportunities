@@ -58,6 +58,9 @@ func migratePool(ctx context.Context, dbPool pool.Pool, migrationsDirPath string
 	if err := dbPool.Migrate(ctx, migrationsDirPath, Models()...); err != nil {
 		return fmt.Errorf("pool migrate: %w", err)
 	}
+	if err := ensureConcurrentIndexes(ctx, dbPool); err != nil {
+		return fmt.Errorf("concurrent indexes: %w", err)
+	}
 
 	return nil
 }

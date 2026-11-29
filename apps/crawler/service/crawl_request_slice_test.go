@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frametest"
+	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
 // pagedIterator serves `pages` empty pages. It cannot tell whether a page was
@@ -61,32 +64,43 @@ type recordingRuns struct {
 	yields    int
 	completes int
 	fails     int
+	// progressErr is returned by Progress (e.g. repository.ErrRunLeaseLost).
+	progressErr error
+	// startAttempt is the attempt count of the run StartRun returns.
+	startAttempt int
+	startedAt    time.Time
+	// startFound / startEmitted are the totals of the run's earlier slices.
+	startFound, startEmitted int
+	// startCursor is the run's persisted cursor when the slice claims it.
+	startCursor json.RawMessage
 }
 
 func (r *recordingRuns) StartRun(_ context.Context, sourceID string, _ time.Time, _ string, _ time.Duration) (*domain.CrawlRun, bool, error) {
-	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: time.Now().UTC()}
+	r.startedAt = time.Now().UTC()
+	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: r.startedAt, Attempt: r.startAttempt,
+		JobsFound: r.startFound, JobsEmitted: r.startEmitted, Cursor: r.startCursor}
 	run.ID = "run-1"
 	return run, true, nil
 }
 func (r *recordingRuns) Claim(context.Context, string, string, time.Duration) (*domain.CrawlRun, bool, error) {
 	return nil, false, nil
 }
-func (r *recordingRuns) Progress(context.Context, string, json.RawMessage, int, string, time.Duration) error {
-	return nil
+func (r *recordingRuns) Progress(context.Context, string, string, json.RawMessage, int, string, time.Duration) error {
+	return r.progressErr
 }
-func (r *recordingRuns) Yield(context.Context, string, json.RawMessage, int, string, time.Duration, int, int, int) error {
+func (r *recordingRuns) Yield(context.Context, string, string, bool, json.RawMessage, int, string, time.Duration, int, int, int) error {
 	r.mu.Lock()
 	r.yields++
 	r.mu.Unlock()
 	return nil
 }
-func (r *recordingRuns) Complete(context.Context, string, json.RawMessage, int, string, int, int, int) error {
+func (r *recordingRuns) Complete(context.Context, string, string, json.RawMessage, int, string, int, int, int) error {
 	r.mu.Lock()
 	r.completes++
 	r.mu.Unlock()
 	return nil
 }
-func (r *recordingRuns) Fail(context.Context, string, string, string, int, int, int) error {
+func (r *recordingRuns) Fail(context.Context, string, string, string, string, int, int, int) error {
 	r.mu.Lock()
 	r.fails++
 	r.mu.Unlock()
@@ -183,4 +197,151 @@ func TestCrawlRequest_SliceBudgetOnLastPageCompletesTheRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+// F27: a slice that lost its run's lease (it outlived the lease and another
+// pod took the run over) stops at once and writes nothing more: no Yield, no
+// Complete, no continuation, so it cannot clobber the new owner's cursor.
+func TestCrawlRequest_LostLeaseAbandonsTheSlice(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-lease-lost-test"), frametests.WithNoopDriver())
+	defer svc.Stop(ctx)
+	continuations := &envCollector[eventsv1.CrawlRequestV1]{topic: eventsv1.TopicCrawlRequests}
+	svc.EventsManager().Add(continuations)
+	go func() { _ = svc.Run(ctx, "") }()
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 2*time.Second)
+
+	src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+	src.ID = "src-1"
+	served := &exhaustibleIterator{pagedIterator{pages: 5}}
+	reg := connectors.NewRegistry()
+	reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator { return served }})
+	runs := &recordingRuns{progressErr: repository.ErrRunLeaseLost}
+	h := NewCrawlRequestHandler(CrawlRequestDeps{
+		Svc:           svc,
+		Sources:       &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+		Registry:      reg,
+		RunRepo:       runs,
+		SliceMaxPages: 50,
+	})
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+		RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+	}))
+	require.NoError(t, err)
+	raw := json.RawMessage(body)
+	require.NoError(t, h.Execute(ctx, &raw))
+
+	require.Equal(t, 1, served.served, "the slice stops at the first page whose progress was refused")
+	require.Zero(t, runs.yields)
+	require.Zero(t, runs.completes)
+	require.Zero(t, runs.fails)
+	time.Sleep(100 * time.Millisecond)
+	require.Zero(t, continuations.Len())
+}
+
+// erroringIterator serves `pages` pages, then fails.
+type erroringIterator struct{ pagedIterator }
+
+func (it *erroringIterator) Err() error {
+	if it.served >= it.pages {
+		return errors.New("upstream 503")
+	}
+	return nil
+}
+
+// The stuck ceiling counts consecutive slices without progress. A slice that
+// persisted pages (Progress resets attempt in the store) and then hit one
+// transient error must be yielded for a retry, not failed as stuck on the
+// attempt count read when the slice claimed the run.
+func TestCrawlRequest_ErrorAfterProgressIsNotStuck(t *testing.T) {
+	cases := []struct {
+		name      string
+		pages     int
+		wantYield int
+		wantFail  int
+	}{
+		{name: "a page persisted, then an error: yield for retry", pages: 1, wantYield: 1},
+		{name: "error before any page: the ceiling is reached", pages: 0, wantFail: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-stuck-test"), frametests.WithNoopDriver())
+			defer svc.Stop(ctx)
+
+			src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+			src.ID = "src-1"
+			reg := connectors.NewRegistry()
+			reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator {
+				return &erroringIterator{pagedIterator{pages: tc.pages}}
+			}})
+			runs := &recordingRuns{startAttempt: 4}
+			h := NewCrawlRequestHandler(CrawlRequestDeps{
+				Svc:                 svc,
+				Sources:             &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+				Registry:            reg,
+				RunRepo:             runs,
+				SliceMaxPages:       50,
+				RunStuckMaxAttempts: 5,
+			})
+			body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+				RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+			}))
+			require.NoError(t, err)
+			raw := json.RawMessage(body)
+			require.NoError(t, h.Execute(ctx, &raw))
+
+			require.Equal(t, tc.wantYield, runs.yields, "Yield calls")
+			require.Equal(t, tc.wantFail, runs.fails, "Fail calls")
+		})
+	}
+}
+
+// The slice lease token is stored in crawl_runs.owner (varchar(64)): it must
+// fit whatever process owner is configured, and stay unique per slice.
+func TestSliceLeaseToken_FitsTheOwnerColumn(t *testing.T) {
+	for _, owner := range []string{"crawler-" + strings.Repeat("x", 20), strings.Repeat("p", 200), ""} {
+		a, b := sliceLeaseToken(owner), sliceLeaseToken(owner)
+		require.LessOrEqual(t, len(a), domain.CrawlRunOwnerMaxLen, owner)
+		require.NotEqual(t, a, b, "unique per slice")
+	}
+	require.True(t, strings.HasPrefix(sliceLeaseToken("crawler-abc"), "crawler-abc:"))
+}
+
+// stuckIterator serves one page whose checkpoint never moves, then fails.
+type stuckIterator struct{ erroringIterator }
+
+func (it *stuckIterator) Checkpoint() *connectors.CheckpointState {
+	return &connectors.CheckpointState{Cursor: json.RawMessage(`{"page":0}`), PageIdx: 0}
+}
+
+// H2: a slice whose pages did not move the cursor made no progress, so an
+// error at the ceiling fails the run instead of yielding it forever.
+func TestCrawlRequest_UnchangedCursorIsNotProgress(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-noprogress-test"), frametests.WithNoopDriver())
+	defer svc.Stop(ctx)
+
+	src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+	src.ID = "src-1"
+	reg := connectors.NewRegistry()
+	reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator {
+		return &stuckIterator{erroringIterator{pagedIterator{pages: 1}}}
+	}})
+	runs := &recordingRuns{startAttempt: 4, startCursor: json.RawMessage(`{"page":0}`)}
+	h := NewCrawlRequestHandler(CrawlRequestDeps{
+		Svc: svc, Sources: &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+		Registry: reg, RunRepo: runs, SliceMaxPages: 50, RunStuckMaxAttempts: 5,
+	})
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+		RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+	}))
+	require.NoError(t, err)
+	raw := json.RawMessage(body)
+	require.NoError(t, h.Execute(ctx, &raw))
+	require.Equal(t, 1, runs.fails, "no cursor movement: the ceiling is reached")
+	require.Zero(t, runs.yields)
 }

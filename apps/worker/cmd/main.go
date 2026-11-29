@@ -69,6 +69,16 @@ func main() {
 		util.Log(ctx).Warn("worker: PRODUCT_DATABASE_URL unset — single-DB mode (dev only)")
 	}
 	store = store.WithIngestLease(cfg.PostgresLease)
+	reconcileMode, err := jobqueue.ParseReconcileMode(cfg.ReconcileMode)
+	if err != nil {
+		util.Log(ctx).WithError(err).Fatal("worker: invalid RECONCILE_MODE")
+	}
+	store = store.WithReconcilePolicy(jobqueue.ReconcilePolicy{
+		Mode: reconcileMode, Grace: cfg.ReconcileGrace,
+		MaxFraction: cfg.ReconcileMaxFraction, MaxRows: cfg.ReconcileMaxRows,
+		MinRows: cfg.ReconcileMinRows, MissedPasses: cfg.ReconcileMissedPasses,
+	})
+	util.Log(ctx).WithField("reconcile_mode", string(reconcileMode)).Info("worker: source reconciliation policy")
 	processor := workersvc.NewPostgresProcessor(store, "",
 		cfg.PostgresBatchSize, cfg.PostgresConcurrency, cfg.PostgresPollInterval,
 		cfg.PostgresLease, cfg.PostgresMaxAttempts,

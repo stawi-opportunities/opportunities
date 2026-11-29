@@ -8,6 +8,8 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -22,6 +24,15 @@ const (
 	// ctx carries no deadline. Without it, 5 attempts × per-attempt
 	// client timeout + backoff can approach ~220s, hanging the worker.
 	overallBudget = 90 * time.Second
+
+	// maxRetryAfter is the longest Retry-After the client waits out in
+	// line. A longer one ends the retries with the 429 so the caller (the
+	// crawl) yields and comes back later instead of holding a slice.
+	maxRetryAfter = 30 * time.Second
+
+	// maxRetryAfterHeader clamps a parsed Retry-After before it becomes a
+	// Duration (a huge delay-seconds would overflow the multiply).
+	maxRetryAfterHeader = 24 * time.Hour
 )
 
 // HTTPDoer is the minimal http.Client surface this package exercises.
@@ -108,6 +119,7 @@ func (c *Client) Get(ctx context.Context, url string, headers map[string]string)
 	var (
 		lastStatus int
 		lastErr    error
+		retryAfter time.Duration
 	)
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
@@ -117,19 +129,26 @@ func (c *Client) Get(ctx context.Context, url string, headers map[string]string)
 			return nil, lastStatus, err
 		}
 		if attempt > 0 {
-			wait := computeBackoff(attempt)
+			// Never retry sooner than the server's Retry-After.
+			wait := max(computeBackoff(attempt), retryAfter)
 			select {
 			case <-ctx.Done():
 				return nil, lastStatus, ctx.Err()
 			case <-time.After(wait):
 			}
+			// Retries are requests too: pace them per host when the
+			// caller supplied a limiter (WithHostLimit).
+			if err := waitRetryLimit(ctx, url); err != nil {
+				return nil, lastStatus, err
+			}
 		}
 
-		body, status, err := c.doGet(ctx, url, headers)
+		body, status, ra, err := c.doGet(ctx, url, headers)
 		if err != nil {
 			// Network-level error — retry.
 			lastErr = err
 			lastStatus = 0
+			retryAfter = 0
 			continue
 		}
 
@@ -140,23 +159,59 @@ func (c *Client) Get(ctx context.Context, url string, headers map[string]string)
 		// Retryable HTTP status — drain body and retry.
 		lastStatus = status
 		lastErr = fmt.Errorf("retryable HTTP status %d", status)
+		retryAfter = ra
+		if retryAfter > maxRetryAfter {
+			return nil, status, fmt.Errorf("%s: HTTP %d, Retry-After %s exceeds %s: %w",
+				url, status, retryAfter, maxRetryAfter, lastErr)
+		}
 	}
 
 	return nil, lastStatus, fmt.Errorf("all %d attempts failed for %s: %w", maxAttempts, url, lastErr)
 }
 
-// doGet performs a single HTTP GET without any retry logic.
-func (c *Client) doGet(ctx context.Context, url string, headers map[string]string) ([]byte, int, error) {
+// parseRetryAfter reads a Retry-After header: delay-seconds or an HTTP-date.
+// Missing, malformed or past values are 0.
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		if secs >= int64(maxRetryAfterHeader/time.Second) {
+			return maxRetryAfterHeader
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if at, err := http.ParseTime(v); err == nil && at.After(now) {
+		return min(at.Sub(now), maxRetryAfterHeader)
+	}
+	return 0
+}
+
+// doGet performs a single HTTP GET without any retry logic. retryAfter is
+// the response's Retry-After (0 when absent).
+func (c *Client) doGet(ctx context.Context, url string, headers map[string]string) (body []byte, status int, retryAfter time.Duration, err error) {
+	body, status, hdr, err := c.doGetHeader(ctx, url, headers)
+	if hdr != nil {
+		retryAfter = parseRetryAfter(hdr.Get("Retry-After"), time.Now())
+	}
+	return body, status, retryAfter, err
+}
+
+func (c *Client) doGetHeader(ctx context.Context, url string, headers map[string]string) ([]byte, int, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, 0, fmt.Errorf("build request: %w", err)
+		return nil, 0, nil, fmt.Errorf("build request: %w", err)
 	}
 
 	c.applyHeaders(req, headers)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("do request: %w", err)
+		return nil, 0, nil, fmt.Errorf("do request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -167,7 +222,7 @@ func (c *Client) doGet(ctx context.Context, url string, headers map[string]strin
 	// failures that look like a connector bug instead of a size limit.
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("read body: %w", err)
+		return nil, resp.StatusCode, resp.Header, fmt.Errorf("read body: %w", err)
 	}
 
 	// Browser emulation advertises gzip/deflate/br, which stops Go's
@@ -176,10 +231,10 @@ func (c *Client) doGet(ctx context.Context, url string, headers map[string]strin
 	// Content-Encoding header is already stripped).
 	body, derr := decodeBody(resp.Header.Get("Content-Encoding"), raw)
 	if derr != nil {
-		return nil, resp.StatusCode, fmt.Errorf("decode %s body: %w", resp.Header.Get("Content-Encoding"), derr)
+		return nil, resp.StatusCode, resp.Header, fmt.Errorf("decode %s body: %w", resp.Header.Get("Content-Encoding"), derr)
 	}
 
-	return body, resp.StatusCode, nil
+	return body, resp.StatusCode, resp.Header, nil
 }
 
 // maxBodyBytes bounds a single response body read.
