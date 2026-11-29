@@ -147,6 +147,11 @@ type CandidateProfile struct {
 	EmployerDiscoverable   bool       `gorm:"not null;default:false;index:candidate_profiles_discoverable_idx,where:employer_discoverable" json:"employer_discoverable"`
 	EmployerDiscoverableAt *time.Time `json:"employer_discoverable_at,omitempty"`
 
+	// MatchSeniorityWiden is the seeker's "include roles one level
+	// below/above" choice from the empty shortlist: "", "below", "above" or
+	// "both" (matching.SeekerProfile.AcceptBelow/AcceptAbove).
+	MatchSeniorityWiden string `gorm:"type:varchar(10);not null;default:''" json:"match_seniority_widen,omitempty"`
+
 	// Matching metadata
 	MatchesSent     int        `gorm:"not null;default:0" json:"matches_sent"`
 	LastMatchedAt   *time.Time `json:"last_matched_at"`

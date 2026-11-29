@@ -123,7 +123,7 @@ func TestRebuild_EmbedsTheSeekerMatchQuery(t *testing.T) {
 	}{
 		{"fields carry the query", "Instruct: q\nQuery: Nurse", "Instruct: q\nQuery: other", "Instruct: q\nQuery: Nurse"},
 		{"hook supplies the query", "", "Instruct: q\nQuery: Accountant", "Instruct: q\nQuery: Accountant"},
-		{"no query: persona summary", "", "", "query: # Matching persona v1"},
+		{"no query: persona summary", "", "", matching.SeekerQueryInstruction + "# Matching persona v1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

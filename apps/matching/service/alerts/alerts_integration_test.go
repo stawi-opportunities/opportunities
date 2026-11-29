@@ -228,3 +228,37 @@ func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT status FROM match_alert_outbox WHERE candidate_id = 'free-2'`).Scan(&status))
 	require.Equal(t, "sent", status, "settled without a send")
 }
+
+// A delayed first-match alert (the empty shortlist's promise) is delivered to
+// a candidate without every-match alerts, and dropped once they turn email
+// off while it waits.
+func TestDispatcher_FirstMatchAlertRechecksEmailNotAlerts(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
+	require.NoError(t, err)
+	capture, cli := notifyClient(t)
+	emailOn := map[string]bool{"first-1": true, "first-2": true}
+	d := &alerts.Dispatcher{
+		Notify:          cli,
+		SiteURL:         "https://site.test",
+		FreeTier:        &freetier.Gate{Limits: freetier.Default(), Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)},
+		DB:              func(context.Context, bool) *gorm.DB { return g },
+		WantsAlerts:     func(context.Context, string) bool { return false },
+		WantsFirstMatch: func(_ context.Context, cand string) bool { return emailOn[cand] },
+	}
+	for _, cand := range []string{"first-1", "first-2"} {
+		a := seed(t, ctx, db, cand, "free", false, 1)
+		a.FirstMatch = true
+		require.NoError(t, d.Send(ctx, a))
+	}
+	emailOn["first-2"] = false
+	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET next_attempt_at = now() - interval '1 second'`)
+	require.NoError(t, err)
+	n, err := d.DeliverDue(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	got := capture.take()
+	require.Len(t, got, 1)
+	require.Equal(t, "first-1", got[0].GetPayload().AsMap()["candidate_id"])
+}

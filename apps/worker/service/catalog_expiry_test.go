@@ -103,7 +103,7 @@ func TestCatalogExpiry_Defaults(t *testing.T) {
 func TestBackgroundLoops_IncludeExpiryWhenEnabled(t *testing.T) {
 	c := NewCatalogExpiry(&fakeExpiryStore{}, jobqueue.ExpiryPolicy{}, time.Hour)
 	names := []string{}
-	for _, l := range BackgroundLoops(nil, nil, c) {
+	for _, l := range BackgroundLoops(nil, nil, c, nil) {
 		names = append(names, l.Name)
 	}
 	require.Equal(t, []string{"ingest-drain", "catalog-commands", "catalog-expiry"}, names)

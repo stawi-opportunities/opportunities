@@ -84,10 +84,6 @@ func TestMatchingEval(t *testing.T) {
 	takenAt := SnapshotTakenAt(jobs)
 	now := time.Now().UTC()
 
-	db := testhelpers.PostgresContainer(t, ctx)
-	require.NoError(t, InsertCatalogue(ctx, db, jobs, now.Sub(takenAt)))
-	t.Logf("catalogue: %d listings, snapshot of %s", len(jobs), takenAt.Format(time.RFC3339))
-
 	ex := extraction.New(extraction.Config{
 		BaseURL:                 aiBase,
 		Model:                   envOr("EVAL_CHAT_MODEL", "stawi-chat"),
@@ -99,6 +95,19 @@ func TestMatchingEval(t *testing.T) {
 		EmbeddingDimensions:     1024,
 		EmbeddingMaxConcurrency: 2,
 	})
+	// Listings stored in an older document format are embedded as the worker
+	// embeds them now (cached), so the eval measures the current format.
+	// EVAL_STORED_VECTORS=1 keeps the snapshot's vectors as they are.
+	if os.Getenv("EVAL_STORED_VECTORS") == "" {
+		n, err := ReembedCatalogue(ctx, ex, jobs, envOr("EVAL_REEMBED_CACHE", catalogue+".reembed.jsonl"))
+		require.NoError(t, err)
+		t.Logf("re-embedded listings at document version %d (%d new embeddings)", extraction.DocumentEmbedVersion, n)
+	}
+
+	db := testhelpers.PostgresContainer(t, ctx)
+	require.NoError(t, InsertCatalogue(ctx, db, jobs, now.Sub(takenAt)))
+	t.Logf("catalogue: %d listings, snapshot of %s", len(jobs), takenAt.Format(time.RFC3339))
+
 	env := &Env{DB: db, Extractor: ex, ExtractDir: "extracted", RefreshExtract: *flagRefreshExtract,
 		Now: now, MinScore: deployedMinScore, ShortlistFloor: matching.ShortlistFloor(deployedMinScore)}
 	// Calibration runs lower both floors to grade what lies beneath them.

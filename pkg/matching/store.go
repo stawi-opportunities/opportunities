@@ -583,6 +583,9 @@ type OpportunityFeedItem struct {
 	AmountMax     *float64
 	Currency      string
 	HasHowToApply bool
+	// Reason is the match's one-line "why this matches"
+	// (candidate_matches.metadata.fit.why); empty without a seeker fit.
+	Reason string
 }
 
 // ListOpportunitiesParams configures the unified opportunities feed query.
@@ -737,7 +740,8 @@ SELECT b.match_id, b.opportunity_id, b.score, b.created_at,
        COALESCE(o.country, ''), COALESCE(o.region, ''), COALESCE(o.city, ''),
        COALESCE(o.remote, false),
        o.posted_at, o.deadline, o.amount_min, o.amount_max, COALESCE(o.currency, ''),
-       (COALESCE(o.how_to_apply, '') <> '') AS has_how_to_apply
+       (COALESCE(o.how_to_apply, '') <> '') AS has_how_to_apply,
+       COALESCE(cm.metadata->'fit'->>'why', '') AS reason
 FROM base b
 JOIN opportunities o ON o.canonical_id = b.opportunity_id
   AND COALESCE(o.status, 'active') = 'active'
@@ -746,6 +750,7 @@ LEFT JOIN candidate_saved_jobs s
   ON s.candidate_id = $1 AND s.opportunity_id = b.opportunity_id
 LEFT JOIN applications a
   ON a.candidate_id = $1 AND a.opportunity_id = b.opportunity_id
+LEFT JOIN candidate_matches cm ON cm.match_id = b.match_id
 WHERE 1=1` + cursorWhere + `
 ORDER BY b.score DESC, b.created_at DESC, b.opportunity_id ASC
 LIMIT $` + fmt.Sprint(len(args))
@@ -775,7 +780,7 @@ LIMIT $` + fmt.Sprint(len(args))
 			&item.Starred, &appStatus, &appAt, &appUpdated, &appMethod,
 			&item.Slug, &item.Title, &item.Kind, &item.IssuingEntity,
 			&item.Country, &item.Region, &item.City, &item.Remote,
-			&postedAt, &deadline, &amtMin, &amtMax, &item.Currency, &item.HasHowToApply,
+			&postedAt, &deadline, &amtMin, &amtMax, &item.Currency, &item.HasHowToApply, &item.Reason,
 		); err != nil {
 			return ListOpportunitiesPage{}, fmt.Errorf("matching: scan opportunity feed: %w", err)
 		}

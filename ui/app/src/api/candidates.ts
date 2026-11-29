@@ -446,6 +446,8 @@ export interface FeedItem {
   opportunity_id: string;
   apply_url?: string;
   score?: number;
+  /** One-line "why this matches" from the matcher (scored matches only). */
+  reason?: string;
   starred: boolean;
   application?: ApplicationSummary;
   created_at: string;
@@ -622,6 +624,40 @@ export async function refreshMyMatches(): Promise<MatchRefreshResult> {
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('match refresh unavailable');
+}
+
+/** A way to see more roles, offered only when it adds matches above the floor. */
+export interface MatchWidening {
+  kind: 'remote' | 'onsite' | 'nearby' | 'level_below' | 'level_above' | string;
+  label: string;
+  /** How many more matches it would show. */
+  count: number;
+  countries?: string[];
+}
+
+/** What the matches page shows when nothing fits yet. */
+export interface MatchesEmptyState {
+  empty: boolean;
+  alerts: { email: boolean; delay_hours: number };
+  suggestions: MatchWidening[];
+}
+
+export async function fetchMatchesEmptyState(): Promise<MatchesEmptyState> {
+  return authRuntime().fetch<MatchesEmptyState>('/matching/me/matches/empty-state', {
+    method: 'GET',
+  });
+}
+
+/** Applies one offered widening to the seeker's preferences and re-matches. */
+export async function widenMatches(
+  kind: string
+): Promise<{ ok: boolean; kind: string; reason?: string }> {
+  return authRuntime().fetch('/matching/me/matches/widen', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind }),
+    timeoutMs: 60_000,
+  });
 }
 
 /** 409 no_embedding — user must upload a CV. Other 409s and all 5xx rethrow. */

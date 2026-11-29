@@ -42,6 +42,10 @@ type Alert struct {
 	CandidateID string  `json:"candidate_id"`
 	BatchID     string  `json:"batch_id"`
 	Matches     []Match `json:"matches"`
+	// FirstMatch marks the alert promised by the empty shortlist ("we'll
+	// email you when one fits"): it goes to candidates who have not turned on
+	// every-match alerts, so delivery re-checks WantsFirstMatch instead.
+	FirstMatch bool `json:"first_match,omitempty"`
 }
 
 const (
@@ -71,6 +75,9 @@ type Dispatcher struct {
 	DB func(ctx context.Context, readOnly bool) *gorm.DB
 	// WantsAlerts is re-checked when a delayed alert falls due (nil: yes).
 	WantsAlerts func(ctx context.Context, candidateID string) bool
+	// WantsFirstMatch is re-checked for a FirstMatch alert (nil: yes): the
+	// candidate still accepts email from Stawi CV.
+	WantsFirstMatch func(ctx context.Context, candidateID string) bool
 }
 
 // Send delivers a now when the candidate has paid (or alerts are not
@@ -210,7 +217,11 @@ func (d *Dispatcher) DeliverDue(ctx context.Context, limit int) (int, error) {
 			_ = outbox.MarkSent(db, row.ID, token, nil)
 			continue
 		}
-		if d.WantsAlerts != nil && !d.WantsAlerts(ctx, a.CandidateID) {
+		wants := d.WantsAlerts
+		if a.FirstMatch {
+			wants = d.WantsFirstMatch
+		}
+		if wants != nil && !wants(ctx, a.CandidateID) {
 			_ = outbox.MarkSent(db, row.ID, token, nil) // turned off while it waited
 			continue
 		}

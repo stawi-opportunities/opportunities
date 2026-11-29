@@ -22,7 +22,8 @@ mkdir -p "$(dirname "$out")"
          COALESCE(issuing_entity,'') AS issuing_entity, COALESCE(country,'') AS country,
          COALESCE(region,'') AS region, COALESCE(city,'') AS city, remote,
          COALESCE(employment_type,'') AS employment_type, COALESCE(seniority,'') AS seniority,
-         status, hidden, first_seen_at, posted_at, attributes::text AS attributes, embedding::text AS embedding
+         status, hidden, first_seen_at, posted_at, attributes::text AS attributes, embedding::text AS embedding,
+         embedding_version
     FROM opportunities
    WHERE status = 'active' AND NOT hidden AND embedding IS NOT NULL
    ORDER BY canonical_id) TO STDOUT WITH (FORMAT csv, HEADER true)" | gzip > "$out"

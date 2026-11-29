@@ -1,13 +1,13 @@
 {
   "cases": 41,
-  "precision_at_3": 0.909,
-  "precision_at_10": 0.903,
-  "strict_precision_at_3": 0.163,
+  "precision_at_3": 0.905,
+  "precision_at_10": 0.9,
+  "strict_precision_at_3": 0.154,
   "glaring_at_10": 0,
   "glaring_at_3": 0,
-  "location_ok_at_10": 0.968,
-  "seniority_fit_at_10": 0.935,
-  "coverage_at_3": 0.179,
+  "location_ok_at_10": 0.967,
+  "seniority_fit_at_10": 0.933,
+  "coverage_at_3": 0.171,
   "empty_cases": 28,
   "cases_perfect_at_3": 11
 }

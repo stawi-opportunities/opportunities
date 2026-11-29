@@ -374,6 +374,13 @@ func main() {
 		FreeTier:    freeGate,
 		DB:          dbFn,
 		WantsAlerts: wantsMatchAlerts,
+		WantsFirstMatch: func(ctx context.Context, candidateID string) bool {
+			if sqlDB == nil {
+				return false
+			}
+			ok, err := candidatestore.AcceptsEmail(ctx, sqlDB, candidateID)
+			return err == nil && ok
+		},
 	}
 	var weekCounter httpv1.WeekCounter
 	if persistStore != nil {
@@ -1230,6 +1237,8 @@ func main() {
 		// Gateway-visible aliases: SPA calls /matching/me/* (same shape as
 		// /me/subscription, /me/opportunities).
 		mux.Handle("POST /me/matches/refresh", authMW(meV1.RefreshMatchesHandler(extDeps)))
+		mux.Handle("GET /me/matches/empty-state", authMW(meV1.EmptyStateHandler(extDeps)))
+		mux.Handle("POST /me/matches/widen", authMW(meV1.WidenHandler(extDeps)))
 		mux.Handle("POST /me/matches/{match_id}/dismiss", authMW(meV1.DismissMatchHandler(extDeps)))
 		mux.Handle("GET /me/notifications", authMW(meV1.NotificationsHandler(extDeps)))
 		mux.Handle("PUT /me/notifications", authMW(meV1.NotificationsHandler(extDeps)))

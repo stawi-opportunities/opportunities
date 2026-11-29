@@ -36,6 +36,9 @@ type Job struct {
 	Attributes    map[string]any
 	AttributesRaw string
 	Embedding     string // pgvector text literal, as dumped
+	// EmbeddingVersion is the document format of Embedding (snapshots taken
+	// before the column existed: 1, the E5 "passage: " prefix).
+	EmbeddingVersion int
 }
 
 // Attr returns a string attribute ("" when absent or not a string).
@@ -69,8 +72,10 @@ func LoadCatalogue(path string) ([]Job, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read catalogue header: %w", err)
 	}
-	if strings.Join(header, ",") != strings.Join(snapshotColumns, ",") {
-		return nil, fmt.Errorf("catalogue header %v, want %v", header, snapshotColumns)
+	versioned := len(header) == len(snapshotColumns)+1 && header[len(header)-1] == "embedding_version"
+	if strings.Join(header[:min(len(header), len(snapshotColumns))], ",") != strings.Join(snapshotColumns, ",") ||
+		(len(header) != len(snapshotColumns) && !versioned) {
+		return nil, fmt.Errorf("catalogue header %v, want %v [+ embedding_version]", header, snapshotColumns)
 	}
 	var out []Job
 	for {
@@ -85,6 +90,12 @@ func LoadCatalogue(path string) ([]Job, error) {
 			ID: rec[0], Slug: rec[1], Kind: rec[2], Title: rec[3], Description: rec[4], IssuingEntity: rec[5],
 			Country: rec[6], Region: rec[7], City: rec[8], Remote: rec[9] == "t" || rec[9] == "true",
 			Employment: rec[10], Seniority: rec[11], AttributesRaw: rec[16], Embedding: rec[17],
+			EmbeddingVersion: 1,
+		}
+		if versioned {
+			if j.EmbeddingVersion, err = strconv.Atoi(rec[18]); err != nil {
+				return nil, fmt.Errorf("row %s embedding_version: %w", j.ID, err)
+			}
 		}
 		if j.FirstSeenAt, err = parsePGTime(rec[14]); err != nil {
 			return nil, fmt.Errorf("row %s first_seen_at: %w", j.ID, err)

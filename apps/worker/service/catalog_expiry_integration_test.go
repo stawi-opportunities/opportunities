@@ -78,7 +78,7 @@ func TestBackgroundLoops_ExpiryHidesAVanishedListing(t *testing.T) {
 	commands := NewCatalogCommandRunner(store, 50*time.Millisecond)
 	expiry := NewCatalogExpiry(store, jobqueue.DefaultExpiryPolicy(), 50*time.Millisecond)
 	expiry.firstDelay = func(time.Duration) time.Duration { return 0 }
-	loops := BackgroundLoops(proc, commands, expiry)
+	loops := BackgroundLoops(proc, commands, expiry, nil)
 	require.Equal(t, []string{"ingest-drain", "catalog-commands", "catalog-expiry"}, background.Names(loops...))
 	svc.Init(runCtx, background.Option(loops...))
 	go func() { _ = svc.Run(runCtx, "") }()

@@ -19,8 +19,14 @@ type Config struct {
 	PostgresBatchSize    int           `env:"POSTGRES_BATCH_SIZE" envDefault:"100"`
 	PostgresConcurrency  int           `env:"POSTGRES_CONCURRENCY" envDefault:"8"`
 	PostgresPollInterval time.Duration `env:"POSTGRES_POLL_INTERVAL" envDefault:"1s"`
-	PostgresLease        time.Duration `env:"POSTGRES_LEASE" envDefault:"2m"`
-	PostgresMaxAttempts  int           `env:"POSTGRES_MAX_ATTEMPTS" envDefault:"10"`
+	// Listing re-embed loop: rebuilds vectors older than the current
+	// document format, REEMBED_BATCH listings (one embedding request, at most
+	// 128) every REEMBED_INTERVAL. Idle once nothing is stale.
+	ReembedEnabled      bool          `env:"REEMBED_ENABLED" envDefault:"true"`
+	ReembedBatch        int           `env:"REEMBED_BATCH" envDefault:"64"`
+	ReembedInterval     time.Duration `env:"REEMBED_INTERVAL" envDefault:"15s"`
+	PostgresLease       time.Duration `env:"POSTGRES_LEASE" envDefault:"2m"`
+	PostgresMaxAttempts int           `env:"POSTGRES_MAX_ATTEMPTS" envDefault:"10"`
 
 	// HowToApplyUnpeeledMode is what a listing's public description shows
 	// until the how-to-apply backfill has peeled it (HOW_TO_APPLY_UNPEELED_MODE):

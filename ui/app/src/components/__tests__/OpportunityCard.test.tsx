@@ -39,6 +39,38 @@ const listingSnapshot = {
 };
 
 describe('OpportunityCard', () => {
+  it("shows the matcher's reason line when the match has one", () => {
+    const item: FeedItem = {
+      ...baseItem,
+      reason: 'Matches your 9 years as ICU Nurse · Nairobi, Kenya · Senior',
+    };
+    render(
+      <OpportunityCard
+        item={item}
+        snapshot={null}
+        onStar={vi.fn()}
+        onUnstar={vi.fn()}
+        onApply={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId('why-matched')).toHaveTextContent(
+      'Matches your 9 years as ICU Nurse · Nairobi, Kenya · Senior'
+    );
+  });
+
+  it('falls back to the score band line without a reason', () => {
+    render(
+      <OpportunityCard
+        item={baseItem}
+        snapshot={null}
+        onStar={vi.fn()}
+        onUnstar={vi.fn()}
+        onApply={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId('why-matched')).toHaveTextContent(/82% match/);
+  });
+
   it('renders the match score when present', () => {
     render(
       <OpportunityCard

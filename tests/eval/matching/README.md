@@ -15,7 +15,15 @@ make eval-matching EVAL_AI_BASE_URL=... EVAL_FLAGS='-args -no-judge'   # rank an
 EVAL_DEBUG=1 make eval-matching ...   # per case: why retrieved listings were dropped
 EVAL_FLOOR=0.15 make eval-matching ...  # calibration: grade what lies under the show floor
 EVAL_SUPPLY=1 go test -tags 'integration eval' -run TestCatalogueSupply -v ./tests/eval/matching/
+EVAL_STORED_VECTORS=1 make eval-matching ...  # use the snapshot's vectors as stored
 ```
+
+Listing vectors: listings whose snapshot `embedding_version` predates
+`extraction.DocumentEmbedVersion` (or snapshots without the column) are
+re-embedded the way the worker embeds them now, cached next to the snapshot
+(`<catalogue>.reembed.jsonl`), so the eval measures the current document
+format before and after the production backfill. The snapshot script dumps
+`embedding_version`, so it needs the column (the matching setup Job adds it).
 
 With the committed sectioning and verdicts a run takes about 30 seconds and
 makes no chat-model calls; only new (CV, listing) pairs are judged.

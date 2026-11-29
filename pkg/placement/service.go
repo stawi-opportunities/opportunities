@@ -12,7 +12,6 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
-	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
@@ -172,7 +171,7 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 		return &RebuildResult{Document: doc, Version: version, Embedded: false}, nil
 	}
 
-	text := extraction.EmbedQueryPrefix + doc.SummaryText
+	text := matching.SeekerQueryInstruction + doc.SummaryText
 	text = truncateRunes(text, cfg.MaxRunes)
 	if strings.TrimSpace(fields.MatchQuery) == "" && s.SeekerQuery != nil {
 		fields.MatchQuery = s.SeekerQuery(ctx, candidateID)

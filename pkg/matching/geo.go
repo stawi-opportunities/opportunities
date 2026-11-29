@@ -364,3 +364,16 @@ func CountryCode(s string) string {
 	}
 	return ""
 }
+
+// countryDisplay is the name shown for an ISO-2 code.
+var countryDisplay = map[string]string{
+	"KE": "Kenya", "NG": "Nigeria", "GH": "Ghana", "UG": "Uganda", "ZA": "South Africa", "TZ": "Tanzania",
+	"RW": "Rwanda", "ET": "Ethiopia", "ZM": "Zambia", "ZW": "Zimbabwe", "BW": "Botswana", "NA": "Namibia",
+	"MW": "Malawi", "MZ": "Mozambique", "CM": "Cameroon", "SN": "Senegal", "CI": "Côte d'Ivoire",
+	"EG": "Egypt", "MA": "Morocco", "SS": "South Sudan", "GB": "the United Kingdom", "US": "the United States",
+	"DE": "Germany", "FR": "France", "NL": "the Netherlands", "IE": "Ireland", "CA": "Canada", "AE": "the UAE",
+	"LS": "Lesotho", "SZ": "Eswatini",
+}
+
+// CountryName is the display name of an ISO-2 code ("" when unknown).
+func CountryName(cc string) string { return countryDisplay[strings.ToUpper(cc)] }

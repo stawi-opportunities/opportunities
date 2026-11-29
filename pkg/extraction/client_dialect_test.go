@@ -35,7 +35,7 @@ func TestEmbed_SendsDimensionsWhenConfigured(t *testing.T) {
 			defer srv.Close()
 
 			e := New(Config{EmbeddingBaseURL: srv.URL, EmbeddingModel: "Qwen/Qwen3-Embedding-0.6B", EmbeddingDimensions: tc.dims})
-			if _, err := e.Embed(context.Background(), "passage: hello"); err != nil {
+			if _, err := e.Embed(context.Background(), "hello"); err != nil {
 				t.Fatalf("Embed: %v", err)
 			}
 			v, ok := got["dimensions"]
