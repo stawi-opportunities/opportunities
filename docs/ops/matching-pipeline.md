@@ -124,6 +124,7 @@ windows work across timezones (see `definitions/trustage/README.md`).
 | `MATCHING_FANOUT_ENABLED` | **`false`** | Path A consumer (invoke-only product default) |
 | `MATCHING_REFANOUT_MAX_BATCH` | `500` | Max listings per `/_admin/matches/refanout` call |
 | `MATCHING_REFANOUT_RATE_PER_SEC` | `50` | Re-fan publish rate limit |
+| `MATCHING_REFANOUT_PUBLISH_URI` | fan-out queue URI | Queue URI re-fan publishes to |
 | `OPPORTUNITY_FANOUT_QUEUE_URI` | mem://… | NATS workqueue for fan-out jobs |
 | `OPPORTUNITY_FANOUT_QUEUE_NAME` | subject | Subject / register ref |
 | `CANDIDATE_EMBEDDING_QUEUE_URI` | — | Path C index consumer |
@@ -163,43 +164,54 @@ matches.
 
 Since #255 an unchanged re-crawl of a listing skips the embed job and so its
 fan-out (see "Re-crawl freshness" in `crawl-framework.md`). Changing the
-matching rules (seeker fit rules in `pkg/matching/fit.go`, scoring, caps)
-therefore never reaches listings that are already in the catalogue. Re-fan them
-in bulk with `POST /_admin/matches/refanout` on the matching service.
+matching rules (seeker fit rules in `pkg/matching/fit.go`, scoring) therefore
+never reaches listings already in the catalogue. Re-fan them in bulk with
+`POST /_admin/matches/refanout` on the matching service.
 
 What it does: pages through live listings (status `active`, `hidden=false`,
 embedding present, deadline not passed) in `canonical_id` order and publishes
 the same `OpportunityFanOutV1` event the embed worker publishes, with
-`replay=true`. The existing Path A consumer re-runs `FanOut` under the current
-rules and upserts `candidate_matches` (score-monotonic, terminal states such as
-dismissed/applied preserved), so re-running is safe. Embeddings are not
-recomputed. **Replays never notify**: the consumer skips the per-match alert and
-the `candidate.matches.ready` event, so candidates are not spammed; they see the
-refreshed matches on their next refresh or digest.
+`replay=true`. The Path A consumer re-runs `FanOut` under the current rules.
+Embeddings are not recomputed.
 
-Requires `MATCHING_FANOUT_ENABLED=true` (the route is registered with the Path A
-consumer). Path A is off by default (invoke-only matching); to re-fan, enable it
-for the run and disable it afterwards. While enabled, live embeds also fan out
-and alert as usual, which is the normal Path A behaviour and admin auth (`X-Admin-Token: $ADMIN_SHARED_SECRET`, an admin JWT, or
-an allowed service caller).
+**A replay is refresh-only and budget-neutral**, by design:
+
+- It only **raises** the score of matches that already exist and are still
+  `new`. It never inserts new match rows, so it cannot consume the weekly cap,
+  surface unalerted matches in the app or digest, or crowd out genuinely new
+  jobs. Newly-fitting pairs appear through normal fan-out, refresh or digest.
+- It never **retires** matches that no longer fit (the upsert is
+  score-monotonic; dismissed/applied/viewed rows are untouched). Retiring
+  stale matches after a tightening rule change is a separate follow-up.
+- It writes no per-match events, so it does not count toward the daily cap
+  (which counts `generated` events), and it sends no alert and no
+  `candidate.matches.ready` event. Candidates are never notified.
+- Re-running is idempotent; two operators running at once only double-publish
+  the same events, which the consumer handles harmlessly.
+
+Availability: the route is registered with the Path A consumer, so it
+**returns 404 when `MATCHING_FANOUT_ENABLED=false`** (or the fan-out queue URI
+is unset). Prod sets `MATCHING_FANOUT_ENABLED=true` (`release.yaml` in
+deployment.manifests, `opportunities-matching`), so it is available there.
+Auth: `X-Admin-Token` (the `opportunities-admin` secret, key `ADMIN_TOKEN`), an
+admin JWT, or an allowed service caller.
 
 Query parameters (all optional): `kind`, `posted_since`, `seen_since` (RFC3339
 or `YYYY-MM-DD`; `seen_since` filters `last_seen_at`), `after_id` (cursor),
-`limit` (capped by `MATCHING_REFANOUT_MAX_BATCH`, default 500), `dry_run=true`
-(counts, publishes nothing). Publishes are rate-limited by
-`MATCHING_REFANOUT_RATE_PER_SEC` (default 50), so one 500-listing call takes
-about 10 s.
+`limit`, `dry_run=true` (counts, publishes nothing). Publishes are limited to
+`MATCHING_REFANOUT_RATE_PER_SEC` (default 50) and the batch is clamped to
+`rate x 25 s` and `MATCHING_REFANOUT_MAX_BATCH` (default 500), so one call stays
+under Frame's 30 s HTTP write timeout (50/s gives 500 per ~10 s call).
 
 Response: `{"ok":true,"scanned":500,"published":500,"next_after_id":"<id>","done":false}`.
 Pass `next_after_id` as `after_id` until `done` is true. If a publish fails the
 call stops with HTTP 502 and `next_after_id` is the last listing actually
 published; call again with it to resume. Cancelling (Ctrl-C) stops after the
-current publish; the cursor of the last call is the resume point.
+current publish; the last cursor is the resume point.
 
 ```sh
-# Expose the matching service locally (adjust namespace/service name).
-kubectl -n opportunities port-forward svc/matching 8080:80 &
-TOKEN=$(kubectl -n opportunities get secret matching -o jsonpath='{.data.ADMIN_SHARED_SECRET}' | base64 -d)
+kubectl -n prod-opportunities port-forward svc/opportunities-matching 8080:80 &
+TOKEN=$(kubectl -n prod-opportunities get secret opportunities-admin -o jsonpath='{.data.ADMIN_TOKEN}' | base64 -d)
 URL=http://localhost:8080/_admin/matches/refanout
 
 # Optional: preview the first page.
@@ -215,8 +227,13 @@ while :; do
 done
 ```
 
-Watch `opportunity_fanout: path A complete` logs and the fan-out stream backlog
-(`ack_wait=300s`, `max_ack_pending=4`); lower the rate if it grows.
+Between batches watch the `svc_opp_fanout` stream backlog (consumer
+`matching-fanout`, `ack_wait=300s`, `max_ack_pending=4`) and the
+`opportunity_fanout: path A complete` logs; pause the loop or lower
+`MATCHING_REFANOUT_RATE_PER_SEC` if the backlog grows. If
+`OPPORTUNITY_FANOUT_QUEUE_URI` is a subscription-only URI, set
+`MATCHING_REFANOUT_PUBLISH_URI` to a publishable URI for the same queue
+(default: the same value).
 
 ## Reliability notes
 

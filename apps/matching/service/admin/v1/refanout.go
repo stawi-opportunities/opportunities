@@ -42,7 +42,25 @@ type RefanOutDeps struct {
 const (
 	defaultRefanOutBatch = 500
 	defaultRefanOutRate  = 50.0
+	// maxRefanOutCallSeconds keeps one call under Frame's 30 s HTTP write
+	// timeout: batch is clamped to rate x this budget.
+	maxRefanOutCallSeconds = 25.0
 )
+
+// ClampRefanOut applies defaults and bounds the batch so a call at the given
+// rate finishes within maxRefanOutCallSeconds.
+func ClampRefanOut(batch int, perSec float64) (int, float64) {
+	if batch <= 0 {
+		batch = defaultRefanOutBatch
+	}
+	if perSec <= 0 {
+		perSec = defaultRefanOutRate
+	}
+	if budget := int(perSec * maxRefanOutCallSeconds); batch > budget {
+		batch = max(budget, 1)
+	}
+	return batch, perSec
+}
 
 type refanOutResponse struct {
 	OK        bool `json:"ok"`
@@ -68,14 +86,7 @@ type refanOutResponse struct {
 // call with next_after_id until done is true. Re-running is safe: match rows
 // are upserted per (candidate, opportunity).
 func RefanOutHandler(deps RefanOutDeps) http.Handler {
-	maxBatch := deps.MaxBatch
-	if maxBatch <= 0 {
-		maxBatch = defaultRefanOutBatch
-	}
-	perSec := deps.RatePerSec
-	if perSec <= 0 {
-		perSec = defaultRefanOutRate
-	}
+	maxBatch, perSec := ClampRefanOut(deps.MaxBatch, deps.RatePerSec)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeRefanOut(w, http.StatusMethodNotAllowed, refanOutResponse{Error: "method not allowed"})

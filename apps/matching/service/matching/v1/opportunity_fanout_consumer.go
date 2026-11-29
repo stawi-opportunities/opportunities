@@ -149,6 +149,7 @@ func (c *OpportunityFanOutConsumer) Handle(ctx context.Context, _ map[string]str
 		DailyCap:         c.deps.DailyCap,
 		WeekCount:        c.deps.Store,
 		EnforceWeeklyCap: true,
+		ReplayOnly:       job.Replay,
 		Seekers:          c.deps.Seekers,
 		Titles:           c.deps.Titles,
 	})

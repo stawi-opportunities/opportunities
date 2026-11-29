@@ -574,7 +574,11 @@ func main() {
 				svc.Init(ctx, frame.WithRegisterSubscriber(foRef, foURI, foConsumer))
 				// Operator re-fan-out publishes onto the queue this consumer drains.
 				refanOutRef = foRef + ".refanout"
-				svc.Init(ctx, queueurl.RegisterPublisher(refanOutRef, foURI))
+				refanOutURI := strings.TrimSpace(cfg.MatchingRefanOutPublishURI)
+				if refanOutURI == "" {
+					refanOutURI = foURI
+				}
+				svc.Init(ctx, queueurl.RegisterPublisher(refanOutRef, refanOutURI))
 				refanOutKNN = matchKNN
 				log.WithField("queue", foRef).WithField("uri", redact.URL(foURI)).
 					Info("matching: Path A fan-out LIVE ΓÇö new jobs ΓåÆ conversation-grounded candidate_matches (weekly+daily caps)")

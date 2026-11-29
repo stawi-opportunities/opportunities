@@ -43,6 +43,18 @@ type FanOutDeps struct {
 	Titles TitleSimilarity
 	// Fit optional calibration; nil uses DefaultFitCalibration.
 	Fit *FitCalibration
+	// ReplayOnly is an operator re-fan-out after a rule change: it only
+	// raises the score of existing 'new' matches. It inserts no rows, checks
+	// and consumes no daily or weekly cap, and writes no per-match events
+	// (the daily cap counts 'generated' events), so live budgets are untouched.
+	// It never retires matches that no longer fit. Store must be a
+	// MatchRefresher.
+	ReplayOnly bool
+}
+
+// MatchRefresher updates existing matches only (see FanOutDeps.ReplayOnly).
+type MatchRefresher interface {
+	RefreshMatches(ctx context.Context, ms []Match) error
 }
 
 // SeekerLookup loads seeker profiles by candidate id (missing ids absent).
@@ -94,6 +106,13 @@ type FanOutResult struct {
 
 // FanOut runs Path A end-to-end. Idempotent at the DB level (UpsertMatches
 // + ON CONFLICT). Returns a summary suitable for telemetry.
+func triggeredBy(deps FanOutDeps) string {
+	if deps.ReplayOnly {
+		return "refanout_replay"
+	}
+	return "canonical_upserted"
+}
+
 func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult, error) {
 	now := deps.Now
 	if now == nil {
@@ -110,7 +129,7 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 		RunID:       runID,
 		StartedAt:   startedAt,
 		Path:        PathFanout,
-		TriggeredBy: "canonical_upserted",
+		TriggeredBy: triggeredBy(deps),
 		CanonicalID: in.CanonicalID,
 	}
 	defer func() {
@@ -214,7 +233,7 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 	for _, s := range scoredHits {
 		status := StatusNew
 		eventKind := EventKindGenerated
-		if deps.DailyCap != nil && s.hit.DailyCap > 0 {
+		if !deps.ReplayOnly && deps.DailyCap != nil && s.hit.DailyCap > 0 {
 			todayCount, err := deps.DailyCap.TodayCount(ctx, s.hit.CandidateID)
 			if err == nil && todayCount >= s.hit.DailyCap {
 				status = StatusOverflow
@@ -224,7 +243,7 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 			}
 		}
 		// Weekly remaining (parity with gap-fill) — honest free/starter caps under live fan-out.
-		if status == StatusNew && deps.EnforceWeeklyCap && deps.WeekCount != nil && s.hit.WeeklyCap > 0 {
+		if status == StatusNew && !deps.ReplayOnly && deps.EnforceWeeklyCap && deps.WeekCount != nil && s.hit.WeeklyCap > 0 {
 			used, ok := weekUsedCache[s.hit.CandidateID]
 			if !ok {
 				if n, wErr := deps.WeekCount.CountNonOverflowThisWeek(ctx, s.hit.CandidateID); wErr == nil {
@@ -266,6 +285,23 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 	}
 
 	// 5. Bulk write.
+	if deps.ReplayOnly {
+		refresher, ok := deps.Store.(MatchRefresher)
+		if !ok {
+			return FanOutResult{RunID: runID}, fmt.Errorf("matching: fanout replay: store cannot refresh matches")
+		}
+		if err := refresher.RefreshMatches(ctx, matches); err != nil {
+			runEvt.Status = "error"
+			return FanOutResult{RunID: runID}, fmt.Errorf("matching: fanout refresh: %w", err)
+		}
+		runEvt.Status = "ok"
+		runEvt.MatchesWritten = len(matches)
+		runEvt.LatencyMS = int(time.Since(startedAt).Milliseconds())
+		finished := now()
+		runEvt.FinishedAt = &finished
+		return FanOutResult{RunID: runID, CandidatesScanned: len(hits), MatchesWritten: len(matches),
+			RerankerStatus: runEvt.RerankerStatus, LatencyMS: runEvt.LatencyMS}, nil
+	}
 	if err := deps.Store.UpsertMatches(ctx, matches); err != nil {
 		runEvt.Status = "error"
 		runEvt.LatencyMS = int(time.Since(startedAt).Milliseconds())

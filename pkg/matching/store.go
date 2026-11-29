@@ -211,6 +211,44 @@ func (s *Store) UpsertMatches(ctx context.Context, ms []Match) error {
 	return tx.Commit()
 }
 
+const refreshOneSQL = `
+UPDATE candidate_matches
+   SET last_matched_at = now(),
+       score         = $7::float8,
+       rerank_score  = COALESCE($3, rerank_score),
+       reranker_used = reranker_used OR $4,
+       last_event_id = $5,
+       metadata      = metadata || $6::jsonb,
+       updated_at    = now()
+ WHERE candidate_id = $1 AND opportunity_id = $2
+   AND status = 'new' AND $7::float8 > score
+`
+
+// RefreshMatches raises the score of existing 'new' matches (score-monotonic,
+// terminal states untouched). It never inserts. Used by replayed fan-out.
+func (s *Store) RefreshMatches(ctx context.Context, ms []Match) error {
+	if len(ms) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("matching: begin refresh: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, m := range ms {
+		md := m.Metadata
+		if md == nil {
+			md = map[string]any{}
+		}
+		if _, err := tx.ExecContext(ctx, refreshOneSQL, m.CandidateID, m.OpportunityID,
+			nullableF64(m.RerankScore), m.RerankerUsed, m.LastEventID, mustEncodeJSON(md), m.Score,
+		); err != nil {
+			return fmt.Errorf("matching: refresh %s/%s: %w", m.CandidateID, m.OpportunityID, err)
+		}
+	}
+	return tx.Commit()
+}
+
 // ListByCandidateParams configures a paginated read.
 type ListByCandidateParams struct {
 	CandidateID string
