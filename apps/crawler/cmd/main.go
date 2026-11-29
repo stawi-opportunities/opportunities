@@ -71,6 +71,9 @@ func main() {
 	// Build Frame options.
 	opts := []frame.Option{
 		frame.WithConfig(&cfg),
+		// The crawl migration builds indexes CONCURRENTLY under a match-all
+		// system principal (repository.ensureConcurrentIndexes).
+		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
 		frame.WithDatastore(),
 	}
 	if dsn := strings.TrimSpace(cfg.ProductDatabaseURL); dsn != "" {

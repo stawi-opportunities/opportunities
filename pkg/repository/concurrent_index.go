@@ -10,6 +10,11 @@ import (
 	"gorm.io/gorm"
 )
 
+// SystemPrincipalService is the service name of the crawl-plane system
+// principal; processes that run the crawl migration allowlist it with
+// frame.WithSystemPrincipalAllowGlobal.
+const SystemPrincipalService = "opportunities-crawler"
+
 // IngestRunIndex serves the reconcile command's wait on its own crawl: the
 // unfinished and dead job_ingest_queue rows of (source_id, crawl_run_id).
 // Partial, so it stays small (processed rows are the bulk of the table).
@@ -28,7 +33,7 @@ func ensureConcurrentIndexes(ctx context.Context, dbPool pool.Pool) error {
 	// CONCURRENTLY cannot run in a transaction: run under a match-all system
 	// principal so the statements are sent as they are, unbound.
 	ctx = tenancy.WithSystemPrincipal(ctx, tenancy.SystemPrincipal{
-		ServiceName: "opportunities-crawler", Reason: "concurrent index build", AllowGlobal: true,
+		ServiceName: SystemPrincipalService, Reason: "concurrent index build", AllowGlobal: true,
 	})
 	db := dbPool.DB(ctx, false)
 	if db == nil {
