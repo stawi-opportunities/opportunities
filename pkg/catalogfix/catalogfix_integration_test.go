@@ -131,7 +131,7 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 	require.Equal(t, "KE", bm1.LocationText)
 	require.Nil(t, bm1.Deadline, "crawl day + 30 is the board's default")
 	require.NotContains(t, bm1.Attrs, "deadline")
-	require.Equal(t, []any{"programming"}, bm1.Attrs["categories"])
+	require.Equal(t, []any{"devops"}, bm1.Attrs["categories"])
 
 	bm2 := load(t, ctx, db, "bm-2")
 	require.NotNil(t, bm2.Deadline, "a real deadline stays")
@@ -176,7 +176,7 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 	require.Equal(t, 2, rep.Locations)
 	require.Equal(t, 1, rep.Deadlines)
 	require.Equal(t, 3, rep.Relabelled)
-	require.Equal(t, 8, rep.Categories)
+	require.Equal(t, 10, rep.Categories)
 
 	// Idempotent: a second run changes nothing.
 	again, err := catalogfix.Run(ctx, g)

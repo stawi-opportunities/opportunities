@@ -136,7 +136,7 @@ func Accept(in Input) Result {
 		attrs[opportunity.SourceCategoriesAttr] = labels
 	}
 	if len(cats) == 0 {
-		if c := opportunity.ClassifyCategory(kind, opportunity.CategoryTexts(kind, variant.Title, opp.Attributes)...); c != "" {
+		if c := opportunity.ClassifyCategory(kind, opportunity.CategoryTexts(kind, domain.DecodeEntities(opp.Title), opp.Attributes)...); c != "" {
 			cats = append(cats, c)
 		}
 	}

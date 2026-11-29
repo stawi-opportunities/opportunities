@@ -77,3 +77,31 @@ func TestHandlers_502sDoNotLeakTheCause(t *testing.T) {
 		}
 	}
 }
+
+// Offset paging is capped: deep offsets make PostgreSQL walk and discard
+// every earlier row. Past the cap, clients use cursors.
+func TestHandlers_CapOffsetDepth(t *testing.T) {
+	broken := newJobsPostgres(func(context.Context, bool) *gorm.DB { return nil })
+	cases := []struct {
+		name   string
+		h      http.HandlerFunc
+		target string
+		path   map[string]string
+	}{
+		{"search offset", searchHandler(broken, nil, nil), "/api/search?offset=10001", nil},
+		{"search decimal cursor", searchHandler(broken, nil, nil), "/api/search?cursor=50000", nil},
+		{"feed tier", feedTierHandler(broken), "/api/feed/tier?tier=global&cursor=10001", nil},
+		{"category listings", categoryJobsHandler(broken), "/api/categories/data/opportunities?offset=99999", map[string]string{"slug": "data"}},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, c.target, nil)
+		for k, v := range c.path {
+			req.SetPathValue(k, v)
+		}
+		rec := httptest.NewRecorder()
+		c.h(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", c.name, rec.Code)
+		}
+	}
+}

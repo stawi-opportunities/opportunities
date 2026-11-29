@@ -59,7 +59,14 @@ func DisplayCase(s string) string {
 		w := s[r[0]:r[1]]
 		b.WriteString(s[prev:r[0]])
 		prefix := strings.HasPrefix(s[r[1]:], "-") // CO-ORDINATOR, NON-PROFIT
-		b.WriteString(recaseWord(w, i == 0 || startsClause(s[prev:r[0]]), prefix))
+		first := i == 0 || startsClause(s[prev:r[0]])
+		if strings.EqualFold(w, "it") && !techRunNeighbour(s, runs, i) {
+			// A shouted "IT" is the acronym only next to a technology
+			// noun ("IT EQUIPMENT"); "AS IT MAY BE" is the pronoun.
+			b.WriteString(capitalise(strings.ToLower(w)))
+		} else {
+			b.WriteString(recaseWord(w, first, prefix))
+		}
 		prev = r[1]
 	}
 	b.WriteString(s[prev:])
@@ -97,6 +104,43 @@ func recaseWord(w string, first, hyphenPrefix bool) string {
 	}
 	return capitalise(lower)
 }
+
+func techRunNeighbour(s string, runs [][2]int, i int) bool {
+	words := make([]string, len(runs))
+	for k, r := range runs {
+		words[k] = s[r[0]:r[1]]
+	}
+	return AcronymContext(words, i)
+}
+
+// AcronymContext reports whether words[i] of a shouted title ("IT") reads
+// as the acronym: first in the title, next to a technology noun ("IT
+// EQUIPMENT"), or after a word that introduces a department ("HEAD OF IT").
+// Otherwise it is the pronoun ("AS IT MAY BE REQUIRED", "PAINTING IT").
+func AcronymContext(words []string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	if IsTechNoun(words[i-1]) || (i+1 < len(words) && IsTechNoun(words[i+1])) {
+		return true
+	}
+	_, intro := acronymIntroducers[strings.ToLower(words[i-1])]
+	return intro
+}
+
+var acronymIntroducers = setOf("of", "for", "in", "head", "senior", "junior", "lead", "chief", "and")
+
+// IsTechNoun reports whether w is a noun an acronym such as IT sits next
+// to in a shouted title ("IT EQUIPMENT", "IT SUPPORT").
+func IsTechNoun(w string) bool {
+	_, ok := techNouns[strings.ToLower(w)]
+	return ok
+}
+
+var techNouns = setOf("equipment", "services", "service", "support", "systems", "system", "infrastructure",
+	"hardware", "software", "consultancy", "solutions", "network", "networks", "officer", "technician",
+	"department", "engineer", "analyst", "specialist", "manager", "products", "product", "project", "projects",
+	"admin", "security", "training", "audit", "accessories", "consumables", "devices")
 
 // startsClause reports whether the separator before a word opens a new
 // clause ("Officer – Head", "Manager: Of"), where a small word is
@@ -175,7 +219,7 @@ var titleShortWords = setOf("new", "all", "any", "our", "key", "top", "lab", "bu
 	"app", "fun", "big", "low", "old", "one", "two", "six", "ten", "end", "dry", "wet", "hot",
 	"sub", "pro", "box", "pay", "tax", "nut", "pet", "toy", "spa", "gym", "bar", "hub", "kid",
 	"mid", "own", "out", "off", "up", "go", "be", "we", "my", "is", "are", "not", "you", "can",
-	"get", "use", "led", "co", "non", "pre", "re", "ex", "rep", "vet", "sr", "jr", "mgr", "asst")
+	"get", "use", "led", "may", "co", "non", "pre", "re", "ex", "rep", "vet", "sr", "jr", "mgr", "asst")
 
 // titleAcronyms keep their capitals in any title.
 var titleAcronyms = setOf(

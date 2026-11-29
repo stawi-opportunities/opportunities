@@ -62,6 +62,42 @@ func TestClassifyCategory(t *testing.T) {
 		{"job", []string{"Social Media Manager"}, "marketing"},
 		{"job", []string{"IT Support Officer"}, "devops"},
 		{"job", []string{"Office Administrator"}, "operations"},
+		// A role noun beats a domain word, wherever it stands.
+		{"job", []string{"Medical Sales Representative"}, "sales"},
+		{"job", []string{"Pharmaceutical Sales Rep"}, "sales"},
+		{"job", []string{"Marketing Data Analyst"}, "data"},
+		{"job", []string{"Finance Recruiter"}, "hr"},
+		{"job", []string{"Legal Recruiter"}, "hr"},
+		{"job", []string{"Software Sales Executive"}, "sales"},
+		{"job", []string{"Medical Laboratory Technologist"}, "healthcare"},
+		{"job", []string{"Finance Manager"}, "finance"},
+		{"job", []string{"Legal Officer"}, "legal"},
+		{"job", []string{"Healthcare Data Scientist"}, "data"},
+		{"job", []string{"Education Sales Consultant"}, "sales"},
+		{"job", []string{"Software Developer, Finance Systems"}, "programming"},
+		{"job", []string{"Delivery Driver"}, "operations"},
+		{"job", []string{"Medical Officer"}, "healthcare"},
+		{"job", []string{"Digital Marketing Executive"}, "marketing"},
+		// Title-case acronyms lead a job title; the pronoun mid-title is not one.
+		{"job", []string{"It Support Technician"}, "devops"},
+		{"job", []string{"Ai Engineer"}, "data"},
+		{"job", []string{"Make it work: Office Assistant"}, ""},
+		// Live titles (regression set).
+		{"job", []string{"Enterprise Project Manager"}, "management"},
+		{"job", []string{"Business Services Team Manager"}, "management"},
+		{"job", []string{"Dairy Microbiologist"}, ""},
+		{"job", []string{"QA Automation Engineer"}, "programming"},
+		{"job", []string{"Engineering Director - Business Data"}, "management"},
+		{"job", []string{"Junior Field Marketing Officer - EV"}, "marketing"},
+		{"job", []string{"Sales Agent"}, "sales"},
+		{"job", []string{"Field Agent Recruitment & Training Officer"}, "hr"},
+		{"job", []string{"Customer Experience Officer"}, "customer-support"},
+		{"job", []string{"Early Years Teacher"}, "education"},
+		{"job", []string{"Branch Assistant - Katito"}, ""},
+		{"job", []string{"IT Officer – Software Development & Digital Transformation"}, "devops"},
+		{"job", []string{"Accountant"}, "finance"},
+		{"job", []string{"Junior Software Engineer (50k)"}, "programming"},
+		{"job", []string{"Security Guards(45),Supervisors(02)"}, "management"},
 		// Scholarships read the field of study first.
 		{"scholarship", []string{"Computer Science", "DAAD Masters Scholarship"}, "stem"},
 		{"scholarship", []string{"Masters in Public Health Scholarship"}, "medicine"},
@@ -80,6 +116,14 @@ func TestClassifyCategory(t *testing.T) {
 		// The pronoun "it" is not the IT category.
 		{"tender", []string{"Renovation of the hall and painting it"}, "construction"},
 		{"tender", []string{"Make it happen: event services"}, ""},
+		// An all-capitals title cannot tell IT from "it": the acronym only
+		// counts next to a technology noun.
+		{"tender", []string{"SUPPLY OF CLEANING SERVICES AS IT MAY BE REQUIRED"}, ""},
+		{"tender", []string{"SUPPLY AND DELIVERY OF IT EQUIPMENT"}, "it"},
+		{"tender", []string{"PROVISION OF IT SUPPORT SERVICES"}, "it"},
+		{"tender", []string{"RENOVATION AND PAINTING IT"}, "construction"},
+		{"job", []string{"HEAD OF IT"}, "management"},
+		{"job", []string{"HEAD OF IT AND ADMINISTRATION"}, "operations"},
 		{"tender", []string{"Consultancy services for a baseline survey"}, "consulting"},
 		{"tender", []string{"Supply of medical supplies to county hospitals"}, "healthcare"},
 		{"tender", []string{"Provision of motor vehicle hire"}, "transport"},
@@ -119,7 +163,7 @@ func TestClassifyRulesMatchKindDefinitions(t *testing.T) {
 			declared[CategorySlug(c)] = true
 		}
 		ruled := map[string]bool{}
-		for _, r := range categoryRules[kind] {
+		for _, r := range allRules(kind) {
 			if !declared[r.slug] {
 				t.Errorf("kind %s: rule category %q is not in its definition %v", kind, r.slug, spec.Categories)
 			}

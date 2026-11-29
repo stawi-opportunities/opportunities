@@ -38,6 +38,14 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	db = db.WithContext(ctx)
 	var rep Report
 	var err error
+	// Categories first: a shouted title classifies on its original casing
+	// (an all-capitals "IT" is read in context), before fixTitles recases it.
+	if rep.Relabelled, err = fixCategoryLabels(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: category labels: %w", err)
+	}
+	if rep.Categories, err = fixCategories(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: categories: %w", err)
+	}
 	if rep.Titles, err = fixTitles(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: titles: %w", err)
 	}
@@ -46,12 +54,6 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	}
 	if rep.Deadlines, err = fixBoardDefaultDeadlines(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: deadlines: %w", err)
-	}
-	if rep.Relabelled, err = fixCategoryLabels(db); err != nil {
-		return rep, fmt.Errorf("catalogfix: category labels: %w", err)
-	}
-	if rep.Categories, err = fixCategories(db); err != nil {
-		return rep, fmt.Errorf("catalogfix: categories: %w", err)
 	}
 	return rep, nil
 }

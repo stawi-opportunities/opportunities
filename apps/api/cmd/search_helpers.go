@@ -68,6 +68,19 @@ func listingFilters(qs url.Values) []map[string]any {
 	return filter
 }
 
+// maxPageOffset caps offset paging: a deep offset makes PostgreSQL walk and
+// discard every earlier row. Past it, clients page with cursors.
+const maxPageOffset = 10000
+
+// offsetTooDeep answers 400 for an offset past maxPageOffset.
+func offsetTooDeep(w http.ResponseWriter, offset int) bool {
+	if offset <= maxPageOffset {
+		return false
+	}
+	writeJSON(w, http.StatusBadRequest, map[string]string{"error": "offset too deep; page with cursor_next"})
+	return true
+}
+
 // pageParams reads where a page starts: cursor, the opaque keyset cursor
 // a previous page returned, or offset for callers that jump to page N. A
 // decimal cursor is an offset from clients of the old API.

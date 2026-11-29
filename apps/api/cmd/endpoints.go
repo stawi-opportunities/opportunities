@@ -37,6 +37,9 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 
 		limit := parseLimit(qs.Get("limit"), 20, 50)
 		after, offset := pageParams(qs)
+		if offsetTooDeep(w, offset) {
+			return
+		}
 
 		// Default sort is newest-first so browse and filtered lists surface
 		// fresh roles. Explicit "relevance" is only meaningful with a query.
@@ -328,6 +331,9 @@ func categoryJobsHandler(jm JobsBackend) http.HandlerFunc {
 		// search (canonical_id breaks posted_at ties), so pages never
 		// repeat or skip rows.
 		after, offset := pageParams(qs)
+		if offsetTooDeep(w, offset) {
+			return
+		}
 		page, err := jm.SearchPage(req.Context(), searchRequest{
 			Filter: filter, Sort: "recent", Limit: limit, After: after, Offset: offset,
 		})
@@ -554,6 +560,9 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 		q := searchText(qs)
 		sort := feedSort(q, qs.Get("sort"))
 		after, offset := pageParams(qs)
+		if offsetTooDeep(w, offset) {
+			return
+		}
 
 		filter := listingFilters(qs)
 		respCountry := ""

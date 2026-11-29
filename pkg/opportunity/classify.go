@@ -3,6 +3,8 @@ package opportunity
 import (
 	"strings"
 	"unicode"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // CategorySlug is the public key of a category label: lower case, words
@@ -30,32 +32,45 @@ type categoryRule struct {
 // step). Phrases match whole words, case-insensitively, except words
 // written in capitals in a rule (IT, AI, BI), which only match capitals:
 // the pronoun "it" is not information technology. The phrase that starts
-// earliest in the text wins ("Sales Executive - AI Products" is sales);
-// equal starts go to the earlier rule. A listing no rule matches gets no
-// category rather than "other", so a better classifier can still fill it.
+// earliest in the text wins; equal starts go to the earlier rule. A
+// listing no rule matches gets no category rather than "other", so a
+// better classifier can still fill it.
+//
+// For jobs these are the role nouns (what the person does: sales
+// representative, recruiter, data analyst, nurse, driver). A role always
+// beats a domain word (jobDomainRules: medical, software, finance), so
+// "Medical Sales Representative" is sales and "Finance Recruiter" is HR;
+// management (jobFallbackRules) only applies when neither matches.
 var categoryRules = map[string][]categoryRule{
 	"job": {
 		{"product", []string{"product manager", "product owner", "product lead", "head of product"}},
-		{"devops", []string{"devops", "dev ops", "sre", "site reliability", "infrastructure", "platform engineer", "cloud engineer",
+		{"devops", []string{"sre", "site reliability", "devops engineer", "platform engineer", "cloud engineer",
 			"systems administrator", "system administrator", "network administrator", "database administrator", "dba", "sysadmin",
-			"IT admin", "IT support", "ict support", "IT technician", "ict technician", "ict officer",
-			"network engineer", "cybersecurity", "security engineer", "security analyst", "soc analyst"}},
-		// Before finance, so "Key Accounts Manager" is sales.
-		{"sales", []string{"key accounts", "key account", "accounts manager", "account executive", "account manager"}},
-		{"finance", []string{"accountant", "accounting", "accounts", "finance", "financial", "audit", "auditor", "tax", "treasury", "bookkeeper", "credit analyst", "financial analyst", "payroll accountant"}},
-		{"operations", []string{"procurement analyst", "operations analyst", "supply chain analyst"}},
-		{"data", []string{"data scientist", "data engineer", "data analyst", "data analytics", "BI analyst", "reporting analyst", "machine learning", "AI", "statistician", "business intelligence", "BI"}},
-		{"programming", []string{"developer", "software", "programmer", "backend", "back end", "frontend", "front end", "full stack", "fullstack", "software engineer", "qa engineer", "test engineer", "qa automation"}},
-		{"design", []string{"designer", "ux", "ui", "graphic", "graphics", "illustrator", "creative director"}},
-		{"customer-support", []string{"customer support", "customer success", "customer service", "customer care", "customer experience", "help desk", "helpdesk", "call centre", "call center", "contact centre", "contact center", "support agent", "technical support"}},
-		{"marketing", []string{"marketing", "growth", "seo", "content", "social media", "brand", "communications"}},
-		{"sales", []string{"sales", "business development", "revenue", "salesperson", "telesales"}},
-		{"hr", []string{"hr", "human resources", "human resource", "recruiter", "recruitment", "talent acquisition", "people operations", "payroll"}},
-		{"legal", []string{"legal", "lawyer", "advocate", "counsel", "paralegal", "compliance"}},
-		{"healthcare", []string{"nurse", "nursing", "doctor", "physician", "clinician", "clinical officer", "medical", "pharmacist", "pharmacy", "midwife", "laboratory technologist", "dentist", "nutritionist", "physiotherapist"}},
-		{"education", []string{"teacher", "tutor", "lecturer", "instructor", "trainer", "teaching", "headteacher", "early years"}},
-		{"operations", []string{"operations", "logistics", "supply chain", "procurement", "warehouse", "administrator", "administration", "admin", "office manager"}},
-		{"management", []string{"manager", "director", "vp", "vice president", "head of", "chief", "team lead", "supervisor"}},
+			"IT admin", "IT support", "IT technician", "IT officer", "ict support", "ict technician", "ict officer",
+			"network engineer", "security engineer", "security analyst", "soc analyst"}},
+		{"sales", []string{"sales representative", "sales rep", "sales executive", "sales agent", "sales consultant", "sales manager",
+			"sales officer", "sales associate", "salesperson", "telesales", "account executive", "account manager",
+			"key accounts", "key account", "accounts manager", "business development"}},
+		{"finance", []string{"accountant", "auditor", "bookkeeper", "cashier", "treasurer", "financial analyst", "credit analyst",
+			"finance manager", "finance officer", "accounts assistant", "accounts clerk"}},
+		{"data", []string{"data scientist", "data engineer", "data analyst", "BI analyst", "reporting analyst", "statistician",
+			"machine learning engineer", "AI engineer"}},
+		{"programming", []string{"developer", "programmer", "software engineer", "backend", "back end", "frontend", "front end",
+			"full stack", "fullstack", "qa engineer", "test engineer", "qa automation"}},
+		{"design", []string{"designer", "illustrator", "creative director", "ux", "ui"}},
+		{"customer-support", []string{"customer support", "customer success", "customer service", "customer care", "customer experience",
+			"help desk", "helpdesk", "call centre", "call center", "contact centre", "contact center", "support agent", "technical support"}},
+		{"marketing", []string{"marketer", "marketing manager", "marketing officer", "marketing executive", "marketing specialist",
+			"social media", "seo specialist", "brand manager", "content writer", "content creator", "communications officer"}},
+		{"hr", []string{"recruiter", "recruitment", "talent acquisition", "hr", "human resources", "human resource", "payroll officer",
+			"people operations"}},
+		{"legal", []string{"lawyer", "advocate", "counsel", "paralegal", "legal officer", "legal counsel", "legal assistant", "compliance officer"}},
+		{"healthcare", []string{"nurse", "doctor", "physician", "clinician", "clinical officer", "medical officer", "pharmacist", "midwife",
+			"laboratory technologist", "lab technologist", "dentist", "nutritionist", "physiotherapist"}},
+		{"education", []string{"teacher", "tutor", "lecturer", "instructor", "trainer", "headteacher"}},
+		{"operations", []string{"driver", "operations manager", "operations officer", "operations analyst", "procurement officer",
+			"procurement analyst", "supply chain analyst", "logistics officer", "logistics coordinator", "storekeeper", "warehouse",
+			"office administrator", "office manager", "administrative assistant", "admin assistant", "administrator"}},
 	},
 	"scholarship": {
 		{"medicine", []string{"medicine", "medical", "health", "public health", "nursing", "pharmacy", "dentistry"}},
@@ -92,14 +107,55 @@ var categoryRules = map[string][]categoryRule{
 	},
 }
 
+// jobDomainRules are the domain words of a job title (the field, not the
+// role): they decide only when no role noun matches.
+var jobDomainRules = []categoryRule{
+	{"devops", []string{"devops", "dev ops", "infrastructure", "cybersecurity", "cloud"}},
+	{"data", []string{"AI", "BI", "machine learning", "data analytics", "business intelligence", "data science"}},
+	{"programming", []string{"software"}},
+	{"design", []string{"graphic", "graphics"}},
+	{"marketing", []string{"marketing", "growth", "seo", "content", "brand", "communications"}},
+	{"sales", []string{"sales", "revenue"}},
+	{"finance", []string{"finance", "financial", "accounting", "accounts", "audit", "tax", "treasury"}},
+	{"hr", []string{"payroll"}},
+	{"legal", []string{"legal", "compliance"}},
+	{"healthcare", []string{"medical", "nursing", "pharmacy", "health", "healthcare", "clinical"}},
+	{"education", []string{"teaching", "early years", "education", "school"}},
+	{"operations", []string{"operations", "logistics", "supply chain", "procurement", "administration", "admin"}},
+}
+
+// jobFallbackRules apply when a job title has neither a role nor a domain
+// word: "Head of Strategy" is management, "Sales Manager" is sales.
+var jobFallbackRules = []categoryRule{
+	{"management", []string{"manager", "managers", "director", "vp", "vice president", "head of", "chief", "team lead",
+		"supervisor", "supervisors"}},
+}
+
+// ruleTiers lists a kind's rule sets, the first that matches deciding.
+func ruleTiers(kind string) [][]categoryRule {
+	tiers := [][]categoryRule{categoryRules[kind]}
+	if kind == "job" {
+		tiers = append(tiers, jobDomainRules, jobFallbackRules)
+	}
+	return tiers
+}
+
+// allRules is every rule of a kind, in every tier.
+func allRules(kind string) []categoryRule {
+	var out []categoryRule
+	for _, t := range ruleTiers(kind) {
+		out = append(out, t...)
+	}
+	return out
+}
+
 // ClassifyCategory returns the category slug of a listing of kind from its
 // texts (title, plus the kind's own descriptive attributes such as
 // field_of_study or procurement_domain), or "" when no rule matches. Texts
 // are tried in the order given, so a structured field passed first wins
 // over the title.
 func ClassifyCategory(kind string, texts ...string) string {
-	rules := categoryRules[kind]
-	if len(rules) == 0 {
+	if len(categoryRules[kind]) == 0 {
 		return ""
 	}
 	for _, text := range texts {
@@ -109,44 +165,42 @@ func ClassifyCategory(kind string, texts ...string) string {
 		if len(words) == 0 {
 			continue
 		}
-		best, bestPos, fallback := "", len(words), ""
-		for _, rule := range rules {
-			pos := firstMatch(words, rule.phrases)
-			if pos < 0 {
-				continue
-			}
-			if fallbackCategories[rule.slug] {
-				if fallback == "" {
-					fallback = rule.slug
+		m := matcher{words: words, shouted: len(words) > 1 && isShouted(text), leadingAcronym: kind == "job"}
+		for _, tier := range ruleTiers(kind) {
+			best, bestPos := "", len(words)
+			for _, rule := range tier {
+				if pos := m.first(rule.phrases); pos >= 0 && pos < bestPos {
+					best, bestPos = rule.slug, pos
 				}
-				continue
 			}
-			if pos < bestPos {
-				best, bestPos = rule.slug, pos
+			if best != "" {
+				return best
 			}
-		}
-		if best != "" {
-			return best
-		}
-		if fallback != "" {
-			return fallback
 		}
 	}
 	return ""
 }
 
-// fallbackCategories only apply when no functional category matches:
-// "Sales Manager" is sales, "Head of Strategy" is management.
-var fallbackCategories = map[string]bool{"management": true}
+// matcher finds rule phrases in the words of one text.
+type matcher struct {
+	words []string
+	// shouted: the text is all capitals, so a capital word is no sign of
+	// an acronym; one only counts where it reads as one
+	// (domain.AcronymContext: "IT EQUIPMENT", "HEAD OF IT", not "AS IT MAY
+	// BE REQUIRED").
+	shouted bool
+	// leadingAcronym: a title-case first word may be the acronym ("It
+	// Support Technician", "Ai Engineer"); never further in.
+	leadingAcronym bool
+}
 
-// firstMatch returns the word index where the earliest of phrases starts
-// in words, or -1.
-func firstMatch(words, phrases []string) int {
+// first returns the word index where the earliest of phrases starts, or -1.
+func (m matcher) first(phrases []string) int {
 	best := -1
 	for _, p := range phrases {
 		pw := strings.Fields(p)
-		for i := 0; i+len(pw) <= len(words) && (best < 0 || i < best); i++ {
-			if phraseAt(words[i:i+len(pw)], pw) {
+		for i := 0; i+len(pw) <= len(m.words) && (best < 0 || i < best); i++ {
+			if m.at(i, pw) {
 				best = i
 				break
 			}
@@ -155,16 +209,47 @@ func firstMatch(words, phrases []string) int {
 	return best
 }
 
-func phraseAt(words, phrase []string) bool {
-	for i, p := range phrase {
-		if !strings.EqualFold(words[i], p) {
+func (m matcher) at(start int, phrase []string) bool {
+	for j, p := range phrase {
+		i := start + j
+		w := m.words[i]
+		if !strings.EqualFold(w, p) {
 			return false
 		}
-		if len(p) > 1 && p == strings.ToUpper(p) && p != strings.ToLower(p) && words[i] != strings.ToUpper(words[i]) {
-			return false // an acronym in the rule matches capitals only
+		if !isAcronym(p) {
+			continue
+		}
+		switch {
+		case m.shouted:
+			if !domain.AcronymContext(m.words, i) {
+				return false
+			}
+		case w == strings.ToUpper(w):
+		case m.leadingAcronym && i == 0:
+		default:
+			return false // the lower-case word, not the acronym
 		}
 	}
 	return true
+}
+
+// isAcronym: a rule word written in capitals (IT, AI, BI).
+func isAcronym(p string) bool {
+	return len(p) > 1 && p == strings.ToUpper(p) && p != strings.ToLower(p)
+}
+
+// isShouted reports whether text has letters and none in lower case.
+func isShouted(text string) bool {
+	letters := false
+	for _, r := range text {
+		if unicode.IsLetter(r) {
+			if unicode.IsLower(r) {
+				return false
+			}
+			letters = true
+		}
+	}
+	return letters
 }
 
 // CategoryTexts returns the texts ClassifyCategory reads for a listing: for
@@ -218,7 +303,7 @@ func NormalizeCategory(kind, label string) string {
 	if slug == "other" && len(categoryRules[kind]) > 0 {
 		return slug
 	}
-	for _, r := range categoryRules[kind] {
+	for _, r := range allRules(kind) {
 		if r.slug == slug {
 			return slug
 		}
