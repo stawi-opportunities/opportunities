@@ -101,13 +101,18 @@ func publicRedirectPolicy(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// defaultThirdPartyTransport is the one shared transport for every
+// thirdPartyClient built without its own: a clone of http.DefaultTransport,
+// so all such clients share one connection pool.
+var defaultThirdPartyTransport = http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // stdlib guarantees the type
+
 // thirdPartyClient is the Frame client every httpx path uses to reach a
 // third-party host: outbound.Options (timeout, no bearer, no Frame retry)
-// over transport, with trace-context headers stripped. A nil transport
-// clones http.DefaultTransport.
+// over transport, with trace-context headers stripped. A nil transport uses
+// the shared defaultThirdPartyTransport.
 func thirdPartyClient(timeout time.Duration, transport *http.Transport, extra ...client.HTTPOption) *http.Client {
 	if transport == nil {
-		transport = http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // stdlib guarantees the type
+		transport = defaultThirdPartyTransport
 	}
 	opts := append([]client.HTTPOption{client.WithHTTPTransport(outbound.WithoutTracePropagation(transport))}, extra...)
 	return outbound.NewClient(timeout, opts...)

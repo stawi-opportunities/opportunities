@@ -19,7 +19,9 @@ func TestExponential(t *testing.T) {
 		{"doubles again", 15 * time.Second, 30 * time.Minute, 3, time.Minute},
 		{"capped", 15 * time.Second, 30 * time.Minute, 10, 30 * time.Minute},
 		{"huge attempt stays capped", 15 * time.Second, 30 * time.Minute, 1_000_000, 30 * time.Minute},
-		{"no cap does not overflow", time.Second, 0, 200, time.Duration(1 << 62)},
+		{"huge cap does not overflow", time.Second, time.Duration(1 << 62), 200, time.Duration(1 << 62)},
+		{"zero limit means no delay", 15 * time.Second, 0, 3, 0},
+		{"negative limit means no delay", 15 * time.Second, -time.Minute, 3, 0},
 		{"zero base", 0, time.Minute, 5, 0},
 		{"base above limit", time.Hour, time.Minute, 1, time.Minute},
 	}
@@ -89,6 +91,16 @@ func TestJittered_NeverExceedsLimit(t *testing.T) {
 	for attempt := 0; attempt < 100; attempt++ {
 		if got := Jittered(time.Second, 15*time.Minute, attempt); got > 15*time.Minute {
 			t.Fatalf("attempt %d: %s exceeds the limit", attempt, got)
+		}
+	}
+}
+
+func TestJittered_NonPositiveLimitIsImmediate(t *testing.T) {
+	for _, limit := range []time.Duration{0, -time.Second} {
+		for attempt := 0; attempt < 5; attempt++ {
+			if got := Jittered(time.Second, limit, attempt); got != 0 {
+				t.Errorf("Jittered(limit=%s, attempt=%d) = %s, want 0", limit, attempt, got)
+			}
 		}
 	}
 }

@@ -36,3 +36,12 @@ func TestBackoff_SpreadsRowsThatFailedTogether(t *testing.T) {
 		t.Fatalf("200 rows on the same attempt got %d distinct delays; they would retry in lockstep", len(seen))
 	}
 }
+
+// A zero limit keeps its old meaning: retry at once, never an unbounded wait.
+func TestBackoff_ZeroLimitRetriesImmediately(t *testing.T) {
+	for _, attempts := range []int{0, 1, 5, 1000} {
+		if got := Backoff(15*time.Second, 0, attempts); got != 0 {
+			t.Fatalf("Backoff(limit=0, attempts=%d) = %s, want 0", attempts, got)
+		}
+	}
+}

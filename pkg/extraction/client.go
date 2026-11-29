@@ -594,11 +594,24 @@ func (e *Extractor) embed(ctx context.Context, text string) ([]float32, error) {
 			req.Header.Set("Authorization", "Bearer "+e.embeddingAPIKey)
 		}
 		resp, err := e.client.Do(req)
-		if err != nil {
-			release()
-			return nil, fmt.Errorf("embed: request: %w", err)
-		}
 		release()
+		if err != nil {
+			// The embeddings POST is idempotent and the worker's client has
+			// no Frame retry underneath, so a transport error (connection
+			// reset, EOF) is retried here with the same jittered backoff as
+			// 429/5xx. A cancelled caller is never retried.
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("embed: request: %w", err)
+			}
+			lastErr = fmt.Errorf("embed: request: %w", err)
+			if attempt == maxAttempts {
+				break
+			}
+			if werr := backoffWait(ctx, attempt, ""); werr != nil {
+				return nil, werr
+			}
+			continue
+		}
 
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -634,7 +647,7 @@ func (e *Extractor) embed(ctx context.Context, text string) ([]float32, error) {
 		}
 		return out.Data[0].Embedding, nil
 	}
-	return nil, fmt.Errorf("embed: rate-limited after %d attempts: %w", maxAttempts, lastErr)
+	return nil, fmt.Errorf("embed: failed after %d attempts: %w", maxAttempts, lastErr)
 }
 
 func (e *Extractor) waitForEmbeddingTurn(ctx context.Context) (func(), error) {

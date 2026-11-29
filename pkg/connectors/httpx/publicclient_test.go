@@ -5,8 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/pitabwire/frame/v3/client"
 )
 
 func TestIsPublicAddr(t *testing.T) {
@@ -61,5 +64,72 @@ func TestPublicClient_RejectsNonHTTPRedirect(t *testing.T) {
 	ok, _ := http.NewRequest(http.MethodGet, "https://example.com/", nil)
 	if err := c.CheckRedirect(ok, via); err == nil {
 		t.Fatal("redirect chain longer than the limit was allowed")
+	}
+}
+
+// The Frame wrapper must not weaken the SSRF guard: every private,
+// loopback, link-local (cloud metadata) and CGNAT literal is refused at dial
+// time, before any request leaves the host.
+func TestPublicClient_RefusesNonPublicLiterals(t *testing.T) {
+	c := NewPublicClient(5 * time.Second)
+	for _, u := range []string{
+		"http://127.0.0.1:9/",
+		"http://[::1]:9/",
+		"http://10.0.0.1:9/",
+		"http://192.168.1.1:9/",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://100.64.0.1:9/",
+	} {
+		t.Run(u, func(t *testing.T) {
+			resp, err := c.Get(u)
+			if err == nil {
+				_ = resp.Body.Close()
+				t.Fatalf("public client fetched %s", u)
+			}
+			if !errors.Is(err, ErrNonPublicAddress) {
+				t.Fatalf("error = %v, want ErrNonPublicAddress", err)
+			}
+		})
+	}
+}
+
+// A live redirect to a non-http scheme is refused by the policy as wired
+// through Frame's client (CheckRedirect actually runs on a real response).
+func TestPublicRedirectPolicy_RefusesNonHTTPSchemeOnLiveRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "file:///etc/passwd", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	// Same construction as NewPublicClient, minus the loopback dial guard so
+	// a local server can issue the redirect.
+	c := thirdPartyClient(5*time.Second, nil, client.WithHTTPCheckRedirect(publicRedirectPolicy))
+	resp, err := c.Get(srv.URL)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("redirect to file:// was followed")
+	}
+	if !strings.Contains(err.Error(), "refusing redirect to scheme") {
+		t.Fatalf("error = %v, want scheme refusal", err)
+	}
+}
+
+func TestPublicRedirectPolicy_CapsRedirectChain(t *testing.T) {
+	var hops int
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hops++
+		http.Redirect(w, r, srv.URL+"/next", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	c := thirdPartyClient(5*time.Second, nil, client.WithHTTPCheckRedirect(publicRedirectPolicy))
+	resp, err := c.Get(srv.URL)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("endless redirect loop was followed")
+	}
+	if hops > maxPublicRedirects+1 {
+		t.Fatalf("followed %d hops, limit is %d", hops, maxPublicRedirects)
 	}
 }

@@ -184,6 +184,31 @@ func TestFail_BackoffThenFailedTerminal(t *testing.T) {
 	require.Equal(t, "failed", got.State, "attempts == max should land in failed terminal state")
 }
 
+// MaxBackoff == 0 keeps meaning "retry at once": it must not become an
+// uncapped (hours-long) exponential wait.
+func TestFail_ZeroMaxBackoffRetriesImmediately(t *testing.T) {
+	pool, ctx := setupFrontierDB(t)
+	f := frontier.NewPostgresFrontier(pool)
+	f.BackoffBase = time.Hour
+	f.MaxBackoff = 0
+
+	mustEnqueue(t, f, ctx,
+		frontier.URL{CanonicalURL: "https://zero.example.com/x", SourceID: "s1", Priority: 0.5},
+	)
+	pick, err := f.Dequeue(ctx, 1, "w1")
+	require.NoError(t, err)
+	require.Len(t, pick, 1)
+	require.NoError(t, f.Fail(ctx, pick[0].URLID, errors.New("boom"), 3))
+
+	var got struct {
+		NextAttemptAt *time.Time `gorm:"column:next_attempt_at"`
+	}
+	require.NoError(t, pool(ctx, true).Table("url_frontier").Where("url_id = ?", pick[0].URLID).Take(&got).Error)
+	require.NotNil(t, got.NextAttemptAt)
+	require.False(t, got.NextAttemptAt.After(time.Now().UTC().Add(time.Second)),
+		"zero MaxBackoff must retry at once, got next_attempt_at %s", got.NextAttemptAt)
+}
+
 func TestComplete_FreesConcurrencyAndStampsDone(t *testing.T) {
 	pool, ctx := setupFrontierDB(t)
 	f := frontier.NewPostgresFrontier(pool)

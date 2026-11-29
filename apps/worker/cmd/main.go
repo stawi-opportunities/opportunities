@@ -128,7 +128,8 @@ func main() {
 			EmbeddingInputType:  cfg.EmbeddingInputType,
 			// The embedding API takes EMBEDDING_API_KEY, not the service's
 			// OAuth bearer (which would overwrite that Authorization header),
-			// and the extractor retries 429/5xx itself: outbound.Options.
+			// and the extractor retries transport errors and 429/5xx itself
+			// (Frame does not retry underneath): outbound.Options.
 			// HTTP_CLIENT_TIMEOUT still sets the deadline.
 			HTTPClient: svc.HTTPClientManager().Client(ctx, outbound.Options(cfg.GetHTTPClientTimeout())...),
 		})

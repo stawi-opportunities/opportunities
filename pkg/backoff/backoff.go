@@ -17,17 +17,20 @@ import (
 var int64N = rand.Int64N //nolint:gosec // jitter, not security
 
 // Exponential returns base * 2^(attempt-1), capped at limit. attempt < 1 is
-// treated as 1. A non-positive limit means no cap.
+// treated as 1. A non-positive limit means "no delay allowed" (the cap is
+// zero), not "uncapped": callers that configure MaxBackoff == 0 get an
+// immediate retry, as they always have. Pass a large limit to leave the
+// delay effectively uncapped.
 func Exponential(base, limit time.Duration, attempt int) time.Duration {
 	if attempt < 1 {
 		attempt = 1
 	}
-	if base <= 0 {
+	if base <= 0 || limit <= 0 {
 		return 0
 	}
 	d := base
 	for i := 1; i < attempt; i++ {
-		if limit > 0 && d >= limit {
+		if d >= limit {
 			return limit
 		}
 		if d > time.Duration(1<<62)/2 { // next doubling would overflow
@@ -39,7 +42,7 @@ func Exponential(base, limit time.Duration, attempt int) time.Duration {
 }
 
 func capAt(d, limit time.Duration) time.Duration {
-	if limit > 0 && d > limit {
+	if d > limit {
 		return limit
 	}
 	return d
