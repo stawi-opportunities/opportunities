@@ -1,0 +1,47 @@
+[
+  {
+    "source_type": "sitemap",
+    "base_url": "https://www.myjobmag.co.ke",
+    "name": "MyJobMag Kenya (sitemap)",
+    "country": "KE",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "myjobmag-co-ke-sitemap",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://www.myjobmag.com",
+    "name": "MyJobMag Nigeria (sitemap)",
+    "country": "NG",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "myjobmag-com-sitemap",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://www.myjobmag.co.za",
+    "name": "MyJobMag South Africa (sitemap)",
+    "country": "ZA",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "myjobmag-co-za-sitemap",
+    "status": "active"
+  }
+]

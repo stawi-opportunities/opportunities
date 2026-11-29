@@ -1,0 +1,144 @@
+package seeds
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
+)
+
+const (
+	repoSeedsDir   = "../../seeds"
+	repoKindsDir   = "../../definitions/opportunity-kinds"
+	repoRecipesDir = "../../definitions/stock-recipes"
+)
+
+type seedAt struct {
+	file  string
+	index int
+	SeedEntry
+}
+
+func loadRepoSeeds(t *testing.T) []seedAt {
+	t.Helper()
+	var out []seedAt
+	err := filepath.WalkDir(repoSeedsDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.EqualFold(filepath.Ext(path), ".json") {
+			return err
+		}
+		raw, err := os.ReadFile(path) //nolint:gosec // repo fixture
+		if err != nil {
+			return err
+		}
+		var entries []SeedEntry
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			t.Errorf("%s: %v", path, err)
+			return nil
+		}
+		for i, e := range entries {
+			out = append(out, seedAt{file: path, index: i, SeedEntry: e})
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, out)
+	return out
+}
+
+var isoCountry = regexp.MustCompile(`^[A-Z]{2}$`)
+
+// Every seed must load in the setup Job: a known engine and kinds, a valid
+// priority, an ISO-2 country (the catalogue stores ISO-2; a country name
+// would be stored as text and never match a seeker's country), a stock
+// recipe that exists and validates when one is named or required, and a
+// (type, base_url) pair no other seed uses, since seeds are inserted once
+// by that pair and a duplicate is silently dropped.
+func TestRepoSeedsAreLoadable(t *testing.T) {
+	reg, err := opportunity.LoadFromDir(repoKindsDir)
+	require.NoError(t, err)
+	require.NoError(t, stock.LoadDir(repoRecipesDir))
+
+	seen := map[string]string{}
+	for _, s := range loadRepoSeeds(t) {
+		where := fmt.Sprintf("%s entry %d", s.file, s.index)
+		t.Run(s.file+"/"+s.BaseURL, func(t *testing.T) {
+			require.Truef(t, domain.IsKnownSourceType(s.SourceType), "%s: engine %q", where, s.SourceType)
+			_, err := s.Priority.toDomain()
+			require.NoError(t, err)
+
+			u, err := url.Parse(s.BaseURL)
+			require.NoError(t, err)
+			require.Equal(t, "https", u.Scheme, "base_url must be https")
+			require.NotEmpty(t, u.Host)
+
+			if s.Country != "" {
+				require.Regexp(t, isoCountry, s.Country, "country must be ISO 3166-1 alpha-2")
+			}
+			kinds := s.Kinds
+			if len(kinds) == 0 {
+				kinds = []string{"job"}
+			}
+			for _, k := range kinds {
+				_, ok := reg.Lookup(k)
+				require.Truef(t, ok, "unknown kind %q", k)
+			}
+
+			if s.Recipe != "" {
+				rec := stock.Get(s.Recipe)
+				require.NotNilf(t, rec, "stock recipe %q not found in %s", s.Recipe, repoRecipesDir)
+				if rec.Kind.Mode == "fixed" {
+					require.Containsf(t, kinds, rec.Kind.Fixed, "recipe emits %q but the seed declares %v", rec.Kind.Fixed, kinds)
+				}
+			} else if s.SourceType == domain.SourceAPI && !strings.EqualFold(s.Status, "paused") {
+				_, rec := stock.LookupByBaseURL(s.BaseURL)
+				require.NotNil(t, rec, "an active api seed needs a stock recipe")
+			}
+
+			key := string(s.SourceType) + " " + s.BaseURL
+			if prev, dup := seen[key]; dup {
+				t.Fatalf("(type, base_url) %q seeded twice: %s and %s", key, prev, where)
+			}
+			seen[key] = where
+		})
+	}
+}
+
+// Seeds added for African coverage: each names its stock recipe, has a
+// country unless it is a multi-country ATS feed, and its recipe paces its
+// own host (delay_ms) on top of the crawler's per-host interval.
+func TestAfricanCoverageSeedsArePaced(t *testing.T) {
+	require.NoError(t, stock.LoadDir(repoRecipesDir))
+	files := []string{
+		filepath.Join(repoSeedsDir, "africa", "myjobmag-sitemaps.json"),
+		filepath.Join(repoSeedsDir, "ngo", "reliefweb.json"),
+		filepath.Join(repoSeedsDir, "ats", "greenhouse-africa.json"),
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(f) //nolint:gosec // repo fixture
+		require.NoError(t, err)
+		var entries []SeedEntry
+		require.NoError(t, json.Unmarshal(raw, &entries))
+		require.NotEmpty(t, entries, f)
+		for _, e := range entries {
+			require.NotEmptyf(t, e.Recipe, "%s %s: no recipe", f, e.BaseURL)
+			rec := stock.Get(e.Recipe)
+			require.NotNil(t, rec)
+			require.GreaterOrEqualf(t, rec.List.Pagination.DelayMs, 1000, "%s: recipe %s must pace its host", f, e.Recipe)
+			require.GreaterOrEqualf(t, e.CrawlIntervalSec, 12*3600, "%s: crawl interval below the 12h floor", e.BaseURL)
+			if e.SourceType != domain.SourceAPI {
+				require.Regexpf(t, isoCountry, e.Country, "%s: country", e.BaseURL)
+			}
+		}
+	}
+}

@@ -1,0 +1,152 @@
+[
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN",
+    "name": "ReliefWeb API jobs: Kenya",
+    "country": "KE",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=NGA",
+    "name": "ReliefWeb API jobs: Nigeria",
+    "country": "NG",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=UGA",
+    "name": "ReliefWeb API jobs: Uganda",
+    "country": "UG",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=GHA",
+    "name": "ReliefWeb API jobs: Ghana",
+    "country": "GH",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ETH",
+    "name": "ReliefWeb API jobs: Ethiopia",
+    "country": "ET",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SSD",
+    "name": "ReliefWeb API jobs: South Sudan",
+    "country": "SS",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=RWA",
+    "name": "ReliefWeb API jobs: Rwanda",
+    "country": "RW",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SOM",
+    "name": "ReliefWeb API jobs: Somalia",
+    "country": "SO",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=TZA",
+    "name": "ReliefWeb API jobs: Tanzania",
+    "country": "TZ",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "paused"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ZAF",
+    "name": "ReliefWeb API jobs: South Africa",
+    "country": "ZA",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "paused"
+  }
+]

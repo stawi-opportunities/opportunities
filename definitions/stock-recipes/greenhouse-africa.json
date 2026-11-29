@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "https://boards-api.greenhouse.io/v1/boards/{tenant}/jobs?content=true",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$.jobs",
+    "tenants": [
+      "moniepoint",
+      "branch"
+    ],
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 1000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.content",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "record",
+        "tenant"
+      ],
+      "json_path": "$.company_name",
+      "required": true
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.absolute_url",
+      "required": true
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.location.name"
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.first_published",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "attributes": {
+      "external_id": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.id"
+      },
+      "ats_platform": {
+        "from": [
+          "const"
+        ],
+        "const": "greenhouse"
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+[
+  {
+    "source_type": "api",
+    "base_url": "https://boards-api.greenhouse.io",
+    "name": "Greenhouse boards (African employers)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "greenhouse-africa",
+    "status": "active"
+  }
+]
