@@ -2,28 +2,26 @@ package domain
 
 import (
 	"strings"
-	"unicode"
 )
 
 // EmployerKey is the employer name as listings are grouped by it: entities
-// decoded, lower-cased, every run of non-alphanumerics folded to one space
+// decoded, ASCII letters lower-cased (other scripts keep their case), every
+// run of non-letters folded to one space
 // ("&" reads "and"), without a leading "the" and without trailing legal-form
 // tokens ("Safaricom PLC" and "safaricom" share one key). Empty for a blank
 // name.
 //
 // The opportunities.company_key generated column computes the same key in
 // SQL (see jobqueue.OpportunityRecord.CompanyKey), so an indexed equality on
-// the column finds a listing's colleagues. The two agree on ASCII names; the
-// column leaves accented letters out of the key where the database locale
-// does not class them as alphanumeric, which only ever merges more.
+// the column finds a listing's colleagues. Both fold case for A-Z only and
+// treat the same code points as letters, so they agree whatever locale the
+// database runs in (production is C).
 //
 // The cross-source dedupe key (fix/country-dedupe, DedupeCompany) applies the
 // same token rules: both should call this once they share a package.
 func EmployerKey(name string) string {
-	name = strings.ReplaceAll(strings.ToLower(DecodeEntities(name)), "&", " and ")
-	tokens := strings.FieldsFunc(name, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
-	})
+	name = strings.ReplaceAll(asciiLower(DecodeEntities(name)), "&", " and ")
+	tokens := strings.FieldsFunc(name, func(r rune) bool { return !employerRune(r) })
 	if len(tokens) > 1 && tokens[0] == "the" {
 		tokens = tokens[1:]
 	}
@@ -31,6 +29,31 @@ func EmployerKey(name string) string {
 		tokens = tokens[:len(tokens)-1]
 	}
 	return strings.Join(tokens, " ")
+}
+
+// asciiLower folds A-Z only, as the SQL column does: a database in the C
+// locale cannot case-fold anything else, and the key must not depend on it.
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
+}
+
+// employerRune reports whether r belongs to a token: ASCII letters and
+// digits, and the letters of the other scripts (U+00C0 up, leaving out
+// Latin-1 symbols, general punctuation and CJK punctuation). The column's
+// regexp class is the same set, so Go and SQL agree in any database locale.
+func employerRune(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+		return true
+	case r >= 0xC0 && r <= 0x1FFF, r >= 0x2070 && r <= 0x2FFF, r >= 0x3040:
+		return true
+	}
+	return false
 }
 
 // EmployerLegalSuffixes are trailing company-name tokens one board writes

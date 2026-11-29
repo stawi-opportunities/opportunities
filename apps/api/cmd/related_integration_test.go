@@ -26,8 +26,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
 
@@ -62,7 +64,23 @@ func (c *queryCounter) statements() []string {
 // relatedEnv is a migrated pgvector database whose every statement is counted.
 func relatedEnv(t *testing.T, ctx context.Context) (*jobsPostgres, *sql.DB, *queryCounter) {
 	t.Helper()
-	cfg, err := pgx.ParseConfig(testhelpers.PostgresDSN(t, ctx))
+	return relatedEnvIn(t, ctx, "")
+}
+
+// relatedEnvIn is relatedEnv in a database created with the given locale
+// ("" keeps the image's default).
+func relatedEnvIn(t *testing.T, ctx context.Context, locale string) (*jobsPostgres, *sql.DB, *queryCounter) {
+	t.Helper()
+	dsn := testhelpers.PostgresDSN(t, ctx)
+	if locale != "" {
+		admin, err := sql.Open("pgx", dsn)
+		require.NoError(t, err)
+		_, err = admin.ExecContext(ctx, `CREATE DATABASE localetest TEMPLATE template0 ENCODING 'UTF8' LOCALE '`+locale+`'`)
+		require.NoError(t, err)
+		require.NoError(t, admin.Close())
+		dsn = strings.Replace(dsn, "/opportunities_test", "/localetest", 1)
+	}
+	cfg, err := pgx.ParseConfig(dsn)
 	require.NoError(t, err)
 	counter := &queryCounter{}
 	cfg.Tracer = counter
@@ -489,30 +507,94 @@ func TestRelated_IterativeScanFindsFilteredNeighbours(t *testing.T) {
 }
 
 // company_key (SQL) and domain.EmployerKey (Go) must agree, or the shared
-// normaliser would drift from the index.
+// normaliser would drift from the index. They must also agree whatever
+// locale the database runs in: production is C, where regexp classes and
+// lower() know nothing of accents.
 func TestCompanyKeyColumnMatchesEmployerKey(t *testing.T) {
-	ctx := context.Background()
-	_, db, _ := relatedEnv(t, ctx)
 	names := []string{
 		"Safaricom PLC", "  SAFARICOM  plc. ", "Safaricom", "The Coca-Cola Company", "The Co", "Acme Ltd.",
 		"Acme Limited Ltd", "Acme, Inc.", "Smith & Sons LLC", "Smith &amp; Sons L.L.C", "O&#39;Brien &amp; Co",
 		"Ltd", "the", "AT&T Inc", "Johnson & Johnson", "GmbH Bau", "Bank of Africa SA", "  ", "---",
 		"Health Care B.V.", "Acme  Group   Holdings Corp",
+		"Société Générale", "SOCIÉTÉ GÉNÉRALE", "Nestlé S.A.", "Müller GmbH", "Ålands Bank Ltd", "ÅLANDS BANK",
+		"Zürich Insurance Group AG", "Crédit Agricole", "Safaricom\u00a0PLC", "Acme – Kenya", "Ünal & Söhne KG",
+		"東京 Holdings Co", "Банк Москвы", "Café “Bon” Ltd",
 	}
-	for i, n := range names {
-		seedRelated(t, ctx, db, relListing{id: fmt.Sprintf("k%02d", i), title: "T", company: n})
+	for _, locale := range []string{"", "C"} {
+		t.Run("locale="+locale, func(t *testing.T) {
+			ctx := context.Background()
+			_, db, _ := relatedEnvIn(t, ctx, locale)
+			if locale != "" {
+				var ctype string
+				require.NoError(t, db.QueryRowContext(ctx, `SELECT datctype FROM pg_database WHERE datname = current_database()`).Scan(&ctype))
+				require.Equal(t, locale, ctype)
+			}
+			for i, n := range names {
+				seedRelated(t, ctx, db, relListing{id: fmt.Sprintf("k%02d", i), title: "T", company: n})
+			}
+			rows, err := db.QueryContext(ctx, `SELECT canonical_id, coalesce(issuing_entity,''), company_key FROM opportunities ORDER BY canonical_id`)
+			require.NoError(t, err)
+			defer func() { _ = rows.Close() }()
+			n := 0
+			for rows.Next() {
+				var id, name string
+				var key sql.NullString
+				require.NoError(t, rows.Scan(&id, &name, &key))
+				require.Equal(t, domain.EmployerKey(name), key.String, "%q", name)
+				require.Equal(t, domain.EmployerKey(name) != "", key.Valid, "%q: blank name is NULL", name)
+				n++
+			}
+			require.NoError(t, rows.Err())
+			require.Equal(t, len(names), n)
+		})
 	}
-	rows, err := db.QueryContext(ctx, `SELECT canonical_id, coalesce(issuing_entity,''), company_key FROM opportunities ORDER BY canonical_id`)
+}
+
+// gormSQLLog records every statement gorm runs.
+type gormSQLLog struct {
+	logger.Interface
+	mu   sync.Mutex
+	stmt []string
+}
+
+func (l *gormSQLLog) LogMode(logger.LogLevel) logger.Interface { return l }
+func (l *gormSQLLog) Info(context.Context, string, ...any)     {}
+func (l *gormSQLLog) Warn(context.Context, string, ...any)     {}
+func (l *gormSQLLog) Error(context.Context, string, ...any)    {}
+func (l *gormSQLLog) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
+	q, _ := fc()
+	l.mu.Lock()
+	l.stmt = append(l.stmt, q)
+	l.mu.Unlock()
+}
+
+// The setup Job runs AutoMigrate on every release. Once company_key and
+// search_tsv exist, a second run must not alter them (altering a STORED
+// generated column rewrites the table under an ACCESS EXCLUSIVE lock). Gorm's
+// unrelated per-run `attributes SET DEFAULT` is metadata-only and ignored.
+func TestAutoMigrateLeavesGeneratedColumnsAlone(t *testing.T) {
+	ctx := context.Background()
+	_, db, _ := relatedEnv(t, ctx) // ApplyGreenfieldSchema ran AutoMigrate once
+	rec := &gormSQLLog{}
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{Logger: rec})
 	require.NoError(t, err)
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id, name string
-		var key sql.NullString
-		require.NoError(t, rows.Scan(&id, &name, &key))
-		require.Equal(t, domain.EmployerKey(name), key.String, "%q", name)
-		require.Equal(t, domain.EmployerKey(name) != "", key.Valid, "%q: blank name is NULL", name)
+	require.NoError(t, g.AutoMigrate(&jobqueue.OpportunityRecord{}))
+	require.NoError(t, g.AutoMigrate(&jobqueue.OpportunityRecord{}))
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	for _, q := range rec.stmt {
+		head := strings.ToUpper(strings.TrimSpace(q))
+		if !strings.HasPrefix(head, "ALTER") && !strings.HasPrefix(head, "CREATE") && !strings.HasPrefix(head, "DROP") {
+			continue // catalog reads
+		}
+		if strings.Contains(q, "company_key") || strings.Contains(q, "search_tsv") || strings.Contains(q, "opportunities_company_idx") {
+			t.Errorf("a repeat AutoMigrate touched a generated column or its index: %s", q)
+		}
+		if strings.Contains(strings.ToUpper(q), "DROP ") {
+			t.Errorf("a repeat AutoMigrate dropped something: %s", q)
+		}
 	}
-	require.NoError(t, rows.Err())
 }
 
 // --- quality on real embeddings -------------------------------------------

@@ -77,7 +77,7 @@ type apiConfig struct {
 	// RelatedMinSimilarity is the cosine similarity (0..1) a listing needs to
 	// appear among a listing's similar ones: raise it to show fewer, closer
 	// matches. Calibrated on the fixture catalogue (see related_test).
-	RelatedMinSimilarity float64 `env:"RELATED_MIN_SIMILARITY" envDefault:"0.62"`
+	RelatedMinSimilarity float64 `env:"RELATED_MIN_SIMILARITY" envDefault:"0.55"`
 
 	// HTTPTimeoutSec controls outbound HTTP timeout for the
 	// source-verifier (reachability + robots probes). Sane default of

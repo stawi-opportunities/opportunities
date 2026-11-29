@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -345,4 +347,14 @@ func wireKeys(m map[string]any) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// The floor that ships (config default) is the one the quality test and the
+// docs are calibrated on.
+func TestRelatedFloorDefaultsAgree(t *testing.T) {
+	f, ok := reflect.TypeOf(apiConfig{}).FieldByName("RelatedMinSimilarity")
+	require.True(t, ok)
+	def, err := strconv.ParseFloat(f.Tag.Get("envDefault"), 64)
+	require.NoError(t, err)
+	require.Equal(t, defaultRelatedMinSimilarity, def, "apiConfig envDefault vs defaultRelatedMinSimilarity")
 }
