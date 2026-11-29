@@ -39,6 +39,11 @@ const (
 // Message is one templated outbound notification — same fields profile uses
 // when building notificationv1.Notification for ContactVerificationQueue.
 type Message struct {
+	// ID optional notification id. Set it to a stable per-intent id (an
+	// outbox row id, an xid) so a repeated delivery of the same intent is
+	// stored once: service-notification uses it as the notification's key
+	// and skips a duplicate.
+	ID string
 	// Template is the service-notification template name/id.
 	Template string
 	// ProfileID is the recipient profile (ContactLink.ProfileId). Required.
@@ -96,6 +101,7 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 	}
 
 	n := &notificationv1.Notification{
+		Id:          msg.ID,
 		Recipient:   recipient,
 		Payload:     payload,
 		Language:    msg.Language,
@@ -113,13 +119,18 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		log.WithError(err).Error("notify: NotificationService.Send failed")
 		return err
 	}
-	if resp == nil {
-		log.Debug("notify: Send response nil (test/degraded)")
-		return nil
-	}
-	received := 0
+	items := 0
 	for resp.Receive() {
-		received++
+		for _, st := range resp.Msg().GetData() {
+			items++
+			if rejected(st) {
+				_ = resp.Close()
+				err := fmt.Errorf("notify: notification %s not queued (state %s, status %s)",
+					st.GetId(), st.GetState(), st.GetStatus())
+				log.WithError(err).Error("notify: NotificationService.Send rejected an item")
+				return err
+			}
+		}
 	}
 	// A server-streaming call reports the RPC outcome (e.g. Unauthenticated,
 	// PermissionDenied) only through Err once Receive returns false; checking
@@ -129,12 +140,22 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		log.WithError(rerr).Error("notify: NotificationService.Send rejected")
 		return rerr
 	}
+	// The send was accepted: a failing Close must not make the caller
+	// retry, which would deliver the message twice.
 	if closeErr := resp.Close(); closeErr != nil {
-		log.WithError(closeErr).Warn("notify: close Send stream")
-		return closeErr
+		log.WithError(closeErr).Warn("notify: close Send stream after an accepted send")
 	}
-	log.WithField("responses", received).Debug("notify: queued via service-notification")
+	if items == 0 {
+		log.Warn("notify: NotificationService.Send accepted the request but reported no item status")
+		return nil
+	}
+	log.WithField("items", items).Debug("notify: queued via service-notification")
 	return nil
+}
+
+// rejected reports whether service-notification did not take an item.
+func rejected(st *commonv1.StatusResponse) bool {
+	return st.GetStatus() == commonv1.STATUS_FAILED || st.GetState() == commonv1.STATE_DELETED
 }
 
 // ProfileID resolves the platform profile id for a candidate row.
