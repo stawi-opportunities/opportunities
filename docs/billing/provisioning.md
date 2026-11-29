@@ -38,7 +38,7 @@ direct MoMo rails. Subscription entitlement is flipped free→paid on
 ```yaml
 BILLING_SERVICE_URI: http://service-payment.finance.svc:80
 BILLING_WEBHOOK_SECRET: <vault>
-PUBLIC_SITE_URL: https://opportunities.stawi.org
+PUBLIC_SITE_URL: https://stawicv.com
 ```
 
 Flutterwave credentials live on `service-payment-flutterwave` (finance), not
