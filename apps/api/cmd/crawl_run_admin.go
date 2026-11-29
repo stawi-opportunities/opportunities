@@ -67,7 +67,7 @@ func (a *crawlRunAdmin) reset(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"reset": false, "reason": "no active run"})
 		return
 	}
-	if err := a.repo.Fail(r.Context(), run.ID, "operator_reset", "reset via admin", 0, 0, 0); err != nil {
+	if err := a.repo.ForceFail(r.Context(), run.ID, "operator_reset", "reset via admin"); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}

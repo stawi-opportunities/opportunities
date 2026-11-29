@@ -31,8 +31,8 @@ const CrawlStallThreshold = 3 * time.Hour
 // (satisfied by *repository.CrawlRunRepository).
 type ResumableRunStore interface {
 	FindResumable(ctx context.Context, limit int) ([]*domain.CrawlRun, error)
-	TouchLease(ctx context.Context, id string, leaseTTL time.Duration) error
-	Fail(ctx context.Context, id, code, message string, dFound, dEmitted, dRejected int) error
+	Reclaim(ctx context.Context, run *domain.CrawlRun, leaseTTL time.Duration) (bool, error)
+	FailLapsed(ctx context.Context, run *domain.CrawlRun, code, message string) (bool, error)
 }
 
 // CrawlRunWatchdogHandler returns POST /admin/crawl/runs/sweep: the
@@ -41,9 +41,11 @@ type ResumableRunStore interface {
 // backpressure-deferred continuation — and re-drives each by re-emitting a
 // (backpressure-gated) continuation request. The durable crawl_runs row is the
 // source of truth; NATS messages are only nudges, so even a dropped
-// continuation eventually converges. Runs past the stuck-attempt ceiling are
-// failed (freeing the source's single-flight slot) rather than re-driven
-// forever.
+// continuation eventually converges. A lapsed run's dead owner is released
+// (compare-and-swap on owner + expired lease) before the continuation is
+// emitted, so the live consumer that receives it can claim the run and resume
+// from its cursor. Runs past the stuck-attempt ceiling are failed (freeing the
+// source's single-flight slot) rather than re-driven forever.
 func CrawlRunWatchdogHandler(
 	svc *frame.Service, runs ResumableRunStore, admit Admitter, batch, stuckMaxAttempts, leaseTTLSec int,
 ) http.HandlerFunc {
@@ -74,9 +76,10 @@ func CrawlRunWatchdogHandler(
 			// Stuck backstop: a run that keeps lapsing without completing is
 			// failed so it stops holding the source's single-flight slot.
 			if stuckMaxAttempts > 0 && run.Attempt >= stuckMaxAttempts {
-				if e := runs.Fail(ctx, run.ID, "stuck", "exceeded max attempts without completing", 0, 0, 0); e != nil {
+				ok, e := runs.FailLapsed(ctx, run, "stuck", "exceeded max attempts without completing")
+				if e != nil {
 					log.WithError(e).WithField("run_id", run.ID).Warn("crawl-run-watchdog: fail stuck run failed")
-				} else {
+				} else if ok {
 					failed++
 				}
 				continue
@@ -88,10 +91,16 @@ func CrawlRunWatchdogHandler(
 					continue
 				}
 			}
-			// Debounce before emitting so the next sweep doesn't double-drive
-			// this run before its continuation is consumed.
-			if e := runs.TouchLease(ctx, run.ID, leaseTTL); e != nil {
-				log.WithError(e).WithField("run_id", run.ID).Warn("crawl-run-watchdog: touch lease failed")
+			// Release the dead owner and debounce before emitting, so the
+			// continuation's claim succeeds and the next sweep doesn't
+			// double-drive this run before it is consumed. A lost CAS means
+			// the owner renewed or a worker claimed it since the read.
+			ok, e := runs.Reclaim(ctx, run, leaseTTL)
+			if e != nil {
+				log.WithError(e).WithField("run_id", run.ID).Warn("crawl-run-watchdog: reclaim failed")
+				continue
+			}
+			if !ok {
 				continue
 			}
 			env := eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
