@@ -75,6 +75,7 @@ func main() {
 	store = store.WithReconcilePolicy(jobqueue.ReconcilePolicy{
 		Mode: reconcileMode, Grace: cfg.ReconcileGrace,
 		MaxFraction: cfg.ReconcileMaxFraction, MaxRows: cfg.ReconcileMaxRows,
+		MinRows: cfg.ReconcileMinRows, MissedPasses: cfg.ReconcileMissedPasses,
 	})
 	util.Log(ctx).WithField("reconcile_mode", string(reconcileMode)).Info("worker: source reconciliation policy")
 	processor := workersvc.NewPostgresProcessor(store, "",

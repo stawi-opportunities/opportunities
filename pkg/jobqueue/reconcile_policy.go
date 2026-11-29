@@ -42,11 +42,20 @@ type ReconcilePolicy struct {
 	// more than MaxRows of them, is parked instead of applied.
 	MaxFraction float64
 	MaxRows     int
+	// MinRows is the breaker's floor: the fraction only parks a reconcile
+	// that would hide at least this many listings, so a small source (hide
+	// 1 of 2) is reconciled instead of parked forever.
+	MinRows int
+	// MissedPasses: a listing is deactivated only when this many
+	// consecutive complete passes (this one included) did not observe it.
+	MissedPasses int
 }
 
-// DefaultReconcilePolicy: dry-run, 48h grace, at most 30% or 500 listings.
+// DefaultReconcilePolicy: dry-run; a listing must be missed by 2
+// consecutive complete passes and be unseen for 48h; the breaker parks a
+// reconcile hiding more than 500 listings, or at least 5 and over 30%.
 func DefaultReconcilePolicy() ReconcilePolicy {
-	return ReconcilePolicy{Mode: ReconcileDryRun, Grace: 48 * time.Hour, MaxFraction: 0.3, MaxRows: 500}
+	return ReconcilePolicy{Mode: ReconcileDryRun, Grace: 48 * time.Hour, MaxFraction: 0.3, MaxRows: 500, MinRows: 5, MissedPasses: 2}
 }
 
 // WithReconcilePolicy sets the reconcile policy. An unset mode is dry-run and
@@ -75,6 +84,12 @@ func (s *Store) reconcilePolicy() ReconcilePolicy {
 	}
 	if p.MaxRows <= 0 {
 		p.MaxRows = d.MaxRows
+	}
+	if p.MinRows <= 0 {
+		p.MinRows = d.MinRows
+	}
+	if p.MissedPasses <= 0 {
+		p.MissedPasses = d.MissedPasses
 	}
 	return p
 }

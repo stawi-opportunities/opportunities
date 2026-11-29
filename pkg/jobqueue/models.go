@@ -119,8 +119,13 @@ type CatalogCommandRecord struct {
 	CutoffAt *time.Time `gorm:"type:timestamptz"`
 	// RunID and JobsEmitted (reconcile_source): the crawl run whose pass
 	// completed, and how many listings it emitted.
-	RunID          string     `gorm:"type:varchar(20);not null;default:''"`
-	JobsEmitted    int        `gorm:"not null;default:0"`
+	RunID       string `gorm:"type:varchar(20);not null;default:''"`
+	JobsEmitted int    `gorm:"not null;default:0"`
+	// Force bypasses the reconcile blast-radius breaker (ForceReconcile).
+	Force bool `gorm:"not null;default:false"`
+	// Outcome is what processing did (applied, dry_run, parked, aborted,
+	// superseded); the missed-passes rule counts completed passes by it.
+	Outcome        string     `gorm:"type:varchar(16);not null;default:''"`
 	Followup       bool       `gorm:"not null;default:false"`
 	Status         string     `gorm:"type:varchar(16);not null;default:pending;index:idx_catalog_commands_claimable,priority:1;check:catalog_commands_status_valid,status IN ('pending','processing','done','superseded','dead')"`
 	Attempt        int        `gorm:"not null;default:0"`

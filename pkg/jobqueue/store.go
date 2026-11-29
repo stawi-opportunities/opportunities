@@ -376,21 +376,25 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 // (moderation) keep that reason.
 func (s *Store) ReconcileSource(ctx context.Context, sourceID string, crawlStartedAt, staleBefore time.Time) error {
 	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(`UPDATE opportunity_sources SET active=false, inactive_after=?
-			WHERE source_id=? AND active AND last_seen_at < ?`, crawlStartedAt, sourceID, staleBefore).Error; err != nil {
-			return fmt.Errorf("deactivate unseen lineage: %w", err)
-		}
-		if err := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
-			WHERE o.hidden = false
-			AND EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=?)
-			AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`,
-			reconcileHiddenReason, sourceID).Error; err != nil {
-			return fmt.Errorf("hide unobserved listings: %w", err)
-		}
-		return nil
+		return reconcileWrites(tx, sourceID, crawlStartedAt, staleBefore)
 	})
 	if err != nil {
 		return fmt.Errorf("reconcile source %s: %w", sourceID, err)
+	}
+	return nil
+}
+
+func reconcileWrites(tx *gorm.DB, sourceID string, crawlStartedAt, staleBefore time.Time) error {
+	if err := tx.Exec(`UPDATE opportunity_sources SET active=false, inactive_after=?
+		WHERE source_id=? AND active AND last_seen_at < ?`, crawlStartedAt, sourceID, staleBefore).Error; err != nil {
+		return fmt.Errorf("deactivate unseen lineage: %w", err)
+	}
+	if err := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
+		WHERE o.hidden = false
+		AND EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=?)
+		AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`,
+		reconcileHiddenReason, sourceID).Error; err != nil {
+		return fmt.Errorf("hide unobserved listings: %w", err)
 	}
 	return nil
 }

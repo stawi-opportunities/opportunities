@@ -35,6 +35,12 @@ type Config struct {
 	// (catalog_commands status dead, alerted) instead of applied.
 	ReconcileMaxFraction float64 `env:"RECONCILE_MAX_FRACTION" envDefault:"0.3"`
 	ReconcileMaxRows     int     `env:"RECONCILE_MAX_ROWS" envDefault:"500"`
+	// ReconcileMinRows is the breaker's floor: the fraction only parks a
+	// reconcile that would hide at least this many listings.
+	ReconcileMinRows int `env:"RECONCILE_MIN_ROWS" envDefault:"5"`
+	// ReconcileMissedPasses: a listing is deactivated only after this many
+	// consecutive complete passes of its source missed it.
+	ReconcileMissedPasses int `env:"RECONCILE_MISSED_PASSES" envDefault:"2"`
 
 	// Embeddings — optional. Dimensions must match opportunities.embedding
 	// vector(1024). Live path: Complete → Frame Queue (WorkerEmbedQueueURL)

@@ -88,6 +88,21 @@ func (d *dualDB) commandError(t *testing.T) string {
 	return *msg
 }
 
+// previousPass records an earlier complete pass of s1 that started at cutoff
+// (its reconcile command already processed).
+func (d *dualDB) previousPass(t *testing.T, cutoff time.Time) {
+	t.Helper()
+	require.NoError(t, d.crawl.Exec(`INSERT INTO catalog_commands (id, kind, source_id, cutoff_at, status, outcome, created_at)
+		VALUES (?, 'reconcile_source', 's1', ?, 'done', 'dry_run', ?)`, "prev"+cutoff.Format("150405.000000"), cutoff, cutoff).Error)
+}
+
+func (d *dualDB) statusOf(t *testing.T, id string) string {
+	t.Helper()
+	var st string
+	require.NoError(t, d.crawl.Raw(`SELECT status FROM catalog_commands WHERE id = ?`, id).Scan(&st).Error)
+	return st
+}
+
 // fleet seeds `n` listings of source s1 observed at seenAt by run "r0".
 func (d *dualDB) fleet(t *testing.T, n int, seenAt time.Time) {
 	t.Helper()
@@ -110,6 +125,9 @@ func TestReconcileSource_Enforce_DeactivatesListingsGoneLongerThanGrace(t *testi
 	d.ingest(t, "r0", "gone-long", "hk-gone-long", "c-gone-long", long) // missed for 3 days
 	d.ingest(t, "r0", "gone-recent", "hk-gone-recent", "c-gone-recent", recent)
 	d.ingest(t, "r0", "live-a", "hk-live", "c-live", long)
+	// The previous complete pass started 60h ago: gone-long was missed by it
+	// and by this one; gone-recent was seen after it (missed once).
+	d.previousPass(t, time.Now().UTC().Add(-60*time.Hour))
 
 	runStartedAt := time.Now().UTC()
 	time.Sleep(10 * time.Millisecond)
@@ -119,10 +137,10 @@ func TestReconcileSource_Enforce_DeactivatesListingsGoneLongerThanGrace(t *testi
 	require.Equal(t, jobqueue.CommandApplied, d.runNextCommand(t))
 
 	h, reason := d.hidden(t, "c-gone-long")
-	require.True(t, h, "unseen for longer than the grace period: hidden")
+	require.True(t, h, "missed two consecutive complete passes and older than the grace period: hidden")
 	require.Equal(t, "not observed in latest full crawl", reason)
 	h, _ = d.hidden(t, "c-gone-recent")
-	require.False(t, h, "missed once, within the grace period: still visible")
+	require.False(t, h, "missed once: still visible")
 	h, _ = d.hidden(t, "c-live")
 	require.False(t, h, "observed by the crawl: visible")
 	require.False(t, d.crawl.Migrator().HasTable("opportunities"), "the crawl DB never received catalog tables")
@@ -139,6 +157,7 @@ func TestReconcileSource_DefaultDryRunChangesNothing(t *testing.T) {
 	d := newDualDB(t)
 	d.addSource(t, "s1", domain.SourceActive)
 	d.fleet(t, 5, time.Now().UTC().Add(-30*24*time.Hour))
+	d.previousPass(t, time.Now().UTC().Add(-time.Hour))
 	runStartedAt := time.Now().UTC()
 	for i := 1; i < 5; i++ { // the crawl re-observes all but c-0
 		d.ingest(t, "r1", fmt.Sprintf("new-%d", i), fmt.Sprintf("hk-%d", i), fmt.Sprintf("c-%d", i), time.Now().UTC())
@@ -174,6 +193,7 @@ func TestReconcileSource_BreakerParksAMassDeactivation(t *testing.T) {
 			d.addSource(t, "s1", domain.SourceActive)
 			d.enforce(tc.policy)
 			d.fleet(t, tc.active, time.Now().UTC().Add(-30*24*time.Hour))
+			d.previousPass(t, time.Now().UTC().Add(-time.Hour))
 
 			// The crawl "completed" but only saw one listing.
 			runStartedAt := time.Now().UTC()
@@ -249,6 +269,7 @@ func TestCatalogHides_KeepAModerationHiddenReason(t *testing.T) {
 	d.ingest(t, "r0", "a", "hk-1", "c-mod", time.Now().UTC().Add(-time.Hour))
 	d.ingest(t, "r0", "b", "hk-2", "c-live", time.Now().UTC().Add(-time.Hour))
 	require.NoError(t, d.product.Exec(`UPDATE opportunities SET hidden=true, hidden_reason='moderation: scam' WHERE canonical_id='c-mod'`).Error)
+	d.previousPass(t, time.Now().UTC().Add(-time.Minute))
 
 	runStartedAt := time.Now().UTC()
 	d.ingest(t, "r1", "b2", "hk-2", "c-live", time.Now().UTC())
@@ -263,4 +284,107 @@ func TestCatalogHides_KeepAModerationHiddenReason(t *testing.T) {
 	h, reason := d.hidden(t, "c-live")
 	require.True(t, h)
 	require.Equal(t, "source stopped", reason)
+}
+
+// M5: the first complete pass of a source deactivates nothing: a listing must
+// be missed by two consecutive complete passes (and be older than the grace
+// period), however long ago it was last seen.
+func TestReconcileSource_FirstCompletePassDeactivatesNothing(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.enforce(jobqueue.ReconcilePolicy{MaxFraction: 1, MaxRows: 100})
+	d.ingest(t, "r0", "gone", "hk-gone", "c-gone", time.Now().UTC().Add(-90*24*time.Hour))
+	runStartedAt := time.Now().UTC()
+	d.ingest(t, "r1", "live", "hk-live", "c-live", time.Now().UTC())
+	d.requestReconcile(t, "r1", runStartedAt, 1, 1)
+	require.Equal(t, jobqueue.CommandApplied, d.runNextCommand(t))
+	h, _ := d.hidden(t, "c-gone")
+	require.False(t, h, "one complete pass is not two consecutive misses")
+
+	// The next complete pass also misses it: now it goes.
+	time.Sleep(10 * time.Millisecond)
+	next := time.Now().UTC()
+	d.ingest(t, "r2", "live-2", "hk-live", "c-live", time.Now().UTC())
+	d.requestReconcile(t, "r2", next, 1, 1)
+	require.Equal(t, jobqueue.CommandApplied, d.runNextCommand(t))
+	h, _ = d.hidden(t, "c-gone")
+	require.True(t, h)
+}
+
+// M4: the breaker has an absolute floor, so a small source (hide 1 of 2)
+// is reconciled instead of parked forever.
+func TestReconcileSource_BreakerFloorLetsSmallSourcesReconcile(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.enforce(jobqueue.ReconcilePolicy{MaxFraction: 0.3, MaxRows: 500, MinRows: 5})
+	d.fleet(t, 2, time.Now().UTC().Add(-30*24*time.Hour))
+	d.previousPass(t, time.Now().UTC().Add(-time.Hour))
+	runStartedAt := time.Now().UTC()
+	d.ingest(t, "r1", "seen", "hk-0", "c-0", time.Now().UTC())
+	d.requestReconcile(t, "r1", runStartedAt, 1, 1)
+
+	require.Equal(t, jobqueue.CommandApplied, d.runNextCommand(t), "1 of 2 is below the floor")
+	h, _ := d.hidden(t, "c-1")
+	require.True(t, h)
+}
+
+// M4: in dry-run, a reconcile that would park is recorded done with a note,
+// not dead, so dry-run does not flood the dead-command alert.
+func TestReconcileSource_DryRunRecordsWouldParkAsDone(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.store.WithReconcilePolicy(jobqueue.ReconcilePolicy{MaxFraction: 0.3, MaxRows: 500})
+	d.fleet(t, 10, time.Now().UTC().Add(-30*24*time.Hour))
+	d.previousPass(t, time.Now().UTC().Add(-time.Hour))
+	runStartedAt := time.Now().UTC()
+	d.ingest(t, "r1", "seen", "hk-0", "c-0", time.Now().UTC())
+	d.requestReconcile(t, "r1", runStartedAt, 1, 1)
+
+	require.Equal(t, jobqueue.CommandDryRun, d.runNextCommand(t))
+	require.Equal(t, "done", d.commandStatus(t))
+	require.Contains(t, d.commandError(t), "dry-run: would park: would deactivate 9 of 10")
+	dead, _, err := d.store.CommandBacklog(d.ctx, time.Hour)
+	require.NoError(t, err)
+	require.Zero(t, dead)
+}
+
+// M4: an operator can force a parked reconcile through (the initial
+// backlog clean-up); only one parked reconcile is kept per source.
+func TestReconcileSource_ForceOverrideAndParkedDedupe(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.enforce(jobqueue.ReconcilePolicy{MaxFraction: 0.3, MaxRows: 500})
+	d.fleet(t, 10, time.Now().UTC().Add(-30*24*time.Hour))
+	d.previousPass(t, time.Now().UTC().Add(-time.Hour))
+
+	park := func(run string) string {
+		t.Helper()
+		started := time.Now().UTC()
+		d.ingest(t, run, "seen-"+run, "hk-0", "c-0", time.Now().UTC())
+		d.requestReconcile(t, run, started, 1, 1)
+		cmd, err := d.store.ClaimCatalogCommand(d.ctx, "w1", time.Minute)
+		require.NoError(t, err)
+		out, err := d.store.RunCatalogCommand(d.ctx, *cmd)
+		require.NoError(t, err)
+		require.Equal(t, jobqueue.CommandParked, out)
+		return cmd.ID
+	}
+	first := park("r1")
+	time.Sleep(10 * time.Millisecond)
+	second := park("r2")
+	require.Equal(t, "superseded", d.statusOf(t, first), "an older parked reconcile of the source is superseded")
+	require.Equal(t, "dead", d.statusOf(t, second))
+	dead, _, err := d.store.CommandBacklog(d.ctx, time.Hour)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, dead, "one parked reconcile per source")
+
+	// The operator reviews the crawl and forces it through.
+	require.NoError(t, d.store.ForceReconcile(d.ctx, second))
+	require.Equal(t, jobqueue.CommandApplied, d.runNextCommand(t))
+	for i := 1; i < 10; i++ {
+		h, _ := d.hidden(t, fmt.Sprintf("c-%d", i))
+		require.True(t, h)
+	}
+	h, _ := d.hidden(t, "c-0")
+	require.False(t, h)
 }

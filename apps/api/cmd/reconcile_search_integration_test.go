@@ -28,7 +28,7 @@ func TestSearch_ExcludesListingsDeactivatedByReconcile(t *testing.T) {
 	require.NoError(t, err)
 	dbFn := func(context.Context, bool) *gorm.DB { return g }
 	store := jobqueue.New(dbFn).WithReconcilePolicy(jobqueue.ReconcilePolicy{
-		Mode: jobqueue.ReconcileEnforce, MaxFraction: 1, MaxRows: 100,
+		Mode: jobqueue.ReconcileEnforce, MaxFraction: 1, MaxRows: 100, MissedPasses: 1,
 	})
 
 	ingest := func(external, hardKey, canonical, title string, deadline *time.Time) {
