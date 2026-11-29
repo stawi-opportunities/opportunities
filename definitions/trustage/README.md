@@ -24,7 +24,7 @@ Match digest cron is **hourly** so `DIGEST_TIMEZONE` **twice_daily** windows
 (local hours `[8,10)` and `[17,19)`) work for all zones; the matching service
 filters recipients server-side. Each user's `last_digest_at` bounds how often
 they are emailed — at least 20h apart for daily, 6.5 days for weekly, 6h for
-twice_daily — so the hourly fires and step retries never send a repeat. A narrower cron (e.g. `30 8,17 * * *` UTC-only)
+twice_daily — and the send is claimed (last_digest_at stamped) before it goes out, so the hourly fires, overlapping runs and step retries never send a repeat. The unpaid jobs digest uses the same gate. A narrower cron (e.g. `30 8,17 * * *` UTC-only)
 misses evening windows when user TZ ≠ UTC.
 
 **Wall-clock schedule** — edit each definition’s `schedules[].cron_expr` and

@@ -48,9 +48,32 @@ type CandidateIndexReader interface {
 	Get(ctx context.Context, candidateID string) (*matching.CandidateIndex, error)
 }
 
-// DigestTouch records last_digest_at after a successful emit. Optional.
-type DigestTouch interface {
-	TouchLastDigestAt(ctx context.Context, candidateID string, at time.Time) error
+// DigestClaimer is the send gate both digests share: ClaimDigest stamps
+// last_digest_at before the email goes out, only when the previous digest
+// is at least minGap old, so an interrupted, retried or overlapping run
+// never sends twice. ReleaseDigest undoes a claim whose send failed.
+// *repository.CandidateRepository implements it.
+type DigestClaimer interface {
+	ClaimDigest(ctx context.Context, candidateID string, at time.Time, minGap time.Duration) (prev *time.Time, claimed bool, err error)
+	ReleaseDigest(ctx context.Context, candidateID string, at time.Time, prev *time.Time) error
+}
+
+// claimDigest takes the send gate for id; with no claimer every send is
+// allowed (tests and degraded wiring). release undoes the claim.
+func claimDigest(ctx context.Context, c DigestClaimer, id, emailDigest string, at time.Time) (ok bool, release func(), err error) {
+	if c == nil {
+		return true, func() {}, nil
+	}
+	prev, claimed, err := c.ClaimDigest(ctx, id, at, matching.MinDigestGap(emailDigest))
+	if err != nil || !claimed {
+		return false, func() {}, err
+	}
+	return true, func() {
+		if rErr := c.ReleaseDigest(ctx, id, at, prev); rErr != nil {
+			util.Log(ctx).WithError(rErr).WithField("candidate_id", id).
+				Error("digest: release claim failed; this digest is skipped until the gap passes")
+		}
+	}, nil
 }
 
 // DigestMatchSource lists top unseen matches and records notification receipts.
@@ -91,9 +114,9 @@ type MatchesWeeklyDigestDeps struct {
 	WeeklyWeekday time.Weekday
 	// Location is the timezone for weekly weekday evaluation. Default UTC.
 	Location *time.Location
-	// Toucher stamps last_digest_at after each send; ShouldSendDigest reads
-	// it back, so a retried or overlapping run does not send twice.
-	Toucher DigestTouch
+	// Claimer stamps last_digest_at before each send (see DigestClaimer);
+	// ShouldSendDigest also reads it back to skip early.
+	Claimer DigestClaimer
 	// NotificationCli is the platform notification service client.
 	NotificationCli notificationv1connect.NotificationServiceClient
 	Templates       notify.Templates
@@ -338,8 +361,20 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		})
 	}
 
+	// Claim the send before it happens: a run cut short after the send
+	// cannot leave the gate open for the next hourly fire.
+	ok, release, cErr := claimDigest(ctx, deps.Claimer, m.ID, m.EmailDigest, now)
+	if cErr != nil {
+		log.WithError(cErr).WithField("candidate_id", m.ID).Warn("matches-digest: claim failed")
+		resp.Failed++
+		return
+	}
+	if !ok {
+		resp.Skipped++ // another run sent or claimed it within the gap
+		return
+	}
+
 	// Primary delivery: NotificationService.Send (profile-style).
-	sentOK := false
 	if deps.NotificationCli != nil {
 		profileID := m.ID
 		if deps.ProfileID != nil {
@@ -371,10 +406,10 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		if sendErr != nil {
 			log.WithError(sendErr).WithField("candidate_id", m.ID).
 				Warn("matches-digest: notify send failed")
+			release()
 			resp.Failed++
 			return
 		}
-		sentOK = true
 		if unseen != nil {
 			if rErr := unseen.InsertNotificationReceipts(ctx, key, "email", top); rErr != nil {
 				log.WithError(rErr).WithField("candidate_id", m.ID).
@@ -399,14 +434,6 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		if emitErr := deps.Svc.EventsManager().Emit(ctx, eventsv1.TopicCandidateMatchesReady, env); emitErr != nil {
 			log.WithError(emitErr).WithField("candidate_id", m.ID).
 				Debug("matches-digest: domain event emit failed")
-		}
-	}
-	if deps.Toucher != nil && (sentOK || deps.NotificationCli == nil) {
-		if tErr := deps.Toucher.TouchLastDigestAt(ctx, m.ID, now); tErr != nil {
-			// The email went out but the gate was not stamped: the
-			// next hourly run would send this user another digest.
-			log.WithError(tErr).WithField("candidate_id", m.ID).
-				Error("matches-digest: touch last_digest_at failed; user may get a repeat digest")
 		}
 	}
 	resp.Matched++

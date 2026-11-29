@@ -237,11 +237,45 @@ func (r *CandidateRepository) UpdateNotificationPrefs(ctx context.Context, candi
 		}).Error
 }
 
-// TouchLastDigestAt records when a summary digest was successfully emitted.
-func (r *CandidateRepository) TouchLastDigestAt(ctx context.Context, candidateID string, at time.Time) error {
-	return r.db(ctx, false).Model(&domain.CandidateProfile{}).
-		Where("id = ?", candidateID).
-		Update("last_digest_at", at).Error
+// ClaimDigest atomically takes the right to send candidateID a digest at
+// `at`: it stamps last_digest_at = at only when the previous digest is at
+// least minGap old (or none was sent), and returns that previous value for
+// ReleaseDigest. claimed=false means another run already sent or claimed
+// one within the gap. Claiming before sending means an interrupted or
+// retried run never sends twice; a failed send is released.
+func (r *CandidateRepository) ClaimDigest(ctx context.Context, candidateID string, at time.Time, minGap time.Duration) (prev *time.Time, claimed bool, err error) {
+	var rows []struct {
+		Prev *time.Time `gorm:"column:prev"`
+	}
+	err = r.db(ctx, false).Raw(`
+UPDATE candidate_profiles cp
+   SET last_digest_at = ?
+  FROM (SELECT id, last_digest_at AS prev FROM candidate_profiles WHERE id = ? FOR UPDATE) old
+ WHERE cp.id = old.id
+   AND (old.prev IS NULL OR old.prev <= ?)
+RETURNING old.prev AS prev`, dbTime(at), candidateID, dbTime(at).Add(-minGap)).Scan(&rows).Error
+	if err != nil {
+		return nil, false, fmt.Errorf("repository: claim digest %s: %w", candidateID, err)
+	}
+	if len(rows) == 0 {
+		return nil, false, nil
+	}
+	return rows[0].Prev, true, nil
+}
+
+// dbTime is t as PostgreSQL stores a timestamptz (microseconds), so a
+// value written and later matched with = compares equal.
+func dbTime(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
+
+// ReleaseDigest undoes a ClaimDigest whose send failed, restoring the
+// previous last_digest_at, unless a later claim has replaced it.
+func (r *CandidateRepository) ReleaseDigest(ctx context.Context, candidateID string, at time.Time, prev *time.Time) error {
+	if err := r.db(ctx, false).Model(&domain.CandidateProfile{}).
+		Where("id = ? AND last_digest_at = ?", candidateID, dbTime(at)).
+		Update("last_digest_at", prev).Error; err != nil {
+		return fmt.Errorf("repository: release digest %s: %w", candidateID, err)
+	}
+	return nil
 }
 
 // ListAll returns all candidate profiles with pagination.

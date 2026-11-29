@@ -1023,6 +1023,7 @@ func main() {
 		httpmw.RequireAdmin(adminAuth, adminv1.WeeklyJobsDigestHandler(adminv1.WeeklyJobsDigestDeps{
 			Svc:             svc,
 			Lister:          unpaidLister,
+			Claimer:         candidateRepo,
 			Jobs:            newJobsLister,
 			Stats:           weeklyStats,
 			PlansURL:        cfg.PlansURL,
@@ -1063,7 +1064,7 @@ func main() {
 					DefaultCadence:  cfg.DigestDefaultCadence,
 					WeeklyWeekday:   digestWeekday,
 					Location:        digestLoc,
-					Toucher:         candidateRepo,
+					Claimer:         candidateRepo,
 					NotificationCli: notificationCli,
 					Templates:       notifyTemplates,
 					ProfileID:       profileIDForCandidate,

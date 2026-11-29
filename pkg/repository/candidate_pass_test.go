@@ -406,3 +406,57 @@ func TestActivateSubscription_NullSubscriptionID(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 }
+
+// ClaimDigest stamps last_digest_at before the send, once per gap, even for
+// concurrent runs; ReleaseDigest restores the previous value after a failed
+// send unless a later claim replaced it.
+func TestClaimDigest_OncePerGapAndRelease(t *testing.T) {
+	e := newPassEnv(t)
+	c := e.seed("prof_digest")
+	at := time.Now().UTC().Add(123 * time.Nanosecond) // sub-microsecond on purpose
+
+	var wins int
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, ok, err := e.repo.ClaimDigest(e.ctx, c.ID, at, 20*time.Hour)
+			if err == nil && ok {
+				mu.Lock()
+				wins++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, 1, wins, "one claim per gap across concurrent runs")
+	require.NotNil(t, e.row(c.ID).LastDigestAt)
+
+	_, ok, err := e.repo.ClaimDigest(e.ctx, c.ID, at.Add(time.Hour), 20*time.Hour)
+	require.NoError(t, err)
+	require.False(t, ok, "within the gap")
+
+	later := at.Add(21 * time.Hour)
+	prev, ok, err := e.repo.ClaimDigest(e.ctx, c.ID, later, 20*time.Hour)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NotNil(t, prev)
+	require.WithinDuration(t, at, *prev, time.Microsecond)
+
+	// The send failed: release restores the previous stamp.
+	require.NoError(t, e.repo.ReleaseDigest(e.ctx, c.ID, later, prev))
+	require.WithinDuration(t, at, *e.row(c.ID).LastDigestAt, time.Microsecond)
+
+	// A stale release (a newer claim replaced it) changes nothing.
+	_, ok, err = e.repo.ClaimDigest(e.ctx, c.ID, later, 20*time.Hour)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, e.repo.ReleaseDigest(e.ctx, c.ID, at, nil))
+	require.WithinDuration(t, later, *e.row(c.ID).LastDigestAt, time.Microsecond)
+
+	_, ok, err = e.repo.ClaimDigest(e.ctx, "missing", at, time.Hour)
+	require.NoError(t, err)
+	require.False(t, ok)
+}

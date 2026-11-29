@@ -34,6 +34,8 @@ type UnpaidCandidate struct {
 	EmailDigest   string
 	WeeklySummary bool
 	CommEmail     bool
+	// LastDigestAt is candidate_profiles.last_digest_at (nil: never sent).
+	LastDigestAt *time.Time
 }
 
 // UnpaidCandidateLister enumerates the candidates targeted by the
@@ -82,6 +84,9 @@ type WeeklyJobsDigestDeps struct {
 	Templates       notify.Templates
 	ProfileID       func(ctx context.Context, candidateID string) string
 	PublicSiteURL   string
+	// Claimer stamps last_digest_at before each send, the same gate as the
+	// matches digest, so a retried or interrupted run never sends twice.
+	Claimer DigestClaimer
 }
 
 type weeklyJobsDigestResponse struct {
@@ -169,6 +174,7 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 				EmailDigest:   c.EmailDigest,
 				WeeklySummary: c.WeeklySummary,
 				CommEmail:     c.CommEmail,
+				LastSentAt:    c.LastDigestAt,
 			}
 			// Unset WeeklySummary on zero-value older rows: default true via GORM.
 			// For rows where WeeklySummary is false zero because not selected,
@@ -201,42 +207,11 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 				Stats:       stats,
 				PlansURL:    plansURL,
 			}
-			// Primary: NotificationService.Send (profile-style template + payload).
-			if deps.NotificationCli != nil {
-				profileID := c.ID
-				if deps.ProfileID != nil {
-					profileID = deps.ProfileID(ctx, c.ID)
-				}
-				jobVars := make([]any, 0, len(jobs))
-				for _, j := range jobs {
-					jobVars = append(jobVars, map[string]any{
-						"canonical_id": j.CanonicalID,
-						"title":        j.Title,
-						"company":      j.Company,
-						"apply_url":    j.ApplyURL,
-						"slug":         j.Slug,
-					})
-				}
-				site := strings.TrimRight(deps.PublicSiteURL, "/")
-				plans := plansURL
-				if plans == "" && site != "" {
-					plans = site + "/pricing/"
-				}
-				_ = notify.Send(ctx, deps.NotificationCli, notify.Message{
-					Template:  deps.Templates.WeeklyJobs(),
-					ProfileID: profileID,
-					Language:  c.Locale,
-					Variables: map[string]any{
-						"candidate_id": c.ID,
-						"country":      c.Country,
-						"jobs":         jobVars,
-						"plans_url":    plans,
-						"count":        float64(len(jobVars)),
-					},
-				})
-			} else {
+			if deps.NotificationCli == nil {
 				log.WithField("candidate_id", c.ID).
 					Warn("weekly-jobs-digest: notification client nil — not queued")
+			} else if !sendWeeklyJobs(ctx, deps, c, jobs, plansURL, now, &resp) {
+				continue
 			}
 			// Domain event for bus/analytics.
 			if deps.Svc != nil {
@@ -251,6 +226,62 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}
+}
+
+// sendWeeklyJobs claims the digest gate, sends the email and releases the
+// claim when the send fails. It reports whether the digest went out; when
+// not, it has counted the candidate as skipped or failed.
+func sendWeeklyJobs(ctx context.Context, deps WeeklyJobsDigestDeps, c UnpaidCandidate, jobs []eventsv1.DigestJob,
+	plansURL string, now time.Time, resp *weeklyJobsDigestResponse) bool {
+	log := util.Log(ctx)
+	ok, release, cErr := claimDigest(ctx, deps.Claimer, c.ID, c.EmailDigest, now)
+	if cErr != nil {
+		log.WithError(cErr).WithField("candidate_id", c.ID).Warn("weekly-jobs-digest: claim failed")
+		resp.Failed++
+		return false
+	}
+	if !ok {
+		resp.Skipped++ // sent or claimed by another run within the gap
+		return false
+	}
+	profileID := c.ID
+	if deps.ProfileID != nil {
+		profileID = deps.ProfileID(ctx, c.ID)
+	}
+	jobVars := make([]any, 0, len(jobs))
+	for _, j := range jobs {
+		jobVars = append(jobVars, map[string]any{
+			"canonical_id": j.CanonicalID,
+			"title":        j.Title,
+			"company":      j.Company,
+			"apply_url":    j.ApplyURL,
+			"slug":         j.Slug,
+		})
+	}
+	site := strings.TrimRight(deps.PublicSiteURL, "/")
+	plans := plansURL
+	if plans == "" && site != "" {
+		plans = site + "/pricing/"
+	}
+	if sendErr := notify.Send(ctx, deps.NotificationCli, notify.Message{
+		Template:  deps.Templates.WeeklyJobs(),
+		ProfileID: profileID,
+		Language:  c.Locale,
+		Variables: map[string]any{
+			"candidate_id": c.ID,
+			"country":      c.Country,
+			"jobs":         jobVars,
+			"plans_url":    plans,
+			"count":        float64(len(jobVars)),
+		},
+	}); sendErr != nil {
+		log.WithError(sendErr).WithField("candidate_id", c.ID).
+			Warn("weekly-jobs-digest: notify send failed")
+		release()
+		resp.Failed++
+		return false
+	}
+	return true
 }
 
 // ── Production adapters ─────────────────────────────────────────────
@@ -303,6 +334,7 @@ func (l *RepoUnpaidCandidateLister) ListUnpaid(ctx context.Context) ([]UnpaidCan
 			EmailDigest:   digest,
 			WeeklySummary: ws,
 			CommEmail:     ce,
+			LastDigestAt:  r.LastDigestAt,
 		})
 	}
 	return out, nil

@@ -52,6 +52,12 @@ const (
 	MinGapWeekly     = 156 * time.Hour // 6.5 days
 )
 
+// MinDigestGap returns the minimum interval between two digests for an
+// email_digest value.
+func MinDigestGap(emailDigest string) time.Duration {
+	return minGap(NormalizeDigestCadence(emailDigest))
+}
+
 // minGap returns the minimum interval between digests at freq.
 func minGap(freq string) time.Duration {
 	switch freq {

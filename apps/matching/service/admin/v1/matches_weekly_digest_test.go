@@ -441,22 +441,45 @@ func TestMatchesDigestDoesNotResendReceipted(t *testing.T) {
 	}
 }
 
-type fakeToucher struct {
-	mu      sync.Mutex
-	touched map[string]time.Time
-	err     error
+// fakeClaimer mirrors CandidateRepository.ClaimDigest/ReleaseDigest.
+type fakeClaimer struct {
+	mu       sync.Mutex
+	touched  map[string]time.Time
+	released int
+	err      error
 }
 
-func (f *fakeToucher) TouchLastDigestAt(_ context.Context, id string, at time.Time) error {
+func (f *fakeClaimer) ClaimDigest(_ context.Context, id string, at time.Time, gap time.Duration) (*time.Time, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return f.err
+		return nil, false, f.err
 	}
 	if f.touched == nil {
 		f.touched = map[string]time.Time{}
 	}
+	var prev *time.Time
+	if last, ok := f.touched[id]; ok {
+		if at.Sub(last) < gap {
+			return nil, false, nil
+		}
+		prev = &last
+	}
 	f.touched[id] = at
+	return prev, true, nil
+}
+
+func (f *fakeClaimer) ReleaseDigest(_ context.Context, id string, at time.Time, prev *time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.released++
+	if f.touched[id].Equal(at) {
+		if prev == nil {
+			delete(f.touched, id)
+		} else {
+			f.touched[id] = *prev
+		}
+	}
 	return nil
 }
 
@@ -466,7 +489,7 @@ func (f *fakeToucher) TouchLastDigestAt(_ context.Context, id string, at time.Ti
 func TestMatchesDigest_UsesMatchKeyNotProductID(t *testing.T) {
 	_, svc := newAdminSvc(t)
 	unseen := &fakeUnseenSource{top: []matching.DigestMatch{{MatchID: "m1", OpportunityID: "o1", Score: 0.9, Title: "A"}}}
-	touch := &fakeToucher{}
+	touch := &fakeClaimer{}
 	m := entitled("xid_product_1")
 	m.MatchKey = "prof_1"
 	handler := MatchesWeeklyDigestHandler(MatchesWeeklyDigestDeps{
@@ -474,7 +497,7 @@ func TestMatchesDigest_UsesMatchKeyNotProductID(t *testing.T) {
 		Active:         &fakeActiveLister{members: []DigestAudienceMember{m}},
 		Index:          &fakeIndexReader{byID: map[string]*matching.CandidateIndex{"prof_1": embedIdx("prof_1")}},
 		Unseen:         unseen,
-		Toucher:        touch,
+		Claimer:        touch,
 		DefaultCadence: "weekly",
 		WeeklyWeekday:  time.Monday,
 		Location:       time.UTC,
@@ -489,7 +512,7 @@ func TestMatchesDigest_UsesMatchKeyNotProductID(t *testing.T) {
 		t.Fatalf("resp=%+v want matched=1 (index found under the match key)", resp)
 	}
 	if _, ok := touch.touched["xid_product_1"]; !ok {
-		t.Fatalf("last_digest_at stamped for %v, want the product id", touch.touched)
+		t.Fatalf("last_digest_at claimed for %v, want the product id", touch.touched)
 	}
 }
 
@@ -506,7 +529,7 @@ func TestMatchesDigest_HourlyFiresSendDailyOnce(t *testing.T) {
 	t.Cleanup(srv.Close)
 	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
 
-	touch := &fakeToucher{}
+	touch := &fakeClaimer{}
 	member := DigestAudienceMember{ID: "c1", MatchKey: "p1", EmailDigest: "daily", WeeklySummary: true, CommEmail: true}
 	lister := &fakeActiveLister{}
 	clock := time.Date(2026, 7, 14, 0, 30, 0, 0, time.UTC)
@@ -516,7 +539,7 @@ func TestMatchesDigest_HourlyFiresSendDailyOnce(t *testing.T) {
 		Index:  &fakeIndexReader{byID: map[string]*matching.CandidateIndex{"p1": embedIdx("p1")}},
 		// A fresh match each run, as the hourly MatchInvoke would find.
 		Unseen:          &fakeUnseenSource{top: []matching.DigestMatch{{MatchID: "m", OpportunityID: "o", Score: 0.9, Title: "A"}}},
-		Toucher:         touch,
+		Claimer:         touch,
 		NotificationCli: cli,
 		DefaultCadence:  "auto",
 		WeeklyWeekday:   time.Monday,
@@ -568,5 +591,67 @@ func TestMatchesDigest_PagesThroughWholeAudience(t *testing.T) {
 	}
 	if lister.pages != 4 {
 		t.Fatalf("pages read = %d, want 4 (3 full/partial + the empty one)", lister.pages)
+	}
+}
+
+// The gate is claimed before the send: a failed send releases it (the next
+// run retries), and a run that finds it already claimed sends nothing even
+// though its page still showed the old last_digest_at.
+func TestMatchesDigest_ClaimBeforeSend(t *testing.T) {
+	_, svc := newAdminSvc(t)
+	failing := &captureNotificationService{}
+	hServer := connect.NewServer()
+	notificationv1connect.RegisterNotificationServiceHandler(hServer, failing)
+	hMux := http.NewServeMux()
+	connecthttp.Mount(hMux, hServer)
+	srv := httptest.NewServer(hMux)
+	t.Cleanup(srv.Close)
+	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
+
+	claimer := &fakeClaimer{}
+	clock := time.Date(2026, 7, 14, 9, 0, 0, 0, time.UTC)
+	member := DigestAudienceMember{ID: "c1", MatchKey: "p1", EmailDigest: "daily", WeeklySummary: true, CommEmail: true}
+	deps := MatchesWeeklyDigestDeps{
+		Svc:             svc,
+		Active:          &fakeActiveLister{members: []DigestAudienceMember{member}},
+		Index:           &fakeIndexReader{byID: map[string]*matching.CandidateIndex{"p1": embedIdx("p1")}},
+		Unseen:          &fakeUnseenSource{top: []matching.DigestMatch{{MatchID: "m", OpportunityID: "o", Score: 0.9, Title: "A"}}},
+		Claimer:         claimer,
+		NotificationCli: cli,
+		DefaultCadence:  "auto",
+		Location:        time.UTC,
+		Now:             func() time.Time { return clock },
+	}
+	run := func() matchesWeeklyDigestResponse {
+		rec := httptest.NewRecorder()
+		MatchesWeeklyDigestHandler(deps)(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+		var resp matchesWeeklyDigestResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		return resp
+	}
+
+	// Two overlapping runs read the same page (no last_digest_at yet):
+	// only the first sends.
+	if r := run(); r.Matched != 1 {
+		t.Fatalf("first run = %+v", r)
+	}
+	if r := run(); r.Matched != 0 || r.Skipped != 1 {
+		t.Fatalf("second run = %+v, want skipped by the claim", r)
+	}
+	failing.mu.Lock()
+	sent := len(failing.got)
+	failing.mu.Unlock()
+	if sent != 1 {
+		t.Fatalf("sent %d digests, want 1", sent)
+	}
+
+	// A failed send releases the claim.
+	srv.Close()
+	clock = clock.Add(21 * time.Hour)
+	if r := run(); r.Failed != 1 {
+		t.Fatalf("run with notification down = %+v", r)
+	}
+	if claimer.released != 1 || !claimer.touched["c1"].Equal(time.Date(2026, 7, 14, 9, 0, 0, 0, time.UTC)) {
+		t.Fatalf("claim not released: released=%d touched=%v", claimer.released, claimer.touched)
 	}
 }
