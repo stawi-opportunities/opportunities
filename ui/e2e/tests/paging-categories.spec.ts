@@ -13,8 +13,9 @@ test.describe('list paging uses the API cursors as opaque tokens', () => {
 
     await page.getByRole('button', { name: 'Next →' }).first().click();
     await expect(page.getByText('Page 2 of 3').first()).toBeVisible();
+    // Wait for the new page's rows (reading them right after the click races).
+    await expect(titles).not.toHaveText(first);
     const second = await titles.allTextContents();
-    expect(second).not.toEqual(first);
     const url = new URL(page.url());
     expect(url.searchParams.get('page')).toBe('2');
     const cursor = url.searchParams.get('cursor')!;

@@ -8,6 +8,8 @@ import { defineConfig, devices } from '@playwright/test';
 // deployment.manifests-platform/tests/e2e; no browser download.
 const PORT = Number(process.env.E2E_PORT || 8788);
 const API_PORT = Number(process.env.FIXTURE_API_PORT || 8790);
+// wrangler's inspector defaults to 9229, which parallel checkouts also grab.
+const INSPECTOR_PORT = Number(process.env.E2E_INSPECTOR_PORT || PORT + 1000);
 export const BASE_URL = process.env.BASE_URL || `http://127.0.0.1:${PORT}`;
 const external = Boolean(process.env.BASE_URL);
 
@@ -51,7 +53,7 @@ export default defineConfig({
           reuseExistingServer: false,
         },
         {
-          command: `npx wrangler pages dev ../public --port ${PORT} --ip 127.0.0.1 --binding JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities --binding SITE_URL=https://opportunities.stawi.org --compatibility-date=2026-11-01`,
+          command: `npx wrangler pages dev ../public --port ${PORT} --inspector-port ${INSPECTOR_PORT} --ip 127.0.0.1 --binding JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities --binding SITE_URL=https://opportunities.stawi.org --compatibility-date=2026-11-01`,
           url: `${BASE_URL}/`,
           cwd: '.',
           env: { WRANGLER_SEND_METRICS: 'false' },

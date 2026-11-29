@@ -22,11 +22,16 @@
 
 # SPA fallbacks. Rewrite to the directory URL, not .../index.html: Pages
 # answers /x/index.html with a redirect to /x/, so an index.html target
-# 404s for nested paths (it did for /ats/* and /admin/*). Real files (assets,
-# /ats/auth/callback/) are served before these rules.
+# 404s for nested paths (it did for /ats/* and /admin/*). Pages applies these
+# rules BEFORE static files, so any real file under a splatted prefix needs
+# its own rule first (e2e static-files.spec.ts checks every one). Admin's
+# bundle lives under /admin-app/, outside /admin/*.
 
-# Employer ATS SPA (Vite build in static/ats).
+# Employer ATS SPA (Vite build in static/ats). Its real files must be named
+# ahead of the splat, or they are served as the HTML shell.
 /ats               /ats/              301
+/ats/assets/*      /ats/assets/:splat 200
+/ats/auth/callback/ /ats/auth/callback/ 200
 /ats/*             /ats/              200
 
 # Admin SPA (React Router, basename /admin): deep links must load the shell.

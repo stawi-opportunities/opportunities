@@ -73,9 +73,13 @@ title = "Stawi Jobs"
 [pagination]
   pagerSize = 20
 
+# No section RSS: /<section>/index.xml sat under the listing splats in
+# static/_redirects and was served as HTML. Home keeps its feed.
 [outputs]
   home = ["HTML", "RSS"]
-  section = ["HTML", "RSS"]
+  section = ["HTML"]
+  taxonomy = ["HTML"]
+  term = ["HTML"]
 
 [sitemap]
   changefreq = "daily"

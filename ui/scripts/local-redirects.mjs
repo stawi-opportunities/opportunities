@@ -25,7 +25,7 @@ const RULES = [
   { from: /^\/deals\/.+/, to: '/deal/', status: 200 },
   { from: /^\/funding\/$/, to: '/funding/', status: 200 },
   { from: /^\/funding\/.+/, to: '/funding-detail/', status: 200 },
-  { from: /^\/ats\/.+/, to: '/ats/', status: 200 },
+  { from: /^\/ats\/(?!assets\/|auth\/callback\/$).+/, to: '/ats/', status: 200 },
   { from: /^\/admin\/.+/, to: '/admin/', status: 200 },
   { from: /^\/categories\/$/, to: '/categories/', status: 200 },
   // Curated category pages (content/categories/*.md) keep their own page.
