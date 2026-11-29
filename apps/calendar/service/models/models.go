@@ -11,9 +11,11 @@ import (
 type Resource struct {
 	data.BaseModel `gorm:"embedded"`
 
-	Type         string `gorm:"type:varchar(80);not null;index" json:"type"`
-	SubjectKind  string `gorm:"type:varchar(80);not null;uniqueIndex:cal_res_subject,priority:1" json:"subject_kind"`
-	SubjectID    string `gorm:"type:varchar(160);not null;uniqueIndex:cal_res_subject,priority:2" json:"subject_id"`
+	Type        string `gorm:"type:varchar(80);not null;index" json:"type"`
+	SubjectKind string `gorm:"type:varchar(80);not null" json:"subject_kind"`
+	// SubjectID is unique per (tenant, partition, subject_kind): two
+	// employers may each have a resource for the same profile.
+	SubjectID    string `gorm:"type:varchar(160);not null;uniqueIndex:cal_res_tenant_subject,expression:tenant_id\\,partition_id\\,subject_kind\\,subject_id,where:deleted_at IS NULL" json:"subject_id"`
 	DisplayName  string `gorm:"type:text;not null;default:''" json:"display_name"`
 	Timezone     string `gorm:"type:varchar(80);not null;default:'UTC'" json:"timezone"`
 	Capacity     int    `gorm:"not null;default:1" json:"capacity"`
@@ -35,7 +37,7 @@ const (
 type Availability struct {
 	data.BaseModel `gorm:"embedded"`
 
-	ResourceID     string `gorm:"type:varchar(50);not null;uniqueIndex:cal_avail_res,priority:1" json:"resource_id"`
+	ResourceID     string `gorm:"type:varchar(50);not null;uniqueIndex:cal_avail_tenant_res,expression:tenant_id\\,partition_id\\,resource_id,where:deleted_at IS NULL" json:"resource_id"`
 	Timezone       string `gorm:"type:varchar(80);not null;default:'UTC'" json:"timezone"`
 	RulesJSON      string `gorm:"type:text;not null;default:'[]'" json:"rules_json"`
 	ExceptionsJSON string `gorm:"type:text;not null;default:'[]'" json:"exceptions_json"`
@@ -75,20 +77,22 @@ func (BusyBlock) TableName() string { return "cal_busy_blocks" }
 type Booking struct {
 	data.BaseModel `gorm:"embedded"`
 
-	Status             string     `gorm:"type:varchar(20);not null;default:'confirmed';index" json:"status"`
-	StartAt            time.Time  `gorm:"not null;index" json:"start_at"`
-	EndAt              time.Time  `gorm:"not null;index" json:"end_at"`
-	Source             string     `gorm:"type:varchar(80);not null;default:''" json:"source"`
-	SourceRef          string     `gorm:"type:varchar(160);not null;default:''" json:"source_ref"`
-	OrganizerProfileID string     `gorm:"type:varchar(80);not null;default:''" json:"organizer_profile_id"`
-	Title              string     `gorm:"type:text;not null;default:''" json:"title"`
-	Description        string     `gorm:"type:text;not null;default:''" json:"description"`
-	Location           string     `gorm:"type:text;not null;default:''" json:"location"`
-	IdempotencyKey     string     `gorm:"type:varchar(160);not null;default:'';index" json:"idempotency_key"`
-	ICSUID             string     `gorm:"type:varchar(120);not null;default:''" json:"ics_uid"`
-	HoldExpiresAt      *time.Time `json:"hold_expires_at,omitempty"`
-	MetadataJSON       string     `gorm:"type:text;not null;default:'{}'" json:"metadata_json"`
-	CancelReason       string     `gorm:"type:text;not null;default:''" json:"cancel_reason"`
+	Status             string    `gorm:"type:varchar(20);not null;default:'confirmed';index" json:"status"`
+	StartAt            time.Time `gorm:"not null;index" json:"start_at"`
+	EndAt              time.Time `gorm:"not null;index" json:"end_at"`
+	Source             string    `gorm:"type:varchar(80);not null;default:''" json:"source"`
+	SourceRef          string    `gorm:"type:varchar(160);not null;default:''" json:"source_ref"`
+	OrganizerProfileID string    `gorm:"type:varchar(80);not null;default:''" json:"organizer_profile_id"`
+	Title              string    `gorm:"type:text;not null;default:''" json:"title"`
+	Description        string    `gorm:"type:text;not null;default:''" json:"description"`
+	Location           string    `gorm:"type:text;not null;default:''" json:"location"`
+	// IdempotencyKey is unique per (tenant, partition) when set, so a
+	// retried CreateBooking can never insert a second booking.
+	IdempotencyKey string     `gorm:"type:varchar(160);not null;default:'';uniqueIndex:cal_booking_tenant_idem,expression:tenant_id\\,partition_id\\,idempotency_key,where:idempotency_key <> ''" json:"idempotency_key"`
+	ICSUID         string     `gorm:"type:varchar(120);not null;default:''" json:"ics_uid"`
+	HoldExpiresAt  *time.Time `json:"hold_expires_at,omitempty"`
+	MetadataJSON   string     `gorm:"type:text;not null;default:'{}'" json:"metadata_json"`
+	CancelReason   string     `gorm:"type:text;not null;default:''" json:"cancel_reason"`
 }
 
 func (Booking) TableName() string { return "cal_bookings" }

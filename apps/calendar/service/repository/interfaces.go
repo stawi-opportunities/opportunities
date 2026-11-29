@@ -13,7 +13,7 @@ type ResourceRepository interface {
 	datastore.BaseRepository[*models.Resource]
 	GetInPartition(ctx context.Context, tenantID, partitionID, id string) (*models.Resource, error)
 	GetBySubject(ctx context.Context, tenantID, partitionID, kind, subjectID string) (*models.Resource, error)
-	List(ctx context.Context, tenantID, partitionID, typ, subjectKind, subjectID string, limit int) ([]*models.Resource, error)
+	List(ctx context.Context, f ResourceFilter) ([]*models.Resource, error)
 }
 
 type AvailabilityRepository interface {
@@ -34,6 +34,15 @@ type BookingRepository interface {
 	GetInPartition(ctx context.Context, tenantID, partitionID, id string) (*models.Booking, error)
 	GetByIdempotency(ctx context.Context, tenantID, partitionID, key string) (*models.Booking, error)
 	ListOverlapping(ctx context.Context, tenantID, partitionID string, resourceIDs []string, from, to time.Time) ([]*models.Booking, error)
+	// Reserve inserts a booking with its lines atomically, serialised per
+	// resource, if it still fits; see bookingRepository.Reserve.
+	Reserve(ctx context.Context, req ReserveRequest) (*models.Booking, []*models.BookingLine, bool, error)
+	// ConfirmHold confirms a hold under the same locks as Reserve.
+	ConfirmHold(ctx context.Context, tenantID, partitionID string, b *models.Booking, resourceIDs []string,
+		fits func(busy map[string][]models.BusyInterval) bool) error
+	// BusyIntervals is busy time per resource (blocks + booked units).
+	BusyIntervals(ctx context.Context, tenantID, partitionID string, resourceIDs []string, from, to time.Time,
+		excludeBookingID string) (map[string][]models.BusyInterval, error)
 }
 
 type BookingLineRepository interface {

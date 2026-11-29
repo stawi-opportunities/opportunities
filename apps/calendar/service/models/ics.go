@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/icstext"
 )
 
 // BuildBookingICS returns a VCALENDAR for a confirmed booking.
@@ -23,10 +25,10 @@ func BuildBookingICS(b *Booking, resourceNames []string) string {
 	}
 	desc := b.Description
 	if len(resourceNames) > 0 {
-		desc += "\\nResources: " + strings.Join(resourceNames, ", ")
+		desc += "\nResources: " + strings.Join(resourceNames, ", ")
 	}
 	if b.Source != "" {
-		desc += "\\nSource: " + b.Source
+		desc += "\nSource: " + b.Source
 		if b.SourceRef != "" {
 			desc += " / " + b.SourceRef
 		}
@@ -54,13 +56,7 @@ func formatICSTime(t time.Time) string {
 	return t.UTC().Format("20060102T150405Z")
 }
 
-func escapeICS(s string) string {
-	s = strings.ReplaceAll(s, "\\", "\\\\")
-	s = strings.ReplaceAll(s, ";", "\\;")
-	s = strings.ReplaceAll(s, ",", "\\,")
-	s = strings.ReplaceAll(s, "\n", "\\n")
-	return s
-}
+func escapeICS(s string) string { return icstext.Escape(s) }
 
 // ExternalEvent is a provider-neutral export payload.
 type ExternalEvent struct {

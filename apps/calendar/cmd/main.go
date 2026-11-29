@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"net/http"
 	"os"
 	"time"
 
@@ -93,10 +92,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *calconfig.Config)
 	}
 	workMan := svc.WorkManager()
 
-	// Timed HTTP client for external calendar APIs (never http.DefaultClient long-lived).
+	// Frame's timed HTTP client for external calendar APIs.
 	httpClient := svc.HTTPClientManager().Client(ctx)
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		return nil, errors.New("calendar: Frame HTTP client unavailable")
 	}
 
 	providers := business.ProviderRegistry{}
@@ -164,8 +163,13 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *calconfig.Config)
 		enforcePerms = os.Getenv("CALENDAR_ENFORCE_PERMISSIONS") != "false" &&
 			os.Getenv("CALENDAR_ENFORCE_PERMISSIONS") != "0"
 		if enforcePerms && authz == nil {
-			log.Warn("calendar: authorizer nil — permissions disabled")
-			enforcePerms = false
+			// Never serve with Keto silently off: a missing authorizer is a
+			// configuration fault, not a reason to allow every call.
+			return nil, errors.New("calendar: Keto authorizer required when AUTH_REQUIRE_JWT=true " +
+				"(set CALENDAR_ENFORCE_PERMISSIONS=false only for a deliberate, temporary opt-out)")
+		}
+		if !enforcePerms {
+			log.Warn("calendar: CALENDAR_ENFORCE_PERMISSIONS=false — function permissions are NOT enforced")
 		}
 	}
 

@@ -12,6 +12,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
+	"github.com/stawi-opportunities/opportunities/pkg/pagetoken"
 )
 
 // Scope is tenant+partition+actor from JWT claims.
@@ -57,6 +58,9 @@ type Deps struct {
 	Providers       ProviderRegistry
 	SlotWindowDays  int
 }
+
+// MaxResourcesPerQuery bounds the resources of one slot or busy query.
+const MaxResourcesPerQuery = 20
 
 // Service is the calendar business layer.
 type Service struct {
@@ -165,12 +169,39 @@ func (s *Service) GetResource(ctx context.Context, id string) (*models.Resource,
 	return res, nil
 }
 
-func (s *Service) ListResources(ctx context.Context, typ, subjectKind, subjectID string, limit int) ([]*models.Resource, error) {
+// ListResourcesInput filters and pages ListResources.
+type ListResourcesInput struct {
+	Type, SubjectKind, SubjectID string
+	PageSize                     int32
+	PageToken                    string
+}
+
+// ListResources returns one page of the caller's resources, newest first,
+// and the token of the next page ("" on the last page).
+func (s *Service) ListResources(ctx context.Context, in ListResourcesInput) ([]*models.Resource, string, error) {
 	sc, err := ScopeFromContext(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return s.Resources.List(ctx, sc.TenantID, sc.PartitionID, typ, subjectKind, subjectID, limit)
+	after, err := pagetoken.Decode(in.PageToken)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %w", models.ErrInvalid, err)
+	}
+	size := pagetoken.Size(in.PageSize)
+	rows, err := s.Resources.List(ctx, repository.ResourceFilter{
+		TenantID: sc.TenantID, PartitionID: sc.PartitionID,
+		Type: in.Type, SubjectKind: in.SubjectKind, SubjectID: in.SubjectID,
+		AfterID: after, Limit: size + 1,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	keep, next := pagetoken.Next(ids, size)
+	return rows[:keep], next, nil
 }
 
 type SetAvailabilityInput struct {
@@ -235,6 +266,16 @@ func (s *Service) ListSlots(ctx context.Context, resourceIDs []string, durationM
 	if windowEnd.IsZero() {
 		windowEnd = now.AddDate(0, 0, s.SlotWindowDays)
 	}
+	windowStart, windowEnd, err = models.ClampWindow(windowStart, windowEnd)
+	if err != nil {
+		return nil, err
+	}
+	if durationMin > models.MaxSlotDurationMin {
+		return nil, fmt.Errorf("%w: duration over %d minutes", models.ErrInvalid, models.MaxSlotDurationMin)
+	}
+	if len(resourceIDs) > MaxResourcesPerQuery {
+		return nil, fmt.Errorf("%w: at most %d resources", models.ErrInvalid, MaxResourcesPerQuery)
+	}
 	demands, err := s.buildDemands(ctx, sc, resourceIDs, nil)
 	if err != nil {
 		return nil, err
@@ -253,6 +294,12 @@ func (s *Service) ListBusy(ctx context.Context, resourceIDs []string, from, to t
 	}
 	if from.IsZero() || to.IsZero() || !to.After(from) {
 		return nil, fmt.Errorf("%w: invalid window", models.ErrInvalid)
+	}
+	if to.Sub(from) > models.MaxSlotWindow {
+		return nil, fmt.Errorf("%w: window longer than %d days", models.ErrInvalid, models.MaxSlotWindowDays)
+	}
+	if len(resourceIDs) > MaxResourcesPerQuery {
+		return nil, fmt.Errorf("%w: at most %d resources", models.ErrInvalid, MaxResourcesPerQuery)
 	}
 	m, err := s.busyMap(ctx, sc, resourceIDs, from, to)
 	if err != nil {
@@ -288,14 +335,6 @@ func (s *Service) CreateBooking(ctx context.Context, in CreateBookingInput) (*mo
 	if !in.End.After(in.Start) {
 		return nil, nil, fmt.Errorf("%w: end must be after start", models.ErrInvalid)
 	}
-	if in.IdempotencyKey != "" {
-		if existing, err := s.Bookings.GetByIdempotency(ctx, sc.TenantID, sc.PartitionID, in.IdempotencyKey); err != nil {
-			return nil, nil, err
-		} else if existing != nil {
-			lines, err := s.Lines.ListByBooking(ctx, existing.ID)
-			return existing, lines, err
-		}
-	}
 	status := in.Status
 	if status == "" {
 		status = models.BookingConfirmed
@@ -306,6 +345,7 @@ func (s *Service) CreateBooking(ctx context.Context, in CreateBookingInput) (*mo
 
 	resourceIDs := make([]string, 0, len(in.Lines))
 	qty := map[string]int{}
+	lines := make([]*models.BookingLine, 0, len(in.Lines))
 	for i := range in.Lines {
 		if in.Lines[i].ResourceID == "" {
 			return nil, nil, fmt.Errorf("%w: resource_id required on line", models.ErrInvalid)
@@ -315,17 +355,11 @@ func (s *Service) CreateBooking(ctx context.Context, in CreateBookingInput) (*mo
 		}
 		resourceIDs = append(resourceIDs, in.Lines[i].ResourceID)
 		qty[in.Lines[i].ResourceID] += in.Lines[i].Quantity
+		lines = append(lines, &models.BookingLine{ResourceID: in.Lines[i].ResourceID, Quantity: in.Lines[i].Quantity})
 	}
 	demands, err := s.buildDemands(ctx, sc, resourceIDs, qty)
 	if err != nil {
 		return nil, nil, err
-	}
-	busyMap, err := s.busyMap(ctx, sc, resourceIDs, in.Start, in.End)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !models.HasCapacity(demands, busyMap, in.Start, in.End) {
-		return nil, nil, fmt.Errorf("%w: slot not available", models.ErrConflict)
 	}
 
 	b := &models.Booking{
@@ -336,6 +370,7 @@ func (s *Service) CreateBooking(ctx context.Context, in CreateBookingInput) (*mo
 		IdempotencyKey: in.IdempotencyKey, ICSUID: util.IDString(),
 		MetadataJSON: in.MetadataJSON,
 	}
+	b.TenantID, b.PartitionID = sc.TenantID, sc.PartitionID
 	if b.MetadataJSON == "" {
 		b.MetadataJSON = "{}"
 	}
@@ -350,18 +385,18 @@ func (s *Service) CreateBooking(ctx context.Context, in CreateBookingInput) (*mo
 		exp := time.Now().UTC().Add(time.Duration(ttl) * time.Second)
 		b.HoldExpiresAt = &exp
 	}
-	if err := s.Bookings.Create(ctx, b); err != nil {
-		return nil, nil, fmt.Errorf("calendar: create booking: %w", err)
+	b, created, replayed, err := s.Bookings.Reserve(ctx, repository.ReserveRequest{
+		TenantID: sc.TenantID, PartitionID: sc.PartitionID,
+		Booking: b, Lines: lines,
+		Fits: func(busy map[string][]models.BusyInterval) bool {
+			return models.HasCapacity(demands, busy, in.Start, in.End)
+		},
+	})
+	if err != nil {
+		return nil, nil, err
 	}
-	created := make([]*models.BookingLine, 0, len(in.Lines))
-	for _, ln := range in.Lines {
-		row := &models.BookingLine{
-			BookingID: b.ID, ResourceID: ln.ResourceID, Quantity: ln.Quantity,
-		}
-		if err := s.Lines.Create(ctx, row); err != nil {
-			return nil, nil, fmt.Errorf("calendar: create line: %w", err)
-		}
-		created = append(created, row)
+	if replayed {
+		return b, created, nil
 	}
 	if status == models.BookingConfirmed {
 		s.enqueueExports(ctx, sc, b, created)
@@ -406,16 +441,10 @@ func (s *Service) ConfirmBooking(ctx context.Context, id string) (*models.Bookin
 	if err != nil {
 		return nil, nil, err
 	}
-	busyMap, err := s.busyMapExcludingBooking(ctx, sc, resourceIDs, b.StartAt, b.EndAt, b.ID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !models.HasCapacity(demands, busyMap, b.StartAt, b.EndAt) {
-		return nil, nil, fmt.Errorf("%w: slot no longer available", models.ErrConflict)
-	}
-	b.Status = models.BookingConfirmed
-	b.HoldExpiresAt = nil
-	if _, err := s.Bookings.Update(ctx, b, "status", "hold_expires_at", "modified_at", "modified_by"); err != nil {
+	if err := s.Bookings.ConfirmHold(ctx, sc.TenantID, sc.PartitionID, b, resourceIDs,
+		func(busy map[string][]models.BusyInterval) bool {
+			return models.HasCapacity(demands, busy, b.StartAt, b.EndAt)
+		}); err != nil {
 		return nil, nil, err
 	}
 	s.enqueueExports(ctx, sc, b, lines)
@@ -572,7 +601,9 @@ func (s *Service) TriggerSync(ctx context.Context, connectionID string, doImport
 				res.Errors++
 				c.LastError = err.Error()
 				c.Status = models.ConnError
-				_, _ = s.Connections.Update(ctx, c, "last_error", "status", "modified_at")
+				if _, uerr := s.Connections.Update(ctx, c, "last_error", "status", "modified_at"); uerr != nil {
+					util.Log(ctx).WithError(uerr).WithField("connection_id", c.ID).Warn("calendar: record import failure")
+				}
 				util.Log(ctx).WithError(err).WithField("connection_id", c.ID).Warn("calendar: import busy failed")
 			} else {
 				res.Imported += n
@@ -580,7 +611,9 @@ func (s *Service) TriggerSync(ctx context.Context, connectionID string, doImport
 				c.Status = models.ConnActive
 				ts := now
 				c.LastSyncAt = &ts
-				_, _ = s.Connections.Update(ctx, c, "last_error", "status", "last_sync_at", "sync_token", "modified_at")
+				if _, uerr := s.Connections.Update(ctx, c, "last_error", "status", "last_sync_at", "sync_token", "modified_at"); uerr != nil {
+					util.Log(ctx).WithError(uerr).WithField("connection_id", c.ID).Warn("calendar: record import success")
+				}
 			}
 		}
 	}
@@ -609,7 +642,9 @@ func (s *Service) importBusy(ctx context.Context, sc Scope, c *models.ExternalCo
 	}
 	// Replace prior import blocks for this provider on this resource.
 	src := "external:" + c.Provider
-	_ = s.Busy.DeleteBySourcePrefix(ctx, sc.TenantID, sc.PartitionID, c.ResourceID, src)
+	if err := s.Busy.DeleteBySourcePrefix(ctx, sc.TenantID, sc.PartitionID, c.ResourceID, src); err != nil {
+		return 0, fmt.Errorf("calendar: clear imported busy: %w", err)
+	}
 	n := 0
 	for _, b := range blocks {
 		row := &models.BusyBlock{
@@ -737,7 +772,9 @@ func (s *Service) deliverExport(ctx context.Context, row *models.SyncOutbox) err
 	}
 	if line != nil && extID != "" {
 		line.ExternalEventID = extID
-		_, _ = s.Lines.Update(ctx, line, "external_event_id", "modified_at", "modified_by")
+		if _, err := s.Lines.Update(ctx, line, "external_event_id", "modified_at", "modified_by"); err != nil {
+			return fmt.Errorf("calendar: record exported event id: %w", err)
+		}
 	}
 	return nil
 }
@@ -749,16 +786,20 @@ func (s *Service) enqueueExports(ctx context.Context, sc Scope, b *models.Bookin
 	for _, ln := range lines {
 		conns, err := s.Connections.ListByResource(ctx, sc.TenantID, sc.PartitionID, ln.ResourceID)
 		if err != nil {
+			util.Log(ctx).WithError(err).WithField("booking_id", b.ID).Error("calendar: list connections for export")
 			continue
 		}
 		for _, c := range conns {
 			if !c.ExportBookings || c.Status == models.ConnDisabled {
 				continue
 			}
-			_ = s.SyncOutbox.Create(ctx, &models.SyncOutbox{
+			if err := s.SyncOutbox.Create(ctx, &models.SyncOutbox{
 				ConnectionID: c.ID, BookingID: b.ID, Action: models.ActionUpsert,
 				Status: models.OutboxPending,
-			})
+			}); err != nil {
+				util.Log(ctx).WithError(err).WithField("booking_id", b.ID).WithField("connection_id", c.ID).
+					Error("calendar: export intent not recorded; the booking will not reach the external calendar")
+			}
 		}
 	}
 }
@@ -773,16 +814,20 @@ func (s *Service) enqueueDeletes(ctx context.Context, sc Scope, b *models.Bookin
 		}
 		conns, err := s.Connections.ListByResource(ctx, sc.TenantID, sc.PartitionID, ln.ResourceID)
 		if err != nil {
+			util.Log(ctx).WithError(err).WithField("booking_id", b.ID).Error("calendar: list connections for export")
 			continue
 		}
 		for _, c := range conns {
 			if !c.ExportBookings {
 				continue
 			}
-			_ = s.SyncOutbox.Create(ctx, &models.SyncOutbox{
+			if err := s.SyncOutbox.Create(ctx, &models.SyncOutbox{
 				ConnectionID: c.ID, BookingID: b.ID, Action: models.ActionDelete,
 				Status: models.OutboxPending,
-			})
+			}); err != nil {
+				util.Log(ctx).WithError(err).WithField("booking_id", b.ID).WithField("connection_id", c.ID).
+					Error("calendar: export intent not recorded; the booking will not reach the external calendar")
+			}
 		}
 	}
 }
@@ -810,9 +855,15 @@ func (s *Service) buildDemands(ctx context.Context, sc Scope, resourceIDs []stri
 			return nil, fmt.Errorf("%w: empty availability for resource %s", models.ErrInvalid, id)
 		}
 		var rules []models.WeekRule
-		_ = json.Unmarshal([]byte(av.RulesJSON), &rules)
+		if err := json.Unmarshal([]byte(av.RulesJSON), &rules); err != nil {
+			return nil, fmt.Errorf("calendar: availability rules of %s: %w", id, err)
+		}
 		var ex []models.ExceptionDay
-		_ = json.Unmarshal([]byte(av.ExceptionsJSON), &ex)
+		if av.ExceptionsJSON != "" {
+			if err := json.Unmarshal([]byte(av.ExceptionsJSON), &ex); err != nil {
+				return nil, fmt.Errorf("calendar: availability exceptions of %s: %w", id, err)
+			}
+		}
 		q := 1
 		if qty != nil && qty[id] > 0 {
 			q = qty[id]
@@ -834,51 +885,5 @@ func (s *Service) busyMap(ctx context.Context, sc Scope, resourceIDs []string, f
 }
 
 func (s *Service) busyMapExcludingBooking(ctx context.Context, sc Scope, resourceIDs []string, from, to time.Time, excludeBookingID string) (map[string][]models.BusyInterval, error) {
-	out := map[string][]models.BusyInterval{}
-	blocks, err := s.Busy.ListInRange(ctx, sc.TenantID, sc.PartitionID, resourceIDs, from, to)
-	if err != nil {
-		return nil, err
-	}
-	for _, b := range blocks {
-		out[b.ResourceID] = append(out[b.ResourceID], models.BusyInterval{
-			ResourceID: b.ResourceID, Start: b.StartAt, End: b.EndAt, Source: b.Source, Note: b.Note,
-		})
-	}
-	bookings, err := s.Bookings.ListOverlapping(ctx, sc.TenantID, sc.PartitionID, resourceIDs, from, to)
-	if err != nil {
-		return nil, err
-	}
-	if len(bookings) == 0 {
-		return out, nil
-	}
-	ids := make([]string, 0, len(bookings))
-	byID := map[string]*models.Booking{}
-	for _, b := range bookings {
-		if excludeBookingID != "" && b.ID == excludeBookingID {
-			continue
-		}
-		ids = append(ids, b.ID)
-		byID[b.ID] = b
-	}
-	lines, err := s.Lines.ListByBookings(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	for _, ln := range lines {
-		b := byID[ln.BookingID]
-		if b == nil {
-			continue
-		}
-		// Quantity expands to N unit busy intervals for capacity math.
-		q := ln.Quantity
-		if q <= 0 {
-			q = 1
-		}
-		for i := 0; i < q; i++ {
-			out[ln.ResourceID] = append(out[ln.ResourceID], models.BusyInterval{
-				ResourceID: ln.ResourceID, Start: b.StartAt, End: b.EndAt, Source: "booking",
-			})
-		}
-	}
-	return out, nil
+	return s.Bookings.BusyIntervals(ctx, sc.TenantID, sc.PartitionID, resourceIDs, from, to, excludeBookingID)
 }
