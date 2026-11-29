@@ -70,6 +70,16 @@ func (s *MigrateSuite) TestRun_FreshDatabaseAppliesFullMigrationSet() {
 			},
 		},
 		{
+			// The setup Job must also work if matching moves to a secure
+			// tenancy mode: claimless statements are refused there, so the
+			// raw-handle steps run under migrate.SystemScope.
+			name: "setup mode under hybrid tenancy",
+			setup: func(t *testing.T, cfg *candidatesconfig.CandidatesConfig) {
+				t.Setenv("FRAME_TENANCY_SECURITY_MODE", "hybrid")
+				cfg.DoSetup = true
+			},
+		},
+		{
 			name: "legacy DO_DATABASE_MIGRATE only",
 			setup: func(t *testing.T, cfg *candidatesconfig.CandidatesConfig) {
 				t.Setenv(setupmode.LegacyMigrateEnv, "true")
@@ -93,13 +103,15 @@ func (s *MigrateSuite) TestRun_FreshDatabaseAppliesFullMigrationSet() {
 			ctx, svc := frame.NewServiceWithContext(ctx,
 				frame.WithName("matching-migrate-test"),
 				frame.WithConfig(&cfg),
+				frame.WithSystemPrincipalAllowGlobal(migrate.SystemPrincipalService),
 				frame.WithDatastore(),
 			)
 			defer svc.Stop(ctx)
 
 			s.Require().NoError(migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
 
-			db := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(ctx, true)
+			checkCtx := migrate.SystemScope(ctx, "test assertions")
+			db := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(checkCtx, true)
 			var applied []string
 			s.Require().NoError(db.Raw(
 				`SELECT name FROM migrations WHERE applied_at IS NOT NULL ORDER BY name`,

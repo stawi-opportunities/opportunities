@@ -80,6 +80,9 @@ func main() {
 
 	opts := []frame.Option{
 		frame.WithConfig(&cfg),
+		// The migrate step builds indexes CONCURRENTLY under a match-all
+		// system principal (migrate.SystemScope).
+		frame.WithSystemPrincipalAllowGlobal(migrate.SystemPrincipalService),
 		frame.WithDatastore(),
 	}
 	ctx, svc := frame.NewServiceWithContext(ctx, opts...)

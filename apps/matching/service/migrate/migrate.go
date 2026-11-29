@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/tenancy"
 
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
@@ -19,6 +20,20 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 )
+
+// SystemPrincipalService is the service name of the product-schema system
+// principal; cmd/main.go allowlists it with frame.WithSystemPrincipalAllowGlobal.
+const SystemPrincipalService = "opportunities-matching"
+
+// SystemScope marks ctx for match-all setup work (the raw-handle steps of Run,
+// including CREATE INDEX CONCURRENTLY).
+func SystemScope(ctx context.Context, reason string) context.Context {
+	return tenancy.WithSystemPrincipal(ctx, tenancy.SystemPrincipal{
+		ServiceName: SystemPrincipalService,
+		Reason:      reason,
+		AllowGlobal: true,
+	})
+}
 
 // Models is the product schema GORM AutoMigrates before the capability SQL:
 // catalog serving tables plus candidate, matching and billing state. Crawl
@@ -60,7 +75,10 @@ func Run(ctx context.Context, dbManager datastore.Manager, migrationPath string)
 	// Add the opportunities peel columns before AutoMigrate, under a
 	// lock_timeout, so the ALTER cannot queue the live catalog behind it
 	// (AutoMigrate's own ALTER has no timeout; it then finds the columns).
-	if err := ensureOpportunityColumns(ctx, sqlDB); err != nil {
+	// The steps outside pool.Migrate run on the raw handle; scope them as
+	// match-all setup work so they also run under a secure tenancy mode.
+	sysCtx := SystemScope(ctx, "product schema setup")
+	if err := ensureOpportunityColumns(sysCtx, sqlDB); err != nil {
 		return fmt.Errorf("matching migrate: %w", err)
 	}
 	if err := pool.Migrate(ctx, migrationPath, Models()...); err != nil {
@@ -68,8 +86,9 @@ func Run(ctx context.Context, dbManager datastore.Manager, migrationPath string)
 	}
 	// Indexes built CONCURRENTLY cannot go in a migration file: Frame runs
 	// each file inside a transaction. Build them here, after the schema
-	// exists, on a plain connection.
-	if err := howtoapply.EnsureBacklogIndex(ctx, sqlDB); err != nil {
+	// exists, under the match-all system principal: Frame sends its
+	// statements unbound, outside a transaction.
+	if err := howtoapply.EnsureBacklogIndex(sysCtx, sqlDB); err != nil {
 		return fmt.Errorf("matching migrate: %w", err)
 	}
 	return nil
