@@ -208,8 +208,10 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		if j == nil {
-			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		// A hidden, closed or expired listing is gone for the public: 404 it
+		// like an unknown slug, so the job page can answer with a real 404.
+		if j == nil || !j.Live {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -374,15 +376,18 @@ func jobStatsHandler(jm JobsBackend) http.HandlerFunc {
 			return
 		}
 		countries := len(facets["country"])
-		// Company count: best-effort via the Postgres backend; a fresh
-		// environment without the companies table just reports 0.
+		// Company count: distinct employers of live listings. A failure is
+		// an error, never a misleading 0.
 		totalCompanies := 0
 		if cc, ok := jm.(interface {
 			CountCompanies(context.Context) (int, error)
 		}); ok {
-			if n, cerr := cc.CountCompanies(ctx); cerr == nil {
-				totalCompanies = n
+			n, cerr := cc.CountCompanies(ctx)
+			if cerr != nil {
+				http.Error(w, cerr.Error(), http.StatusBadGateway)
+				return
 			}
+			totalCompanies = n
 		}
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		w.Header().Set("Content-Type", "application/json")
