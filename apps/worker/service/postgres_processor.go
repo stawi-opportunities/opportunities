@@ -14,6 +14,7 @@ import (
 	"github.com/pitabwire/util"
 	"github.com/rs/xid"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
@@ -204,6 +205,8 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 		howToApply = attrString(a, "how_to_apply")
 	}
 	delete(a, "how_to_apply")
+	boardDefaultDeadline, _ := a[crawlaccept.BoardDefaultDeadlineAttr].(bool)
+	delete(a, crawlaccept.BoardDefaultDeadlineAttr)
 	c := jobqueue.Canonical{
 		CandidateID: xid.New().String(), HardKey: in.HardKey, Kind: defaultString(in.Kind, "job"),
 		SourceID: in.SourceID, ExternalID: in.ExternalID, Title: in.Title,
@@ -216,6 +219,7 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 	}
 	c.PostedAt = attrTime(a, "posted_at")
 	c.Deadline = attrTime(a, "deadline")
+	c.BoardDefaultDeadline = boardDefaultDeadline
 	canonicalID, err := p.store.Complete(ctx, item, c)
 	// The catalog write may have committed even if the ack failed. If the
 	// source was stopped meanwhile (e.g. this worker stalled past its lease

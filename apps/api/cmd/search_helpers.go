@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // searchText is the free-text query of a listing request: the "what" (q)
@@ -121,9 +123,9 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 	out := searchResult{
 		ID:             id,
 		Slug:           id,
-		Title:          j.Title,
+		Title:          domain.CleanTitle(j.Title),
 		ApplyURL:       j.ApplyURL,
-		Company:        j.IssuingEntity,
+		Company:        domain.DecodeEntities(j.IssuingEntity),
 		Description:    j.Description,
 		LocationText:   buildLocationText(j),
 		Country:        j.Country,
@@ -140,6 +142,9 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 	}
 	if len(j.Categories) > 0 && categoryLabel != nil {
 		out.Category = categoryLabel(j.Categories[0])
+	}
+	if out.Category == "" {
+		out.Category = j.Category
 	}
 	return out
 }
