@@ -268,6 +268,12 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 		}
 	}
 
+	// A row already peeled (it has how_to_apply, or the backfill marked it
+	// attributes.how_to_apply_peel = 'ok') keeps its description when a
+	// recrawl arrives unpeeled
+	// (inline peel is off by default): the unpeeled text is longer, and the
+	// longer-wins merge would put the paywalled instructions back on the
+	// public description. A recrawl that carries how_to_apply merges as usual.
 	var canonicalID string
 	productWrite := func(tx *gorm.DB) error {
 		if err := tx.Raw(`INSERT INTO opportunity_identities (hard_key, canonical_id) VALUES (?, ?)
@@ -286,7 +292,12 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, false)
 		ON CONFLICT (canonical_id) DO UPDATE SET
 			title=COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title),
-			description=CASE WHEN length(COALESCE(EXCLUDED.description,'')) > length(COALESCE(opportunities.description,'')) THEN EXCLUDED.description ELSE opportunities.description END,
+			description=CASE
+				WHEN COALESCE(EXCLUDED.how_to_apply,'') = '' AND (COALESCE(btrim(opportunities.how_to_apply),'') <> '' OR opportunities.attributes->>'how_to_apply_peel' = 'ok')
+				THEN opportunities.description
+				WHEN length(COALESCE(EXCLUDED.description,'')) > length(COALESCE(opportunities.description,'')) THEN EXCLUDED.description
+				ELSE opportunities.description
+			END,
 			how_to_apply=CASE
 				WHEN length(COALESCE(EXCLUDED.how_to_apply,'')) > length(COALESCE(opportunities.how_to_apply,''))
 				THEN EXCLUDED.how_to_apply
@@ -303,7 +314,11 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			employment_type=COALESCE(EXCLUDED.employment_type,opportunities.employment_type),
 			seniority=COALESCE(EXCLUDED.seniority,opportunities.seniority), geo_scope=COALESCE(EXCLUDED.geo_scope,opportunities.geo_scope),
 			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at), status='active',
-			attributes=opportunities.attributes || EXCLUDED.attributes, hidden=false, hidden_reason=NULL, updated_at=now()`,
+			attributes=CASE
+				WHEN COALESCE(EXCLUDED.how_to_apply,'') = '' AND (COALESCE(btrim(opportunities.how_to_apply),'') <> '' OR opportunities.attributes->>'how_to_apply_peel' = 'ok')
+				THEN opportunities.attributes || (EXCLUDED.attributes - 'description')
+				ELSE opportunities.attributes || EXCLUDED.attributes
+			END, hidden=false, hidden_reason=NULL, updated_at=now()`,
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, c.Description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,

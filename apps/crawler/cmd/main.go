@@ -24,6 +24,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/analytics"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
@@ -230,6 +231,7 @@ func main() {
 			Model:               infModel,
 			MaxOutputTokens:     cfg.InferenceMaxOutputTokens,
 			ContextWindowTokens: cfg.InferenceContextTokens,
+			ChatMaxConcurrency:  cfg.InferenceMaxConcurrency,
 			EmbeddingBaseURL:    embBase,
 			EmbeddingAPIKey:     embKey,
 			EmbeddingModel:      embModel,
@@ -250,7 +252,16 @@ func main() {
 			// httpDoer, which timed out every real extraction mid-generation.
 			HTTPClient: &http.Client{Timeout: time.Duration(cfg.InferenceTimeoutSec) * time.Second},
 		})
-		log.WithField("url", redact.URL(infBase)).WithField("model", infModel).Info("AI extraction enabled")
+		log.WithField("url", redact.URL(infBase)).WithField("model", infModel).
+			WithField("max_concurrency", cfg.InferenceMaxConcurrency).
+			WithField("how_to_apply_inline", cfg.HowToApplyInline).
+			Info("AI extraction enabled")
+	}
+	// Only a non-nil extractor may become the how_to_apply peeler: a nil
+	// *Extractor in the interface would read as configured.
+	var howToApplyPeeler crawlaccept.HowToApplyPeeler
+	if extractor != nil {
+		howToApplyPeeler = extractor
 	}
 
 	// Connector registry.
@@ -349,7 +360,8 @@ func main() {
 		Registry:            registry,
 		Kinds:               reg,
 		Normalizer:          normalizer,
-		HowToApply:          extractor, // nil when INFERENCE_* unset — peel skipped
+		HowToApply:          howToApplyPeeler, // nil when INFERENCE_* unset — peel skipped
+		HowToApplyInline:    cfg.HowToApplyInline,
 		PageFetcher:         httpClient,
 		CrawlRepo:           crawlRepo,
 		RunRepo:             crawlRunRepo,
@@ -764,7 +776,7 @@ func main() {
 		service.HowToApplyBackfillHandler(service.HowToApplyBackfillDeps{
 			DB:          howToApplySQL,
 			Unavailable: howToApplyUnavailable,
-			Peeler:      extractor,
+			Peeler:      howToApplyPeeler,
 			Limit:       cfg.HowToApplyBackfillLimit,
 		}))
 

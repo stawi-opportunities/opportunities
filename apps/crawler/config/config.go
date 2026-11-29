@@ -24,6 +24,18 @@ type CrawlerConfig struct {
 	// every real extraction ("Client.Timeout exceeded while awaiting headers").
 	InferenceTimeoutSec int `env:"INFERENCE_TIMEOUT_SEC" envDefault:"120"`
 
+	// HowToApplyInline peels how_to_apply with a synchronous model call for
+	// every accepted listing during crawl (HOW_TO_APPLY_INLINE). Off by
+	// default: under crawl volume it floods the shared GPU and starves
+	// user-facing chat and matching. The scheduled how-to-apply backfill
+	// (POST /admin/how-to-apply/backfill) peels stored rows at a bounded rate.
+	HowToApplyInline bool `env:"HOW_TO_APPLY_INLINE" envDefault:"false"`
+	// InferenceMaxConcurrency caps simultaneous chat calls this process makes
+	// to the inference back-end (INFERENCE_MAX_CONCURRENCY). Callers beyond
+	// the cap wait for a slot (or their ctx) instead of queueing on the model
+	// server, where they would time out and waste GPU work. 0 disables.
+	InferenceMaxConcurrency int `env:"INFERENCE_MAX_CONCURRENCY" envDefault:"2"`
+
 	// RecipeBackfillLimit caps how many recipe-less sources the backfill cron
 	// enqueues for generation per run. Each generation makes several LLM calls,
 	// so enqueuing all sources at once bursts past a shared inference tier's

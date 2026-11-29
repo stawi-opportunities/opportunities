@@ -42,7 +42,10 @@ type Deps struct {
 	Normalizer         *normalize.Normalizer
 	// HowToApply peels application instructions via inference after Accept.
 	HowToApply crawlaccept.HowToApplyPeeler
-	Fetcher    *httpx.Client
+	// HowToApplyInline (HOW_TO_APPLY_INLINE) peels each accepted listing
+	// synchronously. False leaves it to the bounded backfill.
+	HowToApplyInline bool
+	Fetcher          *httpx.Client
 
 	// DequeueBatch caps the URLs claimed per Dequeue call.
 	DequeueBatch int
@@ -287,11 +290,10 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 			continue
 		}
 		eventPayload := *accepted.Accepted
-		if h.deps.HowToApply != nil {
-			if perr := crawlaccept.PeelAccepted(ctx, &eventPayload, h.deps.HowToApply); perr != nil {
-				log.WithError(perr).WithField("title", eventPayload.Title).
-					Debug("frontier-worker: how_to_apply peel failed; storing full description")
-			}
+		// Off unless HowToApplyInline; fail-open either way.
+		if perr := crawlaccept.PeelInline(ctx, &eventPayload, h.deps.HowToApply, h.deps.HowToApplyInline); perr != nil {
+			log.WithError(perr).WithField("title", eventPayload.Title).
+				Debug("frontier-worker: how_to_apply peel failed; storing full description")
 		}
 
 		body, mErr := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicVariantsIngested, eventPayload))
