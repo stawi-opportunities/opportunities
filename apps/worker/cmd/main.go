@@ -126,6 +126,8 @@ func main() {
 			EmbeddingModel:      embModel,
 			EmbeddingDimensions: cfg.EmbeddingDimensions,
 			EmbeddingInputType:  cfg.EmbeddingInputType,
+			// Background backlog drains share the GPU with user-facing chat.
+			EmbeddingMaxConcurrency: cfg.EmbeddingMaxConcurrency,
 			// The embedding API takes EMBEDDING_API_KEY, not the service's
 			// OAuth bearer (which would overwrite that Authorization header),
 			// and the extractor retries transport errors and 429/5xx itself

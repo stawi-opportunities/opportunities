@@ -26,10 +26,14 @@ type Client struct {
 	TokenSource func(ctx context.Context) (string, error)
 }
 
-// New returns a client. httpClient may be nil.
+// defaultTimeout bounds a chat-agent turn when the caller supplies no client.
+const defaultTimeout = 90 * time.Second
+
+// New returns a client. httpClient may be nil, which builds a Frame client
+// with defaultTimeout; production passes the service's manager client.
 func New(baseURL string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = outbound.NewClient(90 * time.Second)
+		httpClient = outbound.NewClient(defaultTimeout)
 	}
 	return &Client{
 		BaseURL:    strings.TrimRight(baseURL, "/"),

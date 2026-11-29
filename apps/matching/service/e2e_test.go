@@ -1,3 +1,5 @@
+//go:build integration
+
 package service
 
 import (
@@ -14,10 +16,16 @@ import (
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/frametests"
 
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	"github.com/stawi-opportunities/opportunities/pkg/archive"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/frametest"
+	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 
 	eventv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/events/v1"
 	httpv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
@@ -27,8 +35,8 @@ import (
 
 type fakeText struct{ text string }
 
-func (f *fakeText) FromPDF(_ []byte) (string, error)  { return f.text, nil }
-func (f *fakeText) FromDOCX(_ []byte) (string, error) { return f.text, nil }
+func (f *fakeText) FromPDF(context.Context, []byte) (string, error)  { return f.text, nil }
+func (f *fakeText) FromDOCX(context.Context, []byte) (string, error) { return f.text, nil }
 
 type fakeExtractor struct{ fields *extraction.CVFields }
 
@@ -100,12 +108,31 @@ func (c *queueCol) Len() int { c.mu.Lock(); defer c.mu.Unlock(); return len(c.go
 // TestCandidatesE2EUploadToEmbedding drives the full upload → cv-extract
 // → cv-improve / cv-embed pipeline through Frame's in-memory queue
 // (mem://) so we exercise the production transport without NATS. The
-// cv-extract handler fans out to two queue subjects; cv-improve emits
-// CVImprovedV1 onto the events bus and cv-embed emits
-// CandidateEmbeddingV1.
+// upload returns before AI sectioning; cv-extract sections the CV,
+// merges it into the profile and finishes the job, then fans out to two
+// queue subjects; cv-improve emits CVImprovedV1 onto the events bus and
+// cv-embed emits CandidateEmbeddingV1.
 func TestCandidatesE2EUploadToEmbedding(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
+	db := testhelpers.PostgresContainer(t, ctx)
+	_, err := db.ExecContext(ctx, `INSERT INTO candidate_profiles (id) VALUES ('cnd_e2e')`)
+	if err != nil {
+		t.Fatalf("seed candidate: %v", err)
+	}
+	model := &fakeExtractor{fields: &extraction.CVFields{Name: "Jane", Bio: "backend engineer", CurrentTitle: "Backend Engineer"}}
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("gorm: %v", err)
+	}
+	dbFn := func(ctx context.Context, _ bool) *gorm.DB { return g.WithContext(ctx) }
+	cvs := &cvupload.Service{
+		Archive:   archive.NewFakeArchive(),
+		Text:      &fakeText{text: "resume plain text long enough to be usable"},
+		Structure: model,
+		DB:        db,
+		Jobs:      candidatestore.NewCVJobRepository(dbFn),
+	}
 
 	const extractURL = "mem://e2e.cv.extract"
 	const improveURL = "mem://e2e.cv.improve"
@@ -134,10 +161,14 @@ func TestCandidatesE2EUploadToEmbedding(t *testing.T) {
 	)
 	defer svc.Stop(ctx)
 
+	cvs.Enqueue = func(ctx context.Context, env []byte) error {
+		return svc.QueueManager().Publish(ctx, eventsv1.SubjectCVExtract, env)
+	}
 	extractH = eventv1.NewCVExtractHandler(eventv1.CVExtractDeps{
-		Svc:       svc,
-		Extractor: &fakeExtractor{fields: &extraction.CVFields{Name: "Jane", Bio: "backend engineer"}},
-		Scorer:    &fakeScorer{},
+		Svc:        svc,
+		Structurer: cvs,
+		Extractor:  model,
+		Scorer:     &fakeScorer{},
 	})
 	improveH = eventv1.NewCVImproveHandler(eventv1.CVImproveDeps{
 		Svc: svc, Fixes: &fakeFixes{},
@@ -176,12 +207,7 @@ func TestCandidatesE2EUploadToEmbedding(t *testing.T) {
 	frametest.WaitPublisherReady(t, svc, candEmbedName, 2*time.Second)
 
 	// --- POST /candidates/cv/upload ---
-	uploadHandler := httpv1.UploadHandler(httpv1.UploadDeps{
-		Svc:       svc,
-		Archive:   archive.NewFakeArchive(),
-		Text:      &fakeText{text: "resume plain text long enough to be usable"},
-		Structure: &fakeExtractor{fields: &extraction.CVFields{Name: "Jane", Bio: "backend engineer"}},
-	})
+	uploadHandler := httpv1.UploadHandler(httpv1.UploadDeps{CV: cvs})
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	_ = mw.WriteField("candidate_id", "cnd_e2e")
@@ -208,6 +234,14 @@ func TestCandidatesE2EUploadToEmbedding(t *testing.T) {
 	}
 	if embeddingCol.Len() != 1 {
 		t.Fatalf("embedding=%d, want 1", embeddingCol.Len())
+	}
+	job, err := cvs.Jobs.LatestReported(ctx, "cnd_e2e")
+	if err != nil || job.Status != candidatestore.CVStructureDone {
+		t.Fatalf("structure job=%+v err=%v, want done", job, err)
+	}
+	pf, _, err := candidatestore.GetProfileFields(ctx, db, "cnd_e2e")
+	if err != nil || pf.CurrentTitle != "Backend Engineer" {
+		t.Fatalf("profile fields=%+v err=%v, want the sectioned title merged", pf, err)
 	}
 
 	// --- POST /candidates/preferences ---

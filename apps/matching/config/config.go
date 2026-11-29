@@ -1,6 +1,8 @@
 package config
 
 import (
+	"time"
+
 	fconfig "github.com/pitabwire/frame/v3/config"
 )
 
@@ -30,6 +32,32 @@ type CandidatesConfig struct {
 	// max_tokens is lowered so prompt plus output fit, and prompts that
 	// cannot fit fail fast instead of the model answering 400. 0 disables.
 	InferenceContextTokens int `env:"INFERENCE_CONTEXT_TOKENS" envDefault:"0"`
+	// InferenceMaxConcurrency caps simultaneous chat calls from this process
+	// (INFERENCE_MAX_CONCURRENCY). Callers beyond it wait for a slot instead
+	// of queueing on the GPU. 0 disables.
+	InferenceMaxConcurrency int `env:"INFERENCE_MAX_CONCURRENCY" envDefault:"4"`
+	// InferencePriority is the vLLM scheduling priority of chat calls made
+	// on behalf of a user (INFERENCE_PRIORITY; lower runs first). Matching's
+	// own enrichment calls are sent at extraction.PriorityBackground.
+	InferencePriority int `env:"INFERENCE_PRIORITY" envDefault:"0"`
+	// InferencePriorityEnabled (INFERENCE_PRIORITY_ENABLED) sends
+	// InferencePriority to vLLM. Turn it on only once vLLM runs
+	// --scheduling-policy=priority.
+	InferencePriorityEnabled bool `env:"INFERENCE_PRIORITY_ENABLED" envDefault:"false"`
+	// InferenceTimeoutSec is the chat client's timeout. CV sectioning
+	// generates thousands of tokens; Frame's 30 s default cut it off.
+	InferenceTimeoutSec int `env:"INFERENCE_TIMEOUT_SEC" envDefault:"180"`
+	// EmbeddingTimeoutSec is the embedding and rerank client's timeout.
+	EmbeddingTimeoutSec int `env:"EMBEDDING_TIMEOUT_SEC" envDefault:"30"`
+
+	// CVUploadRateLimit caps CV uploads per candidate within
+	// CVUploadRateWindow (each one queues an LLM sectioning job). 0 disables.
+	CVUploadRateLimit  int           `env:"CV_UPLOAD_RATE_LIMIT"  envDefault:"5"`
+	CVUploadRateWindow time.Duration `env:"CV_UPLOAD_RATE_WINDOW" envDefault:"10m"`
+	// CVUploadAttemptLimit caps upload attempts per candidate within the
+	// same window, counted before parsing (unreadable and hostile files
+	// included). 0 disables it.
+	CVUploadAttemptLimit int `env:"CV_UPLOAD_ATTEMPT_LIMIT" envDefault:"20"`
 
 	// Embeddings — optional, graceful no-op when empty.
 	// EmbeddingProvider: nvidia | google | custom.

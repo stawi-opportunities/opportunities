@@ -17,6 +17,7 @@ var (
 	AIExtractions           metric.Int64Counter
 	AIFailures              metric.Int64Counter
 	PreferenceTriggeredRuns metric.Int64Counter
+	MatchSideEffectsDropped metric.Int64Counter
 )
 
 // Init registers all pipeline metrics with the global OTel meter provider.
@@ -61,6 +62,13 @@ func Init() error {
 
 	PreferenceTriggeredRuns, err = meter.Int64Counter("pipeline.matching.preference_triggered_runs",
 		metric.WithDescription("Match runs triggered by a preferences-updated event, labelled by kind"),
+	)
+	if err != nil {
+		return err
+	}
+
+	MatchSideEffectsDropped, err = meter.Int64Counter("pipeline.matching.side_effects_dropped",
+		metric.WithDescription("Matches-ready events and alerts dropped because the worker pool refused them"),
 	)
 	if err != nil {
 		return err
@@ -117,4 +125,13 @@ func RecordPreferenceTriggeredRun(kind string) {
 	}
 	PreferenceTriggeredRuns.Add(context.Background(), 1,
 		metric.WithAttributes(attribute.String("kind", kind)))
+}
+
+// RecordMatchSideEffectsDropped counts matches-ready side effects the
+// worker pool refused.
+func RecordMatchSideEffectsDropped() {
+	if MatchSideEffectsDropped == nil {
+		return
+	}
+	MatchSideEffectsDropped.Add(context.Background(), 1)
 }

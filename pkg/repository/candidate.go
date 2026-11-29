@@ -719,6 +719,52 @@ func (r *CandidateRepository) SetOnboardingDraft(ctx context.Context, profileOrC
 	return nil
 }
 
+// GetOnboardingDraftPrimary is GetOnboardingDraft read from the primary,
+// for read-modify-write loops that compare-and-set what they read.
+func (r *CandidateRepository) GetOnboardingDraftPrimary(ctx context.Context, id string) ([]byte, error) {
+	var result struct {
+		OnboardingDraft []byte `gorm:"column:onboarding_draft"`
+	}
+	err := r.db(ctx, false).
+		Raw(`SELECT onboarding_draft FROM candidate_profiles
+		     WHERE id = ? OR profile_id = ? LIMIT 1`, id, id).
+		Scan(&result).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(result.OnboardingDraft) == 0 {
+		return []byte("{}"), nil
+	}
+	return result.OnboardingDraft, nil
+}
+
+// EnsureOnboardingDraftRow makes sure a candidate row exists for this
+// platform profile_id (or candidate id) without touching its draft, so a
+// draft merge can compare-and-set against it.
+func (r *CandidateRepository) EnsureOnboardingDraftRow(ctx context.Context, profileOrCandidateID string) error {
+	if _, err := r.EnsureByProfileID(ctx, profileOrCandidateID); err != nil {
+		if byID, idErr := r.GetByID(ctx, profileOrCandidateID); idErr == nil && byID != nil {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// CompareAndSetOnboardingDraft writes next only while the stored draft
+// still equals prev (jsonb equality; a missing draft equals '{}'). It
+// reports whether it wrote, so a caller merging into the draft can re-read
+// and retry instead of overwriting a concurrent chat turn.
+func (r *CandidateRepository) CompareAndSetOnboardingDraft(ctx context.Context, id string, prev, next []byte) (bool, error) {
+	res := r.db(ctx, false).Exec(`UPDATE candidate_profiles SET onboarding_draft = ?::jsonb, updated_at = NOW()
+		WHERE (id = ? OR profile_id = ?) AND COALESCE(onboarding_draft, '{}'::jsonb) = ?::jsonb`,
+		string(next), id, id, string(prev))
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // ClearOnboardingDraft resets the draft to '{}'. id may be candidate id
 // or profile_id.
 func (r *CandidateRepository) ClearOnboardingDraft(ctx context.Context, id string) error {

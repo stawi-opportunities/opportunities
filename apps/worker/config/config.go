@@ -64,6 +64,10 @@ type Config struct {
 	// ("passage" for opportunity documents, "query" for search). Empty
 	// omits the field for TEI/OpenAI-compat hosts that reject it.
 	EmbeddingInputType string `env:"EMBEDDING_INPUT_TYPE" envDefault:""`
+	// EmbeddingMaxConcurrency caps simultaneous embedding calls from this
+	// process (EMBEDDING_MAX_CONCURRENCY). The embedder shares the GPU with
+	// the chat model, so a backlog drain must not saturate it. 0 disables.
+	EmbeddingMaxConcurrency int `env:"EMBEDDING_MAX_CONCURRENCY" envDefault:"4"`
 	// WorkerEmbedQueueURL publishes SubjectWorkerEmbed jobs. Prefer:
 	//   gcppubsub://stawi-opportunities/opportunities-worker-embed
 	WorkerEmbedQueueURL string `env:"WORKER_EMBED_QUEUE_URL" envDefault:""`

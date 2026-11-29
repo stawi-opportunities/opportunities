@@ -18,7 +18,6 @@ import (
 	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/servicecatalog"
 	"github.com/pitabwire/frame/v3"
-	frameclient "github.com/pitabwire/frame/v3/client"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
@@ -27,6 +26,7 @@ import (
 	candidatesconfig "github.com/stawi-opportunities/opportunities/apps/matching/config"
 	adminv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/admin/v1"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	eventv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/events/v1"
 	meV1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
 	httpv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
@@ -56,6 +56,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
@@ -217,14 +218,19 @@ func main() {
 			RerankModel:         cfg.RerankModel,
 			RerankDialect:       cfg.RerankDialect,
 			Registry:            reg,
-			// External inference (SiliconFlow) authenticates with its own API
-			// key in the Authorization header. The manager normally auto-attaches
-			// this service's OAuth bearer, which would clobber that header ΓåÆ SF
-			// 401. client.WithHTTPNoAuth() (frame v1.97.8+) hands us the full
-			// manager client ΓÇö OTEL spans, retry, connection pooling ΓÇö but with
-			// NO bearer, so the SF key survives. Per-call context deadlines
-			// (PooledReranker, Embed/Prompt) bound each request.
-			HTTPClient: svc.HTTPClientManager().Client(ctx, frameclient.WithHTTPNoAuth()),
+			// API-key auth and the extractor's own retries: no service
+			// bearer, no Frame retry underneath (outbound.Options). Each peer
+			// class gets its timeout at construction: chat generation runs
+			// for minutes, embeddings and rerank for seconds.
+			HTTPClient: svc.HTTPClientManager().Client(ctx,
+				outbound.Options(time.Duration(cfg.InferenceTimeoutSec)*time.Second)...),
+			EmbeddingHTTPClient: svc.HTTPClientManager().Client(ctx,
+				outbound.Options(time.Duration(cfg.EmbeddingTimeoutSec)*time.Second)...),
+			// One process-wide bound on chat calls; user-facing calls run at
+			// INFERENCE_PRIORITY, enrichment at extraction.PriorityBackground.
+			ChatMaxConcurrency:  cfg.InferenceMaxConcurrency,
+			ChatPriority:        cfg.InferencePriority,
+			ChatPriorityEnabled: cfg.InferencePriorityEnabled,
 		})
 		log.WithField("url", redact.URL(infBase)).Info("AI extraction enabled")
 	}
@@ -364,9 +370,25 @@ func main() {
 	if extractor != nil {
 		cvScorer = cv.NewScorer(extractor)
 	}
+	// cvService is the CV upload business layer: the upload handlers and
+	// the queued sectioning share it. Its collaborators are assembled
+	// further down; the queue consumers only start with svc.Run.
+	cvJobs := candidatestore.NewCVJobRepository(dbFn)
+	cvService := &cvupload.Service{
+		Jobs: cvJobs,
+		Enqueue: func(ctx context.Context, envelope []byte) error {
+			return svc.QueueManager().Publish(ctx, eventsv1.SubjectCVExtract, envelope)
+		},
+		// Each upload queues an LLM sectioning job.
+		RateLimit:    cfg.CVUploadRateLimit,
+		RateWindow:   cfg.CVUploadRateWindow,
+		AttemptLimit: cfg.CVUploadAttemptLimit,
+		Workers:      svc.WorkManager(),
+	}
 	if extractor != nil {
 		extractH := eventv1.NewCVExtractHandler(eventv1.CVExtractDeps{
 			Svc:                   svc,
+			Structurer:            cvService,
 			Extractor:             cvExtractorAdapter{extractor},
 			Scorer:                cvScorerAdapter{cvScorer},
 			ExtractorModelVersion: cfg.InferenceModel,
@@ -655,20 +677,18 @@ func main() {
 		placementSvc.Index = matchIndexStore
 	}
 
-	uploadDeps := httpv1.UploadDeps{
-		Svc:       svc,
-		Archive:   arch,
-		Text:      textExtractor{},
-		Files:     cvFiles,
-		Profiles:  profileCV,
-		Placement: placementSvc,
-		Drafts:    candidateRepo,
-		DB:        sqlDB,
-		Contacts:  contactDir,
-	}
+	cvService.Archive = arch
+	cvService.Text = textExtractor{}
+	cvService.Files = cvFiles
+	cvService.Profiles = profileCV
+	cvService.Placement = placementSvc
+	cvService.Drafts = httpv1.CVDraftAdapter{Drafts: candidateRepo}
+	cvService.DB = sqlDB
+	cvService.Contacts = contactDir
 	if extractor != nil {
-		uploadDeps.Structure = cvExtractorAdapter{extractor}
+		cvService.Structure = cvExtractorAdapter{extractor}
 	}
+	uploadDeps := httpv1.UploadDeps{CV: cvService}
 	// Legacy upload/preferences/match paths require auth ΓÇö identity from JWT
 	// subject (or X-Candidate-ID only when OIDC is unset in dev).
 	mux.Handle("POST /candidates/cv/upload", authMW(httpv1.UploadHandler(uploadDeps)))
@@ -682,6 +702,7 @@ func main() {
 	mux.Handle("POST /candidates/preferences", authMW(httpv1.PreferencesHandler(svc, sqlDB)))
 	mux.Handle("GET /candidates/match", authMW(httpv1.MatchHandler(httpv1.MatchDeps{
 		Svc:             svc,
+		ServiceCtx:      ctx,
 		Store:           candStore,
 		Search:          search,
 		Persist:         persistStore,
@@ -1186,7 +1207,12 @@ func main() {
 	svc.Init(ctx, frame.WithHTTPHandler(mux))
 	// The service's only background consumer (pkg/background): delayed
 	// free-tier match alerts fall due here.
-	svc.Init(ctx, background.Option(matchAlerts.Loop(time.Minute)))
+	svc.Init(ctx, background.Option(
+		matchAlerts.Loop(time.Minute),
+		// CV sectioning jobs whose queue retries ran out stay processing;
+		// fail them so the candidate is told and can upload again.
+		cvupload.Reaper(cvJobs, 5*time.Minute),
+	))
 
 	if err := svc.Run(ctx, ""); err != nil {
 		log.WithError(err).Error("candidates: service run failed")
@@ -1242,8 +1268,12 @@ func (t *onboardMatchTrigger) TriggerInitialMatch(ctx context.Context, candidate
 
 type textExtractor struct{}
 
-func (textExtractor) FromPDF(b []byte) (string, error)  { return extraction.ExtractTextFromPDF(b) }
-func (textExtractor) FromDOCX(b []byte) (string, error) { return extraction.ExtractTextFromDOCX(b) }
+func (textExtractor) FromPDF(ctx context.Context, b []byte) (string, error) {
+	return extraction.ExtractTextFromPDFContext(ctx, b)
+}
+func (textExtractor) FromDOCX(_ context.Context, b []byte) (string, error) {
+	return extraction.ExtractTextFromDOCX(b)
+}
 
 // firstCSVToken returns the first non-empty comma-separated token (for
 // multi-key inference secrets shared with chat-agent).

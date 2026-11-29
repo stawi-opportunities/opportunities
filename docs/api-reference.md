@@ -103,10 +103,47 @@ Requires JWT (OIDC). Gateway may strip a `/matching` prefix.
 | `GET /me/opportunities` | Unified feed (matches + saved + applications) |
 | `POST /me/chat` | Shared placement chat (prefs + qualifications intake). Body may include `context` (`placement` \| `opportunity`) and `opportunity{…}` for listing side-chat. Always delegates to platform **chat-agent** (`CHAT_AGENT_*` required; no local fallback — 503/502 on misconfig or agent errors). |
 | `GET/PUT /me/onboarding` | Onboarding draft + message transcript |
-| `PUT /me/cv` | CV → files service + sync placement summary |
-| `GET /me/cv` | File-id ref + qualifications from placement summary |
+| `PUT /me/cv` | CV → files service + sync placement summary; AI sectioning queued (see below) |
+| `GET /me/cv` | File-id ref + qualifications + the latest upload's sectioning state |
 | `POST /billing/checkout` | Start payment |
 | `GET /billing/plans` | Plan catalog (public) |
+
+### CV upload and sectioning
+
+`PUT /me/cv` (multipart `file`; `POST /candidates/cv/upload` is the legacy
+form with `cv`) extracts the text, stores the file, rebuilds the placement
+summary and saves the text into the chat draft. AI sectioning runs on the
+cv-extract queue, so the upload answers at once:
+
+- **202:** `structure_status: "processing"`, `structure_job_id`, `fully_processed: false`,
+  `extracted_text`, `placement_ready`, `placement_summary`, `missing`, file refs.
+  No `profile_fields`: the merge has not happened yet.
+- **413** `document_too_large`: the file or its decoded content is over the limits.
+- **422** `text_extraction_failed` / `empty_cv`: unreadable. These do not use up an upload, but count as attempts.
+- **429** `rate_limited`: at most `CV_UPLOAD_RATE_LIMIT` (5) uploads per
+  `CV_UPLOAD_RATE_WINDOW` (10m) per candidate. `Retry-After` header, and `retry_after_seconds` in the problem body.
+- **429** `rate_limited` also when a candidate exceeds `CV_UPLOAD_ATTEMPT_LIMIT` (20) attempts per window,
+  counted before parsing, unreadable files included.
+- **503** `structure_unavailable` / `enqueue_failed` / `parser_busy` (no PDF parser slot within 30 s).
+
+Errors are `application/problem+json` (`title` is the code) on `/me/cv` and
+`{"error","code"}` JSON on the legacy endpoint.
+
+`GET /me/cv` then reports the latest upload that reached the queue:
+
+| Field | Meaning |
+|-------|---------|
+| `structure_status` | `processing` (queued or running) \| `done` \| `failed`; absent before any async upload |
+| `structure_job_id` | the sectioning job |
+| `fully_processed` | `true` once done |
+| `filled_fields` | profile fields the merge filled (done) |
+| `profile_fields` | the merged profile hub (done only); hydrate from these |
+| `structure_error` | `structure_failed` \| `profile_missing` \| `superseded` \| `timeout` |
+
+Clients poll `GET /me/cv` until `structure_job_id` equals the upload's job and
+its status is no longer `processing`. A job whose consumer stops
+heartbeating for 10 minutes, or that is never picked up within 24 hours,
+becomes `failed`/`timeout`; a later successful delivery overwrites that.
 
 ## Crawl admin
 

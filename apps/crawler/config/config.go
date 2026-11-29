@@ -35,6 +35,14 @@ type CrawlerConfig struct {
 	// the cap wait for a slot (or their ctx) instead of queueing on the model
 	// server, where they would time out and waste GPU work. 0 disables.
 	InferenceMaxConcurrency int `env:"INFERENCE_MAX_CONCURRENCY" envDefault:"2"`
+	// InferencePriority is the vLLM scheduling priority of this process's
+	// chat calls (INFERENCE_PRIORITY; lower runs first). Crawling is
+	// background work, so user-facing matching calls overtake it.
+	InferencePriority int `env:"INFERENCE_PRIORITY" envDefault:"10"`
+	// InferencePriorityEnabled (INFERENCE_PRIORITY_ENABLED) sends
+	// InferencePriority to vLLM. Turn it on only once vLLM runs
+	// --scheduling-policy=priority.
+	InferencePriorityEnabled bool `env:"INFERENCE_PRIORITY_ENABLED" envDefault:"false"`
 
 	// RecipeBackfillLimit caps how many recipe-less sources the backfill cron
 	// enqueues for generation per run. Each generation makes several LLM calls,

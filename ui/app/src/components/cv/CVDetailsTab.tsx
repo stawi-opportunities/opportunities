@@ -5,6 +5,8 @@ import {
   fetchProfileFields,
   updateProfileFields,
   uploadCV,
+  uploadErrorInfo,
+  waitForCVStructure,
   type MeCVDocument,
 } from '@/api/profile';
 import { purchaseATSReport } from '@/api/tools';
@@ -34,6 +36,14 @@ export function CVDetailsTab() {
   const profileQ = useCandidateProfile();
   const preferenceChat = usePreferenceChatOptional();
   const fileRef = useRef<HTMLInputElement>(null);
+  // Aborted on unmount: stops the sectioning poll and any toast after it.
+  const pollAbort = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      pollAbort.current?.abort();
+    },
+    []
+  );
 
   const [doc, setDoc] = useState<StructuredCV>(() => hydrateStructuredCV(null));
   const [cvMeta, setCvMeta] = useState<MeCVDocument | null>(null);
@@ -91,8 +101,42 @@ export function CVDetailsTab() {
     setUploadPhase('uploading');
     setLastFilled([]);
     try {
+      const uploaded = await uploadCV(file);
       setUploadPhase('reading');
-      const res = await uploadCV(file);
+      // AI sectioning runs after the 202: wait for it, then hydrate from
+      // the merged fields (never from the pre-merge profile).
+      let res: typeof uploaded = uploaded;
+      if (uploaded.structure_status === 'processing' && uploaded.structure_job_id) {
+        pollAbort.current?.abort();
+        const abort = new AbortController();
+        pollAbort.current = abort;
+        const finished = await waitForCVStructure(uploaded.structure_job_id, {
+          signal: abort.signal,
+        });
+        if (abort.signal.aborted) return; // unmounted or replaced: no toasts
+        if (!finished) {
+          setUploadPhase('idle');
+          toast(
+            'Still reading your CV. Your profile will update shortly — check back in a minute.',
+            'info'
+          );
+          return;
+        }
+        if (finished.structure_status === 'failed') {
+          setUploadPhase('idle');
+          toast(
+            'We could not section that CV. Please try again, or upload a text-based PDF or DOCX.',
+            'error'
+          );
+          return;
+        }
+        res = {
+          ...uploaded,
+          ...finished,
+          profile_fields: finished.profile_fields,
+          fully_processed: true,
+        };
+      }
       const filled = res.filled_fields ?? [];
       setLastFilled(filled);
 
@@ -154,8 +198,20 @@ export function CVDetailsTab() {
     } catch (err) {
       setUploadPhase('idle');
       const msg = err instanceof Error ? err.message : 'Could not upload CV.';
+      const info = uploadErrorInfo(err);
       // Surface server problem codes helpfully.
-      if (/text_extraction|empty_cv|unsupported/i.test(msg)) {
+      if (info.status === 429) {
+        const mins = Math.max(1, Math.ceil((info.retryAfterSeconds ?? 600) / 60));
+        toast(
+          `You have uploaded several CVs in a short time. Try again in about ${mins} minute${mins === 1 ? '' : 's'}.`,
+          'info'
+        );
+      } else if (info.status === 413) {
+        toast(
+          'That file is too large or too complex to read. Try a smaller PDF or DOCX (under 10 MB, text not scans).',
+          'error'
+        );
+      } else if (/text_extraction|empty_cv|unsupported/i.test(msg)) {
         toast(
           'We could not read that file. Try a text-based PDF, DOCX, or TXT (not a scanned image).',
           'error'
@@ -165,6 +221,10 @@ export function CVDetailsTab() {
           'AI could not finish sectioning your CV. Please retry — we do not leave a half-imported profile for you to complete by hand.',
           'error'
         );
+      } else if (info.code === 'parser_busy') {
+        toast("We're busy reading CVs right now. Try again in a minute.", 'info');
+      } else if (info.code === 'enqueue_failed' || info.code === 'structure_unavailable') {
+        toast('We could not start reading your CV. Please try again in a few minutes.', 'error');
       } else if (/store_failed|502|503|504/i.test(msg)) {
         toast(
           'Upload hit a storage issue. Please retry in a moment — if it persists, contact support.',
@@ -221,7 +281,7 @@ export function CVDetailsTab() {
     uploadPhase === 'uploading'
       ? 'Uploading file…'
       : uploadPhase === 'reading'
-        ? 'AI is sectioning your CV…'
+        ? 'Reading your CV…'
         : uploading
           ? 'Working…'
           : present

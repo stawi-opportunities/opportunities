@@ -232,6 +232,8 @@ func main() {
 			MaxOutputTokens:     cfg.InferenceMaxOutputTokens,
 			ContextWindowTokens: cfg.InferenceContextTokens,
 			ChatMaxConcurrency:  cfg.InferenceMaxConcurrency,
+			ChatPriority:        cfg.InferencePriority,
+			ChatPriorityEnabled: cfg.InferencePriorityEnabled,
 			EmbeddingBaseURL:    embBase,
 			EmbeddingAPIKey:     embKey,
 			EmbeddingModel:      embModel,

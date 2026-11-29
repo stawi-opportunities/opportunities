@@ -175,6 +175,18 @@ type Config struct {
 	// process-wide. A caller waiting for a slot gives up when its ctx ends.
 	// 0 disables the limit.
 	ChatMaxConcurrency int
+	// ChatPriority is the vLLM scheduling priority sent with every chat
+	// request (INFERENCE_PRIORITY): lower runs first. Background services
+	// set PriorityBackground so user-facing calls overtake them. 0 omits
+	// it. WithChatPriority overrides it per call. Sent only when
+	// ChatPriorityEnabled is set.
+	ChatPriority int
+	// ChatPriorityEnabled (INFERENCE_PRIORITY_ENABLED) sends the priority
+	// field at all. Enable it only against a vLLM running
+	// --scheduling-policy=priority: vLLM builds that validate the field
+	// answer 400 to a non-zero priority under fcfs (the pinned nightly
+	// accepts and ignores it). Off by default.
+	ChatPriorityEnabled bool
 
 	EmbeddingBaseURL string
 	EmbeddingAPIKey  string
@@ -212,11 +224,16 @@ type Config struct {
 	// prefix alone and defaults the kind to "job".
 	Registry *opportunity.Registry
 
-	// HTTPClient overrides the underlying HTTP client. Production callers
-	// should pass svc.HTTPClientManager().Client(ctx) so OTEL trace
-	// propagation applies to LLM/embedding/rerank requests; nil falls
-	// back to a stdlib client with the package-level extractionTimeout.
+	// HTTPClient carries chat requests. Production callers pass
+	// svc.HTTPClientManager().Client(ctx, client.WithHTTPTimeout(...)) so
+	// the timeout lives on the client and OTEL propagation applies; nil
+	// falls back to a Frame client with the package-level
+	// extractionTimeout.
 	HTTPClient HTTPDoer
+	// EmbeddingHTTPClient carries embedding and rerank requests, which
+	// need a much shorter timeout than chat generation. nil uses
+	// HTTPClient.
+	EmbeddingHTTPClient HTTPDoer
 }
 
 // chat posts an OpenAI-compatible chat completion request and returns the
@@ -241,6 +258,9 @@ func (e *Extractor) chat(ctx context.Context, prompt string, expectJSON bool) (s
 	}
 	if expectJSON {
 		body["response_format"] = map[string]string{"type": "json_object"}
+	}
+	if p := e.chatPriorityFor(ctx); e.chatPriorityEnabled && p != 0 {
+		body["priority"] = p
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -304,6 +324,10 @@ func (e *Extractor) chatAttempt(ctx context.Context, raw []byte) (content, retry
 		err := fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b))
 		if reason := endpointStatusReason(resp.StatusCode); reason != "" {
 			err = unavailable(reason, resp.StatusCode, err)
+		} else if resp.StatusCode == http.StatusBadRequest && isPriorityRejection(b) {
+			// The server is not scheduling by priority: a deployment
+			// mismatch, nothing about this prompt.
+			err = unavailable(ReasonAuthOrConfig, resp.StatusCode, err)
 		}
 		return "", "", true, err
 	}
@@ -324,16 +348,65 @@ func (e *Extractor) chatAttempt(ctx context.Context, raw []byte) (content, retry
 	return extractJSONPayload(out.Choices[0].Message.Content), "", true, nil
 }
 
+// isPriorityRejection reports whether a 400 body is vLLM refusing the
+// request's priority field.
+func isPriorityRejection(body []byte) bool {
+	s := strings.ToLower(string(body))
+	return strings.Contains(s, "priority") && (strings.Contains(s, "scheduling") || strings.Contains(s, "body.priority"))
+}
+
+// vLLM scheduling priorities (lower runs first).
+const (
+	// PriorityInteractive is for calls a person is waiting on.
+	PriorityInteractive = 0
+	// PriorityBackground is for crawling, backfills and enrichment.
+	PriorityBackground = 10
+)
+
+type chatPriorityKey struct{}
+
+// WithChatPriority returns a ctx whose chat calls carry priority p instead
+// of the Extractor's configured ChatPriority.
+func WithChatPriority(ctx context.Context, p int) context.Context {
+	return context.WithValue(ctx, chatPriorityKey{}, p)
+}
+
+func (e *Extractor) chatPriorityFor(ctx context.Context) int {
+	if p, ok := ctx.Value(chatPriorityKey{}).(int); ok {
+		return p
+	}
+	return e.chatPriority
+}
+
 // acquireChatSlot takes one of the ChatMaxConcurrency slots, waiting until
 // one frees up or ctx ends. With no limit configured it returns at once.
+// Background calls (priority above PriorityInteractive) may hold at most
+// ChatMaxConcurrency-1 slots, so an interactive call always has one.
 func (e *Extractor) acquireChatSlot(ctx context.Context) (func(), error) {
 	if e.chatSlots == nil {
 		return func() {}, nil
 	}
+	var releaseBackground func()
+	if e.backgroundSlots != nil && e.chatPriorityFor(ctx) > PriorityInteractive {
+		select {
+		case e.backgroundSlots <- struct{}{}:
+			releaseBackground = func() { <-e.backgroundSlots }
+		case <-ctx.Done():
+			return nil, unavailable(ReasonCancelled, 0, fmt.Errorf("chat: waiting for an inference slot: %w", ctx.Err()))
+		}
+	}
 	select {
 	case e.chatSlots <- struct{}{}:
-		return func() { <-e.chatSlots }, nil
+		return func() {
+			<-e.chatSlots
+			if releaseBackground != nil {
+				releaseBackground()
+			}
+		}, nil
 	case <-ctx.Done():
+		if releaseBackground != nil {
+			releaseBackground()
+		}
 		return nil, unavailable(ReasonCancelled, 0, fmt.Errorf("chat: waiting for an inference slot: %w", ctx.Err()))
 	}
 }
@@ -505,7 +578,7 @@ func (e *Extractor) rerank(ctx context.Context, query string, texts []string) ([
 	if e.rerankAPIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+e.rerankAPIKey)
 	}
-	resp, err := e.client.Do(req)
+	resp, err := e.embedClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("rerank: request: %w", err)
 	}
@@ -627,7 +700,7 @@ func (e *Extractor) embedInputs(ctx context.Context, inputs []string) ([][]float
 		if e.embeddingAPIKey != "" {
 			req.Header.Set("Authorization", "Bearer "+e.embeddingAPIKey)
 		}
-		resp, err := e.client.Do(req)
+		resp, err := e.embedClient.Do(req)
 		release()
 		if err != nil {
 			// The embeddings POST is idempotent and the worker's client has

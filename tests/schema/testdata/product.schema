@@ -196,6 +196,23 @@ col candidate_profiles.years_experience bigint
 col candidate_saved_jobs.candidate_id text not null
 col candidate_saved_jobs.created_at timestamp with time zone not null default now()
 col candidate_saved_jobs.opportunity_id text not null
+col cv_structure_jobs.attempts bigint not null default 0
+col cv_structure_jobs.candidate_id text not null
+col cv_structure_jobs.created_at timestamp with time zone not null default now()
+col cv_structure_jobs.cv_version bigint not null default 0
+col cv_structure_jobs.deleted_at timestamp with time zone
+col cv_structure_jobs.error_code text not null default ''::text
+col cv_structure_jobs.filled_fields text[] not null default '{}'::text[]
+col cv_structure_jobs.id character varying(20) not null
+col cv_structure_jobs.published_at timestamp with time zone
+col cv_structure_jobs.started_at timestamp with time zone
+col cv_structure_jobs.status character varying(16) not null default 'reserved'::character varying
+col cv_structure_jobs.updated_at timestamp with time zone not null default now()
+col cv_upload_attempts.candidate_id text not null
+col cv_upload_attempts.created_at timestamp with time zone not null default now()
+col cv_upload_attempts.deleted_at timestamp with time zone
+col cv_upload_attempts.id character varying(20) not null
+col cv_upload_attempts.updated_at timestamp with time zone not null default now()
 col employer_listings.created_at timestamp with time zone not null default now()
 col employer_listings.job_id character varying(20) not null
 col employer_listings.listed boolean not null
@@ -328,6 +345,8 @@ con candidate_placement_profiles candidate_placement_profiles_pkey PRIMARY KEY (
 con candidate_preferences candidate_preferences_pkey PRIMARY KEY (candidate_id)
 con candidate_profiles candidate_profiles_pkey PRIMARY KEY (id)
 con candidate_saved_jobs candidate_saved_jobs_pkey PRIMARY KEY (candidate_id, opportunity_id)
+con cv_structure_jobs cv_structure_jobs_pkey PRIMARY KEY (id)
+con cv_upload_attempts cv_upload_attempts_pkey PRIMARY KEY (id)
 con employer_listings employer_listings_pkey PRIMARY KEY (job_id)
 con engagement_events engagement_events_pkey PRIMARY KEY (event_id, occurred_at)
 con idempotency_keys idempotency_keys_pkey PRIMARY KEY (candidate_id, key, route_group)
@@ -377,6 +396,11 @@ idx candidate_preferences_pkey CREATE UNIQUE INDEX candidate_preferences_pkey ON
 idx candidate_profiles_discoverable_idx CREATE INDEX candidate_profiles_discoverable_idx ON public.candidate_profiles USING btree (employer_discoverable) WHERE employer_discoverable
 idx candidate_profiles_pkey CREATE UNIQUE INDEX candidate_profiles_pkey ON public.candidate_profiles USING btree (id)
 idx candidate_saved_jobs_pkey CREATE UNIQUE INDEX candidate_saved_jobs_pkey ON public.candidate_saved_jobs USING btree (candidate_id, opportunity_id)
+idx cv_structure_jobs_candidate_created_idx CREATE INDEX cv_structure_jobs_candidate_created_idx ON public.cv_structure_jobs USING btree (candidate_id, created_at DESC)
+idx cv_structure_jobs_open_idx CREATE INDEX cv_structure_jobs_open_idx ON public.cv_structure_jobs USING btree (status) WHERE ((status)::text = ANY ((ARRAY['reserved'::character varying, 'processing'::character varying, 'running'::character varying])::text[]))
+idx cv_structure_jobs_pkey CREATE UNIQUE INDEX cv_structure_jobs_pkey ON public.cv_structure_jobs USING btree (id)
+idx cv_upload_attempts_candidate_created_idx CREATE INDEX cv_upload_attempts_candidate_created_idx ON public.cv_upload_attempts USING btree (candidate_id, created_at DESC)
+idx cv_upload_attempts_pkey CREATE UNIQUE INDEX cv_upload_attempts_pkey ON public.cv_upload_attempts USING btree (id)
 idx employer_listings_pkey CREATE UNIQUE INDEX employer_listings_pkey ON public.employer_listings USING btree (job_id)
 idx engagement_events_candidate_time_idx CREATE INDEX engagement_events_candidate_time_idx ON public.engagement_events USING btree (candidate_id, occurred_at DESC) WHERE (candidate_id IS NOT NULL)
 idx engagement_events_opp_time_idx CREATE INDEX engagement_events_opp_time_idx ON public.engagement_events USING btree (opportunity_id, occurred_at DESC)
@@ -392,6 +416,8 @@ idx idx_candidate_checkouts_status CREATE INDEX idx_candidate_checkouts_status O
 idx idx_candidate_profiles_deleted_at CREATE INDEX idx_candidate_profiles_deleted_at ON public.candidate_profiles USING btree (deleted_at)
 idx idx_candidate_profiles_profile_id CREATE INDEX idx_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id)
 idx idx_candidate_saved_jobs_candidate_created CREATE INDEX idx_candidate_saved_jobs_candidate_created ON public.candidate_saved_jobs USING btree (candidate_id, created_at DESC)
+idx idx_cv_structure_jobs_deleted_at CREATE INDEX idx_cv_structure_jobs_deleted_at ON public.cv_structure_jobs USING btree (deleted_at)
+idx idx_cv_upload_attempts_deleted_at CREATE INDEX idx_cv_upload_attempts_deleted_at ON public.cv_upload_attempts USING btree (deleted_at)
 idx idx_employer_listings_tenant_id CREATE INDEX idx_employer_listings_tenant_id ON public.employer_listings USING btree (tenant_id)
 idx idx_flag_slug_user CREATE UNIQUE INDEX idx_flag_slug_user ON public.opportunity_flags USING btree (opportunity_slug, submitted_by)
 idx idx_idempotency_keys_expires_at CREATE INDEX idx_idempotency_keys_expires_at ON public.idempotency_keys USING btree (expires_at)

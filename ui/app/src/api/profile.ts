@@ -57,11 +57,16 @@ export async function submitOnboarding(
   });
 }
 
+/** AI sectioning state of the latest upload (GET /me/cv, PUT /me/cv 202). */
+export type CVStructureStatus = 'processing' | 'done' | 'failed';
+
 /**
  * PUT /me/cv — uploads the CV via multipart `file`.
- * Server: extract text → files service (or archive) → local CV index →
- * async extract/embed for matching. Response includes extracted_text
- * for immediate chat inference plus file_id when files service stored it.
+ * Server: extract text → files service (or archive) → placement summary,
+ * then queues AI sectioning and answers 202 with structure_status
+ * "processing". Poll GET /me/cv (waitForCVStructure) until it is "done"
+ * (profile_fields + filled_fields) or "failed" (structure_error).
+ * Response includes extracted_text for immediate chat inference.
  */
 export interface UploadCVResult {
   ok: boolean;
@@ -93,8 +98,12 @@ export interface UploadCVResult {
   platform_contacts?: { id: string; detail: string }[];
   /** Stored contact ids on the candidate row. */
   cv_contact_ids?: string[];
-  /** True only after required sync AI sectioning + profile merge. */
+  /** True only after AI sectioning + profile merge (never on the 202). */
   fully_processed?: boolean;
+  /** "processing" on the 202; GET /me/cv reports the outcome. */
+  structure_status?: CVStructureStatus;
+  /** The queued sectioning job. */
+  structure_job_id?: string;
   /** Platform profile id used as files accessor_id. */
   profile_id?: string;
 }
@@ -115,6 +124,16 @@ export interface MeCVDocument {
   extracted_text?: string;
   /** Placement summary is complete enough for matching. */
   placement_ready?: boolean;
+  /** Latest upload's AI sectioning; absent before any async upload. */
+  structure_status?: CVStructureStatus;
+  structure_job_id?: string;
+  /** structure_failed | profile_missing | superseded | timeout */
+  structure_error?: string;
+  /** Profile field keys the merge filled (done). */
+  filled_fields?: string[];
+  /** Merged hub fields (done only). */
+  profile_fields?: ProfileFieldsPayload;
+  fully_processed?: boolean;
 }
 
 export async function fetchMeCV(): Promise<MeCVDocument | null> {
@@ -363,4 +382,71 @@ export async function fetchMeSubscription(): Promise<MeSubscription> {
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('subscription lookup failed');
+}
+
+/**
+ * Polls GET /me/cv until the sectioning job jobId (from the upload's 202)
+ * is no longer processing. A GET that still reports an older job (or a
+ * stale read) keeps polling. Resolves with the final document, or null
+ * when it is still processing after timeoutMs or signal aborts.
+ */
+export async function waitForCVStructure(
+  jobId: string,
+  opts: {
+    intervalMs?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    fetchDoc?: () => Promise<MeCVDocument | null>;
+  } = {}
+): Promise<MeCVDocument | null> {
+  const fetchDoc = opts.fetchDoc ?? fetchMeCV;
+  const deadline = Date.now() + (opts.timeoutMs ?? 180_000);
+  let interval = opts.intervalMs ?? 2_000;
+  while (Date.now() < deadline && !opts.signal?.aborted) {
+    const doc = await fetchDoc();
+    if (opts.signal?.aborted) return null;
+    if (
+      doc?.structure_job_id === jobId &&
+      doc.structure_status &&
+      doc.structure_status !== 'processing'
+    ) {
+      return doc;
+    }
+    await sleep(interval, opts.signal);
+    interval = Math.min(interval * 1.5, 10_000);
+  }
+  return null;
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
+/** HTTP details of a failed CV upload (the runtime throws "API <status>: <body>"). */
+export interface UploadErrorInfo {
+  status?: number;
+  code?: string;
+  retryAfterSeconds?: number;
+}
+
+export function uploadErrorInfo(err: unknown): UploadErrorInfo {
+  const msg = err instanceof Error ? err.message : String(err);
+  const m = /API (\d{3}):\s*([\s\S]*)$/.exec(msg);
+  if (!m) return {};
+  // The runtime truncates the body, so read fields by pattern, not JSON.
+  const out: UploadErrorInfo = { status: Number(m[1]) };
+  const body = m[2] ?? '';
+  const code = /"(?:title|code)"\s*:\s*"([a-z_]+)"/.exec(body);
+  if (code) out.code = code[1];
+  const retry = /"retry_after_seconds"\s*:\s*(\d+)/.exec(body);
+  if (retry) out.retryAfterSeconds = Number(retry[1]);
+  return out;
 }

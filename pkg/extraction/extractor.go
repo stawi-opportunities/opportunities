@@ -93,9 +93,18 @@ type Extractor struct {
 	rerankDialect string
 
 	client HTTPDoer
+	// embedClient carries embedding and rerank calls (Config.EmbeddingHTTPClient).
+	embedClient HTTPDoer
+	// chatPriority is Config.ChatPriority; sent only when
+	// chatPriorityEnabled.
+	chatPriority        int
+	chatPriorityEnabled bool
 	// chatSlots bounds in-flight chat calls (Config.ChatMaxConcurrency);
 	// nil means unlimited.
 	chatSlots chan struct{}
+	// backgroundSlots caps background-priority calls at
+	// ChatMaxConcurrency-1, reserving a slot for interactive ones.
+	backgroundSlots chan struct{}
 
 	maxOutputTokens     int
 	contextWindowTokens int
@@ -118,16 +127,27 @@ func New(cfg Config) *Extractor {
 		// API-key auth and its own 429/5xx retries: no bearer, no Frame retry.
 		hc = outbound.NewClient(extractionTimeout)
 	}
+	embedHC := cfg.EmbeddingHTTPClient
+	if embedHC == nil {
+		embedHC = hc
+	}
 	var embeddingSlots chan struct{}
 	if cfg.EmbeddingMaxConcurrency > 0 {
 		embeddingSlots = make(chan struct{}, cfg.EmbeddingMaxConcurrency)
 	}
-	var chatSlots chan struct{}
+	var chatSlots, backgroundSlots chan struct{}
 	if cfg.ChatMaxConcurrency > 0 {
 		chatSlots = make(chan struct{}, cfg.ChatMaxConcurrency)
 	}
+	if cfg.ChatMaxConcurrency > 1 && cfg.ChatPriority <= PriorityInteractive {
+		// A process that serves people keeps one slot for interactive
+		// calls; its background calls share the rest. A background-only
+		// process (crawler) has nobody to reserve for.
+		backgroundSlots = make(chan struct{}, cfg.ChatMaxConcurrency-1)
+	}
 	e := &Extractor{
 		chatSlots:            chatSlots,
+		backgroundSlots:      backgroundSlots,
 		baseURL:              strings.TrimRight(cfg.BaseURL, "/"),
 		apiKey:               cfg.APIKey,
 		model:                cfg.Model,
@@ -143,6 +163,9 @@ func New(cfg Config) *Extractor {
 		rerankModel:          cfg.RerankModel,
 		rerankDialect:        strings.ToLower(strings.TrimSpace(cfg.RerankDialect)),
 		client:               hc,
+		embedClient:          embedHC,
+		chatPriority:         cfg.ChatPriority,
+		chatPriorityEnabled:  cfg.ChatPriorityEnabled,
 		maxOutputTokens:      cfg.MaxOutputTokens,
 		contextWindowTokens:  cfg.ContextWindowTokens,
 		registry:             cfg.Registry,
@@ -584,14 +607,11 @@ func EmbedInput(title, issuingEntity, description string) string {
 // configured so callers can skip storing the vector without treating the
 // pipeline step as failed.
 func (e *Extractor) Embed(ctx context.Context, text string) ([]float32, error) {
-	// 30s cap (was 5m): a hung or overloaded TEI call must not occupy a
-	// queue slot for minutes and starve embedding throughput. A genuinely
-	// slow embed will time out and (per EmbedHandler) be retried with
-	// backoff rather than block the worker.
-	embedCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+	// The embedding client's own timeout (Config.EmbeddingHTTPClient)
+	// bounds a hung TEI call; a slow embed fails and is retried by its
+	// queue consumer rather than holding a slot.
 	text = truncateText(text, maxEmbedChars)
-	return e.embed(embedCtx, text)
+	return e.embed(ctx, text)
 }
 
 // Complete sends prompt directly to the chat completions endpoint and returns

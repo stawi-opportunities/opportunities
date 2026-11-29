@@ -20,18 +20,18 @@ import (
 	"testing"
 	"time"
 
-	framepool "github.com/pitabwire/frame/v3/datastore/pool"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-
 	_ "github.com/jackc/pgx/v5/stdlib"
+	framepool "github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	tcminio "github.com/testcontainers/testcontainers-go/modules/minio"
 	tcwait "github.com/testcontainers/testcontainers-go/wait"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
@@ -225,6 +225,7 @@ func ApplyGreenfieldSchema(t *testing.T, ctx context.Context, db *sql.DB) {
 	models = append(models, applications.Schema()...)
 	models = append(models, savedjobs.Schema()...)
 	models = append(models, billing.Schema()...)
+	models = append(models, candidatestore.Schema()...)
 	require.NoError(t, g.AutoMigrate(models...))
 
 	root := repoRoot(t)

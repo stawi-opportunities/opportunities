@@ -73,10 +73,24 @@ func init() {
 
 var pdfChildSlots = make(chan struct{}, pdfChildConcurrency)
 
-// ExtractTextFromPDF extracts plain text from PDF file bytes in a
-// resource-limited child process. A document that exhausts the child's
-// limits returns ErrCVDocumentTooLarge.
+// pdfSlotWait bounds how long a caller waits for a free child slot.
+const pdfSlotWait = 30 * time.Second
+
+// ErrPDFParserBusy reports that no PDF child slot freed up in time (or the
+// caller gave up waiting). The document was not looked at; retry later.
+var ErrPDFParserBusy = errors.New("cv: every pdf parser is busy")
+
+// ExtractTextFromPDF is ExtractTextFromPDFContext without a caller context.
 func ExtractTextFromPDF(data []byte) (string, error) {
+	return ExtractTextFromPDFContext(context.Background(), data)
+}
+
+// ExtractTextFromPDFContext extracts plain text from PDF file bytes in a
+// resource-limited child process. A document that exhausts the child's
+// limits returns ErrCVDocumentTooLarge. Waiting for a child slot honours
+// ctx and gives up after pdfSlotWait with ErrPDFParserBusy; a cancelled
+// ctx also kills a running child.
+func ExtractTextFromPDFContext(ctx context.Context, data []byte) (string, error) {
 	if len(data) > MaxCVFileBytes {
 		return "", fmt.Errorf("%w: pdf is %d bytes", ErrCVDocumentTooLarge, len(data))
 	}
@@ -85,10 +99,19 @@ func ExtractTextFromPDF(data []byte) (string, error) {
 		return "", fmt.Errorf("cv: locate executable for pdf child: %w", err)
 	}
 
-	pdfChildSlots <- struct{}{}
+	wait := time.NewTimer(pdfSlotWait)
+	defer wait.Stop()
+	select {
+	case pdfChildSlots <- struct{}{}:
+	case <-ctx.Done():
+		return "", fmt.Errorf("%w: %w", ErrPDFParserBusy, ctx.Err())
+	case <-wait.C:
+		return "", ErrPDFParserBusy
+	}
 	defer func() { <-pdfChildSlots }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), pdfChildWallClock)
+	// The child's lifetime cap, inside the caller's context.
+	ctx, cancel := context.WithTimeout(ctx, pdfChildWallClock)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
 	cmd.Env = pdfChildEnviron()
