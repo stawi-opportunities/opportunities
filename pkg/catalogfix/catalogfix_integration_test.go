@@ -102,6 +102,11 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 		// Already clean, categorised, and a non-job: untouched.
 		{id: "ok", source: "other", kind: "job", title: "Senior QA Engineer (AWS)", issuer: "Beta", country: "NG",
 			attrs: map[string]any{"categories": []string{"Programming"}}},
+		// Labels stored verbatim by older ingest are mapped into the taxonomy.
+		{id: "legacy-label", source: "other", kind: "job", title: "Agent", issuer: "Acme", country: "KE",
+			attrs: map[string]any{"categories": []string{"Customer Support", "customer-support"}}},
+		{id: "legacy-board", source: "other", kind: "job", title: "Senior Accountant", issuer: "Acme", country: "KE",
+			attrs: map[string]any{"categories": []string{"IT & Telecoms"}}},
 		// Every kind gets a category from its own taxonomy.
 		{id: "sch", source: "other", kind: "scholarship", title: "MASTERS SCHOLARSHIP", country: "NG",
 			attrs: map[string]any{"field_of_study": "Mechanical Engineering"}},
@@ -150,7 +155,10 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 
 	ok := load(t, ctx, db, "ok")
 	require.Equal(t, "Senior QA Engineer (AWS)", ok.Title)
-	require.Equal(t, []any{"Programming"}, ok.Attrs["categories"])
+	require.Equal(t, []any{"programming"}, ok.Attrs["categories"], "stored as the taxonomy slug")
+	require.Equal(t, []any{"customer-support"}, load(t, ctx, db, "legacy-label").Attrs["categories"])
+	require.Equal(t, []any{"finance"}, load(t, ctx, db, "legacy-board").Attrs["categories"],
+		"a label outside the taxonomy is dropped and the title classified")
 	sch := load(t, ctx, db, "sch")
 	require.Equal(t, "Masters Scholarship", sch.Title)
 	require.Equal(t, []any{"stem"}, sch.Attrs["categories"], "a scholarship classifies by its field of study")
@@ -162,7 +170,8 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 	require.Equal(t, 3, rep.Titles)
 	require.Equal(t, 2, rep.Locations)
 	require.Equal(t, 1, rep.Deadlines)
-	require.Equal(t, 7, rep.Categories)
+	require.Equal(t, 3, rep.Relabelled)
+	require.Equal(t, 8, rep.Categories)
 
 	// Idempotent: a second run changes nothing.
 	again, err := catalogfix.Run(ctx, g)

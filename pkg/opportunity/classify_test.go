@@ -48,6 +48,15 @@ func TestClassifyCategory(t *testing.T) {
 		{"job", []string{"Lead Generation Specialist"}, ""},
 		{"job", []string{"Plain text", "Building Guide", "Luxury Retail Assistant"}, ""},
 		{"job", []string{"Boiler Operator", "Manufacturing"}, ""},
+		{"job", []string{"ICT System Administrator"}, "devops"},
+		{"job", []string{"Database Administrator"}, "devops"},
+		{"job", []string{"Network Administrator"}, "devops"},
+		{"job", []string{"IT Admin"}, "devops"},
+		{"job", []string{"Security Analyst"}, "devops"},
+		{"job", []string{"Procurement Analyst"}, "operations"},
+		{"job", []string{"M&E Analyst"}, ""},
+		{"job", []string{"Key Accounts Manager"}, "sales"},
+		{"job", []string{"Office Administrator"}, "operations"},
 		// Scholarships read the field of study first.
 		{"scholarship", []string{"Computer Science", "DAAD Masters Scholarship"}, "stem"},
 		{"scholarship", []string{"Masters in Public Health Scholarship"}, "medicine"},
@@ -55,6 +64,9 @@ func TestClassifyCategory(t *testing.T) {
 		{"scholarship", []string{"MBA Scholarship for African Leaders"}, "business"},
 		{"scholarship", []string{"History and Philosophy PhD Scholarship"}, "humanities"},
 		{"scholarship", []string{"Fine Arts Residency Grant"}, "arts"},
+		{"scholarship", []string{"Political Science"}, "humanities"},
+		{"scholarship", []string{"Social Science Masters"}, "humanities"},
+		{"scholarship", []string{"International Relations Fellowship"}, "humanities"},
 		// Tenders.
 		{"tender", []string{"Construction of a perimeter wall"}, "construction"},
 		{"tender", []string{"Supply of ICT equipment"}, "it"},
@@ -123,6 +135,50 @@ func TestCategorySlug(t *testing.T) {
 	} {
 		if got := CategorySlug(in); got != want {
 			t.Errorf("CategorySlug(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// For a job the title says what the role is; the industry describes the
+// employer and only helps when the title says nothing.
+func TestCategoryTexts_JobTitleBeforeIndustry(t *testing.T) {
+	for _, c := range []struct {
+		title, industry, want string
+	}{
+		{"Software Engineer", "Banking & Financial Services", "programming"},
+		{"Registered Nurse", "Marketing and Advertising", "healthcare"},
+		{"Associate", "Banking & Financial Services", "finance"},
+	} {
+		texts := CategoryTexts("job", c.title, map[string]any{"industry": c.industry})
+		if got := ClassifyCategory("job", texts...); got != c.want {
+			t.Errorf("%q at %q = %q, want %q", c.title, c.industry, got, c.want)
+		}
+	}
+	// Other kinds read their subject attribute first.
+	texts := CategoryTexts("scholarship", "Masters Scholarship in Germany", map[string]any{"field_of_study": "Public Health"})
+	if got := ClassifyCategory("scholarship", texts...); got != "medicine" {
+		t.Errorf("scholarship = %q, want medicine", got)
+	}
+}
+
+// A board's own label is mapped into the kind's taxonomy: kept when it is
+// a category of the kind, classified otherwise, dropped when nothing fits.
+func TestNormalizeCategory(t *testing.T) {
+	for _, c := range []struct{ kind, label, want string }{
+		{"job", "Customer Support", "customer-support"},
+		{"job", "customer-support", "customer-support"},
+		{"job", "Accounting/Finance", "finance"},
+		{"job", "ICT/Computer", ""},
+		{"job", "Software & Data", "programming"},
+		{"job", "Other", "other"},
+		{"job", "Farming", ""},
+		{"scholarship", "STEM", "stem"},
+		{"scholarship", "Engineering", "stem"},
+		{"tender", "IT", "it"},
+		{"widget", "Anything", ""},
+	} {
+		if got := NormalizeCategory(c.kind, c.label); got != c.want {
+			t.Errorf("NormalizeCategory(%q, %q) = %q, want %q", c.kind, c.label, got, c.want)
 		}
 	}
 }

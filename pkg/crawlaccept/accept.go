@@ -112,13 +112,17 @@ func Accept(in Input) Result {
 	attrs["content_hash"] = variant.ContentHash
 	// Categories are stored as slugs of the kind's taxonomy
 	// (opportunity.CategorySlug), the keys the public category pages,
-	// filters and facets use. Extracted labels are kept; a listing with none
-	// is classified from its title and the kind's descriptive attributes. A
+	// filters and facets use. Extracted labels (often the board's own) are
+	// mapped into the taxonomy (opportunity.NormalizeCategory); a listing
+	// with none that fits is classified from its title and the kind's
+	// descriptive attributes. A
 	// listing no rule matches gets none, not "other", so the key stays absent
 	// for a better classifier to fill.
 	cats := make([]string, 0, len(opp.Categories))
+	seen := map[string]bool{}
 	for _, c := range opp.Categories {
-		if s := opportunity.CategorySlug(c); s != "" {
+		if s := opportunity.NormalizeCategory(kind, c); s != "" && !seen[s] {
+			seen[s] = true
 			cats = append(cats, s)
 		}
 	}

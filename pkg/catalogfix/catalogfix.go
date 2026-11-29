@@ -29,6 +29,7 @@ type Report struct {
 	Titles     int `json:"titles"`
 	Locations  int `json:"locations"`
 	Deadlines  int `json:"deadlines"`
+	Relabelled int `json:"relabelled"`
 	Categories int `json:"categories"`
 }
 
@@ -45,6 +46,9 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	}
 	if rep.Deadlines, err = fixBoardDefaultDeadlines(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: deadlines: %w", err)
+	}
+	if rep.Relabelled, err = fixCategoryLabels(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: category labels: %w", err)
 	}
 	if rep.Categories, err = fixCategories(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: categories: %w", err)
@@ -285,6 +289,72 @@ func fixCategories(db *gorm.DB) (int, error) {
 				}
 				patch := map[string]any{"categories": []string{category}}
 				if err := updateRow(tx, r.CanonicalID, "", nil, patch, nil); err != nil {
+					return err
+				}
+				changed++
+			}
+			return nil
+		})
+		if err != nil {
+			return changed, err
+		}
+	}
+}
+
+type labelRow struct {
+	CanonicalID string
+	Kind        string
+	Categories  []byte
+}
+
+// fixCategoryLabels maps stored category labels into the kind's taxonomy
+// (opportunity.NormalizeCategory), as ingest now does: older ingest stored
+// the board's labels verbatim ("Customer Support", "IT & Telecoms"), which
+// split /api/categories into near-duplicate keys. Labels that fit no
+// category are dropped; a row left with none loses the key, so
+// fixCategories classifies its title.
+func fixCategoryLabels(db *gorm.DB) (int, error) {
+	changed, after := 0, ""
+	for {
+		var rows []labelRow
+		if err := db.Raw(`SELECT canonical_id, kind, attributes->'categories' AS categories FROM opportunities
+			WHERE canonical_id > ? AND jsonb_typeof(attributes->'categories') = 'array'
+			ORDER BY canonical_id LIMIT ?`, after, batchSize).Scan(&rows).Error; err != nil {
+			return changed, err
+		}
+		if len(rows) == 0 {
+			return changed, nil
+		}
+		after = rows[len(rows)-1].CanonicalID
+		err := db.Transaction(func(tx *gorm.DB) error {
+			for _, r := range rows {
+				var labels []any
+				if err := json.Unmarshal(r.Categories, &labels); err != nil {
+					return fmt.Errorf("categories of %s: %w", r.CanonicalID, err)
+				}
+				mapped, same := []string{}, true
+				seen := map[string]bool{}
+				for _, l := range labels {
+					s, _ := l.(string)
+					slug := opportunity.NormalizeCategory(r.Kind, s)
+					if slug != s {
+						same = false
+					}
+					if slug != "" && !seen[slug] {
+						seen[slug] = true
+						mapped = append(mapped, slug)
+					}
+				}
+				if same && len(mapped) == len(labels) {
+					continue
+				}
+				var err error
+				if len(mapped) == 0 {
+					err = updateRow(tx, r.CanonicalID, "", nil, map[string]any{}, []string{"categories"})
+				} else {
+					err = updateRow(tx, r.CanonicalID, "", nil, map[string]any{"categories": mapped}, nil)
+				}
+				if err != nil {
 					return err
 				}
 				changed++

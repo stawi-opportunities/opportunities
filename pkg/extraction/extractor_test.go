@@ -257,15 +257,17 @@ func (f *fakeLLM) Complete(_ context.Context, prompt string) (string, error) {
 func TestPickKind_ToleratesLooseClassifierAnswers(t *testing.T) {
 	allowed := []string{"job", "scholarship", "tender", "deal", "funding"}
 	for answer, want := range map[string]string{
-		"scholarship":            "scholarship",
-		"Scholarship.":           "scholarship",
-		"  TENDER\n":             "tender",
-		"**deal**":               "deal",
-		"Kind: funding":          "funding",
-		"The document is a job.": "job",
-		"":                       "",
-		"grant":                  "",
-		"job or tender":          "",
+		"scholarship":                            "scholarship",
+		"Scholarship.":                           "scholarship",
+		"  TENDER\n":                             "tender",
+		"**deal**":                               "deal",
+		"Kind: funding":                          "funding",
+		"Kind: job.":                             "job",
+		"The document is a job.":                 "",
+		"This is not a tender, it's a news page": "",
+		"":                                       "",
+		"grant":                                  "",
+		"job or tender":                          "",
 	} {
 		e := &Extractor{llm: &fakeLLM{classify: answer}}
 		got, err := e.pickKind(context.Background(), "<html/>", allowed)

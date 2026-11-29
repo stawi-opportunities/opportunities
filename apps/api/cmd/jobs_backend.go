@@ -413,16 +413,19 @@ func (p *jobsPostgres) list(ctx context.Context, filter []map[string]any, limit 
 // facetFamilies are the term aggregations every facet response carries:
 // the shared columns, then the descriptive attributes of the non-job kinds
 // (definitions/opportunity-kinds search_facets).
-var facetFamilies = []struct{ name, expr string }{
-	{"kind", "kind"},
-	{"country", "country"},
-	{"geo_scope", "geo_scope"},
-	{"employment_type", "employment_type"},
-	{"seniority", "seniority"},
-	{"field_of_study", "attributes->>'field_of_study'"},
-	{"degree_level", "attributes->>'degree_level'"},
-	{"procurement_domain", "attributes->>'procurement_domain'"},
-	{"focus_area", "attributes->>'focus_area'"},
+//
+// A kind's attribute families are only computed when that kind is
+// searched: they have no index, so every one is a scan of the live rows.
+var facetFamilies = []struct{ name, expr, kind string }{
+	{"kind", "kind", ""},
+	{"country", "country", ""},
+	{"geo_scope", "geo_scope", ""},
+	{"employment_type", "employment_type", ""},
+	{"seniority", "seniority", ""},
+	{"field_of_study", "attributes->>'field_of_study'", "scholarship"},
+	{"degree_level", "attributes->>'degree_level'", "scholarship"},
+	{"procurement_domain", "attributes->>'procurement_domain'", "tender"},
+	{"focus_area", "attributes->>'focus_area'", "funding"},
 }
 
 // Facets returns terms aggregations across every kind as
@@ -466,6 +469,10 @@ func (p *jobsPostgres) FacetsFor(ctx context.Context, kind string) (map[string]m
 	}
 	out := map[string]map[string]int{}
 	for _, f := range facetFamilies {
+		if f.kind != "" && f.kind != kind {
+			out[f.name] = map[string]int{}
+			continue
+		}
 		buckets, err := scan(f.name, `SELECT `+f.expr+` AS bucket, count(*)
 		      FROM opportunities
 		      WHERE `+activePred()+kindPred+`

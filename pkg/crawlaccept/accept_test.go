@@ -247,3 +247,26 @@ func TestAccept_EveryKind(t *testing.T) {
 	require.NotNil(t, res.Rejected)
 	require.Equal(t, "mismatch", res.Rejected.Reason)
 }
+
+// A board's own category labels are mapped into the kind's taxonomy; a
+// label that fits none falls back to classifying the title.
+func TestAccept_MapsBoardCategoriesIntoTheTaxonomy(t *testing.T) {
+	t.Parallel()
+	accept := func(title string, labels ...string) any {
+		res := crawlaccept.Accept(crawlaccept.Input{
+			Opp: domain.ExternalOpportunity{
+				Kind: "job", Title: title, IssuingEntity: "Acme", Categories: labels,
+				Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+				ApplyURL:    "https://jobs.example.com/postings/" + title,
+			},
+			Source: testSource(),
+			Kinds:  jobRegistry(t),
+		})
+		require.Nil(t, res.Rejected)
+		return res.Accepted.Attributes["categories"]
+	}
+	require.Equal(t, []string{"finance"}, accept("Clerk", "Accounting/Finance"))
+	require.Equal(t, []string{"customer-support", "sales"}, accept("Agent", "Customer Support", "Sales", "sales"))
+	require.Equal(t, []string{"finance"}, accept("Senior Accountant", "ICT/Computer"))
+	require.Nil(t, accept("Farm Hand", "Agriculture"))
+}
