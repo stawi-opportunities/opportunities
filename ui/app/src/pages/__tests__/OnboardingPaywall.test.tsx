@@ -72,11 +72,8 @@ describe('onboarding paywall', () => {
   it('tapping plans only selects them: no profile submit, no checkout', async () => {
     await paywall();
     expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'true');
-
-    fireEvent.click(radio(/managed/i));
-    expect(radio(/managed/i)).toHaveAttribute('aria-checked', 'true');
-    expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'false');
-    expect(confirm()).toHaveTextContent(/Managed/);
+    // Starter is the only plan offered (owner decision 2026-11-29).
+    expect(screen.queryByRole('radio', { name: /managed/i })).toBeNull();
 
     fireEvent.click(radio(/starter/i));
     expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'true');
@@ -93,11 +90,11 @@ describe('onboarding paywall', () => {
 
   it('checkout starts only from the confirm button, for the selected plan, after the profile saves', async () => {
     await paywall();
-    fireEvent.click(radio(/managed/i));
+    fireEvent.click(radio(/starter/i));
     fireEvent.click(confirm());
     await waitFor(() => expect(startCheckout).toHaveBeenCalledTimes(1));
-    expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'managed' });
-    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ plan: 'managed' }));
+    expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' });
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ plan: 'starter' }));
     expect(submit.mock.invocationCallOrder[0]).toBeLessThan(
       startCheckout.mock.invocationCallOrder[0]!
     );

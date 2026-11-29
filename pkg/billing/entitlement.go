@@ -1,6 +1,9 @@
 package billing
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // DashboardStatus flattens a candidate's subscription tier into the status
 // the dashboard reads from GET /me/subscription: "active", "past_due",
@@ -42,4 +45,19 @@ func Entitled(subscription string) bool {
 // queries that select entitled candidates in SQL.
 func EntitledTiers() []string {
 	return []string{"paid", "trial", "active", "past_due"}
+}
+
+// RenewalOpensBefore is how long before a pass ends its holder may buy the
+// next month (the new pass starts when the current one ends).
+const RenewalOpensBefore = 7 * 24 * time.Hour
+
+// ReminderLead is how long before a pass ends the "your pass ends soon"
+// email goes out.
+const ReminderLead = 3 * 24 * time.Hour
+
+// RenewalOpen reports whether a pass ending at periodEnd may be extended
+// with a new checkout at now: it has no end, has ended, or ends within
+// RenewalOpensBefore.
+func RenewalOpen(periodEnd *time.Time, now time.Time) bool {
+	return periodEnd == nil || !periodEnd.After(now.Add(RenewalOpensBefore))
 }

@@ -82,7 +82,7 @@ type TierResolver interface {
 
 // ShortlistSource computes the free shortlist. *matching.Store implements it.
 type ShortlistSource interface {
-	FreeShortlist(ctx context.Context, candidateID string, visible, lockedPreview int) (matching.FreeShortlist, error)
+	FreeShortlist(ctx context.Context, candidateID string, visible, lockedPreview int, minScore float64) (matching.FreeShortlist, error)
 }
 
 // SQLTier resolves the subscription from candidate_profiles. The subject is
@@ -125,7 +125,7 @@ func AllPaid() *Gate {
 
 type noShortlist struct{}
 
-func (noShortlist) FreeShortlist(context.Context, string, int, int) (matching.FreeShortlist, error) {
+func (noShortlist) FreeShortlist(context.Context, string, int, int, float64) (matching.FreeShortlist, error) {
 	return matching.FreeShortlist{}, nil
 }
 
@@ -134,6 +134,10 @@ type Gate struct {
 	Limits    Limits
 	Tier      TierResolver
 	Shortlist ShortlistSource
+	// MinScore is the shortlist's quality floor (MATCHING_MIN_SCORE);
+	// unset or out of range: matching.DefaultFreeShortlistMinScore. The
+	// unlocked rows and the locked count use the same floor.
+	MinScore float64
 }
 
 // View is what one candidate may see.
@@ -141,7 +145,11 @@ type View struct {
 	Paid        bool
 	Limits      Limits
 	LockedCount int
-	unlocked    map[string]bool
+	// Rows are an unpaid view's unlocked matches, best first.
+	Rows []matching.FreeShortlistRow
+	// MinScore is the floor an unpaid view's shortlist was computed at.
+	MinScore float64
+	unlocked map[string]bool
 }
 
 // View resolves the subject's tier and, for an unpaid one, the shortlist of
@@ -149,7 +157,7 @@ type View struct {
 // closed: unpaid, with nothing unlocked.
 func (g *Gate) View(ctx context.Context, subject, candidateID string) (View, error) {
 	if g == nil {
-		return View{Limits: Default(), unlocked: map[string]bool{}}, nil
+		return View{Limits: Default(), MinScore: matching.DefaultFreeShortlistMinScore, unlocked: map[string]bool{}}, nil
 	}
 	if g.Tier == nil || g.Shortlist == nil {
 		return View{}, errors.New("free tier: gate is not configured")
@@ -161,11 +169,12 @@ func (g *Gate) View(ctx context.Context, subject, candidateID string) (View, err
 	if paid {
 		return View{Paid: true, Limits: g.Limits}, nil
 	}
-	sl, err := g.Shortlist.FreeShortlist(ctx, candidateID, g.Limits.VisibleMatches, g.Limits.LockedPreview)
+	sl, err := g.Shortlist.FreeShortlist(ctx, candidateID, g.Limits.VisibleMatches, g.Limits.LockedPreview, g.MinScore)
 	if err != nil {
 		return View{}, err
 	}
-	v := View{Limits: g.Limits, LockedCount: sl.LockedCount, unlocked: make(map[string]bool, len(sl.Unlocked))}
+	v := View{Limits: g.Limits, LockedCount: sl.LockedCount, Rows: sl.Rows,
+		MinScore: sl.MinScore, unlocked: make(map[string]bool, len(sl.Unlocked))}
 	for _, id := range sl.Unlocked {
 		v.unlocked[id] = true
 	}

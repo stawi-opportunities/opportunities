@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -168,14 +170,67 @@ func TestWebhookHandler_ValidSignatureAccepts(t *testing.T) {
 	t.Parallel()
 	const secret = "topsecret"
 	body := `{"prompt_id":"x","status":"SUCCESSFUL"}`
-	h := v1.WebhookHandler(v1.WebhookDeps{Secret: secret})
+	now := time.Unix(1_800_000_000, 0)
+	h := v1.WebhookHandler(v1.WebhookDeps{Secret: secret, Now: func() time.Time { return now }})
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/billing/webhook", strings.NewReader(body))
-	req.Header.Set("X-Payment-Signature", "sha256="+webhookSig(secret, body))
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, signedWebhook(secret, body, now))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `"ok":true`)
+}
+
+// The timestamp is signed and must be within the replay window, so a
+// captured request cannot be replayed later or re-signed with a new time.
+func TestWebhookHandler_ReplayWindow(t *testing.T) {
+	t.Parallel()
+	const secret = "topsecret"
+	body := `{"prompt_id":"x","status":"SUCCESSFUL"}`
+	now := time.Unix(1_800_000_000, 0)
+	h := v1.WebhookHandler(v1.WebhookDeps{Secret: secret, Now: func() time.Time { return now }})
+	for _, tc := range []struct {
+		name string
+		req  func() *http.Request
+		want int
+	}{
+		{"at window edge", func() *http.Request {
+			return signedWebhook(secret, body, now.Add(-v1.WebhookReplayWindow))
+		}, http.StatusOK},
+		{"slightly in the future", func() *http.Request {
+			return signedWebhook(secret, body, now.Add(time.Minute))
+		}, http.StatusOK},
+		{"older than window", func() *http.Request {
+			return signedWebhook(secret, body, now.Add(-v1.WebhookReplayWindow-time.Second))
+		}, http.StatusUnauthorized},
+		{"too far in the future", func() *http.Request {
+			return signedWebhook(secret, body, now.Add(v1.WebhookReplayWindow+time.Second))
+		}, http.StatusUnauthorized},
+		{"missing timestamp", func() *http.Request {
+			r := signedWebhook(secret, body, now)
+			r.Header.Del("X-Payment-Timestamp")
+			return r
+		}, http.StatusUnauthorized},
+		{"non-numeric timestamp", func() *http.Request {
+			r := signedWebhook(secret, body, now)
+			r.Header.Set("X-Payment-Timestamp", "yesterday")
+			return r
+		}, http.StatusUnauthorized},
+		{"fresh timestamp swapped onto an old signature", func() *http.Request {
+			r := signedWebhook(secret, body, now.Add(-time.Hour))
+			r.Header.Set("X-Payment-Timestamp", strconv.FormatInt(now.Unix(), 10))
+			return r
+		}, http.StatusUnauthorized},
+		{"body-only signature (old scheme)", func() *http.Request {
+			r := signedWebhook(secret, body, now)
+			r.Header.Set("X-Payment-Signature", "sha256="+webhookSig(secret, body))
+			return r
+		}, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, tc.req())
+			require.Equal(t, tc.want, rec.Code, rec.Body.String())
+		})
+	}
 }
 
 func TestWebhookHandler_MissingPromptIDIs400(t *testing.T) {
@@ -184,15 +239,23 @@ func TestWebhookHandler_MissingPromptIDIs400(t *testing.T) {
 	body := `{"status":"SUCCESSFUL"}`
 	h := v1.WebhookHandler(v1.WebhookDeps{Secret: secret})
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/billing/webhook", strings.NewReader(body))
-	req.Header.Set("X-Payment-Signature", "sha256="+webhookSig(secret, body))
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, signedWebhook(secret, body, time.Now()))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Body.String(), "missing_prompt_id")
 }
 
-// webhookSig computes the HMAC-SHA256 hex digest the webhook verifies.
+// signedWebhook builds a webhook request signed the way the handler
+// verifies: HMAC over "<unix ts>.<body>", timestamp in its own header.
+func signedWebhook(secret, body string, at time.Time) *http.Request {
+	ts := strconv.FormatInt(at.Unix(), 10)
+	r := httptest.NewRequest(http.MethodPost, "/billing/webhook", strings.NewReader(body))
+	r.Header.Set("X-Payment-Timestamp", ts)
+	r.Header.Set("X-Payment-Signature", "sha256="+webhookSig(secret, ts+"."+body))
+	return r
+}
+
+// webhookSig computes the HMAC-SHA256 hex digest of msg.
 func webhookSig(secret, body string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(body))

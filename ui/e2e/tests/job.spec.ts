@@ -58,6 +58,24 @@ test.describe('search → job → apply', () => {
     );
   });
 
+  test('"More from" the employer sits above similar jobs; a job is never in both', async ({ page }) => {
+    await mockBackends(page);
+    await page.goto(`/jobs/${JOB.slug}/`);
+    const more = page.getByRole('region', { name: `More from ${JOB.company}` });
+    await expect(more.getByRole('link')).toHaveCount(1);
+    const similar = page.getByRole('region', { name: 'Similar jobs' });
+    await expect(similar.getByRole('link')).toHaveCount(3);
+    const sameTitle = await more.getByRole('link').first().textContent();
+    await expect(similar.getByRole('link', { name: sameTitle ?? '' })).toHaveCount(0);
+  });
+
+  test('an API without the split lists: only "Similar jobs", no empty employer section', async ({ page }) => {
+    await mockBackends(page);
+    await page.goto(`/jobs/${JOBS[1].slug}/`);
+    await expect(page.getByRole('region', { name: 'Similar jobs' }).getByRole('link').first()).toBeVisible();
+    await expect(page.getByRole('region', { name: /^More from/ })).toHaveCount(0);
+  });
+
   test('"Ask about this job" opens a labelled sheet that Escape closes', async ({ page }) => {
     await mockBackends(page);
     await page.goto(`/jobs/${JOB.slug}/`);

@@ -348,3 +348,53 @@ var errBoom = assertErr("boom")
 type assertErr string
 
 func (e assertErr) Error() string { return string(e) }
+
+func TestStore_ListRecentlyFailedRotatesAndBounds(t *testing.T) {
+	s, db, ctx := setupStoreDB(t)
+	for _, id := range []string{"f_old", "f_a", "f_b", "pending"} {
+		require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: id, CandidateID: "c", PlanID: "starter"}))
+	}
+	for _, id := range []string{"f_old", "f_a", "f_b"} {
+		_, _, err := s.ResolveStatus(ctx, id, billing.StatusFailed, "", "expired")
+		require.NoError(t, err)
+	}
+	_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET created_at = now() - interval '25 hours' WHERE prompt_id = 'f_old'`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE candidate_checkouts SET updated_at = now() - interval '2 minutes' WHERE prompt_id = 'f_b'`)
+	require.NoError(t, err)
+
+	since := time.Now().Add(-billing.LatePaymentWindow)
+	got, err := s.ListRecentlyFailed(ctx, since, 10)
+	require.NoError(t, err)
+	ids := []string{}
+	for _, c := range got {
+		ids = append(ids, c.PromptID)
+	}
+	require.Equal(t, []string{"f_b", "f_a"}, ids, "least recently checked first; outside the window excluded")
+
+	// Touching moves a checkout to the back of the queue.
+	require.NoError(t, s.TouchChecked(ctx, "f_b"))
+	got, err = s.ListRecentlyFailed(ctx, since, 1)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "f_a", got[0].PromptID)
+
+	// A late payment still moves failed -> paid.
+	row, changed, err := s.ResolveStatus(ctx, "f_a", billing.StatusPaid, "sub_late", "")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, billing.StatusPaid, row.Status)
+}
+
+func TestStore_ListByCandidateMatchesEveryKey(t *testing.T) {
+	s, ctx := setupStore(t)
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "by_id", CandidateID: "xid_1", PlanID: "starter"}))
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "by_profile", CandidateID: "prof_1", PlanID: "starter"}))
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "other", CandidateID: "xid_2", PlanID: "starter"}))
+	got, err := s.ListByCandidate(ctx, []string{"xid_1", "prof_1"}, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	for _, c := range got {
+		require.NotEqual(t, "other", c.PromptID)
+	}
+}

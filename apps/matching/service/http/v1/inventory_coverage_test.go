@@ -106,12 +106,17 @@ type invFakeCandReader struct {
 	err error
 }
 
-func (f *invFakeCandReader) GetByID(_ context.Context, _ string) (*domain.CandidateProfile, error) {
+// ResolveByProfileID returns a row whose product id differs from the
+// profile id, as every row created since they were separated does.
+func (f *invFakeCandReader) ResolveByProfileID(_ context.Context, profileID string) (*domain.CandidateProfile, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	c := &domain.CandidateProfile{Subscription: f.sub}
-	c.ID = "c"
+	if profileID != "c" {
+		return nil, nil
+	}
+	c := &domain.CandidateProfile{Subscription: f.sub, ProfileID: profileID}
+	c.ID = "xid_for_c"
 	return c, nil
 }
 

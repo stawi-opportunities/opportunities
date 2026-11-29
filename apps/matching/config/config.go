@@ -206,6 +206,13 @@ type CandidatesConfig struct {
 	// NotificationServiceWorkloadAPITargetPath is the SPIFFE workload API
 	// target for service-notification (profile/fintech use the same pattern).
 	NotificationServiceWorkloadAPITargetPath string `env:"NOTIFICATION_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:"/ns/notifications/sa/service-notification"`
+	// NotificationSenderTenantID / NotificationSenderPartitionID name the
+	// Stawi CV product partition that candidate mail is sent under and its
+	// templates are kept in: its support_contacts.email (hello@stawicv.com)
+	// is the From address. Unset sends under this service account's own
+	// partition (the platform's sender).
+	NotificationSenderTenantID    string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
+	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
 	// Message templates registered in service-notification (profile-style
 	// MESSAGE_TEMPLATE_* config; override without code changes).
 	MessageTemplateMatchesReady     string `env:"MESSAGE_TEMPLATE_MATCHES_READY" envDefault:"template.opportunities.matches.ready"`
@@ -218,16 +225,22 @@ type CandidatesConfig struct {
 	// MessageTemplateATSInterviewScheduled is created by this setup Job for
 	// the ATS app, which sends it; keep it equal to the ATS app's value.
 	MessageTemplateATSInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
-	// BillingWebhookSecret enables HMAC-SHA256 verification of the
-	// service-payment completion webhook (X-Payment-Signature header over
-	// the raw body). Empty disables verification (dev/test only).
+	// MessageTemplatePassEndingSoon / MessageTemplatePassEnded are the
+	// one-month pass reminder (3 days before) and expiry emails.
+	MessageTemplatePassEndingSoon string `env:"MESSAGE_TEMPLATE_PASS_ENDING_SOON" envDefault:"template.opportunities.pass.ending_soon"`
+	MessageTemplatePassEnded      string `env:"MESSAGE_TEMPLATE_PASS_ENDED" envDefault:"template.opportunities.pass.ended"`
+	// BillingWebhookSecret is the HMAC-SHA256 key of the payment completion
+	// webhook: X-Payment-Signature = sha256=hex(HMAC(secret,
+	// "<X-Payment-Timestamp>.<raw body>")), timestamp within 5 minutes.
+	// Empty leaves the webhook route unregistered.
 	BillingWebhookSecret string `env:"BILLING_WEBHOOK_SECRET" envDefault:""`
 	// BillingReconcileBatch bounds how many pending checkouts one
 	// POST /_admin/billing/reconcile sweep examines.
 	BillingReconcileBatch int `env:"BILLING_RECONCILE_BATCH" envDefault:"200"`
-	// PublicSiteURL is the candidate SPA origin used as return_url after
-	// hosted checkout (…/dashboard/?billing=success).
-	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://opportunities.stawi.org"`
+	// PublicSiteURL is the public site origin, the one place this service
+	// takes it from: checkout return and cancel URLs
+	// (…/dashboard/?billing=success), e-mail links and the pricing link.
+	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://stawicv.com"`
 	// CheckoutServiceURI is the base for checkout's internal session API
 	// (cluster DNS, e.g. http://service-payment-checkout.finance.svc:80).
 	// When set, CreateCheckout opens pay.stawi.org embedded card checkout

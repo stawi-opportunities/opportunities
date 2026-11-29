@@ -1,15 +1,11 @@
 package extraction
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
-
-	"github.com/ledongthuc/pdf"
-	"github.com/nguyenthenguyen/docx"
 
 	"github.com/stawi-opportunities/opportunities/pkg/contactdetail"
 )
@@ -67,61 +63,6 @@ type EducationEntry struct {
 	EndDate   string `json:"end_date"`
 	// Notes holds GPA, honors, thesis, activities — not the whole section dump.
 	Notes string `json:"notes"`
-}
-
-// ExtractTextFromPDF extracts plain text from PDF file bytes.
-func ExtractTextFromPDF(data []byte) (string, error) {
-	r := bytes.NewReader(data)
-	reader, err := pdf.NewReader(r, int64(len(data)))
-	if err != nil {
-		return "", fmt.Errorf("cv: open pdf: %w", err)
-	}
-
-	plainText, err := reader.GetPlainText()
-	if err != nil {
-		return "", fmt.Errorf("cv: read pdf text: %w", err)
-	}
-
-	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(plainText); err != nil {
-		return "", fmt.Errorf("cv: read pdf buffer: %w", err)
-	}
-
-	return buf.String(), nil
-}
-
-// xmlTagRe strips XML/HTML tags for plain-text extraction from DOCX content.
-var xmlTagRe = regexp.MustCompile(`<[^>]+>`)
-
-// ExtractTextFromDOCX extracts plain text from DOCX file bytes.
-func ExtractTextFromDOCX(data []byte) (string, error) {
-	r := bytes.NewReader(data)
-	doc, err := docx.ReadDocxFromMemory(r, int64(len(data)))
-	if err != nil {
-		return "", fmt.Errorf("cv: open docx: %w", err)
-	}
-	defer func() { _ = doc.Close() }()
-
-	// GetContent returns the raw word/document.xml; strip tags to get text.
-	raw := doc.Editable().GetContent()
-	text := xmlTagRe.ReplaceAllString(raw, " ")
-
-	// Decode common XML entities.
-	text = strings.NewReplacer(
-		"&amp;", "&",
-		"&lt;", "<",
-		"&gt;", ">",
-		"&quot;", `"`,
-		"&#39;", "'",
-		"&apos;", "'",
-		"&nbsp;", " ",
-	).Replace(text)
-
-	// Collapse whitespace.
-	wsRe := regexp.MustCompile(`\s+`)
-	text = wsRe.ReplaceAllString(text, " ")
-
-	return strings.TrimSpace(text), nil
 }
 
 // ExtractTextFromFile routes extraction by file extension.

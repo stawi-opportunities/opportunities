@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { PLANS, planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { changePlan } from '@/api/billing';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import type { StringKey } from '@/i18n/strings';
@@ -72,7 +72,7 @@ export function PlanChangeModal({
               </div>
             ) : (
               <div className="mt-4 space-y-3">
-                {PLANS.filter((p) => p.id !== currentPlan).map((p) => {
+                {OFFERED_PLANS.filter((p) => p.id !== currentPlan).map((p) => {
                   const isCurrent = p.id === currentPlan;
                   const isSelected = p.id === selected;
                   return (

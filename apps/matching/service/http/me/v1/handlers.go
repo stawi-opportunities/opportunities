@@ -18,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -110,7 +111,7 @@ func meHandler(d *Deps) http.HandlerFunc {
 		if !auto && d.DB != nil {
 			var profileAuto bool
 			if err := d.DB.QueryRowContext(r.Context(),
-				`SELECT COALESCE(auto_apply, false) FROM candidate_profiles WHERE id = $1`, cand,
+				`SELECT COALESCE(auto_apply, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, cand,
 			).Scan(&profileAuto); err == nil {
 				auto = profileAuto
 			}
@@ -443,7 +444,7 @@ func putRules(d *Deps) http.HandlerFunc {
 		if rules.Autoapply.Enabled && d.DB != nil {
 			var autoOK bool
 			_ = d.DB.QueryRowContext(r.Context(),
-				`SELECT COALESCE(auto_apply, false) FROM candidate_profiles WHERE id = $1`, cand,
+				`SELECT COALESCE(auto_apply, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, cand,
 			).Scan(&autoOK)
 			if !autoOK {
 				httpmw.ProblemJSON(w, http.StatusPaymentRequired, "autoapply_not_entitled",
@@ -621,28 +622,27 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 	}
 }
 
-// resolveMatchIdentity maps JWT profile_id → product candidate id + subscription.
+// resolveMatchIdentity maps the JWT sub (profile_id) to the job-seeker's
+// match key and subscription. Same rule as the repository resolver behind
+// the /billing and /me/subscription handlers: profile_id first, then a
+// legacy row whose id is the profile id; the match key is
+// domain.MatchKeyFor — the profile_id matches and the index are stored
+// under, never the product-local id.
 func resolveMatchIdentity(ctx context.Context, db *sql.DB, profileID string) (matchKey, sub, planID string, err error) {
 	profileID = strings.TrimSpace(profileID)
 	if profileID == "" {
 		return "", "", "", sql.ErrNoRows
 	}
-	var id string
+	var id, pid string
 	err = db.QueryRowContext(ctx, `
-SELECT id, COALESCE(subscription,''), COALESCE(plan_id,'')
+SELECT id, COALESCE(profile_id,''), COALESCE(subscription,''), COALESCE(plan_id,'')
   FROM candidate_profiles
- WHERE profile_id = $1 OR id = $1
- ORDER BY CASE WHEN profile_id = $1 THEN 0 ELSE 1 END
- LIMIT 1`, profileID).Scan(&id, &sub, &planID)
+ WHERE `+domain.CandidateKeyWhere+`
+ `+domain.CandidateKeyPick, profileID).Scan(&id, &pid, &sub, &planID)
 	if err != nil {
 		return "", "", "", err
 	}
-	// Prefer product-local candidate id for match FKs; fall back to profile_id.
-	matchKey = strings.TrimSpace(id)
-	if matchKey == "" {
-		matchKey = profileID
-	}
-	return matchKey, sub, planID, nil
+	return domain.MatchKeyFor(id, pid), sub, planID, nil
 }
 
 // loadMatchIndex tries profile_id then candidate id (dual-key safety).
@@ -861,7 +861,7 @@ SELECT COALESCE(email_digest, 'weekly'),
        COALESCE(weekly_summary, true),
        COALESCE(marketing_emails, false),
        COALESCE(comm_email, true)
-FROM candidate_profiles WHERE id = $1`, cand).Scan(&digest, &matchAl, &weekly, &market, &commMail)
+FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, cand).Scan(&digest, &matchAl, &weekly, &market, &commMail)
 		if errors.Is(err, sql.ErrNoRows) {
 			// New account defaults — still return a valid prefs object.
 			w.Header().Set("Content-Type", "application/json")
@@ -913,7 +913,7 @@ UPDATE candidate_profiles SET
   weekly_summary = $4,
   marketing_emails = $5,
   updated_at = NOW()
-WHERE id = $1`, cand, digest, body.MatchAlerts, body.WeeklySummary, body.MarketingEmails)
+WHERE `+domain.CandidateKeyWhere, cand, digest, body.MatchAlerts, body.WeeklySummary, body.MarketingEmails)
 		if err != nil {
 			ProblemFromError(w, err)
 			return

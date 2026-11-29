@@ -20,17 +20,25 @@ type Config struct {
 	NotificationServiceURI string `env:"NOTIFICATION_SERVICE_URI" envDefault:""`
 	// NotificationServiceWorkloadAPITargetPath optional SPIFFE path.
 	NotificationServiceWorkloadAPITargetPath string `env:"NOTIFICATION_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:"/ns/notifications/sa/service-notification"`
+	// NotificationSenderTenantID / NotificationSenderPartitionID name the
+	// Stawi CV product partition (not the employer's) that candidate mail is
+	// sent under: service-notification takes the From address from that
+	// partition's support_contacts.email (hello@stawicv.com) and looks the
+	// templates up there. Required with NOTIFICATION_SERVICE_URI.
+	NotificationSenderTenantID    string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
+	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
 	// MessageTemplateInterviewScheduled is the notification template name.
 	MessageTemplateInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
 
 	// CORSAllowedOrigins is the comma-separated list of browser origins
 	// allowed to call this API with credentials: exact origins
-	// ("https://opportunities.stawi.org") or wildcard subdomains
-	// ("https://*.stawi.org"). Empty sets no CORS headers (the edge owns CORS).
+	// ("https://stawicv.com") or wildcard subdomains
+	// ("https://*.stawicv.com"). Empty sets no CORS headers (the edge owns CORS).
 	CORSAllowedOrigins string `env:"CORS_ALLOWED_ORIGINS" envDefault:""`
 
-	// PublicSiteURL is used for deep links in interview emails.
-	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://opportunities.stawi.org"`
+	// PublicSiteURL is the public site origin, the one place this service
+	// takes it from (deep links in interview emails).
+	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://stawicv.com"`
 
 	// MatchingDatabaseURL optional separate read DB for candidate_profiles shortlist.
 	// When empty, matching uses the primary ATS datastore (no-op if tables absent).

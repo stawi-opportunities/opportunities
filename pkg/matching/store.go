@@ -28,12 +28,13 @@ var ErrNotFound = errors.New("matching: not found")
 
 // upsertOneSQL is intentionally a single statement: the UNIQUE constraint
 // on (candidate_id, opportunity_id) collides, and ON CONFLICT branches
-// into the score-monotonic, status='new'-guarded update.
+// into the update. Every hit stamps last_matched_at (the free shortlist
+// uses it to tell current matches from ones only an older CV produced);
+// the match fields change only on a status='new' row with a strictly
+// higher score (score-monotonic; terminal states are protected).
 //
 // RETURNING (xmax = 0) AS inserted distinguishes a fresh INSERT (xmax=0)
-// from an UPDATE (xmax holds the old row's transaction ID). When the
-// conflict fires but the WHERE guard prevents the update, no row is
-// returned — the caller treats sql.ErrNoRows as inserted=false.
+// from an UPDATE (xmax holds the old row's transaction ID).
 const upsertOneSQL = `
 INSERT INTO candidate_matches (
     match_id, candidate_id, opportunity_id, status,
@@ -41,14 +42,21 @@ INSERT INTO candidate_matches (
     last_event_id, metadata
 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
 ON CONFLICT (candidate_id, opportunity_id) DO UPDATE
-   SET score         = GREATEST(candidate_matches.score, EXCLUDED.score),
-       rerank_score  = COALESCE(EXCLUDED.rerank_score, candidate_matches.rerank_score),
-       reranker_used = candidate_matches.reranker_used OR EXCLUDED.reranker_used,
-       last_event_id = EXCLUDED.last_event_id,
-       metadata      = candidate_matches.metadata || EXCLUDED.metadata,
-       updated_at    = now()
-   WHERE candidate_matches.status = 'new'
-     AND EXCLUDED.score > candidate_matches.score
+   SET last_matched_at = now(),
+       score         = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
+                            THEN EXCLUDED.score ELSE candidate_matches.score END,
+       rerank_score  = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
+                            THEN COALESCE(EXCLUDED.rerank_score, candidate_matches.rerank_score)
+                            ELSE candidate_matches.rerank_score END,
+       reranker_used = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
+                            THEN candidate_matches.reranker_used OR EXCLUDED.reranker_used
+                            ELSE candidate_matches.reranker_used END,
+       last_event_id = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
+                            THEN EXCLUDED.last_event_id ELSE candidate_matches.last_event_id END,
+       metadata      = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
+                            THEN candidate_matches.metadata || EXCLUDED.metadata ELSE candidate_matches.metadata END,
+       updated_at    = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
+                            THEN now() ELSE candidate_matches.updated_at END
 RETURNING (xmax = 0) AS inserted
 `
 
@@ -57,7 +65,7 @@ RETURNING (xmax = 0) AS inserted
 //   - the incoming score is strictly greater (score-monotonic).
 //
 // Returns inserted=true when a brand-new row was created, false when an
-// existing row was updated or when the conflict guard prevented any change.
+// existing row was hit (its last_matched_at is stamped either way).
 // This is a best-effort telemetry signal; correctness does not depend on it.
 func (s *Store) UpsertMatch(ctx context.Context, m Match) (bool, error) {
 	if m.Status == "" {
@@ -73,10 +81,6 @@ func (s *Store) UpsertMatch(ctx context.Context, m Match) (bool, error) {
 		string(m.Status), m.Score, nullableF64(m.RerankScore),
 		m.RerankerUsed, m.LastEventID, mustEncodeJSON(md),
 	).Scan(&inserted)
-	if errors.Is(err, sql.ErrNoRows) {
-		// Conflict fired but WHERE guard blocked the update — row unchanged.
-		return false, nil
-	}
 	if err != nil {
 		return false, fmt.Errorf("matching: upsert: %w", err)
 	}

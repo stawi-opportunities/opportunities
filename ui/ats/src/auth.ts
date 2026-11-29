@@ -39,6 +39,8 @@ export function getAuthRuntime(): AuthRuntime | null {
     idpBaseUrl: issuer,
     apiBaseUrl: env("VITE_API_BASE_URL") || window.location.origin,
     redirectUri,
+    // The one post-logout URI registered on the client is the site root.
+    logoutRedirectUri: typeof window !== "undefined" ? `${window.location.origin}/` : "/",
     scopes: ["openid", "profile", "offline_access"],
     skipFedCM: true,
   });
@@ -91,7 +93,10 @@ export async function login(): Promise<void> {
 
 export async function logout(): Promise<void> {
   const rt = getAuthRuntime();
-  if (rt) await rt.logout();
+  // Top-level navigation to Hydra's end-session endpoint (it returns to the
+  // site root): a background request would go without Hydra's cookie where
+  // third-party cookies are blocked.
+  if (rt) await rt.logout({ redirectToIdP: true });
 }
 
 /**

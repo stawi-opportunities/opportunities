@@ -27,6 +27,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 )
 
@@ -135,7 +136,19 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 
 	notifyClient, err := setupNotificationClient(ctx, cfg)
 	if err != nil {
-		log.WithError(err).Warn("ats: notification client unavailable; outbox will retry")
+		return nil, fmt.Errorf("ats: notification client: %w", err)
+	}
+	if notifyClient != nil {
+		// Fail at boot, not on every email, when the sender partition
+		// refuses this service or lacks the template.
+		transient, perr := notify.ProbeSender(ctx, notifyClient,
+			notify.OrDefault(cfg.MessageTemplateInterviewScheduled, notify.DefaultTemplateATSInterviewScheduled))
+		switch {
+		case perr != nil && transient:
+			log.WithError(perr).Warn("ats: notification unreachable at boot; the outbox retries delivery")
+		case perr != nil:
+			return nil, fmt.Errorf("ats: notification sender: %w", perr)
+		}
 	}
 
 	if cfg.CalendarServiceURI == "" {
@@ -264,11 +277,22 @@ func setupNotificationClient(
 	if cfg.NotificationServiceURI == "" {
 		return nil, nil
 	}
-	return connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+	// Without the sender partition mail goes out under the ATS service
+	// account's own (root) partition, From the platform address instead of
+	// hello@stawicv.com.
+	sender := notify.SenderPartition{TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID}
+	if err := notify.RequireSender(cfg.NotificationServiceURI, sender); err != nil {
+		return nil, err
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
 		Endpoint:              cfg.NotificationServiceURI,
 		WorkloadAPITargetPath: cfg.NotificationServiceWorkloadAPITargetPath,
 		ServiceID:             servicecatalog.ServiceNotification,
 	}, notificationv1connect.NewNotificationServiceClient)
+	if err != nil {
+		return nil, err
+	}
+	return notify.FromPartition(cli, sender)
 }
 
 func openOptionalSQL(ctx context.Context, dsn string) (*sql.DB, error) {

@@ -25,6 +25,8 @@ export function authRuntime(): AuthRuntime {
     // service's /matching/* prefix is added inline by call sites.
     apiBaseUrl: cfg.candidatesAPIURL,
     redirectUri: cfg.oidcRedirectURI,
+    // The one post-logout URI registered on the client is the site root.
+    logoutRedirectUri: `${window.location.origin}/`,
     scopes: [...opportunitiesAdminAuthScopes],
     skipFedCM: true,
   });

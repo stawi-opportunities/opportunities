@@ -55,7 +55,7 @@ What the research and the market say (sources at the end):
 | Free: top 3 matches in full, plus a count of the rest **capped at 6** | Yes, server-enforced | `ui/data/free_tier.json`, `pkg/freetier` |
 | Free: match alerts 48 h late, 10 saved jobs, no fit score, no apply URL on matches | Yes, server-enforced | `apps/matching/service/alerts/alerts.go`, `me_saved_jobs.go`, `me_opportunities.go` |
 | Paid: every match, fit score, how-to-apply text, instant alerts (opt-in), digests twice daily/daily/weekly, unlimited saves | Yes | `me_apply.go`, `alerts.go`, `pkg/matching/digest_schedule.go` |
-| Starter vs Managed | Only difference: match refreshes per day, 30 vs 100 | `pkg/billing/catalog.go` `EntitlementsFor` |
+| Plans on sale | Starter only, a one-month pass with no automatic renewal (Managed retired from sale 2026-11-29) | `pkg/billing/catalog.go` `OfferedPlans` |
 | Dedicated agent, priority alerts, auto-apply, interview prep | **No** | `Priority` is never read; `MeAgent` never filled; auto-apply off |
 | $2 ATS report: score /100 on 5 parts, priority fixes with a reason, keyword fit vs matched jobs (shortlist only for an unpaid buyer), emailed | Yes | `apps/matching/service/http/v1/ats_report.go`, `pkg/cv/scorer.go`, `pkg/cv/fixes.go` |
 | ATS report rewrites (before/after) | **No** (`AttachRewrites` never called) | |
@@ -91,9 +91,10 @@ imply a total. Owner decision: raise `lockedPreview` or send the real total
 (`pkg/freetier`) if "X matches found" is wanted; the strongest paywall is the
 real number.
 
-**Managed.** Today Managed differs from Starter only by 100 vs 30 daily match
-refreshes. The page says exactly that. Owner decision: either give Managed a
-real service (the `MeAgent` surface exists) or stop selling it.
+**Managed.** Retired from sale (owner decision 2026-11-29): only Starter is
+offered until auto-apply is real and robust. Existing Managed holders still
+resolve in `pkg/billing`, but no public page, plan picker or JSON-LD lists it;
+`ui/data/plans.json` lists exactly `billing.OfferedPlans()`.
 
 ## 5. Messages
 

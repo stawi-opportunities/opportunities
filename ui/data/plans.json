@@ -1,5 +1,5 @@
 {
-  "_comment": "What the public pages say each paid product costs and includes: the pricing cards, the Product/Offer JSON-LD and the FAQ. Prices must equal pkg/billing (catalog and oneTimeProducts); pkg/billing tests that they do. Every feature line must be something the code does today: see docs/marketing/positioning.md before adding one.",
+  "_comment": "What the public pages say each product costs and includes: the pricing cards, the Product/Offer JSON-LD and the FAQ. plans lists exactly billing.OfferedPlans() (Starter only today), and every price must equal pkg/billing; pkg/billing tests that they do. Starter is a one-month pass that never renews on its own. Every feature line must be something the code does today: see docs/marketing/positioning.md before adding one.",
   "currency": "USD",
   "plans": [
     {
@@ -16,18 +16,6 @@
         "Instant match alerts, plus digests twice daily, daily or weekly",
         "Unlimited saved jobs",
         "Refresh your matches up to 30 times a day"
-      ]
-    },
-    {
-      "id": "managed",
-      "name": "Managed",
-      "price": 200,
-      "usdCents": 20000,
-      "interval": "month",
-      "summary": "For a heavy search: far more match refreshes every day.",
-      "features": [
-        "Everything in Starter",
-        "Refresh your matches up to 100 times a day"
       ]
     }
   ],

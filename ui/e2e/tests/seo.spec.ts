@@ -116,14 +116,13 @@ test('pricing offers match the prices shown', async ({ request }) => {
   const offers = [...html.matchAll(/<script type="?application\/ld\+json"?>([\s\S]*?)<\/script>/g)]
     .map((m) => JSON.parse(m[1]!) as { '@type': string; sku?: string; offers?: { price: string; priceCurrency: string } })
     .filter((b) => b['@type'] === 'Product');
+  // Starter is the only plan on sale (billing.OfferedPlans), plus the one-off report.
   expect(offers.map((o) => [o.sku, o.offers!.price, o.offers!.priceCurrency])).toEqual([
     ['starter', '10.00', 'USD'],
-    ['managed', '200.00', 'USD'],
     ['ats_report', '2.00', 'USD'],
   ]);
-  for (const [sku, price] of [['starter', '10'], ['managed', '200']]) {
-    expect(html).toMatch(new RegExp(`data-plan="?${sku}"?[\\s\\S]*?US\\$${price}<`));
-  }
+  expect(html).toMatch(/data-plan="?starter"?[\s\S]*?US\$10</);
+  expect(html).not.toMatch(/managed|dedicated agent/i);
 });
 
 test('search, filtered and paged lists are noindex, follow; tracking params are not', async ({ request }) => {

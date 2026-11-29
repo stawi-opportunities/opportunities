@@ -3,7 +3,7 @@ export interface Env {
   ASSETS: Fetcher;
   /** Discovery API base, default https://api.stawi.org/opportunities. */
   JOBS_API_URL?: string;
-  /** Canonical site origin, default https://opportunities.stawi.org. */
+  /** Canonical site origin, default https://stawicv.com. The one place the public host is set. */
   SITE_URL?: string;
   /**
    * Tests only: name of a request header whose value is added to every
@@ -20,7 +20,30 @@ export function apiBase(env: Env): string {
 }
 
 export function siteUrl(env: Env): string {
-  return (env.SITE_URL || 'https://opportunities.stawi.org').replace(/\/$/, '');
+  return (env.SITE_URL || 'https://stawicv.com').replace(/\/$/, '');
+}
+
+/**
+ * The permanent redirect for a request on www.<site host>: the same path and
+ * query on SITE_URL. The Cloudflare edge already redirects www; this keeps
+ * the apex canonical if that rule is ever removed. Any other host (the
+ * canonical one, *.pages.dev previews, localhost) gets null and is served
+ * as usual, so the redirect cannot loop.
+ *
+ * GET and HEAD get 301; other methods get 308 so a form POST is not turned
+ * into a GET. The redirect is cached for an hour only: browsers keep an
+ * uncached 301 for good.
+ */
+export function canonicalRedirect(request: Request, env: Env): Response | null {
+  const url = new URL(request.url);
+  const site = new URL(siteUrl(env));
+  if (url.hostname.toLowerCase() !== `www.${site.hostname}`) return null;
+  const location = `${site.origin}${url.pathname}${url.search}`;
+  const status = request.method === 'GET' || request.method === 'HEAD' ? 301 : 308;
+  return new Response(null, {
+    status,
+    headers: { Location: location, 'Cache-Control': 'public, max-age=3600' },
+  });
 }
 
 /** Preview deployments (*.pages.dev) must never be indexed. */

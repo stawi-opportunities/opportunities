@@ -69,24 +69,24 @@ test('a deep link to page 2 is server-rendered too, and paging continues client-
 test('tracking params share the cached list page; island params do not', async ({ request, viewport }) => {
   test.skip(!!process.env.BASE_URL || (viewport?.width ?? 0) < 768, 'local fixture API only, once per run');
   const apiPort = Number(process.env.FIXTURE_API_PORT || 8790);
-  // Only this run's renders (a unique l= on /tenders/), so parallel workers and repeats do not count.
+  // Count only this run's renders: a valid cursor (fixture format k:<offset>) no
+  // other test or repeat uses, so parallel workers do not count.
+  const run = Buffer.from(`k:${1_000_000 + Math.floor(Math.random() * 1e9)}`).toString('base64url');
   const hits = async (...match: string[]) =>
     (
       (await (
         await fetch(`http://127.0.0.1:${apiPort}/__hits?${match.map((m) => `match=${encodeURIComponent(m)}`).join('&')}`)
       ).json()) as { hits: number }
     ).hits;
-  const run = `cachetest${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-  const mine = ['kind=tender', run]; // l= is folded into the API's q
 
-  await request.get(`/tenders/?l=${run}&utm_source=whatsapp`);
-  const after1 = await hits(...mine);
+  await request.get(`/tenders/?cursor=${run}&utm_source=whatsapp`);
+  const after1 = await hits(run);
   expect(after1).toBeGreaterThan(0);
-  await request.get(`/tenders/?utm_source=x&l=${run}&fbclid=y`);
-  expect(await hits(...mine)).toBe(after1); // served from the edge cache
+  await request.get(`/tenders/?utm_source=x&cursor=${run}&fbclid=y`);
+  expect(await hits(run)).toBe(after1); // served from the edge cache
 
-  await request.get(`/tenders/?l=${run}&q=laptops`);
-  expect(await hits(...mine, 'laptops')).toBe(1); // a different page: rendered
+  await request.get(`/tenders/?cursor=${run}&kind=deal`);
+  expect(await hits(run)).toBeGreaterThan(after1); // a different cache key: rendered again
 });
 
 // Search and filter params are part of the render (and the edge-cache key):

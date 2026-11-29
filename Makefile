@@ -117,9 +117,11 @@ ui-build: $(HUGO_BIN)
 	cd ui/ats   && VITE_OIDC_ISSUER=https://oauth2.stawi.org \
 		VITE_OIDC_CLIENT_ID=d7is2kspf2t7cl19qlp0 \
 		VITE_OIDC_INSTALLATION_ID=d7gi6lkpf2t67dlsqreg \
-		VITE_OIDC_REDIRECT_URI=https://opportunities.stawi.org/ats/auth/callback/ \
 		VITE_API_BASE_URL=https://api.stawi.org/ats \
 		npm run build
+	# The OIDC redirect is <origin>/ats/auth/callback/ (auth.ts), so sign-in
+	# completes on whichever host the employer is on; register each host's
+	# callback on the Hydra client.
 	# CF Pages serves existing files before _redirects. Nested /ats/* paths
 	# 404 unless a real file exists; OIDC lands on /ats/auth/callback/.
 	mkdir -p ui/static/ats/auth/callback

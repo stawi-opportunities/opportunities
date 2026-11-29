@@ -460,3 +460,50 @@ func TestFreeTier_EnforcedOnEveryRoute(t *testing.T) {
 		require.Contains(t, m, "apply_url")
 	})
 }
+
+// /candidates/match for an unpaid candidate shows the free shortlist rows.
+// Matches an older CV produced (still stored, still scoring high) must not
+// hold the slots after a new CV: the user sees the new CV's matches, never
+// an empty list with a locked count. The row's product id differs from the
+// profile id (the JWT sub, under which matches are stored).
+func TestFreeTier_MatchRunAfterNewCVShowsCurrentMatches(t *testing.T) {
+	e := newTierEnv(t)
+	const sub = "prof-newcv"
+	e.exec(`INSERT INTO candidate_profiles (id, profile_id, subscription) VALUES ('xid-newcv-000000001', $1, 'free')`, sub)
+	for i := 1; i <= tierMatches; i++ {
+		e.listing(fmt.Sprintf("shared-o%02d", i))
+	}
+	for i := 1; i <= 3; i++ {
+		opp := fmt.Sprintf("oldcv-o%02d", i)
+		e.listing(opp)
+		e.exec(`INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score, last_matched_at)
+			VALUES ('m-'||$2::text, $1, $2, 'new', 1.0, now() - interval '2 days')`, sub, opp)
+	}
+	// The new CV replaced the embedding yesterday.
+	e.exec(`INSERT INTO candidate_match_indexes (candidate_id, embedding, embedded_at)
+		VALUES ($1, array_fill(0.1::real, ARRAY[1024])::vector, now() - interval '1 day')`, sub)
+
+	code, body := e.do(http.MethodGet, "/candidates/match", sub, nil)
+	require.Equal(t, http.StatusOK, code, body)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &got))
+	require.Equal(t, listingIDs("shared", 1, freetier.Default().VisibleMatches), oppIDs(items(got)))
+	require.NotContains(t, body, "oldcv-")
+}
+
+// A first-time free user (no index row, first run) always sees up to the
+// free number of matches.
+func TestFreeTier_FirstMatchRunShowsUnlockedMatches(t *testing.T) {
+	e := newTierEnv(t)
+	e.exec(`INSERT INTO candidate_profiles (id, profile_id, subscription) VALUES ('xid-first-0000000001', 'prof-first', 'free')`)
+	for i := 1; i <= tierMatches; i++ {
+		e.listing(fmt.Sprintf("shared-o%02d", i))
+	}
+	code, body := e.do(http.MethodGet, "/candidates/match", "prof-first", nil)
+	require.Equal(t, http.StatusOK, code, body)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &got))
+	visible := freetier.Default().VisibleMatches
+	require.Len(t, items(got), visible)
+	require.EqualValues(t, min(tierMatches-visible, freetier.Default().LockedPreview), got["locked_count"])
+}

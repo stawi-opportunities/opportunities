@@ -29,6 +29,9 @@ func TestBuildMatchAwareReport(t *testing.T) {
 	if !strings.Contains(html, "CV ATS Report") || !strings.Contains(html, "Backend Engineer") {
 		t.Fatalf("html missing expected content")
 	}
+	if !strings.Contains(html, "· Stawi CV</p>") || strings.Contains(html, "Stawi Opportunities") {
+		t.Fatalf("report must name the product Stawi CV")
+	}
 }
 
 // A free-tier report lists only the shortlist, by title and company, with

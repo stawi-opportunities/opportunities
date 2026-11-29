@@ -2,7 +2,9 @@ import http from "k6/http";
 import { check, sleep } from "k6";
 import { Trend } from "k6/metrics";
 
-const BASE = __ENV.API_URL || "https://opportunities.stawi.org";
+// The discovery API, not the site: stawicv.com is static Pages and serves no
+// /api. API_URL overrides (e.g. a local api on http://127.0.0.1:8080).
+const BASE = __ENV.API_URL || "https://api.stawi.org/opportunities";
 
 const queries = [
   "engineer",
@@ -56,7 +58,7 @@ export const options = {
 export function smokeSearch() {
   const q = queries[Math.floor(Math.random() * queries.length)];
   const res = http.get(
-    `${BASE}/api/v2/search?q=${encodeURIComponent(q)}&limit=20`,
+    `${BASE}/api/search?q=${encodeURIComponent(q)}&limit=20`,
   );
   check(res, {
     "200 OK": (r) => r.status === 200,
@@ -83,7 +85,7 @@ export function smokeDetail() {
   const seedSlugs = (__ENV.DETAIL_SLUGS || "").split(",").filter(Boolean);
   let slugs = seedSlugs;
   if (slugs.length === 0) {
-    const res = http.get(`${BASE}/api/v2/jobs/latest?limit=5`);
+    const res = http.get(`${BASE}/api/jobs/latest?limit=5`);
     if (res.status === 200) {
       try {
         const results = JSON.parse(res.body).results || [];
@@ -93,7 +95,7 @@ export function smokeDetail() {
   }
   if (slugs.length === 0) return;
   const slug = slugs[Math.floor(Math.random() * slugs.length)];
-  const res = http.get(`${BASE}/api/v2/jobs/${slug}`);
+  const res = http.get(`${BASE}/api/jobs/${slug}`);
   check(res, {
     "200 OK": (r) => r.status === 200,
     "has title": (r) => {

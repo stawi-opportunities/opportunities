@@ -189,12 +189,18 @@ export function opportunity(slug) {
   return null;
 }
 
-/** GET /api/opportunities/{slug}/related */
+/**
+ * GET /api/opportunities/{slug}/related. The first job gets the split shape
+ * (similar + same_company); every other slug the older single `results`
+ * list, so both API versions stay covered.
+ */
 export function related(slug) {
   const results = JOBS.filter((j) => j.slug !== slug).slice(0, 2);
   // A non-job related item must never get a card (its list route redirects).
   results.push({ ...JOBS[0], slug: SCHOLARSHIP_SLUG, id: SCHOLARSHIP_SLUG, kind: 'scholarship', title: 'DAAD Masters Scholarship 2027' });
-  return { source_slug: slug, count: results.length, results };
+  if (slug !== JOBS[0].slug) return { source_slug: slug, count: results.length, results };
+  const sameCompany = [{ ...JOBS[3], company: JOBS[0].company }];
+  return { source_slug: slug, count: results.length + 1, similar: results, same_company: sameCompany };
 }
 
 function matches(j, q) {

@@ -14,7 +14,7 @@ type CrawlerConfig struct {
 
 	SeedsDir string `env:"SEEDS_DIR" envDefault:"/seeds"`
 
-	UserAgent      string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://opportunities.stawi.org)"`
+	UserAgent      string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://stawicv.com)"`
 	HTTPTimeoutSec int    `env:"HTTP_TIMEOUT_SEC" envDefault:"20"`
 
 	// InferenceTimeoutSec bounds a single LLM call (extraction / recipe

@@ -78,3 +78,41 @@ func TestNormalizeAndWeekday(t *testing.T) {
 		t.Fatal("bad zone → UTC")
 	}
 }
+
+// The digest cron fires hourly; last_digest_at keeps each cadence to its
+// period and makes a retried run a no-op.
+func TestShouldSendDigest_LastSentGate(t *testing.T) {
+	t.Parallel()
+	monday := time.Date(2026, 7, 13, 9, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) *time.Time { v := monday.Add(-d); return &v }
+	with := func(digest string, last *time.Time) matching.DigestPrefs {
+		return matching.DigestPrefs{EmailDigest: digest, WeeklySummary: true, CommEmail: true, LastSentAt: last}
+	}
+	cases := []struct {
+		name    string
+		prefs   matching.DigestPrefs
+		cadence string
+		want    bool
+	}{
+		{"daily never sent", with("daily", nil), "auto", true},
+		{"daily sent an hour ago (next hourly fire)", with("daily", ago(time.Hour)), "auto", false},
+		{"daily sent 19h59m ago", with("daily", ago(20*time.Hour-time.Minute)), "auto", false},
+		{"daily sent 20h ago", with("daily", ago(20*time.Hour)), "auto", true},
+		{"daily forced mode still gated", with("daily", ago(time.Hour)), "daily", false},
+		{"weekly sent an hour ago on the weekday", with("weekly", ago(time.Hour)), "auto", false},
+		{"weekly sent 6 days ago", with("weekly", ago(6*24*time.Hour)), "auto", false},
+		{"weekly sent 6.5 days ago", with("weekly", ago(156*time.Hour)), "auto", true},
+		{"weekly forced mode still gated", with("weekly", ago(24*time.Hour)), "weekly", false},
+		{"twice_daily sent an hour ago in window", with("twice_daily", ago(time.Hour)), "twice_daily", false},
+		{"twice_daily sent 6h ago", with("twice_daily", ago(6*time.Hour)), "twice_daily", true},
+		{"retry minutes later", with("daily", ago(2*time.Minute)), "auto", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := matching.ShouldSendDigest(tc.prefs, tc.cadence, monday, time.UTC, time.Monday); got != tc.want {
+				t.Fatalf("ShouldSendDigest = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

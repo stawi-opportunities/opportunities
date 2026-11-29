@@ -1,7 +1,12 @@
-/** Similar listings under a detail page, in the same row style as every list. */
+/**
+ * Under a detail page: "Similar jobs" and "More from {company}", in the same
+ * row style as every list. One request after the page has rendered (never
+ * on the LCP path); each section shows only when it has rows.
+ */
 import { useQuery } from '@tanstack/react-query';
 import { fetchRelated } from '@/api/related';
 import type { OpportunitySnapshot } from '@/types/snapshot';
+import type { SearchResult } from '@/types/search';
 import { JobRow } from '@/components/JobRow';
 import { SkeletonRows } from '@/components/ui/States';
 import { opportunityHref } from '@/utils/opportunityHref';
@@ -21,26 +26,63 @@ export function RelatedOpportunities({
     enabled: !!snap.slug,
   });
   const meta = kindMeta(snap.kind);
-  const heading = `Similar ${meta.label.toLowerCase()}`;
-  const items = (q.data ?? []).filter((r) => opportunityHref(r.kind, r.slug)).slice(0, limit);
+  const similarHeading = `Similar ${meta.label.toLowerCase()}`;
+  const company = snap.issuing_entity?.trim();
+  const routable = (rows: SearchResult[] | undefined) =>
+    (rows ?? []).filter((r) => opportunityHref(r.kind, r.slug)).slice(0, limit);
+  const similar = routable(q.data?.similar);
+  const sameCompany = company ? routable(q.data?.sameCompany) : [];
 
   if (q.isLoading) {
     return (
-      <section className="mt-16 border-t border-muted pt-10" aria-label={heading}>
-        <h2 className="text-2xl">{heading}</h2>
-        <SkeletonRows count={3} label={`Loading ${heading.toLowerCase()}`} />
+      <section className="mt-16 border-t border-muted pt-10" aria-label={similarHeading}>
+        <h2 className="text-2xl">{similarHeading}</h2>
+        <SkeletonRows count={3} label={`Loading ${similarHeading.toLowerCase()}`} />
       </section>
     );
   }
-  if (!items.length) return null;
+  if (!similar.length && !sameCompany.length) return null;
   return (
-    <section className="mt-16 border-t border-muted pt-10" aria-labelledby="related-heading">
-      <h2 id="related-heading" className="text-2xl">
+    <div className="mt-16 flex flex-col gap-12 border-t border-muted pt-10">
+      {sameCompany.length > 0 && (
+        <RelatedList
+          id="same-company-heading"
+          heading={`More from ${company}`}
+          rows={sameCompany}
+          kind={snap.kind}
+        />
+      )}
+      {similar.length > 0 && (
+        <RelatedList
+          id="related-heading"
+          heading={similarHeading}
+          rows={similar}
+          kind={snap.kind}
+        />
+      )}
+    </div>
+  );
+}
+
+function RelatedList({
+  id,
+  heading,
+  rows,
+  kind,
+}: {
+  id: string;
+  heading: string;
+  rows: SearchResult[];
+  kind: string;
+}) {
+  return (
+    <section aria-labelledby={id}>
+      <h2 id={id} className="text-2xl">
         {heading}
       </h2>
       <ul className="mt-2">
-        {items.map((r) => (
-          <JobRow key={r.slug} result={r} showKind={r.kind !== snap.kind} />
+        {rows.map((r) => (
+          <JobRow key={r.slug} result={r} showKind={r.kind !== kind} />
         ))}
       </ul>
     </section>

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // GetCVContactIDs returns standalone ProfileService contact_ids stored for
@@ -20,8 +22,8 @@ func GetCVContactIDs(ctx context.Context, db *sql.DB, candidateID string) ([]str
 	err := db.QueryRowContext(ctx, `
 SELECT COALESCE(cv_contact_ids, ARRAY[]::text[])
   FROM candidate_profiles
- WHERE id = $1 OR profile_id = $1
- LIMIT 1`, candidateID).Scan(&ids)
+ WHERE `+domain.CandidateKeyWhere+`
+ `+domain.CandidateKeyPick, candidateID).Scan(&ids)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -44,7 +46,7 @@ func PutCVContactIDs(ctx context.Context, db *sql.DB, candidateID string, ids []
 	res, err := db.ExecContext(ctx, `
 UPDATE candidate_profiles
    SET cv_contact_ids = $2, updated_at = NOW()
- WHERE id = $1 OR profile_id = $1`, candidateID, pq.Array(ids))
+ WHERE `+domain.CandidateKeyWhere, candidateID, pq.Array(ids))
 	if err != nil {
 		if strings.Contains(err.Error(), "cv_contact_ids") {
 			return fmt.Errorf("candidatestore: cv_contact_ids column missing — run migration 0027: %w", err)

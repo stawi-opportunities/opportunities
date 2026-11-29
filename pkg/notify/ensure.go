@@ -21,9 +21,22 @@ type TemplateAdmin interface {
 }
 
 // EnsureAll creates any missing opportunities notification templates in
-// service-notification. Idempotent: existing names are skipped.
+// service-notification. Idempotent: existing names are left as they are.
 // When cli is nil, returns an error so setup can fail loudly.
 func EnsureAll(ctx context.Context, cli TemplateAdmin, cfg Templates) error {
+	return saveAll(ctx, cli, cfg, false)
+}
+
+// SyncAll saves every catalog template, replacing the stored copy, so a
+// release that changes a template's wording (the product name, say) reaches
+// service-notification. The catalog is the source of truth for these
+// templates; TemplateSave upserts by name and language. The setup Job runs
+// it; runtime only fills gaps (EnsureAll).
+func SyncAll(ctx context.Context, cli TemplateAdmin, cfg Templates) error {
+	return saveAll(ctx, cli, cfg, true)
+}
+
+func saveAll(ctx context.Context, cli TemplateAdmin, cfg Templates, replace bool) error {
 	if cli == nil {
 		return fmt.Errorf("notify: ensure templates: notification client is nil")
 	}
@@ -31,7 +44,7 @@ func EnsureAll(ctx context.Context, cli TemplateAdmin, cfg Templates) error {
 	defs := Catalog(cfg)
 	var failed []string
 	for _, def := range defs {
-		if err := ensureOne(ctx, cli, def); err != nil {
+		if err := ensureOne(ctx, cli, def, replace); err != nil {
 			log.WithError(err).WithField("template", def.Name).Error("notify: ensure template failed")
 			failed = append(failed, def.Name)
 			continue
@@ -44,7 +57,9 @@ func EnsureAll(ctx context.Context, cli TemplateAdmin, cfg Templates) error {
 	return nil
 }
 
-func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition) error {
+// ensureOne saves def. Unless replace is set, an existing template of the
+// same name is left untouched.
+func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition, replace bool) error {
 	name := strings.TrimSpace(def.Name)
 	if name == "" {
 		return fmt.Errorf("empty template name")
@@ -54,13 +69,15 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition) error {
 		lang = "en"
 	}
 
-	exists, err := templateExists(ctx, cli, name)
-	if err != nil {
-		// Search may be permission-denied on some environments; attempt save anyway.
-		util.Log(ctx).WithError(err).WithField("template", name).
-			Warn("notify: template search failed; attempting save")
-	} else if exists {
-		return nil
+	if !replace {
+		exists, err := templateExists(ctx, cli, name)
+		if err != nil {
+			// Search may be permission-denied on some environments; attempt save anyway.
+			util.Log(ctx).WithError(err).WithField("template", name).
+				Warn("notify: template search failed; attempting save")
+		} else if exists {
+			return nil
+		}
 	}
 
 	dataMap := make(map[string]any, len(def.Data))
@@ -87,7 +104,7 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition) error {
 	})
 	if err != nil {
 		// Race: another replica created it; treat as success if it now exists.
-		if exists2, e2 := templateExists(ctx, cli, name); e2 == nil && exists2 {
+		if exists2, e2 := templateExists(ctx, cli, name); !replace && e2 == nil && exists2 {
 			return nil
 		}
 		return fmt.Errorf("TemplateSave %s: %w", name, err)
@@ -125,11 +142,20 @@ func templateExists(ctx context.Context, cli TemplateAdmin, name string) (bool, 
 	return false, nil
 }
 
-// EnsureFromConfig is a convenience wrapper used by matching setup/migrate.
+// EnsureFromConfig creates missing templates (matching runtime self-heal).
 func EnsureFromConfig(
 	ctx context.Context,
 	cli notificationv1connect.NotificationServiceClient,
 	cfg Templates,
 ) error {
 	return EnsureAll(ctx, cli, cfg)
+}
+
+// SyncFromConfig saves every template from the catalog (matching setup Job).
+func SyncFromConfig(
+	ctx context.Context,
+	cli notificationv1connect.NotificationServiceClient,
+	cfg Templates,
+) error {
+	return SyncAll(ctx, cli, cfg)
 }

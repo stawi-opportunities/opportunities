@@ -266,11 +266,16 @@ func main() {
 	if uri := strings.TrimSpace(cfg.NotificationServiceURI); uri != "" {
 		cli, nErr := setupNotificationClient(ctx, &cfg)
 		if nErr != nil {
-			log.WithError(nErr).Warn("notify: notification client init failed; user mail degraded until fixed")
-		} else {
-			notificationCli = cli
-			log.WithField("uri", redact.URL(uri)).Info("notify: service-notification client enabled")
+			log.WithError(nErr).Fatal("notify: notification client")
 		}
+		notificationCli = cli
+		if transient, perr := notify.ProbeSender(ctx, cli, notify.RequiredTemplateNamesFor(notifyTemplatesFromConfig(&cfg))...); perr != nil {
+			if !transient {
+				log.WithError(perr).Fatal("notify: sender partition not ready (run the setup Job)")
+			}
+			log.WithError(perr).Warn("notify: notification unreachable at boot; sends retry")
+		}
+		log.WithField("uri", redact.URL(uri)).Info("notify: service-notification client enabled")
 	} else {
 		log.Warn("notify: NOTIFICATION_SERVICE_URI unset ΓÇö candidate notifications will not be queued")
 	}
@@ -281,6 +286,8 @@ func main() {
 		WeeklyJobsDigest: cfg.MessageTemplateWeeklyJobsDigest,
 		CVStaleNudge:     cfg.MessageTemplateCVStaleNudge,
 		ATSReport:        cfg.MessageTemplateATSReport,
+		PassEndingSoon:   cfg.MessageTemplatePassEndingSoon,
+		PassEnded:        cfg.MessageTemplatePassEnded,
 	}
 	// Soft ensure at runtime so a missed setup Job can self-heal without
 	// blocking boot. Setup path still fails hard if ensure fails.
@@ -299,7 +306,7 @@ func main() {
 		}
 		var alerts bool
 		err := sqlDB.QueryRowContext(ctx,
-			`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE id = $1`,
+			`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
 			candidateID,
 		).Scan(&alerts)
 		return err == nil && alerts
@@ -321,6 +328,7 @@ func main() {
 		Limits:    freetier.Default(),
 		Tier:      freetier.SQLTier{DB: sqlDB},
 		Shortlist: matching.NewStore(sqlDB),
+		MinScore:  cfg.MatchingMinScore,
 	}
 	matchAlerts := &alerts.Dispatcher{
 		Notify:      notificationCli,
@@ -943,9 +951,10 @@ func main() {
 	if checkoutStore != nil {
 		mux.Handle("GET /billing/checkout/status", authMW(
 			httpv1.CheckoutStatusHandler(httpv1.CheckoutStatusDeps{
-				Gateway:   billingGateway,
-				Store:     checkoutStore,
-				Activator: billingActivator,
+				Gateway:    billingGateway,
+				Store:      checkoutStore,
+				Activator:  billingActivator,
+				Candidates: candidateRepo,
 			}),
 		))
 	} else {
@@ -992,6 +1001,16 @@ func main() {
 		log.Warn("_admin/billing/reconcile: store/activator unavailable; reconcile route not registered")
 	}
 
+	// One-month passes never renew on their own: Trustage fires this hourly
+	// to email holders 3 days before and after their pass ends.
+	mux.Handle("POST /_admin/billing/pass_reminders", httpmw.RequireAdmin(adminAuth,
+		adminv1.PassRemindersHandler(adminv1.PassRemindersDeps{
+			Store:         candidateRepo,
+			Send:          adminv1.NotifySender(notificationCli),
+			Templates:     notifyTemplates,
+			PublicSiteURL: cfg.PublicSiteURL,
+		})))
+
 	// --- Trustage admin endpoints (shared secret or admin JWT) ---
 	mux.Handle("POST /_admin/cv/stale_nudge",
 		httpmw.RequireAdmin(adminAuth, adminv1.CVStaleNudgeHandler(adminv1.CVStaleNudgeDeps{
@@ -1009,6 +1028,7 @@ func main() {
 		httpmw.RequireAdmin(adminAuth, adminv1.WeeklyJobsDigestHandler(adminv1.WeeklyJobsDigestDeps{
 			Svc:             svc,
 			Lister:          unpaidLister,
+			Claimer:         candidateRepo,
 			Jobs:            newJobsLister,
 			Stats:           weeklyStats,
 			PlansURL:        cfg.PlansURL,
@@ -1029,28 +1049,7 @@ func main() {
 	// and DIGEST_* env (weekday + timezone). Free/unpaid ΓåÆ weekly_jobs_digest.
 	if gdb := dbFn(ctx, false); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
-			activeLister := adminv1.NewRepoActiveCandidateLister(
-				func(ctx context.Context, limit int) ([]adminv1.DigestAudienceMember, error) {
-					rows, lErr := candidateRepo.ListPaidActive(ctx, limit)
-					if lErr != nil {
-						return nil, lErr
-					}
-					out := make([]adminv1.DigestAudienceMember, 0, len(rows))
-					for _, c := range rows {
-						digest := matching.NormalizeDigestCadence(c.EmailDigest)
-						ws, ce := c.WeeklySummary, c.CommEmail
-						if strings.TrimSpace(c.EmailDigest) == "" {
-							ws, ce = true, true
-						}
-						out = append(out, adminv1.DigestAudienceMember{
-							ID:            c.ID,
-							EmailDigest:   digest,
-							WeeklySummary: ws,
-							CommEmail:     ce,
-						})
-					}
-					return out, nil
-				}, 5000)
+			activeLister := adminv1.NewRepoActiveCandidateLister(candidateRepo)
 			matchStoreAdmin := matching.NewStore(sqlDB)
 			mux.Handle("POST /_admin/matches/weekly_digest",
 				httpmw.RequireAdmin(adminAuth, adminv1.MatchesWeeklyDigestHandler(adminv1.MatchesWeeklyDigestDeps{
@@ -1070,7 +1069,7 @@ func main() {
 					DefaultCadence:  cfg.DigestDefaultCadence,
 					WeeklyWeekday:   digestWeekday,
 					Location:        digestLoc,
-					Toucher:         candidateRepo,
+					Claimer:         candidateRepo,
 					NotificationCli: notificationCli,
 					Templates:       notifyTemplates,
 					ProfileID:       profileIDForCandidate,
@@ -1340,7 +1339,9 @@ func (a *candidateOnboardAdapter) OnboardAtomically(ctx context.Context, profile
 			return fmt.Errorf("job seeker ensure: %w", err)
 		}
 		mutate(cand)
-		if err := txRepo.Update(ctx, cand); err != nil {
+		// Named columns only: a full-row save would write back the billing
+		// columns read above and undo a payment activated meanwhile.
+		if err := txRepo.SaveOnboarding(ctx, cand); err != nil {
 			return fmt.Errorf("candidate update: %w", err)
 		}
 		// Keep the preference-chat transcript available for later refine.
@@ -1497,15 +1498,27 @@ func setupNotificationClient(
 	ctx context.Context,
 	cfg *candidatesconfig.CandidatesConfig,
 ) (notificationv1connect.NotificationServiceClient, error) {
-	return connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+	// Without the sender partition mail goes out under this service
+	// account's own (root) partition, From the platform address instead of
+	// hello@stawicv.com.
+	sender := notify.SenderPartition{TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID}
+	if err := notify.RequireSender(cfg.NotificationServiceURI, sender); err != nil {
+		return nil, err
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
 		Endpoint:              cfg.NotificationServiceURI,
 		WorkloadAPITargetPath: cfg.NotificationServiceWorkloadAPITargetPath,
 		ServiceID:             servicecatalog.ServiceNotification,
 	}, notificationv1connect.NewNotificationServiceClient)
+	if err != nil {
+		return nil, err
+	}
+	return notify.FromPartition(cli, sender)
 }
 
-// ensureNotificationTemplates creates the opportunities product templates in
-// service-notification if missing. Called from the setup/migrate Job.
+// ensureNotificationTemplates saves the opportunities product templates in
+// service-notification from the catalog, replacing stored copies, so wording
+// changes ship with a release. Called from the setup/migrate Job.
 // Fatals when NOTIFICATION_SERVICE_URI is set but ensure fails so digests
 // cannot silently drop. Skips with a warning when URI is empty (local/dev).
 func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.CandidatesConfig) {
@@ -1519,7 +1532,18 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 	if err != nil {
 		log.WithError(err).Fatal("setup: notification client for templates")
 	}
-	tpls := notify.Templates{
+	tpls := notifyTemplatesFromConfig(cfg)
+	if err := notify.SyncFromConfig(ctx, cli, tpls); err != nil {
+		log.WithError(err).Fatal("setup: sync notification templates")
+	}
+	log.WithField("templates", notify.RequiredTemplateNames()).
+		Info("setup: notification templates synced")
+}
+
+// notifyTemplatesFromConfig is the product's template names (config
+// overrides included).
+func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Templates {
+	return notify.Templates{
 		MatchesReady:     cfg.MessageTemplateMatchesReady,
 		MatchesFree:      cfg.MessageTemplateMatchesFree,
 		MatchesDigest:    cfg.MessageTemplateMatchesDigest,
@@ -1528,10 +1552,7 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 		ATSReport:        cfg.MessageTemplateATSReport,
 
 		ATSInterviewScheduled: cfg.MessageTemplateATSInterviewScheduled,
+		PassEndingSoon:        cfg.MessageTemplatePassEndingSoon,
+		PassEnded:             cfg.MessageTemplatePassEnded,
 	}
-	if err := notify.EnsureFromConfig(ctx, cli, tpls); err != nil {
-		log.WithError(err).Fatal("setup: ensure notification templates")
-	}
-	log.WithField("templates", notify.RequiredTemplateNames()).
-		Info("setup: notification templates ensured")
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PLANS, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, type PlanId } from '@/utils/plans';
 import type { StringKey } from '@/i18n/strings';
 
 interface Props {
@@ -13,7 +13,7 @@ export function PlanSelector({ value, onChange, t }: Props) {
 
   return (
     <div className="grid gap-4 sm:grid-cols-2" role="radiogroup" aria-label="Plan">
-      {PLANS.map((p) => {
+      {OFFERED_PLANS.map((p) => {
         const on = value === p.id;
         const showAll = expanded === p.id;
         return (

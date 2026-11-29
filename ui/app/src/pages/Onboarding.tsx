@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/providers/AuthProvider';
 import { fetchMeCV, submitOnboarding } from '@/api/profile';
-import { PLANS, planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
@@ -30,11 +30,9 @@ function errorText(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
 }
 
+// Only Starter is offered (owner decision 2026-11-29), so any ?plan= link, including an old
+// ?plan=managed or ?plan=pro, lands on Starter.
 function readPlanFromQuery(): PlanId {
-  if (typeof window === 'undefined') return 'starter';
-  const p = new URL(window.location.href).searchParams.get('plan');
-  if (p === 'starter' || p === 'managed') return p;
-  if (p === 'pro') return 'managed';
   return 'starter';
 }
 
@@ -450,7 +448,7 @@ export default function Onboarding() {
       )}
 
       <div className="space-y-3" role="radiogroup" aria-label="Choose a plan">
-        {PLANS.map((p) => {
+        {OFFERED_PLANS.map((p) => {
           const selected = plan === p.id;
           return (
             <button

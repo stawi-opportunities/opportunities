@@ -131,6 +131,9 @@ func OpportunitiesHandler(deps OpportunitiesDeps) http.HandlerFunc {
 			// score; the unlocked shortlist is one page.
 			params.Free, params.Unlocked = true, view.Unlocked()
 			if filter == matching.FilterMatches {
+				// The shortlist floor (MATCHING_MIN_SCORE) decided what is
+				// unlocked; a higher feed floor would hide unlocked rows.
+				params.MinScore = view.MinScore
 				params.Cursor = ""
 				if params.Limit < view.Limits.VisibleMatches {
 					params.Limit = view.Limits.VisibleMatches

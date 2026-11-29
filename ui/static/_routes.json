@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "description": "Pages Functions run for every path (functions/_middleware.ts redirects www to the apex) except hashed build output and static media, which never need a Function.",
+  "include": ["/*"],
+  "exclude": [
+    "/app/assets/*",
+    "/admin-app/assets/*",
+    "/ats/assets/*",
+    "/images/*",
+    "/fonts/*",
+    "/css/*",
+    "/js/*",
+    "/favicon.svg"
+  ]
+}

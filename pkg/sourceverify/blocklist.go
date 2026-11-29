@@ -41,6 +41,7 @@ var BlockedHosts = map[string]bool{
 	"stawi.org":               true,
 	"opportunities.stawi.org": true,
 	"jobs.stawi.org":          true, // CNAME alias of opportunities.stawi.org
+	"stawicv.com":             true, // the product's own site
 	"pages.dev":               true,
 }
 

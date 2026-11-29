@@ -16,7 +16,7 @@ import (
 func TestRequiredTemplateNames_Complete(t *testing.T) {
 	t.Parallel()
 	names := notify.RequiredTemplateNames()
-	require.Len(t, names, 7)
+	require.Len(t, names, 9)
 	want := map[string]bool{
 		notify.DefaultTemplateMatchesReady:          true,
 		notify.DefaultTemplateMatchesFree:           true,
@@ -25,6 +25,8 @@ func TestRequiredTemplateNames_Complete(t *testing.T) {
 		notify.DefaultTemplateCVStaleNudge:          true,
 		notify.DefaultTemplateATSReport:             true,
 		notify.DefaultTemplateATSInterviewScheduled: true,
+		notify.DefaultTemplatePassEndingSoon:        true,
+		notify.DefaultTemplatePassEnded:             true,
 	}
 	for _, n := range names {
 		require.True(t, want[n], "unexpected or missing default: %s", n)
@@ -89,7 +91,7 @@ func TestEnsureAll_SavesMissingTemplates(t *testing.T) {
 	admin := &ensureAdmin{}
 	err := notify.EnsureAll(context.Background(), admin, notify.Templates{})
 	require.NoError(t, err)
-	require.Len(t, admin.saved, 7)
+	require.Len(t, admin.saved, 9)
 }
 
 func TestEnsureAll_NilClient(t *testing.T) {
@@ -117,4 +119,52 @@ func TestEnsureAll_SaveError(t *testing.T) {
 	err := notify.EnsureAll(context.Background(), &failSaveAdmin{}, notify.Templates{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "failed to ensure")
+}
+
+// searchCountingAdmin records searches and saves; its search would report
+// nothing, so only SyncAll's own decision decides what is saved.
+type searchCountingAdmin struct {
+	ensureAdmin
+	searches int
+	bodies   map[string]string
+}
+
+func (a *searchCountingAdmin) TemplateSearch(
+	ctx context.Context, req *notificationv1.TemplateSearchRequest,
+) (notificationv1connect.NotificationServiceTemplateSearchClientStream, error) {
+	a.searches++
+	return a.ensureAdmin.TemplateSearch(ctx, req)
+}
+
+func (a *searchCountingAdmin) TemplateSave(
+	ctx context.Context, req *notificationv1.TemplateSaveRequest,
+) (*notificationv1.TemplateSaveResponse, error) {
+	if a.bodies == nil {
+		a.bodies = map[string]string{}
+	}
+	a.bodies[req.GetName()] = req.GetData().GetFields()["html"].GetStringValue()
+	return a.ensureAdmin.TemplateSave(ctx, req)
+}
+
+func TestSyncAll_SavesEveryTemplateWithoutLookingForExistingOnes(t *testing.T) {
+	t.Parallel()
+	admin := &searchCountingAdmin{}
+	require.NoError(t, notify.SyncAll(context.Background(), admin, notify.Templates{}))
+	require.Len(t, admin.saved, len(notify.RequiredTemplateNames()))
+	require.ElementsMatch(t, notify.RequiredTemplateNames(), admin.saved)
+	require.Zero(t, admin.searches, "sync replaces stored copies; it must not skip existing names")
+}
+
+func TestEnsureAll_LooksForExistingTemplatesFirst(t *testing.T) {
+	t.Parallel()
+	admin := &searchCountingAdmin{}
+	require.NoError(t, notify.EnsureAll(context.Background(), admin, notify.Templates{}))
+	require.Equal(t, len(notify.RequiredTemplateNames()), admin.searches)
+}
+
+func TestSyncAll_NilClientAndSaveError(t *testing.T) {
+	t.Parallel()
+	require.Error(t, notify.SyncAll(context.Background(), nil, notify.Templates{}))
+	err := notify.SyncAll(context.Background(), &failSaveAdmin{}, notify.Templates{})
+	require.ErrorContains(t, err, "failed to ensure")
 }

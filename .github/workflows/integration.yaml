@@ -1,0 +1,53 @@
+name: Integration tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: integration (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Shards are split by top-level directory. Package wall-clock on a
+        # 32-core box with -race: pkg/* ~620s total (jobqueue 117s, repository
+        # 96s, matching 77s), apps/* ~310s, everything else ~60s. "rest"
+        # catches every package outside pkg/ and apps/, so new top-level
+        # directories are never silently left out.
+        shard: [pkg, apps, rest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go mod download
+      - name: Select packages
+        id: pkgs
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          module=$(go list -m)
+          case "$SHARD" in
+            pkg)  go list ./pkg/... ;;
+            apps) go list ./apps/... ;;
+            rest) go list ./... | grep -v -E "^${module}/(pkg|apps)/" ;;
+          esac > packages.txt
+          wc -l < packages.txt
+      - name: go test -race -tags integration
+        env:
+          TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT: 2m
+        run: |
+          go test -race -tags integration -count=1 -timeout 20m -p 4 \
+            $(cat packages.txt)

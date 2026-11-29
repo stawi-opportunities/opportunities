@@ -1,7 +1,7 @@
 baseURL = "https://stawicv.com/"
 languageCode = "en"
 # Product name, tagline and logo live in data/brand.json (one place to rename).
-title = "Stawi"
+title = "Stawi CV"
 
 [params]
   description = "Sign in for personalized job matches and connect with employers looking for candidates like you."

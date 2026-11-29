@@ -12,6 +12,10 @@ type Templates struct {
 	// ATSInterviewScheduled must match the ATS app's
 	// MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED.
 	ATSInterviewScheduled string
+	// PassEndingSoon / PassEnded are the one-month pass reminder and
+	// expiry emails, each with a link to buy the next month.
+	PassEndingSoon string
+	PassEnded      string
 }
 
 // Ready returns the matches-ready template (every-match alert).
@@ -48,4 +52,14 @@ func (t Templates) ATSReportEmail() string {
 // ATSInterviewScheduledTemplate returns the ATS interview-booked template.
 func (t Templates) ATSInterviewScheduledTemplate() string {
 	return OrDefault(t.ATSInterviewScheduled, DefaultTemplateATSInterviewScheduled)
+}
+
+// PassEndingSoonTemplate returns the "your pass ends in 3 days" template.
+func (t Templates) PassEndingSoonTemplate() string {
+	return OrDefault(t.PassEndingSoon, DefaultTemplatePassEndingSoon)
+}
+
+// PassEndedTemplate returns the "your pass has ended" template.
+func (t Templates) PassEndedTemplate() string {
+	return OrDefault(t.PassEnded, DefaultTemplatePassEnded)
 }

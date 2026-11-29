@@ -79,7 +79,7 @@ export function AppGate({ children }: { children: ReactNode }) {
         <h1>Access denied</h1>
         <p>You do not have admin permissions.</p>
         <p>
-          <a href="/">Back to Stawi Jobs</a>
+          <a href="/">Back to Stawi CV</a>
         </p>
       </main>
     );

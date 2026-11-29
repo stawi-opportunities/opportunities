@@ -42,6 +42,10 @@ test.describe('site header', () => {
   test('signed-in flag shows the account links before any script runs', async ({ page, viewport }) => {
     test.skip((viewport?.width ?? 0) < 1024, 'desktop only');
     await mockBackends(page);
+    // Literally before any script runs: without the app bundle nothing can
+    // check the (absent) real session and clear the hint, which is the
+    // intended behaviour once the auth runtime has answered.
+    await page.route('**/app/assets/**/*.js', (r) => r.abort());
     await page.addInitScript(() => localStorage.setItem('stawi.authed', '1'));
     // Only the inline head script may act: the app (which would verify the
     // session and clear the flag) does not load.

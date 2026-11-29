@@ -38,12 +38,10 @@ categories:
     questions:
       - q: "Why pay when I can browse for free?"
         a: "Browsing shows you everything. A plan saves you the search: every job that fits your CV, a fit score for each, an alert the day it appears instead of two days later, and the exact steps to apply."
-      - q: "What is the difference between Starter and Managed?"
-        a: "Both unlock every match, fit scores, instant alerts, digests, how-to-apply details and unlimited saved jobs. Managed lets you refresh your matches up to 100 times a day instead of 30, for a very active search."
       - q: "How do I pay?"
         a: "By card, on a secure Flutterwave checkout. Prices are in US dollars; your bank converts them."
       - q: "Will I be charged again automatically?"
-        a: "No. Each payment covers one month and does not renew on its own. You can cancel from your dashboard at any time and keep access until the month ends."
+        a: "No. Starter is a one-month pass: each payment covers one month and never renews on its own. In the last week we remind you, in case you want another month; you can turn the reminders off from your dashboard. Access always runs to the end of the month you paid for."
       - q: "Do you apply to jobs for me?"
         a: "No. You apply yourself, on the employer's site or the board that published the job, so you control every application."
 

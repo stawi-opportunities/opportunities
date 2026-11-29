@@ -148,7 +148,9 @@ func TestCandidatesOnboardHandler_EmptyTargetJobTitleAccepted(t *testing.T) {
 	require.NotNil(t, store.updatedCand)
 	require.Empty(t, store.updatedCand.TargetJobTitle)
 	require.True(t, trigger.called, "initial match trigger must fire after a successful onboard")
-	require.Equal(t, "cand_cand_onboard_1", trigger.candidateID)
+	// Matches and the match index are keyed by the profile id, not the
+	// product candidate id the store returns.
+	require.Equal(t, "cand_onboard_1", trigger.candidateID)
 	require.Equal(t, []string{"job"}, trigger.kinds)
 }
 
@@ -187,6 +189,35 @@ func TestCandidatesOnboardHandler_DoesNotDowngradePaidSubscription(t *testing.T)
 	require.Equal(t, domain.SubscriptionPaid, store.updatedCand.Subscription)
 	require.Equal(t, "pro", store.updatedCand.PlanID)
 	require.Equal(t, "Backend Engineer", store.updatedCand.TargetJobTitle)
+}
+
+// Every entitled tier keeps the tier and plan it holds; only an unentitled
+// candidate takes the plan picked in the wizard. The handler never sets the
+// tier itself (the store does not write it either).
+func TestCandidatesOnboardHandler_EntitledTiersKeepPlan(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		tier     domain.SubscriptionTier
+		wantPlan string
+	}{
+		{domain.SubscriptionPaid, "managed"},
+		{domain.SubscriptionTrial, "managed"},
+		{domain.SubscriptionPastDue, "managed"},
+		{"active", "managed"}, // legacy entitled value
+		{domain.SubscriptionFree, "starter"},
+		{domain.SubscriptionCancelled, "starter"},
+	} {
+		t.Run(string(tc.tier), func(t *testing.T) {
+			t.Parallel()
+			store := &fakeOnboardStore{seed: &domain.CandidateProfile{Subscription: tc.tier, PlanID: "managed"}}
+			h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, reqOnboard(t, validBody)) // plan: starter
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, tc.tier, store.updatedCand.Subscription, "tier is never rewritten")
+			require.Equal(t, tc.wantPlan, store.updatedCand.PlanID)
+		})
+	}
 }
 
 func TestCandidatesOnboardHandler_StoreErrorReturnsProblemJSON(t *testing.T) {

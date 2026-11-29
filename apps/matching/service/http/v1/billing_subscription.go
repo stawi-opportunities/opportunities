@@ -2,6 +2,7 @@ package v1
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -29,12 +30,17 @@ type cancelInput struct {
 }
 
 type cancelResponse struct {
-	Success       bool   `json:"success"`
+	Success bool `json:"success"`
+	// EffectiveDate and AccessUntil are both the pass end: access stays
+	// until then, nothing is refunded.
 	EffectiveDate string `json:"effective_date"`
+	AccessUntil   string `json:"access_until"`
 }
 
-// CancelHandler schedules cancel-at-period-end. Access stays active until
-// current_period_end; a reconciler/cron flips to cancelled after that.
+// CancelHandler turns off the "buy another month" reminders for the
+// caller's pass. Passes never renew automatically, so there is nothing to
+// stop charging: access stays active until current_period_end and the
+// reconciler flips the row to cancelled after that.
 func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -43,9 +49,20 @@ func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			return
 		}
 		ctx := r.Context()
-		candidateID := httpmw.CandidateFromContext(ctx)
+		log := util.Log(ctx)
+		profileID := httpmw.ProfileIDFromContext(ctx)
 		if deps.Candidates == nil {
 			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "unavailable", "subscription store unavailable")
+			return
+		}
+		cand, err := loadCandidateByProfileID(ctx, deps.Candidates, profileID)
+		if err != nil {
+			log.WithError(err).WithField("profile_id", profileID).Error("billing/cancel: candidate lookup failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "candidate_lookup_failed", "could not load candidate")
+			return
+		}
+		if cand == nil {
+			httpmw.ProblemJSON(w, http.StatusConflict, "not_subscribed", "no active pass to cancel")
 			return
 		}
 
@@ -53,21 +70,25 @@ func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 8*1024))
 		var in cancelInput
 		_ = json.Unmarshal(body, &in)
-		if in.Reason != "" {
-			util.Log(ctx).WithField("candidate_id", candidateID).
-				WithField("reason", in.Reason).
-				Info("billing/cancel: scheduled")
-		}
 
-		end, err := deps.Candidates.ScheduleCancelAtPeriodEnd(ctx, candidateID)
-		if err != nil {
-			httpmw.ProblemJSON(w, http.StatusConflict, "cancel_failed", err.Error())
+		end, err := deps.Candidates.ScheduleCancelAtPeriodEnd(ctx, cand.ID)
+		if errors.Is(err, repository.ErrNoActivePass) || errors.Is(err, repository.ErrCandidateNotFound) {
+			httpmw.ProblemJSON(w, http.StatusConflict, "not_subscribed", "no active pass to cancel")
 			return
 		}
+		if err != nil {
+			log.WithError(err).WithField("candidate_id", cand.ID).Error("billing/cancel: update failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "cancel_failed", "could not cancel — try again shortly")
+			return
+		}
+		log.WithField("candidate_id", cand.ID).WithField("reason", in.Reason).
+			Info("billing/cancel: pass reminders turned off")
+		until := end.UTC().Format(time.RFC3339)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(cancelResponse{
 			Success:       true,
-			EffectiveDate: end.UTC().Format(time.RFC3339),
+			EffectiveDate: until,
+			AccessUntil:   until,
 		})
 	}
 }
@@ -83,7 +104,9 @@ type changePlanResponse struct {
 	NewPlan        string  `json:"new_plan"`
 	ProratedAmount float64 `json:"prorated_amount"`
 	ProratedCredit float64 `json:"prorated_credit"`
-	NextBilling    string  `json:"next_billing"`
+	// AccessUntil is when the current pass ends (changing plan does not
+	// extend it).
+	AccessUntil string `json:"access_until"`
 }
 
 // ChangePlanHandler handles same-tier plan metadata updates for paid users.
@@ -97,7 +120,7 @@ func ChangePlanHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			return
 		}
 		ctx := r.Context()
-		candidateID := httpmw.CandidateFromContext(ctx)
+		profileID := httpmw.ProfileIDFromContext(ctx)
 		if deps.Candidates == nil {
 			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "unavailable", "subscription store unavailable")
 			return
@@ -119,12 +142,13 @@ func ChangePlanHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			return
 		}
 
-		cand, err := deps.Candidates.GetByID(ctx, candidateID)
-		if err != nil || cand == nil {
+		cand, err := loadCandidateByProfileID(ctx, deps.Candidates, profileID)
+		if err != nil {
+			util.Log(ctx).WithError(err).WithField("profile_id", profileID).Error("billing/change-plan: candidate lookup failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "candidate_lookup_failed", "could not load candidate")
 			return
 		}
-		if cand.Subscription != domain.SubscriptionPaid {
+		if cand == nil || cand.Subscription != domain.SubscriptionPaid {
 			httpmw.ProblemJSON(w, http.StatusConflict, "not_subscribed", "active subscription required to change plan")
 			return
 		}
@@ -140,20 +164,25 @@ func ChangePlanHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			return
 		}
 
-		if err := deps.Candidates.ChangePlan(ctx, candidateID, string(planID), true); err != nil {
-			httpmw.ProblemJSON(w, http.StatusConflict, "change_failed", err.Error())
+		if err := deps.Candidates.ChangePlan(ctx, cand.ID, string(planID), true); err != nil {
+			if errors.Is(err, repository.ErrNoActivePass) || errors.Is(err, repository.ErrCandidateNotFound) {
+				httpmw.ProblemJSON(w, http.StatusConflict, "not_subscribed", "active subscription required to change plan")
+				return
+			}
+			util.Log(ctx).WithError(err).WithField("candidate_id", cand.ID).Error("billing/change-plan: update failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "change_failed", "could not change plan — try again shortly")
 			return
 		}
 
-		next := time.Now().UTC().AddDate(0, 1, 0)
-		if cand.CurrentPeriodEnd != nil && cand.CurrentPeriodEnd.After(time.Now().UTC()) {
-			next = cand.CurrentPeriodEnd.UTC()
+		until := ""
+		if cand.CurrentPeriodEnd != nil {
+			until = cand.CurrentPeriodEnd.UTC().Format(time.RFC3339)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(changePlanResponse{
 			Success:     true,
 			NewPlan:     string(planID),
-			NextBilling: next.Format(time.RFC3339),
+			AccessUntil: until,
 		})
 	}
 }
@@ -173,13 +202,23 @@ type invoiceItem struct {
 func InvoicesHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		candidateID := httpmw.CandidateFromContext(ctx)
+		profileID := httpmw.ProfileIDFromContext(ctx)
 		if deps.Store == nil {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode([]invoiceItem{})
 			return
 		}
-		rows, err := deps.Store.ListByCandidate(ctx, candidateID, 50)
+		var reader CandidateProfileReader
+		if deps.Candidates != nil {
+			reader = deps.Candidates
+		}
+		cand, err := loadCandidateByProfileID(ctx, reader, profileID)
+		if err != nil {
+			util.Log(ctx).WithError(err).WithField("profile_id", profileID).Error("billing/invoices: candidate lookup failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "candidate_lookup_failed", "could not load candidate")
+			return
+		}
+		rows, err := deps.Store.ListByCandidate(ctx, ledgerKeysOf(cand, profileID), 50)
 		if err != nil {
 			util.Log(ctx).WithError(err).Warn("billing/invoices: list failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "list_failed", "could not load history")
@@ -218,7 +257,8 @@ func InvoicesHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 func UsageHistoryHandler(matches MatchSummarizer) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		candidateID := httpmw.CandidateFromContext(ctx)
+		// Matches are keyed by the JWT sub (profile_id, the match key).
+		candidateID := httpmw.ProfileIDFromContext(ctx)
 		type week struct {
 			Week      string `json:"week"`
 			Delivered int    `json:"delivered"`

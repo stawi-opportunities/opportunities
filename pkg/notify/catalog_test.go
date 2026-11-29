@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/brand"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
@@ -127,4 +128,55 @@ func TestCatalog_SubjectLines(t *testing.T) {
 			require.LessOrEqual(t, len(got), 70, "subject lines stay short enough for a phone inbox")
 		})
 	}
+}
+
+// The pass emails name the end date and link to the renew URL, and the
+// reminder says plainly that nothing renews or is charged.
+func TestCatalog_PassEmailsRender(t *testing.T) {
+	defs := map[string]notify.Definition{}
+	for _, d := range notify.Catalog(notify.Templates{}) {
+		defs[d.Name] = d
+	}
+	vars := map[string]any{
+		"plan_name": "Starter", "access_until": "29 December 2026",
+		"renew_url":     "https://site.test/dashboard/?renew=starter#billing",
+		"dashboard_url": "https://site.test/dashboard/#billing",
+	}
+	for _, name := range []string{notify.DefaultTemplatePassEndingSoon, notify.DefaultTemplatePassEnded} {
+		def, ok := defs[name]
+		require.True(t, ok, name)
+		for _, part := range []string{"subject", "html", "text"} {
+			var b strings.Builder
+			require.NoError(t, template.Must(template.New(part).Parse(def.Data[part])).Execute(&b, vars), name+"/"+part)
+			out := b.String()
+			if part == "subject" {
+				require.Contains(t, out, "Starter", name)
+				continue
+			}
+			require.Contains(t, out, "29 December 2026", name+"/"+part)
+			require.Contains(t, out, "renew=starter", name+"/"+part)
+		}
+	}
+	var b strings.Builder
+	require.NoError(t, template.Must(template.New("t").Parse(defs[notify.DefaultTemplatePassEndingSoon].Data["text"])).Execute(&b, vars))
+	require.Contains(t, b.String(), "do not renew automatically")
+}
+
+// Templates carry the product name from pkg/brand and never a site host:
+// every link comes from the payload (dashboard_url, plans_url, book_url),
+// which the services build from PUBLIC_SITE_URL.
+func TestCatalog_BrandAndNoHostLiterals(t *testing.T) {
+	branded := 0
+	for _, def := range notify.Catalog(notify.Templates{}) {
+		for part, body := range def.Data {
+			require.NotContains(t, body, "Stawi Opportunities", "%s %s", def.Name, part)
+			for _, host := range []string{"stawi.org", "stawicv.com", "http://", "https://"} {
+				require.NotContains(t, body, host, "%s %s: links must come from the payload", def.Name, part)
+			}
+			if strings.Contains(body, brand.Name) {
+				branded++
+			}
+		}
+	}
+	require.GreaterOrEqual(t, branded, 5, "footers and subjects name the product")
 }

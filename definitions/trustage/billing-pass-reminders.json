@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.billing.pass-reminders",
+  "description": "Hourly: email one-month pass holders 3 days before their pass ends and again once it has ended, each with a renew link. Passes never renew automatically; holders who cancelled get no reminders. Each email is claimed once per pass period, so retries never resend.",
+  "input": {},
+  "config": {},
+  "timeout": "10m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "pass_reminders",
+      "type": "call",
+      "name": "Send pass reminder and expiry emails",
+      "timeout": "8m",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "60s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/billing/pass_reminders",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "pass_reminders_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.billing.pass-reminders.hourly",
+      "cron_expr": "17 * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

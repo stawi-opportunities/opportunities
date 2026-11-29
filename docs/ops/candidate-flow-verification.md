@@ -1,6 +1,6 @@
 # Candidate flow verification
 
-Step-by-step verification of the Stawi Opportunities **candidate journey**:
+Step-by-step verification of the Stawi CV **candidate journey**:
 onboarding → CV → subscription → matching → iterative updates.
 
 **Inventory source:** `{SCRATCH}/flow-inventory.md` (mirrors

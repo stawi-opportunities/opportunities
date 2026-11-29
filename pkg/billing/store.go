@@ -280,7 +280,10 @@ WHERE status = 'paid' AND activated_at IS NULL AND activation_attempts >= $1`
 }
 
 // ListByCandidate returns recent checkouts for history (newest first).
-func (s *Store) ListByCandidate(ctx context.Context, candidateID string, limit int) ([]Checkout, error) {
+// keys are every id the candidate's ledger rows may carry: the product
+// candidate id and, for rows written before checkout keyed on it, the
+// profile id.
+func (s *Store) ListByCandidate(ctx context.Context, keys []string, limit int) ([]Checkout, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -289,11 +292,11 @@ SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
        activated_at, paid_at
 FROM candidate_checkouts
-WHERE candidate_id = $1
+WHERE candidate_id = ANY($1::text[])
 ORDER BY created_at DESC
 LIMIT $2
 `
-	rows, err := s.db.QueryContext(ctx, q, candidateID, limit)
+	rows, err := s.db.QueryContext(ctx, q, pq.Array(keys), limit)
 	if err != nil {
 		return nil, fmt.Errorf("billing: list by candidate: %w", err)
 	}
@@ -341,6 +344,54 @@ LIMIT $1
 		return nil, fmt.Errorf("billing: list pending rows: %w", err)
 	}
 	return out, nil
+}
+
+// LatePaymentWindow is how long after creation a failed checkout is still
+// re-polled: a hosted session can expire on our side while the provider
+// settles the charge later, and a late charge is real money.
+const LatePaymentWindow = 24 * time.Hour
+
+// ListRecentlyFailed returns failed checkouts created at or after since,
+// least recently checked first, up to limit. The reconciler re-polls them
+// so a payment that settles after the session expired is still granted.
+func (s *Store) ListRecentlyFailed(ctx context.Context, since time.Time, limit int) ([]Checkout, error) {
+	const q = `
+SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
+       amount_cents, currency, country, redirect_url, error, created_at, updated_at,
+       activated_at, paid_at
+FROM candidate_checkouts
+WHERE status = 'failed' AND created_at >= $1
+ORDER BY updated_at ASC
+LIMIT $2
+`
+	rows, err := s.db.QueryContext(ctx, q, since, limit)
+	if err != nil {
+		return nil, fmt.Errorf("billing: list recently failed: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]Checkout, 0, 16)
+	for rows.Next() {
+		c, scanErr := scanRow(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("billing: list recently failed rows: %w", err)
+	}
+	return out, nil
+}
+
+// TouchChecked bumps updated_at on a checkout the reconciler polled
+// without a status change, so ListRecentlyFailed rotates through every
+// failed checkout instead of re-polling the same oldest ones.
+func (s *Store) TouchChecked(ctx context.Context, promptID string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE candidate_checkouts SET updated_at = now() WHERE prompt_id = $1`, promptID); err != nil {
+		return fmt.Errorf("billing: touch checked: %w", err)
+	}
+	return nil
 }
 
 // ListPaidUnactivated returns paid checkouts whose activation never completed

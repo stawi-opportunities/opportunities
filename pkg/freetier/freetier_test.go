@@ -61,7 +61,7 @@ type shortlistFake struct {
 	list  matching.FreeShortlist
 }
 
-func (f *shortlistFake) FreeShortlist(_ context.Context, _ string, visible, locked int) (matching.FreeShortlist, error) {
+func (f *shortlistFake) FreeShortlist(_ context.Context, _ string, visible, locked int, _ float64) (matching.FreeShortlist, error) {
 	f.calls++
 	out := f.list
 	if len(out.Unlocked) > visible {

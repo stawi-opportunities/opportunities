@@ -151,6 +151,8 @@ func writeMeCVProcessError(w http.ResponseWriter, err error) {
 	switch pe.Code {
 	case "text_extraction_failed":
 		httpmw.ProblemJSON(w, http.StatusUnprocessableEntity, "text_extraction_failed", pe.Message)
+	case "document_too_large":
+		httpmw.ProblemJSON(w, http.StatusRequestEntityTooLarge, "document_too_large", pe.Message)
 	case "empty_cv":
 		httpmw.ProblemJSON(w, http.StatusUnprocessableEntity, "empty_cv", pe.Message)
 	case "structure_unavailable":

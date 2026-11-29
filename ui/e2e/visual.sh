@@ -2,12 +2,12 @@
 # Visual regression in the pinned Playwright image, so every machine (and CI)
 # renders pixel-identical baselines. Needs a built site (make ui-build).
 #   ui/e2e/visual.sh            compare against ui/e2e/visual-baseline
-#   ui/e2e/visual.sh --update   rewrite the baselines (review the diff!)
+#   ui/e2e/visual.sh --update   rewrite every baseline from this build (review the diff!)
 set -euo pipefail
 cd "$(dirname "$0")"
 IMAGE=mcr.microsoft.com/playwright:v1.65.1-noble
 ARGS=()
-if [[ "${1:-}" == "--update" ]]; then ARGS+=(--update-snapshots); fi
+if [[ "${1:-}" == "--update" ]]; then ARGS+=(--update-snapshots=all); fi
 exec docker run --rm --init --ipc=host \
   --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI=1 -e VISUAL=1 -e WRANGLER_SEND_METRICS=false \
   -v "$(cd ../.. && pwd)":/repo -w /repo/ui/e2e \
