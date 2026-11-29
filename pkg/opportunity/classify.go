@@ -30,7 +30,7 @@ type categoryRule struct {
 // categoryRules classify each kind into the categories its definition
 // declares (definitions/opportunity-kinds/*.yaml; a test keeps the two in
 // step). Phrases match whole words, case-insensitively, except words
-// written in capitals in a rule (IT, AI, BI), which only match capitals:
+// written in capitals in a rule (IT, AI, BI, HR), which only match capitals:
 // the pronoun "it" is not information technology. The phrase that starts
 // earliest in the text wins; equal starts go to the earlier rule. A
 // listing no rule matches gets no category rather than "other", so a
@@ -62,7 +62,7 @@ var categoryRules = map[string][]categoryRule{
 			"help desk", "helpdesk", "call centre", "call center", "contact centre", "contact center", "support agent", "technical support"}},
 		{"marketing", []string{"marketer", "marketing manager", "marketing officer", "marketing executive", "marketing specialist",
 			"social media", "seo specialist", "brand manager", "content writer", "content creator", "communications officer"}},
-		{"hr", []string{"recruiter", "recruitment", "talent acquisition", "hr", "human resources", "human resource", "payroll officer",
+		{"hr", []string{"recruiter", "recruitment", "talent acquisition", "HR", "human resources", "human resource", "payroll officer",
 			"people operations"}},
 		{"legal", []string{"lawyer", "advocate", "counsel", "paralegal", "legal officer", "legal counsel", "legal assistant", "compliance officer"}},
 		{"healthcare", []string{"nurse", "doctor", "physician", "clinician", "clinical officer", "medical officer", "pharmacist", "midwife",

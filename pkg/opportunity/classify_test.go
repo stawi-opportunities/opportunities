@@ -82,6 +82,16 @@ func TestClassifyCategory(t *testing.T) {
 		{"job", []string{"It Support Technician"}, "devops"},
 		{"job", []string{"Ai Engineer"}, "data"},
 		{"job", []string{"Make it work: Office Assistant"}, ""},
+		// "/hr" is a pay rate, not human resources: HR is an acronym.
+		{"job", []string{"AI Research Specialist | $10/hr Remote"}, "data"},
+		{"job", []string{"AI Red-Teaming Specialist | $10/hr Remote"}, "data"},
+		{"job", []string{"AI Model Debugging Expert | $10/hr Remote"}, "data"},
+		{"job", []string{"Accounting Experts | $12/hr Remote"}, "finance"},
+		{"job", []string{"Restaurant Manager | $92/hr Remote"}, "management"},
+		{"job", []string{"Video Annotator | $10/hr Remote"}, ""},
+		{"job", []string{"Hr Manager"}, "hr"},
+		{"job", []string{"HR Business Partner"}, "hr"},
+		{"job", []string{"HR OFFICER"}, "hr"},
 		// Live titles (regression set).
 		{"job", []string{"Enterprise Project Manager"}, "management"},
 		{"job", []string{"Business Services Team Manager"}, "management"},
