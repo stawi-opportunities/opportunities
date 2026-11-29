@@ -1,0 +1,11 @@
+# Cloudflare Pages response headers. Hashed build output never changes under
+# the same name, so it is cached for a year; everything else keeps the Pages
+# default (revalidate) so a deploy shows up at once.
+/app/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/admin-app/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/ats/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/images/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

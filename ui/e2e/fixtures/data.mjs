@@ -83,12 +83,23 @@ export const OTHER_KINDS = [
 export const EXPIRED_SLUG = 'expired-accountant-at-old-co-00000000';
 export const SCHOLARSHIP_SLUG = 'daad-masters-scholarship-2027-abcdef01';
 export const MISSING_SLUG = 'no-such-job-at-nowhere-deadbeef';
+/** The API answers 410 Gone (backend: expired/removed listing). */
+export const GONE_SLUG = 'removed-role-at-old-co-11111111';
+/** The API answers 500 (outage). */
+export const BOOM_SLUG = 'boom-api-error-22222222';
+/** A job whose scraped description carries XSS payloads. */
+export const XSS_SLUG = 'xss-description-at-evil-co-33333333';
+const XSS_DESCRIPTION =
+  '<p>Real text &amp; more.</p><xmp><script>alert(1)</script></xmp><img src=x onerror=alert(2)><a href="javascript:alert(3)">x</a><noscript><p title="</noscript><img src=x onerror=alert(4)>"></noscript><script>alert(5)</script>';
 
 const DESCRIPTION_HTML =
   '<p>The role entails</p>\n<ul>\n<li>Ensuring programs and projects are delivered within the schedule, scope and budget</li>\n<li>Identifying key technical and project risks</li>\n</ul>\n<p>What we are looking for in you</p>\n<ul>\n<li>Experience in Enterprise IT Programs</li>\n<li>Excellent written and verbal communication skills in English</li>\n</ul>';
 
 /** GET /api/opportunities/{slug} body, or null for a 404. */
 export function opportunity(slug) {
+  // Like the API, a canonical id resolves too (GetBySlug matches either).
+  const byId = JOBS.find((j) => `canon-${j.slug.slice(-8)}` === slug);
+  if (byId) return opportunity(byId.slug);
   const j = JOBS.find((x) => x.slug === slug);
   if (j) {
     return {
@@ -119,6 +130,9 @@ export function opportunity(slug) {
         ...(slug.startsWith('data-analyst') ? { salary_period: 'month' } : {}),
       },
     };
+  }
+  if (slug === XSS_SLUG) {
+    return { ...opportunity(JOBS[0].slug), slug, id: 'canon-xss', title: 'Evil </title><script>alert(6)</script> Role', description: XSS_DESCRIPTION };
   }
   if (slug === EXPIRED_SLUG) {
     return {
@@ -310,6 +324,12 @@ export function route(pathname, params) {
   if (p === '/api/opportunities/latest' || p === '/api/jobs/latest') return { status: 200, body: latest() };
   if ((m = p.match(/^\/api\/(?:opportunities|jobs)\/([^/]+)\/related$/))) {
     return { status: 200, body: related(decodeURIComponent(m[1])) };
+  }
+  if ((m = p.match(/^\/api\/(?:opportunities|jobs)\/([^/]+)$/)) && decodeURIComponent(m[1]) === GONE_SLUG) {
+    return { status: 410, body: { error: 'gone' } };
+  }
+  if ((m = p.match(/^\/api\/(?:opportunities|jobs)\/([^/]+)$/)) && decodeURIComponent(m[1]) === BOOM_SLUG) {
+    return { status: 500, body: { error: 'boom' } };
   }
   if ((m = p.match(/^\/api\/(?:opportunities|jobs)\/([^/]+)$/))) {
     const body = opportunity(decodeURIComponent(m[1]));

@@ -4,9 +4,13 @@ on:
   push:
     paths:
       - 'ui/**'
+      - 'functions/**'
+      - '.github/workflows/ui-ci.yml'
   pull_request:
     paths:
       - 'ui/**'
+      - 'functions/**'
+      - '.github/workflows/ui-ci.yml'
 
 jobs:
   lint-and-typecheck:
@@ -101,7 +105,13 @@ jobs:
           cd ui/e2e
           npm ci
 
-      - name: Playwright
+      - name: Pages Functions typecheck and unit tests (sanitiser XSS corpus, JSON-LD)
+        run: |
+          cd ui/e2e
+          npm run typecheck
+          npm test
+
+      - name: Playwright (browser e2e + no-JS contract tests)
         env:
           CI: '1'
           CHROME: /usr/bin/google-chrome

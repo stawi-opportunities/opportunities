@@ -105,6 +105,10 @@ type JobsBackend interface {
 	// term-aggregations in one round trip. Returns (hits, total, aggs).
 	// q is the free-text query (empty for filter-only); non-empty queries
 	// use pg_search BM25.
+	// SitemapPage lists live listings for sitemaps, in canonical-id keyset
+	// pages (after "" starts at the beginning).
+	SitemapPage(ctx context.Context, after string, limit int, withTotal bool) (sitemapPage, error)
+
 	// SearchPage is Search one keyset page at a time.
 	SearchPage(ctx context.Context, r searchRequest) (searchPage, error)
 
