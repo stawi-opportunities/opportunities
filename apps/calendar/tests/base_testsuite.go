@@ -11,7 +11,9 @@ import (
 	"github.com/pitabwire/frame/v3/frametests"
 	"github.com/pitabwire/frame/v3/frametests/definition"
 	"github.com/pitabwire/frame/v3/frametests/deps/testpostgres"
+	"github.com/pitabwire/frame/v3/frametests/rlstest"
 	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/tenancy"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
@@ -45,6 +47,12 @@ type Deps struct {
 
 func (s *CalendarBaseTestSuite) CreateService(t *testing.T) (context.Context, *Deps) {
 	t.Helper()
+	return s.CreateServiceInMode(t, tenancy.ModeFailOpen)
+}
+
+// CreateServiceInMode is CreateService under the given tenancy security mode.
+func (s *CalendarBaseTestSuite) CreateServiceInMode(t *testing.T, mode tenancy.SecurityMode) (context.Context, *Deps) {
+	t.Helper()
 	ctx := t.Context()
 	t.Setenv("OTEL_TRACES_EXPORTER", "none")
 	t.Setenv("AUTH_REQUIRE_JWT", "false")
@@ -71,15 +79,26 @@ func (s *CalendarBaseTestSuite) CreateService(t *testing.T) (context.Context, *D
 	cfg.DatabasePrimaryURL = []string{testDS.String()}
 	cfg.DatabaseReplicaURL = []string{testDS.String()}
 
+	// The testcontainer user is a superuser, which bypasses RLS. rlstest
+	// switches every application connection to a plain role after the
+	// migration, so the fail-closed tenancy policy is enforced in tests.
+	require.NoError(t, rlstest.CreateRole(ctx, testDS.String()))
+	rls := rlstest.New()
+
 	ctx, svc := frame.NewServiceWithContext(ctx,
 		frame.WithName("calendar tests"),
 		frame.WithConfig(&cfg),
+		frame.WithTenancyProvider(rls),
+		frame.WithTenancySecurityMode(mode),
+		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
 		frame.WithDatastore(),
 		frametests.WithNoopDriver(),
 	)
 	t.Cleanup(func() { svc.Stop(ctx) })
 
 	require.NoError(t, repository.Migrate(ctx, svc.DatastoreManager(), cfg.MigrationPath))
+	require.NoError(t, rlstest.GrantAll(ctx, testDS.String()))
+	rls.Enable()
 
 	dbPool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	require.NotNil(t, dbPool)

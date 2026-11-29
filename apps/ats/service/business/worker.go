@@ -49,6 +49,8 @@ func (w *OutboxWorker) Run(ctx context.Context) {
 	if batch <= 0 {
 		batch = outboxBatch
 	}
+	// The outbox holds every tenant's rows; the drain runs without claims.
+	ctx = repository.SystemScope(ctx, "notification outbox drain")
 	log := util.Log(ctx)
 	log.Info("ats: outbox worker started")
 	t := time.NewTicker(interval)

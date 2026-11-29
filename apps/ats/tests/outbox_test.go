@@ -97,8 +97,13 @@ func TestOutboxSuite(t *testing.T) {
 // bookInterview runs the recruiter flow up to a booked interview for a
 // candidate profile and returns the interview id.
 func (s *OutboxSuite) bookInterview(ctx context.Context, deps *Deps, candidateProfile string) string {
+	return s.bookInterviewInTenant(ctx, deps, "t1", candidateProfile)
+}
+
+// bookInterviewInTenant is bookInterview for a recruiter of tenant.
+func (s *OutboxSuite) bookInterviewInTenant(ctx context.Context, deps *Deps, tenant, candidateProfile string) string {
 	t := s.T()
-	rec := ClaimsContext(ctx, "t1", "p1", "rec-1")
+	rec := ClaimsContext(ctx, tenant, "p1", "rec-1")
 	rules := make([]models.WeekRule, 0, 7)
 	for d := time.Sunday; d <= time.Saturday; d++ {
 		rules = append(rules, models.WeekRule{Weekday: int(d), Start: "00:00", End: "23:59"})

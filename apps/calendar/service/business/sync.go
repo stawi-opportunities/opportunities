@@ -9,6 +9,7 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
+	"github.com/stawi-opportunities/opportunities/apps/calendar/service/repository"
 )
 
 // ExternalProvider syncs free/busy and bookings with third-party calendars.
@@ -54,11 +55,12 @@ func (w *SyncWorker) Run(ctx context.Context) {
 	if interval <= 0 {
 		interval = 60 * time.Second
 	}
+	// The export outbox holds every tenant's rows; the drain runs without claims.
+	ctx = repository.SystemScope(ctx, "calendar export outbox drain")
 	log := util.Log(ctx)
 	log.Info("calendar: sync worker started")
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	// Export outbox drain does not need claims; uses stored tenant on rows.
 	w.Service.DrainExportOutbox(ctx, 50)
 	for {
 		select {

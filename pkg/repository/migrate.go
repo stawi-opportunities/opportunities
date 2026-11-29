@@ -33,11 +33,11 @@ func Migrate(ctx context.Context, dbManager datastore.Manager, migrationsDirPath
 	return migratePool(ctx, dbPool, migrationsDirPath)
 }
 
-func migratePool(ctx context.Context, dbPool pool.Pool, migrationsDirPath string) error {
-	log := util.Log(ctx)
-	log.WithField("path", migrationsDirPath).Info("running crawl database migrations")
-
-	// Crawl control + durable ingest only. No product catalog models.
+// Models is the crawl-plane schema GORM AutoMigrates before the capability
+// SQL. None of them is tenanted, so Frame installs no RLS policy on these
+// tables: the crawler, worker and frontier-worker read and write them with
+// no claims.
+func Models() []any {
 	models := []any{
 		&domain.Source{},
 		&domain.CrawlJob{},
@@ -47,8 +47,15 @@ func migratePool(ctx context.Context, dbPool pool.Pool, migrationsDirPath string
 		&jobqueue.IngestEventRecord{},
 		&jobqueue.CatalogCommandRecord{},
 	}
-	models = append(models, frontier.Schema()...)
-	if err := dbPool.Migrate(ctx, migrationsDirPath, models...); err != nil {
+	return append(models, frontier.Schema()...)
+}
+
+func migratePool(ctx context.Context, dbPool pool.Pool, migrationsDirPath string) error {
+	log := util.Log(ctx)
+	log.WithField("path", migrationsDirPath).Info("running crawl database migrations")
+
+	// Crawl control + durable ingest only. No product catalog models.
+	if err := dbPool.Migrate(ctx, migrationsDirPath, Models()...); err != nil {
 		return fmt.Errorf("pool migrate: %w", err)
 	}
 

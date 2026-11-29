@@ -23,8 +23,6 @@ import (
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/util"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
 
 	// GCP Pub/Sub for embed + fan-out (durable, multi-consumer capable).
 	_ "gocloud.dev/pubsub/gcppubsub"
@@ -46,10 +44,17 @@ func main() {
 		util.Log(ctx).WithError(err).Fatal("worker: load config")
 	}
 
-	ctx, svc := frame.NewServiceWithContext(ctx,
+	// The product catalog (PRODUCT_DATABASE_URL) is a second Frame pool, as in
+	// the crawler, instead of an unmanaged gorm.Open connection: Frame owns its
+	// lifecycle, pool limits and tracing, and statements carry the caller ctx.
+	opts := []frame.Option{
 		frame.WithConfig(&cfg),
 		frame.WithDatastore(),
-	)
+	}
+	if dsn := strings.TrimSpace(cfg.ProductDatabaseURL); dsn != "" {
+		opts = append(opts, frame.WithDatastoreConnectionWithName(productPoolName, dsn, false))
+	}
+	ctx, svc := frame.NewServiceWithContext(ctx, opts...)
 	defer svc.Stop(ctx)
 
 	pool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
@@ -57,12 +62,8 @@ func main() {
 		util.Log(ctx).Fatal("worker: DATABASE_URL is required")
 	}
 	store := jobqueue.New(pool.DB)
-	if cfg.ProductDatabaseURL != "" {
-		productGorm, err := gorm.Open(postgres.Open(cfg.ProductDatabaseURL), &gorm.Config{})
-		if err != nil {
-			util.Log(ctx).WithError(err).Fatal("worker: PRODUCT_DATABASE_URL open failed")
-		}
-		store = store.WithProductDB(func(context.Context, bool) *gorm.DB { return productGorm })
+	if productPool := svc.DatastoreManager().GetPool(ctx, productPoolName); productPool != nil {
+		store = store.WithProductDB(productPool.DB)
 		util.Log(ctx).Info("worker: dual-DB mode (crawl DATABASE_URL + product PRODUCT_DATABASE_URL)")
 	} else {
 		util.Log(ctx).Warn("worker: PRODUCT_DATABASE_URL unset — single-DB mode (dev only)")
@@ -163,3 +164,6 @@ func gcpCredentialsOK() bool {
 	// Explicit opt-in for environments that inject ADC another way.
 	return os.Getenv("GOOGLE_CLOUD_ALLOW_DEFAULT_ADC") == "true"
 }
+
+// productPoolName is the Frame datastore pool for PRODUCT_DATABASE_URL.
+const productPoolName = "product"

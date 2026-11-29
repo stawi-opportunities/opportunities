@@ -49,6 +49,8 @@ func main() {
 	ctx, svc := frame.NewServiceWithContext(
 		ctx,
 		frame.WithConfig(&cfg),
+		// The outbox drain reads every tenant's rows (repository.SystemScope).
+		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
 		frame.WithDatastore(),
 	)
 	defer svc.Stop(ctx)
