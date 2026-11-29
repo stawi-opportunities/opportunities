@@ -36,6 +36,32 @@ type DigestPrefs struct {
 	WeeklySummary bool
 	// CommEmail when false means the user opted out of email channel entirely.
 	CommEmail bool
+	// LastSentAt is the last digest sent (candidate_profiles.last_digest_at);
+	// nil when none has been sent.
+	LastSentAt *time.Time
+}
+
+// Minimum gap between two digests of one cadence. The digest cron fires
+// hourly, so without these a daily subscriber would get one every hour and a
+// weekly one every hour of their weekday; a retried run would resend too. The
+// gaps sit below the nominal period so a run that drifts a little later or
+// earlier than last time still sends.
+const (
+	MinGapTwiceDaily = 6 * time.Hour
+	MinGapDaily      = 20 * time.Hour
+	MinGapWeekly     = 156 * time.Hour // 6.5 days
+)
+
+// minGap returns the minimum interval between digests at freq.
+func minGap(freq string) time.Duration {
+	switch freq {
+	case DigestTwiceDaily:
+		return MinGapTwiceDaily
+	case DigestDaily:
+		return MinGapDaily
+	default:
+		return MinGapWeekly
+	}
 }
 
 // DefaultDigestPrefs returns product defaults for a new / unset profile.
@@ -49,6 +75,9 @@ func DefaultDigestPrefs() DigestPrefs {
 
 // ShouldSendDigest reports whether this profile should receive a summary on
 // this run. cadence is the run mode: "daily", "twice_daily", "weekly", or "auto".
+// In every mode a profile whose last digest is more recent than its
+// cadence's minimum gap (MinGapDaily, MinGapWeekly, MinGapTwiceDaily) is
+// skipped, which also makes a retried run idempotent.
 //
 //	auto         — honour email_digest; weekly only fires on weeklyWeekday in loc;
 //	               twice_daily only fires when local hour is in [8,10) or [17,19)
@@ -64,6 +93,10 @@ func ShouldSendDigest(prefs DigestPrefs, cadence string, now time.Time, loc *tim
 	}
 	freq := NormalizeDigestCadence(prefs.EmailDigest)
 	if freq == DigestOff {
+		return false
+	}
+
+	if prefs.LastSentAt != nil && now.Sub(*prefs.LastSentAt) < minGap(freq) {
 		return false
 	}
 

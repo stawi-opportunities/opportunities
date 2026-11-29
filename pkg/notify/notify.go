@@ -21,6 +21,8 @@ import (
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // Default template names (override via MESSAGE_TEMPLATE_* env, same pattern as
@@ -38,6 +40,10 @@ const (
 	// DefaultTemplateATSInterviewScheduled is sent by the ATS when an
 	// interview is booked (apps/ats MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED).
 	DefaultTemplateATSInterviewScheduled = "template.opportunities.ats.interview.scheduled"
+	// DefaultTemplatePassEndingSoon / DefaultTemplatePassEnded are the
+	// one-month pass reminder and expiry emails.
+	DefaultTemplatePassEndingSoon = "template.opportunities.pass.ending_soon"
+	DefaultTemplatePassEnded      = "template.opportunities.pass.ended"
 )
 
 // Message is one templated outbound notification — same fields profile uses
@@ -182,7 +188,7 @@ func ProfileID(ctx context.Context, db *sql.DB, candidateID string) string {
 	}
 	var id string
 	err := db.QueryRowContext(ctx,
-		`SELECT COALESCE(NULLIF(profile_id,''), id) FROM candidate_profiles WHERE id = $1`,
+		`SELECT COALESCE(NULLIF(profile_id,''), id) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
 		candidateID,
 	).Scan(&id)
 	if err != nil || id == "" {

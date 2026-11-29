@@ -218,9 +218,14 @@ type CandidatesConfig struct {
 	// MessageTemplateATSInterviewScheduled is created by this setup Job for
 	// the ATS app, which sends it; keep it equal to the ATS app's value.
 	MessageTemplateATSInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
-	// BillingWebhookSecret enables HMAC-SHA256 verification of the
-	// service-payment completion webhook (X-Payment-Signature header over
-	// the raw body). Empty disables verification (dev/test only).
+	// MessageTemplatePassEndingSoon / MessageTemplatePassEnded are the
+	// one-month pass reminder (3 days before) and expiry emails.
+	MessageTemplatePassEndingSoon string `env:"MESSAGE_TEMPLATE_PASS_ENDING_SOON" envDefault:"template.opportunities.pass.ending_soon"`
+	MessageTemplatePassEnded      string `env:"MESSAGE_TEMPLATE_PASS_ENDED" envDefault:"template.opportunities.pass.ended"`
+	// BillingWebhookSecret is the HMAC-SHA256 key of the payment completion
+	// webhook: X-Payment-Signature = sha256=hex(HMAC(secret,
+	// "<X-Payment-Timestamp>.<raw body>")), timestamp within 5 minutes.
+	// Empty leaves the webhook route unregistered.
 	BillingWebhookSecret string `env:"BILLING_WEBHOOK_SECRET" envDefault:""`
 	// BillingReconcileBatch bounds how many pending checkouts one
 	// POST /_admin/billing/reconcile sweep examines.

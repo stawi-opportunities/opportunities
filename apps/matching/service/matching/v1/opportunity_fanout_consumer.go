@@ -13,6 +13,7 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
@@ -191,7 +192,7 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 func candidateWantsMatchAlerts(ctx context.Context, db *sql.DB, candidateID string) (bool, error) {
 	var alerts bool
 	err := db.QueryRowContext(ctx,
-		`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE id = $1`,
+		`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
 		candidateID,
 	).Scan(&alerts)
 	return err == nil && alerts, err

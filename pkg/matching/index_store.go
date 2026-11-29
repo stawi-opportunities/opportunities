@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // CandidateIndex is the denormalized row stored in candidate_match_indexes.
@@ -54,7 +56,7 @@ func (s *IndexStore) CandidatePlanAndSubscription(ctx context.Context, candidate
 		return "", "", nil
 	}
 	err = s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(plan_id, ''), COALESCE(subscription, '') FROM candidate_profiles WHERE id = $1`,
+		`SELECT COALESCE(plan_id, ''), COALESCE(subscription, '') FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
 		candidateID,
 	).Scan(&planID, &subscription)
 	if errors.Is(err, sql.ErrNoRows) {

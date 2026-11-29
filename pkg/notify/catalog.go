@@ -161,6 +161,38 @@ func Catalog(cfg Templates) []Definition {
 				"text": "Your interview{{if .job_title}} for {{.job_title}}{{end}} is booked.\n{{if .slot_start}}When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}\n{{end}}{{if .book_url}}Details: {{.book_url}}\n{{end}}",
 			},
 		},
+		{
+			Name:         cfg.PassEndingSoonTemplate(),
+			LanguageCode: "en",
+			Description:  "Paid pass ends in 3 days (passes do not renew automatically); variables plan_name, access_until, renew_url, dashboard_url.",
+			Data: map[string]string{
+				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}pass ends on <strong>{{.access_until}}</strong>.</p>
+  <p>Passes do not renew automatically and you will not be charged. To keep your matches and apply details after that date, buy another month — it starts when this one ends.</p>
+  <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Renew for another month</a></p>
+  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities · Turn these reminders off under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
+</body></html>`,
+				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}. Passes do not renew automatically and you will not be charged.\nRenew for another month: {{.renew_url}}\n",
+			},
+		},
+		{
+			Name:         cfg.PassEndedTemplate(),
+			LanguageCode: "en",
+			Description:  "Paid pass has ended; variables plan_name, access_until, renew_url, dashboard_url.",
+			Data: map[string]string{
+				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass has ended",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}pass ended on <strong>{{.access_until}}</strong>, and your account is back on the free plan.</p>
+  <p>Buy another month to get your full matches and apply details back.</p>
+  <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Renew for another month</a></p>
+  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities</p>
+</body></html>`,
+				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ended on {{.access_until}}; your account is back on the free plan.\nRenew for another month: {{.renew_url}}\n",
+			},
+		},
 	}
 }
 

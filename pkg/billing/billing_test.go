@@ -501,6 +501,19 @@ func (s *fakeStore) ListPaidUnactivated(_ context.Context, limit int) ([]billing
 	}), nil
 }
 
+func (s *fakeStore) ListRecentlyFailed(_ context.Context, since time.Time, limit int) ([]billing.Checkout, error) {
+	return s.list(limit, func(c billing.Checkout) bool {
+		return c.Status == billing.StatusFailed && !c.CreatedAt.Before(since)
+	}), nil
+}
+
+func (s *fakeStore) TouchChecked(_ context.Context, id string) error {
+	c := s.rows[id]
+	c.UpdatedAt = time.Now()
+	s.rows[id] = c
+	return nil
+}
+
 func (s *fakeStore) list(limit int, keep func(billing.Checkout) bool) []billing.Checkout {
 	out := []billing.Checkout{}
 	for _, c := range s.rows {
@@ -853,4 +866,80 @@ func TestReconciler_GatewayErrorCountsButContinues(t *testing.T) {
 	require.Equal(t, 1, res.Examined)
 	require.Equal(t, 1, res.Errors)
 	require.Equal(t, 0, res.Activated)
+}
+
+// A hosted session that expired on our side (checkout marked failed) can
+// still settle at the provider. The reconciler re-polls failed checkouts for
+// LatePaymentWindow and grants the pass when the payment turns up.
+func TestReconciler_GrantsLatePaymentOnFailedCheckout(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	store := newFakeStore()
+	store.rows["late"] = billing.Checkout{PromptID: "late", CandidateID: "c1", PlanID: "starter", Status: billing.StatusFailed, CreatedAt: now.Add(-3 * time.Hour)}
+	store.rows["dead"] = billing.Checkout{PromptID: "dead", CandidateID: "c2", PlanID: "starter", Status: billing.StatusFailed, CreatedAt: now.Add(-time.Hour)}
+	store.rows["old"] = billing.Checkout{PromptID: "old", CandidateID: "c3", PlanID: "starter", Status: billing.StatusFailed, CreatedAt: now.Add(-billing.LatePaymentWindow - time.Minute)}
+	subs := &fakeActivator{changed: true}
+	gw := &fakeGateway{statuses: map[string]billing.StatusResult{
+		"late": {Status: billing.StatusPaid, SubscriptionID: "s-late"},
+		"dead": {Status: billing.StatusFailed},
+		"old":  {Status: billing.StatusPaid, SubscriptionID: "s-old"},
+	}}
+	rec := billing.NewReconciler(store, gw, billing.NewActivator(store, subs), 100)
+
+	res, err := rec.Run(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, res.LatePaid)
+	require.Equal(t, 1, res.Activated)
+	require.Equal(t, billing.StatusPaid, store.rows["late"].Status)
+	require.NotNil(t, store.rows["late"].ActivatedAt)
+	require.Equal(t, "c1", subs.lastCID)
+	require.Equal(t, "s-late", subs.lastSub)
+	require.Equal(t, billing.StatusFailed, store.rows["dead"].Status)
+	require.False(t, store.rows["dead"].UpdatedAt.IsZero(), "a still-failed checkout is touched so polling rotates")
+	require.Equal(t, billing.StatusFailed, store.rows["old"].Status, "outside the window: not re-polled")
+
+	// The next sweep does not grant again.
+	res, err = rec.Run(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 0, res.LatePaid)
+	require.Equal(t, 1, subs.calls)
+}
+
+// A checkout the pending sweep just found failed is not polled twice in one run.
+func TestReconciler_DoesNotRepollJustFailedCheckout(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.rows["a"] = billing.Checkout{PromptID: "a", CandidateID: "c1", Status: billing.StatusPending, CreatedAt: time.Now()}
+	gw := &countingGateway{status: billing.StatusResult{Status: billing.StatusFailed}}
+	rec := billing.NewReconciler(store, gw, billing.NewActivator(store, &fakeActivator{}), 100)
+	res, err := rec.Run(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Failed)
+	require.Equal(t, 1, gw.calls)
+}
+
+type countingGateway struct {
+	status billing.StatusResult
+	calls  int
+}
+
+func (g *countingGateway) CreateCheckout(context.Context, billing.CheckoutRequest) (billing.CheckoutResult, error) {
+	return billing.CheckoutResult{}, nil
+}
+
+func (g *countingGateway) CheckoutStatus(context.Context, string) (billing.StatusResult, error) {
+	g.calls++
+	return g.status, nil
+}
+
+// Activation is idempotent per subscription id. When the provider reports
+// none, the checkout's prompt id stands in, so a second purchase is never
+// taken for a replay of the first.
+func TestActivator_FallsBackToPromptIDAsSubscriptionID(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.rows["chk_9"] = billing.Checkout{PromptID: "chk_9", CandidateID: "cand_x", PlanID: "starter", Status: billing.StatusPending}
+	subs := &fakeActivator{changed: true}
+	require.NoError(t, billing.NewActivator(store, subs).Activate(context.Background(), "chk_9", billing.StatusPaid, "", ""))
+	require.Equal(t, "chk_9", subs.lastSub)
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -21,7 +22,7 @@ type fakeCandidateReader struct {
 	calledID  string
 }
 
-func (f *fakeCandidateReader) GetByID(_ context.Context, id string) (*domain.CandidateProfile, error) {
+func (f *fakeCandidateReader) ResolveByProfileID(_ context.Context, id string) (*domain.CandidateProfile, error) {
 	f.calledID = id
 	return f.candidate, f.err
 }
@@ -224,4 +225,35 @@ func TestSubscriptionHandler_BlankPlanRendersAsNullJSON(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `"plan":null`)
+}
+
+// A candidate whose product id differs from the profile id (every row
+// created since they were separated) reads its counters under the match key
+// (profile id) and sees when its pass ends — never renewal wording.
+func TestSubscriptionHandler_ProductIDDiffersFromProfileID(t *testing.T) {
+	t.Parallel()
+	end := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	cand := &domain.CandidateProfile{
+		ProfileID: "prof_1", Subscription: domain.SubscriptionPaid, PlanID: "starter",
+		CurrentPeriodEnd: &end,
+	}
+	cand.ID = "d4cand0000000000xid1"
+	candReader := &fakeCandidateReader{candidate: cand}
+	matches := &fakeMatchSummarizer{queued: 4, delivered: 2}
+	h := httpmw.NewCandidateAuth(nil)(v1.SubscriptionHandler(v1.SubscriptionDeps{
+		Candidates: candReader,
+		Matches:    matches,
+	}))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, withCandidate(t, "prof_1"))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "prof_1", candReader.calledID)
+	require.Equal(t, "prof_1", matches.calledID, "matches are keyed by the profile id")
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, "2026-12-29T10:00:00Z", got["access_until"])
+	require.NotContains(t, got, "renews_at")
+	require.Equal(t, float64(4), got["queued_matches"])
 }

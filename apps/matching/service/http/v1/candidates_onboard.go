@@ -8,6 +8,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
@@ -73,9 +74,9 @@ func validPlan(plan string) bool {
 // CandidatesOnboardHandler serves POST /candidates/onboard — the
 // wizard's final submit. Promotes the in-progress draft into the
 // canonical candidate-profile columns AND clears the onboarding_draft
-// in one transaction. The candidate's subscription status stays at
-// "free" — service-payment flips it to "active" via webhook when the
-// checkout completes.
+// in one transaction. It never touches the billing columns: a free
+// candidate stays free until checkout activates a pass, and an entitled
+// one keeps the tier and plan they paid for.
 func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -130,16 +131,14 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 			c.Languages = joinJSONArray(in.PreferredLanguages)
 			c.PreferredRoles = joinJSONArray(in.JobTypes)
 			c.PreferredCountries = in.Country
-			// Prefer the plan the seeker just chose; keep an existing paid plan
-			// if a concurrent checkout already activated them.
-			if c.Subscription != domain.SubscriptionPaid || c.PlanID == "" {
+			// The plan the seeker picked is what checkout will sell them. An
+			// entitled candidate (paid, trial, past_due) keeps the plan and
+			// tier they hold: onboarding never downgrades a purchase. The
+			// store writes neither billing column (see SaveOnboarding).
+			if !billing.Entitled(string(c.Subscription)) {
 				c.PlanID = in.Plan
 			}
 			c.Status = domain.CandidateActive
-			// Never downgrade a paid subscription if checkout finished first.
-			if c.Subscription != domain.SubscriptionPaid {
-				c.Subscription = domain.SubscriptionFree
-			}
 			if in.SalaryMin != nil {
 				c.SalaryMin = *in.SalaryMin
 			}
@@ -167,9 +166,10 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 			candidateID = profileID // legacy safety
 		}
 
-		// Initial match uses product-local candidate_id.
+		// Matches and the match index are keyed by the profile id (the
+		// match key), not the product candidate id.
 		if deps.Match != nil {
-			if err := deps.Match.TriggerInitialMatch(ctx, candidateID, in.JobTypes); err != nil {
+			if err := deps.Match.TriggerInitialMatch(ctx, profileID, in.JobTypes); err != nil {
 				log.WithError(err).WithField("candidate_id", candidateID).
 					WithField("profile_id", profileID).
 					Warn("candidates/onboard: initial match trigger failed (non-fatal)")

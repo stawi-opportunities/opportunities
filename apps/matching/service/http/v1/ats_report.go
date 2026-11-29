@@ -14,6 +14,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -155,7 +156,7 @@ func (f *ATSReportFulfiller) FulfillOneTime(ctx context.Context, candidateID, pr
 	if deps.DB != nil {
 		var tt, ct string
 		if err := deps.DB.QueryRowContext(ctx,
-			`SELECT COALESCE(target_job_title,''), COALESCE(current_title,'') FROM candidate_profiles WHERE id = $1`,
+			`SELECT COALESCE(target_job_title,''), COALESCE(current_title,'') FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
 			candidateID,
 		).Scan(&tt, &ct); err == nil {
 			if strings.TrimSpace(tt) != "" {
@@ -188,7 +189,7 @@ UPDATE candidate_profiles SET
   cv_scored_at = NOW(),
   cv_scored_version = $4,
   updated_at = NOW()
-WHERE id = $1`,
+WHERE `+domain.CandidateKeyWhere,
 			candidateID, overall.OverallScore, string(raw), overall.CVVersion)
 	}
 

@@ -31,6 +31,8 @@ type CheckoutStore interface {
 	HasNewerActivatedSubscription(ctx context.Context, c Checkout) (bool, error)
 	ListPending(ctx context.Context, limit int) ([]Checkout, error)
 	ListPaidUnactivated(ctx context.Context, limit int) ([]Checkout, error)
+	ListRecentlyFailed(ctx context.Context, since time.Time, limit int) ([]Checkout, error)
+	TouchChecked(ctx context.Context, promptID string) error
 	CountStuckActivations(ctx context.Context) (int64, error)
 	CountSupersededSince(ctx context.Context, t time.Time) (int64, error)
 }
@@ -173,6 +175,12 @@ func (a *Activator) grant(ctx context.Context, row Checkout, subscriptionID stri
 	subID := subscriptionID
 	if subID == "" {
 		subID = row.SubscriptionID
+	}
+	if subID == "" {
+		// Activation is idempotent per subscription id; the prompt id is
+		// unique per checkout, so a second purchase is never mistaken for
+		// a replay of the first.
+		subID = row.PromptID
 	}
 
 	newer, err := a.store.HasNewerActivatedSubscription(ctx, row)

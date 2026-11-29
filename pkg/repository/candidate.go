@@ -2,11 +2,13 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -89,9 +91,11 @@ func (r *CandidateRepository) ResolveByProfileID(ctx context.Context, profileID 
 
 // EnsureByProfileID returns the job-seeker candidate for this platform
 // profile, creating one if needed. New rows get a product-local xid as
-// id and profile_id = JWT sub. Never invents a second row when one
-// already exists for the profile.
+// id and profile_id = JWT sub. The insert is ON CONFLICT DO NOTHING
+// against the partial unique index on profile_id, so concurrent first
+// requests converge on one row instead of creating duplicates.
 func (r *CandidateRepository) EnsureByProfileID(ctx context.Context, profileID string) (*domain.CandidateProfile, error) {
+	profileID = strings.TrimSpace(profileID)
 	if profileID == "" {
 		return nil, fmt.Errorf("repository: profile_id required")
 	}
@@ -103,22 +107,68 @@ func (r *CandidateRepository) EnsureByProfileID(ctx context.Context, profileID s
 		return c, nil
 	}
 	// id left empty → BaseModel.BeforeCreate assigns xid (product-local).
-	c = &domain.CandidateProfile{
-		ProfileID: profileID,
+	c = &domain.CandidateProfile{ProfileID: profileID}
+	res := r.db(ctx, false).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "profile_id"}},
+		TargetWhere: clause.Where{Exprs: []clause.Expression{
+			clause.Expr{SQL: "profile_id <> '' AND deleted_at IS NULL"},
+		}},
+		DoNothing: true,
+	}).Create(c)
+	if res.Error != nil {
+		return nil, fmt.Errorf("repository: create job seeker for profile %s: %w", profileID, res.Error)
 	}
-	if err := r.Create(ctx, c); err != nil {
-		// Race: another request created the row — re-resolve.
-		if existing, rerr := r.ResolveByProfileID(ctx, profileID); rerr == nil && existing != nil {
-			return existing, nil
-		}
-		return nil, fmt.Errorf("repository: create job seeker for profile %s: %w", profileID, err)
+	if res.RowsAffected > 0 {
+		return c, nil
 	}
-	return c, nil
+	// Another request created the row first: return that one. Read from
+	// the primary — a replica may not have it yet.
+	var existing domain.CandidateProfile
+	if err := r.db(ctx, false).Where("profile_id = ?", profileID).First(&existing).Error; err != nil {
+		return nil, fmt.Errorf("repository: load job seeker for profile %s after insert conflict: %w", profileID, err)
+	}
+	return &existing, nil
 }
 
-// Update saves all fields of the given candidate profile.
-func (r *CandidateRepository) Update(ctx context.Context, c *domain.CandidateProfile) error {
-	return r.db(ctx, false).Save(c).Error
+// SaveOnboarding writes the onboarding wizard's columns of c and nothing
+// else. It never writes the billing columns, so a payment activated
+// between the caller's read and this write survives. plan_id (the plan
+// the seeker picked for checkout) is written only while the row holds no
+// entitled tier at write time.
+func (r *CandidateRepository) SaveOnboarding(ctx context.Context, c *domain.CandidateProfile) error {
+	if c == nil || c.ID == "" {
+		return fmt.Errorf("repository: save onboarding: candidate id required")
+	}
+	res := r.db(ctx, false).Model(&domain.CandidateProfile{}).
+		Where("id = ?", c.ID).
+		Updates(map[string]any{
+			"profile_id":          c.ProfileID,
+			"status":              c.Status,
+			"target_job_title":    c.TargetJobTitle,
+			"experience_level":    c.ExperienceLevel,
+			"job_search_status":   c.JobSearchStatus,
+			"wants_ats_report":    c.WantsATSReport,
+			"preferred_regions":   c.PreferredRegions,
+			"preferred_timezones": c.PreferredTimezones,
+			"languages":           c.Languages,
+			"preferred_roles":     c.PreferredRoles,
+			"preferred_countries": c.PreferredCountries,
+			"salary_min":          c.SalaryMin,
+			"salary_max":          c.SalaryMax,
+			"us_work_auth":        c.USWorkAuth,
+			"needs_sponsorship":   c.NeedsSponsorship,
+			"currency":            c.Currency,
+			"plan_id": gorm.Expr("CASE WHEN subscription IN ? THEN plan_id ELSE ? END",
+				billing.EntitledTiers(), c.PlanID),
+			"updated_at": time.Now().UTC(),
+		})
+	if res.Error != nil {
+		return fmt.Errorf("repository: save onboarding %s: %w", c.ID, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrCandidateNotFound
+	}
+	return nil
 }
 
 // UpdateStatus changes only the status field for the given candidate ID.
@@ -152,22 +202,27 @@ func (r *CandidateRepository) ListActive(ctx context.Context, limit int) ([]*dom
 	return candidates, err
 }
 
-// ListPaidActive returns ACTIVE candidates entitled to match digests:
-// paid, past_due (dunning grace), and trial. Free/cancelled are excluded —
-// they use the unpaid weekly jobs digest instead.
-func (r *CandidateRepository) ListPaidActive(ctx context.Context, limit int) ([]*domain.CandidateProfile, error) {
+// ListPaidActiveAfter returns up to limit ACTIVE candidates entitled to
+// match digests (billing.Entitled: paid, past_due, trial), ordered by id
+// and starting after afterID — a keyset page. Pass the last id of one page
+// to read the next; an empty page ends the scan. Free/cancelled are
+// excluded — they use the unpaid weekly jobs digest instead.
+func (r *CandidateRepository) ListPaidActiveAfter(ctx context.Context, afterID string, limit int) ([]*domain.CandidateProfile, error) {
 	if limit <= 0 {
-		limit = 5000
+		limit = 500
 	}
 	var candidates []*domain.CandidateProfile
 	err := r.db(ctx, true).
 		Where("status = ?", domain.CandidateActive).
-		// The entitlement rule of every free-tier limit (billing.Entitled).
 		Where("subscription IN ?", billing.EntitledTiers()).
+		Where("id > ?", afterID).
 		Order("id ASC").
 		Limit(limit).
 		Find(&candidates).Error
-	return candidates, err
+	if err != nil {
+		return nil, fmt.Errorf("repository: list paid active after %q: %w", afterID, err)
+	}
+	return candidates, nil
 }
 
 // UpdateNotificationPrefs persists digest/notification settings for a candidate.
@@ -207,47 +262,107 @@ func (r *CandidateRepository) Count(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-// ActivateSubscription flips a candidate to the paid tier on a confirmed
-// payment. Idempotent: it only writes when the row is not already
-// (subscription=paid, subscription_id=subID) so a webhook + the
-// reconciler can both fire for the same payment without double-effects.
-// Returns whether the row was changed. planID, when non-empty, confirms
-// the persisted plan; subID links the candidate to the billing
-// subscription.
+// ErrCandidateNotFound means no job-seeker row matches the key.
+var ErrCandidateNotFound = errors.New("repository: candidate not found")
+
+// ErrNoActivePass means the candidate holds no entitled pass to act on.
+var ErrNoActivePass = errors.New("repository: no active pass")
+
+// PassLength is how long one purchase entitles a candidate. Passes are
+// one-off: nothing renews automatically.
+const PassLength = "1 month"
+
+// matchKeys returns the candidate_match_indexes keys the candidate's index
+// may be stored under: the match key (profile_id) and, for rows written
+// before matching keyed on profile_id, the product id.
+func matchKeys(c *domain.CandidateProfile) []string {
+	keys := []string{c.MatchKey()}
+	if id := strings.TrimSpace(c.ID); id != "" && id != keys[0] {
+		keys = append(keys, id)
+	}
+	return keys
+}
+
+// syncIndexCaps writes the plan's daily/weekly match caps onto the
+// candidate's match index. A candidate without an index row yet is fine:
+// the index is created later with caps from the current plan.
+func syncIndexCaps(tx *gorm.DB, keys []string, daily, weekly int) error {
+	if err := tx.Exec(`
+UPDATE candidate_match_indexes
+SET daily_cap = ?, weekly_cap = ?, updated_at = now()
+WHERE candidate_id IN ?`, daily, weekly, keys).Error; err != nil {
+		return fmt.Errorf("repository: sync match index caps: %w", err)
+	}
+	return nil
+}
+
+// resolveKey loads the candidate for key, which is either the product
+// candidate id (checkout ledger rows) or the platform profile_id (JWT sub,
+// legacy ledger rows).
+func (r *CandidateRepository) resolveKey(ctx context.Context, key string) (*domain.CandidateProfile, error) {
+	c, err := r.ResolveByProfileID(ctx, strings.TrimSpace(key))
+	if err != nil {
+		return nil, fmt.Errorf("repository: resolve candidate %s: %w", key, err)
+	}
+	if c == nil {
+		return nil, ErrCandidateNotFound
+	}
+	return c, nil
+}
+
+// ActivateSubscription grants a one-month pass on a confirmed payment.
+// candidateID is the product id or the profile_id. The pass runs from
+// max(now, current pass end), so buying again before the pass ends adds a
+// month instead of discarding the remaining days.
 //
-// AutoApply is set from plan entitlements (Pro/Managed true, Starter false)
-// so higher tiers unlock automated apply without a separate flag write.
-// Match-index daily/weekly caps are synced from billing.EntitlementsFor
-// when an index row already exists.
+// Idempotent per subscription id (one per checkout): it only writes when
+// the row is not already paid on subID, so a webhook, the status poll and
+// the reconciler can all fire for one payment without granting twice.
+// Returns whether the row changed. planID, when non-empty, sets the plan.
+// The match-index caps move to the plan's caps in the same transaction.
+// A missing candidate is an error: the payment must not be recorded as
+// applied when nothing was granted.
 func (r *CandidateRepository) ActivateSubscription(ctx context.Context, candidateID, subID, planID string) (bool, error) {
-	periodEnd := time.Now().UTC().AddDate(0, 1, 0) // monthly period
-	updates := map[string]interface{}{
-		"subscription":         domain.SubscriptionPaid,
-		"subscription_id":      subID,
-		"current_period_end":   periodEnd,
+	cand, err := r.resolveKey(ctx, candidateID)
+	if err != nil {
+		return false, err
+	}
+	plan := planID
+	if plan == "" {
+		plan = cand.PlanID
+	}
+	updates := map[string]any{
+		"subscription":    domain.SubscriptionPaid,
+		"subscription_id": subID,
+		"current_period_end": gorm.Expr(
+			"GREATEST(COALESCE(current_period_end, now()), now()) + ?::interval", PassLength),
 		"cancel_at_period_end": false,
+		// Auto-apply remains off until a real automation product ships (all plans).
+		"auto_apply": false,
 	}
 	if planID != "" {
 		updates["plan_id"] = planID
 	}
-	// Auto-apply remains off until a real automation product ships (all plans).
-	updates["auto_apply"] = false
-	res := r.db(ctx, false).
-		Model(&domain.CandidateProfile{}).
-		// Activation may key on product candidate_id or legacy profile_id=sub.
-		Where("(id = ? OR profile_id = ?) AND NOT (subscription = ? AND subscription_id = ? AND cancel_at_period_end = ?)",
-			candidateID, candidateID, domain.SubscriptionPaid, subID, false).
-		Updates(updates)
-	if res.Error != nil {
-		return false, res.Error
+	changed := false
+	err = r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&domain.CandidateProfile{}).
+			Where("id = ? AND NOT (subscription = ? AND subscription_id = ?)",
+				cand.ID, domain.SubscriptionPaid, subID).
+			Updates(updates)
+		if res.Error != nil {
+			return fmt.Errorf("repository: activate pass for %s: %w", cand.ID, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		changed = true
+		daily, weekly := planCaps(plan)
+		return syncIndexCaps(tx, matchKeys(cand), daily, weekly)
+	})
+	if err != nil {
+		return false, err
 	}
-	// Sync match-index caps to plan entitlements (best-effort; no index yet is fine).
-	daily, weekly := planCaps(planID)
-	_ = r.db(ctx, false).Exec(`
-UPDATE candidate_match_indexes
-SET daily_cap = ?, weekly_cap = ?, updated_at = now()
-WHERE candidate_id = ?`, daily, weekly, candidateID).Error
-	return res.RowsAffected > 0, nil
+	return changed, nil
 }
 
 // HoldsSubscription reports whether the candidate (by id or legacy
@@ -275,40 +390,44 @@ func planCaps(planID string) (daily, weekly int) {
 	}
 }
 
-// ScheduleCancelAtPeriodEnd marks a paid subscription to end at current_period_end
-// without immediate entitlement loss. Returns the effective end time.
+// ScheduleCancelAtPeriodEnd records that the candidate does not want to be
+// reminded to buy another pass. The pass itself stays active until
+// current_period_end; nothing is refunded. candidateID is the product id or
+// the profile_id. Returns the pass end. ErrCandidateNotFound / ErrNoActivePass
+// when there is nothing to cancel.
 func (r *CandidateRepository) ScheduleCancelAtPeriodEnd(ctx context.Context, candidateID string) (time.Time, error) {
-	cand, err := r.GetByID(ctx, candidateID)
+	cand, err := r.resolveKey(ctx, candidateID)
 	if err != nil {
 		return time.Time{}, err
 	}
-	if cand.Subscription != domain.SubscriptionPaid {
-		return time.Time{}, fmt.Errorf("no active paid subscription")
+	now := time.Now().UTC()
+	if cand.Subscription != domain.SubscriptionPaid || cand.CurrentPeriodEnd == nil || !cand.CurrentPeriodEnd.After(now) {
+		return time.Time{}, ErrNoActivePass
 	}
-	end := time.Now().UTC().AddDate(0, 1, 0)
-	if cand.CurrentPeriodEnd != nil && cand.CurrentPeriodEnd.After(time.Now().UTC()) {
-		end = cand.CurrentPeriodEnd.UTC()
-	}
+	end := cand.CurrentPeriodEnd.UTC()
 	res := r.db(ctx, false).
 		Model(&domain.CandidateProfile{}).
-		Where("id = ?", candidateID).
-		Updates(map[string]interface{}{
-			"cancel_at_period_end": true,
-			"current_period_end":   end,
-		})
+		Where("id = ? AND subscription = ? AND current_period_end > now()", cand.ID, domain.SubscriptionPaid).
+		Update("cancel_at_period_end", true)
 	if res.Error != nil {
-		return time.Time{}, res.Error
+		return time.Time{}, fmt.Errorf("repository: cancel pass for %s: %w", cand.ID, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return time.Time{}, ErrNoActivePass
 	}
 	return end, nil
 }
 
-// ChangePlan updates plan_id + entitlements for an active subscriber.
-// Downgrades take effect at period end (pending_plan stored via plan_id now for
-// simplicity after end; upgrades apply immediately).
+// ChangePlan moves an active pass holder to newPlanID (same-price moves
+// only; the handler sends upgrades through checkout). candidateID is the
+// product id or the profile_id. The match-index caps move in the same
+// transaction.
 func (r *CandidateRepository) ChangePlan(ctx context.Context, candidateID, newPlanID string, immediate bool) error {
-	updates := map[string]interface{}{
-		"plan_id": newPlanID,
+	cand, err := r.resolveKey(ctx, candidateID)
+	if err != nil {
+		return err
 	}
+	updates := map[string]any{"plan_id": newPlanID}
 	if immediate {
 		updates["cancel_at_period_end"] = false
 		switch newPlanID {
@@ -318,28 +437,27 @@ func (r *CandidateRepository) ChangePlan(ctx context.Context, candidateID, newPl
 			updates["auto_apply"] = false
 		}
 	}
-	res := r.db(ctx, false).
-		Model(&domain.CandidateProfile{}).
-		Where("id = ? AND subscription = ?", candidateID, domain.SubscriptionPaid).
-		Updates(updates)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return fmt.Errorf("no active paid subscription")
-	}
-	if immediate {
+	return r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&domain.CandidateProfile{}).
+			Where("id = ? AND subscription = ?", cand.ID, domain.SubscriptionPaid).
+			Updates(updates)
+		if res.Error != nil {
+			return fmt.Errorf("repository: change plan for %s: %w", cand.ID, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return ErrNoActivePass
+		}
+		if !immediate {
+			return nil
+		}
 		daily, weekly := planCaps(newPlanID)
-		_ = r.db(ctx, false).Exec(`
-UPDATE candidate_match_indexes
-SET daily_cap = ?, weekly_cap = ?, updated_at = now()
-WHERE candidate_id = ?`, daily, weekly, candidateID).Error
-	}
-	return nil
+		return syncIndexCaps(tx, matchKeys(cand), daily, weekly)
+	})
 }
 
-// FinalizeExpiredCancellations flips paid→cancelled when cancel_at_period_end
-// and current_period_end are past. Safe for cron/reconcile.
+// FinalizeExpiredCancellations ends passes whose period is over: opted-out
+// passes become cancelled, the rest fall back to free
+// (FinalizeExpiredPaidAccess). Safe for cron/reconcile.
 func (r *CandidateRepository) FinalizeExpiredCancellations(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		limit = 100
@@ -350,7 +468,7 @@ func (r *CandidateRepository) FinalizeExpiredCancellations(ctx context.Context, 
 		Where("subscription = ? AND cancel_at_period_end = ? AND current_period_end IS NOT NULL AND current_period_end < ?",
 			domain.SubscriptionPaid, true, now).
 		Limit(limit).
-		Updates(map[string]interface{}{
+		Updates(map[string]any{
 			"subscription":         domain.SubscriptionCancelled,
 			"cancel_at_period_end": false,
 			"auto_apply":           false,
@@ -359,133 +477,159 @@ func (r *CandidateRepository) FinalizeExpiredCancellations(ctx context.Context, 
 	if res.Error != nil {
 		return n, res.Error
 	}
-	// No rebill product yet: paid/past_due past current_period_end without
-	// soft-cancel still lose paid access (honest monthly entitlements).
 	n2, err2 := r.FinalizeExpiredPaidAccess(ctx, limit)
 	return n + n2, err2
 }
 
-// FinalizeExpiredPaidAccess demotes paid/past_due to free when the paid period
-// ended and no rebill extended it. Resets plan_id and free-proof match caps.
+// FinalizeExpiredPaidAccess demotes paid/past_due passes to free once the
+// pass period ended, resetting plan_id and the free-proof match caps.
 func (r *CandidateRepository) FinalizeExpiredPaidAccess(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	now := time.Now().UTC()
-	// Collect IDs first so we can reset index caps.
-	var ids []string
-	if err := r.db(ctx, true).
-		Model(&domain.CandidateProfile{}).
+	var rows []*domain.CandidateProfile
+	if err := r.db(ctx, false).
+		Select("id", "profile_id").
 		Where("subscription IN ? AND cancel_at_period_end = ? AND current_period_end IS NOT NULL AND current_period_end < ?",
 			[]string{string(domain.SubscriptionPaid), string(domain.SubscriptionPastDue)}, false, now).
 		Limit(limit).
-		Pluck("id", &ids).Error; err != nil {
-		return 0, err
+		Find(&rows).Error; err != nil {
+		return 0, fmt.Errorf("repository: list expired passes: %w", err)
 	}
-	if len(ids) == 0 {
+	if len(rows) == 0 {
 		return 0, nil
 	}
-	res := r.db(ctx, false).
-		Model(&domain.CandidateProfile{}).
-		Where("id IN ?", ids).
-		Updates(map[string]interface{}{
-			"subscription":         domain.SubscriptionFree,
-			"plan_id":              "",
-			"cancel_at_period_end": false,
-			"auto_apply":           false,
-		})
-	if res.Error != nil {
-		return 0, res.Error
+	ids := make([]string, 0, len(rows))
+	keys := make([]string, 0, 2*len(rows))
+	for _, c := range rows {
+		ids = append(ids, c.ID)
+		keys = append(keys, matchKeys(c)...)
 	}
-	// Free-proof caps (1/day, 3/week).
-	_ = r.db(ctx, false).Exec(`
-UPDATE candidate_match_indexes
-SET daily_cap = 1, weekly_cap = 3, updated_at = now()
-WHERE candidate_id IN ?`, ids).Error
-	return res.RowsAffected, nil
+	var n int64
+	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&domain.CandidateProfile{}).
+			Where("id IN ? AND subscription IN ? AND cancel_at_period_end = ? AND current_period_end < ?",
+				ids, []string{string(domain.SubscriptionPaid), string(domain.SubscriptionPastDue)}, false, now).
+			Updates(map[string]any{
+				"subscription":         domain.SubscriptionFree,
+				"plan_id":              "",
+				"cancel_at_period_end": false,
+				"auto_apply":           false,
+			})
+		if res.Error != nil {
+			return fmt.Errorf("repository: demote expired passes: %w", res.Error)
+		}
+		n = res.RowsAffected
+		// Free-proof caps (1/day, 3/week).
+		return syncIndexCaps(tx, keys, 1, 3)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
-// MarkPastDue sets subscription=past_due for dunning UX after rebill failures.
-// Idempotent for an already past_due row with the same subscription_id.
-func (r *CandidateRepository) MarkPastDue(ctx context.Context, candidateID, subID string) error {
-	updates := map[string]interface{}{
-		"subscription": domain.SubscriptionPastDue,
+// ClaimPassReminders claims up to limit "your pass ends soon" notices:
+// entitled passes ending in [now, now+lead) whose holder did not opt out
+// and that have no reminder for this pass period yet. Each claimed row is
+// stamped with its period end in the same statement, so concurrent or
+// repeated runs claim a pass at most once per period. Release a claim
+// whose email failed with ReleasePassReminder.
+func (r *CandidateRepository) ClaimPassReminders(ctx context.Context, now time.Time, lead time.Duration, limit int) ([]domain.PassNotice, error) {
+	if limit <= 0 {
+		limit = 100
 	}
-	if subID != "" {
-		updates["subscription_id"] = subID
+	var out []domain.PassNotice
+	err := r.db(ctx, false).Raw(`
+UPDATE candidate_profiles
+   SET pass_reminder_for = current_period_end
+ WHERE id IN (
+       SELECT id FROM candidate_profiles
+        WHERE deleted_at IS NULL
+          AND subscription IN ?
+          AND cancel_at_period_end = false
+          AND current_period_end >= ?
+          AND current_period_end < ?
+          AND pass_reminder_for IS DISTINCT FROM current_period_end
+        ORDER BY current_period_end, id
+        LIMIT ?
+        FOR UPDATE SKIP LOCKED)
+RETURNING id, COALESCE(profile_id, '') AS profile_id, COALESCE(plan_id, '') AS plan_id, current_period_end`,
+		billing.EntitledTiers(), now.UTC(), now.UTC().Add(lead), limit).Scan(&out).Error
+	if err != nil {
+		return nil, fmt.Errorf("repository: claim pass reminders: %w", err)
 	}
-	res := r.db(ctx, false).
-		Model(&domain.CandidateProfile{}).
-		Where("id = ?", candidateID).
-		Updates(updates)
-	return res.Error
+	return out, nil
 }
 
-// ExtendPaidPeriod refreshes current_period_end after a successful rebill
-// (lifecycle subscription.billed). Keeps subscription=paid.
-func (r *CandidateRepository) ExtendPaidPeriod(ctx context.Context, candidateID, subID, planID string, periodEnd *time.Time) error {
-	updates := map[string]interface{}{
-		"subscription":         domain.SubscriptionPaid,
-		"cancel_at_period_end": false,
+// ReleasePassReminder undoes a reminder claim whose email was not sent, so
+// the next run retries it.
+func (r *CandidateRepository) ReleasePassReminder(ctx context.Context, n domain.PassNotice) error {
+	if err := r.db(ctx, false).Model(&domain.CandidateProfile{}).
+		Where("id = ? AND pass_reminder_for = ?", n.CandidateID, n.PeriodEnd).
+		Update("pass_reminder_for", nil).Error; err != nil {
+		return fmt.Errorf("repository: release pass reminder %s: %w", n.CandidateID, err)
 	}
-	if subID != "" {
-		updates["subscription_id"] = subID
-	}
-	if planID != "" {
-		updates["plan_id"] = planID
-	}
-	if periodEnd != nil {
-		updates["current_period_end"] = periodEnd.UTC()
-	} else {
-		updates["current_period_end"] = time.Now().UTC().AddDate(0, 1, 0)
-	}
-	res := r.db(ctx, false).
-		Model(&domain.CandidateProfile{}).
-		Where("id = ?", candidateID).
-		Updates(updates)
-	return res.Error
+	return nil
 }
 
-// ListPendingSubscriptions returns candidates with a SubscriptionID
-// that are not yet marked as paid. The billing reconciler uses this
-// to poll service_billing for state transitions so the candidate row
-// reflects the authoritative lifecycle state even when webhooks drop.
-func (r *CandidateRepository) ListPendingSubscriptions(ctx context.Context, limit int) ([]*domain.CandidateProfile, error) {
-	var candidates []*domain.CandidateProfile
-	err := r.db(ctx, true).
-		Where("subscription_id <> '' AND subscription <> ?", domain.SubscriptionPaid).
-		Order("id ASC").
-		Limit(limit).
-		Find(&candidates).Error
-	return candidates, err
+// ClaimPassExpiryNotices claims up to limit "your pass has ended" notices:
+// passes that ended in [now-grace, now), were not opted out of reminders,
+// were not bought again, and have no notice for this period yet. Same
+// claim-per-period contract as ClaimPassReminders.
+func (r *CandidateRepository) ClaimPassExpiryNotices(ctx context.Context, now time.Time, grace time.Duration, limit int) ([]domain.PassNotice, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	var out []domain.PassNotice
+	err := r.db(ctx, false).Raw(`
+UPDATE candidate_profiles
+   SET pass_expired_notice_for = current_period_end
+ WHERE id IN (
+       SELECT id FROM candidate_profiles
+        WHERE deleted_at IS NULL
+          AND subscription <> ?
+          AND cancel_at_period_end = false
+          AND current_period_end < ?
+          AND current_period_end >= ?
+          AND pass_expired_notice_for IS DISTINCT FROM current_period_end
+        ORDER BY current_period_end, id
+        LIMIT ?
+        FOR UPDATE SKIP LOCKED)
+RETURNING id, COALESCE(profile_id, '') AS profile_id, COALESCE(plan_id, '') AS plan_id, current_period_end`,
+		domain.SubscriptionCancelled, now.UTC(), now.UTC().Add(-grace), limit).Scan(&out).Error
+	if err != nil {
+		return nil, fmt.Errorf("repository: claim pass expiry notices: %w", err)
+	}
+	return out, nil
 }
 
-// ListUnpaidWithProfile returns candidates who completed signup +
-// onboarding but have not finished checkout — i.e. their effective
-// subscription is not 'paid'. Used by the weekly jobs digest cron to
-// re-engage these users with a non-personalised "new jobs this week"
-// email.
+// ReleasePassExpiryNotice undoes an expiry-notice claim whose email was not
+// sent, so the next run retries it.
+func (r *CandidateRepository) ReleasePassExpiryNotice(ctx context.Context, n domain.PassNotice) error {
+	if err := r.db(ctx, false).Model(&domain.CandidateProfile{}).
+		Where("id = ? AND pass_expired_notice_for = ?", n.CandidateID, n.PeriodEnd).
+		Update("pass_expired_notice_for", nil).Error; err != nil {
+		return fmt.Errorf("repository: release pass expiry notice %s: %w", n.CandidateID, err)
+	}
+	return nil
+}
+
+// ListUnpaidWithProfile returns onboarded candidates without the paid
+// product — every tier billing.Entitled rejects (free, cancelled, legacy
+// values). The weekly jobs digest uses it to re-engage them with a
+// non-personalised "new jobs this week" email. It is the complement of
+// ListPaidActiveAfter, so no candidate gets both digests.
 //
-// "Unpaid" is defined as one of:
-//   - Subscription IN (free, trial, cancelled)
-//   - Subscription = paid BUT SubscriptionID = ” (the candidate row
-//     was set to 'paid' optimistically without a backing subscription;
-//     the reconciler will eventually correct this)
-//
-// We exclude rows where Status='unverified' since those candidates
-// haven't gone through onboarding yet and don't have country / opt-in
-// signal to personalise on. Result is ordered by id so the sweep is
-// deterministic across runs.
+// Status='unverified' rows are excluded: those candidates haven't gone
+// through onboarding and have no country / opt-in signal to personalise
+// on. Ordered by id so the sweep is deterministic across runs.
 func (r *CandidateRepository) ListUnpaidWithProfile(ctx context.Context, limit int) ([]*domain.CandidateProfile, error) {
 	var out []*domain.CandidateProfile
 	err := r.db(ctx, true).
-		Where("status <> ? AND (subscription IN ? OR subscription_id = '')",
-			domain.CandidateUnverified,
-			[]domain.SubscriptionTier{
-				domain.SubscriptionFree,
-				domain.SubscriptionTrial,
-				domain.SubscriptionCancelled,
-			}).
+		Where("status <> ? AND subscription NOT IN ?",
+			domain.CandidateUnverified, billing.EntitledTiers()).
 		Order("id ASC").
 		Limit(limit).
 		Find(&out).Error

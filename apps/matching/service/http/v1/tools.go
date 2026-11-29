@@ -10,6 +10,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -327,7 +328,7 @@ func loadCVForScore(ctx context.Context, db *sql.DB, candidateID string) (string
 	_ = db.QueryRowContext(ctx, `
 SELECT COALESCE(current_title,''), COALESCE(bio,''),
        COALESCE(array_to_string(strong_skills, ', '),'')
-FROM candidate_profiles WHERE id = $1`, candidateID).Scan(&title, &bio, &skills)
+FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, candidateID).Scan(&title, &bio, &skills)
 	fields.CurrentTitle = title.String
 	fields.Bio = bio.String
 	if skills.String != "" {

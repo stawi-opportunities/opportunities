@@ -93,3 +93,35 @@ func TestCatalog_FreeAlertRendersTeaser(t *testing.T) {
 	require.Contains(t, text, "Go Engineer @ Acme")
 	require.Contains(t, text, "You have 1 new match. Upgrade to see it: https://site.test/pricing/")
 }
+
+// The pass emails name the end date and link to the renew URL, and the
+// reminder says plainly that nothing renews or is charged.
+func TestCatalog_PassEmailsRender(t *testing.T) {
+	defs := map[string]notify.Definition{}
+	for _, d := range notify.Catalog(notify.Templates{}) {
+		defs[d.Name] = d
+	}
+	vars := map[string]any{
+		"plan_name": "Starter", "access_until": "29 December 2026",
+		"renew_url":     "https://site.test/dashboard/?renew=starter#billing",
+		"dashboard_url": "https://site.test/dashboard/#billing",
+	}
+	for _, name := range []string{notify.DefaultTemplatePassEndingSoon, notify.DefaultTemplatePassEnded} {
+		def, ok := defs[name]
+		require.True(t, ok, name)
+		for _, part := range []string{"subject", "html", "text"} {
+			var b strings.Builder
+			require.NoError(t, template.Must(template.New(part).Parse(def.Data[part])).Execute(&b, vars), name+"/"+part)
+			out := b.String()
+			if part == "subject" {
+				require.Contains(t, out, "Starter", name)
+				continue
+			}
+			require.Contains(t, out, "29 December 2026", name+"/"+part)
+			require.Contains(t, out, "renew=starter", name+"/"+part)
+		}
+	}
+	var b strings.Builder
+	require.NoError(t, template.Must(template.New("t").Parse(defs[notify.DefaultTemplatePassEndingSoon].Data["text"])).Execute(&b, vars))
+	require.Contains(t, b.String(), "do not renew automatically")
+}

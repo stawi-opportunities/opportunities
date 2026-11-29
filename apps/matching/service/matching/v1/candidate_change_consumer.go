@@ -11,6 +11,7 @@ import (
 	util "github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
@@ -40,8 +41,8 @@ SELECT COALESCE(current_title,''),
        COALESCE(translate(preferred_roles, '{}"', ''),''),
        COALESCE(bio,'')
 FROM candidate_profiles
-WHERE id = $1
-`
+WHERE ` + domain.CandidateKeyWhere + `
+` + domain.CandidateKeyPick
 
 func (s *sqlCandidateText) QueryText(ctx context.Context, candidateID string) (string, error) {
 	if s == nil || s.db == nil {
