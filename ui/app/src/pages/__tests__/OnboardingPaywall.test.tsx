@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import Onboarding from '../Onboarding';
 import * as checkout from '@/utils/checkout';
 import * as profile from '@/api/profile';
@@ -82,8 +82,13 @@ describe('onboarding paywall', () => {
     expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'true');
     expect(confirm()).toHaveTextContent(/Starter/);
 
+    // Let any (regressed) async pay-on-tap chain run before asserting it didn't.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
     expect(startCheckout).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
+    expect(saveDraft).not.toHaveBeenCalled();
   });
 
   it('checkout starts only from the confirm button, for the selected plan, after the profile saves', async () => {
@@ -143,12 +148,15 @@ describe('onboarding paywall', () => {
         href: 'http://localhost/onboarding/',
       },
     });
-    await paywall();
-    fireEvent.click(screen.getByRole('button', { name: /skip for now/i }));
-    await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/'));
-    expect(submit).toHaveBeenCalled();
-    expect(startCheckout).not.toHaveBeenCalled();
-    Object.defineProperty(window, 'location', { configurable: true, value: original });
+    try {
+      await paywall();
+      fireEvent.click(screen.getByRole('button', { name: /skip for now/i }));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/'));
+      expect(submit).toHaveBeenCalled();
+      expect(startCheckout).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original });
+    }
   });
 });
 

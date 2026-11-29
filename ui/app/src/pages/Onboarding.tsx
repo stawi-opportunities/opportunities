@@ -285,11 +285,6 @@ export default function Onboarding() {
     setSubmitError(null);
     try {
       await persistProfile(bumpWizardStep(2), plan);
-      try {
-        sessionStorage.setItem('stawi.onboardingSkipped', '1');
-      } catch {
-        // non-critical
-      }
       window.location.assign(freeTier ? '/dashboard/' : '/search/');
     } catch (e) {
       setSubmitError(errorText(e, t('error.somethingWrong')));
@@ -297,19 +292,15 @@ export default function Onboarding() {
     }
   }
 
-  /** Keep answers but exit onboarding entirely — no subscription, back to the site. */
+  /** Keep answers but exit onboarding — no subscription, back to browsing jobs
+   *  (not "/", which sends signed-in users to their stage home). */
   async function saveAndExit() {
     if (submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
       await persistProfile(bumpWizardStep(2), plan);
-      try {
-        sessionStorage.removeItem('stawi.onboardingSkipped');
-      } catch {
-        // non-critical
-      }
-      window.location.assign('/');
+      window.location.assign('/jobs/');
     } catch (e) {
       setSubmitError(errorText(e, t('error.somethingWrong')));
       setSubmitting(false);

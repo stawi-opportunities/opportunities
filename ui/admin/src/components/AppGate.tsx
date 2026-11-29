@@ -4,8 +4,9 @@ import { Button, LoadingSkeleton } from "@/components/ui";
 
 export function AppGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<
-    "checking" | "ok" | "denied" | "signed-out"
+    "checking" | "ok" | "denied" | "signed-out" | "error"
   >("checking");
+  const [attempt, setAttempt] = useState(0);
   const [signInError, setSignInError] = useState("");
 
   useEffect(() => {
@@ -16,15 +17,34 @@ export function AppGate({ children }: { children: ReactNode }) {
         setState(roles.includes("admin") ? "ok" : "denied");
       })
       .catch(() => {
+        if (cancelled) return;
+        // Signed in but the role check failed (network/5xx): offer a retry.
         // No session (or it expired): offer sign-in rather than "denied".
-        if (!cancelled) setState("signed-out");
+        setState(
+          authRuntime().getState() === "authenticated" ? "error" : "signed-out",
+        );
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   if (state === "checking") return <LoadingSkeleton type="card" />;
+  if (state === "error")
+    return (
+      <main style={{ padding: "2rem", textAlign: "center" }}>
+        <h1>Could not check your admin access</h1>
+        <p>The role check failed. Check your connection and try again.</p>
+        <Button
+          onClick={() => {
+            setState("checking");
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Try again
+        </Button>
+      </main>
+    );
   if (state === "signed-out")
     return (
       <main style={{ padding: "2rem", textAlign: "center" }}>

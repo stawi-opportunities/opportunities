@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StawiAuth } from './StawiAuth';
 import { useAuth } from '@/providers/AuthProvider';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
@@ -39,7 +39,10 @@ export default function Nav() {
   const pathname = typeof window === 'undefined' ? '/' : window.location.pathname;
   const links = hasSession ? [...PUBLIC_LINKS, ...SIGNED_IN_LINKS] : PUBLIC_LINKS;
 
-  useFocusTrap(panelRef, open, () => setOpen(false));
+  // Stable callback: a new one each render would re-run the trap's effect and
+  // yank focus back to the first link on every re-render while open.
+  const close = useCallback(() => setOpen(false), []);
+  useFocusTrap(panelRef, open, close);
 
   // Close the phone menu if the viewport grows past the breakpoint.
   useEffect(() => {
@@ -84,7 +87,7 @@ export default function Nav() {
             type="button"
             className="inline-flex h-11 w-11 items-center justify-center rounded-md text-main hover:bg-surface-hover md:hidden"
             aria-expanded={open}
-            aria-controls="mobile-nav"
+            aria-controls={open ? 'mobile-nav' : undefined}
             aria-label={open ? t('nav.closeMenu', 'Close menu') : t('nav.menu', 'Menu')}
             onClick={() => setOpen((v) => !v)}
           >

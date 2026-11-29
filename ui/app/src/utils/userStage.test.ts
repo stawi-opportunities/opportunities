@@ -36,7 +36,7 @@ describe('resolveUserStage', () => {
     expect(s.dashboardAllowed).toBe(false);
   });
 
-  it('free tier: unpaid users keep onboarding as home but may use the dashboard', () => {
+  it('free tier: unpaid users may use the dashboard and still reach onboarding', () => {
     for (const profileReady of [false, true]) {
       const s = resolveUserStage({
         ...base,
@@ -44,11 +44,35 @@ describe('resolveUserStage', () => {
         profileReady,
         freeTierDashboard: true,
       });
-      expect(s.homePath).toBe('/onboarding/');
       expect(s.onboardingAllowed).toBe(true);
       expect(s.dashboardAllowed).toBe(true);
       expect(s.entitled).toBe(false);
     }
+  });
+
+  it('free tier: a ready-profile unpaid user calls the dashboard home; intake stays in onboarding', () => {
+    const paywall = resolveUserStage({
+      ...base,
+      subscriptionStatus: 'none',
+      profileReady: true,
+      freeTierDashboard: true,
+    });
+    expect(paywall.stage).toBe('onboarding_paywall');
+    expect(paywall.homePath).toBe('/dashboard/');
+    const intake = resolveUserStage({
+      ...base,
+      subscriptionStatus: 'none',
+      profileReady: false,
+      freeTierDashboard: true,
+    });
+    expect(intake.homePath).toBe('/onboarding/');
+    const hard = resolveUserStage({
+      ...base,
+      subscriptionStatus: 'none',
+      profileReady: true,
+      freeTierDashboard: false,
+    });
+    expect(hard.homePath).toBe('/onboarding/');
   });
 
   it('free tier changes nothing for signed-out users', () => {

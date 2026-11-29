@@ -205,7 +205,10 @@ function packStage(stage: UserStage, freeTierDashboard: boolean): UserStageInfo 
     stage,
     label: meta.label,
     summary: meta.summary,
-    homePath: meta.homePath,
+    // Free tier: once the profile is ready the dashboard (free shortlist, with
+    // an upgrade action) is home, so "/" and the logo stop bouncing unpaid
+    // users back to the paywall. Intake still lives in onboarding.
+    homePath: freeTierDashboard && stage === 'onboarding_paywall' ? '/dashboard/' : meta.homePath,
     dashboardAllowed:
       entitled ||
       stage === 'confirming_payment' ||
