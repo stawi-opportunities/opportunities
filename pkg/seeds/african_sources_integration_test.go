@@ -32,7 +32,7 @@ func TestSeedLoad_AfricanSourcesGetTheirRecipes(t *testing.T) {
 	recipes := repository.NewRecipeRepository(db)
 	require.NoError(t, stock.LoadDir("../../definitions/stock-recipes"))
 
-	_, err = seeds.LoadAndUpsertWithRecipes(ctx, "../../seeds", sources, nil, recipes)
+	_, err = seeds.LoadAndInsertWithRecipes(ctx, "../../seeds", sources, nil, recipes)
 	require.NoError(t, err)
 
 	cases := []struct {
