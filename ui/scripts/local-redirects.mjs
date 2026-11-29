@@ -28,7 +28,12 @@ const RULES = [
   { from: /^\/ats\/.+/, to: '/ats/', status: 200 },
   { from: /^\/admin\/.+/, to: '/admin/', status: 200 },
   { from: /^\/categories\/$/, to: '/categories/', status: 200 },
-  { from: /^\/categories\/.+/, to: '/category/', status: 200 },
+  // Curated category pages (content/categories/*.md) keep their own page.
+  {
+    from: /^\/categories\/(?!(customer-support|data|design|devops|management|marketing|other|product|programming|sales)\/$).+/,
+    to: '/category/',
+    status: 200,
+  },
 ];
 
 function match(pathname) {

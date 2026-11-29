@@ -51,3 +51,10 @@ test('category pages for any slug load the category shell, not the index', async
   expect(html).toMatch(/id="?mount-category-page"?[ >]/);
   expect(html).not.toMatch(/id="?mount-category-index"?[ >]/);
 });
+
+test('curated category pages keep their own page (rules run before static files)', async ({ request }) => {
+  const res = await request.get('/categories/programming/', { maxRedirects: 0 });
+  expect(res.status()).toBe(200);
+  const html = await res.text();
+  expect(html).toMatch(/<link rel="?canonical"? href="?https:\/\/opportunities\.stawi\.org\/categories\/programming\/"?/);
+});

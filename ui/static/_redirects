@@ -33,7 +33,19 @@
 /admin             /admin/            301
 /admin/*           /admin/            200
 
-# Category pages: real files for the curated categories are served first;
-# any other slug gets the category shell (CategoryPage reads the slug).
+# Category pages. Pages applies _redirects before static files, so each
+# curated category page (content/categories/*.md) needs its own literal rule
+# ahead of the splat; any other slug gets the category shell (CategoryPage
+# reads the slug from the URL). Keep in sync with content/categories/.
 /categories/       /categories/       200
+/categories/customer-support/       /categories/customer-support/       200
+/categories/data/                   /categories/data/                   200
+/categories/design/                 /categories/design/                 200
+/categories/devops/                 /categories/devops/                 200
+/categories/management/             /categories/management/             200
+/categories/marketing/              /categories/marketing/              200
+/categories/other/                  /categories/other/                  200
+/categories/product/                /categories/product/                200
+/categories/programming/            /categories/programming/            200
+/categories/sales/                  /categories/sales/                  200
 /categories/*      /category/         200
