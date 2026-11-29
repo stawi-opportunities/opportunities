@@ -68,10 +68,12 @@ type recordingRuns struct {
 	progressErr error
 	// startAttempt is the attempt count of the run StartRun returns.
 	startAttempt int
+	// startCursor is the run's persisted cursor when the slice claims it.
+	startCursor json.RawMessage
 }
 
 func (r *recordingRuns) StartRun(_ context.Context, sourceID string, _ time.Time, _ string, _ time.Duration) (*domain.CrawlRun, bool, error) {
-	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: time.Now().UTC(), Attempt: r.startAttempt}
+	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: time.Now().UTC(), Attempt: r.startAttempt, Cursor: r.startCursor}
 	run.ID = "run-1"
 	return run, true, nil
 }
@@ -301,4 +303,40 @@ func TestSliceLeaseToken_FitsTheOwnerColumn(t *testing.T) {
 		require.NotEqual(t, a, b, "unique per slice")
 	}
 	require.True(t, strings.HasPrefix(sliceLeaseToken("crawler-abc"), "crawler-abc:"))
+}
+
+// stuckIterator serves one page whose checkpoint never moves, then fails.
+type stuckIterator struct{ erroringIterator }
+
+func (it *stuckIterator) Checkpoint() *connectors.CheckpointState {
+	return &connectors.CheckpointState{Cursor: json.RawMessage(`{"page":0}`), PageIdx: 0}
+}
+
+// H2: a slice whose pages did not move the cursor made no progress, so an
+// error at the ceiling fails the run instead of yielding it forever.
+func TestCrawlRequest_UnchangedCursorIsNotProgress(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-noprogress-test"), frametests.WithNoopDriver())
+	defer svc.Stop(ctx)
+
+	src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+	src.ID = "src-1"
+	reg := connectors.NewRegistry()
+	reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator {
+		return &stuckIterator{erroringIterator{pagedIterator{pages: 1}}}
+	}})
+	runs := &recordingRuns{startAttempt: 4, startCursor: json.RawMessage(`{"page":0}`)}
+	h := NewCrawlRequestHandler(CrawlRequestDeps{
+		Svc: svc, Sources: &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+		Registry: reg, RunRepo: runs, SliceMaxPages: 50, RunStuckMaxAttempts: 5,
+	})
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+		RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+	}))
+	require.NoError(t, err)
+	raw := json.RawMessage(body)
+	require.NoError(t, h.Execute(ctx, &raw))
+	require.Equal(t, 1, runs.fails, "no cursor movement: the ceiling is reached")
+	require.Zero(t, runs.yields)
 }

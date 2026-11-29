@@ -29,6 +29,10 @@ const (
 	// line. A longer one ends the retries with the 429 so the caller (the
 	// crawl) yields and comes back later instead of holding a slice.
 	maxRetryAfter = 30 * time.Second
+
+	// maxRetryAfterHeader clamps a parsed Retry-After before it becomes a
+	// Duration (a huge delay-seconds would overflow the multiply).
+	maxRetryAfterHeader = 24 * time.Hour
 )
 
 // HTTPDoer is the minimal http.Client surface this package exercises.
@@ -132,6 +136,11 @@ func (c *Client) Get(ctx context.Context, url string, headers map[string]string)
 				return nil, lastStatus, ctx.Err()
 			case <-time.After(wait):
 			}
+			// Retries are requests too: pace them per host when the
+			// caller supplied a limiter (WithHostLimit).
+			if err := waitRetryLimit(ctx, url); err != nil {
+				return nil, lastStatus, err
+			}
 		}
 
 		body, status, ra, err := c.doGet(ctx, url, headers)
@@ -167,14 +176,17 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 	if v == "" {
 		return 0
 	}
-	if secs, err := strconv.Atoi(v); err == nil {
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
 		if secs <= 0 {
 			return 0
+		}
+		if secs >= int64(maxRetryAfterHeader/time.Second) {
+			return maxRetryAfterHeader
 		}
 		return time.Duration(secs) * time.Second
 	}
 	if at, err := http.ParseTime(v); err == nil && at.After(now) {
-		return at.Sub(now)
+		return min(at.Sub(now), maxRetryAfterHeader)
 	}
 	return 0
 }

@@ -367,9 +367,32 @@ func TestCrawlRun_Attempt_CountsOnlyFailedSlices(t *testing.T) {
 	assert.Equal(t, 2, got.Attempt)
 	assert.Equal(t, "b", got.Owner)
 
-	// A persisted page is progress: the count resets.
-	require.NoError(t, repo.Progress(ctx, run.ID, "b", json.RawMessage(`{}`), 11, "", ttl))
+	// A persisted page that moved the cursor is progress: the count resets.
+	require.NoError(t, repo.Progress(ctx, run.ID, "b", json.RawMessage(`{"page":11}`), 11, "", ttl))
 	got, err = repo.GetByID(ctx, run.ID)
 	require.NoError(t, err)
 	assert.Zero(t, got.Attempt)
+}
+
+// H2: renewing the lease with an unchanged cursor is not progress. Only a
+// cursor that actually advanced resets the stuck count, so a slice that keeps
+// re-reading the same position reaches the ceiling.
+func TestCrawlRun_Progress_OnlyAnAdvancedCursorResetsAttempt(t *testing.T) {
+	repo, g, ctx := setupCrawlRunDB(t)
+	ttl := 5 * time.Minute
+	run, _, err := repo.StartRun(ctx, "src-1", time.Now().UTC(), "a", ttl)
+	require.NoError(t, err)
+	require.NoError(t, repo.Progress(ctx, run.ID, "a", json.RawMessage(`{"page":1}`), 1, "", ttl))
+	require.NoError(t, g.Exec(`UPDATE crawl_runs SET attempt = 3 WHERE id = ?`, run.ID).Error)
+
+	// Same position (key order differs: compared as JSON, not bytes).
+	require.NoError(t, repo.Progress(ctx, run.ID, "a", json.RawMessage(`{ "page": 1 }`), 1, "", ttl))
+	got, err := repo.GetByID(ctx, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 3, got.Attempt, "an unchanged cursor is not progress")
+
+	require.NoError(t, repo.Progress(ctx, run.ID, "a", json.RawMessage(`{"page":2}`), 2, "", ttl))
+	got, err = repo.GetByID(ctx, run.ID)
+	require.NoError(t, err)
+	assert.Zero(t, got.Attempt, "an advanced cursor is progress")
 }

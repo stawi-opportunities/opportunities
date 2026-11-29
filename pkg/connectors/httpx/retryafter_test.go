@@ -62,6 +62,9 @@ func TestParseRetryAfter(t *testing.T) {
 		"7":   7 * time.Second,
 		"-3":  0,
 		"bad": 0,
+		// Huge delay-seconds must not overflow the Duration multiply.
+		"9223372037":  maxRetryAfterHeader,
+		"99999999999": maxRetryAfterHeader,
 		now.Add(90 * time.Second).Format(http.TimeFormat): 90 * time.Second,
 		now.Add(-time.Minute).Format(http.TimeFormat):     0,
 	}

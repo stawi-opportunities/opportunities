@@ -111,3 +111,15 @@ func TestCrawl_LastPageIsExhausted(t *testing.T) {
 	require.NoError(t, it.Err())
 	assert.Equal(t, []bool{false, true}, exhausted)
 }
+
+// Paging is polite: page requests wait on the shared per-host limiter.
+func TestCrawl_PagesWaitOnTheHostLimiter(t *testing.T) {
+	var calls atomic.Int32
+	srv := fakePostings(t, 300, &calls)
+	const interval = 80 * time.Millisecond
+	c := New(httpx.NewClient(5*time.Second, "test"), WithHostLimiter(httpx.NewHostLimiter(interval)))
+	start := time.Now()
+	require.Len(t, drain(t, c.Crawl(context.Background(), source(srv.URL))), 300)
+	assert.EqualValues(t, 3, calls.Load())
+	assert.GreaterOrEqual(t, time.Since(start), 2*interval-10*time.Millisecond, "3 requests to one host span at least 2 intervals")
+}
