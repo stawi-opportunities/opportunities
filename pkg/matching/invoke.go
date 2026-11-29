@@ -32,6 +32,8 @@ type InvokeInput struct {
 	SemanticRecall int
 	MaxDistance    float64
 	HardCountries  bool
+	// Seeker switches scoring to the seeker fit rules (GapFillInput.Seeker).
+	Seeker *SeekerProfile
 }
 
 // InvokeDeps extends GapFill with optional invoke counting.
@@ -102,5 +104,6 @@ func MatchInvoke(ctx context.Context, in InvokeInput, deps InvokeDeps) (GapFillR
 		SemanticRecall: in.SemanticRecall,
 		MaxDistance:    in.MaxDistance,
 		HardCountries:  in.HardCountries,
+		Seeker:         in.Seeker,
 	}, deps.GapFill)
 }

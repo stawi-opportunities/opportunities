@@ -1,0 +1,113 @@
+{
+  "name": "JAMES KIPROTICH KORIR",
+  "email": "james.k@example.com",
+  "emails": [
+    "james.k@example.com",
+    "d.mutua@example.com"
+  ],
+  "phone": "+254 733 000 907",
+  "phones": [
+    "+254 733 000 907",
+    "+254 720 000 233"
+  ],
+  "location": "Nakuru, Kenya",
+  "current_title": "Regional Sales Manager",
+  "bio": "I am a results-driven sales leader with over 13 years in FMCG and beverage distribution across the Rift Valley and Western Kenya. Over that time I have grown from a van sales representative into a regional manager responsible for a team of 34 sales staff and annual revenue of approximately KES 1.8 billion. I build distributor networks, set targets, and coach people. I am looking for a senior sales leadership role (Regional Sales Manager, Head of Sales, National Sales Manager) with an established FMCG, beverage, agro-inputs or telecom company.",
+  "seniority": "senior",
+  "years_experience": 13,
+  "primary_industry": "FMCG and beverage distribution",
+  "strong_skills": [
+    "Sales leadership",
+    "Distributor management",
+    "Route-to-market",
+    "Key account negotiations",
+    "Budgeting and forecasting",
+    "Trade marketing",
+    "SFA/CRM tools",
+    "Coaching and performance management"
+  ],
+  "working_skills": [
+    "Shelf space management",
+    "Listing negotiations",
+    "Promotions",
+    "Trade spend",
+    "Distributor credit approvals",
+    "Team recruitment and onboarding",
+    "Route-to-market redesign",
+    "Supermarket chain management"
+  ],
+  "tools_frameworks": [
+    "Salesforce",
+    "SAP SD reports",
+    "SFA (sales force automation) tablets",
+    "CRM"
+  ],
+  "certifications": [
+    "Strategic Key Account Management — Strathmore Business School (2020)",
+    "Leadership Development Programme — company sponsored (2019)"
+  ],
+  "preferred_roles": [
+    "Regional Sales Manager",
+    "Head of Sales",
+    "National Sales Manager"
+  ],
+  "languages": [
+    "English",
+    "Kiswahili",
+    "Kalenjin"
+  ],
+  "education": "MBA in Strategic Management — Egerton University (2017)\nBachelor of Commerce (Marketing) — Kenyatta University (2010)",
+  "education_history": [
+    {
+      "school": "Egerton University",
+      "degree": "MBA",
+      "field": "Strategic Management",
+      "start_date": "",
+      "end_date": "2017",
+      "notes": ""
+    },
+    {
+      "school": "Kenyatta University",
+      "degree": "Bachelor of Commerce",
+      "field": "Marketing",
+      "start_date": "",
+      "end_date": "2010",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Highland Beverages Kenya Ltd",
+      "title": "Regional Sales Manager — Rift Valley \u0026 Western",
+      "start_date": "2019-01",
+      "end_date": "present",
+      "summary": "Manage 4 area sales managers, 26 sales reps and 4 merchandisers\nOversee 11 appointed distributors and over 6,000 retail outlets\nGrew regional volume 22% in 2023 against a national growth of 9%\nIntroduced route-to-market redesign and SFA (sales force automation) tablets\nOwn the regional budget, trade spend and distributor credit approvals\nWinner, Regional Manager of the Year 2021 and 2023"
+    },
+    {
+      "company": "Highland Beverages Kenya Ltd",
+      "title": "Area Sales Manager — Nakuru \u0026 Baringo",
+      "start_date": "2015-03",
+      "end_date": "2018-12",
+      "summary": "Led a team of 8 sales reps; consistently achieved 105-115% of target\nRecruited and onboarded 3 new sub-distributors in underserved areas"
+    },
+    {
+      "company": "Sunrise Foods Ltd, Nairobi",
+      "title": "Key Account Executive",
+      "start_date": "2012-06",
+      "end_date": "2015-02",
+      "summary": "Managed supermarket chains (shelf space, listing negotiations, promotions)\nGrew key account sales by 35% over 2 years"
+    },
+    {
+      "company": "Sunrise Foods Ltd, Eldoret",
+      "title": "Van Sales Representative",
+      "start_date": "2011-02",
+      "end_date": "2012-05",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": null,
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

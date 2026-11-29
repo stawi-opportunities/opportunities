@@ -1,0 +1,285 @@
+package matching_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
+)
+
+func TestParsePlace_ResolvesCountriesRegionsAndRemote(t *testing.T) {
+	cases := []struct {
+		text      string
+		countries []string
+		regions   []string
+		worldwide bool
+		remote    bool
+	}{
+		{text: "Nairobi, Kenya", countries: []string{"KE"}},
+		{text: "Nigeria, NG", countries: []string{"NG"}},
+		{text: "London Office", countries: []string{"GB"}},
+		{text: "Berlin, Berlin, Deutschland", countries: []string{"DE"}},
+		{text: "US Only", countries: []string{"US"}},
+		{text: "Remote (UK)", countries: []string{"GB"}, remote: true},
+		{text: "Europe,  Israel", countries: []string{"IL"}, regions: []string{matching.RegionEurope}},
+		{text: "EMEA", regions: []string{matching.RegionEMEA}},
+		{text: "Remote", remote: true},
+		{text: "Worldwide", worldwide: true},
+		{text: "Homeoffice", remote: true},
+		{text: "Darmstadt, DE", countries: []string{"DE"}},
+		{text: "Sandton, Gauteng", countries: []string{"ZA"}},
+		{text: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.text, func(t *testing.T) {
+			p := matching.ParsePlace(tc.text)
+			require.ElementsMatch(t, tc.countries, p.Countries, "countries of %q", tc.text)
+			require.ElementsMatch(t, tc.regions, p.Regions, "regions of %q", tc.text)
+			require.Equal(t, tc.worldwide, p.Worldwide, "worldwide of %q", tc.text)
+			require.Equal(t, tc.remote, p.RemoteWord, "remote cue of %q", tc.text)
+		})
+	}
+}
+
+func TestCountryCode_NormalisesStoredValues(t *testing.T) {
+	for in, want := range map[string]string{"KE": "KE", "ke": "KE", "SOUTH AFRICA": "ZA", "Kenya": "KE", "UK": "GB", "": "", "Atlantis": ""} {
+		require.Equal(t, want, matching.CountryCode(in), in)
+	}
+}
+
+func nairobiNurse() *matching.SeekerProfile {
+	return &matching.SeekerProfile{
+		Titles: []string{"ICU Nurse"}, Band: matching.BandSenior, HomeCountry: "KE",
+		AcceptCountries: []string{"KE"}, Languages: []string{"en", "sw"},
+	}
+}
+
+func TestLocationFit(t *testing.T) {
+	remoteOnly := &matching.SeekerProfile{Titles: []string{"DevOps Engineer"}, HomeCountry: "NG", RemoteOnly: true}
+	cases := []struct {
+		name string
+		p    *matching.SeekerProfile
+		job  matching.JobFacts
+		want string
+	}{
+		{"on-site in home country", nairobiNurse(), matching.JobFacts{LocationText: "Nairobi, Kenya"}, matching.LocationMatch},
+		{"country column only", nairobiNurse(), matching.JobFacts{Country: "KE"}, matching.LocationMatch},
+		{"on-site abroad", nairobiNurse(), matching.JobFacts{LocationText: "London"}, matching.LocationBlocked},
+		{"on-site, no location", nairobiNurse(), matching.JobFacts{}, matching.LocationBlocked},
+		{"on-site, unplaceable location", nairobiNurse(), matching.JobFacts{LocationText: "Headquarter"}, matching.LocationBlocked},
+		{"seeker location unknown", &matching.SeekerProfile{Titles: []string{"x"}}, matching.JobFacts{LocationText: "London"}, matching.LocationUnknown},
+		{"remote anywhere", nairobiNurse(), matching.JobFacts{Remote: true}, matching.LocationMatch},
+		{"remote US only", nairobiNurse(), matching.JobFacts{Remote: true, LocationText: "US Only"}, matching.LocationBlocked},
+		{"remote EMEA includes Africa", nairobiNurse(), matching.JobFacts{Remote: true, LocationText: "EMEA"}, matching.LocationMatch},
+		{"remote Europe excludes Kenya", nairobiNurse(), matching.JobFacts{Remote: true, LocationText: "Europe"}, matching.LocationBlocked},
+		{"remote type attribute", nairobiNurse(), matching.JobFacts{RemoteType: "remote", LocationText: "Kenya"}, matching.LocationMatch},
+		{"remote-only seeker, on-site job", remoteOnly, matching.JobFacts{LocationText: "Lagos"}, matching.LocationBlocked},
+		{"remote-only seeker, remote job", remoteOnly, matching.JobFacts{Remote: true}, matching.LocationMatch},
+		{"relocation softens abroad", &matching.SeekerProfile{Titles: []string{"x"}, HomeCountry: "KE", Relocate: true}, matching.JobFacts{LocationText: "Berlin"}, matching.LocationUnknown},
+		{"accepted second country", &matching.SeekerProfile{Titles: []string{"x"}, HomeCountry: "UG", AcceptCountries: []string{"UG", "KE"}}, matching.JobFacts{LocationText: "Mombasa"}, matching.LocationMatch},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, matching.LocationFit(tc.p, tc.job))
+		})
+	}
+}
+
+func TestTitleBand(t *testing.T) {
+	for title, want := range map[string]int{
+		"Software Engineering Intern":       matching.BandIntern,
+		"Graduate Trainee - Finance":        matching.BandIntern,
+		"Werkstudent Marketing":             matching.BandIntern,
+		"Junior Accountant":                 matching.BandEntry,
+		"Accountant":                        matching.BandUnknown,
+		"Senior Backend Engineer":           matching.BandSenior,
+		"Head of Engineering":               matching.BandLead,
+		"Finance Director":                  matching.BandExec,
+		"Account Manager":                   matching.BandUnknown,
+		"Sales Manager":                     matching.BandLead,
+		"Finance Manager":                   matching.BandLead,
+		"Project Manager - Civils":          matching.BandUnknown,
+		"Assistant Sales Manager":           matching.BandEntry,
+		"Lead Data Analyst":                 matching.BandLead,
+		"Chief Financial Officer":           matching.BandExec,
+		"Customer Service Assistant":        matching.BandEntry,
+		"Senior Manager, Internal Controls": matching.BandLead,
+	} {
+		require.Equal(t, want, matching.TitleBand(title), title)
+	}
+}
+
+func TestFit_BlocksObviousMismatches(t *testing.T) {
+	cal := matching.DefaultFitCalibration()
+	grad := &matching.SeekerProfile{Titles: []string{"Accountant"}, Band: matching.BandEntry, HomeCountry: "NG", AcceptCountries: []string{"NG"}}
+	cases := []struct {
+		name   string
+		p      *matching.SeekerProfile
+		in     matching.FitInput
+		reason string
+	}{
+		{"internship for a senior", nairobiNurse(), matching.FitInput{Job: matching.JobFacts{Title: "Nursing Intern", Country: "KE"}, Semantic: 0.8}, "seniority"},
+		{"director for a graduate", grad, matching.FitInput{Job: matching.JobFacts{Title: "Finance Director", Country: "NG"}, Semantic: 0.8}, "seniority"},
+		{"senior role for a graduate", grad, matching.FitInput{Job: matching.JobFacts{Title: "Senior Accountant", Country: "NG"}, Semantic: 0.8}, "seniority"},
+		{"German posting", nairobiNurse(), matching.FitInput{Job: matching.JobFacts{Title: "Pflegefachkraft", Remote: true, Language: "de"}, Semantic: 0.8}, "language"},
+		{"on-site abroad", nairobiNurse(), matching.FitInput{Job: matching.JobFacts{Title: "ICU Nurse", LocationText: "Manchester"}, Semantic: 0.9}, "location"},
+		{"different occupation", nairobiNurse(), matching.FitInput{Job: matching.JobFacts{Title: "Scheduler", Country: "KE"}, Semantic: 0.6, Title: 0.55, HasTitle: true}, "occupation"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := matching.Fit(tc.p, tc.in, cal)
+			require.True(t, r.Blocked, "want blocked")
+			require.Equal(t, tc.reason, r.Reason)
+		})
+	}
+}
+
+func TestFit_ScoresGoodMatchesAboveTheShortlistFloor(t *testing.T) {
+	cal := matching.DefaultFitCalibration()
+	r := matching.Fit(nairobiNurse(), matching.FitInput{
+		Job:      matching.JobFacts{Title: "Critical Care Nurse", LocationText: "Nairobi"},
+		Semantic: 0.72, Title: 0.86, HasTitle: true,
+	}, cal)
+	require.False(t, r.Blocked)
+	require.GreaterOrEqual(t, r.Score, 0.70)
+
+	weak := matching.Fit(nairobiNurse(), matching.FitInput{
+		Job:      matching.JobFacts{Title: "Clinical Officer", LocationText: "Nairobi"},
+		Semantic: 0.45, Title: 0.74, HasTitle: true,
+	}, cal)
+	require.False(t, weak.Blocked)
+	require.Less(t, weak.Score, r.Score)
+	require.Less(t, weak.Score, 0.70, "a weak neighbour stays under the shortlist floor")
+
+	// Unknown location costs a little; an unknown seeker gets no rules.
+	nowhere := &matching.SeekerProfile{Titles: []string{"ICU Nurse"}, Band: matching.BandSenior}
+	unknown := matching.Fit(nowhere, matching.FitInput{Job: matching.JobFacts{Title: "Critical Care Nurse", LocationText: "Nairobi"}, Semantic: 0.72, Title: 0.86, HasTitle: true}, cal)
+	require.False(t, unknown.Blocked)
+	require.Less(t, unknown.Score, r.Score)
+	none := matching.Fit(&matching.SeekerProfile{Band: matching.BandUnknown}, matching.FitInput{Job: matching.JobFacts{Title: "Intern", LocationText: "London"}, Semantic: 0.9}, cal)
+	require.False(t, none.Blocked)
+}
+
+func TestSeekerQueryText(t *testing.T) {
+	p := &matching.SeekerProfile{Titles: []string{"ICU Nurse", "Registered Nurse"}, Band: matching.BandSenior, Years: 8,
+		Industry: "Healthcare", Skills: []string{"critical care", "triage"}}
+	q := p.QueryText()
+	require.Contains(t, q, matching.SeekerQueryInstruction)
+	require.Contains(t, q, "ICU Nurse (senior, 8 years)")
+	require.Contains(t, q, "Roles: Registered Nurse")
+	require.Contains(t, q, "Skills: critical care, triage")
+	require.Empty(t, (&matching.SeekerProfile{}).QueryText())
+	var nilP *matching.SeekerProfile
+	require.Empty(t, nilP.QueryText())
+	require.False(t, nilP.Known())
+}
+
+type fakeBatch struct {
+	vecs map[string][]float32
+	err  error
+	n    int
+}
+
+func (f *fakeBatch) EmbedBatch(_ context.Context, texts []string) ([][]float32, error) {
+	f.n++
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := make([][]float32, len(texts))
+	for i, t := range texts {
+		out[i] = f.vecs[t]
+	}
+	return out, nil
+}
+
+func TestEmbeddingTitleSimilarity_BestSeekerTitlePerListingInOneCall(t *testing.T) {
+	fb := &fakeBatch{vecs: map[string][]float32{
+		"Nurse": {1, 0}, "Midwife": {0.8, 0.6}, "Registered Nurse": {1, 0}, "Scheduler": {0, 1},
+	}}
+	got, err := matching.EmbeddingTitleSimilarity{Embedder: fb}.TitleSimilarity(context.Background(),
+		[]string{"Nurse", "Midwife"}, []string{"Registered Nurse", "Scheduler", "registered nurse "})
+	require.NoError(t, err)
+	require.Equal(t, 1, fb.n, "one embedding request")
+	require.InDelta(t, 1.0, got[0], 1e-6)
+	require.InDelta(t, 0.6, got[1], 1e-6)
+	require.InDelta(t, 1.0, got[2], 1e-6, "duplicate titles reuse one vector")
+
+	_, err = matching.EmbeddingTitleSimilarity{Embedder: &fakeBatch{err: errors.New("down")}}.TitleSimilarity(context.Background(), []string{"a"}, []string{"b"})
+	require.Error(t, err)
+}
+
+func TestLanguageFit_TitleLanguageRequirements(t *testing.T) {
+	en := &matching.SeekerProfile{Titles: []string{"Customer Support"}, Languages: []string{"en"}}
+	bilingual := &matching.SeekerProfile{Titles: []string{"Customer Support"}, Languages: []string{"en", "fr"}}
+	for title, want := range map[string]bool{
+		"German-Speaking Customer Support Agent - Full Remote": false,
+		"Freelance Customer Support Agent for Korean Speakers": false,
+		"Dutch Customer Support Agent (full remote)":           false,
+		"French Customer Support Agent":                        false,
+		"Customer Support Agent":                               true,
+		"Germany Sales Lead":                                   true,
+	} {
+		require.Equal(t, want, matching.LanguageFit(en, matching.JobFacts{Title: title}), title)
+	}
+	require.True(t, matching.LanguageFit(bilingual, matching.JobFacts{Title: "French Customer Support Agent"}))
+	require.False(t, matching.LanguageFit(en, matching.JobFacts{Title: "Support", Language: "de"}))
+}
+
+func TestLocationFit_ReadsPlacesFromTitlesAndQualifiedAnywhere(t *testing.T) {
+	za := &matching.SeekerProfile{Titles: []string{"Finance Manager"}, HomeCountry: "ZA", AcceptCountries: []string{"ZA"}}
+	require.Equal(t, matching.LocationBlocked, matching.LocationFit(za, matching.JobFacts{Title: "Finance Controller", Remote: true, LocationText: "Anywhere in the Netherlands"}))
+	require.Equal(t, matching.LocationBlocked, matching.LocationFit(za, matching.JobFacts{Title: "Junior Data Engineer – London, Glasgow"}))
+	require.Equal(t, matching.LocationBlocked, matching.LocationFit(za, matching.JobFacts{Title: "Support Agent (full remote) - Bulgaria", Remote: true}))
+	require.Equal(t, matching.LocationMatch, matching.LocationFit(za, matching.JobFacts{Title: "Support Agent", Remote: true, LocationText: "Anywhere"}))
+}
+
+func TestLocationFit_RemoteResidencyLimitsInTheDescription(t *testing.T) {
+	ng := &matching.SeekerProfile{Titles: []string{"Backend Engineer"}, HomeCountry: "NG", RemoteOnly: true}
+	for desc, want := range map[string]string{
+		"<p>Fully remote. You <b>must be based in the UK</b> and have the right to work here.</p>": matching.LocationBlocked,
+		"Applicants must be authorized to work in the United States.":                              matching.LocationBlocked,
+		"US citizens only, due to contract requirements.":                                          matching.LocationBlocked,
+		"Candidates located in Nigeria or Kenya are welcome.":                                      matching.LocationMatch,
+		"Remote within EMEA; you must be based in EMEA.":                                           matching.LocationMatch,
+		"We hire everywhere. Async-first team.":                                                    matching.LocationMatch,
+	} {
+		got := matching.LocationFit(ng, matching.JobFacts{Title: "Backend Engineer", Remote: true, Description: desc})
+		require.Equal(t, want, got, desc)
+	}
+}
+
+func TestFit_ExperienceRequirementsInTheDescription(t *testing.T) {
+	cal := matching.DefaultFitCalibration()
+	grad := &matching.SeekerProfile{Titles: []string{"Accountant"}, Band: matching.BandEntry, Years: 1, HomeCountry: "NG", AcceptCountries: []string{"NG"}}
+	lead := &matching.SeekerProfile{Titles: []string{"Contact Centre Team Lead"}, Band: matching.BandLead, Years: 8, HomeCountry: "NG", AcceptCountries: []string{"NG"}}
+	mid := &matching.SeekerProfile{Titles: []string{"Accountant"}, Band: matching.BandMid, Years: 5, HomeCountry: "NG", AcceptCountries: []string{"NG"}}
+	job := func(title, desc string) matching.FitInput {
+		return matching.FitInput{Job: matching.JobFacts{Title: title, Country: "NG", Description: desc}, Semantic: 0.6, Title: 0.9, HasTitle: true}
+	}
+	cases := []struct {
+		name    string
+		p       *matching.SeekerProfile
+		in      matching.FitInput
+		blocked bool
+		gap     int
+	}{
+		{"graduate, 3-5 years asked", grad, job("Accountant", "<li>Minimum of 3-5 years' experience in accounting</li>"), true, 2},
+		{"graduate, 2 years asked", grad, job("Accountant", "Requires 2 years of relevant experience."), false, 1},
+		{"graduate, 1-2 years asked", grad, job("Accountant", "1–2 years professional experience"), false, 1},
+		{"graduate, entry role", grad, job("Accountant", "0-1 years experience. Fresh graduates welcome."), false, 0},
+		{"lead, 1-2 years asked", lead, job("Customer Service Representative", "1-2 years experience in customer service"), true, -2},
+		{"mid, 3+ years asked", mid, job("Accountant", "At least 3+ years experience"), false, 0},
+		{"mid, 10 years asked", mid, job("Accountant", "10+ years of progressive experience"), true, 2},
+		{"no requirement stated", mid, job("Accountant", "Great team, Lagos office."), false, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := matching.Fit(tc.p, tc.in, cal)
+			require.Equal(t, tc.blocked, r.Blocked)
+			require.Equal(t, tc.gap, r.Gap)
+		})
+	}
+}

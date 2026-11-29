@@ -1,0 +1,99 @@
+{
+  "name": "FAITH NJERI KARIUKI",
+  "email": "faith.k@example.com",
+  "emails": [
+    "faith.k@example.com"
+  ],
+  "phone": "+254 710 000 664",
+  "phones": [
+    "+254 710 000 664"
+  ],
+  "location": "Garissa / Nairobi, Kenya",
+  "current_title": "Programme Officer, Livelihoods",
+  "bio": "Development practitioner with 6 years of experience implementing donor-funded livelihoods, women's economic empowerment and resilience programmes in arid and semi-arid counties of Kenya. Experienced with USAID, EU and FCDO-funded projects, partner management, community mobilisation, reporting and budget tracking. Comfortable in hardship field locations and in Nairobi office settings. Open to hybrid arrangements and occasional remote work.",
+  "seniority": "mid",
+  "years_experience": 6,
+  "primary_industry": "Development / INGO",
+  "strong_skills": [
+    "Programme implementation",
+    "Partner management",
+    "Donor reporting (EU, USAID)",
+    "Community engagement",
+    "Gender mainstreaming",
+    "Budget monitoring",
+    "Community mobilisation"
+  ],
+  "working_skills": [
+    "Project management",
+    "Field supervision",
+    "Beneficiary database maintenance",
+    "M\u0026E coordination",
+    "Cash and Voucher Assistance",
+    "Safeguarding and PSEA"
+  ],
+  "tools_frameworks": [
+    "KoboToolbox",
+    "MS Office",
+    "Excel"
+  ],
+  "certifications": [
+    "Project Management for Development Professionals (PMD Pro 1), 2022",
+    "Safeguarding and PSEA, 2023",
+    "Cash and Voucher Assistance (CaLP), 2022"
+  ],
+  "preferred_roles": [
+    "Programme Officer"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Kiswahili (fluent)",
+    "Somali (basic conversational)"
+  ],
+  "education": "MA Development Studies — University of Nairobi (ongoing, part time)\nBA Sociology and Community Development — Kenyatta University (2018)",
+  "education_history": [
+    {
+      "school": "University of Nairobi",
+      "degree": "MA",
+      "field": "Development Studies",
+      "start_date": "",
+      "end_date": "present",
+      "notes": "ongoing, part time"
+    },
+    {
+      "school": "Kenyatta University",
+      "degree": "BA",
+      "field": "Sociology and Community Development",
+      "start_date": "",
+      "end_date": "2018",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Hope Horizons International (INGO)",
+      "title": "Programme Officer, Livelihoods",
+      "start_date": "2021-08",
+      "end_date": "present",
+      "summary": "Coordinate a EUR 2.4m EU-funded resilience project reaching 9,000 households in Garissa and Tana River\nSupervise 2 field officers and 14 community volunteers\nManage 3 local implementing partners: sub-grant agreements, capacity assessments, monthly partner reviews\nPrepare quarterly donor narrative reports and contribute to annual work plans and budgets\nSet up 120 Village Savings and Loan Associations (VSLAs) with 73% women membership\nWork closely with the M\u0026E team on baseline, midline and beneficiary feedback mechanisms"
+    },
+    {
+      "company": "Ushirika Community Trust",
+      "title": "Project Assistant",
+      "start_date": "2019-03",
+      "end_date": "2021-07",
+      "summary": "Supported implementation of a USAID-funded water and livestock project\nOrganised trainings, community dialogues and county government meetings\nMaintained beneficiary databases (KoboToolbox, Excel)"
+    },
+    {
+      "company": "Women's Voice Kenya",
+      "title": "Intern, Gender Programmes",
+      "start_date": "2018-09",
+      "end_date": "2019-02",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": null,
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

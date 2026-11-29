@@ -1,0 +1,113 @@
+{
+  "name": "OLUWASEUN ADEBAYO ADEYEMI",
+  "email": "oluwaseun.a@example.com",
+  "emails": [
+    "oluwaseun.a@example.com",
+    "m.danladi@example.com"
+  ],
+  "phone": "+234 809 000 1123",
+  "phones": [
+    "+234 809 000 1123",
+    "+234 805 000 6674"
+  ],
+  "location": "Abuja, Nigeria",
+  "current_title": "Civil Engineer",
+  "bio": "Registered civil engineer (COREN) with 6 years of experience in the design and supervision of road, drainage and building projects for federal and state government clients and private developers. Skilled in structural design (BS 8110 / Eurocode 2), quantity take-off, site supervision and contractor management. Proficient in AutoCAD Civil 3D, ProtaStructure, Revit and MS Project. Looking for a Site Engineer, Resident Engineer or Project Engineer role on infrastructure or building projects. Willing to work on site anywhere in Nigeria.",
+  "seniority": "mid",
+  "years_experience": 6,
+  "primary_industry": "Civil engineering / construction",
+  "strong_skills": [
+    "Structural design (BS 8110 / Eurocode 2)",
+    "Quantity take-off",
+    "Site supervision",
+    "Contractor management",
+    "Drainage culvert design",
+    "Retaining wall design",
+    "Reinforced concrete supervision",
+    "Concrete quality control",
+    "Bar bending schedules",
+    "Bills of quantities",
+    "Site labour and subcontractor management"
+  ],
+  "working_skills": [
+    "Setting out and levels verification",
+    "Interim valuation approval",
+    "Daily site diaries",
+    "Monthly progress reports",
+    "Variation records",
+    "Method statement review",
+    "Rebar/formwork checks",
+    "Material requisition management"
+  ],
+  "tools_frameworks": [
+    "AutoCAD Civil 3D",
+    "ProtaStructure",
+    "Revit Structure",
+    "CSI SAP2000",
+    "MS Project",
+    "Excel"
+  ],
+  "certifications": [
+    "COREN Registered Engineer (2022)",
+    "Nigerian Society of Engineers (NSE) Corporate Member",
+    "HSE Level 1 and 2 (ISPON), 2020"
+  ],
+  "preferred_roles": [
+    "Site Engineer",
+    "Resident Engineer",
+    "Project Engineer"
+  ],
+  "languages": [
+    "English",
+    "Yoruba"
+  ],
+  "education": "M.Eng Structural Engineering — University of Lagos (2023) · Part time\nB.Eng Civil Engineering, Second Class Upper — Obafemi Awolowo University, Ile-Ife (2017)",
+  "education_history": [
+    {
+      "school": "University of Lagos",
+      "degree": "M.Eng",
+      "field": "Structural Engineering",
+      "start_date": "",
+      "end_date": "2023",
+      "notes": "Part time"
+    },
+    {
+      "school": "Obafemi Awolowo University, Ile-Ife",
+      "degree": "B.Eng",
+      "field": "Civil Engineering",
+      "start_date": "",
+      "end_date": "2017",
+      "notes": "Second Class Upper"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Kada Consulting Engineers",
+      "title": "Civil Engineer",
+      "start_date": "2021",
+      "end_date": "present",
+      "summary": "Resident engineer on a 24 km rural road rehabilitation project (RAAMP, World Bank funded)\n- Review contractor method statements, check setting out and levels, approve interim valuations\n- Prepare daily site diaries, monthly progress reports and variation records\n- Designed drainage culverts and retaining walls for two estate developments\n- Supervised a 4-storey reinforced concrete office block from substructure to roofing"
+    },
+    {
+      "company": "Zenith Builders Ltd",
+      "title": "Site Engineer",
+      "start_date": "2019",
+      "end_date": "2021",
+      "summary": "- Day-to-day supervision of residential duplex and terrace projects (40+ units)\n- Concrete quality control: slump tests, cube tests, formwork and reinforcement checks\n- Managed site labour (up to 60 workers), subcontractors and material requisitions\n- Prepared bar bending schedules and bills of quantities"
+    },
+    {
+      "company": "Ondo State Ministry of Works",
+      "title": "Graduate Engineer (NYSC)",
+      "start_date": "2018",
+      "end_date": "2019",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Nigeria"
+  ],
+  "remote_preference": "onsite",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

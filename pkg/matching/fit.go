@@ -1,0 +1,479 @@
+package matching
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Seeker-side fit rules applied after semantic retrieval. Retrieval finds
+// listings that read like the CV; these rules remove the ones a person would
+// call obviously wrong for them — on-site in another country, remote only for
+// residents elsewhere, in a language they do not work in, or two or more
+// seniority levels away — and turn the rest into an honest 0–1 fit score.
+
+// Seniority bands, ordered.
+const (
+	BandUnknown = -1
+	BandIntern  = 0
+	BandEntry   = 1
+	BandMid     = 2
+	BandSenior  = 3
+	BandLead    = 4
+	BandExec    = 5
+)
+
+// SeekerProfile is what the matcher knows about a job seeker beyond their
+// embedding. Built from the CV sectioning and stated preferences
+// (candidatestore.SeekerProfileFromFields).
+type SeekerProfile struct {
+	// Titles are the occupations to match: target, current, preferred and
+	// recent job titles, most important first.
+	Titles   []string
+	Industry string
+	Skills   []string
+	// Band is the seniority band (BandUnknown when the CV says nothing).
+	Band  int
+	Years int
+	// HomeCountry is the ISO-2 country they live in ("" unknown).
+	HomeCountry string
+	// AcceptCountries are where they accept on-site or hybrid work (always
+	// including HomeCountry when known).
+	AcceptCountries []string
+	// RemoteOnly: they only want remote roles.
+	RemoteOnly bool
+	// Languages they work in, ISO 639-1 (empty = English).
+	Languages []string
+	// Relocate: they say they would move abroad; on-site elsewhere is then
+	// not a hard mismatch.
+	Relocate bool
+}
+
+// Known reports whether the profile carries enough to apply fit rules.
+func (p *SeekerProfile) Known() bool {
+	return p != nil && (len(p.Titles) > 0 || p.HomeCountry != "")
+}
+
+// JobFacts are the listing fields fit rules read.
+type JobFacts struct {
+	Title        string
+	Country      string // stored country column (any spelling)
+	LocationText string
+	Remote       bool
+	RemoteType   string // remote | hybrid | onsite | ""
+	Language     string // ISO 639-1 of the posting text
+	// Description (plain or HTML, may be truncated) is read for remote
+	// listings' residency limits ("must be based in the UK").
+	Description string
+}
+
+// Location outcomes.
+const (
+	LocationMatch   = "match"
+	LocationUnknown = "unknown"
+	LocationBlocked = "blocked"
+)
+
+// LocationFit says whether the seeker can take the listing where it is.
+func LocationFit(p *SeekerProfile, j JobFacts) string {
+	place := ParsePlace(j.LocationText)
+	if len(place.Countries) == 0 && len(place.Regions) == 0 {
+		// No stated location: titles often carry it ("Data Engineer – London",
+		// "Support Agent (remote) - Bulgaria").
+		fromTitle := ParsePlace(j.Title)
+		place.Countries, place.Regions = fromTitle.Countries, fromTitle.Regions
+		place.RemoteWord = place.RemoteWord || fromTitle.RemoteWord
+		place.Worldwide = place.Worldwide || fromTitle.Worldwide
+	}
+	if cc := CountryCode(j.Country); cc != "" {
+		place.Countries = appendUnique(place.Countries, cc)
+	}
+	remote := j.Remote || strings.EqualFold(j.RemoteType, "remote") || (place.RemoteWord && !strings.EqualFold(j.RemoteType, "hybrid") && !strings.EqualFold(j.RemoteType, "onsite"))
+	home := p.HomeCountry
+	accepts := func(cc string) bool {
+		if cc == home {
+			return true
+		}
+		for _, a := range p.AcceptCountries {
+			if a == cc {
+				return true
+			}
+		}
+		return false
+	}
+	if remote {
+		if limit := residencyLimit(j.Description); home != "" && len(limit.Countries)+len(limit.Regions) > 0 && !placeHas(limit, home) {
+			return LocationBlocked
+		}
+		if place.Worldwide || (len(place.Countries) == 0 && len(place.Regions) == 0) {
+			return LocationMatch
+		}
+		if home == "" {
+			return LocationUnknown
+		}
+		for _, cc := range place.Countries {
+			if cc == home {
+				return LocationMatch
+			}
+		}
+		for _, r := range place.Regions {
+			if regionHas(r, home) {
+				return LocationMatch
+			}
+		}
+		// Remote, but for residents of somewhere else.
+		return LocationBlocked
+	}
+	if p.RemoteOnly {
+		return LocationBlocked
+	}
+	if home == "" && len(p.AcceptCountries) == 0 {
+		return LocationUnknown
+	}
+	if len(place.Countries) == 0 {
+		// An on-site listing that never says where it is: most such listings
+		// in the catalogue are on-site abroad, so only a stated place
+		// qualifies (relocators still see them).
+		if p.Relocate {
+			return LocationUnknown
+		}
+		return LocationBlocked
+	}
+	for _, cc := range place.Countries {
+		if accepts(cc) {
+			return LocationMatch
+		}
+	}
+	if p.Relocate {
+		return LocationUnknown
+	}
+	return LocationBlocked
+}
+
+// LanguageFit reports whether the posting's language is one the seeker
+// works in. Unknown posting language passes.
+func LanguageFit(p *SeekerProfile, j JobFacts) bool {
+	speaks := func(lang string) bool {
+		if len(p.Languages) == 0 {
+			return lang == "en"
+		}
+		for _, l := range p.Languages {
+			if l == lang {
+				return true
+			}
+		}
+		return false
+	}
+	if lang := strings.ToLower(strings.TrimSpace(j.Language)); lang != "" && !speaks(lang) {
+		return false
+	}
+	// A title that asks for a language ("German-Speaking Support Agent",
+	// "Customer Support for Korean Speakers", "Dutch Customer Support").
+	for _, m := range reTitleLanguage.FindAllStringSubmatch(j.Title, -1) {
+		if code, ok := titleLanguages[strings.ToLower(m[1])]; ok && !speaks(code) {
+			return false
+		}
+	}
+	return true
+}
+
+var titleLanguages = map[string]string{
+	"german": "de", "dutch": "nl", "french": "fr", "spanish": "es", "italian": "it", "portuguese": "pt",
+	"polish": "pl", "swedish": "sv", "norwegian": "no", "danish": "da", "finnish": "fi", "czech": "cs",
+	"hungarian": "hu", "romanian": "ro", "greek": "el", "turkish": "tr", "russian": "ru", "ukrainian": "uk",
+	"arabic": "ar", "hebrew": "he", "japanese": "ja", "korean": "ko", "chinese": "zh", "mandarin": "zh",
+	"cantonese": "zh", "hindi": "hi", "thai": "th", "vietnamese": "vi", "indonesian": "id", "bulgarian": "bg",
+	"slovak": "sk", "croatian": "hr", "serbian": "sr", "flemish": "nl", "swahili": "sw", "amharic": "am",
+}
+
+// reTitleLanguage finds a language a title requires: "<Lang>-speaking",
+// "<Lang> speaker(s)", "<Lang> customer/support/sales/native/fluent".
+var reTitleLanguage = regexp.MustCompile(`(?i)\b(german|dutch|french|spanish|italian|portuguese|polish|swedish|norwegian|danish|finnish|czech|hungarian|romanian|greek|turkish|russian|ukrainian|arabic|hebrew|japanese|korean|chinese|mandarin|cantonese|hindi|thai|vietnamese|indonesian|bulgarian|slovak|croatian|serbian|flemish|swahili|amharic)(?:[- ]speaking|[- ]speakers?| customer| support| sales| native| fluent| back office| linguist| translator| account| market)\b`)
+
+var (
+	reTitleIntern  = regexp.MustCompile(`(?i)\b(intern|interns|internship|trainee|traineeship|apprentice|apprenticeship|industrial attachment|attachment|werkstudent|werkstudentin|praktikum|praktikant|praktikantin|ausbildung|azubi|stagiaire|alternance|alternant|working student|graduate programme|graduate program|graduate trainee|national service|nysc)\b`)
+	reTitleExec    = regexp.MustCompile(`(?i)\b(director|chief|vp|svp|evp|vice president|cto|ceo|cfo|coo|cmo|cio|ciso|managing partner|general manager|country manager|managing director|executive director)\b`)
+	reTitleLead    = regexp.MustCompile(`(?i)\b(head of|head,|lead|principal|staff|senior manager|team lead|teamleiter|leiter|leiterin|supervisor)\b`)
+	reTitleManager = regexp.MustCompile(`(?i)\b(manager|managerin)\b`)
+	// Manager titles that are individual-contributor or mid roles.
+	reTitleICManager = regexp.MustCompile(`(?i)\b(account|accounts|relationship|client|customer success|community|social media|content|campaign|case|property|office|store|shift|project|product|programme|program|portfolio|territory|key account|business development|marketing|brand|events?|assistant|junior)\s+manager\b`)
+	reTitleSenior    = regexp.MustCompile(`(?i)\b(senior|sr\.?|experienced|expert)\b`)
+	reTitleEntry     = regexp.MustCompile(`(?i)\b(junior|jr\.?|entry[- ]level|entry|graduate|new grad|fresh graduate|assistant)\b`)
+)
+
+// TitleBand reads a seniority band off a listing title (BandUnknown when the
+// title has no cue).
+func TitleBand(title string) int {
+	switch {
+	case reTitleIntern.MatchString(title):
+		return BandIntern
+	case reTitleExec.MatchString(title):
+		return BandExec
+	case reTitleLead.MatchString(title):
+		return BandLead
+	case reTitleSenior.MatchString(title):
+		return BandSenior
+	case reTitleEntry.MatchString(title):
+		return BandEntry
+	case reTitleManager.MatchString(title) && !reTitleICManager.MatchString(title):
+		return BandLead
+	}
+	return BandUnknown
+}
+
+// SeniorityGap is listing band minus seeker band (0 when either is unknown).
+func SeniorityGap(p *SeekerProfile, j JobFacts) int {
+	if p.Band == BandUnknown {
+		return 0
+	}
+	b := TitleBand(j.Title)
+	if b == BandUnknown {
+		return 0
+	}
+	gap := b - p.Band
+	// Lead titles ("Team Lead", "Principal") sit one step above senior but are
+	// a normal next role for a senior; an assistant title is normal for entry.
+	return gap
+}
+
+// reYearsRequired finds an experience requirement: "3+ years of experience",
+// "2-4 years' experience", "minimum of 5 years relevant experience",
+// "at least 7 years in".
+var reYearsRequired = regexp.MustCompile(`(?i)(?:minimum(?: of)?|at least|min\.?)?\s*\b(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|–|to)\s*(\d{1,2})\s*)?\+?\s*years?['’]?\s*(?:of\s+)?(?:\w+\s+){0,3}?(?:experience|exp\b|in a similar role|in a related role)`)
+
+// requiredYears returns the experience a listing asks for (the first stated
+// requirement), ok=false when it states none.
+func requiredYears(desc string) (lo, hi int, ok bool) {
+	if desc == "" {
+		return 0, 0, false
+	}
+	m := reYearsRequired.FindStringSubmatch(reTagStrip.ReplaceAllString(desc, " "))
+	if m == nil {
+		return 0, 0, false
+	}
+	lo, _ = strconv.Atoi(m[1])
+	hi = lo
+	if m[2] != "" {
+		hi, _ = strconv.Atoi(m[2])
+	}
+	if lo > 30 || hi < lo {
+		return 0, 0, false
+	}
+	return lo, hi, true
+}
+
+// experienceGap compares a listing's stated experience requirement with the
+// seeker's years, as a band gap: +2 when it asks for far more than they have
+// (or 3+ years from a graduate), -2 when a senior would be far over it, ±1
+// for a near miss, 0 when it fits or either side is unknown.
+func experienceGap(p *SeekerProfile, desc string) int {
+	lo, hi, ok := requiredYears(desc)
+	if !ok || (p.Years <= 0 && p.Band == BandUnknown) {
+		return 0
+	}
+	entry := p.Band != BandUnknown && p.Band <= BandEntry
+	switch {
+	case lo >= p.Years+3 || (entry && lo >= 3):
+		return 2
+	case lo > p.Years || (entry && lo >= 1):
+		return 1
+	case p.Band >= BandSenior && hi+4 <= p.Years:
+		return -2
+	}
+	return 0
+}
+
+// FitInput is one retrieved listing with its similarity signals.
+type FitInput struct {
+	Job JobFacts
+	// Semantic is the raw cosine similarity of the seeker's profile vector and
+	// the listing's vector (-1..1).
+	Semantic float64
+	// Title is the best raw cosine similarity between one of the seeker's
+	// titles and the listing title (-1..1); NaN-free, 0 when not computed.
+	Title float64
+	// HasTitle is true when Title was computed.
+	HasTitle bool
+}
+
+// FitResult is the verdict for one listing.
+type FitResult struct {
+	Score   float64
+	Blocked bool
+	// Reason names the rule that blocked it ("location", "language",
+	// "seniority", "occupation").
+	Reason   string
+	Location string
+	Gap      int
+	// The similarity signals the score was computed from.
+	Semantic float64
+	Title    float64
+	HasTitle bool
+}
+
+// FitCalibration maps raw similarities to the 0–1 fit users see. The anchors
+// are measured by tests/eval/matching (stawi-embed): Semantic and Title
+// similarities at which a judged match is unlikely (Lo) and near certain (Hi).
+type FitCalibration struct {
+	SemanticLo, SemanticHi float64
+	TitleLo, TitleHi       float64
+	// TitleFloor: below this title similarity the listing is a different
+	// occupation and is dropped.
+	TitleFloor float64
+	// ShowFloor is the least fit a seeker is shown: a match is written only
+	// at or above it, whatever MATCHING_MIN_SCORE allows.
+	ShowFloor float64
+}
+
+// DefaultFitCalibration is measured on the 2026-11 catalogue snapshot.
+func DefaultFitCalibration() FitCalibration {
+	return FitCalibration{SemanticLo: 0.40, SemanticHi: 0.62, TitleLo: 0.70, TitleHi: 0.92, TitleFloor: 0.70, ShowFloor: 0.70}
+}
+
+func ramp(x, lo, hi float64) float64 {
+	if hi <= lo {
+		return 0
+	}
+	v := (x - lo) / (hi - lo)
+	switch {
+	case v < 0:
+		return 0
+	case v > 1:
+		return 1
+	}
+	return v
+}
+
+// Fit applies the seeker rules to one listing and scores it.
+func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
+	r := FitResult{Location: LocationUnknown, Semantic: in.Semantic, Title: in.Title, HasTitle: in.HasTitle}
+	if p.Known() {
+		r.Location = LocationFit(p, in.Job)
+		if r.Location == LocationBlocked {
+			return FitResult{Blocked: true, Reason: "location", Location: r.Location}
+		}
+		if !LanguageFit(p, in.Job) {
+			return FitResult{Blocked: true, Reason: "language", Location: r.Location}
+		}
+		r.Gap = SeniorityGap(p, in.Job)
+		if r.Gap <= -2 || r.Gap >= 2 {
+			return FitResult{Blocked: true, Reason: "seniority", Location: r.Location, Gap: r.Gap}
+		}
+		if r.Gap == 0 {
+			r.Gap = experienceGap(p, in.Job.Description)
+			if r.Gap <= -2 || r.Gap >= 2 {
+				return FitResult{Blocked: true, Reason: "seniority", Location: r.Location, Gap: r.Gap}
+			}
+		}
+		if in.HasTitle && in.Title < cal.TitleFloor {
+			return FitResult{Blocked: true, Reason: "occupation", Location: r.Location, Gap: r.Gap}
+		}
+	}
+	sem := ramp(in.Semantic, cal.SemanticLo, cal.SemanticHi)
+	fit := sem
+	if in.HasTitle {
+		fit = 0.6*ramp(in.Title, cal.TitleLo, cal.TitleHi) + 0.4*sem
+	}
+	if r.Gap != 0 {
+		fit *= 0.85
+	}
+	if r.Location == LocationUnknown && p.Known() {
+		fit *= 0.9
+	}
+	r.Score = fit
+	return r
+}
+
+// reResidency finds where a remote listing's applicants must live or be
+// allowed to work: "must be based in the UK", "candidates located in
+// Germany", "authorized to work in the United States", "US citizens only".
+var reResidency = regexp.MustCompile(`(?i)(?:must|should|need to|required to)\s+(?:be\s+)?(?:currently\s+)?(?:based|located|residing|living|resident)\s+in\s+(?:the\s+)?([\pL .,&-]{2,60})|(?:candidates|applicants)\s+(?:must\s+be\s+)?(?:based|located|residing)\s+in\s+(?:the\s+)?([\pL .,&-]{2,60})|(?:authori[sz]ed|eligible|right)\s+to\s+work\s+in\s+(?:the\s+)?([\pL .,&-]{2,40})|\b(US|U\.S\.|UK|EU)\s+(?:citizens?|residents?)\b|(?:open|available)\s+(?:only\s+)?to\s+(?:candidates|residents|applicants)\s+(?:in|of|from)\s+(?:the\s+)?([\pL .,&-]{2,60})`)
+
+// residencyLimit returns the places a remote listing's description limits
+// applicants to (empty when it states none).
+func residencyLimit(desc string) Place {
+	var out Place
+	if desc == "" {
+		return out
+	}
+	text := reTagStrip.ReplaceAllString(desc, " ")
+	for _, m := range reResidency.FindAllStringSubmatch(text, 4) {
+		for _, g := range m[1:] {
+			if strings.TrimSpace(g) == "" {
+				continue
+			}
+			p := ParsePlace(g)
+			for _, cc := range p.Countries {
+				out.Countries = appendUnique(out.Countries, cc)
+			}
+			for _, r := range p.Regions {
+				out.Regions = appendUnique(out.Regions, r)
+			}
+		}
+	}
+	return out
+}
+
+var reTagStrip = regexp.MustCompile(`<[^>]+>`)
+
+func placeHas(p Place, cc string) bool {
+	for _, c := range p.Countries {
+		if c == cc {
+			return true
+		}
+	}
+	for _, r := range p.Regions {
+		if regionHas(r, cc) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUnique(xs []string, x string) []string {
+	for _, v := range xs {
+		if v == x {
+			return xs
+		}
+	}
+	return append(xs, x)
+}
+
+// SeekerQueryInstruction is the Qwen3-Embedding task instruction for the
+// seeker side of matching (docs/ai.md: queries carry an instruction,
+// documents none). One instruction for every seeker query of the index.
+const SeekerQueryInstruction = "Instruct: Given a job seeker's profile, retrieve job postings for the same occupation and level\nQuery: "
+
+var bandNames = map[int]string{BandIntern: "intern", BandEntry: "entry-level", BandMid: "mid-level", BandSenior: "senior", BandLead: "lead", BandExec: "executive"}
+
+// QueryText is the text embedded for the seeker: occupation first, then
+// level, field and skills. Boilerplate and contact details stay out of it so
+// the vector is about the work.
+func (p *SeekerProfile) QueryText() string {
+	if p == nil || len(p.Titles) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(SeekerQueryInstruction)
+	b.WriteString(p.Titles[0])
+	if n, ok := bandNames[p.Band]; ok {
+		b.WriteString(" (" + n)
+		if p.Years > 0 {
+			b.WriteString(", " + itoa(p.Years) + " years")
+		}
+		b.WriteString(")")
+	}
+	b.WriteString(". ")
+	if len(p.Titles) > 1 {
+		b.WriteString("Roles: " + strings.Join(p.Titles[1:], "; ") + ". ")
+	}
+	if p.Industry != "" {
+		b.WriteString("Field: " + p.Industry + ". ")
+	}
+	if len(p.Skills) > 0 {
+		b.WriteString("Skills: " + strings.Join(p.Skills, ", ") + ".")
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }

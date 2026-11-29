@@ -1,0 +1,285 @@
+package candidatestore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/pitabwire/util"
+
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
+)
+
+// SeekerProfileFromFields builds the matcher's view of a candidate from the
+// profile bag (CV sectioning merged with stated preferences).
+func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
+	if pf == nil {
+		return nil
+	}
+	p := &matching.SeekerProfile{Band: matching.BandUnknown, Years: pf.YearsExperience}
+	add := func(t string) {
+		t = strings.TrimSpace(t)
+		if t == "" || len(p.Titles) >= 6 || !looksLikeTitle(t) {
+			return
+		}
+		for _, have := range p.Titles {
+			if strings.EqualFold(have, t) {
+				return
+			}
+		}
+		p.Titles = append(p.Titles, t)
+	}
+	add(pf.TargetJobTitle)
+	add(pf.CurrentTitle)
+	for _, r := range pf.PreferredRoles {
+		add(r)
+	}
+	for i, wh := range pf.WorkHistory {
+		if i >= 3 {
+			break
+		}
+		if t, ok := wh["title"].(string); ok {
+			add(t)
+		}
+	}
+	if len(pf.Industries) > 0 {
+		p.Industry = pf.Industries[0]
+	}
+	p.Skills = firstN(nonEmptyStrings(append(append([]string{}, pf.StrongSkills...), pf.Skills...)), 12)
+	p.Band = SeniorityBand(firstNonEmptyStr(pf.Seniority, pf.ExperienceLevel), pf.YearsExperience)
+
+	// Home is the first place the CV names; every place named (CV location,
+	// stated preferences) is acceptable for on-site work.
+	for _, loc := range pf.Locations {
+		for _, cc := range matching.ParsePlace(loc).Countries {
+			if p.HomeCountry == "" {
+				p.HomeCountry = cc
+			}
+			p.AcceptCountries = appendUniq(p.AcceptCountries, cc)
+		}
+	}
+	for _, c := range pf.Countries {
+		cc := matching.CountryCode(c)
+		if cc == "" {
+			if pl := matching.ParsePlace(c); len(pl.Countries) > 0 {
+				cc = pl.Countries[0]
+			}
+		}
+		if cc == "" {
+			continue
+		}
+		if p.HomeCountry == "" {
+			p.HomeCountry = cc
+		}
+		p.AcceptCountries = appendUniq(p.AcceptCountries, cc)
+	}
+	// Remote only: the profile's "remote" preference (the CV sectioning keeps
+	// it only for CVs that say remote only; cv.remotePreference) or a summary
+	// that says so.
+	rp := strings.ToLower(strings.TrimSpace(pf.RemotePref))
+	p.RemoteOnly = rp == "remote" || rp == "remote only" || rp == "remote-only" || rp == "remote_only" ||
+		RemoteOnlyStated(pf.Bio)
+	p.Languages = LanguageCodes(pf.Languages)
+	return p
+}
+
+var reYears = regexp.MustCompile(`\d+`)
+
+// reNotATitle matches preferred-role entries that describe a wish rather than
+// name a job ("fully remote roles", "ICU positions in Kenya or the UK",
+// "leadership roles").
+var reNotATitle = regexp.MustCompile(`(?i)\b(roles?|positions?|opportunities|jobs?|track)\b`)
+
+func looksLikeTitle(t string) bool {
+	return !reNotATitle.MatchString(t) && len(strings.Fields(t)) <= 8
+}
+
+var reRemoteOnly = regexp.MustCompile(`(?i)\b(only (open to|interested in|looking for|seeking|considering) (fully |100% )?remote|remote[- ]only|remote (roles|positions|work|jobs|opportunities) only|only remote)\b`)
+
+// RemoteOnlyStated reports whether text (a CV or profile summary) says the
+// person wants remote work only.
+func RemoteOnlyStated(text string) bool { return reRemoteOnly.MatchString(text) }
+
+// SeniorityBand maps a free-text seniority / experience level and years of
+// experience onto a matching band.
+func SeniorityBand(level string, years int) int {
+	l := strings.ToLower(level)
+	switch {
+	case strings.Contains(l, "intern") || strings.Contains(l, "student") || strings.Contains(l, "graduate") || strings.Contains(l, "trainee"):
+		return matching.BandEntry
+	case strings.Contains(l, "exec") || strings.Contains(l, "director") || strings.Contains(l, "c-level") || strings.Contains(l, "chief") || strings.Contains(l, "vp"):
+		return matching.BandExec
+	case strings.Contains(l, "lead") || strings.Contains(l, "principal") || strings.Contains(l, "head") || strings.Contains(l, "manager"):
+		return matching.BandLead
+	case strings.Contains(l, "senior") || strings.Contains(l, "expert"):
+		return matching.BandSenior
+	case strings.Contains(l, "mid") || strings.Contains(l, "intermediate") || strings.Contains(l, "experienced"):
+		return matching.BandMid
+	case strings.Contains(l, "junior") || strings.Contains(l, "entry"):
+		return matching.BandEntry
+	}
+	if years == 0 && reYears.MatchString(l) {
+		return matching.BandUnknown
+	}
+	switch {
+	case years <= 0:
+		return matching.BandUnknown
+	case years < 2:
+		return matching.BandEntry
+	case years < 5:
+		return matching.BandMid
+	case years < 10:
+		return matching.BandSenior
+	default:
+		return matching.BandLead
+	}
+}
+
+var languageISO = map[string]string{
+	"english": "en", "french": "fr", "français": "fr", "francais": "fr", "german": "de", "deutsch": "de",
+	"spanish": "es", "portuguese": "pt", "italian": "it", "dutch": "nl", "arabic": "ar", "swahili": "sw",
+	"kiswahili": "sw", "yoruba": "yo", "igbo": "ig", "hausa": "ha", "zulu": "zu", "isizulu": "zu", "xhosa": "xh",
+	"isixhosa": "xh", "afrikaans": "af", "amharic": "am", "luganda": "lg", "twi": "ak", "akan": "ak", "fante": "ak",
+	"ewe": "ee", "somali": "so", "kinyarwanda": "rw", "setswana": "tn", "tswana": "tn", "sesotho": "st",
+	"chinese": "zh", "mandarin": "zh", "hindi": "hi", "russian": "ru",
+}
+
+// LanguageCodes maps CV language entries ("English (fluent)", "Kiswahili",
+// "fr") to ISO 639-1 codes. English is assumed when nothing maps.
+func LanguageCodes(langs []string) []string {
+	var out []string
+	for _, l := range langs {
+		low := strings.ToLower(strings.TrimSpace(l))
+		if len(low) == 2 {
+			out = appendUniq(out, low)
+			continue
+		}
+		for name, code := range languageISO {
+			if strings.Contains(low, name) {
+				out = appendUniq(out, code)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []string{"en"}
+	}
+	return out
+}
+
+func appendUniq(xs []string, x string) []string {
+	for _, v := range xs {
+		if v == x {
+			return xs
+		}
+	}
+	return append(xs, x)
+}
+
+func nonEmptyStrings(xs []string) []string {
+	out := make([]string, 0, len(xs))
+	seen := map[string]bool{}
+	for _, x := range xs {
+		x = strings.TrimSpace(x)
+		if x == "" || seen[strings.ToLower(x)] {
+			continue
+		}
+		seen[strings.ToLower(x)] = true
+		out = append(out, x)
+	}
+	return out
+}
+
+func firstN(xs []string, n int) []string {
+	if len(xs) > n {
+		return xs[:n]
+	}
+	return xs
+}
+
+func firstNonEmptyStr(xs ...string) string {
+	for _, x := range xs {
+		if strings.TrimSpace(x) != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+// LoadSeekerProfile returns the seeker profile stored under the first key
+// that has a candidate_profiles row (nil, nil when none does).
+func LoadSeekerProfile(ctx context.Context, db *sql.DB, keys ...string) (*matching.SeekerProfile, error) {
+	for _, k := range keys {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		pf, _, err := GetProfileFields(ctx, db, k)
+		if errors.Is(err, ErrProfileNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("seeker profile %s: %w", k, err)
+		}
+		return SeekerProfileFromFields(pf), nil
+	}
+	return nil, nil
+}
+
+// Embedder embeds one text.
+type Embedder interface {
+	Embed(ctx context.Context, text string) ([]float32, error)
+}
+
+// SeekerForMatch loads the seeker profile (CV sectioning + preferences)
+// stored under the first of keys and embeds its match query, so a match run
+// ranks with the current profile. It soft-fails: without a profile it returns
+// (nil, stored) — semantic matching on the stored vector — and when the embed
+// fails it keeps the seeker rules on the stored vector.
+func SeekerForMatch(ctx context.Context, db *sql.DB, emb Embedder, stored []float32, keys ...string) (*matching.SeekerProfile, []float32) {
+	if db == nil {
+		return nil, stored
+	}
+	seeker, err := LoadSeekerProfile(ctx, db, keys...)
+	if err != nil {
+		util.Log(ctx).WithError(err).Warn("matching: seeker profile unavailable; semantic match only")
+		return nil, stored
+	}
+	if !seeker.Known() {
+		return nil, stored
+	}
+	q := seeker.QueryText()
+	if q == "" || emb == nil {
+		return seeker, stored
+	}
+	vec, err := emb.Embed(ctx, q)
+	if err != nil || len(vec) == 0 {
+		util.Log(ctx).WithError(err).Warn("matching: seeker query embed failed; using the stored vector")
+		return seeker, stored
+	}
+	return seeker, vec
+}
+
+// SeekerStore loads seeker profiles for the matcher (matching.SeekerLookup).
+type SeekerStore struct{ DB *sql.DB }
+
+// SeekerProfiles returns the seeker profile of each candidate that has a
+// candidate_profiles row.
+func (s SeekerStore) SeekerProfiles(ctx context.Context, candidateIDs []string) (map[string]*matching.SeekerProfile, error) {
+	out := make(map[string]*matching.SeekerProfile, len(candidateIDs))
+	for _, id := range candidateIDs {
+		if _, done := out[id]; done || strings.TrimSpace(id) == "" {
+			continue
+		}
+		pf, _, err := GetProfileFields(ctx, s.DB, id)
+		if errors.Is(err, ErrProfileNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("seeker profiles: %w", err)
+		}
+		out[id] = SeekerProfileFromFields(pf)
+	}
+	return out, nil
+}

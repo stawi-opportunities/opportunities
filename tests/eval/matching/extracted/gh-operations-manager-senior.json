@@ -1,0 +1,127 @@
+{
+  "name": "YAW OPOKU AGYEI",
+  "email": "yaw.a@example.com",
+  "emails": [
+    "yaw.a@example.com",
+    "s.addo@example.com"
+  ],
+  "phone": "+233 24 000 8890",
+  "phones": [
+    "+233 24 000 8890",
+    "+233 20 000 1143"
+  ],
+  "location": "Accra (Spintex), Ghana",
+  "current_title": "Operations Manager — Logistics \u0026 Distribution",
+  "bio": "Operations leader with 12 years of experience running warehousing, transport and distribution operations for FMCG and pharmaceutical distributors in Ghana. I currently manage a 22,000 m² warehouse and a fleet of 45 trucks, with responsibility for over 180 staff. I have a strong record in cost control, inventory accuracy, health \u0026 safety and ERP implementation. I am seeking an Operations Manager, Head of Operations or Supply Chain Manager role in Ghana; on-site leadership is my preference.",
+  "seniority": "manager",
+  "years_experience": 12,
+  "primary_industry": "Logistics \u0026 Distribution",
+  "strong_skills": [
+    "Warehouse and distribution management",
+    "Fleet management",
+    "Inventory control",
+    "KPI management",
+    "Budget and cost control",
+    "People leadership",
+    "H\u0026S compliance",
+    "ERP implementation",
+    "Inbound/outbound logistics",
+    "Cycle counting / inventory accuracy",
+    "Route optimisation"
+  ],
+  "working_skills": [
+    "Cold-chain storage",
+    "GDP (Good Distribution Practice) procedures",
+    "FEFO picking",
+    "Dispatch planning",
+    "Depot operations",
+    "Fleet telematics",
+    "WMS barcode scanning",
+    "Cold-chain / pharmaceutical warehousing",
+    "FDA-licensed warehousing",
+    "Budget and cost control",
+    "ISO 9001 recertification"
+  ],
+  "tools_frameworks": [
+    "SAP Business One (SAP B1)",
+    "WMS",
+    "Barcode scanning / WMS",
+    "Fleet telematics",
+    "ISO 9001",
+    "GDP",
+    "FEFO",
+    "Lean Six Sigma",
+    "ERP (SAP)"
+  ],
+  "certifications": [
+    "Chartered Institute of Logistics and Transport (CILT) Ghana — Member",
+    "Lean Six Sigma Green Belt (2019)",
+    "NEBOSH International General Certificate (2020)"
+  ],
+  "preferred_roles": [
+    "Operations Manager",
+    "Head of Operations",
+    "Supply Chain Manager"
+  ],
+  "languages": [
+    "English",
+    "Twi",
+    "Ewe (conversational)"
+  ],
+  "education": "MBA in Operations \u0026 Project Management — GIMPA (2016)\nBSc in Logistics and Supply Chain — Kwame Nkrumah University of Science and Technology (2010)",
+  "education_history": [
+    {
+      "school": "GIMPA",
+      "degree": "MBA",
+      "field": "Operations \u0026 Project Management",
+      "start_date": "",
+      "end_date": "2016",
+      "notes": ""
+    },
+    {
+      "school": "Kwame Nkrumah University of Science and Technology",
+      "degree": "BSc",
+      "field": "Logistics and Supply Chain",
+      "start_date": "",
+      "end_date": "2010",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Volta Distribution Company Ltd",
+      "title": "Operations Manager",
+      "start_date": "2018",
+      "end_date": "present",
+      "summary": "Responsible for warehousing, inbound/outbound logistics, fleet and customer delivery for 14 principal brands\nManage 5 section heads and over 180 staff including drivers, loaders and clerks\nRaised inventory accuracy from 94% to 99.6% through cycle counting and WMS barcode scanning\nCut transport cost per case by 17% through route optimisation and fleet telematics\nLed SAP Business One + WMS implementation (go-live in 2021)\nAchieved zero lost-time injuries for 3 consecutive years; ISO 9001 recertification"
+    },
+    {
+      "company": "PharmaLink Ghana Ltd",
+      "title": "Warehouse Manager",
+      "start_date": "2014",
+      "end_date": "2018",
+      "summary": "Ran a FDA-licensed pharmaceutical warehouse with cold-chain storage\nImplemented GDP (Good Distribution Practice) procedures and FEFO picking"
+    },
+    {
+      "company": "Coastal Breweries Ltd",
+      "title": "Logistics Supervisor",
+      "start_date": "2011",
+      "end_date": "2014",
+      "summary": "Dispatch planning and depot operations, 60 delivery routes"
+    },
+    {
+      "company": "Coastal Breweries Ltd",
+      "title": "Graduate Trainee",
+      "start_date": "2010",
+      "end_date": "2011",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Ghana"
+  ],
+  "remote_preference": "onsite",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

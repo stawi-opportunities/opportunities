@@ -553,12 +553,46 @@ func (e *Extractor) rerank(ctx context.Context, query string, texts []string) ([
 // configured — callers treat an empty slice as "skip storing" rather than
 // failing the whole pipeline stage.
 func (e *Extractor) embed(ctx context.Context, text string) ([]float32, error) {
+	vecs, err := e.embedInputs(ctx, []string{text})
+	if err != nil || vecs == nil {
+		return nil, err
+	}
+	return vecs[0], nil
+}
+
+// EmbedBatch embeds several short texts in one request (at most 128, the
+// gateway's per-request limit), in input order. Each text is truncated like
+// Embed. Returns (nil, nil) when embeddings are not configured.
+func (e *Extractor) EmbedBatch(ctx context.Context, texts []string) ([][]float32, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
+	if len(texts) > maxEmbedBatch {
+		return nil, fmt.Errorf("embed batch: %d inputs, at most %d", len(texts), maxEmbedBatch)
+	}
+	in := make([]string, len(texts))
+	for i, t := range texts {
+		in[i] = truncateText(t, maxEmbedChars)
+	}
+	embedCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return e.embedInputs(embedCtx, in)
+}
+
+// maxEmbedBatch is the AI gateway's (TEI --max-client-batch-size) limit.
+const maxEmbedBatch = 128
+
+func (e *Extractor) embedInputs(ctx context.Context, inputs []string) ([][]float32, error) {
 	if e.embeddingBaseURL == "" {
 		return nil, nil
 	}
+	var input any = inputs
+	if len(inputs) == 1 {
+		input = inputs[0]
+	}
 	body := map[string]any{
 		"model": e.embeddingModel,
-		"input": text,
+		"input": input,
 	}
 	// Matryoshka truncation for models that support it (Qwen3-Embedding):
 	// pin the output width to the pgvector column so a model whose native
@@ -644,10 +678,17 @@ func (e *Extractor) embed(ctx context.Context, text string) ([]float32, error) {
 		if err != nil {
 			return nil, fmt.Errorf("embed: decode: %w", err)
 		}
-		if len(out.Data) == 0 || len(out.Data[0].Embedding) == 0 {
-			return nil, fmt.Errorf("embed: empty embedding in response")
+		if len(out.Data) != len(inputs) {
+			return nil, fmt.Errorf("embed: %d embeddings for %d inputs", len(out.Data), len(inputs))
 		}
-		return out.Data[0].Embedding, nil
+		vecs := make([][]float32, len(out.Data))
+		for i, d := range out.Data {
+			if len(d.Embedding) == 0 {
+				return nil, fmt.Errorf("embed: empty embedding in response")
+			}
+			vecs[i] = d.Embedding
+		}
+		return vecs, nil
 	}
 	return nil, fmt.Errorf("embed: failed after %d attempts: %w", maxAttempts, lastErr)
 }

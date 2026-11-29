@@ -1,0 +1,103 @@
+{
+  "name": "Kofi Mensah Darko",
+  "email": "kofi.d@example.com",
+  "emails": [
+    "kofi.d@example.com"
+  ],
+  "phone": "+233 55 000 7720",
+  "phones": [
+    "+233 55 000 7720"
+  ],
+  "location": "Kumasi, Ghana",
+  "current_title": "Senior Graphic Designer",
+  "bio": "hi, i'm kofi.\nI design brand identities, packaging and social media campaigns. 5 years agency + in-house.\nAdobe CC everyday, Figma for web stuff, a bit of motion in After Effects.\nWant: mid/senior graphic designer or brand designer role. Remote is great, Kumasi or Accra hybrid fine.",
+  "seniority": "senior",
+  "years_experience": 5,
+  "primary_industry": "Graphic design / branding \u0026 advertising",
+  "strong_skills": [
+    "brand identity design",
+    "packaging design",
+    "typography",
+    "layout",
+    "social media design",
+    "client presentations",
+    "art direction",
+    "illustration",
+    "print production (CMYK/Pantone)",
+    "managing junior designers"
+  ],
+  "working_skills": [
+    "packaging redesign",
+    "point of sale / billboards / trade show booth design",
+    "print vendor and budget management",
+    "motion graphics (After Effects)",
+    "art direction (junior)",
+    "prepress",
+    "maintaining print-ready files",
+    "pro bono work / community illustration"
+  ],
+  "tools_frameworks": [
+    "Adobe Illustrator",
+    "Adobe Photoshop",
+    "Adobe InDesign",
+    "Adobe After Effects",
+    "Figma",
+    "Canva",
+    "Procreate",
+    "CMYK/Pantone",
+    "dielines",
+    "prepress",
+    "print production"
+  ],
+  "certifications": null,
+  "preferred_roles": [
+    "mid/senior graphic designer",
+    "brand designer"
+  ],
+  "languages": [
+    "English",
+    "Twi"
+  ],
+  "education": "BA Communication Design (Graphic Design) — KNUST (2019)",
+  "education_history": [
+    {
+      "school": "KNUST",
+      "degree": "BA",
+      "field": "Communication Design (Graphic Design)",
+      "start_date": "",
+      "end_date": "2019",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Adinkra Creative Agency",
+      "title": "Senior Graphic Designer",
+      "start_date": "2022",
+      "end_date": "present",
+      "summary": "lead designer on 15+ brand identity projects (logos, guidelines, collateral)\npackaging for a cocoa butter skincare line now stocked in Shoprite Ghana\nmonthly social campaign artwork for a telecom client (60-80 assets/month)\npresent concepts to clients, manage 2 junior designers + 1 intern\nprepare print-ready files, liaise with printers on colour proofs"
+    },
+    {
+      "company": "Golden Grain Foods Ltd",
+      "title": "Graphic Designer (in-house)",
+      "start_date": "2020",
+      "end_date": "2022",
+      "summary": "all packaging redesign for 12 SKUs (flour, gari, cereal)\npoint of sale materials, billboards, trade show booth\nmanaged print vendors and budgets"
+    },
+    {
+      "company": "PrintPoint Kumasi",
+      "title": "Junior Designer",
+      "start_date": "2019",
+      "end_date": "2020",
+      "summary": "business cards, flyers, banners, wedding invitations, a lot of them"
+    }
+  ],
+  "preferred_locations": [
+    "Kumasi",
+    "Accra"
+  ],
+  "remote_preference": "remote",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/pitabwire/util"
@@ -33,6 +35,19 @@ type FanOutDeps struct {
 	WeekCount weekMatchCounter
 	// EnforceWeeklyCap when true (default for production wiring) applies weekly remaining.
 	EnforceWeeklyCap bool
+	// Seekers optional: loads candidates' seeker profiles so the seeker fit
+	// rules (fit.go) apply to fan-out as they do to refresh. Needs
+	// FanOutInput.Job.
+	Seekers SeekerLookup
+	// Titles optional: listing title vs seeker titles (occupation gate).
+	Titles TitleSimilarity
+	// Fit optional calibration; nil uses DefaultFitCalibration.
+	Fit *FitCalibration
+}
+
+// SeekerLookup loads seeker profiles by candidate id (missing ids absent).
+type SeekerLookup interface {
+	SeekerProfiles(ctx context.Context, candidateIDs []string) (map[string]*SeekerProfile, error)
 }
 
 type fanOutSearcher interface {
@@ -59,6 +74,9 @@ type FanOutInput struct {
 	// QueryText is the opportunity-side text (title + description) used as
 	// the cross-encoder query. Empty disables reranking for this run.
 	QueryText string
+	// Job carries the listing facts seeker fit rules read; nil keeps the
+	// semantic score for every candidate.
+	Job *JobFacts
 }
 
 // FanOutResult summarises a single fan-out execution.
@@ -128,7 +146,15 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 		score Result
 	}
 	scoredHits := make([]scored, 0, len(hits))
+	seekerFits := seekerFitsForFanOut(ctx, in, hits, deps)
 	for _, h := range hits {
+		if f, ok := seekerFits[h.CandidateID]; ok {
+			if f.Blocked || f.Score < max(h.MinScore, fanOutShowFloor(deps)) {
+				continue
+			}
+			scoredHits = append(scoredHits, scored{hit: h, score: Result{Cosine: CosineFromPGDistance(h.Distance), Total: f.Score}})
+			continue
+		}
 		// We don't have the candidate's full feature bag in the hit; the
 		// hit carries only the filter columns (kinds/countries/salary
 		// floor). Score from those + the opportunity's signals.
@@ -304,4 +330,89 @@ func newHexID() string {
 	var b [12]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// seekerFitsForFanOut applies the seeker fit rules to the candidates a new
+// listing reached, for those with a known seeker profile. Lookup failures
+// soft-fail to the semantic score.
+func seekerFitsForFanOut(ctx context.Context, in FanOutInput, hits []CandidateHit, deps FanOutDeps) map[string]FitResult {
+	if in.Job == nil || deps.Seekers == nil || len(hits) == 0 {
+		return nil
+	}
+	ids := make([]string, len(hits))
+	for i, h := range hits {
+		ids[i] = h.CandidateID
+	}
+	seekers, err := deps.Seekers.SeekerProfiles(ctx, ids)
+	if err != nil {
+		util.Log(ctx).WithError(err).Warn("matching: fanout seeker profiles unavailable; semantic score only")
+		return nil
+	}
+	cal := DefaultFitCalibration()
+	if deps.Fit != nil {
+		cal = *deps.Fit
+	}
+	titleSims := fanOutTitleSims(ctx, in.Job.Title, hits, seekers, deps.Titles)
+	out := make(map[string]FitResult, len(seekers))
+	for _, h := range hits {
+		p := seekers[h.CandidateID]
+		if !p.Known() {
+			continue
+		}
+		fi := FitInput{Job: *in.Job, Semantic: 1 - h.Distance}
+		if sim, ok := titleSims[h.CandidateID]; ok {
+			fi.Title, fi.HasTitle = sim, true
+		}
+		out[h.CandidateID] = Fit(p, fi, cal)
+	}
+	return out
+}
+
+// fanOutTitleSims scores the listing title against every candidate's titles
+// (best per candidate), batching within the embedder's request limit.
+func fanOutTitleSims(ctx context.Context, jobTitle string, hits []CandidateHit, seekers map[string]*SeekerProfile, titles TitleSimilarity) map[string]float64 {
+	if titles == nil || strings.TrimSpace(jobTitle) == "" {
+		return nil
+	}
+	type ref struct{ cand string }
+	var (
+		flat []string
+		refs []ref
+	)
+	for _, h := range hits {
+		p := seekers[h.CandidateID]
+		if !p.Known() {
+			continue
+		}
+		for _, t := range p.Titles {
+			flat = append(flat, t)
+			refs = append(refs, ref{cand: h.CandidateID})
+		}
+	}
+	out := map[string]float64{}
+	for start := 0; start < len(flat); start += maxTitleBatch - 1 {
+		end := min(start+maxTitleBatch-1, len(flat))
+		sims, err := titles.TitleSimilarity(ctx, []string{jobTitle}, flat[start:end])
+		if err != nil || len(sims) != end-start {
+			util.Log(ctx).WithError(err).Warn("matching: fanout title similarity unavailable")
+			return nil
+		}
+		for i, sim := range sims {
+			if math.IsNaN(sim) {
+				continue
+			}
+			c := refs[start+i].cand
+			if v, ok := out[c]; !ok || sim > v {
+				out[c] = sim
+			}
+		}
+	}
+	return out
+}
+
+func fanOutShowFloor(deps FanOutDeps) float64 {
+	if deps.Fit != nil {
+		return deps.Fit.ShowFloor
+	}
+	return DefaultFitCalibration().ShowFloor
 }

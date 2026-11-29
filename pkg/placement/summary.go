@@ -11,14 +11,14 @@ import (
 // Fields is the structured preference/qualification snapshot used by chat
 // and matching. Mirrors onboarding chat fields without importing HTTP pkgs.
 type Fields struct {
-	TargetJobTitle     string
-	ExperienceLevel    string
-	JobSearchStatus    string
-	SalaryMin          *float64
-	SalaryMax          *float64
+	TargetJobTitle  string
+	ExperienceLevel string
+	JobSearchStatus string
+	SalaryMin       *float64
+	SalaryMax       *float64
 	// SalaryExpectation is AI free-text compensation preference (range or open/market).
-	SalaryExpectation string
-	Currency          string
+	SalaryExpectation  string
+	Currency           string
 	PreferredRegions   []string
 	PreferredCountries []string
 	PreferredTimezones []string
@@ -28,6 +28,10 @@ type Fields struct {
 	LinkedIn           string
 	// ExtraInfo / CVText is qualifications corpus (CV plain text).
 	ExtraInfo string
+	// MatchQuery, when set, is the text embedded for matching instead of the
+	// persona summary: the seeker's occupation, level, field and skills with
+	// the embedding model's query instruction (matching.SeekerProfile.QueryText).
+	MatchQuery string
 }
 
 // Document is the stored placement profile / matching persona.

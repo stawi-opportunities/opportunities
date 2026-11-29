@@ -1,0 +1,111 @@
+{
+  "name": "Kagiso Thabo Molefe",
+  "email": "kagiso.m@example.com",
+  "emails": [
+    "kagiso.m@example.com",
+    "n.mahlangu@example.com"
+  ],
+  "phone": "079 000 3346",
+  "phones": [
+    "079 000 3346",
+    "011 000 5590"
+  ],
+  "location": "Braamfontein, Johannesburg (home: Mahikeng, North West)",
+  "current_title": "BCom Economics Graduate",
+  "bio": "I recently completed a BCom in Economics and Econometrics and I am looking for a graduate programme, internship or junior analyst position in economics research, banking, consulting or the public sector. I am strong in Excel and Stata and I am learning Python. I have done two vacation internships and I tutor first-year economics. Willing to work in Johannesburg, Pretoria or Cape Town; hybrid is fine.",
+  "seniority": "junior",
+  "years_experience": 2,
+  "primary_industry": "Economics research / banking \u0026 public sector",
+  "strong_skills": [
+    "Econometrics (OLS, panel data, time series basics)",
+    "Excel (advanced)",
+    "Stata",
+    "Research and report writing"
+  ],
+  "working_skills": [
+    "Python (pandas — beginner)",
+    "EViews",
+    "Data visualisation (Excel, basic Power BI)",
+    "Presentation skills"
+  ],
+  "tools_frameworks": [
+    "Excel",
+    "Stata",
+    "EViews",
+    "Python (pandas)",
+    "Power BI",
+    "StatsSA",
+    "SARB"
+  ],
+  "certifications": null,
+  "preferred_roles": [
+    "graduate programme",
+    "internship",
+    "junior analyst"
+  ],
+  "languages": [
+    "Setswana (home language)",
+    "English (fluent)",
+    "Afrikaans (basic)",
+    "Sesotho (conversational)"
+  ],
+  "education": "BCom Economics and Econometrics — University of Johannesburg (2025) · Distinction in Econometrics 3\nBCom Honours in Economics — University of Johannesburg (enrolled 2026, part-time)\nNational Senior Certificate — Mahikeng Technical High School (2021) · Bachelor's pass, 5 distinctions",
+  "education_history": [
+    {
+      "school": "University of Johannesburg",
+      "degree": "BCom",
+      "field": "Economics and Econometrics",
+      "start_date": "",
+      "end_date": "2025",
+      "notes": "Distinction in Econometrics 3"
+    },
+    {
+      "school": "University of Johannesburg",
+      "degree": "BCom Honours",
+      "field": "Economics",
+      "start_date": "2026",
+      "end_date": "present",
+      "notes": "Enrolled 2026, part-time"
+    },
+    {
+      "school": "Mahikeng Technical High School",
+      "degree": "National Senior Certificate",
+      "field": "",
+      "start_date": "",
+      "end_date": "2021",
+      "notes": "Bachelor's pass, 5 distinctions"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Highveld Merchant Bank",
+      "title": "Vacation Intern — Economic Research",
+      "start_date": "2024-12",
+      "end_date": "2025-02",
+      "summary": "Location: Johannesburg\n- Updated macroeconomic databases (StatsSA, SARB) and built Excel charts for the weekly economic note\n- Researched commodity price trends for a client brief on the platinum sector\n- Presented a short analysis of youth unemployment trends to the team"
+    },
+    {
+      "company": "North West Provincial Treasury",
+      "title": "Research Intern",
+      "start_date": "2024-06",
+      "end_date": "2024-07",
+      "summary": "- Assisted with data compilation for the provincial economic review\n- Cleaned municipal revenue data in Excel"
+    },
+    {
+      "company": "University of Johannesburg",
+      "title": "Economics Tutor",
+      "start_date": "2023",
+      "end_date": "2025",
+      "summary": "- Tutored first-year microeconomics, groups of 30 students"
+    }
+  ],
+  "preferred_locations": [
+    "Johannesburg",
+    "Pretoria",
+    "Cape Town"
+  ],
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

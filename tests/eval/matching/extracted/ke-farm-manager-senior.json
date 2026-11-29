@@ -1,0 +1,103 @@
+{
+  "name": "PETER MUTUA NZIOKA",
+  "email": "peter.n@example.com",
+  "emails": [
+    "peter.n@example.com",
+    "h.vandijk@example.com"
+  ],
+  "phone": "0722 000 345",
+  "phones": [
+    "0722 000 345",
+    "0733 000 777"
+  ],
+  "location": "Naivasha, Nakuru County, Kenya",
+  "current_title": "Farm Manager",
+  "bio": "- 12 years in commercial agriculture, 7 as farm manager\n- Managed up to 85 hectares under greenhouse and open field and over 400 casual and permanent staff\n- Strong in fertigation, integrated pest management, cold chain and export packhouse operations\n- Hands-on, lives on farm, not looking for office or remote work",
+  "seniority": "manager",
+  "years_experience": 12,
+  "primary_industry": "Agriculture (horticulture / floriculture / mixed dairy)",
+  "strong_skills": [
+    "Fertigation",
+    "Integrated pest management (IPM)",
+    "Labour management",
+    "Crop production planning",
+    "GlobalG.A.P. / Fairtrade certification audits",
+    "Production budgeting"
+  ],
+  "working_skills": [
+    "Post-harvest handling",
+    "Cold chain",
+    "Export packhouse operations",
+    "Certification audits (MPS-ABC)",
+    "Traceability records",
+    "Field extension and demo plots",
+    "Milking / feeding programme records",
+    "Tractor and machinery maintenance",
+    "MS Excel",
+    "Driving licence (B, C)"
+  ],
+  "tools_frameworks": [
+    "MS Excel"
+  ],
+  "certifications": [
+    "GlobalG.A.P.",
+    "MPS-ABC",
+    "Fairtrade",
+    "Certificate in Pesticide Safety and Handling — PCPB (2015)",
+    "First Aid Certificate — St John Ambulance (2022)"
+  ],
+  "preferred_roles": [
+    "Farm Manager"
+  ],
+  "languages": [
+    "English",
+    "Kiswahili",
+    "Kikamba"
+  ],
+  "education": "BSc in Horticulture — Jomo Kenyatta University of Agriculture \u0026 Technology (JKUAT) (2012)",
+  "education_history": [
+    {
+      "school": "Jomo Kenyatta University of Agriculture \u0026 Technology (JKUAT)",
+      "degree": "BSc",
+      "field": "Horticulture",
+      "start_date": "",
+      "end_date": "2012",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Lakeside Blooms Ltd",
+      "title": "Farm Manager",
+      "start_date": "2019",
+      "end_date": "present",
+      "summary": "Responsible for 60 ha greenhouse roses, 18 varieties, ~45 million stems per year\nLead 6 supervisors and approx 420 workers\nRun the production budget (KES 380m), labour scheduling and input procurement\nAchieved and maintained GlobalG.A.P., MPS-ABC and Fairtrade certification\nIntroduced drip fertigation automation that cut water use by about 25%"
+    },
+    {
+      "company": "Kitengela Fresh Produce",
+      "title": "Assistant Farm Manager",
+      "start_date": "2016",
+      "end_date": "2019",
+      "summary": "French beans, snow peas and avocado for EU export, 85 ha open field outgrower scheme\nCoordinated 300+ smallholder outgrowers, field days, traceability records"
+    },
+    {
+      "company": "Green Valley Agro Inputs",
+      "title": "Agronomist",
+      "start_date": "2014",
+      "end_date": "2016",
+      "summary": "Field extension and demo plots for seeds and crop protection products"
+    },
+    {
+      "company": "Mukuyu Mixed Farm",
+      "title": "Dairy Unit Supervisor",
+      "start_date": "2013",
+      "end_date": "2014",
+      "summary": "90 Friesian cows, milking, feeding programme, records"
+    }
+  ],
+  "preferred_locations": null,
+  "remote_preference": "onsite",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

@@ -1,0 +1,115 @@
+{
+  "name": "Ayanda Zanele Khumalo",
+  "email": "ayanda.k@example.com",
+  "emails": [
+    "ayanda.k@example.com",
+    "k.naidoo@example.com"
+  ],
+  "phone": "+27 64 000 2259",
+  "phones": [
+    "+27 64 000 2259",
+    "+27 82 000 6619"
+  ],
+  "location": "Pretoria, Gauteng, South Africa",
+  "current_title": "UX Designer",
+  "bio": "UX designer with 4 years of experience designing mobile and web products for banking and healthtech. I run user research, map journeys, design flows and high-fidelity UI in Figma, and test prototypes with real users, including low-literacy and low-bandwidth users. I work closely with PMs and engineers in agile squads and maintain design systems. Looking for a mid or senior UX / Product Designer role, fully remote or hybrid in Gauteng.",
+  "seniority": "mid",
+  "years_experience": 4,
+  "primary_industry": "Banking and healthtech",
+  "strong_skills": [
+    "User research",
+    "Journey mapping",
+    "Information architecture",
+    "Interaction design",
+    "UI design",
+    "Prototyping",
+    "Design systems",
+    "Accessibility",
+    "Workshop facilitation"
+  ],
+  "working_skills": [
+    "Usability testing",
+    "Surveys",
+    "Front-end specs",
+    "Basic HTML/CSS"
+  ],
+  "tools_frameworks": [
+    "Figma",
+    "FigJam",
+    "Maze",
+    "Miro",
+    "Notion",
+    "Jira",
+    "HTML/CSS"
+  ],
+  "certifications": [
+    "Google UX Design Professional Certificate",
+    "Interaction Design Foundation — UX Research courses"
+  ],
+  "preferred_roles": [
+    "UX Designer",
+    "Product Designer"
+  ],
+  "languages": [
+    "English",
+    "isiZulu",
+    "Sepedi (conversational)"
+  ],
+  "education": "BA in Information Design — University of Pretoria (2020)\nProfessional Certificate in UX Design — Google (2021)\nCourse in UX Research — Interaction Design Foundation (2022)",
+  "education_history": [
+    {
+      "school": "University of Pretoria",
+      "degree": "BA",
+      "field": "Information Design",
+      "start_date": "",
+      "end_date": "2020",
+      "notes": ""
+    },
+    {
+      "school": "Google",
+      "degree": "Professional Certificate",
+      "field": "UX Design",
+      "start_date": "",
+      "end_date": "2021",
+      "notes": ""
+    },
+    {
+      "school": "Interaction Design Foundation",
+      "degree": "Course",
+      "field": "UX Research",
+      "start_date": "",
+      "end_date": "2022",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Indlela Bank Digital",
+      "title": "UX Designer",
+      "start_date": "2023",
+      "end_date": "present",
+      "summary": "Designer for the onboarding and lending squads of a retail banking app (3m users)\nRedesigned digital account opening: completion rate up from 41% to 63%\nConducted 50+ usability sessions, including in townships and rural areas, in English and isiZulu\nContributor to the bank's design system (components, tokens, accessibility guidelines WCAG 2.1 AA)\nPresent research findings and design rationale to product leadership"
+    },
+    {
+      "company": "MediConnect Health",
+      "title": "Junior UX/UI Designer",
+      "start_date": "2021",
+      "end_date": "2023",
+      "summary": "Designed patient booking app and clinician dashboard\nWireframes, prototypes, usability tests; supported front-end developers with specs\nIntroduced a lightweight research repository in Notion"
+    },
+    {
+      "company": "Freelance",
+      "title": "Graphic \u0026 Web Designer",
+      "start_date": "2020",
+      "end_date": "2021",
+      "summary": "Websites and branding for small businesses"
+    }
+  ],
+  "preferred_locations": [
+    "Gauteng"
+  ],
+  "remote_preference": "remote",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

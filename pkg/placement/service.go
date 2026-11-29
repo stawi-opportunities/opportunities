@@ -168,11 +168,15 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 
 	text := extraction.EmbedQueryPrefix + doc.SummaryText
 	text = truncateRunes(text, cfg.MaxRunes)
+	if q := strings.TrimSpace(fields.MatchQuery); q != "" {
+		text = q
+	}
 	// Skip re-embed when index already has this persona (stable rerank text).
 	// Never skip under StrictEmbed — used for match refresh and model migrations
-	// where the stored vector may be from an older embedder (e.g. English-only e5).
+	// where the stored vector may be from an older embedder (e.g. English-only e5),
+	// nor for a match query: the rerank text does not reflect it.
 	skipEmbed := false
-	if !in.StrictEmbed && s.Index != nil {
+	if !in.StrictEmbed && s.Index != nil && strings.TrimSpace(fields.MatchQuery) == "" {
 		if existing, gErr := s.Index.Get(ctx, candidateID); gErr == nil && existing != nil &&
 			len(existing.Embedding) > 0 && existing.RerankText != "" &&
 			existing.RerankText == doc.RerankText {

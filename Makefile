@@ -9,7 +9,7 @@ HUGO_BIN     := $(CURDIR)/bin/hugo
 .PHONY: deps build test test-integration run-crawler run-api run-worker run-ats run-calendar test-calendar gen-calendar \
         crawl-once infra-up infra-down \
         ui-deps ui-build ui-dev ui-ats-dev ui-e2e ui-lighthouse \
-        opportunity-kinds-link
+        opportunity-kinds-link eval-matching eval-matching-snapshot
 
 deps:
 	go mod tidy
@@ -26,6 +26,17 @@ test:
 # Slow — ~3-5 minutes for the matching+applications phase 1 suite.
 test-integration:
 	go test -tags integration -count=1 -timeout 10m ./tests/integration/...
+
+# CV-to-role matching eval (tests/eval/matching/README.md). Needs Docker, a
+# catalogue snapshot (eval-matching-snapshot) and the AI gateway root URL.
+EVAL_CATALOGUE ?= $(HOME)/.cache/stawi-eval/catalogue.csv.gz
+EVAL_FLAGS ?=
+eval-matching:
+	EVAL_CATALOGUE=$(EVAL_CATALOGUE) EVAL_AI_BASE_URL=$(EVAL_AI_BASE_URL) \
+		go test -tags 'integration eval' -count=1 -timeout 60m -run TestMatchingEval -v ./tests/eval/matching/ $(EVAL_FLAGS)
+
+eval-matching-snapshot:
+	scripts/eval-matching-snapshot.sh $(EVAL_CATALOGUE)
 
 run-crawler:
 	go run ./apps/crawler/cmd

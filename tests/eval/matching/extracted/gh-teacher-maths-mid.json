@@ -1,0 +1,109 @@
+{
+  "name": "ABENA SERWAA OWUSU",
+  "email": "abena.o@example.com",
+  "emails": [
+    "abena.o@example.com",
+    "e.quansah@example.com"
+  ],
+  "phone": "+233 20 000 3378",
+  "phones": [
+    "+233 20 000 3378",
+    "+233 24 000 9001"
+  ],
+  "location": "Cape Coast, Central Region, Ghana",
+  "current_title": "Mathematics Teacher (Senior High School)",
+  "bio": "Professional teacher licensed by the National Teaching Council with 7 years of experience teaching Core and Elective Mathematics at senior high school level. I prepare students for WASSCE and have consistently achieved above-average pass rates. I am also form mistress and coordinate the school maths and science quiz club (NSMQ). I am seeking a teaching position in a well-resourced senior high school or international school in Ghana (Cambridge IGCSE or IB experience welcome).",
+  "seniority": "senior",
+  "years_experience": 7,
+  "primary_industry": "Education",
+  "strong_skills": [
+    "Lesson planning",
+    "WASSCE and IGCSE exam preparation",
+    "Assessment and marking",
+    "Classroom management",
+    "Head of Mathematics Department (schemes of work, moderation of exams, supervision of 5 teachers)",
+    "Teaching Core Mathematics (SHS 1-3) and Elective Mathematics (SHS 2-3)",
+    "NSMQ team coaching",
+    "Form mistress (SHS 2, 45 students)",
+    "WASSCE Core Maths credit pass (A1-C6) 81% in 2024"
+  ],
+  "working_skills": [
+    "Mentoring student teachers",
+    "Extra-curricular coaching",
+    "Blended learning during COVID-19 school closures",
+    "Cambridge Lower Secondary and IGCSE Mathematics (Grades 7-10)",
+    "Form mistress for SHS 2"
+  ],
+  "tools_frameworks": [
+    "GeoGebra",
+    "Desmos",
+    "Google Classroom",
+    "MS Excel",
+    "Cambridge IGCSE",
+    "WASSCE"
+  ],
+  "certifications": [
+    "National Teaching Council (NTC) Professional Teacher Licence",
+    "Cambridge Assessment International Education: Teaching IGCSE Mathematics (online, 2019)",
+    "GES in-service training on the new SHS curriculum (2024)"
+  ],
+  "preferred_roles": [
+    "Mathematics Teacher (Senior High School)",
+    "Senior High School teacher",
+    "International School teacher"
+  ],
+  "languages": [
+    "English",
+    "Fante",
+    "Twi"
+  ],
+  "education": "Post-graduate Certificate in Educational Leadership — University of Education, Winneba (in progress)\nB.Ed. Mathematics, First Class — University of Cape Coast (2017)",
+  "education_history": [
+    {
+      "school": "University of Education, Winneba",
+      "degree": "Post-graduate Certificate",
+      "field": "Educational Leadership",
+      "start_date": "",
+      "end_date": "present",
+      "notes": "in progress"
+    },
+    {
+      "school": "University of Cape Coast",
+      "degree": "B.Ed.",
+      "field": "Mathematics",
+      "start_date": "",
+      "end_date": "2017",
+      "notes": "First Class"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Adisadel-View Senior High School",
+      "title": "Mathematics Teacher",
+      "start_date": "2020-09",
+      "end_date": "present",
+      "summary": "Teach Core Mathematics (SHS 1-3) and Elective Mathematics (SHS 2-3), about 220 students\nWASSCE Core Maths credit pass (A1-C6) rate of 81% in 2024, up from 64% in 2021\nHead of Mathematics Department since 2023: schemes of work, moderation of exams, supervision of 5 teachers\nCoach for National Science and Maths Quiz (NSMQ) team; reached regional semi-finals twice\nForm mistress for SHS 2 class of 45 students"
+    },
+    {
+      "company": "Bright Future International School",
+      "title": "Mathematics Teacher",
+      "start_date": "2018-09",
+      "end_date": "2020-07",
+      "summary": "Taught Cambridge Lower Secondary and IGCSE Mathematics (Grades 7-10)\nUsed GeoGebra and Google Classroom for blended lessons during COVID-19 school closures"
+    },
+    {
+      "company": "Mfantsipim-area JHS",
+      "title": "National Service Teacher",
+      "start_date": "2017",
+      "end_date": "2018",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Ghana"
+  ],
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

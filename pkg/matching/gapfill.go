@@ -3,6 +3,7 @@ package matching
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -22,6 +23,11 @@ type GapFillDeps struct {
 	WeekCount weekMatchCounter
 	Now       func() time.Time
 	NewID     func() string
+	// Titles optional: compares seeker and listing titles for the occupation
+	// gate and fit score. Nil scores by profile similarity alone.
+	Titles TitleSimilarity
+	// Fit optional calibration; nil uses DefaultFitCalibration.
+	Fit *FitCalibration
 }
 
 type dailyCapCounter interface {
@@ -68,7 +74,15 @@ type GapFillInput struct {
 	HardCountries bool
 	// SoftKinds when true skips kind SQL filter even if Kinds is set.
 	SoftKinds bool
+	// Seeker, when known, switches scoring to the seeker fit rules
+	// (fit.go): location, language, seniority and occupation are checked and
+	// the score is the calibrated fit. Embedding must then be the seeker's
+	// profile vector (SeekerProfile.QueryText).
+	Seeker *SeekerProfile
 }
+
+// SeekerRecall is the reverse-KNN depth when seeker fit rules apply.
+const SeekerRecall = 1000
 
 // GapFill reason codes for product empty-states (honest UX).
 const (
@@ -128,6 +142,11 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 	if recall <= 0 {
 		recall = DefaultReverseKNNLimit
 	}
+	if in.Seeker.Known() && recall < SeekerRecall {
+		// Most near neighbours of a CV are on-site somewhere the seeker is
+		// not; the fit rules need a deeper pool to fill a shortlist.
+		recall = SeekerRecall
+	}
 	maxDist := in.MaxDistance
 	if maxDist == 0 {
 		maxDist = DefaultSemanticMaxDistance
@@ -154,38 +173,54 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 	type scored struct {
 		hit OppHit
 		tot float64
+		fit *FitResult
 	}
 	scoredHits := make([]scored, 0, len(hits))
 	rerankIn := make([]RerankItem, 0, len(hits))
-	for _, h := range hits {
-		candSig := CandidateSignal{
-			Embedding:      in.Embedding,
-			Skills:         in.Skills,
-			Countries:      in.Countries,
-			SalaryFloorUSD: in.SalaryFloorUSD,
+	if in.Seeker.Known() {
+		cal := DefaultFitCalibration()
+		if deps.Fit != nil {
+			cal = *deps.Fit
 		}
-		// Cosine comes from pgvector distance (semantic primary signal).
-		oppSig := OpportunitySignal{
-			Embedding:   nil,
-			Skills:      nil,
-			Country:     h.Country,
-			FirstSeenAt: h.FirstSeenAt,
+		floor := max(in.MinScore, cal.ShowFloor)
+		for _, s := range rankForSeeker(ctx, in.Seeker, hits, deps.Titles, cal) {
+			if s.fit.Score < floor {
+				continue
+			}
+			scoredHits = append(scoredHits, scored{hit: s.hit, tot: s.fit.Score, fit: &s.fit})
+			rerankIn = append(rerankIn, RerankItem{ID: s.hit.OpportunityID, Text: s.hit.Text, Score: s.fit.Score})
 		}
-		res := Score(candSig, oppSig, deps.Weights, now())
-		res.Cosine = CosineFromPGDistance(h.Distance)
-		res.Total = deps.Weights.Cosine*res.Cosine +
-			deps.Weights.Skills*res.SkillsOverlap +
-			deps.Weights.Geo*res.GeoMatch +
-			deps.Weights.Salary*res.SalaryFit -
-			deps.Weights.Stale*res.StalePenalty
-		if res.Total < 0 {
-			res.Total = 0
+	} else {
+		for _, h := range hits {
+			candSig := CandidateSignal{
+				Embedding:      in.Embedding,
+				Skills:         in.Skills,
+				Countries:      in.Countries,
+				SalaryFloorUSD: in.SalaryFloorUSD,
+			}
+			// Cosine comes from pgvector distance (semantic primary signal).
+			oppSig := OpportunitySignal{
+				Embedding:   nil,
+				Skills:      nil,
+				Country:     h.Country,
+				FirstSeenAt: h.FirstSeenAt,
+			}
+			res := Score(candSig, oppSig, deps.Weights, now())
+			res.Cosine = CosineFromPGDistance(h.Distance)
+			res.Total = deps.Weights.Cosine*res.Cosine +
+				deps.Weights.Skills*res.SkillsOverlap +
+				deps.Weights.Geo*res.GeoMatch +
+				deps.Weights.Salary*res.SalaryFit -
+				deps.Weights.Stale*res.StalePenalty
+			if res.Total < 0 {
+				res.Total = 0
+			}
+			if res.Total < in.MinScore {
+				continue
+			}
+			scoredHits = append(scoredHits, scored{hit: h, tot: res.Total})
+			rerankIn = append(rerankIn, RerankItem{ID: h.OpportunityID, Text: h.Text, Score: res.Total})
 		}
-		if res.Total < in.MinScore {
-			continue
-		}
-		scoredHits = append(scoredHits, scored{hit: h, tot: res.Total})
-		rerankIn = append(rerankIn, RerankItem{ID: h.OpportunityID, Text: h.Text, Score: res.Total})
 	}
 
 	rerankOut, used, _ := deps.Reranker.Rerank(ctx, in.QueryText, rerankIn)
@@ -281,7 +316,7 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 			RerankScore:   rp,
 			RerankerUsed:  used && rp != nil,
 			LastEventID:   runID,
-			Metadata:      map[string]any{"path": "gap"},
+			Metadata:      matchMetadata(s.fit),
 		})
 	}
 
@@ -350,3 +385,19 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 		WeeklyCap:      in.WeeklyCap,
 	}, nil
 }
+
+// matchMetadata records why a match scored as it did (candidate_matches
+// metadata): the similarity signals and rule outcomes of the seeker fit.
+func matchMetadata(f *FitResult) map[string]any {
+	m := map[string]any{"path": "gap"}
+	if f == nil {
+		return m
+	}
+	m["fit"] = map[string]any{
+		"semantic": round3(f.Semantic), "title": round3(f.Title), "has_title": f.HasTitle,
+		"location": f.Location, "seniority_gap": f.Gap,
+	}
+	return m
+}
+
+func round3(x float64) float64 { return math.Round(x*1000) / 1000 }

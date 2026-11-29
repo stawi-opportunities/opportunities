@@ -1,0 +1,119 @@
+{
+  "name": "Gerhard Marthinus Botha, Pr.CPM",
+  "email": "gerhard.b@example.com",
+  "emails": [
+    "gerhard.b@example.com",
+    "p.ferreira@example.com"
+  ],
+  "phone": "+27 82 000 9935",
+  "phones": [
+    "+27 82 000 9935",
+    "+27 83 000 4408"
+  ],
+  "location": "Centurion, Gauteng, South Africa",
+  "current_title": "Senior Project Manager",
+  "bio": "Professional Construction Project Manager (SACPCMP registered) with 15 years of experience delivering commercial, retail, mining-infrastructure and residential projects from R50m to R900m. I manage the full project lifecycle: tender, programming, procurement, site establishment, cost control, safety, quality and handover. Experienced with JBCC and NEC3/NEC4 contracts and with managing main contractors, subcontractors and professional teams. Seeking a Senior Project Manager or Construction Manager role in Gauteng; also open to project postings in Botswana and Namibia.",
+  "seniority": "senior",
+  "years_experience": 15,
+  "primary_industry": "Construction",
+  "strong_skills": [
+    "Construction project management",
+    "JBCC contracts",
+    "NEC3/NEC4 contracts",
+    "Programming (Primavera P6, MS Project)",
+    "Cost control and claims",
+    "Health and safety management",
+    "Subcontractor management",
+    "Quality management",
+    "Stakeholder and community liaison"
+  ],
+  "working_skills": [
+    "Programme management",
+    "Cash flow management",
+    "Monthly valuations",
+    "Final accounts",
+    "Site establishment",
+    "Tender and procurement",
+    "Professional team management (site agents, QS, engineers, safety officers)",
+    "Construction Regulations 2014 compliance"
+  ],
+  "tools_frameworks": [
+    "MS Project",
+    "Primavera P6",
+    "JBCC",
+    "NEC3",
+    "NEC4",
+    "ECC"
+  ],
+  "certifications": [
+    "Pr.CPM — South African Council for the Project and Construction Management Professions (SACPCMP)",
+    "PMP — Project Management Institute (2016)",
+    "SAMTRAC Safety Management (2014)"
+  ],
+  "preferred_roles": [
+    "Senior Project Manager",
+    "Construction Manager"
+  ],
+  "languages": [
+    "Afrikaans (home language)",
+    "English (fluent)"
+  ],
+  "education": "BSc Honours in Construction Management — University of Pretoria (2011)\nBEng Civil Engineering — University of Pretoria (2007)",
+  "education_history": [
+    {
+      "school": "University of Pretoria",
+      "degree": "BSc",
+      "field": "Construction Management",
+      "start_date": "",
+      "end_date": "2011",
+      "notes": "Honours"
+    },
+    {
+      "school": "University of Pretoria",
+      "degree": "BEng",
+      "field": "Civil Engineering",
+      "start_date": "",
+      "end_date": "2007",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Highveld Construction Group",
+      "title": "Senior Project Manager",
+      "start_date": "2017",
+      "end_date": "present",
+      "summary": "Delivered a R900m regional shopping centre (65,000 m² GLA) on time and 2% under budget\nManaged a R420m mine accommodation and infrastructure project in Limpopo (NEC4 ECC)\nLead project teams of up to 12 (site agents, QS, engineers, safety officers) and 300+ workers on site\nResponsible for programme (MS Project / Primavera P6), cash flow, monthly valuations and claims\nMaintained LTIFR below 0.2 across projects; Construction Regulations 2014 compliance\nClient and professional team liaison; chair weekly site meetings"
+    },
+    {
+      "company": "Bushveld Builders (Pty) Ltd",
+      "title": "Project Manager",
+      "start_date": "2012",
+      "end_date": "2017",
+      "summary": "Residential estates (cluster housing, 300+ units) and light industrial warehouses\nSubcontractor procurement, cost reports and final accounts"
+    },
+    {
+      "company": "Bushveld Builders",
+      "title": "Site Agent / Site Engineer",
+      "start_date": "2009",
+      "end_date": "2012",
+      "summary": "Day-to-day site management, setting out, materials, labour"
+    },
+    {
+      "company": "Pretoria Civils Consulting",
+      "title": "Graduate Engineer",
+      "start_date": "2008",
+      "end_date": "2009",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Gauteng",
+    "Botswana",
+    "Namibia"
+  ],
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

@@ -1,0 +1,113 @@
+{
+  "name": "Joan Kirabo Nabukenya",
+  "email": "joan.n@example.com",
+  "emails": [
+    "joan.n@example.com",
+    "t.akello@example.com"
+  ],
+  "phone": "+256 709 000 156",
+  "phones": [
+    "+256 709 000 156",
+    "+256 772 000 487"
+  ],
+  "location": "Kampala, Uganda",
+  "current_title": "Digital Marketing Intern",
+  "bio": "Recent graduate in Mass Communication with internship experience in social media marketing and public relations. I create content, write copy, take decent photos and I am comfortable with Canva, Meta Business Suite and basic Google Analytics. I am looking for an entry-level role or internship as a marketing assistant, communications assistant, social media executive or PR assistant in Kampala. Hybrid or remote is fine too.",
+  "seniority": "intern",
+  "years_experience": 2,
+  "primary_industry": "Marketing \u0026 Communications",
+  "strong_skills": [
+    "Social media content",
+    "Copywriting",
+    "Press releases",
+    "Public speaking",
+    "Photography / photo library management",
+    "Social media analytics"
+  ],
+  "working_skills": [
+    "Event support / product activations",
+    "Media monitoring and clippings",
+    "Campus radio presenting",
+    "Human-interest story writing",
+    "Blog article writing"
+  ],
+  "tools_frameworks": [
+    "Instagram",
+    "TikTok",
+    "X",
+    "Facebook",
+    "LinkedIn",
+    "Canva",
+    "CapCut",
+    "Adobe Photoshop (basic)",
+    "Meta Business Suite",
+    "Google Analytics (basic)",
+    "TikTok analytics",
+    "UACE-associated school systems"
+  ],
+  "certifications": [
+    "Google Digital Garage: Fundamentals of Digital Marketing (2024)",
+    "HubSpot Social Media Marketing (2025)"
+  ],
+  "preferred_roles": [
+    "Marketing assistant",
+    "Communications assistant",
+    "Social media executive",
+    "PR assistant"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Luganda (native)",
+    "Kiswahili (basic)",
+    "French (basic)"
+  ],
+  "education": "Bachelor of Mass Communication — Uganda Christian University, Mukono (2025) · Second Class Upper · Dissertation: \"Influencer marketing and brand trust among university students in Kampala\"\nUACE — Gayaza High School (2021)",
+  "education_history": [
+    {
+      "school": "Uganda Christian University",
+      "degree": "Bachelor",
+      "field": "Mass Communication",
+      "start_date": "",
+      "end_date": "2025",
+      "notes": "Second Class Upper; Dissertation: \"Influencer marketing and brand trust among university students in Kampala\""
+    },
+    {
+      "school": "Gayaza High School",
+      "degree": "UACE",
+      "field": "",
+      "start_date": "",
+      "end_date": "2021",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Pearl Brands Agency",
+      "title": "Digital Marketing Intern",
+      "start_date": "2025-06",
+      "end_date": "2025-09",
+      "summary": "- Created and scheduled posts for 4 client brands (beverage, salon, real estate, NGO)\n- Wrote captions and short blog articles; one TikTok series reached 180k views\n- Pulled weekly insights from Meta Business Suite and TikTok analytics\n- Assisted at 2 product activation events"
+    },
+    {
+      "company": "Uganda Red Cross Society, Communications Department",
+      "title": "Communications Intern",
+      "start_date": "2024-06",
+      "end_date": "2024-08",
+      "summary": "- Wrote press releases and human-interest stories from field projects\n- Took photos at community events and managed the photo library\n- Monitored media coverage and compiled weekly clippings"
+    },
+    {
+      "company": "UCU Campus FM",
+      "title": "Campus Radio Presenter",
+      "start_date": "2022",
+      "end_date": "2024",
+      "summary": "- Hosted a weekly youth show, interviewed guests, wrote scripts"
+    }
+  ],
+  "preferred_locations": [
+    "Kampala"
+  ],
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

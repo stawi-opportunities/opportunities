@@ -372,6 +372,7 @@ func processCVUpload(ctx context.Context, deps UploadDeps, in cvUploadInput) (*c
 	if hub.ExperienceLevel != "" && pf.ExperienceLevel == "" {
 		pf.ExperienceLevel = hub.ExperienceLevel
 	}
+	pf.MatchQuery = candidatestore.SeekerProfileFromFields(hub).QueryText()
 
 	version := 1
 	placementSummary := ""

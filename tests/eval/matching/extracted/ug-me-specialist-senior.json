@@ -1,0 +1,116 @@
+{
+  "name": "ROSEMARY ATIM ACHIENG",
+  "email": "rosemary.a@example.com",
+  "emails": [
+    "rosemary.a@example.com",
+    "t.lindqvist@example.com"
+  ],
+  "phone": "+256 774 000 830",
+  "phones": [
+    "+256 774 000 830",
+    "+256 772 000 491"
+  ],
+  "location": "Gulu / Kampala, Uganda",
+  "current_title": "MEAL Manager",
+  "bio": "MEAL specialist with 10 years of experience designing and running monitoring and evaluation systems for humanitarian and development programmes in health, refugee response, education and livelihoods. Experienced with UNHCR, USAID, ECHO and Global Fund requirements. Skilled in results frameworks, indicator tracking, survey design, data quality assessment, evaluations and learning agendas. I have led M\u0026E teams of up to 12 staff. Open to roles in Uganda and across East Africa (Kenya, South Sudan, Rwanda, Tanzania) and to remote/home-based consultancies.",
+  "seniority": "manager",
+  "years_experience": 10,
+  "primary_industry": "Humanitarian / Development (MEAL)",
+  "strong_skills": [
+    "M\u0026E system design",
+    "Results frameworks",
+    "PIRS / indicator tracking",
+    "Logframes and theory of change",
+    "Survey design and sampling",
+    "Data quality assessment",
+    "Evaluations / learning agendas",
+    "Team management / M\u0026E team leadership",
+    "Report writing"
+  ],
+  "working_skills": [
+    "Qualitative methods (KIIs, FGDs)",
+    "Learning assessments (EGRA/EGMA)",
+    "Accountability mechanisms",
+    "DHIS2 reporting",
+    "PEPFAR MER indicator reporting"
+  ],
+  "tools_frameworks": [
+    "KoboToolbox",
+    "ODK",
+    "DHIS2",
+    "Power BI",
+    "Stata",
+    "SPSS",
+    "R",
+    "PIRS",
+    "EGRA/EGMA"
+  ],
+  "certifications": [
+    "Impact Evaluation Methods — 3ie online, 2022",
+    "Results-Based Management — UNDP, 2020",
+    "Data analysis with Stata and R"
+  ],
+  "preferred_roles": [
+    "MEAL Specialist",
+    "MEAL Manager"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Acholi/Luo (native)",
+    "Kiswahili (working)",
+    "Luganda (basic)"
+  ],
+  "education": "MSc in Monitoring and Evaluation — Uganda Technology and Management University (UTAMU) (2018)\nBA in Social Sciences (Economics and Sociology) — Gulu University (2013)",
+  "education_history": [
+    {
+      "school": "Uganda Technology and Management University (UTAMU)",
+      "degree": "MSc",
+      "field": "Monitoring and Evaluation",
+      "start_date": "",
+      "end_date": "2018",
+      "notes": ""
+    },
+    {
+      "school": "Gulu University",
+      "degree": "BA",
+      "field": "Social Sciences (Economics and Sociology)",
+      "start_date": "",
+      "end_date": "2013",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Global Relief Alliance",
+      "title": "MEAL Manager — Refugee Response Programme",
+      "start_date": "2021",
+      "end_date": "present",
+      "summary": "Lead MEAL for a USD 18m multi-sector refugee response in West Nile settlements\nManage a team of 2 MEAL officers, 8 assistants and 30+ enumerators\nDesigned the results framework, PIRS and the indicator tracking table for 4 donors\nRun accountability mechanisms (hotline, help desks, feedback analysis) with 2,000+ cases/year\nCommissioned and managed baseline and final evaluations; led 2 real-time reviews\nSet up KoboToolbox and Power BI dashboards for programme managers"
+    },
+    {
+      "company": "Northern Uganda Health Initiative (USAID-funded)",
+      "title": "Senior M\u0026E Officer",
+      "start_date": "2017",
+      "end_date": "2021",
+      "summary": "Data quality assessments in 45 health facilities, DHIS2 reporting\nQuarterly performance reviews and PEPFAR MER indicator reporting"
+    },
+    {
+      "company": "Education for All Uganda",
+      "title": "M\u0026E Officer",
+      "start_date": "2014",
+      "end_date": "2017",
+      "summary": "Learning assessments (EGRA/EGMA) in 120 primary schools"
+    }
+  ],
+  "preferred_locations": [
+    "Uganda",
+    "Kenya",
+    "South Sudan",
+    "Rwanda",
+    "Tanzania"
+  ],
+  "remote_preference": "remote",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

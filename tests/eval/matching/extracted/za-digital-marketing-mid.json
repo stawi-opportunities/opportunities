@@ -1,0 +1,114 @@
+{
+  "name": "Megan Claire Jacobs",
+  "email": "megan.j@example.com",
+  "emails": [
+    "megan.j@example.com"
+  ],
+  "phone": "+27 72 000 8840",
+  "phones": [
+    "+27 72 000 8840"
+  ],
+  "location": "Cape Town, South Africa",
+  "current_title": "Digital Marketing Specialist",
+  "bio": "Performance-minded digital marketer with 5 years in e-commerce and SaaS. I plan and run paid campaigns (Google Ads, Meta, LinkedIn), own SEO and email programmes, and report on ROAS and CAC. Google Ads and HubSpot certified. I'm after a mid to senior Digital Marketing Manager / Performance Marketing role, remote or hybrid in Cape Town.",
+  "seniority": "mid",
+  "years_experience": 6,
+  "primary_industry": "Digital marketing (e-commerce \u0026 SaaS)",
+  "strong_skills": [
+    "Paid search \u0026 social",
+    "SEO",
+    "Email marketing / CRM",
+    "Conversion rate optimisation",
+    "GA4 reporting / Looker Studio",
+    "Budget management",
+    "Paid media budget management"
+  ],
+  "working_skills": [
+    "Social media",
+    "TripAdvisor management",
+    "WordPress updates",
+    "Landing pages",
+    "Webinar campaigns",
+    "LinkedIn lead generation",
+    "A/B testing",
+    "Freelance briefing and management",
+    "SMS automation"
+  ],
+  "tools_frameworks": [
+    "Google Ads",
+    "Meta Ads",
+    "LinkedIn Ads",
+    "GA4",
+    "GTM",
+    "Looker Studio",
+    "Klaviyo",
+    "HubSpot",
+    "Mailchimp",
+    "Shopify",
+    "WordPress",
+    "TripAdvisor"
+  ],
+  "certifications": [
+    "Google Ads Search \u0026 Shopping",
+    "Google Analytics (GA4)",
+    "HubSpot Inbound Marketing",
+    "Meta Blueprint (Media Buying Professional)"
+  ],
+  "preferred_roles": [
+    "Digital Marketing Manager",
+    "Performance Marketing"
+  ],
+  "languages": [
+    "English (first language)",
+    "Afrikaans (fluent)"
+  ],
+  "education": "Certificate in Digital Marketing — Red \u0026 Yellow Creative School of Business (2019)\nBA Media and Communication — University of Cape Town (2018)",
+  "education_history": [
+    {
+      "school": "Red \u0026 Yellow Creative School of Business",
+      "degree": "Certificate",
+      "field": "Digital Marketing",
+      "start_date": "2019",
+      "end_date": "2019",
+      "notes": ""
+    },
+    {
+      "school": "University of Cape Town",
+      "degree": "BA",
+      "field": "Media and Communication",
+      "start_date": "",
+      "end_date": "2018",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Fynbos Commerce",
+      "title": "Digital Marketing Specialist",
+      "start_date": "2022-04",
+      "end_date": "present",
+      "summary": "Manage R1.5m/month paid media budget across Google Search, Shopping, PMax and Meta\nROAS from 3.1 to 4.6 over 18 months; reduced CPA by 27%\nLead SEO strategy: technical fixes, content briefs, link building; organic traffic +85% YoY\nEmail and SMS automation in Klaviyo (welcome, abandoned cart, win-back): 22% of online revenue\nGA4 and Looker Studio dashboards for weekly trading meetings\nBrief and manage freelance designers and copywriters"
+    },
+    {
+      "company": "CloudLedger SaaS",
+      "title": "Digital Marketing Coordinator",
+      "start_date": "2020-02",
+      "end_date": "2022-03",
+      "summary": "LinkedIn and Google lead-gen campaigns for SME accounting software\nHubSpot workflows, landing pages, webinar campaigns\nGrew MQLs 2.4x in 12 months"
+    },
+    {
+      "company": "Atlantic Wine Tours",
+      "title": "Marketing Assistant",
+      "start_date": "2019-01",
+      "end_date": "2020-01",
+      "summary": "Social media, TripAdvisor management, website updates in WordPress"
+    }
+  ],
+  "preferred_locations": [
+    "Cape Town"
+  ],
+  "remote_preference": "remote",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

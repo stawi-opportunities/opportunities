@@ -511,6 +511,10 @@ func main() {
 				if foRef == "" {
 					foRef = eventsv1.SubjectOpportunityFanOut
 				}
+				var fanOutTitles matching.TitleSimilarity
+				if extractor != nil {
+					fanOutTitles = matching.EmbeddingTitleSimilarity{Embedder: extractor}
+				}
 				foConsumer := matchingv1.NewOpportunityFanOutConsumer(matchingv1.OpportunityFanOutConsumerDeps{
 					KNN:             matchKNN,
 					Store:           matchStore,
@@ -525,6 +529,9 @@ func main() {
 					PublicSiteURL:   cfg.PublicSiteURL,
 					DefaultMinScore: cfg.MatchingMinScore,
 					Alerts:          matchAlerts,
+					Facts:           matchKNN,
+					Seekers:         candidatestore.SeekerStore{DB: sqlDBPipe},
+					Titles:          fanOutTitles,
 				})
 				svc.Init(ctx, frame.WithRegisterSubscriber(foRef, foURI, foConsumer))
 				log.WithField("queue", foRef).WithField("uri", redact.URL(foURI)).
@@ -616,8 +623,11 @@ func main() {
 		matchIndexStore = matching.NewIndexStore(sqlDB)
 	}
 	var placementEmbedder placement.Embedder
+	// titleSim compares seeker and listing titles for the occupation gate.
+	var titleSim matching.TitleSimilarity
 	if extractor != nil {
 		placementEmbedder = extractor
+		titleSim = matching.EmbeddingTitleSimilarity{Embedder: extractor}
 	}
 	placementSvc := &placement.Service{
 		Store:        placementStore,
@@ -1074,6 +1084,9 @@ func main() {
 					Templates:       notifyTemplates,
 					ProfileID:       profileIDForCandidate,
 					PublicSiteURL:   cfg.PublicSiteURL,
+					SeekerDB:        sqlDB,
+					SeekerEmbedder:  placementEmbedder,
+					Titles:          titleSim,
 				})))
 		} else {
 			log.WithError(dbErr).Warn("_admin/matches/weekly_digest: sql.DB unwrap failed; route not registered")
@@ -1112,6 +1125,7 @@ func main() {
 			// Rebuild embedding on-demand when match refresh finds no vector
 			// (async embed after CV upload can lag or fail silently).
 			Placement: placementSvc,
+			Titles:    titleSim,
 			FreeTier:  freeGate,
 		}
 		meV1.Mount(mux, extDeps, authMW)

@@ -1,0 +1,121 @@
+{
+  "name": "WASSWA EDWARD SSEKANDI",
+  "email": "edward.s@example.com",
+  "emails": [
+    "edward.s@example.com",
+    "a.rwakatare@example.com"
+  ],
+  "phone": "+256 785 000 912",
+  "phones": [
+    "+256 785 000 912",
+    "+256 772 000 731"
+  ],
+  "location": "Entebbe, Wakiso District, Uganda",
+  "current_title": "Electrical Technician",
+  "bio": "Certified electrician with 7 years of experience in domestic, commercial and light industrial electrical installation and maintenance, plus solar PV installation. Holder of a Class B electrical installation permit from the Electricity Regulatory Authority (ERA). Experienced with wiring, distribution boards, motor control, generators and solar systems. Looking for a maintenance electrician or electrical technician role with a contractor, factory, hotel or solar company in Uganda.",
+  "seniority": "mid",
+  "years_experience": 7,
+  "primary_industry": "Electrical services / energy (maintenance, solar PV)",
+  "strong_skills": [
+    "Electrical installation and maintenance (single and three phase)",
+    "Fault finding with multimeter, insulation tester, clamp meter",
+    "Generators and ATS",
+    "Solar PV design and installation",
+    "Motor starters (DOL, star-delta), basic PLC",
+    "Reading electrical drawings",
+    "Health and safety"
+  ],
+  "working_skills": [
+    "Breakdown maintenance",
+    "Supervising 3 assistant electricians",
+    "Maintenance logs",
+    "Lock-out/tag-out and permit-to-work procedures",
+    "Domestic and commercial wiring (conduit and trunking), DB installation, earthing",
+    "Preparing material lists for site supervisor",
+    "Solar home systems and grid-tied/hybrid systems sizing, mounting, wiring inverters and batteries, commissioning and customer training"
+  ],
+  "tools_frameworks": [
+    "Multimeter",
+    "Insulation tester",
+    "Clamp meter",
+    "Distribution boards (DB)",
+    "Standby generators (up to 500 kVA)",
+    "ATS panels",
+    "Motor starters (DOL, star-delta)",
+    "Basic PLC",
+    "Solar PV systems (5-60 kWp grid-tied/hybrid)",
+    "Inverters",
+    "Batteries",
+    "Conduit and trunking"
+  ],
+  "certifications": [
+    "ERA Electrical Installation Permit — Class B (2020, renewed 2024)",
+    "Solar PV Installation Certificate — Uganda Solar Energy Association (2019)",
+    "Working at Heights and First Aid (2022)"
+  ],
+  "preferred_roles": [
+    "maintenance electrician",
+    "electrical technician"
+  ],
+  "languages": [
+    "Luganda (native)",
+    "English (good)",
+    "Kiswahili (basic)"
+  ],
+  "education": "Diploma in Electrical Engineering — Uganda Technical College, Kyambogo (2016)\nUganda Certificate of Education (UCE) — St. Mary's SS, Entebbe (2012)",
+  "education_history": [
+    {
+      "school": "Uganda Technical College, Kyambogo",
+      "degree": "Diploma",
+      "field": "Electrical Engineering",
+      "start_date": "",
+      "end_date": "2016",
+      "notes": ""
+    },
+    {
+      "school": "St. Mary's SS, Entebbe",
+      "degree": "Uganda Certificate of Education (UCE)",
+      "field": "",
+      "start_date": "",
+      "end_date": "2012",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Lakeview Maintenance Services",
+      "title": "Electrical Technician",
+      "start_date": "2021",
+      "end_date": "present",
+      "summary": "Planned and breakdown maintenance at hotels, an airport cargo warehouse and office blocks\nMaintain distribution boards, standby generators (up to 500 kVA) and ATS panels\nFault finding on lighting, power and motor circuits; install and test new circuits\nSupervise 3 assistant electricians and keep maintenance logs\nFollow lock-out/tag-out and permit-to-work procedures"
+    },
+    {
+      "company": "SunBright Energy Uganda",
+      "title": "Solar PV Installer",
+      "start_date": "2019",
+      "end_date": "2021",
+      "summary": "Installed over 300 solar home systems and 25 commercial grid-tied/hybrid systems (5-60 kWp)\nSizing, mounting, wiring inverters and batteries, commissioning and customer training"
+    },
+    {
+      "company": "Ssebuliba \u0026 Sons Electrical Contractors",
+      "title": "Electrician",
+      "start_date": "2017",
+      "end_date": "2019",
+      "summary": "Domestic and commercial wiring (conduit and trunking), DB installation, earthing\nRead drawings and prepared material lists for site supervisor"
+    },
+    {
+      "company": "Kampala Industrial Estate",
+      "title": "Apprentice Electrician",
+      "start_date": "2016",
+      "end_date": "2017",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Uganda"
+  ],
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}
