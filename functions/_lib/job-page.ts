@@ -5,7 +5,7 @@
 // ui/app/src/components/OpportunityDetail.tsx renders for a job, so the React
 // island takes over without moving anything (no layout shift).
 
-import { primaryDate, resolveDeadlineIso } from '../../ui/app/src/utils/deadline';
+import { primaryDate, resolveDeadlineIso, urgencyForDeadline } from '../../ui/app/src/utils/deadline';
 import {
   employmentTypeLabel,
   schemaOrgEmploymentType,
@@ -126,10 +126,29 @@ export function sourceDeadline(snap: JobSnapshot): string | null {
   });
 }
 
-/** Closed: the source deadline has passed. */
+/**
+ * Closed: the source deadline's day has passed. Day-granular, like the
+ * client's urgencyForDeadline (a listing is open all of its deadline day),
+ * so server status and the page's own "expired" banner agree.
+ */
 export function isExpired(snap: JobSnapshot, now: number): boolean {
-  const dl = sourceDeadline(snap);
-  return !!dl && Date.parse(dl) <= now;
+  return urgencyForDeadline(sourceDeadline(snap), now) === 'expired';
+}
+
+/**
+ * ISO 8601 for JSON-LD. Date-only values and midnight-UTC timestamps (how the
+ * API stores date-only source deadlines) mean "through that day", so they end
+ * at 23:59:59Z.
+ */
+export function isoInstant(value: string, endOfDay = false): string | null {
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return null;
+  const d = new Date(ms);
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) || d.toISOString().endsWith('T00:00:00.000Z');
+  if (endOfDay && dateOnly) {
+    d.setUTCHours(23, 59, 59, 0);
+  }
+  return d.toISOString().replace('.000Z', 'Z');
 }
 
 function countryName(code: string): string {
@@ -256,8 +275,11 @@ export function buildJobPosting(
 ): Record<string, unknown> | null {
   const title = cleanTitle(snap);
   const company = cleanCompany(snap);
-  const posted = snap.posted_at && !Number.isNaN(Date.parse(snap.posted_at)) ? snap.posted_at : null;
+  const posted = snap.posted_at ? isoInstant(snap.posted_at) : null;
   if (!title || !company || !posted || !opts.descriptionHtml.trim()) return null;
+  const { city, region, country, countryName: cName } = locationParts(snap);
+  // Google requires jobLocation unless the job is fully remote.
+  if (!city && !region && !country && !snap.remote) return null;
 
   const ld: Record<string, unknown> = {
     '@context': 'https://schema.org',
@@ -272,8 +294,9 @@ export function buildJobPosting(
   };
 
   const dl = sourceDeadline(snap);
-  if (dl && Date.parse(dl) > opts.now && Date.parse(dl) > Date.parse(posted)) {
-    ld.validThrough = dl;
+  const through = dl ? isoInstant(dl, true) : null;
+  if (through && !isExpired(snap, opts.now) && Date.parse(through) > Date.parse(posted)) {
+    ld.validThrough = through;
   }
 
   const emp = schemaOrgEmploymentType(attr(snap, 'employment_type'));
@@ -284,7 +307,6 @@ export function buildJobPosting(
     (ld.hiringOrganization as Record<string, unknown>).logo = logo;
   }
 
-  const { city, region, country } = locationParts(snap);
   if (city || region || country) {
     const address: Record<string, unknown> = { '@type': 'PostalAddress' };
     if (city) address.addressLocality = city;
@@ -294,7 +316,7 @@ export function buildJobPosting(
   }
   if (snap.remote) {
     ld.jobLocationType = 'TELECOMMUTE';
-    if (country) ld.applicantLocationRequirements = { '@type': 'Country', name: country };
+    if (country) ld.applicantLocationRequirements = { '@type': 'Country', name: cName ?? country };
   }
 
   const min = Number(snap.amount_min) || 0;

@@ -146,3 +146,23 @@ describe('sanitizeDescription: keeps real content', () => {
     expect(await sanitizeDescription(undefined)).toBe('');
   });
 });
+
+describe('sanitizeDescription: linear time on hostile input', () => {
+  // A tag that never closes used to send the tokenizer regex into
+  // exponential backtracking (a Worker CPU-limit 1102 for that listing).
+  const cases: [string, string][] = [
+    ['long attribute run then a quote', '<a ' + 'a'.repeat(5000) + '"'],
+    ['truncated unquoted href', '<p>x</p><a href=https://example.com/' + 'very/long/'.repeat(2000)],
+    ['many attributes, no close', '<p ' + 'a=b '.repeat(5000)],
+    ['tag name run', '<' + 'a'.repeat(20000)],
+    ['nested lt', '<'.repeat(20000)],
+  ];
+  for (const [name, input] of cases) {
+    it(`${name} finishes fast and stays inert`, async () => {
+      const t0 = performance.now();
+      const out = await sanitizeDescription(input);
+      expect(performance.now() - t0).toBeLessThan(200);
+      expect(unsafeIn(out)).toEqual([]);
+    });
+  }
+});

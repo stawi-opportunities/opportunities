@@ -34,21 +34,76 @@ const DROP_WITH_CONTENT = new Set([
 
 const SAFE_SCHEME = /^(https?:|mailto:)/i;
 
+type Attr = { name: string; value: string };
 type Tok =
   | { t: 'text'; v: string }
-  | { t: 'open'; name: string; attrs: string; selfClose: boolean }
+  | { t: 'open'; name: string; attrs: Attr[]; selfClose: boolean }
   | { t: 'close'; name: string };
 
-const TAG = /<(\/?)([a-zA-Z][^\s/>\0]*)((?:\s*[^\s"'>/=\0][^\s"'>/=\0]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?|\s*\/(?!>))*)\s*(\/?)>/y;
+const isSpace = (c: string) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+const isAlpha = (c: string) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+
+/**
+ * Scan one tag starting at src[i] === '<'. Hand-written and linear: every
+ * character is looked at once (no regex backtracking on hostile input).
+ * Returns the token and the index after '>', 'text' when '<' does not start
+ * a tag, or 'eof' when the tag runs to the end of input (browsers drop an
+ * unterminated tag, and so do we, together with everything after it).
+ */
+function scanTag(src: string, i: number): { tok: Tok; next: number } | 'text' | 'eof' {
+  let j = i + 1;
+  const closing = src[j] === '/';
+  if (closing) j++;
+  if (j >= src.length) return 'eof';
+  if (!isAlpha(src[j]!)) return 'text';
+  const nameStart = j;
+  while (j < src.length && !isSpace(src[j]!) && src[j] !== '/' && src[j] !== '>') j++;
+  const name = src.slice(nameStart, j).toLowerCase();
+  const attrs: Attr[] = [];
+  let selfClose = false;
+  for (;;) {
+    while (j < src.length && (isSpace(src[j]!) || src[j] === '/')) {
+      selfClose = src[j] === '/';
+      j++;
+    }
+    if (j >= src.length) return 'eof';
+    if (src[j] === '>') {
+      j++;
+      break;
+    }
+    selfClose = false;
+    const aStart = j;
+    while (j < src.length && !isSpace(src[j]!) && src[j] !== '/' && src[j] !== '>' && src[j] !== '=') j++;
+    const aName = src.slice(aStart, j).toLowerCase();
+    while (j < src.length && isSpace(src[j]!)) j++;
+    let value = '';
+    if (src[j] === '=') {
+      j++;
+      while (j < src.length && isSpace(src[j]!)) j++;
+      const q = src[j];
+      if (q === '"' || q === "'") {
+        const close = src.indexOf(q, j + 1);
+        if (close < 0) return 'eof';
+        value = src.slice(j + 1, close);
+        j = close + 1;
+      } else {
+        const vStart = j;
+        while (j < src.length && !isSpace(src[j]!) && src[j] !== '>') j++;
+        value = src.slice(vStart, j);
+      }
+    }
+    if (aName) attrs.push({ name: aName, value });
+  }
+  return {
+    tok: closing ? { t: 'close', name } : { t: 'open', name, attrs, selfClose },
+    next: j,
+  };
+}
 
 /** Split into text / start tag / end tag; comments, doctypes, CDATA and PIs vanish. */
 function* tokens(src: string): Generator<Tok> {
   let i = 0;
   let text = '';
-  const flush = function* () {
-    if (text) yield { t: 'text', v: text } as Tok;
-    text = '';
-  };
   while (i < src.length) {
     const lt = src.indexOf('<', i);
     if (lt < 0) {
@@ -72,33 +127,28 @@ function* tokens(src: string): Generator<Tok> {
       i = end < 0 ? src.length : end + 1;
       continue;
     }
-    TAG.lastIndex = i;
-    const m = TAG.exec(src);
-    if (!m) {
+    const r = scanTag(src, i);
+    if (r === 'eof') break;
+    if (r === 'text') {
       text += '<';
       i += 1;
       continue;
     }
-    yield* flush();
-    const name = m[2]!.toLowerCase();
-    if (m[1]) yield { t: 'close', name };
-    else yield { t: 'open', name, attrs: m[3] ?? '', selfClose: m[4] === '/' };
-    i = TAG.lastIndex;
+    if (text) yield { t: 'text', v: text };
+    text = '';
+    yield r.tok;
+    i = r.next;
   }
-  yield* flush();
+  if (text) yield { t: 'text', v: text };
 }
 
-const ATTR = /([^\s"'>/=\0]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-
-function hrefOf(attrs: string): string | null {
-  for (const m of attrs.matchAll(ATTR)) {
-    if (m[1]!.toLowerCase() !== 'href') continue;
-    const raw = decodeEntities(m[2] ?? m[3] ?? m[4] ?? '');
-    // Browsers ignore ASCII whitespace/control chars inside the scheme.
-    const probe = raw.replace(/[\u0000- \u007f-\u009f]/g, '');
-    return SAFE_SCHEME.test(probe) ? raw.trim() : null;
-  }
-  return null;
+function hrefOf(attrs: Attr[]): string | null {
+  const a = attrs.find((x) => x.name === 'href');
+  if (!a) return null;
+  const raw = decodeEntities(a.value);
+  // Browsers ignore ASCII whitespace/control chars inside the scheme.
+  const probe = raw.replace(/[\u0000-\u0020\u007f-\u009f]/g, '');
+  return SAFE_SCHEME.test(probe) ? raw.trim() : null;
 }
 
 /** Plain-text bodies (legacy rows) become paragraphs with line breaks. */

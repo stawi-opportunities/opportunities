@@ -36,7 +36,7 @@ const CACHE_GONE = 'public, max-age=300, s-maxage=600';
 
 // Head tags the shell carries that the job page replaces.
 const SHELL_HEAD =
-  'title, meta[name="description"], meta[name="robots"], meta[property^="og:"], meta[name^="twitter:"], link[rel="canonical"]';
+  'head > title, head > meta[name="description"], head > meta[name="robots"], head > meta[property^="og:"], head > meta[name^="twitter:"], head > link[rel="canonical"]';
 
 /** Detail shell path and mount id per type (layouts/<shell>/single.html). */
 const SHELLS: Record<ListingKind, { path: string; mount: string }> = {
@@ -146,7 +146,7 @@ async function finish(ctx: Ctx, key: Request, res: Response, url: URL): Promise<
 async function notFound(ctx: Ctx, url: URL, _kind: ListingKind, status = 404): Promise<Response> {
   const page = await ctx.env.ASSETS.fetch(new Request(new URL('/404.html', url), { method: 'GET' }));
   const body = new HTMLRewriter()
-    .on('meta[name="robots"], link[rel="canonical"]', { element: (el) => void el.remove() })
+    .on('head > meta[name="robots"], head > link[rel="canonical"]', { element: (el) => void el.remove() })
     .on('head', {
       element: (el) => void el.append('<meta name="robots" content="noindex">', { html: true }),
     })

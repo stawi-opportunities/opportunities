@@ -53,7 +53,7 @@ describe('buildJobPosting', () => {
       title: 'Data Analyst',
       description: '<p>Analyse data.</p>',
       datePosted: '2026-11-27T00:00:00Z',
-      validThrough: '2026-12-27T00:00:00Z',
+      validThrough: '2026-12-27T23:59:59Z',
       url: URL_,
       identifier: { '@type': 'PropertyValue', name: 'Stawi Jobs', value: 'canon-1' },
       hiringOrganization: { '@type': 'Organization', name: 'Safaricom' },
@@ -76,6 +76,19 @@ describe('buildJobPosting', () => {
     expect(ld(snap({ deadline: '2026-11-01T00:00:00Z' }))).not.toHaveProperty('validThrough');
   });
 
+  it('normalises dates to ISO 8601; date-only deadlines run to the end of that day', () => {
+    const out = ld(snap({ posted_at: 'Nov 27, 2026 10:00 GMT', deadline: '2026-12-27' }))!;
+    expect(out.datePosted).toBe('2026-11-27T10:00:00Z');
+    expect(out.validThrough).toBe('2026-12-27T23:59:59Z');
+    const timed = ld(snap({ deadline: '2026-12-27T15:30:00Z' }))!;
+    expect(timed.validThrough).toBe('2026-12-27T15:30:00Z');
+  });
+
+  it('has no JobPosting without a location unless the job is remote', () => {
+    expect(ld(snap({ anchor_location: {} }))).toBeNull();
+    expect(ld(snap({ anchor_location: {}, remote: true }))!.jobLocationType).toBe('TELECOMMUTE');
+  });
+
   it('omits employmentType values schema.org does not define', () => {
     expect(ld(snap({ attributes: { employment_type: 'seasonal' } }))).not.toHaveProperty('employmentType');
   });
@@ -83,7 +96,7 @@ describe('buildJobPosting', () => {
   it('remote jobs are TELECOMMUTE with an applicant country', () => {
     const out = ld(snap({ remote: true }))!;
     expect(out.jobLocationType).toBe('TELECOMMUTE');
-    expect(out.applicantLocationRequirements).toEqual({ '@type': 'Country', name: 'KE' });
+    expect(out.applicantLocationRequirements).toEqual({ '@type': 'Country', name: 'Kenya' });
   });
 
   it('baseSalary only with an amount and an ISO currency, unit from salary_period', () => {
@@ -145,8 +158,12 @@ describe('article and status inputs', () => {
     expect(locationParts(snap())).toEqual({ city: 'Nairobi', region: undefined, country: 'KE', countryName: 'Kenya' });
   });
 
-  it('isExpired only for a past source deadline', () => {
+  it('isExpired only for a past source deadline day (open all of its last day)', () => {
     expect(isExpired(snap(), NOW)).toBe(false);
+    // NOW is 2026-11-29T09:00Z: a deadline of that day (date-only or midnight) is still open.
+    expect(isExpired(snap({ deadline: '2026-11-29' }), NOW)).toBe(false);
+    expect(isExpired(snap({ deadline: '2026-11-29T00:00:00Z' }), NOW)).toBe(false);
+    expect(isExpired(snap({ deadline: '2026-11-28T23:00:00Z' }), NOW)).toBe(true);
     expect(isExpired(snap({ deadline: '2026-11-01T00:00:00Z' }), NOW)).toBe(true);
     expect(isExpired(snap({ deadline: undefined }), NOW)).toBe(false);
   });
