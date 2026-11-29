@@ -27,8 +27,7 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		if src == nil {
-			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		if !servePublicly(w, src) {
 			return
 		}
 

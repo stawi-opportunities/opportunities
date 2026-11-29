@@ -208,13 +208,7 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		// A hidden, closed or expired listing is gone for the public: 404 it
-		// like an unknown slug, so the job page can answer with a real 404.
-		// include_closed=1 still resolves it (with "live": false) for
-		// surfaces that show a member's own history, such as saved jobs.
-		includeClosed := req.URL.Query().Get("include_closed") == "1"
-		if j == nil || (!j.Live && !includeClosed) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		if !servePublicly(w, j) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -234,8 +228,8 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 		// (new rows stored as HTML; legacy markdown/plain converted at read).
 		descHTML := publish.DescriptionHTML(j.Description)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"schema_version": 1, "live": j.Live,
-			"id": j.CanonicalID, "slug": j.Slug, "kind": j.Kind,
+			"schema_version": 1,
+			"id":             j.CanonicalID, "slug": j.Slug, "kind": j.Kind,
 			"title": j.Title, "description": descHTML,
 			// Public flag only — how_to_apply body is on GET /me/opportunities/{id}/apply.
 			"has_how_to_apply": j.HasHowToApply,
@@ -247,6 +241,26 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			"attributes": attrs,
 		})
 	}
+}
+
+// servePublicly answers for a listing the public may not see and reports
+// whether the caller may go on serving it. Only a live listing is served. A
+// hidden one (moderation, flags, reconcile) answers exactly like an unknown
+// slug, so its existence is never revealed; an expired or closed one is 410
+// Gone, so the job page can tell search engines it is permanently gone.
+// Neither body carries the listing, and no parameter widens this: a
+// member's own saved or applied listings come from the authenticated /me
+// feed.
+func servePublicly(w http.ResponseWriter, j *job) bool {
+	switch {
+	case j == nil || j.Visibility == visibilityHidden:
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return false
+	case j.Visibility != visibilityLive:
+		writeJSON(w, http.StatusGone, map[string]string{"error": "gone"})
+		return false
+	}
+	return true
 }
 
 func topHandler(jm JobsBackend) http.HandlerFunc {

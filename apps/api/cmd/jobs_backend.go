@@ -58,9 +58,10 @@ type job struct {
 	ApplyURL          string         `json:"apply_url"`
 	Attributes        map[string]any `json:"attributes,omitempty"`
 	SourceID          uint64         `json:"source_id,omitempty"`
-	// Live is true while the listing is publicly served: not hidden,
-	// active, and its deadline (if any) not yet passed.
-	Live bool `json:"-"`
+	// Visibility is the listing's public state: visibilityLive (served),
+	// visibilityHidden (moderation, flags, reconcile: never acknowledged
+	// publicly) or visibilityClosed (inactive or past its deadline).
+	Visibility string `json:"-"`
 }
 
 // JobsBackend is the read API every public endpoint uses.
@@ -170,7 +171,7 @@ func defaultSince() time.Time {
 }
 
 // activePred returns the universal predicate that keeps live rows. The
-// live column of selectColumns spells the same predicate.
+// visibility column of selectColumns is 'live' for exactly these rows.
 func activePred() string {
 	return `hidden = false
 	  AND status = 'active'
@@ -206,7 +207,7 @@ func scanJob(rows *sql.Rows) (job, error) {
 		&remote, &apply,
 		&postedAt, &deadline,
 		&currency, &amountMin, &amountMax,
-		&quality, &attrsRaw, &categoryRaw, &j.Live,
+		&quality, &attrsRaw, &categoryRaw, &j.Visibility,
 	); err != nil {
 		return j, err
 	}
@@ -274,6 +275,13 @@ func scanJob(rows *sql.Rows) (job, error) {
 	return j, nil
 }
 
+// Public visibility states of a listing (job.Visibility).
+const (
+	visibilityLive   = "live"
+	visibilityHidden = "hidden"
+	visibilityClosed = "closed"
+)
+
 const selectColumns = `canonical_id, slug, kind,
 	title, description,
 	(how_to_apply IS NOT NULL AND btrim(how_to_apply) <> '') AS has_how_to_apply,
@@ -283,7 +291,9 @@ const selectColumns = `canonical_id, slug, kind,
 	posted_at, deadline,
 	currency, amount_min, amount_max,
 	quality_score, attributes, NULL::text AS categories_placeholder,
-	(hidden = false AND status = 'active' AND (deadline IS NULL OR deadline > now())) AS live`
+	CASE WHEN hidden THEN 'hidden'
+	     WHEN status <> 'active' OR (deadline IS NOT NULL AND deadline <= now()) THEN 'closed'
+	     ELSE 'live' END AS visibility`
 
 // GetBySlug fetches one row by opportunities.slug. Postgres-side this
 // is a unique-index hit, so latency is ~0.5ms. Also accepts canonical_id
@@ -708,7 +718,7 @@ func scanJobMaybeBM25(rows *sql.Rows, hasScore bool) (job, error) {
 		&remote, &apply,
 		&postedAt, &deadline,
 		&currency, &amountMin, &amountMax,
-		&quality, &attrsRaw, &categoryRaw, &j.Live,
+		&quality, &attrsRaw, &categoryRaw, &j.Visibility,
 		&score,
 	); err != nil {
 		return j, err
