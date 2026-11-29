@@ -69,23 +69,32 @@ type SeedEntry struct {
 	ListingPath string `json:"listing_path,omitempty"`
 }
 
-// LoadAndUpsert walks seedsDir recursively, reads every .json file, unmarshals
-// the entries into []SeedEntry, and upserts each one as a domain.Source.
-// It returns the total number of entries processed (not unique inserts).
+// Report counts what a seed load did.
+type Report struct {
+	// Entries is the number of seed entries read and validated.
+	Entries int
+	// Inserted is the number of sources that did not exist yet.
+	Inserted int
+}
+
+// LoadAndInsert walks seedsDir recursively, reads every .json file, unmarshals
+// the entries into []SeedEntry, and inserts each one as a domain.Source unless
+// a source with the same (type, base_url) already exists. Existing sources are
+// never changed, so operator edits survive every reload. It runs in the
+// crawler's setup Job, not at service start.
 //
 // reg may be nil — when nil, kind validation is skipped (useful for tests
 // that don't load the opportunity registry). In production reg should
-// always be non-nil so seeds with unknown kinds are caught at boot.
-//
-// recipes may be nil; when non-nil, stock recipes named in the seed (or
-// matched by base_url host) are activated onto the source.
-func LoadAndUpsert(ctx context.Context, seedsDir string, repo *repository.SourceRepository, reg *opportunity.Registry) (int, error) {
-	return LoadAndUpsertWithRecipes(ctx, seedsDir, repo, reg, nil)
+// always be non-nil so seeds with unknown kinds fail the setup Job.
+func LoadAndInsert(ctx context.Context, seedsDir string, repo *repository.SourceRepository, reg *opportunity.Registry) (Report, error) {
+	return LoadAndInsertWithRecipes(ctx, seedsDir, repo, reg, nil)
 }
 
-// LoadAndUpsertWithRecipes is LoadAndUpsert plus optional stock-recipe attach.
-func LoadAndUpsertWithRecipes(ctx context.Context, seedsDir string, repo *repository.SourceRepository, reg *opportunity.Registry, recipes *repository.RecipeRepository) (int, error) {
-	total := 0
+// LoadAndInsertWithRecipes is LoadAndInsert plus stock-recipe attach: when
+// recipes is non-nil, a source that has never had a recipe gets the stock
+// recipe the seed names (or that matches its base_url host).
+func LoadAndInsertWithRecipes(ctx context.Context, seedsDir string, repo *repository.SourceRepository, reg *opportunity.Registry, recipes *repository.RecipeRepository) (Report, error) {
+	var rep Report
 
 	err := filepath.WalkDir(seedsDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -172,48 +181,57 @@ func LoadAndUpsertWithRecipes(ctx context.Context, seedsDir string, repo *reposi
 				ListingPath:              e.ListingPath,
 			}
 
-			if err := repo.Upsert(ctx, src); err != nil {
-				return fmt.Errorf("upsert %s entry %d (%s %s): %w",
-					path, i, e.SourceType, e.BaseURL, err)
+			inserted, err := repo.InsertIfAbsent(ctx, src)
+			if err != nil {
+				return fmt.Errorf("%s entry %d: %w", path, i, err)
 			}
-			if recipes != nil {
-				if err := attachSeedRecipe(ctx, recipes, repo, src, e.Recipe); err != nil {
+			rep.Entries++
+			row := src
+			if inserted {
+				rep.Inserted++
+			} else if row, err = repo.GetByTypeAndURL(ctx, src.Type, src.BaseURL); err != nil {
+				return fmt.Errorf("%s entry %d: %w", path, i, err)
+			}
+			if recipes != nil && row != nil {
+				if err := attachSeedRecipe(ctx, recipes, row, e.Recipe); err != nil {
 					return fmt.Errorf("%s entry %d recipe: %w", path, i, err)
 				}
 			}
-			total++
 		}
 		return nil
 	})
 
 	if err != nil {
-		return total, err
+		return rep, err
 	}
-	return total, nil
+	return rep, nil
 }
 
-// attachSeedRecipe installs a stock recipe when the source has none yet.
-// Recipe name comes from the seed field, then host lookup.
-func attachSeedRecipe(ctx context.Context, recipes *repository.RecipeRepository, sources *repository.SourceRepository, seed *domain.Source, recipeName string) error {
-	// Resolve the row id after upsert (unique on type+base_url).
-	row, err := sources.GetByTypeAndURL(ctx, seed.Type, seed.BaseURL)
-	if err != nil {
-		return err
-	}
-	if row == nil {
-		return nil
-	}
+// attachSeedRecipe installs a stock recipe on a source that has never had a
+// recipe: no active recipe and no recipe history. A source with either keeps
+// what it has, so an operator who set, replaced or removed a recipe is not
+// overridden. A retried setup Job still attaches a recipe the previous
+// attempt failed to write. Recipe name comes from the seed field, then host
+// lookup.
+func attachSeedRecipe(ctx context.Context, recipes *repository.RecipeRepository, row *domain.Source, recipeName string) error {
 	active, err := recipes.Active(ctx, row.ID)
 	if err != nil {
-		return err
+		return fmt.Errorf("active recipe: %w", err)
 	}
 	if active != nil {
+		return nil
+	}
+	history, err := recipes.History(ctx, row.ID)
+	if err != nil {
+		return fmt.Errorf("recipe history: %w", err)
+	}
+	if len(history) > 0 {
 		return nil
 	}
 	name := strings.TrimSpace(recipeName)
 	var rec = stock.Get(name)
 	if rec == nil {
-		name, rec = stock.LookupByBaseURL(seed.BaseURL)
+		name, rec = stock.LookupByBaseURL(row.BaseURL)
 	}
 	if rec == nil {
 		return nil

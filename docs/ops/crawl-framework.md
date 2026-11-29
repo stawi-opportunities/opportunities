@@ -61,7 +61,7 @@ Never invent apply URLs from the board homepage. Never emit title-empty URL stub
 
 ## Seeds
 
-`seeds/**/*.json` load at crawler boot into `sources`. `source_type` must be an engine (`api`, `schema_org`, `sitemap`, `generic_html`, `workday`, `smartrecruiters_api`). Optional `"recipe": "remoteok"` installs a stock recipe after upsert.
+`seeds/**/*.json` load in the crawler setup Job (`bootstrap` step) into `sources`, insert-only: a seed whose `(source_type, base_url)` already exists (deleted rows included) changes nothing, so operator edits survive every release. Change an existing source through the admin API, not its seed. `source_type` must be an engine (`api`, `schema_org`, `sitemap`, `generic_html`, `workday`, `smartrecruiters_api`). Optional `"recipe": "remoteok"` installs a stock recipe on a source that has never had a recipe.
 
 ## Admin
 

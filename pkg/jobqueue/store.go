@@ -289,12 +289,19 @@ const staleRegionSQL = `(EXCLUDED.region IS NULL AND EXCLUDED.country IS NOT NUL
 // never ack on crawl before product commit. Product upserts are idempotent so
 // redelivery after a failed crawl ack is safe.
 func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, error) {
+	res, err := s.CompleteIngest(ctx, item, c)
+	return res.CanonicalID, err
+}
+
+// CompleteIngest is Complete that also reports whether the stored embedding
+// is still current for this observation (CompleteResult.EmbeddingCurrent).
+func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (CompleteResult, error) {
 	if c.CandidateID == "" || c.HardKey == "" || c.Kind == "" || c.Title == "" || c.ApplyURL == "" {
-		return "", errors.New("jobqueue: canonical record misses required fields")
+		return CompleteResult{}, errors.New("jobqueue: canonical record misses required fields")
 	}
 	attrs, err := json.Marshal(c.Attributes)
 	if err != nil {
-		return "", fmt.Errorf("marshal attributes: %w", err)
+		return CompleteResult{}, fmt.Errorf("marshal attributes: %w", err)
 	}
 	if c.SeenAt.IsZero() {
 		c.SeenAt = time.Now().UTC()
@@ -305,7 +312,7 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 		delete(c.Attributes, "how_to_apply")
 		attrs, err = json.Marshal(c.Attributes)
 		if err != nil {
-			return "", fmt.Errorf("marshal attributes: %w", err)
+			return CompleteResult{}, fmt.Errorf("marshal attributes: %w", err)
 		}
 	}
 
@@ -315,6 +322,7 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 	// its peeled description, and a source edit is queued for a re-peel.
 	contentHash, _ := c.Attributes["content_hash"].(string)
 	var canonicalID string
+	var embedCurrent bool
 	productWrite := func(tx *gorm.DB) error {
 		if err := tx.Raw(`INSERT INTO opportunity_identities (hard_key, canonical_id) VALUES (?, ?)
 			ON CONFLICT (hard_key) DO UPDATE SET hard_key=EXCLUDED.hard_key
@@ -325,6 +333,11 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 		if err != nil {
 			return err
 		}
+		ePrior, err := loadEmbedPrior(tx, canonicalID, c.SourceID, c.ExternalID)
+		if err != nil {
+			return err
+		}
+		embedCurrent = ePrior.current(contentHash)
 		plan, override := planPeel(s.unpeeledMode(), prior, c.Description, c.HowToApply, contentHash)
 		description, rowAttrs := c.Description, attrs
 		if override {
@@ -422,12 +435,12 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 
 	if s.dualDB() {
 		if err := s.product()(ctx, false).WithContext(ctx).Transaction(productWrite); err != nil {
-			return "", err
+			return CompleteResult{}, err
 		}
 		if err := s.db(ctx, false).WithContext(ctx).Transaction(ackCrawl); err != nil {
-			return canonicalID, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
+			return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Committed: true}, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
 		}
-		return canonicalID, nil
+		return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Committed: true}, nil
 	}
 
 	err = s.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -436,7 +449,10 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 		}
 		return ackCrawl(tx)
 	})
-	return canonicalID, err
+	if err != nil {
+		return CompleteResult{CanonicalID: canonicalID}, err
+	}
+	return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Committed: true}, nil
 }
 
 // ReconcileSource marks listings not observed in a completed full crawl as

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
@@ -22,42 +23,20 @@ func NewSourceRepository(db func(ctx context.Context, readOnly bool) *gorm.DB) *
 	return &SourceRepository{db: db}
 }
 
-// Upsert inserts a new source, or refreshes seed metadata when
-// (type, base_url) already exists.
-//
-// On conflict, status / health_score / next_crawl_at / last_seen_at are
-// preserved so operator pauses and crawl schedules survive pod restarts.
-// Exception: when the seed explicitly sets Status=paused (or pending),
-// that intentional seed policy is applied — hostile boards stay off.
-func (r *SourceRepository) Upsert(ctx context.Context, s *domain.Source) error {
-	existing, err := r.GetByTypeAndURL(ctx, s.Type, s.BaseURL)
-	if err != nil {
-		return err
+// InsertIfAbsent inserts a source unless one with the same (type, base_url)
+// already exists, soft-deleted rows included. An existing row is never
+// changed: operator edits (name, kinds, priority, interval, status, a
+// deletion) survive seed reloads and source re-discovery. It reports whether
+// the row was inserted.
+func (r *SourceRepository) InsertIfAbsent(ctx context.Context, s *domain.Source) (bool, error) {
+	res := r.db(ctx, false).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "type"}, {Name: "base_url"}},
+		DoNothing: true,
+	}).Create(s)
+	if res.Error != nil {
+		return false, fmt.Errorf("insert source %s %s: %w", s.Type, s.BaseURL, res.Error)
 	}
-	if existing == nil {
-		return r.db(ctx, false).Create(s).Error
-	}
-	// Existing row: metadata only. Preserve operator/crawler state.
-	fields := map[string]any{
-		"name":                        s.Name,
-		"country":                     s.Country,
-		"language":                    s.Language,
-		"priority":                    s.Priority,
-		"crawl_interval_sec":          s.CrawlIntervalSec,
-		"kinds":                       s.Kinds,
-		"required_attributes_by_kind": s.RequiredAttributesByKind,
-		"auto_approve":                s.AutoApprove,
-		"listing_path":                s.ListingPath,
-		"updated_at":                  time.Now().UTC(),
-	}
-	// Seed-declared pause/pending is authoritative (hostile boards, etc.).
-	// Never force status back to active from seeds.
-	// An operator stop always wins over seed state.
-	if (s.Status == domain.SourcePaused || s.Status == domain.SourcePending) &&
-		existing.Status != domain.SourceDisabled {
-		fields["status"] = s.Status
-	}
-	return r.updateColumns(ctx, existing.ID, fields)
+	return res.RowsAffected == 1, nil
 }
 
 // Create inserts a new source row. Unlike Upsert this returns an error on
@@ -381,13 +360,6 @@ func (r *SourceRepository) ListHealthReport(ctx context.Context) ([]domain.Sourc
 	var sources []domain.Source
 	err := r.db(ctx, true).Order("health_score ASC, consecutive_failures DESC").Find(&sources).Error
 	return sources, err
-}
-
-// CountByStatus returns the number of sources with the given status.
-func (r *SourceRepository) CountByStatus(ctx context.Context, status domain.SourceStatus) (int64, error) {
-	var count int64
-	err := r.db(ctx, true).Model(&domain.Source{}).Where("status = ?", status).Count(&count).Error
-	return count, err
 }
 
 // IncrementQualityValidated increments the validated count in the quality window.

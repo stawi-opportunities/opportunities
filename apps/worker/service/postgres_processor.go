@@ -220,39 +220,48 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 	c.PostedAt = attrTime(a, "posted_at")
 	c.Deadline = attrTime(a, "deadline")
 	c.BoardDefaultDeadline = boardDefaultDeadline
-	canonicalID, err := p.store.Complete(ctx, item, c)
+	res, err := p.store.CompleteIngest(ctx, item, c)
 	// The catalog write may have committed even if the ack failed. If the
 	// source was stopped meanwhile (e.g. this worker stalled past its lease
 	// while the stop's deactivation ran), hide its listings again.
 	p.reapplyStopIfNeeded(ctx, item)
-	if err != nil {
-		return err
+	// Queue the embed for any committed change, even when the ack failed: the
+	// redelivery sees the new content hash as unchanged and would skip it.
+	if res.Committed && !res.EmbeddingCurrent {
+		p.publishEmbed(ctx, res.CanonicalID, c)
 	}
-	// External embedding HTTP → Frame Queue (not inline, not Events).
-	if p.embeds != nil && canonicalID != "" {
-		job := eventsv1.OpportunityEmbedV1{
-			OpportunityID: canonicalID,
-			Title:         c.Title,
-			IssuingEntity: c.IssuingEntity,
-			Description:   c.Description,
-			Kind:          c.Kind,
-			Country:       c.Country,
-		}
-		if c.AmountMax > 0 {
-			v := c.AmountMax
-			job.AmountMax = &v
-		}
-		if c.PostedAt != nil {
-			job.PostedAt = c.PostedAt.UTC().Format(time.RFC3339)
-		}
-		if pubErr := p.embeds.PublishEmbed(ctx, job); pubErr != nil {
-			// Ingest already committed; log and rely on embed-backfill /
-			// redelivery if the queue accept failed hard.
-			util.Log(ctx).WithError(pubErr).WithField("canonical_id", canonicalID).
-				Warn("postgres worker: publish embed job failed")
-		}
+	return err
+}
+
+// publishEmbed queues the embedding of a changed listing. External embedding
+// HTTP runs on the Frame Queue (not inline, not Events); the embed handler
+// then publishes the matching fan-out. An unchanged re-observation
+// (CompleteResult.EmbeddingCurrent) publishes neither.
+func (p *PostgresProcessor) publishEmbed(ctx context.Context, canonicalID string, c jobqueue.Canonical) {
+	if p.embeds == nil || canonicalID == "" {
+		return
 	}
-	return nil
+	job := eventsv1.OpportunityEmbedV1{
+		OpportunityID: canonicalID,
+		Title:         c.Title,
+		IssuingEntity: c.IssuingEntity,
+		Description:   c.Description,
+		Kind:          c.Kind,
+		Country:       c.Country,
+	}
+	if c.AmountMax > 0 {
+		v := c.AmountMax
+		job.AmountMax = &v
+	}
+	if c.PostedAt != nil {
+		job.PostedAt = c.PostedAt.UTC().Format(time.RFC3339)
+	}
+	if pubErr := p.embeds.PublishEmbed(ctx, job); pubErr != nil {
+		// Ingest already committed; log and rely on redelivery or the next
+		// changed observation if the queue accept failed hard.
+		util.Log(ctx).WithError(pubErr).WithField("canonical_id", canonicalID).
+			Warn("postgres worker: publish embed job failed")
+	}
 }
 
 // reapplyStopIfNeeded queues a fresh deactivation when the item's source is

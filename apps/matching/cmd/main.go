@@ -21,8 +21,10 @@ import (
 	frameclient "github.com/pitabwire/frame/v3/client"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/setup"
 	"github.com/pitabwire/util"
 	"github.com/rs/xid"
+	"gorm.io/gorm"
 
 	candidatesconfig "github.com/stawi-opportunities/opportunities/apps/matching/config"
 	adminv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/admin/v1"
@@ -66,6 +68,23 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
+
+// runCatalogFixture repairs catalog rows older ingest code left uncleaned
+// (entity and shouted titles, placeholder countries, board-default deadlines,
+// missing categories). It is an idempotent data fixture of the setup Job: a
+// failure is logged and does not hold back the release; the next setup Job
+// retries it.
+func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) {
+	fixCtx := migrate.SystemScope(ctx, "catalog data fixture")
+	rep, err := catalogfix.Run(fixCtx, dbFn(fixCtx, false))
+	if err != nil {
+		util.Log(ctx).WithError(err).Error("catalog data fixture failed")
+		return
+	}
+	util.Log(ctx).WithField("titles", rep.Titles).WithField("locations", rep.Locations).
+		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).
+		Info("catalog data fixture complete")
+}
 
 func main() {
 	ctx := context.Background()
@@ -133,35 +152,28 @@ func main() {
 	pool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	dbFn := pool.DB
 
-	// Handle database migration in setup mode (argv setup/migrate, DO_SETUP,
-	// DO_MIGRATION, or legacy DO_DATABASE_MIGRATE — see pkg/setupmode). The gorm
-	// models own the schema; capability SQL adds triggers. The job exits after
-	// migration instead of starting the service.
-	if setupmode.ShouldMigrate(&cfg) {
+	// Setup Job only (argv setup/migrate, DO_SETUP, DO_MIGRATION, or legacy
+	// DO_DATABASE_MIGRATE — see pkg/setupmode), then exit. The gorm models own
+	// the schema; capability SQL adds triggers. Both steps carry well-known
+	// names, so the legacy migrate argv runs them too.
+	svc.Setup().RegisterFunc(setup.NameMigrate, func(sctx context.Context) error {
 		// Product schema: catalog serving tables + candidate/matching/billing,
 		// applied on Frame's migration pool (see migrate.Run).
-		if err := migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()); err != nil {
-			log.WithError(err).Fatal("migrate failed")
-		}
-		log.Info("migration complete")
-
-		// Repair catalog rows older ingest code left uncleaned (entity and
-		// shouted titles, placeholder countries, board-default deadlines,
-		// missing categories). Idempotent; a failure is logged and does not
-		// hold back the release, the next setup Job retries it.
-		fixCtx := migrate.SystemScope(ctx, "catalog data fixture")
-		if rep, fixErr := catalogfix.Run(fixCtx, dbFn(fixCtx, false)); fixErr != nil {
-			log.WithError(fixErr).Error("catalog data fixture failed")
-		} else {
-			log.WithField("titles", rep.Titles).WithField("locations", rep.Locations).
-				WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).
-				Info("catalog data fixture complete")
-		}
-
+		return migrate.Run(sctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath())
+	})
+	svc.Setup().RegisterFunc(setup.NameBootstrap, func(sctx context.Context) error {
+		runCatalogFixture(sctx, dbFn)
 		// Ensure service-notification templates exist for this product.
-		// Same setup Job as migrate. Requires
-		// NOTIFICATION_SERVICE_URI so TemplateSave can run against the platform.
-		ensureNotificationTemplates(ctx, &cfg)
+		// Requires NOTIFICATION_SERVICE_URI so TemplateSave can run against
+		// the platform.
+		ensureNotificationTemplates(sctx, &cfg)
+		return nil
+	})
+	if setupmode.ShouldMigrate(&cfg) {
+		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
+			log.WithError(err).Fatal("matching: setup failed")
+		}
+		log.Info("matching: setup complete")
 		return
 	}
 
