@@ -62,3 +62,17 @@ func PeelAccepted(ctx context.Context, p *eventsv1.VariantIngestedV1, peeler How
 	p.HowToApply = how
 	return nil
 }
+
+// PeelInline runs PeelAccepted during crawl only when inline peeling is
+// enabled (HOW_TO_APPLY_INLINE). It is off by default: a synchronous model
+// call per accepted listing floods the shared GPU, so the scheduled,
+// bounded how-to-apply backfill peels stored rows instead.
+//
+// The error is for logging only. Callers must still enqueue the listing:
+// on error the payload is unchanged and carries the full description.
+func PeelInline(ctx context.Context, p *eventsv1.VariantIngestedV1, peeler HowToApplyPeeler, enabled bool) error {
+	if !enabled {
+		return nil
+	}
+	return PeelAccepted(ctx, p, peeler)
+}

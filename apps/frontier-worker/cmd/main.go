@@ -24,6 +24,7 @@ import (
 	frontiersvc "github.com/stawi-opportunities/opportunities/apps/frontier-worker/service"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
@@ -132,21 +133,26 @@ func main() {
 	geocoder := geocode.New()
 	normalizer := normalize.New(geocoder)
 
-	// Optional inference for how_to_apply peel (same INFERENCE_* as crawler).
-	var howToApply *extraction.Extractor
+	// Optional inline how_to_apply peel (same INFERENCE_* as crawler). Off
+	// unless HOW_TO_APPLY_INLINE; the crawler's scheduled backfill peels
+	// stored rows at a bounded rate instead.
+	var howToApply crawlaccept.HowToApplyPeeler
 	infBase, infModel, infKey := extraction.ResolveInference(
 		cfg.InferenceProvider, cfg.InferenceBaseURL, cfg.InferenceModel, cfg.InferenceAPIKey,
 	)
-	if infBase != "" {
+	if cfg.HowToApplyInline && infBase != "" {
 		howToApply = extraction.New(extraction.Config{
 			BaseURL:             infBase,
 			APIKey:              infKey,
 			Model:               infModel,
 			MaxOutputTokens:     cfg.InferenceMaxOutputTokens,
 			ContextWindowTokens: cfg.InferenceContextTokens,
+			ChatMaxConcurrency:  cfg.InferenceMaxConcurrency,
 			HTTPClient:          &http.Client{Timeout: time.Duration(cfg.InferenceTimeoutSec) * time.Second},
 		})
-		log.WithField("url", redact.URL(infBase)).WithField("model", infModel).Info("frontier-worker: how_to_apply peel enabled")
+		log.WithField("url", redact.URL(infBase)).WithField("model", infModel).
+			WithField("max_concurrency", cfg.InferenceMaxConcurrency).
+			Info("frontier-worker: inline how_to_apply peel enabled")
 	}
 
 	handler := frontiersvc.NewHandler(frontiersvc.Deps{
@@ -159,6 +165,7 @@ func main() {
 		Kinds:              reg,
 		Normalizer:         normalizer,
 		HowToApply:         howToApply,
+		HowToApplyInline:   cfg.HowToApplyInline,
 		Fetcher:            httpClient,
 		DequeueBatch:       cfg.DequeueBatch,
 		MaxAttempts:        cfg.MaxAttempts,

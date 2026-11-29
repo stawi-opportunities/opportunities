@@ -74,6 +74,9 @@ type CrawlRequestDeps struct {
 	// HowToApply peels application instructions via inference after Accept.
 	// nil skips peeling (connector-supplied HowToApply still works).
 	HowToApply crawlaccept.HowToApplyPeeler
+	// HowToApplyInline (HOW_TO_APPLY_INLINE) peels each accepted listing
+	// synchronously during crawl. False leaves it to the bounded backfill.
+	HowToApplyInline bool
 	// PageFetcher is the HTTP client used by the recipe executor for
 	// structured page fetches. Not used for LLM enrichment.
 	PageFetcher *httpx.Client
@@ -569,12 +572,12 @@ pages:
 			}
 			eventPayload := *accepted.Accepted
 			// Inference peel: public description vs paywalled how_to_apply.
-			// Fail-open — a model outage must not drop the listing.
-			if h.deps.HowToApply != nil {
-				if perr := crawlaccept.PeelAccepted(ctx, &eventPayload, h.deps.HowToApply); perr != nil {
-					util.Log(ctx).WithError(perr).WithField("title", eventPayload.Title).
-						Debug("crawl.request: how_to_apply peel failed; storing full description")
-				}
+			// Off unless HowToApplyInline; the scheduled backfill peels stored
+			// rows at a bounded rate. Fail-open: a model error never drops or
+			// retries the listing.
+			if perr := crawlaccept.PeelInline(ctx, &eventPayload, h.deps.HowToApply, h.deps.HowToApplyInline); perr != nil {
+				util.Log(ctx).WithError(perr).WithField("title", eventPayload.Title).
+					Debug("crawl.request: how_to_apply peel failed; storing full description")
 			}
 			kind := eventPayload.Kind
 

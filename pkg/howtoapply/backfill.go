@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -52,6 +53,10 @@ func EnsureColumn(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
+// failureCooldown is how long a row whose peel failed is skipped before the
+// backfill retries it (a Postgres interval).
+const failureCooldown = "1 hour"
+
 // FetchBatch loads the next work set. Non-force only returns unpeeld rows.
 func FetchBatch(ctx context.Context, db *sql.DB, limit int, force bool, minRunes int) ([]Row, error) {
 	if limit <= 0 {
@@ -68,12 +73,18 @@ SELECT canonical_id, slug, kind, COALESCE(title,''),
  WHERE hidden=false AND status='active'
    AND length(COALESCE(NULLIF(btrim(description),''), COALESCE(attributes->>'description',''))) >= $2`
 	if !force {
+		// Rows that failed recently are set aside for failureCooldown so a
+		// handful the model cannot handle never fill every tick.
 		q += `
    AND (how_to_apply IS NULL OR btrim(how_to_apply)='')
-   AND COALESCE(attributes->>'how_to_apply_peel','') NOT IN ('none','ok')`
+   AND COALESCE(attributes->>'how_to_apply_peel','') NOT IN ('none','ok')
+   AND COALESCE(attributes->>'how_to_apply_peel_failed_at','') < to_char((now() - interval '` + failureCooldown + `') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`
 	}
+	// Newest first: with inline peel off, a fresh listing shows its full
+	// description until the backfill reaches it, and fresh listings get the
+	// most traffic.
 	q += `
- ORDER BY first_seen_at ASC
+ ORDER BY first_seen_at DESC
  LIMIT $1`
 	rows, err := db.QueryContext(ctx, q, limit, minRunes)
 	if err != nil {
@@ -113,7 +124,7 @@ func ProcessOne(ctx context.Context, db *sql.DB, peeler Peeler, r Row, force, dr
 	how = strings.TrimSpace(how)
 	clean = strings.TrimSpace(clean)
 	if clean == "" {
-		return false, nil
+		return false, errEmptyDescription
 	}
 	if dryRun {
 		return how != "", nil
@@ -148,6 +159,12 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 		did, err := ProcessOne(ctx, db, peeler, r, opts.Force, opts.DryRun, opts.MinRunes)
 		if err != nil {
 			res.Failed++
+			// A cancelled tick is not the row's fault; leave it eligible.
+			if ctx.Err() == nil && !opts.DryRun {
+				if merr := markFailed(ctx, db, r.CanonicalID); merr != nil {
+					return res, fmt.Errorf("howtoapply: mark failed: %w", merr)
+				}
+			}
 			continue
 		}
 		if did {
@@ -157,6 +174,21 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 		}
 	}
 	return res, nil
+}
+
+// errEmptyDescription means the model returned no public description; the
+// row is left as it was and counted as a failure.
+var errEmptyDescription = errors.New("howtoapply: model returned an empty description")
+
+// markFailed stamps the row so FetchBatch skips it for failureCooldown.
+func markFailed(ctx context.Context, db *sql.DB, id string) error {
+	_, err := db.ExecContext(ctx, `
+UPDATE opportunities SET
+  attributes = COALESCE(attributes,'{}'::jsonb)
+    || jsonb_build_object('how_to_apply_peel_failed_at',
+                          to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+ WHERE canonical_id = $1`, id)
+	return err
 }
 
 func writeMarkNone(ctx context.Context, db *sql.DB, id, cleanDesc string) error {

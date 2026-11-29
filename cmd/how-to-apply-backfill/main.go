@@ -2,9 +2,9 @@
 // same NVIDIA Build inference path used by crawler / matching / frontier
 // (integrate.api.nvidia.com + meta/llama-3.1-8b-instruct).
 //
-// Steady-state crawl peels via crawlaccept.PeelAccepted when INFERENCE_* is
-// set. Trustage also ticks POST /admin/how-to-apply/backfill. This CLI is
-// for operator-driven bulk reprocess and dry-runs.
+// Steady state, Trustage ticks POST /admin/how-to-apply/backfill on the
+// crawler (crawl peels inline only with HOW_TO_APPLY_INLINE=true). This CLI
+// is for operator-driven bulk reprocess and dry-runs.
 //
 // Usage:
 //
