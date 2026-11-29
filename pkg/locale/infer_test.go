@@ -29,6 +29,22 @@ func TestInferCountry(t *testing.T) {
 		{"Lagos", "NG"},
 		{"Cape Town", "ZA"},
 		{"Casablanca, Morocco", "MA"},
+		// Southern and Horn of Africa (Workday "country" descriptors and
+		// ATS location strings).
+		{"South Sudan", "SS"},
+		{"Juba", "SS"},
+		{"Khartoum, Sudan", "SD"},
+		{"Port Sudan", "SD"},
+		{"Juba South Sudan", "SS"},
+		{"Gaborone", "BW"},
+		{"Lusaka, Zambia", "ZM"},
+		{"Maputo", "MZ"},
+		{"Port Louis, Mauritius", "MU"},
+		{"Windhoek", "NA"},
+		{"Harare, Zimbabwe", "ZW"},
+		{"Lilongwe", "MW"},
+		{"Democratic Republic of the Congo", "CD"},
+		{"Midrand, Gauteng", "ZA"},
 		// South-East Asia sample.
 		{"Clark, Pampanga", "PH"},
 		{"Bangalore", "IN"},
