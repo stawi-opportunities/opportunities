@@ -16,7 +16,7 @@ After strip_prefix, handlers are relative to the service root:
 |---------|---------|
 | `GET /api/search` | Opportunity search (`search_tsv` GIN index; BM25 via `lakebase_text` when installed, else `ts_rank`) |
 | `GET /api/opportunities/{slug}` | Opportunity detail by slug (**canonical**) |
-| `GET /api/opportunities/{slug}/related` | Similar / related listings (same kind + title tokens; excludes self) |
+| `GET /api/opportunities/{slug}/related` | Genuinely similar listings (embedding nearest neighbours) and the same employer's other listings; see [Related listings](#related-listings) |
 | `GET /api/opportunities/top` | Top listings |
 | `GET /api/opportunities/latest` | Latest listings |
 | `GET /api/jobs/{slug}` | **Legacy alias** of detail (compat during cutover) |
@@ -32,6 +32,54 @@ present in the serving row.
 `lakebase_bm25` when the extension is present; otherwise `ts_rank`.
 `SEARCH_BACKEND=plain` matches with ILIKE, a sequential scan of the live rows,
 and is only an escape hatch. `pg_search` is retired.
+
+### Related listings
+
+`GET /api/opportunities/{slug}/related?limit=8&company_limit=6` (also
+`/api/jobs/{slug}/related`). `limit` 1..24 (default 8) sizes `similar`;
+`company_limit` 1..12 (default 6) sizes `same_company`. A listing that is not
+live answers like the detail endpoint (404 hidden or unknown, 410 closed or
+expired). Cached like the detail endpoint.
+
+```json
+{
+  "source_slug": "senior-accountant-acme-nairobi",
+  "similar": [
+    {"id": "...", "slug": "...", "title": "...", "company": "...", "...": "every search-result field",
+     "similarity": 0.81}
+  ],
+  "same_company": {
+    "name": "Acme Ltd",
+    "results": [ { "...": "search-result fields" } ]
+  },
+  "count": 1,
+  "results": [ "same array as similar, for clients that predate the split" ]
+}
+```
+
+- `similar`: the listing's nearest neighbours by embedding (pgvector HNSW,
+  cosine), restricted to the same kind and to live listings; never the listing
+  itself. Near-identical postings (same title at the same employer) collapse to
+  the closest. A neighbour must reach the similarity floor
+  (`RELATED_MIN_SIMILARITY`, default 0.55; 0.60 when either listing has no
+  specific category) and sit in a compatible category (a nurse is never
+  related to a developer). The same employer's listings are left out (an
+  employer's boilerplate makes its own listings look alike) and are in
+  `same_company`. Order is cosine similarity plus small boosts for the same
+  category, seniority and place; `similarity` (0..1) is the raw cosine
+  similarity. The list can be shorter than `limit`, or empty: fewer, not worse.
+- `same_company`: the employer's other live listings (any kind), newest first,
+  without the listing itself. Employers match on a normalised name (case,
+  punctuation, a leading "The" and legal forms such as Ltd, Inc, LLC, PLC,
+  GmbH are ignored; `opportunities.company_key`). Placeholder employers
+  ("Confidential", "Our client", "Undisclosed", a recruitment agency, ...) and
+  listings without an employer get `{"name": null, "results": []}`. `name` is
+  the source listing's own spelling.
+- A listing without an embedding (not embedded yet, or a kind that is not
+  embedded) gets a text-search `similar` list without `similarity`;
+  `same_company` is unaffected.
+- Cost: one database statement per request (the listing, its neighbours and
+  its employer's listings together).
 
 List rows (search, feed, categories, top, latest, related) carry a plain-text
 `snippet`, never the description; the detail endpoint returns the full body.

@@ -57,7 +57,7 @@ type OpportunityRecord struct {
 	City           *string    `gorm:"type:text"`
 	Remote         bool       `gorm:"not null;default:false"`
 	ApplyURL       string     `gorm:"type:text;not null;check:opportunities_apply_url_required,btrim(apply_url) <> ''"`
-	PostedAt       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:2,sort:desc nulls last;index:opportunities_sitemap_idx,priority:4"`
+	PostedAt       *time.Time `gorm:"index;index:opportunities_company_idx,priority:2,sort:desc nulls last;index:opportunities_active_closing_soon_idx,priority:2,sort:desc nulls last;index:opportunities_sitemap_idx,priority:4"`
 	Deadline       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:1,where:hidden=false AND status='active';index:opportunities_sitemap_idx,priority:6"`
 	Currency       *string    `gorm:"type:text"`
 	AmountMin      *float64
@@ -77,7 +77,13 @@ type OpportunityRecord struct {
 	// SearchTSV is the generated full-text column the jobs API searches
 	// (search_tsv @@ websearch_to_tsquery), served by a GIN index; gorm only
 	// creates it.
-	SearchTSV    *string `gorm:"column:search_tsv;index:opportunities_search_tsv_gin,type:gin;type:tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(issuing_entity, '') || ' ' || coalesce(city, '') || ' ' || coalesce(region, '') || ' ' || coalesce(country, '') || ' ' || coalesce(employment_type, '') || ' ' || coalesce(seniority, '') || ' ' || coalesce(slug, ''))) STORED;->:false;<-:false"`
+	SearchTSV *string `gorm:"column:search_tsv;index:opportunities_search_tsv_gin,type:gin;type:tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(issuing_entity, '') || ' ' || coalesce(city, '') || ' ' || coalesce(region, '') || ' ' || coalesce(country, '') || ' ' || coalesce(employment_type, '') || ' ' || coalesce(seniority, '') || ' ' || coalesce(slug, ''))) STORED;->:false;<-:false"`
+	// CompanyKey is the employer name folded for grouping (domain.EmployerKey:
+	// case, punctuation, a leading "the" and trailing legal forms like Ltd or
+	// GmbH dropped). opportunities_company_idx serves the related endpoint's
+	// "more from this employer" list: live rows of one key, newest first. gorm
+	// only creates it.
+	CompanyKey   *string `gorm:"column:company_key;type:text GENERATED ALWAYS AS (NULLIF(regexp_replace(regexp_replace(btrim(regexp_replace(replace(regexp_replace(replace(replace(replace(replace(replace(replace(lower(coalesce(issuing_entity, '')), '&amp', '&'), '&quot', ' '), '&nbsp', ' '), '&apos', ' '), '&lt', ' '), '&gt', ' '), '&#[0-9]+', ' ', 'g'), '&', ' and '), '[^[:alnum:]]+', ' ', 'g')), '^the (?=.)', ''), '(?<=.)( (ltd|limited|plc|inc|incorporated|llc|gmbh|ag|pty|corp|corporation|co|sa|sas|bv|nv|llp|kg|se))+$', ''), '')) STORED;->:false;<-:false;index:opportunities_company_idx,priority:1,where:company_key IS NOT NULL AND hidden=false AND status='active'"`
 	QualityScore *float64
 	Hidden       bool                      `gorm:"not null;default:false;index"`
 	HiddenReason *string                   `gorm:"type:text"`

@@ -252,6 +252,7 @@ col opportunities.apply_url text not null
 col opportunities.attributes jsonb not null default '{}'::jsonb
 col opportunities.canonical_id character varying(20) not null
 col opportunities.city text
+col opportunities.company_key text default NULLIF(regexp_replace(regexp_replace(btrim(regexp_replace(replace(regexp_replace(replace(replace(replace(replace(replace(replace(lower(COALESCE(issuing_entity, ''::text)), '&amp'::text, '&'::text), '&quot'::text, ' '::text), '&nbsp'::text, ' '::text), '&apos'::text, ' '::text), '&lt'::text, ' '::text), '&gt'::text, ' '::text), '&#[0-9]+'::text, ' '::text, 'g'::text), '&'::text, ' and '::text), '[^[:alnum:]]+'::text, ' '::text, 'g'::text)), '^the (?=.)'::text, ''::text), '(?<=.)( (ltd|limited|plc|inc|incorporated|llc|gmbh|ag|pty|corp|corporation|co|sa|sas|bv|nv|llp|kg|se))+$'::text, ''::text), ''::text)
 col opportunities.country text
 col opportunities.created_at timestamp with time zone not null default now()
 col opportunities.currency text
@@ -410,6 +411,7 @@ idx match_rules_pkey CREATE UNIQUE INDEX match_rules_pkey ON public.match_rules 
 idx match_run_events_pkey CREATE UNIQUE INDEX match_run_events_pkey ON public.match_run_events USING btree (run_id, started_at)
 idx opportunities_active_closing_soon_idx CREATE INDEX opportunities_active_closing_soon_idx ON public.opportunities USING btree (deadline, posted_at DESC NULLS LAST) WHERE ((hidden = false) AND (status = 'active'::text))
 idx opportunities_active_recent_idx CREATE INDEX opportunities_active_recent_idx ON public.opportunities USING btree (last_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text))
+idx opportunities_company_idx CREATE INDEX opportunities_company_idx ON public.opportunities USING btree (company_key, posted_at DESC NULLS LAST) WHERE ((company_key IS NOT NULL) AND (hidden = false) AND (status = 'active'::text))
 idx opportunities_embedding_hnsw CREATE INDEX opportunities_embedding_hnsw ON public.opportunities USING hnsw (embedding vector_cosine_ops) WHERE ((embedding IS NOT NULL) AND (hidden = false) AND (status = 'active'::text))
 idx opportunities_employment_type_idx CREATE INDEX opportunities_employment_type_idx ON public.opportunities USING btree (employment_type) WHERE ((hidden = false) AND (status = 'active'::text) AND (employment_type IS NOT NULL))
 idx opportunities_geo_scope_idx CREATE INDEX opportunities_geo_scope_idx ON public.opportunities USING btree (geo_scope) WHERE ((hidden = false) AND (status = 'active'::text) AND (geo_scope IS NOT NULL))

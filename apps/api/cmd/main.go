@@ -74,6 +74,11 @@ type apiConfig struct {
 	// of a kind are reused before they are counted again. 0 disables.
 	AggregateCacheTTL time.Duration `env:"AGGREGATE_CACHE_TTL" envDefault:"60s"`
 
+	// RelatedMinSimilarity is the cosine similarity (0..1) a listing needs to
+	// appear among a listing's similar ones: raise it to show fewer, closer
+	// matches. Calibrated on the fixture catalogue (see related_test).
+	RelatedMinSimilarity float64 `env:"RELATED_MIN_SIMILARITY" envDefault:"0.62"`
+
 	// HTTPTimeoutSec controls outbound HTTP timeout for the
 	// source-verifier (reachability + robots probes). Sane default of
 	// 15s keeps verification responsive even when the target is slow.
@@ -226,7 +231,7 @@ func main() {
 	//
 	// Every anonymous public read carries Cache-Control with s-maxage, so
 	// Cloudflare answers repeats of a URL without reaching the api.
-	registerPublicReads(mux, jm, reg, countersClient)
+	registerPublicReads(mux, jm, reg, countersClient, withRelatedMinSimilarity(cfg.RelatedMinSimilarity))
 
 	// Per-slug stats — Valkey-backed view + apply counters. Public,
 	// no auth. When Valkey is not configured the response is the
@@ -351,18 +356,18 @@ func main() {
 
 // registerPublicReads mounts the anonymous public read endpoints, each with
 // its cache policy.
-func registerPublicReads(mux *http.ServeMux, jm *jobsPostgres, reg *opportunity.Registry, ct *counters.Counters) {
+func registerPublicReads(mux *http.ServeMux, jm *jobsPostgres, reg *opportunity.Registry, ct *counters.Counters, relatedOpts ...relatedOption) {
 	mux.HandleFunc("GET /api/search", publicCache(listingCache, searchHandler(jm, reg, ct)))
 	// Canonical opportunity detail/list paths.
 	mux.HandleFunc("GET /api/opportunities/{id}", publicCache(detailCache, jobByIDHandler(jm)))
-	mux.HandleFunc("GET /api/opportunities/{id}/related", publicCache(detailCache, relatedHandler(jm)))
+	mux.HandleFunc("GET /api/opportunities/{id}/related", publicCache(detailCache, relatedHandler(jm, relatedOpts...)))
 	mux.HandleFunc("GET /api/opportunities/top", publicCache(listingCache, topHandler(jm)))
 	mux.HandleFunc("GET /api/opportunities/latest", publicCache(listingCache, latestHandler(jm)))
 
 	mux.HandleFunc("GET /api/categories/{slug}/opportunities", publicCache(listingCache, categoryJobsHandler(jm)))
 	// Legacy /api/jobs/* aliases (compat during SPA cutover).
 	mux.HandleFunc("GET /api/jobs/{id}", publicCache(detailCache, jobByIDHandler(jm)))
-	mux.HandleFunc("GET /api/jobs/{id}/related", publicCache(detailCache, relatedHandler(jm)))
+	mux.HandleFunc("GET /api/jobs/{id}/related", publicCache(detailCache, relatedHandler(jm, relatedOpts...)))
 	mux.HandleFunc("GET /api/jobs/top", publicCache(listingCache, topHandler(jm)))
 	mux.HandleFunc("GET /api/jobs/latest", publicCache(listingCache, latestHandler(jm)))
 

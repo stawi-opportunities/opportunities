@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 func TestRelatedTerms(t *testing.T) {
@@ -61,6 +64,14 @@ func (relatedStub) GetBySlug(context.Context, string) (*job, error) {
 	return &job{Slug: "src", Title: "Backend Engineer", Kind: "job", Visibility: visibilityLive}, nil
 }
 
+func (relatedStub) Related(context.Context, string, relatedQuery) (relatedRows, error) {
+	return relatedRows{
+		Source:      &job{Slug: "src", Title: "Backend Engineer", Kind: "job", Visibility: visibilityLive},
+		CompanyKey:  "",
+		SameCompany: nil,
+	}, nil
+}
+
 func (s relatedStub) SearchPage(context.Context, searchRequest) (searchPage, error) {
 	return searchPage{Hits: []job{{Slug: "other", Title: "Backend Dev"}}}, s.searchErr
 }
@@ -92,4 +103,246 @@ func TestFirstRootCause(t *testing.T) {
 	require.Equal(t, root, firstRootCause(root, context.Canceled))
 	require.ErrorIs(t, firstRootCause(context.Canceled, nil), context.Canceled)
 	require.NoError(t, firstRootCause(nil, nil))
+}
+
+func nb(slug, title, company, category string, sim float64) relatedNeighbour {
+	return relatedNeighbour{
+		Job:      job{Slug: slug, CanonicalID: "c-" + slug, Title: title, IssuingEntity: company, Category: category, Kind: "job"},
+		Distance: 1 - sim,
+	}
+}
+
+func TestCategoryCompat(t *testing.T) {
+	cases := []struct {
+		a, b                string
+		compatible, vouched bool
+	}{
+		{"finance", "finance", true, true},
+		{"Finance", " finance ", true, true},
+		{"programming", "data", true, true},
+		{"design", "programming", true, true},
+		{"sales", "marketing", true, true},
+		{"finance", "programming", false, false},
+		{"sales", "programming", false, false},
+		{"healthcare", "education", false, false},
+		{"", "finance", true, false},
+		{"management", "finance", true, false},
+		{"operations", "operations", true, false},
+		{"", "", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.a+"/"+tc.b, func(t *testing.T) {
+			c, v := categoryCompat(tc.a, tc.b)
+			require.Equal(t, tc.compatible, c, "compatible")
+			require.Equal(t, tc.vouched, v, "vouched")
+		})
+	}
+}
+
+func TestRankRelated(t *testing.T) {
+	src := job{Slug: "src", CanonicalID: "c-src", Title: "Senior Accountant", IssuingEntity: "Lendable Ltd", Category: "finance"}
+	cases := []struct {
+		name string
+		in   []relatedNeighbour
+		want []string
+	}{
+		{"closest first", []relatedNeighbour{
+			nb("b", "Finance Analyst", "B", "finance", 0.7), nb("a", "Auditor", "A", "finance", 0.8)}, []string{"a", "b"}},
+		{"under the floor", []relatedNeighbour{nb("a", "Auditor", "A", "finance", 0.54), nb("b", "Analyst", "B", "finance", 0.56)}, []string{"b"}},
+		{"unvouched pair needs the margin", []relatedNeighbour{
+			nb("a", "Auditor", "A", "", 0.58), nb("b", "Analyst", "B", "management", 0.61)}, []string{"b"}},
+		{"incompatible category", []relatedNeighbour{nb("a", "Engineer", "A", "programming", 0.95)}, nil},
+		{"same employer in any spelling", []relatedNeighbour{
+			nb("a", "Designer", "Lendable", "finance", 0.99), nb("b", "Clerk", "THE LENDABLE PLC", "finance", 0.98)}, nil},
+		{"the source itself", []relatedNeighbour{nb("src", "Senior Accountant", "X", "finance", 1), {
+			Job: job{Slug: "other", CanonicalID: "c-src", Title: "Same canonical", Category: "finance"}, Distance: 0}}, nil},
+		{"same canonical twice", []relatedNeighbour{
+			{Job: job{Slug: "a", CanonicalID: "c-a", Title: "A", IssuingEntity: "A", Category: "finance"}, Distance: 0.2},
+			{Job: job{Slug: "a2", CanonicalID: "c-a", Title: "A2", IssuingEntity: "A2", Category: "finance"}, Distance: 0.25}}, []string{"a"}},
+		{"near-identical postings collapse to the closest", []relatedNeighbour{
+			nb("x2", "Auditor (m/w/d)", "Acme GmbH", "finance", 0.7),
+			nb("x1", "Auditor", "Acme", "finance", 0.8),
+			nb("y", "Auditor", "Other", "finance", 0.75)}, []string{"x1", "y"}},
+		{"cosine above one or below zero is clamped", []relatedNeighbour{{Job: job{Slug: "a", CanonicalID: "c-a", Title: "A", Category: "finance"}, Distance: -0.01}}, []string{"a"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := rankRelated(src, tc.in, 0.55, 8)
+			slugs := make([]string, 0, len(got))
+			for _, g := range got {
+				slugs = append(slugs, g.Slug)
+				require.NotNil(t, g.Similarity)
+				require.GreaterOrEqual(t, *g.Similarity, 0.0)
+				require.LessOrEqual(t, *g.Similarity, 1.0)
+			}
+			require.Equal(t, tc.want, append([]string(nil), slugs...))
+		})
+	}
+
+	t.Run("limit", func(t *testing.T) {
+		var in []relatedNeighbour
+		for i := range 5 {
+			in = append(in, nb(string(rune('a'+i)), string(rune('A'+i))+" Accountant", string(rune('A'+i)), "finance", 0.9-float64(i)*0.01))
+		}
+		require.Len(t, rankRelated(src, in, 0.55, 3), 3)
+	})
+	t.Run("placeholder employer is not a same-employer match", func(t *testing.T) {
+		conf := job{Slug: "src", CanonicalID: "c-src", Title: "Accountant", IssuingEntity: "Confidential", Category: "finance"}
+		got := rankRelated(conf, []relatedNeighbour{nb("a", "Auditor", "Confidential", "finance", 0.8)}, 0.55, 8)
+		require.Len(t, got, 1)
+	})
+	t.Run("similarity is cosine rounded, not the boosted score", func(t *testing.T) {
+		s := job{Slug: "s", CanonicalID: "c-s", Title: "T", Category: "finance", Seniority: "senior", Country: "KE", City: "Nairobi"}
+		n := relatedNeighbour{Job: job{Slug: "a", CanonicalID: "c-a", Title: "A", Category: "finance", Seniority: "senior", Country: "KE", City: "Nairobi"}, Distance: 1 - 0.71234}
+		got := rankRelated(s, []relatedNeighbour{n}, 0.55, 8)
+		require.InDelta(t, 0.712, *got[0].Similarity, 1e-9)
+	})
+}
+
+func TestRelatedBoost(t *testing.T) {
+	base := job{Category: "finance", Seniority: "senior", Country: "KE", City: "Nairobi", Remote: false}
+	cases := []struct {
+		name string
+		c    job
+		want float64
+	}{
+		{"nothing in common", job{Category: "legal", Seniority: "intern", Country: "DE", City: "Berlin"}, 0},
+		{"same category", job{Category: "FINANCE"}, 0.03},
+		{"same seniority", job{Seniority: "Senior"}, 0.02},
+		{"adjacent seniority", job{Seniority: "lead"}, 0.01},
+		{"two rungs apart", job{Seniority: "head"}, 0},
+		{"same country", job{Country: "ke", City: "Mombasa"}, 0.02},
+		{"same city", job{Country: "KE", City: "nairobi"}, 0.03},
+		{"same city name other country", job{Country: "UG", City: "Nairobi"}, 0},
+		{"everything", job{Category: "finance", Seniority: "senior", Country: "KE", City: "Nairobi"}, 0.08},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.InDelta(t, tc.want, relatedBoost(base, tc.c), 1e-9)
+		})
+	}
+	require.InDelta(t, 0.02, relatedBoost(job{Remote: true}, job{Remote: true}), 1e-9, "both remote")
+	require.Zero(t, relatedBoost(job{Remote: true}, job{}), "one remote")
+}
+
+func TestSameCompanyBlock(t *testing.T) {
+	src := job{Slug: "src", CanonicalID: "c-src", IssuingEntity: "Safaricom &amp; Co PLC"}
+	mk := func(slug, title, city string) job {
+		return job{Slug: slug, CanonicalID: "c-" + slug, Title: title, City: city, Country: "KE", IssuingEntity: "Safaricom"}
+	}
+	rows := []job{
+		mk("a", "Teller", "Nairobi"), mk("b", "Teller", "Nairobi"), mk("c", "Teller", "Mombasa"),
+		mk("src", "Self", ""), {Slug: "x", CanonicalID: "c-src", Title: "Same canonical"}, mk("d", "Driver", ""),
+	}
+	t.Run("employer listings", func(t *testing.T) {
+		got := sameCompanyBlock(src, "safaricom and", rows, 3)
+		require.NotNil(t, got.Name)
+		require.Equal(t, "Safaricom & Co PLC", *got.Name)
+		require.Equal(t, []string{"a", "c", "d"}, relSlugsU(got.Results), "one Teller per office; no self; capped")
+		require.Len(t, sameCompanyBlock(src, "safaricom and", rows, 2).Results, 2)
+	})
+	for _, name := range []string{"Confidential", "Our Client Ltd", "", "  "} {
+		t.Run("no list for "+name, func(t *testing.T) {
+			got := sameCompanyBlock(job{Slug: "src", IssuingEntity: name}, domain.EmployerKey(name), rows, 6)
+			require.Nil(t, got.Name)
+			require.NotNil(t, got.Results)
+			require.Empty(t, got.Results)
+		})
+	}
+}
+
+func relSlugsU(rs []searchResult) []string {
+	out := make([]string, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, r.Slug)
+	}
+	return out
+}
+
+// relatedFake serves a canned database answer.
+type relatedFake struct {
+	JobsBackend
+	rows relatedRows
+	err  error
+	got  relatedQuery
+}
+
+func (f *relatedFake) Related(_ context.Context, _ string, q relatedQuery) (relatedRows, error) {
+	f.got = q
+	return f.rows, f.err
+}
+
+func (f *relatedFake) SearchPage(context.Context, searchRequest) (searchPage, error) {
+	return searchPage{Hits: []job{{Slug: "text", CanonicalID: "c-text", Title: "Text Hit", IssuingEntity: "T"}}}, nil
+}
+
+func (f *relatedFake) SearchFiltered(context.Context, []map[string]any, int, string) ([]job, error) {
+	return nil, nil
+}
+
+func TestRelatedHandlerContract(t *testing.T) {
+	live := job{Slug: "src", CanonicalID: "c-src", Kind: "job", Title: "Accountant", IssuingEntity: "Acme Ltd", Visibility: visibilityLive, Category: "finance"}
+	fake := &relatedFake{rows: relatedRows{
+		Source: &live, HasEmbedding: true, CompanyKey: "acme",
+		Neighbours:  []relatedNeighbour{nb("n1", "Auditor", "Beta", "finance", 0.8)},
+		SameCompany: []job{{Slug: "co1", CanonicalID: "c-co1", Title: "Clerk", IssuingEntity: "Acme"}},
+	}}
+	do := func(query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/opportunities/src/related"+query, nil)
+		req.SetPathValue("id", "src")
+		rec := httptest.NewRecorder()
+		relatedHandler(fake)(rec, req)
+		return rec
+	}
+
+	rec := do("?limit=3&company_limit=2")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+	require.ElementsMatch(t, []string{"source_slug", "similar", "same_company", "count", "results"}, wireKeys(raw))
+	require.Equal(t, "src", raw["source_slug"])
+	require.EqualValues(t, 1, raw["count"])
+	require.Equal(t, raw["similar"], raw["results"], "results repeats similar")
+	sim := raw["similar"].([]any)[0].(map[string]any)
+	require.Equal(t, "n1", sim["slug"])
+	require.InDelta(t, 0.8, sim["similarity"], 1e-9)
+	require.Equal(t, "Beta", sim["company"], "a similar item is a search result plus similarity")
+	co := raw["same_company"].(map[string]any)
+	require.Equal(t, "Acme Ltd", co["name"])
+	require.Equal(t, "co1", co["results"].([]any)[0].(map[string]any)["slug"])
+	require.Equal(t, relatedQuery{NeighbourFetch: relatedMinFetch, CompanyLimit: 6}, fake.got, "company over-fetch is 3x limit")
+
+	// Bounds on the query parameters.
+	do("?limit=9999&company_limit=9999")
+	require.Equal(t, relatedMaxLimit*4, fake.got.NeighbourFetch, "over-fetch is 4x the largest limit")
+	require.LessOrEqual(t, fake.got.NeighbourFetch, relatedMaxFetch)
+	require.Equal(t, relatedMaxCompanyLimit*3, fake.got.CompanyLimit)
+
+	// Nothing close: empty arrays, never null.
+	fake.rows.Neighbours, fake.rows.SameCompany, fake.rows.CompanyKey = nil, nil, "confidential"
+	fake.rows.Source = &job{Slug: "src", CanonicalID: "c-src", Kind: "job", IssuingEntity: "Confidential", Visibility: visibilityLive}
+	rec = do("")
+	require.JSONEq(t, `{"source_slug":"src","similar":[],"same_company":{"name":null,"results":[]},"count":0,"results":[]}`, rec.Body.String())
+
+	// Without a vector the similar list is the text fallback, with no similarity.
+	fake.rows.HasEmbedding = false
+	rec = do("")
+	require.Contains(t, rec.Body.String(), `"slug":"text"`)
+	require.NotContains(t, rec.Body.String(), "similarity")
+
+	// Not found / gone / backend failure.
+	fake.rows.Source = nil
+	require.Equal(t, http.StatusNotFound, do("").Code)
+	fake.rows.Source = &job{Slug: "src", Visibility: visibilityClosed}
+	require.Equal(t, http.StatusGone, do("").Code)
+	fake.err = errors.New("boom")
+	require.GreaterOrEqual(t, do("").Code, 500)
+}
+
+func wireKeys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }

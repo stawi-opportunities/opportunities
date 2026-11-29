@@ -75,6 +75,11 @@ type JobsBackend interface {
 	// (nil, nil) when no row matches.
 	GetBySlug(ctx context.Context, slug string) (*job, error)
 
+	// Related reads one listing, its nearest neighbours by embedding and its
+	// employer's other live listings in a single round trip. Source is nil
+	// when no row matches.
+	Related(ctx context.Context, slug string, q relatedQuery) (relatedRows, error)
+
 	// Count returns the total active rows matching filter. Filter is
 	// the filter clauses used by the HTTP handlers.
 	// Nil filter → 1-month default window applied.
