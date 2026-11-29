@@ -63,7 +63,9 @@ func (w *OutboxWorker) drain(ctx context.Context, batch int) {
 	for _, msg := range rows {
 		if err := w.deliver(ctx, msg); err != nil {
 			attempts := msg.Attempts + 1
-			_ = w.Outbox.MarkFailed(ctx, msg.ID, attempts)
+			if markErr := w.Outbox.MarkFailed(ctx, msg.ID, attempts); markErr != nil {
+				util.Log(ctx).WithError(markErr).WithField("outbox_id", msg.ID).Warn("ats: outbox mark failed")
+			}
 			util.Log(ctx).WithError(err).WithField("outbox_id", msg.ID).
 				WithField("attempts", attempts).Warn("ats: outbox deliver failed")
 			continue
@@ -87,20 +89,12 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 	if err := json.Unmarshal([]byte(msg.PayloadJSON), &payload); err != nil {
 		return err
 	}
-	profileID, _ := payload["profile_id"].(string)
-	if profileID == "" {
+	msgOut := interviewMessage(w.Template, payload)
+	if msgOut.ProfileID == "" {
 		// Nothing to deliver; treat as done.
 		return nil
 	}
-	tmpl := w.Template
-	if tmpl == "" {
-		tmpl = "template.opportunities.ats.interview.scheduled"
-	}
-	return notify.Send(ctx, w.Notify, notify.Message{
-		Template:  tmpl,
-		ProfileID: profileID,
-		Variables: payload,
-	})
+	return notify.Send(ctx, w.Notify, msgOut)
 }
 
 type notifyUnavailableError struct{}

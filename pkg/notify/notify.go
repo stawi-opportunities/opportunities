@@ -117,17 +117,23 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		log.Debug("notify: Send response nil (test/degraded)")
 		return nil
 	}
+	received := 0
 	for resp.Receive() {
-		if rerr := resp.Err(); rerr != nil {
-			log.WithError(rerr).Error("notify: Send stream error")
-			return rerr
-		}
+		received++
+	}
+	// A server-streaming call reports the RPC outcome (e.g. Unauthenticated,
+	// PermissionDenied) only through Err once Receive returns false; checking
+	// it inside the loop never sees it, so a rejected Send looked delivered.
+	if rerr := resp.Err(); rerr != nil {
+		_ = resp.Close()
+		log.WithError(rerr).Error("notify: NotificationService.Send rejected")
+		return rerr
 	}
 	if closeErr := resp.Close(); closeErr != nil {
 		log.WithError(closeErr).Warn("notify: close Send stream")
 		return closeErr
 	}
-	log.Debug("notify: queued via service-notification")
+	log.WithField("responses", received).Debug("notify: queued via service-notification")
 	return nil
 }
 

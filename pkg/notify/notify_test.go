@@ -107,3 +107,44 @@ func TestOrDefault(t *testing.T) {
 		t.Fatal()
 	}
 }
+
+type rejectingNotificationService struct {
+	notificationv1connect.UnimplementedNotificationServiceHandler
+	code connect.Code
+}
+
+func (r rejectingNotificationService) Send(
+	context.Context,
+	*connect.Request[notificationv1.SendRequest],
+	*connect.ServerStream[notificationv1.SendResponse],
+) error {
+	return connect.NewError(r.code, nil)
+}
+
+// A rejected server-streaming Send must surface as an error: the outcome only
+// arrives through the stream, and callers (the ATS outbox) mark an intent
+// delivered when Send returns nil.
+func TestSend_ReturnsTheRejectionOfTheSendStream(t *testing.T) {
+	codes := []connect.Code{
+		connect.CodeUnauthenticated,
+		connect.CodePermissionDenied,
+		connect.CodeInvalidArgument,
+		connect.CodeUnavailable,
+	}
+	for _, code := range codes {
+		t.Run(code.String(), func(t *testing.T) {
+			_, h := notificationv1connect.NewNotificationServiceHandler(rejectingNotificationService{code: code})
+			srv := httptest.NewServer(h)
+			t.Cleanup(srv.Close)
+			cli := notificationv1connect.NewNotificationServiceClient(http.DefaultClient, srv.URL)
+
+			err := Send(context.Background(), cli, Message{Template: "t", ProfileID: "p"})
+			if err == nil {
+				t.Fatalf("Send returned nil for a %v rejection", code)
+			}
+			if got := connect.CodeOf(err); got != code {
+				t.Fatalf("code = %v, want %v", got, code)
+			}
+		})
+	}
+}

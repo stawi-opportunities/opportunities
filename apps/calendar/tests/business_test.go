@@ -166,6 +166,11 @@ func (s *BusinessSuite) TestHoldConfirmAndExternalSync() {
 	require.GreaterOrEqual(t, sent, 1)
 	require.NotEmpty(t, deps.Memory.Events)
 
+	// A delivered export must be closed: a second drain must not re-export it.
+	sentAgain, errsAgain := deps.Svc.DrainExportOutbox(ctx, 20)
+	require.Equal(t, 0, errsAgain)
+	require.Equal(t, 0, sentAgain, "export outbox rows stay pending after a successful export")
+
 	// Import busy from memory
 	resSync, err := deps.Svc.TriggerSync(actor, conn.ID, true, false)
 	require.NoError(t, err)

@@ -634,10 +634,14 @@ func (s *Service) DrainExportOutbox(ctx context.Context, limit int) (int, int) {
 	for _, row := range rows {
 		if err := s.deliverExport(ctx, row); err != nil {
 			errs++
-			_ = s.SyncOutbox.MarkFailed(ctx, row.ID, row.Attempts+1, err.Error())
+			if markErr := s.SyncOutbox.MarkFailed(ctx, row.ID, row.Attempts+1, err.Error()); markErr != nil {
+				util.Log(ctx).WithError(markErr).WithField("outbox_id", row.ID).Warn("calendar: sync outbox mark failed")
+			}
 			continue
 		}
-		_ = s.SyncOutbox.MarkSent(ctx, row.ID)
+		if err := s.SyncOutbox.MarkSent(ctx, row.ID); err != nil {
+			util.Log(ctx).WithError(err).WithField("outbox_id", row.ID).Warn("calendar: sync outbox mark sent")
+		}
 		sent++
 	}
 	return sent, errs

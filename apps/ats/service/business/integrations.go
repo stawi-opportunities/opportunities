@@ -303,37 +303,54 @@ func (n NotificationNotifier) EnqueueInterviewScheduled(
 	if n.SiteBaseURL != "" {
 		payload["book_url"] = strings.TrimRight(n.SiteBaseURL, "/") + "/interview/" + interview.ID
 	}
-	raw, _ := json.Marshal(payload)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("ats: encode interview notification: %w", err)
+	}
+	// The outbox row is the durable intent; the immediate send below is a
+	// fast path that closes it. The outbox worker retries whatever stays
+	// pending.
+	var row *models.OutboxMessage
 	if n.Outbox != nil {
-		_ = n.Outbox.Create(ctx, &models.OutboxMessage{
+		row = &models.OutboxMessage{
 			Kind:           models.OutboxKindInterviewScheduled,
 			PayloadJSON:    string(raw),
 			IdempotencyKey: "interview.scheduled:" + interview.ID,
 			Status:         models.OutboxPending,
-		})
+		}
+		if err := n.Outbox.Create(ctx, row); err != nil {
+			util.Log(ctx).WithError(err).WithField("interview_id", interview.ID).
+				Warn("ats: interview notification intent not recorded")
+			row = nil
+		}
 	}
-	// Immediate send when client configured (outbox worker also drains later).
-	if n.Notify != nil && application.ProfileID != "" {
-		tmpl := n.Template
-		if tmpl == "" {
-			tmpl = "template.opportunities.ats.interview.scheduled"
-		}
-		vars := map[string]any{
-			"job_title":  jobTitle,
-			"slot_start": payload["slot_start"],
-			"slot_end":   payload["slot_end"],
-			"book_url":   payload["book_url"],
-			"ics":        ics,
-		}
-		if err := notify.Send(ctx, n.Notify, notify.Message{
-			Template:  tmpl,
-			ProfileID: application.ProfileID,
-			Variables: vars,
-		}); err != nil {
-			util.Log(ctx).WithError(err).Warn("ats: interview notify send failed; remains in outbox")
+	if n.Notify == nil || application.ProfileID == "" {
+		return nil
+	}
+	if err := notify.Send(ctx, n.Notify, interviewMessage(n.Template, payload)); err != nil {
+		util.Log(ctx).WithError(err).WithField("interview_id", interview.ID).
+			Warn("ats: interview notify send failed; the outbox worker retries")
+		return nil
+	}
+	if row != nil {
+		if err := n.Outbox.MarkSent(ctx, row.ID); err != nil {
+			util.Log(ctx).WithError(err).WithField("outbox_id", row.ID).
+				Warn("ats: interview notification sent but outbox row not closed")
 		}
 	}
 	return nil
+}
+
+// interviewMessage builds the interview.scheduled notification from the
+// outbox payload, so the immediate send and the outbox worker deliver the
+// same message.
+func interviewMessage(template string, payload map[string]any) notify.Message {
+	profileID, _ := payload["profile_id"].(string)
+	return notify.Message{
+		Template:  notify.OrDefault(template, notify.DefaultTemplateATSInterviewScheduled),
+		ProfileID: profileID,
+		Variables: payload,
+	}
 }
 
 // HeuristicAI produces useful text without an LLM key (still production-usable).

@@ -260,9 +260,7 @@ func (r *syncOutboxRepository) ListPending(ctx context.Context, limit int) ([]*m
 }
 
 func (r *syncOutboxRepository) MarkSent(ctx context.Context, id string) error {
-	return r.Pool().DB(ctx, false).Model(&models.SyncOutbox{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"status": models.OutboxSent, "attempts": gorm.Expr("attempts + 1")}).Error
+	return r.setState(ctx, id, map[string]any{"status": models.OutboxSent, "attempts": gorm.Expr("attempts + 1")})
 }
 
 func (r *syncOutboxRepository) MarkFailed(ctx context.Context, id string, attempts int, errMsg string) error {
@@ -270,9 +268,25 @@ func (r *syncOutboxRepository) MarkFailed(ctx context.Context, id string, attemp
 	if attempts >= 10 {
 		status = models.OutboxFailed
 	}
-	return r.Pool().DB(ctx, false).Model(&models.SyncOutbox{}).
-		Where("id = ?", id).
-		Updates(map[string]any{
-			"status": status, "attempts": attempts, "last_error": errMsg,
-		}).Error
+	return r.setState(ctx, id, map[string]any{"status": status, "attempts": attempts, "last_error": errMsg})
+}
+
+// setState updates one sync-outbox row by id through Table, not
+// Model(&models.SyncOutbox{}): Frame's data.BaseModel.BeforeSave gives an
+// empty model a fresh id and GORM adds it to the WHERE clause, so a
+// Model-based update matched no row and the export was retried forever.
+func (r *syncOutboxRepository) setState(ctx context.Context, id string, values map[string]any) error {
+	values["modified_at"] = time.Now().UTC()
+	values["version"] = gorm.Expr("version + 1")
+	res := r.Pool().DB(ctx, false).
+		Table(models.SyncOutbox{}.TableName()).
+		Where("id = ? AND deleted_at IS NULL", id).
+		Updates(values)
+	if res.Error != nil {
+		return fmt.Errorf("calendar: update sync outbox %s: %w", id, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("%w: sync outbox %s", models.ErrNotFound, id)
+	}
+	return nil
 }

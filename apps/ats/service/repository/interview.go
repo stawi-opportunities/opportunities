@@ -194,32 +194,51 @@ func (r *outboxRepository) ListPending(ctx context.Context, limit int) ([]*model
 	return out, nil
 }
 
+// MarkSent closes a pending intent after a successful delivery.
 func (r *outboxRepository) MarkSent(ctx context.Context, id string) error {
-	res := r.Pool().DB(ctx, false).Model(&models.OutboxMessage{}).
-		Where("id = ? AND status = ?", id, models.OutboxPending).
-		Updates(map[string]any{
-			"status":   models.OutboxSent,
-			"attempts": gorm.Expr("attempts + 1"),
-		})
-	if res.Error != nil {
-		return fmt.Errorf("ats: mark outbox sent: %w", res.Error)
-	}
-	return nil
+	return r.setState(ctx, id, true, map[string]any{
+		"status":   models.OutboxSent,
+		"attempts": gorm.Expr("attempts + 1"),
+	})
 }
 
+// MarkFailed records a failed delivery attempt; the intent stays pending
+// until the attempt ceiling, then fails.
 func (r *outboxRepository) MarkFailed(ctx context.Context, id string, attempts int) error {
 	status := models.OutboxPending
-	if attempts >= 8 {
+	if attempts >= outboxMaxAttempts {
 		status = models.OutboxFailed
 	}
-	res := r.Pool().DB(ctx, false).Model(&models.OutboxMessage{}).
-		Where("id = ?", id).
-		Updates(map[string]any{
-			"status":   status,
-			"attempts": attempts,
-		})
+	return r.setState(ctx, id, false, map[string]any{
+		"status":   status,
+		"attempts": attempts,
+	})
+}
+
+const outboxMaxAttempts = 8
+
+// setState updates one outbox row by id.
+//
+// It deliberately goes through Table, not Model(&models.OutboxMessage{}):
+// Frame's data.BaseModel.BeforeSave generates an id for an empty model, and
+// GORM then adds that fresh id to the WHERE clause, so a Model-based update
+// matched no row and silently did nothing (the row stayed pending with 0
+// attempts forever). A miss is reported instead of swallowed.
+func (r *outboxRepository) setState(ctx context.Context, id string, onlyPending bool, values map[string]any) error {
+	values["modified_at"] = time.Now().UTC()
+	values["version"] = gorm.Expr("version + 1")
+	q := r.Pool().DB(ctx, false).
+		Table(models.OutboxMessage{}.TableName()).
+		Where("id = ? AND deleted_at IS NULL", id)
+	if onlyPending {
+		q = q.Where("status = ?", models.OutboxPending)
+	}
+	res := q.Updates(values)
 	if res.Error != nil {
-		return fmt.Errorf("ats: mark outbox failed: %w", res.Error)
+		return fmt.Errorf("ats: update outbox %s: %w", id, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("%w: outbox %s (pending=%t)", models.ErrNotFound, id, onlyPending)
 	}
 	return nil
 }

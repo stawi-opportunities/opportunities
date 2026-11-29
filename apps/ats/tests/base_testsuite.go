@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
+
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/pitabwire/frame/v2"
 	"github.com/pitabwire/frame/v2/config"
@@ -48,6 +50,16 @@ type Deps struct {
 
 // CreateService builds a Frame service against an isolated randomised Postgres DS.
 func (s *ATSBaseTestSuite) CreateService(t *testing.T) (context.Context, *Deps) {
+	t.Helper()
+	return s.CreateServiceWithNotify(t, nil)
+}
+
+// CreateServiceWithNotify is CreateService with a notification client wired
+// into the interview notifier, as cmd/main.go does in production.
+func (s *ATSBaseTestSuite) CreateServiceWithNotify(
+	t *testing.T,
+	notifyClient notificationv1connect.NotificationServiceClient,
+) (context.Context, *Deps) {
 	t.Helper()
 	ctx := t.Context()
 	t.Setenv("OTEL_TRACES_EXPORTER", "none")
@@ -107,7 +119,7 @@ func (s *ATSBaseTestSuite) CreateService(t *testing.T) (context.Context, *Deps) 
 		Matching:     business.EmptyTalent{},
 		Publisher:    business.ProjectionPublisher{Projections: projections},
 		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
-		Notify:       business.NotificationNotifier{Outbox: outbox},
+		Notify:       business.NotificationNotifier{Outbox: outbox, Notify: notifyClient},
 		// Calendar is required — use in-process fake that implements the same port as service_calendar.
 		Calendar: NewFakeInterviewCalendar(),
 	})
