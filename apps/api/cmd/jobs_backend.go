@@ -95,6 +95,9 @@ type JobsBackend interface {
 	// term-aggregations in one round trip. Returns (hits, total, aggs).
 	// q is the free-text query (empty for filter-only); non-empty queries
 	// use pg_search BM25.
+	// SearchPage is Search one keyset page at a time.
+	SearchPage(ctx context.Context, r searchRequest) (searchPage, error)
+
 	Search(
 		ctx context.Context,
 		q string,
@@ -180,7 +183,8 @@ func activePred() string {
 
 // scanJob reads a row from the standard column-select used by every
 // jobsPostgres method.
-func scanJob(rows *sql.Rows) (job, error) {
+// extra receives any columns selected after selectColumns (sort keys).
+func scanJob(rows *sql.Rows, extra ...any) (job, error) {
 	var (
 		j           job
 		desc        sql.NullString
@@ -200,7 +204,7 @@ func scanJob(rows *sql.Rows) (job, error) {
 		categoryRaw sql.RawBytes
 	)
 	var hasHowToApply bool
-	if err := rows.Scan(
+	dest := []any{
 		&j.CanonicalID, &j.Slug, &j.Kind,
 		&j.Title, &desc, &hasHowToApply, &issuer,
 		&country, &region, &city,
@@ -208,7 +212,8 @@ func scanJob(rows *sql.Rows) (job, error) {
 		&postedAt, &deadline,
 		&currency, &amountMin, &amountMax,
 		&quality, &attrsRaw, &categoryRaw, &j.Visibility,
-	); err != nil {
+	}
+	if err := rows.Scan(append(dest, extra...)...); err != nil {
 		return j, err
 	}
 	j.Description = desc.String
@@ -507,15 +512,147 @@ func (p *jobsPostgres) Facets(ctx context.Context) (map[string]map[string]int, e
 	return out, nil
 }
 
-// Search runs a full-text query + filters + facets in one pass.
-// Empty q falls back to the listing path.
-// Non-empty q (SEARCH_BACKEND=lakebase_text, default):
+// searchRequest is one page of a listing query.
+type searchRequest struct {
+	Q      string
+	Filter []map[string]any
+	Sort   string
+	Limit  int
+	// After is the opaque cursor of the previous page (keyset paging).
+	After string
+	// Offset is legacy offset paging, for callers that jump to page N;
+	// ignored when After is set. Offsets over tied orders can repeat or
+	// skip rows under concurrent writes; cursors cannot.
+	Offset int
+	// Count asks for the total number of matches (one more query).
+	Count bool
+	// Facets asks for the term aggregations (several more queries).
+	Facets bool
+}
+
+// searchPage is one page of results. Next is the cursor of the page after
+// it, "" on the last page. Total is -1 when not counted.
+type searchPage struct {
+	Hits   []job
+	Total  int
+	Next   string
+	Facets map[string]map[string]int
+}
+
+// SearchPage runs a full-text query (or a plain listing when Q is empty)
+// with filters, one keyset page at a time.
 //
 //	filter: search_tsv @@ websearch_to_tsquery
-//	rank:   lakebase_bm25 (<@>) when available, else ts_rank (tests / no extension)
+//	rank:   title match first, then lakebase_bm25 (<@>) when available,
+//	        else ts_rank (tests / no extension)
+//	plain:  ILIKE substring fallback (SEARCH_BACKEND=plain)
 //
-// plain: ILIKE substring fallback.
-// pg_search / ParadeDB is not used.
+// Every order ends with canonical_id, and the next page starts strictly
+// after the last row's sort tuple, so pages never repeat or skip rows.
+func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchPage, error) {
+	db, err := p.sqlDB(ctx, true)
+	if err != nil {
+		return searchPage{}, err
+	}
+	q := strings.TrimSpace(r.Q)
+	limit := r.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	where, args := postgresWhere(r.Filter)
+	args = append(args, searchSince(r.Filter))
+	// The 1-month window (unless the filter asks for alltime) applies to
+	// the text match and the listing alike.
+	where += ` AND last_seen_at >= $` + intToStr(len(args))
+
+	textSearch := q != "" && p.searchBackend != "plain"
+	var keys []sortKey
+	switch {
+	case q == "":
+		keys = browseKeys(r.Sort)
+	case !textSearch:
+		args = append(args, "%"+escapeLike(q)+"%")
+		like := `$` + intToStr(len(args))
+		where += ` AND (title ILIKE ` + like + ` ESCAPE '\' OR description ILIKE ` + like +
+			` ESCAPE '\' OR issuing_entity ILIKE ` + like + ` ESCAPE '\')`
+		keys = browseKeys(r.Sort)
+	default:
+		args = append(args, q)
+		qIdx := len(args)
+		tsq := `websearch_to_tsquery('english', $` + intToStr(qIdx) + `)`
+		where += ` AND search_tsv @@ ` + tsq
+		score, scoreDesc := `ts_rank(search_tsv, `+tsq+`)`, true
+		if p.lakebaseBM25Available(ctx, db) {
+			// BM25 distances are negative: ascending is most relevant.
+			score = `search_tsv <@> to_bm25query(to_tsvector('english', $` + intToStr(qIdx) + `), 'opportunities_search_bm25')`
+			scoreDesc = false
+		}
+		keys = queryKeys(r.Sort, titleMatchExpr(qIdx), score, scoreDesc)
+	}
+	countWhere, countArgs := where, append([]any{}, args...)
+
+	sig := orderSignature(keys, q)
+	page := `LIMIT $` + intToStr(len(args)+1)
+	if r.After != "" {
+		vals, err := decodeCursor(r.After, sig, keys)
+		if err != nil {
+			return searchPage{}, err
+		}
+		where += ` AND ` + afterSQL(keys, len(args)+1)
+		args = append(args, vals...)
+		page = `LIMIT $` + intToStr(len(args)+1)
+		args = append(args, limit+1)
+	} else {
+		args = append(args, limit+1)
+		if r.Offset > 0 {
+			args = append(args, r.Offset)
+			page += ` OFFSET $` + intToStr(len(args))
+		}
+	}
+	query := `SELECT ` + selectColumns + `, ` + selectKeysSQL(keys) + `
+	          FROM opportunities
+	          WHERE ` + activePred() + where + `
+	          ORDER BY ` + orderBySQL(keys) + `
+	          ` + page
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return searchPage{}, fmt.Errorf("postgres: search: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := searchPage{Hits: make([]job, 0, limit), Total: -1}
+	var last []any
+	for rows.Next() {
+		holders := sortValueHolders(keys)
+		j, scanErr := scanJob(rows, holders...)
+		if scanErr != nil {
+			return searchPage{}, fmt.Errorf("postgres: search scan: %w", scanErr)
+		}
+		if len(out.Hits) == limit {
+			// The extra row only says another page exists.
+			out.Next = encodeCursor(sig, keys, last)
+			break
+		}
+		out.Hits = append(out.Hits, j)
+		last = derefSortValues(holders)
+	}
+	if err := rows.Err(); err != nil {
+		return searchPage{}, err
+	}
+
+	if r.Count {
+		if cerr := db.QueryRowContext(ctx, `SELECT count(*) FROM opportunities WHERE `+activePred()+countWhere,
+			countArgs...).Scan(&out.Total); cerr != nil {
+			return searchPage{}, fmt.Errorf("postgres: search count: %w", cerr)
+		}
+	}
+	if r.Facets {
+		out.Facets, _ = p.Facets(ctx)
+	}
+	return out, nil
+}
+
+// Search is SearchPage with offset paging, a total and (when aggs is
+// non-nil) facets. Kept for callers that want one plain page.
 func (p *jobsPostgres) Search(
 	ctx context.Context,
 	q string,
@@ -525,151 +662,18 @@ func (p *jobsPostgres) Search(
 	offset int,
 	aggs map[string]any,
 ) ([]job, int, map[string]map[string]int, error) {
-	db, err := p.sqlDB(ctx, true)
+	page, err := p.SearchPage(ctx, searchRequest{
+		Q: q, Filter: filter, Sort: sort, Limit: limit, Offset: offset, Count: true, Facets: aggs != nil,
+	})
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	if offset < 0 {
-		offset = 0
-	}
-	q = strings.TrimSpace(q)
-	where, args := postgresWhere(filter)
-	since := searchSince(filter)
-	args = append(args, since)
-	sinceIdx := len(args)
-	// 1-month window applies to BOTH the text-match path and the
-	// listing fallback. We chain it as an extra WHERE clause so the
-	// composite (kind, country, last_seen_at) partial index helps.
-	windowed := `AND last_seen_at >= $` + intToStr(sinceIdx)
+	return page.Hits, page.Total, page.Facets, nil
+}
 
-	var (
-		rows  *sql.Rows
-		total int
-	)
-
-	if q == "" || p.searchBackend == "plain" {
-		orderBy := orderByClause(sort)
-		if q != "" {
-			args = append(args, "%"+q+"%")
-			likeIdx := len(args)
-			where = where + ` AND (title ILIKE $` + intToStr(likeIdx) +
-				` OR description ILIKE $` + intToStr(likeIdx) +
-				` OR issuing_entity ILIKE $` + intToStr(likeIdx) + `)`
-		}
-		args = append(args, limit, offset)
-		limitIdx := len(args) - 1
-		offsetIdx := len(args)
-		query := `SELECT ` + selectColumns + `
-		         FROM opportunities
-		         WHERE ` + activePred() + where + ` ` + windowed + `
-		         ORDER BY ` + orderBy + `
-		         LIMIT $` + intToStr(limitIdx) + ` OFFSET $` + intToStr(offsetIdx)
-		rows, err = db.QueryContext(ctx, query, args...)
-	} else {
-		// lakebase_text path: always filter on search_tsv (standard tsvector).
-		args = append(args, q)
-		qIdx := len(args)
-		args = append(args, limit, offset)
-		limitIdx := len(args) - 1
-		offsetIdx := len(args)
-
-		// Prefer lakebase_bm25 ranking; fall back to ts_rank if extension/index missing.
-		useLakebaseRank := p.lakebaseBM25Available(ctx, db)
-		var orderBy, scoreExpr string
-		if useLakebaseRank {
-			if _, gerr := db.ExecContext(ctx, `SELECT set_config('lakebase_bm25.default_limit', $1, true)`, intToStr(limit)); gerr != nil {
-				util.Log(ctx).WithError(gerr).Debug("lakebase_text: set default_limit failed")
-			}
-			if _, gerr := db.ExecContext(ctx, `SELECT set_config('lakebase_bm25.prefilter', 'on', true)`); gerr != nil {
-				util.Log(ctx).WithError(gerr).Debug("lakebase_text: set prefilter failed")
-			}
-			// Negative BM25 scores → ASC is most relevant first.
-			scoreExpr = `search_tsv <@> to_bm25query(to_tsvector('english', $` + intToStr(qIdx) + `), 'opportunities_search_bm25')`
-			orderBy = titleMatchExpr(qIdx) + ` DESC, ` + scoreExpr + ` ASC, posted_at DESC NULLS LAST, last_seen_at DESC NULLS LAST`
-			switch sort {
-			case "recent", "posted_at", "quality":
-				orderBy = `posted_at DESC NULLS LAST, ` + scoreExpr + ` ASC, last_seen_at DESC NULLS LAST`
-			case "closing_soon", "deadline_asc":
-				orderBy = `deadline ASC NULLS LAST, ` + scoreExpr + ` ASC, posted_at DESC NULLS LAST`
-			case "salary_high", "amount_max":
-				orderBy = `amount_max DESC NULLS LAST, posted_at DESC NULLS LAST`
-			}
-		} else {
-			// Test DBs / CNPG without lakebase_text: same search_tsv, ts_rank DESC.
-			scoreExpr = `ts_rank(search_tsv, websearch_to_tsquery('english', $` + intToStr(qIdx) + `))`
-			orderBy = titleMatchExpr(qIdx) + ` DESC, ` + scoreExpr + ` DESC, posted_at DESC NULLS LAST, last_seen_at DESC NULLS LAST`
-			switch sort {
-			case "recent", "posted_at", "quality":
-				orderBy = `posted_at DESC NULLS LAST, ` + scoreExpr + ` DESC, last_seen_at DESC NULLS LAST`
-			case "closing_soon", "deadline_asc":
-				orderBy = `deadline ASC NULLS LAST, ` + scoreExpr + ` DESC, posted_at DESC NULLS LAST`
-			case "salary_high", "amount_max":
-				orderBy = `amount_max DESC NULLS LAST, posted_at DESC NULLS LAST`
-			}
-		}
-		query := `SELECT ` + selectColumns + `,
-		                 (` + scoreExpr + `) AS bm25_score
-		          FROM opportunities
-		          WHERE search_tsv @@ websearch_to_tsquery('english', $` + intToStr(qIdx) + `)
-		            AND ` + activePred() + where + ` ` + windowed + `
-		          ORDER BY ` + orderBy + `
-		          LIMIT $` + intToStr(limitIdx) + ` OFFSET $` + intToStr(offsetIdx)
-		rows, err = db.QueryContext(ctx, query, args...)
-	}
-	if err != nil {
-		return nil, 0, nil, fmt.Errorf("postgres: search: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	hits := make([]job, 0, limit)
-	for rows.Next() {
-		jrow, scanErr := scanJobMaybeBM25(rows, q != "" && p.searchBackend != "plain")
-		if scanErr != nil {
-			util.Log(ctx).WithError(scanErr).Warn("postgres: scan row failed")
-			continue
-		}
-		hits = append(hits, jrow)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, nil, err
-	}
-
-	cwhere, cargs := postgresWhere(filter)
-	cargs = append(cargs, since)
-	csinceIdx := len(cargs)
-	var countQ string
-	if q == "" || p.searchBackend == "plain" {
-		countQ = `SELECT count(*) FROM opportunities WHERE ` + activePred() + cwhere + `
-		          AND last_seen_at >= $` + intToStr(csinceIdx)
-		if q != "" {
-			cargs = append(cargs, "%"+q+"%")
-			likeIdx := len(cargs)
-			countQ = `SELECT count(*) FROM opportunities WHERE ` + activePred() + cwhere + `
-			          AND last_seen_at >= $` + intToStr(csinceIdx) + `
-			          AND (title ILIKE $` + intToStr(likeIdx) +
-				` OR description ILIKE $` + intToStr(likeIdx) +
-				` OR issuing_entity ILIKE $` + intToStr(likeIdx) + `)`
-		}
-	} else {
-		cargs = append(cargs, q)
-		cqIdx := len(cargs)
-		countQ = `SELECT count(*) FROM opportunities
-		          WHERE search_tsv @@ websearch_to_tsquery('english', $` + intToStr(cqIdx) + `)
-		            AND ` + activePred() + cwhere + `
-		            AND last_seen_at >= $` + intToStr(csinceIdx)
-	}
-	if cerr := db.QueryRowContext(ctx, countQ, cargs...).Scan(&total); cerr != nil {
-		util.Log(ctx).WithError(cerr).Warn("postgres: search count failed; using hit count")
-		total = len(hits)
-	}
-
-	// Facets are only computed when the caller asks for aggregations: the
-	// feed tiers and the related rail page the same backend several times
-	// per request and resolve facets once themselves (or not at all).
-	if aggs == nil {
-		return hits, total, nil, nil
-	}
-	facets, _ := p.Facets(ctx)
-	return hits, total, facets, nil
+// escapeLike escapes the ILIKE wildcards of user text (ESCAPE '\').
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 // allTimeFilter is the filter clause that drops Search's 1-month
@@ -714,81 +718,6 @@ func (p *jobsPostgres) lakebaseBM25Available(ctx context.Context, db *sql.DB) bo
 		return false
 	}
 	return ok
-}
-
-// scanJobMaybeBM25 reads the same column set as scanJob, optionally
-// followed by a final bm25_score column (which we discard — the SPA
-// gets results in BM25 order from the SQL ORDER BY clause).
-func scanJobMaybeBM25(rows *sql.Rows, hasScore bool) (job, error) {
-	if !hasScore {
-		return scanJob(rows)
-	}
-	var (
-		j             job
-		desc          sql.NullString
-		hasHowToApply bool
-		issuer        sql.NullString
-		country       sql.NullString
-		region        sql.NullString
-		city          sql.NullString
-		remote        sql.NullBool
-		apply         sql.NullString
-		postedAt      sql.NullTime
-		deadline      sql.NullTime
-		currency      sql.NullString
-		amountMin     sql.NullFloat64
-		amountMax     sql.NullFloat64
-		quality       sql.NullFloat64
-		attrsRaw      sql.RawBytes
-		categoryRaw   sql.RawBytes
-		score         float64
-	)
-	if err := rows.Scan(
-		&j.CanonicalID, &j.Slug, &j.Kind,
-		&j.Title, &desc, &hasHowToApply, &issuer,
-		&country, &region, &city,
-		&remote, &apply,
-		&postedAt, &deadline,
-		&currency, &amountMin, &amountMax,
-		&quality, &attrsRaw, &categoryRaw, &j.Visibility,
-		&score,
-	); err != nil {
-		return j, err
-	}
-	j.Description = desc.String
-	j.HasHowToApply = hasHowToApply
-	j.IssuingEntity = issuer.String
-	j.Country = country.String
-	j.Region = region.String
-	j.City = city.String
-	j.Remote = remote.Bool
-	j.Currency = currency.String
-	j.AmountMin = amountMin.Float64
-	j.AmountMax = amountMax.Float64
-	j.ApplyURL = apply.String
-	_ = score
-	if postedAt.Valid {
-		t := postedAt.Time.UTC()
-		j.PostedAt = &t
-	}
-	if deadline.Valid {
-		t := deadline.Time.UTC()
-		j.Deadline = &t
-	}
-	if len(attrsRaw) > 0 {
-		var attrs map[string]any
-		if err := json.Unmarshal(attrsRaw, &attrs); err == nil {
-			if v, ok := attrs["employment_type"].(string); ok {
-				j.EmploymentType = v
-			}
-			if v, ok := attrs["seniority"].(string); ok {
-				j.Seniority = v
-			}
-		}
-	}
-	_ = categoryRaw
-	_ = quality
-	return j, nil
 }
 
 // ---------------------------------------------------------------------------

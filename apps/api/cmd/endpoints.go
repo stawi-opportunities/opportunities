@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,7 +34,7 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 		}
 
 		limit := parseLimit(qs.Get("limit"), 20, 50)
-		offset := parseOffset(qs)
+		after, offset := pageParams(qs)
 
 		// Default sort is newest-first so browse and filtered lists surface
 		// fresh roles. Explicit "relevance" is only meaningful with a query.
@@ -46,32 +47,21 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 			}
 		}
 
-		// Facet families requested per page; PostgreSQL resolves them with
-		// GROUP BY queries.
-		aggs := map[string]any{
-			"kind":            map[string]any{"terms": map[string]any{"field": "kind", "size": 16}},
-			"categories":      map[string]any{"terms": map[string]any{"field": "categories", "size": 32}},
-			"country":         map[string]any{"terms": map[string]any{"field": "country", "size": 200}},
-			"geo_scope":       map[string]any{"terms": map[string]any{"field": "geo_scope", "size": 8}},
-			"employment_type": map[string]any{"terms": map[string]any{"field": "employment_type", "size": 16}},
-			"seniority":       map[string]any{"terms": map[string]any{"field": "seniority", "size": 16}},
-			"field_of_study":  map[string]any{"terms": map[string]any{"field": "field_of_study", "size": 32}},
-			"degree_level":    map[string]any{"terms": map[string]any{"field": "degree_level", "size": 8}},
+		page, err := jm.SearchPage(ctx, searchRequest{
+			Q: q, Filter: filter, Sort: sort, Limit: limit, After: after, Offset: offset, Count: true, Facets: true,
+		})
+		if errors.Is(err, errBadCursor) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
+			return
 		}
-		hits, total, rawFacets, err := jm.Search(ctx, q, filter, sort, limit, offset, aggs)
 		if err != nil {
 			http.Error(w, `{"error":"search failed: `+err.Error()+`"}`, http.StatusBadGateway)
 			return
 		}
 
-		decorated := embedCounters(ctx, ct, hits, registryCategoryLabel(reg))
-		facets := shapeFacetsForSPA(rawFacets)
-		nextOffset := offset + len(hits)
-		hasMore := nextOffset < total
-		cursorNext := ""
-		if hasMore {
-			cursorNext = strconv.Itoa(nextOffset)
-		}
+		decorated := embedCounters(ctx, ct, page.Hits, registryCategoryLabel(reg))
+		facets := shapeFacetsForSPA(page.Facets)
+		total, hasMore, cursorNext := page.Total, page.Next != "", page.Next
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -420,17 +410,19 @@ func feedSort(q, sort string) string {
 //
 // The feed serves every live listing: unlike /api/search it has no
 // last_seen_at window (live listings stay live until reconcile hides them).
-func loadFeedTier(ctx context.Context, jm JobsBackend, id, label, q string, filter []map[string]any, sort string, limit, offset int) (feedTier, error) {
+func loadFeedTier(ctx context.Context, jm JobsBackend, id, label, q string, filter []map[string]any, sort string, limit int, after string, offset int) (feedTier, error) {
 	filter = append(append([]map[string]any{}, filter...), allTimeFilter())
-	rows, total, _, err := jm.Search(ctx, q, filter, sort, limit, offset, nil)
+	// No total: has_more comes from the page itself (one row past the
+	// limit), so a tier costs one query.
+	page, err := jm.SearchPage(ctx, searchRequest{Q: q, Filter: filter, Sort: sort, Limit: limit, After: after, Offset: offset})
 	if err != nil {
 		return feedTier{}, err
 	}
-	tier := feedTier{ID: id, Label: label, Jobs: toSearchResults(rows, nil)}
-	if next := offset + len(rows); len(rows) > 0 && next < total {
+	tier := feedTier{ID: id, Label: label, Jobs: toSearchResults(page.Hits, nil)}
+	if page.Next != "" {
 		tier.HasMore = true
-		tier.Cursor = strconv.Itoa(next)
-		tier.CursorNext = tier.Cursor
+		tier.Cursor = page.Next
+		tier.CursorNext = page.Next
 	}
 	return tier, nil
 }
@@ -471,7 +463,7 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 		if country != "" {
 			localFilter := append(append([]map[string]any{}, filter...),
 				map[string]any{"equals": map[string]any{"country": country}})
-			local, err := loadFeedTier(ctx, jm, "local", "Near you", q, localFilter, sort, perTier, 0)
+			local, err := loadFeedTier(ctx, jm, "local", "Near you", q, localFilter, sort, perTier, "", 0)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadGateway)
 				return
@@ -482,7 +474,7 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 			}
 		}
 
-		global, err := loadFeedTier(ctx, jm, "global", "Global", q, filter, sort, perTier, 0)
+		global, err := loadFeedTier(ctx, jm, "global", "Global", q, filter, sort, perTier, "", 0)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
@@ -526,6 +518,7 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 		limit := parseLimit(qs.Get("limit"), 20, 50)
 		q := searchText(qs)
 		sort := feedSort(q, qs.Get("sort"))
+		after, offset := pageParams(qs)
 
 		filter := listingFilters(qs)
 		respCountry := ""
@@ -539,7 +532,11 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 			respCountry = country
 		}
 
-		tier, err := loadFeedTier(ctx, jm, tierName, tierName, q, filter, sort, limit, parseOffset(qs))
+		tier, err := loadFeedTier(ctx, jm, tierName, tierName, q, filter, sort, limit, after, offset)
+		if errors.Is(err, errBadCursor) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
+			return
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return

@@ -169,7 +169,7 @@ func TestFeed_QueryFiltersAndRanksEveryTier(t *testing.T) {
 		require.Len(t, got.Tiers, 1)
 		require.Len(t, got.Tiers[0].Jobs, 2)
 		require.True(t, got.Tiers[0].HasMore)
-		require.Equal(t, "2", got.Tiers[0].Cursor)
+		require.NotEmpty(t, got.Tiers[0].Cursor)
 	})
 }
 
@@ -183,7 +183,7 @@ func TestFeedTier_PagesTheQueriedTier(t *testing.T) {
 	require.Equal(t, http.StatusOK, getJSON(t, h, "/api/feed/tier?tier=global&q=nurse&limit=2", &page1))
 	require.ElementsMatch(t, []string{"rn-ke", "np-ug"}, tierSlugs(page1), "title matches first")
 	require.True(t, page1.HasMore)
-	require.Equal(t, "2", page1.CursorNext)
+	require.NotEmpty(t, page1.CursorNext)
 
 	var page2 feedTierWire
 	require.Equal(t, http.StatusOK, getJSON(t, h, "/api/feed/tier?tier=global&q=nurse&limit=2&cursor="+page1.CursorNext, &page2))

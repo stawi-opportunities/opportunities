@@ -58,16 +58,21 @@ func listingFilters(qs url.Values) []map[string]any {
 	return filter
 }
 
-// parseOffset reads the page offset: cursor (the SPA's opaque next-page
-// token, a decimal offset) wins over offset. Invalid values mean 0.
-func parseOffset(qs url.Values) int {
-	offset := 0
-	for _, key := range []string{"offset", "cursor"} {
-		if n, err := strconv.Atoi(strings.TrimSpace(qs.Get(key))); err == nil && n >= 0 {
-			offset = n
-		}
+// pageParams reads where a page starts: cursor, the opaque keyset cursor
+// a previous page returned, or offset for callers that jump to page N. A
+// decimal cursor is an offset from clients of the old API.
+func pageParams(qs url.Values) (after string, offset int) {
+	cursor := strings.TrimSpace(qs.Get("cursor"))
+	if n, err := strconv.Atoi(cursor); err == nil && n >= 0 {
+		return "", n
 	}
-	return offset
+	if cursor != "" {
+		return cursor, 0
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(qs.Get("offset"))); err == nil && n >= 0 {
+		return "", n
+	}
+	return "", 0
 }
 
 // activeFilter returns an empty filter slice. The Postgres backend
