@@ -268,6 +268,7 @@ col opportunities.currency text
 col opportunities.deadline timestamp with time zone
 col opportunities.description text
 col opportunities.description_raw text
+col opportunities.embedded_content_hash text
 col opportunities.embedding vector(1024)
 col opportunities.employment_type text
 col opportunities.first_seen_at timestamp with time zone not null default now()
