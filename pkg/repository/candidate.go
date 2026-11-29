@@ -136,8 +136,8 @@ func (r *CandidateRepository) EnsureByProfileID(ctx context.Context, profileID s
 // the seeker picked for checkout) is written only while the row holds no
 // entitled tier at write time.
 func (r *CandidateRepository) SaveOnboarding(ctx context.Context, c *domain.CandidateProfile) error {
-	if c == nil || c.ID == "" {
-		return fmt.Errorf("repository: save onboarding: candidate id required")
+	if c == nil || c.ID == "" || strings.TrimSpace(c.ProfileID) == "" {
+		return fmt.Errorf("repository: save onboarding: candidate id and profile id required")
 	}
 	res := r.db(ctx, false).Model(&domain.CandidateProfile{}).
 		Where("id = ?", c.ID).
@@ -346,7 +346,7 @@ func (r *CandidateRepository) ActivateSubscription(ctx context.Context, candidat
 	changed := false
 	err = r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(&domain.CandidateProfile{}).
-			Where("id = ? AND NOT (subscription = ? AND subscription_id = ?)",
+			Where("id = ? AND NOT (subscription = ? AND COALESCE(subscription_id, '') = ?)",
 				cand.ID, domain.SubscriptionPaid, subID).
 			Updates(updates)
 		if res.Error != nil {
@@ -455,79 +455,67 @@ func (r *CandidateRepository) ChangePlan(ctx context.Context, candidateID, newPl
 	})
 }
 
-// FinalizeExpiredCancellations ends passes whose period is over: opted-out
-// passes become cancelled, the rest fall back to free
-// (FinalizeExpiredPaidAccess). Safe for cron/reconcile.
+// FinalizeExpiredCancellations ends up to limit passes whose period is
+// over: opted-out passes become cancelled, the rest fall back to free.
+// Either way plan_id is cleared and the match index returns to free caps,
+// in the same transaction and only for the rows actually ended (a row
+// renewed while the sweep ran is left alone). Safe for cron/reconcile.
 func (r *CandidateRepository) FinalizeExpiredCancellations(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	now := time.Now().UTC()
-	res := r.db(ctx, false).
-		Model(&domain.CandidateProfile{}).
-		Where("subscription = ? AND cancel_at_period_end = ? AND current_period_end IS NOT NULL AND current_period_end < ?",
-			domain.SubscriptionPaid, true, now).
-		Limit(limit).
-		Updates(map[string]any{
-			"subscription":         domain.SubscriptionCancelled,
-			"cancel_at_period_end": false,
-			"auto_apply":           false,
-		})
-	n := res.RowsAffected
-	if res.Error != nil {
-		return n, res.Error
+	n, err := r.endExpiredPasses(ctx, true, domain.SubscriptionCancelled, limit)
+	if err != nil {
+		return n, err
 	}
-	n2, err2 := r.FinalizeExpiredPaidAccess(ctx, limit)
-	return n + n2, err2
+	n2, err := r.FinalizeExpiredPaidAccess(ctx, limit)
+	return n + n2, err
 }
 
-// FinalizeExpiredPaidAccess demotes paid/past_due passes to free once the
-// pass period ended, resetting plan_id and the free-proof match caps.
+// FinalizeExpiredPaidAccess demotes up to limit entitled passes that were
+// not opted out to free once their period ended.
 func (r *CandidateRepository) FinalizeExpiredPaidAccess(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	now := time.Now().UTC()
-	var rows []*domain.CandidateProfile
-	if err := r.db(ctx, false).
-		Select("id", "profile_id").
-		Where("subscription IN ? AND cancel_at_period_end = ? AND current_period_end IS NOT NULL AND current_period_end < ?",
-			[]string{string(domain.SubscriptionPaid), string(domain.SubscriptionPastDue)}, false, now).
-		Limit(limit).
-		Find(&rows).Error; err != nil {
-		return 0, fmt.Errorf("repository: list expired passes: %w", err)
-	}
-	if len(rows) == 0 {
-		return 0, nil
-	}
-	ids := make([]string, 0, len(rows))
-	keys := make([]string, 0, 2*len(rows))
-	for _, c := range rows {
-		ids = append(ids, c.ID)
-		keys = append(keys, matchKeys(c)...)
-	}
-	var n int64
+	return r.endExpiredPasses(ctx, false, domain.SubscriptionFree, limit)
+}
+
+// endExpiredPasses moves entitled rows with the given opt-out flag whose
+// pass ended to tier, and resets their match caps to the free ones.
+func (r *CandidateRepository) endExpiredPasses(ctx context.Context, optedOut bool, tier domain.SubscriptionTier, limit int) (int64, error) {
+	var ended []*domain.CandidateProfile
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&domain.CandidateProfile{}).
-			Where("id IN ? AND subscription IN ? AND cancel_at_period_end = ? AND current_period_end < ?",
-				ids, []string{string(domain.SubscriptionPaid), string(domain.SubscriptionPastDue)}, false, now).
-			Updates(map[string]any{
-				"subscription":         domain.SubscriptionFree,
-				"plan_id":              "",
-				"cancel_at_period_end": false,
-				"auto_apply":           false,
-			})
-		if res.Error != nil {
-			return fmt.Errorf("repository: demote expired passes: %w", res.Error)
+		if err := tx.Raw(`
+UPDATE candidate_profiles
+   SET subscription = ?, plan_id = '', cancel_at_period_end = false, auto_apply = false, updated_at = now()
+ WHERE id IN (
+       SELECT id FROM candidate_profiles
+        WHERE deleted_at IS NULL
+          AND subscription IN ?
+          AND cancel_at_period_end = ?
+          AND current_period_end IS NOT NULL
+          AND current_period_end < now()
+        ORDER BY current_period_end, id
+        LIMIT ?
+        FOR UPDATE SKIP LOCKED)
+RETURNING id, profile_id`, tier, billing.EntitledTiers(), optedOut, limit).Scan(&ended).Error; err != nil {
+			return fmt.Errorf("repository: end expired passes: %w", err)
 		}
-		n = res.RowsAffected
+		if len(ended) == 0 {
+			return nil
+		}
+		keys := make([]string, 0, 2*len(ended))
+		for _, c := range ended {
+			keys = append(keys, matchKeys(c)...)
+		}
 		// Free-proof caps (1/day, 3/week).
 		return syncIndexCaps(tx, keys, 1, 3)
 	})
 	if err != nil {
 		return 0, err
 	}
-	return n, nil
+	return int64(len(ended)), nil
 }
 
 // ClaimPassReminders claims up to limit "your pass ends soon" notices:
@@ -662,7 +650,8 @@ func (r *CandidateRepository) GetOnboardingDraft(ctx context.Context, id string)
 	}
 	err := r.db(ctx, true).
 		Raw(`SELECT onboarding_draft FROM candidate_profiles
-		     WHERE id = ? OR profile_id = ? LIMIT 1`, id, id).
+		     WHERE (profile_id = ? OR id = ?) AND deleted_at IS NULL
+		     ORDER BY CASE WHEN profile_id = ? THEN 0 ELSE 1 END LIMIT 1`, id, id, id).
 		Scan(&result).Error
 	if err != nil {
 		return nil, err
@@ -701,7 +690,7 @@ func (r *CandidateRepository) SetOnboardingDraft(ctx context.Context, profileOrC
 func (r *CandidateRepository) ClearOnboardingDraft(ctx context.Context, id string) error {
 	return r.db(ctx, false).
 		Exec(`UPDATE candidate_profiles SET onboarding_draft = '{}'::jsonb, updated_at = NOW()
-		      WHERE id = ? OR profile_id = ?`, id, id).Error
+		      WHERE (id = ? OR profile_id = ?) AND deleted_at IS NULL`, id, id).Error
 }
 
 // Transaction runs fn inside a single database transaction. The

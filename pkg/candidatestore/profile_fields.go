@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // ErrProfileNotFound surfaces when no candidate_profile row exists.
@@ -96,8 +98,8 @@ SELECT COALESCE(name,''),
        COALESCE(cv_contact_ids, ARRAY[]::text[]),
        updated_at,
        cv_scored_at
-  FROM candidate_profiles WHERE id = $1 OR profile_id = $1
-`
+  FROM candidate_profiles WHERE ` + domain.CandidateKeyWhere + `
+` + domain.CandidateKeyPick
 	var (
 		pf            ProfileFields
 		certsRaw      string
@@ -235,7 +237,7 @@ UPDATE candidate_profiles SET
   needs_sponsorship = $29,
   work_history = $30::jsonb,
   updated_at = NOW()
-WHERE id = $1 OR profile_id = $1`,
+WHERE `+domain.CandidateKeyWhere,
 		candidateID,
 		pf.Name,
 		pf.CurrentTitle,

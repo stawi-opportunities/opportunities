@@ -162,6 +162,8 @@ col candidate_profiles.matches_sent bigint not null default 0
 col candidate_profiles.name character varying(255)
 col candidate_profiles.needs_sponsorship boolean
 col candidate_profiles.onboarding_draft jsonb not null default '{}'::jsonb
+col candidate_profiles.pass_expired_notice_for timestamp with time zone
+col candidate_profiles.pass_reminder_for timestamp with time zone
 col candidate_profiles.plan_id character varying(100)
 col candidate_profiles.preferred_countries text
 col candidate_profiles.preferred_locations text
@@ -419,6 +421,7 @@ idx opportunity_flags_pkey CREATE UNIQUE INDEX opportunity_flags_pkey ON public.
 idx opportunity_identities_pkey CREATE UNIQUE INDEX opportunity_identities_pkey ON public.opportunity_identities USING btree (hard_key)
 idx opportunity_sources_pkey CREATE UNIQUE INDEX opportunity_sources_pkey ON public.opportunity_sources USING btree (canonical_id, source_id, external_id)
 idx opportunity_sources_source_idx CREATE INDEX opportunity_sources_source_idx ON public.opportunity_sources USING btree (source_id, last_seen_at DESC)
+idx uq_candidate_profiles_profile_id CREATE UNIQUE INDEX uq_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id) WHERE (((profile_id)::text <> ''::text) AND (deleted_at IS NULL))
 trg CREATE TRIGGER application_events_append_only BEFORE DELETE OR UPDATE ON public.application_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER application_events_no_truncate BEFORE TRUNCATE ON public.application_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER candidate_match_events_append_only BEFORE DELETE OR UPDATE ON public.candidate_match_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()

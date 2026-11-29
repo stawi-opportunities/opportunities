@@ -232,9 +232,12 @@ func TestSaveOnboarding_DoesNotOverwriteBilling(t *testing.T) {
 	require.NoError(t, e.repo.SaveOnboarding(e.ctx, free))
 	require.Equal(t, "starter", e.row(free.ID).PlanID, "an unentitled row takes the picked plan")
 
-	missing := &domain.CandidateProfile{}
+	missing := &domain.CandidateProfile{ProfileID: "prof_nope"}
 	missing.ID = "nope"
 	require.ErrorIs(t, e.repo.SaveOnboarding(e.ctx, missing), repository.ErrCandidateNotFound)
+	blank := e.row(free.ID)
+	blank.ProfileID = ""
+	require.Error(t, e.repo.SaveOnboarding(e.ctx, blank), "never blanks the profile id (the match key)")
 }
 
 func TestListPaidActiveAfter_PagesEntitledOnly(t *testing.T) {
@@ -356,4 +359,50 @@ func TestPassNotices_ConcurrentClaimsNeverDoubleSend(t *testing.T) {
 		require.Equal(t, 1, n, "%s claimed by more than one run", id)
 	}
 	require.Len(t, got, 30)
+}
+
+// An opted-out pass that ends becomes cancelled and, like a lapsed one,
+// loses its plan and paid match caps; trial rows with an ended period end too.
+func TestFinalizeExpired_OptedOutAndTrialLosePaidCaps(t *testing.T) {
+	e := newPassEnv(t)
+	c := e.seed("prof_optout")
+	_, err := e.repo.ActivateSubscription(e.ctx, c.ID, "chk_1", "managed")
+	require.NoError(t, err)
+	_, err = e.repo.ScheduleCancelAtPeriodEnd(e.ctx, c.ID)
+	require.NoError(t, err)
+	trial := e.seed("prof_trial")
+	e.exec(`UPDATE candidate_profiles SET subscription='trial', plan_id='starter', current_period_end = now() - interval '1 hour' WHERE id=$1`, trial.ID)
+	e.exec(`UPDATE candidate_match_indexes SET daily_cap = 2, weekly_cap = 5 WHERE candidate_id = 'prof_trial'`)
+	e.exec(`UPDATE candidate_profiles SET current_period_end = now() - interval '1 minute' WHERE id=$1`, c.ID)
+
+	n, err := e.repo.FinalizeExpiredCancellations(e.ctx, 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	got := e.row(c.ID)
+	require.Equal(t, domain.SubscriptionCancelled, got.Subscription)
+	require.Empty(t, got.PlanID)
+	require.False(t, got.CancelAtPeriodEnd)
+	require.Equal(t, []int{1, 3}, func() []int { d, w := e.caps("prof_optout"); return []int{d, w} }())
+	require.Equal(t, domain.SubscriptionFree, e.row(trial.ID).Subscription)
+	require.Equal(t, []int{1, 3}, func() []int { d, w := e.caps("prof_trial"); return []int{d, w} }())
+
+	// limit is honoured.
+	for _, p := range []string{"prof_l1", "prof_l2", "prof_l3"} {
+		x := e.seed(p)
+		e.exec(`UPDATE candidate_profiles SET subscription='paid', current_period_end = now() - interval '1 minute' WHERE id=$1`, x.ID)
+	}
+	n, err = e.repo.FinalizeExpiredPaidAccess(e.ctx, 2)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+}
+
+// A paid row whose subscription_id is NULL (raw-SQL or legacy rows) can
+// still be granted a pass.
+func TestActivateSubscription_NullSubscriptionID(t *testing.T) {
+	e := newPassEnv(t)
+	c := e.seed("prof_null")
+	e.exec(`UPDATE candidate_profiles SET subscription='paid', subscription_id=NULL WHERE id=$1`, c.ID)
+	changed, err := e.repo.ActivateSubscription(e.ctx, c.ID, "chk_n", "starter")
+	require.NoError(t, err)
+	require.True(t, changed)
 }

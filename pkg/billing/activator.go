@@ -132,7 +132,7 @@ func (a *Activator) Activate(ctx context.Context, promptID string, status Status
 		log.Info("billing: activation done, in progress elsewhere, backing off or exhausted; skipping")
 		return nil
 	}
-	outcome, err := a.grant(actx, row, subscriptionID, retry)
+	outcome, err := a.grant(actx, row, retry)
 	if err != nil {
 		if relErr := a.store.ReleaseActivation(actx, promptID, claim, err); relErr != nil {
 			log.WithError(relErr).Error("billing: release activation claim failed")
@@ -155,9 +155,10 @@ const activationTimeout = 2 * time.Minute
 //
 // One-time products are at-least-once: if the process dies after the
 // fulfilment but before MarkActivated, the claim expires and the reconciler
-// fulfils again (a second report email). Subscriptions are protected by
-// HoldsSubscription on retry.
-func (a *Activator) grant(ctx context.Context, row Checkout, subscriptionID string, retry bool) (string, error) {
+// fulfils again (a second report email). Passes are protected by
+// HoldsSubscription on retry and by ActivateSubscription's per-checkout
+// idempotency.
+func (a *Activator) grant(ctx context.Context, row Checkout, retry bool) (string, error) {
 	log := util.Log(ctx).WithField("prompt_id", row.PromptID).WithField("candidate_id", row.CandidateID)
 
 	// One-time products (ATS report) never flip subscription.
@@ -172,45 +173,47 @@ func (a *Activator) grant(ctx context.Context, row Checkout, subscriptionID stri
 		return OutcomeApplied, nil
 	}
 
-	subID := subscriptionID
-	if subID == "" {
-		subID = row.SubscriptionID
-	}
-	if subID == "" {
-		// Activation is idempotent per subscription id; the prompt id is
-		// unique per checkout, so a second purchase is never mistaken for
-		// a replay of the first.
-		subID = row.PromptID
-	}
+	// One checkout buys one month. The checkout's own prompt id is the
+	// idempotency key of the grant (stored as subscription_id): provider
+	// ids may be absent, differ between the webhook and the status poll,
+	// or repeat across purchases.
+	subID := row.PromptID
+	plan := row.PlanID
 
 	newer, err := a.store.HasNewerActivatedSubscription(ctx, row)
 	if err != nil {
 		return "", fmt.Errorf("billing: activate: %w", err)
 	}
 	if newer {
-		// The user paid again on a newer checkout that is already live;
-		// applying this older plan would overwrite it. Money was still
-		// taken for this checkout, so flag it for refund review.
-		log.WithField("plan_id", row.PlanID).WithField("subscription_id", subID).
-			Error("billing: paid checkout superseded by a later active purchase; not applied — review for refund")
-		return OutcomeSuperseded, nil
+		// A later purchase is already live. This payment still buys a
+		// month — passes stack — but must not switch the plan back to the
+		// older choice.
+		log.WithField("plan_id", row.PlanID).
+			Warn("billing: paid checkout activated after a later purchase; adding its month, keeping the current plan")
+		plan = ""
 	}
 
-	if retry && subID != "" {
-		holds, hErr := a.subs.HoldsSubscription(ctx, row.CandidateID, subID)
-		if hErr != nil {
-			return "", fmt.Errorf("billing: activate: %w", hErr)
-		}
-		if holds {
-			// The earlier activation took effect (e.g. done by a previous
-			// release that did not record activated_at). Re-running it would
-			// clear a cancellation the user made since.
-			log.WithField("subscription_id", subID).Info("billing: subscription already active; recording activation only")
-			return OutcomeAlreadyHeld, nil
+	if retry {
+		// Rows granted by earlier releases were keyed by the provider's
+		// subscription id instead of the prompt id; check both.
+		for _, key := range []string{subID, row.SubscriptionID} {
+			if key == "" {
+				continue
+			}
+			holds, hErr := a.subs.HoldsSubscription(ctx, row.CandidateID, key)
+			if hErr != nil {
+				return "", fmt.Errorf("billing: activate: %w", hErr)
+			}
+			if holds {
+				// The earlier activation took effect but activated_at was
+				// not recorded. Re-running it would add a second month.
+				log.WithField("subscription_id", key).Info("billing: pass already granted; recording activation only")
+				return OutcomeAlreadyHeld, nil
+			}
 		}
 	}
 
-	subChanged, err := a.subs.ActivateSubscription(ctx, row.CandidateID, subID, row.PlanID)
+	subChanged, err := a.subs.ActivateSubscription(ctx, row.CandidateID, subID, plan)
 	if err != nil {
 		return "", fmt.Errorf("billing: activate subscription: %w", err)
 	}

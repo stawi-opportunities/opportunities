@@ -38,7 +38,7 @@ type PassRemindersDeps struct {
 	Templates notify.Templates
 	// PublicSiteURL builds the renew and dashboard links.
 	PublicSiteURL string
-	// Batch bounds the claims of each kind per run (default 200).
+	// Batch bounds the emails of each kind per run (default 200).
 	Batch int
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
@@ -73,9 +73,10 @@ type passRemindersResponse struct {
 //   - after it ended (within 3 days): "your pass has ended"
 //
 // Both carry a link to buy the next month. Holders who cancelled (turned
-// reminders off) get neither. Each email is claimed in the database before
-// it is sent, once per pass period, so overlapping or retried runs never
-// send it twice; a send failure releases the claim for the next run.
+// reminders off) get neither. Each email is claimed in the database just
+// before it is sent, once per pass period, so overlapping or retried runs
+// never send it twice; a send failure releases the claim for the next run.
+// Only a crash between one claim and its send loses that one email.
 func PassRemindersHandler(deps PassRemindersDeps) http.HandlerFunc {
 	batch := deps.Batch
 	if batch <= 0 {
@@ -96,39 +97,52 @@ func PassRemindersHandler(deps PassRemindersDeps) http.HandlerFunc {
 		now := nowFn().UTC()
 		resp := passRemindersResponse{OK: true}
 
-		soon, err := deps.Store.ClaimPassReminders(ctx, now, billing.ReminderLead, batch)
-		if err != nil {
-			log.WithError(err).Error("pass-reminders: claim reminders failed")
-			http.Error(w, `{"error":"claim reminders failed"}`, http.StatusInternalServerError)
-			return
+		kinds := []struct {
+			template string
+			claim    func() ([]domain.PassNotice, error)
+			release  func(domain.PassNotice) error
+			sent     *int
+		}{
+			{deps.Templates.PassEndingSoonTemplate(),
+				func() ([]domain.PassNotice, error) {
+					return deps.Store.ClaimPassReminders(ctx, now, billing.ReminderLead, 1)
+				},
+				func(n domain.PassNotice) error { return deps.Store.ReleasePassReminder(ctx, n) },
+				&resp.Reminded},
+			{deps.Templates.PassEndedTemplate(),
+				func() ([]domain.PassNotice, error) {
+					return deps.Store.ClaimPassExpiryNotices(ctx, now, passExpiryGrace, 1)
+				},
+				func(n domain.PassNotice) error { return deps.Store.ReleasePassExpiryNotice(ctx, n) },
+				&resp.ExpiryNotice},
 		}
-		for _, n := range soon {
-			if sendPassNotice(ctx, deps, site, deps.Templates.PassEndingSoonTemplate(), n) {
-				resp.Reminded++
-				continue
-			}
-			resp.Failed++
-			if relErr := deps.Store.ReleasePassReminder(ctx, n); relErr != nil {
-				log.WithError(relErr).WithField("candidate_id", n.CandidateID).
-					Error("pass-reminders: release reminder claim failed; reminder for this pass is lost")
-			}
-		}
-
-		ended, err := deps.Store.ClaimPassExpiryNotices(ctx, now, passExpiryGrace, batch)
-		if err != nil {
-			log.WithError(err).Error("pass-reminders: claim expiry notices failed")
-			http.Error(w, `{"error":"claim expiry notices failed"}`, http.StatusInternalServerError)
-			return
-		}
-		for _, n := range ended {
-			if sendPassNotice(ctx, deps, site, deps.Templates.PassEndedTemplate(), n) {
-				resp.ExpiryNotice++
-				continue
-			}
-			resp.Failed++
-			if relErr := deps.Store.ReleasePassExpiryNotice(ctx, n); relErr != nil {
-				log.WithError(relErr).WithField("candidate_id", n.CandidateID).
-					Error("pass-reminders: release expiry claim failed; expiry notice for this pass is lost")
+		for _, k := range kinds {
+			// One claim at a time, checking for cancellation before each:
+			// a run cut short leaves the unclaimed rest for the next run
+			// instead of stamping emails it can no longer send.
+			for range batch {
+				if ctx.Err() != nil {
+					break
+				}
+				claimed, err := k.claim()
+				if err != nil {
+					log.WithError(err).Error("pass-reminders: claim failed")
+					http.Error(w, `{"error":"claim failed"}`, http.StatusInternalServerError)
+					return
+				}
+				if len(claimed) == 0 {
+					break
+				}
+				n := claimed[0]
+				if sendPassNotice(ctx, deps, site, k.template, n) {
+					*k.sent++
+					continue
+				}
+				resp.Failed++
+				if relErr := k.release(n); relErr != nil {
+					log.WithError(relErr).WithField("candidate_id", n.CandidateID).
+						Error("pass-reminders: release claim failed; this email for this pass is lost")
+				}
 			}
 		}
 

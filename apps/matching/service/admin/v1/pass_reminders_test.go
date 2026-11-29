@@ -29,9 +29,12 @@ func (f *fakePassStore) ClaimPassReminders(_ context.Context, now time.Time, lea
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.gotLead, f.claimedAt = lead, now
-	out := f.soon
-	f.soon = nil // a claim is taken once
-	return out, f.claimErr
+	if f.claimErr != nil || len(f.soon) == 0 {
+		return nil, f.claimErr
+	}
+	out := f.soon[:1] // the handler claims one at a time
+	f.soon = f.soon[1:]
+	return out, nil
 }
 
 func (f *fakePassStore) ReleasePassReminder(_ context.Context, n domain.PassNotice) error {
@@ -45,8 +48,11 @@ func (f *fakePassStore) ClaimPassExpiryNotices(_ context.Context, _ time.Time, g
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.gotGrace = grace
-	out := f.ended
-	f.ended = nil
+	if len(f.ended) == 0 {
+		return nil, nil
+	}
+	out := f.ended[:1]
+	f.ended = f.ended[1:]
 	return out, nil
 }
 
@@ -144,5 +150,18 @@ func TestPassReminders_ClaimErrorIs500(t *testing.T) {
 	PassRemindersHandler(PassRemindersDeps{Store: store})(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET status %d", rec.Code)
+	}
+}
+
+// A cancelled run stops claiming: unclaimed passes are left for the next run.
+func TestPassReminders_CancelledRunClaimsNothingMore(t *testing.T) {
+	store := &fakePassStore{soon: []domain.PassNotice{{CandidateID: "a", ProfileID: "pa"}, {CandidateID: "b", ProfileID: "pb"}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	send := func(context.Context, notify.Message) error { cancel(); return nil }
+	rec := httptest.NewRecorder()
+	PassRemindersHandler(PassRemindersDeps{Store: store, Send: send})(rec,
+		httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx))
+	if len(store.soon) != 1 {
+		t.Fatalf("left unclaimed = %d, want 1", len(store.soon))
 	}
 }

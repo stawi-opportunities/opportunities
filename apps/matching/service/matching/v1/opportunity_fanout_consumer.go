@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -166,7 +167,12 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 		// Per-match user notification only when opted into match_alerts.
 		if c.deps.DB != nil {
 			ok, err := candidateWantsMatchAlerts(ctx, c.deps.DB, m.CandidateID)
-			if err != nil || !ok {
+			if err != nil {
+				util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).
+					Warn("fanout: match-alert opt-in lookup failed; alert not sent")
+				continue
+			}
+			if !ok {
 				continue
 			}
 		} else {
@@ -195,5 +201,11 @@ func candidateWantsMatchAlerts(ctx context.Context, db *sql.DB, candidateID stri
 		`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
 		candidateID,
 	).Scan(&alerts)
-	return err == nil && alerts, err
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("match alerts opt-in for %s: %w", candidateID, err)
+	}
+	return alerts, nil
 }

@@ -528,20 +528,22 @@ func (s *fakeStore) list(limit int, keep func(billing.Checkout) bool) []billing.
 }
 
 type fakeActivator struct {
-	holds   string // subscription id the candidate already holds
-	calls   int
-	changed bool
-	lastSub string
-	lastCID string
-	err     error
+	holds    string // subscription id the candidate already holds
+	calls    int
+	changed  bool
+	lastSub  string
+	lastCID  string
+	lastPlan string
+	err      error
 }
 
 func (a *fakeActivator) HoldsSubscription(_ context.Context, _ string, subID string) (bool, error) {
 	return subID != "" && subID == a.holds, nil
 }
 
-func (a *fakeActivator) ActivateSubscription(_ context.Context, candidateID, subID, _ string) (bool, error) {
+func (a *fakeActivator) ActivateSubscription(_ context.Context, candidateID, subID, planID string) (bool, error) {
 	a.calls++
+	a.lastPlan = planID
 	a.lastCID = candidateID
 	a.lastSub = subID
 	if a.err != nil {
@@ -564,7 +566,7 @@ func TestActivator_PaidFlipsCandidateOnce(t *testing.T) {
 	require.Equal(t, billing.StatusPaid, store.rows["chk_1"].Status)
 	require.Equal(t, 1, subs.calls)
 	require.Equal(t, "cand_x", subs.lastCID)
-	require.Equal(t, "sub-77", subs.lastSub)
+	require.Equal(t, "chk_1", subs.lastSub, "the prompt id keys the grant, not the provider id")
 
 	require.NotNil(t, store.rows["chk_1"].ActivatedAt)
 
@@ -652,9 +654,13 @@ func TestActivator_OlderCheckoutDoesNotDowngradeNewerPlan(t *testing.T) {
 	act := billing.NewActivator(store, subs)
 
 	require.NoError(t, act.Activate(context.Background(), "old", billing.StatusPaid, "sub-old", ""))
-	require.Equal(t, 0, subs.calls, "starter must not overwrite the pro plan bought after it")
-	require.NotNil(t, store.rows["old"].ActivatedAt, "handled; not retried forever")
-	require.Equal(t, billing.OutcomeSuperseded, store.outcomes["old"], "visible for refund review")
+	// Passes stack: the older payment still buys its month, but must not
+	// switch the plan back from the pro bought after it.
+	require.Equal(t, 1, subs.calls)
+	require.Equal(t, "", subs.lastPlan, "plan left as the newer purchase set it")
+	require.Equal(t, "old", subs.lastSub)
+	require.NotNil(t, store.rows["old"].ActivatedAt)
+	require.Equal(t, billing.OutcomeApplied, store.outcomes["old"])
 }
 
 // Reviewer scenario: the user abandons a Pro checkout, buys Starter, then pays
@@ -893,7 +899,7 @@ func TestReconciler_GrantsLatePaymentOnFailedCheckout(t *testing.T) {
 	require.Equal(t, billing.StatusPaid, store.rows["late"].Status)
 	require.NotNil(t, store.rows["late"].ActivatedAt)
 	require.Equal(t, "c1", subs.lastCID)
-	require.Equal(t, "s-late", subs.lastSub)
+	require.Equal(t, "late", subs.lastSub, "the prompt id keys the grant")
 	require.Equal(t, billing.StatusFailed, store.rows["dead"].Status)
 	require.False(t, store.rows["dead"].UpdatedAt.IsZero(), "a still-failed checkout is touched so polling rotates")
 	require.Equal(t, billing.StatusFailed, store.rows["old"].Status, "outside the window: not re-polled")
@@ -935,7 +941,7 @@ func (g *countingGateway) CheckoutStatus(context.Context, string) (billing.Statu
 // Activation is idempotent per subscription id. When the provider reports
 // none, the checkout's prompt id stands in, so a second purchase is never
 // taken for a replay of the first.
-func TestActivator_FallsBackToPromptIDAsSubscriptionID(t *testing.T) {
+func TestActivator_PromptIDKeysGrantWithoutProviderID(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore()
 	store.rows["chk_9"] = billing.Checkout{PromptID: "chk_9", CandidateID: "cand_x", PlanID: "starter", Status: billing.StatusPending}
