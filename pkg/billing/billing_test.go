@@ -60,18 +60,6 @@ func TestPlanByID_And_Normalize(t *testing.T) {
 	require.False(t, ok)
 }
 
-// --- route selection ---------------------------------------------------
-
-func TestRouteForCountry_AlwaysFlutterwave(t *testing.T) {
-	t.Parallel()
-	// No geo-routing / multi-rail evaluation — always Flutterwave.
-	for _, country := range []string{"", "KE", "UG", "US", "GH"} {
-		require.Equal(t, billing.RouteFlutterwave, billing.RouteForCountry(country, ""))
-		require.Equal(t, billing.RouteFlutterwave, billing.RouteForCountry(country, "MTN"))
-		require.Equal(t, billing.RouteFlutterwave, billing.RouteForCountry(country, "POLAR"))
-	}
-}
-
 // --- payment gateway adapter ------------------------------------------
 
 type fakePayment struct {
@@ -130,19 +118,11 @@ func proPlan(t *testing.T) billing.Plan {
 	return p
 }
 
-func preferCardFalse() *bool {
-	f := false
-	return &f
-}
-
-func TestPaymentGateway_CardRequiresHostedCheckout(t *testing.T) {
+func TestPaymentGateway_WithoutCheckoutServiceFails(t *testing.T) {
 	t.Parallel()
-	// PreferCard (default) without CheckoutService must not InitiatePrompt —
-	// OAuth-only Flutterwave cannot multipay without FLWSECK / encrypted card.
+	// No hosted checkout configured: nothing is charged, the payer is told.
 	fp := &fakePayment{}
-	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL: "https://stawicv.com",
-	})
+	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{PublicSiteURL: "https://stawicv.com"})
 	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
 		CandidateID: "cand_1", Plan: proPlan(t), Email: "a@b.co",
 	})
@@ -150,98 +130,6 @@ func TestPaymentGateway_CardRequiresHostedCheckout(t *testing.T) {
 	require.False(t, fp.sawPrompt)
 	require.Equal(t, billing.StatusFailed, res.Status)
 	require.Contains(t, res.Error, "CHECKOUT_SERVICE_URI")
-}
-
-func TestPaymentGateway_LegacyPromptWhenPreferCardDisabled(t *testing.T) {
-	t.Parallel()
-	queued := commonv1.StatusResponse_builder{
-		Id:     "chk_fw_1",
-		Status: commonv1.STATUS_QUEUED,
-	}.Build()
-	urlFields, err := structFields(map[string]string{"checkout_url": "https://checkout.flutterwave.com/v3/hosted/pay/abc"})
-	require.NoError(t, err)
-	ready := commonv1.StatusResponse_builder{
-		Id:     "chk_fw_1",
-		Status: commonv1.STATUS_IN_PROCESS,
-		Extras: urlFields,
-	}.Build()
-	fp := &fakePayment{
-		promptResp:     queued,
-		statusSequence: []*commonv1.StatusResponse{queued, ready},
-	}
-	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL:        "https://stawicv.com",
-		PreferCard:           preferCardFalse(),
-		RedirectPollAttempts: 5,
-		RedirectPollInterval: time.Millisecond,
-	})
-
-	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
-		CandidateID: "cand_1", Plan: proPlan(t), Country: "KE",
-		Email: "a@b.co",
-	})
-	require.NoError(t, err)
-	require.True(t, fp.sawPrompt)
-	require.Equal(t, "flutterwave", fp.lastPrompt.GetRoute())
-	require.Equal(t, billing.StatusRedirect, res.Status)
-	require.Equal(t, "https://checkout.flutterwave.com/v3/hosted/pay/abc", res.RedirectURL)
-	require.Equal(t, "chk_fw_1", res.PromptID)
-}
-
-func TestPaymentGateway_NoPayURLBecomesFailed(t *testing.T) {
-	t.Parallel()
-	// Worker never materialises checkout_url → fail closed so the SPA
-	// does not land on a stranded pending poller with nowhere to go.
-	fp := &fakePayment{
-		promptResp: commonv1.StatusResponse_builder{
-			Id: "chk_stuck", Status: commonv1.STATUS_QUEUED,
-		}.Build(),
-		statusResp: commonv1.StatusResponse_builder{
-			Id: "chk_stuck", Status: commonv1.STATUS_IN_PROCESS,
-		}.Build(),
-	}
-	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL:        "https://stawicv.com",
-		PreferCard:           preferCardFalse(),
-		RedirectPollAttempts: 3,
-		RedirectPollInterval: time.Millisecond,
-	})
-	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
-		CandidateID: "cand_x", Plan: proPlan(t), Email: "a@b.co",
-	})
-	require.NoError(t, err)
-	require.Equal(t, billing.StatusFailed, res.Status)
-	require.Empty(t, res.RedirectURL)
-	require.Contains(t, res.Error, "not ready")
-}
-
-func TestPaymentGateway_DoesNotTreatSuccessURLAsPayURL(t *testing.T) {
-	t.Parallel()
-	// Provider echoes our success_url under redirect_url — must not navigate there.
-	successFields, err := structFields(map[string]string{
-		"redirect_url": "https://stawicv.com/dashboard/?billing=success&prompt_id=chk_echo",
-	})
-	require.NoError(t, err)
-	fp := &fakePayment{
-		promptResp: commonv1.StatusResponse_builder{
-			Id: "chk_echo", Status: commonv1.STATUS_QUEUED,
-		}.Build(),
-		statusResp: commonv1.StatusResponse_builder{
-			Id: "chk_echo", Status: commonv1.STATUS_IN_PROCESS, Extras: successFields,
-		}.Build(),
-	}
-	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL:        "https://stawicv.com",
-		PreferCard:           preferCardFalse(),
-		RedirectPollAttempts: 2,
-		RedirectPollInterval: time.Millisecond,
-	})
-	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
-		CandidateID: "cand_e", Plan: proPlan(t), Email: "a@b.co",
-	})
-	require.NoError(t, err)
-	require.Empty(t, res.RedirectURL)
-	require.Equal(t, billing.StatusFailed, res.Status)
 }
 
 func TestPaymentGateway_StatusMapping(t *testing.T) {

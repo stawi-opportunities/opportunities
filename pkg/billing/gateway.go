@@ -6,7 +6,7 @@ import "context"
 type Status string
 
 const (
-	// StatusRedirect — hosted Flutterwave URL ready; SPA navigates to RedirectURL.
+	// StatusRedirect — hosted checkout page ready; SPA navigates to RedirectURL.
 	StatusRedirect Status = "redirect"
 	// StatusPending — URL not ready yet, or payment in flight. SPA polls status.
 	StatusPending Status = "pending"
@@ -16,12 +16,16 @@ const (
 	StatusFailed Status = "failed"
 )
 
-// Route is always Flutterwave for opportunities.
+// Route is the legacy route label the API returns with a checkout.
 type Route string
 
+// RouteFlutterwave is the route label the API and the SPA still carry
+// (BillingRoute 'FLUTTERWAVE'). Collection is the hosted checkout of
+// service-payment, routed to Fincra; the label names no provider any more
+// and is renamed with the API contract.
 const RouteFlutterwave Route = "FLUTTERWAVE"
 
-// CheckoutRequest is the input to start a Flutterwave payment.
+// CheckoutRequest is the input to start a payment.
 type CheckoutRequest struct {
 	// CandidateID is the opportunities candidate row / JWT subject used in the ledger.
 	CandidateID string
@@ -31,7 +35,7 @@ type CheckoutRequest struct {
 	// properties.au_name = display name. Empty → fall back to CandidateID.
 	ProfileID string
 	Plan      Plan
-	// Country is ledger/analytics only (not used for routing).
+	// Country (ISO 3166-1 alpha-2) picks the charge currency (ChargeFor).
 	Country string
 	Email   string
 	Phone   string
@@ -43,9 +47,12 @@ type CheckoutResult struct {
 	Route          Route
 	PromptID       string
 	SubscriptionID string
-	// RedirectURL is the Flutterwave hosted pay page (StatusRedirect).
+	// RedirectURL is the hosted checkout page (StatusRedirect).
 	RedirectURL string
 	Error       string
+	// Amount and Currency are what the payer is charged (ChargeFor).
+	Amount   string
+	Currency string
 }
 
 // StatusResult is the outcome of polling a payment.

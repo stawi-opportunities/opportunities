@@ -70,7 +70,7 @@ func TestHostedCheckoutCarriesPayerTenancy(t *testing.T) {
 			assert.Equal(t, billing.StatusRedirect, res.Status)
 			assert.Equal(t, tt.wantTenant, body["tenant_id"])
 			assert.Equal(t, tt.wantPartition, body["partition_id"])
-			assert.Equal(t, "10.00", body["amount"])
+			assert.Equal(t, "10.00", body["amount"], "no country: USD")
 			assert.Equal(t, "USD", body["currency"])
 			assert.Contains(t, body["return_url"], "https://stawicv.com/dashboard/?billing=success")
 		})
