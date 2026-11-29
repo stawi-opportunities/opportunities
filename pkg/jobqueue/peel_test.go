@@ -194,7 +194,34 @@ func TestPeelSourceFingerprint(t *testing.T) {
 	if PeelSourceFingerprint(" a\n") != PeelSourceFingerprint("a") {
 		t.Fatal("fingerprint must ignore the whitespace TrimPeelText trims")
 	}
-	if PeelSourceFingerprint("a") == PeelSourceFingerprint("b") || len(PeelSourceFingerprint("a")) != 32 {
+	if PeelSourceFingerprint("a") == PeelSourceFingerprint("b") || len(PeelSourceFingerprint("a")) != len(PeelAlgoVersion)+1+32 {
 		t.Fatal("fingerprint must tell texts apart")
+	}
+}
+
+// A fingerprint made by another algorithm version never equals the current
+// one: a recrawl of text peeled by an older algorithm is queued for a
+// re-peel, while the current version's fingerprint still skips it.
+func TestPeelSourceFingerprint_CarriesAlgorithmVersion(t *testing.T) {
+	const text = "<p>Build and run the platform services for our customers every single day of the week.</p>"
+	fp := PeelSourceFingerprint(text)
+	if !strings.HasPrefix(fp, PeelAlgoVersion+":") {
+		t.Fatalf("fingerprint %q lacks version prefix %q", fp, PeelAlgoVersion)
+	}
+	prior := peelPrior{Exists: true, Description: "<p>public</p>", Mark: PeelNone, SourceHash: "h1", HasSource: true}
+	for name, tc := range map[string]struct {
+		peeledFrom string
+		wantMark   string
+	}{
+		"current version, other fields changed": {fp, PeelNone},
+		"previous version of the same text":     {strings.TrimPrefix(fp, PeelAlgoVersion+":"), PeelStale},
+		"older numbered version":                {"v1:" + strings.TrimPrefix(fp, PeelAlgoVersion+":"), PeelStale},
+	} {
+		p := prior
+		p.PeeledFrom = tc.peeledFrom
+		plan, ok := planPeel(UnpeeledHold, p, text, "", "h2")
+		if !ok || plan.Mark != tc.wantMark {
+			t.Errorf("%s: plan=%+v ok=%v, want mark %q", name, plan, ok, tc.wantMark)
+		}
 	}
 }

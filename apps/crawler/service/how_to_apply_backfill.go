@@ -225,11 +225,12 @@ func HowToApplyBacklogHandler(db *sql.DB, unavailable string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if db == nil {
-			if unavailable == "" {
-				unavailable = "database not configured"
+			msg := unavailable
+			if msg == "" {
+				msg = "database not configured"
 			}
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": unavailable})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 			return
 		}
 		b, err := howtoapply.CountBacklog(r.Context(), db)

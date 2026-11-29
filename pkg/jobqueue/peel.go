@@ -83,12 +83,24 @@ func TrimPeelText(s string) string { return strings.Trim(s, PeelSpaceChars) }
 // runes after TrimPeelText (SQL: length(btrim(text, PeelSpaceChars))).
 func PeelTextLen(s string) int { return utf8.RuneCountInString(TrimPeelText(s)) }
 
+// PeelAlgoVersion is the version of the peel algorithm, the prefix of every
+// PeelSourceFingerprint. Bump it whenever a change to the peel could move
+// text the previous one kept public (or marked as having no instructions):
+// rows whose stored fingerprint carries another version are queued for a
+// re-peel by the backfill (howtoapply.backlogPredicate) and no recrawl
+// treats their text as already peeled.
+//
+// v2: contact-detail pre-check in every spelling, markup-only link segments,
+// deterministic backstop for e-mail, mailto, tel and phone numbers.
+const PeelAlgoVersion = "v2"
+
 // PeelSourceFingerprint identifies the text a peel read (trimmed like
-// TrimPeelText). A recrawl whose text has this fingerprint brings nothing
-// new to peel, even when other fields changed the listing's content hash.
+// TrimPeelText) and the algorithm version that read it: "v2:<hex>". A
+// recrawl whose text has this fingerprint brings nothing new to peel, even
+// when other fields changed the listing's content hash.
 func PeelSourceFingerprint(s string) string {
 	sum := sha256.Sum256([]byte(TrimPeelText(s)))
-	return hex.EncodeToString(sum[:16])
+	return PeelAlgoVersion + ":" + hex.EncodeToString(sum[:16])
 }
 
 // MinPeelRunes is the shortest text the how-to-apply peel processes; it

@@ -237,6 +237,12 @@ func processOne(ctx context.Context, db *sql.DB, peeler Peeler, r Row, force, dr
 	if clean == "" {
 		return outNone, errEmptyDescription
 	}
+	if prev := strings.TrimSpace(r.HowToApply); !force && jobqueue.TrimPeelText(r.Raw) == "" && prev != "" {
+		// Re-peel of an already peeled row (an older algorithm version): the
+		// text read was the public description only, so what is found now
+		// is added to the instructions already stored, never replacing them.
+		how = strings.TrimSpace(prev + "\n" + how)
+	}
 	if how == "" {
 		if dryRun {
 			return outNone, nil

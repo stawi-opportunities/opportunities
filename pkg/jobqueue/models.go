@@ -66,11 +66,11 @@ type OpportunityRecord struct {
 	Seniority      *string   `gorm:"type:text;index:opportunities_seniority_idx,where:hidden=false AND status='active' AND seniority IS NOT NULL"`
 	GeoScope       *string   `gorm:"type:text;index:opportunities_geo_scope_idx,where:hidden=false AND status='active' AND geo_scope IS NOT NULL"`
 	Status         string    `gorm:"type:text;not null;default:active;index"`
-	FirstSeenAt    time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_idx,priority:2,sort:desc;index:opportunities_sitemap_idx,priority:5"`
+	FirstSeenAt    time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_v2_idx,priority:2,sort:desc;index:opportunities_sitemap_idx,priority:5"`
 	LastSeenAt     time.Time `gorm:"not null;default:now();index;index:opportunities_active_recent_idx,sort:desc,where:hidden=false AND status='active';index:opportunities_kind_country_idx,priority:3,sort:desc"`
-	// Attributes carries the peel marker; opportunities_peel_backlog_idx serves
+	// Attributes carries the peel marker; opportunities_peel_backlog_v2_idx serves
 	// howtoapply.FetchBatch, whose predicate (backlogPredicate) it repeats.
-	Attributes json.RawMessage `gorm:"type:jsonb;not null;default:'{}';index:opportunities_peel_backlog_idx,priority:1,expression:(COALESCE(attributes->>'how_to_apply_peel'\\,'') = 'stale') DESC,where:hidden=false AND status='active' AND COALESCE(attributes->>'how_to_apply_peel'\\,'') <> 'failed' AND (description_raw IS NOT NULL OR (COALESCE(attributes->>'how_to_apply_peel'\\,'') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)='')))"`
+	Attributes json.RawMessage `gorm:"type:jsonb;not null;default:'{}';index:opportunities_peel_backlog_v2_idx,priority:1,expression:(COALESCE(attributes->>'how_to_apply_peel'\\,'') = 'stale') DESC,where:hidden=false AND status='active' AND COALESCE(attributes->>'how_to_apply_peel'\\,'') <> 'failed' AND (description_raw IS NOT NULL OR (COALESCE(attributes->>'how_to_apply_peel'\\,'') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)='')) OR (attributes->>'how_to_apply_peel' IN ('ok'\\,'none') AND COALESCE(attributes->>'how_to_apply_peel_src'\\,'') <> '' AND attributes->>'how_to_apply_peel_src' NOT LIKE 'v2:%'))"`
 	// Embedding is the pgvector column the worker writes and matching reads
 	// with raw SQL; gorm only creates it (no read or write permission).
 	Embedding *string `gorm:"type:vector(1024);->:false;<-:false;index:opportunities_embedding_hnsw,type:hnsw,expression:embedding vector_cosine_ops,where:embedding IS NOT NULL AND hidden=false AND status='active'"`

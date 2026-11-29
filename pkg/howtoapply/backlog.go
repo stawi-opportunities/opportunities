@@ -4,28 +4,37 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
 // The backlog is the set of active rows waiting for a peel: every row with
 // raw text waiting in description_raw (held new listings, edited rows marked
 // stale, and rows an older backfill marked ok/none by peeling the
-// placeholder), plus legacy rows never peeled (no marker, no how_to_apply).
+// placeholder), plus legacy rows never peeled (no marker, no how_to_apply),
+// plus rows peeled (ok or none) by an older peel algorithm: their stored
+// fingerprint (how_to_apply_peel_src) lacks the current
+// jobqueue.PeelAlgoVersion prefix, so a leak the old algorithm let through
+// is peeled again without any manual write.
 // Rows the backfill gave up on (failed) are out. FetchBatch uses these
-// clauses; the partial index opportunities_peel_backlog_idx (declared on
+// clauses; the partial index opportunities_peel_backlog_v2_idx (declared on
 // jobqueue.OpportunityRecord) repeats them so the planner can use it.
 const (
 	activePredicate  = `hidden=false AND status='active'`
 	backlogPredicate = activePredicate + `
    AND COALESCE(attributes->>'how_to_apply_peel','') <> 'failed'
    AND (description_raw IS NOT NULL
-        OR (COALESCE(attributes->>'how_to_apply_peel','') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)='')))`
+        OR (COALESCE(attributes->>'how_to_apply_peel','') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)=''))
+        OR (attributes->>'how_to_apply_peel' IN ('ok','none')
+            AND COALESCE(attributes->>'how_to_apply_peel_src','') <> ''
+            AND attributes->>'how_to_apply_peel_src' NOT LIKE '` + jobqueue.PeelAlgoVersion + `:%'))`
 	// backlogOrder peels edited rows first, then the newest listings.
 	backlogOrder = `(COALESCE(attributes->>'how_to_apply_peel','') = 'stale') DESC, first_seen_at DESC`
 )
 
 // BacklogIndexName is the partial index serving FetchBatch, declared on the
 // jobqueue.OpportunityRecord model.
-const BacklogIndexName = "opportunities_peel_backlog_idx"
+const BacklogIndexName = "opportunities_peel_backlog_v2_idx"
 
 // Backlog counts the rows waiting for a peel.
 type Backlog struct {
