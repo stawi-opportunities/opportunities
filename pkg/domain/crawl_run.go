@@ -24,6 +24,10 @@ const (
 // index (idx_crawl_runs_active) covers — at most one of these per source.
 var ActiveCrawlRunStatuses = []CrawlRunStatus{CrawlRunRunning, CrawlRunPaused}
 
+// CrawlRunOwnerMaxLen is the width of crawl_runs.owner (varchar(64)); slice
+// lease tokens are bounded to it.
+const CrawlRunOwnerMaxLen = 64
+
 // CrawlRun is the durable source of truth for resuming a crawl. A crawl is
 // driven in bounded slices (K pages OR T seconds per NATS message); after each
 // slice the handler persists the cursor here and self-re-enqueues a

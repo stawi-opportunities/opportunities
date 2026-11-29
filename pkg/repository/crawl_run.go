@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -100,10 +101,36 @@ func (r *CrawlRunRepository) StartRun(
 	return existing, false, nil
 }
 
-// Claim takes the lease on a run for a continuation slice. It succeeds only when
-// the run is active and the lease is free (unowned or expired) — so a second
-// consumer handling a redelivered continuation loses and drops. Returns the
-// fresh run state and whether the claim was granted.
+// ErrRunLeaseLost means the caller no longer owns the run's lease: it lapsed
+// and another worker (or the watchdog) took the run over. The caller must stop
+// driving the run; its writes were not applied.
+var ErrRunLeaseLost = errors.New("crawl run: lease lost to another owner")
+
+// activeOwnedBy scopes a run mutation to the lease owner: every write a slice
+// makes is a compare-and-swap on the owner, so a worker whose lease was taken
+// over (a paused or partitioned pod coming back) cannot clobber the cursor.
+func (r *CrawlRunRepository) activeOwnedBy(ctx context.Context, id, owner string) *gorm.DB {
+	return r.db(ctx, false).Model(&domain.CrawlRun{}).
+		Where("id = ? AND owner = ? AND status IN ?", id, owner, domain.ActiveCrawlRunStatuses)
+}
+
+func fenced(op string, res *gorm.DB) error {
+	if res.Error != nil {
+		return fmt.Errorf("crawl run %s: %w", op, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrRunLeaseLost
+	}
+	return nil
+}
+
+// Claim takes the lease on a run for a continuation slice. It is a
+// compare-and-swap on owner + lease_expires_at: it succeeds only when the run is
+// active and the lease is free (unowned), already ours, or expired — so of
+// several consumers handling the same continuation exactly one wins. Taking a
+// lapsed lease over from another owner (its pod died mid-slice) counts as an
+// attempt, which feeds the stuck backstop. Returns the fresh run state (cursor
+// included, to resume from) and whether the claim was granted.
 func (r *CrawlRunRepository) Claim(
 	ctx context.Context, id, owner string, leaseTTL time.Duration,
 ) (*domain.CrawlRun, bool, error) {
@@ -113,6 +140,7 @@ func (r *CrawlRunRepository) Claim(
 		Where("id = ? AND status IN ? AND (owner = '' OR owner IS NULL OR owner = ? OR lease_expires_at IS NULL OR lease_expires_at < ?)",
 			id, domain.ActiveCrawlRunStatuses, owner, now).
 		Updates(map[string]any{
+			"attempt":          gorm.Expr("CASE WHEN COALESCE(owner, '') NOT IN ('', ?) THEN attempt + 1 ELSE attempt END", owner),
 			"owner":            owner,
 			"lease_expires_at": now.Add(leaseTTL),
 			"status":           domain.CrawlRunRunning,
@@ -129,15 +157,19 @@ func (r *CrawlRunRepository) Claim(
 }
 
 // Progress persists per-page state and renews the lease so an actively-running
-// slice is never reclaimed by the watchdog. Counters are accumulated in the
-// handler and flushed at slice end (Yield/Complete), not per page.
+// slice is never reclaimed by the watchdog. A persisted page is progress, so
+// it resets attempt: only slices (or owners) that die or fail before
+// advancing accumulate toward the stuck ceiling. Counters are accumulated in
+// the handler and flushed at slice end (Yield/Complete), not per page.
+// Returns ErrRunLeaseLost when owner no longer holds the run.
 func (r *CrawlRunRepository) Progress(
-	ctx context.Context, id string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration,
+	ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration,
 ) error {
 	now := time.Now().UTC()
 	updates := map[string]any{
 		"cursor":           datatypesOrNil(cursor),
 		"page_idx":         pageIdx,
+		"attempt":          0,
 		"last_progress_at": now,
 		"lease_expires_at": now.Add(leaseTTL),
 		"updated_at":       now,
@@ -145,18 +177,27 @@ func (r *CrawlRunRepository) Progress(
 	if lastURL != "" {
 		updates["last_url"] = lastURL
 	}
-	return r.db(ctx, false).Model(&domain.CrawlRun{}).Where("id = ?", id).Updates(updates).Error
+	return fenced("progress", r.activeOwnedBy(ctx, id, owner).Updates(updates))
 }
 
 // Yield ends a slice with pages still remaining: persist the cursor, count the
 // slice, accumulate the slice's job tallies, and release the lease while leaving
 // the run running. lease_expires_at is stamped now+leaseTTL as a debounce window
 // so the watchdog won't re-emit before the in-flight continuation is consumed.
+//
+// failed reports a slice that ended on an error: it counts as an attempt. A
+// clean slice resets the count (as does every persisted page), so attempt is
+// the number of consecutive failed slices or lost owners without progress and
+// a long healthy run never reaches the ceiling.
 func (r *CrawlRunRepository) Yield(
-	ctx context.Context, id string, cursor json.RawMessage, pageIdx int, lastURL string,
+	ctx context.Context, id, owner string, failed bool, cursor json.RawMessage, pageIdx int, lastURL string,
 	leaseTTL time.Duration, dFound, dEmitted, dRejected int,
 ) error {
 	now := time.Now().UTC()
+	attempt := gorm.Expr("0")
+	if failed {
+		attempt = gorm.Expr("attempt + 1")
+	}
 	updates := map[string]any{
 		"cursor":           datatypesOrNil(cursor),
 		"page_idx":         pageIdx,
@@ -164,7 +205,7 @@ func (r *CrawlRunRepository) Yield(
 		"owner":            "",
 		"lease_expires_at": now.Add(leaseTTL),
 		"slice_count":      gorm.Expr("slice_count + 1"),
-		"attempt":          gorm.Expr("attempt + 1"),
+		"attempt":          attempt,
 		"jobs_found":       gorm.Expr("jobs_found + ?", dFound),
 		"jobs_emitted":     gorm.Expr("jobs_emitted + ?", dEmitted),
 		"jobs_rejected":    gorm.Expr("jobs_rejected + ?", dRejected),
@@ -174,13 +215,14 @@ func (r *CrawlRunRepository) Yield(
 	if lastURL != "" {
 		updates["last_url"] = lastURL
 	}
-	return r.db(ctx, false).Model(&domain.CrawlRun{}).Where("id = ?", id).Updates(updates).Error
+	return fenced("yield", r.activeOwnedBy(ctx, id, owner).Updates(updates))
 }
 
 // Complete marks a run finished (the iterator reached the end of the board),
 // releasing the lease so the next scheduled tick can begin a fresh pass.
+// Returns ErrRunLeaseLost when owner no longer holds the run.
 func (r *CrawlRunRepository) Complete(
-	ctx context.Context, id string, cursor json.RawMessage, pageIdx int, lastURL string,
+	ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string,
 	dFound, dEmitted, dRejected int,
 ) error {
 	now := time.Now().UTC()
@@ -201,14 +243,31 @@ func (r *CrawlRunRepository) Complete(
 	if lastURL != "" {
 		updates["last_url"] = lastURL
 	}
-	return r.db(ctx, false).Model(&domain.CrawlRun{}).Where("id = ?", id).Updates(updates).Error
+	return fenced("complete", r.activeOwnedBy(ctx, id, owner).Updates(updates))
 }
 
 // Fail marks a run terminally failed and releases the lease (leaving the source
-// free to start a fresh pass on its next scheduled tick).
-func (r *CrawlRunRepository) Fail(ctx context.Context, id, code, message string, dFound, dEmitted, dRejected int) error {
+// free to start a fresh pass on its next scheduled tick). Returns
+// ErrRunLeaseLost when owner no longer holds the run.
+func (r *CrawlRunRepository) Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error {
+	return fenced("fail", r.activeOwnedBy(ctx, id, owner).Updates(failUpdates(code, message, dFound, dEmitted, dRejected)))
+}
+
+// ForceFail fails an active run whoever owns it: the operator reset that
+// frees a wedged source's single-flight slot. The owner, if still alive, loses
+// its lease and stops at its next write.
+func (r *CrawlRunRepository) ForceFail(ctx context.Context, id, code, message string) error {
+	if err := r.db(ctx, false).Model(&domain.CrawlRun{}).
+		Where("id = ? AND status IN ?", id, domain.ActiveCrawlRunStatuses).
+		Updates(failUpdates(code, message, 0, 0, 0)).Error; err != nil {
+		return fmt.Errorf("crawl run force fail: %w", err)
+	}
+	return nil
+}
+
+func failUpdates(code, message string, dFound, dEmitted, dRejected int) map[string]any {
 	now := time.Now().UTC()
-	return r.db(ctx, false).Model(&domain.CrawlRun{}).Where("id = ?", id).Updates(map[string]any{
+	return map[string]any{
 		"status":           domain.CrawlRunFailed,
 		"owner":            "",
 		"lease_expires_at": nil,
@@ -220,7 +279,54 @@ func (r *CrawlRunRepository) Fail(ctx context.Context, id, code, message string,
 		"jobs_rejected":    gorm.Expr("jobs_rejected + ?", dRejected),
 		"last_progress_at": now,
 		"updated_at":       now,
-	}).Error
+	}
+}
+
+// stillLapsed is the watchdog's compare-and-swap guard: the run is still
+// active, still held by the owner observed in FindResumable, and its lease is
+// still expired. A live owner that renewed its lease (Progress), or a worker
+// that claimed the run, since the observation makes it fail.
+func (r *CrawlRunRepository) stillLapsed(ctx context.Context, run *domain.CrawlRun, now time.Time) *gorm.DB {
+	return r.db(ctx, false).Model(&domain.CrawlRun{}).
+		Where("id = ? AND status IN ? AND COALESCE(owner, '') = ? AND (lease_expires_at IS NULL OR lease_expires_at < ?)",
+			run.ID, domain.ActiveCrawlRunStatuses, run.Owner, now)
+}
+
+// Reclaim takes a lapsed run away from its (dead) owner so a live worker can
+// resume it: the owner is cleared and the lease pushed forward as a debounce
+// window, so the next sweep does not re-drive the run before the continuation
+// the watchdog emits is consumed; that continuation's Claim (any owner)
+// succeeds because the run is unowned. Losing an owner counts as an attempt.
+// Returns false when the run changed since it was observed (renewed, claimed,
+// closed): the watchdog must then leave it alone.
+func (r *CrawlRunRepository) Reclaim(ctx context.Context, run *domain.CrawlRun, leaseTTL time.Duration) (bool, error) {
+	if run == nil {
+		return false, nil
+	}
+	now := time.Now().UTC()
+	res := r.stillLapsed(ctx, run, now).Updates(map[string]any{
+		"attempt":          gorm.Expr("CASE WHEN COALESCE(owner, '') <> '' THEN attempt + 1 ELSE attempt END"),
+		"owner":            "",
+		"lease_expires_at": now.Add(leaseTTL),
+		"updated_at":       now,
+	})
+	if res.Error != nil {
+		return false, fmt.Errorf("crawl run reclaim: %w", res.Error)
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// FailLapsed terminally fails a run the watchdog observed as lapsed (the stuck
+// backstop), with the same compare-and-swap guard as Reclaim.
+func (r *CrawlRunRepository) FailLapsed(ctx context.Context, run *domain.CrawlRun, code, message string) (bool, error) {
+	if run == nil {
+		return false, nil
+	}
+	res := r.stillLapsed(ctx, run, time.Now().UTC()).Updates(failUpdates(code, message, 0, 0, 0))
+	if res.Error != nil {
+		return false, fmt.Errorf("crawl run fail lapsed: %w", res.Error)
+	}
+	return res.RowsAffected == 1, nil
 }
 
 // ListRuns returns recent runs, newest-updated first, optionally filtered to a
@@ -238,18 +344,6 @@ func (r *CrawlRunRepository) ListRuns(ctx context.Context, sourceID string, limi
 		return nil, err
 	}
 	return runs, nil
-}
-
-// TouchLease pushes a run's lease forward without taking ownership — the
-// watchdog calls it when re-driving a lapsed run so the same run isn't
-// re-emitted on the next tick before its fresh continuation is consumed. Owner
-// stays cleared so the handler's claim (any owner) still succeeds.
-func (r *CrawlRunRepository) TouchLease(ctx context.Context, id string, leaseTTL time.Duration) error {
-	now := time.Now().UTC()
-	return r.db(ctx, false).
-		Model(&domain.CrawlRun{}).
-		Where("id = ? AND status IN ?", id, domain.ActiveCrawlRunStatuses).
-		Updates(map[string]any{"lease_expires_at": now.Add(leaseTTL), "updated_at": now}).Error
 }
 
 // FindResumable returns active runs whose lease has lapsed (a crashed owner, a

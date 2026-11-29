@@ -21,22 +21,26 @@ type fakeResumableStore struct {
 	resumable []*domain.CrawlRun
 	touched   map[string]bool
 	failed    map[string]bool
+	lost      map[string]bool // Reclaim loses the CAS for these runs
 }
 
 func newFakeResumableStore(runs ...*domain.CrawlRun) *fakeResumableStore {
-	return &fakeResumableStore{resumable: runs, touched: map[string]bool{}, failed: map[string]bool{}}
+	return &fakeResumableStore{resumable: runs, touched: map[string]bool{}, failed: map[string]bool{}, lost: map[string]bool{}}
 }
 
 func (f *fakeResumableStore) FindResumable(_ context.Context, _ int) ([]*domain.CrawlRun, error) {
 	return f.resumable, nil
 }
-func (f *fakeResumableStore) TouchLease(_ context.Context, id string, _ time.Duration) error {
-	f.touched[id] = true
-	return nil
+func (f *fakeResumableStore) Reclaim(_ context.Context, run *domain.CrawlRun, _ time.Duration) (bool, error) {
+	if f.lost[run.ID] {
+		return false, nil
+	}
+	f.touched[run.ID] = true
+	return true, nil
 }
-func (f *fakeResumableStore) Fail(_ context.Context, id, _, _ string, _, _, _ int) error {
-	f.failed[id] = true
-	return nil
+func (f *fakeResumableStore) FailLapsed(_ context.Context, run *domain.CrawlRun, _, _ string) (bool, error) {
+	f.failed[run.ID] = true
+	return true, nil
 }
 
 func runWatchdog(t *testing.T, store ResumableRunStore, admit Admitter, stuckMax int) map[string]any {
@@ -79,7 +83,7 @@ func TestCrawlRunWatchdog_RedrivesLapsedRun(t *testing.T) {
 		t.Fatalf("redriven=%v want 1", out["redriven"])
 	}
 	if !store.touched["run-1"] {
-		t.Fatal("lapsed run should have its lease touched (debounce) before re-emit")
+		t.Fatal("lapsed run should be reclaimed (owner released, lease debounced) before re-emit")
 	}
 	if store.failed["run-1"] {
 		t.Fatal("a non-stuck run must not be failed")
@@ -121,5 +125,19 @@ func TestCrawlRunWatchdog_BackpressureDefers(t *testing.T) {
 	}
 	if store.touched["run-1"] {
 		t.Fatal("a backpressure-deferred run must not be touched or re-emitted")
+	}
+}
+
+// A run whose CAS is lost (its owner renewed, or a worker claimed it, after
+// the sweep read it) must not be re-driven.
+func TestCrawlRunWatchdog_LostReclaimIsNotRedriven(t *testing.T) {
+	store := newFakeResumableStore(mkRun("run-1", "s1", 0))
+	store.lost["run-1"] = true
+	allow := admitterFunc(func(_ context.Context, _ string, want int) (int, time.Duration) { return want, 0 })
+
+	out := runWatchdog(t, store, allow, 5)
+
+	if got := out["redriven"].(float64); got != 0 {
+		t.Fatalf("redriven=%v want 0", out["redriven"])
 	}
 }

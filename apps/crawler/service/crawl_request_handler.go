@@ -49,10 +49,12 @@ var crawlingStatuses = []domain.SourceStatus{domain.SourceActive, domain.SourceD
 type CrawlRunStore interface {
 	StartRun(ctx context.Context, sourceID string, scheduledAt time.Time, owner string, leaseTTL time.Duration) (*domain.CrawlRun, bool, error)
 	Claim(ctx context.Context, id, owner string, leaseTTL time.Duration) (*domain.CrawlRun, bool, error)
-	Progress(ctx context.Context, id string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration) error
-	Yield(ctx context.Context, id string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration, dFound, dEmitted, dRejected int) error
-	Complete(ctx context.Context, id string, cursor json.RawMessage, pageIdx int, lastURL string, dFound, dEmitted, dRejected int) error
-	Fail(ctx context.Context, id, code, message string, dFound, dEmitted, dRejected int) error
+	// Progress, Yield, Complete and Fail are fenced on the lease owner and
+	// return repository.ErrRunLeaseLost once another worker took the run over.
+	Progress(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration) error
+	Yield(ctx context.Context, id, owner string, failed bool, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration, dFound, dEmitted, dRejected int) error
+	Complete(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, dFound, dEmitted, dRejected int) error
+	Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error
 }
 
 // CrawlRequestDeps bundles the handler's collaborators so construction
@@ -92,8 +94,9 @@ type CrawlRequestDeps struct {
 	// continuations unconditionally (test paths).
 	Admitter Admitter
 
-	// Owner identifies this process as the holder of a run's lease (e.g. the
-	// pod name). Two consumers can't both drive a run's slice concurrently.
+	// Owner identifies this process (e.g. the pod name). Each slice holds the
+	// run's lease under its own token, Owner + ":" + a per-message id, so two
+	// deliveries of one continuation to the same pod cannot both drive it.
 	Owner string
 
 	// SliceMaxPages / SliceMaxSeconds bound one slice (one NATS message): the
@@ -183,6 +186,16 @@ func NewCrawlRequestHandler(deps CrawlRequestDeps) *CrawlRequestHandler {
 		deps.Owner = "crawler-" + xid.New().String()
 	}
 	return &CrawlRequestHandler{deps: deps}
+}
+
+// sliceLeaseToken is the run lease owner for one slice: the process owner
+// plus a per-message id, bounded to the crawl_runs.owner column.
+func sliceLeaseToken(owner string) string {
+	id := xid.New().String()
+	if max := domain.CrawlRunOwnerMaxLen - len(id) - 1; len(owner) > max {
+		owner = owner[:max]
+	}
+	return owner + ":" + id
 }
 
 // Name implements frame.EventI.
@@ -338,10 +351,13 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	if leaseTTL <= 0 {
 		leaseTTL = 5 * time.Minute
 	}
+	// The lease token is per slice: a redelivered continuation handled by
+	// another goroutine of this pod must lose the claim, not share it.
+	sliceOwner := sliceLeaseToken(h.deps.Owner)
 	var run *domain.CrawlRun
 	if h.deps.RunRepo != nil {
 		if req.RunID != "" {
-			claimed, ok, cErr := h.deps.RunRepo.Claim(ctx, req.RunID, h.deps.Owner, leaseTTL)
+			claimed, ok, cErr := h.deps.RunRepo.Claim(ctx, req.RunID, sliceOwner, leaseTTL)
 			if cErr != nil {
 				return fmt.Errorf("crawl.request: claim run: %w", cErr)
 			}
@@ -351,7 +367,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 			}
 			run = claimed
 		} else {
-			opened, started, sErr := h.deps.RunRepo.StartRun(ctx, src.ID, req.ScheduledAt, h.deps.Owner, leaseTTL)
+			opened, started, sErr := h.deps.RunRepo.StartRun(ctx, src.ID, req.ScheduledAt, sliceOwner, leaseTTL)
 			if sErr != nil {
 				return fmt.Errorf("crawl.request: start run: %w", sErr)
 			}
@@ -447,6 +463,12 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		runLastURL = resumeLastURL
 		pagesSlice int
 		bounded    bool
+		// leaseLost: another worker took the run over (this slice outlived
+		// its lease). Stop at once and write nothing more to the run.
+		leaseLost bool
+		// progressed: this slice persisted at least one page, which reset
+		// the run's attempt count in the store (Progress).
+		progressed bool
 	)
 	sliceMaxPages := h.deps.SliceMaxPages
 	if sliceMaxPages <= 0 {
@@ -468,8 +490,14 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 			if cp := cpi.Checkpoint(); cp != nil {
 				runCursor, runPageIdx, runLastURL = cp.Cursor, cp.PageIdx, cp.LastURL
 				if run != nil && h.deps.RunRepo != nil {
-					if err := h.deps.RunRepo.Progress(ctx, run.ID, cp.Cursor, cp.PageIdx, cp.LastURL, leaseTTL); err != nil {
+					if err := h.deps.RunRepo.Progress(ctx, run.ID, sliceOwner, cp.Cursor, cp.PageIdx, cp.LastURL, leaseTTL); err != nil {
+						if errors.Is(err, repository.ErrRunLeaseLost) {
+							leaseLost = true
+							return true
+						}
 						util.Log(ctx).WithError(err).Warn("crawl.request: run progress persist failed")
+					} else {
+						progressed = true
 					}
 				}
 			}
@@ -607,20 +635,31 @@ pages:
 	//     backpressure-gated continuation.
 	//   - exhausted: the iterator reached the end — complete the run, freeing
 	//     the source for a fresh pass on its next scheduled tick.
+	//   - lease lost: another worker owns the run now; leave it alone.
 	if run != nil && h.deps.RunRepo != nil {
+		owner := sliceOwner
 		switch {
+		case leaseLost:
+			log.WithField("run_id", run.ID).Warn("crawl.request: run lease lost to another worker; abandoning this slice")
 		case iterErr != nil:
 			stuckMax := h.deps.RunStuckMaxAttempts
-			if stuckMax > 0 && run.Attempt+1 >= stuckMax {
-				if e := h.deps.RunRepo.Fail(ctx, run.ID, "iterator_failed", iterErr.Error(), jobsFound, jobsEmitted, jobsRejected); e != nil {
+			// run.Attempt was read at claim time; a persisted page has
+			// since reset the stored count to 0.
+			prior := run.Attempt
+			if progressed {
+				prior = 0
+			}
+			if stuckMax > 0 && prior+1 >= stuckMax {
+				if e := h.deps.RunRepo.Fail(ctx, run.ID, owner, "iterator_failed", iterErr.Error(), jobsFound, jobsEmitted, jobsRejected); e != nil {
 					log.WithError(e).Warn("crawl.request: run Fail failed")
 				}
-			} else if e := h.deps.RunRepo.Yield(ctx, run.ID, runCursor, runPageIdx, runLastURL, leaseTTL, jobsFound, jobsEmitted, jobsRejected); e != nil {
+			} else if e := h.deps.RunRepo.Yield(ctx, run.ID, owner, true, runCursor, runPageIdx, runLastURL, leaseTTL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Yield (after error) failed")
 			}
 		case bounded:
-			if e := h.deps.RunRepo.Yield(ctx, run.ID, runCursor, runPageIdx, runLastURL, leaseTTL, jobsFound, jobsEmitted, jobsRejected); e != nil {
+			if e := h.deps.RunRepo.Yield(ctx, run.ID, owner, false, runCursor, runPageIdx, runLastURL, leaseTTL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Yield failed")
+				break
 			}
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
@@ -631,7 +670,7 @@ pages:
 				log.WithField("run_id", run.ID).WithField("truncated", reason).
 					Info("crawl.request: run completed without a full pass of the board")
 			}
-			if e := h.deps.RunRepo.Complete(ctx, run.ID, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
+			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
 			} else if h.deps.IngestQueue != nil {
 				if e := h.deps.IngestQueue.ReconcileSource(ctx, src.ID, run.StartedAt); e != nil {
