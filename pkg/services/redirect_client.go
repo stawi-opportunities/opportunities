@@ -8,6 +8,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 // RedirectLink represents a redirect link from the redirect service.
@@ -35,11 +38,11 @@ type RedirectClient struct {
 }
 
 // NewRedirectClient creates a new redirect client for the given base URL.
-// httpClient may be nil; production callers should pass
-// svc.HTTPClientManager().Client(ctx) so OTEL trace propagation applies.
+// httpClient may be nil (a Frame client with a 30s timeout and no auth);
+// production callers should pass svc.HTTPClientManager().Client(ctx).
 func NewRedirectClient(baseURL string, httpClient HTTPDoer) *RedirectClient {
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = outbound.NewClient(30 * time.Second)
 	}
 	return &RedirectClient{
 		baseURL:    strings.TrimRight(baseURL, "/"),

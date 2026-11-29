@@ -44,7 +44,7 @@ type FallbackDoer struct {
 // it a direct-only pass-through, so callers can wire it unconditionally.
 func NewFallbackDoer(direct, unblocker HTTPDoer) *FallbackDoer {
 	if direct == nil {
-		direct = http.DefaultClient
+		direct = thirdPartyClient(defaultTimeout, nil)
 	}
 	return &FallbackDoer{direct: direct, unblocker: unblocker, block: defaultBlockStatuses}
 }
@@ -138,8 +138,5 @@ func NewProxyDoer(proxyURL, caCertPEM string, timeout time.Duration) (doer HTTPD
 		insecure = true
 	}
 
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: tlsCfg},
-	}, insecure, nil
+	return thirdPartyClient(timeout, &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: tlsCfg}), insecure, nil
 }

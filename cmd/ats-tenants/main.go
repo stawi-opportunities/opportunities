@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 func main() {
@@ -78,7 +80,7 @@ func main() {
 // harvestCommonCrawl queries the latest CC URL index for the host and
 // returns the distinct tenant tokens, scanning up to `pages` index pages.
 func harvestCommonCrawl(ctx context.Context, host string, tokenRe *regexp.Regexp, pages int) []string {
-	client := &http.Client{Timeout: 120 * time.Second}
+	client := outbound.NewClient(120 * time.Second)
 
 	// Latest available index.
 	idxAPI := "https://index.commoncrawl.org/CC-MAIN-2026-21-index"
@@ -145,7 +147,7 @@ func ccLatest(ctx context.Context, client *http.Client) string {
 // validate keeps the candidate tokens whose board API responds with live
 // postings, concurrently.
 func validate(ctx context.Context, candidates []string, valURL func(string) string, plat string, conc int) []string {
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := outbound.NewClient(15 * time.Second)
 	sem := make(chan struct{}, conc)
 	var (
 		mu   sync.Mutex

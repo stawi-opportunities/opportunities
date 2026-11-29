@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 // Client talks to ChatAgentService.
@@ -27,7 +29,7 @@ type Client struct {
 // New returns a client. httpClient may be nil.
 func New(baseURL string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 90 * time.Second}
+		httpClient = outbound.NewClient(90 * time.Second)
 	}
 	return &Client{
 		BaseURL:    strings.TrimRight(baseURL, "/"),
@@ -236,16 +238,16 @@ func (c *Client) Turn(ctx context.Context, req TurnRequest) (*TurnResponse, erro
 // IngestMessageRequest maps an inbound message onto a Turn and replies via
 // NotificationService.Send using the same NotificationTarget.
 type IngestMessageRequest struct {
-	SessionID        string              `json:"session_id,omitempty"`
-	SubjectID        string              `json:"subject_id,omitempty"`
-	ContextKey       string              `json:"context_key,omitempty"`
-	Notification     NotificationTarget  `json:"notification"`
-	Message          string              `json:"message"`
-	CreateIfMissing  bool                `json:"create_if_missing,omitempty"`
-	InlineConfig     *ContextDefinition  `json:"inline_config,omitempty"`
-	SeedFields       map[string]any      `json:"seed_fields,omitempty"`
-	Runtime          map[string]any      `json:"runtime,omitempty"`
-	EvaluateEvidence bool                `json:"evaluate_evidence,omitempty"`
+	SessionID        string             `json:"session_id,omitempty"`
+	SubjectID        string             `json:"subject_id,omitempty"`
+	ContextKey       string             `json:"context_key,omitempty"`
+	Notification     NotificationTarget `json:"notification"`
+	Message          string             `json:"message"`
+	CreateIfMissing  bool               `json:"create_if_missing,omitempty"`
+	InlineConfig     *ContextDefinition `json:"inline_config,omitempty"`
+	SeedFields       map[string]any     `json:"seed_fields,omitempty"`
+	Runtime          map[string]any     `json:"runtime,omitempty"`
+	EvaluateEvidence bool               `json:"evaluate_evidence,omitempty"`
 }
 
 // IngestMessageResponse is the inbound message outcome.

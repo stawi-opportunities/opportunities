@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/pitabwire/util"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/backoff"
 )
 
 // Catalog command kinds and outcomes.
@@ -496,7 +497,7 @@ func (s *Store) FailCatalogCommand(ctx context.Context, cmd CatalogCommand, caus
 	if cmd.Attempt >= maxAttempts {
 		status = "dead"
 	}
-	delay := math.Min(math.Pow(2, float64(cmd.Attempt)), 900)
+	delay := backoff.Jittered(2*time.Second, 15*time.Minute, cmd.Attempt).Seconds()
 	msg := cause.Error()
 	if len(msg) > 2000 {
 		msg = msg[:2000]

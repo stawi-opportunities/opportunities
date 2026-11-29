@@ -15,6 +15,7 @@ import (
 
 const (
 	maxAttempts    = 5
+	defaultTimeout = 30 * time.Second
 	baseBackoff    = 200 * time.Millisecond
 	backoffFactor  = 2.0
 	maxBackoff     = 30 * time.Second
@@ -53,26 +54,23 @@ type Client struct {
 	browser bool
 }
 
-// NewClient creates a Client with the given request timeout and User-Agent.
-// This constructor builds a stdlib *http.Client internally — it is kept
-// for callers (notably tests) that don't have a Frame service handy.
-// Production paths should prefer NewClientFromDoer with a Frame-managed
-// client so OTEL trace propagation and retry policy apply.
+// NewClient creates a Client with the given request timeout and User-Agent
+// over a Frame client with no address guard — for CLIs and tests that do not
+// fetch untrusted URLs. Crawl paths use NewClientFromDoer(NewPublicClient(…)).
 func NewClient(timeout time.Duration, userAgent string) *Client {
 	return &Client{
-		http:      &http.Client{Timeout: timeout},
+		http:      thirdPartyClient(timeout, nil),
 		userAgent: userAgent,
 		browser:   true,
 	}
 }
 
-// NewClientFromDoer wraps an HTTP doer (typically
-// svc.HTTPClientManager().Client(ctx)) with the retry/backoff policy.
-// The supplied client owns request timeouts; callers should construct it
-// with the desired timeout via Frame's client options.
+// NewClientFromDoer wraps an HTTP doer (typically NewPublicClient) with the
+// retry/backoff policy. The supplied client owns request timeouts. A nil
+// doer gets a Frame client with defaultTimeout.
 func NewClientFromDoer(doer HTTPDoer, userAgent string) *Client {
 	if doer == nil {
-		doer = http.DefaultClient
+		doer = thirdPartyClient(defaultTimeout, nil)
 	}
 	return &Client{http: doer, userAgent: userAgent, browser: true}
 }

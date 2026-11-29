@@ -18,12 +18,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/rs/xid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/stawi-opportunities/opportunities/pkg/backoff"
 )
 
 // PoolFn matches the GORM pool shape used by every other
@@ -553,13 +554,13 @@ func (f *PostgresFrontier) Fail(ctx context.Context, urlID string, runErr error,
 		if r.Attempts >= maxAttempts {
 			updates["state"] = string(StateFailed)
 		} else {
-			// Exponential backoff: 2^(attempts-1) * BackoffBase,
-			// capped at MaxBackoff. attempts has already been
-			// incremented by Dequeue, so attempts-1 indexes the
-			// retry count correctly.
-			exp := math.Pow(2, float64(r.Attempts-1))
-			delay := time.Duration(exp) * f.BackoffBase
-			if delay > f.MaxBackoff || delay <= 0 {
+			// Exponential backoff with jitter: about 2^(attempts-1) *
+			// BackoffBase, capped at MaxBackoff. attempts has already
+			// been incremented by Dequeue, so it indexes the retry
+			// count correctly. Jitter keeps URLs that failed together
+			// (one host outage) from coming due together.
+			delay := backoff.Jittered(f.BackoffBase, f.MaxBackoff, r.Attempts)
+			if delay <= 0 {
 				delay = f.MaxBackoff
 			}
 			nextAt := time.Now().UTC().Add(delay)

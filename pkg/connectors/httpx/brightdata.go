@@ -43,7 +43,7 @@ type BrightDataDoer struct {
 // (owns the timeout); nil uses a default.
 func NewBrightDataDoer(apiKey, zone, country string, httpDoer HTTPDoer, timeout time.Duration) *BrightDataDoer {
 	if httpDoer == nil {
-		httpDoer = &http.Client{Timeout: timeout}
+		httpDoer = thirdPartyClient(timeout, nil)
 	}
 	return &BrightDataDoer{apiKey: apiKey, zone: zone, country: country, http: httpDoer}
 }

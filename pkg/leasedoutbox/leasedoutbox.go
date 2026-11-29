@@ -17,10 +17,11 @@ package leasedoutbox
 import (
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/backoff"
 )
 
 // Status values.
@@ -122,16 +123,12 @@ func (t Table) MarkFailed(db *gorm.DB, id, token string, retryAfter time.Duratio
 	return t.release(db, id, token, values)
 }
 
-// Backoff is base * 2^(attempts-1), capped at limit.
+// Backoff is the delay before the retry that follows attempts: about
+// base * 2^(attempts-1), capped at limit, with jitter so rows that failed
+// together (one peer outage) do not come due together. It waits at least
+// half the exponential delay and never longer than limit.
 func Backoff(base, limit time.Duration, attempts int) time.Duration {
-	if attempts < 1 {
-		attempts = 1
-	}
-	d := time.Duration(float64(base) * math.Pow(2, float64(attempts-1)))
-	if d <= 0 || d > limit {
-		return limit
-	}
-	return d
+	return backoff.Jittered(base, limit, attempts)
 }
 
 // release updates a held row through Table, never Model(&Struct{}): Frame's

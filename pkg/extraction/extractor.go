@@ -20,6 +20,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 // LLM is the minimal text-completion interface the extractor needs.
@@ -114,7 +115,8 @@ type Extractor struct {
 func New(cfg Config) *Extractor {
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: extractionTimeout}
+		// API-key auth and its own 429/5xx retries: no bearer, no Frame retry.
+		hc = outbound.NewClient(extractionTimeout)
 	}
 	var embeddingSlots chan struct{}
 	if cfg.EmbeddingMaxConcurrency > 0 {

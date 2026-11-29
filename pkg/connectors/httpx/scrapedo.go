@@ -31,7 +31,7 @@ type ScrapeDoDoer struct {
 // client used to call the API (owns the timeout); nil uses a default.
 func NewScrapeDoDoer(token string, render, super bool, geoCode string, httpDoer HTTPDoer, timeout time.Duration) *ScrapeDoDoer {
 	if httpDoer == nil {
-		httpDoer = &http.Client{Timeout: timeout}
+		httpDoer = thirdPartyClient(timeout, nil)
 	}
 	return &ScrapeDoDoer{token: token, render: render, super: super, geoCode: geoCode, http: httpDoer}
 }

@@ -36,6 +36,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
@@ -241,15 +242,15 @@ func main() {
 			RerankModel:         cfg.RerankModel,
 			RerankDialect:       cfg.RerankDialect,
 			Registry:            reg,
-			// Plain stdlib client: the inference back-end is an external
-			// API (Groq, OpenAI, Cloudflare AI Gateway) that authenticates
-			// with INFERENCE_API_KEY directly, not Hydra-issued JWTs.
-			// Frame's HTTPClientManager would attach an OAuth Bearer
-			// targeting our own audience list and fail at the signer.
+			// The inference back-end authenticates with INFERENCE_API_KEY,
+			// not Hydra-issued JWTs, so the client carries no service bearer
+			// (outbound.Options); the extractor retries 429/5xx itself, so
+			// Frame does not retry underneath it.
 			//
 			// Its own timeout (InferenceTimeoutSec) — NOT the 20s page-fetch
 			// httpDoer, which timed out every real extraction mid-generation.
-			HTTPClient: &http.Client{Timeout: time.Duration(cfg.InferenceTimeoutSec) * time.Second},
+			HTTPClient: svc.HTTPClientManager().Client(ctx,
+				outbound.Options(time.Duration(cfg.InferenceTimeoutSec)*time.Second)...),
 		})
 		log.WithField("url", redact.URL(infBase)).WithField("model", infModel).
 			WithField("max_concurrency", cfg.InferenceMaxConcurrency).

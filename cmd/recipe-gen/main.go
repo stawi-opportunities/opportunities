@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -33,6 +32,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 )
 
@@ -72,7 +72,7 @@ func main() {
 		APIKey:     infKey,
 		Model:      infModel,
 		Registry:   reg,
-		HTTPClient: &http.Client{Timeout: 3 * time.Minute},
+		HTTPClient: outbound.NewClient(3 * time.Minute),
 	})
 
 	client := httpx.NewClient(20*time.Second, "opportunities-recipe-gen/1.0")

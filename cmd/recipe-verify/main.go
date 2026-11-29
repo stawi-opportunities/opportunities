@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -30,6 +29,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 )
 
@@ -79,7 +79,7 @@ func main() {
 	// is set. Without the token, falls back to a plain browser-emulated client
 	// (fine for sites that don't block).
 	var client *httpx.Client
-	httpDoer := &http.Client{Timeout: 30 * time.Second}
+	httpDoer := outbound.NewClient(30 * time.Second)
 	ucfg := httpx.UnblockerConfig{
 		ScrapeDoToken:  os.Getenv("SCRAPEDO_TOKEN"),
 		ScrapeDoRender: os.Getenv("SCRAPEDO_RENDER") == "true",

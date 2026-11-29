@@ -12,7 +12,6 @@ package main
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/pitabwire/frame/v3"
@@ -33,6 +32,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
@@ -148,7 +148,10 @@ func main() {
 			MaxOutputTokens:     cfg.InferenceMaxOutputTokens,
 			ContextWindowTokens: cfg.InferenceContextTokens,
 			ChatMaxConcurrency:  cfg.InferenceMaxConcurrency,
-			HTTPClient:          &http.Client{Timeout: time.Duration(cfg.InferenceTimeoutSec) * time.Second},
+			// API-key auth and the extractor's own retries: no service
+			// bearer, no Frame retry underneath (outbound.Options).
+			HTTPClient: svc.HTTPClientManager().Client(ctx,
+				outbound.Options(time.Duration(cfg.InferenceTimeoutSec)*time.Second)...),
 		})
 		log.WithField("url", redact.URL(infBase)).WithField("model", infModel).
 			WithField("max_concurrency", cfg.InferenceMaxConcurrency).

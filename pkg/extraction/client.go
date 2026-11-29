@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/stawi-opportunities/opportunities/pkg/backoff"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
 
@@ -411,10 +412,11 @@ func endpointStatusReason(code int) string {
 }
 
 // backoffWait sleeps before a retry: the provider's Retry-After when
-// present (capped 60s), else exponential (2,4,8s capped 30s). Returns ctx.Err()
-// if the context is cancelled while waiting.
+// present (capped 60s), else exponential with jitter (about 2,4,8s, capped
+// 30s), so concurrent peels throttled together do not retry in lockstep.
+// Returns ctx.Err() if the context is cancelled while waiting.
 func backoffWait(ctx context.Context, attempt int, retryAfter string) error {
-	wait := min(time.Duration(1<<uint(attempt))*time.Second, 30*time.Second)
+	wait := backoff.Jittered(2*time.Second, 30*time.Second, attempt)
 	if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs > 0 {
 		wait = min(time.Duration(secs)*time.Second, 60*time.Second)
 	}

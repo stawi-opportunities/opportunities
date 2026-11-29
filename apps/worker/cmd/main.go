@@ -33,6 +33,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
 )
@@ -125,7 +126,11 @@ func main() {
 			EmbeddingModel:      embModel,
 			EmbeddingDimensions: cfg.EmbeddingDimensions,
 			EmbeddingInputType:  cfg.EmbeddingInputType,
-			HTTPClient:          svc.HTTPClientManager().Client(ctx),
+			// The embedding API takes EMBEDDING_API_KEY, not the service's
+			// OAuth bearer (which would overwrite that Authorization header),
+			// and the extractor retries 429/5xx itself: outbound.Options.
+			// HTTP_CLIENT_TIMEOUT still sets the deadline.
+			HTTPClient: svc.HTTPClientManager().Client(ctx, outbound.Options(cfg.GetHTTPClientTimeout())...),
 		})
 		embedH := workersvc.NewEmbedHandler(store, ex)
 		embedPub = workersvc.NewFrameEmbedPublisher(svc, eventsv1.SubjectWorkerEmbed)

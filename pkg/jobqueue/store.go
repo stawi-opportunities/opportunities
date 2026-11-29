@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/rs/xid"
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/backoff"
 )
 
 type DBFunc func(context.Context, bool) *gorm.DB
@@ -481,7 +482,7 @@ func (s *Store) Retry(ctx context.Context, item Item, cause error, maxAttempts i
 	if item.Attempt >= maxAttempts {
 		state, event = "dead", "dead"
 	}
-	delay := math.Min(math.Pow(2, float64(item.Attempt)), 900)
+	delay := backoff.Jittered(2*time.Second, 15*time.Minute, item.Attempt).Seconds()
 	msg := cause.Error()
 	if len(msg) > 2000 {
 		msg = msg[:2000]

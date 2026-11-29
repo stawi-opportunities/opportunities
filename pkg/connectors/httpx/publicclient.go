@@ -9,6 +9,10 @@ import (
 	"net/netip"
 	"syscall"
 	"time"
+
+	"github.com/pitabwire/frame/v3/client"
+
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 // ErrNonPublicAddress is returned when a crawl request would connect to a
@@ -62,6 +66,10 @@ func publicOnlyControl(_, address string, _ syscall.RawConn) error {
 // source-supplied data, so the client only connects to public addresses,
 // ignores proxy environment variables, follows at most 10 redirects and
 // only over http/https.
+//
+// It is a Frame client (OTEL spans with credential redaction, timeout set
+// here) with no service bearer, no Frame retry (Client retries with its own
+// policy) and no trace-context headers sent to the third-party site.
 func NewPublicClient(timeout time.Duration) *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   30 * time.Second,
@@ -80,17 +88,27 @@ func NewPublicClient(timeout time.Duration) *http.Client {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxPublicRedirects {
-				return fmt.Errorf("httpx: stopped after %d redirects", maxPublicRedirects)
-			}
-			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return fmt.Errorf("httpx: refusing redirect to scheme %q", req.URL.Scheme)
-			}
-			return nil
-		},
+	return thirdPartyClient(timeout, transport, client.WithHTTPCheckRedirect(publicRedirectPolicy))
+}
+
+func publicRedirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxPublicRedirects {
+		return fmt.Errorf("httpx: stopped after %d redirects", maxPublicRedirects)
 	}
+	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		return fmt.Errorf("httpx: refusing redirect to scheme %q", req.URL.Scheme)
+	}
+	return nil
+}
+
+// thirdPartyClient is the Frame client every httpx path uses to reach a
+// third-party host: outbound.Options (timeout, no bearer, no Frame retry)
+// over transport, with trace-context headers stripped. A nil transport
+// clones http.DefaultTransport.
+func thirdPartyClient(timeout time.Duration, transport *http.Transport, extra ...client.HTTPOption) *http.Client {
+	if transport == nil {
+		transport = http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // stdlib guarantees the type
+	}
+	opts := append([]client.HTTPOption{client.WithHTTPTransport(outbound.WithoutTracePropagation(transport))}, extra...)
+	return outbound.NewClient(timeout, opts...)
 }
