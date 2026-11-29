@@ -4,9 +4,11 @@ import type { OpportunityFilter } from '@/api/candidates';
 interface Props {
   filter: OpportunityFilter;
   t: (k: StringKey, fallback?: string) => string;
+  /** Switch the feed to the "all" filter (the feed owns that state). */
+  onShowAll?: () => void;
 }
 
-export function EmptyFeedState({ filter, t }: Props) {
+export function EmptyFeedState({ filter, t, onShowAll }: Props) {
   const showTryAll = filter !== 'all';
 
   return (
@@ -31,14 +33,11 @@ export function EmptyFeedState({ filter, t }: Props) {
       {showTryAll && (
         <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
           <a
-            href="/dashboard/#matches?filter=all"
+            href="/dashboard/#matches"
             onClick={(e) => {
+              if (!onShowAll) return;
               e.preventDefault();
-              const url = new URL(window.location.href);
-              url.hash = 'matches';
-              url.searchParams.set('filter', 'all');
-              window.history.pushState({}, '', url.toString());
-              window.dispatchEvent(new HashChangeEvent('hashchange'));
+              onShowAll();
             }}
             className="font-medium text-accent-600 hover:text-accent-700 dark:text-accent-400 dark:hover:text-accent-300"
           >

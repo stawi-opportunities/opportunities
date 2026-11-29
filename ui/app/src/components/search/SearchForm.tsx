@@ -25,7 +25,6 @@ export function SearchForm({
           ...value,
           q: q.trim() || undefined,
           l: undefined,
-          offset: 0,
         });
       }}
       className="w-full"

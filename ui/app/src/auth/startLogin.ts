@@ -23,3 +23,23 @@ export async function startLogin(
     return { ok: false, message: 'Could not start sign-in. Try again in a moment.' };
   }
 }
+
+/**
+ * Start sign-in so the user returns to `returnTo` instead of the current page.
+ *
+ * The auth runtime stashes window.location as its return path, so the URL is
+ * swapped just before the redirect and put back if sign-in does not leave the
+ * page (error, dismissal or in-place completion). The visible URL therefore
+ * never stays rewritten on a page the user is still looking at.
+ */
+export async function startLoginReturningTo(
+  login: () => Promise<void>,
+  returnTo: string
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const original = window.location.pathname + window.location.search + window.location.hash;
+  const swap = returnTo !== original;
+  if (swap) window.history.replaceState(window.history.state, '', returnTo);
+  const result = await startLogin(login);
+  if (swap) window.history.replaceState(window.history.state, '', original);
+  return result;
+}

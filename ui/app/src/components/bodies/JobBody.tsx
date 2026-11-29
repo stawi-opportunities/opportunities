@@ -1,5 +1,6 @@
 import { jobEmploymentType, jobSeniority, type OpportunitySnapshot } from '@/types/snapshot';
 import { fmtMoney } from '@/utils/format';
+import { employmentTypeLabel, seniorityLabel } from '@/utils/labels';
 import { useI18n } from '@/i18n/I18nProvider';
 import FlagModal from '@/components/FlagModal';
 import StatsLine from '@/components/StatsLine';
@@ -35,13 +36,15 @@ export default function JobBody({ snap }: { snap: OpportunitySnapshot }) {
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-secondary">
         {employmentType && (
           <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs">
-            {employmentType}
+            {employmentTypeLabel(employmentType)}
           </span>
         )}
         {seniority && (
-          <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs">{seniority}</span>
+          <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs">
+            {seniorityLabel(seniority)}
+          </span>
         )}
-        {money && <span className="font-medium text-accent-500">{money}</span>}
+        {money && <span className="font-medium text-accent-700 dark:text-accent-400">{money}</span>}
       </div>
 
       {(skillsRequired.length > 0 || skillsNice.length > 0) && (

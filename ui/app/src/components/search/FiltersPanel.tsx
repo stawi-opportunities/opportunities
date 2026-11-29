@@ -1,4 +1,6 @@
 import { categoryLabel } from '@/utils/format';
+import { countryLabel } from '@/utils/locale';
+import { employmentTypeLabel, remoteTypeLabel, seniorityLabel } from '@/utils/labels';
 import type { FacetEntry, Facets, SearchParams } from '@/types/search';
 import { SortPicker } from '@/components/ui/SortPicker';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -47,32 +49,35 @@ export function FiltersPanel({
             entries={facets.category}
             selected={params.category}
             labeller={categoryLabel}
-            onSelect={(v) => setParams({ ...params, category: v, offset: 0 })}
+            onSelect={(v) => setParams({ ...params, category: v })}
           />
           <FacetBlock
             label={t('search.remote')}
             entries={facets.remote_type}
             selected={params.remote_type}
-            labeller={(k) => REMOTE_FACET_LABELS[k] ?? k}
-            onSelect={(v) => setParams({ ...params, remote_type: v, offset: 0 })}
+            labeller={(k) => REMOTE_FACET_LABELS[k] ?? remoteTypeLabel(k)}
+            onSelect={(v) => setParams({ ...params, remote_type: v })}
           />
           <FacetBlock
             label={t('search.employmentType')}
             entries={facets.employment_type}
             selected={params.employment_type}
-            onSelect={(v) => setParams({ ...params, employment_type: v, offset: 0 })}
+            labeller={employmentTypeLabel}
+            onSelect={(v) => setParams({ ...params, employment_type: v })}
           />
           <FacetBlock
             label={t('search.seniority')}
             entries={facets.seniority}
             selected={params.seniority}
-            onSelect={(v) => setParams({ ...params, seniority: v, offset: 0 })}
+            labeller={seniorityLabel}
+            onSelect={(v) => setParams({ ...params, seniority: v })}
           />
           <FacetBlock
             label={t('search.country')}
             entries={facets.country}
             selected={params.country}
-            onSelect={(v) => setParams({ ...params, country: v, offset: 0 })}
+            labeller={(k) => (k ? countryLabel(k) : k)}
+            onSelect={(v) => setParams({ ...params, country: v })}
           />
         </>
       )}
@@ -110,13 +115,15 @@ function FacetBlock({
                 aria-pressed={isSel}
                 className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
                   isSel
-                    ? 'bg-accent-500/10 font-medium text-accent-500'
+                    ? 'bg-accent-500/10 font-medium text-accent-700 dark:text-accent-300'
                     : 'text-secondary hover:bg-surface-muted'
                 }`}
                 onClick={() => onSelect(isSel ? undefined : e.key)}
               >
                 <span>{fmt(e.key)}</span>
-                <span className={`text-xs ${isSel ? 'text-accent-500' : 'text-secondary'}`}>
+                <span
+                  className={`text-xs ${isSel ? 'text-accent-700 dark:text-accent-300' : 'text-secondary'}`}
+                >
                   {e.count.toLocaleString()}
                 </span>
               </button>

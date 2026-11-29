@@ -61,12 +61,18 @@ export type SubscriptionStatus = 'active' | 'none' | 'canceled' | 'past_due' | s
  */
 export function resolvePostLoginPath(
   returnTo: string | null | undefined,
-  subscriptionStatus: SubscriptionStatus
+  subscriptionStatus: SubscriptionStatus,
+  freeTierDashboard?: boolean
 ): string {
   const dest = sanitizeReturnTo(returnTo);
 
   // Login-to-apply / mid-browse: always restore the listing.
   if (isContentReturnPath(dest)) {
+    return dest;
+  }
+
+  // The admin SPA shares this callback; its own gate checks the admin role.
+  if (/^\/admin(\/|$)/.test(dest)) {
     return dest;
   }
 
@@ -80,11 +86,14 @@ export function resolvePostLoginPath(
     // Profile not loaded at callback — unpaid → intake; entitled → setup home.
     profileLoading: false,
     profileReady: null,
+    freeTierDashboard,
   });
 
   // Preserve deep links only when already on the stage island.
   if (stage.onboardingAllowed) {
     if (dest.startsWith('/onboarding')) return dest;
+    // Free tier: an unpaid user who signed in from the dashboard stays there.
+    if (stage.dashboardAllowed && dest.startsWith('/dashboard')) return dest;
     return stage.homePath;
   }
 

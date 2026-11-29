@@ -371,7 +371,7 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-col items-center gap-2 px-5 pb-3 pt-5">
         <PetalMark />
-        <p className="max-w-[17.5rem] text-center text-[11px] leading-relaxed text-stone-400">
+        <p className="max-w-[17.5rem] text-center text-[11px] leading-relaxed text-stone-600 dark:text-stone-300">
           AI guidance is optional. Your conversation helps personalize matching and does not replace
           applying on the listing.
         </p>
