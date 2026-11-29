@@ -168,9 +168,15 @@ func Catalog(cfg Templates) []Definition {
 
 // RequiredTemplateNames is the default set of template ids (no env overrides).
 func RequiredTemplateNames() []string {
-	empty := Templates{}
-	out := make([]string, 0, 6)
-	for _, d := range Catalog(empty) {
+	return RequiredTemplateNamesFor(Templates{})
+}
+
+// RequiredTemplateNamesFor is the template ids for cfg (env overrides
+// applied).
+func RequiredTemplateNamesFor(cfg Templates) []string {
+	defs := Catalog(cfg)
+	out := make([]string, 0, len(defs))
+	for _, d := range defs {
 		out = append(out, d.Name)
 	}
 	return out

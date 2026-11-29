@@ -266,11 +266,16 @@ func main() {
 	if uri := strings.TrimSpace(cfg.NotificationServiceURI); uri != "" {
 		cli, nErr := setupNotificationClient(ctx, &cfg)
 		if nErr != nil {
-			log.WithError(nErr).Warn("notify: notification client init failed; user mail degraded until fixed")
-		} else {
-			notificationCli = cli
-			log.WithField("uri", redact.URL(uri)).Info("notify: service-notification client enabled")
+			log.WithError(nErr).Fatal("notify: notification client")
 		}
+		notificationCli = cli
+		if transient, perr := notify.ProbeSender(ctx, cli, notify.RequiredTemplateNamesFor(notifyTemplatesFromConfig(&cfg))...); perr != nil {
+			if !transient {
+				log.WithError(perr).Fatal("notify: sender partition not ready (run the setup Job)")
+			}
+			log.WithError(perr).Warn("notify: notification unreachable at boot; sends retry")
+		}
+		log.WithField("uri", redact.URL(uri)).Info("notify: service-notification client enabled")
 	} else {
 		log.Warn("notify: NOTIFICATION_SERVICE_URI unset ΓÇö candidate notifications will not be queued")
 	}
@@ -1497,6 +1502,13 @@ func setupNotificationClient(
 	ctx context.Context,
 	cfg *candidatesconfig.CandidatesConfig,
 ) (notificationv1connect.NotificationServiceClient, error) {
+	// Without the sender partition mail goes out under this service
+	// account's own (root) partition, From the platform address instead of
+	// hello@stawicv.com.
+	sender := notify.SenderPartition{TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID}
+	if err := notify.RequireSender(cfg.NotificationServiceURI, sender); err != nil {
+		return nil, err
+	}
 	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
 		Endpoint:              cfg.NotificationServiceURI,
 		WorkloadAPITargetPath: cfg.NotificationServiceWorkloadAPITargetPath,
@@ -1504,11 +1516,6 @@ func setupNotificationClient(
 	}, notificationv1connect.NewNotificationServiceClient)
 	if err != nil {
 		return nil, err
-	}
-	sender := notify.SenderPartition{TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID}
-	if sender.Validate() != nil {
-		util.Log(ctx).Warn("notify: NOTIFICATION_SENDER_TENANT_ID/PARTITION_ID unset — mail is sent under this service account's partition, not the Stawi CV product partition")
-		return cli, nil
 	}
 	return notify.FromPartition(cli, sender)
 }
@@ -1529,7 +1536,18 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 	if err != nil {
 		log.WithError(err).Fatal("setup: notification client for templates")
 	}
-	tpls := notify.Templates{
+	tpls := notifyTemplatesFromConfig(cfg)
+	if err := notify.SyncFromConfig(ctx, cli, tpls); err != nil {
+		log.WithError(err).Fatal("setup: sync notification templates")
+	}
+	log.WithField("templates", notify.RequiredTemplateNames()).
+		Info("setup: notification templates synced")
+}
+
+// notifyTemplatesFromConfig is the product's template names (config
+// overrides included).
+func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Templates {
+	return notify.Templates{
 		MatchesReady:     cfg.MessageTemplateMatchesReady,
 		MatchesFree:      cfg.MessageTemplateMatchesFree,
 		MatchesDigest:    cfg.MessageTemplateMatchesDigest,
@@ -1539,9 +1557,4 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 
 		ATSInterviewScheduled: cfg.MessageTemplateATSInterviewScheduled,
 	}
-	if err := notify.SyncFromConfig(ctx, cli, tpls); err != nil {
-		log.WithError(err).Fatal("setup: sync notification templates")
-	}
-	log.WithField("templates", notify.RequiredTemplateNames()).
-		Info("setup: notification templates synced")
 }

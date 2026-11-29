@@ -138,6 +138,18 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, fmt.Errorf("ats: notification client: %w", err)
 	}
+	if notifyClient != nil {
+		// Fail at boot, not on every email, when the sender partition
+		// refuses this service or lacks the template.
+		transient, perr := notify.ProbeSender(ctx, notifyClient,
+			notify.OrDefault(cfg.MessageTemplateInterviewScheduled, notify.DefaultTemplateATSInterviewScheduled))
+		switch {
+		case perr != nil && transient:
+			log.WithError(perr).Warn("ats: notification unreachable at boot; the outbox retries delivery")
+		case perr != nil:
+			return nil, fmt.Errorf("ats: notification sender: %w", perr)
+		}
+	}
 
 	if cfg.CalendarServiceURI == "" {
 		return nil, errors.New("ats: CALENDAR_SERVICE_URI is required (service_calendar is the only scheduling plane)")
@@ -265,12 +277,12 @@ func setupNotificationClient(
 	if cfg.NotificationServiceURI == "" {
 		return nil, nil
 	}
+	// Without the sender partition mail goes out under the ATS service
+	// account's own (root) partition, From the platform address instead of
+	// hello@stawicv.com.
 	sender := notify.SenderPartition{TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID}
-	if err := sender.Validate(); err != nil {
-		// Without it mail goes out under the ATS service account's own
-		// partition, From the platform address instead of hello@stawicv.com.
-		return nil, fmt.Errorf("NOTIFICATION_SENDER_TENANT_ID and NOTIFICATION_SENDER_PARTITION_ID "+
-			"(the Stawi CV product partition) are required with NOTIFICATION_SERVICE_URI: %w", err)
+	if err := notify.RequireSender(cfg.NotificationServiceURI, sender); err != nil {
+		return nil, err
 	}
 	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
 		Endpoint:              cfg.NotificationServiceURI,
