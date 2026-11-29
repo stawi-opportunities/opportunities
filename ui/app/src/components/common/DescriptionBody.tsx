@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { mountSanitisedHTML } from '@/utils/html';
 
 /**
@@ -9,7 +9,9 @@ import { mountSanitisedHTML } from '@/utils/html';
 export default function DescriptionBody({ html, ariaLabel }: { html?: string; ariaLabel: string }) {
   const ref = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
+  // Layout effect: the body is filled before the browser paints, so replacing
+  // the server-rendered article never flashes an empty section.
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.replaceChildren();

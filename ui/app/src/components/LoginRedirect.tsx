@@ -1,0 +1,78 @@
+import { useEffect, useRef, useState } from 'react';
+import { useAuth } from '@/providers/AuthProvider';
+import { startLoginReturningTo } from '@/auth/startLogin';
+import { sanitizeReturnTo } from '@/auth/postLoginRedirect';
+
+/** Where to go after sign-in: ?next= when it is a same-site path, else the dashboard. */
+export function loginDestination(search: string): string {
+  const next = new URLSearchParams(search).get('next');
+  const dest = sanitizeReturnTo(next);
+  if (!next || dest === '/' || dest.startsWith('/login')) return '/dashboard/';
+  return dest;
+}
+
+/**
+ * /login/: signed in → straight to the destination; signed out → the OIDC
+ * flow starts at once. If it cannot start, say so and offer a retry.
+ */
+export default function LoginRedirect() {
+  const { ready, hasSession, login } = useAuth();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const started = useRef(false);
+  const dest = loginDestination(typeof window === 'undefined' ? '' : window.location.search);
+
+  async function go() {
+    setBusy(true);
+    setError('');
+    const res = await startLoginReturningTo(login, dest);
+    if (!res.ok) {
+      setError(res.message || 'Sign-in was cancelled.');
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!ready || started.current) return;
+    started.current = true;
+    if (hasSession) {
+      window.location.replace(dest);
+      return;
+    }
+    void go();
+  }, [ready, hasSession]);
+
+  return (
+    <div className="flex min-h-[50vh] items-center justify-center px-4 py-16">
+      <div className="panel w-full max-w-md text-center">
+        <h1 className="text-lg font-semibold text-main">
+          {error ? 'Sign-in did not start' : 'Taking you to sign in'}
+        </h1>
+        {error ? (
+          <>
+            <p className="mt-2 text-sm text-secondary" role="alert">
+              {error}
+            </p>
+            <div className="mt-6 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void go()}
+                disabled={busy}
+              >
+                Try again
+              </button>
+              <a href="/jobs/" className="btn-secondary">
+                Browse jobs
+              </a>
+            </div>
+          </>
+        ) : (
+          <p className="mt-2 text-sm text-secondary" aria-live="polite">
+            You will come straight back here once you are signed in.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}

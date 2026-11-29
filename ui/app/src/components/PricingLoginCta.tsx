@@ -1,13 +1,16 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/providers/AuthProvider';
-import { startLogin } from '@/auth/startLogin';
+import { startLoginReturningTo } from '@/auth/startLogin';
 
 /**
- * Pricing plan buttons: start OIDC from the plan URL so returnTo keeps
- * ?plan=… (post-login → /onboarding/?plan=… for unpaid users).
+ * Pricing plan buttons: start OIDC with returnTo = the plan URL so the user
+ * lands on /onboarding/?plan=… after sign-in. The pricing page URL is left
+ * alone (it used to be rewritten to /onboarding/?plan=… while still on
+ * /pricing/); sign-in failures are shown instead of dropped.
  */
 export default function PricingLoginCta() {
   const { hasSession, login } = useAuth();
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (hasSession) return;
@@ -20,11 +23,10 @@ export default function PricingLoginCta() {
       const fn = (e: MouseEvent) => {
         e.preventDefault();
         const href = el.getAttribute('href') || '/onboarding/';
-        // Ensure returnTo includes the plan query (auth runtime uses current URL).
-        if (window.location.pathname + window.location.search !== href) {
-          window.history.replaceState({}, '', href);
-        }
-        void startLogin(login);
+        setError('');
+        void startLoginReturningTo(login, href).then((res) => {
+          if (!res.ok && res.message) setError(res.message);
+        });
       };
       el.addEventListener('click', fn);
       handlers.push({ el, fn });
@@ -35,5 +37,13 @@ export default function PricingLoginCta() {
     };
   }, [hasSession, login]);
 
-  return null;
+  if (!error) return null;
+  return (
+    <p
+      className="mx-auto mt-4 max-w-md text-center text-sm text-red-700 dark:text-red-300"
+      role="alert"
+    >
+      {error}
+    </p>
+  );
 }

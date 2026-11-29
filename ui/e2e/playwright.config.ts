@@ -1,0 +1,69 @@
+import { defineConfig, devices } from '@playwright/test';
+
+// Browser e2e against the built site (ui/public, `make ui-build`) served by
+// `wrangler pages dev`, so _redirects, _headers and Pages Functions behave
+// as on Cloudflare. The discovery API is mocked: in the browser with
+// Playwright routes (support/mock.ts), server-side with fixture-api.mjs.
+// Chrome is the system install (CHROME=/path overrides), as in
+// deployment.manifests-platform/tests/e2e; no browser download.
+const PORT = Number(process.env.E2E_PORT || 8788);
+const API_PORT = Number(process.env.FIXTURE_API_PORT || 8790);
+// wrangler's inspector defaults to 9229, which parallel checkouts also grab.
+const INSPECTOR_PORT = Number(process.env.E2E_INSPECTOR_PORT || PORT + 1000);
+export const BASE_URL = process.env.BASE_URL || `http://127.0.0.1:${PORT}`;
+const external = Boolean(process.env.BASE_URL);
+
+export default defineConfig({
+  testDir: './tests',
+  timeout: 30_000,
+  expect: { timeout: 10_000 },
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  // Locally, Chrome aborts in-flight requests with ERR_NETWORK_CHANGED whenever a
+  // host interface changes (container veth churn on the dev box; see
+  // deployment.manifests-platform/tests/e2e/login-email-otp.sh). CI has no such
+  // churn and runs without retries, so a real flake still fails there.
+  retries: process.env.CI ? 0 : 1,
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  use: {
+    baseURL: BASE_URL,
+    trace: 'retain-on-failure',
+    launchOptions: { executablePath: process.env.CHROME || '/usr/bin/google-chrome' },
+  },
+  projects: [
+    { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },
+    {
+      name: 'mobile',
+      use: {
+        ...devices['Pixel 7'],
+        viewport: { width: 390, height: 844 },
+        userAgent: devices['Pixel 7'].userAgent,
+      },
+    },
+  ],
+  webServer: external
+    ? undefined
+    : [
+        {
+          command: `node fixture-api.mjs`,
+          url: `http://127.0.0.1:${API_PORT}/__hits`,
+          env: { FIXTURE_API_PORT: String(API_PORT) },
+          // Never reuse: another checkout's server on the same port would be
+          // tested instead of this build. Pick free ports with E2E_PORT/FIXTURE_API_PORT.
+          reuseExistingServer: false,
+        },
+        {
+          // From the repo root, where Pages looks for functions/.
+          // Fresh state every run: the Functions' edge cache (Cache API) persists
+          // in wrangler's state dir, and a stale cached page would hide a change.
+          command: `node -e "require('fs').rmSync('ui/e2e/.wrangler-state',{recursive:true,force:true})" && ui/e2e/node_modules/.bin/wrangler pages dev ui/public --persist-to ui/e2e/.wrangler-state --port ${PORT} --inspector-port ${INSPECTOR_PORT} --ip 127.0.0.1 --binding JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities --binding SITE_URL=https://opportunities.stawi.org --binding SITEMAP_PAGES_PER_CHUNK=1 --compatibility-date=2026-11-01`,
+          url: `${BASE_URL}/`,
+          cwd: '../..',
+          env: { WRANGLER_SEND_METRICS: 'false' },
+          timeout: 60_000,
+          // Never reuse: another checkout's server on the same port would be
+          // tested instead of this build. Pick free ports with E2E_PORT/FIXTURE_API_PORT.
+          reuseExistingServer: false,
+        },
+      ],
+});

@@ -9,6 +9,16 @@ export default defineConfig(({ command }) => ({
   build: {
     outDir: resolve(__dirname, "../static/ats"),
     emptyOutDir: true,
+    // New file names (hire- prefix): a preview build once served the HTML
+    // shell under the old hashed names with a one-year immutable header, so
+    // any browser that cached those keeps them; these names are fresh.
+    rollupOptions: {
+      output: {
+        entryFileNames: "assets/hire-[name]-[hash].js",
+        chunkFileNames: "assets/hire-[name]-[hash].js",
+        assetFileNames: "assets/hire-[name]-[hash][extname]",
+      },
+    },
   },
   server: {
     port: 5175,

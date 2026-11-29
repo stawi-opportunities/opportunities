@@ -6,26 +6,53 @@
 # Order matters — first match wins. Literal section roots must come before
 # their splat siblings, otherwise the splat swallows the listing page.
 #
-# Public product is jobs-only. Non-job listing roots redirect to search;
-# detail shells stay for legacy deep links / internal tooling.
+# Every listing type has a list page (/<type>/) and detail URLs
+# (/<type>/<slug>/) served by a shared detail shell.
 
 /jobs/             /jobs/             200
 /jobs/*            /job/              200
+/scholarships/     /scholarships/     200
+/scholarships/*    /scholarship/      200
+/tenders/          /tenders/          200
+/tenders/*         /tender/           200
+/deals/            /deals/            200
+/deals/*           /deal/             200
+/funding/          /funding/          200
+/funding/*         /funding-detail/   200
 
-# Employer ATS SPA (Vite build in static/ats).
+# SPA fallbacks. Rewrite to the directory URL, not .../index.html: Pages
+# answers /x/index.html with a redirect to /x/, so an index.html target
+# 404s for nested paths (it did for /ats/* and /admin/*). Pages applies these
+# rules BEFORE static files, so any real file under a splatted prefix needs
+# its own rule first (e2e static-files.spec.ts checks every one). Admin's
+# bundle lives under /admin-app/, outside /admin/*.
+
+# Employer ATS SPA (Vite build in static/ats). Its real files must be named
+# ahead of the splat, or they are served as the HTML shell.
 /ats               /ats/              301
-/ats/              /ats/index.html    200
-/ats/*             /ats/index.html    200
+/ats/assets/*      /ats/assets/:splat 200
+/ats/auth/callback/ /ats/auth/callback/ 200
+/ats/*             /ats/              200
 
-# Non-job kinds are not marketed — send browsers to job search.
-/scholarships/     /search/           301
-/scholarships/*    /search/           301
-/tenders/          /search/           301
-/tenders/*         /search/           301
-/deals/            /search/           301
-/deals/*           /search/           301
-/funding/          /search/           301
-/funding/*         /search/           301
+# Admin SPA (React Router, basename /admin): deep links must load the shell.
+/admin             /admin/            301
+/admin/*           /admin/            200
 
+# Category pages. Pages applies _redirects before static files, so each
+# curated category page (content/categories/*.md) needs its own literal rule
+# ahead of the splat; any other slug gets the category shell (CategoryPage
+# reads the slug from the URL). Keep in sync with content/categories/.
 /categories/       /categories/       200
-/categories/*      /categories/       200
+/categories/customer-support/       /categories/customer-support/       200
+/categories/data/                   /categories/data/                   200
+/categories/design/                 /categories/design/                 200
+/categories/devops/                 /categories/devops/                 200
+/categories/education/              /categories/education/              200
+/categories/healthcare/             /categories/healthcare/             200
+/categories/management/             /categories/management/             200
+/categories/marketing/              /categories/marketing/              200
+/categories/other/                  /categories/other/                  200
+/categories/product/                /categories/product/                200
+/categories/programming/            /categories/programming/            200
+/categories/sales/                  /categories/sales/                  200
+/categories/*      /category/         200

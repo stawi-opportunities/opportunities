@@ -248,7 +248,8 @@ func ApplyURLIdentity(raw string) string {
 // NiceToHaveSkills, ToolsFrameworks, ...) live under ext.Attributes and are
 // read via the AttrString / AttrStringSlice / AttrFloat helpers.
 func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country, sourceBoard, language string, scrapedAt time.Time) JobVariant {
-	// 1. Trim all text fields.
+	// 1. Trim all text fields. Identity (hard key, content hash) is computed
+	// from the listing as extracted; the display forms are cleaned after.
 	title := strings.TrimSpace(ext.Title)
 	company := strings.TrimSpace(ext.IssuingEntity)
 	location := strings.TrimSpace(ext.LocationText)
@@ -294,7 +295,6 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		}
 		location = strings.Join(parts, ", ")
 	}
-	country = resolvedCountry
 
 	currency := strings.ToUpper(ext.Currency)
 	remoteType := strings.ToLower(ext.AttrString("remote_type"))
@@ -324,6 +324,41 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		postingKey = externalID + "|" + applyID
 	}
 	hardKey := domain.BuildHardKey(company, title, location, postingKey)
+
+	// 7b. Display cleanup, after identity: entity-decoded, recased titles
+	// and employer names, and no board placeholders (Andorra for "no
+	// location"). Hashing the cleaned values instead would fork every
+	// existing row of an affected listing into a new canonical.
+	title = domain.CleanTitle(title)
+	company = domain.DecodeEntities(company)
+	// Only the board's "Unspecified" pattern is a placeholder: the code with
+	// at most the country's own name as region and no town, from a source
+	// in another country. A listing naming an Andorran town or region, or
+	// from a source with no other country, keeps its location.
+	fallback := strings.ToUpper(strings.TrimSpace(country))
+	placeholderName := domain.PlaceholderCountryName(resolvedCountry)
+	if domain.IsPlaceholderCountry(resolvedCountry) && fallback != "" && !domain.IsPlaceholderCountry(fallback) &&
+		(region == "" || strings.EqualFold(region, placeholderName)) &&
+		(city == "" || strings.EqualFold(city, placeholderName)) {
+		resolvedCountry = fallback
+		if strings.EqualFold(region, placeholderName) {
+			region = ""
+		}
+		if strings.EqualFold(city, placeholderName) {
+			city = ""
+		}
+		parts := make([]string, 0, 2)
+		for _, p := range []string{city, region, resolvedCountry} {
+			if p != "" {
+				parts = append(parts, p)
+			}
+		}
+		if location == "" || strings.Contains(strings.ToLower(location), strings.ToLower(placeholderName)) {
+			location = strings.Join(parts, ", ")
+		}
+	}
+
+	country = resolvedCountry
 
 	_ = sourceBoard // reserved for future board-level provenance
 
@@ -414,4 +449,34 @@ func attrBool(ext domain.ExternalOpportunity, key string) bool {
 		return strings.EqualFold(strings.TrimSpace(v), "true")
 	}
 	return false
+}
+
+// boardDefaultDeadlineDays is the expiry boards stamp on a listing that
+// states no closing date: BrighterMonday and its sister boards render
+// validThrough as the day of the request plus 30 days.
+const boardDefaultDeadlineDays = 30
+
+// IsBoardDefaultDeadline reports whether deadline is a board's synthetic
+// expiry rather than one the employer set: it falls on the day the page was
+// crawled plus 30 days (half a day either side for the board's timezone and
+// queueing), for a listing posted before the crawl day. Such a date moves
+// forward on every crawl and says nothing about when applications close, so
+// it is not stored.
+//
+// A listing posted on the crawl day (or with no posting date) keeps it:
+// posted + 30 may be the employer's own deadline. If it is the board's, the
+// next day's crawl shows it moving, and the catalog upsert then clears the
+// stored one (jobqueue Complete).
+func IsBoardDefaultDeadline(deadline time.Time, postedAt *time.Time, scrapedAt time.Time) bool {
+	if scrapedAt.IsZero() || postedAt == nil {
+		return false
+	}
+	day := scrapedAt.UTC().Truncate(24 * time.Hour)
+	if !postedAt.UTC().Before(day) {
+		return false
+	}
+	lo := day.AddDate(0, 0, boardDefaultDeadlineDays-1).Add(12 * time.Hour)
+	hi := day.AddDate(0, 0, boardDefaultDeadlineDays+1).Add(12 * time.Hour)
+	d := deadline.UTC()
+	return !d.Before(lo) && d.Before(hi)
 }

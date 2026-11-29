@@ -5,10 +5,77 @@
 package main
 
 import (
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
+
+// searchText is the free-text query of a listing request: the "what" (q)
+// and the "where" (l) together, as the SPA's searchQueryText builds it.
+// Both match the full-text index, which covers title, body, employer and
+// location.
+func searchText(qs url.Values) string {
+	parts := make([]string, 0, 2)
+	for _, key := range []string{"q", "l"} {
+		if v := strings.TrimSpace(qs.Get(key)); v != "" {
+			parts = append(parts, v)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// listingFilters builds the filter clauses every listing endpoint (search,
+// feed, feed tier) honours from the query string, except country: the feed
+// uses country to pick its local tier, search uses it as a plain filter.
+func listingFilters(qs url.Values) []map[string]any {
+	filter := append([]map[string]any{}, activeFilter()...)
+	equals := func(col, v string) {
+		if v = strings.TrimSpace(v); v != "" {
+			filter = append(filter, map[string]any{"equals": map[string]any{col: v}})
+		}
+	}
+	// remote_type is the SPA's name for the geo_scope column.
+	if v := strings.TrimSpace(qs.Get("geo_scope")); v != "" {
+		equals("geo_scope", v)
+	} else {
+		equals("geo_scope", qs.Get("remote_type"))
+	}
+	equals("employment_type", qs.Get("employment_type"))
+	// Category labels live under attributes.categories; matched
+	// case-insensitively, so the lower-case slug works.
+	equals("categories", qs.Get("category"))
+	equals("seniority", qs.Get("seniority"))
+	equals("kind", qs.Get("kind"))
+	// salary_min / salary_max map onto the universal amount columns.
+	if n, err := strconv.Atoi(strings.TrimSpace(qs.Get("salary_min"))); err == nil {
+		filter = append(filter, map[string]any{"range": map[string]any{"amount_min": map[string]any{"gte": n}}})
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(qs.Get("salary_max"))); err == nil {
+		filter = append(filter, map[string]any{"range": map[string]any{"amount_max": map[string]any{"lte": n}}})
+	}
+	return filter
+}
+
+// pageParams reads where a page starts: cursor, the opaque keyset cursor
+// a previous page returned, or offset for callers that jump to page N. A
+// decimal cursor is an offset from clients of the old API.
+func pageParams(qs url.Values) (after string, offset int) {
+	cursor := strings.TrimSpace(qs.Get("cursor"))
+	if n, err := strconv.Atoi(cursor); err == nil && n >= 0 {
+		return "", n
+	}
+	if cursor != "" {
+		return cursor, 0
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(qs.Get("offset"))); err == nil && n >= 0 {
+		return "", n
+	}
+	return "", 0
+}
 
 // activeFilter returns an empty filter slice. The Postgres backend
 // applies activePred() automatically in every query, so callers do not
@@ -56,9 +123,9 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 	out := searchResult{
 		ID:             id,
 		Slug:           id,
-		Title:          j.Title,
+		Title:          domain.CleanTitle(j.Title),
 		ApplyURL:       j.ApplyURL,
-		Company:        j.IssuingEntity,
+		Company:        domain.DecodeEntities(j.IssuingEntity),
 		Description:    j.Description,
 		LocationText:   buildLocationText(j),
 		Country:        j.Country,
@@ -75,6 +142,9 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 	}
 	if len(j.Categories) > 0 && categoryLabel != nil {
 		out.Category = categoryLabel(j.Categories[0])
+	}
+	if out.Category == "" {
+		out.Category = j.Category
 	}
 	return out
 }

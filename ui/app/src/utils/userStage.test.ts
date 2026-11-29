@@ -24,10 +24,54 @@ describe('resolveUserStage', () => {
     expect(resolveUserStage({ ...base, subscriptionLoading: true }).stage).toBe('loading');
   });
 
-  it('onboarding_intake for unpaid incomplete', () => {
-    const s = resolveUserStage({ ...base, subscriptionStatus: 'none', profileReady: false });
+  it('onboarding_intake for unpaid incomplete (hard paywall: no dashboard)', () => {
+    const s = resolveUserStage({
+      ...base,
+      subscriptionStatus: 'none',
+      profileReady: false,
+      freeTierDashboard: false,
+    });
     expect(s.stage).toBe('onboarding_intake');
     expect(s.homePath).toBe('/onboarding/');
+    expect(s.dashboardAllowed).toBe(false);
+  });
+
+  it('free tier: unpaid users may use the dashboard and still reach onboarding', () => {
+    for (const profileReady of [false, true]) {
+      const s = resolveUserStage({
+        ...base,
+        subscriptionStatus: 'none',
+        profileReady,
+        freeTierDashboard: true,
+      });
+      expect(s.onboardingAllowed).toBe(true);
+      expect(s.dashboardAllowed).toBe(true);
+      expect(s.entitled).toBe(false);
+    }
+  });
+
+  it('free tier: every unpaid user calls the dashboard home (never the paywall)', () => {
+    for (const profileReady of [false, true, null]) {
+      const st = resolveUserStage({
+        ...base,
+        subscriptionStatus: 'none',
+        profileReady,
+        freeTierDashboard: true,
+      });
+      expect(st.homePath).toBe('/dashboard/');
+    }
+    const hard = resolveUserStage({
+      ...base,
+      subscriptionStatus: 'none',
+      profileReady: true,
+      freeTierDashboard: false,
+    });
+    expect(hard.homePath).toBe('/onboarding/');
+  });
+
+  it('free tier changes nothing for signed-out users', () => {
+    const s = resolveUserStage({ ...base, hasSession: false, freeTierDashboard: true });
+    expect(s.stage).toBe('anonymous');
     expect(s.dashboardAllowed).toBe(false);
   });
 
@@ -113,6 +157,7 @@ describe('resolveUserStage', () => {
         ...base,
         subscriptionStatus: status,
         profileReady: false,
+        freeTierDashboard: false,
       });
       expect(s.stage).toBe('onboarding_intake');
       expect(s.homePath).toBe('/onboarding/');

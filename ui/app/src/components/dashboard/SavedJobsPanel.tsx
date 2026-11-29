@@ -1,30 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
-import { fetchOpportunities, unstarOpportunity, type FeedItem } from '@/api/candidates';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  fetchOpportunities,
+  starOpportunity,
+  unstarOpportunity,
+  type FeedItem,
+} from '@/api/candidates';
 import { fetchSnapshot } from '@/api/snapshot';
 import type { OpportunitySnapshot as ApiSnapshot } from '@/types/snapshot';
 import { OpportunityCard, type OpportunitySnapshot } from '@/components/OpportunityCard';
+import { feedItemToSnapshot, toCardSnapshot } from './cardSnapshot';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useToast } from '@/hooks/useToast';
 import { openApplyAndTrack } from '@/utils/apply';
-
-function toCardSnapshot(snap: ApiSnapshot | null): OpportunitySnapshot | null {
-  if (!snap) return null;
-  return {
-    title: snap.title,
-    company: snap.issuing_entity,
-    location: snap.anchor_location
-      ? [snap.anchor_location.city, snap.anchor_location.region, snap.anchor_location.country]
-          .filter(Boolean)
-          .join(', ')
-      : undefined,
-    posted_at: snap.posted_at,
-    deadline: snap.deadline,
-    salary_min: snap.amount_min,
-    salary_max: snap.amount_max,
-    currency: snap.currency,
-    kind: snap.kind,
-  };
-}
 
 export function SavedJobsPanel() {
   const { t } = useI18n();
@@ -34,13 +21,24 @@ export function SavedJobsPanel() {
   const [hasError, setHasError] = useState(false);
   const [snapshots, setSnapshots] = useState<Record<string, OpportunitySnapshot | null>>({});
   const [pendingItems, setPendingItems] = useState<Set<string>>(new Set());
+  const snapshotTried = useRef<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     setLoading(true);
     setHasError(false);
     try {
       const page = await fetchOpportunities({ filter: 'starred' });
-      setItems(page.items);
+      // Everything in this panel is saved, whatever the row's flag says, so the
+      // card offers "remove" rather than a "save" that would do nothing.
+      setItems(page.items.map((it) => ({ ...it, starred: true })));
+      // Cards come from the feed rows (like ApplicationsPanel); only rows the
+      // feed could not enrich fall back to the public snapshot below.
+      const map: Record<string, OpportunitySnapshot | null> = {};
+      for (const it of page.items) {
+        const card = feedItemToSnapshot(it);
+        if (card) map[it.opportunity_id] = card;
+      }
+      setSnapshots(map);
     } catch {
       setHasError(true);
     } finally {
@@ -53,19 +51,27 @@ export function SavedJobsPanel() {
   }, [load]);
 
   useEffect(() => {
+    // Only rows the feed did not enrich (no title), each fetched once.
     const ids = items
-      .filter((it) => !(it.opportunity_id in snapshots))
+      .filter((it) => !it.title && !snapshotTried.current.has(it.opportunity_id))
       .map((it) => it.opportunity_id);
     if (ids.length === 0) return;
+    ids.forEach((id) => snapshotTried.current.add(id));
     let cancelled = false;
     (async () => {
-      const results = await Promise.allSettled(ids.map((id) => fetchSnapshot(id)));
+      const results = await Promise.allSettled(
+        ids.map((id) => {
+          const row = items.find((i) => i.opportunity_id === id);
+          return fetchSnapshot(row?.slug || id);
+        })
+      );
       if (cancelled) return;
       const map: Record<string, OpportunitySnapshot | null> = {};
       ids.forEach((id, i) => {
         const r = results[i] as PromiseFulfilledResult<ApiSnapshot | null> | PromiseRejectedResult;
         const snap = r.status === 'fulfilled' ? r.value : null;
-        map[id] = toCardSnapshot(snap);
+        const card = toCardSnapshot(snap);
+        if (card) map[id] = card;
       });
       setSnapshots((prev) => ({ ...prev, ...map }));
     })();
@@ -94,6 +100,31 @@ export function SavedJobsPanel() {
       }
     },
     [items, toast, t]
+  );
+
+  // Re-save (e.g. a row whose saved flag was cleared by a failed unstar).
+  const onStar = useCallback(
+    async (id: string) => {
+      setPendingItems((prev) => new Set(prev).add(id));
+      const before = items;
+      setItems((prev) =>
+        prev.map((it) => (it.opportunity_id === id ? { ...it, starred: true } : it))
+      );
+      try {
+        await starOpportunity(id);
+        toast('Saved.', 'success');
+      } catch {
+        setItems(before);
+        toast('Failed to save.', 'error');
+      } finally {
+        setPendingItems((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
+    },
+    [items, toast]
   );
 
   const onApply = useCallback(
@@ -204,7 +235,7 @@ export function SavedJobsPanel() {
             key={it.opportunity_id}
             item={it}
             snapshot={snapshots[it.opportunity_id] ?? null}
-            onStar={() => {}}
+            onStar={onStar}
             onUnstar={onUnstar}
             onApply={onApply}
             isPending={pendingItems.has(it.opportunity_id)}

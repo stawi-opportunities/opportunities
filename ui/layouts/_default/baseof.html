@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   {{ partial "head.html" . }}
@@ -11,8 +11,10 @@
     {{ block "main" . }}{{ end }}
   </main>
 
-  {{/* Homepage is a single CTA landing; skip banner + keep footer light. */}}
-  {{ if and (not .IsHome) (not (eq .Section "onboarding")) }}
+  {{/* Homepage is a single CTA landing; skip banner + keep footer light.
+        No sign-up band on dead ends or the sign-in flow itself (404, auth
+        callback, login), where it would be the biggest thing on screen. */}}
+  {{ if and (not .IsHome) (ne .Kind "404") (not (in (slice "onboarding" "auth" "login" "dashboard") .Section)) }}
     {{ partial "get-started-cta.html" . }}
   {{ end }}
   {{ if not .IsHome }}

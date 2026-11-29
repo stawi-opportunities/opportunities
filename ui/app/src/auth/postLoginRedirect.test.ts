@@ -48,20 +48,41 @@ describe('resolvePostLoginPath', () => {
     expect(resolvePostLoginPath('/dashboard/', 'active')).toBe('/dashboard/');
   });
 
-  it('sends unpaid users to onboarding when not returning to content', () => {
-    expect(resolvePostLoginPath('/', 'none')).toBe('/onboarding/');
-    expect(resolvePostLoginPath('/dashboard/', 'none')).toBe('/onboarding/');
-    expect(resolvePostLoginPath('/auth/callback/', 'none')).toBe('/onboarding/');
+  it('sends unpaid users to onboarding when not returning to content (hard paywall)', () => {
+    expect(resolvePostLoginPath('/', 'none', false)).toBe('/onboarding/');
+    expect(resolvePostLoginPath('/dashboard/', 'none', false)).toBe('/onboarding/');
+    expect(resolvePostLoginPath('/auth/callback/', 'none', false)).toBe('/onboarding/');
+  });
+
+  it('free tier: unpaid users land on the dashboard, not the paywall', () => {
+    expect(resolvePostLoginPath('/', 'none', true)).toBe('/dashboard/');
+    expect(resolvePostLoginPath('/auth/callback/', 'none', true)).toBe('/dashboard/');
+    expect(resolvePostLoginPath('/pricing/', 'cancelled', true)).toBe('/dashboard/');
+    expect(resolvePostLoginPath('/dashboard/#saved', 'cancelled', true)).toBe('/dashboard/#saved');
+    // An explicit onboarding return (pricing "choose plan") is still honoured.
+    expect(resolvePostLoginPath('/onboarding/?plan=managed', 'none', true)).toBe(
+      '/onboarding/?plan=managed'
+    );
+  });
+
+  it('defaults to the site flag (free tier on) when not told otherwise', () => {
+    expect(resolvePostLoginPath('/dashboard/', 'none')).toBe('/dashboard/');
+  });
+
+  it('returns admin sign-ins to the admin SPA whatever the subscription', () => {
+    expect(resolvePostLoginPath('/admin/', 'none')).toBe('/admin/');
+    expect(resolvePostLoginPath('/admin/sources/abc', 'active')).toBe('/admin/sources/abc');
+    expect(resolvePostLoginPath('/administrator/', 'active')).toBe('/dashboard/');
   });
 
   it('treats past_due as entitled (dunning grace)', () => {
     expect(resolvePostLoginPath('/', 'past_due')).toBe('/dashboard/');
   });
 
-  it('sends known unpaid statuses to onboarding only', () => {
-    expect(resolvePostLoginPath('/dashboard/', 'cancelled')).toBe('/onboarding/');
-    expect(resolvePostLoginPath('/dashboard/', 'canceled')).toBe('/onboarding/');
-    expect(resolvePostLoginPath('/', 'none')).toBe('/onboarding/');
+  it('sends known unpaid statuses to onboarding only (hard paywall)', () => {
+    expect(resolvePostLoginPath('/dashboard/', 'cancelled', false)).toBe('/onboarding/');
+    expect(resolvePostLoginPath('/dashboard/', 'canceled', false)).toBe('/onboarding/');
+    expect(resolvePostLoginPath('/', 'none', false)).toBe('/onboarding/');
   });
 
   it('sends unknown statuses to dashboard (subscription_error shell, not onboarding thrash)', () => {

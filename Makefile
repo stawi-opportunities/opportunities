@@ -8,7 +8,7 @@ HUGO_BIN     := $(CURDIR)/bin/hugo
 
 .PHONY: deps build test test-integration run-crawler run-api run-worker run-ats run-calendar test-calendar gen-calendar \
         crawl-once infra-up infra-down \
-        ui-deps ui-build ui-dev ui-ats-dev \
+        ui-deps ui-build ui-dev ui-ats-dev ui-e2e \
         opportunity-kinds-link
 
 deps:
@@ -126,6 +126,13 @@ ui-build: $(HUGO_BIN)
 	cp ui/static/ats/index.html ui/static/ats/auth/callback/index.html
 	cd ui       && npm run css:build
 	cd ui       && $(HUGO_BIN) --minify
+
+# Browser e2e against the built site (run `make ui-build` first): wrangler
+# pages dev serves ui/public with _redirects/_headers, Playwright drives the
+# system Chrome (CHROME=/path to override), the API is mocked from fixtures.
+ui-e2e:
+	cd ui/e2e && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund
+	cd ui/e2e && npx playwright test
 
 # Vite :5173 (app) / :5174 (admin) + Hugo :5171 + CF-redirects proxy :5170.
 # Browser entrypoint is always http://localhost:5170/ (proxy applies the
