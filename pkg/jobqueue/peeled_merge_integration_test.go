@@ -157,3 +157,34 @@ func TestComplete_ExcerptModePublishesTheOpening(t *testing.T) {
 	require.Equal(t, long, r.raw)
 	require.Equal(t, jobqueue.PeelPending, r.mark)
 }
+
+// A source edit gives the row a fresh start with the backfill: the failure
+// count and cooldown, and the unavailable stamp and count, all go, so the new
+// text is peeled promptly and is not converted to a failure by results about
+// the old text. An unchanged recrawl leaves them alone.
+func TestComplete_EditResetsPeelFailureState(t *testing.T) {
+	h := newPeelHarness(t, "")
+	h.ingest(full, "", "h1")
+	_, err := h.sqlDB.Exec(`UPDATE opportunities SET attributes = attributes || jsonb_build_object(
+		'how_to_apply_peel_attempts', 2, 'how_to_apply_peel_failed_at', '2026-01-01T00:00:00Z',
+		'how_to_apply_peel_unavailable_at', '2026-01-01T00:00:00Z', 'how_to_apply_peel_unavailable_count', 7)
+		WHERE canonical_id='canonical-1'`)
+	require.NoError(t, err)
+	failureKeys := func() int {
+		var n int
+		require.NoError(t, h.sqlDB.QueryRow(`SELECT
+			(attributes ? 'how_to_apply_peel_attempts')::int + (attributes ? 'how_to_apply_peel_failed_at')::int +
+			(attributes ? 'how_to_apply_peel_unavailable_at')::int + (attributes ? 'how_to_apply_peel_unavailable_count')::int
+			FROM opportunities WHERE canonical_id='canonical-1'`).Scan(&n))
+		return n
+	}
+
+	h.ingest(full, "", "h1")
+	require.Equal(t, 4, failureKeys(), "an unchanged recrawl keeps the failure state")
+
+	h.ingest(edited, "", "h2")
+	require.Zero(t, failureKeys(), "an edit clears attempts, cooldown and unavailable state")
+	r := h.row()
+	require.Equal(t, edited, r.raw)
+	require.Equal(t, jobqueue.PeelPending, r.mark)
+}
