@@ -67,6 +67,9 @@ type Config struct {
 	RetentionExpireMaxFraction float64       `env:"RETENTION_EXPIRE_MAX_FRACTION" envDefault:"0.3"`
 	RetentionExpireMaxRows     int           `env:"RETENTION_EXPIRE_MAX_ROWS" envDefault:"500"`
 	RetentionExpireMinRows     int           `env:"RETENTION_EXPIRE_MIN_ROWS" envDefault:"5"`
+	// RetentionExpireMaxTotal caps the listings hidden by one sweep across
+	// all sources; the sweep stops and logs an error when it is hit.
+	RetentionExpireMaxTotal int `env:"RETENTION_EXPIRE_MAX_TOTAL" envDefault:"1000"`
 
 	// Embeddings — optional. Dimensions must match opportunities.embedding
 	// vector(1024). Live path: Complete → Frame Queue (WorkerEmbedQueueURL)

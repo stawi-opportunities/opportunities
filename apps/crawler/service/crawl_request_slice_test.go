@@ -94,7 +94,7 @@ func (r *recordingRuns) Yield(context.Context, string, string, bool, json.RawMes
 	r.mu.Unlock()
 	return nil
 }
-func (r *recordingRuns) Complete(context.Context, string, string, json.RawMessage, int, string, int, int, int) error {
+func (r *recordingRuns) Complete(context.Context, string, string, json.RawMessage, int, string, int, int, int, string) error {
 	r.mu.Lock()
 	r.completes++
 	r.mu.Unlock()

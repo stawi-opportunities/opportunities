@@ -8,11 +8,17 @@ import (
 
 	"github.com/pitabwire/util"
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // expiredHiddenReason is the hidden_reason of a listing taken down by the
 // retention expiry sweep.
 const expiredHiddenReason = "not seen on its source for too long"
+
+// expireLockKey is the per-source advisory lock key shared by the expiry
+// sweep (which skips a locked source) and reconciliation (which waits).
+func expireLockKey(sourceID string) string { return "opportunities.expire:" + sourceID }
 
 // ExpiryPolicy bounds the retention expiry sweep: the takedown for listings
 // that no reconcile_source covers. Reconciliation needs a pass vouched for
@@ -26,15 +32,29 @@ type ExpiryPolicy struct {
 	// MinAge: a listing unseen for less than this is never expired.
 	MinAge time.Duration
 	// MissedRuns: besides MinAge, this many of the source's most recent
-	// completed crawl runs that observed listings must have started after
-	// the listing was last seen. A source that is not being crawled, or
-	// whose crawls observe nothing (blocked, challenge pages), expires
-	// nothing under this rule.
+	// completed, untruncated crawl runs that observed listings must have
+	// started after the listing was last seen. A run that stopped short of
+	// the whole board (page cap, unpaginated or newest-N feed, skipped
+	// detail fetch) proves nothing about a listing it did not show, so it
+	// does not count. A source that is not being crawled, or whose crawls
+	// observe nothing (blocked, challenge pages) or never see the whole
+	// board, expires nothing under this rule (only MaxAge applies).
 	MissedRuns int
 	// MaxAge: a listing unseen this long is expired whatever the source's
-	// crawl history (a paused source, or a frontier source, whose listings
-	// are not re-fetched). Zero disables the rule.
+	// crawl history (a frontier source's listings are not re-fetched; a
+	// source whose crawls never see the whole board). It is a rolling
+	// window, so it applies only to a healthy source: one that is active,
+	// not flagged for tuning and with no consecutive crawl failures. A
+	// paused, blocked or degraded source's listings are not aged out
+	// (their staleness is the source's fault, not the listings'), and it
+	// would otherwise bleed a slice per sweep without tripping the
+	// breaker. Zero disables the rule.
 	MaxAge time.Duration
+	// MaxTotal caps the listings hidden by one sweep across all sources
+	// (on top of the per-source limits). When the next source would
+	// exceed it the sweep stops, logs an error and leaves the rest to the
+	// next sweep. Enforce mode only.
+	MaxTotal int
 	// MaxFraction, MaxRows and MinRows are the blast-radius breaker, as for
 	// reconciliation: a sweep that would hide more than MaxRows of a
 	// source's listings, or at least MinRows and over MaxFraction of them,
@@ -50,7 +70,7 @@ type ExpiryPolicy struct {
 func DefaultExpiryPolicy() ExpiryPolicy {
 	return ExpiryPolicy{
 		Mode: ReconcileEnforce, MinAge: 7 * 24 * time.Hour, MissedRuns: 2, MaxAge: 30 * 24 * time.Hour,
-		MaxFraction: 0.3, MaxRows: 500, MinRows: 5,
+		MaxFraction: 0.3, MaxRows: 500, MinRows: 5, MaxTotal: 1000,
 	}
 }
 
@@ -80,6 +100,13 @@ func (p ExpiryPolicy) withDefaults() ExpiryPolicy {
 	if p.MinRows <= 0 {
 		p.MinRows = d.MinRows
 	}
+	if p.MaxTotal <= 0 {
+		p.MaxTotal = d.MaxTotal
+	}
+	// A source the per-source limits let through must fit in one sweep.
+	if p.MaxTotal < p.MaxRows {
+		p.MaxTotal = p.MaxRows
+	}
 	return p
 }
 
@@ -97,6 +124,9 @@ type SourceExpiry struct {
 	Parked bool
 	// Skipped: another replica held the source's sweep lock.
 	Skipped bool
+	// Deferred: hiding this source's listings would have taken the sweep
+	// over MaxTotal; they wait for the next sweep.
+	Deferred bool
 }
 
 // ExpireStale runs one retention expiry sweep at now: for every source with
@@ -128,6 +158,7 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 	// One source failing does not hold back the others.
 	out := make([]SourceExpiry, 0, len(sources))
 	var errs []error
+	var total int64
 	for _, sourceID := range sources {
 		if err := ctx.Err(); err != nil {
 			return out, err
@@ -140,12 +171,19 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 		if threshold.IsZero() {
 			continue
 		}
-		res, err := s.expireSource(ctx, sourceID, threshold, p)
+		res, err := s.expireSource(ctx, sourceID, threshold, p, int64(p.MaxTotal)-total)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		out = append(out, res)
+		total += res.Expired
+		if res.Deferred {
+			util.Log(ctx).WithField("source_id", sourceID).WithField("expired_so_far", total).
+				WithField("would_expire", res.WouldExpire).WithField("max_total", p.MaxTotal).
+				Error("catalog expiry: sweep stopped at the global per-sweep cap; the remaining sources wait for the next sweep (raise RETENTION_EXPIRE_MAX_TOTAL after reviewing)")
+			break
+		}
 	}
 	return out, errors.Join(errs...)
 }
@@ -155,16 +193,21 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 // start of the MissedRuns-th latest completed run that observed listings)
 // and the MaxAge rule. Zero means nothing of the source qualifies.
 func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPolicy, now time.Time) (time.Time, error) {
-	var hard time.Time
-	if p.MaxAge > 0 {
-		hard = now.Add(-p.MaxAge)
-	}
 	var src []struct {
-		FrontierEnabled bool
+		FrontierEnabled     bool
+		Status              string
+		NeedsTuning         bool
+		ConsecutiveFailures int
 	}
-	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT frontier_enabled FROM sources WHERE id = ?`, sourceID).
-		Scan(&src).Error; err != nil {
+	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT frontier_enabled, status, needs_tuning, consecutive_failures
+		FROM sources WHERE id = ?`, sourceID).Scan(&src).Error; err != nil {
 		return time.Time{}, fmt.Errorf("read source %s: %w", sourceID, err)
+	}
+	var hard time.Time
+	// MaxAge is a rolling window: only a healthy source ages out by it (see
+	// ExpiryPolicy.MaxAge). An unknown source has nothing vouching for it.
+	if p.MaxAge > 0 && len(src) == 1 && sourceHealthy(src[0].Status, src[0].NeedsTuning, src[0].ConsecutiveFailures) {
+		hard = now.Add(-p.MaxAge)
 	}
 	// A frontier source re-fetches no listing it already knows, so its
 	// last_seen_at says nothing about the board; an unknown source has no
@@ -174,7 +217,7 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 	}
 	var starts []time.Time
 	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT started_at FROM crawl_runs
-		WHERE source_id = ? AND status = 'completed' AND jobs_found > 0
+		WHERE source_id = ? AND status = 'completed' AND jobs_found > 0 AND truncated = ''
 		ORDER BY started_at DESC OFFSET ? LIMIT 1`, sourceID, p.MissedRuns-1).Scan(&starts).Error; err != nil {
 		return time.Time{}, fmt.Errorf("read crawl history of source %s: %w", sourceID, err)
 	}
@@ -191,11 +234,18 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 	return hard, nil
 }
 
-func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore time.Time, p ExpiryPolicy) (SourceExpiry, error) {
+// sourceHealthy: a source whose crawls can be trusted to refresh its listings.
+func sourceHealthy(status string, needsTuning bool, consecutiveFailures int) bool {
+	return status == string(domain.SourceActive) && !needsTuning && consecutiveFailures == 0
+}
+
+// expireSource sweeps one source; remaining is how many more listings the
+// sweep may hide before the global cap.
+func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore time.Time, p ExpiryPolicy, remaining int64) (SourceExpiry, error) {
 	res := SourceExpiry{SourceID: sourceID, StaleBefore: staleBefore}
 	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var locked bool
-		if err := tx.Raw(`SELECT pg_try_advisory_xact_lock(hashtextextended('opportunities.expire:' || ?, 0))`, sourceID).
+		if err := tx.Raw(`SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))`, expireLockKey(sourceID)).
 			Scan(&locked).Error; err != nil {
 			return fmt.Errorf("take sweep lock: %w", err)
 		}
@@ -211,6 +261,10 @@ func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore t
 		res.Parked = wouldHide > int64(p.MaxRows) ||
 			(wouldHide >= int64(p.MinRows) && float64(wouldHide) > p.MaxFraction*float64(active))
 		if wouldHide == 0 || res.Parked || p.Mode != ReconcileEnforce {
+			return nil
+		}
+		if wouldHide > remaining {
+			res.Deferred = true
 			return nil
 		}
 		// inactive_after = staleBefore: any observation after the threshold

@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
 
@@ -217,6 +219,26 @@ func (s *Store) DeactivateSource(ctx context.Context, sourceID, reason string) e
 	})
 }
 
+// systemHiddenReasons are the hidden_reason values the catalogue itself
+// writes (lineage-derived hides, recomputed from the lineage on every
+// ingest). Any other reason on a hidden listing is a moderator's (admin
+// hide, flag resolution, operator removal) and survives re-crawls.
+var systemHiddenReasons = []string{"smoke-test source", reconcileHiddenReason, expiredHiddenReason}
+
+// systemHiddenReasonPrefix: DeactivateSource reasons ("source stopped: ...").
+const systemHiddenReasonPrefix = "source stopped"
+
+// moderatedSQL is the predicate "this row is hidden by a moderator" for the
+// opportunities table or alias a.
+func moderatedSQL(a string) string {
+	quoted := make([]string, len(systemHiddenReasons))
+	for i, r := range systemHiddenReasons {
+		quoted[i] = "'" + r + "'"
+	}
+	return "(" + a + ".hidden AND COALESCE(" + a + ".hidden_reason,'') NOT IN (" + strings.Join(quoted, ",") +
+		") AND COALESCE(" + a + ".hidden_reason,'') NOT LIKE '" + systemHiddenReasonPrefix + "%')"
+}
+
 type Canonical struct {
 	CandidateID, HardKey, Kind, SourceID, ExternalID, Title string
 	Description, HowToApply, IssuingEntity                  string
@@ -389,7 +411,9 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			attributes=(opportunities.attributes
 				- CASE WHEN `+staleDeadline+` THEN 'deadline' ELSE '' END
 				- CASE WHEN `+staleRegionSQL+` THEN 'region' ELSE '' END) || EXCLUDED.attributes,
-			hidden=(opportunities.source_id IS NOT DISTINCT FROM ?), hidden_reason=NULL, updated_at=now()`,
+			hidden=(opportunities.source_id IS NOT DISTINCT FROM ?) OR `+moderatedSQL("opportunities")+`,
+			hidden_reason=CASE WHEN `+moderatedSQL("opportunities")+` THEN opportunities.hidden_reason ELSE NULL END,
+			updated_at=now()`,
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,
@@ -414,12 +438,15 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, contentHash, c.SeenAt, c.SeenAt, item.CrawlRunID).Error; err != nil {
 			return fmt.Errorf("upsert source lineage: %w", err)
 		}
-		// A smoke-test listing stays hidden whatever its lineage says.
+		// A smoke-test listing stays hidden whatever its lineage says, and a
+		// moderator's hide (an admin or flag takedown) is never undone by a
+		// crawl: only lineage-derived hides are recomputed here.
 		if err := tx.Exec(`UPDATE opportunities o SET
-			hidden=(o.source_id IS NOT DISTINCT FROM @smoke)
+			hidden=(o.source_id IS NOT DISTINCT FROM @smoke) OR `+moderatedSQL("o")+`
 				OR NOT EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true),
 			hidden_reason=CASE
 				WHEN o.source_id IS NOT DISTINCT FROM @smoke THEN 'smoke-test source'
+				WHEN `+moderatedSQL("o")+` THEN o.hidden_reason
 				WHEN EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true) THEN NULL
 				ELSE 'not observed in latest full crawl' END
 			WHERE o.canonical_id=@id`, map[string]any{"smoke": SmokeTestSourceID, "id": canonicalID}).Error; err != nil {
@@ -491,15 +518,22 @@ func reconcileWrites(tx *gorm.DB, sourceID string, crawlStartedAt, staleBefore t
 // re-activates it) and hides, with reason, the visible listings of the
 // source left with no active lineage. It returns how many it hid.
 func deactivateStaleLineage(tx *gorm.DB, sourceID string, inactiveAfter, staleBefore time.Time, reason string) (int64, error) {
-	if err := tx.Exec(`UPDATE opportunity_sources SET active=false, inactive_after=?
-		WHERE source_id=? AND active AND last_seen_at < ?`, inactiveAfter, sourceID, staleBefore).Error; err != nil {
+	// Only the canonicals whose lineage was just deactivated are candidates:
+	// the hide count then equals what measureStaleLineage measured, and the
+	// statement does not scan the source's whole catalogue.
+	var deactivated []string
+	if err := tx.Raw(`UPDATE opportunity_sources SET active=false, inactive_after=?
+		WHERE source_id=? AND active AND last_seen_at < ? RETURNING canonical_id`,
+		inactiveAfter, sourceID, staleBefore).Scan(&deactivated).Error; err != nil {
 		return 0, fmt.Errorf("deactivate unseen lineage: %w", err)
 	}
+	if len(deactivated) == 0 {
+		return 0, nil
+	}
 	res := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
-		WHERE o.hidden = false
-		AND EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=?)
+		WHERE o.canonical_id = ANY(?) AND o.hidden = false
 		AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`,
-		reason, sourceID)
+		reason, pq.Array(deactivated))
 	if res.Error != nil {
 		return 0, fmt.Errorf("hide unobserved listings: %w", res.Error)
 	}

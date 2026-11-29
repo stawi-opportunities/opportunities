@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,6 +53,40 @@ func TestCatalogExpiry_ErrorsDoNotStopTheLoop(t *testing.T) {
 	defer cancel()
 	go func() { _ = c.Run(ctx) }()
 	require.Eventually(t, func() bool { return store.calls.Load() >= 2 }, 5*time.Second, 5*time.Millisecond)
+}
+
+// The next sweep is due one interval after the previous one ended, not
+// started: a sweep slower than the interval is not followed at once by another.
+func TestCatalogExpiry_RearmsAfterTheSweep(t *testing.T) {
+	const interval, sweepTime = 80 * time.Millisecond, 200 * time.Millisecond
+	store := &slowExpiryStore{sweepTime: sweepTime}
+	c := NewCatalogExpiry(store, jobqueue.ExpiryPolicy{}, interval)
+	c.firstDelay = func(time.Duration) time.Duration { return 0 }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = c.Run(ctx) }()
+	require.Eventually(t, func() bool { store.mu.Lock(); defer store.mu.Unlock(); return len(store.starts) >= 2 }, 5*time.Second, 5*time.Millisecond)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	require.GreaterOrEqual(t, store.starts[1].Sub(store.ends[0]), interval-10*time.Millisecond,
+		"the second sweep waited a full interval after the first finished")
+}
+
+type slowExpiryStore struct {
+	mu           sync.Mutex
+	sweepTime    time.Duration
+	starts, ends []time.Time
+}
+
+func (s *slowExpiryStore) ExpireStale(context.Context, jobqueue.ExpiryPolicy, time.Time) ([]jobqueue.SourceExpiry, error) {
+	s.mu.Lock()
+	s.starts = append(s.starts, time.Now())
+	s.mu.Unlock()
+	time.Sleep(s.sweepTime)
+	s.mu.Lock()
+	s.ends = append(s.ends, time.Now())
+	s.mu.Unlock()
+	return nil, nil
 }
 
 func TestCatalogExpiry_Defaults(t *testing.T) {

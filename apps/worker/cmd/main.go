@@ -217,7 +217,7 @@ func catalogExpiry(ctx context.Context, cfg workercfg.Config, store *jobqueue.St
 	return workersvc.NewCatalogExpiry(store, jobqueue.ExpiryPolicy{
 		Mode: mode, MinAge: cfg.RetentionExpireMinAge, MissedRuns: cfg.RetentionExpireMissedRuns,
 		MaxAge: cfg.RetentionExpireMaxAge, MaxFraction: cfg.RetentionExpireMaxFraction,
-		MaxRows: cfg.RetentionExpireMaxRows, MinRows: cfg.RetentionExpireMinRows,
+		MaxRows: cfg.RetentionExpireMaxRows, MinRows: cfg.RetentionExpireMinRows, MaxTotal: cfg.RetentionExpireMaxTotal,
 	}, cfg.RetentionExpireInterval)
 }
 

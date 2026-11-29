@@ -55,7 +55,7 @@ type CrawlRunStore interface {
 	// return repository.ErrRunLeaseLost once another worker took the run over.
 	Progress(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration) error
 	Yield(ctx context.Context, id, owner string, failed bool, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration, dFound, dEmitted, dRejected int) error
-	Complete(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, dFound, dEmitted, dRejected int) error
+	Complete(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, dFound, dEmitted, dRejected int, truncated string) error
 	Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error
 }
 
@@ -724,14 +724,18 @@ pages:
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
 			complete, reason := connectors.Completeness(iter)
+			truncated := ""
 			if !complete {
+				if truncated = reason; truncated == "" {
+					truncated = connectors.NotReported
+				}
 				// The run reached its end without observing the whole
 				// board (a page cap, a skipped page, tenant or detail, or
 				// a connector that cannot tell).
 				log.WithField("run_id", run.ID).WithField("truncated", reason).
 					Info("crawl.request: run completed without a full pass of the board")
 			}
-			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
+			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected, truncated); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
 			} else if complete {
 				h.requestReconcile(ctx, src, run, run.JobsFound+jobsFound, run.JobsEmitted+jobsEmitted)

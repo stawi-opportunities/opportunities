@@ -36,6 +36,8 @@ func TestExpiryPolicy_Defaults(t *testing.T) {
 	require.Equal(t, 0.3, d.MaxFraction)
 	require.Equal(t, 500, d.MaxRows)
 	require.Equal(t, 5, d.MinRows)
+	require.Equal(t, 1000, d.MaxTotal)
+	require.Equal(t, 500, ExpiryPolicy{MaxRows: 500, MaxTotal: 10}.withDefaults().MaxTotal, "the sweep cap never undercuts the per-source cap")
 
 	p := ExpiryPolicy{MinAge: 10 * 24 * time.Hour, MaxAge: 24 * time.Hour}.withDefaults()
 	require.Equal(t, p.MinAge, p.MaxAge, "MaxAge never undercuts MinAge")

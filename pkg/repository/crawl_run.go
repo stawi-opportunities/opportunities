@@ -222,16 +222,18 @@ func (r *CrawlRunRepository) Yield(
 
 // Complete marks a run finished (the iterator reached the end of the board),
 // releasing the lease so the next scheduled tick can begin a fresh pass.
+// truncated is why the pass did not cover the whole board, or "" when it did.
 // Returns ErrRunLeaseLost when owner no longer holds the run.
 func (r *CrawlRunRepository) Complete(
 	ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string,
-	dFound, dEmitted, dRejected int,
+	dFound, dEmitted, dRejected int, truncated string,
 ) error {
 	now := time.Now().UTC()
 	updates := map[string]any{
 		"cursor":           datatypesOrNil(cursor),
 		"page_idx":         pageIdx,
 		"status":           domain.CrawlRunCompleted,
+		"truncated":        truncated,
 		"owner":            "",
 		"lease_expires_at": nil,
 		"completed_at":     now,

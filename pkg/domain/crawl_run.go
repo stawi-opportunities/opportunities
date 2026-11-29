@@ -67,9 +67,14 @@ type CrawlRun struct {
 	StartedAt      time.Time `gorm:"column:started_at;not null;default:now()" json:"started_at"`
 	LastProgressAt time.Time `gorm:"column:last_progress_at;not null;default:now()" json:"last_progress_at"`
 
-	CompletedAt  *time.Time `gorm:"column:completed_at" json:"completed_at,omitempty"`
-	ErrorCode    string     `gorm:"column:error_code;type:text" json:"error_code,omitempty"`
-	ErrorMessage string     `gorm:"column:error_message;type:text" json:"error_message,omitempty"`
+	CompletedAt *time.Time `gorm:"column:completed_at" json:"completed_at,omitempty"`
+	// Truncated is why a completed run did not observe the whole board (page
+	// cap, unpaginated listing, skipped detail fetch, ...); empty when it
+	// did. The retention expiry sweep counts only untruncated runs as proof
+	// that a listing missing from them is gone.
+	Truncated    string `gorm:"column:truncated;type:text;not null;default:''" json:"truncated,omitempty"`
+	ErrorCode    string `gorm:"column:error_code;type:text" json:"error_code,omitempty"`
+	ErrorMessage string `gorm:"column:error_message;type:text" json:"error_message,omitempty"`
 }
 
 // TableName binds the model to the migration-owned table.

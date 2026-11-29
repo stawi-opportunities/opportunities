@@ -62,9 +62,11 @@ func (c *CatalogExpiry) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-timer.C:
-			timer.Reset(c.interval)
 		}
 		c.Sweep(ctx)
+		// Re-arm after the sweep: a slow sweep must not queue the next one
+		// right behind it.
+		timer.Reset(c.interval)
 	}
 }
 

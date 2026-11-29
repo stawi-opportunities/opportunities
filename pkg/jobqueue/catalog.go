@@ -404,6 +404,11 @@ func (s *Store) reconcileThreshold(ctx context.Context, cmd CatalogCommand, p Re
 func (s *Store) reconcileTx(ctx context.Context, sourceID string, crawlStartedAt, staleBefore time.Time,
 	apply func(active, wouldHide int64) bool) (active, wouldHide int64, applied bool, err error) {
 	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Wait for (rather than skip) a sweep of the same source in flight,
+		// so reconcile and retention expiry never interleave on one source.
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, expireLockKey(sourceID)).Error; err != nil {
+			return fmt.Errorf("take source sweep lock: %w", err)
+		}
 		var err error
 		if active, wouldHide, err = measureStaleLineage(tx, sourceID, staleBefore); err != nil {
 			return fmt.Errorf("measure reconcile impact: %w", err)
