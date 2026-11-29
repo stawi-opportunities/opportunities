@@ -122,6 +122,8 @@ windows work across timezones (see `definitions/trustage/README.md`).
 `notify.EnsureFromConfig` so missing templates are created via
 `TemplateSave`. See `definitions/notification-templates/README.md`.
 | `MATCHING_FANOUT_ENABLED` | **`false`** | Path A consumer (invoke-only product default) |
+| `MATCHING_REFANOUT_MAX_BATCH` | `500` | Max listings per `/_admin/matches/refanout` call |
+| `MATCHING_REFANOUT_RATE_PER_SEC` | `50` | Re-fan publish rate limit |
 | `OPPORTUNITY_FANOUT_QUEUE_URI` | mem://… | NATS workqueue for fan-out jobs |
 | `OPPORTUNITY_FANOUT_QUEUE_NAME` | subject | Subject / register ref |
 | `CANDIDATE_EMBEDDING_QUEUE_URI` | — | Path C index consumer |
@@ -156,6 +158,65 @@ and matching `OPPORTUNITY_FANOUT_QUEUE_URI` to the same workqueue **and**
 Path A and Path C flags are **independent** (`MATCHING_FANOUT_ENABLED` vs
 `MATCHING_CANDIDATE_CHANGE_ENABLED`). Path C index updates do not generate
 matches.
+
+## Re-fan the catalogue after a matching rule change
+
+Since #255 an unchanged re-crawl of a listing skips the embed job and so its
+fan-out (see "Re-crawl freshness" in `crawl-framework.md`). Changing the
+matching rules (seeker fit rules in `pkg/matching/fit.go`, scoring, caps)
+therefore never reaches listings that are already in the catalogue. Re-fan them
+in bulk with `POST /_admin/matches/refanout` on the matching service.
+
+What it does: pages through live listings (status `active`, `hidden=false`,
+embedding present, deadline not passed) in `canonical_id` order and publishes
+the same `OpportunityFanOutV1` event the embed worker publishes, with
+`replay=true`. The existing Path A consumer re-runs `FanOut` under the current
+rules and upserts `candidate_matches` (score-monotonic, terminal states such as
+dismissed/applied preserved), so re-running is safe. Embeddings are not
+recomputed. **Replays never notify**: the consumer skips the per-match alert and
+the `candidate.matches.ready` event, so candidates are not spammed; they see the
+refreshed matches on their next refresh or digest.
+
+Requires `MATCHING_FANOUT_ENABLED=true` (the route is registered with the Path A
+consumer). Path A is off by default (invoke-only matching); to re-fan, enable it
+for the run and disable it afterwards. While enabled, live embeds also fan out
+and alert as usual, which is the normal Path A behaviour and admin auth (`X-Admin-Token: $ADMIN_SHARED_SECRET`, an admin JWT, or
+an allowed service caller).
+
+Query parameters (all optional): `kind`, `posted_since`, `seen_since` (RFC3339
+or `YYYY-MM-DD`; `seen_since` filters `last_seen_at`), `after_id` (cursor),
+`limit` (capped by `MATCHING_REFANOUT_MAX_BATCH`, default 500), `dry_run=true`
+(counts, publishes nothing). Publishes are rate-limited by
+`MATCHING_REFANOUT_RATE_PER_SEC` (default 50), so one 500-listing call takes
+about 10 s.
+
+Response: `{"ok":true,"scanned":500,"published":500,"next_after_id":"<id>","done":false}`.
+Pass `next_after_id` as `after_id` until `done` is true. If a publish fails the
+call stops with HTTP 502 and `next_after_id` is the last listing actually
+published; call again with it to resume. Cancelling (Ctrl-C) stops after the
+current publish; the cursor of the last call is the resume point.
+
+```sh
+# Expose the matching service locally (adjust namespace/service name).
+kubectl -n opportunities port-forward svc/matching 8080:80 &
+TOKEN=$(kubectl -n opportunities get secret matching -o jsonpath='{.data.ADMIN_SHARED_SECRET}' | base64 -d)
+URL=http://localhost:8080/_admin/matches/refanout
+
+# Optional: preview the first page.
+curl -s -XPOST -H "X-Admin-Token: $TOKEN" "$URL?dry_run=true"
+
+# Re-fan everything (add &kind=job or &seen_since=2026-11-01 to narrow).
+after=""
+while :; do
+  r=$(curl -sf -XPOST -H "X-Admin-Token: $TOKEN" "$URL?after_id=$after") || { echo "failed after $after"; break; }
+  echo "$r"
+  [ "$(echo "$r" | jq -r .done)" = true ] && break
+  after=$(echo "$r" | jq -r .next_after_id)
+done
+```
+
+Watch `opportunity_fanout: path A complete` logs and the fan-out stream backlog
+(`ack_wait=300s`, `max_ack_pending=4`); lower the rate if it grows.
 
 ## Reliability notes
 

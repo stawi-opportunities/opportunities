@@ -1,0 +1,228 @@
+//go:build integration
+
+package v1
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
+)
+
+const testAdminSecret = "refanout-test-secret-0123456789abcdef"
+
+type recordingPublisher struct {
+	mu   sync.Mutex
+	jobs []eventsv1.OpportunityFanOutV1
+	// failOn makes the publish of this opportunity fail.
+	failOn string
+}
+
+func (r *recordingPublisher) PublishFanOut(_ context.Context, j eventsv1.OpportunityFanOutV1) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if j.OpportunityID == r.failOn {
+		return fmt.Errorf("queue down")
+	}
+	r.jobs = append(r.jobs, j)
+	return nil
+}
+
+func (r *recordingPublisher) ids() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, 0, len(r.jobs))
+	for _, j := range r.jobs {
+		out = append(out, j.OpportunityID)
+	}
+	return out
+}
+
+type seed struct {
+	id, kind, status string
+	hidden           bool
+	embedded         bool
+	deadline         *time.Time
+	postedAt         time.Time
+	lastSeen         time.Time
+}
+
+func insertOpp(t *testing.T, db *sql.DB, s seed) {
+	t.Helper()
+	vec := "NULL"
+	if s.embedded {
+		vec = "'[" + strings.Repeat("0,", 1023) + "1]'"
+	}
+	_, err := db.Exec(fmt.Sprintf(`
+		INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, posted_at, status, hidden,
+		                           embedding, country, deadline, last_seen_at)
+		VALUES ($1::varchar(20), $1::text, $2, 'Title '||$1::text, 'https://example.test/'||$1::text, $3, $4, $5, %s::vector, 'KE', $6, $7)`, vec),
+		s.id, s.kind, s.postedAt, s.status, s.hidden, s.deadline, s.lastSeen)
+	require.NoError(t, err)
+}
+
+func setup(t *testing.T) (http.Handler, *recordingPublisher, *sql.DB) {
+	t.Helper()
+	ctx := context.Background()
+	db := testhelpers.PostgresContainerNoMigrate(t, ctx)
+	testhelpers.ApplyGreenfieldSchema(t, ctx, db)
+
+	now := time.Now().UTC()
+	past, future := now.Add(-time.Hour), now.Add(48*time.Hour)
+	old := now.Add(-90 * 24 * time.Hour)
+	for _, s := range []seed{
+		{id: "o1", kind: "job", status: "active", embedded: true, postedAt: now, lastSeen: now},
+		{id: "o2", kind: "job", status: "active", embedded: true, deadline: &future, postedAt: now, lastSeen: now},
+		{id: "o3", kind: "scholarship", status: "active", embedded: true, postedAt: now, lastSeen: now},
+		{id: "o4", kind: "job", status: "active", embedded: true, postedAt: old, lastSeen: old},
+		{id: "x_hidden", kind: "job", status: "active", hidden: true, embedded: true, postedAt: now, lastSeen: now},
+		{id: "x_expired", kind: "job", status: "active", embedded: true, deadline: &past, postedAt: now, lastSeen: now},
+		{id: "x_unembedded", kind: "job", status: "active", postedAt: now, lastSeen: now},
+		{id: "x_closed", kind: "job", status: "closed", embedded: true, postedAt: now, lastSeen: now},
+	} {
+		insertOpp(t, db, s)
+	}
+	pub := &recordingPublisher{}
+	h := httpmw.RequireAdmin(httpmw.AdminAuthConfig{SharedSecret: testAdminSecret},
+		RefanOutHandler(RefanOutDeps{Lister: matching.NewKNN(db), Publisher: pub, MaxBatch: 2, RatePerSec: 1000}))
+	return h, pub, db
+}
+
+func call(t *testing.T, h http.Handler, query string, token string) (int, refanOutResponse) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/_admin/matches/refanout?"+query, nil)
+	if token != "" {
+		req.Header.Set("X-Admin-Token", token)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var resp refanOutResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	return rec.Code, resp
+}
+
+func TestRefanOut_RequiresAdminAuth(t *testing.T) {
+	h, pub, _ := setup(t)
+	code, _ := call(t, h, "", "")
+	require.Equal(t, http.StatusUnauthorized, code, "no credentials")
+	code, _ = call(t, h, "", "nope-nope-nope-nope-nope-nope-0000")
+	require.Equal(t, http.StatusForbidden, code, "wrong secret")
+	require.Empty(t, pub.ids(), "unauthenticated calls must publish nothing")
+}
+
+func TestRefanOut_PublishesOnlyLiveListingsAndPaginates(t *testing.T) {
+	h, pub, _ := setup(t)
+
+	// MaxBatch=2 clamps the page: o1,o2 then o3,o4 then done.
+	code, r1 := call(t, h, "limit=100", testAdminSecret)
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, 2, r1.Published)
+	require.False(t, r1.Done)
+	require.Equal(t, "o2", r1.NextAfterID)
+
+	_, r2 := call(t, h, "after_id="+r1.NextAfterID, testAdminSecret)
+	require.Equal(t, 2, r2.Published)
+	require.Equal(t, "o4", r2.NextAfterID)
+	require.False(t, r2.Done, "a full page may have more")
+
+	_, r3 := call(t, h, "after_id="+r2.NextAfterID, testAdminSecret)
+	require.Zero(t, r3.Published)
+	require.True(t, r3.Done)
+
+	require.Equal(t, []string{"o1", "o2", "o3", "o4"}, pub.ids(),
+		"hidden, expired, unembedded and closed listings must not be re-fanned")
+	for _, j := range pub.jobs {
+		require.True(t, j.Replay, "re-fan events are replays")
+		require.Len(t, j.Embedding, 1024)
+		require.InDelta(t, 1.0, j.Embedding[1023], 1e-6)
+		require.Equal(t, "KE", j.Country)
+	}
+}
+
+func TestRefanOut_Filters(t *testing.T) {
+	h, pub, _ := setup(t)
+
+	_, r := call(t, h, "kind=scholarship", testAdminSecret)
+	require.Equal(t, 1, r.Published)
+	require.True(t, r.Done)
+	require.Equal(t, []string{"o3"}, pub.ids())
+
+	pub.jobs = nil
+	_, r = call(t, h, "seen_since="+time.Now().Add(-24*time.Hour).UTC().Format(time.RFC3339)+"&limit=2", testAdminSecret)
+	require.Equal(t, []string{"o1", "o2"}, pub.ids())
+	pub.jobs = nil
+	_, r = call(t, h, "posted_since="+time.Now().Add(-24*time.Hour).UTC().Format("2006-01-02")+"&after_id=o2", testAdminSecret)
+	require.Equal(t, []string{"o3"}, pub.ids(), "o4 was posted 90 days ago")
+	require.True(t, r.Done)
+}
+
+func TestRefanOut_DryRunPublishesNothingAndBadInputRejected(t *testing.T) {
+	h, pub, _ := setup(t)
+	_, r := call(t, h, "dry_run=true", testAdminSecret)
+	require.True(t, r.DryRun)
+	require.Equal(t, 2, r.Scanned)
+	require.Zero(t, r.Published)
+	require.Empty(t, pub.ids())
+
+	for _, q := range []string{"limit=abc", "limit=0", "posted_since=yesterday", "seen_since=1/2/3"} {
+		code, _ := call(t, h, q, testAdminSecret)
+		require.Equal(t, http.StatusBadRequest, code, q)
+	}
+}
+
+func TestRefanOut_PublishFailureStopsWithResumableCursor(t *testing.T) {
+	h, pub, _ := setup(t)
+	pub.failOn = "o2"
+	code, r := call(t, h, "", testAdminSecret)
+	require.Equal(t, http.StatusBadGateway, code)
+	require.False(t, r.OK)
+	require.Equal(t, 1, r.Published)
+	require.Equal(t, "o1", r.NextAfterID, "resume from the last listing actually published")
+
+	pub.failOn = ""
+	_, r = call(t, h, "after_id="+r.NextAfterID, testAdminSecret)
+	require.Equal(t, 2, r.Published)
+	require.Equal(t, []string{"o1", "o2", "o3"}, pub.ids())
+}
+
+func TestRefanOut_CancelMidBatchStopsWithCursor(t *testing.T) {
+	_, pub, db := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cp := &cancelAfterFirst{recordingPublisher: pub, cancel: cancel}
+	h := RefanOutHandler(RefanOutDeps{Lister: matching.NewKNN(db), Publisher: cp, MaxBatch: 10, RatePerSec: 1000})
+	req := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var r refanOutResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &r))
+	require.True(t, r.Cancelled)
+	require.False(t, r.Done)
+	require.Equal(t, 1, r.Published)
+	require.Equal(t, "o1", r.NextAfterID)
+	require.Equal(t, []string{"o1"}, pub.ids())
+}
+
+type cancelAfterFirst struct {
+	*recordingPublisher
+	cancel context.CancelFunc
+}
+
+func (c *cancelAfterFirst) PublishFanOut(ctx context.Context, j eventsv1.OpportunityFanOutV1) error {
+	err := c.recordingPublisher.PublishFanOut(ctx, j)
+	c.cancel()
+	return err
+}

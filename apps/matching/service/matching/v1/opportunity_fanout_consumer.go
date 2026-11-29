@@ -59,6 +59,8 @@ type opportunityFacts interface {
 // OpportunityFanOutConsumer drains SubjectOpportunityFanOut and runs FanOut.
 type OpportunityFanOutConsumer struct {
 	deps OpportunityFanOutConsumerDeps
+	// notify delivers per-match alerts; a field so tests observe it.
+	notify func(context.Context, matching.FanOutResult, eventsv1.OpportunityFanOutV1)
 }
 
 // NewOpportunityFanOutConsumer constructs the queue worker.
@@ -69,7 +71,9 @@ func NewOpportunityFanOutConsumer(d OpportunityFanOutConsumerDeps) *OpportunityF
 	if d.Reranker == nil {
 		d.Reranker = matching.NoopReranker{}
 	}
-	return &OpportunityFanOutConsumer{deps: d}
+	c := &OpportunityFanOutConsumer{deps: d}
+	c.notify = c.notifyMatches
+	return c
 }
 
 // Name is the queue subject.
@@ -160,7 +164,12 @@ func (c *OpportunityFanOutConsumer) Handle(ctx context.Context, _ map[string]str
 
 	// Collect always; user notify only when match_alerts (digests cover the rest).
 	// Delivery is always NotificationService.Send — never product-side email.
-	c.notifyMatches(ctx, res, job)
+	// A replay (operator re-fan-out after a rule change) only refreshes the
+	// match rows; it never alerts.
+	if job.Replay {
+		return nil
+	}
+	c.notify(ctx, res, job)
 	return nil
 }
 

@@ -1,0 +1,207 @@
+package v1
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/util"
+	"golang.org/x/time/rate"
+
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/matching"
+)
+
+// RefanOutLister pages live embedded listings (*matching.KNN).
+type RefanOutLister interface {
+	ListLiveForRefanOut(ctx context.Context, f matching.RefanOutFilter) ([]matching.RefanOutRow, error)
+}
+
+// FanOutPublisher publishes the same OpportunityFanOutV1 event the worker
+// publishes after an embed, so the existing consumer does the matching.
+type FanOutPublisher interface {
+	PublishFanOut(ctx context.Context, job eventsv1.OpportunityFanOutV1) error
+}
+
+// RefanOutDeps wires the re-fan-out endpoint.
+type RefanOutDeps struct {
+	Lister    RefanOutLister
+	Publisher FanOutPublisher
+	// MaxBatch caps one call's limit (default 500).
+	MaxBatch int
+	// RatePerSec bounds publishes per second so the consumer is not flooded
+	// (default 50; <=0 uses the default).
+	RatePerSec float64
+}
+
+const (
+	defaultRefanOutBatch = 500
+	defaultRefanOutRate  = 50.0
+)
+
+type refanOutResponse struct {
+	OK        bool `json:"ok"`
+	DryRun    bool `json:"dry_run"`
+	Scanned   int  `json:"scanned"`
+	Published int  `json:"published"`
+	// NextAfterID is the cursor to pass as after_id on the next call; it is
+	// the last listing handled, so a partial or failed call resumes exactly.
+	NextAfterID string `json:"next_after_id"`
+	// Done is true when the catalogue (for this filter) is exhausted.
+	Done      bool   `json:"done"`
+	Cancelled bool   `json:"cancelled,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// RefanOutHandler serves POST /_admin/matches/refanout: it re-publishes the
+// fan-out event for one keyset page of live listings (active, visible,
+// embedded, not expired), marked Replay so the consumer refreshes matches
+// under the current rules without alerting anyone. Embeddings are untouched.
+//
+// Query: kind, posted_since, seen_since (RFC3339 or YYYY-MM-DD), after_id,
+// limit (<= MaxBatch), dry_run=true (count only). The operator repeats the
+// call with next_after_id until done is true. Re-running is safe: match rows
+// are upserted per (candidate, opportunity).
+func RefanOutHandler(deps RefanOutDeps) http.Handler {
+	maxBatch := deps.MaxBatch
+	if maxBatch <= 0 {
+		maxBatch = defaultRefanOutBatch
+	}
+	perSec := deps.RatePerSec
+	if perSec <= 0 {
+		perSec = defaultRefanOutRate
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeRefanOut(w, http.StatusMethodNotAllowed, refanOutResponse{Error: "method not allowed"})
+			return
+		}
+		ctx := r.Context()
+		q := r.URL.Query()
+		f := matching.RefanOutFilter{
+			Kind:    strings.TrimSpace(q.Get("kind")),
+			AfterID: strings.TrimSpace(q.Get("after_id")),
+			Limit:   maxBatch,
+		}
+		if v := q.Get("limit"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n <= 0 {
+				writeRefanOut(w, http.StatusBadRequest, refanOutResponse{Error: "limit must be a positive integer"})
+				return
+			}
+			f.Limit = min(n, maxBatch)
+		}
+		var err error
+		if f.PostedSince, err = parseSince(q.Get("posted_since")); err != nil {
+			writeRefanOut(w, http.StatusBadRequest, refanOutResponse{Error: "posted_since: " + err.Error()})
+			return
+		}
+		if f.SeenSince, err = parseSince(q.Get("seen_since")); err != nil {
+			writeRefanOut(w, http.StatusBadRequest, refanOutResponse{Error: "seen_since: " + err.Error()})
+			return
+		}
+		dry := q.Get("dry_run") == "true"
+
+		rows, err := deps.Lister.ListLiveForRefanOut(ctx, f)
+		if err != nil {
+			util.Log(ctx).WithError(err).Error("refanout: list failed")
+			writeRefanOut(w, http.StatusInternalServerError, refanOutResponse{Error: "list failed"})
+			return
+		}
+		resp := refanOutResponse{OK: true, DryRun: dry, Scanned: len(rows), NextAfterID: f.AfterID}
+		limiter := rate.NewLimiter(rate.Limit(perSec), 1)
+		for _, row := range rows {
+			if dry {
+				resp.NextAfterID = row.OpportunityID
+				continue
+			}
+			if err := limiter.Wait(ctx); err != nil {
+				resp.Cancelled = true
+				break
+			}
+			if err := deps.Publisher.PublishFanOut(ctx, fanOutEvent(row)); err != nil {
+				util.Log(ctx).WithError(err).WithField("opportunity_id", row.OpportunityID).
+					Error("refanout: publish failed; stopping")
+				resp.OK = false
+				resp.Error = fmt.Sprintf("publish %s failed", row.OpportunityID)
+				writeRefanOut(w, http.StatusBadGateway, resp)
+				return
+			}
+			resp.Published++
+			resp.NextAfterID = row.OpportunityID
+		}
+		// A short page is the end only when it was fully handled.
+		resp.Done = !resp.Cancelled && len(rows) < f.Limit
+		util.Log(ctx).WithField("scanned", resp.Scanned).WithField("published", resp.Published).
+			WithField("next_after_id", resp.NextAfterID).WithField("done", resp.Done).
+			Info("refanout: batch complete")
+		writeRefanOut(w, http.StatusOK, resp)
+	})
+}
+
+func fanOutEvent(r matching.RefanOutRow) eventsv1.OpportunityFanOutV1 {
+	ev := eventsv1.OpportunityFanOutV1{
+		OpportunityID: r.OpportunityID,
+		Title:         r.Title,
+		IssuingEntity: r.IssuingEntity,
+		Description:   r.Description,
+		Kind:          r.Kind,
+		Country:       r.Country,
+		AmountMax:     r.AmountMax,
+		Embedding:     r.Embedding,
+		Replay:        true,
+	}
+	if r.PostedAt != nil {
+		ev.PostedAt = r.PostedAt.UTC().Format(time.RFC3339)
+	}
+	return ev
+}
+
+func parseSince(v string) (*time.Time, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return nil, nil
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return &t, nil
+		}
+	}
+	return nil, fmt.Errorf("want RFC3339 or YYYY-MM-DD")
+}
+
+func writeRefanOut(w http.ResponseWriter, status int, resp refanOutResponse) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// QueueFanOutPublisher publishes OpportunityFanOutV1 on the fan-out queue
+// the consumer drains (same envelope the worker's embed handler publishes).
+type QueueFanOutPublisher struct {
+	svc *frame.Service
+	ref string
+}
+
+// NewQueueFanOutPublisher builds a publisher for queue reference ref (the
+// reference must be registered with queueurl.RegisterPublisher).
+func NewQueueFanOutPublisher(svc *frame.Service, ref string) *QueueFanOutPublisher {
+	return &QueueFanOutPublisher{svc: svc, ref: ref}
+}
+
+// PublishFanOut implements FanOutPublisher.
+func (p *QueueFanOutPublisher) PublishFanOut(ctx context.Context, job eventsv1.OpportunityFanOutV1) error {
+	if p == nil || p.svc == nil || p.svc.QueueManager() == nil {
+		return fmt.Errorf("fanout publisher: queue manager not configured")
+	}
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.SubjectOpportunityFanOut, job))
+	if err != nil {
+		return fmt.Errorf("fanout publisher: marshal: %w", err)
+	}
+	return p.svc.QueueManager().Publish(ctx, p.ref, body)
+}

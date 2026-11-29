@@ -38,4 +38,9 @@ type OpportunityFanOutV1 struct {
 	AmountMax     *float64  `json:"amount_max,omitempty"`
 	PostedAt      string    `json:"posted_at,omitempty"`
 	Embedding     []float32 `json:"embedding"`
+	// Replay marks an operator-triggered re-fan-out of an already-embedded
+	// listing (POST /_admin/matches/refanout). The consumer re-runs matching
+	// with the current rules and upserts matches but sends no per-match alert
+	// or domain event: replayed matches are not news to the candidate.
+	Replay bool `json:"replay,omitempty"`
 }

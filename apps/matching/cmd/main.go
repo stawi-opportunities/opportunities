@@ -480,6 +480,10 @@ func main() {
 	// --- Continuous matching pipeline (Path A fan-out + Path C gap-fill) ---
 	// Path A and Path C are independent flags so killing Path C does not stop live fan-out.
 	needMatchPipeline := cfg.MatchingCandidateChangeEnabled || cfg.MatchingFanOutEnabled
+	var (
+		refanOutRef string
+		refanOutKNN *matching.KNN
+	)
 	if needMatchPipeline {
 		gdb := dbFn(ctx, false)
 		sqlDBPipe, err := gdb.DB()
@@ -568,6 +572,10 @@ func main() {
 					Titles:          fanOutTitles,
 				})
 				svc.Init(ctx, frame.WithRegisterSubscriber(foRef, foURI, foConsumer))
+				// Operator re-fan-out publishes onto the queue this consumer drains.
+				refanOutRef = foRef + ".refanout"
+				svc.Init(ctx, queueurl.RegisterPublisher(refanOutRef, foURI))
+				refanOutKNN = matchKNN
 				log.WithField("queue", foRef).WithField("uri", redact.URL(foURI)).
 					Info("matching: Path A fan-out LIVE ΓÇö new jobs ΓåÆ conversation-grounded candidate_matches (weekly+daily caps)")
 			}
@@ -1064,6 +1072,18 @@ func main() {
 			Templates:     notifyTemplates,
 			PublicSiteURL: cfg.PublicSiteURL,
 		})))
+
+	// POST /_admin/matches/refanout — operator re-fan-out of the live
+	// catalogue after a matching rule change (docs/ops/matching-pipeline.md).
+	if refanOutKNN != nil {
+		mux.Handle("POST /_admin/matches/refanout",
+			httpmw.RequireAdmin(adminAuth, adminv1.RefanOutHandler(adminv1.RefanOutDeps{
+				Lister:     refanOutKNN,
+				Publisher:  adminv1.NewQueueFanOutPublisher(svc, refanOutRef),
+				MaxBatch:   cfg.MatchingRefanOutMaxBatch,
+				RatePerSec: cfg.MatchingRefanOutRatePerSec,
+			})))
+	}
 
 	// --- Trustage admin endpoints (shared secret or admin JWT) ---
 	mux.Handle("POST /_admin/cv/stale_nudge",
