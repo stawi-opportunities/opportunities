@@ -15,6 +15,11 @@ func CategorySlug(label string) string {
 	return strings.Join(words, "-")
 }
 
+// SourceCategoriesAttr is the attribute holding a listing's own category
+// labels as the board gave them, beside the taxonomy slugs under
+// "categories".
+const SourceCategoriesAttr = "source_categories"
+
 type categoryRule struct {
 	slug    string
 	phrases []string
@@ -22,21 +27,24 @@ type categoryRule struct {
 
 // categoryRules classify each kind into the categories its definition
 // declares (definitions/opportunity-kinds/*.yaml; a test keeps the two in
-// step). Rules are tried in order, most specific first, and match whole
-// words or phrases. A listing no rule matches gets no category rather than
-// "other", so a better classifier can still fill it later.
+// step). Phrases match whole words, case-insensitively, except words
+// written in capitals in a rule (IT, AI, BI), which only match capitals:
+// the pronoun "it" is not information technology. The phrase that starts
+// earliest in the text wins ("Sales Executive - AI Products" is sales);
+// equal starts go to the earlier rule. A listing no rule matches gets no
+// category rather than "other", so a better classifier can still fill it.
 var categoryRules = map[string][]categoryRule{
 	"job": {
 		{"product", []string{"product manager", "product owner", "product lead", "head of product"}},
 		{"devops", []string{"devops", "dev ops", "sre", "site reliability", "infrastructure", "platform engineer", "cloud engineer",
 			"systems administrator", "system administrator", "network administrator", "database administrator", "dba", "sysadmin",
-			"it admin", "it support", "ict support", "it technician", "ict technician", "ict officer",
+			"IT admin", "IT support", "ict support", "IT technician", "ict technician", "ict officer",
 			"network engineer", "cybersecurity", "security engineer", "security analyst", "soc analyst"}},
 		// Before finance, so "Key Accounts Manager" is sales.
 		{"sales", []string{"key accounts", "key account", "accounts manager", "account executive", "account manager"}},
 		{"finance", []string{"accountant", "accounting", "accounts", "finance", "financial", "audit", "auditor", "tax", "treasury", "bookkeeper", "credit analyst", "financial analyst", "payroll accountant"}},
 		{"operations", []string{"procurement analyst", "operations analyst", "supply chain analyst"}},
-		{"data", []string{"data scientist", "data engineer", "data analyst", "data analytics", "bi analyst", "reporting analyst", "machine learning", "ai", "statistician", "business intelligence", "bi"}},
+		{"data", []string{"data scientist", "data engineer", "data analyst", "data analytics", "BI analyst", "reporting analyst", "machine learning", "AI", "statistician", "business intelligence", "BI"}},
 		{"programming", []string{"developer", "software", "programmer", "backend", "back end", "frontend", "front end", "full stack", "fullstack", "software engineer", "qa engineer", "test engineer", "qa automation"}},
 		{"design", []string{"designer", "ux", "ui", "graphic", "graphics", "illustrator", "creative director"}},
 		{"customer-support", []string{"customer support", "customer success", "customer service", "customer care", "customer experience", "help desk", "helpdesk", "call centre", "call center", "contact centre", "contact center", "support agent", "technical support"}},
@@ -59,7 +67,7 @@ var categoryRules = map[string][]categoryRule{
 		{"stem", []string{"stem", "science", "sciences", "engineering", "technology", "computer", "computing", "mathematics", "physics", "chemistry", "biology", "ict", "data science", "agriculture"}},
 	},
 	"tender": {
-		{"it", []string{"it", "ict", "software", "computer", "computers", "network", "networking", "laptops", "servers", "cctv"}},
+		{"it", []string{"IT", "ict", "software", "computer", "computers", "network", "networking", "laptops", "servers", "cctv"}},
 		{"healthcare", []string{"medical", "hospital", "hospitals", "health", "pharmaceutical", "pharmaceuticals", "drugs", "laboratory"}},
 		{"education", []string{"school", "schools", "textbooks", "education", "university", "training"}},
 		{"energy", []string{"solar", "energy", "power", "electricity", "fuel", "generator", "generators"}},
@@ -95,21 +103,68 @@ func ClassifyCategory(kind string, texts ...string) string {
 		return ""
 	}
 	for _, text := range texts {
-		words := " " + strings.Join(strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		words := strings.FieldsFunc(text, func(r rune) bool {
 			return !unicode.IsLetter(r) && !unicode.IsNumber(r)
-		}), " ") + " "
-		if strings.TrimSpace(words) == "" {
+		})
+		if len(words) == 0 {
 			continue
 		}
+		best, bestPos, fallback := "", len(words), ""
 		for _, rule := range rules {
-			for _, p := range rule.phrases {
-				if strings.Contains(words, " "+p+" ") {
-					return rule.slug
-				}
+			pos := firstMatch(words, rule.phrases)
+			if pos < 0 {
+				continue
 			}
+			if fallbackCategories[rule.slug] {
+				if fallback == "" {
+					fallback = rule.slug
+				}
+				continue
+			}
+			if pos < bestPos {
+				best, bestPos = rule.slug, pos
+			}
+		}
+		if best != "" {
+			return best
+		}
+		if fallback != "" {
+			return fallback
 		}
 	}
 	return ""
+}
+
+// fallbackCategories only apply when no functional category matches:
+// "Sales Manager" is sales, "Head of Strategy" is management.
+var fallbackCategories = map[string]bool{"management": true}
+
+// firstMatch returns the word index where the earliest of phrases starts
+// in words, or -1.
+func firstMatch(words, phrases []string) int {
+	best := -1
+	for _, p := range phrases {
+		pw := strings.Fields(p)
+		for i := 0; i+len(pw) <= len(words) && (best < 0 || i < best); i++ {
+			if phraseAt(words[i:i+len(pw)], pw) {
+				best = i
+				break
+			}
+		}
+	}
+	return best
+}
+
+func phraseAt(words, phrase []string) bool {
+	for i, p := range phrase {
+		if !strings.EqualFold(words[i], p) {
+			return false
+		}
+		if len(p) > 1 && p == strings.ToUpper(p) && p != strings.ToLower(p) && words[i] != strings.ToUpper(words[i]) {
+			return false // an acronym in the rule matches capitals only
+		}
+	}
+	return true
 }
 
 // CategoryTexts returns the texts ClassifyCategory reads for a listing: for

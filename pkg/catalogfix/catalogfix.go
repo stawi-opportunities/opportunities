@@ -305,9 +305,26 @@ type labelRow struct {
 	CanonicalID string
 	Kind        string
 	Categories  []byte
+	HasSource   bool
 }
 
-// fixCategoryLabels maps stored category labels into the kind's taxonomy
+// onlyCaseChanged reports whether mapping changed nothing but case and
+// spacing ("Programming" → "programming"): no board label is lost then.
+func onlyCaseChanged(labels []any, mapped []string) bool {
+	if len(labels) != len(mapped) {
+		return false
+	}
+	for i, l := range labels {
+		s, _ := l.(string)
+		if opportunity.CategorySlug(s) != mapped[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// fixCategoryLabels maps stored category labels into the kind's taxonomy,
+// keeping the originals under source_categories
 // (opportunity.NormalizeCategory), as ingest now does: older ingest stored
 // the board's labels verbatim ("Customer Support", "IT & Telecoms"), which
 // split /api/categories into near-duplicate keys. Labels that fit no
@@ -317,7 +334,8 @@ func fixCategoryLabels(db *gorm.DB) (int, error) {
 	changed, after := 0, ""
 	for {
 		var rows []labelRow
-		if err := db.Raw(`SELECT canonical_id, kind, attributes->'categories' AS categories FROM opportunities
+		if err := db.Raw(`SELECT canonical_id, kind, attributes->'categories' AS categories,
+				(attributes->'source_categories') IS NOT NULL AS has_source FROM opportunities
 			WHERE canonical_id > ? AND jsonb_typeof(attributes->'categories') = 'array'
 			ORDER BY canonical_id LIMIT ?`, after, batchSize).Scan(&rows).Error; err != nil {
 			return changed, err
@@ -348,11 +366,18 @@ func fixCategoryLabels(db *gorm.DB) (int, error) {
 				if same && len(mapped) == len(labels) {
 					continue
 				}
+				// Keep the original labels (unless an earlier run or ingest
+				// already did) so the mapping is never irreversible.
+				patch := map[string]any{}
+				if !r.HasSource && !onlyCaseChanged(labels, mapped) {
+					patch[opportunity.SourceCategoriesAttr] = labels
+				}
 				var err error
 				if len(mapped) == 0 {
-					err = updateRow(tx, r.CanonicalID, "", nil, map[string]any{}, []string{"categories"})
+					err = updateRow(tx, r.CanonicalID, "", nil, patch, []string{"categories"})
 				} else {
-					err = updateRow(tx, r.CanonicalID, "", nil, map[string]any{"categories": mapped}, nil)
+					patch["categories"] = mapped
+					err = updateRow(tx, r.CanonicalID, "", nil, patch, nil)
 				}
 				if err != nil {
 					return err

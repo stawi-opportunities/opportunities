@@ -156,7 +156,12 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 	ok := load(t, ctx, db, "ok")
 	require.Equal(t, "Senior QA Engineer (AWS)", ok.Title)
 	require.Equal(t, []any{"programming"}, ok.Attrs["categories"], "stored as the taxonomy slug")
-	require.Equal(t, []any{"customer-support"}, load(t, ctx, db, "legacy-label").Attrs["categories"])
+	legacyLabel := load(t, ctx, db, "legacy-label")
+	require.Equal(t, []any{"customer-support"}, legacyLabel.Attrs["categories"])
+	require.Equal(t, []any{"Customer Support", "customer-support"}, legacyLabel.Attrs["source_categories"],
+		"the board's own labels are kept, not lost")
+	require.Equal(t, []any{"IT & Telecoms"}, load(t, ctx, db, "legacy-board").Attrs["source_categories"])
+	require.NotContains(t, ok.Attrs, "source_categories", "nothing to keep when only the case changed")
 	require.Equal(t, []any{"finance"}, load(t, ctx, db, "legacy-board").Attrs["categories"],
 		"a label outside the taxonomy is dropped and the title classified")
 	sch := load(t, ctx, db, "sch")

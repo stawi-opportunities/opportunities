@@ -56,6 +56,11 @@ func TestClassifyCategory(t *testing.T) {
 		{"job", []string{"Procurement Analyst"}, "operations"},
 		{"job", []string{"M&E Analyst"}, ""},
 		{"job", []string{"Key Accounts Manager"}, "sales"},
+		{"job", []string{"Sales Executive - AI Products"}, "sales"},
+		{"job", []string{"AI Engineer"}, "data"},
+		{"job", []string{"Social Media Accounts Manager"}, "marketing"},
+		{"job", []string{"Social Media Manager"}, "marketing"},
+		{"job", []string{"IT Support Officer"}, "devops"},
 		{"job", []string{"Office Administrator"}, "operations"},
 		// Scholarships read the field of study first.
 		{"scholarship", []string{"Computer Science", "DAAD Masters Scholarship"}, "stem"},
@@ -70,6 +75,11 @@ func TestClassifyCategory(t *testing.T) {
 		// Tenders.
 		{"tender", []string{"Construction of a perimeter wall"}, "construction"},
 		{"tender", []string{"Supply of ICT equipment"}, "it"},
+		{"tender", []string{"Supply of IT equipment"}, "it"},
+		{"tender", []string{"IT"}, "it"},
+		// The pronoun "it" is not the IT category.
+		{"tender", []string{"Renovation of the hall and painting it"}, "construction"},
+		{"tender", []string{"Make it happen: event services"}, ""},
 		{"tender", []string{"Consultancy services for a baseline survey"}, "consulting"},
 		{"tender", []string{"Supply of medical supplies to county hospitals"}, "healthcare"},
 		{"tender", []string{"Provision of motor vehicle hire"}, "transport"},

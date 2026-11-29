@@ -120,11 +120,20 @@ func Accept(in Input) Result {
 	// for a better classifier to fill.
 	cats := make([]string, 0, len(opp.Categories))
 	seen := map[string]bool{}
+	var labels []string
 	for _, c := range opp.Categories {
+		if l := strings.TrimSpace(c); l != "" {
+			labels = append(labels, l)
+		}
 		if s := opportunity.NormalizeCategory(kind, c); s != "" && !seen[s] {
 			seen[s] = true
 			cats = append(cats, s)
 		}
+	}
+	// The board's own labels are kept beside the taxonomy, so the mapping
+	// can be revisited without a re-crawl.
+	if len(labels) > 0 {
+		attrs[opportunity.SourceCategoriesAttr] = labels
 	}
 	if len(cats) == 0 {
 		if c := opportunity.ClassifyCategory(kind, opportunity.CategoryTexts(kind, variant.Title, opp.Attributes)...); c != "" {

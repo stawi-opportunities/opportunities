@@ -266,6 +266,16 @@ func TestAccept_MapsBoardCategoriesIntoTheTaxonomy(t *testing.T) {
 		return res.Accepted.Attributes["categories"]
 	}
 	require.Equal(t, []string{"finance"}, accept("Clerk", "Accounting/Finance"))
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind: "job", Title: "Clerk", IssuingEntity: "Acme", Categories: []string{"Accounting/Finance", " "},
+			Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+			ApplyURL:    "https://jobs.example.com/postings/clerk-2",
+		},
+		Source: testSource(), Kinds: jobRegistry(t),
+	})
+	require.Nil(t, res.Rejected)
+	require.Equal(t, []string{"Accounting/Finance"}, res.Accepted.Attributes["source_categories"], "the board's own labels are kept")
 	require.Equal(t, []string{"customer-support", "sales"}, accept("Agent", "Customer Support", "Sales", "sales"))
 	require.Equal(t, []string{"finance"}, accept("Senior Accountant", "ICT/Computer"))
 	require.Nil(t, accept("Farm Hand", "Agriculture"))
