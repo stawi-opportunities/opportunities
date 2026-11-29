@@ -33,4 +33,4 @@ Disallow: /jobs/*.json$
 User-agent: opportunities-bot
 Disallow: /
 
-Sitemap: https://opportunities.stawi.org/sitemap.xml
+Sitemap: https://stawicv.com/sitemap.xml
