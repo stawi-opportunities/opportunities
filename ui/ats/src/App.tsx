@@ -3,13 +3,17 @@ import { BRAND } from "@design/brand";
 import { ensureAuthReady, type AuthMode } from "./auth";
 import { useRoute } from "./router";
 import { HireHeader, Shell } from "./components/Shell";
-import { ToastProvider } from "./components/ui";
+import { ErrorState, ToastProvider } from "./components/ui";
 import { Landing } from "./pages/Landing";
 import { Today } from "./pages/Today";
 import { Jobs } from "./pages/Jobs";
 import { Pipeline } from "./pages/Pipeline";
 import { MyInterviews } from "./pages/MyInterviews";
 import { Settings } from "./pages/Settings";
+import { CreateWorkspace } from "./pages/CreateWorkspace";
+import { InviteAccept } from "./pages/InviteAccept";
+import { WorkspaceProvider, useWorkspace } from "./workspace";
+import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 
 type Session = { ready: false } | { ready: true; mode: AuthMode; signedIn: boolean };
 
@@ -41,20 +45,56 @@ export function App() {
   }
 
   if (!session.signedIn) {
-    return <Landing available={session.mode === "oidc"} />;
+    return <Landing available={session.mode === "oidc"} invite={route.invite} />;
   }
 
   return (
     <ToastProvider>
-      <Shell section={route.section}>
-        {route.section === "today" && <Today />}
-        {route.section === "jobs" && <Jobs />}
-        {route.section === "pipeline" && <Pipeline jobId={route.jobId} />}
-        {route.section === "interviews" && <MyInterviews />}
-        {route.section === "settings" && (
-          <Settings onSignedOut={() => setSession({ ready: true, mode: session.mode, signedIn: false })} />
-        )}
-      </Shell>
+      <WorkspaceProvider>
+        <Workspaced
+          route={route}
+          onSignedOut={() => setSession({ ready: true, mode: session.mode, signedIn: false })}
+        />
+      </WorkspaceProvider>
     </ToastProvider>
+  );
+}
+
+/** Signed in: accept an invite, create the first workspace, or work in one. */
+function Workspaced({ route, onSignedOut }: { route: ReturnType<typeof useRoute>; onSignedOut: () => void }) {
+  const { state, reload } = useWorkspace();
+  if (route.invite) {
+    return <InviteAccept token={route.inviteToken} />;
+  }
+  if (state.status === "loading") {
+    return (
+      <div className="min-h-dvh">
+        <HireHeader />
+        <main id="main-content" className="container-page pt-10" aria-busy="true">
+          <div className="skeleton h-8 w-48" />
+        </main>
+      </div>
+    );
+  }
+  if (state.status === "error") {
+    return (
+      <div className="min-h-dvh">
+        <HireHeader />
+        <main id="main-content" className="container-page pt-10">
+          <ErrorState message={state.message} onRetry={() => void reload()} />
+        </main>
+      </div>
+    );
+  }
+  if (!state.current) return <CreateWorkspace />;
+  // Keyed by workspace: switching reloads every page's data for the new one.
+  return (
+    <Shell section={route.section} headerExtra={<WorkspaceSwitcher />} key={state.current.id}>
+      {route.section === "today" && <Today />}
+      {route.section === "jobs" && <Jobs />}
+      {route.section === "pipeline" && <Pipeline jobId={route.jobId} />}
+      {route.section === "interviews" && <MyInterviews />}
+      {route.section === "settings" && <Settings onSignedOut={onSignedOut} />}
+    </Shell>
   );
 }

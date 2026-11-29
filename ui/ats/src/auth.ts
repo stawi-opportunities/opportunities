@@ -159,3 +159,17 @@ export async function authFetchJson<T>(
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
+
+/** The signed-in person's profile id (the token's subject), or "". */
+export async function currentProfileId(): Promise<string> {
+  const mode = authMode();
+  if (mode === "dev") return localStorage.getItem("ats_profile_id") || "dev-recruiter";
+  const rt = getAuthRuntime();
+  if (!rt) return "";
+  try {
+    const sub = (await rt.getClaims()).sub;
+    return typeof sub === "string" ? sub : "";
+  } catch {
+    return "";
+  }
+}

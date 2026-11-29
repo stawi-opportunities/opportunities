@@ -19,15 +19,22 @@ export interface Route {
   section: Section;
   /** Selected job on the pipeline (?job=). */
   jobId: string;
+  /** On the invite page (/ats/invite?token=…). */
+  invite: boolean;
+  /** The invite token on the invite page, else "". */
+  inviteToken: string;
 }
 
 export function parseRoute(pathname: string, search: string): Route {
   const rest = pathname.startsWith(BASE) ? pathname.slice(BASE.length) : pathname.replace(/^\//, "");
   const first = rest.split("/")[0] ?? "";
   const found = SECTIONS.find((s) => s.path === (first ? `${first}/` : ""));
+  const q = new URLSearchParams(search);
   return {
     section: found?.id ?? "today",
-    jobId: new URLSearchParams(search).get("job") ?? "",
+    jobId: q.get("job") ?? "",
+    invite: first === "invite",
+    inviteToken: first === "invite" ? (q.get("token") ?? "") : "",
   };
 }
 

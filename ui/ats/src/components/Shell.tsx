@@ -42,7 +42,7 @@ export function HireHeader({ children }: { children?: ReactNode }) {
  * Signed-in frame: section rail on desktop, five-tab bottom bar on phones
  * (every tab fits on one row), main content in between.
  */
-export function Shell({ section, children }: { section: Section; children: ReactNode }) {
+export function Shell({ section, children, headerExtra }: { section: Section; children: ReactNode; headerExtra?: ReactNode }) {
   const go = (e: React.MouseEvent<HTMLAnchorElement>, id: Section) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -56,7 +56,7 @@ export function Shell({ section, children }: { section: Section; children: React
       >
         Skip to main content
       </a>
-      <HireHeader />
+      <HireHeader>{headerExtra}</HireHeader>
       <div className="mx-auto flex max-w-container gap-8 px-gutter pt-6 lg:pt-10">
         <nav aria-label="Hire" className="sticky top-28 hidden h-fit w-52 shrink-0 lg:block">
           <ul className="flex flex-col gap-1">

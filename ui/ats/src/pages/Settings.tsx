@@ -4,6 +4,7 @@ import { api } from "../api";
 import { logout } from "../auth";
 import { errorText } from "../format";
 import { PageHeader, useToast } from "../components/ui";
+import { Team } from "./Team";
 
 /** Zones listed first: where Hire's employers are. The full IANA list follows. */
 const COMMON = ["Africa/Nairobi", "Africa/Kampala", "Africa/Dar_es_Salaam", "Africa/Kigali", "Africa/Lagos", "Africa/Accra", "Africa/Johannesburg", "Africa/Cairo", "UTC"];
@@ -89,6 +90,8 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           {busy ? "Saving…" : "Use weekdays, 9 to 12 and 2 to 5"}
         </button>
       </section>
+
+      <Team />
 
       <section className="panel mt-6" aria-labelledby="acct-h">
         <h2 id="acct-h" className="text-xl">
