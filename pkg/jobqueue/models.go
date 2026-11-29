@@ -74,6 +74,11 @@ type OpportunityRecord struct {
 	// Embedding is the pgvector column the worker writes and matching reads
 	// with raw SQL; gorm only creates it (no read or write permission).
 	Embedding *string `gorm:"type:vector(1024);->:false;<-:false;index:opportunities_embedding_hnsw,type:hnsw,expression:embedding vector_cosine_ops,where:embedding IS NOT NULL AND hidden=false AND status='active'"`
+	// EmbeddedContentHash is the FreshnessKey of the input the stored embedding
+	// was last written for (SetEmbedding). Re-observations skip the embed and
+	// fan-out only while it matches the observation's key; NULL until the
+	// first embed written after this column existed.
+	EmbeddedContentHash *string `gorm:"type:text"`
 	// SearchTSV is the generated full-text column the jobs API searches
 	// (search_tsv @@ websearch_to_tsquery), served by a GIN index; gorm only
 	// creates it.

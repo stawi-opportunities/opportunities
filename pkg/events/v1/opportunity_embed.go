@@ -19,6 +19,10 @@ type OpportunityEmbedV1 struct {
 	AmountMax     *float64 `json:"amount_max,omitempty"`
 	// PostedAt is RFC3339 when known.
 	PostedAt string `json:"posted_at,omitempty"`
+	// ContentHash is the freshness key (jobqueue.FreshnessKey) of this input;
+	// SetEmbedding stores it on success. Absent on payloads queued before it
+	// existed, which leave the stored key unchanged.
+	ContentHash string `json:"content_hash,omitempty"`
 }
 
 // OpportunityFanOutV1 is published after a successful embed so the

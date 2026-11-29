@@ -21,7 +21,7 @@ type Embedder interface {
 
 // EmbedStore is the subset of jobqueue.Store used by EmbedHandler.
 type EmbedStore interface {
-	SetEmbedding(ctx context.Context, canonicalID string, vec []float32) error
+	SetEmbedding(ctx context.Context, canonicalID string, vec []float32, contentHash string) error
 }
 
 // FanOutPublisher publishes OpportunityFanOutV1 after a successful embed
@@ -80,7 +80,7 @@ func (h *EmbedHandler) Handle(ctx context.Context, _ map[string]string, payload 
 		// Not configured / empty response — ack (nothing to store).
 		return nil
 	}
-	if err := h.store.SetEmbedding(ctx, job.OpportunityID, vec); err != nil {
+	if err := h.store.SetEmbedding(ctx, job.OpportunityID, vec, job.ContentHash); err != nil {
 		return fmt.Errorf("embed: set embedding: %w", err)
 	}
 	// Hand off to matching Path A (collect matches as jobs arrive).

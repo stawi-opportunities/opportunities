@@ -248,6 +248,7 @@ func (p *PostgresProcessor) publishEmbed(ctx context.Context, canonicalID string
 		Description:   c.Description,
 		Kind:          c.Kind,
 		Country:       c.Country,
+		ContentHash:   jobqueue.FreshnessKey(c),
 	}
 	if c.AmountMax > 0 {
 		v := c.AmountMax

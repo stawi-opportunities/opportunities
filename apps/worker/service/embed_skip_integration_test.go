@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -23,11 +24,15 @@ import (
 type recordingEmbeds struct {
 	mu   sync.Mutex
 	jobs []eventsv1.OpportunityEmbedV1
+	fail bool
 }
 
 func (r *recordingEmbeds) PublishEmbed(_ context.Context, job eventsv1.OpportunityEmbedV1) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.fail {
+		return errors.New("queue unavailable")
+	}
 	r.jobs = append(r.jobs, job)
 	return nil
 }
@@ -88,6 +93,10 @@ func (s *EmbedSkipSuite) observe(source, hash, description string) {
 }
 
 func (s *EmbedSkipSuite) enqueue(source, hash, description string) {
+	s.enqueueWith(source, hash, description, "job", "")
+}
+
+func (s *EmbedSkipSuite) enqueueWith(source, hash, description, kind, country string) {
 	s.seq++
 	variant := fmt.Sprintf("v%d", s.seq)
 	attrs := map[string]any{"description": description}
@@ -96,7 +105,7 @@ func (s *EmbedSkipSuite) enqueue(source, hash, description string) {
 	}
 	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicVariantsIngested, eventsv1.VariantIngestedV1{
 		VariantID: variant, SourceID: source, ExternalID: "e1", HardKey: "job-1",
-		Kind: "job", Title: "Engineer", ApplyURL: "https://x.test/e1", ScrapedAt: time.Now().UTC(),
+		Kind: kind, AnchorCountry: country, Title: "Engineer", ApplyURL: "https://x.test/e1", ScrapedAt: time.Now().UTC(),
 		Attributes: attrs,
 	}))
 	s.Require().NoError(err)
@@ -111,18 +120,22 @@ func (s *EmbedSkipSuite) canonicalID() string {
 	return id
 }
 
-func (s *EmbedSkipSuite) storeEmbedding() {
+// storeEmbedding writes the vector the way the embed handler does, with the
+// freshness key its job carried.
+func (s *EmbedSkipSuite) storeEmbedding(job eventsv1.OpportunityEmbedV1) {
 	vec := make([]float32, 1024)
 	vec[0] = 1
-	s.Require().NoError(s.store.SetEmbedding(s.ctx, s.canonicalID(), vec))
+	s.Require().NoError(s.store.SetEmbedding(s.ctx, s.canonicalID(), vec, job.ContentHash))
 }
 
 // firstLive publishes the listing and stores its embedding, as the embed
 // handler would.
 func (s *EmbedSkipSuite) firstLive() {
 	s.observe("s1", "h1", "Build things.")
-	s.Require().Len(s.embeds.take(), 1, "a new listing is embedded")
-	s.storeEmbedding()
+	jobs := s.embeds.take()
+	s.Require().Len(jobs, 1, "a new listing is embedded")
+	s.Require().NotEmpty(jobs[0].ContentHash)
+	s.storeEmbedding(jobs[0])
 }
 
 func (s *EmbedSkipSuite) TestUnchangedObservationIsNotReEmbedded() {
@@ -141,6 +154,7 @@ func (s *EmbedSkipSuite) TestChangedContentIsReEmbedded() {
 	jobs := s.embeds.take()
 	s.Require().Len(jobs, 1)
 	s.Equal("Build better things.", jobs[0].Description)
+	s.storeEmbedding(jobs[0])
 	s.observe("s1", "h2", "Build better things.")
 	s.Empty(s.embeds.take(), "the changed content is embedded once")
 }
@@ -181,8 +195,9 @@ func (s *EmbedSkipSuite) TestNewSourceLineageIsEmbedded() {
 
 func (s *EmbedSkipSuite) TestObservationWithoutHashIsEmbedded() {
 	s.observe("s1", "", "Build things.")
-	s.Require().Len(s.embeds.take(), 1)
-	s.storeEmbedding()
+	jobs := s.embeds.take()
+	s.Require().Len(jobs, 1)
+	s.storeEmbedding(jobs[0])
 	s.observe("s1", "", "Build things.")
 	s.Len(s.embeds.take(), 1, "no content hash: change cannot be ruled out")
 }
@@ -201,4 +216,73 @@ func (s *EmbedSkipSuite) TestCommittedChangeWithFailedAckIsEmbedded() {
 	jobs := s.embeds.take()
 	s.Require().Len(jobs, 1, "the committed change is embedded despite the failed ack")
 	s.Equal("Build better things.", jobs[0].Description)
+}
+
+// The lineage hash commits with the catalog write, before the embed job is
+// published. If the publish fails, the next observation must still embed: the
+// listing's embedding is for the old content.
+func (s *EmbedSkipSuite) TestFailedPublishIsReEmbeddedOnNextObservation() {
+	s.firstLive()
+	s.embeds.fail = true
+	s.observe("s1", "h2", "Build better things.")
+	s.Empty(s.embeds.take(), "the publish failed")
+	s.embeds.fail = false
+	s.observe("s1", "h2", "Build better things.")
+	jobs := s.embeds.take()
+	s.Require().Len(jobs, 1, "the changed listing is still stale, so the recrawl embeds it")
+	s.Equal("Build better things.", jobs[0].Description)
+	s.storeEmbedding(jobs[0])
+	s.observe("s1", "h2", "Build better things.")
+	s.Empty(s.embeds.take(), "once the embed is stored the recrawl skips")
+}
+
+// An embed job that never ran (queue lost it, handler exhausted retries)
+// leaves the old embedding behind; the recrawl re-embeds until one lands.
+func (s *EmbedSkipSuite) TestUnstoredEmbedKeepsReEmbedding() {
+	s.firstLive()
+	s.observe("s1", "h2", "Build better things.")
+	s.Require().Len(s.embeds.take(), 1)
+	// handler never stored it
+	s.observe("s1", "h2", "Build better things.")
+	s.Len(s.embeds.take(), 1)
+}
+
+func (s *EmbedSkipSuite) TestFanOutFieldChangeIsReEmbedded() {
+	s.firstLive()
+	s.enqueueWith("s1", "h1", "Build things.", "job", "KE")
+	s.Require().NoError(s.proc.drain(s.ctx))
+	jobs := s.embeds.take()
+	s.Require().Len(jobs, 1, "country changed with the same content hash: fan-out must be redone")
+	s.storeEmbedding(jobs[0])
+	s.enqueueWith("s1", "h1", "Build things.", "job", "KE")
+	s.Require().NoError(s.proc.drain(s.ctx))
+	s.Empty(s.embeds.take())
+}
+
+// A row embedded before the freshness key existed has no key and is embedded
+// once, then skipped.
+func (s *EmbedSkipSuite) TestRowWithoutStoredKeyIsEmbeddedOnce() {
+	s.firstLive()
+	s.Require().NoError(s.product.Exec(`UPDATE opportunities SET embedded_content_hash=NULL`).Error)
+	s.observe("s1", "h1", "Build things.")
+	jobs := s.embeds.take()
+	s.Require().Len(jobs, 1)
+	s.storeEmbedding(jobs[0])
+	s.observe("s1", "h1", "Build things.")
+	s.Empty(s.embeds.take())
+}
+
+// A payload without a key (queued before the column existed) stores the
+// vector and leaves the stored key unchanged.
+func (s *EmbedSkipSuite) TestSetEmbeddingWithoutKeyKeepsStoredKey() {
+	s.firstLive()
+	var before string
+	s.Require().NoError(s.product.Raw(`SELECT embedded_content_hash FROM opportunities`).Scan(&before).Error)
+	s.Require().NotEmpty(before)
+	vec := make([]float32, 1024)
+	vec[1] = 1
+	s.Require().NoError(s.store.SetEmbedding(s.ctx, s.canonicalID(), vec, ""))
+	var after string
+	s.Require().NoError(s.product.Raw(`SELECT embedded_content_hash FROM opportunities`).Scan(&after).Error)
+	s.Equal(before, after)
 }

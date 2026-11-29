@@ -238,7 +238,12 @@ type Canonical struct {
 // callers should log and continue when this returns an error — a missing
 // vector degrades search to non-ANN paths rather than blocking ingest.
 // vec must match the column width (vector(1024)).
-func (s *Store) SetEmbedding(ctx context.Context, canonicalID string, vec []float32) error {
+//
+// contentHash is the FreshnessKey carried by the embed job; it is stored as
+// embedded_content_hash so a later observation of the same input is known to
+// be embedded already. Empty (an old payload, a backfill) leaves the stored
+// key unchanged, which at worst costs one extra re-embed.
+func (s *Store) SetEmbedding(ctx context.Context, canonicalID string, vec []float32, contentHash string) error {
 	if s == nil || s.db == nil {
 		return errors.New("jobqueue: database is not configured")
 	}
@@ -247,9 +252,10 @@ func (s *Store) SetEmbedding(ctx context.Context, canonicalID string, vec []floa
 	}
 	lit := vectorLiteral(vec)
 	return s.product()(ctx, false).WithContext(ctx).Exec(
-		`UPDATE opportunities SET embedding = ?::vector, updated_at = now()
+		`UPDATE opportunities SET embedding = ?::vector,
+		   embedded_content_hash = COALESCE(NULLIF(?, ''), embedded_content_hash), updated_at = now()
 		 WHERE canonical_id = ?`,
-		lit, canonicalID,
+		lit, contentHash, canonicalID,
 	).Error
 }
 
@@ -337,7 +343,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		if err != nil {
 			return err
 		}
-		embedCurrent = ePrior.current(contentHash)
+		embedCurrent = ePrior.current(FreshnessKey(c))
 		plan, override := planPeel(s.unpeeledMode(), prior, c.Description, c.HowToApply, contentHash)
 		description, rowAttrs := c.Description, attrs
 		if override {

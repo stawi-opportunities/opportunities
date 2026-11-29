@@ -61,7 +61,25 @@ Never invent apply URLs from the board homepage. Never emit title-empty URL stub
 
 ## Seeds
 
-`seeds/**/*.json` load in the crawler setup Job (`bootstrap` step) into `sources`, insert-only: a seed whose `(source_type, base_url)` already exists (deleted rows included) changes nothing, so operator edits survive every release. Change an existing source through the admin API, not its seed. `source_type` must be an engine (`api`, `schema_org`, `sitemap`, `generic_html`, `workday`, `smartrecruiters_api`). Optional `"recipe": "remoteok"` installs a stock recipe on a source that has never had a recipe.
+`seeds/**/*.json` load in the crawler setup Job (`bootstrap` step) into `sources`, insert-only: a seed whose `(source_type, base_url)` already exists (deleted rows included) changes nothing, so operator edits survive every release. `source_type` must be an engine (`api`, `schema_org`, `sitemap`, `generic_html`, `workday`, `smartrecruiters_api`). Optional `"recipe": "remoteok"` installs a stock recipe on a source that has never had a recipe. A seed error fails the setup Job.
+
+**Editing a seed never changes an existing source.** That includes a seed that sets `"status": "paused"` to stop a hostile board: it only stops sources inserted from now on. To pause, retune (kinds, priority, interval, name) or delete a source that already exists, use the admin API (the sources endpoints in `apps/api/cmd/sources_admin.go`; crawler `/admin/*` calls take `ADMIN_TOKEN`), then change the seed too so a fresh environment matches. Seeds are the starting state of a new environment, not desired state.
+
+### Setup steps
+
+The crawler setup Job registers two Frame steps: `migrate` (GORM schema) and `bootstrap` (Trustage workflow sync, then seeds). Matching's `bootstrap` step is its catalog data fixture (`catalogfix`) and notification templates.
+
+- Job args `["migrate"]` (legacy), `["setup"]` and an unset task list run every step.
+- **Naming steps skips the others.** `setup migrate` or `FRAME_SETUP_TASKS=migrate` runs only the schema step: no seeds, no Trustage workflow sync, no catalog fixture. Use it only for a schema-only run, and run a full `setup` afterwards (or when a release changes seeds, workflows or the fixture).
+
+### Re-crawl freshness (embed and fan-out)
+
+A re-observed listing is re-embedded, and so re-fanned-out to matching, only when its embedding may be stale. The embed job carries a freshness key (`jobqueue.FreshnessKey`: the content hash plus kind, country, amount_max and posted_at to the day) and `SetEmbedding` stores it in `opportunities.embedded_content_hash` only after the vector is written. The next observation skips the embed only if that stored key equals its own and the embedding exists and the listing is live. A lost publish, a crash or an embed that exhausted its retries therefore never leaves a changed listing stale: the key still differs and the next crawl embeds it again. The lineage `content_hash` (`opportunity_sources`) is unrelated to this decision.
+
+- Rows embedded before the column existed have no key and re-embed once on their next crawl.
+- `embed-backfill -stale` re-embeds active rows whose embedding is missing, whose key is NULL, or whose key's content-hash part differs from the newest active lineage hash. Right after the column is introduced that is the whole corpus; use it for repair. Default `embed-backfill` still fills only NULL embeddings, `-force` re-embeds everything.
+- The content hash alone covers externalID, title, company, location and description; the extra fields in the key are what make a change of kind, country, amount_max or posted_at (by day) re-embed and re-fan-out.
+- The embedding model is not stored per row: switching `EMBEDDING_MODEL` needs `embed-backfill -force`.
 
 ## Admin
 

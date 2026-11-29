@@ -15,6 +15,15 @@
 // llama-nemotron). Reuses extraction.EmbedInput so vectors match the
 // live worker handler.
 //
+// With -stale it also covers rows whose embedding is not known to match the
+// current content: embedded_content_hash is NULL (never embedded since the
+// freshness key existed) or its content-hash part differs from the newest
+// active lineage's content_hash (an embed job lost after a content change).
+// Those rows are re-embedded and stamped with the lineage's content hash; the
+// next recrawl re-embeds each once more under the full freshness key. Right
+// after the column's introduction every row is stale, so -stale re-embeds the
+// whole corpus; use it for repair, not routinely.
+//
 // Usage (point EMBEDDING_BASE_URL/DATABASE_URL at port-forwarded
 // services, or run in-cluster):
 //
@@ -57,6 +66,7 @@ func main() {
 	concurrency := flag.Int("concurrency", 12, "parallel embed requests (keep <= TEI max-concurrent-requests * replicas)")
 	batch := flag.Int("batch", 500, "rows fetched per round")
 	force := flag.Bool("force", false, "re-embed all active opportunities (model migration); default only NULL embeddings")
+	stale := flag.Bool("stale", false, "also re-embed rows whose embedded_content_hash is NULL or differs from the newest active lineage content hash")
 	stdio := flag.Bool("stdio", false, "stdio mode: read CSV (canonical_id,text) from stdin, "+
 		"write CSV (canonical_id,vector_literal) to stdout, no DB. Use when a direct DB "+
 		"connection is unavailable (drive DB I/O via `kubectl exec psql` COPY instead).")
@@ -107,15 +117,17 @@ func main() {
 		fatalf("ping db: %v", err)
 	}
 
-	countSQL := `SELECT count(*) FROM opportunities WHERE status='active' AND hidden=false`
+	countSQL := `SELECT count(*) FROM opportunities o WHERE status='active' AND hidden=false`
 	if !*force {
-		countSQL += ` AND embedding IS NULL`
+		countSQL += ` AND ` + pendingPredicate(*stale)
 	}
 	var total int
 	_ = db.QueryRowContext(ctx, countSQL).Scan(&total)
 	mode := "NULL embeddings only"
 	if *force {
 		mode = "FORCE re-embed all active"
+	} else if *stale {
+		mode = "NULL embeddings and stale embedded content hash"
 	}
 	fmt.Printf("embed-backfill: %d active opportunities (%s); concurrency=%d model=%s dims=%d\n",
 		total, mode, *concurrency, embedModel, embedDims)
@@ -145,7 +157,7 @@ func main() {
 	var afterID string
 
 	for ctx.Err() == nil {
-		rows, err := fetchBatch(ctx, db, *batch, *force, afterSeen, afterID)
+		rows, err := fetchBatch(ctx, db, *batch, *force, *stale, afterSeen, afterID)
 		if err != nil {
 			// Transient connectivity (e.g. a port-forward blip) shouldn't
 			// abort a multi-thousand-row run. Back off and retry — the work
@@ -172,7 +184,7 @@ func main() {
 			go func(r oppRow) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				if err := embedOne(ctx, db, ex, r, *force); err != nil {
+				if err := embedOne(ctx, db, ex, r, *force, *stale); err != nil {
 					atomic.AddInt64(&failed, 1)
 					if atomic.AddInt64(&sampled, 1) <= 5 {
 						fmt.Printf("  [err] %s: %v\n", r.canonicalID, err)
@@ -272,48 +284,43 @@ type oppRow struct {
 	firstSeenAt   time.Time
 }
 
-func fetchBatch(ctx context.Context, db *sql.DB, n int, force bool, afterSeen time.Time, afterID string) ([]oppRow, error) {
+// latestLineageHashSQL is the content hash the newest active lineage of the
+// opportunity last delivered.
+const latestLineageHashSQL = `(SELECT os.content_hash FROM opportunity_sources os
+	WHERE os.canonical_id = o.canonical_id AND os.active ORDER BY os.last_seen_at DESC LIMIT 1)`
+
+// pendingPredicate selects the rows a non-force run embeds. The embedded key
+// is "<content hash>.<fan-out digest>" (jobqueue.FreshnessKey); only its
+// content-hash part is comparable here.
+func pendingPredicate(stale bool) string {
+	if !stale {
+		return `o.embedding IS NULL`
+	}
+	return `(o.embedding IS NULL OR o.embedded_content_hash IS NULL OR
+		split_part(o.embedded_content_hash, '.', 1) IS DISTINCT FROM COALESCE(` + latestLineageHashSQL + `, split_part(o.embedded_content_hash, '.', 1)))`
+}
+
+func fetchBatch(ctx context.Context, db *sql.DB, n int, force, stale bool, afterSeen time.Time, afterID string) ([]oppRow, error) {
+	// Force and stale runs keyset-paginate: a row that keeps failing (or, in
+	// force mode, every row) would otherwise be fetched forever. A plain
+	// NULL-embedding run needs no cursor, since a written row leaves the set.
+	where := `o.status='active' AND o.hidden=false`
+	if !force {
+		where += ` AND ` + pendingPredicate(stale)
+	}
 	var (
 		rows *sql.Rows
 		err  error
 	)
-	if force {
-		// Keyset pagination so force mode can walk the whole active corpus.
-		if afterID == "" {
-			rows, err = db.QueryContext(ctx, `
-				SELECT canonical_id,
-				       COALESCE(title,''),
-				       COALESCE(issuing_entity,''),
-				       COALESCE(attributes->>'description',''),
-				       first_seen_at
-				FROM opportunities
-				WHERE status='active' AND hidden=false
-				ORDER BY first_seen_at DESC, canonical_id DESC
-				LIMIT $1`, n)
-		} else {
-			rows, err = db.QueryContext(ctx, `
-				SELECT canonical_id,
-				       COALESCE(title,''),
-				       COALESCE(issuing_entity,''),
-				       COALESCE(attributes->>'description',''),
-				       first_seen_at
-				FROM opportunities
-				WHERE status='active' AND hidden=false
-				  AND (first_seen_at, canonical_id) < ($2::timestamptz, $3::text)
-				ORDER BY first_seen_at DESC, canonical_id DESC
-				LIMIT $1`, n, afterSeen, afterID)
-		}
+	const cols = `SELECT o.canonical_id, COALESCE(o.title,''), COALESCE(o.issuing_entity,''),
+		COALESCE(o.attributes->>'description',''), o.first_seen_at FROM opportunities o`
+	if (force || stale) && afterID != "" {
+		rows, err = db.QueryContext(ctx, cols+` WHERE `+where+`
+			AND (o.first_seen_at, o.canonical_id) < ($2::timestamptz, $3::text)
+			ORDER BY o.first_seen_at DESC, o.canonical_id DESC LIMIT $1`, n, afterSeen, afterID)
 	} else {
-		rows, err = db.QueryContext(ctx, `
-			SELECT canonical_id,
-			       COALESCE(title,''),
-			       COALESCE(issuing_entity,''),
-			       COALESCE(attributes->>'description',''),
-			       first_seen_at
-			FROM opportunities
-			WHERE embedding IS NULL AND status='active' AND hidden=false
-			ORDER BY first_seen_at DESC, canonical_id DESC
-			LIMIT $1`, n)
+		rows, err = db.QueryContext(ctx, cols+` WHERE `+where+`
+			ORDER BY o.first_seen_at DESC, o.canonical_id DESC LIMIT $1`, n)
 	}
 	if err != nil {
 		return nil, err
@@ -330,7 +337,7 @@ func fetchBatch(ctx context.Context, db *sql.DB, n int, force bool, afterSeen ti
 	return out, rows.Err()
 }
 
-func embedOne(ctx context.Context, db *sql.DB, ex *extraction.Extractor, r oppRow, force bool) error {
+func embedOne(ctx context.Context, db *sql.DB, ex *extraction.Extractor, r oppRow, force, stale bool) error {
 	text := extraction.EmbedInput(r.title, r.issuingEntity, r.description)
 	vec, err := ex.Embed(ctx, text)
 	if err != nil {
@@ -352,10 +359,14 @@ func embedOne(ctx context.Context, db *sql.DB, ex *extraction.Extractor, r oppRo
 			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
 			}
 		}
-		if force {
+		if force || stale {
+			// Stamp the lineage's content hash so a -stale run stops selecting
+			// the row; without a lineage the stored value is left alone.
 			_, lastErr = db.ExecContext(ctx,
-				`UPDATE opportunities SET embedding = $1::vector, updated_at = now()
-				 WHERE canonical_id = $2`,
+				`UPDATE opportunities o SET embedding = $1::vector,
+				   embedded_content_hash = COALESCE(`+latestLineageHashSQL+`, o.embedded_content_hash),
+				   updated_at = now()
+				 WHERE o.canonical_id = $2`,
 				lit, r.canonicalID)
 		} else {
 			// Idempotent: WHERE embedding IS NULL makes a re-applied update a no-op.
