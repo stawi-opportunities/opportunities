@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockBackends } from '../support/mock';
+import { islandReady, mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
 import { OTHER_KINDS } from '../fixtures/data.mjs';
 
@@ -24,10 +24,11 @@ for (const t of TYPES) {
     await expect(page.getByRole('heading', { level: 1, name: t.heading })).toBeVisible();
     const row = page.getByRole('link', { name: new RegExp(item.title) });
     await expect(row).toHaveAttribute('href', `${t.path}${item.slug}/`);
-    expect(calls.some((c) => c.includes('/api/search?') && c.includes(`kind=${t.kind}`))).toBe(true);
+    void calls; // first page is server-rendered with ?kind=; no client request
     // Only this type is listed.
     await expect(page.getByTestId('job-row-title')).toHaveCount(1);
 
+    await islandReady(page, 'mount-job-list');
     await row.click();
     await expect(page).toHaveURL(new RegExp(`${t.path}${item.slug}/$`));
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(item.title);
@@ -37,11 +38,13 @@ for (const t of TYPES) {
   });
 }
 
-test('/jobs/ asks for jobs only', async ({ page }) => {
-  const calls = await mockBackends(page);
+test('/jobs/ lists jobs only', async ({ page }) => {
+  await mockBackends(page);
   await page.goto('/jobs/');
   await expect(page.getByTestId('job-row-title').first()).toBeVisible();
-  expect(calls.some((c) => c.includes('/api/search?') && c.includes('kind=job'))).toBe(true);
+  const hrefs = await page.locator('#mount-job-list li a').evaluateAll((as) => as.map((a) => a.getAttribute('href')!));
+  expect(hrefs.length).toBeGreaterThan(0);
+  expect(hrefs.every((h) => h.startsWith('/jobs/'))).toBe(true);
 });
 
 test('category pages for any slug load the category shell, not the index', async ({ request }) => {
@@ -59,8 +62,7 @@ test('curated category pages keep their own page (rules run before static files)
   expect(html).toMatch(/<link rel="?canonical"? href="?https:\/\/opportunities\.stawi\.org\/categories\/programming\/"?/);
 });
 
-test('the first list page uses the request preloaded in <head> (one request, no warning)', async ({ page, browserName }) => {
-  void browserName;
+test('the first list page needs no API request (server-rendered) and has no stray preload', async ({ page }) => {
   const warnings: string[] = [];
   page.on('console', (m) => {
     if (/preload/i.test(m.text())) warnings.push(m.text());
@@ -69,8 +71,6 @@ test('the first list page uses the request preloaded in <head> (one request, no 
   await page.goto('/jobs/');
   await expect(page.getByTestId('job-row-title').first()).toBeVisible();
   await page.waitForLoadState('networkidle');
-  expect(calls.filter((c) => c.startsWith('/opportunities/api/search?'))).toEqual([
-    '/opportunities/api/search?kind=job&sort=recent&limit=25',
-  ]);
+  expect(calls.filter((c) => c.startsWith('/opportunities/api/search?'))).toEqual([]);
   expect(warnings).toEqual([]);
 });

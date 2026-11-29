@@ -1,11 +1,12 @@
 import { readdirSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { mockBackends } from '../support/mock';
+import { islandReady, mockBackends } from '../support/mock';
 
 test.describe('list paging uses the API cursors as opaque tokens', () => {
   test('Next/Previous walk the pages; deep links survive reload; no offsets sent', async ({ page }) => {
     const calls = await mockBackends(page);
     await page.goto('/jobs/');
+    await islandReady(page, 'mount-job-list');
     const titles = page.getByTestId('job-row-title');
     await expect(titles).toHaveCount(2);
     const first = await titles.allTextContents();
@@ -23,6 +24,7 @@ test.describe('list paging uses the API cursors as opaque tokens', () => {
 
     // Deep link: reload lands on the same page.
     await page.reload();
+    await islandReady(page, 'mount-job-list');
     await expect(titles).toHaveText(second);
 
     await page.getByRole('button', { name: '← Previous' }).first().click();
@@ -63,7 +65,13 @@ test.describe('categories', () => {
     const calls = await mockBackends(page);
     await page.goto('/categories/education/?kind=scholarship');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Education Scholarships');
-    expect(calls.some((c) => c.startsWith('/opportunities/api/categories/education/opportunities?') && c.includes('kind=scholarship'))).toBe(true);
+    // Server-rendered with ?kind=: every row is a scholarship.
+    const hrefs = await page.locator('#mount-category-page a[href^="/"]').evaluateAll((as) =>
+      as.map((a) => a.getAttribute('href')!).filter((h) => /^\/(jobs|scholarships|tenders|deals|funding)\//.test(h))
+    );
+    expect(hrefs.length).toBeGreaterThan(0);
+    expect(hrefs.every((h) => h.startsWith('/scholarships/'))).toBe(true);
+    void calls;
   });
 
   test('every curated category page (content/categories) is served as itself', async ({ request }) => {

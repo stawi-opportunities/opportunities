@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import type { DehydratedState } from '@tanstack/react-query';
 import { QueryProvider } from './QueryProvider';
 import { AuthProvider } from './AuthProvider';
 import { ToastProvider } from './ToastProvider';
@@ -23,7 +24,13 @@ function ensureAnalyticsInitOnce() {
  * getAccessToken() without additional wiring. I18nProvider is innermost
  * so components everywhere can call useI18n() without extra wiring.
  */
-export function AppProviders({ children }: { children: ReactNode }) {
+export function AppProviders({
+  children,
+  initialState,
+}: {
+  children: ReactNode;
+  initialState?: DehydratedState;
+}) {
   // Run once on first mount. Inside an effect so SSR/static HTML
   // generation (Hugo + prerender paths) doesn't touch window.
   useEffect(() => {
@@ -33,7 +40,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <QueryProvider>
+        <QueryProvider initialState={initialState}>
           <ToastProvider>
             <I18nProvider>{children}</I18nProvider>
           </ToastProvider>

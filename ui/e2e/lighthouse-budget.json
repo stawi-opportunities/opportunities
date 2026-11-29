@@ -1,0 +1,17 @@
+{
+  "comment": "Lighthouse gate (mobile, simulated slow 4G, Lighthouse 12.8.2), median of 3 runs, against the built site served by wrangler pages dev with the fixture API. Times in ms. LCP is currently bounded by FCP (~2.3 s), which is set by the render-blocking Google Fonts CSS; tighten LCP to 2500 once the redesign self-hosts the fonts. Raise a budget only with a reason in the PR.",
+  "pages": {
+    "/jobs/": {
+      "performance": 0.85,
+      "largest-contentful-paint": 2800,
+      "cumulative-layout-shift": 0.05,
+      "total-blocking-time": 300
+    },
+    "/jobs/enterprise-project-manager-at-canonical-2deb8f55/": {
+      "performance": 0.85,
+      "largest-contentful-paint": 2800,
+      "cumulative-layout-shift": 0.05,
+      "total-blocking-time": 300
+    }
+  }
+}

@@ -4,20 +4,21 @@ import { useCandidateProfile } from '@/hooks/useCandidateProfile';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { SearchParams } from '@/types/search';
 import { SortPicker } from '@/components/ui/SortPicker';
+import { useIsland } from '@/ssr/island';
+
+export function shardLanguages(csv: string): string[] {
+  return csv
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
 
 export default function LocaleShard() {
-  const mount = useMemo(() => document.getElementById('mount-locale-shard'), []);
-  const country = (mount?.getAttribute('data-locale-country') ?? '').toUpperCase();
-  const langsCSV = mount?.getAttribute('data-locale-languages') ?? '';
+  const island = useIsland();
+  const country = (island.dataset.localeCountry ?? '').toUpperCase();
+  const langsCSV = island.dataset.localeLanguages ?? '';
 
-  const languages = useMemo(
-    () =>
-      langsCSV
-        .split(',')
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean),
-    [langsCSV]
-  );
+  const languages = useMemo(() => shardLanguages(langsCSV), [langsCSV]);
 
   useEffect(() => {
     if (!country) return;

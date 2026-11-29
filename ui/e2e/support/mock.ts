@@ -78,3 +78,8 @@ function cors() {
     'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
   };
 }
+
+/** Wait until the island in `#mountId` has mounted (main.tsx sets the flag). */
+export async function islandReady(page: Page, mountId: string): Promise<void> {
+  await page.locator(`#${mountId}[data-island-ready]`).waitFor({ state: 'attached' });
+}

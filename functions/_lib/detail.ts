@@ -29,6 +29,10 @@ import {
   type JobSnapshot,
 } from './job-page';
 import { sanitizeDescription } from './sanitize';
+import { buildId } from './build';
+
+export { buildId };
+import { JOB_LIST, serveIsland } from './lists';
 
 const HTML = 'text/html; charset=utf-8';
 const CACHE_OK = 'public, max-age=300, s-maxage=600, stale-while-revalidate=3600';
@@ -57,8 +61,8 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
   const url = new URL(request.url);
   const segs = ((ctx.params.path as string[] | undefined) ?? []).filter(Boolean);
 
-  // /<type>/ itself is the static list page.
-  if (segs.length === 0) return ctx.next();
+  // /<type>/ itself: the list page, first page server-rendered.
+  if (segs.length === 0) return serveIsland(ctx as never, JOB_LIST);
   if (segs.length !== 1) return notFound(ctx, url, pageKind);
   const slug = safeDecode(segs[0]!);
   if (slug.length > 300 || /[\s<>"]/.test(slug)) return notFound(ctx, url, pageKind);
@@ -206,7 +210,3 @@ function safeDecode(s: string): string {
 }
 
 
-/** Build identity of a shell page: its hashed app entry (changes every deploy that changes the app). */
-export function buildId(shellHtml: string): string {
-  return shellHtml.match(/\/app\/assets\/main-[A-Za-z0-9_-]+\.js/)?.[0] ?? 'none';
-}

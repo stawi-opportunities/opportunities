@@ -1,7 +1,9 @@
-import { StrictMode, type ComponentType, Suspense } from 'react';
+import { StrictMode, type ComponentType, Suspense, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppProviders } from '@/providers/AppProviders';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
+import { IslandProvider } from '@/ssr/island';
+import type { DehydratedState } from '@tanstack/react-query';
 
 // Every island is a [id ΓåÆ component] pair. Only the components whose mount
 // target exists on the page get rendered. Components are lazy-imported so
@@ -42,17 +44,52 @@ const islands: Island[] = [
   { id: 'mount-skip-to-content', component: () => import('@/components/common/SkipToContent') },
 ];
 
+/** Marks the mount once React has committed (server-rendered markup looks
+ *  the same before and after, so tests and tooling need a signal). */
+function MarkReady({ el }: { el: HTMLElement }) {
+  useEffect(() => {
+    el.setAttribute('data-island-ready', '');
+  }, [el]);
+  return null;
+}
+
+/** Query state a Pages Function rendered this island with, if any. */
+function serverState(id: string): DehydratedState | undefined {
+  const el = document.getElementById(`ssr-state-${id}`);
+  if (!el?.textContent) return undefined;
+  try {
+    const state = JSON.parse(el.textContent) as DehydratedState;
+    // The page may have come from the edge cache: count the data as fetched
+    // now, so the island does not refetch (and re-layout) on first paint.
+    const now = Date.now();
+    for (const q of state.queries) q.state.dataUpdatedAt = now;
+    return state;
+  } catch {
+    return undefined;
+  }
+}
+
 async function hydrate(island: Island, el: HTMLElement) {
   const mod = await island.component();
   const Component = mod.default;
+  const env = {
+    pathname: window.location.pathname,
+    search: window.location.search,
+    dataset: { ...el.dataset },
+  };
+  // Server-rendered islands: the first client render reuses the server's
+  // data, so it paints the same markup and nothing shifts.
   createRoot(el).render(
     <StrictMode>
-      <AppProviders>
-        <ErrorBoundary>
-          <Suspense fallback={null}>
-            <Component />
-          </Suspense>
-        </ErrorBoundary>
+      <AppProviders initialState={serverState(island.id)}>
+        <IslandProvider value={env}>
+          <ErrorBoundary>
+            <Suspense fallback={null}>
+              <Component />
+              <MarkReady el={el} />
+            </Suspense>
+          </ErrorBoundary>
+        </IslandProvider>
       </AppProviders>
     </StrictMode>
   );
