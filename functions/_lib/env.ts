@@ -5,7 +5,7 @@ export interface Env {
   JOBS_API_URL?: string;
   /** Canonical site origin, default https://opportunities.stawi.org. */
   SITE_URL?: string;
-  /** Tests only: API pages per sitemap chunk (default 20). */
+  /** Tests only: API pages per sitemap chunk (default 5). */
   SITEMAP_PAGES_PER_CHUNK?: string;
 }
 

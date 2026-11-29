@@ -4,7 +4,8 @@
 //
 // Chunks walk GET /api/search (newest first) with the API's opaque keyset
 // cursors; cursors are never parsed or computed. A chunk is a fixed number of
-// API pages (20 x 50 = 1000 URLs); chunk n starts where chunk n-1 ended, so
+// API pages (5 x 50 = 250 URLs: pages are walked one after another and each
+// costs ~2 s at the API today, so a chunk stays near 10 s); chunk n starts where chunk n-1 ended, so
 // the start cursor of each chunk is kept in the edge cache once seen. A request walks at most BUDGET pages (Workers subrequest
 // limit); a chunk whose start is not cached yet is reached from the nearest
 // cached earlier start, and if that takes more than the budget the request
@@ -24,7 +25,7 @@ const START_TTL = 6 * 60 * 60;
 /** API pages per chunk; SITEMAP_PAGES_PER_CHUNK lets tests use tiny chunks. */
 export function pagesPerChunk(env: Env): number {
   const n = Number(env.SITEMAP_PAGES_PER_CHUNK);
-  return Number.isInteger(n) && n > 0 ? n : 20;
+  return Number.isInteger(n) && n > 0 ? n : 5;
 }
 
 interface SearchPage {
