@@ -252,7 +252,7 @@ func processCVUpload(ctx context.Context, deps UploadDeps, in cvUploadInput) (*c
 		return nil, &processErr{Code: "document_too_large", Message: "cv document exceeds size limits", Err: err}
 	}
 	if err != nil {
-		return nil, &processErr{Code: "text_extraction_failed", Message: err.Error(), Err: err}
+		return nil, &processErr{Code: "text_extraction_failed", Message: "could not read text from the cv file", Err: err}
 	}
 	if strings.TrimSpace(text) == "" {
 		return nil, &processErr{Code: "empty_cv", Message: "extracted cv text is empty"}

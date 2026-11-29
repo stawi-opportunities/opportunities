@@ -7,18 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
-	"strconv"
 	"strings"
 	"unicode"
-
-	"github.com/ledongthuc/pdf"
 )
 
 // Limits on CV document parsing. A CV upload is at most a few MiB, but
 // both DOCX (zip) and PDF (Flate streams) are compressed containers whose
 // decoded size an attacker controls. Every limit below is enforced on the
 // decoded bytes actually read, never only on sizes the file declares.
+// PDF limits live in cv_pdf.go.
 const (
 	// MaxCVFileBytes caps the raw document handed to the extractors.
 	MaxCVFileBytes = 10 << 20
@@ -30,18 +27,9 @@ const (
 	maxDOCXEntries = 2000
 	// maxDOCXDocumentXMLBytes caps word/document.xml once decompressed.
 	maxDOCXDocumentXMLBytes = 16 << 20
-
-	// maxPDFPages caps the page count of a CV PDF.
-	maxPDFPages = 100
-	// maxPDFObjects caps the /Size an xref section declares; the PDF
-	// library allocates its xref table from it before reading anything.
-	maxPDFObjects = 1 << 20
-	// maxPDFPredictorColumns caps /Columns in DecodeParms; the PDF library
-	// allocates a row buffer of that size and fills it in one read.
-	maxPDFPredictorColumns = 1 << 16
-	// maxPDFStreamBytes caps the decoded content and ToUnicode streams of
-	// the whole document, summed.
-	maxPDFStreamBytes = 64 << 20
+	// maxDOCXDepth caps element nesting; the XML decoder keeps a frame per
+	// open element. Real documents nest a few dozen deep.
+	maxDOCXDepth = 256
 )
 
 // ErrCVDocumentTooLarge reports a CV whose raw or decoded size, entry
@@ -99,14 +87,21 @@ func ExtractTextFromDOCX(data []byte) (string, error) {
 	return finishCVText(text)
 }
 
+const (
+	wordprocessingML = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+	markupCompat     = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+)
+
 // docxText streams WordprocessingML and returns the text of its w:t runs,
-// with a space at each paragraph, tab and line break.
+// with a space at each paragraph, tab and line break. mc:Fallback subtrees
+// repeat their mc:Choice sibling and are skipped.
 func docxText(r io.Reader) (string, error) {
 	dec := xml.NewDecoder(r)
 	dec.Strict = false
 	dec.Entity = xml.HTMLEntity
 	var b strings.Builder
-	inText := false
+	// skipFrom is the depth of the mc:Fallback being skipped, 0 when none.
+	depth, skipFrom, inText := 0, 0, false
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
@@ -117,6 +112,16 @@ func docxText(r io.Reader) (string, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			depth++
+			if depth > maxDOCXDepth {
+				return "", fmt.Errorf("%w: docx nests deeper than %d elements", ErrCVDocumentTooLarge, maxDOCXDepth)
+			}
+			if skipFrom == 0 && t.Name.Space == markupCompat && t.Name.Local == "Fallback" {
+				skipFrom = depth
+			}
+			if skipFrom != 0 || t.Name.Space != wordprocessingML {
+				continue
+			}
 			switch t.Name.Local {
 			case "t":
 				inText = true
@@ -124,6 +129,13 @@ func docxText(r io.Reader) (string, error) {
 				b.WriteByte(' ')
 			}
 		case xml.EndElement:
+			if skipFrom == depth {
+				skipFrom = 0
+			}
+			depth--
+			if skipFrom != 0 || t.Name.Space != wordprocessingML {
+				continue
+			}
 			switch t.Name.Local {
 			case "t":
 				inText = false
@@ -133,165 +145,12 @@ func docxText(r io.Reader) (string, error) {
 		case xml.CharData:
 			if inText {
 				b.Write(t)
+				if b.Len() > MaxCVTextBytes {
+					return "", fmt.Errorf("%w: docx text exceeds %d bytes", ErrCVDocumentTooLarge, MaxCVTextBytes)
+				}
 			}
 		}
 	}
-}
-
-// ExtractTextFromPDF extracts plain text from PDF file bytes. Before any
-// text is decoded, every page content stream and font ToUnicode map is
-// decompressed into io.Discard under one shared byte budget, so a Flate
-// bomb is rejected without its output ever being held in memory.
-func ExtractTextFromPDF(data []byte) (text string, err error) {
-	if len(data) > MaxCVFileBytes {
-		return "", fmt.Errorf("%w: pdf is %d bytes", ErrCVDocumentTooLarge, len(data))
-	}
-	if err := pdfPreflight(data); err != nil {
-		return "", err
-	}
-	// The PDF library panics on malformed input (unknown filters, bad
-	// predictors, broken xref). A bad upload must fail, not crash the pod.
-	defer func() {
-		if r := recover(); r != nil {
-			text, err = "", fmt.Errorf("cv: malformed pdf: %v", r)
-		}
-	}()
-
-	reader, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return "", fmt.Errorf("cv: open pdf: %w", err)
-	}
-	pages := reader.NumPage()
-	if pages > maxPDFPages {
-		return "", fmt.Errorf("%w: pdf has %d pages", ErrCVDocumentTooLarge, pages)
-	}
-
-	budget := int64(maxPDFStreamBytes)
-	drainedFonts := make(map[string]struct{})
-	for i := 1; i <= pages; i++ {
-		p := reader.Page(i)
-		if p.V.IsNull() {
-			continue
-		}
-		if err := drainPDFStreams(p.V.Key("Contents"), &budget); err != nil {
-			return "", err
-		}
-		// Text extraction caches fonts by resource name, so each name's
-		// ToUnicode map is decoded once; drain it once too.
-		fonts := p.Resources().Key("Font")
-		for _, name := range fonts.Keys() {
-			if _, seen := drainedFonts[name]; seen {
-				continue
-			}
-			drainedFonts[name] = struct{}{}
-			if err := drainPDFStreams(fonts.Key(name).Key("ToUnicode"), &budget); err != nil {
-				return "", err
-			}
-		}
-	}
-
-	var b strings.Builder
-	fonts := make(map[string]*pdf.Font)
-	for i := 1; i <= pages; i++ {
-		p := reader.Page(i)
-		for _, name := range p.Fonts() {
-			if _, ok := fonts[name]; !ok {
-				f := p.Font(name)
-				fonts[name] = &f
-			}
-		}
-		pageText, err := p.GetPlainText(fonts)
-		if err != nil {
-			return "", fmt.Errorf("cv: read pdf text: %w", err)
-		}
-		b.WriteString(pageText)
-		if b.Len() > MaxCVTextBytes {
-			return "", fmt.Errorf("%w: pdf text exceeds %d bytes", ErrCVDocumentTooLarge, MaxCVTextBytes)
-		}
-	}
-	return b.String(), nil
-}
-
-// drainPDFStreams decodes v (a stream or an array of streams) into
-// io.Discard, charging the decoded bytes against budget.
-func drainPDFStreams(v pdf.Value, budget *int64) error {
-	switch v.Kind() {
-	case pdf.Array:
-		for i := 0; i < v.Len(); i++ {
-			if err := drainPDFStreams(v.Index(i), budget); err != nil {
-				return err
-			}
-		}
-		return nil
-	case pdf.Stream:
-		if err := checkPDFDecodeParms(v.Key("DecodeParms")); err != nil {
-			return err
-		}
-		rc := v.Reader()
-		defer func() { _ = rc.Close() }()
-		n, err := io.Copy(io.Discard, io.LimitReader(rc, *budget+1))
-		*budget -= n
-		if *budget < 0 {
-			return fmt.Errorf("%w: pdf streams exceed %d bytes decoded", ErrCVDocumentTooLarge, maxPDFStreamBytes)
-		}
-		if err != nil {
-			return fmt.Errorf("cv: decode pdf stream: %w", err)
-		}
-		return nil
-	default:
-		return nil
-	}
-}
-
-var (
-	pdfSizeRE    = regexp.MustCompile(`/Size\s+(\d+)`)
-	pdfColumnsRE = regexp.MustCompile(`/Columns\s+(\d+)(\s+\d+\s+R)?`)
-	// An indirect DecodeParms can point into a compressed object stream,
-	// where the raw-byte checks below cannot see its /Columns.
-	pdfIndirectParmsRE = regexp.MustCompile(`/DecodeParms\s*(\d+\s+\d+\s+R|\[[^\]]*\bR\b)`)
-)
-
-// pdfPreflight rejects PDFs whose dictionaries would make the PDF library
-// allocate from attacker-chosen sizes. Stream and trailer dictionaries are
-// never compressed, so their values are visible in the raw bytes.
-func pdfPreflight(data []byte) error {
-	for _, m := range pdfSizeRE.FindAllSubmatch(data, -1) {
-		if n, err := strconv.ParseInt(string(m[1]), 10, 64); err != nil || n > maxPDFObjects {
-			return fmt.Errorf("%w: pdf declares /Size %s", ErrCVDocumentTooLarge, m[1])
-		}
-	}
-	for _, m := range pdfColumnsRE.FindAllSubmatch(data, -1) {
-		if len(m[2]) > 0 {
-			return fmt.Errorf("%w: pdf uses an indirect /Columns", ErrCVDocumentTooLarge)
-		}
-		if n, err := strconv.ParseInt(string(m[1]), 10, 64); err != nil || n > maxPDFPredictorColumns {
-			return fmt.Errorf("%w: pdf declares /Columns %s", ErrCVDocumentTooLarge, m[1])
-		}
-	}
-	if pdfIndirectParmsRE.Match(data) {
-		return fmt.Errorf("%w: pdf uses an indirect /DecodeParms", ErrCVDocumentTooLarge)
-	}
-	return nil
-}
-
-// checkPDFDecodeParms bounds /Columns on a stream about to be decoded,
-// resolving indirect values through the library.
-func checkPDFDecodeParms(parms pdf.Value) error {
-	check := func(p pdf.Value) error {
-		if c := p.Key("Columns").Int64(); c < 0 || c > maxPDFPredictorColumns {
-			return fmt.Errorf("%w: pdf stream declares /Columns %d", ErrCVDocumentTooLarge, c)
-		}
-		return nil
-	}
-	if parms.Kind() == pdf.Array {
-		for i := 0; i < parms.Len(); i++ {
-			if err := check(parms.Index(i)); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return check(parms)
 }
 
 // finishCVText collapses whitespace and enforces the text cap.

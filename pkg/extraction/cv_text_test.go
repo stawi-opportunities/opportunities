@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -85,6 +86,23 @@ func TestExtractTextFromDOCX_ReadsRunsAndParagraphs(t *testing.T) {
 	require.Equal(t, "Jane Doe R&D Engineer Nairobi Go Kubernetes", text)
 }
 
+func TestExtractTextFromDOCX_SkipsFallbackAndForeignText(t *testing.T) {
+	doc := buildZip(t, zipPart{docxDocumentPart, []byte(
+		`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"` +
+			` xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"` +
+			` xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>` +
+			`<w:p><w:r><w:t>Summary</w:t></w:r></w:p>` +
+			`<mc:AlternateContent><mc:Choice Requires="wps"><w:p><w:r><w:t>Textbox</w:t></w:r></w:p></mc:Choice>` +
+			`<mc:Fallback><w:p><w:r><w:t>Textbox</w:t></w:r></w:p></mc:Fallback></mc:AlternateContent>` +
+			`<w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath><w:r><w:t>Skills</w:t></w:r></w:p>` +
+			`</w:body></w:document>`)})
+
+	text, err := ExtractTextFromDOCX(doc)
+
+	require.NoError(t, err)
+	require.Equal(t, "Summary Textbox Skills", text)
+}
+
 func TestExtractTextFromDOCX_RejectsBombs(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -108,6 +126,14 @@ func TestExtractTextFromDOCX_RejectsBombs(t *testing.T) {
 			},
 			tooBig:  true,
 			maxHeap: 4 * maxDOCXDocumentXMLBytes,
+		},
+		{
+			name: "elements nested a million deep",
+			build: func(t *testing.T) []byte {
+				return buildZip(t, zipPart{docxDocumentPart, []byte(strings.Repeat("<a>", 1<<20))})
+			},
+			tooBig:  true,
+			maxHeap: 64 << 20,
 		},
 		{
 			name: "too many zip entries",
@@ -283,59 +309,118 @@ func TestExtractTextFromPDF_ReadsText(t *testing.T) {
 	require.Contains(t, text, "Jane Doe Senior Engineer")
 }
 
-func TestExtractTextFromPDF_RejectsBombs(t *testing.T) {
+// streamOf deflates content repeated n times, never holding the expansion.
+func streamOf(t *testing.T, dictExtra string, head, repeat, tail string, n int) pdfObj {
+	t.Helper()
+	var buf bytes.Buffer
+	zw, err := zlib.NewWriterLevel(&buf, zlib.BestCompression)
+	require.NoError(t, err)
+	_, err = zw.Write([]byte(head))
+	require.NoError(t, err)
+	chunk := []byte(strings.Repeat(repeat, (64<<10)/len(repeat)+1))
+	for written := 0; written < n*len(repeat); written += len(chunk) {
+		_, err = zw.Write(chunk)
+		require.NoError(t, err)
+	}
+	_, err = zw.Write([]byte(tail))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return pdfObj(fmt.Sprintf("<< /Length %d /Filter /FlateDecode %s>>\nstream\n%s\nendstream", buf.Len(), dictExtra, buf.Bytes()))
+}
+
+// Every case is a document the PDF library mishandles in-process: it
+// allocates from attacker-chosen numbers, recurses without bound or loops
+// forever. Each must come back as an error in bounded time with the
+// calling process's heap untouched, because the parse runs in a child.
+func TestExtractTextFromPDF_RejectsHostileDocuments(t *testing.T) {
+	bt := func(t *testing.T) pdfObj { return flateStream(t, "", []byte("BT ET")) }
 	cases := []struct {
-		name    string
-		build   func(t *testing.T) []byte
-		tooBig  bool
-		maxHeap uint64
+		name   string
+		build  func(t *testing.T) []byte
+		tooBig bool // must be ErrCVDocumentTooLarge; otherwise any error
+		// harmless: the library survives it in a classic xref table; the
+		// result may be text or an error, but must stay bounded.
+		harmless bool
 	}{
 		{
-			name:    "content stream expands to 256 MiB",
-			build:   func(t *testing.T) []byte { return onePagePDF(flateBomb(t, 256<<20), 1) },
-			tooBig:  true,
-			maxHeap: 16 << 20,
+			name:   "content stream expands to 256 MiB",
+			build:  func(t *testing.T) []byte { return onePagePDF(flateBomb(t, 256<<20), 1) },
+			tooBig: true,
 		},
 		{
-			name: "text over the cap within the stream budget",
-			build: func(t *testing.T) []byte {
-				return onePagePDF(flateBomb(t, MaxCVTextBytes+(1<<20)), 1)
-			},
-			tooBig:  true,
-			maxHeap: 64 << 20,
+			name:   "text over the cap",
+			build:  func(t *testing.T) []byte { return onePagePDF(flateBomb(t, MaxCVTextBytes+(1<<20)), 1) },
+			tooBig: true,
 		},
 		{
-			name: "page count over the cap",
-			build: func(t *testing.T) []byte {
-				return onePagePDF(flateStream(t, "", []byte("BT ET")), maxPDFPages+1)
-			},
-			tooBig:  true,
-			maxHeap: 8 << 20,
+			name:   "page count over the cap",
+			build:  func(t *testing.T) []byte { return onePagePDF(bt(t), maxPDFPages+1) },
+			tooBig: true,
 		},
 		{
-			name: "xref /Size sized to exhaust memory",
+			name: "trailer /Size sized to exhaust memory",
 			build: func(t *testing.T) []byte {
-				doc := onePagePDF(flateStream(t, "", []byte("BT ET")), 1)
-				return bytes.Replace(doc, []byte("/Size 6 "), []byte("/Size 900000000 "), 1)
+				return bytes.Replace(onePagePDF(bt(t), 1), []byte("/Size 6 "), []byte("/Size 900000000 "), 1)
 			},
-			tooBig:  true,
-			maxHeap: 8 << 20,
+			harmless: true,
+		},
+		{
+			name: "hex-escaped /Size",
+			build: func(t *testing.T) []byte {
+				return bytes.Replace(onePagePDF(bt(t), 1), []byte("/Size 6 "), []byte("/Siz#65 900000000 "), 1)
+			},
+			harmless: true,
+		},
+		{
+			name: "xref subsection starting at two billion",
+			build: func(t *testing.T) []byte {
+				return bytes.Replace(onePagePDF(bt(t), 1), []byte("xref\n0 6\n"), []byte("xref\n2000000000 6\n"), 1)
+			},
+			tooBig: true,
 		},
 		{
 			name: "predictor /Columns sized to exhaust memory",
 			build: func(t *testing.T) []byte {
-				return onePagePDF(flateStream(t, "/DecodeParms << /Predictor 12 /Columns 4000000000 >> ", []byte("BT ET")), 1)
+				return onePagePDF(flateStream(t, "/DecodeParms << /Predictor 12 /Columns 4000000000 >> ", bytes.Repeat([]byte("BT ET "), 1000)), 1)
 			},
-			tooBig:  true,
-			maxHeap: 8 << 20,
 		},
 		{
-			name: "indirect /DecodeParms",
+			name: "array nested four million deep",
 			build: func(t *testing.T) []byte {
-				return onePagePDF(flateStream(t, "/DecodeParms 5 0 R ", []byte("BT ET")), 1)
+				return onePagePDF(streamOf(t, "", "BT ", "[", "] Tj ET", 4<<20), 1)
 			},
-			tooBig:  true,
-			maxHeap: 8 << 20,
+			tooBig: true,
+		},
+		{
+			name: "32 million operands before one operator",
+			build: func(t *testing.T) []byte {
+				return onePagePDF(streamOf(t, "", "BT ", "1 ", "Tj ET", 32<<20), 1)
+			},
+			tooBig: true,
+		},
+		{
+			name: "ToUnicode declares two billion bfchar entries",
+			build: func(t *testing.T) []byte {
+				return buildPDF([]pdfObj{
+					"<< /Type /Catalog /Pages 2 0 R >>",
+					"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+					"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+					flateStream(t, "", []byte("BT /F1 12 Tf (x) Tj ET")),
+					"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+					flateStream(t, "", []byte("begincmap 2000000000 beginbfchar endbfchar endcmap")),
+				}, "")
+			},
+			tooBig: true,
+		},
+		{
+			name: "page tree whose kid is itself",
+			build: func(t *testing.T) []byte {
+				return buildPDF([]pdfObj{
+					"<< /Type /Catalog /Pages 2 0 R >>",
+					"<< /Type /Pages /Kids [2 0 R] /Count 1 >>",
+				}, "")
+			},
+			tooBig: true,
 		},
 	}
 	for _, tc := range cases {
@@ -344,15 +429,47 @@ func TestExtractTextFromPDF_RejectsBombs(t *testing.T) {
 			require.LessOrEqual(t, len(doc), MaxCVFileBytes, "fixture must pass the upload size cap")
 
 			var err error
+			start := time.Now()
 			grew := heapGrowth(func() { _, err = ExtractTextFromPDF(doc) })
 
-			require.Error(t, err)
+			if !tc.harmless {
+				require.Error(t, err)
+			}
 			if tc.tooBig {
 				require.ErrorIs(t, err, ErrCVDocumentTooLarge)
 			}
-			require.Less(t, grew, tc.maxHeap, "extraction allocated %d bytes", grew)
+			require.Less(t, time.Since(start), pdfChildWallClock+5*time.Second)
+			// The parent holds the document and the capped output, nothing more.
+			require.Less(t, grew, uint64(len(doc))+MaxCVTextBytes+(8<<20), "parent allocated %d bytes", grew)
 		})
 	}
+}
+
+func TestPDFChildEnviron_InheritsNothing(t *testing.T) {
+	t.Setenv("INFERENCE_API_KEY", "must-not-leak")
+
+	env := pdfChildEnviron()
+
+	require.Equal(t, []string{pdfChildEnv + "=1", "GOMAXPROCS=1", "GOMEMLIMIT=" + pdfChildGoMemLimit}, env)
+}
+
+func TestExtractTextFromPDF_ConcurrentCallsAreBounded(t *testing.T) {
+	doc := onePagePDF(flateStream(t, "", []byte("BT /F1 12 Tf 72 712 Td (Jane Doe) Tj ET")), 1)
+	const callers = 8
+	errs := make(chan error, callers)
+	for range callers {
+		go func() {
+			text, err := ExtractTextFromPDF(doc)
+			if err == nil && !strings.Contains(text, "Jane Doe") {
+				err = fmt.Errorf("unexpected text %q", text)
+			}
+			errs <- err
+		}()
+	}
+	for range callers {
+		require.NoError(t, <-errs)
+	}
+	require.Empty(t, pdfChildSlots, "every child slot is released")
 }
 
 func TestExtractTextFromPDF_MalformedInputReturnsError(t *testing.T) {
