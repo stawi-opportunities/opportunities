@@ -261,6 +261,21 @@ func vectorLiteral(v []float32) string {
 	return string(b)
 }
 
+// staleDeadlineSQL is true in the catalog upsert when the new observation
+// carries no deadline and the stored one is a board's synthetic expiry: the
+// day of the stored observation plus 30 days (normalize.IsBoardDefaultDeadline).
+// The cleaning ingest no longer sends such a deadline, so keeping the old one
+// (COALESCE) would let it expire a live listing.
+const staleDeadlineSQL = `(EXCLUDED.deadline IS NULL AND opportunities.deadline IS NOT NULL
+	AND opportunities.deadline >= date_trunc('day', opportunities.last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '29 days 12 hours'
+	AND opportunities.deadline <  date_trunc('day', opportunities.last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '31 days 12 hours')`
+
+// staleRegionSQL is true when the stored region is a board's "no location"
+// placeholder (domain.PlaceholderCountryName) and the new observation has a
+// real country and no region of its own.
+const staleRegionSQL = `(EXCLUDED.region IS NULL AND EXCLUDED.country IS NOT NULL
+	AND lower(btrim(COALESCE(opportunities.region, ''))) IN ('andorra'))`
+
 // Complete resolves identity, merges the serving row and source lineage, and
 // acknowledges queue work. Single-DB mode uses one transaction. Dual-DB mode
 // (WithProductDB) commits product tables first, then acks the crawl queue —
@@ -329,17 +344,21 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 				ELSE COALESCE(NULLIF(EXCLUDED.how_to_apply,''), opportunities.how_to_apply)
 			END,
 			issuing_entity=COALESCE(EXCLUDED.issuing_entity,opportunities.issuing_entity),
-			country=COALESCE(EXCLUDED.country,opportunities.country), region=COALESCE(EXCLUDED.region,opportunities.region),
+			country=COALESCE(EXCLUDED.country,opportunities.country),
+			region=CASE WHEN `+staleRegionSQL+` THEN NULL ELSE COALESCE(EXCLUDED.region,opportunities.region) END,
 			city=COALESCE(EXCLUDED.city,opportunities.city), remote=EXCLUDED.remote,
 			apply_url=COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url),
 			posted_at=COALESCE(EXCLUDED.posted_at,opportunities.posted_at),
-			deadline=COALESCE(EXCLUDED.deadline,opportunities.deadline), currency=COALESCE(EXCLUDED.currency,opportunities.currency),
+			deadline=CASE WHEN `+staleDeadlineSQL+` THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END,
+			currency=COALESCE(EXCLUDED.currency,opportunities.currency),
 			amount_min=GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0)),
 			amount_max=GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0)),
 			employment_type=COALESCE(EXCLUDED.employment_type,opportunities.employment_type),
 			seniority=COALESCE(EXCLUDED.seniority,opportunities.seniority), geo_scope=COALESCE(EXCLUDED.geo_scope,opportunities.geo_scope),
 			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at), status='active',
-			attributes=opportunities.attributes || EXCLUDED.attributes, hidden=false, hidden_reason=NULL, updated_at=now()`,
+			attributes=(opportunities.attributes
+				- CASE WHEN `+staleDeadlineSQL+` THEN 'deadline' ELSE '' END
+				- CASE WHEN `+staleRegionSQL+` THEN 'region' ELSE '' END) || EXCLUDED.attributes, hidden=false, hidden_reason=NULL, updated_at=now()`,
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,

@@ -60,9 +60,10 @@ func TestExternalToVariant_CleansBoardPlaceholders(t *testing.T) {
 
 func TestExternalToVariant_KeepsRealDeadlinesAndCountries(t *testing.T) {
 	scraped := time.Date(2026, 11, 29, 13, 34, 0, 0, time.UTC)
+	posted := scraped.AddDate(0, 0, -5)
 	for _, days := range []int{7, 14, 28, 33, 60} {
 		d := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC).AddDate(0, 0, days)
-		ext := domain.ExternalOpportunity{Title: "Nurse", ApplyURL: "https://x.test/a", Deadline: &d,
+		ext := domain.ExternalOpportunity{Title: "Nurse", ApplyURL: "https://x.test/a", Deadline: &d, PostedAt: &posted,
 			AnchorLocation: &domain.Location{Country: "UG", Region: "Kampala"}}
 		v := ExternalToVariant(ext, "src", "KE", "html", "en", scraped)
 		if v.Deadline == "" {
@@ -83,20 +84,29 @@ func TestExternalToVariant_KeepsRealDeadlinesAndCountries(t *testing.T) {
 
 func TestIsBoardDefaultDeadline(t *testing.T) {
 	scraped := time.Date(2026, 11, 29, 13, 34, 0, 0, time.UTC)
+	tenDaysAgo := scraped.AddDate(0, 0, -10)
+	today := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
 	cases := []struct {
+		name     string
 		deadline time.Time
+		posted   *time.Time
 		want     bool
 	}{
-		{time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC), true},
-		{time.Date(2026, 12, 29, 23, 59, 0, 0, time.UTC), true},
-		{time.Date(2026, 12, 28, 21, 0, 0, 0, time.UTC), true}, // render in a UTC+3 timezone
-		{time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC), false},
-		{time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), false},
-		{time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), false},
+		{"crawl day + 30", time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC), &tenDaysAgo, true},
+		{"late in the day", time.Date(2026, 12, 29, 23, 59, 0, 0, time.UTC), &tenDaysAgo, true},
+		{"board a timezone behind", time.Date(2026, 12, 28, 21, 0, 0, 0, time.UTC), &tenDaysAgo, true},
+		{"board already on the next day", time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC), &tenDaysAgo, true},
+		{"two days early", time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC), &tenDaysAgo, false},
+		{"two days late", time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC), &tenDaysAgo, false},
+		{"two weeks out", time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), &tenDaysAgo, false},
+		// Posted on the crawl day, posted + 30 may be the employer's own
+		// deadline: kept until a later crawl shows it moving.
+		{"posted today", time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC), &today, false},
+		{"posting date unknown", time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC), nil, false},
 	}
 	for _, c := range cases {
-		if got := IsBoardDefaultDeadline(c.deadline, scraped); got != c.want {
-			t.Errorf("IsBoardDefaultDeadline(%s) = %v, want %v", c.deadline, got, c.want)
+		if got := IsBoardDefaultDeadline(c.deadline, c.posted, scraped); got != c.want {
+			t.Errorf("%s: IsBoardDefaultDeadline(%s) = %v, want %v", c.name, c.deadline, got, c.want)
 		}
 	}
 }

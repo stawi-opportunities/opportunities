@@ -374,7 +374,7 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	// Deadline is now *time.Time on ExternalOpportunity. JobVariant still
 	// carries a free-form string (RFC3339 if present, blank otherwise).
 	deadlineStr := ""
-	if ext.Deadline != nil && !ext.Deadline.IsZero() && !IsBoardDefaultDeadline(*ext.Deadline, scrapedAt) {
+	if ext.Deadline != nil && !ext.Deadline.IsZero() && !IsBoardDefaultDeadline(*ext.Deadline, ext.PostedAt, scrapedAt) {
 		deadlineStr = ext.Deadline.UTC().Format(time.RFC3339)
 	}
 
@@ -455,16 +455,25 @@ const boardDefaultDeadlineDays = 30
 
 // IsBoardDefaultDeadline reports whether deadline is a board's synthetic
 // expiry rather than one the employer set: it falls on the day the page was
-// crawled plus 30 days (allowing half a day for the board's timezone). Such
-// a date moves forward on every crawl and says nothing about when
-// applications close, so it is not stored.
-func IsBoardDefaultDeadline(deadline, scrapedAt time.Time) bool {
-	if scrapedAt.IsZero() {
+// crawled plus 30 days (half a day either side for the board's timezone and
+// queueing), for a listing posted before the crawl day. Such a date moves
+// forward on every crawl and says nothing about when applications close, so
+// it is not stored.
+//
+// A listing posted on the crawl day (or with no posting date) keeps it:
+// posted + 30 may be the employer's own deadline. If it is the board's, the
+// next day's crawl shows it moving, and the catalog upsert then clears the
+// stored one (jobqueue Complete).
+func IsBoardDefaultDeadline(deadline time.Time, postedAt *time.Time, scrapedAt time.Time) bool {
+	if scrapedAt.IsZero() || postedAt == nil {
 		return false
 	}
 	day := scrapedAt.UTC().Truncate(24 * time.Hour)
+	if !postedAt.UTC().Before(day) {
+		return false
+	}
 	lo := day.AddDate(0, 0, boardDefaultDeadlineDays-1).Add(12 * time.Hour)
-	hi := day.AddDate(0, 0, boardDefaultDeadlineDays+1)
+	hi := day.AddDate(0, 0, boardDefaultDeadlineDays+1).Add(12 * time.Hour)
 	d := deadline.UTC()
 	return !d.Before(lo) && d.Before(hi)
 }

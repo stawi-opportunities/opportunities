@@ -417,7 +417,7 @@ var categoryRules = []struct {
 	{CategoryCustomerSupport, []string{"customer support", "customer success", "customer service", "customer care", "customer experience", "help desk", "helpdesk", "call centre", "call center", "contact centre", "contact center", "support agent", "technical support"}},
 	{CategoryMarketing, []string{"marketing", "growth", "seo", "content", "social media", "brand", "communications", "digital marketing"}},
 	{CategorySales, []string{"sales", "account executive", "account manager", "business development", "revenue", "salesperson", "sales representative", "telesales"}},
-	{CategoryManagement, []string{"manager", "director", "vp", "vice president", "head of", "chief", "lead", "team lead", "supervisor"}},
+	{CategoryManagement, []string{"manager", "director", "vp", "vice president", "head of", "chief", "team lead", "tech lead", "lead engineer", "supervisor"}},
 }
 
 // DeriveCategory infers a JobCategory from role and industry text by whole

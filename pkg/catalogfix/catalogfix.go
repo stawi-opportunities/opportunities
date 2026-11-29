@@ -115,7 +115,20 @@ type placeholderRow struct {
 // A region or city that only repeats the placeholder's name is cleared.
 func fixPlaceholderCountries(db *gorm.DB) (int, error) {
 	codes := domain.PlaceholderCountryCodes()
-	changed := 0
+	names := make([]string, 0, len(codes))
+	for _, c := range codes {
+		names = append(names, strings.ToLower(domain.PlaceholderCountryName(c)))
+	}
+	// A row re-crawled before this fixture ran may already carry a real
+	// country with the placeholder still as its region.
+	res := db.Exec(`UPDATE opportunities
+		SET region = NULL, attributes = attributes - 'region', updated_at = now()
+		WHERE lower(btrim(region)) IN ? AND upper(coalesce(country, '')) NOT IN ?`, names, codes)
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	changed := int(res.RowsAffected)
+	dominant := map[string]*string{} // source_id → its listings' usual country
 	for {
 		var rows []placeholderRow
 		if err := db.Raw(`SELECT canonical_id, country, source_id, city, region FROM opportunities
@@ -129,16 +142,21 @@ func fixPlaceholderCountries(db *gorm.DB) (int, error) {
 			for _, r := range rows {
 				var country *string
 				if r.SourceID != nil {
-					var cc []string
-					if err := tx.Raw(`SELECT upper(country) FROM opportunities
-						WHERE source_id = ? AND country IS NOT NULL AND btrim(country) <> '' AND upper(country) NOT IN ?
-						GROUP BY upper(country) ORDER BY count(*) DESC, upper(country) LIMIT 1`,
-						*r.SourceID, codes).Scan(&cc).Error; err != nil {
-						return err
+					cached, seen := dominant[*r.SourceID]
+					if !seen {
+						var cc []string
+						if err := tx.Raw(`SELECT upper(country) FROM opportunities
+							WHERE source_id = ? AND country IS NOT NULL AND btrim(country) <> '' AND upper(country) NOT IN ?
+							GROUP BY upper(country) ORDER BY count(*) DESC, upper(country) LIMIT 1`,
+							*r.SourceID, codes).Scan(&cc).Error; err != nil {
+							return err
+						}
+						if len(cc) == 1 {
+							cached = &cc[0]
+						}
+						dominant[*r.SourceID] = cached
 					}
-					if len(cc) == 1 {
-						country = &cc[0]
-					}
+					country = cached
 				}
 				name := domain.PlaceholderCountryName(r.Country)
 				region, city := keepUnless(r.Region, name), keepUnless(r.City, name)
@@ -166,16 +184,39 @@ func fixPlaceholderCountries(db *gorm.DB) (int, error) {
 }
 
 // fixBoardDefaultDeadlines clears deadlines that are a board's expiry
-// default: the day of the last crawl plus 30 days (see
-// normalize.IsBoardDefaultDeadline; every crawl rewrites the deadline, so
-// the stored one dates from the last observation).
+// default: the day of the last crawl plus 30 days, on a listing posted
+// before that day (normalize.IsBoardDefaultDeadline; every crawl rewrites
+// the deadline, so the stored one dates from the last observation). It
+// works in keyset batches so no statement holds many row locks on the live
+// table.
 func fixBoardDefaultDeadlines(db *gorm.DB) (int, error) {
-	res := db.Exec(`UPDATE opportunities
-		SET deadline = NULL, attributes = attributes - 'deadline', updated_at = now()
-		WHERE deadline >= date_trunc('day', last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '29 days 12 hours'
-		  AND deadline <  date_trunc('day', last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '31 days'`)
-	return int(res.RowsAffected), res.Error
+	changed, after := 0, ""
+	for {
+		var ids []string
+		if err := db.Raw(`SELECT canonical_id FROM opportunities
+			WHERE canonical_id > ? AND `+boardDefaultDeadlineSQL+`
+			ORDER BY canonical_id LIMIT ?`, after, batchSize).Scan(&ids).Error; err != nil {
+			return changed, err
+		}
+		if len(ids) == 0 {
+			return changed, nil
+		}
+		after = ids[len(ids)-1]
+		res := db.Exec(`UPDATE opportunities
+			SET deadline = NULL, attributes = attributes - 'deadline', updated_at = now()
+			WHERE canonical_id IN ? AND `+boardDefaultDeadlineSQL, ids)
+		if res.Error != nil {
+			return changed, res.Error
+		}
+		changed += int(res.RowsAffected)
+	}
 }
+
+// boardDefaultDeadlineSQL matches a stored board-default deadline.
+const boardDefaultDeadlineSQL = `deadline IS NOT NULL
+	AND posted_at < date_trunc('day', last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+	AND deadline >= date_trunc('day', last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '29 days 12 hours'
+	AND deadline <  date_trunc('day', last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '31 days 12 hours'`
 
 type categoryRow struct {
 	CanonicalID string
@@ -185,25 +226,32 @@ type categoryRow struct {
 
 // fixCategories gives job rows without categories their derived functional
 // category, as ingest now does (domain.DeriveCategory).
+// A role with no functional match keeps no category (not "other"), so a
+// later, better classifier still finds it uncategorised.
 func fixCategories(db *gorm.DB) (int, error) {
-	changed := 0
+	changed, after := 0, ""
 	for {
 		var rows []categoryRow
 		if err := db.Raw(`SELECT canonical_id, title, attributes->>'industry' AS industry FROM opportunities
-			WHERE kind = 'job' AND attributes->'categories' IS NULL
-			ORDER BY canonical_id LIMIT ?`, batchSize).Scan(&rows).Error; err != nil {
+			WHERE canonical_id > ? AND kind = 'job' AND attributes->'categories' IS NULL
+			ORDER BY canonical_id LIMIT ?`, after, batchSize).Scan(&rows).Error; err != nil {
 			return changed, err
 		}
 		if len(rows) == 0 {
 			return changed, nil
 		}
+		after = rows[len(rows)-1].CanonicalID
 		err := db.Transaction(func(tx *gorm.DB) error {
 			for _, r := range rows {
 				industry := ""
 				if r.Industry != nil {
 					industry = *r.Industry
 				}
-				patch := map[string]any{"categories": []string{string(domain.DeriveCategory(r.Title, industry))}}
+				category := domain.DeriveCategory(r.Title, industry)
+				if category == domain.CategoryOther {
+					continue
+				}
+				patch := map[string]any{"categories": []string{string(category)}}
 				if err := updateRow(tx, r.CanonicalID, "", nil, patch, nil); err != nil {
 					return err
 				}

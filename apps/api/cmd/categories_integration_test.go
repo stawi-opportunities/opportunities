@@ -51,7 +51,6 @@ func TestCategories_ListedWithCountsAfterTheFixture(t *testing.T) {
 	require.Equal(t, []facetEntry{
 		{Key: "programming", Count: 2},
 		{Key: "data", Count: 1},
-		{Key: "other", Count: 1},
 		{Key: "sales", Count: 1},
 	}, list())
 

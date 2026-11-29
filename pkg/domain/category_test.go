@@ -27,6 +27,8 @@ func TestDeriveCategory(t *testing.T) {
 		{"Sales Manager", CategorySales},
 		{"Head of Finance", CategoryManagement},
 		{"Registered Nurse", CategoryOther},
+		{"Lead Generation Specialist", CategoryOther},
+		{"Team Lead, Operations", CategoryManagement},
 		// Substrings inside other words do not match.
 		{"Building Guide", CategoryOther},
 		{"Luxury Retail Assistant", CategoryOther},

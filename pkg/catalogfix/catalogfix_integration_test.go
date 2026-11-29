@@ -19,7 +19,7 @@ import (
 
 type row struct {
 	id, source, kind, title, issuer, country, region string
-	deadline                                         *time.Time
+	deadline, posted                                 *time.Time
 	attrs                                            map[string]any
 }
 
@@ -39,10 +39,10 @@ func seed(t *testing.T, ctx context.Context, db *sql.DB, lastSeen time.Time, row
 		require.NoError(t, err)
 		_, err = db.ExecContext(ctx, `INSERT INTO opportunities
 			(canonical_id, slug, kind, source_id, title, issuing_entity, country, region, apply_url,
-			 deadline, last_seen_at, first_seen_at, attributes)
+			 deadline, last_seen_at, first_seen_at, posted_at, attributes)
 			VALUES ($1::text, 'slug-'||$1::text, $2, NULLIF($3,''), $4, NULLIF($5,''), NULLIF($6,''), NULLIF($7,''),
-			 'https://x.test/'||$1::text, $8, $9, $9, $10::jsonb)`,
-			r.id, r.kind, r.source, r.title, r.issuer, r.country, r.region, r.deadline, lastSeen, string(raw))
+			 'https://x.test/'||$1::text, $8, $9::timestamptz, $9::timestamptz, COALESCE($11::timestamptz, $9::timestamptz - interval '10 days'), $10::jsonb)`,
+			r.id, r.kind, r.source, r.title, r.issuer, r.country, r.region, r.deadline, lastSeen, string(raw), r.posted)
 		require.NoError(t, err)
 	}
 }
@@ -87,6 +87,11 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 			attrs: map[string]any{"deadline": "2026-12-15T00:00:00Z"}},
 		{id: "bm-3", source: "bm-ke", kind: "job", title: "Data Analyst", issuer: "Acme", country: "KE", region: "Kenya"},
 		{id: "bm-4", source: "bm-ke", kind: "job", title: "Boiler Operator", issuer: "Acme", country: "UG"},
+		// Posted on the last crawl day: posted + 30 may be the employer's.
+		{id: "fresh", source: "other", kind: "job", title: "Driver", issuer: "Fleet", country: "NG", deadline: &synthetic, posted: &lastSeen},
+		// Re-crawled before the fixture: real country, placeholder region left.
+		{id: "stale", source: "bm-ke", kind: "job", title: "Cashier", issuer: "Shop", country: "KE", region: "Andorra",
+			attrs: map[string]any{"region": "Andorra"}},
 		// An Andorra row of a source with no other country is left unknown.
 		{id: "lone", source: "lone-src", kind: "job", title: "Teacher", issuer: "School", country: "AD", region: "Andorra"},
 		// Already clean, categorised, and a non-job: untouched.
@@ -118,6 +123,14 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 	require.Equal(t, []any{"sales"}, bm2.Attrs["categories"])
 	require.Equal(t, []any{"data"}, load(t, ctx, db, "bm-3").Attrs["categories"])
 
+	fresh := load(t, ctx, db, "fresh")
+	require.NotNil(t, fresh.Deadline, "posted on the crawl day: kept until a later crawl shows it moving")
+	stale := load(t, ctx, db, "stale")
+	require.Equal(t, "KE", stale.Country)
+	require.Empty(t, stale.Region)
+	require.NotContains(t, stale.Attrs, "region")
+	require.NotContains(t, load(t, ctx, db, "bm-4").Attrs, "categories", "no functional match: no category, not other")
+
 	lone := load(t, ctx, db, "lone")
 	require.Empty(t, lone.Country)
 	require.Empty(t, lone.Region)
@@ -130,9 +143,9 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 	require.NotContains(t, sch.Attrs, "categories", "only jobs use the job categories")
 
 	require.Equal(t, 2, rep.Titles)
-	require.Equal(t, 2, rep.Locations)
+	require.Equal(t, 3, rep.Locations)
 	require.Equal(t, 1, rep.Deadlines)
-	require.Equal(t, 5, rep.Categories)
+	require.Equal(t, 3, rep.Categories)
 
 	// Idempotent: a second run changes nothing.
 	again, err := catalogfix.Run(ctx, g)

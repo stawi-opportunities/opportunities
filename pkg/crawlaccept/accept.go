@@ -120,8 +120,12 @@ func Accept(in Input) Result {
 	}
 	// Jobs without extracted categories get the functional category the
 	// public /categories pages browse by (domain.JobCategory slugs).
+	// A role with no functional match gets none, not "other", so the key
+	// stays absent for a better classifier to fill.
 	if _, ok := attrs["categories"]; !ok && kind == "job" {
-		attrs["categories"] = []string{string(domain.DeriveCategory(variant.Title, opp.AttrString("industry")))}
+		if c := domain.DeriveCategory(variant.Title, opp.AttrString("industry")); c != domain.CategoryOther {
+			attrs["categories"] = []string{string(c)}
+		}
 	}
 	if variant.Region != "" {
 		attrs["region"] = variant.Region

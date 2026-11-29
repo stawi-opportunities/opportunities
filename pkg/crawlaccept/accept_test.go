@@ -113,6 +113,7 @@ func TestAccept_CleansBoardPlaceholders(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 29, 13, 0, 0, 0, time.UTC)
 	synthetic := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	posted := now.AddDate(0, 0, -10)
 	res := crawlaccept.Accept(crawlaccept.Input{
 		Opp: domain.ExternalOpportunity{
 			Kind:           "job",
@@ -122,6 +123,7 @@ func TestAccept_CleansBoardPlaceholders(t *testing.T) {
 			ApplyURL:       "https://www.brightermonday.co.ke/listings/junior-software-engineer-x1",
 			AnchorLocation: &domain.Location{Country: "AD", Region: "Andorra"},
 			Deadline:       &synthetic,
+			PostedAt:       &posted,
 		},
 		Source: testSource(),
 		Kinds:  jobRegistry(t),
@@ -153,4 +155,18 @@ func TestAccept_KeepsExtractedCategories(t *testing.T) {
 	})
 	require.Nil(t, res.Rejected)
 	require.Equal(t, []string{"Healthcare"}, res.Accepted.Attributes["categories"])
+
+	// No functional match: no category rather than "other", so a better
+	// classifier can still fill it later.
+	res = crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind: "job", Title: "Registered Nurse", IssuingEntity: "Acme Clinic",
+			Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+			ApplyURL:    "https://jobs.example.com/postings/rn-2",
+		},
+		Source: testSource(),
+		Kinds:  jobRegistry(t),
+	})
+	require.Nil(t, res.Rejected)
+	require.NotContains(t, res.Accepted.Attributes, "categories")
 }

@@ -58,7 +58,8 @@ func DisplayCase(s string) string {
 	for i, r := range runs {
 		w := s[r[0]:r[1]]
 		b.WriteString(s[prev:r[0]])
-		b.WriteString(recaseWord(w, i == 0 || startsClause(s[prev:r[0]])))
+		prefix := strings.HasPrefix(s[r[1]:], "-") // CO-ORDINATOR, NON-PROFIT
+		b.WriteString(recaseWord(w, i == 0 || startsClause(s[prev:r[0]]), prefix))
 		prev = r[1]
 	}
 	b.WriteString(s[prev:])
@@ -66,14 +67,20 @@ func DisplayCase(s string) string {
 }
 
 // recaseWord returns the display form of one all-letters word of a shouted
-// title. Words that are not all capitals are left alone.
-func recaseWord(w string, first bool) string {
+// title; hyphenPrefix is set when a hyphen follows it. Words that are not
+// all capitals are left alone.
+func recaseWord(w string, first, hyphenPrefix bool) string {
 	if !isAllUpper(w) {
 		return w
 	}
 	lower := strings.ToLower(w)
 	if _, ok := titleAcronyms[lower]; ok {
 		return w
+	}
+	// The first part of a hyphenated word is an ordinary word unless it
+	// is a known acronym: "Co-Ordinator", "Pre-Sales", "E-Commerce".
+	if hyphenPrefix {
+		return capitalise(lower)
 	}
 	n := runeCount(w)
 	if _, small := titleSmallWords[lower]; small {
@@ -155,8 +162,11 @@ func runeCount(s string) int {
 }
 
 // titleSmallWords stay lower case inside a title.
+// English, French and Portuguese, for Francophone and Lusophone boards.
 var titleSmallWords = setOf("a", "an", "and", "as", "at", "but", "by", "for", "from", "in",
-	"into", "nor", "of", "on", "or", "per", "the", "to", "via", "with", "vs")
+	"into", "nor", "of", "on", "or", "per", "the", "to", "via", "with", "vs",
+	"de", "du", "des", "d", "la", "le", "les", "l", "et", "en", "au", "aux", "pour", "sur",
+	"da", "do", "dos", "das", "e", "em", "na", "no", "para", "com")
 
 // titleShortWords are ordinary two- and three-letter words that are
 // recased; any other short capital word is kept as an acronym.
@@ -165,7 +175,7 @@ var titleShortWords = setOf("new", "all", "any", "our", "key", "top", "lab", "bu
 	"app", "fun", "big", "low", "old", "one", "two", "six", "ten", "end", "dry", "wet", "hot",
 	"sub", "pro", "box", "pay", "tax", "nut", "pet", "toy", "spa", "gym", "bar", "hub", "kid",
 	"mid", "own", "out", "off", "up", "go", "be", "we", "my", "is", "are", "not", "you", "can",
-	"get", "use", "led")
+	"get", "use", "led", "co", "non", "pre", "re", "ex", "rep", "vet", "sr", "jr", "mgr", "asst")
 
 // titleAcronyms keep their capitals in any title.
 var titleAcronyms = setOf(
@@ -174,7 +184,7 @@ var titleAcronyms = setOf(
 	"crm", "erp", "kyc", "aml", "hse", "she", "ehs", "csr", "fmcg", "sme", "smes", "hvac", "mep",
 	"usaid", "unicef", "unhcr", "undp", "unfpa", "unops", "unep", "who", "wfp", "ifrc", "icrc",
 	"kcse", "kcpe", "acca", "cpa", "cips", "cima", "cfa", "frm", "pmp", "iata", "icao", "fico",
-	"meal", "wash", "gbv", "sgbv", "ohs", "rn", "bsc", "msc", "mba", "phd", "dba", "ios", "api",
+	"gbv", "sgbv", "ohs", "rn", "bsc", "msc", "mba", "phd", "dba", "ios", "api",
 	"sre", "devops", "nhif", "nssf", "kra", "ura", "tra", "firs", "gra", "sars", "ii", "iii", "iv",
 	"vi", "vii", "viii", "ix", "xi", "xii",
 )
