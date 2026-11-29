@@ -12,9 +12,9 @@ import (
 )
 
 // RobotsHTTPChecker fetches /robots.txt over HTTP and answers Allowed
-// against a tiny subset of the robots.txt grammar — enough for the
-// User-agent / Disallow / Allow directives that 99% of job boards
-// expose. Crawl-delay, Sitemap, and other extensions are ignored.
+// against the User-agent / Disallow / Allow directives, with Google's '*'
+// and '$' pattern syntax, matched on path plus query. Crawl-delay,
+// Sitemap, and other extensions are ignored.
 //
 // Designed to be permissive on errors: a missing or malformed robots.txt
 // is treated as "allow all" so an operator-friendly source is not
@@ -69,12 +69,12 @@ func (r *RobotsHTTPChecker) Allowed(ctx context.Context, rawURL, userAgent strin
 		return true, nil
 	}
 	rules := parseRobots(string(body), userAgent)
-	return rules.allowed(target.Path), nil
+	return rules.allowed(robotsPath(target)), nil
 }
 
 // robotRules holds the disallow/allow patterns that apply to a single
-// User-agent group. Patterns are stored in their raw form; matching is
-// done by simple longest-prefix.
+// User-agent group. Patterns are stored in their raw form; the longest
+// matching pattern wins.
 type robotRules struct {
 	disallow []string
 	allow    []string
@@ -109,13 +109,55 @@ func robotsMatch(pattern, path string) (bool, int) {
 		// Empty Disallow == allow everything.
 		return false, 0
 	}
-	// Simple prefix match. Wildcard support (*) is intentionally omitted
-	// — adding it pulls in path-glob complexity and is rarely needed for
-	// job boards.
-	if strings.HasPrefix(path, pattern) {
-		return true, len(pattern)
+	// Google's grammar: '*' matches any run of characters and a trailing
+	// '$' anchors the end of the URL. Without either, a rule is a prefix.
+	// Boards lean on both (BrighterMonday "Disallow: /*page=*", ReliefWeb
+	// "Disallow: /*/rss.xml"), so a prefix-only matcher allowed URLs the
+	// site forbids.
+	anchored := strings.HasSuffix(pattern, "$")
+	body := strings.TrimSuffix(pattern, "$")
+	if !globMatch(body, path, anchored) {
+		return false, 0
 	}
-	return false, 0
+	return true, len(pattern)
+}
+
+// globMatch reports whether path starts with (or, when anchored, equals) a
+// robots pattern whose only metacharacter is '*'.
+func globMatch(pattern, path string, anchored bool) bool {
+	parts := strings.Split(pattern, "*")
+	if !strings.HasPrefix(path, parts[0]) {
+		return false
+	}
+	rest := path[len(parts[0]):]
+	if len(parts) == 1 {
+		return !anchored || rest == ""
+	}
+	for i, part := range parts[1:] {
+		last := i == len(parts)-2
+		if last && anchored {
+			return strings.HasSuffix(rest, part)
+		}
+		idx := strings.Index(rest, part)
+		if idx < 0 {
+			return false
+		}
+		rest = rest[idx+len(part):]
+	}
+	return true
+}
+
+// robotsPath is the part of a URL robots rules are matched against: the
+// path plus the query string, as crawlers request it.
+func robotsPath(u *url.URL) string {
+	p := u.EscapedPath()
+	if p == "" {
+		p = "/"
+	}
+	if u.RawQuery != "" {
+		p += "?" + u.RawQuery
+	}
+	return p
 }
 
 // parseRobots returns the robotRules that apply to userAgent. The
