@@ -388,3 +388,38 @@ func TestReconcileSource_ForceOverrideAndParkedDedupe(t *testing.T) {
 	h, _ := d.hidden(t, "c-0")
 	require.False(t, h)
 }
+
+// A forced reconcile bypasses only the breaker: listings still within the
+// grace period, or not missed by enough complete passes, stay visible.
+func TestReconcileSource_ForceKeepsGraceAndMissedPasses(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.enforce(jobqueue.ReconcilePolicy{Grace: 48 * time.Hour, MaxFraction: 0.3, MaxRows: 500})
+	for i := 0; i < 8; i++ { // gone for a month
+		d.ingest(t, "r0", fmt.Sprintf("old-%d", i), fmt.Sprintf("hk-%d", i), fmt.Sprintf("c-%d", i), time.Now().UTC().Add(-30*24*time.Hour))
+	}
+	for i := 8; i < 10; i++ { // missed only recently: inside the grace period
+		d.ingest(t, "r0", fmt.Sprintf("old-%d", i), fmt.Sprintf("hk-%d", i), fmt.Sprintf("c-%d", i), time.Now().UTC().Add(-time.Hour))
+	}
+	d.previousPass(t, time.Now().UTC().Add(-10*time.Minute))
+	started := time.Now().UTC()
+	d.ingest(t, "r1", "seen", "hk-0", "c-0", time.Now().UTC())
+	d.requestReconcile(t, "r1", started, 1, 1)
+
+	cmd, err := d.store.ClaimCatalogCommand(d.ctx, "w1", time.Minute)
+	require.NoError(t, err)
+	out, err := d.store.RunCatalogCommand(d.ctx, *cmd)
+	require.NoError(t, err)
+	require.Equal(t, jobqueue.CommandParked, out, "7 of 10 trips the breaker")
+
+	require.NoError(t, d.store.ForceReconcile(d.ctx, cmd.ID))
+	require.Equal(t, jobqueue.CommandApplied, d.runNextCommand(t))
+	for i := 1; i < 8; i++ {
+		h, _ := d.hidden(t, fmt.Sprintf("c-%d", i))
+		require.True(t, h, "c-%d: forced through the breaker", i)
+	}
+	for _, c := range []string{"c-0", "c-8", "c-9"} {
+		h, _ := d.hidden(t, c)
+		require.False(t, h, "%s: observed, or inside the grace period, even when forced", c)
+	}
+}

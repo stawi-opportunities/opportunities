@@ -367,6 +367,11 @@ func (s *Store) parkNote(prefix string, p ReconcilePolicy) string {
 // (this one and the previous ones, recorded as reconcile_source commands)
 // and be older than the grace period. Before enough complete passes exist,
 // nothing qualifies.
+//
+// Retention: processed catalog_commands are deleted after 30 days
+// (RetentionPolicy.DoneCommands), so a source whose complete passes are
+// further apart than that never has a previous pass on record and is never
+// reconciled.
 func (s *Store) reconcileThreshold(ctx context.Context, cmd CatalogCommand, p ReconcilePolicy) (time.Time, error) {
 	threshold := cmd.CutoffAt.Add(-p.Grace)
 	if p.MissedPasses <= 1 {
