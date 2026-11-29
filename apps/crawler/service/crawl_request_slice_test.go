@@ -1,0 +1,186 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pitabwire/frame/v2"
+	"github.com/pitabwire/frame/v2/frametests"
+	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/connectors"
+	"github.com/stawi-opportunities/opportunities/pkg/content"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/frametest"
+)
+
+// pagedIterator serves `pages` empty pages. It cannot tell whether a page was
+// the last one; exhaustibleIterator can (connectors.ExhaustibleIterator).
+type pagedIterator struct {
+	pages, served int
+}
+
+func (it *pagedIterator) Next(context.Context) bool {
+	if it.served >= it.pages {
+		return false
+	}
+	it.served++
+	return true
+}
+func (it *pagedIterator) Items() []domain.ExternalOpportunity { return nil }
+func (it *pagedIterator) RawPayload() []byte                  { return nil }
+func (it *pagedIterator) HTTPStatus() int                     { return 200 }
+func (it *pagedIterator) Err() error                          { return nil }
+func (it *pagedIterator) Cursor() json.RawMessage             { return nil }
+func (it *pagedIterator) Content() *content.Extracted         { return nil }
+func (it *pagedIterator) Checkpoint() *connectors.CheckpointState {
+	return &connectors.CheckpointState{Cursor: json.RawMessage(`{"page":0}`), PageIdx: it.served}
+}
+
+type exhaustibleIterator struct{ pagedIterator }
+
+func (it *exhaustibleIterator) Exhausted() bool { return it.served >= it.pages }
+
+type fakeConnector struct {
+	typ  domain.SourceType
+	iter func() connectors.CrawlIterator
+}
+
+func (c fakeConnector) Type() domain.SourceType { return c.typ }
+func (c fakeConnector) Crawl(context.Context, domain.Source) connectors.CrawlIterator {
+	return c.iter()
+}
+
+// recordingRuns is a CrawlRunStore that records how each slice ended.
+type recordingRuns struct {
+	mu        sync.Mutex
+	yields    int
+	completes int
+	fails     int
+}
+
+func (r *recordingRuns) StartRun(_ context.Context, sourceID string, _ time.Time, _ string, _ time.Duration) (*domain.CrawlRun, bool, error) {
+	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: time.Now().UTC()}
+	run.ID = "run-1"
+	return run, true, nil
+}
+func (r *recordingRuns) Claim(context.Context, string, string, time.Duration) (*domain.CrawlRun, bool, error) {
+	return nil, false, nil
+}
+func (r *recordingRuns) Progress(context.Context, string, json.RawMessage, int, string, time.Duration) error {
+	return nil
+}
+func (r *recordingRuns) Yield(context.Context, string, json.RawMessage, int, string, time.Duration, int, int, int) error {
+	r.mu.Lock()
+	r.yields++
+	r.mu.Unlock()
+	return nil
+}
+func (r *recordingRuns) Complete(context.Context, string, json.RawMessage, int, string, int, int, int) error {
+	r.mu.Lock()
+	r.completes++
+	r.mu.Unlock()
+	return nil
+}
+func (r *recordingRuns) Fail(context.Context, string, string, string, int, int, int) error {
+	r.mu.Lock()
+	r.fails++
+	r.mu.Unlock()
+	return nil
+}
+
+// F23: a slice whose budget runs out on the source's last page must complete
+// the run. Yielding re-enqueued a continuation that resumed at the final page
+// (pagination none: page 0) and fetched it again until the stuck ceiling.
+func TestCrawlRequest_SliceBudgetOnLastPageCompletesTheRun(t *testing.T) {
+	cases := []struct {
+		name           string
+		iter           func() connectors.CrawlIterator
+		maxPages       int
+		wantYield      int
+		wantComplete   int
+		wantContinuing int
+	}{
+		{
+			name:         "single page, budget spent on it: complete",
+			iter:         func() connectors.CrawlIterator { return &exhaustibleIterator{pagedIterator{pages: 1}} },
+			maxPages:     1,
+			wantComplete: 1,
+		},
+		{
+			// No IngestQueue wired reads as a backlogged ingest queue.
+			name:         "ingest backlogged after the last page: complete",
+			iter:         func() connectors.CrawlIterator { return &exhaustibleIterator{pagedIterator{pages: 1}} },
+			maxPages:     50,
+			wantComplete: 1,
+		},
+		{
+			name:           "ingest backlogged with pages left: yield and continue",
+			iter:           func() connectors.CrawlIterator { return &exhaustibleIterator{pagedIterator{pages: 3}} },
+			maxPages:       50,
+			wantYield:      1,
+			wantContinuing: 1,
+		},
+		{
+			name:           "budget spent with pages left: yield and continue",
+			iter:           func() connectors.CrawlIterator { return &exhaustibleIterator{pagedIterator{pages: 3}} },
+			maxPages:       1,
+			wantYield:      1,
+			wantContinuing: 1,
+		},
+		{
+			name:           "iterator that cannot tell: yield and continue (unchanged)",
+			iter:           func() connectors.CrawlIterator { return &pagedIterator{pages: 1} },
+			maxPages:       1,
+			wantYield:      1,
+			wantContinuing: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-slice-test"), frametests.WithNoopDriver())
+			defer svc.Stop(ctx)
+			continuations := &envCollector[eventsv1.CrawlRequestV1]{topic: eventsv1.TopicCrawlRequests}
+			svc.EventsManager().Add(continuations)
+			go func() { _ = svc.Run(ctx, "") }()
+			frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 2*time.Second)
+
+			src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+			src.ID = "src-1"
+			reg := connectors.NewRegistry()
+			reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: tc.iter})
+			runs := &recordingRuns{}
+			h := NewCrawlRequestHandler(CrawlRequestDeps{
+				Svc:           svc,
+				Sources:       &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+				Registry:      reg,
+				RunRepo:       runs,
+				SliceMaxPages: tc.maxPages,
+			})
+
+			body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+				RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+			}))
+			require.NoError(t, err)
+			raw := json.RawMessage(body)
+			require.NoError(t, h.Execute(ctx, &raw))
+
+			require.Equal(t, tc.wantComplete, runs.completes, "Complete calls")
+			require.Equal(t, tc.wantYield, runs.yields, "Yield calls")
+			require.Zero(t, runs.fails)
+			if tc.wantContinuing > 0 {
+				require.Eventually(t, func() bool { return continuations.Len() == tc.wantContinuing },
+					5*time.Second, 10*time.Millisecond, "continuation emitted")
+			} else {
+				time.Sleep(100 * time.Millisecond)
+				require.Zero(t, continuations.Len(), "a finished run must not enqueue a continuation")
+			}
+		})
+	}
+}

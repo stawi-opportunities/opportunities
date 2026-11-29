@@ -39,3 +39,19 @@ type CheckpointableIterator interface {
 type ResumableConnector interface {
 	CrawlResume(ctx context.Context, src domain.Source, cp *CheckpointState) CrawlIterator
 }
+
+// ExhaustibleIterator is the optional extension a CrawlIterator implements
+// to report, right after Next returned true, that the page it returned was
+// the last one. The crawl handler then completes the run when the slice
+// budget runs out on that page instead of yielding a continuation, which
+// would resume at the final page's checkpoint and fetch it again.
+type ExhaustibleIterator interface {
+	Exhausted() bool
+}
+
+// Exhausted reports whether it knows its last page has been returned.
+// Iterators that cannot tell report false (the run yields as before).
+func Exhausted(it CrawlIterator) bool {
+	e, ok := it.(ExhaustibleIterator)
+	return ok && e.Exhausted()
+}

@@ -460,7 +460,8 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 
 	// advance records one processed page: persist the run's cursor + renew the
 	// lease (so the watchdog never reclaims a live slice), then report whether
-	// the slice budget (K pages OR T seconds) is exhausted. Called once per
+	// the slice must yield: the budget (K pages OR T seconds) is spent and the
+	// iterator has pages left. Called once per
 	// page on both the frontier and the direct-extract paths.
 	advance := func() bool {
 		if cpi, ok := iter.(connectors.CheckpointableIterator); ok {
@@ -474,7 +475,11 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 			}
 		}
 		pagesSlice++
-		return run != nil && (pagesSlice >= sliceMaxPages || time.Now().After(sliceDeadline))
+		// The last page needs no continuation: the run completes below.
+		if run == nil || connectors.Exhausted(iter) {
+			return false
+		}
+		return pagesSlice >= sliceMaxPages || time.Now().After(sliceDeadline)
 	}
 
 pages:
@@ -583,7 +588,7 @@ pages:
 			bounded = true
 			break
 		}
-		if h.ingestBacklogged(ctx) {
+		if !connectors.Exhausted(iter) && h.ingestBacklogged(ctx) {
 			bounded = true
 			break
 		}

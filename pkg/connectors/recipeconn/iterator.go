@@ -26,8 +26,9 @@ type ConnectorIterator struct {
 }
 
 var (
-	_ connectors.CrawlIterator         = (*ConnectorIterator)(nil)
+	_ connectors.CrawlIterator          = (*ConnectorIterator)(nil)
 	_ connectors.CheckpointableIterator = (*ConnectorIterator)(nil)
+	_ connectors.ExhaustibleIterator    = (*ConnectorIterator)(nil)
 )
 
 // NewConnectorIterator binds exec to src, starting from the beginning.
@@ -78,6 +79,11 @@ func (it *ConnectorIterator) Next(ctx context.Context) bool {
 	}
 	return true
 }
+
+// Exhausted reports that the page the last Next returned was the final one
+// (the executor said done), so no continuation is needed. Its checkpoint
+// still points at that page, which a continuation would fetch again.
+func (it *ConnectorIterator) Exhausted() bool { return it.done && it.err == nil }
 
 func (it *ConnectorIterator) Items() []domain.ExternalOpportunity { return it.items }
 func (it *ConnectorIterator) RawPayload() []byte                  { return it.raw }

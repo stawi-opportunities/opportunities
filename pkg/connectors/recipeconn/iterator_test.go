@@ -102,3 +102,50 @@ func TestConnectorIterator_SatisfiesCrawlIterator(t *testing.T) {
 	assert.Equal(t, "A", all[0].Title)
 	assert.Nil(t, it.Content())
 }
+
+// F23: the crawl handler completes a run when the slice budget runs out on
+// the last page only if the iterator reports that page as the last one.
+func TestConnectorIterator_ReportsTheLastPage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if req.URL.Query().Get("page") == "3" {
+			_, _ = w.Write([]byte(`{"jobs":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"jobs":[{"title":"A","description":"A description comfortably over the fifty character minimum gate now.","company":"X","apply":"https://x.io/a","country":"KE"}]}`))
+	}))
+	defer srv.Close()
+	rec := func(p string) recipe.FieldExtractor {
+		return recipe.FieldExtractor{From: []string{"record"}, JSONPath: p}
+	}
+	detail := recipe.DetailRule{RecordSource: "record", Title: rec("$.title"), Description: rec("$.description"), IssuingEntity: rec("$.company"), ApplyURL: rec("$.apply"), AnchorCountry: rec("$.country")}
+	src := domain.Source{Type: "schema_org", BaseURL: srv.URL, Country: "NG"}
+	src.ID = "s1"
+	src.Kinds = []string{"job"}
+
+	cases := []struct {
+		name       string
+		pagination recipe.Pagination
+		// wantExhausted[i] is Exhausted() after the (i+1)th successful Next.
+		wantExhausted []bool
+	}{
+		{name: "pagination none: the only page is the last", pagination: recipe.Pagination{Mode: "none"}, wantExhausted: []bool{true}},
+		{name: "page_param: last page before the empty one", pagination: recipe.Pagination{Mode: "page_param", Param: "page", MaxPages: 10}, wantExhausted: []bool{false, false, true}},
+		{name: "page_param: max_pages caps the crawl", pagination: recipe.Pagination{Mode: "page_param", Param: "page", MaxPages: 2}, wantExhausted: []bool{false, true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &recipe.Recipe{Acquisition: "api", Kind: recipe.KindRule{Mode: "source_default"},
+				List:   recipe.ListRule{Mode: "api", Endpoint: "/api/jobs", ItemsPath: "$.jobs", Pagination: tc.pagination},
+				Detail: detail}
+			it := NewConnectorIterator(recipe.NewExecutor(r, httptestFetcher{c: srv.Client()}), src)
+			require.False(t, connectors.Exhausted(it), "nothing fetched yet")
+			var got []bool
+			for it.Next(context.Background()) {
+				got = append(got, connectors.Exhausted(it))
+			}
+			require.NoError(t, it.Err())
+			assert.Equal(t, tc.wantExhausted, got)
+		})
+	}
+}
