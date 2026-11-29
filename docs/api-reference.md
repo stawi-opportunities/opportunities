@@ -14,20 +14,36 @@ After strip_prefix, handlers are relative to the service root:
 
 | Surface | Purpose |
 |---------|---------|
-| `GET /api/search` | Opportunity search (BM25 via `lakebase_text` on Neon) |
+| `GET /api/search` | Opportunity search (`search_tsv` GIN index; BM25 via `lakebase_text` when installed, else `ts_rank`) |
 | `GET /api/opportunities/{slug}` | Opportunity detail by slug (**canonical**) |
 | `GET /api/opportunities/{slug}/related` | Similar / related listings (same kind + title tokens; excludes self) |
 | `GET /api/opportunities/top` | Top listings |
 | `GET /api/opportunities/latest` | Latest listings |
 | `GET /api/jobs/{slug}` | **Legacy alias** of detail (compat during cutover) |
-| `GET /healthz` | Liveness |
+| `GET /livez` | Liveness: no dependency checks (Frame) |
+| `GET /readyz` | Readiness: database ping, cached 5 s (Frame) |
+| `GET /healthz` | Frame's deprecated alias of `/readyz` |
 
 Every opportunity returned by discovery includes a non-empty `apply_url` when
 present in the serving row.
 
-`SEARCH_BACKEND=lakebase_text` (default). Ranking uses `lakebase_bm25` when
-the extension is present; otherwise `ts_rank` on the same `search_tsv` column
-(tests / local Postgres). `pg_search` is retired.
+`SEARCH_BACKEND=tsvector` (default; `lakebase_text` is its old name) matches
+`q` with `search_tsv @@ websearch_to_tsquery` on the GIN index. Ranking uses
+`lakebase_bm25` when the extension is present; otherwise `ts_rank`.
+`SEARCH_BACKEND=plain` matches with ILIKE, a sequential scan of the live rows,
+and is only an escape hatch. `pg_search` is retired.
+
+List rows (search, feed, categories, top, latest, related) carry a plain-text
+`snippet`, never the description; the detail endpoint returns the full body.
+A search's match count and the facets of a kind are cached for
+`AGGREGATE_CACHE_TTL` (default 60s; 0 disables).
+
+Anonymous reads send `Cache-Control: public, max-age=…, s-maxage=…,
+stale-while-revalidate=…` so Cloudflare can serve repeats; a request carrying
+`Authorization` or a cookie gets `private, no-store`, and a 5xx or 429
+`no-store`. The feed without `?country=` picks its local tier from
+`CF-IPCountry`, so that response gets no `s-maxage` (Cloudflare ignores
+`Vary`); clients that want it edge-cached pass `country` explicitly.
 
 ## Candidate surface (`apps/matching`)
 

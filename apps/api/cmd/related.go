@@ -33,11 +33,11 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 			return
 		}
 
-		// Full-text search on the distinctive title tokens, any of them
-		// (websearch OR): requiring every token only ever matched the
-		// listing itself. Same kind and country as the source listing;
-		// recent listings of that kind and country fill a short result.
-		q := relatedQueryFromTitle(src.Title, src.IssuingEntity)
+		// Text search on the distinctive title tokens, any of them (OR):
+		// requiring every token only ever matched the listing itself. Same
+		// kind and country as the source listing; recent listings of that
+		// kind and country fill a short result.
+		terms := relatedTerms(src.Title, src.IssuingEntity)
 		filter := []map[string]any{}
 		if k := strings.TrimSpace(src.Kind); k != "" {
 			filter = append(filter, map[string]any{"equals": map[string]any{"kind": k}})
@@ -52,12 +52,15 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 			fetchLimit = 24
 		}
 		var hits, fill []job
-		if q != "" {
-			rows, _, _, sErr := jm.Search(req.Context(), strings.Join(strings.Fields(q), " or "), filter, "relevance", fetchLimit, 0, nil)
+		if len(terms) > 0 {
+			// One page, no total and no facets: related listings show neither.
+			page, sErr := jm.SearchPage(req.Context(), searchRequest{
+				AnyTerms: terms, Filter: filter, Sort: "relevance", Limit: fetchLimit,
+			})
 			if sErr != nil {
 				util.Log(req.Context()).WithError(sErr).Warn("related: text search failed; using recent listings")
 			}
-			hits = rows
+			hits = page.Hits
 		}
 		if len(hits) <= limit {
 			rows, sErr := jm.SearchFiltered(req.Context(), filter, fetchLimit, "posted_at")
@@ -106,7 +109,6 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 		pick(true)
 		pick(false)
 
-		w.Header().Set("Cache-Control", "public, max-age=60")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"source_slug": src.Slug,
@@ -116,8 +118,9 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 	}
 }
 
-// relatedQueryFromTitle builds a short search query from role-like tokens.
-func relatedQueryFromTitle(title, entity string) string {
+// relatedTerms picks up to five distinctive title tokens to match related
+// listings on, or the issuing entity when the title has none.
+func relatedTerms(title, entity string) []string {
 	stop := map[string]struct{}{
 		"a": {}, "an": {}, "the": {}, "and": {}, "or": {}, "of": {}, "to": {},
 		"for": {}, "in": {}, "on": {}, "at": {}, "with": {}, "remote": {},
@@ -140,8 +143,11 @@ func relatedQueryFromTitle(title, entity string) string {
 			break
 		}
 	}
-	if len(tokens) == 0 && entity != "" {
-		return entity
+	if len(tokens) == 0 {
+		if entity = strings.TrimSpace(entity); entity != "" {
+			// The entity is one phrase: all of its words must match.
+			return []string{entity}
+		}
 	}
-	return strings.Join(tokens, " ")
+	return tokens
 }

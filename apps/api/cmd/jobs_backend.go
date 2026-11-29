@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pitabwire/util"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 )
 
@@ -135,11 +137,37 @@ type JobsBackend interface {
 // the ro pool when one is configured.
 type jobsPostgres struct {
 	pool          func(ctx context.Context, readOnly bool) *gorm.DB
-	searchBackend string // lakebase_text | plain
+	searchBackend string // searchBackendTSVector | searchBackendPlain
+
+	// aggs caches counts and facets; nil reads them fresh every time.
+	aggs *aggregateCache
+
+	// bm25 caches whether the lakebase_text BM25 ranking is installed, so a
+	// text search does not spend a catalog query finding out.
+	bm25Mu      sync.Mutex
+	bm25OK      bool
+	bm25Checked time.Time
 }
 
+// Search backends (SEARCH_BACKEND).
+const (
+	// searchBackendTSVector matches q against the search_tsv GIN index and
+	// ranks by lakebase_text BM25 when installed, else ts_rank. Default.
+	searchBackendTSVector = "tsvector"
+	// searchBackendPlain matches q with ILIKE substrings: a sequential scan
+	// of the live rows. Kept only as an operator escape hatch.
+	searchBackendPlain = "plain"
+)
+
+// facetParallelism bounds the facet GROUP BY queries one request runs at
+// once, so a cold facet read holds at most this many pool connections.
+const facetParallelism = 3
+
+// bm25ProbeTTL is how long the lakebase_text availability answer is reused.
+const bm25ProbeTTL = 5 * time.Minute
+
 func newJobsPostgres(pool func(ctx context.Context, readOnly bool) *gorm.DB) *jobsPostgres {
-	return &jobsPostgres{pool: pool, searchBackend: "lakebase_text"}
+	return &jobsPostgres{pool: pool, searchBackend: searchBackendTSVector}
 }
 
 func (p *jobsPostgres) withSearchBackend(backend string) *jobsPostgres {
@@ -148,13 +176,23 @@ func (p *jobsPostgres) withSearchBackend(backend string) *jobsPostgres {
 	}
 	switch strings.ToLower(strings.TrimSpace(backend)) {
 	case "plain", "none", "off":
-		p.searchBackend = "plain"
+		util.Log(context.Background()).Warn("SEARCH_BACKEND=plain: text queries scan every live row; prefer tsvector")
+		p.searchBackend = searchBackendPlain
 	case "pg_search", "paradedb":
-		// Deprecated: map to lakebase_text path (search_tsv). Never use @@@.
-		util.Log(context.Background()).Warn("SEARCH_BACKEND=pg_search is retired; using lakebase_text")
-		p.searchBackend = "lakebase_text"
+		// Deprecated: map to the search_tsv path. Never use @@@.
+		util.Log(context.Background()).Warn("SEARCH_BACKEND=pg_search is retired; using tsvector")
+		p.searchBackend = searchBackendTSVector
 	default:
-		p.searchBackend = "lakebase_text"
+		// "", "tsvector", "lakebase_text" (its old name) and anything else.
+		p.searchBackend = searchBackendTSVector
+	}
+	return p
+}
+
+// withAggregateCache caches counts and facets for ttl (0 disables).
+func (p *jobsPostgres) withAggregateCache(c *aggregateCache) *jobsPostgres {
+	if p != nil {
+		p.aggs = c
 	}
 	return p
 }
@@ -340,11 +378,24 @@ func (p *jobsPostgres) Count(ctx context.Context, filter []map[string]any) (int,
 	}
 	where, args := postgresWhere(filter)
 	q := `SELECT count(*) FROM opportunities WHERE ` + activePred() + where
-	var n int
-	if err := db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
-		return 0, fmt.Errorf("postgres: count: %w", err)
+	return p.cachedCount(ctx, "count", nil, filter, func(ctx context.Context) (int, error) {
+		var n int
+		if err := db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+			return 0, fmt.Errorf("postgres: count: %w", err)
+		}
+		return n, nil
+	})
+}
+
+// cachedCount runs load through the aggregate cache when one is wired. mode
+// separates queries whose SQL differs for the same text and filter.
+func (p *jobsPostgres) cachedCount(ctx context.Context, mode string, terms []string, filter []map[string]any,
+	load func(context.Context) (int, error)) (int, error) {
+	if p.aggs == nil {
+		return load(ctx)
 	}
-	return n, nil
+	key := countCacheKey(p.searchBackend+"/"+mode, strings.Join(terms, "\x1d"), filter)
+	return cachedAggregate(ctx, p.aggs, p.aggs.counts, key, load)
 }
 
 // CountCompanies returns the number of distinct employers with a live
@@ -440,8 +491,20 @@ func (p *jobsPostgres) Facets(ctx context.Context) (map[string]map[string]int, e
 
 // FacetsFor returns the term aggregations of one kind's live listings (all
 // kinds when kind is empty), one GROUP BY per family, plus the category
-// facet from attributes.categories.
+// facet from attributes.categories. The GROUP BYs run concurrently, at most
+// facetParallelism at a time, and the result is cached per kind when an
+// aggregate cache is wired: facets depend on the kind alone, never on the
+// query text or the other filters.
 func (p *jobsPostgres) FacetsFor(ctx context.Context, kind string) (map[string]map[string]int, error) {
+	if p.aggs == nil {
+		return p.loadFacets(ctx, kind)
+	}
+	return cachedAggregate(ctx, p.aggs, p.aggs.facets, kind, func(ctx context.Context) (map[string]map[string]int, error) {
+		return p.loadFacets(ctx, kind)
+	})
+}
+
+func (p *jobsPostgres) loadFacets(ctx context.Context, kind string) (map[string]map[string]int, error) {
 	db, err := p.sqlDB(ctx, true)
 	if err != nil {
 		return nil, err
@@ -452,7 +515,7 @@ func (p *jobsPostgres) FacetsFor(ctx context.Context, kind string) (map[string]m
 		args = append(args, kind)
 		kindPred = ` AND kind = $2`
 	}
-	scan := func(name, q string) (map[string]int, error) {
+	scan := func(ctx context.Context, name, q string) (map[string]int, error) {
 		rows, err := db.QueryContext(ctx, q, args...)
 		if err != nil {
 			return nil, fmt.Errorf("postgres: facet %s: %w", name, err)
@@ -463,7 +526,7 @@ func (p *jobsPostgres) FacetsFor(ctx context.Context, kind string) (map[string]m
 			var k sql.NullString
 			var n int
 			if err := rows.Scan(&k, &n); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("postgres: facet %s scan: %w", name, err)
 			}
 			if k.Valid && k.String != "" {
 				buckets[k.String] = n
@@ -471,27 +534,39 @@ func (p *jobsPostgres) FacetsFor(ctx context.Context, kind string) (map[string]m
 		}
 		return buckets, rows.Err()
 	}
+
+	type facetQuery struct{ name, sql string }
+	queries := make([]facetQuery, 0, len(facetFamilies))
 	out := map[string]map[string]int{}
 	for _, f := range facetFamilies {
 		if f.kind != "" && f.kind != kind {
 			out[f.name] = map[string]int{}
 			continue
 		}
-		buckets, err := scan(f.name, `SELECT `+f.expr+` AS bucket, count(*)
+		queries = append(queries, facetQuery{f.name, `SELECT ` + f.expr + ` AS bucket, count(*)
 		      FROM opportunities
-		      WHERE `+activePred()+kindPred+`
+		      WHERE ` + activePred() + kindPred + `
 		        AND last_seen_at >= $1
-		        AND `+f.expr+` IS NOT NULL
-		        AND `+f.expr+` <> ''
+		        AND ` + f.expr + ` IS NOT NULL
+		        AND ` + f.expr + ` <> ''
 		      GROUP BY bucket
 		      ORDER BY count(*) DESC
-		      LIMIT 200`)
-		if err != nil {
-			return nil, err
-		}
-		out[f.name] = buckets
+		      LIMIT 200`})
 	}
-	cats, err := scan("categories", `SELECT lower(c) AS bucket, count(*)
+	results := make([]map[string]int, len(queries))
+	var cats map[string]int
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(facetParallelism)
+	for i, fq := range queries {
+		g.Go(func() error {
+			buckets, err := scan(gctx, fq.name, fq.sql)
+			results[i] = buckets
+			return err
+		})
+	}
+	g.Go(func() error {
+		var err error
+		cats, err = scan(gctx, "categories", `SELECT lower(c) AS bucket, count(*)
 		      FROM opportunities o,
 		           jsonb_array_elements_text(COALESCE(o.attributes->'categories', '[]'::jsonb)) c
 		      WHERE `+activePred()+kindPred+`
@@ -500,11 +575,19 @@ func (p *jobsPostgres) FacetsFor(ctx context.Context, kind string) (map[string]m
 		      GROUP BY bucket
 		      ORDER BY count(*) DESC
 		      LIMIT 200`)
-	if err != nil {
-		// Non-fatal: rows whose categories are not a string array still
-		// serve the other facets.
-		util.Log(ctx).WithError(err).Warn("postgres: category facet failed")
-		cats = map[string]int{}
+		if err != nil {
+			// Non-fatal: rows whose categories are not a string array still
+			// serve the other facets.
+			util.Log(ctx).WithError(err).Warn("postgres: category facet failed")
+			cats = map[string]int{}
+		}
+		return nil
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	for i, fq := range queries {
+		out[fq.name] = results[i]
 	}
 	out["categories"] = cats
 	return out, nil
@@ -563,10 +646,13 @@ func filterKind(filter []map[string]any) string {
 
 // searchRequest is one page of a listing query.
 type searchRequest struct {
-	Q      string
-	Filter []map[string]any
-	Sort   string
-	Limit  int
+	Q string
+	// AnyTerms, when set and Q is empty, matches listings carrying any one of
+	// the terms (OR), where Q requires them all. Related listings use it.
+	AnyTerms []string
+	Filter   []map[string]any
+	Sort     string
+	Limit    int
 	// After is the opaque cursor of the previous page (keyset paging).
 	After string
 	// Offset is legacy offset paging, for callers that jump to page N;
@@ -588,22 +674,42 @@ type searchPage struct {
 	Facets map[string]map[string]int
 }
 
-// SearchPage runs a full-text query (or a plain listing when Q is empty)
-// with filters, one keyset page at a time.
-//
-//	filter: search_tsv @@ websearch_to_tsquery
-//	rank:   title match first, then lakebase_bm25 (<@>) when available,
-//	        else ts_rank (tests / no extension)
-//	plain:  ILIKE substring fallback (SEARCH_BACKEND=plain)
-//
-// Every order ends with canonical_id, and the next page starts strictly
-// after the last row's sort tuple, so pages never repeat or skip rows.
-func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchPage, error) {
-	db, err := p.sqlDB(ctx, true)
-	if err != nil {
-		return searchPage{}, err
-	}
+// searchPlan is the SQL of one SearchPage call: the page query and the
+// count over the same matches.
+type searchPlan struct {
+	query      string
+	args       []any
+	countWhere string // appended to activePred() for the count
+	countArgs  []any
+	keys       []sortKey
+	sig        string
+	limit      int
+	terms      []string
+	anyMode    bool
+}
+
+// countSQL is the count over the plan's matches.
+func (pl searchPlan) countSQL() string {
+	return `SELECT count(*) FROM opportunities WHERE ` + activePred() + pl.countWhere
+}
+
+// planSearch builds the SQL of r.
+func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchRequest) (searchPlan, error) {
 	q := strings.TrimSpace(r.Q)
+	terms := []string{}
+	anyMode := false
+	if q == "" && len(r.AnyTerms) > 0 {
+		for _, t := range r.AnyTerms {
+			if t = strings.TrimSpace(t); t != "" {
+				terms = append(terms, t)
+			}
+		}
+		anyMode = len(terms) > 0
+		// websearch_to_tsquery reads a bare "or" between words as OR.
+		q = strings.Join(terms, " or ")
+	} else if q != "" {
+		terms = []string{q}
+	}
 	limit := r.Limit
 	if limit <= 0 {
 		limit = 20
@@ -614,16 +720,21 @@ func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchP
 	// the text match and the listing alike.
 	where += ` AND last_seen_at >= $` + intToStr(len(args))
 
-	textSearch := q != "" && p.searchBackend != "plain"
+	textSearch := q != "" && p.searchBackend != searchBackendPlain
 	var keys []sortKey
 	switch {
 	case q == "":
 		keys = browseKeys(r.Sort)
 	case !textSearch:
-		args = append(args, "%"+escapeLike(q)+"%")
-		like := `$` + intToStr(len(args))
-		where += ` AND (title ILIKE ` + like + ` ESCAPE '\' OR description ILIKE ` + like +
-			` ESCAPE '\' OR issuing_entity ILIKE ` + like + ` ESCAPE '\')`
+		// Q is one substring; AnyTerms matches a listing holding any term.
+		matches := make([]string, 0, len(terms))
+		for _, t := range terms {
+			args = append(args, "%"+escapeLike(t)+"%")
+			like := `$` + intToStr(len(args))
+			matches = append(matches, `title ILIKE `+like+` ESCAPE '\' OR description ILIKE `+like+
+				` ESCAPE '\' OR issuing_entity ILIKE `+like+` ESCAPE '\'`)
+		}
+		where += ` AND ((` + strings.Join(matches, `) OR (`) + `))`
 		keys = browseKeys(r.Sort)
 	default:
 		args = append(args, q)
@@ -645,7 +756,7 @@ func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchP
 	if r.After != "" {
 		vals, err := decodeCursor(r.After, sig, keys)
 		if err != nil {
-			return searchPage{}, err
+			return searchPlan{}, err
 		}
 		where += ` AND ` + afterSQL(keys, len(args)+1)
 		args = append(args, vals...)
@@ -663,44 +774,111 @@ func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchP
 	          WHERE ` + activePred() + where + `
 	          ORDER BY ` + orderBySQL(keys) + `
 	          ` + page
+
+	return searchPlan{
+		query: query, args: args, countWhere: countWhere, countArgs: countArgs,
+		keys: keys, sig: sig, limit: limit, terms: terms, anyMode: anyMode,
+	}, nil
+}
+
+// SearchPage runs a full-text query (or a plain listing when Q is empty)
+// with filters, one keyset page at a time.
+//
+//	filter: search_tsv @@ websearch_to_tsquery
+//	rank:   title match first, then lakebase_bm25 (<@>) when available,
+//	        else ts_rank (tests / no extension)
+//	plain:  ILIKE substring fallback (SEARCH_BACKEND=plain)
+//
+// Every order ends with canonical_id, and the next page starts strictly
+// after the last row's sort tuple, so pages never repeat or skip rows.
+func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchPage, error) {
+	db, err := p.sqlDB(ctx, true)
+	if err != nil {
+		return searchPage{}, err
+	}
+	plan, err := p.planSearch(ctx, db, r)
+	if err != nil {
+		return searchPage{}, err
+	}
+	limit, terms, anyMode := plan.limit, plan.terms, plan.anyMode
+	query, args, keys, sig := plan.query, plan.args, plan.keys, plan.sig
+	countArgs := plan.countArgs
+
+	// The count and the facets do not depend on the page, so they run
+	// beside it: a counted, faceted search costs the slowest of its queries,
+	// not their sum. At most 1 (page) + 1 (count) + facetParallelism pool
+	// connections are held at once, and only while the facets are cold.
+	out := searchPage{Hits: make([]job, 0, limit), Total: -1}
+	g, gctx := errgroup.WithContext(ctx)
+	if r.Count {
+		mode := "search"
+		if anyMode {
+			mode = "search-any"
+		}
+		g.Go(func() error {
+			n, cerr := p.cachedCount(gctx, mode, terms, r.Filter, func(ctx context.Context) (int, error) {
+				var n int
+				if cerr := db.QueryRowContext(ctx, plan.countSQL(), countArgs...).Scan(&n); cerr != nil {
+					return 0, fmt.Errorf("postgres: search count: %w", cerr)
+				}
+				return n, nil
+			})
+			out.Total = n
+			if cerr != nil {
+				out.Total = -1
+			}
+			return cerr
+		})
+	}
+	if r.Facets {
+		// Facets describe the kind the caller filtered to, so a
+		// scholarship search shows scholarship categories and fields of
+		// study. Best-effort: a failed facet read leaves them empty.
+		g.Go(func() error {
+			out.Facets, _ = p.FacetsFor(gctx, filterKind(r.Filter))
+			return nil
+		})
+	}
+	hits, next, err := p.scanSearchPage(gctx, db, query, args, keys, sig, limit)
+	if werr := g.Wait(); err == nil {
+		err = werr
+	}
+	if err != nil {
+		return searchPage{}, err
+	}
+	out.Hits, out.Next = hits, next
+	return out, nil
+}
+
+// scanSearchPage runs one page query and reads up to limit hits; the row
+// past the limit only yields the next page's cursor.
+func (p *jobsPostgres) scanSearchPage(ctx context.Context, db *sql.DB, query string, args []any,
+	keys []sortKey, sig string, limit int) ([]job, string, error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return searchPage{}, fmt.Errorf("postgres: search: %w", err)
+		return nil, "", fmt.Errorf("postgres: search: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := searchPage{Hits: make([]job, 0, limit), Total: -1}
+	hits := make([]job, 0, limit)
+	next := ""
 	var last []any
 	for rows.Next() {
 		holders := sortValueHolders(keys)
 		j, scanErr := scanJob(rows, holders...)
 		if scanErr != nil {
-			return searchPage{}, fmt.Errorf("postgres: search scan: %w", scanErr)
+			return nil, "", fmt.Errorf("postgres: search scan: %w", scanErr)
 		}
-		if len(out.Hits) == limit {
-			// The extra row only says another page exists.
-			out.Next = encodeCursor(sig, keys, last)
+		if len(hits) == limit {
+			next = encodeCursor(sig, keys, last)
 			break
 		}
-		out.Hits = append(out.Hits, j)
+		hits = append(hits, j)
 		last = derefSortValues(holders)
 	}
 	if err := rows.Err(); err != nil {
-		return searchPage{}, err
+		return nil, "", fmt.Errorf("postgres: search rows: %w", err)
 	}
-
-	if r.Count {
-		if cerr := db.QueryRowContext(ctx, `SELECT count(*) FROM opportunities WHERE `+activePred()+countWhere,
-			countArgs...).Scan(&out.Total); cerr != nil {
-			return searchPage{}, fmt.Errorf("postgres: search count: %w", cerr)
-		}
-	}
-	if r.Facets {
-		// Facets describe the kind the caller filtered to, so a
-		// scholarship search shows scholarship categories and fields of
-		// study.
-		out.Facets, _ = p.FacetsFor(ctx, filterKind(r.Filter))
-	}
-	return out, nil
+	return hits, next, nil
 }
 
 // Search is SearchPage with offset paging, a total and (when aggs is
@@ -754,8 +932,17 @@ func titleMatchExpr(qIdx int) string {
 }
 
 // lakebaseBM25Available reports whether lakebase_text ranking can be used.
-// Cached per process is fine; extension state does not change at runtime.
+// The answer is reused for bm25ProbeTTL: extension state changes only with a
+// deploy, and probing it on every text search cost one more query each.
 func (p *jobsPostgres) lakebaseBM25Available(ctx context.Context, db *sql.DB) bool {
+	p.bm25Mu.Lock()
+	if !p.bm25Checked.IsZero() && time.Since(p.bm25Checked) < bm25ProbeTTL {
+		ok := p.bm25OK
+		p.bm25Mu.Unlock()
+		return ok
+	}
+	p.bm25Mu.Unlock()
+
 	var ok bool
 	err := db.QueryRowContext(ctx, `
 		SELECT EXISTS (
@@ -766,9 +953,13 @@ func (p *jobsPostgres) lakebaseBM25Available(ctx context.Context, db *sql.DB) bo
 			WHERE c.relname = 'opportunities_search_bm25' AND n.nspname = 'public'
 		)`).Scan(&ok)
 	if err != nil {
+		// Not cached: a transient failure must not pin ts_rank for 5 minutes.
 		util.Log(ctx).WithError(err).Debug("lakebase_text availability probe failed")
 		return false
 	}
+	p.bm25Mu.Lock()
+	p.bm25OK, p.bm25Checked = ok, time.Now()
+	p.bm25Mu.Unlock()
 	return ok
 }
 

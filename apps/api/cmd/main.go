@@ -4,15 +4,14 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	env "github.com/caarlos0/env/v11"
@@ -63,11 +62,17 @@ type apiConfig struct {
 	// IP per minute on each replica. 0 disables the limit.
 	FlagRateLimitPerMinute int `env:"FLAG_RATE_LIMIT_PER_MINUTE" envDefault:"10"`
 
-	// SearchBackend selects full-text ranking implementation:
-	//   lakebase_text — tsvector + lakebase_bm25 ranking when available; ts_rank otherwise
-	//   plain         — filter/browse only (ILIKE fallback for non-empty q)
-	// pg_search / ParadeDB is removed; all environments use search_tsv.
-	SearchBackend string `env:"SEARCH_BACKEND" envDefault:"lakebase_text"`
+	// SearchBackend selects how the q text matches:
+	//   tsvector — search_tsv @@ websearch_to_tsquery on the GIN index,
+	//              ranked by lakebase_bm25 when installed, ts_rank otherwise
+	//              (default; "lakebase_text" is its old name)
+	//   plain    — ILIKE substrings: a sequential scan of the live rows
+	// pg_search / ParadeDB is removed.
+	SearchBackend string `env:"SEARCH_BACKEND" envDefault:"tsvector"`
+
+	// AggregateCacheTTL is how long a search's match count and the facets
+	// of a kind are reused before they are counted again. 0 disables.
+	AggregateCacheTTL time.Duration `env:"AGGREGATE_CACHE_TTL" envDefault:"60s"`
 
 	// HTTPTimeoutSec controls outbound HTTP timeout for the
 	// source-verifier (reachability + robots probes). Sane default of
@@ -137,9 +142,8 @@ func main() {
 	}
 
 	// Frame service — pulls in DatastoreManager which gives us the
-	// CNPG pool the rest of the platform uses. HTTP serving
-	// stays in the existing http.Server below; Frame's HTTP handler is
-	// not registered because the api owns its own mux + middleware.
+	// CNPG pool the rest of the platform uses, and serves the mux below
+	// (svc.Run) with the /livez, /readyz and /healthz probes beside it.
 	ctx, svc := frame.NewServiceWithContext(ctx,
 		frame.WithConfig(&cfg),
 		frame.WithDatastore(),
@@ -172,7 +176,18 @@ func main() {
 		log.Fatal("api: DATABASE_URL required")
 	}
 	jm := newJobsPostgres(pool.DB).withSearchBackend(cfg.SearchBackend)
-	log.WithField("search_backend", cfg.SearchBackend).Info("api: opportunities backend = postgres")
+	if cfg.AggregateCacheTTL > 0 {
+		aggs := newAggregateCache(cfg.AggregateCacheTTL)
+		svc.AddCleanupMethod(func(context.Context) { _ = aggs.Close() })
+		jm.withAggregateCache(aggs)
+	}
+	log.WithField("search_backend", jm.searchBackend).
+		WithField("aggregate_cache_ttl", cfg.AggregateCacheTTL.String()).
+		Info("api: opportunities backend = postgres")
+
+	// Readiness pings the pool; liveness checks nothing external, so a
+	// database outage drains replicas instead of restarting them.
+	svc.AddHealthCheck(newDBReadiness(func(ctx context.Context) (*sql.DB, error) { return jm.sqlDB(ctx, true) }))
 
 	// Frame-managed HTTP client (OTEL trace propagation + retry policy)
 	// for analytics.
@@ -204,44 +219,14 @@ func main() {
 
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, req *http.Request) {
-		total, err := jm.Count(req.Context(), nil)
-		status := "ok"
-		if err != nil {
-			status = "degraded"
-			total = -1
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":     status,
-			"total_jobs": total,
-		})
-	})
-
 	// Flat /api/* endpoints. Search results are post-decorated
 	// with view/apply counters when Valkey is configured.
 	// Canonical public gateway prefix is /opportunities (not /jobs).
 	// Handler paths remain under /api/* after strip_prefix.
-	mux.HandleFunc("GET /api/search", searchHandler(jm, reg, countersClient))
-	// Canonical opportunity detail/list paths.
-	mux.HandleFunc("GET /api/opportunities/{id}", jobByIDHandler(jm))
-	mux.HandleFunc("GET /api/opportunities/{id}/related", relatedHandler(jm))
-	mux.HandleFunc("GET /api/opportunities/top", topHandler(jm))
-	mux.HandleFunc("GET /api/opportunities/latest", latestHandler(jm))
-
-	mux.HandleFunc("GET /api/categories/{slug}/opportunities", categoryJobsHandler(jm))
-	// Legacy /api/jobs/* aliases (compat during SPA cutover).
-	mux.HandleFunc("GET /api/jobs/{id}", jobByIDHandler(jm))
-	mux.HandleFunc("GET /api/jobs/{id}/related", relatedHandler(jm))
-	mux.HandleFunc("GET /api/jobs/top", topHandler(jm))
-	mux.HandleFunc("GET /api/jobs/latest", latestHandler(jm))
-
-	mux.HandleFunc("GET /api/categories", categoriesHandler(jm, reg))
-	mux.HandleFunc("GET /api/categories/{slug}/jobs", categoryJobsHandler(jm))
-	mux.HandleFunc("GET /api/stats", jobStatsHandler(jm))
-	mux.HandleFunc("GET /api/sitemap/opportunities", sitemapHandler(jm))
-	mux.HandleFunc("GET /api/feed", feedHandler(jm))
-	mux.HandleFunc("GET /api/feed/tier", feedTierHandler(jm))
+	//
+	// Every anonymous public read carries Cache-Control with s-maxage, so
+	// Cloudflare answers repeats of a URL without reaching the api.
+	registerPublicReads(mux, jm, reg, countersClient)
 
 	// Per-slug stats — Valkey-backed view + apply counters. Public,
 	// no auth. When Valkey is not configured the response is the
@@ -353,31 +338,41 @@ func main() {
 	mux.HandleFunc("OPTIONS /opportunities/{slug}/apply", corsBeaconPreflight)
 	mux.HandleFunc("POST /opportunities/{slug}/apply", applyBeaconHandler(analyticsClient, beaconCt))
 
-	// Bound slow clients (slowloris). No WriteTimeout: some admin handlers
-	// run long and Cloud Run already caps request duration.
-	srv := &http.Server{
-		Addr:              cfg.ServerPort,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    1 << 20,
+	// Frame owns the server: its timeouts (HTTP_SERVER_*: read-header 5s,
+	// read 30s, idle 90s, no write timeout so long admin handlers finish),
+	// SIGTERM drain (readiness fails first, in-flight requests complete) and
+	// the probe endpoints.
+	svc.Init(ctx, frame.WithHTTPHandler(mux))
+	log.WithField("port", cfg.ServerPort).Info("API server listening")
+	if err := svc.Run(ctx, cfg.ServerPort); err != nil && !errors.Is(err, context.Canceled) {
+		log.WithError(err).Fatal("api: server exited")
 	}
-	go func() {
-		log.WithField("port", cfg.ServerPort).Info("API server listening")
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.WithError(err).Fatal("http server exited")
-		}
-	}()
+}
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
-	log.Info("shutting down API")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(shutdownCtx)
-	log.Info("API stopped")
+// registerPublicReads mounts the anonymous public read endpoints, each with
+// its cache policy.
+func registerPublicReads(mux *http.ServeMux, jm *jobsPostgres, reg *opportunity.Registry, ct *counters.Counters) {
+	mux.HandleFunc("GET /api/search", publicCache(listingCache, searchHandler(jm, reg, ct)))
+	// Canonical opportunity detail/list paths.
+	mux.HandleFunc("GET /api/opportunities/{id}", publicCache(detailCache, jobByIDHandler(jm)))
+	mux.HandleFunc("GET /api/opportunities/{id}/related", publicCache(detailCache, relatedHandler(jm)))
+	mux.HandleFunc("GET /api/opportunities/top", publicCache(listingCache, topHandler(jm)))
+	mux.HandleFunc("GET /api/opportunities/latest", publicCache(listingCache, latestHandler(jm)))
+
+	mux.HandleFunc("GET /api/categories/{slug}/opportunities", publicCache(listingCache, categoryJobsHandler(jm)))
+	// Legacy /api/jobs/* aliases (compat during SPA cutover).
+	mux.HandleFunc("GET /api/jobs/{id}", publicCache(detailCache, jobByIDHandler(jm)))
+	mux.HandleFunc("GET /api/jobs/{id}/related", publicCache(detailCache, relatedHandler(jm)))
+	mux.HandleFunc("GET /api/jobs/top", publicCache(listingCache, topHandler(jm)))
+	mux.HandleFunc("GET /api/jobs/latest", publicCache(listingCache, latestHandler(jm)))
+
+	mux.HandleFunc("GET /api/categories", publicCache(listingCache, categoriesHandler(jm, reg)))
+	mux.HandleFunc("GET /api/categories/{slug}/jobs", publicCache(listingCache, categoryJobsHandler(jm)))
+	mux.HandleFunc("GET /api/stats", publicCache(statsCache, jobStatsHandler(jm)))
+	// The sitemap sets its own hour-long policy.
+	mux.HandleFunc("GET /api/sitemap/opportunities", sitemapHandler(jm))
+	mux.HandleFunc("GET /api/feed", countryKeyedCache(listingCache, feedHandler(jm)))
+	mux.HandleFunc("GET /api/feed/tier", publicCache(listingCache, feedTierHandler(jm)))
 }
 
 // analyticsCloseBound caps the final analytics flush on shutdown. Frame hands

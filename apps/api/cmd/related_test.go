@@ -1,54 +1,41 @@
 package main
 
-import "testing"
+import (
+	"testing"
 
-func TestRelatedQueryFromTitle(t *testing.T) {
-	q := relatedQueryFromTitle("Senior Backend Engineer (Remote) — Go / PostgreSQL", "Acme")
-	if q == "" {
-		t.Fatal("expected non-empty query")
-	}
-	if !containsAll(q, "backend", "engineer") {
-		t.Fatalf("query %q missing role tokens", q)
-	}
-	// stop words stripped
-	if containsToken(q, "senior") || containsToken(q, "remote") {
-		t.Fatalf("query %q should drop stop/seniority tokens", q)
-	}
-}
+	"github.com/stretchr/testify/require"
+)
 
-func containsAll(s string, parts ...string) bool {
-	for _, p := range parts {
-		if !containsToken(s, p) {
-			return false
-		}
+func TestRelatedTerms(t *testing.T) {
+	cases := []struct {
+		name, title, entity string
+		want                []string
+	}{
+		{
+			name:  "role tokens without stop and seniority words",
+			title: "Senior Backend Engineer (Remote) — Go / PostgreSQL", entity: "Acme",
+			want: []string{"backend", "engineer", "postgresql"},
+		},
+		{
+			name:  "at most five tokens",
+			title: "Nurse Midwife Pharmacist Surgeon Dentist Radiologist", entity: "",
+			want: []string{"nurse", "midwife", "pharmacist", "surgeon", "dentist"},
+		},
+		{
+			name:  "entity phrase when the title has no token",
+			title: "II - of", entity: "  World Health Org ",
+			want: []string{"World Health Org"},
+		},
+		{name: "nothing to match", title: "", entity: "", want: []string{}},
 	}
-	return true
-}
-
-func containsToken(s, tok string) bool {
-	for _, f := range splitWS(s) {
-		if f == tok {
-			return true
-		}
-	}
-	return false
-}
-
-func splitWS(s string) []string {
-	var out []string
-	cur := ""
-	for _, r := range s {
-		if r == ' ' || r == '\t' {
-			if cur != "" {
-				out = append(out, cur)
-				cur = ""
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := relatedTerms(tc.title, tc.entity)
+			if len(tc.want) == 0 {
+				require.Empty(t, got)
+				return
 			}
-			continue
-		}
-		cur += string(r)
+			require.Equal(t, tc.want, got)
+		})
 	}
-	if cur != "" {
-		out = append(out, cur)
-	}
-	return out
 }
