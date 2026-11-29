@@ -7,6 +7,7 @@ import { JobRow } from '@/components/JobRow';
 import { SortPicker } from '@/components/ui/SortPicker';
 import { Spinner } from '@/components/ui/Spinner';
 import { kindRoute, type ListingKind } from '@/utils/opportunityHref';
+import { useIsland } from '@/ssr/island';
 import {
   FIRST_PAGE,
   currentCursor,
@@ -35,10 +36,6 @@ const CHIPS: FilterChip[] = [
   { label: 'Senior', key: 'seniority', value: 'senior' },
 ];
 
-function readTrail(): CursorTrail {
-  return typeof window === 'undefined' ? FIRST_PAGE : trailFromSearch(window.location.search);
-}
-
 function writeTrailToURL(t: CursorTrail, mode: 'push' | 'replace' = 'push'): void {
   if (typeof window === 'undefined') return;
   const url = writeTrail(new URL(window.location.href), t);
@@ -47,10 +44,26 @@ function writeTrailToURL(t: CursorTrail, mode: 'push' | 'replace' = 'push'): voi
   else window.history.pushState({}, '', next); // Back/Forward moves between pages
 }
 
-/** Listing type of this list page (data-kind on the mount; jobs by default). */
-function readKind(): ListingKind {
-  if (typeof document === 'undefined') return 'job';
-  return kindRoute(document.getElementById('mount-job-list')?.dataset.kind).kind;
+export const LIST_PAGE_SIZE = PAGE_SIZE;
+
+/**
+ * Search params for one list page: shared by the island and the Pages
+ * Function that server-renders the first page, so both use the same query
+ * key (the server seeds it, the client renders from it without refetching).
+ */
+export function listSearchParams(
+  kind: ListingKind,
+  cursor: string,
+  sort: SearchParams['sort'] = 'recent',
+  active: Partial<Record<FilterChip['key'], string>> = {}
+): SearchParams {
+  return {
+    kind,
+    sort,
+    limit: PAGE_SIZE,
+    ...(cursor ? { cursor } : {}),
+    ...active,
+  };
 }
 
 /**
@@ -59,14 +72,16 @@ function readKind(): ListingKind {
  * employment, level) only show on /jobs/.
  */
 export default function JobList() {
-  const [kind] = useState<ListingKind>(readKind);
+  const island = useIsland();
+  // Listing type comes from the mount's data-kind (jobs by default).
+  const [kind] = useState<ListingKind>(() => kindRoute(island.dataset.kind).kind);
   const route = kindRoute(kind);
   const noun = route.plural.toLowerCase();
   const chips = kind === 'job' ? CHIPS : [];
   const [active, setActive] = useState<Partial<Record<FilterChip['key'], string>>>({});
   const [sort, setSort] = useState<SearchParams['sort']>('recent');
   // Opaque keyset cursors from the API (never offsets): Previous/Next paging.
-  const [trail, setTrail] = useState<CursorTrail>(readTrail);
+  const [trail, setTrail] = useState<CursorTrail>(() => trailFromSearch(island.search));
   const page = pageNumber(trail);
   const listTopRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -74,7 +89,7 @@ export default function JobList() {
   // Keep page state in sync with browser Back/Forward.
   useEffect(() => {
     function onPopState() {
-      setTrail(readTrail());
+      setTrail(trailFromSearch(window.location.search));
     }
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -128,15 +143,10 @@ export default function JobList() {
   }
 
   const cursor = currentCursor(trail);
-  const searchParams = useMemo<SearchParams>(() => {
-    return {
-      kind,
-      sort,
-      limit: PAGE_SIZE,
-      ...(cursor ? { cursor } : {}),
-      ...active,
-    };
-  }, [kind, sort, active, cursor]);
+  const searchParams = useMemo<SearchParams>(
+    () => listSearchParams(kind, cursor, sort, active),
+    [kind, sort, active, cursor]
+  );
 
   const q = useQuery({
     queryKey: QUERY_KEYS.SEARCH(searchParams as Record<string, unknown>),

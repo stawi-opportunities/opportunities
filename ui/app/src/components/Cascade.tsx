@@ -76,6 +76,31 @@ function tierInCountry(tier: FeedTier, cc: string): boolean {
   return (tier.countries ?? []).some((c) => c.toUpperCase() === want);
 }
 
+/** Feed request params: shared with the server renderer (same query key). */
+export function buildFeedParams(o: {
+  filters: NonNullable<CascadeProps['filters']>;
+  tierLimit: number;
+  country: string;
+  languages: string[];
+  preferredCountries: string[];
+  preferredLanguages: string[];
+}): FeedParams {
+  const p: FeedParams = {
+    ...o.filters,
+    // Default newest-first so cascade tiers surface fresh roles.
+    sort: o.filters.sort ?? 'recent',
+    tier_limit: o.tierLimit,
+  };
+  if (o.country) p.country = o.country;
+  if (o.languages.length) p.lang = o.languages.join(',');
+  const boost = buildBoost(o.preferredCountries.join(','), o.preferredLanguages.join(','));
+  if (boost.countries.length) p.boost_countries = boost.countries.join(',');
+  if (boost.languages.length) p.boost_languages = boost.languages.join(',');
+  return p;
+}
+
+export const feedKey = (params: FeedParams) => ['feed', params, 'api'] as const;
+
 export default function Cascade(props: CascadeProps) {
   const { t } = useI18n();
   const {
@@ -95,30 +120,28 @@ export default function Cascade(props: CascadeProps) {
   const effectiveCountry = countryFilter || overrideCountry || detected.country;
   const effectiveLanguages = overrideLanguages ?? detected.languages;
 
-  const feedParams = useMemo<FeedParams>(() => {
-    const p: FeedParams = {
-      ...filters,
-      // Default newest-first so cascade tiers surface fresh roles.
-      sort: filters.sort ?? 'recent',
-      tier_limit: tierLimit,
-    };
-    if (effectiveCountry) p.country = effectiveCountry;
-    if (effectiveLanguages.length) p.lang = effectiveLanguages.join(',');
-    const boost = buildBoost(preferredCountries.join(','), preferredLanguages.join(','));
-    if (boost.countries.length) p.boost_countries = boost.countries.join(',');
-    if (boost.languages.length) p.boost_languages = boost.languages.join(',');
-    return p;
-  }, [
-    filters,
-    tierLimit,
-    effectiveCountry,
-    effectiveLanguages,
-    preferredCountries,
-    preferredLanguages,
-  ]);
+  const feedParams = useMemo<FeedParams>(
+    () =>
+      buildFeedParams({
+        filters,
+        tierLimit,
+        country: effectiveCountry,
+        languages: effectiveLanguages,
+        preferredCountries,
+        preferredLanguages,
+      }),
+    [
+      filters,
+      tierLimit,
+      effectiveCountry,
+      effectiveLanguages,
+      preferredCountries,
+      preferredLanguages,
+    ]
+  );
 
   const q = useQuery<FeedResponse>({
-    queryKey: ['feed', feedParams, 'api'],
+    queryKey: feedKey(feedParams),
     queryFn: () => feed(feedParams),
     staleTime: 5 * 60_000,
     // Do NOT use placeholderData: previously we kept old tiers on

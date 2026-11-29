@@ -247,3 +247,30 @@ func TestUsageHistoryHandler_WithSummary(t *testing.T) {
 	require.Equal(t, float64(7), out[0]["delivered"])
 	require.Equal(t, float64(3), out[0]["queued"])
 }
+
+// Apply details follow billing.Entitled: past_due (dunning grace) is paid,
+// a demoted subscriber is not.
+func TestApplyDetailsHandler_FollowsEntitlement(t *testing.T) {
+	t.Parallel()
+	for sub, locked := range map[domain.SubscriptionTier]bool{
+		domain.SubscriptionPastDue:   false,
+		domain.SubscriptionTrial:     false,
+		domain.SubscriptionCancelled: true,
+		domain.SubscriptionFree:      true,
+	} {
+		h := httpmw.NewCandidateAuth(nil)(v1.ApplyDetailsHandler(v1.ApplyDetailsDeps{
+			Candidates: &invFakeCandReader{sub: sub},
+			Store:      &invFakeApplyStore{id: "opp1", slug: "s1", url: "https://x", how: "Email hr@x"},
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/me/opportunities/opp1/apply", nil)
+		req.SetPathValue("id", "opp1")
+		req.Header.Set("X-Candidate-ID", "c")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+		require.Equal(t, locked, out["locked"] == true, sub)
+		require.Equal(t, !locked, out["how_to_apply"] == "Email hr@x", sub)
+	}
+}

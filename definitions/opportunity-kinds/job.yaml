@@ -6,7 +6,7 @@ url_prefix: jobs
 universal_required: [title, description, issuing_entity, apply_url]
 kind_required: []
 kind_optional: [employment_type, remote_type, seniority, skills, benefits, geo_restrictions, ats_platform]
-categories: [Programming, Design, Marketing, Sales, Operations, Finance, HR, Customer-Support, Data, Product, Legal, Other]
+categories: [Programming, DevOps, Data, Design, Product, Marketing, Sales, Customer-Support, Finance, HR, Legal, Healthcare, Education, Operations, Management, Other]
 search_facets: [employment_type, remote_type, seniority]
 extraction_prompt: |
   Extract job posting details from the page. Output JSON with fields:

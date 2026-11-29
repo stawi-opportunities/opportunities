@@ -9,12 +9,13 @@ import (
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
-	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
@@ -82,6 +83,12 @@ type MatchDeps struct {
 	ProfileID func(ctx context.Context, candidateID string) string
 	// PublicSiteURL for dashboard links in template variables.
 	PublicSiteURL string
+	// FreeTier limits what an unpaid candidate sees (nil fails closed:
+	// everyone gets the free tier).
+	FreeTier *freetier.Gate
+	// Alerts delivers the match alert (delayed for unpaid candidates). Nil:
+	// no alert.
+	Alerts *alerts.Dispatcher
 }
 
 // matchResponse is the JSON body returned from the handler.
@@ -90,15 +97,18 @@ type matchResponse struct {
 	CandidateID  string             `json:"candidate_id"`
 	MatchBatchID string             `json:"match_batch_id"`
 	Matches      []matchResponseRow `json:"matches"`
+	// LockedCount is set for an unpaid candidate: how many further matches
+	// exist, never which.
+	LockedCount *int `json:"locked_count,omitempty"`
 }
 
 type matchResponseRow struct {
 	CanonicalID string   `json:"canonical_id"`
 	Slug        string   `json:"slug,omitempty"`
 	Title       string   `json:"title,omitempty"`
-	ApplyURL    string   `json:"apply_url"`
+	ApplyURL    string   `json:"apply_url,omitempty"`
 	Company     string   `json:"company,omitempty"`
-	Score       float64  `json:"score"`
+	Score       *float64 `json:"score,omitempty"`
 	Reasons     []string `json:"reasons,omitempty"`
 }
 
@@ -161,30 +171,50 @@ func MatchHandler(deps MatchDeps) http.HandlerFunc {
 			log.WithError(err).Warn("match: persist candidate_matches failed")
 		}
 
+		// The free shortlist is read after the persist above, so this run's
+		// matches rank in it.
+		view, err := deps.FreeTier.View(ctx, candidateID, res.CandidateID)
+		if err != nil {
+			log.WithError(err).Error("match: free tier lookup failed")
+			http.Error(w, `{"error":"could not load your plan"}`, http.StatusBadGateway)
+			return
+		}
 		rows := make([]matchResponseRow, 0, len(res.Matches))
 		eventRows := make([]eventsv1.MatchRow, 0, len(res.Matches))
 		for _, h := range res.Matches {
-			rows = append(rows, matchResponseRow(h))
 			eventRows = append(eventRows, eventsv1.MatchRow{CanonicalID: h.CanonicalID, ApplyURL: h.ApplyURL, Score: h.Score})
+			if !view.Allows(h.CanonicalID) {
+				continue
+			}
+			row := matchResponseRow{CanonicalID: h.CanonicalID, Slug: h.Slug, Title: h.Title, Company: h.Company, Reasons: h.Reasons}
+			if view.ShowFitScore() {
+				score := h.Score
+				row.Score = &score
+			}
+			if view.ShowDirectApply() {
+				row.ApplyURL = h.ApplyURL
+			}
+			rows = append(rows, row)
 		}
 		resp := matchResponse{
 			OK: true, CandidateID: res.CandidateID, MatchBatchID: res.MatchBatchID, Matches: rows,
+		}
+		if !view.Paid {
+			locked := view.LockedCount
+			resp.LockedCount = &locked
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 
 		wants := deps.WantsAlerts != nil && deps.WantsAlerts(ctx, res.CandidateID)
-		matchVars := make([]any, 0, len(res.Matches))
+		alert := alerts.Alert{CandidateID: res.CandidateID, BatchID: res.MatchBatchID}
 		for _, h := range res.Matches {
-			matchVars = append(matchVars, map[string]any{
-				"canonical_id": h.CanonicalID,
-				"title":        h.Title,
-				"company":      h.Company,
-				"apply_url":    h.ApplyURL,
-				"slug":         h.Slug,
-				"score":        h.Score,
+			alert.Matches = append(alert.Matches, alerts.Match{
+				CanonicalID: h.CanonicalID, Title: h.Title, Company: h.Company,
+				ApplyURL: h.ApplyURL, Slug: h.Slug, Score: h.Score,
 			})
 		}
+		alerter := deps.Alerts
 		go func() {
 			emitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -197,25 +227,10 @@ func MatchHandler(deps MatchDeps) http.HandlerFunc {
 				}
 			}
 			// User notify only when match_alerts; always via NotificationService.Send.
-			if wants && len(matchVars) > 0 && deps.NotificationCli != nil {
-				profileID := res.CandidateID
-				if deps.ProfileID != nil {
-					profileID = deps.ProfileID(emitCtx, res.CandidateID)
+			if wants && alerter != nil {
+				if err := alerter.Send(emitCtx, alert); err != nil {
+					util.Log(emitCtx).WithError(err).Warn("match: match alert failed")
 				}
-				site := strings.TrimRight(deps.PublicSiteURL, "/")
-				_ = notify.Send(emitCtx, deps.NotificationCli, notify.Message{
-					Template:  deps.Templates.Ready(),
-					ProfileID: profileID,
-					Variables: map[string]any{
-						"candidate_id":   res.CandidateID,
-						"match_batch_id": res.MatchBatchID,
-						"count":          float64(len(matchVars)),
-						"dashboard_url":  site + "/dashboard/#matches",
-						"matches":        matchVars,
-					},
-					Priority:    notificationv1.PRIORITY_HIGH,
-					PrioritySet: true,
-				})
 			}
 		}()
 	}

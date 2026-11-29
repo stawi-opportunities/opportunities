@@ -26,7 +26,7 @@ export default function CategoryIndex() {
   const { t } = useI18n();
   const kind = readKind();
   const q = useQuery({
-    queryKey: ['categories', kind ?? 'all'],
+    queryKey: ['categories', kind ?? 'all'] as const,
     queryFn: () => listCategories(kind),
     staleTime: 5 * 60_000,
     retry: 1,

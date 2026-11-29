@@ -8,6 +8,7 @@
 # 1. no migration recorded but not applied;
 # 2. every index of the recorded schema (tests/schema/testdata/<db>.schema)
 #    already exists, so AutoMigrate never builds a large index on a live table.
+# 3. (product) no row violates a CHECK constraint the release adds.
 set -euo pipefail
 
 db="${1:?usage: $0 crawl|product}"
@@ -21,3 +22,9 @@ echo "SELECT want.indexname FROM (VALUES"
 awk '$1 == "idx" { printf "%s  (\x27%s\x27)", sep, $2; sep = ",\n" } END { print "" }' "$golden"
 echo ") AS want(indexname)"
 echo "WHERE NOT EXISTS (SELECT 1 FROM pg_indexes i WHERE i.schemaname = 'public' AND i.indexname = want.indexname);"
+if [ "$db" = product ]; then
+  # opportunities_smoke_source_hidden (#239): AutoMigrate adds it, and the
+  # setup Job fails if an existing row violates it.
+  echo "-- smoke-test listings that are not hidden (expect no rows)"
+  echo "SELECT canonical_id FROM opportunities WHERE source_id = 'zz-smoke-test' AND NOT hidden;"
+fi

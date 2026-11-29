@@ -28,6 +28,20 @@ type MatchAwareReport struct {
 	JobsScored    int               `json:"jobs_scored"`
 	GeneratedAt   time.Time         `json:"generated_at"`
 	CandidateHint string            `json:"candidate_hint,omitempty"`
+	// Limited marks a free-tier report: the shortlist only, without match
+	// score, CV fit or apply link; LockedCount more matches are locked.
+	Limited     bool `json:"limited,omitempty"`
+	LockedCount int  `json:"locked_count,omitempty"`
+}
+
+// LimitToFreeTier strips every per-job score and apply link and records how
+// many further matches are locked.
+func (r *MatchAwareReport) LimitToFreeTier(locked int) {
+	r.Limited, r.LockedCount, r.AvgMatchFit = true, locked, 0
+	for i := range r.MatchedJobs {
+		r.MatchedJobs[i].MatchScore, r.MatchedJobs[i].FitScore = 0, 0
+		r.MatchedJobs[i].Signals, r.MatchedJobs[i].ApplyURL = nil, ""
+	}
 }
 
 // JobFitLine is one row in the match-aware report.
@@ -221,7 +235,22 @@ h2{font-size:1.1rem;margin:1.5rem 0 .5rem;border-bottom:1px solid #e2e8f0;paddin
 	}
 
 	b.WriteString("<h2>Fit vs your matched jobs</h2>")
-	if r.JobsScored == 0 {
+	if r.Limited {
+		for _, j := range r.MatchedJobs {
+			title := j.Title
+			if title == "" {
+				title = "Matched opportunity"
+			}
+			fmt.Fprintf(&b, `<div class="job"><h3>%s</h3>`, html.EscapeString(title))
+			if j.Company != "" {
+				fmt.Fprintf(&b, `<p class="meta">%s</p>`, html.EscapeString(j.Company))
+			}
+			b.WriteString(`</div>`)
+		}
+		if r.LockedCount > 0 {
+			fmt.Fprintf(&b, `<p><strong>%d more matches are locked on the free plan.</strong> Upgrade to see them and how well each suits your CV.</p>`, r.LockedCount)
+		}
+	} else if r.JobsScored == 0 {
 		b.WriteString(`<p class="meta">No matched jobs yet — overall CV score only. Complete preferences and wait for matches for a fuller report.</p>`)
 	} else {
 		fmt.Fprintf(&b, `<p class="meta">Average CV↔job fit: <strong>%d</strong>/100 across %d matches</p>`, r.AvgMatchFit, r.JobsScored)

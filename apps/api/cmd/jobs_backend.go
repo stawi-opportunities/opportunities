@@ -90,6 +90,13 @@ type JobsBackend interface {
 	// the public facet family names (kind, country, geo_scope, …).
 	Facets(ctx context.Context) (map[string]map[string]int, error)
 
+	// FacetsFor is Facets for one kind ("" for every kind).
+	FacetsFor(ctx context.Context, kind string) (map[string]map[string]int, error)
+
+	// CategoryCounts counts live listings per category and kind
+	// (category → kind → count), for one kind or every kind ("").
+	CategoryCounts(ctx context.Context, kind string) (map[string]map[string]int, error)
+
 	// SearchFiltered returns the top-N rows matching the filter, sorted
 	// by sortField desc. Used by the feed endpoints.
 	SearchFiltered(ctx context.Context, filter []map[string]any, limit int, sortField string) ([]job, error)
@@ -407,104 +414,151 @@ func (p *jobsPostgres) list(ctx context.Context, filter []map[string]any, limit 
 	return out, rows.Err()
 }
 
-// Facets returns terms aggregations as map[name]map[bucket]count.
-// Each family is a separate GROUP BY query — five trips total, each
-// using the composite (kind, country, last_seen_at) partial index.
+// facetFamilies are the term aggregations every facet response carries:
+// the shared columns, then the descriptive attributes of the non-job kinds
+// (definitions/opportunity-kinds search_facets).
+//
+// A kind's attribute families are only computed when that kind is
+// searched: they have no index, so every one is a scan of the live rows.
+var facetFamilies = []struct{ name, expr, kind string }{
+	{"kind", "kind", ""},
+	{"country", "country", ""},
+	{"geo_scope", "geo_scope", ""},
+	{"employment_type", "employment_type", ""},
+	{"seniority", "seniority", ""},
+	{"field_of_study", "attributes->>'field_of_study'", "scholarship"},
+	{"degree_level", "attributes->>'degree_level'", "scholarship"},
+	{"procurement_domain", "attributes->>'procurement_domain'", "tender"},
+	{"focus_area", "attributes->>'focus_area'", "funding"},
+}
+
+// Facets returns terms aggregations across every kind as
+// map[name]map[bucket]count.
 func (p *jobsPostgres) Facets(ctx context.Context) (map[string]map[string]int, error) {
-	families := []struct {
-		name    string
-		expr    string
-		fromCol string
-	}{
-		{"kind", "kind", "kind"},
-		{"country", "country", "country"},
-		{"geo_scope", "geo_scope", "geo_scope"},
-		{"employment_type", "employment_type", "employment_type"},
-		{"seniority", "seniority", "seniority"},
+	return p.FacetsFor(ctx, "")
+}
+
+// FacetsFor returns the term aggregations of one kind's live listings (all
+// kinds when kind is empty), one GROUP BY per family, plus the category
+// facet from attributes.categories.
+func (p *jobsPostgres) FacetsFor(ctx context.Context, kind string) (map[string]map[string]int, error) {
+	db, err := p.sqlDB(ctx, true)
+	if err != nil {
+		return nil, err
 	}
-	_ = families
-	out := map[string]map[string]int{}
-	for _, f := range []struct {
-		name string
-		expr string
-	}{
-		{"kind", "kind"},
-		{"country", "country"},
-		{"geo_scope", "geo_scope"},
-		{"employment_type", "employment_type"},
-		{"seniority", "seniority"},
-	} {
-		q := `SELECT ` + f.expr + ` AS bucket, count(*)
-		      FROM opportunities
-		      WHERE ` + activePred() + `
-		        AND last_seen_at >= $1
-		        AND ` + f.expr + ` IS NOT NULL
-		        AND ` + f.expr + ` <> ''
-		      GROUP BY bucket
-		      ORDER BY count(*) DESC
-		      LIMIT 200`
-		db, dbErr := p.sqlDB(ctx, true)
-		if dbErr != nil {
-			return nil, dbErr
-		}
-		rows, err := db.QueryContext(ctx, q, defaultSince())
+	args := []any{defaultSince()}
+	kindPred := ""
+	if kind != "" {
+		args = append(args, kind)
+		kindPred = ` AND kind = $2`
+	}
+	scan := func(name, q string) (map[string]int, error) {
+		rows, err := db.QueryContext(ctx, q, args...)
 		if err != nil {
-			return nil, fmt.Errorf("postgres: facet %s: %w", f.name, err)
+			return nil, fmt.Errorf("postgres: facet %s: %w", name, err)
 		}
+		defer func() { _ = rows.Close() }()
 		buckets := map[string]int{}
 		for rows.Next() {
 			var k sql.NullString
 			var n int
 			if err := rows.Scan(&k, &n); err != nil {
-				_ = rows.Close()
 				return nil, err
 			}
 			if k.Valid && k.String != "" {
 				buckets[k.String] = n
 			}
 		}
-		_ = rows.Close()
+		return buckets, rows.Err()
+	}
+	out := map[string]map[string]int{}
+	for _, f := range facetFamilies {
+		if f.kind != "" && f.kind != kind {
+			out[f.name] = map[string]int{}
+			continue
+		}
+		buckets, err := scan(f.name, `SELECT `+f.expr+` AS bucket, count(*)
+		      FROM opportunities
+		      WHERE `+activePred()+kindPred+`
+		        AND last_seen_at >= $1
+		        AND `+f.expr+` IS NOT NULL
+		        AND `+f.expr+` <> ''
+		      GROUP BY bucket
+		      ORDER BY count(*) DESC
+		      LIMIT 200`)
+		if err != nil {
+			return nil, err
+		}
 		out[f.name] = buckets
 	}
-
-	// Category facet from attributes.categories (jsonb string array).
-	{
-		db, dbErr := p.sqlDB(ctx, true)
-		if dbErr != nil {
-			return nil, dbErr
-		}
-		q := `SELECT lower(c) AS bucket, count(*)
+	cats, err := scan("categories", `SELECT lower(c) AS bucket, count(*)
 		      FROM opportunities o,
 		           jsonb_array_elements_text(COALESCE(o.attributes->'categories', '[]'::jsonb)) c
-		      WHERE ` + activePred() + `
+		      WHERE `+activePred()+kindPred+`
 		        AND o.last_seen_at >= $1
 		        AND btrim(c) <> ''
 		      GROUP BY bucket
 		      ORDER BY count(*) DESC
-		      LIMIT 200`
-		rows, err := db.QueryContext(ctx, q, defaultSince())
-		if err != nil {
-			// Non-fatal: environments without jsonb array categories still serve other facets.
-			util.Log(ctx).WithError(err).Warn("postgres: category facet failed")
-			out["categories"] = map[string]int{}
-		} else {
-			buckets := map[string]int{}
-			for rows.Next() {
-				var k sql.NullString
-				var n int
-				if err := rows.Scan(&k, &n); err != nil {
-					_ = rows.Close()
-					return nil, err
-				}
-				if k.Valid && k.String != "" {
-					buckets[k.String] = n
-				}
+		      LIMIT 200`)
+	if err != nil {
+		// Non-fatal: rows whose categories are not a string array still
+		// serve the other facets.
+		util.Log(ctx).WithError(err).Warn("postgres: category facet failed")
+		cats = map[string]int{}
+	}
+	out["categories"] = cats
+	return out, nil
+}
+
+// CategoryCounts counts live listings per category and kind
+// (category → kind → count), for one kind or all when kind is empty. It
+// has no last_seen_at window, so the counts match the category pages.
+func (p *jobsPostgres) CategoryCounts(ctx context.Context, kind string) (map[string]map[string]int, error) {
+	db, err := p.sqlDB(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	q := `SELECT lower(btrim(c)) AS category, o.kind, count(*)
+	      FROM opportunities o,
+	           jsonb_array_elements_text(CASE WHEN jsonb_typeof(o.attributes->'categories') = 'array'
+	                                          THEN o.attributes->'categories' ELSE '[]'::jsonb END) c
+	      WHERE ` + activePred() + ` AND btrim(c) <> ''`
+	args := []any{}
+	if kind != "" {
+		q += ` AND o.kind = $1`
+		args = append(args, kind)
+	}
+	q += ` GROUP BY 1, 2`
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: category counts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]map[string]int{}
+	for rows.Next() {
+		var category, k string
+		var n int
+		if err := rows.Scan(&category, &k, &n); err != nil {
+			return nil, err
+		}
+		if out[category] == nil {
+			out[category] = map[string]int{}
+		}
+		out[category][k] = n
+	}
+	return out, rows.Err()
+}
+
+// filterKind returns the kind an equals clause of filter pins, or "".
+func filterKind(filter []map[string]any) string {
+	for _, clause := range filter {
+		if eq, ok := clause["equals"].(map[string]any); ok {
+			if v, ok := eq["kind"].(string); ok {
+				return v
 			}
-			_ = rows.Close()
-			out["categories"] = buckets
 		}
 	}
-	return out, nil
+	return ""
 }
 
 // searchRequest is one page of a listing query.
@@ -641,7 +695,10 @@ func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchP
 		}
 	}
 	if r.Facets {
-		out.Facets, _ = p.Facets(ctx)
+		// Facets describe the kind the caller filtered to, so a
+		// scholarship search shows scholarship categories and fields of
+		// study.
+		out.Facets, _ = p.FacetsFor(ctx, filterKind(r.Filter))
 	}
 	return out, nil
 }
@@ -789,8 +846,8 @@ func translateEquals(col string, val any, pidx int) (string, any, bool) {
 	case "geo_scope", "employment_type", "seniority":
 		// Frequently-filtered fields are top-level columns.
 		return col + " = $" + intToStr(pidx), val, true
-	case "field_of_study", "degree_level":
-		// Still under attributes JSONB.
+	case "field_of_study", "degree_level", "procurement_domain", "focus_area":
+		// Kind attributes, under attributes JSONB.
 		return "attributes->>'" + col + "' = $" + intToStr(pidx), val, true
 	case "categories", "category":
 		// attributes.categories is a jsonb string array of human labels.

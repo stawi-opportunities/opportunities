@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,9 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 
 		limit := parseLimit(qs.Get("limit"), 20, 50)
 		after, offset := pageParams(qs)
+		if offsetTooDeep(w, offset) {
+			return
+		}
 
 		// Default sort is newest-first so browse and filtered lists surface
 		// fresh roles. Explicit "relevance" is only meaningful with a query.
@@ -166,7 +170,7 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"schema_version": 1,
 			"id":             j.CanonicalID, "slug": j.Slug, "kind": j.Kind,
-			"title": domain.CleanTitle(j.Title), "description": descHTML,
+			"title": domain.CleanTitle(j.Title), "description": descHTML, "category": j.Category,
 			// Public flag only — how_to_apply body is on GET /me/opportunities/{id}/apply.
 			"has_how_to_apply": j.HasHowToApply,
 			"issuing_entity":   domain.DecodeEntities(j.IssuingEntity), "apply_url": j.ApplyURL,
@@ -236,32 +240,72 @@ func latestHandler(jm JobsBackend) http.HandlerFunc {
 	}
 }
 
-func categoriesHandler(jm JobsBackend) http.HandlerFunc {
+// categoryEntry is one category of /api/categories: the FacetEntry shape
+// the SPA reads (key, count) plus its display label and its count per kind.
+type categoryEntry struct {
+	Key   string         `json:"key"`
+	Label string         `json:"label"`
+	Count int            `json:"count"`
+	Kinds map[string]int `json:"kinds"`
+}
+
+// categoriesHandler serves GET /api/categories: every category with live
+// listings, across all kinds of opportunity (job, scholarship, tender, deal,
+// funding) or one (?kind=), most listings first. A category shared by
+// kinds (education) is one entry whose kinds map splits its count. Labels
+// come from the kind definitions.
+func categoriesHandler(jm JobsBackend, reg *opportunity.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		facets, err := jm.Facets(req.Context())
+		kind := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("kind")))
+		counts, err := jm.CategoryCounts(req.Context(), kind)
 		if err != nil {
 			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
-		// SPA FacetEntry expects {key, count}. Prefer attributes-derived
-		// "categories"; fall back to empty list when none are stored yet.
-		raw := facets["categories"]
-		out := make([]facetEntry, 0, len(raw))
-		for k, n := range raw {
-			out = append(out, facetEntry{Key: k, Count: n})
-		}
-		// Stable order by count desc.
-		for i := 0; i < len(out); i++ {
-			for j := i + 1; j < len(out); j++ {
-				if out[j].Count > out[i].Count || (out[j].Count == out[i].Count && out[j].Key < out[i].Key) {
-					out[i], out[j] = out[j], out[i]
-				}
+		labels := categoryLabels(reg)
+		out := make([]categoryEntry, 0, len(counts))
+		for key, byKind := range counts {
+			e := categoryEntry{Key: key, Label: labels[key], Kinds: byKind}
+			if e.Label == "" {
+				e.Label = key
 			}
+			for _, n := range byKind {
+				e.Count += n
+			}
+			out = append(out, e)
+		}
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Count != out[j].Count {
+				return out[i].Count > out[j].Count
+			}
+			return out[i].Key < out[j].Key
+		})
+		body := map[string]any{"categories": out}
+		if kind != "" {
+			body["kind"] = kind
 		}
 		w.Header().Set("Cache-Control", "public, max-age=60")
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"categories": out})
+		_ = json.NewEncoder(w).Encode(body)
 	}
+}
+
+// categoryLabels maps category slugs to the labels the kind definitions
+// declare ("stem" → "STEM").
+func categoryLabels(reg *opportunity.Registry) map[string]string {
+	out := map[string]string{}
+	if reg == nil {
+		return out
+	}
+	for _, kind := range reg.Known() {
+		spec, _ := reg.Lookup(kind)
+		for _, label := range spec.Categories {
+			if slug := opportunity.CategorySlug(label); out[slug] == "" {
+				out[slug] = label
+			}
+		}
+	}
+	return out
 }
 
 // categoryJobsHandler serves GET /api/categories/{slug}/jobs — jobs filtered
@@ -270,47 +314,43 @@ func categoryJobsHandler(jm JobsBackend) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		slug := strings.TrimSpace(req.PathValue("slug"))
 		if slug == "" {
-			http.Error(w, `{"error":"missing category"}`, http.StatusBadRequest)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing category"})
 			return
 		}
-		limit := parseLimit(req.URL.Query().Get("limit"), 20, 100)
-		// Fetch one extra to signal has_more. Cursor is last_seen_at ISO for simplicity.
+		qs := req.URL.Query()
+		limit := parseLimit(qs.Get("limit"), 20, 100)
 		filter := []map[string]any{
 			{"equals": map[string]any{"categories": slug}},
+			allTimeFilter(),
 		}
-		if cur := strings.TrimSpace(req.URL.Query().Get("cursor")); cur != "" {
-			if t, err := time.Parse(time.RFC3339, cur); err == nil {
-				filter = append(filter, map[string]any{
-					"range": map[string]any{"last_seen_at": map[string]any{"lte": t.UTC().Format(time.RFC3339)}},
-				})
-			}
+		// A category can span kinds (education): ?kind= narrows it.
+		if kind := strings.ToLower(strings.TrimSpace(qs.Get("kind"))); kind != "" {
+			filter = append(filter, map[string]any{"equals": map[string]any{"kind": kind}})
 		}
-		// Newest postings first (posted_at), not crawl last_seen.
-		rows, err := jm.SearchFiltered(req.Context(), filter, limit+1, "posted_at")
+		// Newest postings first, paged with the same keyset cursors as
+		// search (canonical_id breaks posted_at ties), so pages never
+		// repeat or skip rows.
+		after, offset := pageParams(qs)
+		if offsetTooDeep(w, offset) {
+			return
+		}
+		page, err := jm.SearchPage(req.Context(), searchRequest{
+			Filter: filter, Sort: "recent", Limit: limit, After: after, Offset: offset,
+		})
+		if errors.Is(err, errBadCursor) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
+			return
+		}
 		if err != nil {
 			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
-		hasMore := len(rows) > limit
-		if hasMore {
-			rows = rows[:limit]
-		}
-		cursorNext := ""
-		if hasMore && len(rows) > 0 {
-			// Approximate next page: last row's posted/last_seen isn't on job;
-			// use posted_at when present else empty (client stops).
-			last := rows[len(rows)-1]
-			if last.PostedAt != nil {
-				cursorNext = last.PostedAt.UTC().Format(time.RFC3339)
-			}
-		}
 		w.Header().Set("Cache-Control", "public, max-age=30")
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"category":    slug,
-			"results":     toSearchResults(rows, nil),
-			"has_more":    hasMore,
-			"cursor_next": cursorNext,
+			"results":     toSearchResults(page.Hits, nil),
+			"has_more":    page.Next != "",
+			"cursor_next": page.Next,
 		})
 	}
 }
@@ -520,6 +560,9 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 		q := searchText(qs)
 		sort := feedSort(q, qs.Get("sort"))
 		after, offset := pageParams(qs)
+		if offsetTooDeep(w, offset) {
+			return
+		}
 
 		filter := listingFilters(qs)
 		respCountry := ""

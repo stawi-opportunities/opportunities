@@ -3,35 +3,52 @@ import { useQuery } from '@tanstack/react-query';
 import { categoryJobs, listCategories } from '@/api/search';
 import { KIND_ROUTES, kindRoute, type ListingKind } from '@/utils/opportunityHref';
 import { entryLabel } from './CategoryIndex';
+import { useIsland } from '@/ssr/island';
 import { JobRow } from './JobRow';
 import { categoryLabel } from '@/utils/format';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { SearchParams } from '@/types/search';
 import { SortPicker } from '@/components/ui/SortPicker';
 
+/** Slug and optional ?kind= of a /categories/<slug>/ URL. */
+export function categoryRoute(
+  pathname: string,
+  search: string
+): { slug: string | null; kind: ListingKind | undefined } {
+  const m = pathname.match(/^\/categories\/([^/]+)\/?$/);
+  const k = new URLSearchParams(search).get('kind');
+  return {
+    slug: m ? decodeURIComponent(m[1]!) : null,
+    kind: k && k in KIND_ROUTES ? (k as ListingKind) : undefined,
+  };
+}
+
+/** Query keys shared with the server renderer (ssr/render.tsx). */
+export const categoryJobsKey = (
+  slug: string | null,
+  kind: ListingKind | undefined,
+  cursor: string | undefined,
+  sort: SearchParams['sort']
+) => ['category-jobs', slug, kind, cursor, sort] as const;
+export const categoriesKey = (kind: ListingKind | undefined) =>
+  ['categories', kind ?? 'all'] as const;
+
 export default function CategoryPage() {
   const { t } = useI18n();
-  const slug = (() => {
-    const m = window.location.pathname.match(/^\/categories\/([^/]+)\/?$/);
-    return m ? decodeURIComponent(m[1]!) : null;
-  })();
-  // ?kind= narrows the category to one listing type (a category can span types).
-  const kind = (() => {
-    const k = new URLSearchParams(window.location.search).get('kind');
-    return k && k in KIND_ROUTES ? (k as ListingKind) : undefined;
-  })();
+  const island = useIsland();
+  const { slug, kind } = categoryRoute(island.pathname, island.search);
   const [cursor, setCursor] = useState<string | undefined>();
   const [sort, setSort] = useState<SearchParams['sort']>('recent');
 
   const q = useQuery({
-    queryKey: ['category-jobs', slug, kind, cursor, sort],
+    queryKey: categoryJobsKey(slug, kind, cursor, sort),
     queryFn: () => categoryJobs(slug!, { cursor, limit: 25, sort, kind }),
     enabled: !!slug,
     staleTime: 30_000,
   });
   // Label from /api/categories (shared cache with the index); key as fallback.
   const cats = useQuery({
-    queryKey: ['categories', kind ?? 'all'],
+    queryKey: categoriesKey(kind),
     queryFn: () => listCategories(kind),
     staleTime: 5 * 60_000,
     enabled: !!slug,

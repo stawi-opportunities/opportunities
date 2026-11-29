@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test';
 
 // _headers marks hashed build output immutable for a year. An HTML answer
 // (a rewrite, the 404 page) under such a name must never carry it, or a

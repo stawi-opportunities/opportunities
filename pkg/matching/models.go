@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"gorm.io/gorm"
 )
 
 // CandidateMatchIndexRecord is mutable candidate matching configuration.
@@ -145,6 +146,30 @@ type MatchNotificationReceiptRecord struct {
 
 func (MatchNotificationReceiptRecord) TableName() string { return "match_notification_receipts" }
 
+// MatchAlertOutboxRecord is a match alert waiting for its delivery time: an
+// unpaid candidate's alerts arrive the free tier's alert delay after the
+// match (ui/data/free_tier.json alertDelayHours). NextAttemptAt is the due
+// time; the delivery lease columns are pkg/leasedoutbox's.
+type MatchAlertOutboxRecord struct {
+	ID          string `gorm:"primaryKey;type:varchar(20)"`
+	CandidateID string `gorm:"type:text;not null;index"`
+	// DedupeKey (candidate|match batch) enqueues one alert per candidate and
+	// match run; a rerun with a new batch id is a new alert.
+	DedupeKey     string          `gorm:"type:text;not null;uniqueIndex"`
+	Payload       json.RawMessage `gorm:"type:jsonb;not null"`
+	Status        string          `gorm:"type:varchar(20);not null;default:pending;index:match_alert_outbox_due_idx,priority:1"`
+	Attempts      int             `gorm:"not null;default:0"`
+	ClaimToken    string          `gorm:"type:varchar(40);not null;default:''"`
+	LeaseUntil    *time.Time
+	NextAttemptAt *time.Time     `gorm:"index:match_alert_outbox_due_idx,priority:2"`
+	CreatedAt     time.Time      `gorm:"not null;default:now()"`
+	ModifiedAt    time.Time      `gorm:"not null;default:now()"`
+	Version       int            `gorm:"not null;default:0"`
+	DeletedAt     gorm.DeletedAt `gorm:"index"`
+}
+
+func (MatchAlertOutboxRecord) TableName() string { return "match_alert_outbox" }
+
 // Schema returns the ordinary matching tables owned by GORM.
 func Schema() []any {
 	return []any{
@@ -157,5 +182,6 @@ func Schema() []any {
 		&EngagementEventRecord{},
 		&CandidatePlacementProfileRecord{},
 		&MatchNotificationReceiptRecord{},
+		&MatchAlertOutboxRecord{},
 	}
 }

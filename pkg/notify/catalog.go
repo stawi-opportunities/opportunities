@@ -39,6 +39,28 @@ func Catalog(cfg Templates) []Definition {
 			},
 		},
 		{
+			Name:         cfg.Free(),
+			LanguageCode: "en",
+			Description:  "Free-tier match alert (after the free-tier delay): unlocked matches, then a teaser count of the locked ones with an upgrade link.",
+			Data: map[string]string{
+				"subject": "{{if .matches}}New matches for you{{else}}{{.teaser}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  {{if .matches}}<p>New matches for your profile:</p>
+  <ul style="padding-left:18px">
+  {{range .matches}}
+    <li style="margin-bottom:10px"><strong>{{.title}}</strong>{{if .company}} — {{.company}}{{end}}</li>
+  {{end}}
+  </ul>
+  <p><a href="{{.dashboard_url}}">View them on your dashboard</a></p>{{end}}
+  {{if .teaser}}<p style="font-size:16px;font-weight:600">{{.teaser}}</p>
+  <p><a href="{{.upgrade_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Upgrade</a></p>{{end}}
+  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities</p>
+</body></html>`,
+				"text": "{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}{{if .matches}}Dashboard: {{.dashboard_url}}\n{{end}}{{if .teaser}}{{.teaser}}: {{.upgrade_url}}\n{{end}}",
+			},
+		},
+		{
 			Name:         cfg.Digest(),
 			LanguageCode: "en",
 			Description:  "Paid/trial match digest: up to 3 highest-scoring unseen matches.",

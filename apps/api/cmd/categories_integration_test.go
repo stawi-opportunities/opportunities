@@ -36,7 +36,7 @@ func TestCategories_ListedWithCountsAfterTheFixture(t *testing.T) {
 	list := func() []facetEntry {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		categoriesHandler(jm)(rec, httptest.NewRequest(http.MethodGet, "/api/categories", nil))
+		categoriesHandler(jm, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/categories", nil))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		var body struct {
 			Categories []facetEntry `json:"categories"`
@@ -51,6 +51,7 @@ func TestCategories_ListedWithCountsAfterTheFixture(t *testing.T) {
 	require.Equal(t, []facetEntry{
 		{Key: "programming", Count: 2},
 		{Key: "data", Count: 1},
+		{Key: "healthcare", Count: 1},
 		{Key: "sales", Count: 1},
 	}, list())
 

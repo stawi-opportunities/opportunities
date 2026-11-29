@@ -16,9 +16,10 @@ import (
 func TestRequiredTemplateNames_Complete(t *testing.T) {
 	t.Parallel()
 	names := notify.RequiredTemplateNames()
-	require.Len(t, names, 6)
+	require.Len(t, names, 7)
 	want := map[string]bool{
 		notify.DefaultTemplateMatchesReady:          true,
+		notify.DefaultTemplateMatchesFree:           true,
 		notify.DefaultTemplateMatchesDigest:         true,
 		notify.DefaultTemplateWeeklyJobsDigest:      true,
 		notify.DefaultTemplateCVStaleNudge:          true,
@@ -88,7 +89,7 @@ func TestEnsureAll_SavesMissingTemplates(t *testing.T) {
 	admin := &ensureAdmin{}
 	err := notify.EnsureAll(context.Background(), admin, notify.Templates{})
 	require.NoError(t, err)
-	require.Len(t, admin.saved, 6)
+	require.Len(t, admin.saved, 7)
 }
 
 func TestEnsureAll_NilClient(t *testing.T) {

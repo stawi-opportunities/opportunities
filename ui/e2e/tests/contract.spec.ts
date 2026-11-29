@@ -5,7 +5,8 @@
 // sitemap, so the same checks work on real data.
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { type APIRequestContext } from '@playwright/test';
+import { expect, test } from '../support/test';
 // @ts-ignore -- plain ESM fixture module
 import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 

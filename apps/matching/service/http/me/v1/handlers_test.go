@@ -17,6 +17,7 @@ import (
 
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
@@ -54,6 +55,7 @@ func setupExtensionEnvWith(t *testing.T, invokes matching.InvokeCounter) (*http.
 		Debouncer:        matching.NewMemoryDebouncer(),
 		IdempotencyStore: applications.NewIdempotencyStore(db, time.Hour),
 		InvokeCounter:    invokes,
+		FreeTier:         freetier.AllPaid(), // these tests exercise the paid product
 	}, httpmw.NewCandidateAuth(nil))
 	return mux, db, ctx
 }

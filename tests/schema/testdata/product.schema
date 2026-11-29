@@ -205,6 +205,19 @@ col idempotency_keys.response_body jsonb not null
 col idempotency_keys.response_headers jsonb not null default '{}'::jsonb
 col idempotency_keys.route_group text not null
 col idempotency_keys.status_code bigint not null
+col match_alert_outbox.attempts bigint not null default 0
+col match_alert_outbox.candidate_id text not null
+col match_alert_outbox.claim_token character varying(40) not null default ''::character varying
+col match_alert_outbox.created_at timestamp with time zone not null default now()
+col match_alert_outbox.dedupe_key text not null
+col match_alert_outbox.deleted_at timestamp with time zone
+col match_alert_outbox.id character varying(20) not null
+col match_alert_outbox.lease_until timestamp with time zone
+col match_alert_outbox.modified_at timestamp with time zone not null default now()
+col match_alert_outbox.next_attempt_at timestamp with time zone
+col match_alert_outbox.payload jsonb not null
+col match_alert_outbox.status character varying(20) not null default 'pending'::character varying
+col match_alert_outbox.version bigint not null default 0
 col match_notification_receipts.candidate_id text not null
 col match_notification_receipts.channel text not null default 'email'::text
 col match_notification_receipts.match_id text not null
@@ -303,6 +316,7 @@ con candidate_profiles candidate_profiles_pkey PRIMARY KEY (id)
 con candidate_saved_jobs candidate_saved_jobs_pkey PRIMARY KEY (candidate_id, opportunity_id)
 con engagement_events engagement_events_pkey PRIMARY KEY (event_id, occurred_at)
 con idempotency_keys idempotency_keys_pkey PRIMARY KEY (candidate_id, key, route_group)
+con match_alert_outbox match_alert_outbox_pkey PRIMARY KEY (id)
 con match_notification_receipts match_notification_receipts_pkey PRIMARY KEY (candidate_id, match_id, channel)
 con match_rules match_rules_pkey PRIMARY KEY (candidate_id)
 con match_run_events match_run_events_pkey PRIMARY KEY (run_id, started_at)
@@ -363,6 +377,9 @@ idx idx_candidate_profiles_profile_id CREATE INDEX idx_candidate_profiles_profil
 idx idx_candidate_saved_jobs_candidate_created CREATE INDEX idx_candidate_saved_jobs_candidate_created ON public.candidate_saved_jobs USING btree (candidate_id, created_at DESC)
 idx idx_flag_slug_user CREATE UNIQUE INDEX idx_flag_slug_user ON public.opportunity_flags USING btree (opportunity_slug, submitted_by)
 idx idx_idempotency_keys_expires_at CREATE INDEX idx_idempotency_keys_expires_at ON public.idempotency_keys USING btree (expires_at)
+idx idx_match_alert_outbox_candidate_id CREATE INDEX idx_match_alert_outbox_candidate_id ON public.match_alert_outbox USING btree (candidate_id)
+idx idx_match_alert_outbox_dedupe_key CREATE UNIQUE INDEX idx_match_alert_outbox_dedupe_key ON public.match_alert_outbox USING btree (dedupe_key)
+idx idx_match_alert_outbox_deleted_at CREATE INDEX idx_match_alert_outbox_deleted_at ON public.match_alert_outbox USING btree (deleted_at)
 idx idx_opportunities_country CREATE INDEX idx_opportunities_country ON public.opportunities USING btree (country)
 idx idx_opportunities_deadline CREATE INDEX idx_opportunities_deadline ON public.opportunities USING btree (deadline)
 idx idx_opportunities_hidden CREATE INDEX idx_opportunities_hidden ON public.opportunities USING btree (hidden)
@@ -381,6 +398,8 @@ idx idx_opportunity_sources_active CREATE INDEX idx_opportunity_sources_active O
 idx idx_opportunity_sources_canonical_id CREATE INDEX idx_opportunity_sources_canonical_id ON public.opportunity_sources USING btree (canonical_id)
 idx idx_opportunity_sources_last_seen_at CREATE INDEX idx_opportunity_sources_last_seen_at ON public.opportunity_sources USING btree (last_seen_at)
 idx idx_opportunity_sources_source_id CREATE INDEX idx_opportunity_sources_source_id ON public.opportunity_sources USING btree (source_id)
+idx match_alert_outbox_due_idx CREATE INDEX match_alert_outbox_due_idx ON public.match_alert_outbox USING btree (status, next_attempt_at)
+idx match_alert_outbox_pkey CREATE UNIQUE INDEX match_alert_outbox_pkey ON public.match_alert_outbox USING btree (id)
 idx match_notification_receipts_cand_sent_idx CREATE INDEX match_notification_receipts_cand_sent_idx ON public.match_notification_receipts USING btree (candidate_id, sent_at DESC)
 idx match_notification_receipts_pkey CREATE UNIQUE INDEX match_notification_receipts_pkey ON public.match_notification_receipts USING btree (candidate_id, match_id, channel)
 idx match_rules_pkey CREATE UNIQUE INDEX match_rules_pkey ON public.match_rules USING btree (candidate_id)

@@ -119,6 +119,24 @@ jobs:
           cd ui/e2e
           npx playwright test
 
+      - name: Lighthouse budget gate (/jobs/ and a job page, mobile)
+        env:
+          CI: '1'
+          LIGHTHOUSE: '1'
+          CHROME: /usr/bin/google-chrome
+        run: |
+          cd ui/e2e
+          npx playwright test tests/lighthouse.spec.ts --project=desktop
+
+      - name: Upload Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-report
+          path: ui/e2e/lighthouse-report
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
@@ -38,7 +39,7 @@ func TestOpportunitiesHandler_DefaultFilter(t *testing.T) {
 		},
 		NextCursor: "next-cur",
 	}}
-	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: store}))
+	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: store, FreeTier: freetier.AllPaid()}))
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/me/opportunities", nil)
@@ -77,7 +78,7 @@ func TestOpportunitiesHandler_DefaultFilter(t *testing.T) {
 func TestOpportunitiesHandler_FilterPropagates(t *testing.T) {
 	t.Parallel()
 	store := &fakeFeedStore{}
-	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: store}))
+	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: store, FreeTier: freetier.AllPaid()}))
 
 	for raw, want := range map[string]matching.FeedFilter{
 		"":        matching.FilterAll,
@@ -99,7 +100,7 @@ func TestOpportunitiesHandler_FilterPropagates(t *testing.T) {
 func TestOpportunitiesHandler_StoreErrorIs502(t *testing.T) {
 	t.Parallel()
 	store := &fakeFeedStore{err: errors.New("db wedged")}
-	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: store}))
+	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: store, FreeTier: freetier.AllPaid()}))
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/me/opportunities", nil)
@@ -111,7 +112,7 @@ func TestOpportunitiesHandler_StoreErrorIs502(t *testing.T) {
 func TestOpportunitiesHandler_MinScoreQuery(t *testing.T) {
 	t.Parallel()
 	store := &fakeFeedStore{}
-	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: store}))
+	h := httpmw.NewCandidateAuth(nil)(v1.OpportunitiesHandler(v1.OpportunitiesDeps{Store: store, FreeTier: freetier.AllPaid()}))
 
 	cases := []struct {
 		query string

@@ -110,27 +110,38 @@ func Accept(in Input) Result {
 	attrs["employment_type"] = variant.EmploymentType
 	attrs["location_text"] = variant.LocationText
 	attrs["content_hash"] = variant.ContentHash
-	if len(opp.Categories) > 0 {
-		// Persist human category labels so the public facet/filter path
-		// can query attributes->'categories' without a separate table.
-		cats := make([]string, 0, len(opp.Categories))
-		for _, c := range opp.Categories {
-			if s := strings.TrimSpace(c); s != "" {
-				cats = append(cats, s)
-			}
+	// Categories are stored as slugs of the kind's taxonomy
+	// (opportunity.CategorySlug), the keys the public category pages,
+	// filters and facets use. Extracted labels (often the board's own) are
+	// mapped into the taxonomy (opportunity.NormalizeCategory); a listing
+	// with none that fits is classified from its title and the kind's
+	// descriptive attributes. A
+	// listing no rule matches gets none, not "other", so the key stays absent
+	// for a better classifier to fill.
+	cats := make([]string, 0, len(opp.Categories))
+	seen := map[string]bool{}
+	var labels []string
+	for _, c := range opp.Categories {
+		if l := strings.TrimSpace(c); l != "" {
+			labels = append(labels, l)
 		}
-		if len(cats) > 0 {
-			attrs["categories"] = cats
+		if s := opportunity.NormalizeCategory(kind, c); s != "" && !seen[s] {
+			seen[s] = true
+			cats = append(cats, s)
 		}
 	}
-	// Jobs without extracted categories get the functional category the
-	// public /categories pages browse by (domain.JobCategory slugs).
-	// A role with no functional match gets none, not "other", so the key
-	// stays absent for a better classifier to fill.
-	if _, ok := attrs["categories"]; !ok && kind == "job" {
-		if c := domain.DeriveCategory(variant.Title, opp.AttrString("industry")); c != domain.CategoryOther {
-			attrs["categories"] = []string{string(c)}
+	// The board's own labels are kept beside the taxonomy, so the mapping
+	// can be revisited without a re-crawl.
+	if len(labels) > 0 {
+		attrs[opportunity.SourceCategoriesAttr] = labels
+	}
+	if len(cats) == 0 {
+		if c := opportunity.ClassifyCategory(kind, opportunity.CategoryTexts(kind, domain.DecodeEntities(opp.Title), opp.Attributes)...); c != "" {
+			cats = append(cats, c)
 		}
+	}
+	if len(cats) > 0 {
+		attrs["categories"] = cats
 	}
 	if variant.Region != "" {
 		attrs["region"] = variant.Region

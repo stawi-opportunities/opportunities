@@ -1,10 +1,12 @@
 // /sitemap.xml: sitemap index (Hugo pages + listing chunks). Cached an hour.
-import { siteUrl, type Env } from './_lib/env';
+import { cacheNamespace, siteUrl, type Env } from './_lib/env';
 import { chunkTotal, indexXml, XML_HEADERS } from './_lib/sitemap';
 
 export const onRequestGet: PagesFunction<Env> = async (ctx) => {
   const cache = (caches as unknown as { default: Cache }).default;
-  const key = new Request(new URL('/sitemap.xml', ctx.request.url).toString());
+  const key = new Request(
+    `${new URL('/sitemap.xml', ctx.request.url)}?${cacheNamespace(ctx.env, ctx.request)}`
+  );
   const hit = await cache.match(key);
   if (hit) return hit;
 

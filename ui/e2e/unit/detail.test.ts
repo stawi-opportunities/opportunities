@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildId } from '../../../functions/_lib/detail';
+import { buildId } from '../../../functions/_lib/build';
 
 describe('buildId (edge-cache key part)', () => {
   it('is the hashed app entry, so a new build never reuses cached HTML', () => {

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
@@ -307,10 +308,20 @@ Output ONLY the classification string.`, strings.Join(sourceKinds, ", "))
 	if err != nil {
 		return "", fmt.Errorf("extraction classify: %w", err)
 	}
+	// Small models answer loosely ("Scholarship.", "**tender**", "Kind:
+	// deal"): punctuation and a leading "kind" label are ignored, and what
+	// is left must be exactly one allowed kind. A sentence ("This is not a
+	// tender") is an error, never a guess.
 	pick := strings.TrimSpace(strings.ToLower(out))
-	for _, k := range sourceKinds {
-		if pick == k {
-			return k, nil
+	words := strings.FieldsFunc(pick, func(r rune) bool { return !unicode.IsLetter(r) })
+	if len(words) == 2 && words[0] == "kind" {
+		words = words[1:]
+	}
+	if len(words) == 1 {
+		for _, k := range sourceKinds {
+			if words[0] == k {
+				return k, nil
+			}
 		}
 	}
 	return "", fmt.Errorf("classifier returned unknown kind %q (allowed: %v)", pick, sourceKinds)

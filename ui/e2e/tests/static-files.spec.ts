@@ -1,6 +1,6 @@
 import { readdirSync, statSync } from 'node:fs';
 import { extname, join, relative } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test';
 
 // Pages applies _redirects BEFORE static files, so a splat rewrite such as
 // `/ats/* /ats/ 200` also captures real files under that prefix (Hire's JS

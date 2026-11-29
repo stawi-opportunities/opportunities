@@ -5,6 +5,12 @@ export interface Env {
   JOBS_API_URL?: string;
   /** Canonical site origin, default https://opportunities.stawi.org. */
   SITE_URL?: string;
+  /**
+   * Tests only: name of a request header whose value is added to every
+   * edge-cache key, so parallel tests never share cached pages. Unset in
+   * production.
+   */
+  E2E_CACHE_NS_HEADER?: string;
   /** Tests only: API pages per sitemap chunk (default 5). */
   SITEMAP_PAGES_PER_CHUNK?: string;
 }
@@ -29,4 +35,11 @@ export async function apiGet(env: Env, path: string, timeoutMs = 5000): Promise<
     signal: AbortSignal.timeout(timeoutMs),
     cf: { cacheTtlByStatus: { '200-299': 120, '404': 60, '500-599': 0 }, cacheEverything: true },
   } as RequestInit);
+}
+
+/** Extra edge-cache key part: empty in production; the test namespace in e2e. */
+export function cacheNamespace(env: Env, request: Request): string {
+  const header = env.E2E_CACHE_NS_HEADER;
+  const ns = header ? request.headers.get(header) : null;
+  return ns ? `&__ns=${encodeURIComponent(ns)}` : '';
 }

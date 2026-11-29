@@ -26,7 +26,10 @@ import (
 // Default template names (override via MESSAGE_TEMPLATE_* env, same pattern as
 // profile's MESSAGE_TEMPLATE_CONTACT_VERIFICATION).
 const (
-	DefaultTemplateMatchesReady     = "template.opportunities.matches.ready"
+	DefaultTemplateMatchesReady = "template.opportunities.matches.ready"
+	// DefaultTemplateMatchesFree is the free-tier match alert: the unlocked
+	// matches plus a teaser count of the locked ones and an upgrade link.
+	DefaultTemplateMatchesFree      = "template.opportunities.matches.free"
 	DefaultTemplateMatchesDigest    = "template.opportunities.matches.digest"
 	DefaultTemplateWeeklyJobsDigest = "template.opportunities.weekly_jobs.digest"
 	DefaultTemplateCVStaleNudge     = "template.opportunities.cv.stale_nudge"

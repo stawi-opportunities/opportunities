@@ -26,6 +26,7 @@ import (
 
 	candidatesconfig "github.com/stawi-opportunities/opportunities/apps/matching/config"
 	adminv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/admin/v1"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
 	eventv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/events/v1"
 	meV1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
 	httpv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
@@ -39,6 +40,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/migrate"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/archive"
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
@@ -48,6 +50,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
@@ -273,6 +276,7 @@ func main() {
 	}
 	notifyTemplates := notify.Templates{
 		MatchesReady:     cfg.MessageTemplateMatchesReady,
+		MatchesFree:      cfg.MessageTemplateMatchesFree,
 		MatchesDigest:    cfg.MessageTemplateMatchesDigest,
 		WeeklyJobsDigest: cfg.MessageTemplateWeeklyJobsDigest,
 		CVStaleNudge:     cfg.MessageTemplateCVStaleNudge,
@@ -310,6 +314,24 @@ func main() {
 		}
 		return billing.EntitlementsForProfile(sub, planID)
 	}
+	// Free tier (ui/data/free_tier.json), enforced server-side for unpaid
+	// candidates: shortlist + locked count, no fit score / direct apply,
+	// saved-jobs cap, delayed match alerts.
+	freeGate := &freetier.Gate{
+		Limits:    freetier.Default(),
+		Tier:      freetier.SQLTier{DB: sqlDB},
+		Shortlist: matching.NewStore(sqlDB),
+	}
+	matchAlerts := &alerts.Dispatcher{
+		Notify:      notificationCli,
+		Templates:   notifyTemplates,
+		ProfileID:   profileIDForCandidate,
+		SiteURL:     cfg.PublicSiteURL,
+		UpgradeURL:  adminv1.ResolvePlansURL(cfg.PlansURL, cfg.PublicSiteURL),
+		FreeTier:    freeGate,
+		DB:          dbFn,
+		WantsAlerts: wantsMatchAlerts,
+	}
 	var weekCounter httpv1.WeekCounter
 	if persistStore != nil {
 		weekCounter = persistStore
@@ -327,6 +349,7 @@ func main() {
 		Templates:       notifyTemplates,
 		ProfileID:       profileIDForCandidate,
 		PublicSiteURL:   cfg.PublicSiteURL,
+		Alerts:          matchAlerts,
 	})
 	// CV scorer is free tools + pipeline (works when embedding/inference is configured).
 	var cvScorer *cv.Scorer
@@ -493,6 +516,7 @@ func main() {
 					Templates:       notifyTemplates,
 					PublicSiteURL:   cfg.PublicSiteURL,
 					DefaultMinScore: cfg.MatchingMinScore,
+					Alerts:          matchAlerts,
 				})
 				svc.Init(ctx, frame.WithRegisterSubscriber(foRef, foURI, foConsumer))
 				log.WithField("queue", foRef).WithField("uri", redact.URL(foURI)).
@@ -639,6 +663,8 @@ func main() {
 		Templates:       notifyTemplates,
 		ProfileID:       profileIDForCandidate,
 		PublicSiteURL:   cfg.PublicSiteURL,
+		FreeTier:        freeGate,
+		Alerts:          matchAlerts,
 	})))
 
 	// --- /me/subscription (dashboard summary) ---
@@ -650,7 +676,7 @@ func main() {
 	var meSubMatches httpv1.MatchSummarizer
 	if gdb := dbFn(ctx, true); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
-			meSubMatches = matching.NewStore(sqlDB)
+			meSubMatches = httpv1.FreeTierSummaries{Inner: matching.NewStore(sqlDB), Gate: freeGate}
 		} else {
 			log.WithError(dbErr).Warn("me/subscription: sql.DB unwrap failed; counts will be zero")
 		}
@@ -766,7 +792,8 @@ func main() {
 		}
 	}
 	savedJobsHandler := authMW(httpv1.SavedJobsHandler(httpv1.SavedJobsDeps{
-		Store: savedJobsStore,
+		Store:    savedJobsStore,
+		FreeTier: freeGate,
 	}))
 	mux.Handle("POST /me/saved-jobs", savedJobsHandler)
 	mux.Handle("DELETE /me/saved-jobs/{opportunity_id}", savedJobsHandler)
@@ -786,7 +813,7 @@ func main() {
 				}),
 			))
 			mux.Handle("GET /me/opportunities", authMW(
-				httpv1.OpportunitiesHandler(httpv1.OpportunitiesDeps{Store: oppFeedStore}),
+				httpv1.OpportunitiesHandler(httpv1.OpportunitiesDeps{Store: oppFeedStore, FreeTier: freeGate}),
 			))
 		} else {
 			log.WithError(dbErr).Warn("me/opportunities: sql.DB unwrap failed; GET /me/opportunities not registered")
@@ -885,6 +912,7 @@ func main() {
 				Notify:        notificationCli,
 				Template:      cfg.MessageTemplateATSReport,
 				PublicSiteURL: cfg.PublicSiteURL,
+				FreeTier:      freeGate,
 			}
 			billingActivator = billingActivator.WithOneTimeFulfiller(&httpv1.ATSReportFulfiller{Deps: atsReportDeps})
 			mux.Handle("POST /me/tools/ats-report", authMW(httpv1.ATSReportCheckoutHandler(atsReportDeps)))
@@ -1085,6 +1113,7 @@ func main() {
 			// Rebuild embedding on-demand when match refresh finds no vector
 			// (async embed after CV upload can lag or fail silently).
 			Placement: placementSvc,
+			FreeTier:  freeGate,
 		}
 		meV1.Mount(mux, extDeps, authMW)
 		// Gateway-visible aliases: SPA calls /matching/me/* (same shape as
@@ -1119,6 +1148,9 @@ func main() {
 	}
 
 	svc.Init(ctx, frame.WithHTTPHandler(mux))
+	// The service's only background consumer (pkg/background): delayed
+	// free-tier match alerts fall due here.
+	svc.Init(ctx, background.Option(matchAlerts.Loop(time.Minute)))
 
 	if err := svc.Run(ctx, ""); err != nil {
 		log.WithError(err).Error("candidates: service run failed")
@@ -1489,6 +1521,7 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 	}
 	tpls := notify.Templates{
 		MatchesReady:     cfg.MessageTemplateMatchesReady,
+		MatchesFree:      cfg.MessageTemplateMatchesFree,
 		MatchesDigest:    cfg.MessageTemplateMatchesDigest,
 		WeeklyJobsDigest: cfg.MessageTemplateWeeklyJobsDigest,
 		CVStaleNudge:     cfg.MessageTemplateCVStaleNudge,

@@ -137,3 +137,19 @@ export function useAuth(): AuthCtx {
   if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>');
   return ctx;
 }
+
+/**
+ * Signed-out auth context for server rendering (ssr/render.tsx): no runtime,
+ * no storage, never ready. Public islands render their anonymous view.
+ */
+export function ServerAuthProvider({ children }: { children: ReactNode }) {
+  const value: AuthCtx = {
+    state: 'initializing',
+    hasSession: false,
+    ready: false,
+    runtime: null as unknown as AuthRuntime,
+    login: async () => undefined,
+    logout: async () => undefined,
+  };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}

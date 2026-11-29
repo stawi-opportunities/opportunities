@@ -48,7 +48,7 @@ func TestHandlers_502sDoNotLeakTheCause(t *testing.T) {
 		{"search", searchHandler(broken, nil, nil), "/api/search?q=nurse", nil},
 		{"feed", feedHandler(broken), "/api/feed?country=KE", nil},
 		{"feed tier", feedTierHandler(broken), "/api/feed/tier?tier=global", nil},
-		{"categories", categoriesHandler(broken), "/api/categories", nil},
+		{"categories", categoriesHandler(broken, nil), "/api/categories", nil},
 		{"category listings", categoryJobsHandler(broken), "/api/categories/data/opportunities", map[string]string{"slug": "data"}},
 		{"stats", jobStatsHandler(broken), "/api/stats", nil},
 		{"detail", jobByIDHandler(broken), "/api/opportunities/x", map[string]string{"id": "x"}},
@@ -74,6 +74,34 @@ func TestHandlers_502sDoNotLeakTheCause(t *testing.T) {
 		}
 		if body["error"] == "" || strings.Contains(rec.Body.String(), "pool") {
 			t.Errorf("%s: body %q leaks the cause or has no message", c.name, rec.Body.String())
+		}
+	}
+}
+
+// Offset paging is capped: deep offsets make PostgreSQL walk and discard
+// every earlier row. Past the cap, clients use cursors.
+func TestHandlers_CapOffsetDepth(t *testing.T) {
+	broken := newJobsPostgres(func(context.Context, bool) *gorm.DB { return nil })
+	cases := []struct {
+		name   string
+		h      http.HandlerFunc
+		target string
+		path   map[string]string
+	}{
+		{"search offset", searchHandler(broken, nil, nil), "/api/search?offset=10001", nil},
+		{"search decimal cursor", searchHandler(broken, nil, nil), "/api/search?cursor=50000", nil},
+		{"feed tier", feedTierHandler(broken), "/api/feed/tier?tier=global&cursor=10001", nil},
+		{"category listings", categoryJobsHandler(broken), "/api/categories/data/opportunities?offset=99999", map[string]string{"slug": "data"}},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, c.target, nil)
+		for k, v := range c.path {
+			req.SetPathValue(k, v)
+		}
+		rec := httptest.NewRecorder()
+		c.h(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", c.name, rec.Code)
 		}
 	}
 }

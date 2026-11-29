@@ -30,6 +30,47 @@ ON CONFLICT (candidate_id, opportunity_id) DO NOTHING
 	return nil
 }
 
+// StarCapped saves (candidate, opportunity) unless the candidate already
+// holds limit saved jobs; it reports whether the pair is saved. Re-starring a
+// saved pair always succeeds. A per-candidate transaction lock serialises
+// concurrent stars, so the cap holds under races.
+func (s *Store) StarCapped(ctx context.Context, candidateID, opportunityID string, limit int) (saved bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("savedjobs: star: begin: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('candidate_saved_jobs:' || $1::text, 0))`, candidateID); err != nil {
+		return false, fmt.Errorf("savedjobs: star: lock: %w", err)
+	}
+	var exists bool
+	var count int
+	if err = tx.QueryRowContext(ctx, `
+SELECT EXISTS (SELECT 1 FROM candidate_saved_jobs WHERE candidate_id = $1 AND opportunity_id = $2),
+       (SELECT count(*) FROM candidate_saved_jobs WHERE candidate_id = $1)`,
+		candidateID, opportunityID).Scan(&exists, &count); err != nil {
+		return false, fmt.Errorf("savedjobs: star: count: %w", err)
+	}
+	if !exists {
+		if count >= limit {
+			return false, tx.Commit()
+		}
+		if _, err = tx.ExecContext(ctx, `
+INSERT INTO candidate_saved_jobs (candidate_id, opportunity_id) VALUES ($1, $2)
+ON CONFLICT (candidate_id, opportunity_id) DO NOTHING`, candidateID, opportunityID); err != nil {
+			return false, fmt.Errorf("savedjobs: star: %w", err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return false, fmt.Errorf("savedjobs: star: commit: %w", err)
+	}
+	return true, nil
+}
+
 // Unstar removes the (candidate, opportunity) pair. Idempotent: a
 // pair that was never starred returns nil.
 func (s *Store) Unstar(ctx context.Context, candidateID, opportunityID string) error {

@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/lib/pq"
 )
@@ -383,57 +382,6 @@ type CrawlRequest struct {
 	ScheduledFor time.Time  `json:"scheduled_for"`
 	Attempt      int        `json:"attempt"`
 	Priority     Priority   `json:"priority"`
-}
-
-// JobCategory classifies a job into a broad functional area.
-type JobCategory string
-
-const (
-	CategoryProgramming     JobCategory = "programming"
-	CategoryDesign          JobCategory = "design"
-	CategoryCustomerSupport JobCategory = "customer-support"
-	CategoryMarketing       JobCategory = "marketing"
-	CategorySales           JobCategory = "sales"
-	CategoryDevOps          JobCategory = "devops"
-	CategoryProduct         JobCategory = "product"
-	CategoryData            JobCategory = "data"
-	CategoryManagement      JobCategory = "management"
-	CategoryOther           JobCategory = "other"
-)
-
-// categoryRules classify a role by whole words or phrases, most specific
-// function first. Management is the fallback for leadership titles with no
-// functional match, so "Sales Manager" is sales and "Operations Manager"
-// is management.
-var categoryRules = []struct {
-	category JobCategory
-	phrases  []string
-}{
-	{CategoryProduct, []string{"product manager", "product owner", "product lead", "head of product"}},
-	{CategoryDevOps, []string{"devops", "dev ops", "sre", "site reliability", "infrastructure", "platform engineer", "cloud engineer", "systems administrator", "sysadmin", "network engineer", "cybersecurity", "security engineer"}},
-	{CategoryData, []string{"data scientist", "data engineer", "data analyst", "data analytics", "analyst", "machine learning", "ai", "statistician", "business intelligence", "bi"}},
-	{CategoryProgramming, []string{"developer", "engineer", "programmer", "software", "backend", "back end", "frontend", "front end", "full stack", "fullstack", "mobile developer", "qa"}},
-	{CategoryDesign, []string{"designer", "ux", "ui", "graphic", "graphics", "illustrator", "creative director"}},
-	{CategoryCustomerSupport, []string{"customer support", "customer success", "customer service", "customer care", "customer experience", "help desk", "helpdesk", "call centre", "call center", "contact centre", "contact center", "support agent", "technical support"}},
-	{CategoryMarketing, []string{"marketing", "growth", "seo", "content", "social media", "brand", "communications", "digital marketing"}},
-	{CategorySales, []string{"sales", "account executive", "account manager", "business development", "revenue", "salesperson", "sales representative", "telesales"}},
-	{CategoryManagement, []string{"manager", "director", "vp", "vice president", "head of", "chief", "team lead", "tech lead", "lead engineer", "supervisor"}},
-}
-
-// DeriveCategory infers a JobCategory from role and industry text by whole
-// words: "ai" matches "AI Engineer" but not "Plain text".
-func DeriveCategory(roles, industry string) JobCategory {
-	words := " " + strings.Join(strings.FieldsFunc(strings.ToLower(roles+" "+industry), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
-	}), " ") + " "
-	for _, rule := range categoryRules {
-		for _, p := range rule.phrases {
-			if strings.Contains(words, " "+p+" ") {
-				return rule.category
-			}
-		}
-	}
-	return CategoryOther
 }
 
 // Slugify converts a string into a URL-safe slug.

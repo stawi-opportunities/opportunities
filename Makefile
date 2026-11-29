@@ -8,7 +8,7 @@ HUGO_BIN     := $(CURDIR)/bin/hugo
 
 .PHONY: deps build test test-integration run-crawler run-api run-worker run-ats run-calendar test-calendar gen-calendar \
         crawl-once infra-up infra-down \
-        ui-deps ui-build ui-dev ui-ats-dev ui-e2e \
+        ui-deps ui-build ui-dev ui-ats-dev ui-e2e ui-lighthouse \
         opportunity-kinds-link
 
 deps:
@@ -133,6 +133,10 @@ ui-build: $(HUGO_BIN)
 ui-e2e:
 	cd ui/e2e && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund
 	cd ui/e2e && npx playwright test
+
+# Lighthouse budget gate (ui/e2e/lighthouse-budget.json) on the built site.
+ui-lighthouse:
+	cd ui/e2e && LIGHTHOUSE=1 npx playwright test tests/lighthouse.spec.ts --project=desktop
 
 # Vite :5173 (app) / :5174 (admin) + Hugo :5171 + CF-redirects proxy :5170.
 # Browser entrypoint is always http://localhost:5170/ (proxy applies the

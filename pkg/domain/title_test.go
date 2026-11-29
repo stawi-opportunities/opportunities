@@ -33,6 +33,13 @@ func TestCleanTitle(t *testing.T) {
 		{"VET OFFICER", "Vet Officer"},
 		{"SR. ACCOUNTANT", "Sr. Accountant"},
 		{"HSE-OFFICER", "HSE-Officer"},
+		// In a shouted title IT is the acronym only next to a technology noun.
+		{"SUPPLY OF GOODS AS IT MAY BE REQUIRED", "Supply of Goods as It May Be Required"},
+		{"SUPPLY OF IT EQUIPMENT", "Supply of IT Equipment"},
+		{"IT OFFICER", "IT Officer"},
+		{"HEAD OF IT", "Head of IT"},
+		{"HEAD OF IT AND ADMINISTRATION", "Head of IT and Administration"},
+		{"RENOVATION AND PAINTING IT", "Renovation and Painting It"},
 		// Normal or acronym-heavy titles are left alone.
 		{"Senior QA Engineer (AWS, GCP)", "Senior QA Engineer (AWS, GCP)"},
 		{"Head of ICT", "Head of ICT"},
