@@ -106,5 +106,5 @@ func (r *CatalogCommandRunner) alertBacklog(ctx context.Context) {
 	}
 	r.lastAlert = time.Now()
 	util.Log(ctx).WithField("dead", dead).WithField("pending_over_30m", stale).
-		Error("catalog commands: backlog — dead commands (failed stops, or source reconciles parked by the blast-radius breaker) or stops pending too long; check catalog_commands.last_error")
+		Error("catalog commands: backlog — stopped sources may still show listings; check catalog_commands")
 }

@@ -60,7 +60,7 @@ type CrawlRunStore interface {
 // SourceReconciler requests the post-crawl reconciliation of a source's
 // listings (satisfied by *jobqueue.Store).
 type SourceReconciler interface {
-	RequestSourceReconcile(ctx context.Context, req jobqueue.ReconcileRequest) error
+	RequestSourceReconcile(ctx context.Context, sourceID string, crawlStartedAt time.Time) error
 }
 
 // CrawlRequestDeps bundles the handler's collaborators so construction
@@ -147,6 +147,10 @@ type CrawlRequestDeps struct {
 	// crawling via their registered connector even if they have a recipe — the
 	// rollout kill-switch (RECIPE_ENABLED).
 	RecipeEnabled bool
+
+	// HostLimiter spaces recipe-crawl requests per host, shared by every
+	// source in the process (politeness). Nil: only recipe delay_ms applies.
+	HostLimiter *recipe.HostLimiter
 }
 
 // useRecipePath reports whether a crawl should use the deterministic recipe
@@ -197,29 +201,6 @@ func NewCrawlRequestHandler(deps CrawlRequestDeps) *CrawlRequestHandler {
 		deps.Owner = "crawler-" + xid.New().String()
 	}
 	return &CrawlRequestHandler{deps: deps}
-}
-
-// requestReconcile asks the worker to deactivate the listings a complete
-// pass did not observe. Skipped for frontier sources (their runs only
-// discover URLs: listings are fetched later and known URLs are not
-// re-fetched) and for a pass that observed nothing (an empty, blocked or
-// challenge-page crawl proves nothing about the board).
-func (h *CrawlRequestHandler) requestReconcile(ctx context.Context, src *domain.Source, run *domain.CrawlRun, found, emitted int) {
-	if h.deps.Reconciler == nil || (src.FrontierEnabled && h.deps.Frontier != nil) {
-		return
-	}
-	log := util.Log(ctx).WithField("source_id", src.ID).WithField("run_id", run.ID)
-	if found <= 0 || emitted <= 0 {
-		log.WithField("jobs_found", found).WithField("jobs_emitted", emitted).
-			Warn("crawl.request: complete pass observed no listings; not reconciling")
-		return
-	}
-	err := h.deps.Reconciler.RequestSourceReconcile(ctx, jobqueue.ReconcileRequest{
-		SourceID: src.ID, RunID: run.ID, CrawlStartedAt: run.StartedAt, JobsFound: found, JobsEmitted: emitted,
-	})
-	if err != nil {
-		log.WithError(err).Warn("crawl.request: source reconciliation request failed")
-	}
 }
 
 // sliceLeaseToken is the run lease owner for one slice: the process owner
@@ -460,9 +441,15 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	if run != nil {
 		resumeCursor, resumePageIdx, resumeLastURL = run.Cursor, run.PageIdx, run.LastURL
 	}
+	sliceMaxDur := time.Duration(h.deps.SliceMaxSeconds) * time.Second
+	if sliceMaxDur <= 0 {
+		sliceMaxDur = 120 * time.Second
+	}
+	sliceDeadline := time.Now().Add(sliceMaxDur)
 	var iter connectors.CrawlIterator
 	if usedRecipe {
-		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher))
+		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher),
+			recipe.WithHostLimiter(h.deps.HostLimiter), recipe.WithDeadline(sliceDeadline))
 		if len(resumeCursor) > 0 {
 			ri, e := recipeconn.NewConnectorIteratorResume(exec, *src, resumeCursor)
 			if e != nil {
@@ -508,11 +495,6 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	if sliceMaxPages <= 0 {
 		sliceMaxPages = 50
 	}
-	sliceMaxDur := time.Duration(h.deps.SliceMaxSeconds) * time.Second
-	if sliceMaxDur <= 0 {
-		sliceMaxDur = 120 * time.Second
-	}
-	sliceDeadline := time.Now().Add(sliceMaxDur)
 
 	// advance records one processed page: persist the run's cursor + renew the
 	// lease (so the watchdog never reclaims a live slice), then report whether
@@ -697,8 +679,7 @@ pages:
 			}
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
-			complete, reason := connectors.Completeness(iter)
-			if !complete {
+			if complete, reason := connectors.Completeness(iter); !complete {
 				// The run reached its end without observing the whole
 				// board (a page cap, a skipped page, tenant or detail, or
 				// a connector that cannot tell).
@@ -707,8 +688,13 @@ pages:
 			}
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
-			} else if complete {
-				h.requestReconcile(ctx, src, run, run.JobsFound+jobsFound, run.JobsEmitted+jobsEmitted)
+			} else if h.deps.Reconciler != nil && (!src.FrontierEnabled || h.deps.Frontier == nil) {
+				// A frontier source's run only discovered URLs: its listings
+				// are fetched later and known URLs are not re-fetched, so
+				// "not seen by this run" says nothing about them.
+				if e := h.deps.Reconciler.RequestSourceReconcile(ctx, src.ID, run.StartedAt); e != nil {
+					log.WithError(e).Warn("crawl.request: source reconciliation request failed")
+				}
 			}
 		}
 	}

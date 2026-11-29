@@ -67,7 +67,7 @@ func TestQueueCapacityLeaseAndAtomicCanonicalMerge(t *testing.T) {
 	require.Zero(t, stats.Pending)
 
 	cutoff := time.Now().UTC().Add(time.Hour)
-	require.NoError(t, consumer.ReconcileSource(ctx, "source-1", cutoff, cutoff))
+	require.NoError(t, consumer.ReconcileSource(ctx, "source-1", cutoff))
 	var hidden bool
 	require.NoError(t, db.Raw(`SELECT hidden FROM opportunities WHERE canonical_id='canonical-1'`).Scan(&hidden).Error)
 	require.True(t, hidden)

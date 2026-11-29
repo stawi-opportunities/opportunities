@@ -51,7 +51,8 @@ func TestExecutor_HTMLPage(t *testing.T) {
 	src := jobSource()
 	src.BaseURL = srv.URL
 
-	items, raw, status, _, _, _, err := e.htmlPage(context.Background(), src, srv.URL+"/jobs", "")
+	res, err := e.htmlPage(context.Background(), src, srv.URL+"/jobs", "")
+	items, raw, status := res.items, res.raw, res.status
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 	assert.NotEmpty(t, raw)
@@ -87,7 +88,8 @@ func TestExecutor_HTMLPage_SkipsCrossHostLinks(t *testing.T) {
 	src := jobSource()
 	src.BaseURL = srv.URL
 
-	items, _, _, _, _, _, err := e.htmlPage(context.Background(), src, srv.URL+"/jobs", "")
+	res, err := e.htmlPage(context.Background(), src, srv.URL+"/jobs", "")
+	items := res.items
 	require.NoError(t, err)
 	assert.Empty(t, items)
 }

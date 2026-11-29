@@ -67,7 +67,9 @@ func TestCompleteness_PageParamWithoutMaxPagesCrawlsTheWholeBoard(t *testing.T) 
 	all, e, err := runAPI(t, srv, Pagination{Mode: "page_param", Param: "page"})
 	require.NoError(t, err)
 	assert.Len(t, all, 7, "an unset max_pages no longer stops after page 1")
-	assert.Empty(t, e.Truncation(), "the board ended on an empty page: complete")
+	// An empty page past page 1 is the usual end of page_param, but a block
+	// or challenge page looks the same: ambiguous, not complete.
+	assert.Equal(t, TruncatedAmbiguousEnd, e.Truncation())
 }
 
 func TestCompleteness_MaxPagesCapIsTruncated(t *testing.T) {
@@ -86,8 +88,8 @@ func TestCompleteness_SafetyCapAppliesToHugeMaxPages(t *testing.T) {
 }
 
 // An endpoint that ignores the page parameter returns the same page again:
-// that is the whole board (complete), and the crawl stops at once instead of
-// refetching it up to the page cap.
+// the crawl stops at once instead of refetching it up to the page cap. Whether
+// that page was the whole board is ambiguous, so it is not complete.
 func TestCompleteness_EndpointIgnoringThePageParamStopsOnTheRepeat(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -98,7 +100,7 @@ func TestCompleteness_EndpointIgnoringThePageParamStopsOnTheRepeat(t *testing.T)
 	_, e, err := runAPI(t, srv, Pagination{Mode: "page_param", Param: "page"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, calls.Load())
-	assert.Empty(t, e.Truncation())
+	assert.Equal(t, TruncatedAmbiguousEnd, e.Truncation())
 }
 
 // A 429 that survived the HTTP client's retries ends the slice with an error
@@ -133,6 +135,14 @@ func TestCompleteness_SkippedTenantIsTruncated(t *testing.T) {
 	_, err := drain(t, e, src)
 	require.NoError(t, err)
 	assert.Equal(t, TruncatedTenantFailed, e.Truncation())
+}
+
+func TestCompleteness_EmptyFirstPageIsComplete(t *testing.T) {
+	var calls atomic.Int32
+	srv := pagedAPI(t, 0, &calls)
+	_, e, err := runAPI(t, srv, Pagination{Mode: "page_param", Param: "page"})
+	require.NoError(t, err)
+	assert.Empty(t, e.Truncation(), "an empty board (it observes nothing, so it never reconciles)")
 }
 
 func TestCompleteness_SingleResponseAPIIsComplete(t *testing.T) {

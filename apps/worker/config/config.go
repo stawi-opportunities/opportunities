@@ -22,20 +22,6 @@ type Config struct {
 	PostgresLease        time.Duration `env:"POSTGRES_LEASE" envDefault:"2m"`
 	PostgresMaxAttempts  int           `env:"POSTGRES_MAX_ATTEMPTS" envDefault:"10"`
 
-	// Source reconciliation (reconcile_source catalog commands): after a
-	// complete crawl pass, deactivate listings the crawl did not observe.
-	// ReconcileMode: dry_run (default: log and record the would-deactivate
-	// counts, change nothing) | enforce | off.
-	ReconcileMode string `env:"RECONCILE_MODE" envDefault:"dry_run"`
-	// ReconcileGrace: a listing must be unseen since the crawl start minus
-	// this before it is deactivated (one missed crawl never hides it).
-	ReconcileGrace time.Duration `env:"RECONCILE_GRACE" envDefault:"48h"`
-	// Blast-radius breaker: a reconcile that would hide more than this share
-	// of a source's active listings, or more than this many, is parked
-	// (catalog_commands status dead, alerted) instead of applied.
-	ReconcileMaxFraction float64 `env:"RECONCILE_MAX_FRACTION" envDefault:"0.3"`
-	ReconcileMaxRows     int     `env:"RECONCILE_MAX_ROWS" envDefault:"500"`
-
 	// Embeddings — optional. Dimensions must match opportunities.embedding
 	// vector(1024). Live path: Complete → Frame Queue (WorkerEmbedQueueURL)
 	// → EmbedHandler → SetEmbedding.

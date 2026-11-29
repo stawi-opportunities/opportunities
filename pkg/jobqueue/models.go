@@ -116,11 +116,7 @@ type CatalogCommandRecord struct {
 	Reason   string `gorm:"type:text;not null;default:''"`
 	// CutoffAt (reconcile_source): the completed full crawl's start. Listings
 	// of the source last seen before it were not observed by that crawl.
-	CutoffAt *time.Time `gorm:"type:timestamptz"`
-	// RunID and JobsEmitted (reconcile_source): the crawl run whose pass
-	// completed, and how many listings it emitted.
-	RunID          string     `gorm:"type:varchar(20);not null;default:''"`
-	JobsEmitted    int        `gorm:"not null;default:0"`
+	CutoffAt       *time.Time `gorm:"type:timestamptz"`
 	Followup       bool       `gorm:"not null;default:false"`
 	Status         string     `gorm:"type:varchar(16);not null;default:pending;index:idx_catalog_commands_claimable,priority:1;check:catalog_commands_status_valid,status IN ('pending','processing','done','superseded','dead')"`
 	Attempt        int        `gorm:"not null;default:0"`

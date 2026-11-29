@@ -43,6 +43,10 @@ const (
 	TruncatedNextURL       = "next_url_invalid"
 	TruncatedUnpaginated   = "unpaginated_listing"
 	TruncatedSitemapFetch  = "sitemap_fetch_failed"
+	// TruncatedAmbiguousEnd: the crawl stopped on an empty page past the
+	// first, or on a repeat of the previous page; a block or challenge page
+	// looks the same, so the pass is not vouched for as complete.
+	TruncatedAmbiguousEnd = "ambiguous_end"
 )
 
 // ErrRateLimited is returned when a page answered 429 after the HTTP client's
@@ -93,6 +97,10 @@ type Executor struct {
 	sitemapURLs   []string
 	sitemapLoaded bool
 
+	// limiter spaces requests per host; deadline is the slice's end.
+	limiter  *HostLimiter
+	deadline time.Time
+
 	// truncated is the first reason this crawl stopped short of the whole
 	// board ("" while complete). Seeded from the resume state, so a skip in
 	// an earlier slice carries through to the run's end.
@@ -111,15 +119,28 @@ func (e *Executor) markTruncated(reason string) {
 }
 
 // NewExecutor builds an Executor for a recipe + fetcher.
-func NewExecutor(r *Recipe, f Fetcher) *Executor {
-	return &Executor{recipe: r, fetcher: f}
+func NewExecutor(r *Recipe, f Fetcher, opts ...Option) *Executor {
+	e := &Executor{recipe: r, fetcher: f}
+	for _, o := range opts {
+		o(e)
+	}
+	if e.limiter == nil {
+		// No shared limiter: still honour the recipe's own delay_ms.
+		e.limiter = NewHostLimiter(0)
+	}
+	return e
 }
 
 // fetch GETs url, applying the recipe's custom list.headers when the fetcher
 // supports them (HeaderedFetcher). Used for every list + detail fetch so an
 // API or site that gates on an auth/JWT/app-id header (e.g. ethiojobs'
 // x-custom-header) works through the recipe. Falls back to plain Get.
+//
+// Every fetch first waits on the per-host limiter (politeness).
 func (e *Executor) fetch(ctx context.Context, url string) ([]byte, int, error) {
+	if err := e.limiter.Wait(ctx, url, minInterval(e.recipe.List.Pagination, 0)); err != nil {
+		return nil, 0, err
+	}
 	if h := e.recipe.List.Headers; len(h) > 0 {
 		if hf, ok := e.fetcher.(HeaderedFetcher); ok {
 			return hf.GetH(ctx, url, h)
@@ -200,61 +221,81 @@ func extractAPIRecords(root any, itemsPath string) ([]any, error) {
 	return recs, nil
 }
 
+// htmlPageResult is one listing page and the detail pages fetched from it.
+type htmlPageResult struct {
+	items  []domain.ExternalOpportunity
+	raw    []byte
+	status int
+	listPC *PageContext
+	// fp fingerprints the listing's detail URLs ("" when it has none).
+	fp string
+	// repeated: fp equals the previous page's (the site ignores the page
+	// parameter); no detail page was fetched.
+	repeated bool
+	// cut: the slice deadline passed between detail fetches; items holds
+	// what was fetched and the page must be repeated in the next slice.
+	cut bool
+}
+
+// isRateLimited reports a 429, whether the fetcher returned it as an error
+// (after its own retries) or as a plain status.
+func isRateLimited(status int) bool { return status == 429 }
+
 // htmlPage fetches one listing page, enumerates detail URLs via the recipe's
 // ItemSelector + Link, fetches each same-host detail page, and builds an
 // opportunity from it. Cross-host detail links are skipped (SSRF guard).
-// It returns the items, the listing's raw body, its HTTP status, the listing
-// PageContext (for next-link pagination), and any error.
-//
-// fp fingerprints the listing's detail URLs ("" when it has none). When it
-// equals prevFP the listing repeats the previous page (the site ignores the
-// page parameter): repeated is true and no detail page is fetched.
-func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, prevFP string) (items []domain.ExternalOpportunity, raw []byte, status int, listPC *PageContext, fp string, repeated bool, err error) {
-	raw, status, err = e.fetch(ctx, listURL)
+// A 429 on the listing or a detail page ends the page with ErrRateLimited.
+func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, prevFP string) (htmlPageResult, error) {
+	var r htmlPageResult
+	var err error
+	r.raw, r.status, err = e.fetch(ctx, listURL)
+	if isRateLimited(r.status) {
+		return r, fmt.Errorf("%w: listing %s", ErrRateLimited, listURL)
+	}
 	if err != nil {
-		return nil, raw, status, nil, "", false, err
+		return r, err
 	}
-	if status == 429 {
-		return nil, raw, status, nil, "", false, fmt.Errorf("%w: listing %s", ErrRateLimited, listURL)
+	if r.status < 200 || r.status >= 300 {
+		return r, fmt.Errorf("listing %s returned status %d", listURL, r.status)
 	}
-	if status < 200 || status >= 300 {
-		return nil, raw, status, nil, "", false, fmt.Errorf("listing %s returned status %d", listURL, status)
-	}
-	listPC, err = NewPageContext(listURL, string(raw), nil)
-	if err != nil {
-		return nil, raw, status, nil, "", false, err
+	if r.listPC, err = NewPageContext(listURL, string(r.raw), nil); err != nil {
+		return r, err
 	}
 
-	detailURLs := e.collectDetailURLs(listPC, listURL)
-	fp = pageFingerprint(detailURLs)
-	if fp != "" && fp == prevFP {
-		return nil, raw, status, listPC, fp, true, nil
+	detailURLs := e.collectDetailURLs(r.listPC, listURL)
+	r.fp = pageFingerprint(detailURLs)
+	if r.fp != "" && r.fp == prevFP {
+		r.repeated = true
+		return r, nil
 	}
-	skipped := 0
+	skipped, attempted := 0, 0
 	for _, du := range detailURLs {
 		if !sameHost(src.BaseURL, du) {
 			continue
 		}
+		if attempted > 0 && e.pastDeadline() {
+			r.cut = true
+			break
+		}
+		attempted++
 		body, st, ferr := e.fetch(ctx, du)
-		if ferr != nil {
+		if isRateLimited(st) {
+			return r, fmt.Errorf("%w: detail %s", ErrRateLimited, du)
+		}
+		if ferr != nil || st < 200 || st >= 300 {
 			skipped++
 			telemetry.RecordCrawlSilentLoss("detail_fetch_skip")
 			continue // skip a detail page we can't fetch; keep crawling
 		}
-		if st < 200 || st >= 300 {
-			skipped++
-			telemetry.RecordCrawlSilentLoss("detail_fetch_skip")
-			continue
-		}
 		pc, perr := NewPageContext(du, string(body), nil)
 		if perr != nil {
-			return items, raw, status, listPC, fp, false, perr
+			return r, perr
 		}
 		opp, berr := buildOpportunity(pc, src, e.recipe)
 		if berr != nil {
-			return items, raw, status, listPC, fp, false, berr
+			return r, berr
 		}
-		items = append(items, opp)
+		r.items = append(r.items, opp)
 	}
 	if skipped > 0 {
 		e.markTruncated(TruncatedDetailFetch)
@@ -262,10 +303,10 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 		// while reporting success — make the degradation visible.
 		util.Log(ctx).WithField("listing", listURL).
 			WithField("skipped", skipped).
-			WithField("fetched", len(items)).
+			WithField("fetched", len(r.items)).
 			Warn("recipe: detail pages skipped (fetch error or non-2xx)")
 	}
-	return items, raw, status, listPC, fp, false, nil
+	return r, nil
 }
 
 // collectDetailURLs returns the job-detail URLs on a listing page. The
@@ -401,8 +442,16 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 	end := min(start+sitemapBatch, len(e.sitemapURLs))
 
 	var items []domain.ExternalOpportunity
-	for _, u := range e.sitemapURLs[start:end] {
+	for k, u := range e.sitemapURLs[start:end] {
+		if k > 0 && e.pastDeadline() {
+			// The slice is over: deliver what we have and repeat this
+			// batch in the next slice.
+			return items, nil, 200, st, false, nil
+		}
 		body, status, ferr := e.fetch(ctx, u)
+		if isRateLimited(status) {
+			return items, nil, status, st, false, fmt.Errorf("%w: %s", ErrRateLimited, u)
+		}
 		if ferr != nil || status < 200 || status >= 300 {
 			e.markTruncated(TruncatedDetailFetch)
 			continue
@@ -633,15 +682,9 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		return items, raw, status, PageState{page: pg + 1}, done, nil
 	}
 
-	// Politeness pacing between pages of a deep paginated API.
+	// Politeness: every fetch waits on the per-host limiter (delay_ms is
+	// its floor for this recipe).
 	first := paginationFirstPage(p)
-	if pg > first && p.DelayMs > 0 {
-		select {
-		case <-ctx.Done():
-			return nil, nil, 0, PageState{}, true, ctx.Err()
-		case <-time.After(time.Duration(p.DelayMs) * time.Millisecond):
-		}
-	}
 
 	pageURL, err := e.apiURL(src, pg, st.cursor)
 	if err != nil {
@@ -662,9 +705,15 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 	switch p.Mode {
 	case "page_param":
 		fp := itemsFingerprint(items)
-		if len(items) == 0 || fp == st.fp {
+		repeated := fp != "" && fp == st.fp
+		if len(items) == 0 || repeated {
 			// An empty page, or the previous page again (the endpoint
-			// ignores the page parameter): the board ended.
+			// ignores the page parameter): the crawl ends here. Past the
+			// first page that is ambiguous (a block or challenge page
+			// looks the same), so it does not count as complete.
+			if pg > first || repeated {
+				e.markTruncated(TruncatedAmbiguousEnd)
+			}
 			return items, raw, status, PageState{}, true, nil
 		}
 		if pg >= maxPages {
@@ -704,15 +753,22 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 			return nil, nil, 0, PageState{}, true, err
 		}
 	}
-	items, raw, status, listPC, fp, repeated, err := e.htmlPage(ctx, src, listURL, st.fp)
+	res, err := e.htmlPage(ctx, src, listURL, st.fp)
+	items, raw, status, listPC, fp := res.items, res.raw, res.status, res.listPC, res.fp
 	if err != nil {
 		if errors.Is(err, ErrRateLimited) {
 			return nil, raw, status, PageState{}, false, err
 		}
 		return nil, raw, status, PageState{}, true, err
 	}
-	if repeated {
-		// The listing repeats the previous page: the board ended.
+	if res.cut {
+		// The slice deadline passed mid-page: repeat this page next slice.
+		return items, raw, status, st, false, nil
+	}
+	if res.repeated {
+		// The listing repeats the previous page: the crawl ends, and
+		// whether that was the whole board is ambiguous.
+		e.markTruncated(TruncatedAmbiguousEnd)
 		return nil, raw, status, PageState{}, true, nil
 	}
 
@@ -737,7 +793,11 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 		return items, raw, status, PageState{url: nextURL, page: pg + 1, fp: fp}, false, nil
 	case "page_param":
 		if fp == "" {
-			// No job links on this page: the board ended.
+			// No job links on this page: the crawl ends. Past page 1 that
+			// is ambiguous (a block or challenge page looks the same).
+			if pg > 1 {
+				e.markTruncated(TruncatedAmbiguousEnd)
+			}
 			return items, raw, status, PageState{}, true, nil
 		}
 		if pg >= maxPages {
