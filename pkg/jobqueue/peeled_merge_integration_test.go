@@ -4,7 +4,9 @@ package jobqueue_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,90 +20,140 @@ import (
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
 
-// With inline peel off, a recrawl brings the unpeeled description back. It
-// must not overwrite a row the backfill already peeled: the full text is
-// longer, so the "longer description wins" merge would put the paywalled
-// application instructions back on the public description.
-func TestComplete_RecrawlKeepsThePeeledDescription(t *testing.T) {
-	for _, tc := range []struct {
-		name, mark string
-	}{
-		{name: "peeled by the backfill", mark: "ok"},
-		{name: "peeled inline before (no marker)", mark: ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) { recrawlKeepsPeeled(t, tc.mark) })
-	}
+type peelHarness struct {
+	t        *testing.T
+	sqlDB    *sql.DB
+	producer *jobqueue.Store
+	consumer *jobqueue.Store
+	n        int
 }
 
-func recrawlKeepsPeeled(t *testing.T, peelMark string) {
+func newPeelHarness(t *testing.T, mode jobqueue.UnpeeledMode) *peelHarness {
+	t.Helper()
 	ctx := context.Background()
 	sqlDB := testhelpers.PostgresContainerNoMigrate(t, ctx)
 	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.Exec(testSchema).Error)
 	pool := func(context.Context, bool) *gorm.DB { return db }
-	producer := jobqueue.NewProducer(pool, 100)
-	consumer := jobqueue.New(pool)
+	return &peelHarness{t: t, sqlDB: sqlDB, producer: jobqueue.NewProducer(pool, 100),
+		consumer: jobqueue.New(pool).WithUnpeeledMode(mode)}
+}
 
-	public := strings.Repeat("Build and run the platform services. ", 4)
-	full := public + "To apply, email jobs@example.test with your CV."
-	n := 0
-	ingest := func(desc, how string) {
-		t.Helper()
-		n++
-		variant := "variant-" + string(rune('a'+n))
-		body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicVariantsIngested, eventsv1.VariantIngestedV1{
-			VariantID: variant, SourceID: "source-1", HardKey: "job-1", Kind: "job", Title: "Engineer", ApplyURL: "https://example.test/apply", ScrapedAt: time.Now().UTC(),
-		}))
-		require.NoError(t, err)
-		require.NoError(t, producer.Enqueue(ctx, jobqueue.EnqueueRequest{VariantID: variant, SourceID: "source-1", IdempotencyKey: variant, Payload: body}))
-		items, err := consumer.Claim(ctx, "worker", 10, time.Minute)
-		require.NoError(t, err)
-		require.Len(t, items, 1)
-		_, err = consumer.Complete(ctx, items[0], jobqueue.Canonical{
-			CandidateID: "canonical-1", HardKey: "job-1", Kind: "job", SourceID: "source-1", Title: "Engineer",
-			ApplyURL: "https://example.test/apply", SeenAt: time.Now().UTC(),
-			Description: desc, HowToApply: how,
-			Attributes: map[string]any{"description": desc, "content_hash": "h" + variant},
-		})
-		require.NoError(t, err)
-	}
-	row := func() (desc, attrDesc, how, mark string) {
-		t.Helper()
-		require.NoError(t, sqlDB.QueryRow(`SELECT COALESCE(description,''), COALESCE(attributes->>'description',''),
-			COALESCE(how_to_apply,''), COALESCE(attributes->>'how_to_apply_peel','') FROM opportunities WHERE canonical_id='canonical-1'`).
-			Scan(&desc, &attrDesc, &how, &mark))
-		return
-	}
-
-	// First crawl: unpeeled.
-	ingest(full, "")
-	desc, _, how, _ := row()
-	require.Equal(t, full, desc)
-	require.Empty(t, how)
-
-	// It gets peeled (the backfill's write, howtoapply.writeSplit, sets the
-	// marker; an earlier inline peel left none).
-	_, err = sqlDB.Exec(`UPDATE opportunities SET description=$2, how_to_apply=$3,
-		attributes = attributes || jsonb_build_object('description', $2::text) ||
-			CASE WHEN $4::text = '' THEN '{}'::jsonb ELSE jsonb_build_object('how_to_apply_peel', $4::text) END
-		WHERE canonical_id=$1`, "canonical-1", public, "To apply, email jobs@example.test with your CV.", peelMark)
+// ingest delivers one crawl of the listing from source-1 with content hash.
+func (h *peelHarness) ingest(desc, how, hash string) {
+	t := h.t
+	t.Helper()
+	ctx := context.Background()
+	h.n++
+	variant := fmt.Sprintf("variant-%02d", h.n)
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicVariantsIngested, eventsv1.VariantIngestedV1{
+		VariantID: variant, SourceID: "source-1", HardKey: "job-1", Kind: "job", Title: "Engineer", ApplyURL: "https://example.test/apply", ScrapedAt: time.Now().UTC(),
+	}))
 	require.NoError(t, err)
+	require.NoError(t, h.producer.Enqueue(ctx, jobqueue.EnqueueRequest{VariantID: variant, SourceID: "source-1", IdempotencyKey: variant, Payload: body}))
+	items, err := h.consumer.Claim(ctx, "worker", 10, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	_, err = h.consumer.Complete(ctx, items[0], jobqueue.Canonical{
+		CandidateID: "canonical-1", HardKey: "job-1", Kind: "job", SourceID: "source-1", ExternalID: "ext-1", Title: "Engineer",
+		ApplyURL: "https://example.test/apply", SeenAt: time.Now().UTC(),
+		Description: desc, HowToApply: how,
+		Attributes: map[string]any{"description": desc, "content_hash": hash},
+	})
+	require.NoError(t, err)
+}
 
-	// Recrawl with the full description and no inline peel.
-	ingest(full, "")
-	desc, attrDesc, how, mark := row()
-	require.Equal(t, public, desc, "recrawl must not restore the paywalled instructions")
-	require.Equal(t, public, attrDesc, "nor in attributes.description")
-	require.Equal(t, "To apply, email jobs@example.test with your CV.", how)
-	require.Equal(t, peelMark, mark, "the marker is unchanged, so the backfill does not re-peel it")
+type peelRow struct{ desc, attrDesc, how, raw, mark string }
 
-	// A listing that arrives already peeled (connector or inline peel) still
-	// updates as before.
-	longer := public + "Now also on-call."
-	ingest(longer, "Apply via the portal and email jobs@example.test.")
-	desc, attrDesc, how, _ = row()
-	require.Equal(t, longer, desc)
-	require.Equal(t, longer, attrDesc)
-	require.Equal(t, "Apply via the portal and email jobs@example.test.", how)
+func (h *peelHarness) row() peelRow {
+	h.t.Helper()
+	var r peelRow
+	require.NoError(h.t, h.sqlDB.QueryRow(`SELECT COALESCE(description,''), COALESCE(attributes->>'description',''),
+		COALESCE(how_to_apply,''), COALESCE(description_raw,''), COALESCE(attributes->>'how_to_apply_peel','')
+		FROM opportunities WHERE canonical_id='canonical-1'`).Scan(&r.desc, &r.attrDesc, &r.how, &r.raw, &r.mark))
+	return r
+}
+
+// peel applies what the backfill writes on success (howtoapply.writeSplit).
+func (h *peelHarness) peel(public, how string) {
+	h.t.Helper()
+	_, err := h.sqlDB.Exec(`UPDATE opportunities SET description=$2, how_to_apply=$3, description_raw=NULL,
+		attributes = attributes || jsonb_build_object('description', $2::text, 'how_to_apply_peel', 'ok')
+		WHERE canonical_id=$1`, "canonical-1", public, how)
+	require.NoError(h.t, err)
+}
+
+const (
+	public    = "<p>Build and run the platform services.</p>"
+	instr     = "To apply, email jobs@example.test with your CV."
+	full      = public + "<p>" + instr + "</p>"
+	edited    = "<p>Build and run the platform services, now fully remote.</p><p>To apply, email hr@example.test.</p>"
+	newPublic = "<p>Build and run the platform services, now fully remote.</p>"
+)
+
+// The default mode: a new unpeeled listing never publishes its raw text, a
+// peeled row keeps its peeled description across recrawls, and a source edit
+// is stored privately and queued for a re-peel instead of being frozen out.
+func TestComplete_PeelLifecycle(t *testing.T) {
+	h := newPeelHarness(t, "")
+
+	h.ingest(full, "", "h1")
+	r := h.row()
+	require.Equal(t, jobqueue.HeldPlaceholder, r.desc, "a new unpeeled listing is held")
+	require.Equal(t, jobqueue.HeldPlaceholder, r.attrDesc, "in attributes too")
+	require.Equal(t, full, r.raw, "the raw text waits privately")
+	require.Equal(t, jobqueue.PeelPending, r.mark)
+
+	h.ingest(full, "", "h1")
+	require.Equal(t, jobqueue.HeldPlaceholder, h.row().desc, "a recrawl does not publish a held listing")
+
+	h.peel(public, instr)
+	h.ingest(full, "", "h1")
+	r = h.row()
+	require.Equal(t, public, r.desc, "an unchanged recrawl keeps the peeled description")
+	require.Equal(t, public, r.attrDesc)
+	require.Equal(t, instr, r.how)
+	require.Empty(t, r.raw)
+	require.Equal(t, jobqueue.PeelOK, r.mark, "and is not re-peeled")
+
+	h.ingest(edited, "", "h2")
+	r = h.row()
+	require.Equal(t, public, r.desc, "an edit does not publish the unpeeled text")
+	require.Equal(t, public, r.attrDesc)
+	require.Equal(t, edited, r.raw, "the edited text waits privately")
+	require.Equal(t, jobqueue.PeelStale, r.mark, "and is queued for a re-peel")
+	require.Equal(t, instr, r.how, "the old instructions serve members until then")
+
+	h.peel(newPublic, "To apply, email hr@example.test.")
+	r = h.row()
+	require.Equal(t, newPublic, r.desc, "the re-peel publishes the edit")
+	require.Equal(t, jobqueue.PeelOK, r.mark)
+
+	// A listing that arrives peeled (connector) merges as usual.
+	longer := newPublic + "<p>On-call one week a month.</p>"
+	h.ingest(longer, "Apply via the portal.", "h3")
+	r = h.row()
+	require.Equal(t, longer, r.desc)
+	require.Equal(t, "Apply via the portal.", r.how)
+}
+
+func TestComplete_PublishModePublishesUnpeeledText(t *testing.T) {
+	h := newPeelHarness(t, jobqueue.UnpeeledPublish)
+	h.ingest(full, "", "h1")
+	r := h.row()
+	require.Equal(t, full, r.desc)
+	require.Empty(t, r.raw)
+	require.Empty(t, r.mark)
+}
+
+func TestComplete_ExcerptModePublishesTheOpening(t *testing.T) {
+	h := newPeelHarness(t, jobqueue.UnpeeledExcerpt)
+	long := "<p>" + strings.Repeat("Build and run the platform services. ", 20) + "</p><p>" + instr + "</p>"
+	h.ingest(long, "", "h1")
+	r := h.row()
+	require.NotContains(t, r.desc, "jobs@example.test")
+	require.True(t, strings.HasPrefix(r.desc, "<p>Build and run"), r.desc)
+	require.Equal(t, long, r.raw)
+	require.Equal(t, jobqueue.PeelPending, r.mark)
 }

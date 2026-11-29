@@ -23,6 +23,25 @@ type Store struct {
 	// ingestLease is the worker's claim lease (WithIngestLease); it sizes the
 	// post-deactivation follow-up sweep.
 	ingestLease time.Duration
+	// unpeeled is what an unpeeled listing publishes (WithUnpeeledMode);
+	// empty means UnpeeledHold.
+	unpeeled UnpeeledMode
+}
+
+// WithUnpeeledMode sets what the public description shows for a listing
+// whose how_to_apply is not peeled yet (HOW_TO_APPLY_UNPEELED_MODE).
+func (s *Store) WithUnpeeledMode(m UnpeeledMode) *Store {
+	if s != nil {
+		s.unpeeled = m
+	}
+	return s
+}
+
+func (s *Store) unpeeledMode() UnpeeledMode {
+	if s == nil || s.unpeeled == "" {
+		return UnpeeledHold
+	}
+	return s.unpeeled
 }
 
 func New(db DBFunc) *Store { return &Store{db: db} }
@@ -264,18 +283,29 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 		}
 	}
 
-	// A row already peeled (it has how_to_apply, or the backfill marked it
-	// attributes.how_to_apply_peel = 'ok') keeps its description when a
-	// recrawl arrives unpeeled
-	// (inline peel is off by default): the unpeeled text is longer, and the
-	// longer-wins merge would put the paywalled instructions back on the
-	// public description. A recrawl that carries how_to_apply merges as usual.
+	// The peel plan (planPeel) decides the public description, the private
+	// description_raw and the peel marker: unpeeled text is held back from
+	// the public description (HOW_TO_APPLY_UNPEELED_MODE), a peeled row keeps
+	// its peeled description, and a source edit is queued for a re-peel.
+	contentHash, _ := c.Attributes["content_hash"].(string)
 	var canonicalID string
 	productWrite := func(tx *gorm.DB) error {
 		if err := tx.Raw(`INSERT INTO opportunity_identities (hard_key, canonical_id) VALUES (?, ?)
 			ON CONFLICT (hard_key) DO UPDATE SET hard_key=EXCLUDED.hard_key
 			RETURNING canonical_id`, c.HardKey, c.CandidateID).Scan(&canonicalID).Error; err != nil {
 			return fmt.Errorf("resolve identity: %w", err)
+		}
+		prior, err := loadPeelPrior(tx, canonicalID, c.SourceID, c.ExternalID)
+		if err != nil {
+			return err
+		}
+		plan, override := planPeel(s.unpeeledMode(), prior, c.Description, c.HowToApply, contentHash)
+		description, rowAttrs := c.Description, attrs
+		if override {
+			description = plan.Description
+			if rowAttrs, err = withDescription(c.Attributes, plan.Description); err != nil {
+				return err
+			}
 		}
 		slug := makeSlug(c.Kind, c.Title, c.IssuingEntity, canonicalID)
 		if err := tx.Exec(`INSERT INTO opportunities (
@@ -288,12 +318,7 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, false)
 		ON CONFLICT (canonical_id) DO UPDATE SET
 			title=COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title),
-			description=CASE
-				WHEN COALESCE(EXCLUDED.how_to_apply,'') = '' AND (COALESCE(btrim(opportunities.how_to_apply),'') <> '' OR opportunities.attributes->>'how_to_apply_peel' = 'ok')
-				THEN opportunities.description
-				WHEN length(COALESCE(EXCLUDED.description,'')) > length(COALESCE(opportunities.description,'')) THEN EXCLUDED.description
-				ELSE opportunities.description
-			END,
+			description=CASE WHEN length(COALESCE(EXCLUDED.description,'')) > length(COALESCE(opportunities.description,'')) THEN EXCLUDED.description ELSE opportunities.description END,
 			how_to_apply=CASE
 				WHEN length(COALESCE(EXCLUDED.how_to_apply,'')) > length(COALESCE(opportunities.how_to_apply,''))
 				THEN EXCLUDED.how_to_apply
@@ -310,18 +335,18 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			employment_type=COALESCE(EXCLUDED.employment_type,opportunities.employment_type),
 			seniority=COALESCE(EXCLUDED.seniority,opportunities.seniority), geo_scope=COALESCE(EXCLUDED.geo_scope,opportunities.geo_scope),
 			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at), status='active',
-			attributes=CASE
-				WHEN COALESCE(EXCLUDED.how_to_apply,'') = '' AND (COALESCE(btrim(opportunities.how_to_apply),'') <> '' OR opportunities.attributes->>'how_to_apply_peel' = 'ok')
-				THEN opportunities.attributes || (EXCLUDED.attributes - 'description')
-				ELSE opportunities.attributes || EXCLUDED.attributes
-			END, hidden=false, hidden_reason=NULL, updated_at=now()`,
-			canonicalID, slug, c.Kind, c.SourceID, c.Title, c.Description, c.HowToApply, c.IssuingEntity,
+			attributes=opportunities.attributes || EXCLUDED.attributes, hidden=false, hidden_reason=NULL, updated_at=now()`,
+			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,
-			c.SeenAt, c.SeenAt, string(attrs)).Error; err != nil {
+			c.SeenAt, c.SeenAt, string(rowAttrs)).Error; err != nil {
 			return fmt.Errorf("upsert opportunity: %w", err)
 		}
-		contentHash, _ := c.Attributes["content_hash"].(string)
+		if override {
+			if err := applyPeelPlan(tx, canonicalID, plan); err != nil {
+				return err
+			}
+		}
 		if err := tx.Exec(`INSERT INTO opportunity_sources
 			(canonical_id, source_id, external_id, apply_url, content_hash, first_seen_at, last_seen_at, last_crawl_run_id, inactive_after, active)
 			VALUES (?, ?, ?, ?, NULLIF(?,''), ?, ?, NULLIF(?,''), NULL, true)

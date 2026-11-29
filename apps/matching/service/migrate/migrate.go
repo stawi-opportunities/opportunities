@@ -11,6 +11,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/howtoapply"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
@@ -50,6 +51,16 @@ func Run(ctx context.Context, dbManager datastore.Manager, migrationPath string)
 			"(process is not in setup/migrate mode; see pkg/setupmode)")
 	}
 	if err := pool.Migrate(ctx, migrationPath, Models()...); err != nil {
+		return fmt.Errorf("matching migrate: %w", err)
+	}
+	// Indexes built CONCURRENTLY cannot go in a migration file: Frame runs
+	// each file inside a transaction. Build them here, after the schema
+	// exists, on a plain connection.
+	sqlDB, err := pool.DB(ctx, false).DB()
+	if err != nil {
+		return fmt.Errorf("matching migrate: sql handle: %w", err)
+	}
+	if err := howtoapply.EnsureBacklogIndex(ctx, sqlDB); err != nil {
 		return fmt.Errorf("matching migrate: %w", err)
 	}
 	return nil

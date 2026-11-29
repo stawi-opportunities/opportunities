@@ -38,7 +38,10 @@ type OpportunityRecord struct {
 	Description *string `gorm:"type:text"`
 	// HowToApply holds paywalled application instructions (sanitized HTML).
 	// Omitted from the public jobs API; served only to subscribed members.
-	HowToApply     *string    `gorm:"type:text"`
+	HowToApply *string `gorm:"type:text"`
+	// DescriptionRaw is the unpeeled text awaiting the how-to-apply peel. It
+	// can hold paywalled instructions: never serve it publicly.
+	DescriptionRaw *string    `gorm:"type:text" json:"-"`
 	IssuingEntity  *string    `gorm:"type:text"`
 	Country        *string    `gorm:"type:text;index"`
 	Region         *string    `gorm:"type:text"`

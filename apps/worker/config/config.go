@@ -22,6 +22,13 @@ type Config struct {
 	PostgresLease        time.Duration `env:"POSTGRES_LEASE" envDefault:"2m"`
 	PostgresMaxAttempts  int           `env:"POSTGRES_MAX_ATTEMPTS" envDefault:"10"`
 
+	// HowToApplyUnpeeledMode is what a listing's public description shows
+	// until the how-to-apply backfill has peeled it (HOW_TO_APPLY_UNPEELED_MODE):
+	// "hold" (default) publishes a placeholder and keeps the raw text private,
+	// "excerpt" publishes the opening (can leak instructions near the top),
+	// "publish" publishes the raw text, paywalled instructions included.
+	HowToApplyUnpeeledMode string `env:"HOW_TO_APPLY_UNPEELED_MODE" envDefault:"hold"`
+
 	// Embeddings — optional. Dimensions must match opportunities.embedding
 	// vector(1024). Live path: Complete → Frame Queue (WorkerEmbedQueueURL)
 	// → EmbedHandler → SetEmbedding.

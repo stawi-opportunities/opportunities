@@ -17,6 +17,7 @@ var (
 	CrawlSilentLoss    metric.Int64Counter
 	SourceHealthEvents metric.Int64Counter
 	RetentionExpired   metric.Int64Counter
+	HowToApplyBacklog  metric.Int64Gauge
 )
 
 // InitCrawl registers the crawl-pipeline metrics. Called from Init().
@@ -54,7 +55,23 @@ func InitCrawl() error {
 	RetentionExpired, err = meter.Int64Counter("retention.jobs.expired",
 		metric.WithDescription("Opportunities hidden by the stale-job retention sweep"),
 	)
+	if err != nil {
+		return err
+	}
+
+	HowToApplyBacklog, err = meter.Int64Gauge("howtoapply.backlog.rows",
+		metric.WithDescription("Active opportunities waiting for the how-to-apply peel, by state (pending/stale/legacy)"),
+	)
 	return err
+}
+
+// RecordHowToApplyBacklog records the rows waiting for the how-to-apply
+// peel in one state.
+func RecordHowToApplyBacklog(state string, n int64) {
+	if HowToApplyBacklog == nil {
+		return
+	}
+	HowToApplyBacklog.Record(context.Background(), n, metric.WithAttributes(attribute.String("state", state)))
 }
 
 // RecordCrawlDispatch counts one dispatch attempt. outcome is

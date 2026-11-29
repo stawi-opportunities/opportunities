@@ -67,7 +67,12 @@ func main() {
 	} else {
 		util.Log(ctx).Warn("worker: PRODUCT_DATABASE_URL unset — single-DB mode (dev only)")
 	}
-	store = store.WithIngestLease(cfg.PostgresLease)
+	unpeeledMode, err := jobqueue.ParseUnpeeledMode(cfg.HowToApplyUnpeeledMode)
+	if err != nil {
+		util.Log(ctx).WithError(err).Fatal("worker: invalid HOW_TO_APPLY_UNPEELED_MODE")
+	}
+	store = store.WithIngestLease(cfg.PostgresLease).WithUnpeeledMode(unpeeledMode)
+	util.Log(ctx).WithField("how_to_apply_unpeeled_mode", string(unpeeledMode)).Info("worker: unpeeled listing policy")
 	processor := workersvc.NewPostgresProcessor(store, "",
 		cfg.PostgresBatchSize, cfg.PostgresConcurrency, cfg.PostgresPollInterval,
 		cfg.PostgresLease, cfg.PostgresMaxAttempts,

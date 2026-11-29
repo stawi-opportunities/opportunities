@@ -20,7 +20,7 @@ import (
 
 const backfillSchema = `
 CREATE TABLE opportunities (canonical_id varchar(20) primary key, slug text unique not null, kind text not null, title text not null,
-  description text, how_to_apply text, status text not null, hidden bool not null default false,
+  description text, how_to_apply text, description_raw text, status text not null, hidden bool not null default false,
   first_seen_at timestamptz not null, attributes jsonb not null default '{}', updated_at timestamptz not null default now());`
 
 // splitPeeler splits at "To apply"; titles starting with "bad" fail.
@@ -50,12 +50,25 @@ func newBackfillDB(t *testing.T) *sql.DB {
 
 func seed(t *testing.T, db *sql.DB, id, title, desc, how, attrs string, firstSeen time.Time) {
 	t.Helper()
+	seedRaw(t, db, id, title, desc, how, "", attrs, firstSeen)
+}
+
+func seedRaw(t *testing.T, db *sql.DB, id, title, desc, how, raw, attrs string, firstSeen time.Time) {
+	t.Helper()
 	if attrs == "" {
 		attrs = "{}"
 	}
-	_, err := db.Exec(`INSERT INTO opportunities (canonical_id, slug, kind, title, description, how_to_apply, status, first_seen_at, attributes)
-		VALUES ($1::text, $1::text, 'job', $2, $3, NULLIF($4,''), 'active', $5, $6::jsonb)`, id, title, desc, how, firstSeen, attrs)
+	_, err := db.Exec(`INSERT INTO opportunities (canonical_id, slug, kind, title, description, how_to_apply, description_raw, status, first_seen_at, attributes)
+		VALUES ($1::text, $1::text, 'job', $2, $3, NULLIF($4,''), NULLIF($5,''), 'active', $6, $7::jsonb)`, id, title, desc, how, raw, firstSeen, attrs)
 	require.NoError(t, err)
+}
+
+func peelState(t *testing.T, db *sql.DB, id string) (desc, how, raw, mark, attempts string) {
+	t.Helper()
+	require.NoError(t, db.QueryRow(`SELECT COALESCE(description,''), COALESCE(how_to_apply,''), COALESCE(description_raw,''),
+		COALESCE(attributes->>'how_to_apply_peel',''), COALESCE(attributes->>'how_to_apply_peel_attempts','')
+		FROM opportunities WHERE canonical_id=$1`, id).Scan(&desc, &how, &raw, &mark, &attempts))
+	return
 }
 
 func unpeeled(t *testing.T, db *sql.DB) int {
@@ -149,4 +162,125 @@ func TestBackfill_FailingRowsDoNotBlockTheQueue(t *testing.T) {
 	res, err = howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 3})
 	require.NoError(t, err)
 	require.Equal(t, 3, res.Scanned)
+}
+
+const placeholder = "<p>Full details for this listing are being prepared and will appear shortly.</p>"
+
+// A held listing is peeled from its private raw text: the peel publishes the
+// public part and clears the raw copy.
+func TestBackfill_PeelsHeldRowsFromTheRawText(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	seedRaw(t, db, "held", "Engineer", placeholder, "", body+"To apply, email jobs@example.test.", `{"how_to_apply_peel":"pending"}`, time.Now())
+
+	res, err := howtoapply.Run(ctx, db, &splitPeeler{}, howtoapply.BackfillOptions{Limit: 5})
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Peeled)
+	desc, how, raw, mark, _ := peelState(t, db, "held")
+	require.Equal(t, strings.TrimSpace(body), desc)
+	require.Equal(t, "To apply, email jobs@example.test.", how)
+	require.Empty(t, raw)
+	require.Equal(t, "ok", mark)
+}
+
+// Edited rows (stale) are re-peeled before new listings, whatever their age.
+func TestBackfill_EditedRowsFirst(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	now := time.Now()
+	seedRaw(t, db, "edited-old", "Engineer", strings.TrimSpace(body), "Email old@example.test", body+"To apply, email new@example.test.",
+		`{"how_to_apply_peel":"stale"}`, now.Add(-90*24*time.Hour))
+	for i := range 3 {
+		seedRaw(t, db, fmt.Sprintf("new-%d", i), "Engineer", placeholder, "", body+"To apply, write in.", `{"how_to_apply_peel":"pending"}`, now.Add(-time.Duration(i)*time.Minute))
+	}
+
+	_, err := howtoapply.Run(ctx, db, &splitPeeler{}, howtoapply.BackfillOptions{Limit: 1})
+	require.NoError(t, err)
+	_, how, raw, mark, _ := peelState(t, db, "edited-old")
+	require.Equal(t, "To apply, email new@example.test.", how, "the edit is re-peeled first")
+	require.Empty(t, raw)
+	require.Equal(t, "ok", mark)
+	require.Equal(t, 3, pendingCount(t, db))
+}
+
+func pendingCount(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM opportunities WHERE attributes->>'how_to_apply_peel'='pending'`).Scan(&n))
+	return n
+}
+
+// A row that keeps failing is given up after MaxAttempts and leaves the
+// backlog; a held row keeps its placeholder.
+func TestBackfill_GivesUpAfterMaxAttempts(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	seedRaw(t, db, "bad", "bad listing", placeholder, "", body+"To apply, write in.", `{"how_to_apply_peel":"pending"}`, time.Now())
+	peeler := &splitPeeler{}
+	expireCooldown := func() {
+		_, err := db.Exec(`UPDATE opportunities SET attributes = attributes - 'how_to_apply_peel_failed_at'`)
+		require.NoError(t, err)
+	}
+	for i := 1; i <= 3; i++ {
+		res, err := howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 5, MaxAttempts: 3})
+		require.NoError(t, err)
+		require.Equal(t, 1, res.Failed, "attempt %d", i)
+		expireCooldown()
+	}
+	desc, _, raw, mark, attempts := peelState(t, db, "bad")
+	require.Equal(t, "failed", mark)
+	require.Equal(t, "3", attempts)
+	require.Equal(t, placeholder, desc, "a held row stays held")
+	require.NotEmpty(t, raw)
+
+	res, err := howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 5, MaxAttempts: 3})
+	require.NoError(t, err)
+	require.Zero(t, res.Scanned, "a given-up row is not retried")
+	require.EqualValues(t, 3, peeler.calls.Load())
+}
+
+// editingPeeler simulates a recrawl storing a newer edit while the model runs.
+type editingPeeler struct {
+	splitPeeler
+	db *sql.DB
+}
+
+func (p *editingPeeler) PeelHowToApply(ctx context.Context, title, kind, desc string) (string, string, error) {
+	if _, err := p.db.ExecContext(ctx, `UPDATE opportunities SET description_raw = description_raw || ' Updated.'`); err != nil {
+		return "", "", err
+	}
+	return p.splitPeeler.PeelHowToApply(ctx, title, kind, desc)
+}
+
+// A peel result for text that a recrawl replaced meanwhile is dropped; the
+// newer text stays queued.
+func TestBackfill_DoesNotOverwriteANewerEdit(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	seedRaw(t, db, "held", "Engineer", placeholder, "", body+"To apply, email jobs@example.test.", `{"how_to_apply_peel":"pending"}`, time.Now())
+
+	_, err := howtoapply.Run(ctx, db, &editingPeeler{db: db}, howtoapply.BackfillOptions{Limit: 5})
+	require.NoError(t, err)
+	desc, how, raw, mark, _ := peelState(t, db, "held")
+	require.Equal(t, placeholder, desc)
+	require.Empty(t, how)
+	require.Contains(t, raw, "Updated.")
+	require.Equal(t, "pending", mark)
+}
+
+func TestCountBacklog(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	now := time.Now()
+	seedRaw(t, db, "p1", "Engineer", placeholder, "", body, `{"how_to_apply_peel":"pending"}`, now)
+	seedRaw(t, db, "p2", "Engineer", placeholder, "", body, `{"how_to_apply_peel":"pending"}`, now)
+	seedRaw(t, db, "s1", "Engineer", body, "Email us", body+" edited", `{"how_to_apply_peel":"stale"}`, now)
+	seed(t, db, "legacy", "Engineer", body, "", "", now)
+	seed(t, db, "inline-peeled", "Engineer", body, "Email us", "", now)
+	seed(t, db, "done", "Engineer", body, "Email us", `{"how_to_apply_peel":"ok"}`, now)
+	seed(t, db, "failed", "Engineer", body, "", `{"how_to_apply_peel":"failed"}`, now)
+
+	b, err := howtoapply.CountBacklog(ctx, db)
+	require.NoError(t, err)
+	require.Equal(t, howtoapply.Backlog{Pending: 2, Stale: 1, Legacy: 1}, b)
 }

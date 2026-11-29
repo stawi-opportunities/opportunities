@@ -9,6 +9,7 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/howtoapply"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // HowToApplyBackfillDeps wires POST /admin/how-to-apply/backfill.
@@ -28,12 +29,18 @@ type HowToApplyBackfillDeps struct {
 	Limit int
 }
 
+// backfillResponse is the tick result plus the remaining backlog.
+type backfillResponse struct {
+	howtoapply.Result
+	Backlog *howtoapply.Backlog `json:"backlog,omitempty"`
+}
+
 // HowToApplyBackfillHandler peels a batch of opportunity descriptions via
 // the shared inference client (NVIDIA Build). Trustage fires this on a
 // schedule so historical rows get how_to_apply without a one-shot CLI.
 //
 //	POST /admin/how-to-apply/backfill?limit=25&force=false
-//	→ 200 { scanned, peeled, skipped, failed }
+//	→ 200 { scanned, peeled, skipped, failed, backlog: {pending, stale, legacy} }
 //	→ 503 when INFERENCE_* is unset
 func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -72,10 +79,21 @@ func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 			http.Error(w, `{"error":"backfill failed"}`, http.StatusBadGateway)
 			return
 		}
-		log.WithField("scanned", res.Scanned).WithField("peeled", res.Peeled).
-			WithField("skipped", res.Skipped).WithField("failed", res.Failed).
-			Info("how-to-apply backfill tick")
+		entry := log.WithField("scanned", res.Scanned).WithField("peeled", res.Peeled).
+			WithField("skipped", res.Skipped).WithField("failed", res.Failed)
+		out := backfillResponse{Result: res}
+		if backlog, berr := howtoapply.CountBacklog(ctx, deps.DB); berr != nil {
+			log.WithError(berr).Warn("how-to-apply backfill: backlog count failed")
+		} else {
+			out.Backlog = &backlog
+			telemetry.RecordHowToApplyBacklog("pending", backlog.Pending)
+			telemetry.RecordHowToApplyBacklog("stale", backlog.Stale)
+			telemetry.RecordHowToApplyBacklog("legacy", backlog.Legacy)
+			entry = entry.WithField("backlog_pending", backlog.Pending).WithField("backlog_stale", backlog.Stale).
+				WithField("backlog_legacy", backlog.Legacy).WithField("backlog_total", backlog.Total())
+		}
+		entry.Info("how-to-apply backfill tick")
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(res)
+		_ = json.NewEncoder(w).Encode(out)
 	}
 }
