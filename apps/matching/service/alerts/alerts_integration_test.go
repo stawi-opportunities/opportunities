@@ -152,7 +152,7 @@ func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
 	vars := got[0].GetPayload().AsMap()
 	require.EqualValues(t, 5, vars["count"])
 	require.EqualValues(t, 2, vars["locked_count"])
-	require.Equal(t, "You have 2 new matches. Upgrade to see them", vars["teaser"], "the locked part is a teaser")
+	require.Equal(t, "2 new jobs match your CV. See them all", vars["teaser"], "the locked part is a teaser")
 	require.Equal(t, "https://site.test/pricing/", vars["upgrade_url"])
 	ms = matchesOf(t, got[0])
 	require.Len(t, ms, limits.VisibleMatches, "only the unlocked matches")
@@ -183,7 +183,7 @@ func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, notify.DefaultTemplateMatchesFree, got[0].GetTemplate())
 	vars = got[0].GetPayload().AsMap()
-	require.Equal(t, "You have 2 new matches. Upgrade to see them", vars["teaser"])
+	require.Equal(t, "2 new jobs match your CV. See them all", vars["teaser"])
 	require.Equal(t, "https://site.test/pricing/", vars["upgrade_url"])
 	require.EqualValues(t, 2, vars["locked_count"])
 	require.Empty(t, matchesOf(t, got[0]))
@@ -209,8 +209,8 @@ func TestDispatcher_DelaysUnpaidAlerts(t *testing.T) {
 		teasers[fmt.Sprint(msg.GetPayload().AsMap()["teaser"])] = true
 	}
 	require.Equal(t, map[string]bool{
-		"You have 1 new match. Upgrade to see it":                                         true,
-		fmt.Sprintf("You have %d new matches. Upgrade to see them", limits.LockedPreview): true,
+		"1 new job matches your CV. See it":                                          true,
+		fmt.Sprintf("%d new jobs match your CV. See them all", limits.LockedPreview): true,
 	}, teasers)
 
 	// Alerts turned off while one waited: it is dropped, not sent.

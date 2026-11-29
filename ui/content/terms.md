@@ -1,6 +1,7 @@
 ---
 title: "Terms of Service"
-description: "The rules for using {brand}."
+seoTitle: "Terms of use · {brand}"
+description: "The terms for using {brand}: accounts, plans and payment, listings from other sites, and acceptable use."
 ---
 
 _Last updated: April 2026._

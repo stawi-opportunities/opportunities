@@ -10,3 +10,10 @@ import _ "embed"
 //
 //go:embed data/free_tier.json
 var FreeTierJSON []byte
+
+// PlansJSON is ui/data/plans.json: the plan names and prices the public
+// pages show (pricing cards, Product JSON-LD, FAQ). pkg/billing tests that
+// it agrees with the charged catalog.
+//
+//go:embed data/plans.json
+var PlansJSON []byte

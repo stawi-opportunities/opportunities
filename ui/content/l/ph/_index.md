@@ -1,6 +1,7 @@
 ---
 title: "Jobs in the Philippines"
-description: "The freshest jobs in the Philippines, ranked local-first by language and region."
+seoTitle: "Jobs in the Philippines · {brand}"
+description: "Open jobs in the Philippines that we found on employer career pages and job boards, newest first, with duplicates and expired adverts removed."
 type: locale
 layout: shard
 country: "PH"

@@ -1,9 +1,9 @@
 ---
 title: "Education"
-description: "Teaching and education roles, plus education scholarships and grants."
+seoTitle: "Teaching and education jobs and scholarships · {brand}"
+description: "Teaching, lecturing and training jobs, plus scholarships and funding for study, newest first, with duplicates and closed listings removed."
 params:
   slug: "education"
 ---
 
-Teaching, training and education roles, and scholarships and funding for
-study. Filter by listing type to see one at a time.
+Teaching, lecturing, training and education management roles, together with scholarships and funding for study. Use the listing type filter to see jobs or scholarships on their own.

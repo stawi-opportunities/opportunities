@@ -1,9 +1,9 @@
 ---
 title: "Design"
-description: "Product, UI/UX, brand, and research design roles from companies hiring worldwide."
+seoTitle: "Design and UX jobs in Africa and remote · {brand}"
+description: "Graphic, product, UI/UX and brand design jobs in Africa and remote, newest first, with duplicates and closed adverts removed."
 params:
   slug: "design"
 ---
 
-Product, UI/UX, brand, illustration, and research roles. Filter by
-remote, seniority, or salary.
+Graphic, brand, product and UI/UX design roles. Link your portfolio near the top of your CV: most design hiring managers look at it before anything else.

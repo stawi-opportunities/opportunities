@@ -25,7 +25,7 @@ func Catalog(cfg Templates) []Definition {
 			LanguageCode: "en",
 			Description:  "Per-match alert when match_alerts is enabled (Path A / preference rematch).",
 			Data: map[string]string{
-				"subject": "New match: {{if .title}}{{.title}}{{else}}a role for you{{end}}",
+				"subject": "A new job matches your CV{{if .title}}: {{.title}}{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>We found a strong fit for your profile.</p>
@@ -43,7 +43,7 @@ func Catalog(cfg Templates) []Definition {
 			LanguageCode: "en",
 			Description:  "Free-tier match alert (after the free-tier delay): unlocked matches, then a teaser count of the locked ones with an upgrade link.",
 			Data: map[string]string{
-				"subject": "{{if .matches}}New matches for you{{else}}{{.teaser}}{{end}}",
+				"subject": "{{if .matches}}New jobs that match your CV{{else}}{{.teaser}}{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   {{if .matches}}<p>New matches for your profile:</p>
@@ -65,7 +65,7 @@ func Catalog(cfg Templates) []Definition {
 			LanguageCode: "en",
 			Description:  "Paid/trial match digest: up to 3 highest-scoring unseen matches.",
 			Data: map[string]string{
-				"subject": "Your top matches ({{if .count}}{{printf \"%.0f\" .count}}{{else}}new{{end}})",
+				"subject": "{{if .count}}{{printf \"%.0f\" .count}} new jobs that fit your CV{{else}}New jobs that fit your CV{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>Here are your highest-fit roles right now.</p>
@@ -91,7 +91,7 @@ func Catalog(cfg Templates) []Definition {
 			LanguageCode: "en",
 			Description:  "Unpaid re-engagement: sample of new jobs (not personalised match scores).",
 			Data: map[string]string{
-				"subject": "New roles this week{{if .country}} in {{.country}}{{end}}",
+				"subject": "New jobs this week{{if .country}} in {{.country}}{{end}}. See which fit your CV",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>Fresh openings you might like{{if .country}} ({{.country}}){{end}}.</p>
@@ -116,7 +116,7 @@ func Catalog(cfg Templates) []Definition {
 			LanguageCode: "en",
 			Description:  "Nudge when CV has not been updated for a long period.",
 			Data: map[string]string{
-				"subject": "Keep your CV fresh for better matches",
+				"subject": "Is your CV up to date? An old CV gets weaker matches",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>Your CV on Stawi looks out of date{{if .days_since_upload}} (about {{printf "%.0f" .days_since_upload}} days){{end}}.</p>

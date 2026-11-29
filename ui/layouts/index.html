@@ -7,8 +7,8 @@
   <div class="container-page grid gap-10 py-12 sm:py-16 lg:grid-cols-[1.25fr_1fr] lg:items-end lg:gap-16 lg:py-20">
     <div>
       <span class="eyebrow">Free to browse. Free to apply.</span>
-      <h1 id="hero-h" class="mt-5 text-5xl text-white sm:text-6xl"><span class="tone-light tone-mint">Good work,</span><br>close to home.</h1>
-      <p class="mt-5 max-w-xl text-lg text-white sm:text-xl">{{ $brand.name }} gathers jobs from employers and job boards across Africa, removes the duplicates and the expired, and keeps the rest in one place.</p>
+      <h1 id="hero-h" class="mt-5 text-5xl text-white sm:text-6xl"><span class="tone-light tone-mint">Jobs that fit your CV,</span><br>without the search.</h1>
+      <p class="mt-5 max-w-xl text-lg text-white sm:text-xl">{{ $brand.name }} gathers jobs from job boards and employers across Kenya, Nigeria, Ghana, Uganda, South Africa and beyond, removes the duplicates and closed adverts, and shows you the ones that fit.</p>
       <form action="/search/" method="get" role="search" aria-label="Find jobs" class="search-bar search-bar-on-brand mt-8 max-w-2xl">
         <div class="search-field"><label for="home-q">What work?</label><input id="home-q" type="search" name="q" placeholder="Accountant, nurse, driver" autocomplete="off" enterkeyhint="search"></div>
         <div class="search-field"><label for="home-l">Where?</label><input id="home-l" type="text" name="l" placeholder="Town or country"></div>
@@ -39,12 +39,23 @@
   </section>
 </div>
 
+
+<section class="container-page py-14 sm:py-20" aria-labelledby="why-h">
+  <h2 id="why-h" class="text-4xl"><span class="tone-light">Job hunting,</span> minus the worst parts.</h2>
+  <ul class="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" role="list">
+    <li class="rounded-xl bg-surface-muted px-5 py-5"><h3 class="text-lg font-semibold text-main">One list, not fifty groups</h3><p class="mt-1 text-sm text-secondary">Jobs from job boards and employer sites in one place, with duplicates merged.</p></li>
+    <li class="rounded-xl bg-surface-muted px-5 py-5"><h3 class="text-lg font-semibold text-main">No closed adverts</h3><p class="mt-1 text-sm text-secondary">Listings that close or disappear from their source are taken down. Closing dates up front.</p></li>
+    <li class="rounded-xl bg-surface-muted px-5 py-5"><h3 class="text-lg font-semibold text-main">A named employer, every time</h3><p class="mt-1 text-sm text-secondary">You apply on the employer's site or the board that posted it, and never pay us to apply. <a class="link" href="/guides/fake-job-scams/">Spot a fake job</a></p></li>
+    <li class="rounded-xl bg-surface-muted px-5 py-5"><h3 class="text-lg font-semibold text-main">Know why your CV is rejected</h3><p class="mt-1 text-sm text-secondary">The US${{ hugo.Data.plans.atsReport.price }} ATS report shows how screening software reads your CV and what to fix first. <a class="link" href="/guides/ats-friendly-cv/">CV guide</a></p></li>
+  </ul>
+</section>
+
 <section class="block-inset block-mint" aria-labelledby="how-h">
   <div class="container-page grid gap-10 py-14 sm:py-20 lg:grid-cols-[1fr_1.3fr] lg:gap-16">
     <div>
       <h2 id="how-h" class="text-4xl"><span class="tone-light">Let the jobs</span> come to you.</h2>
-      <p class="lead mt-4">Browsing is free and always will be. Add your CV and {{ $brand.name }} sends a shortlist of jobs that fit, each with a plain reason.</p>
-      <a href="/login/?next=/onboarding/" class="btn-primary btn-lg mt-8" data-auth="out">Create a free profile</a>
+      <p class="lead mt-4">Add your CV once. {{ $brand.name }} scores every open job against it and shows you your top {{ hugo.Data.free_tier.visibleMatches }} matches free, with a count of the rest.</p>
+      <a href="/login/?next=/onboarding/" class="btn-primary btn-lg mt-8" data-auth="out">Get my free matches</a>
     </div>
     <ol class="stages">
       <li>
@@ -57,7 +68,7 @@
       </li>
       <li>
         <span class="stage-dot" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16"/><path d="M7 20V9l5-5 5 5v11"/><path d="M10 14h4"/></svg></span>
-        <div><h3 class="text-xl">Get your shortlist</h3><p class="mt-1 text-secondary">Matches arrive by email and on your dashboard. You apply on the employer's page.</p></div>
+        <div><h3 class="text-xl">Get your shortlist</h3><p class="mt-1 text-secondary">Your best matches on your dashboard and by email. Members see every match the day it appears, with the steps to apply.</p></div>
       </li>
     </ol>
   </div>
