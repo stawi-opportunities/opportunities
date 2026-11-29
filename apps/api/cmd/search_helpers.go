@@ -5,11 +5,15 @@
 package main
 
 import (
+	"context"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
@@ -257,4 +261,12 @@ func shapeFacetsForSPA(raw map[string]map[string]int) map[string][]facetEntry {
 		"procurement_domain": toFacetEntries(raw["procurement_domain"]),
 		"focus_area":         toFacetEntries(raw["focus_area"]),
 	}
+}
+
+// writeUpstreamError answers a failed backend call with 502 and a generic
+// JSON message. The cause is logged, never sent: it can carry SQL, hosts or
+// the caller's own input echoed back.
+func writeUpstreamError(ctx context.Context, w http.ResponseWriter, op string, err error) {
+	util.Log(ctx).WithError(err).WithField("op", op).Error("api: backend call failed")
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": op + " failed"})
 }

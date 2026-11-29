@@ -26,7 +26,7 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 
 		src, err := jm.GetBySlug(req.Context(), id)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
 		if !servePublicly(w, src) {
@@ -62,7 +62,7 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 		if len(hits) <= limit {
 			rows, sErr := jm.SearchFiltered(req.Context(), filter, fetchLimit, "posted_at")
 			if sErr != nil {
-				http.Error(w, sErr.Error(), http.StatusBadGateway)
+				writeUpstreamError(req.Context(), w, "query", sErr)
 				return
 			}
 			fill = rows
