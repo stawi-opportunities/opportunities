@@ -112,6 +112,8 @@
 {{ with .Site.Params.apiURL }}<link rel="preconnect" href="{{ (urls.Parse .).Scheme }}://{{ (urls.Parse .).Host }}" crossorigin>{{ end }}
 <!-- Unsplash CDN hosts the profession photos on the home page. -->
 <link rel="preconnect" href="https://images.unsplash.com" crossorigin>
+{{/* List pages: start the first API page request while the HTML parses. */}}
+{{ with .Params.preloadAPI }}<link rel="preload" as="fetch" crossorigin="anonymous" href="{{ $.Site.Params.apiURL }}{{ . }}">{{ end }}
 
 <!-- React app entry. In `hugo server` we load directly from the Vite dev
      server (HMR); in production we load the hashed bundle recorded in

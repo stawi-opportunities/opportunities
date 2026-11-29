@@ -58,3 +58,19 @@ test('curated category pages keep their own page (rules run before static files)
   const html = await res.text();
   expect(html).toMatch(/<link rel="?canonical"? href="?https:\/\/opportunities\.stawi\.org\/categories\/programming\/"?/);
 });
+
+test('the first list page uses the request preloaded in <head> (one request, no warning)', async ({ page, browserName }) => {
+  void browserName;
+  const warnings: string[] = [];
+  page.on('console', (m) => {
+    if (/preload/i.test(m.text())) warnings.push(m.text());
+  });
+  const calls = await mockBackends(page);
+  await page.goto('/jobs/');
+  await expect(page.getByTestId('job-row-title').first()).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(calls.filter((c) => c.startsWith('/opportunities/api/search?'))).toEqual([
+    '/opportunities/api/search?kind=job&sort=recent&limit=25&offset=0',
+  ]);
+  expect(warnings).toEqual([]);
+});
