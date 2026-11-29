@@ -61,7 +61,6 @@ func TestCrawlRun_OwnerKilledMidRun_AnotherPodResumesExactlyOnce(t *testing.T) {
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainerNoMigrate(t, ctx)}), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, g.AutoMigrate(&domain.CrawlRun{}))
-	require.NoError(t, g.Exec(`CREATE UNIQUE INDEX idx_crawl_runs_active ON crawl_runs (source_id) WHERE status IN ('running','paused')`).Error)
 	runs := repository.NewCrawlRunRepository(func(context.Context, bool) *gorm.DB { return g })
 
 	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-takeover-test"), frametests.WithNoopDriver())
@@ -152,7 +151,6 @@ func TestCrawlRun_DuplicateDeliveryToOnePod_ResumesOnce(t *testing.T) {
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainerNoMigrate(t, ctx)}), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, g.AutoMigrate(&domain.CrawlRun{}))
-	require.NoError(t, g.Exec(`CREATE UNIQUE INDEX idx_crawl_runs_active ON crawl_runs (source_id) WHERE status IN ('running','paused')`).Error)
 	runs := repository.NewCrawlRunRepository(func(context.Context, bool) *gorm.DB { return g })
 
 	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-dup-test"), frametests.WithNoopDriver())

@@ -25,11 +25,9 @@ func setupCrawlRunDB(t *testing.T) (*repository.CrawlRunRepository, *gorm.DB, co
 	sqlDB := testhelpers.PostgresContainerNoMigrate(t, ctx)
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{})
 	require.NoError(t, err)
-	// Mirror production: AutoMigrate builds crawl_runs from the model, then the
-	// SQL migration file adds the partial unique index (one active run/source).
+	// As in production, AutoMigrate builds crawl_runs from the model, with the
+	// partial unique index (one active run per source).
 	require.NoError(t, g.AutoMigrate(&domain.CrawlRun{}))
-	require.NoError(t, g.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_crawl_runs_active `+
-		`ON crawl_runs (source_id) WHERE status IN ('running','paused')`).Error)
 	repo := repository.NewCrawlRunRepository(func(_ context.Context, _ bool) *gorm.DB { return g })
 	return repo, g, ctx
 }

@@ -60,7 +60,7 @@ func (s *TargetDBSuite) SetupSuite() {
 	_, err = s.product.ExecContext(ctx, `
 CREATE TABLE opportunities (
   canonical_id text primary key, slug text, kind text, title text, description text,
-  attributes jsonb, hidden boolean default false, status text default 'active',
+  how_to_apply text, description_raw text, attributes jsonb, hidden boolean default false, status text default 'active',
   first_seen_at timestamptz default now(), updated_at timestamptz)`)
 	s.Require().NoError(err)
 	_, err = s.product.ExecContext(ctx, `
@@ -122,9 +122,7 @@ func (s *TargetDBSuite) TestRunReadsAndWritesTheProductDB() {
 	ctx := context.Background()
 	db, err := howtoapply.ResolveTargetDB(ctx, s.product, s.crawl)
 	s.Require().NoError(err)
-	// Setup (matching migrate, or the CLI) owns the columns; Run never alters.
-	s.Require().NoError(howtoapply.EnsureColumn(ctx, db))
-
+	// The matching setup migrate owns the schema; Run never alters it.
 	res, err := howtoapply.Run(ctx, db, stubPeeler{}, howtoapply.BackfillOptions{Limit: 5})
 
 	s.Require().NoError(err)

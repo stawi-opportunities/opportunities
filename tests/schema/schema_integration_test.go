@@ -51,7 +51,6 @@ func migrateCrawl(t *testing.T, ctx context.Context, dsn string) *gorm.DB {
 	ctx, svc := frame.NewServiceWithContext(ctx,
 		frame.WithName("crawl-schema-test"),
 		frame.WithConfig(&cfg),
-		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
 		frame.WithDatastore(),
 	)
 	t.Cleanup(func() { svc.Stop(ctx) })
@@ -145,15 +144,38 @@ func TestFreshSchemaMatchesRecordedSchema(t *testing.T) {
 }
 
 // A second setup run against a migrated database (a retried or repeated
-// setup Job) succeeds and changes nothing.
+// setup Job) succeeds and changes nothing: the schema is the same and no
+// table or index was rewritten or replaced (relfilenode and the pg_class
+// row are unchanged).
+//
+// Known gorm behaviour, not checked here: the postgres migrator re-issues
+// ALTER COLUMN ... SET DEFAULT on every run for columns whose default is a
+// quoted non-string literal (jsonb '{}', text[] '{job}'), because it compares
+// the tag text with the unquoted catalog value. That is a catalog-only change.
 func TestMigrateTwiceIsANoOp(t *testing.T) {
 	for _, p := range planes() {
 		t.Run(p.name, func(t *testing.T) {
 			ctx := context.Background()
 			dsn := testhelpers.PostgresDSN(t, ctx)
-			first := snapshot(t, p.migrate(t, ctx, dsn))
-			second := snapshot(t, p.migrate(t, ctx, dsn))
-			require.Equal(t, first, second)
+			db := p.migrate(t, ctx, dsn)
+			first, firstRels := snapshot(t, db), relations(t, db)
+			db = p.migrate(t, ctx, dsn)
+			require.Equal(t, first, snapshot(t, db))
+			require.Equal(t, firstRels, relations(t, db))
 		})
 	}
+}
+
+// relations lists the public tables, indexes and materialized views with
+// the xmin of their pg_class row and their relfilenode, so a rewrite, a
+// re-created index or a table-level ALTER shows up.
+func relations(t *testing.T, db *gorm.DB) string {
+	t.Helper()
+	var rows []string
+	require.NoError(t, db.Raw(`
+SELECT c.relname || ' ' || c.xmin::text || ' ' || c.relfilenode::text
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = 'public' AND c.relname NOT LIKE 'migrations%' AND c.relkind IN ('r', 'i', 'm')
+ ORDER BY 1`).Scan(&rows).Error)
+	return strings.Join(rows, "\n")
 }

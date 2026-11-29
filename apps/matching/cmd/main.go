@@ -80,7 +80,7 @@ func main() {
 
 	opts := []frame.Option{
 		frame.WithConfig(&cfg),
-		// The migrate step builds indexes CONCURRENTLY under a match-all
+		// The migrate step creates the vector extension under a match-all
 		// system principal (migrate.SystemScope).
 		frame.WithSystemPrincipalAllowGlobal(migrate.SystemPrincipalService),
 		frame.WithDatastore(),
@@ -130,8 +130,8 @@ func main() {
 	dbFn := pool.DB
 
 	// Handle database migration in setup mode (argv setup/migrate, DO_SETUP,
-	// DO_MIGRATION, or legacy DO_DATABASE_MIGRATE — see pkg/setupmode). GORM owns
-	// ordinary tables; capability SQL adds pgvector support. The job exits after
+	// DO_MIGRATION, or legacy DO_DATABASE_MIGRATE — see pkg/setupmode). The gorm
+	// models own the schema; capability SQL adds triggers. The job exits after
 	// migration instead of starting the service.
 	if setupmode.ShouldMigrate(&cfg) {
 		// Product schema: catalog serving tables + candidate/matching/billing,

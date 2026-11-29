@@ -172,12 +172,9 @@ con job_ingest_queue job_ingest_queue_status_valid CHECK (((status)::text = ANY 
 con source_recipes source_recipes_pkey PRIMARY KEY (id)
 con sources sources_pkey PRIMARY KEY (id)
 con url_frontier url_frontier_pkey PRIMARY KEY (url_id)
-ext pg_trgm
 fn app_tenancy_bound() 4a203355b4daddf1548361875bd633ac
 fn app_tenancy_matches(row_tenant_id text, row_partition_id text) 8c1bb6fe843548547f6c2c428de1a5be
-fn append_only_guard() 7a41ebaef2ce145960e31dc1c4a6a080
 fn ingest_events_guard() 678b2a5e9d7b02963190254a64229160
-fn job_ingest_queue_cleanup(IN job_id integer, IN config jsonb) 01117d27b7aaae86224bea5cf25c641a
 fn refresh_crawl_signals() d150ddbbeb03992c7a7268492acb74a4
 idx catalog_commands_pkey CREATE UNIQUE INDEX catalog_commands_pkey ON public.catalog_commands USING btree (id)
 idx crawl_jobs_idempotency_idx CREATE UNIQUE INDEX crawl_jobs_idempotency_idx ON public.crawl_jobs USING btree (idempotency_key, scheduled_at)

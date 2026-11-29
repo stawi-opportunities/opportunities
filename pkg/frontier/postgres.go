@@ -68,7 +68,7 @@ func NewPostgresFrontier(db PoolFn) *PostgresFrontier {
 type row struct {
 	URLID            string     `gorm:"column:url_id;primaryKey;type:varchar(20)"`
 	CanonicalURL     string     `gorm:"column:canonical_url;type:text;not null"`
-	CanonicalURLHash string     `gorm:"column:canonical_url_hash;type:char(64);not null;uniqueIndex"`
+	CanonicalURLHash string     `gorm:"column:canonical_url_hash;type:bpchar(64);not null;uniqueIndex"`
 	Host             string     `gorm:"column:host;type:text;not null"`
 	SourceID         string     `gorm:"column:source_id;type:varchar(20);not null"`
 	Priority         float64    `gorm:"column:priority;not null;default:0.5;index:idx_url_frontier_dequeue,priority:2,sort:desc,where:state = 'pending'"`

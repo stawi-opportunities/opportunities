@@ -10,19 +10,19 @@ import (
 type QueueRecord struct {
 	ID             string          `gorm:"primaryKey;type:varchar(20)"`
 	VariantID      string          `gorm:"type:varchar(20);not null;uniqueIndex"`
-	SourceID       string          `gorm:"type:varchar(20);not null;index"`
-	CrawlRunID     *string         `gorm:"type:varchar(20)"`
+	SourceID       string          `gorm:"type:varchar(20);not null;index;index:idx_job_ingest_queue_source_run_open,priority:1,where:status IN ('pending'\\,'retry'\\,'processing'\\,'dead')"`
+	CrawlRunID     *string         `gorm:"type:varchar(20);index:idx_job_ingest_queue_source_run_open,priority:2"`
 	CrawlJobID     *string         `gorm:"type:varchar(20)"`
 	IdempotencyKey string          `gorm:"type:text;not null;uniqueIndex"`
 	Payload        json.RawMessage `gorm:"type:jsonb;not null"`
 	Status         string          `gorm:"type:varchar(16);not null;default:pending;index;check:job_ingest_queue_status_valid,status IN ('pending','processing','retry','processed','rejected','dead')"`
 	Attempt        int             `gorm:"not null;default:0"`
-	AvailableAt    time.Time       `gorm:"not null;default:now();index"`
+	AvailableAt    time.Time       `gorm:"not null;default:now();index;index:job_ingest_queue_claim_idx,priority:1,where:status IN ('pending'\\,'retry')"`
 	ClaimedAt      *time.Time
-	LeaseExpiresAt *time.Time `gorm:"index"`
+	LeaseExpiresAt *time.Time `gorm:"index;index:job_ingest_queue_lease_idx,where:status = 'processing'"`
 	ClaimedBy      *string
 	LastError      *string
-	CreatedAt      time.Time  `gorm:"not null;default:now();index"`
+	CreatedAt      time.Time  `gorm:"not null;default:now();index;index:job_ingest_queue_claim_idx,priority:2"`
 	UpdatedAt      time.Time  `gorm:"not null;default:now()"`
 	ProcessedAt    *time.Time `gorm:"index"`
 }
@@ -32,7 +32,7 @@ func (QueueRecord) TableName() string { return "job_ingest_queue" }
 type OpportunityRecord struct {
 	CanonicalID string  `gorm:"primaryKey;type:varchar(20)"`
 	Slug        string  `gorm:"type:text;not null;uniqueIndex"`
-	Kind        string  `gorm:"type:text;not null;index"`
+	Kind        string  `gorm:"type:text;not null;index;index:opportunities_kind_country_idx,priority:1,where:hidden=false AND status='active'"`
 	SourceID    *string `gorm:"type:varchar(20);index"`
 	Title       string  `gorm:"type:text;not null"`
 	Description *string `gorm:"type:text"`
@@ -43,29 +43,37 @@ type OpportunityRecord struct {
 	// can hold paywalled instructions: never serve it publicly.
 	DescriptionRaw *string    `gorm:"type:text" json:"-"`
 	IssuingEntity  *string    `gorm:"type:text"`
-	Country        *string    `gorm:"type:text;index"`
+	Country        *string    `gorm:"type:text;index;index:opportunities_kind_country_idx,priority:2"`
 	Region         *string    `gorm:"type:text"`
 	City           *string    `gorm:"type:text"`
 	Remote         bool       `gorm:"not null;default:false"`
 	ApplyURL       string     `gorm:"type:text;not null;check:opportunities_apply_url_required,btrim(apply_url) <> ''"`
-	PostedAt       *time.Time `gorm:"index"`
-	Deadline       *time.Time `gorm:"index"`
+	PostedAt       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:2,sort:desc nulls last"`
+	Deadline       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:1,where:hidden=false AND status='active'"`
 	Currency       *string    `gorm:"type:text"`
 	AmountMin      *float64
 	AmountMax      *float64
-	EmploymentType *string         `gorm:"type:text"`
-	Seniority      *string         `gorm:"type:text"`
-	GeoScope       *string         `gorm:"type:text"`
-	Status         string          `gorm:"type:text;not null;default:active;index"`
-	FirstSeenAt    time.Time       `gorm:"not null;default:now()"`
-	LastSeenAt     time.Time       `gorm:"not null;default:now();index"`
-	Attributes     json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
-	QualityScore   *float64
-	Hidden         bool                      `gorm:"not null;default:false;index"`
-	HiddenReason   *string                   `gorm:"type:text"`
-	CreatedAt      time.Time                 `gorm:"not null;default:now()"`
-	UpdatedAt      time.Time                 `gorm:"not null;default:now()"`
-	Sources        []OpportunitySourceRecord `gorm:"foreignKey:CanonicalID;references:CanonicalID;constraint:OnDelete:CASCADE" json:"-"`
+	EmploymentType *string   `gorm:"type:text;index:opportunities_employment_type_idx,where:hidden=false AND status='active' AND employment_type IS NOT NULL"`
+	Seniority      *string   `gorm:"type:text;index:opportunities_seniority_idx,where:hidden=false AND status='active' AND seniority IS NOT NULL"`
+	GeoScope       *string   `gorm:"type:text;index:opportunities_geo_scope_idx,where:hidden=false AND status='active' AND geo_scope IS NOT NULL"`
+	Status         string    `gorm:"type:text;not null;default:active;index"`
+	FirstSeenAt    time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_idx,priority:2,sort:desc"`
+	LastSeenAt     time.Time `gorm:"not null;default:now();index;index:opportunities_active_recent_idx,sort:desc,where:hidden=false AND status='active';index:opportunities_kind_country_idx,priority:3,sort:desc"`
+	// Attributes carries the peel marker; opportunities_peel_backlog_idx serves
+	// howtoapply.FetchBatch, whose predicate (backlogPredicate) it repeats.
+	Attributes json.RawMessage `gorm:"type:jsonb;not null;default:'{}';index:opportunities_peel_backlog_idx,priority:1,expression:(COALESCE(attributes->>'how_to_apply_peel'\\,'') = 'stale') DESC,where:hidden=false AND status='active' AND COALESCE(attributes->>'how_to_apply_peel'\\,'') <> 'failed' AND (description_raw IS NOT NULL OR (COALESCE(attributes->>'how_to_apply_peel'\\,'') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)='')))"`
+	// Embedding is the pgvector column the worker writes and matching reads
+	// with raw SQL; gorm only creates it (no read or write permission).
+	Embedding *string `gorm:"type:vector(1024);->:false;<-:false;index:opportunities_embedding_hnsw,type:hnsw,expression:embedding vector_cosine_ops,where:embedding IS NOT NULL AND hidden=false AND status='active'"`
+	// SearchTSV is the generated full-text column the jobs API searches;
+	// gorm only creates it.
+	SearchTSV    *string `gorm:"column:search_tsv;type:tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(issuing_entity, '') || ' ' || coalesce(city, '') || ' ' || coalesce(region, '') || ' ' || coalesce(country, '') || ' ' || coalesce(employment_type, '') || ' ' || coalesce(seniority, '') || ' ' || coalesce(slug, ''))) STORED;->:false;<-:false"`
+	QualityScore *float64
+	Hidden       bool                      `gorm:"not null;default:false;index"`
+	HiddenReason *string                   `gorm:"type:text"`
+	CreatedAt    time.Time                 `gorm:"not null;default:now()"`
+	UpdatedAt    time.Time                 `gorm:"not null;default:now()"`
+	Sources      []OpportunitySourceRecord `gorm:"foreignKey:CanonicalID;references:CanonicalID;constraint:OnDelete:CASCADE" json:"-"`
 }
 
 func (OpportunityRecord) TableName() string { return "opportunities" }
@@ -80,12 +88,12 @@ func (OpportunityIdentityRecord) TableName() string { return "opportunity_identi
 
 type OpportunitySourceRecord struct {
 	CanonicalID    string    `gorm:"primaryKey;type:varchar(20);not null;index"`
-	SourceID       string    `gorm:"primaryKey;type:varchar(20);not null;index"`
+	SourceID       string    `gorm:"primaryKey;type:varchar(20);not null;index;index:opportunity_sources_source_idx,priority:1"`
 	ExternalID     string    `gorm:"primaryKey;type:text;not null;default:''"`
 	ApplyURL       string    `gorm:"type:text;not null;check:opportunity_sources_apply_url_required,btrim(apply_url) <> ''"`
 	ContentHash    *string   `gorm:"type:varchar(64)"`
 	FirstSeenAt    time.Time `gorm:"not null;default:now()"`
-	LastSeenAt     time.Time `gorm:"not null;default:now();index"`
+	LastSeenAt     time.Time `gorm:"not null;default:now();index;index:opportunity_sources_source_idx,priority:2,sort:desc"`
 	LastCrawlRunID *string   `gorm:"type:varchar(20)"`
 	InactiveAfter  *time.Time
 	Active         bool `gorm:"not null;default:true;index"`
@@ -93,13 +101,12 @@ type OpportunitySourceRecord struct {
 
 func (OpportunitySourceRecord) TableName() string { return "opportunity_sources" }
 
-// IngestEventRecord is an append-only Postgres ledger table; the SQL
-// capability migration adds the append-only triggers after GORM creates
-// its ordinary table shape.
+// IngestEventRecord is an append-only Postgres ledger table; the crawl
+// capability SQL adds the append-only triggers after AutoMigrate creates it.
 type IngestEventRecord struct {
 	EventID    string          `gorm:"primaryKey;type:varchar(20)"`
-	OccurredAt time.Time       `gorm:"primaryKey;not null;default:now()"`
-	IngestID   string          `gorm:"type:varchar(20);not null;index"`
+	OccurredAt time.Time       `gorm:"primaryKey;not null;default:now();index:job_ingest_events_ingest_time_idx,priority:2,sort:desc"`
+	IngestID   string          `gorm:"type:varchar(20);not null;index;index:job_ingest_events_ingest_time_idx,priority:1"`
 	VariantID  string          `gorm:"type:varchar(20);not null"`
 	SourceID   string          `gorm:"type:varchar(20);not null;index"`
 	EventType  string          `gorm:"type:varchar(32);not null;index"`

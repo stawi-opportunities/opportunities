@@ -156,7 +156,6 @@ col candidate_profiles.languages text
 col candidate_profiles.last_contacted_at timestamp with time zone
 col candidate_profiles.last_digest_at timestamp with time zone
 col candidate_profiles.last_matched_at timestamp with time zone
-col candidate_profiles.legacy_emails_unmigrated text
 col candidate_profiles.marketing_emails boolean not null default false
 col candidate_profiles.match_alerts boolean not null default false
 col candidate_profiles.matches_sent bigint not null default 0

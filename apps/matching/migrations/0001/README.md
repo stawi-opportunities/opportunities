@@ -1,5 +1,11 @@
-# Matching database
+# Product database (matching setup Job)
 
-GORM owns ordinary matching, application, saved-job, billing, and candidate
-state tables. The single SQL file only enables pgvector and its HNSW index,
-which GORM cannot express.
+The gorm models in `migrate.Models()` own the schema: tables, columns
+(including the pgvector `embedding` and generated `search_tsv` columns),
+indexes (including HNSW and partial indexes) and CHECK constraints. A fresh
+database sets itself up from them through AutoMigrate.
+
+`migrate.Run` creates the `vector` extension first (the vector columns need
+the type), then runs AutoMigrate, then this directory's SQL, which holds only
+what gorm cannot express: the append-only triggers on the event tables and
+the optional lakebase BM25 index. `tests/schema` pins the resulting schema.
