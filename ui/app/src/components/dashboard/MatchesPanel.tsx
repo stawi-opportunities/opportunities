@@ -7,6 +7,7 @@ import { refreshMyMatches, type MatchRefreshResult } from '@/api/candidates';
 import { useToast } from '@/hooks/useToast';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, SkeletonRows } from '@/components/ui/States';
+import { EmptyShortlist } from './EmptyShortlist';
 import { alertTimingText, type TierAccess } from '@/utils/freeTier';
 import {
   DEFAULT_MIN_FIT_PERCENT,
@@ -261,7 +262,7 @@ export function MatchesPanel({
         >
           {lastReason === 'error'
             ? 'The match search hit a temporary problem. Try again.'
-            : lastReason && lastReason !== 'need_cv'
+            : lastReason === 'rate_limited'
               ? emptyReasonMessage({
                   ok: true,
                   matches_written: 0,
@@ -269,7 +270,10 @@ export function MatchesPanel({
                   reason: lastReason,
                   proof: freeProof,
                 })
-              : 'We score new jobs against your CV every day. Run a search now to see what fits.'}
+              : null}
+          {lastReason !== 'error' && (
+            <EmptyShortlist key={refreshKey} onWidened={() => setRefreshKey((k) => k + 1)} />
+          )}
         </EmptyState>
       )}
 

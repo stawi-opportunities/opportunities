@@ -79,6 +79,10 @@ type OpportunityRecord struct {
 	// fan-out only while it matches the observation's key; NULL until the
 	// first embed written after this column existed.
 	EmbeddedContentHash *string `gorm:"type:text"`
+	// EmbeddingVersion is the extraction.DocumentEmbedVersion the stored
+	// vector was built with (0: none or before versioning); the worker's
+	// re-embed loop brings older rows up to date.
+	EmbeddingVersion int `gorm:"not null;default:0;index:opportunities_embedding_version_idx,where:hidden=false AND status='active'"`
 	// SearchTSV is the generated full-text column the jobs API searches
 	// (search_tsv @@ websearch_to_tsquery), served by a GIN index; gorm only
 	// creates it.

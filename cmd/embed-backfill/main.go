@@ -9,6 +9,10 @@
 // exhausted the retry budget) never self-heals — those rows stay NULL
 // forever. This tool fills the gap deterministically.
 //
+// The worker's listing-reembed loop (apps/worker/service/reembed.go) keeps
+// vectors at extraction.DocumentEmbedVersion in production; this command is
+// for one-off runs outside the cluster.
+//
 // It is idempotent and resumable: by default it only touches rows WHERE
 // embedding IS NULL. Pass -force to re-embed every active opportunity
 // (required after switching embed models, e.g. e5-v5 → multilingual
@@ -363,17 +367,17 @@ func embedOne(ctx context.Context, db *sql.DB, ex *extraction.Extractor, r oppRo
 			// Stamp the lineage's content hash so a -stale run stops selecting
 			// the row; without a lineage the stored value is left alone.
 			_, lastErr = db.ExecContext(ctx,
-				`UPDATE opportunities o SET embedding = $1::vector,
+				`UPDATE opportunities o SET embedding = $1::vector, embedding_version = $3,
 				   embedded_content_hash = COALESCE(`+latestLineageHashSQL+`, o.embedded_content_hash),
 				   updated_at = now()
 				 WHERE o.canonical_id = $2`,
-				lit, r.canonicalID)
+				lit, r.canonicalID, extraction.DocumentEmbedVersion)
 		} else {
 			// Idempotent: WHERE embedding IS NULL makes a re-applied update a no-op.
 			_, lastErr = db.ExecContext(ctx,
-				`UPDATE opportunities SET embedding = $1::vector, updated_at = now()
+				`UPDATE opportunities SET embedding = $1::vector, embedding_version = $3, updated_at = now()
 				 WHERE canonical_id = $2 AND embedding IS NULL`,
-				lit, r.canonicalID)
+				lit, r.canonicalID, extraction.DocumentEmbedVersion)
 		}
 		if lastErr == nil {
 			return nil

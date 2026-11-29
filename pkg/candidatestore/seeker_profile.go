@@ -10,6 +10,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
@@ -82,6 +83,7 @@ func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
 	rp := strings.ToLower(strings.TrimSpace(pf.RemotePref))
 	p.RemoteOnly = rp == "remote" || rp == "remote only" || rp == "remote-only" || rp == "remote_only" ||
 		RemoteOnlyStated(pf.Bio)
+	p.OnsiteOnly = !p.RemoteOnly && (rp == "onsite" || rp == "on-site" || rp == "office")
 	p.Languages = LanguageCodes(pf.Languages)
 	return p
 }
@@ -220,7 +222,11 @@ func LoadSeekerProfile(ctx context.Context, db *sql.DB, keys ...string) (*matchi
 		if err != nil {
 			return nil, fmt.Errorf("seeker profile %s: %w", k, err)
 		}
-		return SeekerProfileFromFields(pf), nil
+		p := SeekerProfileFromFields(pf)
+		if err := applySeniorityWiden(ctx, db, k, p); err != nil {
+			return nil, err
+		}
+		return p, nil
 	}
 	return nil, nil
 }
@@ -277,7 +283,118 @@ func (s SeekerStore) SeekerProfiles(ctx context.Context, candidateIDs []string) 
 		if err != nil {
 			return nil, fmt.Errorf("seeker profiles: %w", err)
 		}
-		out[id] = SeekerProfileFromFields(pf)
+		p := SeekerProfileFromFields(pf)
+		if err := applySeniorityWiden(ctx, s.DB, id, p); err != nil {
+			return nil, err
+		}
+		out[id] = p
 	}
 	return out, nil
+}
+
+// Seniority widening choices (candidate_profiles.match_seniority_widen).
+const (
+	WidenBelow = "below"
+	WidenAbove = "above"
+	WidenBoth  = "both"
+)
+
+func applySeniorityWiden(ctx context.Context, db *sql.DB, key string, p *matching.SeekerProfile) error {
+	var w string
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(match_seniority_widen, '') FROM candidate_profiles
+		WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, key).Scan(&w)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("seniority widening %s: %w", key, err)
+	}
+	if w == WidenBelow || w == WidenBoth {
+		p.AcceptBelow = 1
+	}
+	if w == WidenAbove || w == WidenBoth {
+		p.AcceptAbove = 1
+	}
+	return nil
+}
+
+// AddSeniorityWiden records "include roles one level below/above" (dir is
+// WidenBelow or WidenAbove), keeping an earlier choice in the other direction.
+func AddSeniorityWiden(ctx context.Context, db *sql.DB, key, dir string) error {
+	if dir != WidenBelow && dir != WidenAbove {
+		return fmt.Errorf("seniority widening: unknown direction %q", dir)
+	}
+	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET match_seniority_widen = CASE
+		WHEN COALESCE(match_seniority_widen, '') IN ('', $2) THEN $2 ELSE 'both' END, updated_at = now()
+		WHERE `+domain.CandidateKeyWhere, key, dir)
+	if err != nil {
+		return fmt.Errorf("seniority widening %s: %w", key, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrProfileNotFound
+	}
+	return nil
+}
+
+// AcceptsEmail reports whether the candidate still takes email from the
+// product: email digests not "off" and the email channel on.
+func AcceptsEmail(ctx context.Context, db *sql.DB, candidateID string) (bool, error) {
+	var ok bool
+	err := db.QueryRowContext(ctx,
+		`SELECT COALESCE(email_digest, 'weekly') <> 'off' AND COALESCE(comm_email, true) FROM candidate_profiles WHERE `+
+			domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
+		candidateID,
+	).Scan(&ok)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("email preference for %s: %w", candidateID, err)
+	}
+	return ok, nil
+}
+
+// SetRemotePreference sets candidate_profiles.remote_preference.
+func SetRemotePreference(ctx context.Context, db *sql.DB, key, pref string) error {
+	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET remote_preference = $2, updated_at = now()
+		WHERE `+domain.CandidateKeyWhere, key, pref)
+	if err != nil {
+		return fmt.Errorf("remote preference %s: %w", key, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrProfileNotFound
+	}
+	return nil
+}
+
+// AddPreferredCountries appends ISO-2 countries to the candidate's
+// preferred countries (kept as written; duplicates skipped).
+func AddPreferredCountries(ctx context.Context, db *sql.DB, key string, add []string) error {
+	pf, _, err := GetProfileFields(ctx, db, key)
+	if err != nil {
+		return fmt.Errorf("preferred countries %s: %w", key, err)
+	}
+	have := map[string]bool{}
+	for _, c := range pf.Countries {
+		have[strings.ToUpper(strings.TrimSpace(c))] = true
+		if cc := matching.CountryCode(c); cc != "" {
+			have[cc] = true
+		}
+	}
+	merged := append([]string{}, pf.Countries...)
+	for _, cc := range add {
+		if !have[cc] {
+			have[cc] = true
+			merged = append(merged, cc)
+		}
+	}
+	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET preferred_countries = $2, updated_at = now()
+		WHERE `+domain.CandidateKeyWhere, key, joinCSV(merged))
+	if err != nil {
+		return fmt.Errorf("preferred countries %s: %w", key, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrProfileNotFound
+	}
+	return nil
 }

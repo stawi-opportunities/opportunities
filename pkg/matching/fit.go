@@ -42,6 +42,11 @@ type SeekerProfile struct {
 	AcceptCountries []string
 	// RemoteOnly: they only want remote roles.
 	RemoteOnly bool
+	// OnsiteOnly: they do not want remote roles (preference "onsite").
+	OnsiteOnly bool
+	// AcceptBelow / AcceptAbove widen the seniority rule by that many levels
+	// (the empty shortlist's "include roles one level below/above").
+	AcceptBelow, AcceptAbove int
 	// Languages they work in, ISO 639-1 (empty = English).
 	Languages []string
 	// Relocate: they say they would move abroad; on-site elsewhere is then
@@ -102,6 +107,9 @@ func LocationFit(p *SeekerProfile, j JobFacts) string {
 			}
 		}
 		return false
+	}
+	if remote && p.OnsiteOnly {
+		return LocationBlocked
 	}
 	if remote {
 		if limit := residencyLimit(j.Description); home != "" && len(limit.Countries)+len(limit.Regions) > 0 && !placeHas(limit, home) {
@@ -248,10 +256,18 @@ func SeniorityGap(p *SeekerProfile, j JobFacts) int {
 	if b == BandUnknown {
 		return 0
 	}
-	gap := b - p.Band
-	// Lead titles ("Team Lead", "Principal") sit one step above senior but are
-	// a normal next role for a senior; an assistant title is normal for entry.
-	return gap
+	return widenGap(p, b-p.Band)
+}
+
+// widenGap applies the seeker's chosen seniority widening to a band gap.
+func widenGap(p *SeekerProfile, gap int) int {
+	switch {
+	case gap < 0:
+		return min(0, gap+p.AcceptBelow)
+	case gap > 0:
+		return max(0, gap-p.AcceptAbove)
+	}
+	return 0
 }
 
 // reYearsRequired finds an experience requirement: "3+ years of experience",
@@ -332,6 +348,9 @@ type FitInput struct {
 	Title float64
 	// HasTitle is true when Title was computed.
 	HasTitle bool
+	// SeekerTitle is the seeker title closest to the listing title ("" when
+	// unknown; the first title then stands in).
+	SeekerTitle string
 }
 
 // FitResult is the verdict for one listing.
@@ -347,6 +366,9 @@ type FitResult struct {
 	Semantic float64
 	Title    float64
 	HasTitle bool
+	// Why is the one-line reason shown with the match ("Matches your 9
+	// years as ICU Nurse · Nairobi, Kenya · Senior"); empty when blocked.
+	Why string
 }
 
 // FitCalibration maps raw similarities to the 0–1 fit users see. The anchors
@@ -398,7 +420,7 @@ func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
 			return FitResult{Blocked: true, Reason: "seniority", Location: r.Location, Gap: r.Gap}
 		}
 		if r.Gap == 0 {
-			r.Gap = experienceGap(p, in.Job.Description)
+			r.Gap = widenGap(p, experienceGap(p, in.Job.Description))
 			if r.Gap <= -2 || r.Gap >= 2 {
 				return FitResult{Blocked: true, Reason: "seniority", Location: r.Location, Gap: r.Gap}
 			}
@@ -410,7 +432,7 @@ func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
 	sem := ramp(in.Semantic, cal.SemanticLo, cal.SemanticHi)
 	fit := sem
 	if in.HasTitle {
-		fit = 0.6*ramp(in.Title, cal.TitleLo, cal.TitleHi) + 0.4*sem
+		fit = 0.5*ramp(in.Title, cal.TitleLo, cal.TitleHi) + 0.5*sem
 	}
 	if r.Gap != 0 {
 		fit *= 0.85
@@ -419,7 +441,79 @@ func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
 		fit *= 0.9
 	}
 	r.Score = fit
+	if p.Known() {
+		r.Why = matchWhy(p, in, r)
+	}
 	return r
+}
+
+var bandLabels = map[int]string{BandIntern: "Internship", BandEntry: "Entry level", BandMid: "Mid level", BandSenior: "Senior", BandLead: "Lead", BandExec: "Executive"}
+
+// matchWhy explains a match from what the rules established: the seeker's
+// own title and experience, where the role is, and its level. Only facts the
+// matcher read are stated.
+func matchWhy(p *SeekerProfile, in FitInput, r FitResult) string {
+	var parts []string
+	title := in.SeekerTitle
+	if title == "" && len(p.Titles) > 0 {
+		title = p.Titles[0]
+	}
+	switch {
+	case title != "" && p.Years > 0:
+		parts = append(parts, "Matches your "+itoa(p.Years)+" "+plural(p.Years, "year", "years")+" as "+title)
+	case title != "":
+		parts = append(parts, "Matches your experience as "+title)
+	}
+	if loc := locationLabel(p, in.Job, r.Location); loc != "" {
+		parts = append(parts, loc)
+	}
+	band := TitleBand(in.Job.Title)
+	if band == BandUnknown {
+		band = p.Band
+	}
+	if l, ok := bandLabels[band]; ok {
+		parts = append(parts, l)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// locationLabel is where the role is, as a person reads it: "Nairobi,
+// Kenya", "Remote, open to Kenya", "Remote".
+func locationLabel(p *SeekerProfile, j JobFacts, outcome string) string {
+	remote := j.Remote || strings.EqualFold(j.RemoteType, "remote")
+	if remote {
+		if outcome == LocationMatch && p.HomeCountry != "" {
+			if name := CountryName(p.HomeCountry); name != "" {
+				return "Remote, open to " + name
+			}
+		}
+		return "Remote"
+	}
+	var segs []string
+	seen := map[string]bool{}
+	for _, seg := range strings.Split(j.LocationText, ",") {
+		seg = strings.TrimSpace(seg)
+		k := strings.ToLower(seg)
+		if seg == "" || seen[k] || (len(seg) == 2 && strings.ToUpper(seg) == seg) {
+			continue
+		}
+		seen[k] = true
+		segs = append(segs, seg)
+		if len(segs) == 2 {
+			break
+		}
+	}
+	if len(segs) > 0 {
+		return strings.Join(segs, ", ")
+	}
+	return CountryName(CountryCode(j.Country))
 }
 
 // reResidency finds where a remote listing's applicants must live or be

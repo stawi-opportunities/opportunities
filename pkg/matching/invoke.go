@@ -10,6 +10,9 @@ const (
 	InvokeUserRefresh = "user_refresh"
 	InvokeDigest      = "digest"
 	InvokeOnboardSeed = "onboard_seed"
+	// InvokeWiden re-ranks after the seeker accepted a widening the empty
+	// shortlist offered (not counted against the daily refresh budget).
+	InvokeWiden = "widen"
 )
 
 // InvokeInput is one explicit match generation request.

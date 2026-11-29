@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/lib/pq"
@@ -51,6 +52,31 @@ ORDER BY embedding <=> $1::vector
 LIMIT $5
 `
 
+// maxEFSearch is pgvector's hnsw.ef_search ceiling.
+const maxEFSearch = 1000
+
+// knnTx opens a read-only transaction whose HNSW scans can return limit
+// neighbours: hnsw.ef_search (default 40) caps how many rows an index scan
+// yields, so a LIMIT of 250 or 1000 would otherwise get ~40, fewer still
+// after the WHERE filters. Iterative scans (pgvector >= 0.8) keep searching
+// until the filtered LIMIT is met. set_config with is_local=true scopes both
+// to this transaction (safe behind a transaction-mode pooler) and accepts
+// the names even where the extension has not been loaded yet.
+func (k *KNN) knnTx(ctx context.Context, limit int) (*sql.Tx, error) {
+	tx, err := k.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin: %w", err)
+	}
+	ef := min(max(limit, 40), maxEFSearch)
+	if _, err := tx.ExecContext(ctx,
+		`SELECT set_config('hnsw.ef_search', $1, true), set_config('hnsw.iterative_scan', 'relaxed_order', true)`,
+		strconv.Itoa(ef)); err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("hnsw settings: %w", err)
+	}
+	return tx, nil
+}
+
 func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit, error) {
 	limit := p.Limit
 	if limit <= 0 {
@@ -60,7 +86,12 @@ func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit,
 	if p.OppSalaryMax != nil {
 		salaryMax = *p.OppSalaryMax
 	}
-	rows, err := k.db.QueryContext(ctx, fanOutKNNSQL,
+	tx, err := k.knnTx(ctx, limit)
+	if err != nil {
+		return nil, fmt.Errorf("matching: fan-out knn: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, fanOutKNNSQL,
 		vectorLiteral(p.OppEmbedding), p.OppKind, p.OppCountry, salaryMax, limit)
 	if err != nil {
 		return nil, fmt.Errorf("matching: fan-out knn: %w", err)
@@ -183,7 +214,12 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 	hardKinds := len(p.Kinds) > 0 && !p.SoftKinds
 	hardCountries := p.HardCountries
 
-	rows, err := k.db.QueryContext(ctx, reverseKNNSQL,
+	tx, err := k.knnTx(ctx, limit)
+	if err != nil {
+		return nil, fmt.Errorf("matching: reverse knn: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, reverseKNNSQL,
 		vectorLiteral(p.CandidateEmbedding), p.Since,
 		hardKinds, pq.Array(textArray(p.Kinds)),
 		hardCountries, pq.Array(textArray(p.Countries)),

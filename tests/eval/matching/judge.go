@@ -162,16 +162,31 @@ func (j *Judge) JudgeAll(ctx context.Context, c Case, jobs []Job) (map[string]Ve
 		todo = append(todo, job)
 	}
 	for start := 0; start < len(todo); start += 8 {
-		batch := todo[start:min(start+8, len(todo))]
-		got, err := j.ask(ctx, c, batch)
-		if err != nil {
+		if err := j.askSplitting(ctx, c, todo[start:min(start+8, len(todo))], out); err != nil {
 			return nil, err
-		}
-		for _, v := range got {
-			out[v.JobID] = v
 		}
 	}
 	return out, nil
+}
+
+// askSplitting judges a batch, halving it when the model keeps missing a
+// posting in its reply.
+func (j *Judge) askSplitting(ctx context.Context, c Case, batch []Job, out map[string]Verdict) error {
+	got, err := j.ask(ctx, c, batch)
+	if err != nil && len(batch) > 1 {
+		mid := len(batch) / 2
+		if err := j.askSplitting(ctx, c, batch[:mid], out); err != nil {
+			return err
+		}
+		return j.askSplitting(ctx, c, batch[mid:], out)
+	}
+	if err != nil {
+		return err
+	}
+	for _, v := range got {
+		out[v.JobID] = v
+	}
+	return nil
 }
 
 func (j *Judge) ask(ctx context.Context, c Case, jobs []Job) ([]Verdict, error) {

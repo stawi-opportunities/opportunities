@@ -96,8 +96,39 @@ func main() {
 	// by the crawler, which cannot reach the product DB; the worker applies
 	// them.
 	commands := workersvc.NewCatalogCommandRunner(store, 0)
+
+	// One embedding client for the live embed handler and the re-embed loop.
+	var ex *extraction.Extractor
+	var embModel string
+	if cfg.EmbeddingBaseURL != "" {
+		var embBase, embKey string
+		embBase, embModel, embKey = extraction.ResolveEmbedding(
+			cfg.EmbeddingProvider, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingAPIKey,
+		)
+		ex = extraction.New(extraction.Config{
+			EmbeddingBaseURL:    embBase,
+			EmbeddingAPIKey:     embKey,
+			EmbeddingModel:      embModel,
+			EmbeddingDimensions: cfg.EmbeddingDimensions,
+			EmbeddingInputType:  cfg.EmbeddingInputType,
+			// Background backlog drains share the GPU with user-facing chat.
+			EmbeddingMaxConcurrency: cfg.EmbeddingMaxConcurrency,
+			// The embedding API takes EMBEDDING_API_KEY, not the service's
+			// OAuth bearer (which would overwrite that Authorization header),
+			// and the extractor retries transport errors and 429/5xx itself
+			// (Frame does not retry underneath): outbound.Options.
+			// HTTP_CLIENT_TIMEOUT still sets the deadline.
+			HTTPClient: svc.HTTPClientManager().Client(ctx, outbound.Options(cfg.GetHTTPClientTimeout())...),
+		})
+	}
+	// Listing vectors older than extraction.DocumentEmbedVersion are rebuilt
+	// in bounded batches (REEMBED_BATCH listings per REEMBED_INTERVAL).
+	var reembed *workersvc.Reembedder
+	if ex != nil && cfg.ReembedEnabled {
+		reembed = workersvc.NewReembedder(store, ex, cfg.ReembedBatch, cfg.ReembedInterval)
+	}
 	expiry := catalogExpiry(ctx, cfg, store)
-	loops := workersvc.BackgroundLoops(processor, commands, expiry)
+	loops := workersvc.BackgroundLoops(processor, commands, expiry, reembed)
 	initOpts := []frame.Option{background.Option(loops...)}
 
 	// Optional durable embed + fan-out via Pub/Sub. Never register a GCP
@@ -117,25 +148,7 @@ func main() {
 		embedURL, embedSubURL, fanOutURL = "", "", ""
 	}
 
-	if cfg.EmbeddingBaseURL != "" && embedURL != "" {
-		embBase, embModel, embKey := extraction.ResolveEmbedding(
-			cfg.EmbeddingProvider, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingAPIKey,
-		)
-		ex := extraction.New(extraction.Config{
-			EmbeddingBaseURL:    embBase,
-			EmbeddingAPIKey:     embKey,
-			EmbeddingModel:      embModel,
-			EmbeddingDimensions: cfg.EmbeddingDimensions,
-			EmbeddingInputType:  cfg.EmbeddingInputType,
-			// Background backlog drains share the GPU with user-facing chat.
-			EmbeddingMaxConcurrency: cfg.EmbeddingMaxConcurrency,
-			// The embedding API takes EMBEDDING_API_KEY, not the service's
-			// OAuth bearer (which would overwrite that Authorization header),
-			// and the extractor retries transport errors and 429/5xx itself
-			// (Frame does not retry underneath): outbound.Options.
-			// HTTP_CLIENT_TIMEOUT still sets the deadline.
-			HTTPClient: svc.HTTPClientManager().Client(ctx, outbound.Options(cfg.GetHTTPClientTimeout())...),
-		})
+	if ex != nil && embedURL != "" {
 		embedH := workersvc.NewEmbedHandler(store, ex)
 		embedPub = workersvc.NewFrameEmbedPublisher(svc, eventsv1.SubjectWorkerEmbed)
 		processor.WithEmbedPublisher(embedPub)

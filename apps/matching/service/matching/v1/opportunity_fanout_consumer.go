@@ -14,6 +14,7 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -199,26 +200,36 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 			}
 		}
 
-		// Per-match user notification only when opted into match_alerts.
-		if c.deps.DB != nil {
-			ok, err := candidateWantsMatchAlerts(ctx, c.deps.DB, m.CandidateID)
+		// Per-match user notification when opted into match_alerts, or the
+		// first match of a candidate whose shortlist was empty: the empty
+		// state promised an email when one fits.
+		if c.deps.DB == nil {
+			continue
+		}
+		ok, err := candidateWantsMatchAlerts(ctx, c.deps.DB, m.CandidateID)
+		if err != nil {
+			util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).
+				Warn("fanout: match-alert opt-in lookup failed; alert not sent")
+			continue
+		}
+		first := false
+		if !ok {
+			first, err = c.firstMatch(ctx, m.CandidateID, m.OpportunityID)
 			if err != nil {
 				util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).
-					Warn("fanout: match-alert opt-in lookup failed; alert not sent")
+					Warn("fanout: first-match lookup failed; alert not sent")
 				continue
 			}
-			if !ok {
+			if !first {
 				continue
 			}
-		} else {
-			continue
 		}
 		if c.deps.Alerts == nil {
 			util.Log(ctx).WithField("candidate_id", m.CandidateID).
 				Warn("opportunity_fanout: no alert dispatcher — match alert not sent")
 			continue
 		}
-		if err := c.deps.Alerts.Send(ctx, alerts.Alert{CandidateID: m.CandidateID, BatchID: res.RunID, Matches: []alerts.Match{{
+		if err := c.deps.Alerts.Send(ctx, alerts.Alert{CandidateID: m.CandidateID, BatchID: res.RunID, FirstMatch: first, Matches: []alerts.Match{{
 			CanonicalID: row.CanonicalID, Title: row.Title, Company: row.Company, ApplyURL: row.ApplyURL, Score: row.Score,
 		}}}); err != nil {
 			util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).
@@ -243,4 +254,24 @@ func candidateWantsMatchAlerts(ctx context.Context, db *sql.DB, candidateID stri
 		return false, fmt.Errorf("match alerts opt-in for %s: %w", candidateID, err)
 	}
 	return alerts, nil
+}
+
+// firstMatch reports whether opportunityID is the candidate's first current
+// match (nothing else on their shortlist at the deployed floor) and they still
+// accept email (digests not turned off, email channel on).
+func (c *OpportunityFanOutConsumer) firstMatch(ctx context.Context, candidateID, opportunityID string) (bool, error) {
+	ok, err := candidatestore.AcceptsEmail(ctx, c.deps.DB, candidateID)
+	if err != nil || !ok || c.deps.Store == nil {
+		return false, err
+	}
+	sl, err := c.deps.Store.FreeShortlist(ctx, candidateID, 2, 0, c.deps.DefaultMinScore)
+	if err != nil {
+		return false, fmt.Errorf("first match shortlist for %s: %w", candidateID, err)
+	}
+	for _, r := range sl.Rows {
+		if r.OpportunityID != opportunityID {
+			return false, nil
+		}
+	}
+	return true, nil
 }

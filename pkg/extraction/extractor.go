@@ -578,38 +578,28 @@ func stripAllTags(s string) string {
 	return tagRe.ReplaceAllString(s, " ")
 }
 
-// maxEmbedChars keeps the passage under asymmetric-E5's 512-token window
-// (NVIDIA nv-embedqa-e5-v5 rejects longer input with HTTP 400). ~1200
-// runes ≈ safe headroom including the "passage: " prefix.
+// maxEmbedChars bounds embedding input (runes): the title, employer and the
+// start of the description, which carry the occupation and level.
 const maxEmbedChars = 1200
 
-// e5 retrieval prefixes. The intfloat/multilingual-e5-* models are trained
-// with asymmetric "query: " / "passage: " instructions. We index the
-// corpus items (opportunities) as passages and embed the search side
-// (candidate CVs, see apps/matching .../cv_embed.go) as queries. Cosine
-// similarity is symmetric, so a single stored vector per item is correct
-// in BOTH match directions: reverse-KNN (candidate query → opportunity
-// passages) and forward fan-out (opportunity → candidate-query passages)
-// both rank by cos(query_candidate, passage_opportunity).
-const (
-	EmbedPassagePrefix = "passage: "
-	EmbedQueryPrefix   = "query: "
-)
+// DocumentEmbedVersion identifies how listing vectors are built; a stored
+// vector with a lower opportunities.embedding_version is re-embedded by the
+// worker's backfill loop. 1: E5 "passage: " prefix. 2: no prefix, as
+// Qwen3-Embedding (stawi-embed) expects for documents (docs/ai.md: queries
+// carry an instruction, documents none).
+const DocumentEmbedVersion = 2
 
-// EmbedInput builds the canonical passage text fed to the embedding model
+// EmbedInput builds the canonical document text fed to the embedding model
 // from an opportunity's salient fields. Centralised so the live embed
-// handler (apps/worker/service/embed.go) and the offline backfill
-// (cmd/embed-backfill) produce byte-identical inputs — and therefore
-// directly comparable vectors — for the same row. The "passage: " prefix
-// is part of the input the model was trained on; it must be present
-// consistently for every indexed opportunity. Truncation to the model's
-// token window (TEI --auto-truncate enforces the 512-token cap
-// server-side) happens inside Embed.
+// handler (apps/worker/service/embed.go), the worker's re-embed loop and the
+// offline backfill (cmd/embed-backfill) produce byte-identical inputs — and
+// therefore directly comparable vectors — for the same row. No prefix: the
+// model takes documents as is (DocumentEmbedVersion 2).
 func EmbedInput(title, issuingEntity, description string) string {
 	// Descriptions are stored as HTML; strip tags so the embedding model
 	// sees prose, not markup noise.
 	plain := stripHTML(description)
-	return EmbedPassagePrefix + strings.Join([]string{title, issuingEntity, plain}, " · ")
+	return strings.Join([]string{title, issuingEntity, plain}, " · ")
 }
 
 // Embed generates an embedding vector for the given text via the OpenAI-

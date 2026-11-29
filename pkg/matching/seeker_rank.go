@@ -30,6 +30,32 @@ type EmbeddingTitleSimilarity struct {
 const maxTitleBatch = 128
 
 func (s EmbeddingTitleSimilarity) TitleSimilarity(ctx context.Context, seekerTitles, jobTitles []string) ([]float64, error) {
+	best, err := s.BestTitles(ctx, seekerTitles, jobTitles)
+	if err != nil || best == nil {
+		return nil, err
+	}
+	out := make([]float64, len(best))
+	for i, b := range best {
+		out[i] = b.Sim
+	}
+	return out, nil
+}
+
+// TitleMatch is a listing title's best similarity and which seeker title
+// gave it (-1 when unknown).
+type TitleMatch struct {
+	Sim         float64
+	SeekerTitle int
+}
+
+// BestTitleSimilarity is a TitleSimilarity that also says which seeker
+// title matched; the matcher uses it for the "why this matches" line.
+type BestTitleSimilarity interface {
+	BestTitles(ctx context.Context, seekerTitles, jobTitles []string) ([]TitleMatch, error)
+}
+
+// BestTitles is TitleSimilarity with the best seeker title per listing.
+func (s EmbeddingTitleSimilarity) BestTitles(ctx context.Context, seekerTitles, jobTitles []string) ([]TitleMatch, error) {
 	if len(seekerTitles) == 0 || len(jobTitles) == 0 {
 		return nil, nil
 	}
@@ -47,20 +73,36 @@ func (s EmbeddingTitleSimilarity) TitleSimilarity(ctx context.Context, seekerTit
 		return nil, err
 	}
 	seeker, jobs := vecs[:len(seekerTitles)], vecs[len(seekerTitles):]
-	out := make([]float64, len(jobTitles))
+	out := make([]TitleMatch, len(jobTitles))
 	for i, t := range jobTitles {
 		j, ok := pos[strings.ToLower(strings.TrimSpace(t))]
 		if !ok {
-			out[i] = math.NaN()
+			out[i] = TitleMatch{Sim: math.NaN(), SeekerTitle: -1}
 			continue
 		}
-		best := -1.0
-		for _, sv := range seeker {
-			if c := cosineSimilarity(sv, jobs[j]); c > best {
-				best = c
+		best := TitleMatch{Sim: -1, SeekerTitle: -1}
+		for k, sv := range seeker {
+			if c := cosineSimilarity(sv, jobs[j]); c > best.Sim {
+				best = TitleMatch{Sim: c, SeekerTitle: k}
 			}
 		}
 		out[i] = best
+	}
+	return out, nil
+}
+
+// titleMatches asks for the best seeker title when the scorer can say it.
+func titleMatches(ctx context.Context, titles TitleSimilarity, seekerTitles, jobTitles []string) ([]TitleMatch, error) {
+	if b, ok := titles.(BestTitleSimilarity); ok {
+		return b.BestTitles(ctx, seekerTitles, jobTitles)
+	}
+	sims, err := titles.TitleSimilarity(ctx, seekerTitles, jobTitles)
+	if err != nil || sims == nil {
+		return nil, err
+	}
+	out := make([]TitleMatch, len(sims))
+	for i, s := range sims {
+		out[i] = TitleMatch{Sim: s, SeekerTitle: -1}
 	}
 	return out, nil
 }
@@ -87,14 +129,14 @@ func rankForSeeker(ctx context.Context, p *SeekerProfile, hits []OppHit, titles 
 	if len(pass) > seekerRerankDepth {
 		pass = pass[:seekerRerankDepth]
 	}
-	var sims []float64
+	var sims []TitleMatch
 	if titles != nil && len(pass) > 0 {
 		jt := make([]string, len(pass))
 		for i, h := range pass {
 			jt[i] = h.Title
 		}
 		var err error
-		sims, err = titles.TitleSimilarity(ctx, p.Titles, jt)
+		sims, err = titleMatches(ctx, titles, p.Titles, jt)
 		if err != nil {
 			util.Log(ctx).WithError(err).Warn("matching: title similarity unavailable; semantic score only")
 			sims = nil
@@ -103,8 +145,11 @@ func rankForSeeker(ctx context.Context, p *SeekerProfile, hits []OppHit, titles 
 	out := make([]seekerScored, 0, len(pass))
 	for i, h := range pass {
 		in := FitInput{Job: h.Facts(), Semantic: 1 - h.Distance}
-		if i < len(sims) && !math.IsNaN(sims[i]) {
-			in.Title, in.HasTitle = sims[i], true
+		if i < len(sims) && !math.IsNaN(sims[i].Sim) {
+			in.Title, in.HasTitle = sims[i].Sim, true
+			if k := sims[i].SeekerTitle; k >= 0 && k < len(p.Titles) {
+				in.SeekerTitle = p.Titles[k]
+			}
 		}
 		r := Fit(p, in, cal)
 		if r.Blocked {

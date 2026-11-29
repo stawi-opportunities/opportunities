@@ -87,7 +87,9 @@ export function OpportunityCard({
     closingUrgency === 'today' || closingUrgency === 'urgent' || closingUrgency === 'soon';
   const matchPct = scoreToPercent(item.score);
   const isMatched = matchPct != null && matchPct > 0;
-  const why = showScore ? whyMatched(item.score) : null;
+  // The matcher's own reason when it gave one (it carries no score); else
+  // the score band line where scores are shown.
+  const why = item.reason?.trim() || (showScore ? whyMatched(item.score) : null);
   const canDismiss = Boolean(item.match_id && onDismiss);
   const typeMeta = snapshot?.kind ? getTypeMeta(snapshot.kind) : null;
   const listingHref = snapshot ? detailUrl(snapshot) : '';

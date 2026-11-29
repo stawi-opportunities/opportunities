@@ -395,7 +395,7 @@ func matchMetadata(f *FitResult) map[string]any {
 	}
 	m["fit"] = map[string]any{
 		"semantic": round3(f.Semantic), "title": round3(f.Title), "has_title": f.HasTitle,
-		"location": f.Location, "seniority_gap": f.Gap,
+		"location": f.Location, "seniority_gap": f.Gap, "why": f.Why,
 	}
 	return m
 }

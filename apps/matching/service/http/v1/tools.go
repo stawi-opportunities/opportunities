@@ -154,15 +154,11 @@ func vectorJobFit(
 		}
 	}
 
-	// Live-embed job text (passage prefix matches index convention).
+	// Live-embed job text as a document, like the index (no prefix).
 	if deps.Embedder == nil {
 		return 0, "", false
 	}
-	passage := jobText
-	if !strings.HasPrefix(passage, extraction.EmbedPassagePrefix) {
-		passage = extraction.EmbedPassagePrefix + truncateRunes(jobText, 1800)
-	}
-	jobVec, err := deps.Embedder.Embed(ctx, passage)
+	jobVec, err := deps.Embedder.Embed(ctx, truncateRunes(jobText, 1800))
 	if err != nil || len(jobVec) == 0 || len(jobVec) != len(candVec) {
 		util.Log(ctx).WithError(err).Debug("tools/job-fit: live embed failed")
 		return 0, "", false
@@ -185,7 +181,7 @@ func candidateEmbedding(ctx context.Context, deps ToolsDeps, candidateID string)
 	if len(profile) < 40 {
 		return nil
 	}
-	vec, err := deps.Embedder.Embed(ctx, extraction.EmbedPassagePrefix+truncateRunes(profile, 1800))
+	vec, err := deps.Embedder.Embed(ctx, matching.SeekerQueryInstruction+truncateRunes(profile, 1800))
 	if err != nil {
 		return nil
 	}

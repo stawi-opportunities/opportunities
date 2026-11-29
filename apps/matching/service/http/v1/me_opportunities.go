@@ -31,13 +31,15 @@ type OpportunitiesDeps struct {
 type feedItemDTO struct {
 	// MatchID is present when this row is (or joins) a candidate_matches row.
 	// Clients use it for dismiss; omit when empty.
-	MatchID       string                 `json:"match_id,omitempty"`
-	OpportunityID string                 `json:"opportunity_id"`
-	ApplyURL      string                 `json:"apply_url,omitempty"`
-	Score         float64                `json:"score,omitempty"`
-	Starred       bool                   `json:"starred"`
-	Application   *applicationSummaryDTO `json:"application,omitempty"`
-	CreatedAt     time.Time              `json:"created_at"`
+	MatchID       string  `json:"match_id,omitempty"`
+	OpportunityID string  `json:"opportunity_id"`
+	ApplyURL      string  `json:"apply_url,omitempty"`
+	Score         float64 `json:"score,omitempty"`
+	// Reason is the one-line "why this matches" for a scored match.
+	Reason      string                 `json:"reason,omitempty"`
+	Starred     bool                   `json:"starred"`
+	Application *applicationSummaryDTO `json:"application,omitempty"`
+	CreatedAt   time.Time              `json:"created_at"`
 	// Card enrichment from opportunities join (avoids public slug lookup by id).
 	Slug          string     `json:"slug,omitempty"`
 	Title         string     `json:"title,omitempty"`
@@ -161,6 +163,7 @@ func OpportunitiesHandler(deps OpportunitiesDeps) http.HandlerFunc {
 				OpportunityID: it.OpportunityID,
 				ApplyURL:      it.ApplyURL,
 				Score:         it.Score,
+				Reason:        it.Reason,
 				Starred:       it.Starred,
 				CreatedAt:     it.CreatedAt,
 				Slug:          it.Slug,
@@ -227,6 +230,7 @@ func freeFeedKeep(it *matching.OpportunityFeedItem, view freetier.View, filter m
 		return false
 	}
 	it.MatchID = ""
+	it.Reason = "" // a locked match says nothing about why it matched
 	return true
 }
 

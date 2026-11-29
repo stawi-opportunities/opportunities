@@ -292,11 +292,7 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 			// a score for this specific candidate (`rerankPtr != nil`).
 			RerankerUsed: used && rerankPtr != nil,
 			LastEventID:  runID,
-			Metadata: map[string]any{
-				"path":         "fanout",
-				"canonical_id": in.CanonicalID,
-				"kind":         in.Kind,
-			},
+			Metadata:     fanOutMetadata(in, seekerFits, s.hit.CandidateID),
 		})
 	}
 
@@ -440,8 +436,8 @@ func seekerFitsForFanOut(ctx context.Context, in FanOutInput, hits []CandidateHi
 	titleSims := fanOutTitleSims(ctx, in.Job.Title, pass, seekers, deps.Titles)
 	for _, h := range pass {
 		fi := FitInput{Job: *in.Job, Semantic: 1 - h.Distance}
-		if sim, ok := titleSims[h.CandidateID]; ok {
-			fi.Title, fi.HasTitle = sim, true
+		if tm, ok := titleSims[h.CandidateID]; ok {
+			fi.Title, fi.HasTitle, fi.SeekerTitle = tm.sim, true, tm.title
 		}
 		out[h.CandidateID] = Fit(seekers[h.CandidateID], fi, cal)
 	}
@@ -451,7 +447,12 @@ func seekerFitsForFanOut(ctx context.Context, in FanOutInput, hits []CandidateHi
 // fanOutTitleSims scores the listing title against each candidate's titles
 // (best per candidate). Distinct titles are embedded once, within the
 // embedder's request limit.
-func fanOutTitleSims(ctx context.Context, jobTitle string, hits []CandidateHit, seekers map[string]*SeekerProfile, titles TitleSimilarity) map[string]float64 {
+type candidateTitle struct {
+	sim   float64
+	title string
+}
+
+func fanOutTitleSims(ctx context.Context, jobTitle string, hits []CandidateHit, seekers map[string]*SeekerProfile, titles TitleSimilarity) map[string]candidateTitle {
 	if titles == nil || strings.TrimSpace(jobTitle) == "" || len(hits) == 0 {
 		return nil
 	}
@@ -476,15 +477,15 @@ func fanOutTitleSims(ctx context.Context, jobTitle string, hits []CandidateHit, 
 		}
 		copy(sims[start:end], got)
 	}
-	out := map[string]float64{}
+	out := map[string]candidateTitle{}
 	for _, h := range hits {
 		for _, t := range seekers[h.CandidateID].Titles {
 			sim := sims[index[strings.ToLower(strings.TrimSpace(t))]]
 			if math.IsNaN(sim) {
 				continue
 			}
-			if v, ok := out[h.CandidateID]; !ok || sim > v {
-				out[h.CandidateID] = sim
+			if v, ok := out[h.CandidateID]; !ok || sim > v.sim {
+				out[h.CandidateID] = candidateTitle{sim: sim, title: t}
 			}
 		}
 	}
@@ -496,4 +497,12 @@ func fanOutShowFloor(deps FanOutDeps) float64 {
 		return deps.Fit.ShowFloor
 	}
 	return DefaultFitCalibration().ShowFloor
+}
+
+func fanOutMetadata(in FanOutInput, fits map[string]FitResult, candidateID string) map[string]any {
+	m := map[string]any{"path": "fanout", "canonical_id": in.CanonicalID, "kind": in.Kind}
+	if f, ok := fits[candidateID]; ok && !f.Blocked {
+		m["fit"] = matchMetadata(&f)["fit"]
+	}
+	return m
 }
