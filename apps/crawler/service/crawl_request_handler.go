@@ -624,6 +624,13 @@ pages:
 			}
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
+			if complete, reason := connectors.Completeness(iter); !complete {
+				// The run reached its end without observing the whole
+				// board (a page cap, a skipped page, tenant or detail, or
+				// a connector that cannot tell).
+				log.WithField("run_id", run.ID).WithField("truncated", reason).
+					Info("crawl.request: run completed without a full pass of the board")
+			}
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
 			} else if h.deps.IngestQueue != nil {

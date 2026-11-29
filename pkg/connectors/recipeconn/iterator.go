@@ -29,6 +29,7 @@ var (
 	_ connectors.CrawlIterator          = (*ConnectorIterator)(nil)
 	_ connectors.CheckpointableIterator = (*ConnectorIterator)(nil)
 	_ connectors.ExhaustibleIterator    = (*ConnectorIterator)(nil)
+	_ connectors.CompletenessReporter   = (*ConnectorIterator)(nil)
 )
 
 // NewConnectorIterator binds exec to src, starting from the beginning.
@@ -84,6 +85,21 @@ func (it *ConnectorIterator) Next(ctx context.Context) bool {
 // (the executor said done), so no continuation is needed. Its checkpoint
 // still points at that page, which a continuation would fetch again.
 func (it *ConnectorIterator) Exhausted() bool { return it.done && it.err == nil }
+
+// Completeness reports whether the recipe crawl, which ended without error,
+// observed the whole board (recipe.Executor.Truncation is empty).
+func (it *ConnectorIterator) Completeness() (bool, string) {
+	switch {
+	case it.err != nil:
+		return false, "error"
+	case !it.done:
+		return false, "not_exhausted"
+	}
+	if reason := it.exec.Truncation(); reason != "" {
+		return false, reason
+	}
+	return true, ""
+}
 
 func (it *ConnectorIterator) Items() []domain.ExternalOpportunity { return it.items }
 func (it *ConnectorIterator) RawPayload() []byte                  { return it.raw }

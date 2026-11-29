@@ -55,3 +55,27 @@ func Exhausted(it CrawlIterator) bool {
 	e, ok := it.(ExhaustibleIterator)
 	return ok && e.Exhausted()
 }
+
+// CompletenessReporter is the optional extension a CrawlIterator implements
+// to report, once it is exhausted, whether the crawl observed the source's
+// whole board: pagination ended naturally and no page, tenant or detail fetch
+// was skipped or capped. reason names the truncation when it did not.
+// Reconciling a source (deactivating listings it did not observe) is only
+// safe after a complete crawl.
+type CompletenessReporter interface {
+	Completeness() (complete bool, reason string)
+}
+
+// NotReported is the reason given for iterators that cannot tell.
+const NotReported = "not_reported"
+
+// Completeness reports whether it observed the whole board. Iterators that do
+// not implement CompletenessReporter are never complete (incremental and
+// single-page connectors cannot vouch for what they did not fetch).
+func Completeness(it CrawlIterator) (bool, string) {
+	c, ok := it.(CompletenessReporter)
+	if !ok {
+		return false, NotReported
+	}
+	return c.Completeness()
+}
