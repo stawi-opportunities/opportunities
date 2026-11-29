@@ -5,7 +5,7 @@
 // sitemap, so the same checks work on real data.
 import { expect, test, type APIRequestContext } from '@playwright/test';
 // @ts-ignore -- plain ESM fixture module
-import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MISSING_SLUG, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
+import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
 const LIVE = !!process.env.CONTRACT_LIVE;
 const SITE = 'https://opportunities.stawi.org';
@@ -142,6 +142,21 @@ test.describe('job pages without JavaScript', () => {
 
 test.describe('fixture-only status cases', () => {
   test.skip(LIVE, 'needs fixture slugs');
+
+  test('listing chunks (one API page each here) cover every listing exactly once', async ({ request }) => {
+    const index = await (await request.get('/sitemap.xml')).text();
+    const chunks = [...index.matchAll(/<loc>[^<]*(\/sitemaps\/jobs\/\d+\.xml)<\/loc>/g)].map((m) => m[1]!);
+    expect(chunks.length).toBeGreaterThan(1);
+    const urls: string[] = [];
+    for (const c of chunks) {
+      const res = await request.get(c);
+      expect(res.status(), c).toBe(200);
+      urls.push(...[...(await res.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]!));
+    }
+    const all = [...JOBS, ...OTHER_KINDS];
+    expect(urls).toHaveLength(all.length);
+    expect(new Set(urls).size).toBe(all.length);
+  });
 
   test('an expired listing is 410 with noindex, still shows the closed job, no JobPosting', async ({ request }) => {
     const { res, html } = await get(request, `/jobs/${EXPIRED_SLUG}/`);

@@ -1,8 +1,6 @@
 baseURL = "https://opportunities.stawi.org/"
 languageCode = "en"
 title = "Stawi Jobs"
-# No taxonomy pages (tags/categories are API-driven); keeps /tags/ out of the sitemap.
-disableKinds = ["taxonomy", "term"]
 
 [params]
   description = "Sign in for personalized job matches and connect with employers looking for candidates like you."
@@ -68,9 +66,11 @@ disableKinds = ["taxonomy", "term"]
 [params.nav]
   logo = "/images/logo.svg"
 
-# [taxonomies] intentionally omitted — category pages are API-driven, not
-# taxonomy-generated. At millions of jobs, taxonomy-term pages are not a
-# useful or scalable surface.
+# No taxonomies: category pages are API-driven, not taxonomy-generated, and
+# content/categories/ must stay a plain section (with Hugo's default
+# categories/tags taxonomies it would be a taxonomy page). An empty table
+# also stops Hugo emitting /tags/.
+[taxonomies]
 
 [pagination]
   pagerSize = 20

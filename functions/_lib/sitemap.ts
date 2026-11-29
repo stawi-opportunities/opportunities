@@ -1,70 +1,131 @@
 // Listing sitemaps: an index at /sitemap.xml pointing at the Hugo-built page
 // sitemap (/sitemap-pages.xml) and N listing chunks (/sitemaps/jobs/<n>.xml,
 // every listing type, each URL under its own /<type>/ prefix).
-// Chunks are built from GET /api/search (newest first, 50 per call), so a
-// chunk costs CHUNK/PAGE subrequests; 1000 URLs = 20 calls stays well inside
-// the Workers per-request subrequest limit.
+//
+// Chunks walk GET /api/search (newest first) with the API's opaque keyset
+// cursors; cursors are never parsed or computed. A chunk is a fixed number of
+// API pages (20 x 50 = 1000 URLs); chunk n starts where chunk n-1 ended, so
+// the start cursor of each chunk is kept in the edge cache once seen. A request walks at most BUDGET pages (Workers subrequest
+// limit); a chunk whose start is not cached yet is reached from the nearest
+// cached earlier start, and if that takes more than the budget the request
+// answers 503 + Retry-After after caching the progress, so a crawler's retry
+// continues from there. Keyset positions are stable as new listings arrive,
+// unlike offsets.
 
 import { apiGet, type Env } from './env';
 import { escapeHtml } from './job-page';
 import { opportunityHref } from '../../ui/app/src/utils/opportunityHref';
 
-export const CHUNK = 1000;
 const PAGE = 50;
-const PARALLEL = 5;
+/** API pages one request may fetch (the free plan allows 50 subrequests). */
+const BUDGET = 40;
+const START_TTL = 6 * 60 * 60;
+
+/** API pages per chunk; SITEMAP_PAGES_PER_CHUNK lets tests use tiny chunks. */
+export function pagesPerChunk(env: Env): number {
+  const n = Number(env.SITEMAP_PAGES_PER_CHUNK);
+  return Number.isInteger(n) && n > 0 ? n : 20;
+}
 
 interface SearchPage {
   total: number;
+  has_more?: boolean;
+  cursor_next?: string;
+  limit?: number;
   results: { slug: string; kind?: string; posted_at?: string }[];
 }
 
-export async function jobTotal(env: Env): Promise<number> {
-  const res = await apiGet(env, '/api/search?limit=1&sort=recent');
+export class BudgetExceeded extends Error {}
+
+/** Number of chunks: listings / page size actually served / pages per chunk. */
+export async function chunkTotal(env: Env): Promise<number> {
+  const res = await apiGet(env, `/api/search?sort=recent&limit=${PAGE}`);
   if (!res.ok) throw new Error(`search total: HTTP ${res.status}`);
   const body = (await res.json()) as SearchPage;
-  return Math.max(0, Number(body.total) || 0);
+  const total = Math.max(0, Number(body.total) || 0);
+  const perPage = Math.max(1, Number(body.limit) || PAGE); // the API may cap limit
+  return Math.max(1, Math.ceil(Math.ceil(total / perPage) / pagesPerChunk(env)));
 }
 
-export function chunkCount(total: number): number {
-  return Math.max(1, Math.ceil(total / CHUNK));
+/** Small state store on the edge cache: chunk start cursors. */
+export interface StartStore {
+  get(n: number): Promise<string | undefined>;
+  put(n: number, cursor: string): Promise<void>;
 }
 
-/** Slugs (with posted date) for chunk n (1-based). */
+export function cacheStartStore(origin: string): StartStore {
+  const cache = (caches as unknown as { default: Cache }).default;
+  const key = (n: number) => new Request(`${origin}/__sitemap-state/start/${n}`);
+  return {
+    async get(n) {
+      const hit = await cache.match(key(n));
+      return hit ? await hit.text() : undefined;
+    },
+    async put(n, cursor) {
+      await cache.put(
+        key(n),
+        new Response(cursor, { headers: { 'Cache-Control': `public, max-age=${START_TTL}` } })
+      );
+    },
+  };
+}
+
+async function page(env: Env, cursor: string): Promise<SearchPage> {
+  const q = new URLSearchParams({ sort: 'recent', limit: String(PAGE) });
+  if (cursor) q.set('cursor', cursor);
+  const res = await apiGet(env, `/api/search?${q}`);
+  if (!res.ok) throw new Error(`search page: HTTP ${res.status}`);
+  return (await res.json()) as SearchPage;
+}
+
+type Entry = { path: string; lastmod?: string };
+
+/**
+ * Entries of chunk n (1-based): API pages (n-1)*P .. n*P-1. `budget` counts
+ * API pages; each chunk start crossed on the way is stored.
+ */
 export async function chunkEntries(
   env: Env,
-  n: number
-): Promise<{ path: string; lastmod?: string }[]> {
-  const start = (n - 1) * CHUNK;
-  const offsets: number[] = [];
-  for (let o = start; o < start + CHUNK; o += PAGE) offsets.push(o);
-  const out: { path: string; lastmod?: string }[] = [];
+  n: number,
+  store: StartStore,
+  budget = BUDGET
+): Promise<Entry[]> {
+  const per = pagesPerChunk(env);
+  // Nearest known start at or before chunk n ('' starts chunk 1).
+  let k = n;
+  let cursor: string | undefined = n === 1 ? '' : await store.get(n);
+  while (cursor === undefined && k > 1) {
+    k--;
+    cursor = k === 1 ? '' : await store.get(k);
+  }
+  let pageNo = (k - 1) * per; // index of the page `cursor` starts
+  const first = (n - 1) * per;
+  const out: Entry[] = [];
   const seen = new Set<string>();
-  for (let i = 0; i < offsets.length; i += PARALLEL) {
-    const batch = offsets.slice(i, i + PARALLEL);
-    const pages = await Promise.all(
-      batch.map(async (o) => {
-        const res = await apiGet(env, `/api/search?limit=${PAGE}&cursor=${o}&sort=recent`);
-        if (!res.ok) throw new Error(`search page ${o}: HTTP ${res.status}`);
-        return (await res.json()) as SearchPage;
-      })
-    );
-    let done = false;
-    for (const p of pages) {
+
+  while (pageNo < first + per) {
+    if (budget-- <= 0) throw new BudgetExceeded(`chunk ${n}: walk budget spent at page ${pageNo}`);
+    const p = await page(env, cursor ?? '');
+    if (pageNo >= first) {
       for (const r of p.results ?? []) {
         const path = opportunityHref(r.kind, r.slug);
         if (!path || seen.has(path)) continue;
         seen.add(path);
-        const posted = r.posted_at && !Number.isNaN(Date.parse(r.posted_at)) ? r.posted_at.slice(0, 10) : undefined;
-        out.push({ path, lastmod: posted });
+        const ok = r.posted_at && !Number.isNaN(Date.parse(r.posted_at));
+        out.push({ path, lastmod: ok ? r.posted_at!.slice(0, 10) : undefined });
       }
-      if ((p.results ?? []).length < PAGE) done = true;
     }
-    if (done) break;
+    const next = p.has_more ? (p.cursor_next ?? '') : '';
+    if (!next) break;
+    pageNo++;
+    cursor = next;
+    // Remember where each later chunk starts.
+    if (pageNo % per === 0) await store.put(pageNo / per + 1, next);
   }
   return out;
 }
 
-export function urlsetXml(site: string, entries: { path: string; lastmod?: string }[]): string {
+export function urlsetXml(site: string, entries: Entry[]): string {
   const rows = entries
     .map(
       (e) =>

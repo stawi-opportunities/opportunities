@@ -1,6 +1,6 @@
-// /sitemap.xml: sitemap index (Hugo pages + job chunks). Cached an hour.
+// /sitemap.xml: sitemap index (Hugo pages + listing chunks). Cached an hour.
 import { siteUrl, type Env } from './_lib/env';
-import { chunkCount, indexXml, jobTotal, XML_HEADERS } from './_lib/sitemap';
+import { chunkTotal, indexXml, XML_HEADERS } from './_lib/sitemap';
 
 export const onRequestGet: PagesFunction<Env> = async (ctx) => {
   const cache = (caches as unknown as { default: Cache }).default;
@@ -10,10 +10,10 @@ export const onRequestGet: PagesFunction<Env> = async (ctx) => {
 
   let chunks: number;
   try {
-    chunks = chunkCount(await jobTotal(ctx.env));
+    chunks = await chunkTotal(ctx.env);
   } catch {
-    // API down: still advertise the page sitemap and the first job chunk, but
-    // do not cache the degraded index.
+    // API down: still advertise the page sitemap and the first listing chunk,
+    // but do not cache the degraded index.
     return new Response(indexXml(siteUrl(ctx.env), 1, today()), {
       headers: { ...XML_HEADERS, 'Cache-Control': 'no-store' },
     });
