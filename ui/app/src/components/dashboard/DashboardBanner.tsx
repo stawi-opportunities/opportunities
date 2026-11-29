@@ -89,7 +89,7 @@ export function DashboardBanner({ onStartTour }: { onStartTour?: () => void }) {
 
         <div className="flex shrink-0 items-center gap-3">
           {initial ? (
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-500/15 text-sm font-bold text-accent-400 ring-1 ring-accent-500/30">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-500/15 text-sm font-bold text-accent-700 ring-1 dark:text-accent-400 ring-accent-500/30">
               {initial}
             </div>
           ) : (

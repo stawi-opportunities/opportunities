@@ -58,6 +58,8 @@ export interface SearchParams {
   q?: string;
   /** City, country, or remote (Indeed-style "where"); folded into full-text search. */
   l?: string;
+  /** Listing type filter (job, scholarship, tender, deal, funding). */
+  kind?: string;
   category?: string;
   remote_type?: string;
   employment_type?: string;
@@ -86,8 +88,18 @@ export interface StatsSummary {
   countries: number;
 }
 
+/** GET /api/categories: one entry per category, across every listing type. */
+export interface CategoryEntry {
+  key: string;
+  /** Display label from the kind definitions (fall back to the key). */
+  label?: string;
+  count: number;
+  /** Live listings per type, e.g. { job: 120, scholarship: 4 }. */
+  kinds?: Record<string, number>;
+}
+
 export interface CategoryListResponse {
-  categories: FacetEntry[];
+  categories: CategoryEntry[];
 }
 
 export interface CategoryJobsResponse {

@@ -24,13 +24,14 @@ export function statsSummary(): Promise<StatsSummary> {
   return jobsApiGet<StatsSummary>('/api/stats');
 }
 
-export function listCategories(): Promise<CategoryListResponse> {
-  return jobsApiGet<CategoryListResponse>('/api/categories');
+/** Categories with live listings; `kind` narrows to one listing type. */
+export function listCategories(kind?: string): Promise<CategoryListResponse> {
+  return jobsApiGet<CategoryListResponse>('/api/categories', { kind });
 }
 
 export function categoryJobs(
   slug: string,
-  opts: { cursor?: string; limit?: number; sort?: SearchParams['sort'] } = {}
+  opts: { cursor?: string; limit?: number; sort?: SearchParams['sort']; kind?: string } = {}
 ): Promise<CategoryJobsResponse> {
   return jobsApiGet<CategoryJobsResponse>(
     `/api/categories/${encodeURIComponent(slug)}/opportunities`,

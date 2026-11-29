@@ -42,6 +42,23 @@ jobs:
           cd ui/app
           npx prettier --check "**/*.{ts,tsx,js,json,md}"
 
+      - name: Unit and component tests
+        run: |
+          cd ui/app
+          npm test
+
+      - name: Install dependencies (ui/admin)
+        run: |
+          cd ui/admin
+          npm ci
+
+      - name: Typecheck, lint and test admin
+        run: |
+          cd ui/admin
+          npm run typecheck
+          npm run lint
+          npm test
+
       - name: Install dependencies (ui/ats)
         run: |
           cd ui/ats
@@ -51,3 +68,51 @@ jobs:
         run: |
           cd ui/ats
           npx tsc -b --noEmit
+
+  # Builds the real site (make ui-build), serves it with `wrangler pages dev`
+  # (so _redirects and _headers behave as on Cloudflare) and drives it with
+  # Playwright on the runner's Chrome. The discovery API is mocked from
+  # ui/e2e/fixtures, so the run is hermetic.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            ui/package-lock.json
+            ui/app/package-lock.json
+            ui/admin/package-lock.json
+            ui/ats/package-lock.json
+            ui/e2e/package-lock.json
+
+      - name: Build site
+        run: make ui-build
+
+      - name: Install e2e dependencies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          cd ui/e2e
+          npm ci
+
+      - name: Playwright
+        env:
+          CI: '1'
+          CHROME: /usr/bin/google-chrome
+        run: |
+          cd ui/e2e
+          npx playwright test
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: ui/e2e/playwright-report
+          retention-days: 7

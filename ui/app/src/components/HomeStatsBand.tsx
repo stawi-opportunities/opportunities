@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { statsSummary } from '@/api/search';
 import type { StatsSummary } from '@/types/search';
@@ -72,15 +72,16 @@ export default function HomeStatsBand() {
 
   const stats: StatsSummary | null = q.data ?? null;
 
-  // Hide silently when loading, erroring, or everything is zero (empty
-  // backend) — the band is enhancement, never a broken block.
-  if (q.isLoading || !stats) return null;
-  if (
-    q.isError ||
-    (stats.total_jobs === 0 && stats.total_companies === 0 && stats.countries === 0)
-  ) {
-    return null;
-  }
+  // Hide silently when loading or erroring; hide each stat that is zero
+  // ("0 companies hiring" next to thousands of jobs undercuts trust) and
+  // the band when none is left — it is enhancement, never a broken block.
+  if (q.isLoading || q.isError || !stats) return null;
+  const cells = visibleStats(stats, {
+    jobs: t('home.statsJobs'),
+    companies: t('home.statsCompanies'),
+    countries: t('home.statsCountries'),
+  });
+  if (cells.length === 0) return null;
 
   return (
     <section
@@ -91,12 +92,25 @@ export default function HomeStatsBand() {
         className="mx-auto flex max-w-3xl items-center justify-center gap-2 sm:gap-4"
         style={{ minHeight: ROW_HEIGHT }}
       >
-        <StatCell value={stats.total_jobs} label={t('home.statsJobs')} />
-        <span aria-hidden="true" className="h-10 w-px bg-muted-strong" />
-        <StatCell value={stats.total_companies} label={t('home.statsCompanies')} />
-        <span aria-hidden="true" className="h-10 w-px bg-muted-strong" />
-        <StatCell value={stats.countries} label={t('home.statsCountries')} />
+        {cells.map((c, i) => (
+          <Fragment key={c.key}>
+            {i > 0 && <span aria-hidden="true" className="h-10 w-px bg-muted-strong" />}
+            <StatCell value={c.value} label={c.label} />
+          </Fragment>
+        ))}
       </div>
     </section>
   );
+}
+
+/** The stats worth showing: positive, finite counts only, in a fixed order. */
+export function visibleStats(
+  stats: StatsSummary,
+  labels: { jobs: string; companies: string; countries: string }
+): { key: string; value: number; label: string }[] {
+  return [
+    { key: 'jobs', value: stats.total_jobs, label: labels.jobs },
+    { key: 'companies', value: stats.total_companies, label: labels.companies },
+    { key: 'countries', value: stats.countries, label: labels.countries },
+  ].filter((c) => Number.isFinite(c.value) && c.value > 0);
 }

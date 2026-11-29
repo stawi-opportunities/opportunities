@@ -27,6 +27,11 @@ export interface DeadlineDateProps {
    * Default true for full, false for short.
    */
   showPostedSecondary?: boolean;
+  /**
+   * When the listing has no deadline, say so ("No deadline listed") instead
+   * of showing nothing (short) or only the posted date (full).
+   */
+  showNoDeadline?: boolean;
 }
 
 export function DeadlineDate({
@@ -40,6 +45,7 @@ export function DeadlineDate({
   hideIfEmpty = true,
   as = 'time',
   showPostedSecondary,
+  showNoDeadline = false,
 }: DeadlineDateProps) {
   const { t } = useI18n();
   const labels: PrimaryDateLabels = {
@@ -57,6 +63,33 @@ export function DeadlineDate({
     attributes,
     labels,
   });
+
+  if (showNoDeadline && d.source !== 'deadline') {
+    const posted =
+      variant === 'full' && posted_at && !Number.isNaN(Date.parse(posted_at))
+        ? `${t('deadline.posted')} ${timeAgo(posted_at)}`
+        : '';
+    const none = (
+      <span
+        className={clsx(
+          'whitespace-nowrap',
+          variant === 'short' ? 'text-xs' : 'text-sm',
+          'text-secondary',
+          !posted && className
+        )}
+        data-date-source="none"
+      >
+        {t('deadline.none')}
+      </span>
+    );
+    if (!posted) return none;
+    return (
+      <span className={clsx('inline-flex flex-col items-start gap-0.5', className)}>
+        {none}
+        <span className="text-xs text-secondary">{posted}</span>
+      </span>
+    );
+  }
 
   if (!d.iso || !d.label) {
     if (hideIfEmpty) return null;
@@ -95,7 +128,7 @@ export function DeadlineDate({
   return (
     <span className={clsx('inline-flex flex-col items-start gap-0.5', className)}>
       {primaryEl}
-      <span className="text-xs text-gray-400 dark:text-gray-500">
+      <span className="text-xs text-secondary">
         {t('deadline.posted')} {timeAgo(posted_at)}
       </span>
     </span>

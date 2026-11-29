@@ -75,8 +75,34 @@ describe('evaluateSubscriptionAccess', () => {
     });
   });
 
-  it('redirects unpaid without allowing dashboard', () => {
-    expect(evaluateSubscriptionAccess({ ...base, status: 'none' })).toMatchObject({
+  it('free tier (default): lets unpaid users into the dashboard without a redirect', () => {
+    for (const status of ['none', 'cancelled', 'canceled']) {
+      expect(evaluateSubscriptionAccess({ ...base, status })).toMatchObject({
+        allowed: true,
+        block: false,
+        shouldRedirect: false,
+        confirmingPayment: false,
+      });
+    }
+  });
+
+  it('free tier still waits for the subscription answer and still confirms payments', () => {
+    expect(
+      evaluateSubscriptionAccess({ ...base, loading: true, freeTierDashboard: true })
+    ).toMatchObject({ allowed: false, block: true });
+    expect(
+      evaluateSubscriptionAccess({
+        ...base,
+        status: 'none',
+        billingReturn: true,
+        freeTierDashboard: true,
+      })
+    ).toMatchObject({ allowed: false, confirmingPayment: true });
+  });
+
+  it('hard paywall: redirects unpaid without allowing dashboard', () => {
+    const hard = { ...base, freeTierDashboard: false };
+    expect(evaluateSubscriptionAccess({ ...hard, status: 'none' })).toMatchObject({
       allowed: false,
       block: true,
       shouldRedirect: true,
@@ -84,7 +110,7 @@ describe('evaluateSubscriptionAccess', () => {
       redirectPath: '/onboarding/',
       stage: 'onboarding_intake',
     });
-    expect(evaluateSubscriptionAccess({ ...base, status: 'cancelled' })).toMatchObject({
+    expect(evaluateSubscriptionAccess({ ...hard, status: 'cancelled' })).toMatchObject({
       allowed: false,
       shouldRedirect: true,
       redirectPath: '/onboarding/',

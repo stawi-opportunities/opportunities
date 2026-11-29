@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { categoryJobs } from '@/api/search';
+import { categoryJobs, listCategories } from '@/api/search';
+import { KIND_ROUTES, kindRoute, type ListingKind } from '@/utils/opportunityHref';
+import { entryLabel } from './CategoryIndex';
 import { JobRow } from './JobRow';
 import { categoryLabel } from '@/utils/format';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -13,18 +15,32 @@ export default function CategoryPage() {
     const m = window.location.pathname.match(/^\/categories\/([^/]+)\/?$/);
     return m ? decodeURIComponent(m[1]!) : null;
   })();
+  // ?kind= narrows the category to one listing type (a category can span types).
+  const kind = (() => {
+    const k = new URLSearchParams(window.location.search).get('kind');
+    return k && k in KIND_ROUTES ? (k as ListingKind) : undefined;
+  })();
   const [cursor, setCursor] = useState<string | undefined>();
   const [sort, setSort] = useState<SearchParams['sort']>('recent');
 
   const q = useQuery({
-    queryKey: ['category-jobs', slug, cursor, sort],
-    queryFn: () => categoryJobs(slug!, { cursor, limit: 25, sort }),
+    queryKey: ['category-jobs', slug, kind, cursor, sort],
+    queryFn: () => categoryJobs(slug!, { cursor, limit: 25, sort, kind }),
     enabled: !!slug,
     staleTime: 30_000,
   });
+  // Label from /api/categories (shared cache with the index); key as fallback.
+  const cats = useQuery({
+    queryKey: ['categories', kind ?? 'all'],
+    queryFn: () => listCategories(kind),
+    staleTime: 5 * 60_000,
+    enabled: !!slug,
+  });
 
   if (!slug) return <NotFound t={t} />;
-  const title = categoryLabel(slug);
+  const entry = cats.data?.categories.find((c) => c.key === slug);
+  const title = entry ? entryLabel(entry) : categoryLabel(slug);
+  const noun = kind ? kindRoute(kind).plural : 'opportunities';
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
@@ -40,7 +56,7 @@ export default function CategoryPage() {
         <span className="text-main">{title}</span>
       </nav>
       <h1 className="mt-3 text-3xl font-bold text-main">
-        {title} {t('common.jobs')}
+        {title} {kind ? noun : t('common.jobs')}
       </h1>
       <p className="mt-2 text-secondary">
         {t('category.latestRoles').replace('{category}', title.toLowerCase())}

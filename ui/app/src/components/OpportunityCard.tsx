@@ -10,18 +10,10 @@ import { DeadlineDate } from '@/components/ui/DeadlineDate';
 import { getTypeMeta } from '@/constants/opportunityTypes';
 import { urgencyForDeadline } from '@/utils/deadline';
 import { scoreToPercent, whyMatched } from '@/utils/matchScore';
-
-const KIND_PATH: Record<string, string> = {
-  job: 'jobs',
-  scholarship: 'scholarships',
-  tender: 'tenders',
-  deal: 'deals',
-  funding: 'funding',
-};
+import { opportunityHref } from '@/utils/opportunityHref';
 
 function detailUrl(snapshot: OpportunitySnapshot): string {
-  const path = KIND_PATH[snapshot.kind ?? ''] ?? snapshot.kind;
-  return snapshot.slug && path ? `/${path}/${snapshot.slug}/` : '';
+  return opportunityHref(snapshot.kind, snapshot.slug) ?? '';
 }
 
 export interface OpportunitySnapshot {

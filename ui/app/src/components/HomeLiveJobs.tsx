@@ -106,7 +106,7 @@ export default function HomeLiveJobs() {
             className={[
               'inline-flex items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500',
               category === null
-                ? 'border-accent-500 bg-accent-500/10 text-accent-500'
+                ? 'border-accent-500 bg-accent-500/10 text-accent-700 dark:text-accent-300'
                 : 'border-muted-strong bg-surface text-secondary hover:border-accent-500/50 hover:text-main',
             ].join(' ')}
           >
@@ -123,7 +123,7 @@ export default function HomeLiveJobs() {
                 className={[
                   'inline-flex items-center rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500',
                   on
-                    ? 'border-accent-500 bg-accent-500/10 text-accent-500'
+                    ? 'border-accent-500 bg-accent-500/10 text-accent-700 dark:text-accent-300'
                     : 'border-muted-strong bg-surface text-secondary hover:border-accent-500/50 hover:text-main',
                 ].join(' ')}
               >
@@ -138,7 +138,7 @@ export default function HomeLiveJobs() {
             className={[
               'inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500',
               remoteOnly
-                ? 'border-accent-500 bg-accent-500/10 text-accent-500'
+                ? 'border-accent-500 bg-accent-500/10 text-accent-700 dark:text-accent-300'
                 : 'border-muted-strong bg-surface text-secondary hover:border-accent-500/50 hover:text-main',
             ].join(' ')}
           >

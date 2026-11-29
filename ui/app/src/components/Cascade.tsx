@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { feed, loadTierPage } from '@/api/search';
 import type {
@@ -60,6 +60,20 @@ export interface CascadeProps {
   /** Explicit override for the language list used in the feed
    *  request. Same rationale as overrideCountry. */
   overrideLanguages?: string[];
+  /** A country the user filtered on (Search page facet / ?country=).
+   *  Unlike overrideCountry it is a filter: only the tiers scoped to
+   *  that country are shown, never the "rest of the world" tiers. */
+  countryFilter?: string;
+  /** Rendered instead of the tiers when no tier has a single job. */
+  emptyState?: ReactNode;
+  /** Fires once per feed response with the number of jobs rendered. */
+  onResults?: (info: { jobs: number; hasMore: boolean }) => void;
+}
+
+function tierInCountry(tier: FeedTier, cc: string): boolean {
+  const want = cc.toUpperCase();
+  if (tier.country && tier.country.toUpperCase() === want) return true;
+  return (tier.countries ?? []).some((c) => c.toUpperCase() === want);
 }
 
 export default function Cascade(props: CascadeProps) {
@@ -71,13 +85,14 @@ export default function Cascade(props: CascadeProps) {
     tierLimit = 25,
     overrideCountry,
     overrideLanguages,
+    countryFilter,
   } = props;
 
   // Resolve visitor locale once per render; the heavy lifting is
   // memoised inside getVisitorLocale(). Per-page overrides win so
   // /l/KE/ doesn't cascade "near the visitor" — it cascades near KE.
   const detected = useMemo(getVisitorLocale, []);
-  const effectiveCountry = overrideCountry ?? detected.country;
+  const effectiveCountry = countryFilter || overrideCountry || detected.country;
   const effectiveLanguages = overrideLanguages ?? detected.languages;
 
   const feedParams = useMemo<FeedParams>(() => {
@@ -127,9 +142,33 @@ export default function Cascade(props: CascadeProps) {
     }
   }, [q.data?.facets, props.onFacets]);
 
+  // Empty tiers render as a bare heading over an empty box; drop them. With a
+  // country filter only that country's tiers count as results.
+  const tiers = useMemo(() => {
+    const all = q.data?.tiers ?? [];
+    return all.filter(
+      (tier) => tier.jobs.length > 0 && (!countryFilter || tierInCountry(tier, countryFilter))
+    );
+  }, [q.data?.tiers, countryFilter]);
+
+  const onResults = props.onResults;
+  useEffect(() => {
+    if (!q.data || !onResults) return;
+    onResults({
+      jobs: tiers.reduce((n, tier) => n + tier.jobs.length, 0),
+      hasMore: tiers.some((tier) => tier.has_more),
+    });
+  }, [q.data, tiers, onResults]);
+
   if (q.isLoading && !q.data) return <CascadeSkeleton />;
-  if (q.data && q.data.tiers.length === 0)
-    return <p className="mt-8 text-center text-sm text-secondary">{t('search.noResults')}</p>;
+  if (q.data && tiers.length === 0)
+    return (
+      <>
+        {props.emptyState ?? (
+          <p className="mt-8 text-center text-sm text-secondary">{t('search.noResults')}</p>
+        )}
+      </>
+    );
   if (q.isError || !q.data) {
     return (
       <div className="mt-8 text-center">
@@ -143,7 +182,7 @@ export default function Cascade(props: CascadeProps) {
 
   return (
     <div className="mt-2 space-y-10">
-      {q.data.tiers.map((tier) => (
+      {tiers.map((tier) => (
         <TierSection
           key={tier.id}
           tier={tier}
@@ -227,7 +266,7 @@ function TierSection({
   const hasMore = !!(lastPage?.has_more && lastPage.cursor_next);
 
   return (
-    <section aria-labelledby={`tier-${tier.id}`}>
+    <section aria-labelledby={`tier-${tier.id}`} className="min-w-0">
       <header className="flex items-baseline justify-between border-b border-muted pb-2">
         <h2 id={`tier-${tier.id}`} className="text-lg font-semibold text-main">
           {tier.label}

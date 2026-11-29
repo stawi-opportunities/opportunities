@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Facets } from '@/types/search';
 import { searchQueryText } from '@/types/search';
 import { useCandidateProfile } from '@/hooks/useCandidateProfile';
@@ -8,6 +8,7 @@ import Cascade from './Cascade';
 import { FiltersPanel } from './search/FiltersPanel';
 import { SearchForm } from './search/SearchForm';
 import { useI18n } from '@/i18n/I18nProvider';
+import { countryLabel } from '@/utils/locale';
 
 /**
  * /search/ -- query + filters + facets + pagination. Reads initial state
@@ -37,8 +38,15 @@ export default function Search() {
     setParams({ sort: params.sort });
   }
 
+  const queryText = searchQueryText(params);
+  const [results, setResults] = useState<{ jobs: number; hasMore: boolean } | null>(null);
+  const onResults = useCallback((info: { jobs: number; hasMore: boolean }) => setResults(info), []);
+  useEffect(() => setResults(null), [queryText, params.country]);
+
+  const heading = resultsHeading(t, queryText, params.country);
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
       <header className="mb-6">
         <h1 className="sr-only">{t('search.searchJobs')}</h1>
         <SearchForm value={params} onChange={(next) => setParams(next)} />
@@ -82,7 +90,7 @@ export default function Search() {
         )}
       </div>
 
-      <div className="grid gap-8 md:grid-cols-[260px_1fr]">
+      <div className="grid grid-cols-1 gap-8 md:grid-cols-[260px_minmax(0,1fr)]">
         <aside className="hidden md:block">
           <FiltersPanel
             params={params}
@@ -93,10 +101,39 @@ export default function Search() {
           />
         </aside>
 
-        <section>
+        <section className="min-w-0" aria-labelledby="search-results-heading">
+          <div className="mb-2">
+            <h2 id="search-results-heading" className="text-base font-semibold text-main">
+              {heading}
+            </h2>
+            {!queryText && !hasActiveFilters && (
+              <p className="mt-1 text-sm text-secondary">{t('search.emptyPrompt')}</p>
+            )}
+            <p className="sr-only" role="status" aria-live="polite">
+              {results == null
+                ? ''
+                : results.jobs === 0
+                  ? queryText
+                    ? t('search.noResultsFor').replace('{q}', queryText)
+                    : t('search.noResultsFiltered')
+                  : `${heading}: ${results.jobs}${results.hasMore ? '+' : ''} ${results.jobs === 1 ? 'job' : 'jobs'}`}
+            </p>
+          </div>
           <Cascade
+            countryFilter={params.country}
+            onResults={onResults}
+            emptyState={
+              <NoResults
+                t={t}
+                queryText={queryText}
+                hasFilters={hasActiveFilters}
+                country={params.country}
+                onAllCountries={() => setParams({ ...params, country: undefined })}
+                onClear={clearAll}
+              />
+            }
             filters={{
-              q: searchQueryText(params),
+              q: queryText,
               category: params.category,
               remote_type: params.remote_type,
               employment_type: params.employment_type,
@@ -140,6 +177,70 @@ export default function Search() {
           </div>
         </MobileDrawer>
       )}
+    </div>
+  );
+}
+
+type T = (k: import('@/i18n/strings').StringKey) => string;
+
+function resultsHeading(t: T, queryText: string | undefined, country: string | undefined): string {
+  if (queryText && country) {
+    return t('search.resultsForIn')
+      .replace('{q}', queryText)
+      .replace('{country}', countryLabel(country));
+  }
+  if (queryText) return t('search.resultsFor').replace('{q}', queryText);
+  if (country) return t('search.resultsIn').replace('{country}', countryLabel(country));
+  return t('search.latestJobs');
+}
+
+/** Zero results: say what was searched and offer the ways out. */
+function NoResults({
+  t,
+  queryText,
+  hasFilters,
+  country,
+  onAllCountries,
+  onClear,
+}: {
+  t: T;
+  queryText: string | undefined;
+  hasFilters: boolean;
+  country: string | undefined;
+  onAllCountries: () => void;
+  onClear: () => void;
+}) {
+  if (!hasFilters) {
+    return (
+      <div className="mt-6 rounded-lg border border-muted bg-surface p-8 text-center">
+        <p className="text-base font-semibold text-main">{t('search.noJobsYet')}</p>
+      </div>
+    );
+  }
+  return (
+    <div
+      className="mt-6 rounded-lg border border-muted bg-surface p-8 text-center"
+      data-testid="search-no-results"
+    >
+      <p className="break-words text-base font-semibold text-main [overflow-wrap:anywhere]">
+        {queryText
+          ? t('search.noResultsFor').replace('{q}', queryText)
+          : t('search.noResultsFiltered')}
+      </p>
+      <p className="mt-2 text-sm text-secondary">{t('search.noResultsHint')}</p>
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+        {country && (
+          <button type="button" onClick={onAllCountries} className="btn-secondary">
+            {t('search.searchAllCountries')}
+          </button>
+        )}
+        <button type="button" onClick={onClear} className="btn-secondary">
+          {t('search.clearFilters')}
+        </button>
+        <a href="/jobs/" className="btn-primary">
+          {t('search.browseAllJobs')}
+        </a>
+      </div>
     </div>
   );
 }

@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react';
 import { useSubscription } from '@/hooks/useSubscription';
 import { useAuth } from '@/providers/AuthProvider';
 import { safeReplace } from '@/utils/safeNavigate';
-import { isBillingReturnPath, isPaidSubscriptionStatus, resolveUserStage } from '@/utils/userStage';
+import {
+  freeTierDashboardEnabled,
+  isBillingReturnPath,
+  isPaidSubscriptionStatus,
+  resolveUserStage,
+} from '@/utils/userStage';
 
 export { isBillingReturnPath, isPaidSubscriptionStatus };
 
@@ -37,7 +42,10 @@ export function evaluateSubscriptionAccess(input: {
   status: string | null | undefined;
   loading: boolean;
   error: boolean;
+  /** Free-tier dashboard access; defaults to the site config flag. */
+  freeTierDashboard?: boolean;
 }): SubscriptionAccess {
+  const freeTierDashboard = input.freeTierDashboard ?? freeTierDashboardEnabled();
   // Auth not ready / signed out: do not block the shell (no flash of gate UI).
   if (!input.authReady || !input.hasSession) {
     return {
@@ -60,6 +68,7 @@ export function evaluateSubscriptionAccess(input: {
     // Profile readiness is not required for subscription island decisions.
     profileLoading: false,
     profileReady: null,
+    freeTierDashboard,
   });
 
   switch (info.stage) {
@@ -117,6 +126,19 @@ export function evaluateSubscriptionAccess(input: {
       };
     case 'onboarding_intake':
     case 'onboarding_paywall':
+      if (freeTierDashboard) {
+        // Free tier: unpaid users get the dashboard (capped shortlist);
+        // upgrading is an explicit action from there.
+        return {
+          allowed: true,
+          block: false,
+          error: false,
+          shouldRedirect: false,
+          confirmingPayment: false,
+          stage: info.stage,
+          redirectPath: info.homePath,
+        };
+      }
       return {
         allowed: false,
         block: true,
