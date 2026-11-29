@@ -91,7 +91,7 @@ func (g *paymentGateway) CreateCheckout(ctx context.Context, req CheckoutRequest
 
 func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutRequest) (CheckoutResult, error) {
 	sessionID := "chk_" + xid.New().String()
-	charge := ChargeFor(req.Plan, req.Country)
+	charge := ChargeIn(req.Plan, req.Country, req.Currency)
 
 	// USD is card only. A local currency offers every method the deployment
 	// routes for it (mobile money, bank transfer, card where Fincra takes it).

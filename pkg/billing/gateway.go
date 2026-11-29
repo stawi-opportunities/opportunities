@@ -36,9 +36,13 @@ type CheckoutRequest struct {
 	ProfileID string
 	Plan      Plan
 	// Country (ISO 3166-1 alpha-2) picks the charge currency (ChargeFor).
-	Country string
-	Email   string
-	Phone   string
+	// Currency is the payer's choice among ChargeOptions: "USD" pays by card
+	// in USD (the card option where Fincra has no local card), "" the
+	// country's default.
+	Country  string
+	Currency string
+	Email    string
+	Phone    string
 }
 
 // CheckoutResult is the outcome of starting a payment.

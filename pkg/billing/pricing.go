@@ -48,6 +48,26 @@ func ChargeFor(plan Plan, country string) Charge {
 	return Charge{Amount: formatPlanAmount(plan), Currency: CurrencyUSD}
 }
 
+// ChargeIn prices a plan in the currency the payer chose: USD (card, where
+// Fincra has no local card: KE, GH, UG) or the country's local currency.
+// An empty or unknown choice is ChargeFor's default.
+func ChargeIn(plan Plan, country, currency string) Charge {
+	if strings.EqualFold(strings.TrimSpace(currency), CurrencyUSD) {
+		return Charge{Amount: formatPlanAmount(plan), Currency: CurrencyUSD}
+	}
+	return ChargeFor(plan, country)
+}
+
+// ChargeOptions lists what a payer in country may pay a plan in, the
+// default first: the local price where there is one, then USD (card).
+func ChargeOptions(plan Plan, country string) []Charge {
+	local := ChargeFor(plan, country)
+	if local.Currency == CurrencyUSD {
+		return []Charge{local}
+	}
+	return []Charge{local, {Amount: formatPlanAmount(plan), Currency: CurrencyUSD}}
+}
+
 // LocalCurrencies lists the countries charged locally and their currencies.
 func LocalCurrencies() map[string]string {
 	out := make(map[string]string, len(localPrices))

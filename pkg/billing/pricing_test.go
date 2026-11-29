@@ -83,3 +83,32 @@ func TestHostedCheckoutChargesLocally(t *testing.T) {
 		})
 	}
 }
+
+func TestChargeOptionsOfferUSDCardBesideTheLocalPrice(t *testing.T) {
+	starter, _ := billing.PlanByID(billing.PlanStarter)
+	assert.Equal(t, []billing.Charge{{Amount: "1300.00", Currency: "KES"}, {Amount: "10.00", Currency: "USD"}},
+		billing.ChargeOptions(starter, "KE"))
+	assert.Equal(t, []billing.Charge{{Amount: "10.00", Currency: "USD"}}, billing.ChargeOptions(starter, "FR"))
+	assert.Equal(t, billing.Charge{Amount: "10.00", Currency: "USD"}, billing.ChargeIn(starter, "KE", "usd"))
+	assert.Equal(t, billing.Charge{Amount: "1300.00", Currency: "KES"}, billing.ChargeIn(starter, "KE", ""))
+	assert.Equal(t, billing.Charge{Amount: "1300.00", Currency: "KES"}, billing.ChargeIn(starter, "KE", "EUR"), "an unknown choice is the default")
+}
+
+func TestHostedCheckoutUSDCardForAKenyanPayer(t *testing.T) {
+	var body map[string]any
+	srv := checkoutStub(t, &body)
+	gw := billing.NewPaymentGateway(nil, billing.GatewayOptions{
+		PublicSiteURL: "https://stawicv.com", CheckoutServiceURI: srv.URL, CheckoutInternalToken: "token",
+	})
+	starter, _ := billing.PlanByID(billing.PlanStarter)
+
+	res, err := gw.CreateCheckout(context.Background(), billing.CheckoutRequest{
+		CandidateID: "cand-1", ProfileID: "prof-1", Plan: starter, Country: "KE", Currency: "USD",
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, "10.00", body["amount"])
+	assert.Equal(t, "USD", body["currency"])
+	assert.Equal(t, []any{"card"}, body["methods"])
+	assert.Equal(t, "USD", res.Currency)
+}
