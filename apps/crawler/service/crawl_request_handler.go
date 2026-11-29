@@ -136,6 +136,10 @@ type CrawlRequestDeps struct {
 	// crawling via their registered connector even if they have a recipe — the
 	// rollout kill-switch (RECIPE_ENABLED).
 	RecipeEnabled bool
+
+	// HostLimiter spaces recipe-crawl requests per host, shared by every
+	// source in the process (politeness). Nil: only recipe delay_ms applies.
+	HostLimiter *recipe.HostLimiter
 }
 
 // useRecipePath reports whether a crawl should use the deterministic recipe
@@ -426,9 +430,15 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	if run != nil {
 		resumeCursor, resumePageIdx, resumeLastURL = run.Cursor, run.PageIdx, run.LastURL
 	}
+	sliceMaxDur := time.Duration(h.deps.SliceMaxSeconds) * time.Second
+	if sliceMaxDur <= 0 {
+		sliceMaxDur = 120 * time.Second
+	}
+	sliceDeadline := time.Now().Add(sliceMaxDur)
 	var iter connectors.CrawlIterator
 	if usedRecipe {
-		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher))
+		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher),
+			recipe.WithHostLimiter(h.deps.HostLimiter), recipe.WithDeadline(sliceDeadline))
 		if len(resumeCursor) > 0 {
 			ri, e := recipeconn.NewConnectorIteratorResume(exec, *src, resumeCursor)
 			if e != nil {
@@ -474,11 +484,6 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	if sliceMaxPages <= 0 {
 		sliceMaxPages = 50
 	}
-	sliceMaxDur := time.Duration(h.deps.SliceMaxSeconds) * time.Second
-	if sliceMaxDur <= 0 {
-		sliceMaxDur = 120 * time.Second
-	}
-	sliceDeadline := time.Now().Add(sliceMaxDur)
 
 	// advance records one processed page: persist the run's cursor + renew the
 	// lease (so the watchdog never reclaims a live slice), then report whether

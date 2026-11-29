@@ -351,6 +351,7 @@ func main() {
 		Frontier:            urlFrontier,
 		RecipeRepo:          recipeRepo,
 		RecipeEnabled:       cfg.RecipeEnabled,
+		HostLimiter:         recipe.NewHostLimiter(cfg.CrawlHostInterval),
 	})
 	pageDoneH := service.NewPageCompletedHandler(sourceRepo)
 	// Drift-triggered recipe regeneration: when a recipe-driven source's
