@@ -13,7 +13,11 @@ let plansPromise: Promise<BillingPlansResponse | null> | null = null;
 /** Fetches /billing/plans once per page load (null when it fails). */
 export function loadBillingPlans(): Promise<BillingPlansResponse | null> {
   if (!plansPromise) {
-    plansPromise = fetchBillingPlans().catch(() => null);
+    // Never throws: a missing or failing API leaves the static prices.
+    plansPromise = Promise.resolve()
+      .then(() => fetchBillingPlans())
+      .then((r) => r ?? null)
+      .catch(() => null);
   }
   return plansPromise;
 }
@@ -24,7 +28,7 @@ export function resetBillingPlansCache(): void {
 }
 
 /**
- * Formats a price: "KES 1,300", "US$10", "ZAR 190". Whole amounts show no
+ * Formats a price: "KES 1,300", "$10", "ZAR 190". Whole amounts show no
  * decimals (KES, UGX and the other prices are whole units).
  */
 export function formatPrice(p: Pick<BillingPrice, 'amount' | 'currency'>): string {
@@ -33,7 +37,7 @@ export function formatPrice(p: Pick<BillingPrice, 'amount' | 'currency'>): strin
   const whole = Number.isInteger(value);
   const digits = whole ? 0 : 2;
   if (p.currency === 'USD') {
-    return `US$${value.toLocaleString('en', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+    return `$${value.toLocaleString('en', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
   }
   return `${p.currency} ${value.toLocaleString('en', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
@@ -49,7 +53,7 @@ export interface PlanPrice {
 
 function fallback(plan: PlanId | string): PlanPrice {
   const info = planById(plan as PlanId);
-  return { label: `US$${info.price}`, usdCard: null, fromServer: false };
+  return { label: `$${info.price}`, usdCard: null, fromServer: false };
 }
 
 /** Derives a plan's price from a /billing/plans response. */

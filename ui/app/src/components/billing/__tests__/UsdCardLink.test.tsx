@@ -47,7 +47,7 @@ describe('UsdCardLink', () => {
       </>
     );
     const link = await screen.findByTestId('pay-usd-card');
-    expect(link.textContent).toBe('Pay by card in USD instead (US$10)');
+    expect(link.textContent).toBe('Pay by card in USD instead ($10)');
     expect(screen.getByText('KES 1,300')).toBeTruthy();
     fireEvent.click(link);
     await waitFor(() =>

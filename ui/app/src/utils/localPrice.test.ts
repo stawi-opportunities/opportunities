@@ -27,10 +27,10 @@ describe('formatPrice', () => {
   it('shows whole amounts without decimals', () => {
     expect(formatPrice({ amount: '1300.00', currency: 'KES' })).toBe('KES 1,300');
     expect(formatPrice({ amount: '37000.00', currency: 'UGX' })).toBe('UGX 37,000');
-    expect(formatPrice({ amount: '10.00', currency: 'USD' })).toBe('US$10');
+    expect(formatPrice({ amount: '10.00', currency: 'USD' })).toBe('$10');
   });
   it('keeps cents when there are some', () => {
-    expect(formatPrice({ amount: '2.50', currency: 'USD' })).toBe('US$2.50');
+    expect(formatPrice({ amount: '2.50', currency: 'USD' })).toBe('$2.50');
   });
   it('is empty for a malformed amount', () => {
     expect(formatPrice({ amount: 'x', currency: 'USD' })).toBe('');
@@ -57,14 +57,14 @@ describe('planPriceFrom', () => {
       ],
     };
     expect(planPriceFrom(usd, 'starter')).toEqual({
-      label: 'US$10',
+      label: '$10',
       usdCard: null,
       fromServer: true,
     });
   });
   it('falls back to the static US$ price without a server answer', () => {
     expect(planPriceFrom(null, 'starter')).toEqual({
-      label: 'US$10',
+      label: '$10',
       usdCard: null,
       fromServer: false,
     });
