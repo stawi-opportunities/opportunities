@@ -210,7 +210,7 @@ WHERE id = $1`,
 		"target_role":            overall.TargetRole,
 		"report_html":            htmlDoc,
 		"report_attachment_html": htmlDoc,
-		"attachment_filename":    "stawi-ats-report.html",
+		"attachment_filename":    "stawicv-ats-report.html",
 		"prompt_id":              promptID,
 	}
 	if limited {

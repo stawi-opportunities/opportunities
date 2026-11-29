@@ -275,6 +275,10 @@ func TestIsBlockedHost(t *testing.T) {
 		{"jobs.linkedin.com", true},
 		{"example.com", false},
 		{"jobs.stawi.org", true},
+		{"opportunities.stawi.org", true},
+		{"stawicv.com", true},
+		{"www.stawicv.com", true},
+		{"notstawicv.com", false},
 		{"sub.pages.dev", true},
 	}
 	for _, tc := range tests {

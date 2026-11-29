@@ -13,6 +13,8 @@ import (
 	paymentv1 "buf.build/gen/go/antinvestor/payment/protocolbuffers/go/v1"
 	"github.com/rs/xid"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/stawi-opportunities/opportunities/pkg/brand"
 )
 
 // PaymentClient is the subset of the antinvestor PaymentServiceClient the
@@ -30,7 +32,7 @@ var _ PaymentClient = (paymentv1connect.PaymentServiceClient)(nil)
 // GatewayOptions configures the production payment gateway.
 type GatewayOptions struct {
 	// PublicSiteURL is the candidate-facing origin (e.g.
-	// https://opportunities.stawi.org). Builds return_url after pay.
+	// https://stawicv.com). Builds return_url after pay.
 	PublicSiteURL string
 
 	// CheckoutServiceURI is the base URL for checkout's internal session API
@@ -172,7 +174,7 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 		returnURL = strings.TrimRight(g.opts.PublicSiteURL, "/") + "/dashboard/#cv?ats_report=" + url.QueryEscape(sessionID)
 	}
 
-	sessionName := "Stawi " + req.Plan.Name
+	sessionName := brand.Name + " " + req.Plan.Name
 	sessionDesc := req.Plan.Description
 	if sessionDesc == "" {
 		if IsOneTimeProduct(req.Plan.ID) {

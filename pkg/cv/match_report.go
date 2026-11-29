@@ -5,6 +5,8 @@ import (
 	"html"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/brand"
 )
 
 // MatchedJob is a compact job card used when scoring a CV against
@@ -189,8 +191,8 @@ h2{font-size:1.1rem;margin:1.5rem 0 .5rem;border-bottom:1px solid #e2e8f0;paddin
 .fix{margin:.5rem 0;padding:.75rem;background:#f8fafc;border-radius:8px}
 </style></head><body>`)
 	b.WriteString("<h1>CV ATS Report</h1>")
-	fmt.Fprintf(&b, `<p class="meta">Generated %s · Stawi Opportunities</p>`,
-		html.EscapeString(r.GeneratedAt.Format(time.RFC1123)))
+	fmt.Fprintf(&b, `<p class="meta">Generated %s · %s</p>`,
+		html.EscapeString(r.GeneratedAt.Format(time.RFC1123)), html.EscapeString(brand.Name))
 
 	if r.Overall != nil {
 		fmt.Fprintf(&b, `<p class="score">%d<span style="font-size:1rem;font-weight:500"> / 100 overall</span></p>`, r.Overall.OverallScore)

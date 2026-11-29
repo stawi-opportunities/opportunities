@@ -362,11 +362,9 @@ func inferKinds(r *domain.CandidateProfile) []string {
 	return kinds
 }
 
-// defaultPlansURL is used only when neither PLANS_URL nor PUBLIC_SITE_URL is set.
-const defaultPlansURL = "https://opportunities.stawi.org/pricing/"
-
-// ResolvePlansURL returns plansURL when set, else <publicSiteURL>/pricing/,
-// else the opportunities site's pricing page.
+// ResolvePlansURL returns plansURL when set, else <publicSiteURL>/pricing/.
+// The site host has one source, PUBLIC_SITE_URL (config.go), so there is no
+// host fallback here: with neither set the link is empty.
 func ResolvePlansURL(plansURL, publicSiteURL string) string {
 	if p := strings.TrimSpace(plansURL); p != "" {
 		return p
@@ -374,5 +372,5 @@ func ResolvePlansURL(plansURL, publicSiteURL string) string {
 	if site := strings.TrimRight(strings.TrimSpace(publicSiteURL), "/"); site != "" {
 		return site + "/pricing/"
 	}
-	return defaultPlansURL
+	return ""
 }

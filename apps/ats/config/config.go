@@ -25,12 +25,13 @@ type Config struct {
 
 	// CORSAllowedOrigins is the comma-separated list of browser origins
 	// allowed to call this API with credentials: exact origins
-	// ("https://opportunities.stawi.org") or wildcard subdomains
-	// ("https://*.stawi.org"). Empty sets no CORS headers (the edge owns CORS).
+	// ("https://stawicv.com") or wildcard subdomains
+	// ("https://*.stawicv.com"). Empty sets no CORS headers (the edge owns CORS).
 	CORSAllowedOrigins string `env:"CORS_ALLOWED_ORIGINS" envDefault:""`
 
-	// PublicSiteURL is used for deep links in interview emails.
-	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://opportunities.stawi.org"`
+	// PublicSiteURL is the public site origin, the one place this service
+	// takes it from (deep links in interview emails).
+	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://stawicv.com"`
 
 	// MatchingDatabaseURL optional separate read DB for candidate_profiles shortlist.
 	// When empty, matching uses the primary ATS datastore (no-op if tables absent).

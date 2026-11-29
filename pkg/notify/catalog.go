@@ -1,5 +1,7 @@
 package notify
 
+import "github.com/stawi-opportunities/opportunities/pkg/brand"
+
 // Definition is one service-notification template the opportunities product owns.
 // Name is the template id used in Notification.Template (and MESSAGE_TEMPLATE_* env).
 // Data keys become TemplateData.Type (email channel uses "subject", "html", "text").
@@ -33,7 +35,7 @@ func Catalog(cfg Templates) []Definition {
   {{if .company}}<p style="color:#64748b">{{.company}}</p>{{end}}
   {{if .score}}<p>Match score: <strong>{{.score}}</strong></p>{{end}}
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">View matches</a></p>
-  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities</p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
 </body></html>`,
 				"text": "New match{{if .title}}: {{.title}}{{end}}{{if .company}} at {{.company}}{{end}}.\nOpen: {{.dashboard_url}}\n",
 			},
@@ -55,7 +57,7 @@ func Catalog(cfg Templates) []Definition {
   <p><a href="{{.dashboard_url}}">View them on your dashboard</a></p>{{end}}
   {{if .teaser}}<p style="font-size:16px;font-weight:600">{{.teaser}}</p>
   <p><a href="{{.upgrade_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Upgrade</a></p>{{end}}
-  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities</p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
 </body></html>`,
 				"text": "{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}{{if .matches}}Dashboard: {{.dashboard_url}}\n{{end}}{{if .teaser}}{{.teaser}}: {{.upgrade_url}}\n{{end}}",
 			},
@@ -81,7 +83,7 @@ func Catalog(cfg Templates) []Definition {
   {{end}}
   </ul>
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open dashboard</a></p>
-  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities · You can change digest frequency in Settings</p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You can change digest frequency in Settings</p>
 </body></html>`,
 				"text": "Your top matches ({{if .count}}{{printf \"%.0f\" .count}}{{end}}):\n{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}\nDashboard: {{.dashboard_url}}\n",
 			},
@@ -119,7 +121,7 @@ func Catalog(cfg Templates) []Definition {
 				"subject": "Keep your CV fresh for better matches",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>Your CV on Stawi looks out of date{{if .days_since_upload}} (about {{printf "%.0f" .days_since_upload}} days){{end}}.</p>
+  <p>Your CV on ` + brand.Name + ` looks out of date{{if .days_since_upload}} (about {{printf "%.0f" .days_since_upload}} days){{end}}.</p>
   <p>Updating skills and recent roles improves match quality.</p>
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Update CV</a></p>
 </body></html>`,
@@ -131,7 +133,7 @@ func Catalog(cfg Templates) []Definition {
 			LanguageCode: "en",
 			Description:  "One-time paid CV ATS report delivery.",
 			Data: map[string]string{
-				"subject": "Your Stawi ATS report (score {{if .overall_score}}{{printf \"%.0f\" .overall_score}}{{end}})",
+				"subject": "Your " + brand.Name + " ATS report (score {{if .overall_score}}{{printf \"%.0f\" .overall_score}}{{end}})",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>Your ATS report is ready.</p>
@@ -156,7 +158,7 @@ func Catalog(cfg Templates) []Definition {
   <p>Your interview{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}} is booked.</p>
   {{if .slot_start}}<p>When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}</p>{{end}}
   {{if .book_url}}<p><a href="{{.book_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">View or reschedule</a></p>{{end}}
-  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities · A calendar invite is attached when your email client supports it.</p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · A calendar invite is attached when your email client supports it.</p>
 </body></html>`,
 				"text": "Your interview{{if .job_title}} for {{.job_title}}{{end}} is booked.\n{{if .slot_start}}When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}\n{{end}}{{if .book_url}}Details: {{.book_url}}\n{{end}}",
 			},
