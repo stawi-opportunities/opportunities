@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,8 +33,12 @@ const (
 
 	// maxPDFPages caps the page count of a CV PDF.
 	maxPDFPages = 100
-	// pdfChildAddressSpace is the child's RLIMIT_AS. Parsing a 10 MiB PDF
-	// that is a real CV needs well under 100 MiB.
+	// pdfChildAddressSpace is how much the child's address space may grow
+	// past what it has mapped at start (RLIMIT_AS = start + this). The start
+	// size depends on the binary (a cgo test binary maps far more than the
+	// static service image), so an absolute limit would either be too loose
+	// for one or kill the other before it parsed anything. Parsing a 10 MiB
+	// PDF that is a real CV needs well under 100 MiB.
 	pdfChildAddressSpace = 256 << 20
 	// pdfChildGoMemLimit makes the child's GC work hard before the rlimit.
 	pdfChildGoMemLimit = "160MiB"
@@ -45,6 +50,9 @@ const (
 	// pdfChildConcurrency bounds simultaneous children so that concurrent
 	// uploads cannot together exceed the pod's memory.
 	pdfChildConcurrency = 2
+	// pdfChildOOMScoreAdj makes a PDF child the cgroup OOM killer's first
+	// choice.
+	pdfChildOOMScoreAdj = 1000
 	// maxPDFChildStderr caps the error text read back from a child.
 	maxPDFChildStderr = 4 << 10
 )
@@ -108,7 +116,7 @@ func ExtractTextFromPDF(data []byte) (string, error) {
 			return "", fmt.Errorf("%w: %s", ErrCVDocumentTooLarge, detail)
 		}
 		// Killed by an rlimit or the wall clock, or a fatal runtime error.
-		return "", fmt.Errorf("%w: pdf parser exceeded its resource limits (%v)", ErrCVDocumentTooLarge, runErr)
+		return "", fmt.Errorf("%w: pdf parser exceeded its resource limits (%v): %s", ErrCVDocumentTooLarge, runErr, lastLine(detail))
 	}
 	return "", fmt.Errorf("cv: run pdf child: %w", runErr)
 }
@@ -116,17 +124,30 @@ func ExtractTextFromPDF(data []byte) (string, error) {
 // pdfChildEnviron is the child's whole environment: it must not inherit
 // the service's secrets.
 func pdfChildEnviron() []string {
-	return []string{pdfChildEnv + "=1", "GOMAXPROCS=1", "GOMEMLIMIT=" + pdfChildGoMemLimit}
+	// MALLOC_ARENA_MAX keeps glibc (cgo builds) from reserving an arena
+	// per thread inside the address-space budget.
+	return []string{pdfChildEnv + "=1", "GOMAXPROCS=1", "GOMEMLIMIT=" + pdfChildGoMemLimit, "MALLOC_ARENA_MAX=1"}
 }
 
 // runPDFChild is the child process body: limit itself, read the PDF from
 // stdin, write its text to stdout.
 func runPDFChild(stdin io.Reader, stdout, stderr io.Writer) int {
+	// If the pod's cgroup runs out of memory anyway, the kernel must kill
+	// a parse, never the service: raise this process's OOM score to the
+	// maximum (raising needs no privilege). Best effort: a missing /proc
+	// leaves the rlimits as the guard.
+	_ = os.WriteFile("/proc/self/oom_score_adj", []byte(strconv.Itoa(pdfChildOOMScoreAdj)), 0)
+
+	base, err := mappedBytes()
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "read address space: %v", err)
+		return pdfChildMalformed
+	}
 	limits := []struct {
 		resource int
 		value    uint64
 	}{
-		{unix.RLIMIT_AS, pdfChildAddressSpace},
+		{unix.RLIMIT_AS, base + pdfChildAddressSpace},
 		{unix.RLIMIT_CPU, pdfChildCPUSeconds},
 		{unix.RLIMIT_CORE, 0},
 	}
@@ -153,6 +174,24 @@ func runPDFChild(stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	_, _ = io.WriteString(stdout, text)
 	return pdfChildOK
+}
+
+// mappedBytes is this process's current virtual size (VmSize).
+func mappedBytes() (uint64, error) {
+	raw, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if rest, ok := strings.CutPrefix(line, "VmSize:"); ok {
+			kb, err := strconv.ParseUint(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "kB")), 10, 64)
+			if err != nil {
+				return 0, fmt.Errorf("parse VmSize %q: %w", rest, err)
+			}
+			return kb << 10, nil
+		}
+	}
+	return 0, errors.New("VmSize not in /proc/self/status")
 }
 
 // pdfText runs the PDF library. It must only run inside the child.
@@ -191,6 +230,15 @@ func pdfText(data []byte) (text string, err error) {
 		}
 	}
 	return b.String(), nil
+}
+
+// lastLine returns the first line of a child's stderr (a Go fatal error
+// names its cause there) for the error message.
+func lastLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
 }
 
 // cappedBuffer keeps at most limit bytes and records an overflow; writes
