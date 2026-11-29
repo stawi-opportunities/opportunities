@@ -37,6 +37,7 @@ var idempotentProcedures = map[string]struct{}{
 	"ProposeInterview":   {},
 	"AddTalent":          {},
 	"SetMyAvailability":  {},
+	"CreateWorkspace":    {},
 }
 
 // maxIdempotencyKey bounds the header (the column is varchar(160)).
@@ -93,7 +94,7 @@ func (i IdempotencyInterceptor) Interceptor() connect.ServerInterceptor {
 			// profile), so a key can only ever replay the same caller's own
 			// response; a candidate (any tenant) is scoped by profile alone.
 			scope := claims.GetTenantID() + "/" + claims.GetPartitionID() + "/" + claims.GetProfileID()
-			if route == "ApplyToJob" || claims.GetTenantID() == "" {
+			if route == "ApplyToJob" || route == "CreateWorkspace" || claims.GetTenantID() == "" {
 				scope = "profile:" + claims.GetProfileID()
 			}
 			scope = scopeKey(scope)

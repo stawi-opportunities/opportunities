@@ -1698,5 +1698,6 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		PassEndingSoon:        cfg.MessageTemplatePassEndingSoon,
 		PassEnded:             cfg.MessageTemplatePassEnded,
 		ATSApplicationUpdated: cfg.MessageTemplateATSApplicationUpdated,
+		ATSWorkspaceInvite:    cfg.MessageTemplateATSWorkspaceInvite,
 	}
 }

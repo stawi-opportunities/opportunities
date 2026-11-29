@@ -212,6 +212,21 @@ func Catalog(cfg Templates) []Definition {
 				"text": "{{if eq .status \"received\"}}Your application{{if .job_title}} for {{.job_title}}{{end}} was received.{{else if eq .status \"hired\"}}Congratulations, you were hired{{if .job_title}} for {{.job_title}}{{end}}.{{else}}The employer has decided not to move forward with your application{{if .job_title}} for {{.job_title}}{{end}}.{{end}}\n{{if .applications_url}}Your applications: {{.applications_url}}\n{{end}}",
 			},
 		},
+		{
+			Name:         cfg.ATSWorkspaceInviteTemplate(),
+			LanguageCode: "en",
+			Description:  "ATS: invitation to a company workspace in Stawi CV Hire (variables workspace_name, role, invite_url, expires_at).",
+			Data: map[string]string{
+				"subject": "You're invited to {{if .workspace_name}}{{.workspace_name}} on {{end}}Stawi CV Hire",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>You have been invited to join {{if .workspace_name}}<strong>{{.workspace_name}}</strong>{{else}}a company workspace{{end}} on Stawi CV Hire{{if .role}} as {{.role}}{{end}}.</p>
+  <p><a href="{{.invite_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Accept the invitation</a></p>
+  <p style="font-size:12px;color:#94a3b8">The link works once{{if .expires_at}} and expires on {{.expires_at}}{{end}}. If you did not expect it, ignore this email. ` + brand.Name + `</p>
+</body></html>`,
+				"text": "You have been invited to join {{if .workspace_name}}{{.workspace_name}}{{else}}a company workspace{{end}} on Stawi CV Hire{{if .role}} as {{.role}}{{end}}.\nAccept: {{.invite_url}}\nThe link works once{{if .expires_at}} and expires on {{.expires_at}}{{end}}.\n",
+			},
+		},
 	}
 }
 

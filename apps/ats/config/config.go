@@ -32,6 +32,22 @@ type Config struct {
 	// MessageTemplateApplicationUpdated is the application-status template
 	// (received, rejected, hired).
 	MessageTemplateApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`
+	// MessageTemplateWorkspaceInvite is the workspace invitation template.
+	MessageTemplateWorkspaceInvite string `env:"MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE" envDefault:"template.opportunities.ats.workspace.invite"`
+
+	// TenancyServiceURI dials service-tenancy to create workspace partitions
+	// (CreatePartition as this service account). Required with JWT.
+	TenancyServiceURI string `env:"TENANCY_SERVICE_URI" envDefault:""`
+	// TenancyServiceWorkloadAPITargetPath optional SPIFFE path.
+	TenancyServiceWorkloadAPITargetPath string `env:"TENANCY_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:""`
+	// WorkspaceTenantID is the tenant employer workspaces are created in
+	// (the Stawi CV tenant), each a parentless partition; never chosen by a
+	// request.
+	WorkspaceTenantID string `env:"HIRE_WORKSPACE_TENANT_ID" envDefault:""`
+	// LegacyPartitionID is the partition every employer shared before
+	// workspaces (the Stawi CV partition): setup adopts its ATS rows into a
+	// "Legacy workspace". Empty skips the adoption.
+	LegacyPartitionID string `env:"HIRE_LEGACY_PARTITION_ID" envDefault:""`
 
 	// CORSAllowedOrigins is the comma-separated list of browser origins
 	// allowed to call this API with credentials: exact origins

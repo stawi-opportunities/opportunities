@@ -310,3 +310,87 @@ func (s *ConnectServer) ScreenSummary(ctx context.Context, req *atsv1.ScreenSumm
 	}
 	return &atsv1.ScreenSummaryResponse{Summary: text}, nil
 }
+
+// --- Workspaces ---
+
+func (s *ConnectServer) CreateWorkspace(ctx context.Context, req *atsv1.CreateWorkspaceRequest) (*atsv1.CreateWorkspaceResponse, error) {
+	ws, created, err := s.svc.CreateWorkspace(ctx, req.GetName())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.CreateWorkspaceResponse{Workspace: workspaceProto(ws, models.RoleOwner), Created: created}, nil
+}
+
+func (s *ConnectServer) ListMyWorkspaces(ctx context.Context, _ *atsv1.ListMyWorkspacesRequest) (*atsv1.ListMyWorkspacesResponse, error) {
+	rows, err := s.svc.ListMyWorkspaces(ctx)
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	out := make([]*atsv1.Workspace, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, workspaceProto(r.Workspace, r.Role))
+	}
+	return &atsv1.ListMyWorkspacesResponse{Workspaces: out}, nil
+}
+
+func (s *ConnectServer) AcceptInvite(ctx context.Context, req *atsv1.AcceptInviteRequest) (*atsv1.AcceptInviteResponse, error) {
+	ws, role, err := s.svc.AcceptInvite(ctx, req.GetToken())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.AcceptInviteResponse{Workspace: workspaceProto(ws, role)}, nil
+}
+
+func (s *ConnectServer) ListMembers(ctx context.Context, _ *atsv1.ListMembersRequest) (*atsv1.ListMembersResponse, error) {
+	rows, err := s.svc.ListMembers(ctx)
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	out := make([]*atsv1.Member, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, memberProto(m))
+	}
+	return &atsv1.ListMembersResponse{Members: out}, nil
+}
+
+func (s *ConnectServer) InviteMember(ctx context.Context, req *atsv1.InviteMemberRequest) (*atsv1.InviteMemberResponse, error) {
+	res, err := s.svc.InviteMember(ctx, req.GetEmail(), req.GetRole())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.InviteMemberResponse{Invite: inviteProto(res.Invite), InviteUrl: res.URL}, nil
+}
+
+func (s *ConnectServer) ListInvites(ctx context.Context, _ *atsv1.ListInvitesRequest) (*atsv1.ListInvitesResponse, error) {
+	rows, err := s.svc.ListInvites(ctx)
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	out := make([]*atsv1.Invite, 0, len(rows))
+	for _, inv := range rows {
+		out = append(out, inviteProto(inv))
+	}
+	return &atsv1.ListInvitesResponse{Invites: out}, nil
+}
+
+func (s *ConnectServer) RevokeInvite(ctx context.Context, req *atsv1.RevokeInviteRequest) (*atsv1.RevokeInviteResponse, error) {
+	if err := s.svc.RevokeInvite(ctx, req.GetId()); err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.RevokeInviteResponse{}, nil
+}
+
+func (s *ConnectServer) ChangeMemberRole(ctx context.Context, req *atsv1.ChangeMemberRoleRequest) (*atsv1.ChangeMemberRoleResponse, error) {
+	m, err := s.svc.ChangeMemberRole(ctx, req.GetProfileId(), req.GetRole())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.ChangeMemberRoleResponse{Member: memberProto(m)}, nil
+}
+
+func (s *ConnectServer) RemoveMember(ctx context.Context, req *atsv1.RemoveMemberRequest) (*atsv1.RemoveMemberResponse, error) {
+	if err := s.svc.RemoveMember(ctx, req.GetProfileId()); err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.RemoveMemberResponse{}, nil
+}

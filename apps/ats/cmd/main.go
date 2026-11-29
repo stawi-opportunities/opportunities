@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
+	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	apis "github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/servicecatalog"
@@ -63,7 +64,15 @@ func main() {
 		migrationPath = "apps/ats/migrations/0001"
 	}
 	svc.Setup().RegisterFunc(setup.NameMigrate, func(mctx context.Context) error {
-		return repository.Migrate(mctx, svc.DatastoreManager(), migrationPath)
+		if err := repository.Migrate(mctx, svc.DatastoreManager(), migrationPath); err != nil {
+			return err
+		}
+		adopted, err := repository.AdoptLegacyWorkspace(mctx, svc.DatastoreManager(),
+			cfg.WorkspaceTenantID, cfg.LegacyPartitionID)
+		if adopted {
+			util.Log(mctx).Info("ats: pre-workspace rows adopted into 'Legacy workspace'")
+		}
+		return err
 	})
 
 	// Setup Job: migrate + permission namespace registration, then exit.
@@ -172,7 +181,13 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	interviewCal := &business.RemoteInterviewCalendar{Client: calCli}
 	log.Info("ats: service_calendar required and wired for all interview scheduling")
 
+	partitions, err := setupWorkspacePartitions(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
 	biz := business.NewService(business.Deps{
+		Workspaces:   repository.NewWorkspaceRepository(dbPool),
+		Partitions:   partitions,
 		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
 		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
 		StageEvents:  repository.NewStageEventRepository(ctx, dbPool, workMan),
@@ -189,6 +204,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 			Notify:              notifyClient,
 			Template:            cfg.MessageTemplateInterviewScheduled,
 			ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
+			InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
 			SiteBaseURL:         cfg.PublicSiteURL,
 		},
 		Calendar:    interviewCal,
@@ -205,6 +221,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		Notify:              notifyClient,
 		Template:            cfg.MessageTemplateInterviewScheduled,
 		ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
+		InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
 		Listings:            listings,
 		Interval:            poll,
 	}
@@ -216,35 +233,24 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
-	var authz security.Authorizer
-	enforcePerms := false
-
 	if cfg.AuthRequireJWT {
 		sec := svc.SecurityManager()
 		if sec == nil || sec.GetAuthenticator(ctx) == nil {
 			return nil, errors.New("ats: OIDC authenticator required when AUTH_REQUIRE_JWT=true")
 		}
 		authenticator = sec.GetAuthenticator(ctx)
-		authz = sec.GetAuthorizer(ctx)
-		enforcePerms = os.Getenv("ATS_ENFORCE_PERMISSIONS") != "false" &&
-			os.Getenv("ATS_ENFORCE_PERMISSIONS") != "0"
-		if enforcePerms && authz == nil {
-			// Never serve with Keto silently off: a missing authorizer is a
-			// configuration fault, not a reason to allow every call.
-			return nil, errors.New("ats: Keto authorizer required when AUTH_REQUIRE_JWT=true " +
-				"(set ATS_ENFORCE_PERMISSIONS=false only for a deliberate, temporary opt-out)")
-		}
-		if !enforcePerms {
-			log.Warn("ats: ATS_ENFORCE_PERMISSIONS=false — function permissions are NOT enforced")
-		}
+	}
+	// Authorization: workspace membership and role (handlers.WorkspaceInterceptor),
+	// not Keto: a Hire user's token is for the Stawi CV partition, where they
+	// hold no employer role; their role lives with the workspace.
+	if v := os.Getenv("ATS_ENFORCE_PERMISSIONS"); v != "" {
+		log.Warn("ats: ATS_ENFORCE_PERMISSIONS is ignored; workspace roles authorise employer RPCs")
 	}
 
 	mux, err := handlers.NewConnectMux(ctx, biz, handlers.ConnectOptions{
-		Authenticator:      authenticator,
-		Authorizer:         authz,
-		AllowDevHeaders:    allowDev,
-		EnforcePermissions: enforcePerms,
-		Idempotency:        idem,
+		Authenticator:   authenticator,
+		AllowDevHeaders: allowDev,
+		Idempotency:     idem,
 	})
 	if err != nil {
 		return nil, err
@@ -313,4 +319,32 @@ func setupNotificationClient(
 		return nil, err
 	}
 	return notify.FromPartition(cli, sender)
+}
+
+// setupWorkspacePartitions dials tenancy to create workspace partitions:
+// parentless partitions of HIRE_WORKSPACE_TENANT_ID (fixed by config,
+// never chosen by a request). Required with JWT; local/dev without tenancy
+// gets in-process partition ids.
+func setupWorkspacePartitions(ctx context.Context, cfg *atsconfig.Config) (business.PartitionProvisioner, error) {
+	if cfg.TenancyServiceURI == "" {
+		if cfg.AuthRequireJWT {
+			return nil, errors.New("ats: TENANCY_SERVICE_URI is required (employer workspaces are tenancy partitions)")
+		}
+		util.Log(ctx).Warn("ats: TENANCY_SERVICE_URI unset — dev workspaces get local partition ids")
+		return business.LocalPartitions{TenantID: cfg.WorkspaceTenantID}, nil
+	}
+	if cfg.WorkspaceTenantID == "" {
+		return nil, errors.New("ats: HIRE_WORKSPACE_TENANT_ID is required with TENANCY_SERVICE_URI")
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+		Endpoint:              cfg.TenancyServiceURI,
+		WorkloadAPITargetPath: cfg.TenancyServiceWorkloadAPITargetPath,
+		ServiceID:             servicecatalog.ServiceTenancy,
+	}, tenancyv1connect.NewTenancyServiceClient)
+	if err != nil {
+		return nil, fmt.Errorf("ats: tenancy client: %w", err)
+	}
+	return business.TenancyPartitions{
+		Client: cli, TenantID: cfg.WorkspaceTenantID,
+	}, nil
 }

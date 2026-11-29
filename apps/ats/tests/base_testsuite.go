@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/pitabwire/frame/v3/frametests/rlstest"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/tenancy"
+	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
@@ -49,6 +51,7 @@ type Deps struct {
 	Outbox      repository.OutboxRepository
 	Idempotency repository.IdempotencyRepository
 	Talent      *FakeTalent
+	Partitions  *FakePartitions
 	// cfg is the service config, reused by OwnerDatastore.
 	cfg atsconfig.Config
 }
@@ -160,7 +163,10 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	idem := repository.NewIdempotencyRepository(ctx, dbPool, workMan)
 
 	talent := NewFakeTalent()
+	partitions := &FakePartitions{TenantID: "stawicv-tenant"}
 	biz := business.NewService(business.Deps{
+		Workspaces:   repository.NewWorkspaceRepository(dbPool),
+		Partitions:   partitions,
 		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
 		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
 		StageEvents:  repository.NewStageEventRepository(ctx, dbPool, workMan),
@@ -186,6 +192,7 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		Outbox:      outbox,
 		Idempotency: idem,
 		Talent:      talent,
+		Partitions:  partitions,
 		cfg:         cfg,
 	}
 }
@@ -235,3 +242,24 @@ func ClaimsContext(ctx context.Context, tenant, partition, profile string) conte
 
 // Ensure suite embedding works with testify.
 var _ suite.SetupAllSuite = (*ATSBaseTestSuite)(nil)
+
+// FakePartitions stands in for tenancy CreatePartition (an external
+// platform service): each call returns a fresh child partition id and is
+// recorded.
+type FakePartitions struct {
+	TenantID string
+	mu       sync.Mutex
+	Created  []string
+	Fail     error
+}
+
+func (f *FakePartitions) CreateWorkspacePartition(_ context.Context, name, _ string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return "", "", f.Fail
+	}
+	id := util.IDString()
+	f.Created = append(f.Created, name)
+	return f.TenantID, id, nil
+}

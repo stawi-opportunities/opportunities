@@ -37,6 +37,8 @@ type Notifier interface {
 	// EnqueueApplicationUpdate records an application-status email
 	// (received, rejected, hired) for the outbox to deliver.
 	EnqueueApplicationUpdate(ctx context.Context, application *models.Application, job *models.Job, status string) error
+	// EnqueueWorkspaceInvite records the invitation email to inv.Email.
+	EnqueueWorkspaceInvite(ctx context.Context, inv *models.WorkspaceInvite, workspaceName, inviteURL string) error
 }
 
 // AIAssistant provides recruiter assist.
@@ -79,6 +81,8 @@ type NotificationNotifier struct {
 	Template string
 	// ApplicationTemplate is the application-status template.
 	ApplicationTemplate string
+	// InviteTemplate is the workspace invitation template.
+	InviteTemplate string
 	// SiteBaseURL for deep links in email templates.
 	SiteBaseURL string
 	// RetryBase is the delay before the outbox worker retries a failed
@@ -234,6 +238,39 @@ func (n NotificationNotifier) EnqueueApplicationUpdate(ctx context.Context, a *m
 		return err
 	}
 	return nil
+}
+
+// EnqueueWorkspaceInvite records the invitation email (delivered by the
+// outbox drain, to the address: the invitee may have no profile yet).
+func (n NotificationNotifier) EnqueueWorkspaceInvite(ctx context.Context, inv *models.WorkspaceInvite, workspaceName, inviteURL string) error {
+	if inv == nil || n.Outbox == nil {
+		return nil
+	}
+	raw, err := json.Marshal(map[string]any{
+		"email": inv.Email, "workspace_name": workspaceName, "role": inv.Role,
+		"invite_url": inviteURL, "expires_at": inv.ExpiresAt.UTC().Format("2 Jan 2006"),
+	})
+	if err != nil {
+		return fmt.Errorf("ats: encode invite: %w", err)
+	}
+	row := &models.OutboxMessage{
+		Kind: models.OutboxKindWorkspaceInvite, PayloadJSON: string(raw), Status: models.OutboxPending,
+		IdempotencyKey: "workspace.invite:" + inv.ID,
+	}
+	row.TenantID, row.PartitionID = inv.TenantID, inv.PartitionID
+	return n.Outbox.CreateFor(ctx, row)
+}
+
+// inviteMessage builds the invitation from its outbox payload.
+func inviteMessage(template, id string, payload map[string]any) notify.Message {
+	email, _ := payload["email"].(string)
+	// The invite link is a credential: it is in the variables, never logged.
+	return notify.Message{
+		ID:        id,
+		Template:  notify.OrDefault(template, notify.DefaultTemplateATSWorkspaceInvite),
+		Email:     email,
+		Variables: payload,
+	}
 }
 
 // OutboxLease is how long one sender holds an outbox row; a sender that dies

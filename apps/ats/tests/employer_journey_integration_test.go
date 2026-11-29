@@ -175,12 +175,20 @@ func (s *EmployerJourneySuite) TestEmployerJourney() {
 	go worker.Run(drainCtx)
 
 	word := "zzjourney" + strings.ToLower(util.IDString())
-	employer := ClaimsContext(ctx, "acme-"+util.IDString(), "acme-hiring", "recruiter-"+util.IDString())
+	// 0. A signed-in Stawi CV user (their token is for the Stawi CV
+	// partition) creates the company workspace; employer calls then run in
+	// its partition, as the workspace interceptor binds them.
+	recruiterID := "recruiter-" + util.IDString()
+	ws, created, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, recruiterID), "Acme Ltd")
+	require.NoError(t, err)
+	require.True(t, created)
+	require.NotEqual(t, productPartition, ws.PartitionID)
+	employer := ClaimsContext(ctx, ws.TenantID, ws.PartitionID, recruiterID)
 	seeker := "seeker-" + util.IDString()
 	candidate := CandidateContext(ctx, seeker)
 
 	// 1. The employer sets interview availability and creates a job.
-	_, err := deps.Svc.SetAvailability(employer, business.SetAvailabilityInput{Timezone: "UTC", Rules: everyDay()})
+	_, err = deps.Svc.SetAvailability(employer, business.SetAvailabilityInput{Timezone: "UTC", Rules: everyDay()})
 	require.NoError(t, err)
 	job, err := deps.Svc.CreateJob(employer, business.CreateJobInput{
 		Title: "Senior Go Engineer " + word, Description: "Build **payments** in Go.", Location: "Nairobi or remote",

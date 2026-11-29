@@ -2,7 +2,6 @@ package tests
 
 import (
 	"context"
-	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -30,25 +29,7 @@ func (s *ConnectSuite) TestConnectListCreateJobAndPublish() {
 	t := s.T()
 	ctx, deps := s.CreateService(t)
 
-	mux, err := handlers.NewConnectMux(ctx, deps.Svc, handlers.ConnectOptions{
-		AllowDevHeaders: true,
-		Idempotency:     deps.Idempotency,
-	})
-	require.NoError(t, err)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	devHeaders := connect.ClientInterceptor(func(next connect.ClientFunc) connect.ClientFunc {
-		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
-			if info, ok := connect.CallInfoForClientContext(ctx); ok {
-				info.RequestHeader().Set("X-Profile-ID", "rec-1")
-				info.RequestHeader().Set("X-Tenant-ID", "t1")
-				info.RequestHeader().Set("X-Partition-ID", "p1")
-			}
-			return next(ctx, spec)
-		}
-	})
-	cli := atsv1connect.NewAtsServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL), devHeaders))
+	cli := s.devClient(ctx, deps, "t1", "p1", "rec-1")
 
 	dash, err := cli.GetDashboard(t.Context(), &atsv1.GetDashboardRequest{})
 	require.NoError(t, err)
@@ -59,7 +40,7 @@ func (s *ConnectSuite) TestConnectListCreateJobAndPublish() {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "Connect Role", create.GetJob().GetTitle())
-	require.Equal(t, "t1", create.GetJob().GetTenantId())
+	require.Equal(t, "stawicv-tenant", create.GetJob().GetTenantId(), "the job is in the workspace's tenancy")
 
 	list, err := cli.ListJobs(t.Context(), &atsv1.ListJobsRequest{})
 	require.NoError(t, err)
@@ -81,9 +62,17 @@ func (s *ConnectSuite) TestConnectListCreateJobAndPublish() {
 	require.Equal(t, pub.GetJob().GetOpportunityId(), pub2.GetJob().GetOpportunityId())
 }
 
-// devClient is an ATS Connect client for a dev-header identity.
+// devClient is an ATS Connect client for a dev-header identity. An
+// employer identity (any tenant but the candidates' stawicv-tenant) gets a
+// fresh workspace it owns, sent as X-Workspace-Id on every call.
 func (s *ConnectSuite) devClient(ctx context.Context, deps *Deps, tenant, partition, profile string) atsv1connect.AtsServiceClient {
 	t := s.T()
+	workspace := ""
+	if tenant != "stawicv-tenant" {
+		ws, _, err := deps.Svc.CreateWorkspace(ClaimsContext(ctx, tenant, partition, profile), "Workspace "+tenant)
+		require.NoError(t, err)
+		workspace = ws.ID
+	}
 	mux, err := handlers.NewConnectMux(ctx, deps.Svc, handlers.ConnectOptions{AllowDevHeaders: true, Idempotency: deps.Idempotency})
 	require.NoError(t, err)
 	srv := httptest.NewServer(mux)
@@ -93,6 +82,9 @@ func (s *ConnectSuite) devClient(ctx context.Context, deps *Deps, tenant, partit
 			if info, ok := connect.CallInfoForClientContext(ctx); ok {
 				info.RequestHeader().Set("X-Profile-ID", profile)
 				info.RequestHeader().Set("X-Tenant-ID", tenant)
+				if workspace != "" {
+					info.RequestHeader().Set(handlers.WorkspaceHeader, workspace)
+				}
 				info.RequestHeader().Set("X-Partition-ID", partition)
 			}
 			return next(ctx, spec)

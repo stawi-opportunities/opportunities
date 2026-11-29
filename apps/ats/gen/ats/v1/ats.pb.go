@@ -3473,6 +3473,1025 @@ func (x *ScreenSummaryResponse) GetSummary() string {
 	return ""
 }
 
+type Workspace struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The workspace's tenancy partition (its data's partition_id).
+	PartitionId string `protobuf:"bytes,3,opt,name=partition_id,json=partitionId,proto3" json:"partition_id,omitempty"`
+	// The caller's role here: owner | recruiter | interviewer.
+	Role          string `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`
+	CreatedAt     string `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Workspace) Reset() {
+	*x = Workspace{}
+	mi := &file_ats_v1_ats_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Workspace) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Workspace) ProtoMessage() {}
+
+func (x *Workspace) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Workspace.ProtoReflect.Descriptor instead.
+func (*Workspace) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *Workspace) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Workspace) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Workspace) GetPartitionId() string {
+	if x != nil {
+		return x.PartitionId
+	}
+	return ""
+}
+
+func (x *Workspace) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *Workspace) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+type Member struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProfileId     string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
+	Role          string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
+	CreatedAt     string                 `protobuf:"bytes,3,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Member) Reset() {
+	*x = Member{}
+	mi := &file_ats_v1_ats_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Member) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Member) ProtoMessage() {}
+
+func (x *Member) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Member.ProtoReflect.Descriptor instead.
+func (*Member) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *Member) GetProfileId() string {
+	if x != nil {
+		return x.ProfileId
+	}
+	return ""
+}
+
+func (x *Member) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *Member) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+type Invite struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Email string                 `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	Role  string                 `protobuf:"bytes,3,opt,name=role,proto3" json:"role,omitempty"`
+	// pending | accepted | revoked | expired
+	Status        string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
+	ExpiresAt     string `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	CreatedAt     string `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	AcceptedBy    string `protobuf:"bytes,7,opt,name=accepted_by,json=acceptedBy,proto3" json:"accepted_by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Invite) Reset() {
+	*x = Invite{}
+	mi := &file_ats_v1_ats_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Invite) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Invite) ProtoMessage() {}
+
+func (x *Invite) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Invite.ProtoReflect.Descriptor instead.
+func (*Invite) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *Invite) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Invite) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *Invite) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *Invite) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *Invite) GetExpiresAt() string {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return ""
+}
+
+func (x *Invite) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+func (x *Invite) GetAcceptedBy() string {
+	if x != nil {
+		return x.AcceptedBy
+	}
+	return ""
+}
+
+type CreateWorkspaceRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Company name, 2-100 characters.
+	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateWorkspaceRequest) Reset() {
+	*x = CreateWorkspaceRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateWorkspaceRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateWorkspaceRequest) ProtoMessage() {}
+
+func (x *CreateWorkspaceRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateWorkspaceRequest.ProtoReflect.Descriptor instead.
+func (*CreateWorkspaceRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *CreateWorkspaceRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type CreateWorkspaceResponse struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Workspace *Workspace             `protobuf:"bytes,1,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	// False when the caller already owned a workspace of this name.
+	Created       bool `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateWorkspaceResponse) Reset() {
+	*x = CreateWorkspaceResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateWorkspaceResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateWorkspaceResponse) ProtoMessage() {}
+
+func (x *CreateWorkspaceResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateWorkspaceResponse.ProtoReflect.Descriptor instead.
+func (*CreateWorkspaceResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *CreateWorkspaceResponse) GetWorkspace() *Workspace {
+	if x != nil {
+		return x.Workspace
+	}
+	return nil
+}
+
+func (x *CreateWorkspaceResponse) GetCreated() bool {
+	if x != nil {
+		return x.Created
+	}
+	return false
+}
+
+type ListMyWorkspacesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMyWorkspacesRequest) Reset() {
+	*x = ListMyWorkspacesRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMyWorkspacesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMyWorkspacesRequest) ProtoMessage() {}
+
+func (x *ListMyWorkspacesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMyWorkspacesRequest.ProtoReflect.Descriptor instead.
+func (*ListMyWorkspacesRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{65}
+}
+
+type ListMyWorkspacesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Workspaces    []*Workspace           `protobuf:"bytes,1,rep,name=workspaces,proto3" json:"workspaces,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMyWorkspacesResponse) Reset() {
+	*x = ListMyWorkspacesResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMyWorkspacesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMyWorkspacesResponse) ProtoMessage() {}
+
+func (x *ListMyWorkspacesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMyWorkspacesResponse.ProtoReflect.Descriptor instead.
+func (*ListMyWorkspacesResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *ListMyWorkspacesResponse) GetWorkspaces() []*Workspace {
+	if x != nil {
+		return x.Workspaces
+	}
+	return nil
+}
+
+type AcceptInviteRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcceptInviteRequest) Reset() {
+	*x = AcceptInviteRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcceptInviteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcceptInviteRequest) ProtoMessage() {}
+
+func (x *AcceptInviteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcceptInviteRequest.ProtoReflect.Descriptor instead.
+func (*AcceptInviteRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *AcceptInviteRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type AcceptInviteResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Workspace     *Workspace             `protobuf:"bytes,1,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcceptInviteResponse) Reset() {
+	*x = AcceptInviteResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcceptInviteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcceptInviteResponse) ProtoMessage() {}
+
+func (x *AcceptInviteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcceptInviteResponse.ProtoReflect.Descriptor instead.
+func (*AcceptInviteResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *AcceptInviteResponse) GetWorkspace() *Workspace {
+	if x != nil {
+		return x.Workspace
+	}
+	return nil
+}
+
+type ListMembersRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMembersRequest) Reset() {
+	*x = ListMembersRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMembersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMembersRequest) ProtoMessage() {}
+
+func (x *ListMembersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMembersRequest.ProtoReflect.Descriptor instead.
+func (*ListMembersRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{69}
+}
+
+type ListMembersResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Members       []*Member              `protobuf:"bytes,1,rep,name=members,proto3" json:"members,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMembersResponse) Reset() {
+	*x = ListMembersResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMembersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMembersResponse) ProtoMessage() {}
+
+func (x *ListMembersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMembersResponse.ProtoReflect.Descriptor instead.
+func (*ListMembersResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *ListMembersResponse) GetMembers() []*Member {
+	if x != nil {
+		return x.Members
+	}
+	return nil
+}
+
+type InviteMemberRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Email string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	// recruiter | interviewer | owner
+	Role          string `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InviteMemberRequest) Reset() {
+	*x = InviteMemberRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InviteMemberRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InviteMemberRequest) ProtoMessage() {}
+
+func (x *InviteMemberRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InviteMemberRequest.ProtoReflect.Descriptor instead.
+func (*InviteMemberRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *InviteMemberRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *InviteMemberRequest) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+type InviteMemberResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Invite *Invite                `protobuf:"bytes,1,opt,name=invite,proto3" json:"invite,omitempty"`
+	// The accept link (https://<site>/ats/invite?token=...), shown once.
+	InviteUrl     string `protobuf:"bytes,2,opt,name=invite_url,json=inviteUrl,proto3" json:"invite_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InviteMemberResponse) Reset() {
+	*x = InviteMemberResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InviteMemberResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InviteMemberResponse) ProtoMessage() {}
+
+func (x *InviteMemberResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InviteMemberResponse.ProtoReflect.Descriptor instead.
+func (*InviteMemberResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *InviteMemberResponse) GetInvite() *Invite {
+	if x != nil {
+		return x.Invite
+	}
+	return nil
+}
+
+func (x *InviteMemberResponse) GetInviteUrl() string {
+	if x != nil {
+		return x.InviteUrl
+	}
+	return ""
+}
+
+type ListInvitesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListInvitesRequest) Reset() {
+	*x = ListInvitesRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListInvitesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListInvitesRequest) ProtoMessage() {}
+
+func (x *ListInvitesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListInvitesRequest.ProtoReflect.Descriptor instead.
+func (*ListInvitesRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{73}
+}
+
+type ListInvitesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Invites       []*Invite              `protobuf:"bytes,1,rep,name=invites,proto3" json:"invites,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListInvitesResponse) Reset() {
+	*x = ListInvitesResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListInvitesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListInvitesResponse) ProtoMessage() {}
+
+func (x *ListInvitesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListInvitesResponse.ProtoReflect.Descriptor instead.
+func (*ListInvitesResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *ListInvitesResponse) GetInvites() []*Invite {
+	if x != nil {
+		return x.Invites
+	}
+	return nil
+}
+
+type RevokeInviteRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeInviteRequest) Reset() {
+	*x = RevokeInviteRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeInviteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeInviteRequest) ProtoMessage() {}
+
+func (x *RevokeInviteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeInviteRequest.ProtoReflect.Descriptor instead.
+func (*RevokeInviteRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *RevokeInviteRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type RevokeInviteResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeInviteResponse) Reset() {
+	*x = RevokeInviteResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeInviteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeInviteResponse) ProtoMessage() {}
+
+func (x *RevokeInviteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeInviteResponse.ProtoReflect.Descriptor instead.
+func (*RevokeInviteResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{76}
+}
+
+type ChangeMemberRoleRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProfileId     string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
+	Role          string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChangeMemberRoleRequest) Reset() {
+	*x = ChangeMemberRoleRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChangeMemberRoleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChangeMemberRoleRequest) ProtoMessage() {}
+
+func (x *ChangeMemberRoleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChangeMemberRoleRequest.ProtoReflect.Descriptor instead.
+func (*ChangeMemberRoleRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *ChangeMemberRoleRequest) GetProfileId() string {
+	if x != nil {
+		return x.ProfileId
+	}
+	return ""
+}
+
+func (x *ChangeMemberRoleRequest) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+type ChangeMemberRoleResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Member        *Member                `protobuf:"bytes,1,opt,name=member,proto3" json:"member,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChangeMemberRoleResponse) Reset() {
+	*x = ChangeMemberRoleResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChangeMemberRoleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChangeMemberRoleResponse) ProtoMessage() {}
+
+func (x *ChangeMemberRoleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChangeMemberRoleResponse.ProtoReflect.Descriptor instead.
+func (*ChangeMemberRoleResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *ChangeMemberRoleResponse) GetMember() *Member {
+	if x != nil {
+		return x.Member
+	}
+	return nil
+}
+
+type RemoveMemberRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProfileId     string                 `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveMemberRequest) Reset() {
+	*x = RemoveMemberRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveMemberRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveMemberRequest) ProtoMessage() {}
+
+func (x *RemoveMemberRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveMemberRequest.ProtoReflect.Descriptor instead.
+func (*RemoveMemberRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *RemoveMemberRequest) GetProfileId() string {
+	if x != nil {
+		return x.ProfileId
+	}
+	return ""
+}
+
+type RemoveMemberResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveMemberResponse) Reset() {
+	*x = RemoveMemberResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveMemberResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveMemberResponse) ProtoMessage() {}
+
+func (x *RemoveMemberResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveMemberResponse.ProtoReflect.Descriptor instead.
+func (*RemoveMemberResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{80}
+}
+
 var File_ats_v1_ats_proto protoreflect.FileDescriptor
 
 const file_ats_v1_ats_proto_rawDesc = "" +
@@ -3732,7 +4751,71 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x14ScreenSummaryRequest\x12%\n" +
 	"\x0eapplication_id\x18\x01 \x01(\tR\rapplicationId\"1\n" +
 	"\x15ScreenSummaryResponse\x12\x18\n" +
-	"\asummary\x18\x01 \x01(\tR\asummary2\xd1\x1f\n" +
+	"\asummary\x18\x01 \x01(\tR\asummary\"\x85\x01\n" +
+	"\tWorkspace\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12!\n" +
+	"\fpartition_id\x18\x03 \x01(\tR\vpartitionId\x12\x12\n" +
+	"\x04role\x18\x04 \x01(\tR\x04role\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x05 \x01(\tR\tcreatedAt\"Z\n" +
+	"\x06Member\x12\x1d\n" +
+	"\n" +
+	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x12\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x03 \x01(\tR\tcreatedAt\"\xb9\x01\n" +
+	"\x06Invite\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\x12\x12\n" +
+	"\x04role\x18\x03 \x01(\tR\x04role\x12\x16\n" +
+	"\x06status\x18\x04 \x01(\tR\x06status\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\x05 \x01(\tR\texpiresAt\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x06 \x01(\tR\tcreatedAt\x12\x1f\n" +
+	"\vaccepted_by\x18\a \x01(\tR\n" +
+	"acceptedBy\",\n" +
+	"\x16CreateWorkspaceRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"d\n" +
+	"\x17CreateWorkspaceResponse\x12/\n" +
+	"\tworkspace\x18\x01 \x01(\v2\x11.ats.v1.WorkspaceR\tworkspace\x12\x18\n" +
+	"\acreated\x18\x02 \x01(\bR\acreated\"\x19\n" +
+	"\x17ListMyWorkspacesRequest\"M\n" +
+	"\x18ListMyWorkspacesResponse\x121\n" +
+	"\n" +
+	"workspaces\x18\x01 \x03(\v2\x11.ats.v1.WorkspaceR\n" +
+	"workspaces\"+\n" +
+	"\x13AcceptInviteRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\"G\n" +
+	"\x14AcceptInviteResponse\x12/\n" +
+	"\tworkspace\x18\x01 \x01(\v2\x11.ats.v1.WorkspaceR\tworkspace\"\x14\n" +
+	"\x12ListMembersRequest\"?\n" +
+	"\x13ListMembersResponse\x12(\n" +
+	"\amembers\x18\x01 \x03(\v2\x0e.ats.v1.MemberR\amembers\"?\n" +
+	"\x13InviteMemberRequest\x12\x14\n" +
+	"\x05email\x18\x01 \x01(\tR\x05email\x12\x12\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\"]\n" +
+	"\x14InviteMemberResponse\x12&\n" +
+	"\x06invite\x18\x01 \x01(\v2\x0e.ats.v1.InviteR\x06invite\x12\x1d\n" +
+	"\n" +
+	"invite_url\x18\x02 \x01(\tR\tinviteUrl\"\x14\n" +
+	"\x12ListInvitesRequest\"?\n" +
+	"\x13ListInvitesResponse\x12(\n" +
+	"\ainvites\x18\x01 \x03(\v2\x0e.ats.v1.InviteR\ainvites\"%\n" +
+	"\x13RevokeInviteRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\x16\n" +
+	"\x14RevokeInviteResponse\"L\n" +
+	"\x17ChangeMemberRoleRequest\x12\x1d\n" +
+	"\n" +
+	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x12\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\"B\n" +
+	"\x18ChangeMemberRoleResponse\x12&\n" +
+	"\x06member\x18\x01 \x01(\v2\x0e.ats.v1.MemberR\x06member\"4\n" +
+	"\x13RemoveMemberRequest\x12\x1d\n" +
+	"\n" +
+	"profile_id\x18\x01 \x01(\tR\tprofileId\"\x16\n" +
+	"\x14RemoveMemberResponse2\x86(\n" +
 	"\n" +
 	"AtsService\x12f\n" +
 	"\fGetDashboard\x12\x1b.ats.v1.GetDashboardRequest\x1a\x1c.ats.v1.GetDashboardResponse\"\x1b\x82\xb5\x18\x14\n" +
@@ -3781,20 +4864,35 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x11GetMyAvailability\x12 .ats.v1.GetMyAvailabilityRequest\x1a!.ats.v1.GetMyAvailabilityResponse\" \x82\xb5\x18\x19\n" +
 	"\x17ats_availability_manage\x90\x02\x01\x12w\n" +
 	"\x11SetMyAvailability\x12 .ats.v1.SetMyAvailabilityRequest\x1a!.ats.v1.SetMyAvailabilityResponse\"\x1d\x82\xb5\x18\x19\n" +
-	"\x17ats_availability_manage\x12E\n" +
+	"\x17ats_availability_manage\x12T\n" +
+	"\x0fCreateWorkspace\x12\x1e.ats.v1.CreateWorkspaceRequest\x1a\x1f.ats.v1.CreateWorkspaceResponse\"\x00\x12Z\n" +
+	"\x10ListMyWorkspaces\x12\x1f.ats.v1.ListMyWorkspacesRequest\x1a .ats.v1.ListMyWorkspacesResponse\"\x03\x90\x02\x01\x12K\n" +
+	"\fAcceptInvite\x12\x1b.ats.v1.AcceptInviteRequest\x1a\x1c.ats.v1.AcceptInviteResponse\"\x00\x12a\n" +
+	"\vListMembers\x12\x1a.ats.v1.ListMembersRequest\x1a\x1b.ats.v1.ListMembersResponse\"\x19\x82\xb5\x18\x12\n" +
+	"\x10ats_members_view\x90\x02\x01\x12c\n" +
+	"\fInviteMember\x12\x1b.ats.v1.InviteMemberRequest\x1a\x1c.ats.v1.InviteMemberResponse\"\x18\x82\xb5\x18\x14\n" +
+	"\x12ats_members_manage\x12c\n" +
+	"\vListInvites\x12\x1a.ats.v1.ListInvitesRequest\x1a\x1b.ats.v1.ListInvitesResponse\"\x1b\x82\xb5\x18\x14\n" +
+	"\x12ats_members_manage\x90\x02\x01\x12c\n" +
+	"\fRevokeInvite\x12\x1b.ats.v1.RevokeInviteRequest\x1a\x1c.ats.v1.RevokeInviteResponse\"\x18\x82\xb5\x18\x14\n" +
+	"\x12ats_members_manage\x12o\n" +
+	"\x10ChangeMemberRole\x12\x1f.ats.v1.ChangeMemberRoleRequest\x1a .ats.v1.ChangeMemberRoleResponse\"\x18\x82\xb5\x18\x14\n" +
+	"\x12ats_members_manage\x12c\n" +
+	"\fRemoveMember\x12\x1b.ats.v1.RemoveMemberRequest\x1a\x1c.ats.v1.RemoveMemberResponse\"\x18\x82\xb5\x18\x14\n" +
+	"\x12ats_members_manage\x12E\n" +
 	"\n" +
 	"ApplyToJob\x12\x19.ats.v1.ApplyToJobRequest\x1a\x1a.ats.v1.ApplyToJobResponse\"\x00\x12`\n" +
 	"\x12ListMyApplications\x12!.ats.v1.ListMyApplicationsRequest\x1a\".ats.v1.ListMyApplicationsResponse\"\x03\x90\x02\x01\x12^\n" +
 	"\rScreenSummary\x12\x1c.ats.v1.ScreenSummaryRequest\x1a\x1d.ats.v1.ScreenSummaryResponse\"\x10\x82\xb5\x18\f\n" +
 	"\n" +
-	"ats_ai_use\x1a\xce\v\x82\xb5\x18\xc9\v\n" +
+	"ats_ai_use\x1a\x9c\r\x82\xb5\x18\x97\r\n" +
 	"\vservice_ats\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\bats_hire\x12\vats_publish\x1a\xec\x01\b\x01\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\bats_hire\x12\vats_publish\x1a\xec\x01\b\x02\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\bats_hire\x12\vats_publish\x1a\xec\x01\b\x03\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\bats_hire\x12\vats_publish\x1a\xb2\x01\b\x05\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x1a_\b\x04\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x14ats_application_view\x12\x12ats_interview_view\x12\x0fats_talent_view\x1a\xec\x01\b\x06\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
-	"ats_ai_use\x12\bats_hire\x12\vats_publishB\x97\x01\n" +
+	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x1a\x92\x02\b\x01\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
+	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x1a\x92\x02\b\x02\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
+	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x1a\xfe\x01\b\x03\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
+	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x1a\xc4\x01\b\x05\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x17ats_availability_manage\x12\n" +
+	"ats_ai_use\x12\x10ats_members_view\x1aq\b\x04\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x14ats_application_view\x12\x12ats_interview_view\x12\x0fats_talent_view\x12\x10ats_members_view\x1a\x92\x02\b\x06\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
+	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manageB\x97\x01\n" +
 	"\n" +
 	"com.ats.v1B\bAtsProtoP\x01ZFgithub.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1;atsv1\xa2\x02\x03AXX\xaa\x02\x06Ats.V1\xca\x02\x06Ats\\V1\xe2\x02\x12Ats\\V1\\GPBMetadata\xea\x02\aAts::V1b\x06proto3"
 
@@ -3810,7 +4908,7 @@ func file_ats_v1_ats_proto_rawDescGZIP() []byte {
 	return file_ats_v1_ats_proto_rawDescData
 }
 
-var file_ats_v1_ats_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
+var file_ats_v1_ats_proto_msgTypes = make([]protoimpl.MessageInfo, 81)
 var file_ats_v1_ats_proto_goTypes = []any{
 	(*Job)(nil),                        // 0: ats.v1.Job
 	(*Application)(nil),                // 1: ats.v1.Application
@@ -3872,6 +4970,27 @@ var file_ats_v1_ats_proto_goTypes = []any{
 	(*ApplyToJobResponse)(nil),         // 57: ats.v1.ApplyToJobResponse
 	(*ScreenSummaryRequest)(nil),       // 58: ats.v1.ScreenSummaryRequest
 	(*ScreenSummaryResponse)(nil),      // 59: ats.v1.ScreenSummaryResponse
+	(*Workspace)(nil),                  // 60: ats.v1.Workspace
+	(*Member)(nil),                     // 61: ats.v1.Member
+	(*Invite)(nil),                     // 62: ats.v1.Invite
+	(*CreateWorkspaceRequest)(nil),     // 63: ats.v1.CreateWorkspaceRequest
+	(*CreateWorkspaceResponse)(nil),    // 64: ats.v1.CreateWorkspaceResponse
+	(*ListMyWorkspacesRequest)(nil),    // 65: ats.v1.ListMyWorkspacesRequest
+	(*ListMyWorkspacesResponse)(nil),   // 66: ats.v1.ListMyWorkspacesResponse
+	(*AcceptInviteRequest)(nil),        // 67: ats.v1.AcceptInviteRequest
+	(*AcceptInviteResponse)(nil),       // 68: ats.v1.AcceptInviteResponse
+	(*ListMembersRequest)(nil),         // 69: ats.v1.ListMembersRequest
+	(*ListMembersResponse)(nil),        // 70: ats.v1.ListMembersResponse
+	(*InviteMemberRequest)(nil),        // 71: ats.v1.InviteMemberRequest
+	(*InviteMemberResponse)(nil),       // 72: ats.v1.InviteMemberResponse
+	(*ListInvitesRequest)(nil),         // 73: ats.v1.ListInvitesRequest
+	(*ListInvitesResponse)(nil),        // 74: ats.v1.ListInvitesResponse
+	(*RevokeInviteRequest)(nil),        // 75: ats.v1.RevokeInviteRequest
+	(*RevokeInviteResponse)(nil),       // 76: ats.v1.RevokeInviteResponse
+	(*ChangeMemberRoleRequest)(nil),    // 77: ats.v1.ChangeMemberRoleRequest
+	(*ChangeMemberRoleResponse)(nil),   // 78: ats.v1.ChangeMemberRoleResponse
+	(*RemoveMemberRequest)(nil),        // 79: ats.v1.RemoveMemberRequest
+	(*RemoveMemberResponse)(nil),       // 80: ats.v1.RemoveMemberResponse
 }
 var file_ats_v1_ats_proto_depIdxs = []int32{
 	4,  // 0: ats.v1.Availability.rules:type_name -> ats.v1.WeekRule
@@ -3904,61 +5023,86 @@ var file_ats_v1_ats_proto_depIdxs = []int32{
 	6,  // 27: ats.v1.SetMyAvailabilityResponse.availability:type_name -> ats.v1.Availability
 	1,  // 28: ats.v1.ListMyApplicationsResponse.applications:type_name -> ats.v1.Application
 	1,  // 29: ats.v1.ApplyToJobResponse.application:type_name -> ats.v1.Application
-	10, // 30: ats.v1.AtsService.GetDashboard:input_type -> ats.v1.GetDashboardRequest
-	12, // 31: ats.v1.AtsService.ListJobs:input_type -> ats.v1.ListJobsRequest
-	14, // 32: ats.v1.AtsService.CreateJob:input_type -> ats.v1.CreateJobRequest
-	16, // 33: ats.v1.AtsService.GetJob:input_type -> ats.v1.GetJobRequest
-	18, // 34: ats.v1.AtsService.UpdateJob:input_type -> ats.v1.UpdateJobRequest
-	20, // 35: ats.v1.AtsService.CloseJob:input_type -> ats.v1.CloseJobRequest
-	22, // 36: ats.v1.AtsService.PublishJob:input_type -> ats.v1.PublishJobRequest
-	24, // 37: ats.v1.AtsService.UnpublishJob:input_type -> ats.v1.UnpublishJobRequest
-	26, // 38: ats.v1.AtsService.ListApplications:input_type -> ats.v1.ListApplicationsRequest
-	28, // 39: ats.v1.AtsService.CreateApplication:input_type -> ats.v1.CreateApplicationRequest
-	30, // 40: ats.v1.AtsService.GetApplication:input_type -> ats.v1.GetApplicationRequest
-	32, // 41: ats.v1.AtsService.AdvanceApplication:input_type -> ats.v1.AdvanceApplicationRequest
-	34, // 42: ats.v1.AtsService.HireApplication:input_type -> ats.v1.HireApplicationRequest
-	36, // 43: ats.v1.AtsService.ListTalent:input_type -> ats.v1.ListTalentRequest
-	38, // 44: ats.v1.AtsService.AddTalent:input_type -> ats.v1.AddTalentRequest
-	40, // 45: ats.v1.AtsService.ListInterviews:input_type -> ats.v1.ListInterviewsRequest
-	42, // 46: ats.v1.AtsService.ProposeInterview:input_type -> ats.v1.ProposeInterviewRequest
-	44, // 47: ats.v1.AtsService.ListInterviewSlots:input_type -> ats.v1.ListInterviewSlotsRequest
-	46, // 48: ats.v1.AtsService.BookInterview:input_type -> ats.v1.BookInterviewRequest
-	48, // 49: ats.v1.AtsService.GetInterviewICS:input_type -> ats.v1.GetInterviewICSRequest
-	50, // 50: ats.v1.AtsService.GetMyAvailability:input_type -> ats.v1.GetMyAvailabilityRequest
-	52, // 51: ats.v1.AtsService.SetMyAvailability:input_type -> ats.v1.SetMyAvailabilityRequest
-	56, // 52: ats.v1.AtsService.ApplyToJob:input_type -> ats.v1.ApplyToJobRequest
-	54, // 53: ats.v1.AtsService.ListMyApplications:input_type -> ats.v1.ListMyApplicationsRequest
-	58, // 54: ats.v1.AtsService.ScreenSummary:input_type -> ats.v1.ScreenSummaryRequest
-	11, // 55: ats.v1.AtsService.GetDashboard:output_type -> ats.v1.GetDashboardResponse
-	13, // 56: ats.v1.AtsService.ListJobs:output_type -> ats.v1.ListJobsResponse
-	15, // 57: ats.v1.AtsService.CreateJob:output_type -> ats.v1.CreateJobResponse
-	17, // 58: ats.v1.AtsService.GetJob:output_type -> ats.v1.GetJobResponse
-	19, // 59: ats.v1.AtsService.UpdateJob:output_type -> ats.v1.UpdateJobResponse
-	21, // 60: ats.v1.AtsService.CloseJob:output_type -> ats.v1.CloseJobResponse
-	23, // 61: ats.v1.AtsService.PublishJob:output_type -> ats.v1.PublishJobResponse
-	25, // 62: ats.v1.AtsService.UnpublishJob:output_type -> ats.v1.UnpublishJobResponse
-	27, // 63: ats.v1.AtsService.ListApplications:output_type -> ats.v1.ListApplicationsResponse
-	29, // 64: ats.v1.AtsService.CreateApplication:output_type -> ats.v1.CreateApplicationResponse
-	31, // 65: ats.v1.AtsService.GetApplication:output_type -> ats.v1.GetApplicationResponse
-	33, // 66: ats.v1.AtsService.AdvanceApplication:output_type -> ats.v1.AdvanceApplicationResponse
-	35, // 67: ats.v1.AtsService.HireApplication:output_type -> ats.v1.HireApplicationResponse
-	37, // 68: ats.v1.AtsService.ListTalent:output_type -> ats.v1.ListTalentResponse
-	39, // 69: ats.v1.AtsService.AddTalent:output_type -> ats.v1.AddTalentResponse
-	41, // 70: ats.v1.AtsService.ListInterviews:output_type -> ats.v1.ListInterviewsResponse
-	43, // 71: ats.v1.AtsService.ProposeInterview:output_type -> ats.v1.ProposeInterviewResponse
-	45, // 72: ats.v1.AtsService.ListInterviewSlots:output_type -> ats.v1.ListInterviewSlotsResponse
-	47, // 73: ats.v1.AtsService.BookInterview:output_type -> ats.v1.BookInterviewResponse
-	49, // 74: ats.v1.AtsService.GetInterviewICS:output_type -> ats.v1.GetInterviewICSResponse
-	51, // 75: ats.v1.AtsService.GetMyAvailability:output_type -> ats.v1.GetMyAvailabilityResponse
-	53, // 76: ats.v1.AtsService.SetMyAvailability:output_type -> ats.v1.SetMyAvailabilityResponse
-	57, // 77: ats.v1.AtsService.ApplyToJob:output_type -> ats.v1.ApplyToJobResponse
-	55, // 78: ats.v1.AtsService.ListMyApplications:output_type -> ats.v1.ListMyApplicationsResponse
-	59, // 79: ats.v1.AtsService.ScreenSummary:output_type -> ats.v1.ScreenSummaryResponse
-	55, // [55:80] is the sub-list for method output_type
-	30, // [30:55] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	60, // 30: ats.v1.CreateWorkspaceResponse.workspace:type_name -> ats.v1.Workspace
+	60, // 31: ats.v1.ListMyWorkspacesResponse.workspaces:type_name -> ats.v1.Workspace
+	60, // 32: ats.v1.AcceptInviteResponse.workspace:type_name -> ats.v1.Workspace
+	61, // 33: ats.v1.ListMembersResponse.members:type_name -> ats.v1.Member
+	62, // 34: ats.v1.InviteMemberResponse.invite:type_name -> ats.v1.Invite
+	62, // 35: ats.v1.ListInvitesResponse.invites:type_name -> ats.v1.Invite
+	61, // 36: ats.v1.ChangeMemberRoleResponse.member:type_name -> ats.v1.Member
+	10, // 37: ats.v1.AtsService.GetDashboard:input_type -> ats.v1.GetDashboardRequest
+	12, // 38: ats.v1.AtsService.ListJobs:input_type -> ats.v1.ListJobsRequest
+	14, // 39: ats.v1.AtsService.CreateJob:input_type -> ats.v1.CreateJobRequest
+	16, // 40: ats.v1.AtsService.GetJob:input_type -> ats.v1.GetJobRequest
+	18, // 41: ats.v1.AtsService.UpdateJob:input_type -> ats.v1.UpdateJobRequest
+	20, // 42: ats.v1.AtsService.CloseJob:input_type -> ats.v1.CloseJobRequest
+	22, // 43: ats.v1.AtsService.PublishJob:input_type -> ats.v1.PublishJobRequest
+	24, // 44: ats.v1.AtsService.UnpublishJob:input_type -> ats.v1.UnpublishJobRequest
+	26, // 45: ats.v1.AtsService.ListApplications:input_type -> ats.v1.ListApplicationsRequest
+	28, // 46: ats.v1.AtsService.CreateApplication:input_type -> ats.v1.CreateApplicationRequest
+	30, // 47: ats.v1.AtsService.GetApplication:input_type -> ats.v1.GetApplicationRequest
+	32, // 48: ats.v1.AtsService.AdvanceApplication:input_type -> ats.v1.AdvanceApplicationRequest
+	34, // 49: ats.v1.AtsService.HireApplication:input_type -> ats.v1.HireApplicationRequest
+	36, // 50: ats.v1.AtsService.ListTalent:input_type -> ats.v1.ListTalentRequest
+	38, // 51: ats.v1.AtsService.AddTalent:input_type -> ats.v1.AddTalentRequest
+	40, // 52: ats.v1.AtsService.ListInterviews:input_type -> ats.v1.ListInterviewsRequest
+	42, // 53: ats.v1.AtsService.ProposeInterview:input_type -> ats.v1.ProposeInterviewRequest
+	44, // 54: ats.v1.AtsService.ListInterviewSlots:input_type -> ats.v1.ListInterviewSlotsRequest
+	46, // 55: ats.v1.AtsService.BookInterview:input_type -> ats.v1.BookInterviewRequest
+	48, // 56: ats.v1.AtsService.GetInterviewICS:input_type -> ats.v1.GetInterviewICSRequest
+	50, // 57: ats.v1.AtsService.GetMyAvailability:input_type -> ats.v1.GetMyAvailabilityRequest
+	52, // 58: ats.v1.AtsService.SetMyAvailability:input_type -> ats.v1.SetMyAvailabilityRequest
+	63, // 59: ats.v1.AtsService.CreateWorkspace:input_type -> ats.v1.CreateWorkspaceRequest
+	65, // 60: ats.v1.AtsService.ListMyWorkspaces:input_type -> ats.v1.ListMyWorkspacesRequest
+	67, // 61: ats.v1.AtsService.AcceptInvite:input_type -> ats.v1.AcceptInviteRequest
+	69, // 62: ats.v1.AtsService.ListMembers:input_type -> ats.v1.ListMembersRequest
+	71, // 63: ats.v1.AtsService.InviteMember:input_type -> ats.v1.InviteMemberRequest
+	73, // 64: ats.v1.AtsService.ListInvites:input_type -> ats.v1.ListInvitesRequest
+	75, // 65: ats.v1.AtsService.RevokeInvite:input_type -> ats.v1.RevokeInviteRequest
+	77, // 66: ats.v1.AtsService.ChangeMemberRole:input_type -> ats.v1.ChangeMemberRoleRequest
+	79, // 67: ats.v1.AtsService.RemoveMember:input_type -> ats.v1.RemoveMemberRequest
+	56, // 68: ats.v1.AtsService.ApplyToJob:input_type -> ats.v1.ApplyToJobRequest
+	54, // 69: ats.v1.AtsService.ListMyApplications:input_type -> ats.v1.ListMyApplicationsRequest
+	58, // 70: ats.v1.AtsService.ScreenSummary:input_type -> ats.v1.ScreenSummaryRequest
+	11, // 71: ats.v1.AtsService.GetDashboard:output_type -> ats.v1.GetDashboardResponse
+	13, // 72: ats.v1.AtsService.ListJobs:output_type -> ats.v1.ListJobsResponse
+	15, // 73: ats.v1.AtsService.CreateJob:output_type -> ats.v1.CreateJobResponse
+	17, // 74: ats.v1.AtsService.GetJob:output_type -> ats.v1.GetJobResponse
+	19, // 75: ats.v1.AtsService.UpdateJob:output_type -> ats.v1.UpdateJobResponse
+	21, // 76: ats.v1.AtsService.CloseJob:output_type -> ats.v1.CloseJobResponse
+	23, // 77: ats.v1.AtsService.PublishJob:output_type -> ats.v1.PublishJobResponse
+	25, // 78: ats.v1.AtsService.UnpublishJob:output_type -> ats.v1.UnpublishJobResponse
+	27, // 79: ats.v1.AtsService.ListApplications:output_type -> ats.v1.ListApplicationsResponse
+	29, // 80: ats.v1.AtsService.CreateApplication:output_type -> ats.v1.CreateApplicationResponse
+	31, // 81: ats.v1.AtsService.GetApplication:output_type -> ats.v1.GetApplicationResponse
+	33, // 82: ats.v1.AtsService.AdvanceApplication:output_type -> ats.v1.AdvanceApplicationResponse
+	35, // 83: ats.v1.AtsService.HireApplication:output_type -> ats.v1.HireApplicationResponse
+	37, // 84: ats.v1.AtsService.ListTalent:output_type -> ats.v1.ListTalentResponse
+	39, // 85: ats.v1.AtsService.AddTalent:output_type -> ats.v1.AddTalentResponse
+	41, // 86: ats.v1.AtsService.ListInterviews:output_type -> ats.v1.ListInterviewsResponse
+	43, // 87: ats.v1.AtsService.ProposeInterview:output_type -> ats.v1.ProposeInterviewResponse
+	45, // 88: ats.v1.AtsService.ListInterviewSlots:output_type -> ats.v1.ListInterviewSlotsResponse
+	47, // 89: ats.v1.AtsService.BookInterview:output_type -> ats.v1.BookInterviewResponse
+	49, // 90: ats.v1.AtsService.GetInterviewICS:output_type -> ats.v1.GetInterviewICSResponse
+	51, // 91: ats.v1.AtsService.GetMyAvailability:output_type -> ats.v1.GetMyAvailabilityResponse
+	53, // 92: ats.v1.AtsService.SetMyAvailability:output_type -> ats.v1.SetMyAvailabilityResponse
+	64, // 93: ats.v1.AtsService.CreateWorkspace:output_type -> ats.v1.CreateWorkspaceResponse
+	66, // 94: ats.v1.AtsService.ListMyWorkspaces:output_type -> ats.v1.ListMyWorkspacesResponse
+	68, // 95: ats.v1.AtsService.AcceptInvite:output_type -> ats.v1.AcceptInviteResponse
+	70, // 96: ats.v1.AtsService.ListMembers:output_type -> ats.v1.ListMembersResponse
+	72, // 97: ats.v1.AtsService.InviteMember:output_type -> ats.v1.InviteMemberResponse
+	74, // 98: ats.v1.AtsService.ListInvites:output_type -> ats.v1.ListInvitesResponse
+	76, // 99: ats.v1.AtsService.RevokeInvite:output_type -> ats.v1.RevokeInviteResponse
+	78, // 100: ats.v1.AtsService.ChangeMemberRole:output_type -> ats.v1.ChangeMemberRoleResponse
+	80, // 101: ats.v1.AtsService.RemoveMember:output_type -> ats.v1.RemoveMemberResponse
+	57, // 102: ats.v1.AtsService.ApplyToJob:output_type -> ats.v1.ApplyToJobResponse
+	55, // 103: ats.v1.AtsService.ListMyApplications:output_type -> ats.v1.ListMyApplicationsResponse
+	59, // 104: ats.v1.AtsService.ScreenSummary:output_type -> ats.v1.ScreenSummaryResponse
+	71, // [71:105] is the sub-list for method output_type
+	37, // [37:71] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_ats_v1_ats_proto_init() }
@@ -3973,7 +5117,7 @@ func file_ats_v1_ats_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ats_v1_ats_proto_rawDesc), len(file_ats_v1_ats_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   60,
+			NumMessages:   81,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

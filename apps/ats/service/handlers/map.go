@@ -127,3 +127,29 @@ func talentProto(h models.TalentHit) *atsv1.TalentHit {
 		ProfileId: h.ProfileID, CandidateId: h.CandidateID, Score: h.Score, Summary: h.Summary,
 	}
 }
+
+func workspaceProto(ws *models.Workspace, role string) *atsv1.Workspace {
+	if ws == nil {
+		return nil
+	}
+	return &atsv1.Workspace{
+		Id: ws.ID, Name: ws.Name, PartitionId: ws.PartitionID, Role: role, CreatedAt: fmtTime(ws.CreatedAt),
+	}
+}
+
+func memberProto(m *models.WorkspaceMember) *atsv1.Member {
+	if m == nil {
+		return nil
+	}
+	return &atsv1.Member{ProfileId: m.ProfileID, Role: m.Role, CreatedAt: fmtTime(m.CreatedAt)}
+}
+
+func inviteProto(inv *models.WorkspaceInvite) *atsv1.Invite {
+	if inv == nil {
+		return nil
+	}
+	return &atsv1.Invite{
+		Id: inv.ID, Email: inv.Email, Role: inv.Role, Status: inv.Status,
+		ExpiresAt: fmtTime(inv.ExpiresAt), CreatedAt: fmtTime(inv.CreatedAt), AcceptedBy: inv.AcceptedBy,
+	}
+}

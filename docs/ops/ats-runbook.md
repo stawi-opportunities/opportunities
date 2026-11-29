@@ -68,6 +68,27 @@ Production SPA: `VITE_OIDC_*` + `@stawi/auth-runtime` Bearer via `runtime.fetch`
 
 There is **no** SeedDemo RPC or auto-seed. Create jobs and candidates through the real API.
 
+## Workspaces
+
+Every employer works in a **workspace**: a parentless tenancy partition of the Stawi CV tenant (`HIRE_WORKSPACE_TENANT_ID`). The ATS service account creates it with tenancy `CreatePartition`. Membership and roles live in the ATS tables `ats_workspaces`, `ats_workspace_members` and `ats_workspace_invites`.
+- **Roles:** owner, recruiter and interviewer. Each maps onto a proto role binding: ROLE_OWNER, ROLE_OPERATOR and ROLE_MEMBER.
+- **Calls:** every employer RPC sends `X-Workspace-Id`. `handlers.WorkspaceInterceptor` then:
+  1. checks the caller's membership server-side;
+  2. checks the role against the RPC's `method_permissions`;
+  3. binds the request to the workspace's partition (security claims, Frame tenancy/RLS claims and context tenancy).
+
+  Keto is not consulted: a Hire user's token is for the Stawi CV partition.
+- **Self-service RPCs (no header):** `CreateWorkspace` (limits: 3 a day, 10 owned), `ListMyWorkspaces` and `AcceptInvite`.
+- **Invites:** a single-use 256-bit token with a 7-day expiry. Only its sha256 is stored. The link is `{PUBLIC_SITE_URL}/ats/invite?token=…`, emailed to the address under the Stawi CV partition.
+- **Setup:** adopts pre-workspace rows in `HIRE_LEGACY_PARTITION_ID` into a "Legacy workspace". The earliest job creator becomes owner; other job creators become recruiters.
+
+| Env | Purpose |
+|-----|---------|
+| `TENANCY_SERVICE_URI` | **Required with JWT.** service-tenancy for `CreatePartition` (needs `service_tenancy` `partition_manage`/`partition_view` for `service_ats`) |
+| `HIRE_WORKSPACE_TENANT_ID` | Tenant of the workspace partitions (prod `d7gi6lkpf2t67dlsqre0`) |
+| `HIRE_LEGACY_PARTITION_ID` | Shared pre-workspace partition to adopt (prod `d7gi6lkpf2t67dlsqreg`); empty skips |
+| `MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE` | Invite template (ensured by matching's setup) |
+
 ## Employer path
 
 1. **Publish.** `PublishJob` marks the job published and writes, in the same transaction, an outbox row holding the job's full listing state at a new `listing_revision`. The drain publishes it (`EmployerListingV1`). The worker applies it with `jobqueue.Store.ApplyEmployerListing`:

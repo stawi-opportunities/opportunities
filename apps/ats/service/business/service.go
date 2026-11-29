@@ -56,8 +56,12 @@ type Deps struct {
 
 	Matching MatchingTalent
 	Billing  BillingEmitter
-	Notify   Notifier
-	AI       AIAssistant
+	// Workspaces stores employer workspaces, members and invites.
+	Workspaces repository.WorkspaceRepository
+	// Partitions creates workspace tenancy partitions.
+	Partitions PartitionProvisioner
+	Notify     Notifier
+	AI         AIAssistant
 	// Calendar is required: all availability, slots, and bookings go through service_calendar.
 	Calendar InterviewCalendar
 
