@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/pitabwire/util"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
 )
@@ -38,6 +39,15 @@ const (
 	// CommandLostLease: another worker took the command over; this worker's
 	// result was discarded.
 	CommandLostLease CommandOutcome = "lost_lease"
+	// CommandDryRun: reconcile_source in dry-run mode; the would-deactivate
+	// counts were logged and recorded, nothing changed.
+	CommandDryRun CommandOutcome = "dry_run"
+	// CommandParked: the reconcile would deactivate more than the policy
+	// allows; it is recorded dead (alerted on) and nothing changed.
+	CommandParked CommandOutcome = "parked"
+	// CommandAborted: ingest items of the crawl died, so the crawl did not
+	// observe every listing it found; nothing changed.
+	CommandAborted CommandOutcome = "aborted"
 )
 
 // CatalogCommand is a claimed row of catalog_commands.
@@ -45,8 +55,11 @@ type CatalogCommand struct {
 	ID, Kind, SourceID, Reason, ClaimedBy string
 	Attempt                               int
 	CreatedAt                             time.Time
-	// CutoffAt is the reconcile_source crawl start (nil for other kinds).
-	CutoffAt *time.Time
+	// CutoffAt, RunID and JobsEmitted describe the crawl of a
+	// reconcile_source (zero for other kinds).
+	CutoffAt    *time.Time
+	RunID       string
+	JobsEmitted int
 	// Followup marks the one delayed re-sweep scheduled after an applied
 	// deactivation (it does not schedule another).
 	Followup bool
@@ -115,7 +128,7 @@ func (s *Store) ClaimCatalogCommand(ctx context.Context, owner string, lease tim
 	UPDATE catalog_commands c SET status='processing', attempt=c.attempt+1,
 		lease_expires_at=now()+make_interval(secs => ?), claimed_by=?, updated_at=now()
 	FROM picked WHERE c.id = picked.id
-	RETURNING c.id, c.kind, c.source_id, c.reason, c.claimed_by, c.attempt, c.followup, c.created_at, c.cutoff_at`,
+	RETURNING c.id, c.kind, c.source_id, c.reason, c.claimed_by, c.attempt, c.followup, c.created_at, c.cutoff_at, c.run_id, c.jobs_emitted`,
 		lease.Seconds(), owner).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("claim catalog command: %w", err)
@@ -207,34 +220,65 @@ func (s *Store) deferCommand(ctx context.Context, cmd CatalogCommand) (CommandOu
 	return CommandDeferred, nil
 }
 
-// RequestSourceReconcile records (on the crawl database) that sourceID
-// completed a full crawl that started at crawlStartedAt, so listings it did not
-// observe must be deactivated. The crawler holds only the crawl database; the
-// dual-DB worker applies the command on the product database.
-func (s *Store) RequestSourceReconcile(ctx context.Context, sourceID string, crawlStartedAt time.Time) error {
+// ReconcileRequest describes a crawl run whose complete pass of a source's
+// board just ended.
+type ReconcileRequest struct {
+	SourceID, RunID string
+	CrawlStartedAt  time.Time
+	// JobsFound / JobsEmitted are the run's totals.
+	JobsFound, JobsEmitted int
+}
+
+// ErrNothingObserved refuses a reconcile for a crawl that observed no
+// listing: an empty, blocked or challenge-page crawl proves nothing about
+// the board and must never deactivate it.
+var ErrNothingObserved = errors.New("jobqueue: crawl observed no listings; not reconciling")
+
+// RequestSourceReconcile records (on the crawl database) that a crawl run
+// completed a full pass of the source's board, so listings it did not
+// observe may be deactivated. The crawler holds only the crawl database; the
+// dual-DB worker applies the command on the product database, under the
+// ReconcilePolicy (dry-run by default).
+func (s *Store) RequestSourceReconcile(ctx context.Context, r ReconcileRequest) error {
 	if s == nil || s.db == nil {
 		return errors.New("jobqueue: database is not configured")
 	}
-	if sourceID == "" || crawlStartedAt.IsZero() {
+	if r.SourceID == "" || r.CrawlStartedAt.IsZero() {
 		return errors.New("jobqueue: source id and crawl start are required")
 	}
-	cutoff := crawlStartedAt.UTC()
-	return s.db(ctx, false).WithContext(ctx).Exec(`INSERT INTO catalog_commands
-		(id, kind, source_id, reason, cutoff_at) VALUES (?, ?, ?, ?, ?)`,
-		xid.New().String(), CommandReconcileSource, sourceID, "not observed in latest full crawl", cutoff).Error
+	if r.JobsFound <= 0 || r.JobsEmitted <= 0 {
+		return ErrNothingObserved
+	}
+	if err := s.db(ctx, false).WithContext(ctx).Exec(`INSERT INTO catalog_commands
+		(id, kind, source_id, reason, cutoff_at, run_id, jobs_emitted) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		xid.New().String(), CommandReconcileSource, r.SourceID, reconcileHiddenReason,
+		r.CrawlStartedAt.UTC(), r.RunID, r.JobsEmitted).Error; err != nil {
+		return fmt.Errorf("record reconcile request: %w", err)
+	}
+	return nil
 }
+
+const reconcileHiddenReason = "not observed in latest full crawl"
 
 // runReconcile applies reconcile_source:
 //  1. a stopped source is superseded (its deactivation hides everything);
-//  2. while ingest work the crawl queued (enqueued before the command) is
-//     still pending or being processed, defer — those listings were observed
-//     by the crawl but their last_seen_at is not written yet;
-//  3. deactivate the listings last seen before the crawl started, on the
-//     product database;
-//  4. mark the command done, fenced on this worker still owning the lease.
+//  2. while ingest items of the crawl are pending, retrying or being
+//     processed, defer: those listings were observed but their last_seen_at
+//     is not written yet; if any of them died, abort: the crawl did not
+//     observe everything it found;
+//  3. count, on the product database, the source's active listings and those
+//     the reconcile would hide (unseen since the crawl start minus the grace
+//     period, and carried by no other fresh lineage);
+//  4. park (dead, alerted) when that exceeds the policy's fraction or row
+//     cap; record the counts and stop in dry-run mode; otherwise deactivate;
+//  5. finish, fenced on this worker still owning the lease.
 func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOutcome, error) {
 	if cmd.CutoffAt == nil || cmd.CutoffAt.IsZero() {
 		return "", fmt.Errorf("jobqueue: reconcile command %s has no crawl cutoff", cmd.ID)
+	}
+	policy := s.reconcilePolicy()
+	if policy.Mode == ReconcileOff {
+		return s.finishCommandNote(ctx, cmd, "superseded", CommandSuperseded, "reconcile mode off")
 	}
 	stopped, err := s.SourceStopped(ctx, cmd.SourceID)
 	if err != nil {
@@ -243,20 +287,85 @@ func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOu
 	if stopped {
 		return s.finishCommand(ctx, cmd, "superseded", CommandSuperseded)
 	}
-	var queued int64
-	if err := s.db(ctx, false).WithContext(ctx).Raw(
-		`SELECT count(*) FROM job_ingest_queue
-		 WHERE source_id = ? AND status IN ('pending','retry','processing') AND created_at <= ?`,
-		cmd.SourceID, cmd.CreatedAt).Scan(&queued).Error; err != nil {
-		return "", fmt.Errorf("count queued ingest: %w", err)
+
+	var q struct{ Queued, Dead int64 }
+	scope, arg := `crawl_run_id = ?`, any(cmd.RunID)
+	if cmd.RunID == "" {
+		scope, arg = `created_at <= ?`, any(cmd.CreatedAt)
 	}
-	if queued > 0 {
+	if err := s.db(ctx, false).WithContext(ctx).Raw(`SELECT
+		count(*) FILTER (WHERE status IN ('pending','retry','processing')) AS queued,
+		count(*) FILTER (WHERE status = 'dead') AS dead
+		FROM job_ingest_queue WHERE source_id = ? AND `+scope, cmd.SourceID, arg).Scan(&q).Error; err != nil {
+		return "", fmt.Errorf("count the crawl's ingest: %w", err)
+	}
+	if q.Dead > 0 {
+		return s.finishCommandNote(ctx, cmd, "superseded", CommandAborted,
+			fmt.Sprintf("aborted: %d ingest items of the crawl are dead", q.Dead))
+	}
+	if q.Queued > 0 {
 		return s.deferCommand(ctx, cmd)
 	}
-	if err := s.ReconcileSource(ctx, cmd.SourceID, *cmd.CutoffAt); err != nil {
+
+	staleBefore := cmd.CutoffAt.Add(-policy.Grace)
+	active, wouldHide, err := s.reconcileImpact(ctx, cmd.SourceID, staleBefore)
+	if err != nil {
+		return "", err
+	}
+	log := util.Log(ctx).WithField("source_id", cmd.SourceID).WithField("run_id", cmd.RunID).
+		WithField("active_listings", active).WithField("would_deactivate", wouldHide).
+		WithField("jobs_emitted", cmd.JobsEmitted)
+	if wouldHide > int64(policy.MaxRows) || float64(wouldHide) > policy.MaxFraction*float64(active) {
+		note := fmt.Sprintf("parked: would deactivate %d of %d active listings (limits: %.0f%%, %d rows)",
+			wouldHide, active, policy.MaxFraction*100, policy.MaxRows)
+		log.Error("catalog commands: source reconcile parked by the blast-radius breaker; check the crawl before re-queueing")
+		return s.finishCommandNote(ctx, cmd, "dead", CommandParked, note)
+	}
+	if policy.Mode != ReconcileEnforce {
+		log.Info("catalog commands: source reconcile dry-run")
+		return s.finishCommandNote(ctx, cmd, "done", CommandDryRun,
+			fmt.Sprintf("dry-run: would deactivate %d of %d active listings", wouldHide, active))
+	}
+	if err := s.ReconcileSource(ctx, cmd.SourceID, *cmd.CutoffAt, staleBefore); err != nil {
 		return "", fmt.Errorf("reconcile source: %w", err)
 	}
+	log.Info("catalog commands: source reconciled")
 	return s.finishCommand(ctx, cmd, "done", CommandApplied)
+}
+
+// reconcileImpact counts the source's active listings (canonicals with an
+// active lineage row from it) and how many of them a reconcile would hide:
+// its lineage was last seen before staleBefore and no other active lineage
+// (another source, or a fresher row) carries the listing.
+func (s *Store) reconcileImpact(ctx context.Context, sourceID string, staleBefore time.Time) (active, wouldHide int64, err error) {
+	var row struct{ Active, WouldHide int64 }
+	err = s.product()(ctx, true).WithContext(ctx).Raw(`SELECT
+		(SELECT count(DISTINCT canonical_id) FROM opportunity_sources WHERE source_id = ? AND active) AS active,
+		(SELECT count(DISTINCT os.canonical_id) FROM opportunity_sources os
+		  WHERE os.source_id = ? AND os.active AND os.last_seen_at < ?
+		    AND NOT EXISTS (SELECT 1 FROM opportunity_sources keep
+		      WHERE keep.canonical_id = os.canonical_id AND keep.active
+		        AND (keep.source_id <> ? OR keep.last_seen_at >= ?))) AS would_hide`,
+		sourceID, sourceID, staleBefore, sourceID, staleBefore).Scan(&row).Error
+	if err != nil {
+		return 0, 0, fmt.Errorf("measure reconcile impact: %w", err)
+	}
+	return row.Active, row.WouldHide, nil
+}
+
+// finishCommandNote finishes a command and records note in last_error (the
+// operator-visible explanation of a dry-run, parked or aborted outcome).
+func (s *Store) finishCommandNote(ctx context.Context, cmd CatalogCommand, status string, outcome CommandOutcome, note string) (CommandOutcome, error) {
+	res := s.db(ctx, false).WithContext(ctx).Exec(`UPDATE catalog_commands
+		SET status=?, processed_at=now(), lease_expires_at=NULL, last_error=?, updated_at=now()
+		WHERE id=? AND claimed_by=? AND status='processing'`, status, note, cmd.ID, cmd.ClaimedBy)
+	if res.Error != nil {
+		return "", fmt.Errorf("finish catalog command: %w", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return CommandLostLease, nil
+	}
+	return outcome, nil
 }
 
 // CommandBacklog reports catalog commands needing attention: dead ones, and
