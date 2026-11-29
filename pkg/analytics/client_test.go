@@ -207,8 +207,8 @@ func TestSend_preservesCallerTimestamp(t *testing.T) {
 
 func TestClient_Send_streamsIsolated(t *testing.T) {
 	var (
-		mu       sync.Mutex
-		perPath  = map[string]int{}
+		mu      sync.Mutex
+		perPath = map[string]int{}
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -241,4 +241,134 @@ func TestClient_Send_streamsIsolated(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	t.Errorf("per-stream routing failed: %+v", perPath)
+}
+
+// collector is an ingest server that records every event it receives.
+type collector struct {
+	mu       sync.Mutex
+	received []map[string]any
+	srv      *httptest.Server
+}
+
+func newCollector(t *testing.T) *collector {
+	t.Helper()
+	c := &collector{}
+	c.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var batch []map[string]any
+		_ = json.Unmarshal(body, &batch)
+		c.mu.Lock()
+		c.received = append(c.received, batch...)
+		c.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(c.srv.Close)
+	return c
+}
+
+func (c *collector) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.received)
+}
+
+// A full batch is shipped by the client's own flusher, so it arrives even
+// when the request context the event came from is already cancelled (the
+// old size-triggered flush ran on the request context and failed).
+func TestClient_FullBatchShipsAfterRequestContextIsCancelled(t *testing.T) {
+	col := newCollector(t)
+	c := New(Config{BaseURL: col.srv.URL, MaxBatchSize: 2, FlushInterval: time.Hour})
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.Send(reqCtx, "s", map[string]any{"i": 1})
+	c.Send(reqCtx, "s", map[string]any{"i": 2})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for col.count() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := col.count(); got != 2 {
+		t.Fatalf("delivered %d events, want 2", got)
+	}
+}
+
+// While the ingest endpoint hangs, Send stays non-blocking and each stream
+// buffers at most MaxBuffered events.
+func TestClient_SendNeverBlocksAndBufferIsBounded(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+
+	c := New(Config{BaseURL: srv.URL, MaxBatchSize: 5, MaxBuffered: 10, FlushInterval: time.Hour})
+	start := time.Now()
+	for i := range 1000 {
+		c.Send(context.Background(), "s", map[string]any{"i": i})
+	}
+	if el := time.Since(start); el > time.Second {
+		t.Fatalf("1000 Sends took %s against a hung server", el)
+	}
+	// The flusher holds at most one in-flight batch (taken out of the
+	// bucket), and the bucket at most MaxBuffered.
+	c.mu.Lock()
+	buffered := len(c.buckets["s"])
+	c.mu.Unlock()
+	if buffered > 10 {
+		t.Fatalf("buffered %d events, want <= 10", buffered)
+	}
+	if c.Dropped() < 1000-10-10 {
+		t.Fatalf("dropped %d events, want at least %d", c.Dropped(), 1000-20)
+	}
+
+	// Close honours its context: with the server still hung it returns
+	// once the shutdown deadline passes.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { _ = c.Close(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return after its context expired")
+	}
+}
+
+// Sends racing Close are safe (run with -race), and Sends after Close are
+// dropped rather than buffered forever.
+func TestClient_SendRacingClose(t *testing.T) {
+	col := newCollector(t)
+	c := New(Config{BaseURL: col.srv.URL, MaxBatchSize: 3, FlushInterval: 5 * time.Millisecond})
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 200 {
+				c.Send(context.Background(), "s", map[string]any{"g": g, "i": i})
+			}
+		}()
+	}
+	time.Sleep(5 * time.Millisecond)
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	wg.Wait()
+	before := col.count()
+	c.Send(context.Background(), "s", map[string]any{"late": true})
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	c.mu.Lock()
+	left := len(c.buckets["s"])
+	c.mu.Unlock()
+	if left != 0 || col.count() != before {
+		t.Fatalf("a Send after Close was kept: buffered=%d delivered %d→%d", left, before, col.count())
+	}
 }

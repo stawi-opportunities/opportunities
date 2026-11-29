@@ -29,7 +29,6 @@ import (
 	"time"
 
 	"github.com/pitabwire/frame/v3"
-	frameclient "github.com/pitabwire/frame/v3/client"
 	fconfig "github.com/pitabwire/frame/v3/config"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
@@ -154,14 +153,12 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	repo := repository.NewSourceRepository(pool.DB)
 	recipeRepo := repository.NewRecipeRepository(pool.DB)
 
-	// Frame-managed HTTP client (OTEL trace propagation + retry hooks).
-	// Both the connector retry path and the verifier's raw HEAD/GET probes
-	// share the same underlying client so admin verification feels
-	// consistent with the timeout budget.
-	verifyClient := frameclient.NewHTTPClient(ctx,
-		frameclient.WithHTTPTimeout(time.Duration(cfg.HTTPTimeoutSec)*time.Second),
-		frameclient.WithHTTPTraceRequests(),
-	)
+	// Source URLs are operator- or discovery-supplied, so every probe
+	// (reachability, robots.txt, sample extraction, recipe test crawls) goes
+	// through the crawler's public-address-only client: after DNS resolution
+	// it refuses loopback, private, link-local (cloud metadata) and CGNAT
+	// addresses, which also covers redirects and DNS rebinding.
+	verifyClient := newSourceVerifyClient(cfg.HTTPTimeoutSec)
 	connClient := httpx.NewClientFromDoer(verifyClient, cfg.UserAgent)
 	connReg := buildAdminConnectorRegistry(connClient)
 	verifier := sourceverify.NewVerifier(sourceverify.Config{
@@ -932,6 +929,12 @@ func requireAdmin(h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r)
 	}
+}
+
+// newSourceVerifyClient is the HTTP client for source verification: public
+// addresses only, with the configured request timeout.
+func newSourceVerifyClient(timeoutSec int) *http.Client {
+	return httpx.NewPublicClient(time.Duration(timeoutSec) * time.Second)
 }
 
 // containsRole returns true if want is in roles. Case-sensitive

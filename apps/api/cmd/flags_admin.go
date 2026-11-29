@@ -1,10 +1,10 @@
 // apps/api/cmd/flags_admin.go
 //
-// User-facing scam-flagging + operator triage. Wired alongside the
-// source-admin surface (registerSourcesAdmin) when the api opens its
-// own database connection. Public POST /opportunities/{slug}/flag
-// requires JWT-attached profile_id; admin /admin/flags/* require the
-// same Bearer-token check as the source-admin endpoints.
+// User-facing scam-flagging + operator triage. The public
+// POST /opportunities/{slug}/flag is always served, rate limited per
+// client IP, and requires a verified JWT; admin /admin/flags/* are wired
+// only with the source-admin surface (SOURCE_ADMIN_ENABLED) and require
+// the same Bearer-token check as the source-admin endpoints.
 //
 // Threshold rule: when an insert pushes the unresolved scam-flag count
 // for a slug to >= domain.FlagAutoActionThreshold, the API hides the
@@ -22,7 +22,6 @@ import (
 
 	"github.com/pitabwire/frame/v3"
 	fconfig "github.com/pitabwire/frame/v3/config"
-	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"gorm.io/gorm"
@@ -82,64 +81,66 @@ type flagsAdmin struct {
 	hider      opportunityHider
 }
 
-// registerFlagsAdmin wires the user-facing /opportunities/{slug}/flag
-// endpoint and every /admin/flags/* + /admin/opportunities/* admin
-// route. Mirrors registerSourcesAdmin's "open DB pool, build repo,
-// register handlers" structure so both surfaces share the same Frame
-// configuration and auth pattern.
-func registerFlagsAdmin(ctx context.Context, mux *http.ServeMux, jm JobsBackend) {
+// registerFlagsAdmin wires the user-facing POST /opportunities/{slug}/flag
+// endpoint on every api, and the /admin/flags/* + /admin/opportunities/*
+// triage routes only when adminEnabled (SOURCE_ADMIN_ENABLED). db is the
+// api's own datastore pool: flagging needs no second pool.
+//
+// The public route is rate limited per client IP (limiter, outermost so a
+// flood is turned away before token verification or a database read) and
+// requires a verified JWT. When the OIDC configuration cannot be loaded
+// the route still exists and answers 503, so a broken issuer is visible
+// instead of the report button silently 404ing.
+func registerFlagsAdmin(
+	ctx context.Context,
+	mux *http.ServeMux,
+	jm JobsBackend,
+	db func(context.Context, bool) *gorm.DB,
+	limiter *flagRateLimiter,
+	adminEnabled bool,
+) {
 	log := util.Log(ctx)
 
+	a := &flagsAdmin{
+		repo:       repository.NewFlagRepository(db),
+		sourceRepo: repository.NewSourceRepository(db),
+		jobs:       jm,
+		hider:      postgresOpportunityHider{db: db},
+	}
+
+	// A verified JWT is required. The edge gateway does not verify tokens,
+	// so the signature check must happen here.
+	var authenticator security.Authenticator
 	fc, err := oidcboot.Load[fconfig.ConfigurationDefault](ctx)
 	if err != nil {
-		log.WithError(err).Warn("flags admin: frame config or OIDC discovery load failed; flag endpoints disabled")
+		log.WithError(err).Error("flags: OIDC configuration load failed; POST /opportunities/{slug}/flag will return 503")
+	} else {
+		_, authSvc := frame.NewServiceWithContext(ctx, frame.WithConfig(&fc))
+		if secMgr := authSvc.SecurityManager(); secMgr != nil {
+			authenticator = secMgr.GetAuthenticator(ctx)
+		}
+		if authenticator == nil {
+			log.Error("flags: no OIDC authenticator configured; POST /opportunities/{slug}/flag will return 503")
+		}
+	}
+	mux.Handle("POST /opportunities/{slug}/flag",
+		limiter.middleware(userFlagRoute(authenticator, http.HandlerFunc(a.handleUserFlag))))
+	log.Info("flags: POST /opportunities/{slug}/flag registered")
+
+	if !adminEnabled {
 		return
 	}
-
-	// Build a Frame service so we get both the datastore manager AND
-	// (best-effort) the events manager. EventsManager will be nil
-	// unless Frame was started with a publisher registered — that's
-	// OK, the threshold path falls back to log-only auto-action.
-	_, svc := frame.NewServiceWithContext(ctx, frame.WithConfig(&fc), frame.WithDatastore())
-
-	pool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
-	if pool == nil {
-		log.Warn("flags admin: no datastore pool; flag endpoints disabled")
-		return
-	}
-	// opportunity_flags is created by the matching setup Job (migrate.Models);
-	// the API never migrates at runtime.
-
-	repo := repository.NewFlagRepository(pool.DB)
-	srcRepo := repository.NewSourceRepository(pool.DB)
-
-	a := &flagsAdmin{
-		repo:       repo,
-		sourceRepo: srcRepo,
-		jobs:       jm,
-		hider:      postgresOpportunityHider{db: pool.DB},
-	}
-
-	// Public endpoint — a verified JWT is required. The edge gateway does
-	// not verify tokens, so the signature check must happen here.
-	var authenticator security.Authenticator
-	if secMgr := svc.SecurityManager(); secMgr != nil {
-		authenticator = secMgr.GetAuthenticator(ctx)
-	}
-	if authenticator == nil {
-		log.Error("flags admin: no OIDC authenticator configured; POST /opportunities/{slug}/flag will return 503")
-	}
-	mux.Handle("POST /opportunities/{slug}/flag", userFlagRoute(authenticator, http.HandlerFunc(a.handleUserFlag)))
-
 	// Admin endpoints — Bearer token enforced via requireAdmin.
 	mux.HandleFunc("GET /admin/flags", requireAdmin(a.handleListUnresolved))
 	mux.HandleFunc("GET /admin/flags/{id}", requireAdmin(a.handleGetFlag))
 	mux.HandleFunc("POST /admin/flags/{id}/resolve", requireAdmin(a.handleResolve))
 	mux.HandleFunc("GET /admin/opportunities/{slug}/flags", requireAdmin(a.handleListForOpportunity))
 	mux.HandleFunc("GET /admin/opportunities/top-flagged", requireAdmin(a.handleTopFlagged))
-
-	log.Info("flags admin: endpoints registered (/opportunities/{slug}/flag + /admin/flags/*)")
+	log.Info("flags admin: /admin/flags/* registered")
 }
+
+// maxFlagSlugLen is the opportunity_flags.opportunity_slug column width.
+const maxFlagSlugLen = 255
 
 // userFlagRequest is the body shape for POST /opportunities/{slug}/flag.
 type userFlagRequest struct {
@@ -176,11 +177,17 @@ func (a *flagsAdmin) handleUserFlag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(slug) > maxFlagSlugLen {
+		writeError(w, http.StatusBadRequest, "invalid_slug", "slug is too long")
+		return
+	}
+
 	// Fast-path 409 — checked BEFORE looking up the canonical kind so
 	// duplicates don't pay for the search-index round-trip.
 	exists, err := a.repo.ExistsForUser(r.Context(), slug, profileID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "lookup_failed", err.Error())
+		util.Log(r.Context()).WithError(err).WithField("slug", slug).Error("flags: duplicate check failed")
+		writeError(w, http.StatusInternalServerError, "lookup_failed", "could not record the report")
 		return
 	}
 	if exists {
@@ -189,13 +196,21 @@ func (a *flagsAdmin) handleUserFlag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve the kind from the canonical row. Missing values are non-fatal;
-	// the flag is still useful for operator review.
+	// Only a listing the public can see can be reported: an unknown or
+	// hidden slug answers 404 (as the detail page does), so the table only
+	// ever holds flags against real listings. The row also gives the kind.
 	kind := ""
 	if a.jobs != nil {
-		if j, _ := a.jobs.GetBySlug(r.Context(), slug); j != nil {
-			kind = j.Kind
+		j, err := a.jobs.GetBySlug(r.Context(), slug)
+		if err != nil {
+			writeUpstreamError(r.Context(), w, "flag listing lookup", err)
+			return
 		}
+		if j == nil || j.Visibility == visibilityHidden {
+			writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
+			return
+		}
+		kind = j.Kind
 	}
 
 	flag := &domain.OpportunityFlag{
@@ -214,7 +229,8 @@ func (a *flagsAdmin) handleUserFlag(w http.ResponseWriter, r *http.Request) {
 				"this profile has already flagged this opportunity (race)")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "create_failed", err.Error())
+		util.Log(r.Context()).WithError(err).WithField("slug", slug).Error("flags: create failed")
+		writeError(w, http.StatusInternalServerError, "create_failed", "could not record the report")
 		return
 	}
 

@@ -152,18 +152,7 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		attrs := j.Attributes
-		if attrs != nil {
-			// Copy so we never mutate the cached map; strip paywalled keys.
-			cp := make(map[string]any, len(attrs))
-			for k, v := range attrs {
-				if k == "how_to_apply" {
-					continue
-				}
-				cp[k] = v
-			}
-			attrs = cp
-		}
+		attrs := publicAttributes(j.Attributes)
 		// Ensure description is sanitized HTML for consistent client rendering
 		// (new rows stored as HTML; legacy markdown/plain converted at read).
 		descHTML := publish.DescriptionHTML(j.Description)
@@ -181,6 +170,38 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			"attributes": attrs,
 		})
 	}
+}
+
+// privateAttributeKeys are attributes the public detail response never
+// carries. description and title are the raw stored copies: the
+// description copy can still hold paywalled how-to-apply text when the
+// listing has not been peeled yet, and both duplicate the cleaned
+// top-level fields. content_hash is internal dedupe state.
+var privateAttributeKeys = map[string]struct{}{
+	"description":  {},
+	"title":        {},
+	"content_hash": {},
+}
+
+// privateAttributePrefix covers how_to_apply (the paywalled application
+// body) and the how_to_apply_peel* bookkeeping (marker, lease, failure
+// counters) the worker keeps beside it.
+const privateAttributePrefix = "how_to_apply"
+
+// publicAttributes returns a copy of attrs without the private keys. It
+// copies so the caller's map is never mutated.
+func publicAttributes(attrs map[string]any) map[string]any {
+	if attrs == nil {
+		return nil
+	}
+	out := make(map[string]any, len(attrs))
+	for k, v := range attrs {
+		if _, private := privateAttributeKeys[k]; private || strings.HasPrefix(k, privateAttributePrefix) {
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // servePublicly answers for a listing the public may not see and reports

@@ -154,3 +154,49 @@ func TestRelated_ForAListingThatIsNotLive(t *testing.T) {
 		}
 	}
 }
+
+// The public detail response never carries the raw stored copies of the
+// description and title (the description copy can hold paywalled
+// how-to-apply text before a peel), the content hash, or any how_to_apply*
+// key. Descriptive attributes the job page renders stay.
+func TestJobDetail_AttributesCarryNothingPrivate(t *testing.T) {
+	ctx := context.Background()
+	jm, db := detailBackend(t, ctx)
+	_, err := db.ExecContext(ctx, `INSERT INTO opportunities
+		(canonical_id, slug, kind, title, description, how_to_apply, apply_url, status, posted_at, attributes)
+		VALUES ('c-paywall', 'paywall', 'job', 'Nurse', 'Care for patients.',
+		        'Email your CV to hr@example.test', 'https://x.test/paywall', 'active', now(),
+		        jsonb_build_object(
+		          'description', 'Care for patients. Email your CV to hr@example.test',
+		          'title', 'NURSE (URGENT)',
+		          'content_hash', 'abc123',
+		          'how_to_apply', 'Email your CV to hr@example.test',
+		          'how_to_apply_peel', 'stale',
+		          'how_to_apply_peel_lease_owner', 'worker-1',
+		          'employment_type', 'full_time',
+		          'seniority', 'mid',
+		          'logo_url', 'https://x.test/logo.png'))`)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/opportunities/paywall", nil)
+	req.SetPathValue("id", "paywall")
+	rec := httptest.NewRecorder()
+	jobByIDHandler(jm)(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	require.NotContains(t, rec.Body.String(), "hr@example.test", "no paywalled text anywhere in the body")
+	require.NotContains(t, rec.Body.String(), "abc123")
+	var body struct {
+		Description   string         `json:"description"`
+		HasHowToApply bool           `json:"has_how_to_apply"`
+		Attributes    map[string]any `json:"attributes"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.True(t, body.HasHowToApply)
+	require.Contains(t, body.Description, "Care for patients.")
+	require.Equal(t, map[string]any{
+		"employment_type": "full_time",
+		"seniority":       "mid",
+		"logo_url":        "https://x.test/logo.png",
+	}, body.Attributes)
+}

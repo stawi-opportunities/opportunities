@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -49,5 +50,38 @@ func TestOrderByClauseClosingSoon(t *testing.T) {
 	got = orderByClause("recent")
 	if !strings.Contains(got, "posted_at DESC") {
 		t.Fatalf("recent order = %q, want posted_at DESC", got)
+	}
+}
+
+func TestPublicAttributes(t *testing.T) {
+	in := map[string]any{
+		"description":                   "raw",
+		"title":                         "raw title",
+		"content_hash":                  "h",
+		"how_to_apply":                  "secret",
+		"how_to_apply_peel":             "pending",
+		"how_to_apply_peel_attempts":    2,
+		"how_to_apply_peel_lease_owner": "w",
+		"employment_type":               "full_time",
+		"categories":                    []any{"nursing"},
+		"field_of_study":                "medicine",
+	}
+	got := publicAttributes(in)
+	want := map[string]any{
+		"employment_type": "full_time",
+		"categories":      []any{"nursing"},
+		"field_of_study":  "medicine",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("publicAttributes = %v, want %v", got, want)
+	}
+	if len(in) != 10 {
+		t.Fatalf("input map was mutated: %v", in)
+	}
+	if publicAttributes(nil) != nil {
+		t.Fatal("nil in, nil out")
+	}
+	if got := publicAttributes(map[string]any{}); got == nil || len(got) != 0 {
+		t.Fatalf("empty in, empty out: %v", got)
 	}
 }

@@ -11,8 +11,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"time"
 
+	"github.com/pitabwire/frame/v3/workerpool"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/analytics"
@@ -35,7 +35,7 @@ func corsBeaconPreflight(w http.ResponseWriter, _ *http.Request) {
 // view counters (best-effort) and ships an analytics event to
 // OpenObserve. Returns 204 unconditionally — the beacon contract is
 // fire-and-forget.
-func viewBeaconHandler(an *analytics.Client, ct *counters.Counters) http.HandlerFunc {
+func viewBeaconHandler(an *analytics.Client, ct *beaconCounters) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		slug := req.PathValue("slug")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -46,14 +46,14 @@ func viewBeaconHandler(an *analytics.Client, ct *counters.Counters) http.Handler
 		if an != nil {
 			an.Send(req.Context(), "opportunities_views", buildBeaconEvent(req, slug, "server_view"))
 		}
-		incrCounterAsync(req.Context(), ct, "view", slug)
+		ct.incr(req.Context(), counterView, slug)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
 // applyBeaconHandler is POST /opportunities/{slug}/apply. Mirror of
 // viewBeaconHandler: counter + OpenObserve, both best-effort.
-func applyBeaconHandler(an *analytics.Client, ct *counters.Counters) http.HandlerFunc {
+func applyBeaconHandler(an *analytics.Client, ct *beaconCounters) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		slug := req.PathValue("slug")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -64,7 +64,7 @@ func applyBeaconHandler(an *analytics.Client, ct *counters.Counters) http.Handle
 		if an != nil {
 			an.Send(req.Context(), "opportunity_applies", buildBeaconEvent(req, slug, "server_apply"))
 		}
-		incrCounterAsync(req.Context(), ct, "apply", slug)
+		ct.incr(req.Context(), counterApply, slug)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -89,31 +89,60 @@ func buildBeaconEvent(req *http.Request, slug, eventName string) map[string]any 
 	return evt
 }
 
-// incrCounterAsync runs the Valkey INCR + EXPIRE pipeline on a fresh
-// context (the request context can be cancelled by the time the
-// caller has written its 204). Errors are logged at debug — the
-// OpenObserve write is the source of truth for analytics.
-func incrCounterAsync(reqCtx context.Context, ct *counters.Counters, kind, slug string) {
+// Counter kinds a beacon bumps.
+const (
+	counterView  = "view"
+	counterApply = "apply"
+)
+
+// beaconCounters bumps the Valkey view/apply counters off the request
+// path. Each increment is a job on Frame's bounded worker pool, run under
+// the service's lifetime context: a beacon returns 204 without waiting on
+// Valkey, a full pool drops the increment instead of piling up goroutines,
+// and shutdown cancels work still queued. The OpenObserve event is the
+// analytics source of truth, so a dropped increment only makes the live
+// counter lag.
+type beaconCounters struct {
+	ctx  context.Context
+	ct   *counters.Counters
+	work workerpool.Manager
+}
+
+// newBeaconCounters returns nil (every incr a no-op) when ct is nil.
+func newBeaconCounters(ctx context.Context, ct *counters.Counters, work workerpool.Manager) *beaconCounters {
 	if ct == nil {
+		return nil
+	}
+	return &beaconCounters{ctx: ctx, ct: ct, work: work}
+}
+
+// incr schedules one counter increment. reqCtx is only used for logging.
+func (b *beaconCounters) incr(reqCtx context.Context, kind, slug string) {
+	if b == nil {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
+	job := workerpool.NewJobWithBufferAndRetry(func(ctx context.Context, _ workerpool.JobResultPipe[struct{}]) error {
 		var err error
 		switch kind {
-		case "view":
-			err = ct.IncrView(ctx, slug)
-		case "apply":
-			err = ct.IncrApply(ctx, slug)
+		case counterView:
+			err = b.ct.IncrView(ctx, slug)
+		case counterApply:
+			err = b.ct.IncrApply(ctx, slug)
 		}
 		if err != nil {
-			util.Log(reqCtx).WithError(err).
+			util.Log(ctx).WithError(err).
 				WithField("slug", slug).
 				WithField("kind", kind).
 				Debug("counter incr failed")
 		}
-	}()
+		return nil
+	}, 1, 0)
+	if err := workerpool.SubmitJob(b.ctx, b.work, job); err != nil {
+		util.Log(reqCtx).WithError(err).
+			WithField("slug", slug).
+			WithField("kind", kind).
+			Debug("counter incr dropped")
+	}
 }
 
 // statsHandler is GET /opportunities/{slug}/stats. Returns the four
