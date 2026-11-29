@@ -11,6 +11,7 @@ import (
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"buf.build/gen/go/antinvestor/payment/connectrpc/go/v2/v1/paymentv1connect"
 	paymentv1 "buf.build/gen/go/antinvestor/payment/protocolbuffers/go/v1"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/rs/xid"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -184,7 +185,15 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 		}
 	}
 
+	// The payer's tenancy (from the verified JWT) scopes the session.
+	var tenantID, partitionID string
+	if claims := security.ClaimsFromContext(ctx); claims != nil {
+		tenantID, partitionID = claims.GetTenantID(), claims.GetPartitionID()
+	}
+
 	created, err := g.checkout.CreateSession(ctx, CreateHostedSessionRequest{
+		TenantID:    tenantID,
+		PartitionID: partitionID,
 		Name:        sessionName,
 		Description: sessionDesc,
 		Amount:      amount,
