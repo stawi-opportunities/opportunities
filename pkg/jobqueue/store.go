@@ -23,6 +23,9 @@ type Store struct {
 	// ingestLease is the worker's claim lease (WithIngestLease); it sizes the
 	// post-deactivation follow-up sweep.
 	ingestLease time.Duration
+	// reconcile is the source-reconciliation policy (WithReconcilePolicy);
+	// nil uses DefaultReconcilePolicy (dry-run).
+	reconcile *ReconcilePolicy
 }
 
 func New(db DBFunc) *Store { return &Store{db: db} }
@@ -188,7 +191,8 @@ func (s *Store) DeactivateSource(ctx context.Context, sourceID, reason string) e
 			return err
 		}
 		return tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
-			WHERE EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=? )
+			WHERE o.hidden = false
+			AND EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=? )
 			AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`, reason, sourceID).Error
 	})
 }
@@ -365,16 +369,30 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 // the product database, so only the dual-DB worker calls it (through the
 // reconcile_source catalog command); the crawler records the request with
 // RequestSourceReconcile.
-func (s *Store) ReconcileSource(ctx context.Context, sourceID string, crawlStartedAt time.Time) error {
-	return s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+//
+// Lineage last seen before staleBefore (the crawl start minus the grace
+// period) is deactivated with inactive_after = crawlStartedAt, so a later
+// observation re-activates it. Listings already hidden for another reason
+// (moderation) keep that reason.
+func (s *Store) ReconcileSource(ctx context.Context, sourceID string, crawlStartedAt, staleBefore time.Time) error {
+	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`UPDATE opportunity_sources SET active=false, inactive_after=?
-			WHERE source_id=? AND last_seen_at < ?`, crawlStartedAt, sourceID, crawlStartedAt).Error; err != nil {
-			return err
+			WHERE source_id=? AND active AND last_seen_at < ?`, crawlStartedAt, sourceID, staleBefore).Error; err != nil {
+			return fmt.Errorf("deactivate unseen lineage: %w", err)
 		}
-		return tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason='not observed in latest full crawl', updated_at=now()
-			WHERE EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=?)
-			AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`, sourceID).Error
+		if err := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
+			WHERE o.hidden = false
+			AND EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=?)
+			AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`,
+			reconcileHiddenReason, sourceID).Error; err != nil {
+			return fmt.Errorf("hide unobserved listings: %w", err)
+		}
+		return nil
 	})
+	if err != nil {
+		return fmt.Errorf("reconcile source %s: %w", sourceID, err)
+	}
+	return nil
 }
 
 func (s *Store) Retry(ctx context.Context, item Item, cause error, maxAttempts int) error {

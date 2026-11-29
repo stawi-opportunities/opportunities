@@ -27,7 +27,9 @@ func TestSearch_ExcludesListingsDeactivatedByReconcile(t *testing.T) {
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainer(t, ctx)}), &gorm.Config{})
 	require.NoError(t, err)
 	dbFn := func(context.Context, bool) *gorm.DB { return g }
-	store := jobqueue.New(dbFn)
+	store := jobqueue.New(dbFn).WithReconcilePolicy(jobqueue.ReconcilePolicy{
+		Mode: jobqueue.ReconcileEnforce, MaxFraction: 1, MaxRows: 100,
+	})
 
 	ingest := func(external, hardKey, canonical, title string, deadline *time.Time) {
 		t.Helper()
@@ -74,7 +76,9 @@ func TestSearch_ExcludesListingsDeactivatedByReconcile(t *testing.T) {
 	require.True(t, before["c-gone"], "visible until the reconciliation runs")
 	require.False(t, before["c-exp"], "an expired listing is never served")
 
-	require.NoError(t, store.RequestSourceReconcile(ctx, "s1", runStartedAt))
+	require.NoError(t, store.RequestSourceReconcile(ctx, jobqueue.ReconcileRequest{
+		SourceID: "s1", CrawlStartedAt: runStartedAt, JobsFound: 1, JobsEmitted: 1,
+	}))
 	cmd, err := store.ClaimCatalogCommand(ctx, "w", time.Minute)
 	require.NoError(t, err)
 	require.NotNil(t, cmd)

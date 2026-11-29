@@ -60,7 +60,7 @@ type CrawlRunStore interface {
 // SourceReconciler requests the post-crawl reconciliation of a source's
 // listings (satisfied by *jobqueue.Store).
 type SourceReconciler interface {
-	RequestSourceReconcile(ctx context.Context, sourceID string, crawlStartedAt time.Time) error
+	RequestSourceReconcile(ctx context.Context, req jobqueue.ReconcileRequest) error
 }
 
 // CrawlRequestDeps bundles the handler's collaborators so construction
@@ -197,6 +197,29 @@ func NewCrawlRequestHandler(deps CrawlRequestDeps) *CrawlRequestHandler {
 		deps.Owner = "crawler-" + xid.New().String()
 	}
 	return &CrawlRequestHandler{deps: deps}
+}
+
+// requestReconcile asks the worker to deactivate the listings a complete
+// pass did not observe. Skipped for frontier sources (their runs only
+// discover URLs: listings are fetched later and known URLs are not
+// re-fetched) and for a pass that observed nothing (an empty, blocked or
+// challenge-page crawl proves nothing about the board).
+func (h *CrawlRequestHandler) requestReconcile(ctx context.Context, src *domain.Source, run *domain.CrawlRun, found, emitted int) {
+	if h.deps.Reconciler == nil || (src.FrontierEnabled && h.deps.Frontier != nil) {
+		return
+	}
+	log := util.Log(ctx).WithField("source_id", src.ID).WithField("run_id", run.ID)
+	if found <= 0 || emitted <= 0 {
+		log.WithField("jobs_found", found).WithField("jobs_emitted", emitted).
+			Warn("crawl.request: complete pass observed no listings; not reconciling")
+		return
+	}
+	err := h.deps.Reconciler.RequestSourceReconcile(ctx, jobqueue.ReconcileRequest{
+		SourceID: src.ID, RunID: run.ID, CrawlStartedAt: run.StartedAt, JobsFound: found, JobsEmitted: emitted,
+	})
+	if err != nil {
+		log.WithError(err).Warn("crawl.request: source reconciliation request failed")
+	}
 }
 
 // sliceLeaseToken is the run lease owner for one slice: the process owner
@@ -674,7 +697,8 @@ pages:
 			}
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
-			if complete, reason := connectors.Completeness(iter); !complete {
+			complete, reason := connectors.Completeness(iter)
+			if !complete {
 				// The run reached its end without observing the whole
 				// board (a page cap, a skipped page, tenant or detail, or
 				// a connector that cannot tell).
@@ -683,13 +707,8 @@ pages:
 			}
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
-			} else if h.deps.Reconciler != nil && (!src.FrontierEnabled || h.deps.Frontier == nil) {
-				// A frontier source's run only discovered URLs: its listings
-				// are fetched later and known URLs are not re-fetched, so
-				// "not seen by this run" says nothing about them.
-				if e := h.deps.Reconciler.RequestSourceReconcile(ctx, src.ID, run.StartedAt); e != nil {
-					log.WithError(e).Warn("crawl.request: source reconciliation request failed")
-				}
+			} else if complete {
+				h.requestReconcile(ctx, src, run, run.JobsFound+jobsFound, run.JobsEmitted+jobsEmitted)
 			}
 		}
 	}
