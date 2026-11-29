@@ -9,6 +9,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
@@ -151,32 +152,11 @@ func planValue(c *domain.CandidateProfile) *string {
 	return &p
 }
 
-// statusFromCandidate flattens the candidate's SubscriptionTier (which
-// also encodes the trial vs. paid distinction) into the dashboard enum.
-//
-// Entitled (product access): paid, trial, past_due (dunning grace), and
-// legacy rows that stored "active" instead of "paid". Soft-cancel keeps
-// subscription=paid until period end, so cancel_at_period_end still maps
-// to "active" here.
+// statusFromCandidate is billing.DashboardStatus for a candidate row (nil:
+// "none").
 func statusFromCandidate(c *domain.CandidateProfile) string {
 	if c == nil {
 		return "none"
 	}
-	switch strings.ToLower(strings.TrimSpace(string(c.Subscription))) {
-	case string(domain.SubscriptionPaid), string(domain.SubscriptionTrial), "active":
-		return "active"
-	case string(domain.SubscriptionPastDue):
-		// Still entitled during dunning — dashboard shows update-payment UX.
-		return "past_due"
-	case string(domain.SubscriptionCancelled), "canceled":
-		// Hard-cancelled (period already ended). Soft-cancel keeps tier=paid.
-		return "cancelled"
-	default:
-		// Recovery: non-empty subscription_id after a webhook race still
-		// means billing activated them — never send them back to paywall.
-		if strings.TrimSpace(c.SubscriptionID) != "" {
-			return "active"
-		}
-		return "none"
-	}
+	return billing.DashboardStatus(string(c.Subscription), c.SubscriptionID)
 }

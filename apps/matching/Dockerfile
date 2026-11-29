@@ -18,6 +18,9 @@ RUN go mod download
 
 COPY ./apps/matching ./apps/matching
 COPY ./pkg ./pkg
+# pkg/freetier embeds the free-tier limits the UI renders (one shared file).
+COPY ./ui/freetier.go ./ui/freetier.go
+COPY ./ui/data/free_tier.json ./ui/data/free_tier.json
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath \

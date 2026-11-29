@@ -9,6 +9,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
@@ -22,6 +23,8 @@ type OpportunityFeedStore interface {
 
 type OpportunitiesDeps struct {
 	Store OpportunityFeedStore
+	// FreeTier limits what an unpaid candidate sees (nil: no limit).
+	FreeTier *freetier.Gate
 }
 
 type feedItemDTO struct {
@@ -29,7 +32,7 @@ type feedItemDTO struct {
 	// Clients use it for dismiss; omit when empty.
 	MatchID       string                 `json:"match_id,omitempty"`
 	OpportunityID string                 `json:"opportunity_id"`
-	ApplyURL      string                 `json:"apply_url"`
+	ApplyURL      string                 `json:"apply_url,omitempty"`
 	Score         float64                `json:"score,omitempty"`
 	Starred       bool                   `json:"starred"`
 	Application   *applicationSummaryDTO `json:"application,omitempty"`
@@ -61,6 +64,9 @@ type applicationSummaryDTO struct {
 type feedPageDTO struct {
 	Items      []feedItemDTO `json:"items"`
 	NextCursor string        `json:"next_cursor,omitempty"`
+	// LockedCount is set for an unpaid candidate on the matches and all
+	// feeds: how many further matches exist, never which.
+	LockedCount *int `json:"locked_count,omitempty"`
 }
 
 // OpportunitiesHandler serves GET /me/opportunities — the dashboard's
@@ -105,6 +111,13 @@ func OpportunitiesHandler(deps OpportunitiesDeps) http.HandlerFunc {
 			}
 		}
 
+		view, err := deps.FreeTier.View(ctx, candidateID, candidateID)
+		if err != nil {
+			log.WithError(err).WithField("candidate_id", candidateID).Error("me/opportunities: free tier lookup failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "tier_lookup_failed", "could not load your plan")
+			return
+		}
+
 		page, err := deps.Store.ListOpportunitiesForCandidate(ctx, matching.ListOpportunitiesParams{
 			CandidateID: candidateID,
 			Filter:      filter,
@@ -124,6 +137,9 @@ func OpportunitiesHandler(deps OpportunitiesDeps) http.HandlerFunc {
 			NextCursor: page.NextCursor,
 		}
 		for _, it := range page.Items {
+			if !freeFeedKeep(&it, view, filter) {
+				continue
+			}
 			dto := feedItemDTO{
 				MatchID:       it.MatchID,
 				OpportunityID: it.OpportunityID,
@@ -154,12 +170,48 @@ func OpportunitiesHandler(deps OpportunitiesDeps) http.HandlerFunc {
 					Method:      it.Application.Method,
 				}
 			}
+			if !view.ShowFitScore() {
+				dto.Score = 0
+			}
+			if !view.ShowDirectApply() {
+				dto.ApplyURL = ""
+			}
 			out.Items = append(out.Items, dto)
+		}
+		if !view.Paid && (filter == matching.FilterMatches || filter == matching.FilterAll) {
+			locked := view.LockedCount
+			out.LockedCount = &locked
+			if filter == matching.FilterMatches {
+				// Every unlocked match ranks on the first page; later pages
+				// would hold only locked ones.
+				out.NextCursor = ""
+			}
 		}
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 	}
+}
+
+// freeFeedKeep applies the free shortlist to one feed row. On the matches
+// feed only unlocked matches stay. Elsewhere a row that is there only for a
+// locked match is dropped, and a saved or applied row stays but loses its
+// link to a locked match.
+func freeFeedKeep(it *matching.OpportunityFeedItem, view freetier.View, filter matching.FeedFilter) bool {
+	if view.Allows(it.OpportunityID) {
+		return true
+	}
+	if filter == matching.FilterMatches {
+		return false
+	}
+	if it.MatchID == "" {
+		return true
+	}
+	if !it.Starred && it.Application == nil {
+		return false
+	}
+	it.MatchID = ""
+	return true
 }
 
 func parseFilter(s string) matching.FeedFilter {

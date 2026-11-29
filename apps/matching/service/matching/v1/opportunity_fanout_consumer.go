@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
-	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
@@ -36,6 +36,9 @@ type OpportunityFanOutConsumerDeps struct {
 	Templates notify.Templates
 	// PublicSiteURL for dashboard links in template variables.
 	PublicSiteURL string
+	// Alerts delivers the match alert (delayed for unpaid candidates). Nil:
+	// an immediate alert through NotificationCli.
+	Alerts *alerts.Dispatcher
 	// DefaultMinScore floors when index min_score is unset (unused in FanOut —
 	// candidates carry MinScore on the KNN hit). Kept for symmetry/logging.
 	DefaultMinScore float64
@@ -174,28 +177,20 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 				Warn("opportunity_fanout: notification client nil — match alert not sent")
 			continue
 		}
-		profileID := notify.ProfileID(ctx, c.deps.DB, m.CandidateID)
-		_ = notify.Send(ctx, c.deps.NotificationCli, notify.Message{
-			Template:  c.deps.Templates.Ready(),
-			ProfileID: profileID,
-			Variables: map[string]any{
-				"candidate_id":   m.CandidateID,
-				"match_batch_id": res.RunID,
-				"count":          float64(1),
-				"dashboard_url":  site + "/dashboard/#matches",
-				"matches": []any{
-					map[string]any{
-						"canonical_id": row.CanonicalID,
-						"title":        row.Title,
-						"company":      row.Company,
-						"apply_url":    row.ApplyURL,
-						"score":        row.Score,
-					},
-				},
-			},
-			Priority:    notificationv1.PRIORITY_HIGH,
-			PrioritySet: true,
-		})
+		alerter := c.deps.Alerts
+		if alerter == nil {
+			db := c.deps.DB
+			alerter = &alerts.Dispatcher{
+				Notify: c.deps.NotificationCli, Templates: c.deps.Templates, SiteURL: site,
+				ProfileID: func(ctx context.Context, cand string) string { return notify.ProfileID(ctx, db, cand) },
+			}
+		}
+		if err := alerter.Send(ctx, alerts.Alert{CandidateID: m.CandidateID, BatchID: res.RunID, Matches: []alerts.Match{{
+			CanonicalID: row.CanonicalID, Title: row.Title, Company: row.Company, ApplyURL: row.ApplyURL, Score: row.Score,
+		}}}); err != nil {
+			util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).
+				Warn("opportunity_fanout: match alert failed")
+		}
 	}
 }
 

@@ -1,0 +1,9 @@
+{
+  "_comment": "What a signed-in user who has not paid gets. Read by Hugo (hugo.Data.free_tier: pricing and FAQ copy) and the app (ui/design/brand.ts: dashboard shortlist, alerts, saved jobs). The UI only presents these limits; the matching API must enforce them server-side too.",
+  "visibleMatches": 3,
+  "lockedPreview": 6,
+  "alertDelayHours": 48,
+  "savedJobsLimit": 10,
+  "directApply": false,
+  "fitScore": false
+}

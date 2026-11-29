@@ -3,12 +3,14 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -17,12 +19,17 @@ import (
 // tests pass an in-memory fake.
 type StarUnstarStore interface {
 	Star(ctx context.Context, candidateID, opportunityID string) error
+	// StarCapped saves the pair unless the candidate already holds limit
+	// saved jobs; it reports whether the pair is saved.
+	StarCapped(ctx context.Context, candidateID, opportunityID string, limit int) (bool, error)
 	Unstar(ctx context.Context, candidateID, opportunityID string) error
 }
 
 // SavedJobsDeps bundles the inputs the handler needs.
 type SavedJobsDeps struct {
 	Store StarUnstarStore
+	// FreeTier caps an unpaid candidate's saved jobs (nil: no cap).
+	FreeTier *freetier.Gate
 }
 
 // SavedJobsHandler dispatches POST (star) and DELETE (unstar) on the
@@ -72,10 +79,27 @@ func savedJobsStar(deps SavedJobsDeps, w http.ResponseWriter, r *http.Request) {
 		httpmw.ProblemJSON(w, http.StatusBadRequest, "opportunity_id_required", "opportunity_id is required")
 		return
 	}
-	if err := deps.Store.Star(ctx, candidateID, oppID); err != nil {
+	paid, err := deps.FreeTier.Paid(ctx, candidateID)
+	if err != nil {
+		log.WithError(err).WithField("candidate_id", candidateID).Error("me/saved-jobs: free tier lookup failed")
+		httpmw.ProblemJSON(w, http.StatusBadGateway, "tier_lookup_failed", "could not load your plan")
+		return
+	}
+	saved := true
+	if paid {
+		err = deps.Store.Star(ctx, candidateID, oppID)
+	} else {
+		saved, err = deps.Store.StarCapped(ctx, candidateID, oppID, deps.FreeTier.Limits.SavedJobsLimit)
+	}
+	if err != nil {
 		log.WithError(err).WithField("candidate_id", candidateID).WithField("opportunity_id", oppID).
 			Error("me/saved-jobs: star failed")
 		httpmw.ProblemJSON(w, http.StatusBadGateway, "star_failed", "could not save opportunity")
+		return
+	}
+	if !saved {
+		httpmw.ProblemJSON(w, http.StatusPaymentRequired, "saved_jobs_limit",
+			fmt.Sprintf("the free plan saves up to %d jobs; remove one or upgrade to save more", deps.FreeTier.Limits.SavedJobsLimit))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

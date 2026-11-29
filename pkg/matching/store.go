@@ -86,7 +86,7 @@ SELECT match_id, candidate_id, opportunity_id,
        COALESCE((SELECT o.apply_url FROM opportunities o WHERE o.canonical_id=candidate_matches.opportunity_id), ''), status,
        score, rerank_score, reranker_used,
        viewed_at, applied_at, dismissed_at,
-       last_event_id, metadata, created_at, updated_at
+       COALESCE(last_event_id, ''), metadata, created_at, updated_at
 FROM candidate_matches
 WHERE candidate_id = $1 AND opportunity_id = $2
 `
@@ -262,7 +262,7 @@ SELECT match_id, candidate_id, opportunity_id,
        COALESCE((SELECT o.apply_url FROM opportunities o WHERE o.canonical_id=candidate_matches.opportunity_id), ''), status,
        score, rerank_score, reranker_used,
        viewed_at, applied_at, dismissed_at,
-       last_event_id, metadata, created_at, updated_at
+       COALESCE(last_event_id, ''), metadata, created_at, updated_at
 FROM candidate_matches
 WHERE ` + where + `
 ORDER BY score DESC, created_at DESC, match_id ASC

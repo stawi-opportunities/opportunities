@@ -18,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
@@ -55,6 +56,9 @@ type Deps struct {
 	// Placement rebuilds persona + embedding when the match index has no vector
 	// (CV upload may have completed structure but embed lagged/failed).
 	Placement *placement.Service
+	// FreeTier limits what an unpaid candidate sees of their matches (nil:
+	// no limit).
+	FreeTier *freetier.Gate
 
 	Now   func() time.Time
 	NewID func() string
@@ -121,9 +125,9 @@ func meHandler(d *Deps) http.HandlerFunc {
 type matchResp struct {
 	MatchID       string         `json:"match_id"`
 	OpportunityID string         `json:"opportunity_id"`
-	ApplyURL      string         `json:"apply_url"`
+	ApplyURL      string         `json:"apply_url,omitempty"`
 	Status        string         `json:"status"`
-	Score         float64        `json:"score"`
+	Score         *float64       `json:"score,omitempty"`
 	RerankScore   *float64       `json:"rerank_score,omitempty"`
 	ViewedAt      *time.Time     `json:"viewed_at,omitempty"`
 	DismissedAt   *time.Time     `json:"dismissed_at,omitempty"`
@@ -132,18 +136,57 @@ type matchResp struct {
 	CreatedAt     time.Time      `json:"created_at"`
 }
 
-func toMatchResp(m matching.Match) matchResp {
-	return matchResp{
-		MatchID: m.MatchID, OpportunityID: m.OpportunityID, ApplyURL: m.ApplyURL,
-		Status: string(m.Status), Score: m.Score, RerankScore: m.RerankScore,
+// toMatchResp renders a match the view may see: without the fit score or
+// the apply URL when the free tier withholds them.
+func toMatchResp(m matching.Match, view freetier.View) matchResp {
+	out := matchResp{
+		MatchID: m.MatchID, OpportunityID: m.OpportunityID,
+		Status:   string(m.Status),
 		ViewedAt: m.ViewedAt, DismissedAt: m.DismissedAt, AppliedAt: m.AppliedAt,
 		Metadata: m.Metadata, CreatedAt: m.CreatedAt,
 	}
+	if view.ShowFitScore() {
+		score := m.Score
+		out.Score, out.RerankScore = &score, m.RerankScore
+	}
+	if view.ShowDirectApply() {
+		out.ApplyURL = m.ApplyURL
+	}
+	return out
+}
+
+// matchView resolves what the authenticated candidate may see; on failure it
+// writes the problem and returns false.
+func matchView(w http.ResponseWriter, r *http.Request, d *Deps, cand string) (freetier.View, bool) {
+	view, err := d.FreeTier.View(r.Context(), cand, cand)
+	if err != nil {
+		util.Log(r.Context()).WithError(err).WithField("candidate_id", cand).Error("me/matches: free tier lookup failed")
+		httpmw.ProblemJSON(w, http.StatusBadGateway, "tier_lookup_failed", "could not load your plan")
+		return freetier.View{}, false
+	}
+	return view, true
+}
+
+// loadVisibleMatch is loadOwnedMatch limited to the matches the view may
+// see: a locked match answers like a missing one.
+func loadVisibleMatch(ctx context.Context, d *Deps, view freetier.View, candidateID, matchID string) (*matching.Match, error) {
+	m, err := loadOwnedMatch(ctx, d, candidateID, matchID)
+	if err != nil {
+		return nil, err
+	}
+	if !view.Allows(m.OpportunityID) {
+		return nil, matching.ErrNotFound
+	}
+	return m, nil
 }
 
 func listMatches(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cand := httpmw.CandidateFromContext(r.Context())
+		view, ok := matchView(w, r, d, cand)
+		if !ok {
+			return
+		}
 		statuses := parseStatuses(r.URL.Query().Get("status"))
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		page, err := d.Matches.ListByCandidate(r.Context(), matching.ListByCandidateParams{
@@ -158,12 +201,16 @@ func listMatches(d *Deps) http.HandlerFunc {
 		}
 		items := make([]matchResp, 0, len(page.Items))
 		for _, m := range page.Items {
-			items = append(items, toMatchResp(m))
+			if view.Allows(m.OpportunityID) {
+				items = append(items, toMatchResp(m, view))
+			}
+		}
+		body := map[string]any{"items": items, "next_cursor": page.NextCursor, "has_more": page.HasMore}
+		if !view.Paid {
+			body["locked_count"] = view.LockedCount
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"items": items, "next_cursor": page.NextCursor, "has_more": page.HasMore,
-		})
+		_ = json.NewEncoder(w).Encode(body)
 	}
 }
 
@@ -186,14 +233,18 @@ func parseStatuses(raw string) []matching.MatchStatus {
 func getMatch(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cand := httpmw.CandidateFromContext(r.Context())
+		view, ok := matchView(w, r, d, cand)
+		if !ok {
+			return
+		}
 		id := r.PathValue("match_id")
-		m, err := loadOwnedMatch(r.Context(), d, cand, id)
+		m, err := loadVisibleMatch(r.Context(), d, view, cand, id)
 		if err != nil {
 			ProblemFromError(w, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(toMatchResp(*m))
+		_ = json.NewEncoder(w).Encode(toMatchResp(*m, view))
 	}
 }
 
@@ -263,8 +314,12 @@ func DismissMatchHandler(d *Deps) http.HandlerFunc {
 func dismissMatch(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cand := httpmw.CandidateFromContext(r.Context())
+		view, ok := matchView(w, r, d, cand)
+		if !ok {
+			return
+		}
 		id := r.PathValue("match_id")
-		m, err := loadOwnedMatch(r.Context(), d, cand, id)
+		m, err := loadVisibleMatch(r.Context(), d, view, cand, id)
 		if err != nil {
 			ProblemFromError(w, err)
 			return
@@ -272,7 +327,7 @@ func dismissMatch(d *Deps) http.HandlerFunc {
 		// Idempotent: if already dismissed, return the row unchanged.
 		if m.Status == matching.StatusDismissed {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(toMatchResp(*m))
+			_ = json.NewEncoder(w).Encode(toMatchResp(*m, view))
 			return
 		}
 		_, err = d.DB.ExecContext(r.Context(),
@@ -295,9 +350,13 @@ func dismissMatch(d *Deps) http.HandlerFunc {
 			Data:          map[string]any{"match_id": id, "source": "user"},
 		})
 		// Re-read so the response reflects the new state.
-		m2, _ := loadOwnedMatch(r.Context(), d, cand, id)
+		m2, err := loadOwnedMatch(r.Context(), d, cand, id)
+		if err != nil {
+			ProblemFromError(w, err)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(toMatchResp(*m2))
+		_ = json.NewEncoder(w).Encode(toMatchResp(*m2, view))
 	}
 }
 
@@ -306,8 +365,12 @@ func dismissMatch(d *Deps) http.HandlerFunc {
 func viewMatch(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cand := httpmw.CandidateFromContext(r.Context())
+		view, ok := matchView(w, r, d, cand)
+		if !ok {
+			return
+		}
 		id := r.PathValue("match_id")
-		m, err := loadOwnedMatch(r.Context(), d, cand, id)
+		m, err := loadVisibleMatch(r.Context(), d, view, cand, id)
 		if err != nil {
 			ProblemFromError(w, err)
 			return
