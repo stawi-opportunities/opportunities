@@ -1,11 +1,28 @@
+{{/* Pre-hydration header. Must match ui/app/src/components/Nav.tsx (signed-out
+     state) so the island swaps in without moving anything. The phone menu
+     button only works once React mounts; without JS the links are still in
+     the footer. */}}
+{{ $path := .RelPermalink }}
 <div id="mount-nav">
   <header class="sticky top-0 z-40 border-b border-muted bg-nav-bg/95 backdrop-blur-xl">
     <div class="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-      <a href="/" class="flex-shrink-0" aria-label="Stawi">
-        <img src="/images/logo.svg" alt="Stawi" height="32" class="h-8 w-auto"/>
-      </a>
-      {{/* StawiAuth (React) replaces this skeleton with Sign in / avatar */}}
-      <div class="min-w-[5rem]" aria-hidden="true"></div>
+      <div class="flex min-w-0 items-center gap-6">
+        <a href="/" class="flex-shrink-0" aria-label="Stawi home">
+          <img src="/images/logo.svg" alt="Stawi" width="80" height="32" class="h-8 w-auto"/>
+        </a>
+        <nav aria-label="Main" class="hidden md:block">
+          <ul class="flex items-center gap-1">
+            {{ range slice (dict "href" "/jobs/" "label" "Jobs") (dict "href" "/search/" "label" "Search") (dict "href" "/pricing/" "label" "Pricing") (dict "href" "/faq/" "label" "FAQ") }}
+            <li><a href="{{ .href }}"{{ if hasPrefix $path .href }} aria-current="page"{{ end }} class="rounded-md px-3 py-2 text-sm font-medium text-secondary hover:bg-surface-hover hover:text-main aria-[current=page]:text-main">{{ .label }}</a></li>
+            {{ end }}
+          </ul>
+        </nav>
+      </div>
+      <div class="flex items-center gap-2">
+        {{/* StawiAuth (React) replaces this placeholder with Sign in / avatar */}}
+        <div class="min-h-9 min-w-[5rem]" aria-hidden="true"></div>
+        <span class="inline-flex h-11 w-11 md:hidden" aria-hidden="true"></span>
+      </div>
     </div>
   </header>
 </div>

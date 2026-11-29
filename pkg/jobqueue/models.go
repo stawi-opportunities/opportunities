@@ -71,9 +71,10 @@ type OpportunityRecord struct {
 	// Embedding is the pgvector column the worker writes and matching reads
 	// with raw SQL; gorm only creates it (no read or write permission).
 	Embedding *string `gorm:"type:vector(1024);->:false;<-:false;index:opportunities_embedding_hnsw,type:hnsw,expression:embedding vector_cosine_ops,where:embedding IS NOT NULL AND hidden=false AND status='active'"`
-	// SearchTSV is the generated full-text column the jobs API searches;
-	// gorm only creates it.
-	SearchTSV    *string `gorm:"column:search_tsv;type:tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(issuing_entity, '') || ' ' || coalesce(city, '') || ' ' || coalesce(region, '') || ' ' || coalesce(country, '') || ' ' || coalesce(employment_type, '') || ' ' || coalesce(seniority, '') || ' ' || coalesce(slug, ''))) STORED;->:false;<-:false"`
+	// SearchTSV is the generated full-text column the jobs API searches
+	// (search_tsv @@ websearch_to_tsquery), served by a GIN index; gorm only
+	// creates it.
+	SearchTSV    *string `gorm:"column:search_tsv;index:opportunities_search_tsv_gin,type:gin;type:tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(issuing_entity, '') || ' ' || coalesce(city, '') || ' ' || coalesce(region, '') || ' ' || coalesce(country, '') || ' ' || coalesce(employment_type, '') || ' ' || coalesce(seniority, '') || ' ' || coalesce(slug, ''))) STORED;->:false;<-:false"`
 	QualityScore *float64
 	Hidden       bool                      `gorm:"not null;default:false;index"`
 	HiddenReason *string                   `gorm:"type:text"`

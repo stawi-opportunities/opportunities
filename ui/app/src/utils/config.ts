@@ -23,6 +23,21 @@ export interface SiteConfig {
   posthogApiKey: string;
   /** PostHog ingest host. Defaults to us.i.posthog.com when blank. */
   posthogHost: string;
+
+  /**
+   * Free tier: may a signed-in user without a paid subscription use the
+   * dashboard (capped free shortlist, saved jobs, CV, settings)? The FAQ
+   * promises a free shortlist, so this defaults to true. OWNER DECISION
+   * PENDING; flip with HUGO_PARAMS_freeTierDashboard=false at build time
+   * to restore the hard paywall (unpaid users are sent to /onboarding/).
+   */
+  freeTierDashboard: boolean;
+
+  /**
+   * Free tier: how many matches an unpaid user sees in full; the rest are
+   * shown as locked with an upgrade prompt. HUGO_PARAMS_freeShortlistSize.
+   */
+  freeShortlistSize: number;
 }
 
 const DEFAULTS: SiteConfig = {
@@ -48,6 +63,8 @@ const DEFAULTS: SiteConfig = {
   // Cloud US in the runtime module when blank.
   posthogApiKey: '',
   posthogHost: '',
+  freeTierDashboard: true,
+  freeShortlistSize: 3,
 };
 
 let cached: SiteConfig | null = null;
@@ -64,11 +81,32 @@ function loadFromMeta(): SiteConfig {
   const el = document.querySelector<HTMLMetaElement>('meta[name="site-params"]');
   if (!el) return DEFAULTS;
   try {
-    const parsed = JSON.parse(el.content) as Partial<SiteConfig>;
-    return { ...DEFAULTS, ...stripEmpty(parsed) };
+    const parsed = JSON.parse(el.content) as Partial<Record<keyof SiteConfig, unknown>>;
+    const merged = { ...DEFAULTS, ...stripEmpty(parsed) } as SiteConfig;
+    merged.freeTierDashboard = parseFlag(parsed.freeTierDashboard, DEFAULTS.freeTierDashboard);
+    merged.freeShortlistSize = parseCount(parsed.freeShortlistSize, DEFAULTS.freeShortlistSize);
+    return merged;
   } catch {
     return DEFAULTS;
   }
+}
+
+/** Hugo params arrive as booleans, or as strings when set via HUGO_PARAMS_*. */
+export function parseFlag(value: unknown, fallback: boolean): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const v = value.trim().toLowerCase();
+    if (v === 'true' || v === '1' || v === 'yes') return true;
+    if (v === 'false' || v === '0' || v === 'no') return false;
+  }
+  return fallback;
+}
+
+/** Non-negative integer from a Hugo param (number, or string via HUGO_PARAMS_*). */
+export function parseCount(value: unknown, fallback: number): number {
+  const n =
+    typeof value === 'number' ? value : typeof value === 'string' ? Number(value.trim()) : NaN;
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
 }
 
 function stripEmpty<T extends object>(obj: T): Partial<T> {

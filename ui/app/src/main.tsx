@@ -35,6 +35,7 @@ const islands: Island[] = [
   { id: 'mount-dashboard', component: () => import('@/pages/Dashboard') },
   { id: 'mount-onboarding', component: () => import('@/pages/Onboarding') },
   { id: 'mount-auth-callback', component: () => import('@/components/AuthCallback') },
+  { id: 'mount-login', component: () => import('@/components/LoginRedirect') },
   { id: 'mount-footer', component: () => import('@/components/Footer') },
   { id: 'mount-get-started-cta', component: () => import('@/components/GetStartedCta') },
   { id: 'mount-scroll-top', component: () => import('@/components/common/ScrollToTop') },

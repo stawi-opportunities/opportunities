@@ -29,6 +29,7 @@ import { OpportunitySideChat } from '@/components/OpportunitySideChat';
 import { RelatedOpportunities } from '@/components/RelatedOpportunities';
 import { JobFitPanel } from '@/components/JobFitPanel';
 import { useAuth } from '@/providers/AuthProvider';
+import { listHref, routeForPrefix } from '@/utils/opportunityHref';
 
 const JobBody = lazy(() => import('@/components/bodies/JobBody'));
 const ScholarshipBody = lazy(() => import('@/components/bodies/ScholarshipBody'));
@@ -174,15 +175,17 @@ export default function OpportunityDetail() {
           <header className="mt-4 flex items-start gap-4">
             <IssuingEntityAvatar snap={snap} />
             <div className="min-w-0 flex-1">
-              <h1 className="text-2xl font-bold text-main sm:text-3xl">
-                {snap.title}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h1 className="break-words text-2xl font-bold text-main [overflow-wrap:anywhere] sm:text-3xl">
+                  {snap.title}
+                </h1>
                 {snap.kind && getTypeMeta(snap.kind) && (
-                  <span className="ml-3 inline-flex items-center gap-1.5 rounded-full bg-surface-muted px-3 py-1 text-xs font-medium text-secondary align-middle">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-muted px-3 py-1 text-xs font-medium text-secondary">
                     <Icon name={getTypeMeta(snap.kind)!.iconName} size={12} />
                     {t(getTypeMeta(snap.kind)!.labelKey)}
                   </span>
                 )}
-              </h1>
+              </div>
               <p className="mt-1 text-sm text-main">
                 <span className="font-medium">{snap.issuing_entity}</span>
               </p>
@@ -202,6 +205,7 @@ export default function OpportunityDetail() {
                   kind={snap.kind}
                   attributes={snap.attributes}
                   variant="full"
+                  showNoDeadline
                   className="text-sm"
                 />
               </div>
@@ -393,9 +397,13 @@ function Breadcrumbs({
         {t('common.home')}
       </a>
       <span className="mx-1.5">/</span>
-      <a href={`/${prefix}/`} className="capitalize hover:text-main">
-        {prefix}
-      </a>
+      {routeForPrefix(prefix) ? (
+        <a href={`/${prefix}/`} className="hover:text-main">
+          {routeForPrefix(prefix)!.plural}
+        </a>
+      ) : (
+        <span className="capitalize">{prefix}</span>
+      )}
       {category && (
         <>
           <span className="mx-1.5">/</span>
@@ -572,7 +580,7 @@ function NotFound({
   t: (k: StringKey, fallback?: string) => string;
 }) {
   const label = kind ?? 'opportunity';
-  const browseHref = kind ? `/${pluralForKind(kind)}/` : '/jobs/';
+  const browseHref = listHref(kind);
   return (
     <div className="mx-auto max-w-md py-16 text-center">
       <h1 className="text-2xl font-semibold text-main capitalize">
@@ -584,21 +592,6 @@ function NotFound({
       </a>
     </div>
   );
-}
-
-function pluralForKind(kind: OpportunityKind): string {
-  switch (kind) {
-    case 'job':
-      return 'jobs';
-    case 'scholarship':
-      return 'scholarships';
-    case 'tender':
-      return 'tenders';
-    case 'deal':
-      return 'deals';
-    case 'funding':
-      return 'funding';
-  }
 }
 
 function LoadError({

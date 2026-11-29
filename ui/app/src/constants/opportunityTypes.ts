@@ -30,7 +30,7 @@ export const OPPORTUNITY_TYPE_META: OpportunityTypeMeta[] = [
     iconName: 'graduation',
     emoji: '🎓',
     href: '/scholarships/',
-    comingSoon: true,
+    comingSoon: false,
     labelKey: 'kind.scholarship',
   },
   {
@@ -38,7 +38,7 @@ export const OPPORTUNITY_TYPE_META: OpportunityTypeMeta[] = [
     iconName: 'clipboard',
     emoji: '📋',
     href: '/tenders/',
-    comingSoon: true,
+    comingSoon: false,
     labelKey: 'kind.tender',
   },
   {
@@ -46,7 +46,7 @@ export const OPPORTUNITY_TYPE_META: OpportunityTypeMeta[] = [
     iconName: 'tag',
     emoji: '🏷️',
     href: '/deals/',
-    comingSoon: true,
+    comingSoon: false,
     labelKey: 'kind.deal',
   },
   {
@@ -54,12 +54,12 @@ export const OPPORTUNITY_TYPE_META: OpportunityTypeMeta[] = [
     iconName: 'money',
     emoji: '💰',
     href: '/funding/',
-    comingSoon: true,
+    comingSoon: false,
     labelKey: 'kind.funding',
   },
 ];
 
-/** Kinds linked and marketed on the public site. Jobs only until other inventory is ready. */
+/** Kinds linked and marketed on the public site (all of them since launch). */
 export const PUBLIC_LIVE_TYPES: OpportunityTypeMeta[] = OPPORTUNITY_TYPE_META.filter(
   (t) => !t.comingSoon
 );

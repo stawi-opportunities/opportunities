@@ -12,7 +12,7 @@ export default function DealBody({ snap }: { snap: OpportunitySnapshot }) {
     <>
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-secondary">
         {typeof discount === 'number' && (
-          <span className="rounded-full bg-accent-500/10 px-2 py-0.5 text-xs font-semibold text-accent-500">
+          <span className="rounded-full bg-accent-500/10 px-2 py-0.5 text-xs font-semibold text-accent-700 dark:text-accent-300">
             {discount}
             {t('deal.percentOff')}
           </span>

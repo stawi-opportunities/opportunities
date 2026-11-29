@@ -19,7 +19,7 @@ export default function FundingBody({ snap }: { snap: OpportunitySnapshot }) {
           </span>
         )}
         {grant && (
-          <span className="font-medium text-accent-500">
+          <span className="font-medium text-accent-700 dark:text-accent-400">
             {t('funding.grant')}: {grant}
           </span>
         )}

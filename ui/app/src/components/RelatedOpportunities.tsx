@@ -9,21 +9,8 @@ import type { SearchResult } from '@/types/search';
 import { getTypeMeta } from '@/constants/opportunityTypes';
 import { Icon } from '@/components/ui/Icon';
 import { DeadlineDate } from '@/components/ui/DeadlineDate';
-
-function hrefFor(r: SearchResult): string {
-  const kind = (r.kind || 'job').toLowerCase();
-  const prefix =
-    kind === 'scholarship'
-      ? 'scholarships'
-      : kind === 'tender'
-        ? 'tenders'
-        : kind === 'deal'
-          ? 'deals'
-          : kind === 'funding'
-            ? 'funding'
-            : 'jobs';
-  return `/${prefix}/${encodeURIComponent(r.slug)}/`;
-}
+import { opportunityHref } from '@/utils/opportunityHref';
+import { remoteTypeLabel } from '@/utils/labels';
 
 function locationLine(r: SearchResult): string {
   if (r.location_text) return r.location_text;
@@ -46,14 +33,15 @@ export function RelatedOpportunities({
     enabled: !!snap.slug,
   });
 
-  const items = q.data ?? [];
+  // Only kinds with a public detail page get a card (the others redirect to search).
+  const items = (q.data ?? []).filter((r) => opportunityHref(r.kind, r.slug));
   if (q.isLoading) {
     return (
-      <section className="mt-14 border-t border-slate-200 pt-10" aria-busy="true">
-        <h2 className="text-lg font-semibold text-slate-900">Similar opportunities</h2>
+      <section className="mt-14 border-t border-muted pt-10" aria-busy="true">
+        <h2 className="text-lg font-semibold text-main">Similar opportunities</h2>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-24 animate-pulse rounded-xl bg-slate-100" />
+            <div key={i} className="h-24 animate-pulse rounded-xl bg-surface-muted" />
           ))}
         </div>
       </section>
@@ -64,13 +52,13 @@ export function RelatedOpportunities({
   const label = snap.kind === 'job' || !snap.kind ? 'Similar jobs' : 'Related opportunities';
 
   return (
-    <section className="mt-14 border-t border-slate-200 pt-10" aria-labelledby="related-heading">
+    <section className="mt-14 border-t border-muted pt-10" aria-labelledby="related-heading">
       <div className="flex items-end justify-between gap-3">
         <div>
-          <h2 id="related-heading" className="text-lg font-semibold text-slate-900">
+          <h2 id="related-heading" className="text-lg font-semibold text-main">
             {label}
           </h2>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-secondary">
             Based on this listing’s role, type, and market.
           </p>
         </div>
@@ -81,7 +69,7 @@ export function RelatedOpportunities({
           return (
             <li key={r.slug}>
               <a
-                href={hrefFor(r)}
+                href={opportunityHref(r.kind, r.slug)}
                 className="group flex h-full flex-col rounded-xl border border-muted bg-surface p-4 shadow-sm transition hover:border-accent-500/50 hover:shadow-md"
               >
                 <div className="flex items-start gap-2">
@@ -103,7 +91,7 @@ export function RelatedOpportunities({
                   {locationLine(r) && <span>{locationLine(r)}</span>}
                   {r.remote_type && r.remote_type !== 'onsite' && (
                     <span className="rounded-full bg-surface-muted px-1.5 py-0.5">
-                      {r.remote_type}
+                      {remoteTypeLabel(r.remote_type)}
                     </span>
                   )}
                   <DeadlineDate

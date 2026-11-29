@@ -46,7 +46,7 @@ export function ActivityTimeline() {
           return (
             <div key={entry.title} className="relative flex gap-4 pb-2">
               <div className="flex flex-col items-center">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-500/10 text-accent-400 ring-4 ring-surface">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-500/10 text-accent-700 ring-4 dark:text-accent-400 ring-surface">
                   <Icon name={entry.icon} size={16} />
                 </span>
                 {!isLast && <div className="mt-1 h-full w-px bg-muted" aria-hidden="true" />}
