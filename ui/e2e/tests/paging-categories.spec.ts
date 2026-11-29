@@ -81,7 +81,7 @@ test.describe('categories', () => {
     expect(slugs).toEqual(expect.arrayContaining(['healthcare', 'education', 'devops', 'management']));
     for (const slug of slugs) {
       const html = await (await request.get(`/categories/${slug}/`, { maxRedirects: 0 })).text();
-      expect(html, slug).toContain(`https://opportunities.stawi.org/categories/${slug}/`);
+      expect(html, slug).toContain(`https://stawicv.com/categories/${slug}/`);
     }
   });
 });
