@@ -2016,6 +2016,9 @@ html.dark .shimmer {
 .min-h-9 {
   min-height: 2.25rem;
 }
+.min-h-\[100svh\] {
+  min-height: 100svh;
+}
 .min-h-\[10rem\] {
   min-height: 10rem;
 }

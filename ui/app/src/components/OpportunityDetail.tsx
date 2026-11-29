@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchSnapshot } from '@/api/snapshot';
 import { pingApply, pingJobView } from '@/api/views';
@@ -31,11 +31,30 @@ import { JobFitPanel } from '@/components/JobFitPanel';
 import { useAuth } from '@/providers/AuthProvider';
 import { listHref, routeForPrefix } from '@/utils/opportunityHref';
 
-const JobBody = lazy(() => import('@/components/bodies/JobBody'));
-const ScholarshipBody = lazy(() => import('@/components/bodies/ScholarshipBody'));
-const TenderBody = lazy(() => import('@/components/bodies/TenderBody'));
-const DealBody = lazy(() => import('@/components/bodies/DealBody'));
-const FundingBody = lazy(() => import('@/components/bodies/FundingBody'));
+// Bodies are static imports: a lazy body would render a fallback first and
+// then shift the page under the server-rendered article (CLS).
+import JobBody from '@/components/bodies/JobBody';
+import ScholarshipBody from '@/components/bodies/ScholarshipBody';
+import TenderBody from '@/components/bodies/TenderBody';
+import DealBody from '@/components/bodies/DealBody';
+import FundingBody from '@/components/bodies/FundingBody';
+
+/**
+ * The listing the Pages Function rendered into this page (functions/_lib/
+ * detail.ts embeds it as #opportunity-snapshot). Seeding the query with it
+ * makes React's first render the same article, with no skeleton swap.
+ */
+function readEmbeddedSnapshot(slug: string | undefined): OpportunitySnapshot | undefined {
+  if (typeof document === 'undefined' || !slug) return undefined;
+  const el = document.getElementById('opportunity-snapshot');
+  if (!el?.textContent) return undefined;
+  try {
+    const snap = JSON.parse(el.textContent) as OpportunitySnapshot;
+    return snap && (snap.slug === slug || snap.id === slug) ? snap : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export default function OpportunityDetail() {
   const { lang, t } = useI18n();
@@ -49,14 +68,16 @@ export default function OpportunityDetail() {
     return { prefix: m[1]!, slug: decodeURIComponent(m[2]!) };
   })();
 
+  const embedded = readEmbeddedSnapshot(route?.slug);
   const q = useQuery({
     queryKey: ['snapshot', route?.prefix, route?.slug, lang],
     queryFn: () => fetchSnapshot(route!.slug),
     enabled: !!route,
     staleTime: 5 * 60_000,
+    initialData: embedded,
+    initialDataUpdatedAt: embedded ? Date.now() : undefined,
   });
 
-  const ldRef = useRef<HTMLScriptElement | null>(null);
   const mountedAtRef = useRef<number>(
     typeof performance !== 'undefined' ? performance.now() : Date.now()
   );
@@ -128,16 +149,6 @@ export default function OpportunityDetail() {
     return () => clearTimeout(engagedAt);
   }, [q.data, lang]);
 
-  useEffect(() => {
-    const el = ldRef.current;
-    if (!el) return;
-    if (!q.data || q.data.kind !== 'job') {
-      el.textContent = '';
-      return;
-    }
-    el.textContent = JSON.stringify(buildJobPostingLd(q.data));
-  }, [q.data]);
-
   if (!route) return <NotFound kind={undefined} t={t} />;
   if (q.isLoading) return <Skeleton />;
   if (q.isError) return <LoadError onRetry={() => q.refetch()} t={t} />;
@@ -154,10 +165,11 @@ export default function OpportunityDetail() {
 
   const primaryCategory = snap.categories?.[0];
 
+  // min-h keeps the footer below the fold while the client-only parts (fit
+  // panel, related rail, chat) fill in under the server-rendered article, so
+  // short listings do not shift the page (CLS). Mirrored in functions/_lib.
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-      <script ref={ldRef} type="application/ld+json" />
-
+    <div className="mx-auto min-h-[100svh] max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Meta-style split: listing left, outlined chat rail right (xl+) */}
       <div className="flex flex-col gap-8 xl:flex-row xl:items-start xl:gap-8 xl:gap-x-12">
         <article className="min-w-0 flex-1 xl:max-w-3xl xl:pr-2">
@@ -216,13 +228,11 @@ export default function OpportunityDetail() {
             </div>
           </header>
 
-          <Suspense fallback={<BodyFallback />}>
-            {isJob(snap) && <JobBody snap={snap} />}
-            {isScholarship(snap) && <ScholarshipBody snap={snap} />}
-            {isTender(snap) && <TenderBody snap={snap} />}
-            {isDeal(snap) && <DealBody snap={snap} />}
-            {isFunding(snap) && <FundingBody snap={snap} />}
-          </Suspense>
+          {isJob(snap) && <JobBody snap={snap} />}
+          {isScholarship(snap) && <ScholarshipBody snap={snap} />}
+          {isTender(snap) && <TenderBody snap={snap} />}
+          {isDeal(snap) && <DealBody snap={snap} />}
+          {isFunding(snap) && <FundingBody snap={snap} />}
 
           <HowToApplySection
             opportunityId={snap.id}
@@ -427,7 +437,8 @@ function IssuingEntityAvatar({ snap }: { snap: OpportunitySnapshot }) {
         src={logo}
         alt={`${snap.issuing_entity} logo`}
         className="h-14 w-14 shrink-0 rounded-lg border border-muted object-contain bg-surface"
-        loading="lazy"
+        width={56}
+        height={56}
       />
     );
   }
@@ -493,62 +504,6 @@ function ShareButton({
   );
 }
 
-function buildJobPostingLd(snap: OpportunitySnapshot): Record<string, unknown> {
-  const ld: Record<string, unknown> = {
-    '@context': 'https://schema.org',
-    '@type': 'JobPosting',
-    title: snap.title,
-    description: snap.description_html ?? snap.description,
-    datePosted: snap.posted_at,
-    validThrough: resolveDeadlineIso({
-      deadline: snap.deadline,
-      expires_at: snap.expires_at,
-      attributes: snap.attributes,
-    }),
-    url: window.location.href,
-    employmentType:
-      typeof snap.attributes?.employment_type === 'string'
-        ? snap.attributes.employment_type
-        : undefined,
-    hiringOrganization: {
-      '@type': 'Organization',
-      name: snap.issuing_entity,
-      logo: typeof snap.attributes?.logo_url === 'string' ? snap.attributes.logo_url : undefined,
-    },
-  };
-  if (typeof snap.attributes?.logo_url === 'string') {
-    ld.image = snap.attributes.logo_url;
-  }
-  if (snap.anchor_location) {
-    ld.jobLocation = {
-      '@type': 'Place',
-      address: {
-        '@type': 'PostalAddress',
-        addressLocality: snap.anchor_location.city,
-        addressRegion: snap.anchor_location.region,
-        addressCountry: snap.anchor_location.country,
-      },
-    };
-  }
-  if (snap.amount_min || snap.amount_max) {
-    const period =
-      typeof snap.attributes?.salary_period === 'string'
-        ? (snap.attributes.salary_period as string)
-        : 'year';
-    ld.baseSalary = {
-      '@type': 'MonetaryAmount',
-      currency: snap.currency || 'USD',
-      value: {
-        '@type': 'QuantitativeValue',
-        minValue: snap.amount_min,
-        maxValue: snap.amount_max,
-        unitText: period.toUpperCase(),
-      },
-    };
-  }
-  return ld;
-}
-
 function Skeleton() {
   return (
     <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">
@@ -558,16 +513,6 @@ function Skeleton() {
         <div className="h-4 w-1/2 rounded bg-surface-muted" />
         <div className="mt-6 h-40 rounded-lg bg-surface-muted" />
       </div>
-    </div>
-  );
-}
-
-function BodyFallback() {
-  return (
-    <div className="mt-8 animate-pulse space-y-3">
-      <div className="h-4 w-full rounded bg-surface-muted" />
-      <div className="h-4 w-5/6 rounded bg-surface-muted" />
-      <div className="h-4 w-2/3 rounded bg-surface-muted" />
     </div>
   );
 }

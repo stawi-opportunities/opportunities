@@ -36,9 +36,12 @@ type QueueRecord struct {
 func (QueueRecord) TableName() string { return "job_ingest_queue" }
 
 type OpportunityRecord struct {
-	CanonicalID string  `gorm:"primaryKey;type:varchar(20)"`
-	Slug        string  `gorm:"type:text;not null;uniqueIndex"`
-	Kind        string  `gorm:"type:text;not null;index;index:opportunities_kind_country_idx,priority:1,where:hidden=false AND status='active'"`
+	// opportunities_sitemap_idx covers the sitemap feed's keyset scan of
+	// live listings (canonical_id order; slug, kind, posted_at,
+	// first_seen_at and deadline read from the index).
+	CanonicalID string  `gorm:"primaryKey;type:varchar(20);index:opportunities_sitemap_idx,priority:1,where:hidden=false AND status='active'"`
+	Slug        string  `gorm:"type:text;not null;uniqueIndex;index:opportunities_sitemap_idx,priority:2"`
+	Kind        string  `gorm:"type:text;not null;index;index:opportunities_kind_country_idx,priority:1,where:hidden=false AND status='active';index:opportunities_sitemap_idx,priority:3"`
 	SourceID    *string `gorm:"type:varchar(20);index;check:opportunities_smoke_source_hidden,source_id IS DISTINCT FROM 'zz-smoke-test' OR hidden"`
 	Title       string  `gorm:"type:text;not null"`
 	Description *string `gorm:"type:text"`
@@ -54,8 +57,8 @@ type OpportunityRecord struct {
 	City           *string    `gorm:"type:text"`
 	Remote         bool       `gorm:"not null;default:false"`
 	ApplyURL       string     `gorm:"type:text;not null;check:opportunities_apply_url_required,btrim(apply_url) <> ''"`
-	PostedAt       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:2,sort:desc nulls last"`
-	Deadline       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:1,where:hidden=false AND status='active'"`
+	PostedAt       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:2,sort:desc nulls last;index:opportunities_sitemap_idx,priority:4"`
+	Deadline       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:1,where:hidden=false AND status='active';index:opportunities_sitemap_idx,priority:6"`
 	Currency       *string    `gorm:"type:text"`
 	AmountMin      *float64
 	AmountMax      *float64
@@ -63,7 +66,7 @@ type OpportunityRecord struct {
 	Seniority      *string   `gorm:"type:text;index:opportunities_seniority_idx,where:hidden=false AND status='active' AND seniority IS NOT NULL"`
 	GeoScope       *string   `gorm:"type:text;index:opportunities_geo_scope_idx,where:hidden=false AND status='active' AND geo_scope IS NOT NULL"`
 	Status         string    `gorm:"type:text;not null;default:active;index"`
-	FirstSeenAt    time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_idx,priority:2,sort:desc"`
+	FirstSeenAt    time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_idx,priority:2,sort:desc;index:opportunities_sitemap_idx,priority:5"`
 	LastSeenAt     time.Time `gorm:"not null;default:now();index;index:opportunities_active_recent_idx,sort:desc,where:hidden=false AND status='active';index:opportunities_kind_country_idx,priority:3,sort:desc"`
 	// Attributes carries the peel marker; opportunities_peel_backlog_idx serves
 	// howtoapply.FetchBatch, whose predicate (backlogPredicate) it repeats.

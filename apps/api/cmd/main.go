@@ -224,6 +224,7 @@ func main() {
 	mux.HandleFunc("GET /api/categories", categoriesHandler(jm))
 	mux.HandleFunc("GET /api/categories/{slug}/jobs", categoryJobsHandler(jm))
 	mux.HandleFunc("GET /api/stats", jobStatsHandler(jm))
+	mux.HandleFunc("GET /api/sitemap/opportunities", sitemapHandler(jm))
 	mux.HandleFunc("GET /api/feed", feedHandler(jm))
 	mux.HandleFunc("GET /api/feed/tier", feedTierHandler(jm))
 

@@ -395,6 +395,7 @@ idx opportunities_peel_backlog_idx CREATE INDEX opportunities_peel_backlog_idx O
 idx opportunities_pkey CREATE UNIQUE INDEX opportunities_pkey ON public.opportunities USING btree (canonical_id)
 idx opportunities_search_tsv_gin CREATE INDEX opportunities_search_tsv_gin ON public.opportunities USING gin (search_tsv)
 idx opportunities_seniority_idx CREATE INDEX opportunities_seniority_idx ON public.opportunities USING btree (seniority) WHERE ((hidden = false) AND (status = 'active'::text) AND (seniority IS NOT NULL))
+idx opportunities_sitemap_idx CREATE INDEX opportunities_sitemap_idx ON public.opportunities USING btree (canonical_id, slug, kind, posted_at, first_seen_at, deadline) WHERE ((hidden = false) AND (status = 'active'::text))
 idx opportunity_flags_pkey CREATE UNIQUE INDEX opportunity_flags_pkey ON public.opportunity_flags USING btree (id)
 idx opportunity_identities_pkey CREATE UNIQUE INDEX opportunity_identities_pkey ON public.opportunity_identities USING btree (hard_key)
 idx opportunity_sources_pkey CREATE UNIQUE INDEX opportunity_sources_pkey ON public.opportunity_sources USING btree (canonical_id, source_id, external_id)

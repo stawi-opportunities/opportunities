@@ -66,9 +66,11 @@ title = "Stawi Jobs"
 [params.nav]
   logo = "/images/logo.svg"
 
-# [taxonomies] intentionally omitted — category pages are API-driven, not
-# taxonomy-generated. At millions of jobs, taxonomy-term pages are not a
-# useful or scalable surface.
+# No taxonomies: category pages are API-driven, not taxonomy-generated, and
+# content/categories/ must stay a plain section (with Hugo's default
+# categories/tags taxonomies it would be a taxonomy page). An empty table
+# also stops Hugo emitting /tags/.
+[taxonomies]
 
 [pagination]
   pagerSize = 20
@@ -84,7 +86,9 @@ title = "Stawi Jobs"
 [sitemap]
   changefreq = "daily"
   priority = 0.5
-  filename = "sitemap.xml"
+  # /sitemap.xml is a sitemap index served by functions/sitemap.xml.ts; it
+  # lists this page sitemap plus the listing chunks.
+  filename = "sitemap-pages.xml"
 
 [build]
   [build.buildStats]

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Keyset paging. Every listing order ends with canonical_id, so it is a
@@ -186,6 +187,11 @@ func decodeCursor(cursor, sig string, keys []sortKey) ([]any, error) {
 	args := make([]any, len(keys))
 	for i, k := range keys {
 		v := c.Values[i]
+		// PostgreSQL text cannot hold NUL or invalid UTF-8; refuse them
+		// here rather than let the query fail.
+		if strings.ContainsRune(v, 0) || !utf8.ValidString(v) {
+			return nil, errBadCursor
+		}
 		switch k.typ {
 		case "timestamptz":
 			t, err := time.Parse(time.RFC3339Nano, v)

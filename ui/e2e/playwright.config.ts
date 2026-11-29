@@ -53,9 +53,12 @@ export default defineConfig({
           reuseExistingServer: false,
         },
         {
-          command: `npx wrangler pages dev ../public --port ${PORT} --inspector-port ${INSPECTOR_PORT} --ip 127.0.0.1 --binding JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities --binding SITE_URL=https://opportunities.stawi.org --compatibility-date=2026-11-01`,
+          // From the repo root, where Pages looks for functions/.
+          // Fresh state every run: the Functions' edge cache (Cache API) persists
+          // in wrangler's state dir, and a stale cached page would hide a change.
+          command: `node -e "require('fs').rmSync('ui/e2e/.wrangler-state',{recursive:true,force:true})" && ui/e2e/node_modules/.bin/wrangler pages dev ui/public --persist-to ui/e2e/.wrangler-state --port ${PORT} --inspector-port ${INSPECTOR_PORT} --ip 127.0.0.1 --binding JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities --binding SITE_URL=https://opportunities.stawi.org --binding SITEMAP_PAGES_PER_CHUNK=1 --compatibility-date=2026-11-01`,
           url: `${BASE_URL}/`,
-          cwd: '.',
+          cwd: '../..',
           env: { WRANGLER_SEND_METRICS: 'false' },
           timeout: 60_000,
           // Never reuse: another checkout's server on the same port would be

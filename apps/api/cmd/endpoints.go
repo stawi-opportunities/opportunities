@@ -56,7 +56,7 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 			return
 		}
 		if err != nil {
-			http.Error(w, `{"error":"search failed: `+err.Error()+`"}`, http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "search", err)
 			return
 		}
 
@@ -141,7 +141,7 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 		}
 		j, err := jm.GetBySlug(req.Context(), id)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
 		if !servePublicly(w, j) {
@@ -210,7 +210,7 @@ func topHandler(jm JobsBackend) http.HandlerFunc {
 		}
 		rows, err := jm.Top(req.Context(), minScore, limit)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -227,7 +227,7 @@ func latestHandler(jm JobsBackend) http.HandlerFunc {
 		limit := parseLimit(req.URL.Query().Get("limit"), 20, 100)
 		rows, err := jm.Latest(req.Context(), limit)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
 		w.Header().Set("Cache-Control", "public, max-age=30")
@@ -240,7 +240,7 @@ func categoriesHandler(jm JobsBackend) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		facets, err := jm.Facets(req.Context())
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
 		// SPA FacetEntry expects {key, count}. Prefer attributes-derived
@@ -288,7 +288,7 @@ func categoryJobsHandler(jm JobsBackend) http.HandlerFunc {
 		// Newest postings first (posted_at), not crawl last_seen.
 		rows, err := jm.SearchFiltered(req.Context(), filter, limit+1, "posted_at")
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
 		hasMore := len(rows) > limit
@@ -320,12 +320,12 @@ func jobStatsHandler(jm JobsBackend) http.HandlerFunc {
 		ctx := req.Context()
 		totalJobs, err := jm.Count(ctx, nil)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
 		facets, err := jm.Facets(ctx)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
 		countries := len(facets["country"])
@@ -337,7 +337,7 @@ func jobStatsHandler(jm JobsBackend) http.HandlerFunc {
 		}); ok {
 			n, cerr := cc.CountCompanies(ctx)
 			if cerr != nil {
-				http.Error(w, cerr.Error(), http.StatusBadGateway)
+				writeUpstreamError(req.Context(), w, "query", cerr)
 				return
 			}
 			totalCompanies = n
@@ -466,7 +466,7 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 				map[string]any{"equals": map[string]any{"country": country}})
 			local, err := loadFeedTier(ctx, jm, "local", "Near you", q, localFilter, sort, perTier, "", 0)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadGateway)
+				writeUpstreamError(req.Context(), w, "query", err)
 				return
 			}
 			local.Country = country
@@ -477,7 +477,7 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 
 		global, err := loadFeedTier(ctx, jm, "global", "Global", q, filter, sort, perTier, "", 0)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
 		if len(global.Jobs) > 0 {
@@ -539,7 +539,7 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 			return
 		}
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
+			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
 		tier.Country = respCountry
