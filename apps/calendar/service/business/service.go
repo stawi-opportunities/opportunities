@@ -11,6 +11,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
 )
 
 // Scope is tenant+partition+actor from JWT claims.
@@ -41,15 +42,20 @@ func ScopeFromContext(ctx context.Context) (Scope, error) {
 
 // Deps are repository + provider ports.
 type Deps struct {
-	Resources      repository.ResourceRepository
-	Availability   repository.AvailabilityRepository
-	Busy           repository.BusyRepository
-	Bookings       repository.BookingRepository
-	Lines          repository.BookingLineRepository
-	Connections    repository.ExternalConnectionRepository
-	SyncOutbox     repository.SyncOutboxRepository
-	Providers      ProviderRegistry
-	SlotWindowDays int
+	Resources    repository.ResourceRepository
+	Availability repository.AvailabilityRepository
+	Busy         repository.BusyRepository
+	Bookings     repository.BookingRepository
+	Lines        repository.BookingLineRepository
+	Connections  repository.ExternalConnectionRepository
+	SyncOutbox   repository.SyncOutboxRepository
+	// ExportLease is how long one drain holds an export row (default 5 m);
+	// ExportRetryBase the first retry delay after a failed export (default
+	// 30 s, doubling per attempt up to an hour).
+	ExportLease     time.Duration
+	ExportRetryBase time.Duration
+	Providers       ProviderRegistry
+	SlotWindowDays  int
 }
 
 // Service is the calendar business layer.
@@ -620,9 +626,15 @@ func (s *Service) importBusy(ctx context.Context, sc Scope, c *models.ExternalCo
 	return n, nil
 }
 
-// exportLease is how long one drain holds an export row before another may
-// retry it (a drain that dies mid-export loses it after this).
-const exportLease = 5 * time.Minute
+const (
+	// defaultExportLease is how long one drain holds an export row; each row
+	// renews it right before its export (a provider call has a 30 s timeout).
+	defaultExportLease = 5 * time.Minute
+	// exportBatch rows are claimed at a time, so few rows wait on one lease.
+	exportBatch        = 10
+	defaultExportRetry = 30 * time.Second
+	exportRetryCap     = time.Hour
+)
 
 // DrainExportOutbox pushes pending export actions. Returns (sent, errors).
 // Both entry points (the sync worker and TriggerSync) and every pod go
@@ -631,26 +643,54 @@ func (s *Service) DrainExportOutbox(ctx context.Context, limit int) (int, int) {
 	if s.SyncOutbox == nil {
 		return 0, 0
 	}
-	rows, err := s.SyncOutbox.Claim(ctx, limit, exportLease)
-	if err != nil {
-		util.Log(ctx).WithError(err).Warn("calendar: claim sync outbox")
-		return 0, 1
+	lease := s.ExportLease
+	if lease <= 0 {
+		lease = defaultExportLease
 	}
 	sent, errs := 0, 0
-	for _, row := range rows {
-		if err := s.deliverExport(ctx, row); err != nil {
-			errs++
-			if markErr := s.SyncOutbox.MarkFailed(ctx, row.ID, row.ClaimToken, err.Error()); markErr != nil {
-				util.Log(ctx).WithError(markErr).WithField("outbox_id", row.ID).Warn("calendar: sync outbox mark failed")
-			}
-			continue
+	for done := 0; done < limit; {
+		rows, err := s.SyncOutbox.Claim(ctx, min(exportBatch, limit-done), lease)
+		if err != nil {
+			util.Log(ctx).WithError(err).Warn("calendar: claim sync outbox")
+			return sent, errs + 1
 		}
-		if err := s.SyncOutbox.MarkSent(ctx, row.ID, row.ClaimToken); err != nil {
-			util.Log(ctx).WithError(err).WithField("outbox_id", row.ID).Warn("calendar: sync outbox mark sent")
+		if len(rows) == 0 {
+			break
 		}
-		sent++
+		done += len(rows)
+		for _, row := range rows {
+			n, e := s.exportRow(ctx, row, lease)
+			sent += n
+			errs += e
+		}
 	}
 	return sent, errs
+}
+
+// exportRow delivers one claimed row. It renews the row's lease first: if
+// the lease lapsed and another drain reclaimed the row, that drain exports
+// it, not this one.
+func (s *Service) exportRow(ctx context.Context, row *models.SyncOutbox, lease time.Duration) (sent, errs int) {
+	log := util.Log(ctx).WithField("outbox_id", row.ID)
+	if err := s.SyncOutbox.Renew(ctx, row.ID, row.ClaimToken, lease); err != nil {
+		log.WithError(err).Debug("calendar: export row reclaimed by another drain; skipped")
+		return 0, 0
+	}
+	if err := s.deliverExport(ctx, row); err != nil {
+		base := s.ExportRetryBase
+		if base <= 0 {
+			base = defaultExportRetry
+		}
+		retry := leasedoutbox.Backoff(base, exportRetryCap, row.Attempts)
+		if markErr := s.SyncOutbox.MarkFailed(ctx, row.ID, row.ClaimToken, err.Error(), retry); markErr != nil {
+			log.WithError(markErr).Warn("calendar: sync outbox mark failed")
+		}
+		return 0, 1
+	}
+	if err := s.SyncOutbox.MarkSent(ctx, row.ID, row.ClaimToken); err != nil {
+		log.WithError(err).Warn("calendar: sync outbox mark sent")
+	}
+	return 1, 0
 }
 
 func (s *Service) deliverExport(ctx context.Context, row *models.SyncOutbox) error {
@@ -690,6 +730,7 @@ func (s *Service) deliverExport(ctx context.Context, row *models.SyncOutbox) err
 		return p.DeleteExport(ctx, conn, line.ExternalEventID)
 	}
 	ev := models.BookingToExternalEvent(b, line)
+	ev.IdempotencyKey = models.ExportKey(conn.ID, ev.UID)
 	extID, err := p.ExportBooking(ctx, conn, ev)
 	if err != nil {
 		return err

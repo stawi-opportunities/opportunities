@@ -1,0 +1,159 @@
+// Package leasedoutbox implements the delivery lease shared by the
+// transactional outbox tables (ats_outbox, cal_sync_outbox).
+//
+// A row is pending until a sender claims it: the claim sets status
+// 'sending', a claim token and a lease, and counts the attempt, in one
+// statement that concurrent senders (and pods) cannot both win
+// (FOR UPDATE SKIP LOCKED). The holder renews the lease right before it
+// delivers each row, and only the holder can mark the row sent or failed. A
+// failed row waits for its backoff (next_attempt_at); a row whose holder
+// died is reclaimed when its lease expires, unless it used up the attempt
+// ceiling, in which case it fails.
+//
+// The table must have the columns status, claim_token, lease_until,
+// next_attempt_at, attempts, created_at, modified_at, version, deleted_at.
+package leasedoutbox
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+// Status values.
+const (
+	Pending = "pending"
+	Sending = "sending"
+	Sent    = "sent"
+	Failed  = "failed"
+)
+
+// ErrNotHeld means the row is not held by the caller (not sending, another
+// claim token, or gone).
+var ErrNotHeld = errors.New("outbox row is not held by this sender")
+
+// Table is one outbox table.
+type Table struct {
+	Name        string
+	MaxAttempts int
+}
+
+func seconds(d time.Duration) float64 { return d.Seconds() }
+
+// Claim leases up to limit deliverable rows (pending and due, or sending
+// with an expired lease) to token and scans them into dest. Expired rows
+// that already used the attempt ceiling are failed instead.
+func (t Table) Claim(db *gorm.DB, token string, lease time.Duration, limit int, dest any) error {
+	failExhausted := fmt.Sprintf(`
+UPDATE %[1]s SET status = '%[2]s', claim_token = '', lease_until = NULL,
+	modified_at = now(), version = version + 1
+WHERE deleted_at IS NULL AND status = '%[3]s' AND lease_until < now() AND attempts >= @max`,
+		t.Name, Failed, Sending)
+	if err := db.Exec(failExhausted, map[string]any{"max": t.MaxAttempts}).Error; err != nil {
+		return fmt.Errorf("outbox %s: fail exhausted leases: %w", t.Name, err)
+	}
+	claim := fmt.Sprintf(`
+UPDATE %[1]s SET
+	status = '%[2]s',
+	claim_token = @token,
+	lease_until = now() + make_interval(secs => @lease),
+	attempts = attempts + 1,
+	modified_at = now(),
+	version = version + 1
+WHERE id IN (
+	SELECT id FROM %[1]s
+	WHERE deleted_at IS NULL AND attempts < @max
+	  AND ((status = '%[3]s' AND (next_attempt_at IS NULL OR next_attempt_at <= now()))
+	    OR (status = '%[2]s' AND lease_until < now()))
+	ORDER BY created_at
+	FOR UPDATE SKIP LOCKED
+	LIMIT @limit
+)
+RETURNING *`, t.Name, Sending, Pending)
+	err := db.Raw(claim, map[string]any{
+		"token": token, "lease": seconds(lease), "limit": limit, "max": t.MaxAttempts,
+	}).Scan(dest).Error
+	if err != nil {
+		return fmt.Errorf("outbox %s: claim: %w", t.Name, err)
+	}
+	return nil
+}
+
+// LeaseUntil returns the database's now() + lease, for a row created
+// already leased (so every lease is on the database clock).
+func LeaseUntil(db *gorm.DB, lease time.Duration) (time.Time, error) {
+	var until time.Time
+	err := db.Raw(`SELECT now() + make_interval(secs => ?)`, seconds(lease)).Scan(&until).Error
+	return until, err
+}
+
+// Renew extends the caller's lease on one row. Call it right before
+// delivering the row: ErrNotHeld means another sender reclaimed it, and the
+// caller must skip it.
+func (t Table) Renew(db *gorm.DB, id, token string, lease time.Duration) error {
+	q := fmt.Sprintf(`UPDATE %s SET lease_until = now() + make_interval(secs => @lease)
+WHERE id = @id AND deleted_at IS NULL AND status = '%s' AND claim_token = @token AND claim_token <> ''`, t.Name, Sending)
+	res := db.Exec(q, map[string]any{"lease": seconds(lease), "id": id, "token": token})
+	return t.held(res, id)
+}
+
+// MarkSent closes a row the caller holds.
+func (t Table) MarkSent(db *gorm.DB, id, token string, extra map[string]any) error {
+	values := map[string]any{"status": Sent, "next_attempt_at": nil}
+	for k, v := range extra {
+		values[k] = v
+	}
+	return t.release(db, id, token, values)
+}
+
+// MarkFailed returns a held row to pending, due after retryAfter, or fails
+// it once the claims have used up the attempt ceiling.
+func (t Table) MarkFailed(db *gorm.DB, id, token string, retryAfter time.Duration, extra map[string]any) error {
+	values := map[string]any{
+		"status":          gorm.Expr("CASE WHEN attempts >= ? THEN ? ELSE ? END", t.MaxAttempts, Failed, Pending),
+		"next_attempt_at": gorm.Expr("now() + make_interval(secs => ?)", seconds(retryAfter)),
+	}
+	for k, v := range extra {
+		values[k] = v
+	}
+	return t.release(db, id, token, values)
+}
+
+// Backoff is base * 2^(attempts-1), capped at limit.
+func Backoff(base, limit time.Duration, attempts int) time.Duration {
+	if attempts < 1 {
+		attempts = 1
+	}
+	d := time.Duration(float64(base) * math.Pow(2, float64(attempts-1)))
+	if d <= 0 || d > limit {
+		return limit
+	}
+	return d
+}
+
+// release updates a held row through Table, never Model(&Struct{}): Frame's
+// data.BaseModel.BeforeSave gives an empty model a fresh id and GORM adds it
+// to the WHERE clause, so a Model-based update matched no row.
+func (t Table) release(db *gorm.DB, id, token string, values map[string]any) error {
+	values["claim_token"] = ""
+	values["lease_until"] = nil
+	values["modified_at"] = gorm.Expr("now()")
+	values["version"] = gorm.Expr("version + 1")
+	res := db.Table(t.Name).
+		Where("id = ? AND deleted_at IS NULL AND status = ? AND claim_token = ? AND claim_token <> ''", id, Sending, token).
+		Updates(values)
+	return t.held(res, id)
+}
+
+func (t Table) held(res *gorm.DB, id string) error {
+	if res.Error != nil {
+		return fmt.Errorf("outbox %s: update %s: %w", t.Name, id, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("outbox %s %s: %w", t.Name, id, ErrNotHeld)
+	}
+	return nil
+}

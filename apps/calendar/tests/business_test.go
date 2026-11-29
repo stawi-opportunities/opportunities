@@ -276,3 +276,59 @@ func (s *BusinessSuite) TestExportDrain_RetriesRowsOfAnExpiredLease() {
 	require.Equal(t, len(crashed), sent)
 	require.Error(t, deps.SyncOutbox.MarkSent(ctx, crashed[0].ID, crashed[0].ClaimToken), "the expired holder no longer owns the row")
 }
+
+// I-1: an export drain that holds a batch longer than its lease must not
+// export the rows another drain reclaimed in the meantime (a duplicate
+// external event per booking otherwise).
+func (s *BusinessSuite) TestExportDrain_LeaseExpiredMidBatch_ExportsEachBookingOnce() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	// Drain everything other tests left pending so only this test's rows are in play.
+	deps.Svc.DrainExportOutbox(ctx, 200)
+	deps.Memory.ExportDelay = 60 * time.Millisecond
+	deps.Svc.ExportLease = 100 * time.Millisecond
+	actor := ClaimsContext(ctx, "t1", "p1", "user-4")
+	res, err := deps.Svc.EnsureResource(actor, business.EnsureResourceInput{
+		Type: "person", SubjectKind: "profile", SubjectID: "prof_midbatch", Timezone: "UTC",
+	})
+	require.NoError(t, err)
+	_, err = deps.Svc.SetAvailability(actor, business.SetAvailabilityInput{ResourceID: res.ID, Timezone: "UTC", Rules: weekdays9to5()})
+	require.NoError(t, err)
+	_, err = deps.Svc.UpsertExternalConnection(actor, business.UpsertConnectionInput{
+		ResourceID: res.ID, Provider: "memory", ExternalCalendarID: "primary", ExportBookings: true,
+	})
+	require.NoError(t, err)
+	slots, err := deps.Svc.ListSlots(actor, []string{res.ID}, 30, time.Time{}, time.Time{})
+	require.NoError(t, err)
+	booked := 0
+	var lastEnd time.Time
+	for _, sl := range slots {
+		if booked == 5 {
+			break
+		}
+		if sl.Start.Before(lastEnd) {
+			continue
+		}
+		_, _, err := deps.Svc.CreateBooking(actor, business.CreateBookingInput{
+			Lines: []models.BookingLine{{ResourceID: res.ID}}, Start: sl.Start, End: sl.End,
+			Status: models.BookingConfirmed, IdempotencyKey: "midbatch-" + sl.Start.String(),
+		})
+		require.NoError(t, err)
+		lastEnd = sl.End
+		booked++
+	}
+	require.Equal(t, 5, booked)
+	before := deps.Memory.ExportCalls()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); deps.Svc.DrainExportOutbox(ctx, 100) }()
+	go func() {
+		defer wg.Done()
+		time.Sleep(120 * time.Millisecond) // the first drain's batch lease has lapsed
+		deps.Svc.DrainExportOutbox(ctx, 100)
+	}()
+	wg.Wait()
+
+	require.Equal(t, 5, deps.Memory.ExportCalls()-before, "each booking is exported exactly once")
+}

@@ -1,6 +1,8 @@
 package models
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -70,6 +72,23 @@ type ExternalEvent struct {
 	End         time.Time
 	// ExternalEventID set when updating existing remote event.
 	ExternalEventID string
+	// IdempotencyKey identifies this booking's event in this connection
+	// (ExportKey). Providers use it so a repeated create (two drains, a
+	// retry after a lost response) does not make a second remote event.
+	IdempotencyKey string
+}
+
+// ExportKey is the stable idempotency key of a booking's event in one
+// external connection.
+func ExportKey(connectionID, uid string) string {
+	return connectionID + ":" + uid
+}
+
+// GoogleEventID derives a Google Calendar event id from an idempotency key:
+// lowercase hex is valid base32hex, and 32 characters is within 5..1024.
+func GoogleEventID(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:16])
 }
 
 func BookingToExternalEvent(b *Booking, line *BookingLine) ExternalEvent {

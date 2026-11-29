@@ -66,10 +66,15 @@ type OutboxRepository interface {
 	// CreateClaimed inserts msg already leased to the caller (status
 	// sending, one attempt), so a concurrent drain skips it.
 	CreateClaimed(ctx context.Context, msg *models.OutboxMessage, lease time.Duration) error
+	// Renew extends the caller's lease on one row; call it right before
+	// delivering the row and skip the row on error (another sender
+	// reclaimed it).
+	Renew(ctx context.Context, id, claimToken string, lease time.Duration) error
 	// MarkSent and MarkFailed release a row the caller holds (status
-	// sending and its claim token); anything else is an error.
+	// sending and its claim token); anything else is an error. A failed
+	// row is retried after retryAfter.
 	MarkSent(ctx context.Context, id, claimToken string) error
-	MarkFailed(ctx context.Context, id, claimToken string) error
+	MarkFailed(ctx context.Context, id, claimToken string, retryAfter time.Duration) error
 }
 
 // AiRunRepository stores AI audit rows.

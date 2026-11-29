@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 )
 
 // fakeNotification is an in-process service-notification: it records every
@@ -148,7 +150,7 @@ func runWorkers(t *testing.T, deps *Deps, cli notificationv1connect.Notification
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	for range n {
-		w := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond}
+		w := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -218,7 +220,7 @@ func (s *OutboxSuite) TestMarks_OnlyTheLeaseHolderMovesAClaimedRow() {
 		{
 			name: "holder marks failed: back to pending for a retry",
 			act: func(ctx context.Context, d *Deps, r *models.OutboxMessage) error {
-				return d.Outbox.MarkFailed(ctx, r.ID, r.ClaimToken)
+				return d.Outbox.MarkFailed(ctx, r.ID, r.ClaimToken, 0)
 			},
 			wantStatus:   models.OutboxPending,
 			wantAttempts: 1,
@@ -238,7 +240,7 @@ func (s *OutboxSuite) TestMarks_OnlyTheLeaseHolderMovesAClaimedRow() {
 				if err := d.Outbox.MarkSent(ctx, r.ID, r.ClaimToken); err != nil {
 					return err
 				}
-				return d.Outbox.MarkFailed(ctx, r.ID, r.ClaimToken)
+				return d.Outbox.MarkFailed(ctx, r.ID, r.ClaimToken, 0)
 			},
 			wantErr:      true,
 			wantStatus:   models.OutboxSent,
@@ -283,7 +285,7 @@ func (s *OutboxSuite) TestMarkFailed_AtTheAttemptCeilingFailsTheRow() {
 	for i := 1; i <= 8; i++ {
 		row := s.claimedRow(context.Background(), deps, id, time.Minute)
 		require.Equal(t, i, row.Attempts)
-		require.NoError(t, deps.Outbox.MarkFailed(context.Background(), row.ID, row.ClaimToken))
+		require.NoError(t, deps.Outbox.MarkFailed(context.Background(), row.ID, row.ClaimToken, 0))
 	}
 	got := s.outboxRow(ctx, deps, ivID)
 	require.Equal(t, models.OutboxFailed, got.Status)
@@ -408,4 +410,150 @@ func (s *OutboxSuite) TestOutboxWorker_RetriesRejectedSendThenDelivers() {
 	require.Len(t, sent, 1)
 	require.Equal(t, ivID, sent[0].GetPayload().AsMap()["interview_id"])
 	require.Equal(t, "Platform engineer", sent[0].GetPayload().AsMap()["job_title"])
+}
+
+// I-1: a drain holds its claimed batch while it delivers row by row; each
+// delivery fits the lease, the whole batch does not. When the lease of the
+// rows still waiting runs out and another drain reclaims them, the first
+// drain must not deliver them as well.
+func (s *OutboxSuite) TestDrain_LeaseExpiredMidBatch_EachRowSentOnce() {
+	t := s.T()
+	fake, cli := newFakeNotification(t)
+	fake.latency = 60 * time.Millisecond
+	ctx, deps := s.CreateService(t) // rows stay pending
+	var cands []string
+	for range 3 {
+		cand := util.IDString()
+		cands = append(cands, cand)
+		s.bookInterview(ctx, deps, cand)
+	}
+
+	slow := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: time.Hour, Batch: 200, Lease: 100 * time.Millisecond}
+	other := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: time.Hour, Batch: 200, Lease: time.Minute}
+	runCtx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); slow.Run(runCtx) }()
+	go func() {
+		defer wg.Done()
+		time.Sleep(120 * time.Millisecond) // after the slow drain's lease lapsed
+		other.Run(runCtx)
+	}()
+	require.Eventually(t, func() bool {
+		for _, c := range cands {
+			if len(fake.sentTo(c)) == 0 {
+				return false
+			}
+		}
+		return true
+	}, 10*time.Second, 20*time.Millisecond)
+	time.Sleep(time.Second) // let the slow drain finish its batch
+	cancel()
+	wg.Wait()
+	for _, c := range cands {
+		require.Len(t, fake.sentTo(c), 1, "candidate %s must get exactly one interview email", c)
+	}
+}
+
+// flakyOutbox fails CreateClaimed once with a transient (non-duplicate) error.
+type flakyOutbox struct {
+	repository.OutboxRepository
+	failed bool
+}
+
+func (f *flakyOutbox) CreateClaimed(ctx context.Context, msg *models.OutboxMessage, lease time.Duration) error {
+	if !f.failed {
+		f.failed = true
+		return errors.New("connection reset by peer")
+	}
+	return f.OutboxRepository.CreateClaimed(ctx, msg, lease)
+}
+
+func (s *OutboxSuite) interviewFixture(cand string) (*models.Interview, *models.Application, *models.Job) {
+	start := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Minute)
+	end := start.Add(30 * time.Minute)
+	iv := &models.Interview{SlotStart: &start, SlotEnd: &end}
+	iv.ID = util.IDString()
+	app := &models.Application{ProfileID: cand}
+	app.ID = util.IDString()
+	job := &models.Job{Title: "Platform engineer"}
+	job.ID = util.IDString()
+	return iv, app, job
+}
+
+// I-2: a transient insert error must not drop the email: it is sent once,
+// and the intent is still recorded for audit/retry.
+func (s *OutboxSuite) TestImmediateSend_TransientInsertError_StillSendsOnce() {
+	t := s.T()
+	fake, cli := newFakeNotification(t)
+	ctx, deps := s.CreateService(t)
+	n := business.NotificationNotifier{Outbox: &flakyOutbox{OutboxRepository: deps.Outbox}, Notify: cli}
+	cand := util.IDString()
+	iv, app, job := s.interviewFixture(cand)
+
+	require.NoError(t, n.EnqueueInterviewScheduled(ClaimsContext(ctx, "t1", "p1", "rec-1"), iv, app, job))
+
+	sent := fake.sentTo(cand)
+	require.Len(t, sent, 1, "the email must still be sent")
+	row := s.outboxRow(ctx, deps, iv.ID)
+	require.Equal(t, models.OutboxSent, row.Status, "the intent is recorded as sent")
+	require.Equal(t, row.ID, sent[0].GetId())
+	runWorkers(t, deps, cli, 1)
+	time.Sleep(100 * time.Millisecond)
+	require.Len(t, fake.sentTo(cand), 1, "no second email from the drain")
+}
+
+// A re-delivered booking (the intent already exists) is not sent again.
+func (s *OutboxSuite) TestImmediateSend_DuplicateIntentIsNotResent() {
+	t := s.T()
+	fake, cli := newFakeNotification(t)
+	ctx, deps := s.CreateService(t)
+	n := business.NotificationNotifier{Outbox: deps.Outbox, Notify: cli}
+	cand := util.IDString()
+	iv, app, job := s.interviewFixture(cand)
+	rec := ClaimsContext(ctx, "t1", "p1", "rec-1")
+	require.NoError(t, n.EnqueueInterviewScheduled(rec, iv, app, job))
+	require.NoError(t, n.EnqueueInterviewScheduled(rec, iv, app, job))
+	require.Len(t, fake.sentTo(cand), 1)
+}
+
+// Minor 2: an expired lease at the attempt ceiling is failed, not retried
+// forever.
+func (s *OutboxSuite) TestClaim_ExpiredLeaseAtTheCeilingFailsTheRow() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	ivID := s.bookInterview(ctx, deps, util.IDString())
+	id := s.outboxRow(ctx, deps, ivID).ID
+	require.NoError(t, deps.Outbox.Pool().DB(ctx, false).Exec(
+		`UPDATE ats_outbox SET status='sending', attempts=8, claim_token='crashed', lease_until=now() - interval '1 minute' WHERE id = ?`, id).Error)
+
+	claimed, err := deps.Outbox.Claim(context.Background(), 200, time.Minute)
+	require.NoError(t, err)
+	for _, m := range claimed {
+		require.NotEqual(t, id, m.ID, "a poison row at the ceiling must not be claimed again")
+	}
+	require.Equal(t, models.OutboxFailed, s.outboxRow(ctx, deps, ivID).Status)
+}
+
+// Minor 3: a failed row waits for its backoff, and does not hold up newer rows.
+func (s *OutboxSuite) TestMarkFailed_BackoffDefersTheRetry() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	oldIV := s.bookInterview(ctx, deps, util.IDString())
+	oldID := s.outboxRow(ctx, deps, oldIV).ID
+	row := s.claimedRow(context.Background(), deps, oldID, time.Minute)
+	require.NoError(t, deps.Outbox.MarkFailed(context.Background(), row.ID, row.ClaimToken, time.Hour))
+
+	newIV := s.bookInterview(ctx, deps, util.IDString())
+	newID := s.outboxRow(ctx, deps, newIV).ID
+	claimed, err := deps.Outbox.Claim(context.Background(), 200, time.Minute)
+	require.NoError(t, err)
+	ids := map[string]bool{}
+	for _, m := range claimed {
+		ids[m.ID] = true
+	}
+	require.True(t, ids[newID], "the newer row is claimed")
+	require.False(t, ids[oldID], "the failed row waits for its backoff")
+	require.Equal(t, models.OutboxPending, s.outboxRow(ctx, deps, oldIV).Status)
+	require.NotNil(t, s.outboxRow(ctx, deps, oldIV).NextAttemptAt)
 }

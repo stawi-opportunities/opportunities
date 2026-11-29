@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
 )
 
 type busyRepository struct {
@@ -260,75 +261,36 @@ func (r *syncOutboxRepository) ListPending(ctx context.Context, limit int) ([]*m
 	return out, nil
 }
 
-const syncOutboxMaxAttempts = 10
-
-// claimSyncOutboxSQL leases deliverable rows to one drain in one statement
-// (FOR UPDATE SKIP LOCKED) and counts the attempt in SQL.
-const claimSyncOutboxSQL = `
-UPDATE cal_sync_outbox SET
-	status = 'sending',
-	claim_token = @token,
-	lease_until = now() + make_interval(secs => @lease),
-	attempts = attempts + 1,
-	modified_at = now(),
-	version = version + 1
-WHERE id IN (
-	SELECT id FROM cal_sync_outbox
-	WHERE deleted_at IS NULL
-	  AND (status = 'pending' OR (status = 'sending' AND lease_until < now()))
-	ORDER BY created_at
-	FOR UPDATE SKIP LOCKED
-	LIMIT @limit
-)
-RETURNING *`
+// syncOutboxTable is the delivery lease over cal_sync_outbox (pkg/leasedoutbox).
+var syncOutboxTable = leasedoutbox.Table{Name: models.SyncOutbox{}.TableName(), MaxAttempts: 10}
 
 func (r *syncOutboxRepository) Claim(ctx context.Context, limit int, lease time.Duration) ([]*models.SyncOutbox, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	var out []*models.SyncOutbox
-	err := r.Pool().DB(ctx, false).Raw(claimSyncOutboxSQL, map[string]any{
-		"token": util.IDString(),
-		"lease": lease.Seconds(),
-		"limit": limit,
-	}).Scan(&out).Error
-	if err != nil {
-		return nil, fmt.Errorf("calendar: claim sync outbox: %w", err)
+	if err := syncOutboxTable.Claim(r.Pool().DB(ctx, false), util.IDString(), lease, limit, &out); err != nil {
+		return nil, fmt.Errorf("calendar: %w", err)
 	}
 	return out, nil
 }
 
+func (r *syncOutboxRepository) Renew(ctx context.Context, id, claimToken string, lease time.Duration) error {
+	return syncOutboxErr(syncOutboxTable.Renew(r.Pool().DB(ctx, false), id, claimToken, lease))
+}
+
 func (r *syncOutboxRepository) MarkSent(ctx context.Context, id, claimToken string) error {
-	return r.release(ctx, id, claimToken, map[string]any{"status": models.OutboxSent})
+	return syncOutboxErr(syncOutboxTable.MarkSent(r.Pool().DB(ctx, false), id, claimToken, map[string]any{"last_error": ""}))
 }
 
-func (r *syncOutboxRepository) MarkFailed(ctx context.Context, id, claimToken, errMsg string) error {
-	return r.release(ctx, id, claimToken, map[string]any{
-		"status": gorm.Expr("CASE WHEN attempts >= ? THEN ? ELSE ? END",
-			syncOutboxMaxAttempts, models.OutboxFailed, models.OutboxPending),
-		"last_error": errMsg,
-	})
+func (r *syncOutboxRepository) MarkFailed(ctx context.Context, id, claimToken, errMsg string, retryAfter time.Duration) error {
+	return syncOutboxErr(syncOutboxTable.MarkFailed(r.Pool().DB(ctx, false), id, claimToken, retryAfter,
+		map[string]any{"last_error": errMsg}))
 }
 
-// release updates a row only while the caller holds it (status sending and
-// its claim token), through Table, not Model(&models.SyncOutbox{}): Frame's
-// data.BaseModel.BeforeSave gives an empty model a fresh id and GORM adds it
-// to the WHERE clause, so a Model-based update matched no row.
-func (r *syncOutboxRepository) release(ctx context.Context, id, claimToken string, values map[string]any) error {
-	values["claim_token"] = ""
-	values["lease_until"] = nil
-	values["modified_at"] = time.Now().UTC()
-	values["version"] = gorm.Expr("version + 1")
-	res := r.Pool().DB(ctx, false).
-		Table(models.SyncOutbox{}.TableName()).
-		Where("id = ? AND deleted_at IS NULL AND status = ? AND claim_token = ? AND claim_token <> ''",
-			id, models.OutboxSending, claimToken).
-		Updates(values)
-	if res.Error != nil {
-		return fmt.Errorf("calendar: update sync outbox %s: %w", id, res.Error)
+func syncOutboxErr(err error) error {
+	if errors.Is(err, leasedoutbox.ErrNotHeld) {
+		return fmt.Errorf("%w: %w", models.ErrNotFound, err)
 	}
-	if res.RowsAffected == 0 {
-		return fmt.Errorf("%w: sync outbox %s is not held by this drain", models.ErrNotFound, id)
-	}
-	return nil
+	return err
 }

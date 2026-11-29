@@ -252,8 +252,26 @@ func (g GoogleCalendarProvider) ExportBooking(ctx context.Context, conn *models.
 		ID string `json:"id"`
 	}
 	u := "https://www.googleapis.com/calendar/v3/calendars/" + calID + "/events"
-	if _, err := httpDoJSON(ctx, g.HTTP, http.MethodPost, u, creds.AccessToken, payload, &created); err != nil {
+	eventID := ""
+	if event.IdempotencyKey != "" {
+		// A client-chosen id makes the insert idempotent: a second insert of
+		// the same booking is 409 Conflict and becomes an update.
+		eventID = models.GoogleEventID(event.IdempotencyKey)
+		payload["id"] = eventID
+	}
+	status, err := httpDoJSON(ctx, g.HTTP, http.MethodPost, u, creds.AccessToken, payload, &created)
+	if status == http.StatusConflict && eventID != "" {
+		delete(payload, "id")
+		if _, err := httpDoJSON(ctx, g.HTTP, http.MethodPatch, u+"/"+url.PathEscape(eventID), creds.AccessToken, payload, nil); err != nil {
+			return "", err
+		}
+		return eventID, nil
+	}
+	if err != nil {
 		return "", err
+	}
+	if created.ID == "" {
+		return eventID, nil
 	}
 	return created.ID, nil
 }
@@ -382,6 +400,10 @@ func (m MicrosoftCalendarProvider) ExportBooking(ctx context.Context, conn *mode
 	}
 	var created struct {
 		ID string `json:"id"`
+	}
+	if event.IdempotencyKey != "" {
+		// Graph uses transactionId to avoid creating the same event twice.
+		payload["transactionId"] = event.IdempotencyKey
 	}
 	if _, err := httpDoJSON(ctx, m.HTTP, http.MethodPost, base, creds.AccessToken, payload, &created); err != nil {
 		return "", err

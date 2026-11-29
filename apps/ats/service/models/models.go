@@ -143,6 +143,8 @@ type OutboxMessage struct {
 	// (status sending). An expired lease is reclaimed by the next drain.
 	LeaseUntil *time.Time `gorm:"index" json:"lease_until,omitempty"`
 	ClaimToken string     `gorm:"type:varchar(40);not null;default:''" json:"-"`
+	// NextAttemptAt delays the retry of a failed delivery (backoff).
+	NextAttemptAt *time.Time `gorm:"index" json:"next_attempt_at,omitempty"`
 }
 
 func (OutboxMessage) TableName() string { return "ats_outbox" }

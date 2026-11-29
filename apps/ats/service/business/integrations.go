@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
+	"github.com/pitabwire/frame/v2/data"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
@@ -267,6 +268,9 @@ type NotificationNotifier struct {
 	Template string
 	// SiteBaseURL for deep links in email templates.
 	SiteBaseURL string
+	// RetryBase is the delay before the outbox worker retries a failed
+	// immediate send; zero uses the worker's default.
+	RetryBase time.Duration
 }
 
 func (n NotificationNotifier) EnqueueInterviewScheduled(
@@ -320,41 +324,56 @@ func (n NotificationNotifier) EnqueueInterviewScheduled(
 	// The outbox row is the durable intent. When it can send now, the booking
 	// creates the row already leased to itself, so a concurrent drain (this
 	// pod or another during a rollout) skips it; the drain retries whatever
-	// this send does not close.
+	// this send does not close. The row id is chosen up front: it is also
+	// the notification id, so any repeat delivery of the intent is stored
+	// once by service-notification.
 	row := &models.OutboxMessage{
 		Kind:           models.OutboxKindInterviewScheduled,
 		PayloadJSON:    string(raw),
 		IdempotencyKey: "interview.scheduled:" + interview.ID,
 		Status:         models.OutboxPending,
 	}
-	var createErr error
-	if sendNow {
-		createErr = n.Outbox.CreateClaimed(ctx, row, OutboxLease)
-	} else {
-		createErr = n.Outbox.Create(ctx, row)
+	row.ID = util.IDString()
+	log := util.Log(ctx).WithField("interview_id", interview.ID).WithField("outbox_id", row.ID)
+	if !sendNow {
+		if err := n.Outbox.Create(ctx, row); err != nil && !data.ErrorIsDuplicateKey(err) {
+			log.WithError(err).Warn("ats: interview notification intent not recorded")
+		}
+		return nil
+	}
+	createErr := n.Outbox.CreateClaimed(ctx, row, OutboxLease)
+	if data.ErrorIsDuplicateKey(createErr) {
+		// The intent already exists (a re-delivered booking): its row is the
+		// drain's to deliver, so do not send a second time here.
+		log.Debug("ats: interview notification intent exists; left to the outbox worker")
+		return nil
+	}
+	sendErr := notify.Send(ctx, n.Notify, interviewMessage(n.Template, row.ID, payload))
+	if sendErr != nil {
+		log.WithError(sendErr).Warn("ats: interview notify send failed; the outbox worker retries")
 	}
 	if createErr != nil {
-		// Usually the intent already exists (re-delivery): its row is the
-		// drain's to deliver, so do not send a second time here.
-		util.Log(ctx).WithError(createErr).WithField("interview_id", interview.ID).
-			Warn("ats: interview notification intent not recorded")
+		// The row could not be written (transient): the email was still
+		// attempted. Record the intent now, sent or pending for the drain.
+		log.WithError(createErr).Warn("ats: interview notification intent not recorded before send")
+		row.ClaimToken, row.LeaseUntil, row.Attempts = "", nil, 1
+		row.Status = models.OutboxSent
+		if sendErr != nil {
+			row.Status = models.OutboxPending
+		}
+		if err := n.Outbox.Create(ctx, row); err != nil && !data.ErrorIsDuplicateKey(err) {
+			log.WithError(err).Error("ats: interview notification intent not recorded")
+		}
 		return nil
 	}
-	if !sendNow {
-		return nil
-	}
-	if err := notify.Send(ctx, n.Notify, interviewMessage(n.Template, row.ID, payload)); err != nil {
-		util.Log(ctx).WithError(err).WithField("interview_id", interview.ID).
-			Warn("ats: interview notify send failed; the outbox worker retries")
-		if markErr := n.Outbox.MarkFailed(ctx, row.ID, row.ClaimToken); markErr != nil {
-			util.Log(ctx).WithError(markErr).WithField("outbox_id", row.ID).
-				Warn("ats: interview notification not released for retry; the lease expiry does it")
+	if sendErr != nil {
+		if markErr := n.Outbox.MarkFailed(ctx, row.ID, row.ClaimToken, retryDelay(n.RetryBase, 1)); markErr != nil {
+			log.WithError(markErr).Warn("ats: interview notification not released for retry; the lease expiry does it")
 		}
 		return nil
 	}
 	if err := n.Outbox.MarkSent(ctx, row.ID, row.ClaimToken); err != nil {
-		util.Log(ctx).WithError(err).WithField("outbox_id", row.ID).
-			Warn("ats: interview notification sent but outbox row not closed")
+		log.WithError(err).Warn("ats: interview notification sent but outbox row not closed")
 	}
 	return nil
 }

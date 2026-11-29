@@ -3,9 +3,12 @@ package business
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -116,5 +119,127 @@ func TestMemoryProviderRoundTrip(t *testing.T) {
 	blocks, _, err := m.ImportBusy(context.Background(), conn, time.Now().Add(-time.Hour), time.Now().Add(2*time.Hour))
 	if err != nil || len(blocks) == 0 {
 		t.Fatal(err, blocks)
+	}
+}
+
+// rewriteTransport sends every request to the test server, keeping the path.
+type rewriteTransport struct{ target *url.URL }
+
+func (rt rewriteTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r2 := r.Clone(r.Context())
+	r2.URL.Scheme, r2.URL.Host = rt.target.Scheme, rt.target.Host
+	return http.DefaultTransport.RoundTrip(r2)
+}
+
+// fakeGoogleEvents stores events by id like the Calendar API: inserting an
+// existing id is 409 Conflict.
+type fakeGoogleEvents struct {
+	mu      sync.Mutex
+	events  map[string]map[string]any
+	inserts int
+}
+
+func (f *fakeGoogleEvents) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	switch {
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/events"):
+		id, _ := body["id"].(string)
+		if id == "" {
+			id = fmt.Sprintf("srv%d", len(f.events))
+		}
+		if _, ok := f.events[id]; ok {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		f.inserts++
+		f.events[id] = body
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
+	case r.Method == http.MethodPatch:
+		id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		if _, ok := f.events[id]; !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		f.events[id] = body
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// I-1: exporting the same booking twice (two drains, or a retry after a lost
+// response) must leave one Google event: the event id is derived from the
+// booking, and an insert that already happened becomes an update.
+func TestGoogleExport_IsIdempotentPerBooking(t *testing.T) {
+	fake := &fakeGoogleEvents{events: map[string]map[string]any{}}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	target, _ := url.Parse(srv.URL)
+	p := GoogleCalendarProvider{HTTP: &http.Client{Transport: rewriteTransport{target: target}}, Enabled: true}
+	conn := &models.ExternalConnection{CredentialsJSON: `{"access_token":"tok"}`}
+	conn.ID = "conn1"
+	ev := models.ExternalEvent{UID: "booking-uid-1", Title: "Interview", Start: time.Now().UTC(), End: time.Now().UTC().Add(time.Hour)}
+	ev.IdempotencyKey = models.ExportKey(conn.ID, ev.UID)
+
+	var wg sync.WaitGroup
+	ids := make([]string, 4)
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id, err := p.ExportBooking(context.Background(), conn, ev)
+			if err != nil {
+				t.Errorf("export: %v", err)
+			}
+			ids[i] = id
+		}()
+	}
+	wg.Wait()
+
+	if len(fake.events) != 1 || fake.inserts != 1 {
+		t.Fatalf("google events=%d inserts=%d, want one event", len(fake.events), fake.inserts)
+	}
+	for _, id := range ids {
+		if id != ids[0] || id == "" {
+			t.Fatalf("export ids differ: %v", ids)
+		}
+	}
+	other := ev
+	other.UID, other.IdempotencyKey = "booking-uid-2", models.ExportKey(conn.ID, "booking-uid-2")
+	if id, err := p.ExportBooking(context.Background(), conn, other); err != nil || id == ids[0] {
+		t.Fatalf("a different booking must get its own event: id=%q err=%v", id, err)
+	}
+}
+
+// Microsoft Graph dedupes event creation on transactionId; it must be the
+// booking's stable key.
+func TestMicrosoftExport_SendsAStableTransactionID(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		tx, _ := body["transactionId"].(string)
+		got = append(got, tx)
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": "evt"})
+	}))
+	t.Cleanup(srv.Close)
+	target, _ := url.Parse(srv.URL)
+	p := MicrosoftCalendarProvider{HTTP: &http.Client{Transport: rewriteTransport{target: target}}, Enabled: true}
+	conn := &models.ExternalConnection{CredentialsJSON: `{"access_token":"tok"}`}
+	conn.ID = "conn1"
+	ev := models.ExternalEvent{UID: "u1", IdempotencyKey: models.ExportKey("conn1", "u1"), Start: time.Now(), End: time.Now().Add(time.Hour)}
+	for range 2 {
+		if _, err := p.ExportBooking(context.Background(), conn, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 2 || got[0] == "" || got[0] != got[1] {
+		t.Fatalf("transactionId = %v, want one stable non-empty id", got)
 	}
 }

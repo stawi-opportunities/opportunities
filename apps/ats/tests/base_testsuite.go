@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"testing"
+	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
 
@@ -119,7 +120,7 @@ func (s *ATSBaseTestSuite) CreateServiceWithNotify(
 		Matching:     business.EmptyTalent{},
 		Publisher:    business.ProjectionPublisher{Projections: projections},
 		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
-		Notify:       business.NotificationNotifier{Outbox: outbox, Notify: notifyClient},
+		Notify:       business.NotificationNotifier{Outbox: outbox, Notify: notifyClient, RetryBase: time.Millisecond},
 		// Calendar is required — use in-process fake that implements the same port as service_calendar.
 		Calendar: NewFakeInterviewCalendar(),
 	})

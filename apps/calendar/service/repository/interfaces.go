@@ -56,8 +56,12 @@ type SyncOutboxRepository interface {
 	// expired lease) to one caller and counts the attempt. Concurrent drains
 	// never get the same row.
 	Claim(ctx context.Context, limit int, lease time.Duration) ([]*models.SyncOutbox, error)
+	// Renew extends the caller's lease on one row; call it right before
+	// exporting the row and skip the row on error.
+	Renew(ctx context.Context, id, claimToken string, lease time.Duration) error
 	// MarkSent and MarkFailed release a row the caller holds (status sending
-	// and its claim token); anything else is an error.
+	// and its claim token); anything else is an error. A failed row is
+	// retried after retryAfter.
 	MarkSent(ctx context.Context, id, claimToken string) error
-	MarkFailed(ctx context.Context, id, claimToken, errMsg string) error
+	MarkFailed(ctx context.Context, id, claimToken, errMsg string, retryAfter time.Duration) error
 }
