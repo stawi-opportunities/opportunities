@@ -41,9 +41,10 @@ export function StawiAuth() {
         css: profileWidgetCSS,
         // Fall back to Gravatar when the profile has no uploaded photo.
         gravatar: true,
-        onLogout: () => {
-          window.location.href = '/';
-        },
+        // No onLogout: the widget signs out with redirectToIdP, so the page
+        // is already on its way to Hydra's end-session endpoint, which
+        // returns to "/". Navigating here as well would cancel that and
+        // leave Hydra's session alive.
         onError: (err) => {
           console.error('[stawi/profile] onError:', err);
         },

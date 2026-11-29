@@ -1,16 +1,15 @@
 import { expect, test } from '../support/test';
 
 // functions/_middleware.ts on the real Pages runtime (wrangler pages dev):
-// a request whose Host is an old name or www gets a 301 to the same path and
-// query on SITE_URL (the --binding in playwright.config.ts) before any static
-// file, _redirects rule or Function answers. The test server's own host is
-// served as usual. _routes.json keeps hashed assets and media off Functions,
-// so those are served on any host.
+// a request whose Host is www.<site> gets a 301 to the same path and query on
+// SITE_URL (the --binding in playwright.config.ts) before any static file,
+// _redirects rule or Function answers. Every other host is served as usual.
+// _routes.json keeps hashed assets and media off Functions.
 test.skip(({ viewport }) => (viewport?.width ?? 0) < 768, 'HTTP only: once per run');
 
 const SITE = 'https://stawicv.com';
 
-for (const host of ['opportunities.stawi.org', 'jobs.stawi.org', 'www.stawicv.com']) {
+for (const host of ['www.stawicv.com']) {
   test(`${host} redirects every page to the same path on ${SITE}`, async ({ request }) => {
     const paths = [
       '/',
@@ -34,8 +33,8 @@ for (const host of ['opportunities.stawi.org', 'jobs.stawi.org', 'www.stawicv.co
   });
 }
 
-test('the canonical host and unknown hosts are served, never redirected', async ({ request }) => {
-  for (const host of [undefined, 'stawicv.com', 'opportunities-abc.pages.dev']) {
+test('the canonical host and every other host are served, never redirected', async ({ request }) => {
+  for (const host of [undefined, 'stawicv.com', 'opportunities-abc.pages.dev', 'opportunities.stawi.org']) {
     const headers = host ? { Host: host } : undefined;
     for (const path of ['/', '/jobs/', '/pricing/']) {
       const res = await request.get(path, { headers, maxRedirects: 0 });
@@ -45,8 +44,8 @@ test('the canonical host and unknown hosts are served, never redirected', async 
   }
 });
 
-test('static media skip the middleware (_routes.json) and are served on an old host', async ({ request }) => {
-  const res = await request.get('/favicon.svg', { headers: { Host: 'opportunities.stawi.org' }, maxRedirects: 0 });
+test('static media skip the middleware (_routes.json) and are served on www', async ({ request }) => {
+  const res = await request.get('/favicon.svg', { headers: { Host: 'www.stawicv.com' }, maxRedirects: 0 });
   expect(res.status()).toBe(200);
   expect(res.headers()['content-type']).toMatch(/image\/svg/);
 });

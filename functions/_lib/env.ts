@@ -3,12 +3,6 @@ export interface Env {
   ASSETS: Fetcher;
   /** Discovery API base, default https://api.stawi.org/opportunities. */
   JOBS_API_URL?: string;
-  /**
-   * Comma-separated hosts that used to serve the site. A request on one of
-   * them is redirected to the same path on SITE_URL. Default: the stawi.org
-   * names the site had before stawicv.com.
-   */
-  LEGACY_HOSTS?: string;
   /** Canonical site origin, default https://stawicv.com. The one place the public host is set. */
   SITE_URL?: string;
   /**
@@ -29,39 +23,27 @@ export function siteUrl(env: Env): string {
   return (env.SITE_URL || 'https://stawicv.com').replace(/\/$/, '');
 }
 
-const DEFAULT_LEGACY_HOSTS = 'opportunities.stawi.org,jobs.stawi.org';
-
 /**
- * The permanent redirect for a request on a host that is not the canonical
- * one: www.<site host> and LEGACY_HOSTS move to the same path and query on
- * SITE_URL. Any other host (the canonical one, *.pages.dev previews,
- * localhost) gets null and is served as usual, so the redirect cannot loop:
- * the canonical host never redirects, even when it is also listed as legacy.
+ * The permanent redirect for a request on www.<site host>: the same path and
+ * query on SITE_URL. The Cloudflare edge already redirects www; this keeps
+ * the apex canonical if that rule is ever removed. Any other host (the
+ * canonical one, *.pages.dev previews, localhost) gets null and is served
+ * as usual, so the redirect cannot loop.
  *
  * GET and HEAD get 301; other methods get 308 so a form POST is not turned
  * into a GET. The redirect is cached for an hour only: browsers keep an
- * uncached 301 for good, which would make the move impossible to undo.
+ * uncached 301 for good.
  */
 export function canonicalRedirect(request: Request, env: Env): Response | null {
   const url = new URL(request.url);
   const site = new URL(siteUrl(env));
-  const host = url.hostname.toLowerCase();
-  if (host === site.hostname) return null;
-  const aliases = new Set([`www.${site.hostname}`, ...hostList(env.LEGACY_HOSTS ?? DEFAULT_LEGACY_HOSTS)]);
-  if (!aliases.has(host)) return null;
+  if (url.hostname.toLowerCase() !== `www.${site.hostname}`) return null;
   const location = `${site.origin}${url.pathname}${url.search}`;
   const status = request.method === 'GET' || request.method === 'HEAD' ? 301 : 308;
   return new Response(null, {
     status,
     headers: { Location: location, 'Cache-Control': 'public, max-age=3600' },
   });
-}
-
-function hostList(raw: string): string[] {
-  return raw
-    .split(',')
-    .map((h) => h.trim().toLowerCase())
-    .filter(Boolean);
 }
 
 /** Preview deployments (*.pages.dev) must never be indexed. */
