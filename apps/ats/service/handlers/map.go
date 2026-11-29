@@ -33,8 +33,9 @@ func jobProto(j *models.Job) *atsv1.Job {
 		Id: j.ID, TenantId: j.TenantID, PartitionId: j.PartitionID,
 		Title: j.Title, Description: j.Description, Location: j.Location,
 		Status: j.Status, Visibility: j.Visibility, OpportunityId: j.OpportunityID,
-		PublishedAt: fmtTimePtr(j.PublishedAt),
-		CreatedAt:   fmtTime(j.CreatedAt), UpdatedAt: fmtTime(j.ModifiedAt),
+		EmployerName: j.EmployerName,
+		PublishedAt:  fmtTimePtr(j.PublishedAt),
+		CreatedAt:    fmtTime(j.CreatedAt), UpdatedAt: fmtTime(j.ModifiedAt),
 	}
 }
 
@@ -45,7 +46,7 @@ func appProto(a *models.Application) *atsv1.Application {
 	return &atsv1.Application{
 		Id: a.ID, JobId: a.JobID, ProfileId: a.ProfileID, CandidateId: a.CandidateID,
 		Stage: a.Stage, Source: a.Source, SourceRef: a.SourceRef, Status: a.Status,
-		Summary: a.Summary, Score: a.Score,
+		Summary: a.Summary, Score: a.Score, CoverNote: a.CoverNote, ConsentAt: fmtTimePtr(a.ConsentAt),
 		CreatedAt: fmtTime(a.CreatedAt), UpdatedAt: fmtTime(a.ModifiedAt),
 	}
 }
@@ -55,6 +56,7 @@ func appDTOProto(a models.ApplicationDTO) *atsv1.Application {
 		Id: a.ID, JobId: a.JobID, ProfileId: a.ProfileID, CandidateId: a.CandidateID,
 		Stage: a.Stage, Source: a.Source, SourceRef: a.SourceRef, Status: a.Status,
 		Summary: a.Summary, Score: a.Score, JobTitle: a.JobTitle,
+		EmployerName: a.EmployerName, CoverNote: a.CoverNote, ConsentAt: fmtTimePtr(a.ConsentAt),
 		CreatedAt: fmtTime(a.CreatedAt), UpdatedAt: fmtTime(a.UpdatedAt),
 	}
 }

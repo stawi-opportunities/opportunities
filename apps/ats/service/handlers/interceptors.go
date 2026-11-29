@@ -109,12 +109,6 @@ func NewConnectMux(
 func buildInterceptors(ctx context.Context, opts ConnectOptions) ([]connect.ServerInterceptor, error) {
 	log := util.Log(ctx)
 	var chain []connect.ServerInterceptor
-	if opts.Idempotency != nil {
-		// Outer so it wraps auth-settled handlers after claims exist...
-		// For JWT path claims come from DefaultList; idempotency runs inside that.
-		// For dev headers, we put it after DevHeaderClaimsInterceptor.
-		_ = opts.Idempotency
-	}
 	if opts.AllowDevHeaders {
 		log.Warn("ats: Connect using dev tenancy headers; function permissions not enforced")
 		chain = append(chain, DevHeaderClaimsInterceptor())
@@ -127,10 +121,9 @@ func buildInterceptors(ctx context.Context, opts ConnectOptions) ([]connect.Serv
 		return nil, errors.New("ats: authenticator required when AUTH_REQUIRE_JWT=true")
 	}
 
+	// Order: authenticate (DefaultList), check the function permission,
+	// then idempotency, so an unauthorised call never claims a key.
 	var more []connect.ServerInterceptor
-	if opts.Idempotency != nil {
-		more = append(more, IdempotencyInterceptor{Store: opts.Idempotency}.Interceptor())
-	}
 	if opts.EnforcePermissions {
 		if opts.Authorizer == nil {
 			return nil, errors.New("ats: authorizer required when EnforcePermissions=true")
@@ -145,6 +138,9 @@ func buildInterceptors(ctx context.Context, opts ConnectOptions) ([]connect.Serv
 		more = append(more, connectInterceptors.NewFunctionAccessInterceptor(functionChecker, procMap))
 		log.WithField("namespace", ns).WithField("procedures", len(procMap)).
 			Info("ats: Connect function-access interceptor enabled")
+	}
+	if opts.Idempotency != nil {
+		more = append(more, IdempotencyInterceptor{Store: opts.Idempotency}.Interceptor())
 	}
 
 	list, err := connectInterceptors.DefaultList(ctx, opts.Authenticator, more...)

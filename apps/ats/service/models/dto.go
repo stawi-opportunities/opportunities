@@ -48,6 +48,11 @@ type ApplicationDTO struct {
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	JobTitle    string    `json:"job_title,omitempty"`
+	// EmployerName is the hiring company (candidate views).
+	EmployerName string `json:"employer_name,omitempty"`
+	// CoverNote is the candidate's message to the employer.
+	CoverNote string     `json:"cover_note,omitempty"`
+	ConsentAt *time.Time `json:"consent_at,omitempty"`
 }
 
 func ApplicationToDTO(a *Application) ApplicationDTO {
@@ -58,6 +63,7 @@ func ApplicationToDTO(a *Application) ApplicationDTO {
 		ID: a.ID, JobID: a.JobID, ProfileID: a.ProfileID, CandidateID: a.CandidateID,
 		Stage: a.Stage, Source: a.Source, SourceRef: a.SourceRef, Status: a.Status,
 		Summary: a.Summary, Score: a.Score, CreatedAt: a.CreatedAt, UpdatedAt: a.ModifiedAt,
+		CoverNote: a.CoverNote, ConsentAt: a.ConsentAt,
 	}
 }
 

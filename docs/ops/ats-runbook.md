@@ -57,14 +57,28 @@ Production SPA: `VITE_OIDC_*` + `@stawi/auth-runtime` Bearer via `runtime.fetch`
 | `NOTIFICATION_SERVICE_URI` | Interview email/ICS delivery |
 | `MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED` | Notify template name |
 | `NOTIFICATION_SENDER_TENANT_ID` / `NOTIFICATION_SENDER_PARTITION_ID` | **Required with `NOTIFICATION_SERVICE_URI`.** The Stawi CV product partition candidate mail is sent under; its `support_contacts.email` (hello@stawicv.com) is the From address |
-| `PUBLIC_SITE_URL` | Deep links in invites |
-| `ATS_MATCHING_DATABASE_URL` | Optional `candidate_profiles` read DB |
-| `ATS_PRODUCT_DATABASE_URL` | Optional dual-write to product opportunities |
+| `MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED` | Application-status template (received, rejected, hired) |
+| `PUBLIC_SITE_URL` | Deep links in email (`/dashboard/#applications`) and the listing apply link (`/jobs/<slug>/#apply`) |
+| `EMPLOYER_LISTING_QUEUE_URL` | **Required with JWT.** Publishes job listing changes (subject `svc.opportunities.catalog.employer_listing.v1`); the worker consumes the same stream and applies them to the public catalog |
+| `MATCHING_SERVICE_URI` | opportunities-matching: consented talent (`GET /_internal/talent`) with this app's token (requested audiences include `/matching`) |
+| `ATS_MATCHING_DATABASE_URL`, `ATS_PRODUCT_DATABASE_URL` | Ignored (warned): no direct access to matching's or the catalog's database |
 | `ATS_OUTBOX_POLL_SECONDS` | Outbox drain interval (default 15) |
 | `CALENDAR_SERVICE_URI` | **Required** — `service_calendar` base URL (only scheduling plane) |
 | `CALENDAR_SERVICE_DIRECT` | `true` for local HTTP without OAuth mesh |
 
 There is **no** SeedDemo RPC or auto-seed. Create jobs and candidates through the real API.
+
+## Employer path
+
+1. **Publish.** `PublishJob` marks the job published and writes, in the same transaction, an outbox row holding the job's full listing state at a new `listing_revision`. The drain publishes it (`EmployerListingV1`). The worker applies it with `jobqueue.Store.ApplyEmployerListing`:
+   - The row is in `opportunities` with `canonical_id` = job id, source `stawi-hire`, and attributes `employer_verified`, `apply_channel: stawi_hire` and `ats_job_id`.
+   - Only a newer revision is applied, so redelivery and reordering are harmless.
+   - A moderator's hide survives a republish.
+2. **Unlist or close.** `UnpublishJob`, `CloseJob`, or an `UpdateJob` that closes or drafts a published job records an unlisted state. The listing is hidden (reason `employer unlisted` or `employer closed the job`) and leaves public search.
+3. **Apply.** The candidate calls `ApplyToJob(job_id = listing id, consent: true)` with their own Stawi CV token. This is self-service, with no `service_ats` role. The application is written in the employer's partition, idempotently: one active application per profile and job. The limit is 20 applications per candidate per hour. `ListMyApplications` lists the caller's applications across every employer.
+4. **Suggested candidates.** `ListTalent` and `AddTalent` call matching, which returns only profiles opted in through `PUT /me/employer-discovery`. `AddTalent` re-checks the consent.
+5. **Mail.** Candidate mail is the interview invite and the application received, rejected and hired updates. All of it goes through the outbox under the Stawi CV partition (`NOTIFICATION_SENDER_*`).
+6. **Calendar.** Calls to service_calendar carry the employer's tenancy (`X-Tenant-Id` / `X-Partition-Id`), so each employer's resources and bookings stay in its workspace.
 
 ## Makefile
 

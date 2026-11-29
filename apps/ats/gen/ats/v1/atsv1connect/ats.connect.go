@@ -75,6 +75,8 @@ const (
 	// AtsServiceSetMyAvailabilityProcedure is the procedure name of the AtsService's SetMyAvailability
 	// RPC.
 	AtsServiceSetMyAvailabilityProcedure = "/ats.v1.AtsService/SetMyAvailability"
+	// AtsServiceApplyToJobProcedure is the procedure name of the AtsService's ApplyToJob RPC.
+	AtsServiceApplyToJobProcedure = "/ats.v1.AtsService/ApplyToJob"
 	// AtsServiceListMyApplicationsProcedure is the procedure name of the AtsService's
 	// ListMyApplications RPC.
 	AtsServiceListMyApplicationsProcedure = "/ats.v1.AtsService/ListMyApplications"
@@ -247,6 +249,13 @@ var (
 			Procedure:  AtsServiceSetMyAvailabilityProcedure,
 		}
 	})
+	atsServiceApplyToJobSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ApplyToJob"),
+			Procedure:  AtsServiceApplyToJobProcedure,
+		}
+	})
 	atsServiceListMyApplicationsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
@@ -288,7 +297,15 @@ type AtsServiceClient interface {
 	GetInterviewICS(context.Context, *v1.GetInterviewICSRequest) (*v1.GetInterviewICSResponse, error)
 	GetMyAvailability(context.Context, *v1.GetMyAvailabilityRequest) (*v1.GetMyAvailabilityResponse, error)
 	SetMyAvailability(context.Context, *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error)
-	// Candidate self-view of applications (same permission as application view).
+	// ApplyToJob applies the caller to a job that is open and published on
+	// the public board. consent must be true. Applying again while the
+	// application is active returns it with created=false (idempotent); a
+	// candidate can apply again after a rejection. At most 20 applications
+	// per candidate per hour (RESOURCE_EXHAUSTED beyond). NOT_FOUND when the
+	// job is not listed (never published, unlisted or closed).
+	ApplyToJob(context.Context, *v1.ApplyToJobRequest) (*v1.ApplyToJobResponse, error)
+	// ListMyApplications is the caller's applications across every employer,
+	// newest first. Employer notes (summary, score) are not included.
 	ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error)
 	ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error)
 }
@@ -323,7 +340,15 @@ type AtsServiceHandler interface {
 	GetInterviewICS(context.Context, *v1.GetInterviewICSRequest) (*v1.GetInterviewICSResponse, error)
 	GetMyAvailability(context.Context, *v1.GetMyAvailabilityRequest) (*v1.GetMyAvailabilityResponse, error)
 	SetMyAvailability(context.Context, *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error)
-	// Candidate self-view of applications (same permission as application view).
+	// ApplyToJob applies the caller to a job that is open and published on
+	// the public board. consent must be true. Applying again while the
+	// application is active returns it with created=false (idempotent); a
+	// candidate can apply again after a rejection. At most 20 applications
+	// per candidate per hour (RESOURCE_EXHAUSTED beyond). NOT_FOUND when the
+	// job is not listed (never published, unlisted or closed).
+	ApplyToJob(context.Context, *v1.ApplyToJobRequest) (*v1.ApplyToJobResponse, error)
+	// ListMyApplications is the caller's applications across every employer,
+	// newest first. Employer notes (summary, score) are not included.
 	ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error)
 	ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error)
 }
@@ -354,6 +379,7 @@ func RegisterAtsServiceHandler(server *connect.Server, svc AtsServiceHandler) {
 		connect.Method{Spec: atsServiceGetInterviewICSSpec(), Handler: adapter.getInterviewICS},
 		connect.Method{Spec: atsServiceGetMyAvailabilitySpec(), Handler: adapter.getMyAvailability},
 		connect.Method{Spec: atsServiceSetMyAvailabilitySpec(), Handler: adapter.setMyAvailability},
+		connect.Method{Spec: atsServiceApplyToJobSpec(), Handler: adapter.applyToJob},
 		connect.Method{Spec: atsServiceListMyApplicationsSpec(), Handler: adapter.listMyApplications},
 		connect.Method{Spec: atsServiceScreenSummarySpec(), Handler: adapter.screenSummary},
 	)
@@ -448,6 +474,10 @@ func (UnimplementedAtsServiceHandler) GetMyAvailability(context.Context, *v1.Get
 
 func (UnimplementedAtsServiceHandler) SetMyAvailability(context.Context, *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.SetMyAvailability is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ApplyToJob(context.Context, *v1.ApplyToJobRequest) (*v1.ApplyToJobResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ApplyToJob is not implemented")
 }
 
 func (UnimplementedAtsServiceHandler) ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error) {
@@ -633,6 +663,14 @@ func (c *atsServiceClient) GetMyAvailability(ctx context.Context, req *v1.GetMyA
 func (c *atsServiceClient) SetMyAvailability(ctx context.Context, req *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error) {
 	var res v1.SetMyAvailabilityResponse
 	if err := c.client.CallUnary(ctx, atsServiceSetMyAvailabilitySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ApplyToJob(ctx context.Context, req *v1.ApplyToJobRequest) (*v1.ApplyToJobResponse, error) {
+	var res v1.ApplyToJobResponse
+	if err := c.client.CallUnary(ctx, atsServiceApplyToJobSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -914,6 +952,18 @@ func (h atsServiceHandler) setMyAvailability(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.SetMyAvailability(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) applyToJob(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ApplyToJobRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ApplyToJob(ctx, &req)
 	if err != nil {
 		return err
 	}

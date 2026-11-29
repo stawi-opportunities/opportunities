@@ -3,8 +3,13 @@ package business
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"connectrpc.com/connect/v2"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	calendarv1 "github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1"
@@ -34,8 +39,52 @@ func (r *RemoteInterviewCalendar) client() (calendarv1connect.CalendarServiceCli
 	return r.Client, nil
 }
 
+// employerTenancy makes a calendar call act in the employer's workspace.
+// ATS calls calendar as its service account; the client's partition
+// interceptor sends the context tenancy as X-Tenant-Id / X-Partition-Id,
+// which calendar adopts for an internal service account. Without it every
+// employer's resources and bookings would land in the service account's
+// own partition, shared by all employers.
+func employerTenancy(ctx context.Context) (context.Context, error) {
+	c := security.ClaimsFromContext(ctx)
+	if c == nil || c.GetTenantID() == "" || c.GetPartitionID() == "" {
+		return ctx, fmt.Errorf("%w: calendar calls need the employer's tenancy", models.ErrForbidden)
+	}
+	return util.SetTenancy(ctx, employerScope{tenant: c.GetTenantID(), partition: c.GetPartitionID(), access: c.GetAccessID()}), nil
+}
+
+type employerScope struct{ tenant, partition, access string }
+
+func (e employerScope) GetTenantID() string    { return e.tenant }
+func (e employerScope) GetPartitionID() string { return e.partition }
+func (e employerScope) GetAccessID() string    { return e.access }
+
+// calendarErr turns a calendar failure into an ATS domain error: a taken
+// slot is a conflict, a refused input is invalid, an outage is unavailable;
+// anything else stays an internal error (logged, never shown).
+func calendarErr(op string, err error) error {
+	var ce *connect.Error
+	if errors.As(err, &ce) {
+		switch ce.Code() {
+		case connect.CodeAlreadyExists, connect.CodeAborted, connect.CodeFailedPrecondition:
+			return fmt.Errorf("%w: %s", models.ErrConflict, ce.Message())
+		case connect.CodeInvalidArgument:
+			return fmt.Errorf("%w: %s", models.ErrInvalid, ce.Message())
+		case connect.CodeNotFound:
+			return fmt.Errorf("%w: %s", models.ErrNotFound, ce.Message())
+		case connect.CodeUnavailable, connect.CodeDeadlineExceeded:
+			return fmt.Errorf("%w: calendar: %s", models.ErrUnavailable, op)
+		}
+	}
+	return fmt.Errorf("ats: calendar %s: %w", op, err)
+}
+
 func (r *RemoteInterviewCalendar) EnsurePanelResources(ctx context.Context, profileIDs []string) ([]string, error) {
 	cli, err := r.client()
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = employerTenancy(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +98,7 @@ func (r *RemoteInterviewCalendar) EnsurePanelResources(ctx context.Context, prof
 			DisplayName: pid, Timezone: "UTC", Capacity: 1,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("ats: ensure calendar resource %s: %w", pid, err)
+			return nil, calendarErr("ensure resource "+pid, err)
 		}
 		out = append(out, resp.GetResource().GetId())
 	}
@@ -66,6 +115,10 @@ func (r *RemoteInterviewCalendar) SyncProfileAvailability(
 	exceptions []models.ExceptionDay,
 ) error {
 	cli, err := r.client()
+	if err != nil {
+		return err
+	}
+	ctx, err = employerTenancy(ctx)
 	if err != nil {
 		return err
 	}
@@ -90,13 +143,17 @@ func (r *RemoteInterviewCalendar) SyncProfileAvailability(
 		ResourceId: ids[0], Timezone: timezone, Rules: prules, Exceptions: pex,
 	})
 	if err != nil {
-		return fmt.Errorf("ats: calendar SetAvailability: %w", err)
+		return calendarErr("set availability", err)
 	}
 	return nil
 }
 
 func (r *RemoteInterviewCalendar) GetProfileAvailability(ctx context.Context, profileID string) (string, []models.WeekRule, []models.ExceptionDay, error) {
 	cli, err := r.client()
+	if err != nil {
+		return "", nil, nil, err
+	}
+	ctx, err = employerTenancy(ctx)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -108,7 +165,7 @@ func (r *RemoteInterviewCalendar) GetProfileAvailability(ctx context.Context, pr
 		ResourceId: ids[0],
 	})
 	if err != nil {
-		return "", nil, nil, fmt.Errorf("ats: calendar GetAvailability: %w", err)
+		return "", nil, nil, calendarErr("get availability", err)
 	}
 	av := resp.GetAvailability()
 	if av == nil {
@@ -141,6 +198,10 @@ func (r *RemoteInterviewCalendar) ListPanelSlots(
 	if err != nil {
 		return nil, err
 	}
+	ctx, err = employerTenancy(ctx)
+	if err != nil {
+		return nil, err
+	}
 	req := &calendarv1.ListSlotsRequest{
 		ResourceIds: resourceIDs,
 		DurationMin: int32(durationMin),
@@ -153,7 +214,7 @@ func (r *RemoteInterviewCalendar) ListPanelSlots(
 	}
 	resp, err := cli.ListSlots(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("ats: calendar ListSlots: %w", err)
+		return nil, calendarErr("list slots", err)
 	}
 	out := make([]models.Slot, 0, len(resp.GetSlots()))
 	for _, sl := range resp.GetSlots() {
@@ -177,6 +238,10 @@ func (r *RemoteInterviewCalendar) BookPanel(
 	if err != nil {
 		return "", err
 	}
+	ctx, err = employerTenancy(ctx)
+	if err != nil {
+		return "", err
+	}
 	lines := make([]*calendarv1.BookingLine, 0, len(resourceIDs))
 	for _, id := range resourceIDs {
 		lines = append(lines, &calendarv1.BookingLine{ResourceId: id, Quantity: 1})
@@ -194,7 +259,7 @@ func (r *RemoteInterviewCalendar) BookPanel(
 		IdempotencyKey: "ats_interview_" + interviewID,
 	})
 	if err != nil {
-		return "", fmt.Errorf("ats: calendar CreateBooking: %w", err)
+		return "", calendarErr("create booking", err)
 	}
 	return resp.GetBooking().GetId(), nil
 }
@@ -207,17 +272,22 @@ func (r *RemoteInterviewCalendar) CancelInterviewBooking(ctx context.Context, bo
 	if err != nil {
 		return err
 	}
+	ctx, err = employerTenancy(ctx)
+	if err != nil {
+		return err
+	}
 	_, err = cli.CancelBooking(ctx, &calendarv1.CancelBookingRequest{
 		Id: bookingID, Reason: "ats cancel/reschedule",
 	})
 	if err != nil {
-		return fmt.Errorf("ats: calendar CancelBooking: %w", err)
+		return calendarErr("cancel booking", err)
 	}
 	return nil
 }
 
 // availabilityJSON helpers for local cache mirror (optional).
 func marshalRules(rules []models.WeekRule, ex []models.ExceptionDay) (string, string) {
+	// []WeekRule and []ExceptionDay are plain structs: Marshal cannot fail.
 	rj, _ := json.Marshal(rules)
 	ej, _ := json.Marshal(ex)
 	return string(rj), string(ej)

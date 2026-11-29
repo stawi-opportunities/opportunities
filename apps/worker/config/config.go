@@ -74,6 +74,10 @@ type Config struct {
 	// MatchingFanOutQueueURL publishes SubjectOpportunityFanOut. Prefer:
 	//   gcppubsub://stawi-opportunities/opportunities-fanout
 	MatchingFanOutQueueURL string `env:"MATCHING_FANOUT_QUEUE_URL" envDefault:""`
+	// EmployerListingQueueURL consumes SubjectEmployerListing: Stawi CV Hire
+	// (ATS) job listing changes, applied to the catalog. The ATS publishes
+	// to the same JetStream stream. Empty leaves employer jobs off the board.
+	EmployerListingQueueURL string `env:"EMPLOYER_LISTING_QUEUE_URL" envDefault:""`
 }
 
 func Load() (Config, error) { return fconfig.FromEnv[Config]() }

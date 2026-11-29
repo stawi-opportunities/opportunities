@@ -195,6 +195,23 @@ func Catalog(cfg Templates) []Definition {
 				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ended on {{.access_until}}; your account is back on the free plan.\nRenew for another month: {{.renew_url}}\n",
 			},
 		},
+		{
+			Name:         cfg.ATSApplicationUpdatedTemplate(),
+			LanguageCode: "en",
+			Description:  "ATS: a candidate's application changed (variables status: received|rejected|hired, job_title, employer_name, applications_url).",
+			Data: map[string]string{
+				"subject": "{{if eq .status \"received\"}}Application received{{else if eq .status \"hired\"}}Congratulations{{else}}Update on your application{{end}}{{if .job_title}}: {{.job_title}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  {{if eq .status "received"}}<p>Your application{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}{{if .employer_name}} at {{.employer_name}}{{end}} was received. The employer will be in touch.</p>
+  {{else if eq .status "hired"}}<p>Congratulations: {{if .employer_name}}{{.employer_name}}{{else}}the employer{{end}} has marked you as hired{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}.</p>
+  {{else}}<p>Thank you for applying{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}. The employer has decided not to move forward with your application.</p>{{end}}
+  {{if .applications_url}}<p><a href="{{.applications_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Your applications</a></p>{{end}}
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
+</body></html>`,
+				"text": "{{if eq .status \"received\"}}Your application{{if .job_title}} for {{.job_title}}{{end}} was received.{{else if eq .status \"hired\"}}Congratulations, you were hired{{if .job_title}} for {{.job_title}}{{end}}.{{else}}The employer has decided not to move forward with your application{{if .job_title}} for {{.job_title}}{{end}}.{{end}}\n{{if .applications_url}}Your applications: {{.applications_url}}\n{{end}}",
+			},
+		},
 	}
 }
 

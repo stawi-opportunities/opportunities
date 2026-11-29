@@ -37,7 +37,7 @@ func (s *OutboxSuite) TestTenantSeesOnlyItsOwnRows() {
 
 	_, err = deps.Svc.GetJob(ClaimsContext(ctx, t2, "p1", "rec-2"), j.ID)
 	require.Error(t, err, "another tenant must not read the job")
-	jobs, err := deps.Svc.ListJobs(ClaimsContext(ctx, t2, "p1", "rec-2"), "")
+	jobs, _, err := deps.Svc.ListJobs(ClaimsContext(ctx, t2, "p1", "rec-2"), "", 0, "")
 	require.NoError(t, err)
 	require.Empty(t, jobs)
 

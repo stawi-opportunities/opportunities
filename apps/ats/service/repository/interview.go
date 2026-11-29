@@ -62,6 +62,23 @@ func (r *availabilityRepository) UpsertForProfile(ctx context.Context, a *models
 	return nil
 }
 
+func (r *availabilityRepository) ProfilesWithAvailability(ctx context.Context, tenantID, partitionID string, profileIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(profileIDs))
+	if len(profileIDs) == 0 {
+		return out, nil
+	}
+	var found []string
+	if err := r.Pool().DB(ctx, true).Model(&models.Availability{}).
+		Where("tenant_id = ? AND partition_id = ? AND profile_id IN ?", tenantID, partitionID, profileIDs).
+		Pluck("profile_id", &found).Error; err != nil {
+		return nil, fmt.Errorf("ats: panel availability: %w", err)
+	}
+	for _, id := range found {
+		out[id] = true
+	}
+	return out, nil
+}
+
 type interviewRepository struct {
 	datastore.BaseRepository[*models.Interview]
 }
@@ -89,11 +106,14 @@ func (r *interviewRepository) GetInPartition(ctx context.Context, tenantID, part
 	return &iv, nil
 }
 
-func (r *interviewRepository) ListByApplication(ctx context.Context, tenantID, partitionID, applicationID string) ([]*models.Interview, error) {
+func (r *interviewRepository) ListByApplication(ctx context.Context, tenantID, partitionID, applicationID string, limit int) ([]*models.Interview, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
 	var out []*models.Interview
 	err := r.Pool().DB(ctx, true).
 		Where("tenant_id = ? AND partition_id = ? AND application_id = ?", tenantID, partitionID, applicationID).
-		Order("created_at DESC").
+		Order("created_at DESC").Limit(limit).
 		Find(&out).Error
 	if err != nil {
 		return nil, fmt.Errorf("ats: list interviews: %w", err)
@@ -220,6 +240,13 @@ func (r *outboxRepository) CreateClaimed(ctx context.Context, msg *models.Outbox
 	msg.LeaseUntil = &until
 	msg.Attempts = 1
 	return r.Create(ctx, msg)
+}
+
+func (r *outboxRepository) CreateFor(ctx context.Context, msg *models.OutboxMessage) error {
+	if msg.TenantID == "" || msg.PartitionID == "" {
+		return fmt.Errorf("%w: outbox row needs its partition", models.ErrInvalid)
+	}
+	return r.Create(SystemScope(ctx, "outbox intent in the employer partition"), msg)
 }
 
 func (r *outboxRepository) Renew(ctx context.Context, id, claimToken string, lease time.Duration) error {

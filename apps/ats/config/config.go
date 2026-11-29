@@ -29,6 +29,9 @@ type Config struct {
 	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
 	// MessageTemplateInterviewScheduled is the notification template name.
 	MessageTemplateInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
+	// MessageTemplateApplicationUpdated is the application-status template
+	// (received, rejected, hired).
+	MessageTemplateApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`
 
 	// CORSAllowedOrigins is the comma-separated list of browser origins
 	// allowed to call this API with credentials: exact origins
@@ -40,9 +43,16 @@ type Config struct {
 	// takes it from (deep links in interview emails).
 	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://stawicv.com"`
 
-	// MatchingDatabaseURL optional separate read DB for candidate_profiles shortlist.
-	// When empty, matching uses the primary ATS datastore (no-op if tables absent).
-	MatchingDatabaseURL string `env:"ATS_MATCHING_DATABASE_URL" envDefault:""`
+	// MatchingServiceURI is opportunities-matching, the consented talent
+	// pool (GET /_internal/talent with this app's token; the requested
+	// audiences must include /matching). Empty: no suggested candidates.
+	MatchingServiceURI string `env:"MATCHING_SERVICE_URI" envDefault:""`
+
+	// EmployerListingQueueURL publishes job listing changes to the catalog
+	// (subject svc.opportunities.catalog.employer_listing.v1; the worker
+	// consumes it). Required with AUTH_REQUIRE_JWT=true: without it a
+	// published job never reaches the public board.
+	EmployerListingQueueURL string `env:"EMPLOYER_LISTING_QUEUE_URL" envDefault:""`
 
 	// OutboxPollIntervalSeconds between outbox drain cycles (default 15).
 	OutboxPollIntervalSeconds int `env:"ATS_OUTBOX_POLL_SECONDS" envDefault:"15"`

@@ -141,6 +141,12 @@ type CandidateProfile struct {
 	MarketingEmails bool       `gorm:"not null;default:false" json:"marketing_emails"`
 	LastDigestAt    *time.Time `json:"last_digest_at,omitempty"`
 
+	// EmployerDiscoverable is the candidate's opt-in to being suggested to
+	// employers in Stawi CV Hire (consented talent); EmployerDiscoverableAt
+	// is when they opted in (nil while not discoverable). Default off.
+	EmployerDiscoverable   bool       `gorm:"not null;default:false;index:candidate_profiles_discoverable_idx,where:employer_discoverable" json:"employer_discoverable"`
+	EmployerDiscoverableAt *time.Time `json:"employer_discoverable_at,omitempty"`
+
 	// Matching metadata
 	MatchesSent     int        `gorm:"not null;default:0" json:"matches_sent"`
 	LastMatchedAt   *time.Time `json:"last_matched_at"`

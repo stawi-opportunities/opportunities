@@ -41,6 +41,7 @@ func Models() []any {
 		&jobqueue.OpportunityRecord{},
 		&jobqueue.OpportunityIdentityRecord{},
 		&jobqueue.OpportunitySourceRecord{},
+		&jobqueue.EmployerListingRecord{},
 	}
 	models = append(models, matching.Schema()...)
 	models = append(models, applications.Schema()...)

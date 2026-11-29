@@ -16,6 +16,9 @@ type Templates struct {
 	// expiry emails, each with a link to buy the next month.
 	PassEndingSoon string
 	PassEnded      string
+	// ATSApplicationUpdated must match the ATS app's
+	// MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED.
+	ATSApplicationUpdated string
 }
 
 // Ready returns the matches-ready template (every-match alert).
@@ -62,4 +65,9 @@ func (t Templates) PassEndingSoonTemplate() string {
 // PassEndedTemplate returns the "your pass has ended" template.
 func (t Templates) PassEndedTemplate() string {
 	return OrDefault(t.PassEnded, DefaultTemplatePassEnded)
+}
+
+// ATSApplicationUpdatedTemplate returns the ATS application-status template.
+func (t Templates) ATSApplicationUpdatedTemplate() string {
+	return OrDefault(t.ATSApplicationUpdated, DefaultTemplateATSApplicationUpdated)
 }

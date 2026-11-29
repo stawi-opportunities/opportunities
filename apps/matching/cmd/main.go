@@ -1126,6 +1126,18 @@ func main() {
 		log.Info("matching: /api/me/* routes + /me/matches/refresh|dismiss + /me/notifications + /me/profile-fields")
 	}
 
+	// Consented talent (Stawi CV Hire). The candidate opts in or out with
+	// /me/employer-discovery; the ATS lists opted-in candidates with its
+	// own service token (internal role, this app's audience, a listed
+	// service_name), never a user or admin token.
+	mux.Handle("GET /me/employer-discovery", authMW(httpv1.EmployerDiscoveryHandler(sqlDB)))
+	mux.Handle("PUT /me/employer-discovery", authMW(httpv1.EmployerDiscoveryHandler(sqlDB)))
+	talentCallers := httpmw.ParseServiceCallers(cfg.TalentServiceCallers)
+	mux.Handle("GET /_internal/talent", httpmw.RequireServiceCaller(authenticator, talentCallers,
+		cfg.GetResourceAudience(), httpv1.TalentSearchHandler(sqlDB)))
+	mux.Handle("GET /_internal/talent/consent", httpmw.RequireServiceCaller(authenticator, talentCallers,
+		cfg.GetResourceAudience(), httpv1.TalentConsentHandler(sqlDB)))
+
 	// definitions.changed.v1 broadcast ΓÇö invalidates the loader cache
 	// and live-rebuilds the kind registry on admin edits. Registered as
 	// a separate Init pass so it doesn't tangle with the flag-gated CV
@@ -1554,5 +1566,6 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		ATSInterviewScheduled: cfg.MessageTemplateATSInterviewScheduled,
 		PassEndingSoon:        cfg.MessageTemplatePassEndingSoon,
 		PassEnded:             cfg.MessageTemplatePassEnded,
+		ATSApplicationUpdated: cfg.MessageTemplateATSApplicationUpdated,
 	}
 }

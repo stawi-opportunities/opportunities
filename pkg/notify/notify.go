@@ -44,6 +44,10 @@ const (
 	// one-month pass reminder and expiry emails.
 	DefaultTemplatePassEndingSoon = "template.opportunities.pass.ending_soon"
 	DefaultTemplatePassEnded      = "template.opportunities.pass.ended"
+	// DefaultTemplateATSApplicationUpdated is sent by the ATS to a candidate
+	// when an application is received, rejected or hired
+	// (apps/ats MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED).
+	DefaultTemplateATSApplicationUpdated = "template.opportunities.ats.application.updated"
 )
 
 // Message is one templated outbound notification — same fields profile uses

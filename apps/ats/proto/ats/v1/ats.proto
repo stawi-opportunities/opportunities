@@ -211,10 +211,24 @@ service AtsService {
     option (common.v1.method_permissions) = {permissions: ["ats_availability_manage"]};
   }
 
-  // Candidate self-view of applications (same permission as application view).
+  // --- Candidate-facing (any signed-in Stawi CV user; no service_ats role) ---
+  //
+  // These carry no method_permissions on purpose: a candidate holds no role
+  // in the employer's workspace. They act only on the caller's own
+  // applications (profile_id from the token) across every employer.
+
+  // ApplyToJob applies the caller to a job that is open and published on
+  // the public board. consent must be true. Applying again while the
+  // application is active returns it with created=false (idempotent); a
+  // candidate can apply again after a rejection. At most 20 applications
+  // per candidate per hour (RESOURCE_EXHAUSTED beyond). NOT_FOUND when the
+  // job is not listed (never published, unlisted or closed).
+  rpc ApplyToJob(ApplyToJobRequest) returns (ApplyToJobResponse) {}
+
+  // ListMyApplications is the caller's applications across every employer,
+  // newest first. Employer notes (summary, score) are not included.
   rpc ListMyApplications(ListMyApplicationsRequest) returns (ListMyApplicationsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
-    option (common.v1.method_permissions) = {permissions: ["ats_application_view"]};
   }
 
   rpc ScreenSummary(ScreenSummaryRequest) returns (ScreenSummaryResponse) {
@@ -237,6 +251,8 @@ message Job {
   string published_at = 10;
   string created_at = 11;
   string updated_at = 12;
+  // The hiring company as shown on the public listing.
+  string employer_name = 13;
 }
 
 message Application {
@@ -253,6 +269,13 @@ message Application {
   string created_at = 11;
   string updated_at = 12;
   string job_title = 13;
+  // employer_name: set on candidate views (ListMyApplications, ApplyToJob).
+  string employer_name = 14;
+  // cover_note: the candidate's message when they applied.
+  string cover_note = 15;
+  // consent_at: RFC3339 time the candidate consented to share their profile
+  // with this employer (empty for a profile a recruiter added by hand).
+  string consent_at = 16;
 }
 
 message Interview {
@@ -328,9 +351,15 @@ message GetDashboardResponse {
 
 message ListJobsRequest {
   string status = 1;
+  // Page size (default 50, max 200).
+  int32 page_size = 2;
+  // Opaque token from a previous response's next_page_token.
+  string page_token = 3;
 }
 message ListJobsResponse {
   repeated Job jobs = 1;
+  // Set when more jobs follow; pass it back as page_token.
+  string next_page_token = 2;
 }
 
 message CreateJobRequest {
@@ -338,6 +367,7 @@ message CreateJobRequest {
   string description = 2;
   string location = 3;
   string status = 4;
+  string employer_name = 5;
 }
 message CreateJobResponse {
   Job job = 1;
@@ -356,6 +386,7 @@ message UpdateJobRequest {
   optional string description = 3;
   optional string location = 4;
   optional string status = 5;
+  optional string employer_name = 6;
 }
 message UpdateJobResponse {
   Job job = 1;
@@ -385,9 +416,15 @@ message UnpublishJobResponse {
 message ListApplicationsRequest {
   string job_id = 1;
   string stage = 2;
+  // Page size (default 50, max 200).
+  int32 page_size = 3;
+  // Opaque token from a previous response's next_page_token.
+  string page_token = 4;
 }
 message ListApplicationsResponse {
   repeated Application applications = 1;
+  // Set when more applications follow; pass it back as page_token.
+  string next_page_token = 2;
 }
 
 message CreateApplicationRequest {
@@ -499,9 +536,31 @@ message SetMyAvailabilityResponse {
   Availability availability = 1;
 }
 
-message ListMyApplicationsRequest {}
+message ListMyApplicationsRequest {
+  // Page size (default 50, max 200).
+  int32 page_size = 1;
+  // Opaque token from a previous response's next_page_token.
+  string page_token = 2;
+}
 message ListMyApplicationsResponse {
   repeated Application applications = 1;
+  // Set when more applications follow; pass it back as page_token.
+  string next_page_token = 2;
+}
+
+message ApplyToJobRequest {
+  // The listing id on the public board: the opportunity's id (= ATS job id).
+  string job_id = 1;
+  // Must be true: the candidate agrees to share their profile and CV with
+  // this employer (the statement is stored on the application).
+  bool consent = 2;
+  // Optional message to the employer (max 4000 characters).
+  string cover_note = 3;
+}
+message ApplyToJobResponse {
+  Application application = 1;
+  // False when the caller already had an active application for the job.
+  bool created = 2;
 }
 
 message ScreenSummaryRequest {

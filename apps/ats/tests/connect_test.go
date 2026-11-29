@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
@@ -78,4 +79,101 @@ func (s *ConnectSuite) TestConnectListCreateJobAndPublish() {
 	pub2, err := cli.PublishJob(pub2Ctx, pubReq)
 	require.NoError(t, err)
 	require.Equal(t, pub.GetJob().GetOpportunityId(), pub2.GetJob().GetOpportunityId())
+}
+
+// devClient is an ATS Connect client for a dev-header identity.
+func (s *ConnectSuite) devClient(ctx context.Context, deps *Deps, tenant, partition, profile string) atsv1connect.AtsServiceClient {
+	t := s.T()
+	mux, err := handlers.NewConnectMux(ctx, deps.Svc, handlers.ConnectOptions{AllowDevHeaders: true, Idempotency: deps.Idempotency})
+	require.NoError(t, err)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	headers := connect.ClientInterceptor(func(next connect.ClientFunc) connect.ClientFunc {
+		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+			if info, ok := connect.CallInfoForClientContext(ctx); ok {
+				info.RequestHeader().Set("X-Profile-ID", profile)
+				info.RequestHeader().Set("X-Tenant-ID", tenant)
+				info.RequestHeader().Set("X-Partition-ID", partition)
+			}
+			return next(ctx, spec)
+		}
+	})
+	return atsv1connect.NewAtsServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL), headers))
+}
+
+func withKey(ctx context.Context, key string) context.Context {
+	c, info := connect.NewClientContext(ctx)
+	info.RequestHeader().Set("Idempotency-Key", key)
+	return c
+}
+
+// The Idempotency-Key never replayed: a retried CreateJob made a second job.
+// Now a retry with the same body gets the first response and runs nothing;
+// the same key for another body is refused; another tenant's key is its own.
+func (s *ConnectSuite) TestIdempotencyKey_ReplaysAndIsTenantScoped() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	tenant := "t-idem-" + util.IDString()
+	cli := s.devClient(ctx, deps, tenant, "p1", "rec-1")
+
+	req := &atsv1.CreateJobRequest{Title: "Once", Description: "retried"}
+	first, err := cli.CreateJob(withKey(t.Context(), "k-1"), req)
+	require.NoError(t, err)
+	second, err := cli.CreateJob(withKey(t.Context(), "k-1"), req)
+	require.NoError(t, err)
+	require.Equal(t, first.GetJob().GetId(), second.GetJob().GetId(), "the retry is the first response")
+
+	list, err := cli.ListJobs(t.Context(), &atsv1.ListJobsRequest{})
+	require.NoError(t, err)
+	require.Len(t, list.GetJobs(), 1, "the retry created nothing")
+
+	_, err = cli.CreateJob(withKey(t.Context(), "k-1"), &atsv1.CreateJobRequest{Title: "Different"})
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "a reused key with another body is refused")
+
+	other := s.devClient(ctx, deps, "t-idem-"+util.IDString(), "p1", "rec-2")
+	theirs, err := other.CreateJob(withKey(t.Context(), "k-1"), req)
+	require.NoError(t, err)
+	require.NotEqual(t, first.GetJob().GetId(), theirs.GetJob().GetId(), "keys are per tenant")
+
+	// A failed request releases its key: the corrected retry runs.
+	_, err = cli.CreateJob(withKey(t.Context(), "k-2"), &atsv1.CreateJobRequest{Title: ""})
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	ok, err := cli.CreateJob(withKey(t.Context(), "k-2"), &atsv1.CreateJobRequest{Title: "Fixed"})
+	require.NoError(t, err)
+	require.Equal(t, "Fixed", ok.GetJob().GetTitle())
+}
+
+// ApplyToJob through Connect: a candidate (own tenancy) applies to a listed
+// job; the error codes are the documented ones.
+func (s *ConnectSuite) TestApplyToJob_OverConnect() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	emp := s.devClient(ctx, deps, "t-emp-"+util.IDString(), "ws", "rec-1")
+	job, err := emp.CreateJob(t.Context(), &atsv1.CreateJobRequest{Title: "Apply here", EmployerName: "Acme"})
+	require.NoError(t, err)
+	cand := s.devClient(ctx, deps, "stawicv-tenant", "stawicv-partition", "seeker-"+util.IDString())
+
+	_, err = cand.ApplyToJob(t.Context(), &atsv1.ApplyToJobRequest{JobId: job.GetJob().GetId(), Consent: true})
+	require.Equal(t, connect.CodeNotFound, connect.CodeOf(err), "a draft is not listed")
+
+	_, err = emp.PublishJob(t.Context(), &atsv1.PublishJobRequest{Id: job.GetJob().GetId()})
+	require.NoError(t, err)
+	_, err = cand.ApplyToJob(t.Context(), &atsv1.ApplyToJobRequest{JobId: job.GetJob().GetId()})
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "consent required")
+
+	resp, err := cand.ApplyToJob(t.Context(), &atsv1.ApplyToJobRequest{JobId: job.GetJob().GetId(), Consent: true, CoverNote: "Hi"})
+	require.NoError(t, err)
+	require.True(t, resp.GetCreated())
+	require.NotEmpty(t, resp.GetApplication().GetConsentAt())
+
+	mine, err := cand.ListMyApplications(t.Context(), &atsv1.ListMyApplicationsRequest{})
+	require.NoError(t, err)
+	require.Len(t, mine.GetApplications(), 1)
+	require.Equal(t, "Apply here", mine.GetApplications()[0].GetJobTitle())
+	require.Equal(t, "Acme", mine.GetApplications()[0].GetEmployerName())
+
+	pipeline, err := emp.ListApplications(t.Context(), &atsv1.ListApplicationsRequest{JobId: job.GetJob().GetId()})
+	require.NoError(t, err)
+	require.Len(t, pipeline.GetApplications(), 1)
+	require.Equal(t, "Hi", pipeline.GetApplications()[0].GetCoverNote())
 }

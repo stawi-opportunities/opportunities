@@ -2,17 +2,16 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	apis "github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/servicecatalog"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
@@ -26,9 +25,11 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
+	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 )
 
 func main() {
@@ -111,28 +112,35 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	}
 	workMan := svc.WorkManager()
 
-	projections := repository.NewJobProjectionRepository(ctx, dbPool, workMan)
 	outbox := repository.NewOutboxRepository(ctx, dbPool, workMan)
 	idem := repository.NewIdempotencyRepository(ctx, dbPool, workMan)
 
-	// Matching talent: optional separate DB, else primary pool SQL (graceful empty).
+	// Suggested candidates: the consented talent pool in matching (S2S,
+	// this app's token). No raw access to matching's database.
 	var matching business.MatchingTalent = business.EmptyTalent{}
-	if matchDB, err := openOptionalSQL(ctx, cfg.MatchingDatabaseURL); err != nil {
-		log.WithError(err).Warn("ats: matching DB open failed; talent shortlist empty")
-	} else if matchDB != nil {
-		matching = business.SQLMatchingTalent{DB: matchDB}
-		log.Info("ats: matching talent via ATS_MATCHING_DATABASE_URL")
-	} else if gdb := dbPool.DB(ctx, true); gdb != nil {
-		if sqlDB, err := gdb.DB(); err == nil && sqlDB != nil {
-			matching = business.SQLMatchingTalent{DB: sqlDB}
-			log.Info("ats: matching talent via primary datastore (candidate_profiles when present)")
+	if cfg.MatchingServiceURI != "" {
+		matching = business.MatchingClient{HTTP: svc.HTTPClientManager().Client(ctx), BaseURL: cfg.MatchingServiceURI}
+		log.Info("ats: consented talent via opportunities-matching")
+	} else {
+		log.Warn("ats: MATCHING_SERVICE_URI unset — no suggested candidates")
+	}
+	for _, legacy := range []string{"ATS_MATCHING_DATABASE_URL", "ATS_PRODUCT_DATABASE_URL"} {
+		if os.Getenv(legacy) != "" {
+			log.Warn("ats: " + legacy + " is ignored (talent comes from matching's API; listings go through the catalog queue)")
 		}
 	}
 
-	if os.Getenv("ATS_PRODUCT_DATABASE_URL") != "" {
-		log.Warn("ats: ATS_PRODUCT_DATABASE_URL is ignored; the product catalog dual-write was removed (its SQL never matched the product schema)")
+	// Listing changes go to the catalog through the outbox and this queue.
+	var listings business.ListingPublisher
+	var queueOpts []frame.Option
+	if u := strings.TrimSpace(cfg.EmployerListingQueueURL); u != "" {
+		queueOpts = append(queueOpts, queueurl.RegisterPublisher(eventsv1.SubjectEmployerListing, u))
+		listings = business.FrameListingPublisher{Svc: svc}
+	} else if cfg.AuthRequireJWT {
+		return nil, errors.New("ats: EMPLOYER_LISTING_QUEUE_URL is required: published jobs reach the public board through it")
+	} else {
+		log.Warn("ats: EMPLOYER_LISTING_QUEUE_URL unset — listing changes stay in the outbox")
 	}
-	publisher := business.ProjectionPublisher{Projections: projections}
 
 	notifyClient, err := setupNotificationClient(ctx, cfg)
 	if err != nil {
@@ -173,18 +181,18 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		Hires:        repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
 		Outbox:       outbox,
 		AiRuns:       repository.NewAiRunRepository(ctx, dbPool, workMan),
-		Projections:  projections,
 		Idempotency:  idem,
 		Matching:     matching,
-		Publisher:    publisher,
 		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
 		Notify: business.NotificationNotifier{
-			Outbox:      outbox,
-			Notify:      notifyClient,
-			Template:    cfg.MessageTemplateInterviewScheduled,
-			SiteBaseURL: cfg.PublicSiteURL,
+			Outbox:              outbox,
+			Notify:              notifyClient,
+			Template:            cfg.MessageTemplateInterviewScheduled,
+			ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
+			SiteBaseURL:         cfg.PublicSiteURL,
 		},
-		Calendar: interviewCal,
+		Calendar:    interviewCal,
+		SiteBaseURL: cfg.PublicSiteURL,
 	})
 
 	// Background outbox drain (email/ICS).
@@ -193,10 +201,12 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		poll = 15 * time.Second
 	}
 	worker := &business.OutboxWorker{
-		Outbox:   outbox,
-		Notify:   notifyClient,
-		Template: cfg.MessageTemplateInterviewScheduled,
-		Interval: poll,
+		Outbox:              outbox,
+		Notify:              notifyClient,
+		Template:            cfg.MessageTemplateInterviewScheduled,
+		ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
+		Listings:            listings,
+		Interval:            poll,
 	}
 	// Frame owns the drain goroutine (one background consumer per service).
 	outboxLoop := background.Loop{Name: "notification-outbox", Run: func(bgCtx context.Context) error {
@@ -219,8 +229,13 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		enforcePerms = os.Getenv("ATS_ENFORCE_PERMISSIONS") != "false" &&
 			os.Getenv("ATS_ENFORCE_PERMISSIONS") != "0"
 		if enforcePerms && authz == nil {
-			log.Warn("ats: authorizer nil — function permissions disabled")
-			enforcePerms = false
+			// Never serve with Keto silently off: a missing authorizer is a
+			// configuration fault, not a reason to allow every call.
+			return nil, errors.New("ats: Keto authorizer required when AUTH_REQUIRE_JWT=true " +
+				"(set ATS_ENFORCE_PERMISSIONS=false only for a deliberate, temporary opt-out)")
+		}
+		if !enforcePerms {
+			log.Warn("ats: ATS_ENFORCE_PERMISSIONS=false — function permissions are NOT enforced")
 		}
 	}
 
@@ -239,10 +254,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, err
 	}
-	return []frame.Option{
+	return append(queueOpts,
 		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
 		background.Option(outboxLoop),
-	}, nil
+	), nil
 }
 
 func setupCalendarClient(
@@ -253,16 +268,21 @@ func setupCalendarClient(
 	if cfg.CalendarServiceURI == "" {
 		return nil, nil
 	}
-	// Direct: plain dial over Frame's HTTP client (local/dev, or explicitly
-	// requested). With OAuth2 configured that client attaches the app's
-	// token for its OAUTH2_REQUESTED_AUDIENCES, which must include /calendar.
+	// Direct: Frame's HTTP client (which attaches this app's OAuth2 token for
+	// its requested audiences, /calendar included) plus the partition
+	// interceptor, so each call acts in the employer's workspace. Used for
+	// local/dev and while the service catalog has no calendar entry.
+	httpClient := svc.HTTPClientManager().Client(ctx)
+	if httpClient == nil {
+		return nil, errors.New("ats: Frame HTTP client unavailable")
+	}
 	if cfg.CalendarDirect || !cfg.AuthRequireJWT {
-		return calendarclient.NewDirectClient(svc.HTTPClientManager().Client(ctx), cfg.CalendarServiceURI), nil
+		return calendarclient.NewDirectClient(httpClient, cfg.CalendarServiceURI)
 	}
 	cli, err := calendarclient.NewClient(ctx, cfg, cfg.CalendarServiceURI, cfg.CalendarServiceWorkloadAPITargetPath)
 	if errors.Is(err, calendarclient.ErrNotInCatalog) {
 		util.Log(ctx).Info("ats: service catalog has no calendar entry; dialling calendar with the Frame client (requested audiences must include /calendar)")
-		return calendarclient.NewDirectClient(svc.HTTPClientManager().Client(ctx), cfg.CalendarServiceURI), nil
+		return calendarclient.NewDirectClient(httpClient, cfg.CalendarServiceURI)
 	}
 	if err != nil {
 		return nil, err
@@ -293,22 +313,4 @@ func setupNotificationClient(
 		return nil, err
 	}
 	return notify.FromPartition(cli, sender)
-}
-
-func openOptionalSQL(ctx context.Context, dsn string) (*sql.DB, error) {
-	if dsn == "" {
-		return nil, nil
-	}
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(5)
-	db.SetMaxIdleConns(2)
-	db.SetConnMaxLifetime(30 * time.Minute)
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return db, nil
 }

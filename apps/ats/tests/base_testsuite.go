@@ -46,9 +46,11 @@ func (s *ATSBaseTestSuite) SetupSuite() {
 type Deps struct {
 	Svc         *business.Service
 	Frame       *frame.Service
-	Projections repository.JobProjectionRepository
 	Outbox      repository.OutboxRepository
 	Idempotency repository.IdempotencyRepository
+	Talent      *FakeTalent
+	// cfg is the service config, reused by OwnerDatastore.
+	cfg atsconfig.Config
 }
 
 // CreateService builds a Frame service against an isolated randomised Postgres DS.
@@ -75,6 +77,34 @@ func (s *ATSBaseTestSuite) CreateServiceInMode(
 	mode tenancy.SecurityMode,
 ) (context.Context, *Deps) {
 	t.Helper()
+	return s.CreateServiceWith(t, ServiceOptions{Notify: notifyClient, Mode: mode})
+}
+
+// ServiceOptions configures CreateServiceWith.
+type ServiceOptions struct {
+	Notify notificationv1connect.NotificationServiceClient
+	Mode   tenancy.SecurityMode
+	// Calendar replaces the in-process fake (a real service_calendar).
+	Calendar business.InterviewCalendar
+}
+
+// RandomDatabase is another empty database on the suite's Postgres.
+func (s *ATSBaseTestSuite) RandomDatabase(t *testing.T, prefix string) string {
+	t.Helper()
+	ctx := t.Context()
+	depOpts := definition.NewDependancyOption(prefix, prefix+"_", s.Resources())
+	res := depOpts.ByIsDatabase(ctx)
+	require.NotNil(t, res)
+	ds, cleanup, err := res.GetRandomisedDS(ctx, depOpts.Prefix())
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanup(ctx) })
+	return ds.String()
+}
+
+// CreateServiceWith builds the ATS against an isolated database.
+func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) (context.Context, *Deps) {
+	t.Helper()
+	notifyClient, mode := opts.Notify, opts.Mode
 	ctx := t.Context()
 	t.Setenv("OTEL_TRACES_EXPORTER", "none")
 	t.Setenv("AUTH_REQUIRE_JWT", "false")
@@ -126,10 +156,10 @@ func (s *ATSBaseTestSuite) CreateServiceInMode(
 	require.NotNil(t, dbPool)
 	workMan := svc.WorkManager()
 
-	projections := repository.NewJobProjectionRepository(ctx, dbPool, workMan)
 	outbox := repository.NewOutboxRepository(ctx, dbPool, workMan)
 	idem := repository.NewIdempotencyRepository(ctx, dbPool, workMan)
 
+	talent := NewFakeTalent()
 	biz := business.NewService(business.Deps{
 		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
 		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
@@ -139,23 +169,55 @@ func (s *ATSBaseTestSuite) CreateServiceInMode(
 		Hires:        repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
 		Outbox:       outbox,
 		AiRuns:       repository.NewAiRunRepository(ctx, dbPool, workMan),
-		Projections:  projections,
 		Idempotency:  idem,
-		Matching:     business.EmptyTalent{},
-		Publisher:    business.ProjectionPublisher{Projections: projections},
+		Matching:     talent,
 		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
-		Notify:       business.NotificationNotifier{Outbox: outbox, Notify: notifyClient, RetryBase: time.Millisecond},
-		// Calendar is required — use in-process fake that implements the same port as service_calendar.
-		Calendar: NewFakeInterviewCalendar(),
+		Notify: business.NotificationNotifier{
+			Outbox: outbox, Notify: notifyClient, RetryBase: time.Millisecond,
+			SiteBaseURL: "https://stawicv.test",
+		},
+		SiteBaseURL: "https://stawicv.test",
+		Calendar:    calendarOr(opts.Calendar),
 	})
 
 	return ctx, &Deps{
 		Svc:         biz,
 		Frame:       svc,
-		Projections: projections,
 		Outbox:      outbox,
 		Idempotency: idem,
+		Talent:      talent,
+		cfg:         cfg,
 	}
+}
+
+// calendarOr is cal, or the in-process fake of service_calendar's port.
+func calendarOr(cal business.InterviewCalendar) business.InterviewCalendar {
+	if cal != nil {
+		return cal
+	}
+	return NewFakeInterviewCalendar()
+}
+
+// OwnerDatastore is a datastore manager on the test database as its owner
+// (the service pool runs as a plain role under RLS and cannot run DDL).
+func (s *ATSBaseTestSuite) OwnerDatastore(t *testing.T, deps *Deps) datastore.Manager {
+	t.Helper()
+	cfg := deps.cfg
+	ctx, svc := frame.NewServiceWithContext(t.Context(),
+		frame.WithName("ats owner"),
+		frame.WithConfig(&cfg),
+		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
+		frame.WithDatastore(),
+		frametests.WithNoopDriver(),
+	)
+	t.Cleanup(func() { svc.Stop(ctx) })
+	return svc.DatastoreManager()
+}
+
+// CandidateContext is a signed-in job seeker: their own (non-employer)
+// tenancy, no role in any employer workspace.
+func CandidateContext(ctx context.Context, profile string) context.Context {
+	return ClaimsContext(ctx, "stawicv-tenant", "stawicv-partition", profile)
 }
 
 // ClaimsContext returns a context with tenancy claims for a recruiter.

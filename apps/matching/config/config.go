@@ -185,6 +185,10 @@ type CandidatesConfig struct {
 	// account is named "service_trustage", which the token hook emits as
 	// service_name. Empty allows no service callers.
 	AdminServiceCallers string `env:"ADMIN_SERVICE_CALLERS" envDefault:"service_trustage"`
+	// TalentServiceCallers lists the service_name claims allowed to list
+	// consented talent (GET /_internal/talent*): the Stawi CV Hire ATS.
+	// The token must carry the internal role and this app's audience.
+	TalentServiceCallers string `env:"TALENT_SERVICE_CALLERS" envDefault:"service_ats"`
 
 	// Billing / payments. BillingServiceURI points at the co-deployed
 	// service-payment + service-billing pod (set live to
@@ -229,6 +233,9 @@ type CandidatesConfig struct {
 	// one-month pass reminder (3 days before) and expiry emails.
 	MessageTemplatePassEndingSoon string `env:"MESSAGE_TEMPLATE_PASS_ENDING_SOON" envDefault:"template.opportunities.pass.ending_soon"`
 	MessageTemplatePassEnded      string `env:"MESSAGE_TEMPLATE_PASS_ENDED" envDefault:"template.opportunities.pass.ended"`
+	// MessageTemplateATSApplicationUpdated is created by this setup Job for
+	// the ATS app's application-status mail (received, rejected, hired).
+	MessageTemplateATSApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`
 	// BillingWebhookSecret is the HMAC-SHA256 key of the payment completion
 	// webhook: X-Payment-Signature = sha256=hex(HMAC(secret,
 	// "<X-Payment-Timestamp>.<raw body>")), timestamp within 5 minutes.
