@@ -23,7 +23,17 @@ export function emptyShortlistPromise(alerts: MatchesEmptyState['alerts'] | unde
  * widening suggestions — each offered only when it would add matches above
  * the quality floor. One tap saves the preference and re-matches.
  */
-export function EmptyShortlist({ onWidened }: { onWidened: () => void }) {
+export function EmptyShortlist({
+  onWidened,
+  reloadToken = 0,
+  onEmptyChange,
+}: {
+  onWidened: () => void;
+  /** Bump to refetch (keeps the current view while loading: no flash). */
+  reloadToken?: number;
+  /** Told whether the shortlist is still empty after each fetch. */
+  onEmptyChange?: (empty: boolean) => void;
+}) {
   const { push: toast } = useToast();
   const [state, setState] = useState<MatchesEmptyState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -31,12 +41,18 @@ export function EmptyShortlist({ onWidened }: { onWidened: () => void }) {
   useEffect(() => {
     let live = true;
     fetchMatchesEmptyState()
-      .then((s) => live && setState(s))
-      .catch(() => live && setState(null));
+      .then((st) => {
+        if (!live) return;
+        setState(st);
+        onEmptyChange?.(st.empty);
+      })
+      .catch(() => {
+        /* keep what is shown */
+      });
     return () => {
       live = false;
     };
-  }, []);
+  }, [reloadToken, onEmptyChange]);
 
   const apply = async (w: MatchWidening) => {
     setBusy(w.kind);
@@ -80,7 +96,9 @@ export function EmptyShortlist({ onWidened }: { onWidened: () => void }) {
               >
                 {busy === w.kind
                   ? 'Updating…'
-                  : `${w.label} (${w.count} ${w.count === 1 ? 'role' : 'roles'})`}
+                  : `${w.label} (${w.count}${w.count_capped ? '+' : ''} ${
+                      w.count === 1 && !w.count_capped ? 'role' : 'roles'
+                    })`}
               </Button>
             ))}
           </div>

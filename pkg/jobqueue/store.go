@@ -301,14 +301,53 @@ func (s *Store) StaleEmbeddings(ctx context.Context, limit int) ([]StaleEmbeddin
 	err := s.product()(ctx, true).WithContext(ctx).Raw(
 		`SELECT canonical_id, title, COALESCE(issuing_entity, '') AS issuing_entity, COALESCE(description, '') AS description
 		   FROM opportunities
-		  WHERE hidden = false AND status = 'active' AND embedding_version < ?
-		  ORDER BY embedding_version, canonical_id
-		  LIMIT ?`, extraction.DocumentEmbedVersion, limit,
+		  WHERE hidden = false AND status = 'active' AND embedding_version < ? AND embedding_attempts < ?
+		  ORDER BY embedding_attempts, embedding_version, canonical_id
+		  LIMIT ?`, extraction.DocumentEmbedVersion, ReembedMaxAttempts, limit,
 	).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("jobqueue: stale embeddings: %w", err)
 	}
 	return rows, nil
+}
+
+// ReembedMaxAttempts is how many failed re-embeds a listing gets before the
+// loop leaves it (its old vector stays in place).
+const ReembedMaxAttempts = 5
+
+// FailEmbedding records a failed re-embed of one listing.
+func (s *Store) FailEmbedding(ctx context.Context, canonicalID string) error {
+	if s == nil || s.db == nil {
+		return errors.New("jobqueue: database is not configured")
+	}
+	return s.product()(ctx, false).WithContext(ctx).Exec(
+		`UPDATE opportunities SET embedding_attempts = embedding_attempts + 1 WHERE canonical_id = ?`, canonicalID,
+	).Error
+}
+
+// reembedLockKey is the advisory lock that keeps one worker replica
+// re-embedding at a time.
+const reembedLockKey = 0x5354_4157_5245_4d42 // "STAWREMB"
+
+// WithReembedLock runs fn only when no other replica holds the re-embed lock
+// (a transaction-scoped advisory lock, safe behind a transaction pooler);
+// ran=false when another replica has it.
+func (s *Store) WithReembedLock(ctx context.Context, fn func() error) (ran bool, err error) {
+	if s == nil || s.db == nil {
+		return false, errors.New("jobqueue: database is not configured")
+	}
+	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var got bool
+		if err := tx.Raw(`SELECT pg_try_advisory_xact_lock(?)`, int64(reembedLockKey)).Scan(&got).Error; err != nil {
+			return fmt.Errorf("jobqueue: re-embed lock: %w", err)
+		}
+		if !got {
+			return nil
+		}
+		ran = true
+		return fn()
+	})
+	return ran, err
 }
 
 // SetEmbeddingVersioned stores a re-embedded vector unless the row was

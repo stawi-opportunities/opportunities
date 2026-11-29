@@ -257,8 +257,9 @@ func candidateWantsMatchAlerts(ctx context.Context, db *sql.DB, candidateID stri
 }
 
 // firstMatch reports whether opportunityID is the candidate's first current
-// match (nothing else on their shortlist at the deployed floor) and they still
-// accept email (digests not turned off, email channel on).
+// match (the only row on their shortlist at the deployed floor), they still
+// accept email (digests not turned off, email channel on), and no first-match
+// alert was sent to them before; true claims that alert.
 func (c *OpportunityFanOutConsumer) firstMatch(ctx context.Context, candidateID, opportunityID string) (bool, error) {
 	ok, err := candidatestore.AcceptsEmail(ctx, c.deps.DB, candidateID)
 	if err != nil || !ok || c.deps.Store == nil {
@@ -268,10 +269,18 @@ func (c *OpportunityFanOutConsumer) firstMatch(ctx context.Context, candidateID,
 	if err != nil {
 		return false, fmt.Errorf("first match shortlist for %s: %w", candidateID, err)
 	}
+	found := false
 	for _, r := range sl.Rows {
 		if r.OpportunityID != opportunityID {
 			return false, nil
 		}
+		found = true
 	}
-	return true, nil
+	if !found {
+		// Not on the shortlist (below the floor, or filtered out): never
+		// announce a match the seeker would not see.
+		return false, nil
+	}
+	// Once per candidate, even under redelivery or concurrent fan-outs.
+	return candidatestore.ClaimFirstMatchAlert(ctx, c.deps.DB, candidateID)
 }

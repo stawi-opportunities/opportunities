@@ -105,6 +105,9 @@ export function MatchesPanel({
   const delivered = deliveredProp ?? 0;
 
   const [lastReason, setLastReason] = useState<string | null>(null);
+  // Matches arrived (e.g. after a widening) before the parent's count did.
+  const [shortlistFilled, setShortlistFilled] = useState(false);
+  const onEmptyChange = useCallback((empty: boolean) => setShortlistFilled(!empty), []);
   const [autoKickDone, setAutoKickDone] = useState(false);
 
   // Only treat as “need CV” when we truly lack a CV — not incomplete preferences.
@@ -246,7 +249,7 @@ export function MatchesPanel({
         </p>
       )}
 
-      {queued === 0 && !needsCvUpload && (
+      {queued === 0 && !needsCvUpload && !shortlistFilled && (
         <EmptyState
           title="No matches yet"
           action={
@@ -272,7 +275,11 @@ export function MatchesPanel({
                 })
               : null}
           {lastReason !== 'error' && (
-            <EmptyShortlist key={refreshKey} onWidened={() => setRefreshKey((k) => k + 1)} />
+            <EmptyShortlist
+              reloadToken={refreshKey}
+              onEmptyChange={onEmptyChange}
+              onWidened={() => setRefreshKey((k) => k + 1)}
+            />
           )}
         </EmptyState>
       )}

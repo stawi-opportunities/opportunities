@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -99,4 +100,51 @@ func TestEmptyState_SuggestsWideningsThatAddMatchesAndAppliesThem(t *testing.T) 
 	require.Contains(t, w.Body.String(), "opp_kampala")
 	require.NotContains(t, w.Body.String(), "opp_london")
 	require.False(t, get().Empty)
+}
+
+// The free tier learns no more than it could see: suggestion counts stop at
+// the visible shortlist.
+func TestEmptyState_FreeTierCountsAreCapped(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainerNoMigrate(t, ctx)
+	testhelpers.ApplyGreenfieldSchema(t, ctx, db)
+	store := matching.NewStore(db)
+	limits := freetier.Default()
+	mux := http.NewServeMux()
+	v1.Mount(mux, &v1.Deps{
+		DB: db, Matches: store, MatchEvents: matching.NewEventLog(db), Rules: matching.NewRulesStore(db),
+		IndexStore: matching.NewIndexStore(db), KNN: matching.NewKNN(db), Reranker: matching.NoopReranker{},
+		Weights: matching.DefaultWeights(), Debouncer: matching.NewMemoryDebouncer(),
+		IdempotencyStore: applications.NewIdempotencyStore(db, time.Hour),
+		FreeTier:         &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: store, MinScore: 0.70},
+		Titles:           nurseTitleSim{}, DefaultMinScore: 0.70,
+	}, httpmw.NewCandidateAuth(nil))
+
+	const cand = "u_free_empty"
+	seedProfile(t, db, ctx, cand, "free", "")
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET current_title='Registered Nurse', seniority='Senior',
+		years_experience=8, preferred_locations='Nairobi, Kenya' WHERE id=$1`, cand)
+	require.NoError(t, err)
+	emb := unitVec1024(0)
+	seedIndex(t, db, ctx, cand, emb, []string{"job"}, nil, 0.45)
+	for i := 0; i < limits.VisibleMatches+4; i++ {
+		seedOpp(t, db, ctx, "opp_ug_"+strconv.Itoa(i), emb, "job", "UG")
+	}
+	_, err = db.ExecContext(ctx, `UPDATE opportunities SET title='Registered Nurse', issuing_entity = canonical_id`)
+	require.NoError(t, err)
+
+	w := doMe(t, mux, "GET", "/api/me/matches/empty-state", nil, cand, "")
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+	var s struct {
+		Alerts struct {
+			DelayHours int `json:"delay_hours"`
+		} `json:"alerts"`
+		Suggestions []matching.Widening `json:"suggestions"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &s))
+	require.Equal(t, limits.AlertDelayHours, s.Alerts.DelayHours, "free alerts wait the free-tier delay")
+	require.Len(t, s.Suggestions, 1)
+	require.Equal(t, matching.WidenNearby, s.Suggestions[0].Kind)
+	require.Equal(t, limits.VisibleMatches, s.Suggestions[0].Count)
+	require.True(t, s.Suggestions[0].CountCapped)
 }

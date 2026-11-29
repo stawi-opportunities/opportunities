@@ -58,10 +58,14 @@ func TestFanOut_FirstMatchOfAnEmptyShortlistIsEmailed(t *testing.T) {
 		Alerts: &alerts.Dispatcher{Notify: cli, FreeTier: gate, DB: func(context.Context, bool) *gorm.DB { return g }},
 	})
 
-	seed := func(cand, digest string, existingMatch bool) {
+	seed := func(cand, digest string, existingMatch bool, emb ...[]float32) {
 		_, err := db.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id, subscription, email_digest) VALUES ($1, $1, 'free', $2)`, cand, digest)
 		require.NoError(t, err)
-		require.NoError(t, index.Upsert(ctx, matching.CandidateIndex{CandidateID: cand, Embedding: axis(0), MinScore: 0.45,
+		vec := axis(0)
+		if len(emb) > 0 {
+			vec = emb[0]
+		}
+		require.NoError(t, index.Upsert(ctx, matching.CandidateIndex{CandidateID: cand, Embedding: vec, MinScore: 0.45,
 			DailyCap: 25, WeeklyCap: 100, Kinds: []string{"job"}, Enabled: true}))
 		if existingMatch {
 			_, err = db.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status)
@@ -75,6 +79,8 @@ func TestFanOut_FirstMatchOfAnEmptyShortlistIsEmailed(t *testing.T) {
 	seed("empty", "weekly", false)
 	seed("hasone", "weekly", true)
 	seed("noemail", "off", false)
+	// Matched below the shortlist floor (written at 0.59, shown at >= 0.70).
+	seed("belowfloor", "weekly", false, axis(1))
 
 	_, err = db.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, embedding)
 		VALUES ('new1', 'new1', 'job', 'Registered Nurse', 'https://x.test/new1', 'active', $1::vector)`, vecLit(axis(0)))
@@ -87,7 +93,7 @@ func TestFanOut_FirstMatchOfAnEmptyShortlistIsEmailed(t *testing.T) {
 
 	var matched int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM candidate_matches WHERE opportunity_id='new1'`).Scan(&matched))
-	require.Equal(t, 3, matched, "fan-out matched all three candidates")
+	require.Equal(t, 4, matched, "fan-out matched all four candidates")
 
 	rows, err := db.QueryContext(ctx, `SELECT candidate_id, payload->>'first_match' FROM match_alert_outbox ORDER BY candidate_id`)
 	require.NoError(t, err)
@@ -98,5 +104,12 @@ func TestFanOut_FirstMatchOfAnEmptyShortlistIsEmailed(t *testing.T) {
 		got[c] = f
 	}
 	require.NoError(t, rows.Close())
-	require.Equal(t, map[string]string{"empty": "true"}, got)
+	require.Equal(t, map[string]string{"empty": "true"}, got,
+		"only the empty shortlist that now shows the match is emailed")
+
+	// Redelivered (or re-published) listing: the first-match email is sent once.
+	require.NoError(t, consumer.Handle(ctx, nil, body))
+	var n int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM match_alert_outbox WHERE candidate_id='empty'`).Scan(&n))
+	require.Equal(t, 1, n)
 }

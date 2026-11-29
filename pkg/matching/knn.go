@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/lib/pq"
@@ -13,6 +14,9 @@ import (
 
 type KNN struct {
 	db *sql.DB
+
+	iterOnce sync.Once
+	iter     bool
 }
 
 func NewKNN(db *sql.DB) *KNN { return &KNN{db: db} }
@@ -60,21 +64,39 @@ const maxEFSearch = 1000
 // yields, so a LIMIT of 250 or 1000 would otherwise get ~40, fewer still
 // after the WHERE filters. Iterative scans (pgvector >= 0.8) keep searching
 // until the filtered LIMIT is met. set_config with is_local=true scopes both
-// to this transaction (safe behind a transaction-mode pooler) and accepts
-// the names even where the extension has not been loaded yet.
+// to this transaction (safe behind a transaction-mode pooler).
 func (k *KNN) knnTx(ctx context.Context, limit int) (*sql.Tx, error) {
 	tx, err := k.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
 	ef := min(max(limit, 40), maxEFSearch)
-	if _, err := tx.ExecContext(ctx,
-		`SELECT set_config('hnsw.ef_search', $1, true), set_config('hnsw.iterative_scan', 'relaxed_order', true)`,
-		strconv.Itoa(ef)); err != nil {
+	q := `SELECT set_config('hnsw.ef_search', $1, true)`
+	if k.iterativeScan(ctx) {
+		q += `, set_config('hnsw.iterative_scan', 'relaxed_order', true)`
+	}
+	if _, err := tx.ExecContext(ctx, q, strconv.Itoa(ef)); err != nil {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("hnsw settings: %w", err)
 	}
 	return tx, nil
+}
+
+// iterativeScan reports whether pgvector supports hnsw.iterative_scan
+// (>= 0.8; older versions reject the setting once the extension is loaded).
+// Checked once per KNN.
+func (k *KNN) iterativeScan(ctx context.Context) bool {
+	k.iterOnce.Do(func() {
+		var v string
+		if err := k.db.QueryRowContext(ctx, `SELECT extversion FROM pg_extension WHERE extname = 'vector'`).Scan(&v); err != nil {
+			return
+		}
+		var major, minor int
+		if _, err := fmt.Sscanf(v, "%d.%d", &major, &minor); err == nil {
+			k.iter = major > 0 || minor >= 8
+		}
+	})
+	return k.iter
 }
 
 func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit, error) {

@@ -25,6 +25,8 @@ type Widening struct {
 	Count int `json:"count"`
 	// Countries are the countries a WidenNearby adds.
 	Countries []string `json:"countries,omitempty"`
+	// CountCapped: Count is a floor ("3+"), capped for the free tier.
+	CountCapped bool `json:"count_capped,omitempty"`
 }
 
 // neighbours are the countries a seeker in the key country commonly works in
@@ -64,6 +66,10 @@ func SuggestWidenings(ctx context.Context, in WidenInput, knn reverseSearcher, t
 	})
 	if err != nil {
 		return nil, fmt.Errorf("matching: widen knn: %w", err)
+	}
+	// Every variant has the same seeker titles: score each listing title once.
+	if titles != nil {
+		titles = &memoTitles{inner: titles}
 	}
 	shown := func(sp *SeekerProfile) map[string]bool {
 		ids := map[string]bool{}
@@ -162,4 +168,52 @@ func joinAnd(xs []string) string {
 		return xs[0]
 	}
 	return strings.Join(xs[:len(xs)-1], ", ") + " and " + xs[len(xs)-1]
+}
+
+// memoTitles caches title scores across the variants of one seeker (the
+// seeker titles do not change between them).
+type memoTitles struct {
+	inner TitleSimilarity
+	seen  map[string]TitleMatch
+}
+
+func (m *memoTitles) TitleSimilarity(ctx context.Context, seekerTitles, jobTitles []string) ([]float64, error) {
+	best, err := m.BestTitles(ctx, seekerTitles, jobTitles)
+	if err != nil || best == nil {
+		return nil, err
+	}
+	out := make([]float64, len(best))
+	for i, b := range best {
+		out[i] = b.Sim
+	}
+	return out, nil
+}
+
+func (m *memoTitles) BestTitles(ctx context.Context, seekerTitles, jobTitles []string) ([]TitleMatch, error) {
+	if m.seen == nil {
+		m.seen = map[string]TitleMatch{}
+	}
+	var missing []string
+	for _, t := range jobTitles {
+		if _, ok := m.seen[t]; !ok {
+			missing = append(missing, t)
+		}
+	}
+	if len(missing) > 0 {
+		got, err := titleMatches(ctx, m.inner, seekerTitles, missing)
+		if err != nil {
+			return nil, err
+		}
+		if got == nil {
+			return nil, nil
+		}
+		for i, t := range missing {
+			m.seen[t] = got[i]
+		}
+	}
+	out := make([]TitleMatch, len(jobTitles))
+	for i, t := range jobTitles {
+		out[i] = m.seen[t]
+	}
+	return out, nil
 }

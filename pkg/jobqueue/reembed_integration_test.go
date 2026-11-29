@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
 func TestStaleEmbeddings_ReturnsLiveListingsBelowTheCurrentVersion(t *testing.T) {
@@ -55,4 +56,30 @@ func repeatComma0(n int) string {
 		b = append(b, ',', '0')
 	}
 	return string(b)
+}
+
+func TestReembed_FailedRowsAreLeftAndOneReplicaRuns(t *testing.T) {
+	d := newDualDB(t)
+	require.NoError(t, d.product.Exec(`INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url)
+		VALUES ('bad', 'bad', 'job', 'Bad', 'https://x/b'), ('good', 'good', 'job', 'Good', 'https://x/g')`).Error)
+	for i := 0; i < jobqueue.ReembedMaxAttempts; i++ {
+		require.NoError(t, d.store.FailEmbedding(d.ctx, "bad"))
+	}
+	rows, err := d.store.StaleEmbeddings(d.ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "good", rows[0].CanonicalID, "a row that kept failing no longer blocks the head")
+
+	inner := false
+	ran, err := d.store.WithReembedLock(d.ctx, func() error {
+		var innerErr error
+		inner, innerErr = d.store.WithReembedLock(d.ctx, func() error { return nil })
+		return innerErr
+	})
+	require.NoError(t, err)
+	require.True(t, ran)
+	require.False(t, inner, "a second replica skips while the first holds the lock")
+	ran, err = d.store.WithReembedLock(d.ctx, func() error { return nil })
+	require.NoError(t, err)
+	require.True(t, ran, "the lock is released with its transaction")
 }

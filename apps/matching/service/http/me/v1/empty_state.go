@@ -118,6 +118,16 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 				// Suggestions are optional: the empty state still renders.
 				util.Log(ctx).WithError(err).Warn("matches/empty-state: widening suggestions unavailable")
 			} else if sugg != nil {
+				if !ms.paid {
+					// The free tier never learns how many roles lie beyond what
+					// it would see: counts stop at the visible shortlist.
+					most := d.FreeTier.Lim().VisibleMatches
+					for i := range sugg {
+						if sugg[i].Count > most {
+							sugg[i].Count, sugg[i].CountCapped = most, true
+						}
+					}
+				}
 				resp.Suggestions = sugg
 			}
 		}
@@ -183,12 +193,14 @@ func WidenHandler(d *Deps) http.HandlerFunc {
 			KNN: d.KNN, Store: d.Matches, EventLog: d.MatchEvents,
 			Reranker: d.Reranker, Weights: d.Weights, Titles: d.Titles,
 		}})
+		rematched := err == nil
 		if err != nil {
-			ProblemFromError(w, err)
-			return
+			// The preference is saved; the next refresh or fan-out uses it.
+			util.Log(ctx).WithError(err).WithField("kind", offer.Kind).
+				Warn("matches/widen: re-match failed after saving the preference")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "kind": offer.Kind, "reason": res.Reason})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "kind": offer.Kind, "rematched": rematched, "reason": res.Reason})
 	}
 }
 

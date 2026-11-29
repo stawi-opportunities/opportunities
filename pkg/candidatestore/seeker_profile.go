@@ -81,8 +81,9 @@ func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
 	// it only for CVs that say remote only; cv.remotePreference) or a summary
 	// that says so.
 	rp := strings.ToLower(strings.TrimSpace(pf.RemotePref))
+	explicitNotOnly := rp == "flexible" || rp == "hybrid" || rp == "onsite" || rp == "on-site" || rp == "office"
 	p.RemoteOnly = rp == "remote" || rp == "remote only" || rp == "remote-only" || rp == "remote_only" ||
-		RemoteOnlyStated(pf.Bio)
+		(!explicitNotOnly && RemoteOnlyStated(pf.Bio))
 	p.OnsiteOnly = !p.RemoteOnly && (rp == "onsite" || rp == "on-site" || rp == "office")
 	p.Languages = LanguageCodes(pf.Languages)
 	return p
@@ -326,7 +327,7 @@ func AddSeniorityWiden(ctx context.Context, db *sql.DB, key, dir string) error {
 	}
 	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET match_seniority_widen = CASE
 		WHEN COALESCE(match_seniority_widen, '') IN ('', $2) THEN $2 ELSE 'both' END, updated_at = now()
-		WHERE `+domain.CandidateKeyWhere, key, dir)
+		WHERE id = (`+oneProfileID+`)`, key, dir)
 	if err != nil {
 		return fmt.Errorf("seniority widening %s: %w", key, err)
 	}
@@ -357,7 +358,7 @@ func AcceptsEmail(ctx context.Context, db *sql.DB, candidateID string) (bool, er
 // SetRemotePreference sets candidate_profiles.remote_preference.
 func SetRemotePreference(ctx context.Context, db *sql.DB, key, pref string) error {
 	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET remote_preference = $2, updated_at = now()
-		WHERE `+domain.CandidateKeyWhere, key, pref)
+		WHERE id = (`+oneProfileID+`)`, key, pref)
 	if err != nil {
 		return fmt.Errorf("remote preference %s: %w", key, err)
 	}
@@ -389,7 +390,7 @@ func AddPreferredCountries(ctx context.Context, db *sql.DB, key string, add []st
 		}
 	}
 	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET preferred_countries = $2, updated_at = now()
-		WHERE `+domain.CandidateKeyWhere, key, joinCSV(merged))
+		WHERE id = (`+oneProfileID+`)`, key, joinCSV(merged))
 	if err != nil {
 		return fmt.Errorf("preferred countries %s: %w", key, err)
 	}
@@ -397,4 +398,20 @@ func AddPreferredCountries(ctx context.Context, db *sql.DB, key string, add []st
 		return ErrProfileNotFound
 	}
 	return nil
+}
+
+// oneProfileID selects the single candidate_profiles row a key ($1) names,
+// the same row reads pick (profile_id first, then a legacy id).
+const oneProfileID = `SELECT id FROM candidate_profiles WHERE ` + domain.CandidateKeyWhere + ` ` + domain.CandidateKeyPick
+
+// ClaimFirstMatchAlert records that the candidate's first-match alert is
+// being sent; false when one was sent before (or by a concurrent fan-out).
+func ClaimFirstMatchAlert(ctx context.Context, db *sql.DB, key string) (bool, error) {
+	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_alerted_at = now()
+		WHERE id = (`+oneProfileID+`) AND first_match_alerted_at IS NULL`, key)
+	if err != nil {
+		return false, fmt.Errorf("first match alert %s: %w", key, err)
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
 }
