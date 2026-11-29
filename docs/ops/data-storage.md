@@ -85,7 +85,7 @@ How data is stored, why each shape exists, and whether it is fit for production.
 | Store | Type | Role | Robustness | Efficiency |
 |-------|------|------|------------|------------|
 | **`opportunity_identities`** | OLTP | `hard_key` → `canonical_id` | PK hard_key; UK canonical | O(1) merge |
-| **`opportunities`** | OLTP + vector | Serving row | Apply URL CHECK; partial facet indexes; **HNSW on embedding** (capability SQL) | HNSW required for KNN scale |
+| **`opportunities`** | OLTP + vector | Serving row | Apply URL CHECK; partial facet indexes; **HNSW on embedding** (gorm model) | HNSW required for KNN scale |
 | **`opportunity_sources`** | OLTP | Lineage / multi-source | PK `(canonical, source, external)`; active flag | Full-crawl recon hides stale |
 | **`companies`** | OLTP | Issuer rollup | UK slug | Lightweight |
 | **`opportunity_flags`** | OLTP | User reports | UK (slug, reporter) | Low volume |
@@ -183,12 +183,14 @@ External payment/billing services are SoT for rails; local row is product entitl
 
 ---
 
-## 10. What we hardened in capability SQL
+## 10. Schema ownership and capability SQL
 
-1. **`opportunities` HNSW** on non-null embeddings (active rows) — required for efficient reverse KNN / search.  
-2. **Append-only guards on event ledgers** — no UPDATE/DELETE/TRUNCATE. Automatic retention was dropped with TimescaleDB. The crawl ledger `job_ingest_events` is pruned after 90d by the crawler's retention sweep through its own guard (`ingest_events_guard`, migration 0024); matching's ledgers keep the strict shared `append_only_guard` and still need a janitor or pg_partman when volume warrants.
+The gorm models own the schema: tables, columns (including the pgvector and generated `search_tsv` columns), indexes (including HNSW and partial indexes) and CHECK constraints. A fresh database sets itself up from them through AutoMigrate; `tests/schema` pins the result. The capability SQL in `apps/*/migrations/0001` holds only what gorm cannot express:
 
-Both migrations are idempotent (`IF NOT EXISTS` / `if_not_exists`).
+1. **`opportunities` HNSW** on non-null embeddings (active rows) — required for efficient reverse KNN / search. Declared on the model.  
+2. **Append-only guards on event ledgers** — no UPDATE/DELETE/TRUNCATE. Automatic retention was dropped with TimescaleDB. The crawl ledger `job_ingest_events` is pruned after 90d by the crawler's retention sweep through its own guard (`ingest_events_guard`, crawl capability SQL); matching's ledgers keep the strict shared `append_only_guard` and still need a janitor or pg_partman when volume warrants.
+
+The capability SQL is idempotent (`CREATE OR REPLACE`, `IF NOT EXISTS`).
 
 ---
 

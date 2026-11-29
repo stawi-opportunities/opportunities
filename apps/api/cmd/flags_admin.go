@@ -107,10 +107,8 @@ func registerFlagsAdmin(ctx context.Context, mux *http.ServeMux, jm JobsBackend)
 		log.Warn("flags admin: no datastore pool; flag endpoints disabled")
 		return
 	}
-	if err := pool.DB(ctx, false).AutoMigrate(&domain.OpportunityFlag{}); err != nil {
-		log.WithError(err).Warn("flags admin: auto-migrate opportunity_flags failed; flag endpoints disabled")
-		return
-	}
+	// opportunity_flags is created by the matching setup Job (migrate.Models);
+	// the API never migrates at runtime.
 
 	repo := repository.NewFlagRepository(pool.DB)
 	srcRepo := repository.NewSourceRepository(pool.DB)

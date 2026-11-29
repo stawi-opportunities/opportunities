@@ -139,7 +139,7 @@ type Source struct {
 	Status              SourceStatus `gorm:"type:varchar(20);not null;default:'pending'" json:"status"`
 	Priority            Priority     `gorm:"type:smallint;not null;default:1" json:"priority"`
 	CrawlIntervalSec    int          `gorm:"not null;default:3600" json:"crawl_interval_sec"`
-	HealthScore         float64      `gorm:"type:real;not null;default:1.0" json:"health_score"`
+	HealthScore         float64      `gorm:"type:real;not null;default:1" json:"health_score"`
 	ConsecutiveFailures int          `gorm:"not null;default:0" json:"consecutive_failures"`
 	NeedsTuning         bool         `gorm:"not null;default:false" json:"needs_tuning"`
 	// NeedsTuningAt stamps when needs_tuning was last raised, so the
@@ -242,15 +242,14 @@ func (Source) TableName() string { return "sources" }
 
 // CrawlJob records a single crawl execution against a source.
 //
-// GORM owns the table shape and composite keys; the capability migration
-// adds the (idempotency_key, scheduled_at) and source/time indexes.
+// The model owns the table shape, composite keys and indexes.
 type CrawlJob struct {
 	ID             string         `gorm:"primaryKey;column:id;type:varchar(20)" json:"id"`
-	ScheduledAt    time.Time      `gorm:"primaryKey;column:scheduled_at;not null;uniqueIndex:crawl_jobs_idempotency_idx,priority:2" json:"scheduled_at"`
+	ScheduledAt    time.Time      `gorm:"primaryKey;column:scheduled_at;not null;uniqueIndex:crawl_jobs_idempotency_idx,priority:2;index:crawl_jobs_source_time_idx,priority:2,sort:desc" json:"scheduled_at"`
 	CreatedAt      time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 	UpdatedAt      time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
 	DeletedAt      *time.Time     `gorm:"column:deleted_at" json:"deleted_at,omitempty"`
-	SourceID       string         `gorm:"column:source_id;type:varchar(20);not null" json:"source_id"`
+	SourceID       string         `gorm:"column:source_id;type:varchar(20);not null;index:crawl_jobs_source_time_idx,priority:1" json:"source_id"`
 	StartedAt      *time.Time     `gorm:"column:started_at" json:"started_at"`
 	FinishedAt     *time.Time     `gorm:"column:finished_at" json:"finished_at"`
 	Status         CrawlJobStatus `gorm:"column:status;type:varchar(20);not null;default:'scheduled'" json:"status"`

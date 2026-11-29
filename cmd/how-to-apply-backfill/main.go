@@ -87,10 +87,6 @@ func main() {
 	fmt.Printf("how-to-apply-backfill: nvidia_build url=%s model=%s force=%v dry_run=%v concurrency=%d\n",
 		infURL, infModel, *force, *dryRun, *concurrency)
 
-	if err := howtoapply.EnsureColumn(ctx, db); err != nil {
-		fatalf("ensure column: %v", err)
-	}
-
 	var done, peeled, skipped, failed int64
 	start := time.Now()
 	go func() {

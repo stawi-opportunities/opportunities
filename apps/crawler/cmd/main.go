@@ -18,7 +18,6 @@ import (
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 
-	"github.com/antinvestor/service-trustage/client/workflows"
 	crawlerconfig "github.com/stawi-opportunities/opportunities/apps/crawler/config"
 	"github.com/stawi-opportunities/opportunities/apps/crawler/service"
 	"github.com/stawi-opportunities/opportunities/pkg/analytics"
@@ -71,9 +70,6 @@ func main() {
 	// Build Frame options.
 	opts := []frame.Option{
 		frame.WithConfig(&cfg),
-		// The crawl migration builds indexes CONCURRENTLY under a match-all
-		// system principal (repository.ensureConcurrentIndexes).
-		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
 		frame.WithDatastore(),
 	}
 	if dsn := strings.TrimSpace(cfg.ProductDatabaseURL); dsn != "" {
@@ -146,7 +142,7 @@ func main() {
 			trustageCli, cliErr := services.NewTrustageWorkflowClient(ctx, &cfg, cfg.TrustageURL)
 			if cliErr != nil {
 				log.WithError(cliErr).Warn("trustage workflow client init failed; continuing after DB migrate")
-			} else if syncErr := workflows.SyncFromDir(ctx, trustageCli, renderedDir); syncErr != nil {
+			} else if syncErr := service.SyncWorkflowDefinitions(ctx, trustageCli, renderedDir); syncErr != nil {
 				log.WithError(syncErr).Warn("trustage workflow sync failed; continuing after DB migrate")
 			}
 			if rmErr := os.RemoveAll(renderedDir); rmErr != nil {

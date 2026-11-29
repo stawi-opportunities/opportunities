@@ -10,8 +10,9 @@ import (
 // raw text waiting in description_raw (held new listings, edited rows marked
 // stale, and rows an older backfill marked ok/none by peeling the
 // placeholder), plus legacy rows never peeled (no marker, no how_to_apply).
-// Rows the backfill gave up on (failed) are out. FetchBatch and BacklogIndexSQL share these
-// clauses verbatim so the planner can use the partial index.
+// Rows the backfill gave up on (failed) are out. FetchBatch uses these
+// clauses; the partial index opportunities_peel_backlog_idx (declared on
+// jobqueue.OpportunityRecord) repeats them so the planner can use it.
 const (
 	activePredicate  = `hidden=false AND status='active'`
 	backlogPredicate = activePredicate + `
@@ -22,39 +23,9 @@ const (
 	backlogOrder = `(COALESCE(attributes->>'how_to_apply_peel','') = 'stale') DESC, first_seen_at DESC`
 )
 
-// BacklogIndexName is the partial index serving FetchBatch.
+// BacklogIndexName is the partial index serving FetchBatch, declared on the
+// jobqueue.OpportunityRecord model.
 const BacklogIndexName = "opportunities_peel_backlog_idx"
-
-// BacklogIndexSQL builds the partial index without blocking writes. CREATE
-// INDEX CONCURRENTLY cannot run inside a transaction, so it is not a
-// migration file (Frame applies those in one); EnsureBacklogIndex runs it.
-const BacklogIndexSQL = `CREATE INDEX CONCURRENTLY IF NOT EXISTS ` + BacklogIndexName + `
-  ON opportunities (` + backlogOrder + `)
-  WHERE ` + backlogPredicate
-
-// EnsureBacklogIndex creates the backlog index outside any transaction. A
-// CONCURRENTLY build that died part-way leaves an invalid index that IF NOT
-// EXISTS would keep, so that one is dropped and rebuilt. Run it from the
-// setup Job, on a connection that is not inside a transaction.
-func EnsureBacklogIndex(ctx context.Context, db *sql.DB) error {
-	var invalid bool
-	err := db.QueryRowContext(ctx, `SELECT NOT i.indisvalid FROM pg_index i
-		JOIN pg_class c ON c.oid = i.indexrelid
-		WHERE c.relname = $1 AND pg_table_is_visible(c.oid)`, BacklogIndexName).Scan(&invalid)
-	switch {
-	case err == sql.ErrNoRows:
-	case err != nil:
-		return fmt.Errorf("howtoapply: inspect backlog index: %w", err)
-	case invalid:
-		if _, err := db.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+BacklogIndexName); err != nil {
-			return fmt.Errorf("howtoapply: drop invalid backlog index: %w", err)
-		}
-	}
-	if _, err := db.ExecContext(ctx, BacklogIndexSQL); err != nil {
-		return fmt.Errorf("howtoapply: create backlog index: %w", err)
-	}
-	return nil
-}
 
 // Backlog counts the rows waiting for a peel.
 type Backlog struct {

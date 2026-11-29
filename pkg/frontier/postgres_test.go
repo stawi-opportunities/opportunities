@@ -32,13 +32,6 @@ func setupFrontierDB(t *testing.T) (frontier.PoolFn, context.Context) {
 	require.NoError(t, g.AutoMigrate(frontier.Schema()...))
 	// Dequeue skips URLs of stopped sources, so it reads sources.status.
 	require.NoError(t, g.AutoMigrate(&domain.Source{}))
-	// canonical_url_hash unique index is the dedup safeguard the
-	// SQL migration ships. AutoMigrate doesn't replicate the
-	// index from tags here, so the test fixture creates it
-	// explicitly to mirror production.
-	require.NoError(t, g.Exec(`
-		CREATE UNIQUE INDEX IF NOT EXISTS url_frontier_canonical_hash_uniq
-		    ON url_frontier (canonical_url_hash)`).Error)
 	return func(_ context.Context, _ bool) *gorm.DB { return g }, ctx
 }
 

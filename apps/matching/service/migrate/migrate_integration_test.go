@@ -55,9 +55,9 @@ func sqlMigrationNames(t *testing.T, dir string) []string {
 
 // TestRun_FreshDatabaseAppliesFullMigrationSet drives the production
 // setup path: a Frame service built from the matching config in setup
-// mode, migrated by migrate.Run against an empty PostgreSQL. Multi-statement
-// migration files (DO blocks followed by ALTERs, e.g. 20260808_0026) must
-// apply; a pool with prepared statements rejects them.
+// mode, migrated by migrate.Run against an empty PostgreSQL. The models build
+// the schema and the capability SQL file (several statements and a DO
+// block) applies on the migration pool.
 func (s *MigrateSuite) TestRun_FreshDatabaseAppliesFullMigrationSet() {
 	cases := []struct {
 		name  string
@@ -120,16 +120,8 @@ func (s *MigrateSuite) TestRun_FreshDatabaseAppliesFullMigrationSet() {
 				s.Contains(strings.Join(applied, "\n"), want, "migration %s must be applied", want)
 			}
 
-			// 20260808_0026 adds candidate_profiles.emails; 20260808_0028
-			// renames it out of the way. Its presence proves both ran.
-			var emailsCol int
-			s.Require().NoError(db.Raw(`SELECT count(*) FROM information_schema.columns
-				WHERE table_name = 'candidate_profiles'
-				  AND column_name = 'legacy_emails_unmigrated'`).Scan(&emailsCol).Error)
-			s.Equal(1, emailsCol, "20260808_0026 then 0028 must leave legacy_emails_unmigrated")
-
-			// The private raw-text column and the CONCURRENTLY-built
-			// how-to-apply backlog index exist, and the index is valid.
+			// The private raw-text column and the how-to-apply backlog index
+			// (both from the opportunities model) exist, and the index is valid.
 			var rawCol int
 			s.Require().NoError(db.Raw(`SELECT count(*) FROM information_schema.columns
 				WHERE table_name = 'opportunities' AND column_name = 'description_raw'`).Scan(&rawCol).Error)

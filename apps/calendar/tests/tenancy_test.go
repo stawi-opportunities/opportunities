@@ -92,3 +92,31 @@ func (s *BusinessSuite) TestSyncWorkerExportsAllTenantsInHybridMode() {
 	require.Eventually(t, func() bool { return deps.Memory.ExportCalls() == 2 },
 		10*time.Second, 10*time.Millisecond)
 }
+
+// Every calendar table carries exactly Frame's RLS policy, forced, and no other
+// (a second permissive policy would widen what a tenant sees; frame v3.0.6
+// refuses to install next to one).
+func (s *BusinessSuite) TestEveryTableHasOnlyTheTenancyPolicy() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	db := deps.SyncOutbox.Pool().DB(ctx, true)
+
+	var tables []string
+	require.NoError(t, db.Raw(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname LIKE 'cal_%'
+		  AND c.relrowsecurity AND c.relforcerowsecurity ORDER BY 1`).Scan(&tables).Error)
+	var all []string
+	require.NoError(t, db.Raw(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname LIKE 'cal_%' ORDER BY 1`).Scan(&all).Error)
+	require.NotEmpty(t, all)
+	require.Equal(t, all, tables, "every table has row security enabled and forced")
+
+	var policies []string
+	require.NoError(t, db.Raw(`SELECT tablename || ' ' || policyname || ' ' || permissive FROM pg_policies
+		WHERE schemaname = 'public' AND tablename LIKE 'cal_%' ORDER BY 1`).Scan(&policies).Error)
+	want := make([]string, 0, len(all))
+	for _, tbl := range all {
+		want = append(want, tbl+" app_tenancy_isolation PERMISSIVE")
+	}
+	require.Equal(t, want, policies, "one policy per table, Frame's")
+}

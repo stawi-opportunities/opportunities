@@ -390,13 +390,6 @@ func TestBackfill_TickTakesNoTableLock(t *testing.T) {
 	res, err := howtoapply.Run(tickCtx, db, &splitPeeler{}, howtoapply.BackfillOptions{Limit: 5})
 	require.NoError(t, err, "the tick must not wait for a table lock")
 	require.Equal(t, 1, res.Peeled)
-
-	// The setup/CLI column add gives up after lock_timeout instead of
-	// queueing the table behind it.
-	start := time.Now()
-	err = howtoapply.EnsureColumn(ctx, db)
-	require.ErrorContains(t, err, "lock timeout")
-	require.Less(t, time.Since(start), 15*time.Second)
 }
 
 // Review repro: text padded with newlines or Unicode spaces looked long
