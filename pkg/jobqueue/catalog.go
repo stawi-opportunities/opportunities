@@ -14,6 +14,10 @@ import (
 // Catalog command kinds and outcomes.
 const (
 	CommandDeactivateSource = "deactivate_source"
+	// CommandReconcileSource deactivates the listings of a source that its
+	// latest completed full crawl did not observe (removed or expired on
+	// the board). Recorded by the crawler, applied by the worker.
+	CommandReconcileSource = "reconcile_source"
 
 	// sourceStatusDisabled mirrors domain.SourceDisabled (operator stop).
 	// Duplicated as a literal to keep jobqueue free of a domain import cycle.
@@ -41,6 +45,8 @@ type CatalogCommand struct {
 	ID, Kind, SourceID, Reason, ClaimedBy string
 	Attempt                               int
 	CreatedAt                             time.Time
+	// CutoffAt is the reconcile_source crawl start (nil for other kinds).
+	CutoffAt *time.Time
 	// Followup marks the one delayed re-sweep scheduled after an applied
 	// deactivation (it does not schedule another).
 	Followup bool
@@ -109,7 +115,7 @@ func (s *Store) ClaimCatalogCommand(ctx context.Context, owner string, lease tim
 	UPDATE catalog_commands c SET status='processing', attempt=c.attempt+1,
 		lease_expires_at=now()+make_interval(secs => ?), claimed_by=?, updated_at=now()
 	FROM picked WHERE c.id = picked.id
-	RETURNING c.id, c.kind, c.source_id, c.reason, c.claimed_by, c.attempt, c.followup, c.created_at`,
+	RETURNING c.id, c.kind, c.source_id, c.reason, c.claimed_by, c.attempt, c.followup, c.created_at, c.cutoff_at`,
 		lease.Seconds(), owner).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("claim catalog command: %w", err)
@@ -132,7 +138,11 @@ func (s *Store) ClaimCatalogCommand(ctx context.Context, owner string, lease tim
 // Items claimed after the stop are discarded by the worker (SourceStopped),
 // so once step 2 passes no further write can resurrect the listings.
 func (s *Store) RunCatalogCommand(ctx context.Context, cmd CatalogCommand) (CommandOutcome, error) {
-	if cmd.Kind != CommandDeactivateSource {
+	switch cmd.Kind {
+	case CommandDeactivateSource:
+	case CommandReconcileSource:
+		return s.runReconcile(ctx, cmd)
+	default:
 		return "", fmt.Errorf("jobqueue: unknown catalog command kind %q", cmd.Kind)
 	}
 	stopped, err := s.SourceStopped(ctx, cmd.SourceID)
@@ -157,18 +167,7 @@ func (s *Store) RunCatalogCommand(ctx context.Context, cmd CatalogCommand) (Comm
 		return "", fmt.Errorf("count in-flight ingest: %w", err)
 	}
 	if inFlight > 0 {
-		res := s.db(ctx, false).WithContext(ctx).Exec(`UPDATE catalog_commands
-			SET status='pending', attempt=attempt-1, available_at=now()+make_interval(secs => ?),
-			    lease_expires_at=NULL, claimed_by=NULL, updated_at=now()
-			WHERE id=? AND claimed_by=? AND status='processing'`,
-			commandDeferDelay.Seconds(), cmd.ID, cmd.ClaimedBy)
-		if res.Error != nil {
-			return "", fmt.Errorf("defer catalog command: %w", res.Error)
-		}
-		if res.RowsAffected != 1 {
-			return CommandLostLease, nil
-		}
-		return CommandDeferred, nil
+		return s.deferCommand(ctx, cmd)
 	}
 
 	if err := s.DeactivateSource(ctx, cmd.SourceID, cmd.Reason); err != nil {
@@ -191,13 +190,84 @@ func (s *Store) RunCatalogCommand(ctx context.Context, cmd CatalogCommand) (Comm
 	return CommandApplied, nil
 }
 
+// deferCommand puts a claimed command back for a later retry without burning
+// one of its attempts.
+func (s *Store) deferCommand(ctx context.Context, cmd CatalogCommand) (CommandOutcome, error) {
+	res := s.db(ctx, false).WithContext(ctx).Exec(`UPDATE catalog_commands
+		SET status='pending', attempt=attempt-1, available_at=now()+make_interval(secs => ?),
+		    lease_expires_at=NULL, claimed_by=NULL, updated_at=now()
+		WHERE id=? AND claimed_by=? AND status='processing'`,
+		commandDeferDelay.Seconds(), cmd.ID, cmd.ClaimedBy)
+	if res.Error != nil {
+		return "", fmt.Errorf("defer catalog command: %w", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return CommandLostLease, nil
+	}
+	return CommandDeferred, nil
+}
+
+// RequestSourceReconcile records (on the crawl database) that sourceID
+// completed a full crawl that started at crawlStartedAt, so listings it did not
+// observe must be deactivated. The crawler holds only the crawl database; the
+// dual-DB worker applies the command on the product database.
+func (s *Store) RequestSourceReconcile(ctx context.Context, sourceID string, crawlStartedAt time.Time) error {
+	if s == nil || s.db == nil {
+		return errors.New("jobqueue: database is not configured")
+	}
+	if sourceID == "" || crawlStartedAt.IsZero() {
+		return errors.New("jobqueue: source id and crawl start are required")
+	}
+	cutoff := crawlStartedAt.UTC()
+	return s.db(ctx, false).WithContext(ctx).Exec(`INSERT INTO catalog_commands
+		(id, kind, source_id, reason, cutoff_at) VALUES (?, ?, ?, ?, ?)`,
+		xid.New().String(), CommandReconcileSource, sourceID, "not observed in latest full crawl", cutoff).Error
+}
+
+// runReconcile applies reconcile_source:
+//  1. a stopped source is superseded (its deactivation hides everything);
+//  2. while ingest work the crawl queued (enqueued before the command) is
+//     still pending or being processed, defer — those listings were observed
+//     by the crawl but their last_seen_at is not written yet;
+//  3. deactivate the listings last seen before the crawl started, on the
+//     product database;
+//  4. mark the command done, fenced on this worker still owning the lease.
+func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOutcome, error) {
+	if cmd.CutoffAt == nil || cmd.CutoffAt.IsZero() {
+		return "", fmt.Errorf("jobqueue: reconcile command %s has no crawl cutoff", cmd.ID)
+	}
+	stopped, err := s.SourceStopped(ctx, cmd.SourceID)
+	if err != nil {
+		return "", err
+	}
+	if stopped {
+		return s.finishCommand(ctx, cmd, "superseded", CommandSuperseded)
+	}
+	var queued int64
+	if err := s.db(ctx, false).WithContext(ctx).Raw(
+		`SELECT count(*) FROM job_ingest_queue
+		 WHERE source_id = ? AND status IN ('pending','retry','processing') AND created_at <= ?`,
+		cmd.SourceID, cmd.CreatedAt).Scan(&queued).Error; err != nil {
+		return "", fmt.Errorf("count queued ingest: %w", err)
+	}
+	if queued > 0 {
+		return s.deferCommand(ctx, cmd)
+	}
+	if err := s.ReconcileSource(ctx, cmd.SourceID, *cmd.CutoffAt); err != nil {
+		return "", fmt.Errorf("reconcile source: %w", err)
+	}
+	return s.finishCommand(ctx, cmd, "done", CommandApplied)
+}
+
 // CommandBacklog reports catalog commands needing attention: dead ones, and
-// pending ones that have waited longer than staleAfter.
+// operator stops (deactivate_source) pending longer than staleAfter. A
+// reconcile_source legitimately waits while its crawl's ingest drains, so it
+// is not counted as stale.
 func (s *Store) CommandBacklog(ctx context.Context, staleAfter time.Duration) (dead, stale int64, err error) {
 	var row struct{ Dead, Stale int64 }
 	err = s.db(ctx, true).WithContext(ctx).Raw(`SELECT
 		count(*) FILTER (WHERE status = 'dead') AS dead,
-		count(*) FILTER (WHERE status IN ('pending','processing') AND created_at < now() - make_interval(secs => ?)) AS stale
+		count(*) FILTER (WHERE kind = 'deactivate_source' AND status IN ('pending','processing') AND created_at < now() - make_interval(secs => ?)) AS stale
 		FROM catalog_commands WHERE status IN ('dead','pending','processing')`, staleAfter.Seconds()).Scan(&row).Error
 	return row.Dead, row.Stale, err
 }

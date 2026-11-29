@@ -64,10 +64,12 @@ type recordingRuns struct {
 	fails     int
 	// progressErr is returned by Progress (e.g. repository.ErrRunLeaseLost).
 	progressErr error
+	startedAt   time.Time
 }
 
 func (r *recordingRuns) StartRun(_ context.Context, sourceID string, _ time.Time, _ string, _ time.Duration) (*domain.CrawlRun, bool, error) {
-	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: time.Now().UTC()}
+	r.startedAt = time.Now().UTC()
+	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: r.startedAt}
 	run.ID = "run-1"
 	return run, true, nil
 }

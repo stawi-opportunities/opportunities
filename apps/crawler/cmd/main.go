@@ -332,6 +332,7 @@ func main() {
 	crawlReqH := service.NewCrawlRequestHandler(service.CrawlRequestDeps{
 		Svc:                 svc,
 		IngestQueue:         ingestQueue,
+		Reconciler:          ingestQueue,
 		Sources:             sourceRepo,
 		StatusSetter:        sourceRepo,
 		Registry:            registry,
