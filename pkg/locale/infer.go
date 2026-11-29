@@ -21,14 +21,50 @@ func InferCountry(locationText string) string {
 	if s == "" {
 		return ""
 	}
-	if code, named := countryInText(s); named {
+	if code, named := explicitCountry(s); named {
 		return code
 	}
+	city := cityCountry(s)
+	if sub, code := subdivisionCountry(foldSegments(s)); sub != "" {
+		// "Paris, TX" is Texas, not France. A two-letter code that is also
+		// a country ("Berlin, DE", "Pune, IN", "Cambridge, MA") is trusted
+		// only when the city agrees with it; otherwise nothing is guessed.
+		switch {
+		case city == sub:
+			return sub
+		case code != "" && city == strings.ToUpper(code):
+			return city
+		case code == "" || CountryCode(code) == "":
+			return sub
+		}
+		return ""
+	}
+	return city
+}
+
+// foldSegments splits a location text into folded segments.
+func foldSegments(s string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(s, func(r rune) bool {
+		switch r {
+		case ',', ';', '/', '|', '(', ')', '[', ']', '–', '—', '·', '•':
+			return true
+		}
+		return false
+	}) {
+		out = append(out, foldCountry(p))
+	}
+	return out
+}
+
+// cityCountry is the single country the hand-curated city and region rules
+// agree on; empty for none or a conflict ("New York City or London").
+func cityCountry(s string) string {
 	found := ""
 	for _, rule := range inferRules {
 		if rule.pattern.MatchString(s) {
 			if found != "" && found != rule.code {
-				return "" // "New York City or London": no single country
+				return ""
 			}
 			found = rule.code
 		}
@@ -69,7 +105,7 @@ var inferRules = []inferRule{
 		`houston`, `philadelphia`, `san diego`, `portland`, `minneapolis`,
 		`nashville`, `raleigh`, `charlotte`, `phoenix`, `detroit`, `columbus`,
 		`california`, `texas`, `florida`, `virginia`, `massachusetts`,
-		`illinois`, `washington state`, `oregon`, `colorado`, `ohio`, `georgia`,
+		`illinois`, `washington state`, `oregon`, `colorado`, `ohio`,
 	),
 	mustRule("CA",
 		`canada`, `toronto`, `vancouver`, `montreal`, `montréal`,
@@ -81,7 +117,7 @@ var inferRules = []inferRule{
 	mustRule("GB",
 		`united kingdom`, `u\.k\.?`, `england`, `scotland`, `wales`,
 		`london`, `manchester`, `edinburgh`, `glasgow`, `bristol`, `leeds`,
-		`birmingham`, `cambridge`, `oxford`, `cardiff`, `belfast`, `liverpool`, `sheffield`,
+		`birmingham`, `oxford`, `cardiff`, `belfast`, `liverpool`, `sheffield`,
 		`nottingham`, `southampton`, `leicester`, `coventry`, `brighton`, `milton keynes`,
 		`winnersh`, `newcastle upon tyne`,
 	),
@@ -131,7 +167,7 @@ var inferRules = []inferRule{
 	mustRule("NG", `nigeria`, `lagos`, `abuja`, `port harcourt`, `kano`, `ibadan`),
 	mustRule("GH", `ghana`, `accra`, `kumasi`, `takoradi`),
 	mustRule("ZA", `south africa`, `johannesburg`, `joburg`, `cape town`, `pretoria`, `durban`, `sandton`),
-	mustRule("EG", `egypt`, `cairo`, `alexandria`, `giza`),
+	mustRule("EG", `egypt`, `cairo`, `giza`),
 	mustRule("MA", `morocco`, `casablanca`, `rabat`, `marrakech`, `marrakesh`, `tangier`),
 	mustRule("TN", `tunisia`, `tunis`, `sousse`),
 	mustRule("DZ", `algeria`, `algiers`),

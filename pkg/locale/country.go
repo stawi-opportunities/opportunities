@@ -52,6 +52,11 @@ var countryAliases = map[string]string{
 	"hong kong sar":                    "HK",
 	"macedonia":                        "MK",
 	"burma":                            "MM",
+	"palestine":                        "PS",
+	"state of palestine":               "PS",
+	"macau":                            "MO",
+	"macao":                            "MO",
+	"macau sar":                        "MO",
 }
 
 func buildCountryNames() map[string]string {
@@ -64,8 +69,11 @@ func buildCountryNames() map[string]string {
 			if !validCountry(r, err, code) {
 				continue
 			}
-			if name := foldCountry(regions.Name(r)); names[name] == "" {
-				names[name] = code
+			raw := regions.Name(r)
+			for _, spelling := range []string{raw, strings.ReplaceAll(raw, "&", "and")} {
+				if name := foldCountry(spelling); names[name] == "" {
+					names[name] = code
+				}
 			}
 			names[strings.ToLower(r.ISO3())] = code
 		}

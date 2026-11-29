@@ -116,10 +116,15 @@ func (OpportunityIdentityRecord) TableName() string { return "opportunity_identi
 // that canonical instead of becoming a duplicate. opportunity_identities
 // stays the within-source identity (one hard key per board posting).
 type OpportunityDedupeKeyRecord struct {
-	DedupeKey   string    `gorm:"primaryKey;type:varchar(64)"`
-	CanonicalID string    `gorm:"type:varchar(20);not null;index"`
-	CreatedAt   time.Time `gorm:"not null;default:now()"`
-	UpdatedAt   time.Time `gorm:"not null;default:now()"`
+	DedupeKey   string `gorm:"primaryKey;type:varchar(64)"`
+	CanonicalID string `gorm:"type:varchar(20);not null;index"`
+	// HardKey is the board posting whose sighting registered the key, so a
+	// posting whose title or place changed can retire the key it left behind.
+	// Null on rows written before the column existed; they register it when
+	// their canonical is next sighted.
+	HardKey   *string   `gorm:"type:text;index"`
+	CreatedAt time.Time `gorm:"not null;default:now()"`
+	UpdatedAt time.Time `gorm:"not null;default:now()"`
 }
 
 func (OpportunityDedupeKeyRecord) TableName() string { return "opportunity_dedupe_keys" }

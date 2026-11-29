@@ -305,6 +305,13 @@ const staleDeadlineSQL = `(EXCLUDED.deadline IS NULL AND opportunities.deadline 
 	AND opportunities.deadline >= date_trunc('day', opportunities.last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '29 days 12 hours'
 	AND opportunities.deadline <  date_trunc('day', opportunities.last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '31 days 12 hours')`
 
+// ownsRowSQL is true when the sighting's source (the bound parameter) is the
+// one that created the canonical row. A board that joined the canonical
+// through the cross-source dedupe key must not rewrite its title, country
+// or apply link on every sighting, or two boards would flip-flop them; it
+// only fills what the creator left empty.
+const ownsRowSQL = `(opportunities.source_id IS NULL OR opportunities.source_id = ?)`
+
 // staleRegionSQL is true when the stored region is a board's "no location"
 // placeholder (domain.PlaceholderCountryName) and the new observation has a
 // real country and no region of its own.
@@ -390,7 +397,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			NULLIF(?,''), ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,0), NULLIF(?,0),
 			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, ?)
 		ON CONFLICT (canonical_id) DO UPDATE SET
-			title=COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title),
+			title=CASE WHEN `+ownsRowSQL+` THEN COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title) ELSE opportunities.title END,
 			description=CASE WHEN length(COALESCE(EXCLUDED.description,'')) > length(COALESCE(opportunities.description,'')) THEN EXCLUDED.description ELSE opportunities.description END,
 			how_to_apply=CASE
 				WHEN length(COALESCE(EXCLUDED.how_to_apply,'')) > length(COALESCE(opportunities.how_to_apply,''))
@@ -398,10 +405,10 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 				ELSE COALESCE(NULLIF(EXCLUDED.how_to_apply,''), opportunities.how_to_apply)
 			END,
 			issuing_entity=COALESCE(EXCLUDED.issuing_entity,opportunities.issuing_entity),
-			country=COALESCE(EXCLUDED.country,opportunities.country),
+			country=CASE WHEN `+ownsRowSQL+` THEN COALESCE(EXCLUDED.country,opportunities.country) ELSE COALESCE(opportunities.country,EXCLUDED.country) END,
 			region=CASE WHEN `+staleRegionSQL+` THEN NULL ELSE COALESCE(EXCLUDED.region,opportunities.region) END,
 			city=COALESCE(EXCLUDED.city,opportunities.city), remote=EXCLUDED.remote,
-			apply_url=COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url),
+			apply_url=CASE WHEN `+ownsRowSQL+` THEN COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url) ELSE COALESCE(NULLIF(opportunities.apply_url,''),EXCLUDED.apply_url) END,
 			posted_at=COALESCE(EXCLUDED.posted_at,opportunities.posted_at),
 			deadline=CASE WHEN `+staleDeadline+` THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END,
 			currency=COALESCE(EXCLUDED.currency,opportunities.currency),
@@ -419,7 +426,8 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,
-			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID, SmokeTestSourceID).Error; err != nil {
+			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID,
+			c.SourceID, c.SourceID, c.SourceID, SmokeTestSourceID).Error; err != nil {
 			return fmt.Errorf("upsert opportunity: %w", err)
 		}
 		if override {
@@ -455,7 +463,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			Scan(&hiddenAfter).Error; err != nil {
 			return fmt.Errorf("refresh opportunity visibility: %w", err)
 		}
-		return registerDedupeKey(tx, key, canonicalID)
+		return registerDedupeKey(tx, key, canonicalID, c.HardKey)
 	}
 
 	ackCrawl := func(tx *gorm.DB) error {

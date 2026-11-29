@@ -310,6 +310,7 @@ col opportunities.updated_at timestamp with time zone not null default now()
 col opportunity_dedupe_keys.canonical_id character varying(20) not null
 col opportunity_dedupe_keys.created_at timestamp with time zone not null default now()
 col opportunity_dedupe_keys.dedupe_key character varying(64) not null
+col opportunity_dedupe_keys.hard_key text
 col opportunity_dedupe_keys.updated_at timestamp with time zone not null default now()
 col opportunity_flags.created_at timestamp with time zone not null default now()
 col opportunity_flags.deleted_at timestamp with time zone
@@ -440,6 +441,7 @@ idx idx_opportunities_slug CREATE UNIQUE INDEX idx_opportunities_slug ON public.
 idx idx_opportunities_source_id CREATE INDEX idx_opportunities_source_id ON public.opportunities USING btree (source_id)
 idx idx_opportunities_status CREATE INDEX idx_opportunities_status ON public.opportunities USING btree (status)
 idx idx_opportunity_dedupe_keys_canonical_id CREATE INDEX idx_opportunity_dedupe_keys_canonical_id ON public.opportunity_dedupe_keys USING btree (canonical_id)
+idx idx_opportunity_dedupe_keys_hard_key CREATE INDEX idx_opportunity_dedupe_keys_hard_key ON public.opportunity_dedupe_keys USING btree (hard_key)
 idx idx_opportunity_flags_deleted_at CREATE INDEX idx_opportunity_flags_deleted_at ON public.opportunity_flags USING btree (deleted_at)
 idx idx_opportunity_flags_opportunity_slug CREATE INDEX idx_opportunity_flags_opportunity_slug ON public.opportunity_flags USING btree (opportunity_slug)
 idx idx_opportunity_flags_reason CREATE INDEX idx_opportunity_flags_reason ON public.opportunity_flags USING btree (reason)

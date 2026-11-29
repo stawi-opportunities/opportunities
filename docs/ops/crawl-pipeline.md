@@ -63,8 +63,23 @@ Workers claim with `FOR UPDATE SKIP LOCKED` and a bounded lease. One transaction
    (`opportunity_dedupe_keys`: kind, employer, title, city or place,
    country) unless that canonical already has a listing from the same
    source (a second opening there). Countries are stored as ISO-3166
-   alpha-2 codes, inferred from the location text when the extractor gives
-   none.
+   alpha-2 codes: the extractor's country, a country the location text
+   names, the source's country, then (only when nothing else says) a single
+   city or state guess; ambiguous places ("Cambridge, MA", "Georgia") stay
+   unset. Listings with a placeholder employer ("Confidential", "Our
+   client"), a vague place ("Multiple locations", "Africa", "Work from
+   home") or remote with no country get no dedupe key and never merge.
+   A board that joins a canonical never rewrites its title, apply link or
+   country; the creating board's values stand.
+
+   **Not retroactive.** Duplicates that already exist are not merged, and a
+   canonical created before dedupe keys existed only registers its key the
+   next time one of its boards sights it (until then a second board's
+   listing becomes a separate canonical). The setup Job's catalog fixture
+   normalises stored countries (names and invalid codes to ISO-2, clearing
+   what resolves to nothing) but does not merge listings. A posting whose
+   title or place changes retires the key it registered; keys written before
+   `hard_key` was recorded are adopted on the next sighting.
 2. Upsert `opportunities`
 3. Upsert `opportunity_sources` lineage
 4. Refresh visibility (`hidden` if no active lineage)

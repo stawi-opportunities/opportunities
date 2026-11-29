@@ -6,6 +6,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
 )
 
@@ -30,8 +31,8 @@ func fixCountries(db *gorm.DB) (int, error) {
 		var rows []countryRow
 		if err := db.Raw(`SELECT canonical_id, country, city, region, attributes->>'location_text' AS location_text
 			FROM opportunities
-			WHERE canonical_id > ? AND (country IS NULL OR country !~ '^[A-Z]{2}$')
-			ORDER BY canonical_id LIMIT ?`, after, batchSize).Scan(&rows).Error; err != nil {
+			WHERE canonical_id > ? AND (country IS NULL OR country NOT IN ?)
+			ORDER BY canonical_id LIMIT ?`, after, locale.ValidCountryCodes(), batchSize).Scan(&rows).Error; err != nil {
 			return changed, err
 		}
 		if len(rows) == 0 {

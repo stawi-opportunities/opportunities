@@ -35,6 +35,10 @@ type Geocoder struct {
 	// (highest-population) Location with that name. Used when the
 	// extractor produced a city but no country.
 	byCity map[string]domain.Location
+
+	// countriesOf counts the distinct countries holding a city of each
+	// lower-cased name, so a lookup can tell a unique name from a shared one.
+	countriesOf map[string]map[string]struct{}
 }
 
 // New parses the embedded cities.tsv at construction. Cheap (~300
@@ -49,6 +53,8 @@ func New() *Geocoder {
 	g := &Geocoder{
 		byKey:  map[string]domain.Location{},
 		byCity: map[string]domain.Location{},
+
+		countriesOf: map[string]map[string]struct{}{},
 	}
 	scanner := bufio.NewScanner(strings.NewReader(citiesTSV))
 	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
@@ -94,6 +100,10 @@ func New() *Geocoder {
 		// globally — typically what someone means by "Paris" with no
 		// country qualifier.
 		nameKey := strings.ToLower(name)
+		if g.countriesOf[nameKey] == nil {
+			g.countriesOf[nameKey] = map[string]struct{}{}
+		}
+		g.countriesOf[nameKey][country] = struct{}{}
 		if _, exists := g.byCity[nameKey]; !exists {
 			g.byCity[nameKey] = loc
 		}
@@ -115,6 +125,18 @@ func (g *Geocoder) Lookup(city, country string) (domain.Location, bool) {
 		return loc, ok
 	}
 	loc, ok := g.byCity[strings.ToLower(city)]
+	return loc, ok
+}
+
+// LookupUnique is Lookup with no country, but only for a city name held by
+// exactly one country in the gazetteer: "Nairobi" resolves, "Paris" (also a
+// city in the US) does not.
+func (g *Geocoder) LookupUnique(city string) (domain.Location, bool) {
+	key := strings.ToLower(strings.TrimSpace(city))
+	if len(g.countriesOf[key]) != 1 {
+		return domain.Location{}, false
+	}
+	loc, ok := g.byCity[key]
 	return loc, ok
 }
 

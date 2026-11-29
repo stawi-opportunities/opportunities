@@ -185,3 +185,88 @@ func TestComplete_StoresCountryAsAlpha2(t *testing.T) {
 	require.NoError(t, d.product.Raw(`SELECT country FROM opportunities WHERE canonical_id = ?`, id2).Scan(&country).Error)
 	require.Nil(t, country)
 }
+
+func (d *dualDB) rowOf(t *testing.T, id string) (title, applyURL string) {
+	t.Helper()
+	var r struct{ Title, ApplyURL string }
+	require.NoError(t, d.product.Raw(`SELECT title, apply_url FROM opportunities WHERE canonical_id = ?`, id).Scan(&r).Error)
+	return r.Title, r.ApplyURL
+}
+
+// A posting already known by its hard key still takes the dedupe-key lock:
+// it re-registers the key, which must not interleave with another board's
+// first sighting of the listing.
+func TestDedupe_KnownPostingTakesTheKeyLock(t *testing.T) {
+	d := newDualDB(t)
+	id := d.observeListing(t, "boarda", "hk-a", nairobiEngineer)
+	var key string
+	require.NoError(t, d.product.Raw(`SELECT dedupe_key FROM opportunity_dedupe_keys WHERE canonical_id = ?`, id).Scan(&key).Error)
+	require.NotEmpty(t, key)
+
+	holder := d.product.Begin()
+	require.NoError(t, holder.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "dedupe:"+key).Error)
+
+	item := d.enqueueAndClaim(t, "boarda", "hk-a", "again")
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.store.Complete(d.ctx, item, d.canonical("boarda", "hk-a", "xhk-a", nairobiEngineer))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		_ = holder.Rollback()
+		t.Fatalf("a known posting completed while its dedupe key was locked (err=%v)", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	require.NoError(t, holder.Commit().Error)
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Complete did not finish once the lock was released")
+	}
+}
+
+// A posting whose title or place changed retires the key it registered
+// before, so the old listing text no longer attracts other boards' postings.
+func TestDedupe_ChangedListingRetiresItsOldKey(t *testing.T) {
+	d := newDualDB(t)
+	id := d.observeListing(t, "boarda", "hk-a", nairobiEngineer)
+	renamed := nairobiEngineer
+	renamed.title = "Principal Engineer"
+	require.Equal(t, id, d.observeListing(t, "boarda", "hk-a", renamed))
+	require.EqualValues(t, 1, d.count(t, `SELECT count(*) FROM opportunity_dedupe_keys WHERE canonical_id = ?`, id),
+		"only the current listing's key remains")
+
+	require.NotEqual(t, id, d.observeListing(t, "boardb", "hk-b", nairobiEngineer), "the old title no longer joins")
+	require.Equal(t, id, d.observeListing(t, "boardc", "hk-c", renamed), "the new title does")
+
+	// A listing that stops qualifying for a key (vague place) drops it.
+	vague := renamed
+	vague.city, vague.location = "", "Multiple Locations"
+	require.Equal(t, id, d.observeListing(t, "boarda", "hk-a", vague))
+	require.EqualValues(t, 0, d.count(t, `SELECT count(*) FROM opportunity_dedupe_keys WHERE canonical_id = ? AND hard_key = 'hk-a'`, id))
+}
+
+// The board that joined a canonical through the dedupe key does not rewrite
+// its title or apply link on every sighting; the creating board still can.
+func TestDedupe_JoiningBoardDoesNotFlipFlopTheRow(t *testing.T) {
+	d := newDualDB(t)
+	id := d.observeListing(t, "boarda", "hk-a", nairobiEngineer)
+	title, applyURL := d.rowOf(t, id)
+	require.Equal(t, "Backend Engineer", title)
+
+	other := nairobiEngineer
+	other.company, other.title = "ACME", "BACKEND ENGINEER"
+	require.Equal(t, id, d.observeListing(t, "boardb", "hk-b", other))
+	require.Equal(t, id, d.observeListing(t, "boardb", "hk-b", other))
+	gotTitle, gotURL := d.rowOf(t, id)
+	require.Equal(t, title, gotTitle, "the joiner keeps the creator's title")
+	require.Equal(t, applyURL, gotURL, "the joiner keeps the creator's apply link")
+
+	edited := nairobiEngineer
+	edited.title = "Backend  Engineer"
+	require.Equal(t, id, d.observeListing(t, "boarda", "hk-a", edited))
+	gotTitle, _ = d.rowOf(t, id)
+	require.Equal(t, "Backend  Engineer", gotTitle, "the creating board's edits still apply")
+}

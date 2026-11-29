@@ -47,8 +47,9 @@ func (n *Normalizer) Normalize(ext *domain.ExternalOpportunity, sourceID, countr
 // cityFromLocationText fills a blank extracted city from the location
 // text's first segment when the gazetteer knows that city in the listing's
 // country ("London", "Berlin, Germany"). Many boards send only free text,
-// which left every listing without a city. With no country known yet the
-// most populous city of that name is taken, and the country with it.
+// which left every listing without a city. With no country known the city
+// is taken only when no other country has one of that name, and the country
+// with it.
 func (n *Normalizer) cityFromLocationText(ext *domain.ExternalOpportunity, sourceCountry string) {
 	if ext.AnchorLocation != nil && strings.TrimSpace(ext.AnchorLocation.City) != "" {
 		return
@@ -59,7 +60,13 @@ func (n *Normalizer) cityFromLocationText(ext *domain.ExternalOpportunity, sourc
 		return
 	}
 	country := ResolveCountry(ext.AnchorLocation, ext.LocationText, sourceCountry)
-	loc, ok := n.geocoder.Lookup(first, country)
+	var loc domain.Location
+	var ok bool
+	if country != "" {
+		loc, ok = n.geocoder.Lookup(first, country)
+	} else {
+		loc, ok = n.geocoder.LookupUnique(first)
+	}
 	if !ok {
 		return
 	}
@@ -72,11 +79,14 @@ func (n *Normalizer) cityFromLocationText(ext *domain.ExternalOpportunity, sourc
 	}
 }
 
-// ResolveCountry returns the listing's ISO-3166 alpha-2 country: the
-// extracted country when it names one, else a country the extracted
-// city/region or location text names, else the source's country. Values
-// arrive as codes, alpha-3 codes or names in any case ("SOUTH AFRICA");
-// all are stored as the alpha-2 code. Empty when none is known.
+// ResolveCountry returns the listing's ISO-3166 alpha-2 country, trusting
+// the most explicit evidence first: the extracted country when it names one,
+// a country the extracted city/region/location text names outright ("Paris,
+// France"), the source's own country, and only then a single-country
+// inference from a city or state ("London", "Austin, TX"), which is a guess
+// and so never overrides the source. Values arrive as codes, alpha-3 codes
+// or names in any case ("SOUTH AFRICA"); all are stored as the alpha-2 code.
+// Empty when none is known.
 func ResolveCountry(anchor *domain.Location, locationText, sourceCountry string) string {
 	var city, region string
 	if anchor != nil {
@@ -91,10 +101,14 @@ func ResolveCountry(anchor *domain.Location, locationText, sourceCountry string)
 			parts = append(parts, p)
 		}
 	}
-	if c := locale.InferCountry(strings.Join(parts, ", ")); c != "" {
+	text := strings.Join(parts, ", ")
+	if c := locale.ExplicitCountry(text); c != "" {
 		return c
 	}
-	return locale.CountryCode(sourceCountry)
+	if c := locale.CountryCode(sourceCountry); c != "" {
+		return c
+	}
+	return locale.InferCountry(text)
 }
 
 // JobVariant is the normalised, pipeline-ready representation of one observed

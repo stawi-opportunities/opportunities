@@ -86,7 +86,7 @@ How data is stored, why each shape exists, and whether it is fit for production.
 | Store | Type | Role | Robustness | Efficiency |
 |-------|------|------|------------|------------|
 | **`opportunity_identities`** | OLTP | `hard_key` (one board posting) → `canonical_id` | PK hard_key; index canonical (several boards' postings share one) | O(1) merge |
-| **`opportunity_dedupe_keys`** | OLTP | Cross-source key (kind, employer, title, place, country) → owning `canonical_id` | PK dedupe_key | First sighting on a second board joins a live canonical |
+| **`opportunity_dedupe_keys`** | OLTP | Cross-source key (kind, employer, title, place, country) → owning `canonical_id` | PK dedupe_key; `hard_key` of the registering posting (retired when its listing changes) | First sighting on a second board joins a live canonical |
 | **`opportunities`** | OLTP + vector | Serving row | Apply URL CHECK; partial facet indexes; **HNSW on embedding** (gorm model) | HNSW required for KNN scale |
 | **`opportunity_sources`** | OLTP | Lineage / multi-source | PK `(canonical, source, external)`; active flag | Full-crawl recon hides stale |
 | **`companies`** | OLTP | Issuer rollup | UK slug | Lightweight |

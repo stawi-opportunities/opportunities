@@ -86,3 +86,48 @@ func TestDedupePlace(t *testing.T) {
 		})
 	}
 }
+
+// Placeholder employers, vague places and countryless remote listings name
+// nobody in particular: no key, so unrelated openings are never merged.
+func TestBuildDedupeKey_PlaceholdersGiveNoKey(t *testing.T) {
+	cases := []struct {
+		name, company, place, country string
+	}{
+		{"confidential", "Confidential", "nairobi", "KE"},
+		{"confidential company", "Confidential Company Ltd", "nairobi", "KE"},
+		{"our client", "Our Client", "nairobi", "KE"},
+		{"hiring company", "Hiring Company", "nairobi", "KE"},
+		{"recruitment agency", "Recruitment Agency", "nairobi", "KE"},
+		{"undisclosed", "Undisclosed", "nairobi", "KE"},
+		{"undisclosed employer", "Undisclosed Employer", "nairobi", "KE"},
+		{"n/a", "N/A", "nairobi", "KE"},
+		{"multiple locations", "Acme", "multiple locations", "KE"},
+		{"various", "Acme", "various", "KE"},
+		{"nationwide", "Acme", "nationwide", "KE"},
+		{"africa", "Acme", "africa", ""},
+		{"emea", "Acme", "emea", ""},
+		{"europe", "Acme", "Europe", ""},
+		{"work from home", "Acme", "work from home", "KE"},
+		{"flexible", "Acme", "flexible", "KE"},
+		{"anywhere", "Acme", "anywhere", ""},
+		{"remote without country", "Acme", "remote", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := BuildDedupeKey("job", c.company, "Accountant", c.place, c.country); got != "" {
+				t.Errorf("want no key, got %q", got)
+			}
+		})
+	}
+	if BuildDedupeKey("job", "Acme", "Accountant", "remote", "KE") == "" {
+		t.Error("remote with a country keeps its key")
+	}
+}
+
+func TestDedupePlace_VagueTextIsNoPlace(t *testing.T) {
+	for _, loc := range []string{"Multiple Locations", "Various", "Nationwide", "Africa", "Work from home", "Flexible", "Europe"} {
+		if got := DedupePlace("", loc, "", false); got != "" {
+			t.Errorf("DedupePlace(%q) = %q, want none", loc, got)
+		}
+	}
+}

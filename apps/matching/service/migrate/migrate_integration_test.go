@@ -164,6 +164,8 @@ func (s *MigrateSuite) TestRun_UpgradeAllowsSeveralHardKeysPerCanonical() {
 	s.Require().NoError(db.Exec(`CREATE UNIQUE INDEX idx_opportunity_identities_canonical_id ON opportunity_identities (canonical_id)`).Error)
 
 	s.Require().NoError(migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
+	// Re-running the setup Job finds the index gone and changes nothing.
+	s.Require().NoError(migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
 
 	s.Require().NoError(db.Exec(`INSERT INTO opportunity_identities (hard_key, canonical_id) VALUES ('a', 'c1'), ('b', 'c1')`).Error)
 	var idx []string

@@ -64,3 +64,77 @@ func TestInferCountry_NoFalsePositives(t *testing.T) {
 		t.Errorf("Alghanim wrongly inferred as Ghana: %q", got)
 	}
 }
+
+// A trailing state or province names the US or Canada, never the country of
+// a city that shares its name; ambiguous inputs stay empty.
+func TestInferCountry_Subdivisions(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"London, ON", "CA"},
+		{"London, Ontario", "CA"},
+		{"Cambridge, MA", ""},
+		{"Cambridge, Massachusetts", "US"},
+		{"Birmingham, AL", ""},
+		{"Birmingham, Alabama", "US"},
+		{"Alexandria, VA", ""},
+		{"Alexandria, Virginia", "US"},
+		{"Athens, GA", ""},
+		{"Athens, Ohio", "US"},
+		{"Dublin, CA", ""},
+		{"Dublin, California", "US"},
+		{"Paris, TX", "US"},
+		{"Paris, Texas, USA", "US"},
+		{"Mexico, MO", ""},
+		{"Albuquerque, New Mexico", "US"},
+		{"Tbilisi, Georgia", ""},
+		{"Georgia", ""},
+		{"Atlanta, Georgia", "US"},
+		{"Berlin, DE", "DE"},
+		{"Pune, IN", "IN"},
+		{"Amsterdam, NL", "NL"},
+		{"Toronto, CA", "CA"},
+		{"San Francisco, CA", "US"},
+		{"Portland, ME", "US"},
+		{"Austin, TX 78701", "US"},
+		{"Halifax, NS", "CA"},
+		{"Paris, France", "FR"},
+		{"London, Ontario, Canada", "CA"},
+		{"Cambridge", ""},
+		{"London", "GB"},
+	}
+	for _, c := range cases {
+		t.Run(c.in, func(t *testing.T) {
+			if got := InferCountry(c.in); got != c.want {
+				t.Errorf("InferCountry(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
+	}
+}
+
+func TestCountryCode_Aliases(t *testing.T) {
+	for in, want := range map[string]string{
+		"Bosnia and Herzegovina": "BA", "Bosnia & Herzegovina": "BA", "Trinidad and Tobago": "TT",
+		"Palestine": "PS", "Macau": "MO", "Macao": "MO", "UK": "GB", "EU": "", "XX": "",
+	} {
+		if got := CountryCode(in); got != want {
+			t.Errorf("CountryCode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestValidCountryCodes(t *testing.T) {
+	codes := ValidCountryCodes()
+	have := map[string]bool{}
+	for _, c := range codes {
+		have[c] = true
+	}
+	for _, c := range []string{"KE", "GB", "US", "PS", "MO"} {
+		if !have[c] {
+			t.Errorf("missing %s", c)
+		}
+	}
+	for _, c := range []string{"UK", "EU", "XX", "ZZ"} {
+		if have[c] {
+			t.Errorf("%s is not a country", c)
+		}
+	}
+}

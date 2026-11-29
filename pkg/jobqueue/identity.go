@@ -52,6 +52,14 @@ func dedupeKey(c Canonical) string {
 // key serialises two boards' first sightings of one listing, so they cannot
 // both create a canonical.
 func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
+	// The lock comes first, even for a posting already known by its hard
+	// key: such a posting re-registers its key afterwards, and must not
+	// interleave with another board's first sighting of the same listing.
+	if key != "" {
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "dedupe:"+key).Error; err != nil {
+			return "", fmt.Errorf("lock dedupe key: %w", err)
+		}
+	}
 	var existing []string
 	if err := tx.Raw(`SELECT canonical_id FROM opportunity_identities WHERE hard_key = ?`, c.HardKey).
 		Scan(&existing).Error; err != nil {
@@ -62,9 +70,6 @@ func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
 	}
 	target := c.CandidateID
 	if key != "" {
-		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "dedupe:"+key).Error; err != nil {
-			return "", fmt.Errorf("lock dedupe key: %w", err)
-		}
 		var owners []string
 		if err := tx.Raw(`SELECT dk.canonical_id FROM opportunity_dedupe_keys dk
 			JOIN opportunities o ON o.canonical_id = dk.canonical_id
@@ -88,20 +93,30 @@ func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
 }
 
 // registerDedupeKey records canonicalID as the owner of its dedupe key, so
-// a later board's listing can join it. An owner that is still live keeps
-// the key; one that closed or was hidden hands it over, so a re-posted
-// listing does not revive a closed canonical.
-func registerDedupeKey(tx *gorm.DB, key, canonicalID string) error {
-	if strings.TrimSpace(key) == "" {
-		return nil
+// a later board's listing can join it, and retires the keys this posting
+// (hardKey) registered before its title or place changed (or that it no
+// longer qualifies for: key == ""). An owner that is still live keeps the
+// key; one that closed or was hidden hands it over, so a re-posted listing
+// does not revive a closed canonical. Keys written before hard keys were
+// recorded (hard_key null) are adopted by the posting that re-registers
+// them and cannot be retired until then.
+func registerDedupeKey(tx *gorm.DB, key, canonicalID, hardKey string) error {
+	key = strings.TrimSpace(key)
+	if key != "" {
+		if err := tx.Exec(`INSERT INTO opportunity_dedupe_keys (dedupe_key, canonical_id, hard_key) VALUES (?, ?, ?)
+			ON CONFLICT (dedupe_key) DO UPDATE SET canonical_id = EXCLUDED.canonical_id,
+				hard_key = COALESCE(opportunity_dedupe_keys.hard_key, EXCLUDED.hard_key), updated_at = now()
+			WHERE (opportunity_dedupe_keys.canonical_id <> EXCLUDED.canonical_id
+				AND NOT EXISTS (SELECT 1 FROM opportunities o
+					WHERE o.canonical_id = opportunity_dedupe_keys.canonical_id AND o.status = 'active' AND o.hidden = false))
+			   OR (opportunity_dedupe_keys.canonical_id = EXCLUDED.canonical_id AND opportunity_dedupe_keys.hard_key IS NULL)`,
+			key, canonicalID, hardKey).Error; err != nil {
+			return fmt.Errorf("register dedupe key: %w", err)
+		}
 	}
-	if err := tx.Exec(`INSERT INTO opportunity_dedupe_keys (dedupe_key, canonical_id) VALUES (?, ?)
-		ON CONFLICT (dedupe_key) DO UPDATE SET canonical_id = EXCLUDED.canonical_id, updated_at = now()
-		WHERE opportunity_dedupe_keys.canonical_id <> EXCLUDED.canonical_id
-		  AND NOT EXISTS (SELECT 1 FROM opportunities o
-			WHERE o.canonical_id = opportunity_dedupe_keys.canonical_id AND o.status = 'active' AND o.hidden = false)`,
-		key, canonicalID).Error; err != nil {
-		return fmt.Errorf("register dedupe key: %w", err)
+	if err := tx.Exec(`DELETE FROM opportunity_dedupe_keys WHERE canonical_id = ? AND hard_key = ? AND dedupe_key <> ?`,
+		canonicalID, hardKey, key).Error; err != nil {
+		return fmt.Errorf("retire stale dedupe keys: %w", err)
 	}
 	return nil
 }
