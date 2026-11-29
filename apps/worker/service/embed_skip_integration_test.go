@@ -187,6 +187,23 @@ func (s *EmbedSkipSuite) TestModeratedHiddenListingIsReEmbeddedWhenShownAgain() 
 	s.Len(s.embeds.take(), 1, "an expired listing seen again is active again")
 }
 
+// A moderator's takedown survives the crawl, and a hidden listing is neither
+// embedded nor fanned out to candidates, even when its content changed.
+func (s *EmbedSkipSuite) TestModeratorHiddenListingIsNotFannedOut() {
+	s.firstLive()
+	s.Require().NoError(s.product.Exec(`UPDATE opportunities SET hidden=true, hidden_reason='operator_removed'`).Error)
+	s.observe("s1", "h2", "Build other things.")
+	s.Empty(s.embeds.take(), "a moderated listing is not fanned out")
+	var hidden bool
+	s.Require().NoError(s.product.Raw(`SELECT hidden FROM opportunities`).Scan(&hidden).Error)
+	s.True(hidden, "the crawl keeps the moderator's hide")
+
+	// Shown again by the moderator: the next observation embeds it.
+	s.Require().NoError(s.product.Exec(`UPDATE opportunities SET hidden=false, hidden_reason=NULL`).Error)
+	s.observe("s1", "h2", "Build other things.")
+	s.Len(s.embeds.take(), 1, "a listing shown again is embedded and fanned out")
+}
+
 func (s *EmbedSkipSuite) TestNewSourceLineageIsEmbedded() {
 	s.firstLive()
 	s.observe("s2", "h1", "Build things.")

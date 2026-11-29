@@ -53,6 +53,7 @@ col crawl_runs.slice_count bigint not null default 0
 col crawl_runs.source_id character varying(20) not null
 col crawl_runs.started_at timestamp with time zone not null default now()
 col crawl_runs.status character varying(20) not null default 'running'::character varying
+col crawl_runs.truncated text not null default ''::text
 col crawl_runs.updated_at timestamp with time zone not null default now()
 col crawl_signals.accepted_7d bigint
 col crawl_signals.crawls_7d bigint

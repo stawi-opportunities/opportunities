@@ -41,6 +41,11 @@ type CompleteResult struct {
 	// visible, lineage active). The worker then skips the embed job and with
 	// it the fan-out.
 	EmbeddingCurrent bool
+	// Hidden is the listing's visibility after this merge: a smoke-test
+	// listing, a moderator's takedown, or no active lineage. A hidden
+	// listing is neither embedded nor fanned out to candidates; it is
+	// embedded on the first observation after it becomes visible again.
+	Hidden bool
 	// Committed is true when the catalog write committed, even if the queue
 	// ack then failed (dual-DB mode). The caller queues the embed for a
 	// committed change now. Nothing is lost if that publish then fails: the

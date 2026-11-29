@@ -350,7 +350,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 	// its peeled description, and a source edit is queued for a re-peel.
 	contentHash, _ := c.Attributes["content_hash"].(string)
 	var canonicalID string
-	var embedCurrent bool
+	var embedCurrent, hiddenAfter bool
 	productWrite := func(tx *gorm.DB) error {
 		if err := tx.Raw(`INSERT INTO opportunity_identities (hard_key, canonical_id) VALUES (?, ?)
 			ON CONFLICT (hard_key) DO UPDATE SET hard_key=EXCLUDED.hard_key
@@ -441,7 +441,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 		// A smoke-test listing stays hidden whatever its lineage says, and a
 		// moderator's hide (an admin or flag takedown) is never undone by a
 		// crawl: only lineage-derived hides are recomputed here.
-		if err := tx.Exec(`UPDATE opportunities o SET
+		if err := tx.Raw(`UPDATE opportunities o SET
 			hidden=(o.source_id IS NOT DISTINCT FROM @smoke) OR `+moderatedSQL("o")+`
 				OR NOT EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true),
 			hidden_reason=CASE
@@ -449,7 +449,8 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 				WHEN `+moderatedSQL("o")+` THEN o.hidden_reason
 				WHEN EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true) THEN NULL
 				ELSE 'not observed in latest full crawl' END
-			WHERE o.canonical_id=@id`, map[string]any{"smoke": SmokeTestSourceID, "id": canonicalID}).Error; err != nil {
+			WHERE o.canonical_id=@id RETURNING o.hidden`, map[string]any{"smoke": SmokeTestSourceID, "id": canonicalID}).
+			Scan(&hiddenAfter).Error; err != nil {
 			return fmt.Errorf("refresh opportunity visibility: %w", err)
 		}
 		return nil
@@ -471,9 +472,9 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			return CompleteResult{}, err
 		}
 		if err := s.db(ctx, false).WithContext(ctx).Transaction(ackCrawl); err != nil {
-			return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Committed: true}, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
+			return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
 		}
-		return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Committed: true}, nil
+		return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, nil
 	}
 
 	err = s.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -485,7 +486,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 	if err != nil {
 		return CompleteResult{CanonicalID: canonicalID}, err
 	}
-	return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Committed: true}, nil
+	return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, nil
 }
 
 // ReconcileSource marks listings not observed in a completed full crawl as

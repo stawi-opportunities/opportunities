@@ -227,7 +227,7 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 	p.reapplyStopIfNeeded(ctx, item)
 	// Queue the embed for any committed change, even when the ack failed: the
 	// redelivery sees the new content hash as unchanged and would skip it.
-	if res.Committed && !res.EmbeddingCurrent {
+	if res.Committed && !res.EmbeddingCurrent && !res.Hidden {
 		p.publishEmbed(ctx, res.CanonicalID, c)
 	}
 	return err
