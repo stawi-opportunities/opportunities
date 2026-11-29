@@ -601,7 +601,9 @@ func (e *Extractor) embed(ctx context.Context, text string) ([]float32, error) {
 			// reset, EOF) is retried here with the same jittered backoff as
 			// 429/5xx. A cancelled caller is never retried.
 			if ctx.Err() != nil {
-				return nil, fmt.Errorf("embed: request: %w", err)
+				// Report the cancellation, not the transport error it
+				// raced with: callers branch on context.Canceled.
+				return nil, fmt.Errorf("embed: request: %w (last error: %v)", ctx.Err(), err)
 			}
 			lastErr = fmt.Errorf("embed: request: %w", err)
 			if attempt == maxAttempts {
