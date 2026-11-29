@@ -1,3 +1,4 @@
+import { formatPrice } from '@/utils/localPrice';
 import type { Invoice } from '@/api/billing';
 import type { StringKey } from '@/i18n/strings';
 
@@ -48,7 +49,7 @@ export function InvoiceHistory({
                   {new Date(inv.date).toLocaleDateString()}
                 </td>
                 <td className="py-2.5 pr-4 font-medium text-gray-900 dark:text-white">
-                  {inv.currency} {inv.amount.toFixed(2)}
+                  {formatPrice({ amount: String(inv.amount), currency: inv.currency })}
                 </td>
                 <td className="py-2.5 pr-4">
                   <span
@@ -90,7 +91,7 @@ export function InvoiceHistory({
             </div>
             <div className="mt-2 flex items-center justify-between">
               <span className="font-medium text-gray-900 dark:text-white">
-                {inv.currency} {inv.amount.toFixed(2)}
+                {formatPrice({ amount: String(inv.amount), currency: inv.currency })}
               </span>
               {inv.pdf_url ? (
                 <a
