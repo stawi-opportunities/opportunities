@@ -372,3 +372,139 @@ func TestClient_SendRacingClose(t *testing.T) {
 		t.Fatalf("a Send after Close was kept: buffered=%d delivered %d→%d", left, before, col.count())
 	}
 }
+
+// flakyServer answers failCode while down is set, 200 otherwise, and records
+// the "i" of every event it accepted, in arrival order.
+type flakyServer struct {
+	srv  *httptest.Server
+	mu   sync.Mutex
+	down bool
+	code int
+	got  []int
+	hits int
+}
+
+func newFlakyServer(t *testing.T, code int) *flakyServer {
+	t.Helper()
+	f := &flakyServer{down: true, code: code}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.hits++
+		if f.down {
+			w.WriteHeader(f.code)
+			return
+		}
+		var batch []map[string]any
+		_ = json.Unmarshal(body, &batch)
+		for _, e := range batch {
+			f.got = append(f.got, int(e["i"].(float64)))
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *flakyServer) setDown(v bool) { f.mu.Lock(); f.down = v; f.mu.Unlock() }
+func (f *flakyServer) received() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int(nil), f.got...)
+}
+func (f *flakyServer) attempts() int { f.mu.Lock(); defer f.mu.Unlock(); return f.hits }
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A batch that fails during an outage is kept and shipped, in order and
+// ahead of newer events, once OpenObserve is back.
+func TestClient_FailedBatchIsRequeuedAndShippedAfterOutage(t *testing.T) {
+	f := newFlakyServer(t, http.StatusServiceUnavailable)
+	c := New(Config{BaseURL: f.srv.URL, MaxBatchSize: 3, FlushInterval: 10 * time.Millisecond})
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+
+	for i := range 3 {
+		c.Send(context.Background(), "s", map[string]any{"i": i})
+	}
+	waitFor(t, "a failed attempt", func() bool { return f.attempts() >= 2 }) // retried on the tick
+	c.Send(context.Background(), "s", map[string]any{"i": 3})
+
+	f.setDown(false)
+	waitFor(t, "recovery delivery", func() bool { return len(f.received()) == 4 })
+	got := f.received()
+	for i, v := range got {
+		if v != i {
+			t.Fatalf("delivery order = %v, want 0..3 with the requeued batch first", got)
+		}
+	}
+	if d := c.Dropped(); d != 0 {
+		t.Fatalf("dropped = %d, want 0", d)
+	}
+}
+
+func TestClient_RequeueIsBoundedAndCountsDrops(t *testing.T) {
+	c := New(Config{BaseURL: "http://127.0.0.1:1", MaxBatchSize: 2, MaxBuffered: 5, FlushInterval: time.Hour})
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+
+	ev := func(i int) map[string]any { return map[string]any{"i": i} }
+	// Two newer events are already buffered; a failed batch of 4 comes back.
+	c.mu.Lock()
+	c.buckets["s"] = []map[string]any{ev(4), ev(5)}
+	c.mu.Unlock()
+	c.requeue("s", []map[string]any{ev(0), ev(1), ev(2), ev(3)})
+
+	c.mu.Lock()
+	got := c.buckets["s"]
+	c.mu.Unlock()
+	if len(got) != 5 {
+		t.Fatalf("buffered %d, want the bound of 5", len(got))
+	}
+	for i, e := range got {
+		if e["i"] != i {
+			t.Fatalf("buffer[%d] = %v, want the oldest events kept in order", i, e["i"])
+		}
+	}
+	if d := c.Dropped(); d != 1 {
+		t.Fatalf("dropped = %d, want 1 (the newest overflow)", d)
+	}
+}
+
+// A batch the server rejects for good (4xx) must not poison the buffer by
+// being retried forever; it is dropped and counted.
+func TestClient_PermanentRejectionIsDroppedNotRetried(t *testing.T) {
+	f := newFlakyServer(t, http.StatusBadRequest)
+	c := New(Config{BaseURL: f.srv.URL, MaxBatchSize: 2, FlushInterval: 10 * time.Millisecond})
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+
+	c.Send(context.Background(), "s", map[string]any{"i": 0})
+	c.Send(context.Background(), "s", map[string]any{"i": 1})
+	waitFor(t, "drop count", func() bool { return c.Dropped() == 2 })
+	n := f.attempts()
+	time.Sleep(60 * time.Millisecond)
+	if f.attempts() != n {
+		t.Fatalf("a rejected batch was retried (%d -> %d attempts)", n, f.attempts())
+	}
+}
+
+// 429 and 5xx are transient and retried.
+func TestClient_TransientStatusesAreRetried(t *testing.T) {
+	for _, code := range []int{http.StatusTooManyRequests, http.StatusBadGateway} {
+		f := newFlakyServer(t, code)
+		c := New(Config{BaseURL: f.srv.URL, MaxBatchSize: 1, FlushInterval: 10 * time.Millisecond})
+		c.Send(context.Background(), "s", map[string]any{"i": 7})
+		waitFor(t, "retry", func() bool { return f.attempts() >= 3 })
+		f.setDown(false)
+		waitFor(t, "delivery", func() bool { return len(f.received()) == 1 })
+		_ = c.Close(context.Background())
+	}
+}

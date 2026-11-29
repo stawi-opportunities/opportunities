@@ -113,6 +113,10 @@ func activeFilter() []map[string]any {
 //	category      ← first categories[] entry resolved via Registry; "" otherwise
 //	quality_score ← 0 (no proxy in the polymorphic schema)
 //	snippet       ← first 280 chars of description, on a word boundary
+//
+// description and snippet come from the description column: public-only for
+// a peeled row, and whatever HOW_TO_APPLY_UNPEELED_MODE publishes before the
+// peel (see privateAttributeKeys).
 type searchResult struct {
 	ID             string     `json:"id"`
 	Slug           string     `json:"slug"`

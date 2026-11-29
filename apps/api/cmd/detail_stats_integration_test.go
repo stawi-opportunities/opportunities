@@ -200,3 +200,50 @@ func TestJobDetail_AttributesCarryNothingPrivate(t *testing.T) {
 		"logo_url":        "https://x.test/logo.png",
 	}, body.Attributes)
 }
+
+// A peeled row's public detail carries only the peeled description: the
+// instructions live in how_to_apply and (after a source edit) in the private
+// description_raw, and none of them reaches the body, top-level or in
+// attributes. Unpeeled text is not gated on peel state; what the column
+// holds before a peel is decided by HOW_TO_APPLY_UNPEELED_MODE.
+func TestJobDetail_PeeledRowExposesNoInstructions(t *testing.T) {
+	ctx := context.Background()
+	jm, db := detailBackend(t, ctx)
+	_, err := db.ExecContext(ctx, `INSERT INTO opportunities
+		(canonical_id, slug, kind, title, description, description_raw, how_to_apply, apply_url, status, posted_at, attributes)
+		VALUES ('c-peeled', 'peeled', 'job', 'Nurse', '<p>Care for patients.</p>',
+		        '<p>Care for patients, nights.</p><p>Email jobs-new@example.test to apply.</p>',
+		        'Email your CV to hr@example.test', 'https://x.test/peeled', 'active', now(),
+		        jsonb_build_object(
+		          'description', '<p>Care for patients.</p>',
+		          'how_to_apply', 'Email your CV to hr@example.test',
+		          'how_to_apply_peel', 'stale',
+		          'employment_type', 'full_time'))`)
+	require.NoError(t, err)
+
+	for _, path := range []string{"/api/opportunities/peeled"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.SetPathValue("id", "peeled")
+		rec := httptest.NewRecorder()
+		jobByIDHandler(jm)(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		body := rec.Body.String()
+		require.NotContains(t, body, "example.test", "no instruction text anywhere in the body")
+		require.NotContains(t, body, "Email", "no instruction text anywhere in the body")
+		var got struct {
+			Description string         `json:"description"`
+			Attributes  map[string]any `json:"attributes"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		require.Contains(t, got.Description, "Care for patients.")
+		require.NotContains(t, got.Attributes, "description")
+		require.NotContains(t, got.Attributes, "how_to_apply")
+	}
+
+	// The list/search shape carries the same column.
+	j, err := jm.GetBySlug(ctx, "peeled")
+	require.NoError(t, err)
+	sr := toSearchResult(*j, nil)
+	require.NotContains(t, sr.Description, "example.test")
+	require.NotContains(t, sr.Snippet, "example.test")
+}

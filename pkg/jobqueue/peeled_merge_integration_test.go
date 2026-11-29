@@ -188,3 +188,57 @@ func TestComplete_EditResetsPeelFailureState(t *testing.T) {
 	require.Equal(t, edited, r.raw)
 	require.Equal(t, jobqueue.PeelPending, r.mark)
 }
+
+// Once a row is peeled, no later merge puts the how-to-apply text into the
+// public description column or attributes.description: an unchanged recrawl,
+// a source edit, a short edit and a re-peel all keep it in description_raw
+// (private) or how_to_apply (paywalled) only. In hold mode, which is the
+// target, that is true of unpeeled rows too; publish mode deliberately shows
+// unpeeled text until the backlog drains and is covered separately.
+func TestComplete_PeeledRowNeverPublishesInstructions(t *testing.T) {
+	secrets := []string{"jobs@example.test", "hr@example.test", "To apply"}
+	assertPublicClean := func(t *testing.T, step string, r peelRow) {
+		t.Helper()
+		for _, s := range secrets {
+			require.NotContains(t, r.desc, s, "%s: description column", step)
+			require.NotContains(t, r.attrDesc, s, "%s: attributes.description", step)
+		}
+	}
+	h := newPeelHarness(t, "")
+	h.ingest(full, "", "h1")
+	assertPublicClean(t, "held", h.row())
+
+	h.peel(public, instr)
+	assertPublicClean(t, "peeled", h.row())
+
+	h.ingest(full, "", "h1")
+	assertPublicClean(t, "unchanged recrawl", h.row())
+
+	h.ingest(edited, "", "h2")
+	r := h.row()
+	assertPublicClean(t, "source edit", r)
+	require.Equal(t, edited, r.raw, "the edit waits privately")
+
+	short := "<p>To apply, email x@example.test.</p>"
+	h.ingest(short, "", "h3")
+	r = h.row()
+	require.Equal(t, jobqueue.PeelNone, r.mark, "a short edit is published whole (nothing to peel)")
+
+	h.peel(newPublic, "To apply, email hr@example.test.")
+	h.ingest(edited, "", "h4")
+	assertPublicClean(t, "edit after re-peel", h.row())
+}
+
+// Publish mode shows unpeeled text on purpose while the backlog drains, but a
+// row that was already peeled keeps its clean description through an edit
+// only until the edit is queued (the edit itself is published, by design).
+func TestComplete_PublishModeUnpeeledTextIsDeliberatelyPublic(t *testing.T) {
+	h := newPeelHarness(t, jobqueue.UnpeeledPublish)
+	h.ingest(full, "", "h1")
+	require.Contains(t, h.row().desc, instr, "publish mode: unpeeled text is public by design")
+	h.peel(public, instr)
+	h.ingest(full, "", "h1")
+	r := h.row()
+	require.Equal(t, public, r.desc, "a peeled row stays clean on an unchanged recrawl")
+	require.NotContains(t, r.attrDesc, instr)
+}

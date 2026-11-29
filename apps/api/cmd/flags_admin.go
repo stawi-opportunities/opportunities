@@ -20,15 +20,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pitabwire/frame/v3"
-	fconfig "github.com/pitabwire/frame/v3/config"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
-	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
@@ -88,8 +85,9 @@ type flagsAdmin struct {
 //
 // The public route is rate limited per client IP (limiter, outermost so a
 // flood is turned away before token verification or a database read) and
-// requires a verified JWT. When the OIDC configuration cannot be loaded
-// the route still exists and answers 503, so a broken issuer is visible
+// requires a verified JWT, checked with secMgr (the main service's security
+// manager; nil is allowed). When no authenticator is configured the route
+// still exists and answers 503, so a broken issuer is visible
 // instead of the report button silently 404ing.
 func registerFlagsAdmin(
 	ctx context.Context,
@@ -97,6 +95,7 @@ func registerFlagsAdmin(
 	jm JobsBackend,
 	db func(context.Context, bool) *gorm.DB,
 	limiter *flagRateLimiter,
+	secMgr security.Manager,
 	adminEnabled bool,
 ) {
 	log := util.Log(ctx)
@@ -109,19 +108,14 @@ func registerFlagsAdmin(
 	}
 
 	// A verified JWT is required. The edge gateway does not verify tokens,
-	// so the signature check must happen here.
+	// so the signature check must happen here, with the main service's
+	// security manager (no second Frame service to build or stop).
 	var authenticator security.Authenticator
-	fc, err := oidcboot.Load[fconfig.ConfigurationDefault](ctx)
-	if err != nil {
-		log.WithError(err).Error("flags: OIDC configuration load failed; POST /opportunities/{slug}/flag will return 503")
-	} else {
-		_, authSvc := frame.NewServiceWithContext(ctx, frame.WithConfig(&fc))
-		if secMgr := authSvc.SecurityManager(); secMgr != nil {
-			authenticator = secMgr.GetAuthenticator(ctx)
-		}
-		if authenticator == nil {
-			log.Error("flags: no OIDC authenticator configured; POST /opportunities/{slug}/flag will return 503")
-		}
+	if secMgr != nil {
+		authenticator = secMgr.GetAuthenticator(ctx)
+	}
+	if authenticator == nil {
+		log.Error("flags: no OIDC authenticator configured; POST /opportunities/{slug}/flag will return 503")
 	}
 	mux.Handle("POST /opportunities/{slug}/flag",
 		limiter.middleware(userFlagRoute(authenticator, http.HandlerFunc(a.handleUserFlag))))
@@ -182,20 +176,6 @@ func (a *flagsAdmin) handleUserFlag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fast-path 409 — checked BEFORE looking up the canonical kind so
-	// duplicates don't pay for the search-index round-trip.
-	exists, err := a.repo.ExistsForUser(r.Context(), slug, profileID)
-	if err != nil {
-		util.Log(r.Context()).WithError(err).WithField("slug", slug).Error("flags: duplicate check failed")
-		writeError(w, http.StatusInternalServerError, "lookup_failed", "could not record the report")
-		return
-	}
-	if exists {
-		writeError(w, http.StatusConflict, "already_flagged",
-			"this profile has already flagged this opportunity")
-		return
-	}
-
 	// Only a listing the public can see can be reported: an unknown or
 	// hidden slug answers 404 (as the detail page does), so the table only
 	// ever holds flags against real listings. The row also gives the kind.
@@ -211,6 +191,20 @@ func (a *flagsAdmin) handleUserFlag(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		kind = j.Kind
+	}
+
+	// Fast-path 409, after the visibility check so a hidden slug never
+	// answers differently for a profile that flagged it earlier.
+	exists, err := a.repo.ExistsForUser(r.Context(), slug, profileID)
+	if err != nil {
+		util.Log(r.Context()).WithError(err).WithField("slug", slug).Error("flags: duplicate check failed")
+		writeError(w, http.StatusInternalServerError, "lookup_failed", "could not record the report")
+		return
+	}
+	if exists {
+		writeError(w, http.StatusConflict, "already_flagged",
+			"this profile has already flagged this opportunity")
+		return
 	}
 
 	flag := &domain.OpportunityFlag{

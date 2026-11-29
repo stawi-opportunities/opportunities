@@ -28,6 +28,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
 
@@ -95,9 +96,17 @@ func main() {
 	ctx := context.Background()
 	log := util.Log(ctx)
 
-	var cfg apiConfig
-	if err := env.Parse(&cfg); err != nil {
-		log.WithError(err).Fatal("api: parse config failed")
+	// Load the config with OIDC discovery and the JWKS so the main Frame
+	// service's SecurityManager can verify tokens (the flag route needs it).
+	// A discovery outage must not take the public read surface down: fall
+	// back to the plain env parse, which leaves the flag route answering 503.
+	cfg, err := oidcboot.Load[apiConfig](ctx)
+	if err != nil {
+		log.WithError(err).Error("api: OIDC discovery failed; POST /opportunities/{slug}/flag will answer 503")
+		cfg = apiConfig{}
+		if perr := env.Parse(&cfg); perr != nil {
+			log.WithError(perr).Fatal("api: parse config failed")
+		}
 	}
 
 	// Load the opportunity-kinds registry. Prefer the R2-backed
@@ -179,7 +188,7 @@ func main() {
 		HTTPClient: frameHTTPClient,
 	})
 	// Ship what is still buffered when the service stops.
-	svc.AddCleanupMethod(func(ctx context.Context) { _ = analyticsClient.Close(ctx) })
+	svc.AddCleanupMethod(func(ctx context.Context) { closeWithin(ctx, analyticsClient, analyticsCloseBound) })
 
 	// Counters (Valkey-backed view + apply counts). nil when ValkeyURL
 	// is empty — every counter call becomes a no-op so the api still
@@ -320,7 +329,7 @@ func main() {
 		log.WithError(err).Fatal("api: flag rate limiter")
 	}
 	svc.AddCleanupMethod(flagLimiter.Close)
-	registerFlagsAdmin(ctx, mux, jm, pool.DB, flagLimiter, cfg.SourceAdminEnabled)
+	registerFlagsAdmin(ctx, mux, jm, pool.DB, flagLimiter, svc.SecurityManager(), cfg.SourceAdminEnabled)
 
 	mux.HandleFunc("GET /admin/variants/rejected", requireAdmin(variantsRejectedHandler(pool.DB)))
 
@@ -371,20 +380,30 @@ func main() {
 	log.Info("API stopped")
 }
 
-// hashIP returns an opaque, one-way hash of the client IP.
+// analyticsCloseBound caps the final analytics flush on shutdown. Frame hands
+// cleanup methods a context with no deadline, so without this a hung ingest
+// endpoint would stall service stop until the orchestrator kills the pod. It
+// is an in-process shutdown cap, not a peer-call budget.
+const analyticsCloseBound = 5 * time.Second
+
+// flushCloser is what closeWithin needs from the analytics client.
+type flushCloser interface{ Close(context.Context) error }
+
+// closeWithin closes c with ctx's deadline or bound, whichever is sooner, and
+// logs a failure instead of returning it (shutdown carries on regardless).
+func closeWithin(ctx context.Context, c flushCloser, bound time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	if err := c.Close(ctx); err != nil {
+		util.Log(ctx).WithError(err).Warn("api: closing analytics on shutdown failed; buffered events lost")
+	}
+}
+
+// hashIP returns an opaque, one-way hash of the client IP (see clientIP),
+// or "" when the address is unknown.
 func hashIP(req *http.Request) string {
-	ip := req.Header.Get("CF-Connecting-IP")
-	if ip == "" {
-		ip = req.Header.Get("X-Forwarded-For")
-		if i := strings.IndexByte(ip, ','); i >= 0 {
-			ip = ip[:i]
-		}
-		ip = strings.TrimSpace(ip)
-	}
-	if ip == "" {
-		ip = req.RemoteAddr
-	}
-	if ip == "" {
+	ip := clientIP(req)
+	if ip == unknownClient {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(ip))

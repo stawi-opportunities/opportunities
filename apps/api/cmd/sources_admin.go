@@ -933,6 +933,14 @@ func requireAdmin(h http.HandlerFunc) http.HandlerFunc {
 
 // newSourceVerifyClient is the HTTP client for source verification: public
 // addresses only, with the configured request timeout.
+//
+// It deliberately uses the guarded public client, not Frame's
+// HTTPClientManager: the URLs probed here are operator-supplied (and the
+// pages they serve can redirect), so the target is untrusted. The public
+// client checks the resolved IP in its dialer's Control hook, at connect
+// time, for every hop including redirects. That dial-time check is the
+// security boundary: it closes the DNS-rebinding window a pre-flight
+// hostname check would leave open. Frame's client has no such guard.
 func newSourceVerifyClient(timeoutSec int) *http.Client {
 	return httpx.NewPublicClient(time.Duration(timeoutSec) * time.Second)
 }

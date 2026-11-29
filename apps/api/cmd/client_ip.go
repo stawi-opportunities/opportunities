@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -13,25 +13,35 @@ import (
 	"github.com/pitabwire/util"
 )
 
+// unknownClient is the key for a request whose address cannot be parsed
+// from any trusted source. All such requests share one limiter bucket.
+const unknownClient = "unknown"
+
 // clientIP is the caller's address as the edge saw it: Cloudflare's
-// CF-Connecting-IP, else the first X-Forwarded-For hop, else the peer
-// address without its port. Public traffic reaches the api only through
-// the Cloudflare tunnel, which overwrites CF-Connecting-IP, so the header
-// is not caller-controlled in production.
+// CF-Connecting-IP when it parses as an IP address, else the peer address
+// without its port. Public traffic reaches the api only through the
+// Cloudflare tunnel, which overwrites CF-Connecting-IP, so a valid header
+// is not caller-controlled in production. X-Forwarded-For is never used:
+// its first hop is whatever the client sent. The result is always a
+// canonical IP string (or unknownClient), never a raw header value, so it is
+// safe as a limiter key or hash input.
 func clientIP(req *http.Request) string {
-	if ip := strings.TrimSpace(req.Header.Get("CF-Connecting-IP")); ip != "" {
-		return ip
+	if ip, err := netip.ParseAddr(strings.TrimSpace(req.Header.Get("CF-Connecting-IP"))); err == nil {
+		return canonicalIP(ip)
 	}
-	if xff := req.Header.Get("X-Forwarded-For"); xff != "" {
-		first, _, _ := strings.Cut(xff, ",")
-		if ip := strings.TrimSpace(first); ip != "" {
-			return ip
-		}
+	if ap, err := netip.ParseAddrPort(req.RemoteAddr); err == nil {
+		return canonicalIP(ap.Addr())
 	}
-	if host, _, err := net.SplitHostPort(req.RemoteAddr); err == nil {
-		return host
+	if ip, err := netip.ParseAddr(req.RemoteAddr); err == nil {
+		return canonicalIP(ip)
 	}
-	return req.RemoteAddr
+	return unknownClient
+}
+
+// canonicalIP renders an address without zone and with IPv4-mapped IPv6
+// unmapped, so one client has one key.
+func canonicalIP(ip netip.Addr) string {
+	return ip.WithZone("").Unmap().String()
 }
 
 // flagRateLimiter bounds how many flags one client IP may submit per

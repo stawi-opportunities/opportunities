@@ -173,10 +173,18 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 }
 
 // privateAttributeKeys are attributes the public detail response never
-// carries. description and title are the raw stored copies: the
-// description copy can still hold paywalled how-to-apply text when the
-// listing has not been peeled yet, and both duplicate the cleaned
-// top-level fields. content_hash is internal dedupe state.
+// carries. description and title are stored copies that duplicate the
+// top-level fields (the description copy is the value written beside the
+// column, so it is as public as the column, no more); content_hash is
+// internal dedupe state.
+//
+// The top-level description (the opportunities.description column) is NOT
+// gated on peel state. For a peeled row it holds only the public part: the
+// instructions live in how_to_apply, and text from a later source edit waits
+// in description_raw, which the api never selects. For a row not yet peeled
+// it holds what HOW_TO_APPLY_UNPEELED_MODE publishes: a placeholder (hold,
+// the default), an opening that can still contain instructions (excerpt) or
+// the raw text (publish, deliberately public until the backlog drains).
 var privateAttributeKeys = map[string]struct{}{
 	"description":  {},
 	"title":        {},

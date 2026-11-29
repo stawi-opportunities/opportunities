@@ -35,8 +35,11 @@ type HTTPDoer interface {
 // All network I/O happens on one flusher goroutine whose lifetime is the
 // Client's: New starts it, Close stops it and drains what is left. Send
 // never does I/O and never starts a goroutine; a full batch only wakes the
-// flusher. While OpenObserve is unreachable a stream buffers at most
-// MaxBuffered events and drops the rest, so memory stays bounded.
+// flusher. While OpenObserve is unreachable a batch that fails to ship goes
+// back to the front of its stream's buffer and is retried on the next tick;
+// a stream buffers at most MaxBuffered events and drops the rest (counted by
+// Dropped), so memory stays bounded. A batch the server rejects for good
+// (marshal failure, a 4xx other than 408/429) is dropped, not retried.
 //
 // Zero-value and nil Clients are safe: Send is a no-op, which lets callers
 // run without analytics configured in local dev.
@@ -237,8 +240,15 @@ func (c *Client) runFlusher() {
 		for stream, batch := range c.takeAll() {
 			// Errors are non-fatal: analytics loss is better than
 			// cascading failure. The HTTP client's timeout bounds each
-			// request.
-			_ = c.flush(c.lifeCtx, stream, batch)
+			// request. A transient failure keeps the batch for the next
+			// tick; a permanent one drops it.
+			if err := c.flush(c.lifeCtx, stream, batch); err != nil {
+				if errors.Is(err, errPermanent) {
+					c.countDropped(len(batch))
+				} else {
+					c.requeue(stream, batch)
+				}
+			}
 		}
 	}
 }
@@ -257,6 +267,29 @@ func (c *Client) takeAll() map[string][]map[string]any {
 	return out
 }
 
+// errPermanent marks a flush failure that retrying cannot fix.
+var errPermanent = errors.New("permanent")
+
+func (c *Client) countDropped(n int) {
+	c.mu.Lock()
+	c.dropped += int64(n)
+	c.mu.Unlock()
+}
+
+// requeue puts a failed batch back at the front of its stream's buffer, so
+// the oldest events go out first. The buffer stays bounded by maxBuffered:
+// what does not fit (the newest events) is dropped and counted.
+func (c *Client) requeue(stream string, batch []map[string]any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	merged := append(batch[:len(batch):len(batch)], c.buckets[stream]...)
+	if over := len(merged) - c.maxBuffered; over > 0 {
+		c.dropped += int64(over)
+		merged = merged[:c.maxBuffered]
+	}
+	c.buckets[stream] = merged
+}
+
 // flush posts a single batch. Errors are non-fatal — analytics loss is
 // better than cascading failure into the caller's request path. Callers
 // can check the return in tests; production ignores it.
@@ -266,7 +299,7 @@ func (c *Client) flush(ctx context.Context, stream string, batch []map[string]an
 	}
 	body, err := json.Marshal(batch)
 	if err != nil {
-		return fmt.Errorf("analytics: marshal batch: %w", err)
+		return fmt.Errorf("analytics: marshal batch: %w: %w", errPermanent, err)
 	}
 
 	url := fmt.Sprintf("%s/api/%s/%s/_json", c.baseURL, c.org, stream)
@@ -286,7 +319,12 @@ func (c *Client) flush(ctx context.Context, stream string, batch []map[string]an
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("analytics: %s status %d", stream, resp.StatusCode)
+		err := fmt.Errorf("analytics: %s status %d", stream, resp.StatusCode)
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 &&
+			resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
+			err = fmt.Errorf("%w: %w", errPermanent, err)
+		}
+		return err
 	}
 	return nil
 }

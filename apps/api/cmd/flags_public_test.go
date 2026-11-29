@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,10 +83,19 @@ func TestClientIP(t *testing.T) {
 		want    string
 	}{
 		{"cloudflare header wins", map[string]string{"CF-Connecting-IP": "203.0.113.7", "X-Forwarded-For": "198.51.100.1"}, "10.0.0.1:5000", "203.0.113.7"},
-		{"first forwarded hop", map[string]string{"X-Forwarded-For": " 198.51.100.1 , 10.0.0.2"}, "10.0.0.1:5000", "198.51.100.1"},
+		{"cloudflare ipv6 is canonicalised", map[string]string{"CF-Connecting-IP": " 2001:DB8:0::1 "}, "10.0.0.1:5000", "2001:db8::1"},
+		{"mapped ipv4 is unmapped", map[string]string{"CF-Connecting-IP": "::ffff:203.0.113.7"}, "10.0.0.1:5000", "203.0.113.7"},
+		{"x-forwarded-for is never trusted", map[string]string{"X-Forwarded-For": "198.51.100.1, 10.0.0.2"}, "10.0.0.1:5000", "10.0.0.1"},
+		{"spoofed forwarded hop cannot dodge the limit", map[string]string{"X-Forwarded-For": "1.2.3.4"}, "192.0.2.4:5000", "192.0.2.4"},
+		{"garbage cloudflare header falls back to the peer", map[string]string{"CF-Connecting-IP": "not-an-ip; DROP TABLE"}, "192.0.2.4:5000", "192.0.2.4"},
+		{"oversized garbage cloudflare header falls back", map[string]string{"CF-Connecting-IP": strings.Repeat("a", 4096)}, "192.0.2.4:5000", "192.0.2.4"},
+		{"cloudflare value with a port is not an ip", map[string]string{"CF-Connecting-IP": "203.0.113.7:443"}, "192.0.2.4:5000", "192.0.2.4"},
+		{"cloudflare list is not an ip", map[string]string{"CF-Connecting-IP": "203.0.113.7, 198.51.100.1"}, "192.0.2.4:5000", "192.0.2.4"},
 		{"peer without port", nil, "192.0.2.4:5000", "192.0.2.4"},
+		{"bare peer address", nil, "192.0.2.4", "192.0.2.4"},
 		{"ipv6 peer", nil, "[2001:db8::1]:443", "2001:db8::1"},
 		{"blank headers fall through", map[string]string{"CF-Connecting-IP": "  ", "X-Forwarded-For": ","}, "192.0.2.4:1", "192.0.2.4"},
+		{"unparseable peer and header share one bucket", map[string]string{"CF-Connecting-IP": "junk"}, "pipe", unknownClient},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -159,7 +169,7 @@ func TestRegisterFlagsAdmin_PublicRouteAlwaysRegistered(t *testing.T) {
 	noDB := func(context.Context, bool) *gorm.DB { return nil }
 	for _, adminEnabled := range []bool{false, true} {
 		mux := http.NewServeMux()
-		registerFlagsAdmin(context.Background(), mux, nil, noDB, nil, adminEnabled)
+		registerFlagsAdmin(context.Background(), mux, nil, noDB, nil, nil, adminEnabled)
 
 		req := httptest.NewRequest(http.MethodPost, "/opportunities/some-job/flag", strings.NewReader(`{}`))
 		_, pattern := mux.Handler(req)
@@ -236,5 +246,79 @@ func TestHandleUserFlag_ValidatesInput(t *testing.T) {
 				t.Fatalf("a rejected report was stored: %+v", repo.created)
 			}
 		})
+	}
+}
+
+func TestHashIP_UsesValidatedClientIPWithoutPort(t *testing.T) {
+	mk := func(remote string, hdr map[string]string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.RemoteAddr = remote
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		return r
+	}
+	a := hashIP(mk("192.0.2.4:1111", nil))
+	b := hashIP(mk("192.0.2.4:2222", nil))
+	if a == "" || a != b {
+		t.Fatalf("same host on different ports must hash alike: %q vs %q", a, b)
+	}
+	if got := hashIP(mk("192.0.2.4:1", map[string]string{"X-Forwarded-For": "1.2.3.4"})); got != a {
+		t.Fatalf("X-Forwarded-For must not change the hash: %q vs %q", got, a)
+	}
+	if got := hashIP(mk("10.0.0.1:1", map[string]string{"CF-Connecting-IP": "192.0.2.4"})); got != a {
+		t.Fatalf("CF-Connecting-IP must drive the hash: %q vs %q", got, a)
+	}
+	if got := hashIP(mk("pipe", nil)); got != "" {
+		t.Fatalf("unknown address must hash to empty, got %q", got)
+	}
+}
+
+// Rotating X-Forwarded-For or garbage CF-Connecting-IP values must not give
+// one peer a fresh limiter bucket per request.
+func TestFlagRateLimiter_SpoofedHeadersShareThePeerBucket(t *testing.T) {
+	l, err := newFlagRateLimiter(2, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close(context.Background()) })
+	h := l.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	var limited int
+	for i := range 6 {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req.RemoteAddr = "192.0.2.50:4000"
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i))
+		req.Header.Set("CF-Connecting-IP", fmt.Sprintf("garbage-%d", i))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+	if limited != 4 {
+		t.Fatalf("limited = %d, want 4 of 6 (limit 2)", limited)
+	}
+}
+
+// A listing the public cannot see answers 404 even to a profile that
+// flagged it earlier: the duplicate check must not reveal a hidden slug.
+func TestHandleUserFlag_HiddenSlugIsNotFoundBeforeDuplicate(t *testing.T) {
+	hidden := &job{Slug: "hidden", Kind: "job", Visibility: visibilityHidden}
+	live := &job{Slug: "live", Kind: "job", Visibility: visibilityLive}
+	for _, c := range []struct {
+		slug string
+		want int
+	}{{"hidden", http.StatusNotFound}, {"live", http.StatusConflict}} {
+		repo := &fakeFlagRepo{created: []*domain.OpportunityFlag{{OpportunitySlug: c.slug, SubmittedBy: "profile-1"}}}
+		a := &flagsAdmin{repo: repo, jobs: fakeJobsLookup{"hidden": hidden, "live": live}}
+		h := userFlagRoute(stubAuthenticator{subject: "profile-1"}, http.HandlerFunc(a.handleUserFlag))
+		req := httptest.NewRequest(http.MethodPost, "/opportunities/"+c.slug+"/flag", strings.NewReader(`{"reason":"scam"}`))
+		req.SetPathValue("slug", c.slug)
+		req.Header.Set("Authorization", "Bearer token")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Fatalf("%s: status = %d, want %d (%s)", c.slug, rec.Code, c.want, rec.Body.String())
+		}
 	}
 }
