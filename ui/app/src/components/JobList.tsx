@@ -7,6 +7,7 @@ import { JobRow } from '@/components/JobRow';
 import { ListPagination } from '@/components/ui/ListPagination';
 import { SortPicker } from '@/components/ui/SortPicker';
 import { Spinner } from '@/components/ui/Spinner';
+import { kindRoute, type ListingKind } from '@/utils/opportunityHref';
 
 const PAGE_SIZE = 25;
 
@@ -46,7 +47,22 @@ function writePageToURL(page: number, mode: 'push' | 'replace' = 'push'): void {
   }
 }
 
+/** Listing type of this list page (data-kind on the mount; jobs by default). */
+function readKind(): ListingKind {
+  if (typeof document === 'undefined') return 'job';
+  return kindRoute(document.getElementById('mount-job-list')?.dataset.kind).kind;
+}
+
+/**
+ * List page for one listing type (/jobs/, /scholarships/, /tenders/, /deals/,
+ * /funding/). Same template for every type; the job-only chips (remote,
+ * employment, level) only show on /jobs/.
+ */
 export default function JobList() {
+  const [kind] = useState<ListingKind>(readKind);
+  const route = kindRoute(kind);
+  const noun = route.plural.toLowerCase();
+  const chips = kind === 'job' ? CHIPS : [];
   const [active, setActive] = useState<Partial<Record<FilterChip['key'], string>>>({});
   const [sort, setSort] = useState<SearchParams['sort']>('recent');
   const [page, setPage] = useState(readPageFromURL);
@@ -113,12 +129,13 @@ export default function JobList() {
   const searchParams = useMemo<SearchParams>(() => {
     const offset = (page - 1) * PAGE_SIZE;
     return {
+      kind,
       sort,
       limit: PAGE_SIZE,
       offset,
       ...active,
     };
-  }, [sort, active, page]);
+  }, [kind, sort, active, page]);
 
   const q = useQuery({
     queryKey: QUERY_KEYS.SEARCH(searchParams as Record<string, unknown>),
@@ -157,7 +174,7 @@ export default function JobList() {
               tabIndex={-1}
               className="text-3xl font-bold text-main outline-none"
             >
-              All jobs
+              All {noun}
             </h1>
             <a href="/onboarding/" className="btn-primary hidden sm:inline-flex">
               Create profile
@@ -165,7 +182,7 @@ export default function JobList() {
           </div>
 
           <div className="mt-5 flex flex-wrap items-center gap-2">
-            {CHIPS.map((chip) => {
+            {chips.map((chip) => {
               const on = active[chip.key] === chip.value;
               return (
                 <button
@@ -200,13 +217,13 @@ export default function JobList() {
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm text-secondary" aria-live="polite">
                 {isInitialLoad ? (
-                  'Loading jobs…'
+                  `Loading ${noun}…`
                 ) : q.isError ? null : total === 0 ? (
-                  'No jobs match these filters'
+                  `No ${noun} match these filters`
                 ) : (
                   <>
                     <span className="font-medium text-main">{total.toLocaleString()}</span>
-                    {' jobs'}
+                    {` ${noun}`}
                     {totalPages > 1 && (
                       <>
                         {' · Page '}
@@ -243,7 +260,7 @@ export default function JobList() {
                 className="mt-4 rounded-md bg-accent-500/10 p-4 text-sm text-red-500"
                 role="alert"
               >
-                Could not load jobs.{' '}
+                Could not load {noun}.{' '}
                 <button
                   type="button"
                   onClick={() => void q.refetch()}
@@ -258,7 +275,7 @@ export default function JobList() {
               <>
                 {results.length === 0 ? (
                   <div className="rounded-lg border border-muted bg-surface px-4 py-12 text-center">
-                    <p className="text-sm font-medium text-main">No jobs found</p>
+                    <p className="text-sm font-medium text-main">No {noun} found</p>
                     <p className="mt-1 text-sm text-secondary">
                       Try clearing filters or using advanced search.
                     </p>
@@ -307,7 +324,10 @@ export default function JobList() {
               <SortPicker value={sort} onChange={onSortChange} />
             </div>
             <div className="mt-4 space-y-4">
-              {(['remote_type', 'employment_type', 'seniority'] as const).map((key) => (
+              {(kind === 'job'
+                ? (['remote_type', 'employment_type', 'seniority'] as const)
+                : []
+              ).map((key) => (
                 <div key={key}>
                   <label className="block text-xs font-medium uppercase tracking-wide text-secondary">
                     {key === 'remote_type'

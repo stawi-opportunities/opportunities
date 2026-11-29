@@ -88,16 +88,17 @@ describe('JobRow', () => {
     expect(link).toHaveAccessibleName(/Senior Engineer/);
   });
 
-  it.each(['scholarship', 'tender', 'deal', 'funding'] as const)(
-    'renders a %s row without a link while that listing type redirects to search',
-    (kind) => {
-      wrap(
-        <ul>
-          <JobRow result={{ ...base, kind }} />
-        </ul>
-      );
-      expect(screen.queryByRole('link')).toBeNull();
-      expect(screen.getByText('Senior Engineer')).toBeInTheDocument();
-    }
-  );
+  it.each([
+    ['scholarship', '/scholarships/senior-engineer-acme/'],
+    ['tender', '/tenders/senior-engineer-acme/'],
+    ['deal', '/deals/senior-engineer-acme/'],
+    ['funding', '/funding/senior-engineer-acme/'],
+  ] as const)('links a %s row to its own detail page', (kind, href) => {
+    wrap(
+      <ul>
+        <JobRow result={{ ...base, kind }} />
+      </ul>
+    );
+    expect(screen.getByRole('link')).toHaveAttribute('href', href);
+  });
 });

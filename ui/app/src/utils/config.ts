@@ -32,6 +32,12 @@ export interface SiteConfig {
    * to restore the hard paywall (unpaid users are sent to /onboarding/).
    */
   freeTierDashboard: boolean;
+
+  /**
+   * Free tier: how many matches an unpaid user sees in full; the rest are
+   * shown as locked with an upgrade prompt. HUGO_PARAMS_freeShortlistSize.
+   */
+  freeShortlistSize: number;
 }
 
 const DEFAULTS: SiteConfig = {
@@ -58,6 +64,7 @@ const DEFAULTS: SiteConfig = {
   posthogApiKey: '',
   posthogHost: '',
   freeTierDashboard: true,
+  freeShortlistSize: 3,
 };
 
 let cached: SiteConfig | null = null;
@@ -77,6 +84,7 @@ function loadFromMeta(): SiteConfig {
     const parsed = JSON.parse(el.content) as Partial<Record<keyof SiteConfig, unknown>>;
     const merged = { ...DEFAULTS, ...stripEmpty(parsed) } as SiteConfig;
     merged.freeTierDashboard = parseFlag(parsed.freeTierDashboard, DEFAULTS.freeTierDashboard);
+    merged.freeShortlistSize = parseCount(parsed.freeShortlistSize, DEFAULTS.freeShortlistSize);
     return merged;
   } catch {
     return DEFAULTS;
@@ -92,6 +100,13 @@ export function parseFlag(value: unknown, fallback: boolean): boolean {
     if (v === 'false' || v === '0' || v === 'no') return false;
   }
   return fallback;
+}
+
+/** Non-negative integer from a Hugo param (number, or string via HUGO_PARAMS_*). */
+export function parseCount(value: unknown, fallback: number): number {
+  const n =
+    typeof value === 'number' ? value : typeof value === 'string' ? Number(value.trim()) : NaN;
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
 }
 
 function stripEmpty<T extends object>(obj: T): Partial<T> {

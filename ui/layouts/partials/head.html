@@ -97,6 +97,7 @@
     "posthogApiKey"      (.Site.Params.posthogApiKey | default "")
     "posthogHost"        (.Site.Params.posthogHost | default "")
     "freeTierDashboard"  (cond (isset .Site.Params "freetierdashboard") .Site.Params.freeTierDashboard true)
+    "freeShortlistSize"  (cond (isset .Site.Params "freeshortlistsize") .Site.Params.freeShortlistSize 3)
   | jsonify }}'>
 
 <!-- CSS: served from /css/main.css (pre-built by PostCSS+Tailwind).

@@ -81,25 +81,15 @@ test.describe('job detail page', () => {
     await expect(page.getByText('full_time')).toHaveCount(0);
 
     const related = page.getByRole('region', { name: 'Similar jobs' });
-    await expect(related.getByRole('link')).toHaveCount(2);
-    await expect(related.getByText('DAAD Masters Scholarship 2027')).toHaveCount(0);
+    await expect(related.getByRole('link')).toHaveCount(3);
+    // Other listing types link to their own detail pages.
+    await expect(related.getByRole('link', { name: /DAAD Masters Scholarship 2027/ })).toHaveAttribute(
+      'href',
+      `/scholarships/${SCHOLARSHIP_SLUG}/`
+    );
     expect(calls).toContain(`/opportunities/api/opportunities/${JOB.slug}/related?limit=8`);
   });
 
-  test('no link anywhere on the page points at a redirected listing type', async ({ page }) => {
-    await mockBackends(page);
-    await page.goto(`/jobs/${JOB.slug}/`);
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    const bad = await page
-      .locator('a[href]')
-      .evaluateAll((as) =>
-        as
-          .map((a) => a.getAttribute('href') || '')
-          .filter((h) => /^\/(scholarships|tenders|deals|funding|login)(\/|$)/.test(h) && h !== '/login/')
-      );
-    expect(bad).toEqual([]);
-    void SCHOLARSHIP_SLUG;
-  });
 });
 
 test.describe('internal links resolve', () => {

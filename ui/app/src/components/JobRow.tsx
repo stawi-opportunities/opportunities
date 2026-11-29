@@ -87,6 +87,7 @@ export function JobRow({ result }: { result: SearchResult }) {
         kind={result.kind}
         variant="short"
         showPostedSecondary={false}
+        showNoDeadline
         className="shrink-0"
       />
     </div>

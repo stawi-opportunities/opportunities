@@ -50,22 +50,16 @@ describe('resolveUserStage', () => {
     }
   });
 
-  it('free tier: a ready-profile unpaid user calls the dashboard home; intake stays in onboarding', () => {
-    const paywall = resolveUserStage({
-      ...base,
-      subscriptionStatus: 'none',
-      profileReady: true,
-      freeTierDashboard: true,
-    });
-    expect(paywall.stage).toBe('onboarding_paywall');
-    expect(paywall.homePath).toBe('/dashboard/');
-    const intake = resolveUserStage({
-      ...base,
-      subscriptionStatus: 'none',
-      profileReady: false,
-      freeTierDashboard: true,
-    });
-    expect(intake.homePath).toBe('/onboarding/');
+  it('free tier: every unpaid user calls the dashboard home (never the paywall)', () => {
+    for (const profileReady of [false, true, null]) {
+      const st = resolveUserStage({
+        ...base,
+        subscriptionStatus: 'none',
+        profileReady,
+        freeTierDashboard: true,
+      });
+      expect(st.homePath).toBe('/dashboard/');
+    }
     const hard = resolveUserStage({
       ...base,
       subscriptionStatus: 'none',
@@ -163,6 +157,7 @@ describe('resolveUserStage', () => {
         ...base,
         subscriptionStatus: status,
         profileReady: false,
+        freeTierDashboard: false,
       });
       expect(s.stage).toBe('onboarding_intake');
       expect(s.homePath).toBe('/onboarding/');

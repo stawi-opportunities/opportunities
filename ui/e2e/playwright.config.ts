@@ -46,7 +46,9 @@ export default defineConfig({
           command: `node fixture-api.mjs`,
           url: `http://127.0.0.1:${API_PORT}/__hits`,
           env: { FIXTURE_API_PORT: String(API_PORT) },
-          reuseExistingServer: !process.env.CI,
+          // Never reuse: another checkout's server on the same port would be
+          // tested instead of this build. Pick free ports with E2E_PORT/FIXTURE_API_PORT.
+          reuseExistingServer: false,
         },
         {
           command: `npx wrangler pages dev ../public --port ${PORT} --ip 127.0.0.1 --binding JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities --binding SITE_URL=https://opportunities.stawi.org --compatibility-date=2026-11-01`,
@@ -54,7 +56,9 @@ export default defineConfig({
           cwd: '.',
           env: { WRANGLER_SEND_METRICS: 'false' },
           timeout: 60_000,
-          reuseExistingServer: !process.env.CI,
+          // Never reuse: another checkout's server on the same port would be
+          // tested instead of this build. Pick free ports with E2E_PORT/FIXTURE_API_PORT.
+          reuseExistingServer: false,
         },
       ],
 });

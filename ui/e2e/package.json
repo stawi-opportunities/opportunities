@@ -4,8 +4,7 @@
   "description": "Browser e2e (Playwright, system Chrome) and no-JS contract tests for the built site served by wrangler pages dev with the API mocked.",
   "type": "module",
   "scripts": {
-    "test": "playwright test",
-    "contract": "node --test contract/"
+    "e2e": "playwright test"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.11.0",

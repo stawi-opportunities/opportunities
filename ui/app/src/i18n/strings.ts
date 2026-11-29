@@ -131,6 +131,11 @@ export interface Strings {
   // ---- Search & filters ----
   'search.placeholder': string;
   'search.noResults': string;
+  'free.lockedTitle': string;
+  'free.lockedTitleOne': string;
+  'free.lockedBody': string;
+  'free.upgrade': string;
+  'deadline.none': string;
   'nav.searchShort': string;
   'search.noResultsFor': string;
   'search.noResultsFiltered': string;
@@ -701,6 +706,12 @@ const en: Strings = {
 
   'search.placeholder': 'Search roles, companies, skills…',
   'search.noResults': 'No jobs matched your search.',
+  'free.lockedTitle': '{n} more matches are waiting',
+  'free.lockedTitleOne': '1 more match is waiting',
+  'free.lockedBody':
+    'Your free plan shows your top matches. Upgrade to see every match, get weekly digests and higher caps.',
+  'free.upgrade': 'See plans and upgrade',
+  'deadline.none': 'No deadline listed',
   'nav.searchShort': 'Search',
   'search.noResultsFor': 'No jobs match “{q}”.',
   'search.noResultsFiltered': 'No jobs match these filters.',

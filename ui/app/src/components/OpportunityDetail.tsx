@@ -29,6 +29,7 @@ import { OpportunitySideChat } from '@/components/OpportunitySideChat';
 import { RelatedOpportunities } from '@/components/RelatedOpportunities';
 import { JobFitPanel } from '@/components/JobFitPanel';
 import { useAuth } from '@/providers/AuthProvider';
+import { listHref, routeForPrefix } from '@/utils/opportunityHref';
 
 const JobBody = lazy(() => import('@/components/bodies/JobBody'));
 const ScholarshipBody = lazy(() => import('@/components/bodies/ScholarshipBody'));
@@ -204,6 +205,7 @@ export default function OpportunityDetail() {
                   kind={snap.kind}
                   attributes={snap.attributes}
                   variant="full"
+                  showNoDeadline
                   className="text-sm"
                 />
               </div>
@@ -395,9 +397,9 @@ function Breadcrumbs({
         {t('common.home')}
       </a>
       <span className="mx-1.5">/</span>
-      {prefix === 'jobs' ? (
-        <a href="/jobs/" className="hover:text-main">
-          {t('nav.jobs', 'Jobs')}
+      {routeForPrefix(prefix) ? (
+        <a href={`/${prefix}/`} className="hover:text-main">
+          {routeForPrefix(prefix)!.plural}
         </a>
       ) : (
         <span className="capitalize">{prefix}</span>
@@ -578,8 +580,7 @@ function NotFound({
   t: (k: StringKey, fallback?: string) => string;
 }) {
   const label = kind ?? 'opportunity';
-  // Only job listings have a public browse page; the other kinds redirect to search.
-  const browseHref = '/jobs/';
+  const browseHref = listHref(kind);
   return (
     <div className="mx-auto max-w-md py-16 text-center">
       <h1 className="text-2xl font-semibold text-main capitalize">

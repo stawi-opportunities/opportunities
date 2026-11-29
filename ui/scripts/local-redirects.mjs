@@ -13,18 +13,22 @@ const LISTEN = Number(process.env.LISTEN_PORT || 5170);
 const HUGO = process.env.HUGO_ORIGIN || 'http://127.0.0.1:5171';
 
 // Mirrors ui/static/_redirects. First match wins.
-// Jobs keep shell rewrites; non-job kinds redirect to job search (jobs-only product).
+// Every listing type: list page + shared detail shell.
 const RULES = [
   { from: /^\/jobs\/$/, to: '/jobs/', status: 200 },
   { from: /^\/jobs\/.+/, to: '/job/', status: 200 },
-  { from: /^\/scholarships(\/.*)?$/, to: '/search/', status: 301 },
-  { from: /^\/tenders(\/.*)?$/, to: '/search/', status: 301 },
-  { from: /^\/deals(\/.*)?$/, to: '/search/', status: 301 },
-  { from: /^\/funding(\/.*)?$/, to: '/search/', status: 301 },
+  { from: /^\/scholarships\/$/, to: '/scholarships/', status: 200 },
+  { from: /^\/scholarships\/.+/, to: '/scholarship/', status: 200 },
+  { from: /^\/tenders\/$/, to: '/tenders/', status: 200 },
+  { from: /^\/tenders\/.+/, to: '/tender/', status: 200 },
+  { from: /^\/deals\/$/, to: '/deals/', status: 200 },
+  { from: /^\/deals\/.+/, to: '/deal/', status: 200 },
+  { from: /^\/funding\/$/, to: '/funding/', status: 200 },
+  { from: /^\/funding\/.+/, to: '/funding-detail/', status: 200 },
   { from: /^\/ats\/.+/, to: '/ats/', status: 200 },
   { from: /^\/admin\/.+/, to: '/admin/', status: 200 },
   { from: /^\/categories\/$/, to: '/categories/', status: 200 },
-  { from: /^\/categories\/.+/, to: '/categories/', status: 200 },
+  { from: /^\/categories\/.+/, to: '/category/', status: 200 },
 ];
 
 function match(pathname) {

@@ -54,11 +54,15 @@ describe('resolvePostLoginPath', () => {
     expect(resolvePostLoginPath('/auth/callback/', 'none', false)).toBe('/onboarding/');
   });
 
-  it('free tier: unpaid users start in onboarding but keep a /dashboard/ return', () => {
-    expect(resolvePostLoginPath('/', 'none', true)).toBe('/onboarding/');
-    expect(resolvePostLoginPath('/auth/callback/', 'none', true)).toBe('/onboarding/');
-    expect(resolvePostLoginPath('/dashboard/', 'none', true)).toBe('/dashboard/');
+  it('free tier: unpaid users land on the dashboard, not the paywall', () => {
+    expect(resolvePostLoginPath('/', 'none', true)).toBe('/dashboard/');
+    expect(resolvePostLoginPath('/auth/callback/', 'none', true)).toBe('/dashboard/');
+    expect(resolvePostLoginPath('/pricing/', 'cancelled', true)).toBe('/dashboard/');
     expect(resolvePostLoginPath('/dashboard/#saved', 'cancelled', true)).toBe('/dashboard/#saved');
+    // An explicit onboarding return (pricing "choose plan") is still honoured.
+    expect(resolvePostLoginPath('/onboarding/?plan=managed', 'none', true)).toBe(
+      '/onboarding/?plan=managed'
+    );
   });
 
   it('defaults to the site flag (free tier on) when not told otherwise', () => {

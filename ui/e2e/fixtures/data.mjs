@@ -71,6 +71,14 @@ export const JOBS = [
   }),
 ];
 
+/** One listing of each non-job type (list pages and detail pages). */
+export const OTHER_KINDS = [
+  job({ slug: 'daad-masters-scholarship-2027-abcdef01', title: 'DAAD Masters Scholarship 2027', company: 'DAAD', kind: 'scholarship', country: 'DE', location_text: 'Bonn, Germany' }),
+  job({ slug: 'supply-of-laptops-tender-kra-1234abcd', title: 'Supply of Laptops', company: 'Kenya Revenue Authority', kind: 'tender' }),
+  job({ slug: 'cloud-credits-deal-5678abcd', title: 'Cloud Credits for Startups', company: 'Acme Cloud', kind: 'deal' }),
+  job({ slug: 'seed-grant-for-agritech-9abc1234', title: 'Seed Grant for Agritech', company: 'Mastercard Foundation', kind: 'funding' }),
+];
+
 /** Slugs the detail endpoint answers for, beyond JOBS. */
 export const EXPIRED_SLUG = 'expired-accountant-at-old-co-00000000';
 export const SCHOLARSHIP_SLUG = 'daad-masters-scholarship-2027-abcdef01';
@@ -127,6 +135,23 @@ export function opportunity(slug) {
       anchor_location: { country: 'KE', region: 'Kenya', city: 'Nairobi' },
       remote: false,
       attributes: { employment_type: 'full_time' },
+    };
+  }
+  const other = OTHER_KINDS.find((x) => x.slug === slug && x.kind !== 'scholarship');
+  if (other) {
+    return {
+      schema_version: 1,
+      id: `canon-${slug.slice(-8)}`,
+      slug,
+      kind: other.kind,
+      title: other.title,
+      description: '<p>Details of this listing.</p>',
+      issuing_entity: other.company,
+      apply_url: other.apply_url,
+      posted_at: other.posted_at,
+      deadline: other.deadline,
+      anchor_location: { country: other.country, region: '', city: 'Nairobi' },
+      attributes: {},
     };
   }
   if (slug === SCHOLARSHIP_SLUG) {
@@ -202,7 +227,10 @@ export function feed(params) {
 export function search(params) {
   const limit = Number(params.get('limit') ?? 20);
   const offset = Number(params.get('cursor') ?? params.get('offset') ?? 0);
-  const all = JOBS.filter((j) => matches(j, params.get('q') ?? ''));
+  const kind = params.get('kind');
+  const all = [...JOBS, ...OTHER_KINDS].filter(
+    (j) => matches(j, params.get('q') ?? '') && (!kind || (j.kind ?? 'job') === kind)
+  );
   const page = all.slice(offset, offset + limit);
   const next = offset + page.length;
   return {

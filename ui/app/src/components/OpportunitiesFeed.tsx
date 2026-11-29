@@ -19,6 +19,9 @@ import {
 import { useI18n } from '@/i18n/I18nProvider';
 import type { StringKey } from '@/i18n/strings';
 import { useToast } from '@/hooks/useToast';
+import { useSubscription } from '@/hooks/useSubscription';
+import { matchAllowance, splitShortlist } from '@/utils/freeTier';
+import { LockedMatches } from '@/components/dashboard/LockedMatches';
 import { SortPicker } from '@/components/ui/SortPicker';
 import type { SearchParams } from '@/types/search';
 import { openApplyAndTrack } from '@/utils/apply';
@@ -129,6 +132,8 @@ export function OpportunitiesFeed({
 } = {}) {
   const { t } = useI18n();
   const { push: toast } = useToast();
+  const subscription = useSubscription();
+  const allowance = matchAllowance(subscription.data?.status);
   const [filter, setFilter] = useState<OpportunityFilter>(
     () => initialFilter ?? readFilterFromURL()
   );
@@ -199,6 +204,12 @@ export function OpportunitiesFeed({
     isMatchesView,
     minFitPercent,
   ]);
+
+  // Free tier: unpaid users see the first few matches; the rest are locked.
+  const shortlist = useMemo(
+    () => splitShortlist(filteredItems, allowance),
+    [filteredItems, allowance]
+  );
 
   const load = useCallback(
     async (f: OpportunityFilter, cursor?: string) => {
@@ -447,7 +458,7 @@ export function OpportunitiesFeed({
         ) : (
           <>
             <ul className="ds-list">
-              {filteredItems.map((it) => (
+              {shortlist.visible.map((it) => (
                 <OpportunityCard
                   key={it.match_id || it.opportunity_id}
                   item={it}
@@ -461,9 +472,10 @@ export function OpportunitiesFeed({
                 />
               ))}
             </ul>
+            {shortlist.locked > 0 && <LockedMatches count={shortlist.locked} />}
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-secondary">
               <span className="tabular-nums">
-                {filteredItems.length} shown
+                {shortlist.visible.length} shown
                 {preferScoreSort ? ` · ${minFitPercent}%+ fit · highest first` : ''}
               </span>
               {nextCursor && (

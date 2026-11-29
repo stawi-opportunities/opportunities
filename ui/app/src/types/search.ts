@@ -58,6 +58,8 @@ export interface SearchParams {
   q?: string;
   /** City, country, or remote (Indeed-style "where"); folded into full-text search. */
   l?: string;
+  /** Listing type filter (job, scholarship, tender, deal, funding). */
+  kind?: string;
   category?: string;
   remote_type?: string;
   employment_type?: string;
