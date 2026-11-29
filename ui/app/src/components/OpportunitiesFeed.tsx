@@ -443,7 +443,7 @@ export function OpportunitiesFeed({
             No opportunities match your current filters.
           </p>
         ) : items.length === 0 ? (
-          <EmptyFeedState filter={filter} t={t} />
+          <EmptyFeedState filter={filter} t={t} onShowAll={() => onSelectFilter('all')} />
         ) : (
           <>
             <ul className="ds-list">

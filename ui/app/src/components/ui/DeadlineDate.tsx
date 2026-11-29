@@ -95,7 +95,7 @@ export function DeadlineDate({
   return (
     <span className={clsx('inline-flex flex-col items-start gap-0.5', className)}>
       {primaryEl}
-      <span className="text-xs text-gray-400 dark:text-gray-500">
+      <span className="text-xs text-secondary">
         {t('deadline.posted')} {timeAgo(posted_at)}
       </span>
     </span>

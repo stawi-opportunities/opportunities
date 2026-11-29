@@ -75,4 +75,29 @@ describe('JobRow', () => {
     expect(document.querySelector('time')).toBeNull();
     expect(screen.queryByText(/posted/i)).not.toBeInTheDocument();
   });
+
+  it('links a job row to /jobs/<slug>/ and names the link by its visible text', () => {
+    wrap(
+      <ul>
+        <JobRow result={base} />
+      </ul>
+    );
+    const link = screen.getByRole('link');
+    expect(link).toHaveAttribute('href', '/jobs/senior-engineer-acme/');
+    expect(link).not.toHaveAttribute('aria-label');
+    expect(link).toHaveAccessibleName(/Senior Engineer/);
+  });
+
+  it.each(['scholarship', 'tender', 'deal', 'funding'] as const)(
+    'renders a %s row without a link while that listing type redirects to search',
+    (kind) => {
+      wrap(
+        <ul>
+          <JobRow result={{ ...base, kind }} />
+        </ul>
+      );
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(screen.getByText('Senior Engineer')).toBeInTheDocument();
+    }
+  );
 });

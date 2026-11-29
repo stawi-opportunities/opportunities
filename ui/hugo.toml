@@ -54,6 +54,13 @@ title = "Stawi Jobs"
   posthogApiKey      = ""
   posthogHost        = ""
 
+  # Free tier (OWNER DECISION PENDING): may a signed-in user without a paid
+  # plan open the dashboard (capped free shortlist, saved jobs, CV,
+  # settings)? true matches the FAQ ("you can see a free shortlist first").
+  # false restores the hard paywall: unpaid users are sent to /onboarding/.
+  # Override at build time with HUGO_PARAMS_freeTierDashboard=false.
+  freeTierDashboard  = true
+
 [params.nav]
   logo = "/images/logo.svg"
 

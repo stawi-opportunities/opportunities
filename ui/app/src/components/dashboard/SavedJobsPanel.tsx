@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchOpportunities, unstarOpportunity, type FeedItem } from '@/api/candidates';
+import {
+  fetchOpportunities,
+  starOpportunity,
+  unstarOpportunity,
+  type FeedItem,
+} from '@/api/candidates';
 import { fetchSnapshot } from '@/api/snapshot';
 import type { OpportunitySnapshot as ApiSnapshot } from '@/types/snapshot';
 import { OpportunityCard, type OpportunitySnapshot } from '@/components/OpportunityCard';
@@ -40,7 +45,9 @@ export function SavedJobsPanel() {
     setHasError(false);
     try {
       const page = await fetchOpportunities({ filter: 'starred' });
-      setItems(page.items);
+      // Everything in this panel is saved, whatever the row's flag says, so the
+      // card offers "remove" rather than a "save" that would do nothing.
+      setItems(page.items.map((it) => ({ ...it, starred: true })));
     } catch {
       setHasError(true);
     } finally {
@@ -94,6 +101,31 @@ export function SavedJobsPanel() {
       }
     },
     [items, toast, t]
+  );
+
+  // Re-save (e.g. a row whose saved flag was cleared by a failed unstar).
+  const onStar = useCallback(
+    async (id: string) => {
+      setPendingItems((prev) => new Set(prev).add(id));
+      const before = items;
+      setItems((prev) =>
+        prev.map((it) => (it.opportunity_id === id ? { ...it, starred: true } : it))
+      );
+      try {
+        await starOpportunity(id);
+        toast('Saved.', 'success');
+      } catch {
+        setItems(before);
+        toast('Failed to save.', 'error');
+      } finally {
+        setPendingItems((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
+    },
+    [items, toast]
   );
 
   const onApply = useCallback(
@@ -204,7 +236,7 @@ export function SavedJobsPanel() {
             key={it.opportunity_id}
             item={it}
             snapshot={snapshots[it.opportunity_id] ?? null}
-            onStar={() => {}}
+            onStar={onStar}
             onUnstar={onUnstar}
             onApply={onApply}
             isPending={pendingItems.has(it.opportunity_id)}

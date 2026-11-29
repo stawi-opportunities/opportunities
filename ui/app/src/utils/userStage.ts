@@ -9,6 +9,17 @@
  * - candidate_id = job-seeker product row for that profile
  */
 
+import { getConfig } from '@/utils/config';
+
+/**
+ * Free-tier dashboard access (single switch: site-params freeTierDashboard,
+ * hugo.toml). When on, unpaid signed-in users may use the dashboard; the
+ * paywall stays on the upgrade action. Owner decision pending.
+ */
+export function freeTierDashboardEnabled(): boolean {
+  return getConfig().freeTierDashboard;
+}
+
 /** True when matching billing entitlement grants product access. */
 export function isPaidSubscriptionStatus(status: string | undefined | null): boolean {
   return status === 'active' || status === 'past_due';
@@ -52,6 +63,8 @@ export type UserStageInput = {
   profileLoading?: boolean;
   /** True when matching profile is complete enough. null = unknown. */
   profileReady?: boolean | null;
+  /** Free-tier dashboard access; defaults to the site config flag. */
+  freeTierDashboard?: boolean;
 };
 
 export type UserStageInfo = {
@@ -130,7 +143,9 @@ export function resolveUserStage(input: UserStageInput): UserStageInfo {
     billingReturn,
     profileLoading = false,
     profileReady = null,
+    freeTierDashboard = freeTierDashboardEnabled(),
   } = input;
+  const pack = (stage: UserStage) => packStage(stage, freeTierDashboard);
 
   if (!authReady) {
     return pack('loading');
@@ -181,7 +196,7 @@ export function resolveUserStage(input: UserStageInput): UserStageInfo {
   return pack('subscription_error');
 }
 
-function pack(stage: UserStage): UserStageInfo {
+function packStage(stage: UserStage, freeTierDashboard: boolean): UserStageInfo {
   const meta = LABELS[stage];
   const entitled =
     stage === 'dashboard_ready' || stage === 'dashboard_setup' || stage === 'dashboard_past_due';
@@ -191,7 +206,11 @@ function pack(stage: UserStage): UserStageInfo {
     label: meta.label,
     summary: meta.summary,
     homePath: meta.homePath,
-    dashboardAllowed: entitled || stage === 'confirming_payment' || stage === 'subscription_error',
+    dashboardAllowed:
+      entitled ||
+      stage === 'confirming_payment' ||
+      stage === 'subscription_error' ||
+      (freeTierDashboard && onboardingAllowed),
     onboardingAllowed,
     entitled,
   };

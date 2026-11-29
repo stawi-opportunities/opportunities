@@ -1,6 +1,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{ if .IsHome }}{{ .Site.Title }}{{ else }}{{ .Title }} — {{ .Site.Title }}{{ end }}</title>
+{{ with .Params.robots }}<meta name="robots" content="{{ . }}">{{ end }}
 <meta name="description" content="{{ with .Description }}{{ . }}{{ else }}{{ .Site.Params.description }}{{ end }}">
 
 <!-- Open Graph -->
@@ -95,6 +96,7 @@
     "oidcRedirectURI"    (.Site.Params.oidcRedirectURI | default "")
     "posthogApiKey"      (.Site.Params.posthogApiKey | default "")
     "posthogHost"        (.Site.Params.posthogHost | default "")
+    "freeTierDashboard"  (cond (isset .Site.Params "freetierdashboard") .Site.Params.freeTierDashboard true)
   | jsonify }}'>
 
 <!-- CSS: served from /css/main.css (pre-built by PostCSS+Tailwind).

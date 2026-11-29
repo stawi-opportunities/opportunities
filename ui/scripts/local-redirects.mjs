@@ -21,6 +21,8 @@ const RULES = [
   { from: /^\/tenders(\/.*)?$/, to: '/search/', status: 301 },
   { from: /^\/deals(\/.*)?$/, to: '/search/', status: 301 },
   { from: /^\/funding(\/.*)?$/, to: '/search/', status: 301 },
+  { from: /^\/ats\/.+/, to: '/ats/', status: 200 },
+  { from: /^\/admin\/.+/, to: '/admin/', status: 200 },
   { from: /^\/categories\/$/, to: '/categories/', status: 200 },
   { from: /^\/categories\/.+/, to: '/categories/', status: 200 },
 ];

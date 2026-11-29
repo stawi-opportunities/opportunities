@@ -131,6 +131,22 @@ export interface Strings {
   // ---- Search & filters ----
   'search.placeholder': string;
   'search.noResults': string;
+  'nav.searchShort': string;
+  'search.noResultsFor': string;
+  'search.noResultsFiltered': string;
+  'search.noResultsHint': string;
+  'search.searchAllCountries': string;
+  'search.clearFilters': string;
+  'search.browseAllJobs': string;
+  'search.emptyPrompt': string;
+  'search.noJobsYet': string;
+  'search.resultsFor': string;
+  'search.resultsIn': string;
+  'search.resultsForIn': string;
+  'search.latestJobs': string;
+  'nav.menu': string;
+  'nav.closeMenu': string;
+  'nav.mainNavigation': string;
   'search.filters': string;
   'search.clearAll': string;
   'search.clear': string;
@@ -685,6 +701,22 @@ const en: Strings = {
 
   'search.placeholder': 'Search roles, companies, skills…',
   'search.noResults': 'No jobs matched your search.',
+  'nav.searchShort': 'Search',
+  'search.noResultsFor': 'No jobs match “{q}”.',
+  'search.noResultsFiltered': 'No jobs match these filters.',
+  'search.noResultsHint': 'Try a different keyword or spelling, or widen your filters.',
+  'search.searchAllCountries': 'Search all countries',
+  'search.clearFilters': 'Clear filters',
+  'search.browseAllJobs': 'Browse all jobs',
+  'search.emptyPrompt': 'Search by job title, skill or company, or browse the latest jobs below.',
+  'search.noJobsYet': 'No jobs are listed right now. Check back soon.',
+  'search.resultsFor': 'Results for “{q}”',
+  'search.resultsIn': 'Jobs in {country}',
+  'search.resultsForIn': 'Results for “{q}” in {country}',
+  'search.latestJobs': 'Latest jobs',
+  'nav.menu': 'Menu',
+  'nav.closeMenu': 'Close menu',
+  'nav.mainNavigation': 'Main',
   'search.filters': 'Filters',
   'search.clearAll': 'Clear all',
   'search.clear': 'Clear',

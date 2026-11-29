@@ -3,25 +3,16 @@ import { categoryLabel, fmtMoney } from '@/utils/format';
 import { useI18n } from '@/i18n/I18nProvider';
 import { DeadlineDate } from '@/components/ui/DeadlineDate';
 import { resolveDeadlineIso, urgencyForDeadline } from '@/utils/deadline';
+import { opportunityHref } from '@/utils/opportunityHref';
+import { remoteTypeLabel } from '@/utils/labels';
 import clsx from 'clsx';
 
 /** Shared row renderer used by search results, category lists, home feed. */
 export function JobRow({ result }: { result: SearchResult }) {
   const { t } = useI18n();
   const money = fmtMoney(result.salary_min, result.salary_max, result.currency);
-  const hasSlug = !!result.slug;
-  const kind = result.kind ?? 'job';
-  const path =
-    kind === 'scholarship'
-      ? 'scholarships'
-      : kind === 'tender'
-        ? 'tenders'
-        : kind === 'deal'
-          ? 'deals'
-          : kind === 'funding'
-            ? 'funding'
-            : 'jobs';
-  const href = hasSlug ? `/${path}/${encodeURIComponent(result.slug)}/` : undefined;
+  const href = opportunityHref(result.kind, result.slug);
+  const hasSlug = !!href;
 
   const deadlineIso = resolveDeadlineIso({ deadline: result.deadline });
   const expired = urgencyForDeadline(deadlineIso) === 'expired';
@@ -36,7 +27,7 @@ export function JobRow({ result }: { result: SearchResult }) {
       case 'on_site':
         return t('search.onSite');
       default:
-        return key;
+        return remoteTypeLabel(key);
     }
   };
 
@@ -46,8 +37,9 @@ export function JobRow({ result }: { result: SearchResult }) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span
+            data-testid="job-row-title"
             className={clsx(
-              'truncate text-base font-semibold',
+              'min-w-0 break-words text-base font-semibold [overflow-wrap:anywhere]',
               expired ? 'text-secondary line-through decoration-muted-strong' : 'text-main'
             )}
           >
@@ -59,7 +51,7 @@ export function JobRow({ result }: { result: SearchResult }) {
             </span>
           )}
           {result.is_featured && !expired && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-accent-500/10 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-accent-400 ring-1 ring-accent-500/40">
+            <span className="inline-flex items-center gap-1 rounded-full bg-accent-500/10 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-accent-700 ring-1 ring-accent-500/40 dark:text-accent-400">
               <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
                 <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
               </svg>
@@ -67,7 +59,7 @@ export function JobRow({ result }: { result: SearchResult }) {
             </span>
           )}
         </div>
-        <div className="mt-0.5 truncate text-sm text-secondary">
+        <div className="mt-0.5 break-words text-sm text-secondary [overflow-wrap:anywhere]">
           {result.company}
           {result.location_text && (
             <span className="text-secondary"> · {result.location_text}</span>
@@ -83,7 +75,9 @@ export function JobRow({ result }: { result: SearchResult }) {
             </span>
           )}
           {(result.applies_24h ?? 0) > 0 && (
-            <span className="text-accent-400">· {result.applies_24h} applied</span>
+            <span className="text-accent-700 dark:text-accent-400">
+              · {result.applies_24h} applied
+            </span>
           )}
         </div>
       </div>
@@ -104,18 +98,11 @@ export function JobRow({ result }: { result: SearchResult }) {
         <a
           href={href}
           className="block px-4 py-4 transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none sm:px-6"
-          aria-label={
-            expired
-              ? `${result.title} at ${result.company} (expired)`
-              : `${result.title} at ${result.company}`
-          }
         >
           {Inner}
         </a>
       ) : (
-        <div className="block px-4 py-4 opacity-75 sm:px-6" aria-label="Job listing (no link)">
-          {Inner}
-        </div>
+        <div className="block px-4 py-4 sm:px-6">{Inner}</div>
       )}
     </li>
   );

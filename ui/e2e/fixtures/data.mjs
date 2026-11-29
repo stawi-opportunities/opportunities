@@ -1,0 +1,257 @@
+// Fixture data for the e2e and contract suites. Shapes mirror the live
+// discovery API (apps/api/cmd endpoints.go / search_helpers.go), recorded
+// from production on 2026-11-29 and trimmed. One module feeds both the
+// browser-level route mocks (Playwright) and the fixture API server the
+// Pages Function talks to, so the two can never disagree.
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Fixed clock for every date in the fixtures (tests must not depend on now()). */
+export const NOW = Date.parse('2026-11-29T09:00:00Z');
+const iso = (ms) => new Date(ms).toISOString().replace('.000Z', 'Z');
+
+export const LONG_TITLE =
+  'IT OFFICER – SOFTWARE DEVELOPMENT & DIGITAL TRANSFORMATION (ENTERPRISE-RESOURCE-PLANNING-AND-INTEGRATION-SPECIALIST)';
+
+function job(over) {
+  return {
+    kind: 'job',
+    company: 'Canonical',
+    issuing_entity: over.company ?? 'Canonical',
+    location_text: 'Nairobi, Kenya',
+    country: 'KE',
+    remote_type: '',
+    category: '',
+    employment_type: 'full_time',
+    salary_min: 0,
+    salary_max: 0,
+    currency: '',
+    posted_at: iso(NOW - 2 * DAY),
+    deadline: iso(NOW + 28 * DAY),
+    quality_score: 0,
+    is_featured: false,
+    apply_url: 'https://www.brightermonday.co.ke/listings/x',
+    ...over,
+    id: over.slug,
+  };
+}
+
+export const JOBS = [
+  job({
+    slug: 'enterprise-project-manager-at-canonical-2deb8f55',
+    title: 'Enterprise Project Manager',
+    snippet: 'Deliver programs and projects within schedule, scope and budget.',
+  }),
+  job({
+    slug: 'registered-nurse-at-aga-khan-hospital-1a2b3c4d',
+    title: 'Registered Nurse',
+    company: 'Aga Khan University Hospital',
+    location_text: 'Kampala, Uganda',
+    country: 'UG',
+    employment_type: 'part_time',
+  }),
+  job({
+    slug: 'it-officer-software-development-at-kcb-9f8e7d6c',
+    title: LONG_TITLE,
+    company: 'KCB Group',
+  }),
+  job({
+    slug: 'data-analyst-at-safaricom-11223344',
+    title: 'Data Analyst',
+    company: 'Safaricom',
+    employment_type: 'contract',
+  }),
+  job({
+    slug: 'remote-support-engineer-at-andela-55667788',
+    title: 'Support Engineer',
+    company: 'Andela',
+    location_text: 'Lagos, Nigeria',
+    country: 'NG',
+    remote_type: 'remote',
+  }),
+];
+
+/** Slugs the detail endpoint answers for, beyond JOBS. */
+export const EXPIRED_SLUG = 'expired-accountant-at-old-co-00000000';
+export const SCHOLARSHIP_SLUG = 'daad-masters-scholarship-2027-abcdef01';
+export const MISSING_SLUG = 'no-such-job-at-nowhere-deadbeef';
+
+const DESCRIPTION_HTML =
+  '<p>The role entails</p>\n<ul>\n<li>Ensuring programs and projects are delivered within the schedule, scope and budget</li>\n<li>Identifying key technical and project risks</li>\n</ul>\n<p>What we are looking for in you</p>\n<ul>\n<li>Experience in Enterprise IT Programs</li>\n<li>Excellent written and verbal communication skills in English</li>\n</ul>';
+
+/** GET /api/opportunities/{slug} body, or null for a 404. */
+export function opportunity(slug) {
+  const j = JOBS.find((x) => x.slug === slug);
+  if (j) {
+    return {
+      schema_version: 1,
+      id: `canon-${slug.slice(-8)}`,
+      slug,
+      kind: 'job',
+      title: j.title,
+      description: DESCRIPTION_HTML,
+      has_how_to_apply: false,
+      issuing_entity: j.company,
+      apply_url: j.apply_url,
+      posted_at: j.posted_at,
+      deadline: j.deadline,
+      anchor_location: {
+        country: j.country,
+        region: j.location_text.split(', ')[1] ?? '',
+        city: j.location_text.split(', ')[0] ?? '',
+      },
+      remote: j.remote_type === 'remote',
+      geo_scope: '',
+      amount_min: slug.startsWith('data-analyst') ? 120000 : 0,
+      amount_max: slug.startsWith('data-analyst') ? 180000 : 0,
+      currency: slug.startsWith('data-analyst') ? 'KES' : '',
+      attributes: {
+        employment_type: j.employment_type,
+        location_text: j.location_text,
+        ...(slug.startsWith('data-analyst') ? { salary_period: 'month' } : {}),
+      },
+    };
+  }
+  if (slug === EXPIRED_SLUG) {
+    return {
+      schema_version: 1,
+      id: 'canon-expired',
+      slug,
+      kind: 'job',
+      title: 'Accountant',
+      description: '<p>Closed role.</p>',
+      issuing_entity: 'Old Co',
+      apply_url: 'https://example.org/apply',
+      posted_at: iso(NOW - 60 * DAY),
+      deadline: iso(NOW - 10 * DAY),
+      anchor_location: { country: 'KE', region: 'Kenya', city: 'Nairobi' },
+      remote: false,
+      attributes: { employment_type: 'full_time' },
+    };
+  }
+  if (slug === SCHOLARSHIP_SLUG) {
+    return {
+      schema_version: 1,
+      id: 'canon-scholar',
+      slug,
+      kind: 'scholarship',
+      title: 'DAAD Masters Scholarship 2027',
+      description: '<p>Study in Germany.</p>',
+      issuing_entity: 'DAAD',
+      apply_url: 'https://example.org/daad',
+      posted_at: iso(NOW - 3 * DAY),
+      deadline: iso(NOW + 40 * DAY),
+      anchor_location: { country: 'DE' },
+      attributes: {},
+    };
+  }
+  return null;
+}
+
+/** GET /api/opportunities/{slug}/related */
+export function related(slug) {
+  const results = JOBS.filter((j) => j.slug !== slug).slice(0, 2);
+  // A non-job related item must never get a card (its list route redirects).
+  results.push({ ...JOBS[0], slug: SCHOLARSHIP_SLUG, id: SCHOLARSHIP_SLUG, kind: 'scholarship', title: 'DAAD Masters Scholarship 2027' });
+  return { source_slug: slug, count: results.length, results };
+}
+
+function matches(j, q) {
+  if (!q) return true;
+  const hay = `${j.title} ${j.company}`.toLowerCase();
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((w) => hay.includes(w));
+}
+
+/** GET /api/feed: local tier for the requested country, then the rest of the world. */
+export function feed(params) {
+  const q = params.get('q') ?? '';
+  const country = (params.get('country') ?? 'KE').toUpperCase();
+  const hits = JOBS.filter((j) => matches(j, q));
+  const local = hits.filter((j) => j.country === country);
+  const rest = hits.filter((j) => j.country !== country);
+  return {
+    context: { country, languages: [], region: '' },
+    sort: 'recent',
+    facets: {
+      category: [],
+      country: [
+        { key: 'KE', count: 3 },
+        { key: 'UG', count: 1 },
+        { key: 'NG', count: 1 },
+      ],
+      employment_type: [
+        { key: 'full_time', count: 3 },
+        { key: 'part_time', count: 1 },
+        { key: 'contract', count: 1 },
+      ],
+      remote_type: [{ key: 'remote', count: 1 }],
+      seniority: [],
+    },
+    tiers: [
+      { id: 'local', label: 'Near you', cursor: '', has_more: false, country, jobs: local },
+      { id: 'global', label: 'Global', cursor: '', has_more: false, jobs: rest },
+    ],
+  };
+}
+
+/** GET /api/search (used by /jobs/ and the sitemap generator). */
+export function search(params) {
+  const limit = Number(params.get('limit') ?? 20);
+  const offset = Number(params.get('cursor') ?? params.get('offset') ?? 0);
+  const all = JOBS.filter((j) => matches(j, params.get('q') ?? ''));
+  const page = all.slice(offset, offset + limit);
+  const next = offset + page.length;
+  return {
+    query: params.get('q') ?? '',
+    results: page,
+    facets: feed(params).facets,
+    total: all.length,
+    limit,
+    offset,
+    sort: 'recent',
+    has_more: next < all.length,
+    cursor_next: next < all.length ? String(next) : '',
+  };
+}
+
+export function stats() {
+  return { total_jobs: JOBS.length, total_companies: 4, total_countries: 3 };
+}
+
+export function latest() {
+  return { results: JOBS.slice(0, 3) };
+}
+
+/**
+ * Route a discovery-API path (after the /opportunities prefix) to a fixture.
+ * Returns { status, body }.
+ */
+export function route(pathname, params) {
+  const p = pathname.replace(/^\/opportunities/, '');
+  let m;
+  if (p === '/api/feed') return { status: 200, body: feed(params) };
+  if (p === '/api/feed/tier') return { status: 200, body: { jobs: [], cursor_next: '', has_more: false } };
+  if (p === '/api/search') return { status: 200, body: search(params) };
+  if (p === '/api/stats') return { status: 200, body: stats() };
+  if (p === '/api/categories') return { status: 200, body: { categories: [] } };
+  if (p === '/api/opportunities/latest' || p === '/api/jobs/latest') return { status: 200, body: latest() };
+  if ((m = p.match(/^\/api\/(?:opportunities|jobs)\/([^/]+)\/related$/))) {
+    return { status: 200, body: related(decodeURIComponent(m[1])) };
+  }
+  if ((m = p.match(/^\/api\/(?:opportunities|jobs)\/([^/]+)$/))) {
+    const body = opportunity(decodeURIComponent(m[1]));
+    return body ? { status: 200, body } : { status: 404, body: { error: 'not found' } };
+  }
+  if ((m = p.match(/^\/opportunities\/([^/]+)\/stats$/))) {
+    return {
+      status: 200,
+      body: { slug: decodeURIComponent(m[1]), views_total: 0, views_24h: 0, applies_total: 0, applies_24h: 0 },
+    };
+  }
+  if ((m = p.match(/^\/opportunities\/([^/]+)\/(view|apply)$/))) return { status: 200, body: {} };
+  return { status: 404, body: { error: `no fixture for ${p}` } };
+}

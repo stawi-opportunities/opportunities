@@ -59,7 +59,12 @@ export default function HowToApplySection({
           <p className="text-sm text-secondary">{t('job.howToApplyLocked')}</p>
           <div className="flex flex-wrap gap-2">
             {!authed ? (
-              <a href="/login/" className="btn-primary text-sm">
+              <a
+                href={`/login/?next=${encodeURIComponent(
+                  typeof window === 'undefined' ? '/' : window.location.pathname
+                )}`}
+                className="btn-primary text-sm"
+              >
                 {t('nav.signIn')}
               </a>
             ) : null}

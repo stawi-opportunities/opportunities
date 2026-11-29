@@ -24,10 +24,36 @@ describe('resolveUserStage', () => {
     expect(resolveUserStage({ ...base, subscriptionLoading: true }).stage).toBe('loading');
   });
 
-  it('onboarding_intake for unpaid incomplete', () => {
-    const s = resolveUserStage({ ...base, subscriptionStatus: 'none', profileReady: false });
+  it('onboarding_intake for unpaid incomplete (hard paywall: no dashboard)', () => {
+    const s = resolveUserStage({
+      ...base,
+      subscriptionStatus: 'none',
+      profileReady: false,
+      freeTierDashboard: false,
+    });
     expect(s.stage).toBe('onboarding_intake');
     expect(s.homePath).toBe('/onboarding/');
+    expect(s.dashboardAllowed).toBe(false);
+  });
+
+  it('free tier: unpaid users keep onboarding as home but may use the dashboard', () => {
+    for (const profileReady of [false, true]) {
+      const s = resolveUserStage({
+        ...base,
+        subscriptionStatus: 'none',
+        profileReady,
+        freeTierDashboard: true,
+      });
+      expect(s.homePath).toBe('/onboarding/');
+      expect(s.onboardingAllowed).toBe(true);
+      expect(s.dashboardAllowed).toBe(true);
+      expect(s.entitled).toBe(false);
+    }
+  });
+
+  it('free tier changes nothing for signed-out users', () => {
+    const s = resolveUserStage({ ...base, hasSession: false, freeTierDashboard: true });
+    expect(s.stage).toBe('anonymous');
     expect(s.dashboardAllowed).toBe(false);
   });
 

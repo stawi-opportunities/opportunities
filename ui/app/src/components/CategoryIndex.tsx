@@ -51,7 +51,7 @@ export default function CategoryIndex() {
       {!q.isLoading && cats.length === 0 && (
         <p className="mt-10 text-center text-sm text-secondary">
           No categories yet.{' '}
-          <a href="/search/" className="font-medium text-accent-500 underline">
+          <a href="/search/" className="font-medium text-accent-700 underline dark:text-accent-300">
             Search jobs
           </a>
         </p>

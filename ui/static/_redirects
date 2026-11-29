@@ -12,10 +12,18 @@
 /jobs/             /jobs/             200
 /jobs/*            /job/              200
 
+# SPA fallbacks. Rewrite to the directory URL, not .../index.html: Pages
+# answers /x/index.html with a redirect to /x/, so an index.html target
+# 404s for nested paths (it did for /ats/* and /admin/*). Real files (assets,
+# /ats/auth/callback/) are served before these rules.
+
 # Employer ATS SPA (Vite build in static/ats).
 /ats               /ats/              301
-/ats/              /ats/index.html    200
-/ats/*             /ats/index.html    200
+/ats/*             /ats/              200
+
+# Admin SPA (React Router, basename /admin): deep links must load the shell.
+/admin             /admin/            301
+/admin/*           /admin/            200
 
 # Non-job kinds are not marketed — send browsers to job search.
 /scholarships/     /search/           301
