@@ -2652,9 +2652,6 @@ html.dark .shimmer {
 .border-t {
   border-top-width: 1px;
 }
-.border-t-0 {
-  border-top-width: 0px;
-}
 .border-dashed {
   border-style: dashed;
 }
@@ -4348,9 +4345,20 @@ html.dark .shimmer {
   --tw-translate-x: 100%;
   transform: translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y));
 }
+.aria-\[current\=page\]\:border-accent-500[aria-current="page"] {
+  --tw-border-opacity: 1;
+  border-color: rgb(33 156 63 / var(--tw-border-opacity, 1));
+}
+.aria-\[current\=page\]\:bg-accent-500\/10[aria-current="page"] {
+  background-color: rgb(33 156 63 / 0.1);
+}
 .aria-\[current\=page\]\:bg-surface-hover[aria-current="page"] {
   --tw-bg-opacity: 1;
   background-color: rgb(var(--color-surface-hover) / var(--tw-bg-opacity, 1));
+}
+.aria-\[current\=page\]\:text-accent-700[aria-current="page"] {
+  --tw-text-opacity: 1;
+  color: rgb(19 107 42 / var(--tw-text-opacity, 1));
 }
 .aria-\[current\=page\]\:text-main[aria-current="page"] {
   --tw-text-opacity: 1;
@@ -4838,6 +4846,10 @@ html.dark .shimmer {
 .dark\:disabled\:text-navy-500:disabled:is(.dark *) {
   --tw-text-opacity: 1;
   color: rgb(63 75 121 / var(--tw-text-opacity, 1));
+}
+.dark\:aria-\[current\=page\]\:text-accent-300[aria-current="page"]:is(.dark *) {
+  --tw-text-opacity: 1;
+  color: rgb(134 239 172 / var(--tw-text-opacity, 1));
 }
 .dark\:prose-a\:text-accent-300 :is(:where(a):not(:where([class~="not-prose"],[class~="not-prose"] *))):is(.dark *) {
   --tw-text-opacity: 1;

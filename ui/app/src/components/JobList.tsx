@@ -4,10 +4,19 @@ import { searchJobs } from '@/api/search';
 import type { SearchParams } from '@/types/search';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 import { JobRow } from '@/components/JobRow';
-import { ListPagination } from '@/components/ui/ListPagination';
 import { SortPicker } from '@/components/ui/SortPicker';
 import { Spinner } from '@/components/ui/Spinner';
 import { kindRoute, type ListingKind } from '@/utils/opportunityHref';
+import {
+  FIRST_PAGE,
+  currentCursor,
+  nextPage,
+  pageNumber,
+  prevPage,
+  trailFromSearch,
+  writeTrail,
+  type CursorTrail,
+} from '@/utils/cursorTrail';
 
 const PAGE_SIZE = 25;
 
@@ -26,25 +35,16 @@ const CHIPS: FilterChip[] = [
   { label: 'Senior', key: 'seniority', value: 'senior' },
 ];
 
-function readPageFromURL(): number {
-  if (typeof window === 'undefined') return 1;
-  const raw = new URL(window.location.href).searchParams.get('page');
-  const n = raw ? Number.parseInt(raw, 10) : 1;
-  return Number.isFinite(n) && n >= 1 ? n : 1;
+function readTrail(): CursorTrail {
+  return typeof window === 'undefined' ? FIRST_PAGE : trailFromSearch(window.location.search);
 }
 
-function writePageToURL(page: number, mode: 'push' | 'replace' = 'push'): void {
+function writeTrailToURL(t: CursorTrail, mode: 'push' | 'replace' = 'push'): void {
   if (typeof window === 'undefined') return;
-  const url = new URL(window.location.href);
-  if (page <= 1) url.searchParams.delete('page');
-  else url.searchParams.set('page', String(page));
+  const url = writeTrail(new URL(window.location.href), t);
   const next = url.pathname + url.search + url.hash;
-  if (mode === 'replace') {
-    window.history.replaceState({}, '', next);
-  } else {
-    // push so browser Back/Forward moves between pages
-    window.history.pushState({}, '', next);
-  }
+  if (mode === 'replace') window.history.replaceState({}, '', next);
+  else window.history.pushState({}, '', next); // Back/Forward moves between pages
 }
 
 /** Listing type of this list page (data-kind on the mount; jobs by default). */
@@ -65,23 +65,24 @@ export default function JobList() {
   const chips = kind === 'job' ? CHIPS : [];
   const [active, setActive] = useState<Partial<Record<FilterChip['key'], string>>>({});
   const [sort, setSort] = useState<SearchParams['sort']>('recent');
-  const [page, setPage] = useState(readPageFromURL);
+  // Opaque keyset cursors from the API (never offsets): Previous/Next paging.
+  const [trail, setTrail] = useState<CursorTrail>(readTrail);
+  const page = pageNumber(trail);
   const listTopRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   // Keep page state in sync with browser Back/Forward.
   useEffect(() => {
     function onPopState() {
-      setPage(readPageFromURL());
+      setTrail(readTrail());
     }
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const goToPage = useCallback((next: number, opts?: { replace?: boolean; scroll?: boolean }) => {
-    const p = Math.max(1, next);
-    setPage(p);
-    writePageToURL(p, opts?.replace ? 'replace' : 'push');
+  const goTo = useCallback((next: CursorTrail, opts?: { replace?: boolean; scroll?: boolean }) => {
+    setTrail(next);
+    writeTrailToURL(next, opts?.replace ? 'replace' : 'push');
     if (opts?.scroll !== false) {
       // Prefer the list top so pagination doesn't leave the user mid-page.
       const el = listTopRef.current ?? headingRef.current;
@@ -100,7 +101,7 @@ export default function JobList() {
   /** Filters/sort change the result set — always land on page 1 without stacking history. */
   function resetToFirstPage() {
     if (page === 1) return;
-    goToPage(1, { replace: true, scroll: true });
+    goTo(FIRST_PAGE, { replace: true, scroll: true });
   }
 
   function toggle(chip: FilterChip) {
@@ -126,16 +127,16 @@ export default function JobList() {
     resetToFirstPage();
   }
 
+  const cursor = currentCursor(trail);
   const searchParams = useMemo<SearchParams>(() => {
-    const offset = (page - 1) * PAGE_SIZE;
     return {
       kind,
       sort,
       limit: PAGE_SIZE,
-      offset,
+      ...(cursor ? { cursor } : {}),
       ...active,
     };
-  }, [kind, sort, active, page]);
+  }, [kind, sort, active, cursor]);
 
   const q = useQuery({
     queryKey: QUERY_KEYS.SEARCH(searchParams as Record<string, unknown>),
@@ -146,20 +147,28 @@ export default function JobList() {
 
   const total = q.data?.total ?? 0;
   const results = q.data?.results ?? [];
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // The API echoes the page size it actually used (it may cap the request).
+  const pageSize = q.data?.limit || PAGE_SIZE;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const hasFilters = Object.keys(active).length > 0;
 
-  // Clamp if the URL asked for a page past the end (e.g. after filters shrink the set).
+  const nextCursor = q.data?.cursor_next ?? '';
+  const hasNext = !!(q.data?.has_more && nextCursor);
+  const pager =
+    page > 1 || hasNext ? (
+      <CursorPager
+        page={page}
+        totalPages={totalPages}
+        onPrev={page > 1 ? () => goTo(prevPage(trail)) : undefined}
+        onNext={hasNext ? () => goTo(nextPage(trail, nextCursor)) : undefined}
+        busy={q.isFetching}
+      />
+    ) : null;
+
+  // A stale deep link (cursor no longer valid / past the end): back to page 1.
   useEffect(() => {
-    if (!q.data || q.isFetching) return;
-    if (total === 0 && page !== 1) {
-      goToPage(1, { replace: true, scroll: false });
-      return;
-    }
-    if (total > 0 && page > totalPages) {
-      goToPage(totalPages, { replace: true, scroll: false });
-    }
-  }, [q.data, q.isFetching, total, totalPages, page, goToPage]);
+    if (q.isError && cursor) goTo(FIRST_PAGE, { replace: true, scroll: false });
+  }, [q.isError, cursor, goTo]);
 
   const isInitialLoad = q.isLoading && !q.data;
   const isPageTransition = q.isFetching && !!q.data;
@@ -227,7 +236,7 @@ export default function JobList() {
                     {totalPages > 1 && (
                       <>
                         {' · Page '}
-                        <span className="font-medium text-main">{Math.min(page, totalPages)}</span>
+                        <span className="font-medium text-main">{page}</span>
                         {' of '}
                         <span className="font-medium text-main">{totalPages}</span>
                       </>
@@ -243,14 +252,8 @@ export default function JobList() {
               )}
             </div>
 
-            {totalPages > 1 && !isInitialLoad && !q.isError && (
-              <ListPagination
-                page={page}
-                pageSize={PAGE_SIZE}
-                total={total}
-                onPageChange={(p) => goToPage(p)}
-                className="mb-4 border-t-0 border-b border-muted pb-4 pt-0"
-              />
+            {!isInitialLoad && !q.isError && pager && (
+              <div className="mb-4 border-b border-muted pb-4">{pager}</div>
             )}
 
             {isInitialLoad && <SkeletonList />}
@@ -303,15 +306,7 @@ export default function JobList() {
                   </ul>
                 )}
 
-                {totalPages > 1 && results.length > 0 && (
-                  <ListPagination
-                    page={page}
-                    pageSize={PAGE_SIZE}
-                    total={total}
-                    onPageChange={(p) => goToPage(p)}
-                    className="mt-4"
-                  />
-                )}
+                {results.length > 0 && pager && <div className="mt-4">{pager}</div>}
               </>
             )}
           </div>
@@ -405,5 +400,44 @@ function SkeletonList() {
         </li>
       ))}
     </ul>
+  );
+}
+
+function CursorPager({
+  page,
+  totalPages,
+  onPrev,
+  onNext,
+  busy,
+}: {
+  page: number;
+  totalPages: number;
+  onPrev?: () => void;
+  onNext?: () => void;
+  busy: boolean;
+}) {
+  return (
+    <nav aria-label="Pagination" className="flex items-center justify-between gap-3">
+      <button
+        type="button"
+        onClick={onPrev}
+        disabled={!onPrev || busy}
+        className="btn-secondary min-h-[44px] px-4 disabled:opacity-50"
+      >
+        ← Previous
+      </button>
+      <span className="text-sm text-secondary" aria-current="page">
+        Page {page}
+        {totalPages > 1 ? ` of ${totalPages}` : ''}
+      </span>
+      <button
+        type="button"
+        onClick={onNext}
+        disabled={!onNext || busy}
+        className="btn-secondary min-h-[44px] px-4 disabled:opacity-50"
+      >
+        Next →
+      </button>
+    </nav>
   );
 }

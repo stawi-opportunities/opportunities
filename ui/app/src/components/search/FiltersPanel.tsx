@@ -49,35 +49,35 @@ export function FiltersPanel({
             entries={facets.category}
             selected={params.category}
             labeller={categoryLabel}
-            onSelect={(v) => setParams({ ...params, category: v, offset: 0 })}
+            onSelect={(v) => setParams({ ...params, category: v })}
           />
           <FacetBlock
             label={t('search.remote')}
             entries={facets.remote_type}
             selected={params.remote_type}
             labeller={(k) => REMOTE_FACET_LABELS[k] ?? remoteTypeLabel(k)}
-            onSelect={(v) => setParams({ ...params, remote_type: v, offset: 0 })}
+            onSelect={(v) => setParams({ ...params, remote_type: v })}
           />
           <FacetBlock
             label={t('search.employmentType')}
             entries={facets.employment_type}
             selected={params.employment_type}
             labeller={employmentTypeLabel}
-            onSelect={(v) => setParams({ ...params, employment_type: v, offset: 0 })}
+            onSelect={(v) => setParams({ ...params, employment_type: v })}
           />
           <FacetBlock
             label={t('search.seniority')}
             entries={facets.seniority}
             selected={params.seniority}
             labeller={seniorityLabel}
-            onSelect={(v) => setParams({ ...params, seniority: v, offset: 0 })}
+            onSelect={(v) => setParams({ ...params, seniority: v })}
           />
           <FacetBlock
             label={t('search.country')}
             entries={facets.country}
             selected={params.country}
             labeller={(k) => (k ? countryLabel(k) : k)}
-            onSelect={(v) => setParams({ ...params, country: v, offset: 0 })}
+            onSelect={(v) => setParams({ ...params, country: v })}
           />
         </>
       )}

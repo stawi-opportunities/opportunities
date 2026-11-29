@@ -70,7 +70,7 @@ test('the first list page uses the request preloaded in <head> (one request, no 
   await expect(page.getByTestId('job-row-title').first()).toBeVisible();
   await page.waitForLoadState('networkidle');
   expect(calls.filter((c) => c.startsWith('/opportunities/api/search?'))).toEqual([
-    '/opportunities/api/search?kind=job&sort=recent&limit=25&offset=0',
+    '/opportunities/api/search?kind=job&sort=recent&limit=25',
   ]);
   expect(warnings).toEqual([]);
 });

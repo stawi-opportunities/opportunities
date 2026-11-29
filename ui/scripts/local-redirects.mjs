@@ -30,7 +30,7 @@ const RULES = [
   { from: /^\/categories\/$/, to: '/categories/', status: 200 },
   // Curated category pages (content/categories/*.md) keep their own page.
   {
-    from: /^\/categories\/(?!(customer-support|data|design|devops|management|marketing|other|product|programming|sales)\/$).+/,
+    from: /^\/categories\/(?!(customer-support|data|design|devops|education|healthcare|management|marketing|other|product|programming|sales)\/$).+/,
     to: '/category/',
     status: 200,
   },
