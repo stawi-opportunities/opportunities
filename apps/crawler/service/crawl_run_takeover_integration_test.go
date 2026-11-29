@@ -31,6 +31,8 @@ import (
 type resumeRecorder struct {
 	mu      sync.Mutex
 	resumed []connectors.CheckpointState
+	// hold, when set, blocks the first resumed slice until it is closed.
+	hold chan struct{}
 }
 
 func (c *resumeRecorder) Type() domain.SourceType { return domain.SourceSchemaOrg }
@@ -40,7 +42,11 @@ func (c *resumeRecorder) Crawl(context.Context, domain.Source) connectors.CrawlI
 func (c *resumeRecorder) CrawlResume(_ context.Context, _ domain.Source, cp *connectors.CheckpointState) connectors.CrawlIterator {
 	c.mu.Lock()
 	c.resumed = append(c.resumed, *cp)
+	first := len(c.resumed) == 1
 	c.mu.Unlock()
+	if first && c.hold != nil {
+		<-c.hold
+	}
 	return &exhaustibleIterator{pagedIterator{pages: 1}}
 }
 
@@ -129,9 +135,68 @@ func TestCrawlRun_OwnerKilledMidRun_AnotherPodResumesExactlyOnce(t *testing.T) {
 	got, err := runs.GetByID(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.CrawlRunCompleted, got.Status, "the resumed run completes")
-	require.Equal(t, 1, got.Attempt, "the lost owner counted once toward the stuck backstop")
+	require.Zero(t, got.Attempt, "the resumed slice made progress, which resets the stuck count")
 
 	// The killed pod comes back and tries to persist its stale progress.
 	require.ErrorIs(t, runs.Progress(ctx, run.ID, "crawler-pod-a", json.RawMessage(`{"page":5}`), 5, "", leaseTTLSec*time.Second),
 		repository.ErrRunLeaseLost)
+}
+
+// The same continuation delivered twice to one pod (a redelivery while the
+// first slice still runs): the per-slice lease token makes the second
+// delivery lose the claim instead of sharing the pod's identity.
+func TestCrawlRun_DuplicateDeliveryToOnePod_ResumesOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainerNoMigrate(t, ctx)}), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, g.AutoMigrate(&domain.CrawlRun{}))
+	require.NoError(t, g.Exec(`CREATE UNIQUE INDEX idx_crawl_runs_active ON crawl_runs (source_id) WHERE status IN ('running','paused')`).Error)
+	runs := repository.NewCrawlRunRepository(func(context.Context, bool) *gorm.DB { return g })
+
+	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-dup-test"), frametests.WithNoopDriver())
+	defer svc.Stop(ctx)
+
+	src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+	src.ID = "src-1"
+	run, _, err := runs.StartRun(ctx, src.ID, time.Now().UTC(), "crawler-pod-a:slice-1", 5*time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, runs.Progress(ctx, run.ID, "crawler-pod-a:slice-1", json.RawMessage(`{"page":2}`), 2, "", 5*time.Minute))
+	require.NoError(t, runs.Yield(ctx, run.ID, "crawler-pod-a:slice-1", false, json.RawMessage(`{"page":2}`), 2, "", 5*time.Minute, 0, 0, 0))
+
+	conn := &resumeRecorder{hold: make(chan struct{})}
+	reg := connectors.NewRegistry()
+	reg.Register(conn)
+	h := NewCrawlRequestHandler(CrawlRequestDeps{
+		Svc:      svc,
+		Sources:  &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+		Registry: reg,
+		RunRepo:  runs,
+		Owner:    "crawler-pod-b",
+	})
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+		RequestID: "cont-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(), RunID: run.ID,
+	}))
+	require.NoError(t, err)
+	deliver := func() error {
+		raw := json.RawMessage(append([]byte(nil), body...))
+		return h.Execute(ctx, &raw)
+	}
+	// The first delivery claims the run and is still running its slice...
+	first := make(chan error, 1)
+	go func() { first <- deliver() }()
+	require.Eventually(t, func() bool {
+		conn.mu.Lock()
+		defer conn.mu.Unlock()
+		return len(conn.resumed) == 1
+	}, 10*time.Second, 10*time.Millisecond)
+	// ...when the redelivery reaches another goroutine of the same pod.
+	require.NoError(t, deliver())
+	close(conn.hold)
+	require.NoError(t, <-first)
+
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+	require.Len(t, conn.resumed, 1, "one pod, two deliveries: the run is resumed once")
 }
