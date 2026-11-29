@@ -55,6 +55,10 @@ func TestRobotsRules(t *testing.T) {
 		{"sitemap allowed", myJobMagRobots, "/sitemap-sub-jobs.xml", true},
 		{"job page allowed without query", myJobMagRobots, "/job/accountant-i-km-4", true},
 		{"group for other agents does not apply", careers24Robots, "/jobs/adverts/123", true},
+		{"star groups are merged", "User-agent: *\nDisallow: /a\n\nUser-agent: other\nDisallow: /\n\nUser-agent: *\nDisallow: /b\n", "/b/1", false},
+		{"first star group still applies after merge", "User-agent: *\nDisallow: /a\n\nUser-agent: *\nDisallow: /b\n", "/a/1", false},
+		{"empty agent names no agent", "User-agent:\nDisallow: /\n\nUser-agent: *\nDisallow: /private\n", "/jobs", true},
+		{"own token beats star", "User-agent: *\nDisallow: /\n\nUser-agent: opportunities-bot\nAllow: /\n", "/jobs", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

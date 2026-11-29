@@ -187,6 +187,14 @@ func jsonPathList(path string, root any) []string {
 	if err != nil {
 		return nil
 	}
+	// A list field whose path resolves to one string (JSON-LD "industry":
+	// "Health", a single keyword) is a one-item list, not an absent field.
+	if s, ok := v.(string); ok {
+		if s = strings.TrimSpace(s); s != "" {
+			return []string{s}
+		}
+		return nil
+	}
 	arr, ok := v.([]any)
 	if !ok {
 		return nil

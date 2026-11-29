@@ -25,7 +25,7 @@
     "location_text": { "from": ["record"], "json_path": "$.fields.city[0].name" },
     "posted_at": { "from": ["record"], "json_path": "$.fields.date.created", "transform": ["parse_date"] },
     "deadline": { "from": ["record"], "json_path": "$.fields.date.closing", "transform": ["parse_date"] },
-    "categories": { "from": ["record"], "json_path": "$.fields.career_categories[0].name" },
+    "categories": { "from": ["record"], "json_path": "$.fields.career_categories[*].name" },
     "attributes": {
       "external_id": { "from": ["record"], "json_path": "$.id" },
       "employment_type": { "from": ["record"], "json_path": "$.fields.type[0].name" }

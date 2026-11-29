@@ -39,10 +39,7 @@
         "record"
       ],
       "json_path": "$.content",
-      "required": true,
-      "transform": [
-        "html_to_text"
-      ]
+      "required": true
     },
     "issuing_entity": {
       "from": [

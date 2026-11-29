@@ -212,25 +212,30 @@ func parseRobots(body, userAgent string) robotRules {
 		}
 	}
 
+	// The most specific agent token in the UA selects its groups; with none,
+	// the '*' groups apply. Every group naming the chosen token is merged
+	// (RFC 9309 section 2.2.1). An empty User-agent value names no agent.
 	uaLower := strings.ToLower(userAgent)
-	var best *group
-	bestLen := -1
+	chosen := ""
 	for i := range groups {
 		for _, a := range groups[i].agents {
-			if a == "*" {
-				if best == nil {
-					best = &groups[i]
-				}
-				continue
-			}
-			if strings.Contains(uaLower, a) && len(a) > bestLen {
-				best = &groups[i]
-				bestLen = len(a)
+			if a != "" && a != "*" && strings.Contains(uaLower, a) && len(a) > len(chosen) {
+				chosen = a
 			}
 		}
 	}
-	if best == nil {
-		return robotRules{}
+	if chosen == "" {
+		chosen = "*"
 	}
-	return best.rules
+	var merged robotRules
+	for i := range groups {
+		for _, a := range groups[i].agents {
+			if a == chosen {
+				merged.disallow = append(merged.disallow, groups[i].rules.disallow...)
+				merged.allow = append(merged.allow, groups[i].rules.allow...)
+				break
+			}
+		}
+	}
+	return merged
 }
