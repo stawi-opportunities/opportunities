@@ -9,15 +9,19 @@ import (
 // persisted (in a crawl_runs cursor) and restored across process restarts. The
 // PageState fields stay unexported — this DTO is the only serialization contract.
 type stateDTO struct {
-	URL    string `json:"url,omitempty"`
-	Page   int    `json:"page,omitempty"`
-	Cursor string `json:"cursor,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Page      int    `json:"page,omitempty"`
+	Cursor    string `json:"cursor,omitempty"`
+	Truncated string `json:"truncated,omitempty"`
+	FP        string `json:"fp,omitempty"`
+	Detail    int    `json:"detail,omitempty"`
+	DetailFP  string `json:"detail_fp,omitempty"`
 }
 
 // MarshalState serializes a PageState to opaque JSON for durable resume. The
 // crawl handler stores the result in crawl_runs.cursor after each slice.
 func MarshalState(st PageState) (json.RawMessage, error) {
-	b, err := json.Marshal(stateDTO{URL: st.url, Page: st.page, Cursor: st.cursor})
+	b, err := json.Marshal(stateDTO{URL: st.url, Page: st.page, Cursor: st.cursor, Truncated: st.truncated, FP: st.fp, Detail: st.detail, DetailFP: st.detailFP})
 	if err != nil {
 		return nil, fmt.Errorf("marshal page state: %w", err)
 	}
@@ -34,7 +38,7 @@ func UnmarshalState(data json.RawMessage) (PageState, error) {
 	if err := json.Unmarshal(data, &d); err != nil {
 		return PageState{}, fmt.Errorf("unmarshal page state: %w", err)
 	}
-	return PageState{url: d.URL, page: d.Page, cursor: d.Cursor}, nil
+	return PageState{url: d.URL, page: d.Page, cursor: d.Cursor, truncated: d.Truncated, fp: d.FP, detail: d.Detail, detailFP: d.DetailFP}, nil
 }
 
 // StateProgress exposes the observable position of a PageState — the page index

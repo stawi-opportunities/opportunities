@@ -26,6 +26,9 @@ type Store struct {
 	// unpeeled is what an unpeeled listing publishes (WithUnpeeledMode);
 	// empty means UnpeeledHold.
 	unpeeled UnpeeledMode
+	// reconcile is the source-reconciliation policy (WithReconcilePolicy);
+	// nil uses DefaultReconcilePolicy (dry-run).
+	reconcile *ReconcilePolicy
 }
 
 // WithUnpeeledMode sets what the public description shows for a listing
@@ -207,7 +210,8 @@ func (s *Store) DeactivateSource(ctx context.Context, sourceID, reason string) e
 			return err
 		}
 		return tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
-			WHERE EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=? )
+			WHERE o.hidden = false
+			AND EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=? )
 			AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`, reason, sourceID).Error
 	})
 }
@@ -401,17 +405,38 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 }
 
 // ReconcileSource marks listings not observed in a completed full crawl as
-// inactive, then hides canonicals with no remaining active source.
-func (s *Store) ReconcileSource(ctx context.Context, sourceID string, crawlStartedAt time.Time) error {
-	return s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(`UPDATE opportunity_sources SET active=false, inactive_after=?
-			WHERE source_id=? AND last_seen_at < ?`, crawlStartedAt, sourceID, crawlStartedAt).Error; err != nil {
-			return err
-		}
-		return tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason='not observed in latest full crawl', updated_at=now()
-			WHERE EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=?)
-			AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`, sourceID).Error
+// inactive, then hides canonicals with no remaining active source. It writes
+// the product database, so only the dual-DB worker calls it (through the
+// reconcile_source catalog command); the crawler records the request with
+// RequestSourceReconcile.
+//
+// Lineage last seen before staleBefore (the crawl start minus the grace
+// period) is deactivated with inactive_after = crawlStartedAt, so a later
+// observation re-activates it. Listings already hidden for another reason
+// (moderation) keep that reason.
+func (s *Store) ReconcileSource(ctx context.Context, sourceID string, crawlStartedAt, staleBefore time.Time) error {
+	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return reconcileWrites(tx, sourceID, crawlStartedAt, staleBefore)
 	})
+	if err != nil {
+		return fmt.Errorf("reconcile source %s: %w", sourceID, err)
+	}
+	return nil
+}
+
+func reconcileWrites(tx *gorm.DB, sourceID string, crawlStartedAt, staleBefore time.Time) error {
+	if err := tx.Exec(`UPDATE opportunity_sources SET active=false, inactive_after=?
+		WHERE source_id=? AND active AND last_seen_at < ?`, crawlStartedAt, sourceID, staleBefore).Error; err != nil {
+		return fmt.Errorf("deactivate unseen lineage: %w", err)
+	}
+	if err := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
+		WHERE o.hidden = false
+		AND EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=?)
+		AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`,
+		reconcileHiddenReason, sourceID).Error; err != nil {
+		return fmt.Errorf("hide unobserved listings: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) Retry(ctx context.Context, item Item, cause error, maxAttempts int) error {

@@ -1,11 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/pitabwire/frame/v2"
@@ -57,13 +59,24 @@ type CrawlRunStore interface {
 	Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error
 }
 
+// SourceReconciler requests the post-crawl reconciliation of a source's
+// listings (satisfied by *jobqueue.Store).
+type SourceReconciler interface {
+	RequestSourceReconcile(ctx context.Context, req jobqueue.ReconcileRequest) error
+}
+
 // CrawlRequestDeps bundles the handler's collaborators so construction
 // stays one-shot and tests can inject fakes without ceremony.
 type CrawlRequestDeps struct {
 	Svc *frame.Service
 	// IngestQueue is the required durable PostgreSQL processing boundary.
 	IngestQueue *jobqueue.Store
-	Sources     SourceGetter
+	// Reconciler records, on the crawl database, that a source finished a
+	// full crawl; the dual-DB worker then deactivates the listings that crawl
+	// did not observe on the product database (the crawler holds no product
+	// tables). Nil skips reconciliation.
+	Reconciler SourceReconciler
+	Sources    SourceGetter
 	// StatusSetter (optional) pauses a source the handler can't crawl — no
 	// connector and no recipe (e.g. an individual ATS board whose connector was
 	// migrated to an aggregate recipe). nil disables auto-pause.
@@ -139,6 +152,10 @@ type CrawlRequestDeps struct {
 	// crawling via their registered connector even if they have a recipe — the
 	// rollout kill-switch (RECIPE_ENABLED).
 	RecipeEnabled bool
+
+	// HostLimiter spaces recipe-crawl requests per host, shared by every
+	// source in the process (politeness). Nil: only recipe delay_ms applies.
+	HostLimiter *recipe.HostLimiter
 }
 
 // useRecipePath reports whether a crawl should use the deterministic recipe
@@ -189,6 +206,42 @@ func NewCrawlRequestHandler(deps CrawlRequestDeps) *CrawlRequestHandler {
 		deps.Owner = "crawler-" + xid.New().String()
 	}
 	return &CrawlRequestHandler{deps: deps}
+}
+
+// requestReconcile asks the worker to deactivate the listings a complete
+// pass did not observe. Skipped for frontier sources (their runs only
+// discover URLs: listings are fetched later and known URLs are not
+// re-fetched) and for a pass that observed nothing (an empty, blocked or
+// challenge-page crawl proves nothing about the board).
+func (h *CrawlRequestHandler) requestReconcile(ctx context.Context, src *domain.Source, run *domain.CrawlRun, found, emitted int) {
+	if h.deps.Reconciler == nil || (src.FrontierEnabled && h.deps.Frontier != nil) {
+		return
+	}
+	log := util.Log(ctx).WithField("source_id", src.ID).WithField("run_id", run.ID)
+	if found <= 0 || emitted <= 0 {
+		log.WithField("jobs_found", found).WithField("jobs_emitted", emitted).
+			Warn("crawl.request: complete pass observed no listings; not reconciling")
+		return
+	}
+	err := h.deps.Reconciler.RequestSourceReconcile(ctx, jobqueue.ReconcileRequest{
+		SourceID: src.ID, RunID: run.ID, CrawlStartedAt: run.StartedAt, JobsFound: found, JobsEmitted: emitted,
+	})
+	if err != nil {
+		log.WithError(err).Warn("crawl.request: source reconciliation request failed")
+	}
+}
+
+// sameCursor reports whether two resume cursors denote the same position
+// (compared as JSON values, so formatting does not matter).
+func sameCursor(a, b json.RawMessage) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return len(a) == len(b)
+	}
+	var va, vb any
+	if json.Unmarshal(a, &va) != nil || json.Unmarshal(b, &vb) != nil {
+		return bytes.Equal(a, b)
+	}
+	return reflect.DeepEqual(va, vb)
 }
 
 // sliceLeaseToken is the run lease owner for one slice: the process owner
@@ -429,9 +482,15 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	if run != nil {
 		resumeCursor, resumePageIdx, resumeLastURL = run.Cursor, run.PageIdx, run.LastURL
 	}
+	sliceMaxDur := time.Duration(h.deps.SliceMaxSeconds) * time.Second
+	if sliceMaxDur <= 0 {
+		sliceMaxDur = 120 * time.Second
+	}
+	sliceDeadline := time.Now().Add(sliceMaxDur)
 	var iter connectors.CrawlIterator
 	if usedRecipe {
-		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher))
+		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher),
+			recipe.WithHostLimiter(h.deps.HostLimiter), recipe.WithDeadline(sliceDeadline))
 		if len(resumeCursor) > 0 {
 			ri, e := recipeconn.NewConnectorIteratorResume(exec, *src, resumeCursor)
 			if e != nil {
@@ -477,11 +536,6 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	if sliceMaxPages <= 0 {
 		sliceMaxPages = 50
 	}
-	sliceMaxDur := time.Duration(h.deps.SliceMaxSeconds) * time.Second
-	if sliceMaxDur <= 0 {
-		sliceMaxDur = 120 * time.Second
-	}
-	sliceDeadline := time.Now().Add(sliceMaxDur)
 
 	// advance records one processed page: persist the run's cursor + renew the
 	// lease (so the watchdog never reclaims a live slice), then report whether
@@ -491,6 +545,9 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	advance := func() bool {
 		if cpi, ok := iter.(connectors.CheckpointableIterator); ok {
 			if cp := cpi.Checkpoint(); cp != nil {
+				// Progress means the cursor moved; re-reading the same
+				// position (a page cut short and repeated) is not.
+				moved := !sameCursor(runCursor, cp.Cursor)
 				runCursor, runPageIdx, runLastURL = cp.Cursor, cp.PageIdx, cp.LastURL
 				if run != nil && h.deps.RunRepo != nil {
 					if err := h.deps.RunRepo.Progress(ctx, run.ID, sliceOwner, cp.Cursor, cp.PageIdx, cp.LastURL, leaseTTL); err != nil {
@@ -499,7 +556,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 							return true
 						}
 						util.Log(ctx).WithError(err).Warn("crawl.request: run progress persist failed")
-					} else {
+					} else if moved {
 						progressed = true
 					}
 				}
@@ -666,12 +723,18 @@ pages:
 			}
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
+			complete, reason := connectors.Completeness(iter)
+			if !complete {
+				// The run reached its end without observing the whole
+				// board (a page cap, a skipped page, tenant or detail, or
+				// a connector that cannot tell).
+				log.WithField("run_id", run.ID).WithField("truncated", reason).
+					Info("crawl.request: run completed without a full pass of the board")
+			}
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
-			} else if h.deps.IngestQueue != nil {
-				if e := h.deps.IngestQueue.ReconcileSource(ctx, src.ID, run.StartedAt); e != nil {
-					log.WithError(e).Warn("crawl.request: source reconciliation failed")
-				}
+			} else if complete {
+				h.requestReconcile(ctx, src, run, run.JobsFound+jobsFound, run.JobsEmitted+jobsEmitted)
 			}
 		}
 	}

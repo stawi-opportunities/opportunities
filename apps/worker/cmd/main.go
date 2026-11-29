@@ -73,6 +73,16 @@ func main() {
 	}
 	store = store.WithIngestLease(cfg.PostgresLease).WithUnpeeledMode(unpeeledMode)
 	util.Log(ctx).WithField("how_to_apply_unpeeled_mode", string(unpeeledMode)).Info("worker: unpeeled listing policy")
+	reconcileMode, rerr := jobqueue.ParseReconcileMode(cfg.ReconcileMode)
+	if rerr != nil {
+		util.Log(ctx).WithError(rerr).Fatal("worker: invalid RECONCILE_MODE")
+	}
+	store = store.WithReconcilePolicy(jobqueue.ReconcilePolicy{
+		Mode: reconcileMode, Grace: cfg.ReconcileGrace,
+		MaxFraction: cfg.ReconcileMaxFraction, MaxRows: cfg.ReconcileMaxRows,
+		MinRows: cfg.ReconcileMinRows, MissedPasses: cfg.ReconcileMissedPasses,
+	})
+	util.Log(ctx).WithField("reconcile_mode", string(reconcileMode)).Info("worker: source reconciliation policy")
 	processor := workersvc.NewPostgresProcessor(store, "",
 		cfg.PostgresBatchSize, cfg.PostgresConcurrency, cfg.PostgresPollInterval,
 		cfg.PostgresLease, cfg.PostgresMaxAttempts,

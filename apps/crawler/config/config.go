@@ -76,6 +76,11 @@ type CrawlerConfig struct {
 	CrawlSliceMaxPages   int `env:"CRAWL_SLICE_MAX_PAGES" envDefault:"50"`
 	CrawlSliceMaxSeconds int `env:"CRAWL_SLICE_MAX_SECONDS" envDefault:"120"`
 
+	// CrawlHostInterval spaces recipe-crawl requests to one host (listing,
+	// detail and sitemap fetches), shared by every source in the process.
+	// A recipe's pagination.delay_ms can only slow a host further.
+	CrawlHostInterval time.Duration `env:"CRAWL_HOST_INTERVAL" envDefault:"1s"`
+
 	// CrawlRunLeaseTTLSec is the per-source run lease. Renewed every page so a
 	// slow page never expires a live slice; a crashed owner's lease lapses
 	// within one TTL and the watchdog reclaims the run. Keep ≥
@@ -259,4 +264,22 @@ type CrawlerConfig struct {
 	// OpportunityKindsDir is the directory holding the opportunity-kinds YAML
 	// registry. Mounted as a ConfigMap in production at this path.
 	OpportunityKindsDir string `env:"OPPORTUNITY_KINDS_DIR" envDefault:"/etc/opportunity-kinds"`
+}
+
+// leaseSliceMarginSec is the slack the run lease keeps over a slice: a slice
+// can overrun its budget by the fetch in flight when the deadline passes.
+const leaseSliceMarginSec = 60
+
+// EffectiveRunLeaseTTLSec is CrawlRunLeaseTTLSec, raised to at least
+// CrawlSliceMaxSeconds plus a margin: a shorter lease lets the watchdog take
+// a run away from a live pod mid-slice. clamped reports the raise.
+func (c CrawlerConfig) EffectiveRunLeaseTTLSec() (sec int, clamped bool) {
+	slice := c.CrawlSliceMaxSeconds
+	if slice <= 0 {
+		slice = 120
+	}
+	if floor := slice + leaseSliceMarginSec; c.CrawlRunLeaseTTLSec < floor {
+		return floor, true
+	}
+	return c.CrawlRunLeaseTTLSec, false
 }
