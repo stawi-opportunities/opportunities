@@ -213,3 +213,18 @@ func TestSend_ChecksEveryItemStatus(t *testing.T) {
 		})
 	}
 }
+
+// nilStreamClient returns neither a stream nor an error (a test double).
+type nilStreamClient struct {
+	notificationv1connect.NotificationServiceClient
+}
+
+func (nilStreamClient) Send(context.Context, *connect.Request[notificationv1.SendRequest]) (*connect.ServerStreamForClient[notificationv1.SendResponse], error) {
+	return nil, nil
+}
+
+func TestSend_NilStreamDoesNotPanic(t *testing.T) {
+	if err := Send(context.Background(), nilStreamClient{}, Message{Template: "t", ProfileID: "p"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+}

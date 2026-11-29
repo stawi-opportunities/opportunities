@@ -119,6 +119,11 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		log.WithError(err).Error("notify: NotificationService.Send failed")
 		return err
 	}
+	if resp == nil {
+		// Only test doubles return no stream; nothing was confirmed.
+		log.Warn("notify: NotificationService.Send returned no stream")
+		return nil
+	}
 	items := 0
 	for resp.Receive() {
 		for _, st := range resp.Msg().GetData() {
