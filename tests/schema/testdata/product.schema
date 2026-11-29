@@ -392,6 +392,7 @@ idx opportunities_geo_scope_idx CREATE INDEX opportunities_geo_scope_idx ON publ
 idx opportunities_kind_country_idx CREATE INDEX opportunities_kind_country_idx ON public.opportunities USING btree (kind, country, last_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text))
 idx opportunities_peel_backlog_idx CREATE INDEX opportunities_peel_backlog_idx ON public.opportunities USING btree (((COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) = 'stale'::text)) DESC, first_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text) AND (COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) <> 'failed'::text) AND ((description_raw IS NOT NULL) OR ((COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) = ''::text) AND ((how_to_apply IS NULL) OR (btrim(how_to_apply) = ''::text)))))
 idx opportunities_pkey CREATE UNIQUE INDEX opportunities_pkey ON public.opportunities USING btree (canonical_id)
+idx opportunities_search_tsv_gin CREATE INDEX opportunities_search_tsv_gin ON public.opportunities USING gin (search_tsv)
 idx opportunities_seniority_idx CREATE INDEX opportunities_seniority_idx ON public.opportunities USING btree (seniority) WHERE ((hidden = false) AND (status = 'active'::text) AND (seniority IS NOT NULL))
 idx opportunity_flags_pkey CREATE UNIQUE INDEX opportunity_flags_pkey ON public.opportunity_flags USING btree (id)
 idx opportunity_identities_pkey CREATE UNIQUE INDEX opportunity_identities_pkey ON public.opportunity_identities USING btree (hard_key)
