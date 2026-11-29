@@ -57,7 +57,7 @@ func (r *SourceRepository) Upsert(ctx context.Context, s *domain.Source) error {
 		existing.Status != domain.SourceDisabled {
 		fields["status"] = s.Status
 	}
-	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", existing.ID).Updates(fields).Error
+	return r.updateColumns(ctx, existing.ID, fields)
 }
 
 // Create inserts a new source row. Unlike Upsert this returns an error on
@@ -70,7 +70,17 @@ func (r *SourceRepository) Create(ctx context.Context, s *domain.Source) error {
 // Update applies a partial update to a source. The map is passed through
 // to GORM's Updates so callers can update arbitrary subsets safely.
 func (r *SourceRepository) Update(ctx context.Context, id string, fields map[string]any) error {
-	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Updates(fields).Error
+	return r.updateColumns(ctx, id, fields)
+}
+
+// updateColumns writes fields to one source row, encoding the jsonb and
+// array columns (see encodeSourceColumns).
+func (r *SourceRepository) updateColumns(ctx context.Context, id string, fields map[string]any) error {
+	encoded, err := encodeSourceColumns(fields)
+	if err != nil {
+		return err
+	}
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Updates(encoded).Error
 }
 
 // HardDelete physically removes a source row. Use sparingly — prefer
@@ -88,7 +98,7 @@ func (r *SourceRepository) SaveVerificationReport(ctx context.Context, id string
 		"last_verified_at":    at,
 		"status":              gorm.Expr("CASE WHEN status = ? THEN status ELSE ? END", domain.SourceDisabled, status),
 	}
-	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Updates(updates).Error
+	return r.updateColumns(ctx, id, updates)
 }
 
 // SetStatus is a narrow helper for lifecycle transitions that touch only

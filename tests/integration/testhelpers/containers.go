@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	framepool "github.com/pitabwire/frame/v3/datastore/pool"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
@@ -100,7 +101,7 @@ func ValkeyContainer(t *testing.T, ctx context.Context) string {
 }
 
 // PostgresContainerNoMigrate boots PostgreSQL 16 + pgvector and returns a
-// connected *sql.DB without applying any migrations. Historical capability
+// *sql.DB served by a Frame pool, without applying any migrations. Historical capability
 // migrations soft-fail their CREATE EXTENSION timescaledb on plain PostgreSQL
 // and the 20260831 removal migrations are a no-op without the extension, so
 // the plain pgvector image replays the full history cleanly; the schema needs
@@ -113,9 +114,15 @@ func ValkeyContainer(t *testing.T, ctx context.Context) string {
 func PostgresContainerNoMigrate(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
 	dsn := PostgresDSN(t, ctx)
-	db, err := sql.Open("pgx", dsn)
+	// Every statement goes through a Frame pool, as in production: pgx simple
+	// protocol and Frame's per-transaction tenancy binding. A plain sql.Open
+	// connection uses typed prepared statements and hides encoding failures
+	// (e.g. a Go map bound for a jsonb column) that only show up in Frame.
+	fp := framepool.NewPool(ctx, framepool.WithConnection(dsn, false))
+	require.NoError(t, fp.AddConnection(ctx, framepool.WithConnection(dsn, false)))
+	db, err := fp.DB(ctx, false).DB()
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() { fp.Close(ctx) })
 
 	require.Eventually(t, func() bool { return db.PingContext(ctx) == nil },
 		60*time.Second, 250*time.Millisecond, "postgres ping")
