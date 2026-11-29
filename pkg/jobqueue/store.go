@@ -325,6 +325,17 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			return err
 		}
 		plan, override := planPeel(s.unpeeledMode(), prior, c.Description, c.HowToApply, contentHash)
+		if prior.Exists {
+			held, herr := destinationHoldsDescription(tx, canonicalID, c.ApplyURL)
+			if herr != nil {
+				return herr
+			}
+			if held {
+				// The destination's text (public, or waiting for its peel)
+				// stays; the board's copy is not re-peeled over it.
+				plan, override = peelPlan{Description: prior.Description, Raw: prior.Raw, Mark: prior.Mark}, true
+			}
+		}
 		description, rowAttrs := c.Description, attrs
 		if override {
 			description = plan.Description
@@ -354,18 +365,19 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 				ELSE COALESCE(NULLIF(EXCLUDED.how_to_apply,''), opportunities.how_to_apply)
 			END,
 			issuing_entity=COALESCE(EXCLUDED.issuing_entity,opportunities.issuing_entity),
-			country=COALESCE(EXCLUDED.country,opportunities.country),
-			region=CASE WHEN `+staleRegionSQL+` THEN NULL ELSE COALESCE(EXCLUDED.region,opportunities.region) END,
-			city=COALESCE(EXCLUDED.city,opportunities.city), remote=EXCLUDED.remote,
-			apply_url=COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url),
+			country=`+keepDestination("location", "country", "COALESCE(EXCLUDED.country,opportunities.country)")+`,
+			region=`+keepDestination("location", "region", "CASE WHEN "+staleRegionSQL+" THEN NULL ELSE COALESCE(EXCLUDED.region,opportunities.region) END")+`,
+			city=`+keepDestination("location", "city", "COALESCE(EXCLUDED.city,opportunities.city)")+`, remote=EXCLUDED.remote,
+			apply_url=`+keepDestination("apply_url", "apply_url", "COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url)")+`,
 			posted_at=COALESCE(EXCLUDED.posted_at,opportunities.posted_at),
-			deadline=CASE WHEN `+staleDeadline+` THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END,
-			currency=COALESCE(EXCLUDED.currency,opportunities.currency),
-			amount_min=GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0)),
-			amount_max=GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0)),
+			deadline=`+keepDestination("deadline", "deadline", "CASE WHEN "+staleDeadline+" THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END")+`,
+			currency=`+keepDestination("salary", "currency", "COALESCE(EXCLUDED.currency,opportunities.currency)")+`,
+			amount_min=`+keepDestination("salary", "amount_min", "GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0))")+`,
+			amount_max=`+keepDestination("salary", "amount_max", "GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0))")+`,
 			employment_type=COALESCE(EXCLUDED.employment_type,opportunities.employment_type),
 			seniority=COALESCE(EXCLUDED.seniority,opportunities.seniority), geo_scope=COALESCE(EXCLUDED.geo_scope,opportunities.geo_scope),
-			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at), status='active',
+			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at),
+			status=CASE WHEN `+destinationClosedSQL+` THEN opportunities.status ELSE 'active' END,
 			attributes=(opportunities.attributes
 				- CASE WHEN `+staleDeadline+` THEN 'deadline' ELSE '' END
 				- CASE WHEN `+staleRegionSQL+` THEN 'region' ELSE '' END) || EXCLUDED.attributes,

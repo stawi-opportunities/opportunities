@@ -11,6 +11,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/destination"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -31,8 +32,9 @@ func SystemScope(ctx context.Context, reason string) context.Context {
 }
 
 // Models is the product schema GORM AutoMigrates before the capability SQL:
-// catalog serving tables plus candidate, matching and billing state. Crawl
-// queue tables stay on the crawl database and are not migrated here.
+// catalog serving tables plus candidate, matching and billing state, and the
+// destination-enrichment queue. Crawl queue tables stay on the crawl database
+// and are not migrated here.
 func Models() []any {
 	models := []any{
 		&domain.CandidateProfile{},
@@ -47,6 +49,7 @@ func Models() []any {
 	models = append(models, applications.Schema()...)
 	models = append(models, savedjobs.Schema()...)
 	models = append(models, billing.Schema()...)
+	models = append(models, destination.Schema()...)
 	return models
 }
 

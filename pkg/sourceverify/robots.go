@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -14,7 +15,8 @@ import (
 // RobotsHTTPChecker fetches /robots.txt over HTTP and answers Allowed
 // against a tiny subset of the robots.txt grammar — enough for the
 // User-agent / Disallow / Allow directives that 99% of job boards
-// expose. Crawl-delay, Sitemap, and other extensions are ignored.
+// expose, with RFC 9309 wildcards. Crawl-delay is parsed (ParseRobots);
+// Sitemap and other extensions are ignored.
 //
 // Designed to be permissive on errors: a missing or malformed robots.txt
 // is treated as "allow all" so an operator-friendly source is not
@@ -78,7 +80,25 @@ func (r *RobotsHTTPChecker) Allowed(ctx context.Context, rawURL, userAgent strin
 type robotRules struct {
 	disallow []string
 	allow    []string
+	// crawlDelay is the group's Crawl-delay, 0 when absent.
+	crawlDelay time.Duration
 }
+
+// RobotRules are the robots.txt rules that apply to one user agent.
+type RobotRules struct{ r robotRules }
+
+// ParseRobots returns the rules of a robots.txt body for userAgent (the
+// most specific matching User-agent group, else "*").
+func ParseRobots(body, userAgent string) RobotRules {
+	return RobotRules{r: parseRobots(body, userAgent)}
+}
+
+// Allowed reports whether the rules let the agent fetch path (a URL path,
+// optionally with its query).
+func (r RobotRules) Allowed(path string) bool { return r.r.allowed(path) }
+
+// CrawlDelay is the group's Crawl-delay directive (0 when absent).
+func (r RobotRules) CrawlDelay() time.Duration { return r.r.crawlDelay }
 
 func (r robotRules) allowed(path string) bool {
 	if path == "" {
@@ -109,13 +129,42 @@ func robotsMatch(pattern, path string) (bool, int) {
 		// Empty Disallow == allow everything.
 		return false, 0
 	}
-	// Simple prefix match. Wildcard support (*) is intentionally omitted
-	// — adding it pulls in path-glob complexity and is rarely needed for
-	// job boards.
-	if strings.HasPrefix(path, pattern) {
+	// RFC 9309: "*" matches any sequence of characters and a trailing "$"
+	// anchors the end of the path. Without either the rule is a prefix.
+	if !strings.ContainsAny(pattern, "*$") {
+		if strings.HasPrefix(path, pattern) {
+			return true, len(pattern)
+		}
+		return false, 0
+	}
+	anchored := strings.HasSuffix(pattern, "$")
+	body := strings.TrimSuffix(pattern, "$")
+	if wildcardMatch(body, path, anchored) {
 		return true, len(pattern)
 	}
 	return false, 0
+}
+
+// wildcardMatch reports whether path starts with pattern (or equals it when
+// anchored), where "*" in pattern matches any run of characters.
+func wildcardMatch(pattern, path string, anchored bool) bool {
+	parts := strings.Split(pattern, "*")
+	if !strings.HasPrefix(path, parts[0]) {
+		return false
+	}
+	pos := len(parts[0])
+	for i := 1; i < len(parts); i++ {
+		part := parts[i]
+		if i == len(parts)-1 && anchored {
+			return len(path)-pos >= len(part) && strings.HasSuffix(path, part)
+		}
+		idx := strings.Index(path[pos:], part)
+		if idx < 0 {
+			return false
+		}
+		pos += idx + len(part)
+	}
+	return !anchored || pos == len(path)
 }
 
 // parseRobots returns the robotRules that apply to userAgent. The
@@ -152,7 +201,7 @@ func parseRobots(body, userAgent string) robotRules {
 
 		switch key {
 		case "user-agent":
-			if current == nil || len(current.rules.disallow) > 0 || len(current.rules.allow) > 0 {
+			if current == nil || len(current.rules.disallow) > 0 || len(current.rules.allow) > 0 || current.rules.crawlDelay > 0 {
 				groups = append(groups, group{})
 				current = &groups[len(groups)-1]
 			}
@@ -167,6 +216,13 @@ func parseRobots(body, userAgent string) robotRules {
 				continue
 			}
 			current.rules.allow = append(current.rules.allow, val)
+		case "crawl-delay":
+			if current == nil {
+				continue
+			}
+			if secs, err := strconv.ParseFloat(val, 64); err == nil && secs > 0 {
+				current.rules.crawlDelay = time.Duration(min(secs, 60) * float64(time.Second))
+			}
 		}
 	}
 

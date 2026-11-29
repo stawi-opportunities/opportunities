@@ -17,6 +17,7 @@ import (
 	"github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
+	"gorm.io/gorm"
 
 	crawlerconfig "github.com/stawi-opportunities/opportunities/apps/crawler/config"
 	"github.com/stawi-opportunities/opportunities/apps/crawler/service"
@@ -25,6 +26,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
+	"github.com/stawi-opportunities/opportunities/pkg/destination"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
@@ -780,6 +782,43 @@ func main() {
 	}
 	adminMux.HandleFunc("POST /admin/how-to-apply/backfill", service.HowToApplyBackfillHandler(howToApplyDeps))
 
+	// Destination enrichment: read each live job listing's employer or ATS
+	// page and prefer its fields (pkg/destination). Writes the product
+	// opportunities table, like the how-to-apply backfill.
+	var destinationDB func(context.Context, bool) *gorm.DB
+	switch productPool := svc.DatastoreManager().GetPool(ctx, productPoolName); {
+	case productPool != nil:
+		destinationDB = productPool.DB
+	case howToApplyErr == nil && howToApplySQL != nil:
+		destinationDB = dbFn // single-database dev setup holding opportunities
+	}
+	var destinationRunner *destination.Runner
+	var destinationStore *destination.Store
+	if destinationDB != nil && cfg.DestinationEnrichInterval > 0 {
+		var llm destination.LLMExtractor
+		if extractor != nil {
+			llm = extractor
+		}
+		policy := destination.DefaultPolicy()
+		policy.Recheck = cfg.DestinationRecheck
+		policy.RewriteApplyURL = cfg.DestinationRewriteApplyURL
+		destinationRunner, destinationStore = service.NewDestinationRunner(service.DestinationEnrichDeps{
+			DB: destinationDB, UserAgent: cfg.UserAgent, HostLimiter: hostLimiter, LLM: llm,
+			HopTimeout: time.Duration(cfg.DestinationHTTPTimeoutSec) * time.Second,
+			MaxHops:    cfg.DestinationMaxHops, MaxShorteners: cfg.DestinationMaxShorteners,
+			HostInterval: cfg.DestinationHostInterval, LLMMaxPerTick: cfg.DestinationLLMMaxPerTick,
+			Policy: policy,
+			Runner: destination.RunnerConfig{
+				Interval: cfg.DestinationEnrichInterval, Batch: cfg.DestinationEnrichBatch,
+				Concurrency: cfg.DestinationEnrichConcurrency, SeedPerTick: cfg.DestinationBackfillPerTick,
+				RequeuePerTick: cfg.DestinationRequeuePerTick,
+			},
+		})
+	} else if cfg.DestinationEnrichInterval > 0 {
+		log.Warn("destination enrichment disabled: no database holds the opportunities table (set PRODUCT_DATABASE_URL)")
+	}
+	adminMux.HandleFunc("GET /admin/destination/stats", service.DestinationStatsHandler(destinationStore))
+
 	// Admin: authoritative PostgreSQL ingestion pressure.
 	adminMux.HandleFunc("GET /admin/crawl/status", func(w http.ResponseWriter, r *http.Request) {
 		stats, err := ingestQueue.Stats(r.Context())
@@ -826,12 +865,16 @@ func main() {
 			return service.RunHowToApplyBackfillLoop(bgCtx, howToApplyDeps, howToApplyInterval)
 		}})
 	}
+	if destinationRunner != nil {
+		loops = append(loops, background.Loop{Name: "destination-enrich", Run: destinationRunner.Run})
+	}
 	log.WithField("background_loops", background.Names(loops...)).
 		WithField("internal_overdue_interval", overdueInterval.String()).
 		WithField("retention_interval", retentionInterval.String()).
 		WithField("how_to_apply_backfill_interval", howToApplyInterval.String()).
 		WithField("how_to_apply_backfill_limit", cfg.HowToApplyBackfillLimit).
 		WithField("how_to_apply_backfill_concurrency", cfg.HowToApplyBackfillConcurrency).
+		WithField("destination_enrich_interval", cfg.DestinationEnrichInterval.String()).
 		Info("crawler: background loops")
 	initOpts := []frame.Option{frame.WithHTTPHandler(adminHandler), background.Option(loops...)}
 

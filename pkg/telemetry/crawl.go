@@ -70,7 +70,10 @@ func InitCrawl() error {
 	HowToApplyUnavail, err = meter.Int64Counter("howtoapply.peel.unavailable",
 		metric.WithDescription("How-to-apply peels that failed because inference was unavailable, by reason (transport/rate_or_5xx/auth_or_config/cancelled)"),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	return InitDestination()
 }
 
 // RecordHowToApplyUnavailable counts one peel that failed because inference
