@@ -33,9 +33,10 @@ type Config struct {
 
 	// Source reconciliation (reconcile_source catalog commands): after a
 	// complete crawl pass, deactivate listings the crawl did not observe.
-	// ReconcileMode: dry_run (default: log and record the would-deactivate
-	// counts, change nothing) | enforce | off.
-	ReconcileMode string `env:"RECONCILE_MODE" envDefault:"dry_run"`
+	// ReconcileMode: enforce (default: deactivate, within the blast-radius
+	// breaker below) | dry_run (log and record the would-deactivate counts,
+	// change nothing) | off.
+	ReconcileMode string `env:"RECONCILE_MODE" envDefault:"enforce"`
 	// ReconcileGrace: a listing must be unseen since the crawl start minus
 	// this before it is deactivated (one missed crawl never hides it).
 	ReconcileGrace time.Duration `env:"RECONCILE_GRACE" envDefault:"48h"`
@@ -50,6 +51,22 @@ type Config struct {
 	// ReconcileMissedPasses: a listing is deactivated only after this many
 	// consecutive complete passes of its source missed it.
 	ReconcileMissedPasses int `env:"RECONCILE_MISSED_PASSES" envDefault:"2"`
+
+	// Retention expiry: the takedown for listings no reconcile covers (most
+	// boards never give a pass vouched for as complete). Every interval the
+	// worker hides listings unseen for RETENTION_EXPIRE_MIN_AGE and missed
+	// by the source's last RETENTION_EXPIRE_MISSED_RUNS completed crawls
+	// that observed listings, or unseen for RETENTION_EXPIRE_MAX_AGE (0
+	// disables that rule). Mode: enforce (default) | dry_run | off. The
+	// breaker parks a source's sweep like the reconcile breaker.
+	RetentionExpireMode        string        `env:"RETENTION_EXPIRE_MODE" envDefault:"enforce"`
+	RetentionExpireInterval    time.Duration `env:"RETENTION_EXPIRE_INTERVAL" envDefault:"1h"`
+	RetentionExpireMinAge      time.Duration `env:"RETENTION_EXPIRE_MIN_AGE" envDefault:"168h"`
+	RetentionExpireMissedRuns  int           `env:"RETENTION_EXPIRE_MISSED_RUNS" envDefault:"2"`
+	RetentionExpireMaxAge      time.Duration `env:"RETENTION_EXPIRE_MAX_AGE" envDefault:"720h"`
+	RetentionExpireMaxFraction float64       `env:"RETENTION_EXPIRE_MAX_FRACTION" envDefault:"0.3"`
+	RetentionExpireMaxRows     int           `env:"RETENTION_EXPIRE_MAX_ROWS" envDefault:"500"`
+	RetentionExpireMinRows     int           `env:"RETENTION_EXPIRE_MIN_ROWS" envDefault:"5"`
 
 	// Embeddings — optional. Dimensions must match opportunities.embedding
 	// vector(1024). Live path: Complete → Frame Queue (WorkerEmbedQueueURL)

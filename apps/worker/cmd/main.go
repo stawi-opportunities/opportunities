@@ -96,7 +96,8 @@ func main() {
 	// by the crawler, which cannot reach the product DB; the worker applies
 	// them.
 	commands := workersvc.NewCatalogCommandRunner(store, 0)
-	loops := workersvc.BackgroundLoops(processor, commands)
+	expiry := catalogExpiry(ctx, cfg, store)
+	loops := workersvc.BackgroundLoops(processor, commands, expiry)
 	initOpts := []frame.Option{background.Option(loops...)}
 
 	// Optional durable embed + fan-out via Pub/Sub. Never register a GCP
@@ -198,6 +199,26 @@ func gcpCredentialsOK() bool {
 	}
 	// Explicit opt-in for environments that inject ADC another way.
 	return os.Getenv("GOOGLE_CLOUD_ALLOW_DEFAULT_ADC") == "true"
+}
+
+// catalogExpiry builds the retention expiry sweep from the RETENTION_EXPIRE_*
+// settings, or returns nil when RETENTION_EXPIRE_MODE is off.
+func catalogExpiry(ctx context.Context, cfg workercfg.Config, store *jobqueue.Store) *workersvc.CatalogExpiry {
+	mode, err := jobqueue.ParseReconcileMode(cfg.RetentionExpireMode)
+	if err != nil {
+		util.Log(ctx).WithError(err).Fatal("worker: invalid RETENTION_EXPIRE_MODE")
+	}
+	util.Log(ctx).WithField("retention_expire_mode", string(mode)).
+		WithField("min_age", cfg.RetentionExpireMinAge.String()).WithField("max_age", cfg.RetentionExpireMaxAge.String()).
+		Info("worker: catalog retention expiry policy")
+	if mode == jobqueue.ReconcileOff {
+		return nil
+	}
+	return workersvc.NewCatalogExpiry(store, jobqueue.ExpiryPolicy{
+		Mode: mode, MinAge: cfg.RetentionExpireMinAge, MissedRuns: cfg.RetentionExpireMissedRuns,
+		MaxAge: cfg.RetentionExpireMaxAge, MaxFraction: cfg.RetentionExpireMaxFraction,
+		MaxRows: cfg.RetentionExpireMaxRows, MinRows: cfg.RetentionExpireMinRows,
+	}, cfg.RetentionExpireInterval)
 }
 
 // productPoolName is the Frame datastore pool for PRODUCT_DATABASE_URL.

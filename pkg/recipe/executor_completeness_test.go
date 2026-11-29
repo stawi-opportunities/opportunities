@@ -145,14 +145,18 @@ func TestCompleteness_EmptyFirstPageIsComplete(t *testing.T) {
 	assert.Empty(t, e.Truncation(), "an empty board (it observes nothing, so it never reconciles)")
 }
 
-func TestCompleteness_SingleResponseAPIIsComplete(t *testing.T) {
+// A single unpaginated API response is a window of the newest postings on
+// feed-style boards (Jobicy answers count=50 of thousands), so it is not a
+// complete pass: reconciling it hid live listings that merely aged out of
+// the window.
+func TestCompleteness_SingleResponseAPIIsNotComplete(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"jobs":[%s]}`, apiJob(1))
 	}))
 	t.Cleanup(srv.Close)
 	_, e, err := runAPI(t, srv, Pagination{Mode: "none"})
 	require.NoError(t, err)
-	assert.Empty(t, e.Truncation())
+	assert.Equal(t, TruncatedUnpaginated, e.Truncation())
 }
 
 const ldDetail = `<html><head><script type="application/ld+json">{"title":"T","description":"A description long enough to clear the fifty character minimum requirement.","hiringOrganization":{"name":"ACME"},"url":"https://x.io/apply","jobLocation":{"address":{"addressCountry":"KE"}}}</script></head><body></body></html>`

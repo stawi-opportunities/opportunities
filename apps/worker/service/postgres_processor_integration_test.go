@@ -197,7 +197,7 @@ func TestBackgroundLoops_FrameRunsIngestDrainAndCatalogCommands(t *testing.T) {
 	t.Cleanup(func() { svc.Stop(runCtx) })
 	proc := NewPostgresProcessor(store, "w", 10, 2, 50*time.Millisecond, time.Minute, 3).WithService(svc)
 	commands := NewCatalogCommandRunner(store, 50*time.Millisecond)
-	loops := BackgroundLoops(proc, commands)
+	loops := BackgroundLoops(proc, commands, nil)
 	require.Equal(t, []string{"ingest-drain", "catalog-commands"}, background.Names(loops...))
 	svc.Init(runCtx, background.Option(loops...))
 	go func() { _ = svc.Run(runCtx, "") }()

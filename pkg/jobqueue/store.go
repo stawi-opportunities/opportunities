@@ -28,7 +28,7 @@ type Store struct {
 	// empty means UnpeeledHold.
 	unpeeled UnpeeledMode
 	// reconcile is the source-reconciliation policy (WithReconcilePolicy);
-	// nil uses DefaultReconcilePolicy (dry-run).
+	// nil uses DefaultReconcilePolicy (enforce).
 	reconcile *ReconcilePolicy
 }
 
@@ -482,18 +482,28 @@ func (s *Store) ReconcileSource(ctx context.Context, sourceID string, crawlStart
 }
 
 func reconcileWrites(tx *gorm.DB, sourceID string, crawlStartedAt, staleBefore time.Time) error {
+	_, err := deactivateStaleLineage(tx, sourceID, crawlStartedAt, staleBefore, reconcileHiddenReason)
+	return err
+}
+
+// deactivateStaleLineage deactivates the source's lineage last seen before
+// staleBefore (inactive_after = inactiveAfter, so a later observation
+// re-activates it) and hides, with reason, the visible listings of the
+// source left with no active lineage. It returns how many it hid.
+func deactivateStaleLineage(tx *gorm.DB, sourceID string, inactiveAfter, staleBefore time.Time, reason string) (int64, error) {
 	if err := tx.Exec(`UPDATE opportunity_sources SET active=false, inactive_after=?
-		WHERE source_id=? AND active AND last_seen_at < ?`, crawlStartedAt, sourceID, staleBefore).Error; err != nil {
-		return fmt.Errorf("deactivate unseen lineage: %w", err)
+		WHERE source_id=? AND active AND last_seen_at < ?`, inactiveAfter, sourceID, staleBefore).Error; err != nil {
+		return 0, fmt.Errorf("deactivate unseen lineage: %w", err)
 	}
-	if err := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
+	res := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
 		WHERE o.hidden = false
 		AND EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=?)
 		AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`,
-		reconcileHiddenReason, sourceID).Error; err != nil {
-		return fmt.Errorf("hide unobserved listings: %w", err)
+		reason, sourceID)
+	if res.Error != nil {
+		return 0, fmt.Errorf("hide unobserved listings: %w", res.Error)
 	}
-	return nil
+	return res.RowsAffected, nil
 }
 
 func (s *Store) Retry(ctx context.Context, item Item, cause error, maxAttempts int) error {

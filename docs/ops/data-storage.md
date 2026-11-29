@@ -93,7 +93,7 @@ How data is stored, why each shape exists, and whether it is fit for production.
 **Identity:** `BuildHardKey(company, title, location, postingID)` with postingID preferring board external_id + apply-URL identity.
 
 **Verdict:** Correct “current state + lineage” model.  
-**Growth:** No hard delete of hidden jobs — intentional soft retention; rely on hide + periodic expire admin. At multi-million rows, plan archival of long-hidden opportunities.
+**Growth:** No hard delete of hidden jobs — intentional soft retention; listings are hidden by reconciliation and the worker's hourly retention expiry sweep (`docs/ops/crawl-pipeline.md`, "Taking closed listings down"). At multi-million rows, plan archival of long-hidden opportunities.
 
 ---
 

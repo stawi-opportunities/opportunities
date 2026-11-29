@@ -241,7 +241,7 @@ var ErrNothingObserved = errors.New("jobqueue: crawl observed no listings; not r
 // completed a full pass of the source's board, so listings it did not
 // observe may be deactivated. The crawler holds only the crawl database; the
 // dual-DB worker applies the command on the product database, under the
-// ReconcilePolicy (dry-run by default).
+// ReconcilePolicy (enforced by default, within the blast-radius breaker).
 func (s *Store) RequestSourceReconcile(ctx context.Context, r ReconcileRequest) error {
 	if s == nil || s.db == nil {
 		return errors.New("jobqueue: database is not configured")
@@ -404,18 +404,10 @@ func (s *Store) reconcileThreshold(ctx context.Context, cmd CatalogCommand, p Re
 func (s *Store) reconcileTx(ctx context.Context, sourceID string, crawlStartedAt, staleBefore time.Time,
 	apply func(active, wouldHide int64) bool) (active, wouldHide int64, applied bool, err error) {
 	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var row struct{ Active, WouldHide int64 }
-		if err := tx.Raw(`SELECT
-			(SELECT count(DISTINCT canonical_id) FROM opportunity_sources WHERE source_id = ? AND active) AS active,
-			(SELECT count(DISTINCT os.canonical_id) FROM opportunity_sources os
-			  WHERE os.source_id = ? AND os.active AND os.last_seen_at < ?
-			    AND NOT EXISTS (SELECT 1 FROM opportunity_sources keep
-			      WHERE keep.canonical_id = os.canonical_id AND keep.active
-			        AND (keep.source_id <> ? OR keep.last_seen_at >= ?))) AS would_hide`,
-			sourceID, sourceID, staleBefore, sourceID, staleBefore).Scan(&row).Error; err != nil {
+		var err error
+		if active, wouldHide, err = measureStaleLineage(tx, sourceID, staleBefore); err != nil {
 			return fmt.Errorf("measure reconcile impact: %w", err)
 		}
-		active, wouldHide = row.Active, row.WouldHide
 		if !apply(active, wouldHide) {
 			return nil
 		}

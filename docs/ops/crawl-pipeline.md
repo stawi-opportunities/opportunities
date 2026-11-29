@@ -98,9 +98,15 @@ Rows are claimed with a 15-minute lease, renewed every 5 minutes while the peel 
 
 **Rollout order.** Deploy and run the matching setup Job first. Its AutoMigrate adds `description_raw` and the backlog index from the opportunities model. Then deploy the crawler, which runs the backfill. Deploy the worker, which starts holding listings, last. If the worker has to go first, pause the backfill (the Trustage schedule and `HOW_TO_APPLY_BACKFILL_INTERVAL=0`) until the crawler is updated. An older backfill does not know `description_raw`. The placeholder is too short for it to select, and the new code treats any row that still has raw text as unpeeled.
 
-## Full-crawl reconciliation
+## Taking closed listings down
 
-After the iterator exhausts, lineage not seen since the run started becomes inactive. An opportunity is hidden only when it has no active source.
+Two worker paths hide a listing whose source stopped showing it. Both deactivate the source's lineage, so a later observation brings the listing back, and an opportunity is hidden only when it has no active source left. A listing hidden for another reason (moderation) keeps that reason.
+
+**Full-crawl reconciliation** (`reconcile_source` catalog commands). When a crawl is vouched for as a complete pass of the board (pagination ended naturally, nothing skipped), the crawler records a reconcile request. The worker deactivates lineage missed by `RECONCILE_MISSED_PASSES` (2) consecutive complete passes and unseen for `RECONCILE_GRACE` (48h). `RECONCILE_MODE` is `enforce` by default (`dry_run` records the would-deactivate counts in `catalog_commands.last_error`, `off` supersedes). Dry-run commands already processed are not replayed when enforcing starts; each new command measures the catalog as it is then. An unpaginated listing, HTML or API, is never a complete pass: feed APIs answer with the newest N postings (Jobicy's `count=50`), so a listing missing from the response may still be live. Frontier sources never reconcile.
+
+**Retention expiry** (worker loop `catalog-expiry`, every `RETENTION_EXPIRE_INTERVAL`, 1h). Most boards never give a complete pass, so this sweep is the takedown for them. A listing is expired when it is unseen for `RETENTION_EXPIRE_MIN_AGE` (7 days) and the source's last `RETENTION_EXPIRE_MISSED_RUNS` (2) completed crawl runs that observed listings all started after it was last seen, or when it is unseen for `RETENTION_EXPIRE_MAX_AGE` (30 days; 0 disables) whatever the crawl history. Only the max-age rule applies to frontier sources (known URLs are not re-fetched) and to sources with no crawl history. A source that is blocked (its runs observe nothing) or not being crawled expires nothing under the first rule. `RETENTION_EXPIRE_MODE`: `enforce` (default), `dry_run`, `off`.
+
+**Blast-radius breaker.** Both paths refuse to hide more than `*_MAX_ROWS` (500) of a source's listings, or at least `*_MIN_ROWS` (5) and over `*_MAX_FRACTION` (30%) of them, at once. A parked reconcile is recorded dead and alerted on; re-queue it with ForceReconcile after checking the crawl. A parked expiry logs `catalog expiry: sweep parked` at ERROR and is retried next sweep; to let a reviewed sweep through, raise `RETENTION_EXPIRE_MAX_*` for one interval.
 
 ## Storage
 
