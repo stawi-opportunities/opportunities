@@ -100,6 +100,20 @@ describe('onboarding paywall', () => {
     );
   });
 
+  it('an old draft that chose Managed lands on Starter and checks out Starter', async () => {
+    fetchDraft.mockResolvedValue({
+      step: 2,
+      fields: { target_job_title: 'Registered nurse', country: 'KE', plan: 'managed' },
+      messages: [],
+    });
+    await paywall();
+    await waitFor(() => expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'true'));
+    expect(confirm()).toHaveTextContent(/Starter/);
+    expect(confirm()).not.toHaveTextContent(/Managed/);
+    fireEvent.click(confirm());
+    await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }));
+  });
+
   it('a failed profile save is shown and checkout is not opened', async () => {
     submit.mockRejectedValue(new Error('HTTP 503'));
     await paywall();

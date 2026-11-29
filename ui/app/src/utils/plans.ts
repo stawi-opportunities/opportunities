@@ -1,6 +1,7 @@
 // Single source of truth for subscription tiers. The Hugo pricing cards,
 // the onboarding plan picker, and the dashboard tier-specific surfaces all
-// read from this file. Two paid tiers only — Starter (US$10) and Managed (US$200).
+// read from this file. Only Starter (US$10) is offered (OFFERED_PLANS); Managed stays defined for any
+// existing subscriber until auto-apply is real.
 // Server catalog: pkg/billing.Catalog (amount major units + usd_cents).
 
 export type PlanId = 'starter' | 'managed';

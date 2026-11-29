@@ -6,7 +6,7 @@ description: "How Stawi CV collects, uses, and protects your data."
 _Last updated: April 2026._
 
 This policy explains what data Stawi CV ("we", "us") collects when you
-use opportunities.stawi.org (and its alias jobs.stawi.org), why we collect it,
+use stawicv.com, why we collect it,
 and what we do with it.
 
 ## Data we collect
@@ -58,7 +58,7 @@ You can, at any time:
 
 - View and edit your profile from your dashboard.
 - Delete your account and all associated data from your dashboard, or by
-  emailing [jobs@stawi.org](mailto:jobs@stawi.org).
+  emailing [hello@stawicv.com](mailto:hello@stawicv.com).
 - Request an export of your data.
 - Object to processing or withdraw consent (where processing is based on
   consent).
@@ -74,7 +74,7 @@ may be processed in any country where Cloudflare operates.
 ## Contact
 
 Questions about this policy or your data:
-[jobs@stawi.org](mailto:jobs@stawi.org).
+[hello@stawicv.com](mailto:hello@stawicv.com).
 
 ## Changes
 

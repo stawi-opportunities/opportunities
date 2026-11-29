@@ -167,8 +167,10 @@ export default function Onboarding() {
 
       setFields(f);
       setMessages(msgs);
-      if (draft.fields.plan === 'starter' || draft.fields.plan === 'managed') {
-        setPlan(draft.fields.plan);
+      // Restore only a plan that is still offered; an old draft with Managed lands on Starter.
+      const draftPlan = draft.fields.plan;
+      if (OFFERED_PLANS.some((p) => p.id === draftPlan)) {
+        setPlan(draftPlan as PlanId);
       }
       setDraftLoaded(true);
     })();
