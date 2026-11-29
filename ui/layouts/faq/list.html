@@ -1,5 +1,12 @@
 {{ define "main" }}
 {{- $brand := hugo.Data.brand -}}
+{{- /* FAQPage JSON-LD from the same data the page shows. */ -}}
+{{- $qa := slice -}}
+{{- range hugo.Data.faq.categories }}{{ range .questions -}}
+  {{- $qa = $qa | append (dict "@type" "Question" "name" (partial "brandify.html" .q) "acceptedAnswer" (dict "@type" "Answer" "text" (partial "brandify.html" .a | markdownify | plainify | htmlUnescape))) -}}
+{{- end }}{{ end -}}
+<script type="application/ld+json">{{ dict "@context" "https://schema.org" "@type" "FAQPage" "mainEntity" $qa | jsonify | safeJS }}</script>
+{{ partial "jsonld-breadcrumbs.html" (slice (dict "label" "FAQ")) }}
 <article class="container-narrow py-10 sm:py-16">
   <header>
     <span class="eyebrow">Help</span>

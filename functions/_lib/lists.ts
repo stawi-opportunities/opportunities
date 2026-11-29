@@ -11,7 +11,7 @@
 
 import { apiGet, cacheNamespace, isPreviewHost, type Env } from './env';
 import { decodeEntities, jsonForScript } from './job-page';
-import { buildId, islandSearch } from './build';
+import { buildId, isEmptyList, isListVariant, islandSearch } from './build';
 import type { IslandEnv, Need, Rendered } from '../../ui/app/src/ssr/entry';
 
 const CACHE = 'public, max-age=60, s-maxage=120, stale-while-revalidate=600';
@@ -73,6 +73,7 @@ export async function serveIsland(
 
   let rendered: Rendered;
   let heading: { title: string; crumb: string } | null = null;
+  let empty = false;
   try {
     const needs = spec.needs(env);
     if (needs.length === 0) return fallback();
@@ -85,6 +86,7 @@ export async function serveIsland(
     );
     rendered = spec.render(env, data);
     heading = listingHeading(env);
+    empty = isEmptyList(data[0]);
   } catch (err) {
     console.error('serveIsland: falling back to the static shell', err);
     return fallback();
@@ -115,15 +117,20 @@ export async function serveIsland(
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('Cache-Control', CACHE);
   headers.delete('Content-Length');
+  // A list with nothing in it is a thin page: keep it out of the index until
+  // it has listings (the cached copy carries the header, and expires with it).
+  if (empty) headers.set('X-Robots-Tag', 'noindex, follow');
   const out = new Response(page.body, { status: 200, headers });
   if (request.method === 'GET') ctx.waitUntil(cache.put(key, out.clone()));
   return preview(out, url);
 }
 
+/** Robots for the response: previews never indexed; list variants noindex, follow. */
 function preview(res: Response, url: URL): Response {
-  if (!isPreviewHost(url)) return res;
+  const robots = isPreviewHost(url) ? 'noindex' : isListVariant(url) ? 'noindex, follow' : '';
+  if (!robots) return res;
   const out = new Response(res.body, res);
-  out.headers.set('X-Robots-Tag', 'noindex');
+  out.headers.set('X-Robots-Tag', robots);
   return out;
 }
 

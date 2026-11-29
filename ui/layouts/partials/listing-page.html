@@ -18,6 +18,7 @@
 {{- $meta := index (where hugo.Data.kinds.kinds "kind" $kind) 0 -}}
 <div class="container-page pb-6 pt-6 sm:pt-10">
   {{ with .crumbs }}
+  {{ partial "jsonld-breadcrumbs.html" . }}
   <nav aria-label="Breadcrumb" class="mb-5 text-sm text-secondary">
     <ol class="flex flex-wrap items-center gap-1.5">
       {{ range $i, $c := . }}

@@ -1,0 +1,8 @@
+{{/* Written guide under a list page (country and category pages): the
+     markdown body of the page. Below the live list, so it never delays the
+     rows (the LCP) or moves them. */}}
+{{ with .Content }}
+<section class="container-page pb-4 pt-12 sm:pt-16" aria-label="About this page">
+  <div class="prose max-w-measure">{{ partial "brandify.html" . | safeHTML }}</div>
+</section>
+{{ end }}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { islandSearch } from '../../../functions/_lib/build';
+import { isListVariant, islandSearch } from '../../../functions/_lib/build';
 import { categorySlugFromPath } from '../../app/src/components/listing/listingState';
 
 describe('list page cache key params', () => {
@@ -50,5 +50,18 @@ describe('category slug from path', () => {
   it('has no slug on other paths', () => {
     expect(categorySlugFromPath('/categories/')).toBeUndefined();
     expect(categorySlugFromPath('/categories/a/b/')).toBeUndefined();
+  });
+});
+
+describe('isListVariant', () => {
+  const v = (s: string) => isListVariant(new URL(`https://stawicv.com/jobs/${s}`));
+  it('the clean list URL, and tracking params, are not variants', () => {
+    expect(v('')).toBe(false);
+    expect(v('?utm_source=whatsapp&utm_medium=share&fbclid=x&gclid=y&ref=tg')).toBe(false);
+  });
+  it('search, filters, paging and kind are variants (noindex, follow)', () => {
+    for (const q of ['?q=nurse', '?page=2', '?cursor=abc', '?kind=tender', '?remote=1', '?utm_source=x&l=nairobi']) {
+      expect(v(q)).toBe(true);
+    }
   });
 });

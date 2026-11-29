@@ -11,7 +11,7 @@ import { expect, test } from '../support/test';
 import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
 const LIVE = !!process.env.CONTRACT_LIVE;
-const SITE = 'https://opportunities.stawi.org';
+const SITE = 'https://stawicv.com';
 const EMPLOYMENT = new Set(['FULL_TIME', 'PART_TIME', 'CONTRACTOR', 'TEMPORARY', 'INTERN', 'VOLUNTEER', 'PER_DIEM', 'OTHER']);
 
 test.skip(({ viewport }) => (viewport?.width ?? 0) < 768, 'HTTP only: once per run');
@@ -60,7 +60,7 @@ test.describe('sitemaps', () => {
     expect(index).toContain(`${SITE}/sitemap-pages.xml`);
     expect(index).toMatch(new RegExp(`${SITE}/sitemaps/jobs/1\\.xml`));
     expect(listings.length).toBeGreaterThan(0);
-    expect(listings.every((u) => /^https:\/\/opportunities\.stawi\.org\/(jobs|scholarships|tenders|deals|funding)\/[^/]+\/$/.test(u))).toBe(true);
+    expect(listings.every((u) => /^https:\/\/stawicv\.com\/(jobs|scholarships|tenders|deals|funding)\/[^/]+\/$/.test(u))).toBe(true);
     const bad = pages.filter((u) => /\/(auth|dashboard|onboarding|admin|login|job|scholarship|tender|deal|funding-detail|tags|category)\//.test(new URL(u).pathname));
     expect(bad).toEqual([]);
   });
@@ -235,7 +235,8 @@ test.describe('fixture-only status cases', () => {
     expect(res.status()).toBe(200);
     expect(canonicalOf(html)).toBe(`${SITE}/scholarships/${SCHOLARSHIP_SLUG}/`);
     expect(html).toMatch(/<h1[^>]*>DAAD Masters Scholarship 2027<\/h1>/);
-    expect(ldBlocks(html).map((b) => b['@type'])).toEqual(['WebSite', 'Organization', 'BreadcrumbList']);
+    // WebSite and Organization are on the home page only.
+    expect(ldBlocks(html).map((b) => b['@type'])).toEqual(['BreadcrumbList']);
   });
 
   test('scraped XSS in the description or title never reaches the page as markup', async ({ request }) => {

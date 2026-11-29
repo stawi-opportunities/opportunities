@@ -25,3 +25,25 @@ export function buildId(shellHtml: string): string {
 export function islandSearch(url: URL): string {
   return islandQuery(url.search);
 }
+
+/** Query params that only track a visit: they never make a page a variant. */
+const TRACKING = /^(utm_[a-z]+|fbclid|gclid|msclkid|ref)$/i;
+
+/**
+ * A filtered, searched or paginated copy of a list page (?q=, ?page=,
+ * ?cursor=, ?kind=, any filter). Its rows are a subset or a reshuffle of the
+ * clean URL, so it is served with noindex, follow: crawlers still follow its
+ * links to listings, but only the clean URL (its canonical) is indexed.
+ */
+export function isListVariant(url: URL): boolean {
+  for (const k of url.searchParams.keys()) {
+    if (!TRACKING.test(k)) return true;
+  }
+  return false;
+}
+
+/** True when the first list response (/api/search) has no results. */
+export function isEmptyList(first: unknown): boolean {
+  const results = (first as { results?: unknown } | null)?.results;
+  return Array.isArray(results) && results.length === 0;
+}

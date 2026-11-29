@@ -1,0 +1,10 @@
+{{/* BreadcrumbList JSON-LD. Context: slice of (dict "label" "href"); Home is
+     prepended, and an item without href is the current page (no "item",
+     as Google allows for the last crumb). */}}
+{{- $items := slice (dict "@type" "ListItem" "position" 1 "name" "Home" "item" site.BaseURL) -}}
+{{- range $i, $c := . -}}
+  {{- $it := dict "@type" "ListItem" "position" (add $i 2) "name" $c.label -}}
+  {{- with $c.href }}{{ $it = merge $it (dict "item" (absURL .)) }}{{ end -}}
+  {{- $items = $items | append $it -}}
+{{- end -}}
+<script type="application/ld+json">{{ dict "@context" "https://schema.org" "@type" "BreadcrumbList" "itemListElement" $items | jsonify | safeJS }}</script>
