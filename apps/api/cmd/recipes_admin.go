@@ -102,9 +102,9 @@ func (a *recipesAdmin) handleGetActive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"source_id": src.ID,
-		"has_recipe": rec != nil,
-		"recipe":    rec,
+		"source_id":    src.ID,
+		"has_recipe":   rec != nil,
+		"recipe":       rec,
 		"listing_path": src.ListingPath,
 		"needs_tuning": src.NeedsTuning,
 	})
@@ -271,11 +271,11 @@ func (a *recipesAdmin) dryRunRecipe(ctx context.Context, src *domain.Source, rec
 	ex := recipe.NewExecutor(rec, fetcher)
 
 	out := map[string]any{
-		"source_id":    src.ID,
-		"acquisition":  rec.Acquisition,
-		"threshold":    a.passThresh,
-		"structural":   "ok",
-		"verified":     false,
+		"source_id":   src.ID,
+		"acquisition": rec.Acquisition,
+		"threshold":   a.passThresh,
+		"structural":  "ok",
+		"verified":    false,
 	}
 
 	// Stage 1: list/api page execution.
@@ -473,9 +473,9 @@ func (a *recipesAdmin) handleTestSource(w http.ResponseWriter, r *http.Request) 
 				rejected++
 				if len(rejectSamples) < 5 {
 					rejectSamples = append(rejectSamples, map[string]any{
-						"title":  res.Rejected.Title,
-						"reason": res.Rejected.Reason,
-						"detail": res.Rejected.Detail,
+						"title":   res.Rejected.Title,
+						"reason":  res.Rejected.Reason,
+						"detail":  res.Rejected.Detail,
 						"missing": res.Rejected.Missing,
 					})
 				}
@@ -504,16 +504,16 @@ func (a *recipesAdmin) handleTestSource(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"mode":            "connector",
-		"source_id":       src.ID,
-		"source_type":     src.Type,
-		"found":           found,
-		"accepted":        accepted,
-		"rejected":        rejected,
-		"items":           previews,
-		"rejections":      rejectSamples,
-		"verified":        accepted > 0,
-		"iterator_error":  nilIfEmpty(iter.Err()),
+		"mode":           "connector",
+		"source_id":      src.ID,
+		"source_type":    src.Type,
+		"found":          found,
+		"accepted":       accepted,
+		"rejected":       rejected,
+		"items":          previews,
+		"rejections":     rejectSamples,
+		"verified":       accepted > 0,
+		"iterator_error": nilIfEmpty(iter.Err()),
 	})
 }
 
@@ -523,4 +523,3 @@ func nilIfEmpty(err error) any {
 	}
 	return err.Error()
 }
-
