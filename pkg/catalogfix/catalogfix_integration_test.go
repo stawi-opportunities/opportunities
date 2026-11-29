@@ -102,7 +102,10 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 		// Already clean, categorised, and a non-job: untouched.
 		{id: "ok", source: "other", kind: "job", title: "Senior QA Engineer (AWS)", issuer: "Beta", country: "NG",
 			attrs: map[string]any{"categories": []string{"Programming"}}},
-		{id: "sch", source: "other", kind: "scholarship", title: "MASTERS SCHOLARSHIP", country: "NG"},
+		// Every kind gets a category from its own taxonomy.
+		{id: "sch", source: "other", kind: "scholarship", title: "MASTERS SCHOLARSHIP", country: "NG",
+			attrs: map[string]any{"field_of_study": "Mechanical Engineering"}},
+		{id: "tdr", source: "other", kind: "tender", title: "SUPPLY OF ICT EQUIPMENT", country: "KE"},
 	})
 
 	_, err = db.ExecContext(ctx, `UPDATE opportunities SET city = 'Andorra la Vella' WHERE canonical_id = 'andorra'`)
@@ -150,12 +153,16 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 	require.Equal(t, []any{"Programming"}, ok.Attrs["categories"])
 	sch := load(t, ctx, db, "sch")
 	require.Equal(t, "Masters Scholarship", sch.Title)
-	require.NotContains(t, sch.Attrs, "categories", "only jobs use the job categories")
+	require.Equal(t, []any{"stem"}, sch.Attrs["categories"], "a scholarship classifies by its field of study")
+	tdr := load(t, ctx, db, "tdr")
+	require.Equal(t, "Supply of ICT Equipment", tdr.Title)
+	require.Equal(t, []any{"it"}, tdr.Attrs["categories"])
+	require.Equal(t, []any{"education"}, load(t, ctx, db, "lone").Attrs["categories"])
 
-	require.Equal(t, 2, rep.Titles)
+	require.Equal(t, 3, rep.Titles)
 	require.Equal(t, 2, rep.Locations)
 	require.Equal(t, 1, rep.Deadlines)
-	require.Equal(t, 3, rep.Categories)
+	require.Equal(t, 7, rep.Categories)
 
 	// Idempotent: a second run changes nothing.
 	again, err := catalogfix.Run(ctx, g)

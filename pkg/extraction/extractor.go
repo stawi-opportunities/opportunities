@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
@@ -307,13 +308,27 @@ Output ONLY the classification string.`, strings.Join(sourceKinds, ", "))
 	if err != nil {
 		return "", fmt.Errorf("extraction classify: %w", err)
 	}
+	// Small models answer loosely ("Scholarship.", "**tender**", "Kind:
+	// deal"): the pick is the one allowed kind named in the answer. None
+	// or several is an error, never a guess.
 	pick := strings.TrimSpace(strings.ToLower(out))
+	words := map[string]bool{}
+	for _, w := range strings.FieldsFunc(pick, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		words[w] = true
+	}
+	found := ""
 	for _, k := range sourceKinds {
-		if pick == k {
-			return k, nil
+		if words[k] {
+			if found != "" {
+				return "", fmt.Errorf("classifier named several kinds %q (allowed: %v)", pick, sourceKinds)
+			}
+			found = k
 		}
 	}
-	return "", fmt.Errorf("classifier returned unknown kind %q (allowed: %v)", pick, sourceKinds)
+	if found == "" {
+		return "", fmt.Errorf("classifier returned unknown kind %q (allowed: %v)", pick, sourceKinds)
+	}
+	return found, nil
 }
 
 const discoverLinksPrompt = `You are a web page analyzer. Given the HTML content of a job board listing page, identify ALL URLs that link to individual job posting detail pages.

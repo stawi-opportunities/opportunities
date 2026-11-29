@@ -250,3 +250,33 @@ func (f *fakeLLM) Complete(_ context.Context, prompt string) (string, error) {
 	}
 	return f.extract, nil
 }
+
+// Small models answer the classifier loosely ("Scholarship.", "**tender**",
+// "Kind: deal"); a single allowed kind in the answer is the pick, an answer
+// naming none or several is an error.
+func TestPickKind_ToleratesLooseClassifierAnswers(t *testing.T) {
+	allowed := []string{"job", "scholarship", "tender", "deal", "funding"}
+	for answer, want := range map[string]string{
+		"scholarship":            "scholarship",
+		"Scholarship.":           "scholarship",
+		"  TENDER\n":             "tender",
+		"**deal**":               "deal",
+		"Kind: funding":          "funding",
+		"The document is a job.": "job",
+		"":                       "",
+		"grant":                  "",
+		"job or tender":          "",
+	} {
+		e := &Extractor{llm: &fakeLLM{classify: answer}}
+		got, err := e.pickKind(context.Background(), "<html/>", allowed)
+		if want == "" {
+			if err == nil {
+				t.Errorf("answer %q: picked %q, want an error", answer, got)
+			}
+			continue
+		}
+		if err != nil || got != want {
+			t.Errorf("answer %q: got %q, %v; want %q", answer, got, err, want)
+		}
+	}
+}

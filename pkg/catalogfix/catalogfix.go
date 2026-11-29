@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
 
 // batchSize bounds each read and update transaction on the live table.
@@ -248,20 +249,21 @@ const boardDefaultDeadlineSQL = `deadline IS NOT NULL
 
 type categoryRow struct {
 	CanonicalID string
+	Kind        string
 	Title       string
-	Industry    *string
+	Attributes  []byte
 }
 
-// fixCategories gives job rows without categories their derived functional
-// category, as ingest now does (domain.DeriveCategory).
-// A role with no functional match keeps no category (not "other"), so a
-// later, better classifier still finds it uncategorised.
+// fixCategories gives rows of every kind without categories the category
+// their kind's taxonomy derives, as ingest now does
+// (opportunity.ClassifyCategory). A listing no rule matches keeps no
+// category (not "other"), so a later, better classifier still finds it.
 func fixCategories(db *gorm.DB) (int, error) {
 	changed, after := 0, ""
 	for {
 		var rows []categoryRow
-		if err := db.Raw(`SELECT canonical_id, title, attributes->>'industry' AS industry FROM opportunities
-			WHERE canonical_id > ? AND kind = 'job' AND attributes->'categories' IS NULL
+		if err := db.Raw(`SELECT canonical_id, kind, title, attributes FROM opportunities
+			WHERE canonical_id > ? AND attributes->'categories' IS NULL
 			ORDER BY canonical_id LIMIT ?`, after, batchSize).Scan(&rows).Error; err != nil {
 			return changed, err
 		}
@@ -271,15 +273,17 @@ func fixCategories(db *gorm.DB) (int, error) {
 		after = rows[len(rows)-1].CanonicalID
 		err := db.Transaction(func(tx *gorm.DB) error {
 			for _, r := range rows {
-				industry := ""
-				if r.Industry != nil {
-					industry = *r.Industry
+				var attrs map[string]any
+				if len(r.Attributes) > 0 {
+					if err := json.Unmarshal(r.Attributes, &attrs); err != nil {
+						return fmt.Errorf("attributes of %s: %w", r.CanonicalID, err)
+					}
 				}
-				category := domain.DeriveCategory(r.Title, industry)
-				if category == domain.CategoryOther {
+				category := opportunity.ClassifyCategory(r.Kind, opportunity.CategoryTexts(r.Kind, r.Title, attrs)...)
+				if category == "" {
 					continue
 				}
-				patch := map[string]any{"categories": []string{string(category)}}
+				patch := map[string]any{"categories": []string{category}}
 				if err := updateRow(tx, r.CanonicalID, "", nil, patch, nil); err != nil {
 					return err
 				}

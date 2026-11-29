@@ -49,7 +49,11 @@ func listingFilters(qs url.Values) []map[string]any {
 	// case-insensitively, so the lower-case slug works.
 	equals("categories", qs.Get("category"))
 	equals("seniority", qs.Get("seniority"))
-	equals("kind", qs.Get("kind"))
+	equals("kind", strings.ToLower(qs.Get("kind")))
+	// The descriptive attributes of the non-job kinds.
+	for _, key := range []string{"field_of_study", "degree_level", "procurement_domain", "focus_area"} {
+		equals(key, qs.Get(key))
+	}
 	// salary_min / salary_max map onto the universal amount columns.
 	if n, err := strconv.Atoi(strings.TrimSpace(qs.Get("salary_min"))); err == nil {
 		filter = append(filter, map[string]any{"range": map[string]any{"amount_min": map[string]any{"gte": n}}})
@@ -245,5 +249,12 @@ func shapeFacetsForSPA(raw map[string]map[string]int) map[string][]facetEntry {
 		"employment_type": toFacetEntries(raw["employment_type"]),
 		"seniority":       toFacetEntries(raw["seniority"]),
 		"country":         toFacetEntries(raw["country"]),
+		// Every kind is a category of opportunity: the kind facet counts
+		// them, and each kind's descriptive attributes are facets too.
+		"kind":               toFacetEntries(raw["kind"]),
+		"field_of_study":     toFacetEntries(raw["field_of_study"]),
+		"degree_level":       toFacetEntries(raw["degree_level"]),
+		"procurement_domain": toFacetEntries(raw["procurement_domain"]),
+		"focus_area":         toFacetEntries(raw["focus_area"]),
 	}
 }
