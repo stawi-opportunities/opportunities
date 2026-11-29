@@ -49,7 +49,7 @@ func TestHowToApplyBackfillLoop_DrainsThenWaits(t *testing.T) {
 	ticks := &scriptedTicks{results: []howtoapply.Result{full, full, full, {Scanned: 3, Peeled: 3}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runHowToApplyBackfillLoop(ctx, ticks.run, limit, time.Hour, 0) }()
+	go func() { done <- runHowToApplyBackfillLoop(ctx, ticks.run, limit, time.Hour, 0, time.Hour) }()
 
 	require.Eventually(t, func() bool { return ticks.count() == 4 }, 2*time.Second, 5*time.Millisecond,
 		"three full ticks and the partial one run back to back")
@@ -63,7 +63,7 @@ func TestHowToApplyBackfillLoop_KeepsGoingAfterAnError(t *testing.T) {
 	ticks := &scriptedTicks{results: []howtoapply.Result{{Failed: -1}, {Scanned: 1}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, 10, 20*time.Millisecond, 0) }()
+	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, 10, 20*time.Millisecond, 0, time.Second) }()
 	require.Eventually(t, func() bool { return ticks.count() >= 3 }, 2*time.Second, 5*time.Millisecond)
 }
 
@@ -77,7 +77,7 @@ func TestHowToApplyBackfillLoop_SkippedTicksDoNotSpin(t *testing.T) {
 	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, limit, time.Hour, 0) }()
+	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, limit, time.Hour, 0, time.Hour) }()
 	require.Eventually(t, func() bool { return ticks.count() == 1 }, time.Second, 5*time.Millisecond)
 	time.Sleep(150 * time.Millisecond)
 	require.Equal(t, 1, ticks.count(), "a tick of skips waits the interval")
@@ -92,8 +92,52 @@ func TestHowToApplyBackfillLoop_FullOfPeelsOrFailuresReRuns(t *testing.T) {
 	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, limit, time.Hour, 0) }()
+	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, limit, time.Hour, 0, time.Hour) }()
 	require.Eventually(t, func() bool { return ticks.count() == 2 }, time.Second, 5*time.Millisecond)
 	time.Sleep(150 * time.Millisecond)
 	require.Equal(t, 2, ticks.count())
+}
+
+// outageTicks: every tick finds the model endpoint unavailable.
+func outageTicks(n int) []howtoapply.Result {
+	out := make([]howtoapply.Result, n)
+	for i := range out {
+		out[i] = howtoapply.Result{Scanned: 2, Unavailable: 2}
+	}
+	return out
+}
+
+// Review M7: during an outage the loop backs off exponentially up to a cap
+// instead of re-running, and returns to its interval once a tick works.
+func TestHowToApplyBackfillLoop_BacksOffDuringAnOutage(t *testing.T) {
+	const interval, maxBackoff = 10 * time.Millisecond, 80 * time.Millisecond
+	ticks := &scriptedTicks{results: outageTicks(7)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, 10, interval, 0, maxBackoff) }()
+
+	require.Eventually(t, func() bool { return ticks.count() >= 7 }, 5*time.Second, 2*time.Millisecond)
+	ticks.mu.Lock()
+	at := append([]time.Time(nil), ticks.at...)
+	ticks.mu.Unlock()
+	gaps := make([]time.Duration, 0, len(at)-1)
+	for i := 1; i < len(at); i++ {
+		gaps = append(gaps, at[i].Sub(at[i-1]))
+	}
+	// Expected waits: 20, 40, 80, 80, 80, 80 ms.
+	require.GreaterOrEqual(t, gaps[0], 2*interval, "first outage tick already waits longer than the interval: %v", gaps)
+	require.GreaterOrEqual(t, gaps[2], 2*gaps[0]-5*time.Millisecond, "waits grow: %v", gaps)
+	for _, g := range gaps[3:] {
+		require.GreaterOrEqual(t, g, maxBackoff-5*time.Millisecond, "waits stay at the cap: %v", gaps)
+		require.Less(t, g, 4*maxBackoff, "waits are capped: %v", gaps)
+	}
+}
+
+func TestBackfillBackoff(t *testing.T) {
+	const interval, maxBackoff = time.Minute, 30 * time.Minute
+	for streak, want := range map[int]time.Duration{0: interval, 1: 2 * time.Minute, 2: 4 * time.Minute, 4: 16 * time.Minute, 5: 30 * time.Minute, 60: 30 * time.Minute} {
+		if got := backfillBackoff(interval, streak, maxBackoff); got != want {
+			t.Fatalf("backfillBackoff(streak %d) = %v, want %v", streak, got, want)
+		}
+	}
 }

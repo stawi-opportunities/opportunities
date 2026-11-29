@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/howtoapply"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
@@ -437,4 +438,45 @@ func TestBackfill_PaddedShortTextDoesNotStarveTheBacklog(t *testing.T) {
 	b, err := howtoapply.CountBacklog(ctx, db)
 	require.NoError(t, err)
 	require.Zero(t, b.Total())
+}
+
+// downPeeler is a model endpoint that is down: every call fails at once with
+// an availability error.
+type downPeeler struct{ calls atomic.Int32 }
+
+func (p *downPeeler) PeelHowToApply(context.Context, string, string, string) (string, string, error) {
+	p.calls.Add(1)
+	return "", "", fmt.Errorf("extraction: peel how_to_apply: %w", extraction.ErrUnavailable)
+}
+
+// Review M7: during an outage every peel fails instantly. Those failures
+// say nothing about the rows, so many ticks later no row has used an attempt
+// or been cooled down or given up, and each tick stops at the first outage
+// instead of walking the backlog.
+func TestBackfill_OutageDoesNotBurnAttempts(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	for i := range 30 {
+		seedRaw(t, db, fmt.Sprintf("r%02d", i), "Engineer", placeholder, "", body+"To apply, email jobs@example.test.",
+			`{"how_to_apply_peel":"pending"}`, time.Now().Add(-time.Duration(i)*time.Minute))
+	}
+	peeler := &downPeeler{}
+	for tick := range 12 {
+		res, err := howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 25, Concurrency: 2, MaxAttempts: 3})
+		require.NoError(t, err)
+		require.Zero(t, res.Failed, "tick %d: an outage is not a row failure", tick)
+		require.Equal(t, res.Scanned, res.Unavailable, "tick %d", tick)
+		require.LessOrEqual(t, res.Scanned, 2, "tick %d stops at the outage instead of walking the backlog", tick)
+	}
+	require.LessOrEqual(t, peeler.calls.Load(), int32(24))
+	var burned int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM opportunities WHERE attributes ? 'how_to_apply_peel_attempts'
+		OR attributes ? 'how_to_apply_peel_failed_at' OR attributes ? 'how_to_apply_peel_lease'
+		OR attributes->>'how_to_apply_peel' <> 'pending'`).Scan(&burned))
+	require.Zero(t, burned, "no attempts, cooldowns, leftover leases or give-ups")
+
+	// Once the endpoint is back the same rows peel normally.
+	res, err := howtoapply.Run(ctx, db, &splitPeeler{}, howtoapply.BackfillOptions{Limit: 30, Concurrency: 2})
+	require.NoError(t, err)
+	require.Equal(t, 30, res.Peeled)
 }

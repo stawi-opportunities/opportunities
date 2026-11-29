@@ -37,6 +37,9 @@ type Row struct {
 	// (description_raw); when set it is what gets peeled.
 	Raw   string
 	Attrs []byte
+	// LeaseOwner is the token of this tick's claim on the row; only its
+	// holder renews or releases the lease.
+	LeaseOwner string
 }
 
 // Result counts for one backfill batch.
@@ -44,7 +47,12 @@ type Result struct {
 	Scanned int `json:"scanned"`
 	Peeled  int `json:"peeled"`
 	Skipped int `json:"skipped"` // no instructions found / too short
-	Failed  int `json:"failed"`
+	// Failed counts content failures (the model's answer was unusable);
+	// they use up the row's attempts.
+	Failed int `json:"failed"`
+	// Unavailable counts peels that failed because the model endpoint was
+	// unavailable (extraction.IsUnavailable); they cost the row nothing.
+	Unavailable int `json:"unavailable"`
 }
 
 // BackfillOptions controls a single admin/CLI batch.
@@ -235,19 +243,21 @@ func claimQuery() string {
 	inner = strings.Replace(inner, "LIMIT $1", "LIMIT 1 FOR UPDATE SKIP LOCKED", 1)
 	return `
 UPDATE opportunities o
-   SET attributes = COALESCE(o.attributes,'{}'::jsonb) || jsonb_build_object('how_to_apply_peel_lease', ` + isoLease() + `)
+   SET attributes = COALESCE(o.attributes,'{}'::jsonb)
+       || jsonb_build_object('how_to_apply_peel_lease', ` + isoLease() + `, 'how_to_apply_peel_lease_owner', $2::text)
   FROM (` + inner + `) next
  WHERE o.canonical_id = next.canonical_id
 RETURNING o.canonical_id, o.slug, o.kind, COALESCE(o.title,''),
        ` + descriptionSQL("o.") + `,
-       COALESCE(o.how_to_apply,''), COALESCE(o.description_raw,''), COALESCE(o.attributes,'{}')`
+       COALESCE(o.how_to_apply,''), COALESCE(o.description_raw,''), COALESCE(o.attributes,'{}'),
+       o.attributes->>'how_to_apply_peel_lease_owner'`
 }
 
 // claimOne leases the next row waiting for a peel; ok is false when none is
 // left.
 func claimOne(ctx context.Context, db *sql.DB, minRunes int) (r Row, ok bool, err error) {
-	err = db.QueryRowContext(ctx, claimQuery(), minRunes).
-		Scan(&r.CanonicalID, &r.Slug, &r.Kind, &r.Title, &r.Description, &r.HowToApply, &r.Raw, &r.Attrs)
+	err = db.QueryRowContext(ctx, claimQuery(), minRunes, util.IDString()).
+		Scan(&r.CanonicalID, &r.Slug, &r.Kind, &r.Title, &r.Description, &r.HowToApply, &r.Raw, &r.Attrs, &r.LeaseOwner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Row{}, false, nil
 	}
@@ -281,6 +291,7 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 		res      Result
 		firstErr error
 		taken    atomic.Int64
+		outage   atomic.Bool
 		wg       sync.WaitGroup
 	)
 	fail := func(err error) {
@@ -293,6 +304,11 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 	for range min(opts.Concurrency, opts.Limit) {
 		wg.Go(func() {
 			for taken.Add(1) <= int64(opts.Limit) {
+				if outage.Load() {
+					// The endpoint is unavailable: stop claiming rows, each
+					// would fail the same way.
+					return
+				}
 				if ctx.Err() != nil {
 					fail(ctx.Err())
 					return
@@ -311,6 +327,9 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 				mu.Lock()
 				res.Scanned++
 				switch {
+				case perr != nil && extraction.IsUnavailable(perr):
+					res.Unavailable++
+					outage.Store(true)
 				case perr != nil:
 					res.Failed++
 				case did:
@@ -342,19 +361,34 @@ func processClaimed(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts 
 		}
 		return false, nil
 	}
-	stop := keepLease(ctx, db, r)
-	did, err := ProcessOne(ctx, db, peeler, r, false, false, opts.MinRunes)
-	stop()
+	did, err := peelLeased(ctx, db, peeler, r, opts)
 	if err == nil {
 		return did, nil
 	}
-	// A cancelled tick is not the row's fault; its lease lapses on its own.
-	if ctx.Err() == nil {
-		if merr := markFailed(ctx, db, r, opts.MaxAttempts); merr != nil {
-			return false, fmt.Errorf("%w: %w", errMarkFailed, merr)
+	if extraction.IsUnavailable(err) {
+		// Not the row's fault (endpoint down, overloaded, slot wait, tick
+		// cancelled): no attempt is used and the row is handed back for a
+		// later tick; the loop backs off on a tick of these. A cancelled
+		// tick cannot write, so its lease simply lapses.
+		if ctx.Err() == nil {
+			if rerr := releaseLease(ctx, db, r); rerr != nil {
+				util.Log(ctx).WithError(rerr).WithField("canonical_id", r.CanonicalID).Warn("how-to-apply backfill: lease release failed")
+			}
 		}
+		return false, err
+	}
+	if merr := markFailed(ctx, db, r, opts.MaxAttempts); merr != nil {
+		return false, fmt.Errorf("%w: %w", errMarkFailed, merr)
 	}
 	return false, err
+}
+
+// peelLeased runs the peel while keeping the row's lease; the renewer stops
+// however the peel ends.
+func peelLeased(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts BackfillOptions) (bool, error) {
+	stop := keepLease(ctx, db, r)
+	defer stop()
+	return ProcessOne(ctx, db, peeler, r, false, false, opts.MinRunes)
 }
 
 // keepLease renews the row's lease every leaseDuration/3 until stop is
@@ -372,9 +406,7 @@ func keepLease(ctx context.Context, db *sql.DB, r Row) (stop func()) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if _, err := db.ExecContext(ctx, `UPDATE opportunities
-   SET attributes = attributes || jsonb_build_object('how_to_apply_peel_lease', `+isoLease()+`)
- WHERE canonical_id = $1 AND attributes ? 'how_to_apply_peel_lease'`, r.CanonicalID); err != nil && ctx.Err() == nil {
+				if err := renewLease(ctx, db, r); err != nil && ctx.Err() == nil {
 					util.Log(ctx).WithError(err).WithField("canonical_id", r.CanonicalID).Warn("how-to-apply backfill: lease renewal failed")
 				}
 			}
@@ -394,7 +426,7 @@ func markTooShort(ctx context.Context, db *sql.DB, r Row) error {
 UPDATE opportunities SET
   description = CASE WHEN `+trimSQL(`COALESCE(description_raw,'')`)+` <> '' THEN description_raw ELSE description END,
   description_raw = NULL,
-  attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply_peel_lease'
+  attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
                 - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at')
     || jsonb_build_object('how_to_apply_peel', 'none')
     || CASE WHEN `+trimSQL(`COALESCE(description_raw,'')`)+` <> '' THEN jsonb_build_object('description', description_raw) ELSE '{}'::jsonb END
@@ -422,6 +454,10 @@ func runBatch(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptio
 		}
 		res.Scanned++
 		did, err := ProcessOne(ctx, db, peeler, r, opts.Force, opts.DryRun, opts.MinRunes)
+		if err != nil && extraction.IsUnavailable(err) {
+			res.Unavailable++
+			continue
+		}
 		if err != nil {
 			res.Failed++
 			if ctx.Err() == nil && !opts.DryRun {
@@ -440,9 +476,26 @@ func runBatch(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptio
 	return res, nil
 }
 
+// renewLease extends the row's lease if this claim still holds it.
+func renewLease(ctx context.Context, db *sql.DB, r Row) error {
+	_, err := db.ExecContext(ctx, `UPDATE opportunities
+   SET attributes = attributes || jsonb_build_object('how_to_apply_peel_lease', `+isoLease()+`)
+ WHERE canonical_id = $1 AND attributes->>'how_to_apply_peel_lease_owner' = $2`, r.CanonicalID, r.LeaseOwner)
+	if err != nil {
+		return fmt.Errorf("howtoapply: renew lease: %w", err)
+	}
+	return nil
+}
+
+// releaseLease drops the row's lease if this claim still holds it.
 func releaseLease(ctx context.Context, db *sql.DB, r Row) error {
-	_, err := db.ExecContext(ctx, `UPDATE opportunities SET attributes = attributes - 'how_to_apply_peel_lease' WHERE canonical_id = $1`, r.CanonicalID)
-	return err
+	_, err := db.ExecContext(ctx, `UPDATE opportunities
+   SET attributes = attributes - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
+ WHERE canonical_id = $1 AND attributes->>'how_to_apply_peel_lease_owner' = $2`, r.CanonicalID, r.LeaseOwner)
+	if err != nil {
+		return fmt.Errorf("howtoapply: release lease: %w", err)
+	}
+	return nil
 }
 
 // errEmptyDescription means the model returned no public description; the
@@ -461,7 +514,7 @@ WITH next AS (
 )
 UPDATE opportunities o SET
   description = CASE WHEN next.give_up AND o.description_raw IS NOT NULL THEN $4 ELSE o.description END,
-  attributes = (COALESCE(o.attributes,'{}'::jsonb) - 'how_to_apply_peel_lease')
+  attributes = (COALESCE(o.attributes,'{}'::jsonb) - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner')
     || jsonb_build_object(
          'how_to_apply_peel_failed_at', `+isoNow+`,
          'how_to_apply_peel_attempts', COALESCE((o.attributes->>'how_to_apply_peel_attempts')::int, 0) + 1)
@@ -482,7 +535,7 @@ UPDATE opportunities SET
   how_to_apply = NULL,
   description_raw = NULL,
   attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply'
-                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease')
+                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner')
     || jsonb_build_object('description', to_jsonb($2::text),
                           'how_to_apply_peel', 'none'),
   updated_at = now()
@@ -497,7 +550,7 @@ UPDATE opportunities SET
   how_to_apply = NULLIF($3,''),
   description_raw = NULL,
   attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply'
-                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease')
+                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner')
     || jsonb_build_object('description', to_jsonb($2::text),
                           'how_to_apply_peel', 'ok'),
   updated_at = now()

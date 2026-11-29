@@ -46,7 +46,7 @@ type backfillResponse struct {
 // schedule so historical rows get how_to_apply without a one-shot CLI.
 //
 //	POST /admin/how-to-apply/backfill?limit=25&force=false
-//	→ 200 { scanned, peeled, skipped, failed, backlog: {pending, stale, legacy} }
+//	→ 200 { scanned, peeled, skipped, failed, unavailable, backlog: {pending, stale, legacy} }
 //	→ 503 when INFERENCE_* is unset
 func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -97,7 +97,7 @@ func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 func reportBackfillTick(ctx context.Context, db *sql.DB, res howtoapply.Result, driver string) *howtoapply.Backlog {
 	log := util.Log(ctx)
 	entry := log.WithField("driver", driver).WithField("scanned", res.Scanned).WithField("peeled", res.Peeled).
-		WithField("skipped", res.Skipped).WithField("failed", res.Failed)
+		WithField("skipped", res.Skipped).WithField("failed", res.Failed).WithField("unavailable", res.Unavailable)
 	backlog, err := howtoapply.CountBacklog(ctx, db)
 	if err != nil {
 		log.WithError(err).Warn("how-to-apply backfill: backlog count failed")
@@ -131,15 +131,18 @@ func RunHowToApplyBackfillLoop(ctx context.Context, deps HowToApplyBackfillDeps,
 		}
 		return res, err
 	}
-	return runHowToApplyBackfillLoop(ctx, tick, limit, interval, interval)
+	return runHowToApplyBackfillLoop(ctx, tick, limit, interval, interval, backfillMaxBackoff)
 }
 
 // runHowToApplyBackfillLoop runs tick until ctx ends: back to back while a
-// tick's peels and failures fill the limit, else every interval. The first tick runs
-// after firstDelay.
-func runHowToApplyBackfillLoop(ctx context.Context, tick func(context.Context) (howtoapply.Result, error), limit int, interval, firstDelay time.Duration) error {
+// tick's peels and failures fill the limit, else every interval. A tick on
+// which the model endpoint was unavailable for every row it took backs off
+// exponentially (backfillBackoff) up to maxBackoff, so an outage neither
+// spins the loop nor walks the backlog. The first tick runs after firstDelay.
+func runHowToApplyBackfillLoop(ctx context.Context, tick func(context.Context) (howtoapply.Result, error), limit int, interval, firstDelay, maxBackoff time.Duration) error {
 	timer := time.NewTimer(firstDelay)
 	defer timer.Stop()
+	outages := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -152,13 +155,38 @@ func runHowToApplyBackfillLoop(ctx context.Context, tick func(context.Context) (
 		case ctx.Err() != nil:
 			return nil
 		case err != nil:
+			outages = 0
 			util.Log(ctx).WithError(err).Error("how-to-apply backfill loop: tick failed")
+		case res.Scanned > 0 && res.Unavailable == res.Scanned:
+			outages++
+			next = backfillBackoff(interval, outages, maxBackoff)
+			util.Log(ctx).WithField("outage_ticks", outages).WithField("next_in", next.String()).
+				Warn("how-to-apply backfill loop: inference unavailable; backing off")
 		case res.Peeled+res.Failed >= limit:
 			// A full tick of model work means more is waiting. Skipped rows
 			// (too short, marked done) are no model work: re-running on them
 			// would spin.
+			outages = 0
 			next = 0
+		default:
+			outages = 0
 		}
 		timer.Reset(next)
 	}
 }
+
+// backfillBackoff is the wait after outages consecutive outage ticks:
+// interval doubled per tick, capped at maxBackoff.
+func backfillBackoff(interval time.Duration, outages int, maxBackoff time.Duration) time.Duration {
+	wait := interval
+	for range outages {
+		if wait >= maxBackoff/2 {
+			return max(maxBackoff, interval)
+		}
+		wait *= 2
+	}
+	return min(wait, max(maxBackoff, interval))
+}
+
+// backfillMaxBackoff caps the in-process loop's outage backoff.
+const backfillMaxBackoff = 30 * time.Minute

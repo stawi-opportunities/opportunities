@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -225,7 +226,7 @@ type Config struct {
 // drop the flag at the call site.
 func (e *Extractor) chat(ctx context.Context, prompt string, expectJSON bool) (string, error) {
 	if e.baseURL == "" {
-		return "", fmt.Errorf("chat: no inference base URL configured")
+		return "", fmt.Errorf("%w: chat: no inference base URL configured", ErrUnavailable)
 	}
 	maxTokens, err := e.outputTokensFor(prompt)
 	if err != nil {
@@ -264,7 +265,7 @@ func (e *Extractor) chat(ctx context.Context, prompt string, expectJSON bool) (s
 			return "", werr
 		}
 	}
-	return "", fmt.Errorf("chat: rate-limited after %d attempts: %w", maxAttempts, lastErr)
+	return "", fmt.Errorf("%w: chat: rate-limited after %d attempts: %w", ErrUnavailable, maxAttempts, lastErr)
 }
 
 // chatAttempt makes one chat completion request while holding a chat slot.
@@ -287,7 +288,7 @@ func (e *Extractor) chatAttempt(ctx context.Context, raw []byte) (content, retry
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return "", "", true, fmt.Errorf("chat: request: %w", err)
+		return "", "", true, fmt.Errorf("%w: chat: request: %w", ErrUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -297,7 +298,11 @@ func (e *Extractor) chatAttempt(ctx context.Context, raw []byte) (content, retry
 	}
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", "", true, fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b))
+		err := fmt.Errorf("chat: status %d: %s", resp.StatusCode, string(b))
+		if endpointStatus(resp.StatusCode) {
+			err = fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+		return "", "", true, err
 	}
 
 	var out struct {
@@ -326,8 +331,32 @@ func (e *Extractor) acquireChatSlot(ctx context.Context) (func(), error) {
 	case e.chatSlots <- struct{}{}:
 		return func() { <-e.chatSlots }, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("chat: waiting for an inference slot: %w", ctx.Err())
+		return nil, fmt.Errorf("%w: chat: waiting for an inference slot: %w", ErrUnavailable, ctx.Err())
 	}
+}
+
+// ErrUnavailable marks a chat failure that says nothing about the request's
+// content: the endpoint is down, overloaded (429/5xx after retries),
+// misconfigured or refusing us (401/403/404/408), or the caller gave up
+// waiting for a slot. A backfill must not count it against the listing.
+// Errors about this prompt or answer (400, a malformed or empty answer) are
+// not ErrUnavailable.
+var ErrUnavailable = errors.New("inference unavailable")
+
+// IsUnavailable reports whether err is ErrUnavailable or a context
+// cancellation / deadline.
+func IsUnavailable(err error) bool {
+	return errors.Is(err, ErrUnavailable) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// endpointStatus: a non-200 status that is about the endpoint or our access
+// to it, not about this prompt.
+func endpointStatus(code int) bool {
+	switch code {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusRequestTimeout:
+		return true
+	}
+	return false
 }
 
 // backoffWait sleeps before a retry: the provider's Retry-After when
