@@ -308,6 +308,7 @@ con match_rules match_rules_pkey PRIMARY KEY (candidate_id)
 con match_run_events match_run_events_pkey PRIMARY KEY (run_id, started_at)
 con opportunities opportunities_apply_url_required CHECK ((btrim(apply_url) <> ''::text))
 con opportunities opportunities_pkey PRIMARY KEY (canonical_id)
+con opportunities opportunities_smoke_source_hidden CHECK ((((source_id)::text IS DISTINCT FROM 'zz-smoke-test'::text) OR hidden))
 con opportunity_flags opportunity_flags_pkey PRIMARY KEY (id)
 con opportunity_identities opportunity_identities_pkey PRIMARY KEY (hard_key)
 con opportunity_sources fk_opportunities_sources FOREIGN KEY (canonical_id) REFERENCES opportunities(canonical_id) ON DELETE CASCADE

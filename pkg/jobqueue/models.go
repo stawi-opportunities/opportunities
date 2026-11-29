@@ -5,6 +5,12 @@ import (
 	"time"
 )
 
+// SmokeTestSourceID is the designated source of synthetic listings that
+// platform smoke tests write. Such a listing is never public: the schema
+// (opportunities_smoke_source_hidden) refuses it unless it is hidden, and
+// every public read already excludes hidden rows.
+const SmokeTestSourceID = "zz-smoke-test"
+
 // QueueRecord is mutable leased work. It deliberately remains an ordinary
 // PostgreSQL table because workers update claims, attempts, and terminal state.
 type QueueRecord struct {
@@ -33,7 +39,7 @@ type OpportunityRecord struct {
 	CanonicalID string  `gorm:"primaryKey;type:varchar(20)"`
 	Slug        string  `gorm:"type:text;not null;uniqueIndex"`
 	Kind        string  `gorm:"type:text;not null;index;index:opportunities_kind_country_idx,priority:1,where:hidden=false AND status='active'"`
-	SourceID    *string `gorm:"type:varchar(20);index"`
+	SourceID    *string `gorm:"type:varchar(20);index;check:opportunities_smoke_source_hidden,source_id IS DISTINCT FROM 'zz-smoke-test' OR hidden"`
 	Title       string  `gorm:"type:text;not null"`
 	Description *string `gorm:"type:text"`
 	// HowToApply holds paywalled application instructions (sanitized HTML).

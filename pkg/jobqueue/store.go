@@ -319,7 +319,7 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			first_seen_at, last_seen_at, attributes, hidden)
 		VALUES (?, ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), NULLIF(?,''),
 			NULLIF(?,''), ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,0), NULLIF(?,0),
-			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, false)
+			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, ?)
 		ON CONFLICT (canonical_id) DO UPDATE SET
 			title=COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title),
 			description=CASE WHEN length(COALESCE(EXCLUDED.description,'')) > length(COALESCE(opportunities.description,'')) THEN EXCLUDED.description ELSE opportunities.description END,
@@ -339,11 +339,12 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			employment_type=COALESCE(EXCLUDED.employment_type,opportunities.employment_type),
 			seniority=COALESCE(EXCLUDED.seniority,opportunities.seniority), geo_scope=COALESCE(EXCLUDED.geo_scope,opportunities.geo_scope),
 			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at), status='active',
-			attributes=opportunities.attributes || EXCLUDED.attributes, hidden=false, hidden_reason=NULL, updated_at=now()`,
+			attributes=opportunities.attributes || EXCLUDED.attributes,
+			hidden=(opportunities.source_id IS NOT DISTINCT FROM ?), hidden_reason=NULL, updated_at=now()`,
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,
-			c.SeenAt, c.SeenAt, string(rowAttrs)).Error; err != nil {
+			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID, SmokeTestSourceID).Error; err != nil {
 			return fmt.Errorf("upsert opportunity: %w", err)
 		}
 		if override {
@@ -364,11 +365,15 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, contentHash, c.SeenAt, c.SeenAt, item.CrawlRunID).Error; err != nil {
 			return fmt.Errorf("upsert source lineage: %w", err)
 		}
+		// A smoke-test listing stays hidden whatever its lineage says.
 		if err := tx.Exec(`UPDATE opportunities o SET
-			hidden=NOT EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true),
-			hidden_reason=CASE WHEN EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true)
-				THEN NULL ELSE 'not observed in latest full crawl' END
-			WHERE o.canonical_id=?`, canonicalID).Error; err != nil {
+			hidden=(o.source_id IS NOT DISTINCT FROM @smoke)
+				OR NOT EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true),
+			hidden_reason=CASE
+				WHEN o.source_id IS NOT DISTINCT FROM @smoke THEN 'smoke-test source'
+				WHEN EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true) THEN NULL
+				ELSE 'not observed in latest full crawl' END
+			WHERE o.canonical_id=@id`, map[string]any{"smoke": SmokeTestSourceID, "id": canonicalID}).Error; err != nil {
 			return fmt.Errorf("refresh opportunity visibility: %w", err)
 		}
 		return nil
