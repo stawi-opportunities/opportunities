@@ -40,8 +40,9 @@ func TestExternalToVariant_CleansBoardPlaceholders(t *testing.T) {
 	if raw.Country != "KE" || raw.Region != "" || raw.LocationText != "KE" {
 		t.Errorf("location = %q/%q/%q, want the source country KE and no Andorra", raw.Country, raw.Region, raw.LocationText)
 	}
-	if raw.Deadline != "" {
-		t.Errorf("deadline = %q: a validThrough of crawl day + 30 is the board's default, not a deadline", raw.Deadline)
+	// The board-default deadline rule is per source (crawlaccept), not here.
+	if raw.Deadline == "" {
+		t.Error("normalisation must not drop a deadline by itself")
 	}
 
 	// Identity and change detection are computed from the listing as
@@ -74,11 +75,24 @@ func TestExternalToVariant_KeepsRealDeadlinesAndCountries(t *testing.T) {
 		}
 	}
 
-	// Andorra with no source country to fall back to: unknown, not Andorra.
-	ext := brighterMondayUnspecified(scraped)
-	v := ExternalToVariant(ext, "src", "", "html", "en", scraped)
-	if v.Country != "" || v.Region != "" || v.LocationText != "" {
-		t.Errorf("location = %q/%q/%q, want empty", v.Country, v.Region, v.LocationText)
+	// Only the board's "Unspecified" pattern is a placeholder: Andorra as
+	// country and region, no town, from a source in another country. A
+	// genuine Andorran listing keeps its location.
+	for _, c := range []struct {
+		name, sourceCountry string
+		loc                 domain.Location
+		text                string
+	}{
+		{"a town in Andorra", "KE", domain.Location{Country: "AD", Region: "Andorra", City: "Andorra la Vella"}, "Andorra la Vella, AD"},
+		{"a source with no country", "", domain.Location{Country: "AD", Region: "Andorra"}, "Andorra, AD"},
+		{"an Andorran source", "AD", domain.Location{Country: "AD", Region: "Andorra"}, "Andorra, AD"},
+		{"a region other than the country name", "KE", domain.Location{Country: "AD", Region: "Escaldes-Engordany"}, "Escaldes-Engordany, AD"},
+	} {
+		ext := domain.ExternalOpportunity{Title: "Ski Instructor", ApplyURL: "https://x.test/ad", LocationText: c.text, AnchorLocation: &c.loc}
+		v := ExternalToVariant(ext, "src", c.sourceCountry, "html", "en", scraped)
+		if v.Country != "AD" || v.LocationText != c.text {
+			t.Errorf("%s: location = %q/%q, want it kept", c.name, v.Country, v.LocationText)
+		}
 	}
 }
 

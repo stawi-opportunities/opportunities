@@ -114,6 +114,8 @@ func TestAccept_CleansBoardPlaceholders(t *testing.T) {
 	now := time.Date(2026, 11, 29, 13, 0, 0, 0, time.UTC)
 	synthetic := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
 	posted := now.AddDate(0, 0, -10)
+	src := testSource()
+	src.BaseURL = "https://www.brightermonday.co.ke"
 	res := crawlaccept.Accept(crawlaccept.Input{
 		Opp: domain.ExternalOpportunity{
 			Kind:           "job",
@@ -125,7 +127,7 @@ func TestAccept_CleansBoardPlaceholders(t *testing.T) {
 			Deadline:       &synthetic,
 			PostedAt:       &posted,
 		},
-		Source: testSource(),
+		Source: src,
 		Kinds:  jobRegistry(t),
 		Now:    func() time.Time { return now },
 	})
@@ -169,4 +171,35 @@ func TestAccept_KeepsExtractedCategories(t *testing.T) {
 	})
 	require.Nil(t, res.Rejected)
 	require.NotContains(t, res.Accepted.Attributes, "categories")
+}
+
+// The crawl-day + 30 rule applies only to boards known to stamp it
+// (BrighterMonday, Jobberman); another board's identical date is kept.
+func TestAccept_BoardDefaultDeadlineIsPerSource(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 29, 13, 0, 0, 0, time.UTC)
+	stamped := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	posted := now.AddDate(0, 0, -10)
+	accept := func(base string) map[string]any {
+		src := testSource()
+		src.BaseURL = base
+		res := crawlaccept.Accept(crawlaccept.Input{
+			Opp: domain.ExternalOpportunity{
+				Kind: "job", Title: "Accountant", IssuingEntity: "Acme", Deadline: &stamped, PostedAt: &posted,
+				Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+				ApplyURL:    base + "/listings/accountant-1",
+			},
+			Source: src, Kinds: jobRegistry(t), Now: func() time.Time { return now },
+		})
+		require.Nil(t, res.Rejected)
+		return res.Accepted.Attributes
+	}
+	for _, base := range []string{"https://www.brightermonday.co.ke", "https://www.brightermonday.co.ug", "https://www.jobberman.com", "https://www.jobberman.com.gh"} {
+		attrs := accept(base)
+		require.NotContains(t, attrs, "deadline", base)
+		require.Equal(t, true, attrs[crawlaccept.BoardDefaultDeadlineAttr], base)
+	}
+	attrs := accept("https://www.myjobmag.co.ke")
+	require.Equal(t, stamped.Format(time.RFC3339), attrs["deadline"])
+	require.NotContains(t, attrs, crawlaccept.BoardDefaultDeadlineAttr)
 }

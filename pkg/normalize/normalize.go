@@ -331,12 +331,15 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	// existing row of an affected listing into a new canonical.
 	title = domain.CleanTitle(title)
 	company = domain.DecodeEntities(company)
-	if domain.IsPlaceholderCountry(resolvedCountry) {
-		fallback := strings.ToUpper(strings.TrimSpace(country))
-		if domain.IsPlaceholderCountry(fallback) {
-			fallback = ""
-		}
-		placeholderName := domain.PlaceholderCountryName(resolvedCountry)
+	// Only the board's "Unspecified" pattern is a placeholder: the code with
+	// at most the country's own name as region and no town, from a source
+	// in another country. A listing naming an Andorran town or region, or
+	// from a source with no other country, keeps its location.
+	fallback := strings.ToUpper(strings.TrimSpace(country))
+	placeholderName := domain.PlaceholderCountryName(resolvedCountry)
+	if domain.IsPlaceholderCountry(resolvedCountry) && fallback != "" && !domain.IsPlaceholderCountry(fallback) &&
+		(region == "" || strings.EqualFold(region, placeholderName)) &&
+		(city == "" || strings.EqualFold(city, placeholderName)) {
 		resolvedCountry = fallback
 		if strings.EqualFold(region, placeholderName) {
 			region = ""
@@ -374,7 +377,7 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	// Deadline is now *time.Time on ExternalOpportunity. JobVariant still
 	// carries a free-form string (RFC3339 if present, blank otherwise).
 	deadlineStr := ""
-	if ext.Deadline != nil && !ext.Deadline.IsZero() && !IsBoardDefaultDeadline(*ext.Deadline, ext.PostedAt, scrapedAt) {
+	if ext.Deadline != nil && !ext.Deadline.IsZero() {
 		deadlineStr = ext.Deadline.UTC().Format(time.RFC3339)
 	}
 

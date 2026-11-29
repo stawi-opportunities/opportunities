@@ -73,8 +73,11 @@ func TestComplete_ReCrawlClearsStoredBoardPlaceholders(t *testing.T) {
 		Attributes: map[string]any{"deadline": real.Format(time.RFC3339), "region": "Nairobi"}})
 
 	// Re-crawled by the cleaning ingest the next day.
-	ingest("bm", day2, jobqueue.Canonical{Country: "KE", Attributes: map[string]any{"country": "KE"}})
-	ingest("real", day2, jobqueue.Canonical{Country: "KE", Attributes: map[string]any{}})
+	ingest("bm", day2, jobqueue.Canonical{Country: "KE", BoardDefaultDeadline: true, Attributes: map[string]any{"country": "KE"}})
+	ingest("real", day2, jobqueue.Canonical{Country: "KE", BoardDefaultDeadline: true, Attributes: map[string]any{}})
+	// Another board's matching date is not touched: the rule is per source.
+	ingest("other", day1, jobqueue.Canonical{Country: "KE", Deadline: &synthetic, Attributes: map[string]any{"deadline": synthetic.Format(time.RFC3339)}})
+	ingest("other", day2, jobqueue.Canonical{Country: "KE", Attributes: map[string]any{}})
 
 	bm, bmAttrs := load("bm")
 	require.Nil(t, bm.Deadline, "the stored board default is cleared")
@@ -82,6 +85,10 @@ func TestComplete_ReCrawlClearsStoredBoardPlaceholders(t *testing.T) {
 	require.Equal(t, "KE", *bm.Country)
 	require.Nil(t, bm.Region, "a placeholder region is not kept once the country is real")
 	require.NotContains(t, bmAttrs, "region")
+
+	o, oAttrs := load("other")
+	require.NotNil(t, o.Deadline, "a source that does not stamp defaults keeps its deadline")
+	require.Equal(t, synthetic.Format(time.RFC3339), oAttrs["deadline"])
 
 	r, rAttrs := load("real")
 	require.NotNil(t, r.Deadline, "a real deadline survives a crawl that omits it")

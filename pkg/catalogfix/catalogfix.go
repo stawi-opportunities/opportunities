@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"gorm.io/gorm"
@@ -111,7 +112,9 @@ type placeholderRow struct {
 
 // fixPlaceholderCountries replaces a placeholder country with the country
 // most of the same source's other listings carry (a national board's
-// listings are local), or clears it when the source has no other country.
+// listings are local). Only the board's "Unspecified" pattern qualifies: no
+// town, no region but the country's own name, and a source with another
+// country; anything else may be a genuine Andorran listing and is kept.
 // A region or city that only repeats the placeholder's name is cleared.
 func fixPlaceholderCountries(db *gorm.DB) (int, error) {
 	codes := domain.PlaceholderCountryCodes()
@@ -129,15 +132,22 @@ func fixPlaceholderCountries(db *gorm.DB) (int, error) {
 	}
 	changed := int(res.RowsAffected)
 	dominant := map[string]*string{} // source_id → its listings' usual country
+	after := ""
 	for {
 		var rows []placeholderRow
+		// Only the board's "Unspecified" pattern: no town, and no region
+		// other than the country's own name (normalize.ExternalToVariant).
 		if err := db.Raw(`SELECT canonical_id, country, source_id, city, region FROM opportunities
-			WHERE upper(country) IN ? ORDER BY canonical_id LIMIT ?`, codes, batchSize).Scan(&rows).Error; err != nil {
+			WHERE canonical_id > ? AND upper(country) IN ?
+			  AND (city IS NULL OR btrim(city) = '' OR lower(btrim(city)) IN ?)
+			  AND (region IS NULL OR btrim(region) = '' OR lower(btrim(region)) IN ?)
+			ORDER BY canonical_id LIMIT ?`, after, codes, names, names, batchSize).Scan(&rows).Error; err != nil {
 			return changed, err
 		}
 		if len(rows) == 0 {
 			return changed, nil
 		}
+		after = rows[len(rows)-1].CanonicalID
 		err := db.Transaction(func(tx *gorm.DB) error {
 			for _, r := range rows {
 				var country *string
@@ -157,6 +167,11 @@ func fixPlaceholderCountries(db *gorm.DB) (int, error) {
 						dominant[*r.SourceID] = cached
 					}
 					country = cached
+				}
+				if country == nil {
+					// No other country for this source: the listing may be
+					// genuinely Andorran, so it is left alone.
+					continue
 				}
 				name := domain.PlaceholderCountryName(r.Country)
 				region, city := keepUnless(r.Region, name), keepUnless(r.City, name)
@@ -183,8 +198,8 @@ func fixPlaceholderCountries(db *gorm.DB) (int, error) {
 	}
 }
 
-// fixBoardDefaultDeadlines clears deadlines that are a board's expiry
-// default: the day of the last crawl plus 30 days, on a listing posted
+// fixBoardDefaultDeadlines clears deadlines that are a stamping board's
+// expiry default: the day of the last crawl plus 30 days, on a listing posted
 // before that day (normalize.IsBoardDefaultDeadline; every crawl rewrites
 // the deadline, so the stored one dates from the last observation). It
 // works in keyset batches so no statement holds many row locks on the live
@@ -195,7 +210,7 @@ func fixBoardDefaultDeadlines(db *gorm.DB) (int, error) {
 		var ids []string
 		if err := db.Raw(`SELECT canonical_id FROM opportunities
 			WHERE canonical_id > ? AND `+boardDefaultDeadlineSQL+`
-			ORDER BY canonical_id LIMIT ?`, after, batchSize).Scan(&ids).Error; err != nil {
+			ORDER BY canonical_id LIMIT ?`, after, boardHostsPattern(), batchSize).Scan(&ids).Error; err != nil {
 			return changed, err
 		}
 		if len(ids) == 0 {
@@ -204,7 +219,7 @@ func fixBoardDefaultDeadlines(db *gorm.DB) (int, error) {
 		after = ids[len(ids)-1]
 		res := db.Exec(`UPDATE opportunities
 			SET deadline = NULL, attributes = attributes - 'deadline', updated_at = now()
-			WHERE canonical_id IN ? AND `+boardDefaultDeadlineSQL, ids)
+			WHERE canonical_id IN ? AND `+boardDefaultDeadlineSQL, ids, boardHostsPattern())
 		if res.Error != nil {
 			return changed, res.Error
 		}
@@ -212,8 +227,21 @@ func fixBoardDefaultDeadlines(db *gorm.DB) (int, error) {
 	}
 }
 
-// boardDefaultDeadlineSQL matches a stored board-default deadline.
+// boardHostsPattern matches the apply URLs of the boards that stamp a
+// crawl-day + 30 deadline (domain.StampsBoardDefaultDeadline). The product
+// database has no sources table, so the board is told by its URL.
+func boardHostsPattern() string {
+	hosts := domain.BoardDefaultDeadlineHosts()
+	for i, h := range hosts {
+		hosts[i] = regexp.QuoteMeta(h)
+	}
+	return `^https?://(www\.)?(` + strings.Join(hosts, "|") + `)(/|$)`
+}
+
+// boardDefaultDeadlineSQL matches a stored board-default deadline of one
+// of those boards (its first argument is boardHostsPattern).
 const boardDefaultDeadlineSQL = `deadline IS NOT NULL
+	AND apply_url ~* ?
 	AND posted_at < date_trunc('day', last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
 	AND deadline >= date_trunc('day', last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '29 days 12 hours'
 	AND deadline <  date_trunc('day', last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '31 days 12 hours'`

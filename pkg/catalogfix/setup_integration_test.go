@@ -48,7 +48,7 @@ func TestRun_OnTheSetupJobPool(t *testing.T) {
 
 	rep, err := catalogfix.Run(fixCtx, db)
 	require.NoError(t, err)
-	require.Equal(t, catalogfix.Report{Titles: 1, Locations: 1}, rep)
+	require.Equal(t, catalogfix.Report{Titles: 1}, rep)
 
 	var title string
 	require.NoError(t, db.Raw(`SELECT title FROM opportunities WHERE canonical_id = 'c1'`).Scan(&title).Error)

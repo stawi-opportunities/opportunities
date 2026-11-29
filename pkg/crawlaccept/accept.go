@@ -18,6 +18,11 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
 
+// BoardDefaultDeadlineAttr is the ingest attribute marking a listing from
+// a board that stamps crawl-day + 30 deadlines. The worker moves it onto
+// jobqueue.Canonical; it is never stored.
+const BoardDefaultDeadlineAttr = "board_default_deadline"
+
 // Input is one extracted record plus the source context needed to gate it.
 type Input struct {
 	Opp    domain.ExternalOpportunity
@@ -136,8 +141,18 @@ func Accept(in Input) Result {
 	if variant.PostedAt != nil {
 		attrs["posted_at"] = variant.PostedAt.Format(time.RFC3339)
 	}
-	if variant.Deadline != "" {
-		attrs["deadline"] = variant.Deadline
+	// Boards that stamp crawl day + 30 on listings stating no deadline:
+	// that date is not a deadline. The marker tells the catalog merge to
+	// clear such a date stored by earlier ingest (jobqueue Complete).
+	deadline := variant.Deadline
+	if domain.StampsBoardDefaultDeadline(in.Source.BaseURL) {
+		attrs[BoardDefaultDeadlineAttr] = true
+		if opp.Deadline != nil && normalize.IsBoardDefaultDeadline(*opp.Deadline, opp.PostedAt, now) {
+			deadline = ""
+		}
+	}
+	if deadline != "" {
+		attrs["deadline"] = deadline
 	}
 	if variant.Seniority != "" {
 		attrs["seniority"] = variant.Seniority

@@ -226,6 +226,11 @@ type Canonical struct {
 	PostedAt, Deadline                                      *time.Time
 	SeenAt                                                  time.Time
 	Attributes                                              map[string]any
+	// BoardDefaultDeadline marks a source that stamps a crawl-day + 30
+	// deadline on listings stating none (domain.StampsBoardDefaultDeadline):
+	// when this observation carries no deadline, a stored one matching that
+	// default is cleared rather than kept.
+	BoardDefaultDeadline bool
 }
 
 // SetEmbedding writes a pgvector embedding for an opportunity. Fail-open
@@ -265,7 +270,8 @@ func vectorLiteral(v []float32) string {
 // carries no deadline and the stored one is a board's synthetic expiry: the
 // day of the stored observation plus 30 days (normalize.IsBoardDefaultDeadline).
 // The cleaning ingest no longer sends such a deadline, so keeping the old one
-// (COALESCE) would let it expire a live listing.
+// (COALESCE) would let it expire a live listing. Only used for sources that
+// stamp it (Canonical.BoardDefaultDeadline).
 const staleDeadlineSQL = `(EXCLUDED.deadline IS NULL AND opportunities.deadline IS NOT NULL
 	AND opportunities.deadline >= date_trunc('day', opportunities.last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '29 days 12 hours'
 	AND opportunities.deadline <  date_trunc('day', opportunities.last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '31 days 12 hours')`
@@ -327,6 +333,10 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			}
 		}
 		slug := makeSlug(c.Kind, c.Title, c.IssuingEntity, canonicalID)
+		staleDeadline := "false"
+		if c.BoardDefaultDeadline {
+			staleDeadline = staleDeadlineSQL
+		}
 		if err := tx.Exec(`INSERT INTO opportunities (
 			canonical_id, slug, kind, source_id, title, description, how_to_apply, issuing_entity,
 			country, region, city, remote, apply_url, posted_at, deadline, currency,
@@ -349,7 +359,7 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			city=COALESCE(EXCLUDED.city,opportunities.city), remote=EXCLUDED.remote,
 			apply_url=COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url),
 			posted_at=COALESCE(EXCLUDED.posted_at,opportunities.posted_at),
-			deadline=CASE WHEN `+staleDeadlineSQL+` THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END,
+			deadline=CASE WHEN `+staleDeadline+` THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END,
 			currency=COALESCE(EXCLUDED.currency,opportunities.currency),
 			amount_min=GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0)),
 			amount_max=GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0)),
@@ -357,7 +367,7 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			seniority=COALESCE(EXCLUDED.seniority,opportunities.seniority), geo_scope=COALESCE(EXCLUDED.geo_scope,opportunities.geo_scope),
 			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at), status='active',
 			attributes=(opportunities.attributes
-				- CASE WHEN `+staleDeadlineSQL+` THEN 'deadline' ELSE '' END
+				- CASE WHEN `+staleDeadline+` THEN 'deadline' ELSE '' END
 				- CASE WHEN `+staleRegionSQL+` THEN 'region' ELSE '' END) || EXCLUDED.attributes, hidden=false, hidden_reason=NULL, updated_at=now()`,
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,

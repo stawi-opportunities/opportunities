@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -54,4 +55,30 @@ func PlaceholderCountryCodes() []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// boardDefaultDeadlineHosts are boards whose JSON-LD stamps validThrough as
+// the day of the request plus 30 days on every listing that states no
+// closing date (seen on the live catalog: nearly every BrighterMonday and
+// Jobberman listing "closes" 30 days after the crawl). Their dates are only
+// trusted when they differ from that default.
+var boardDefaultDeadlineHosts = []string{
+	"brightermonday.co.ke", "brightermonday.co.ug", "brightermonday.co.tz",
+	"jobberman.com", "jobberman.com.gh",
+}
+
+// StampsBoardDefaultDeadline reports whether a source (by its base or
+// apply URL) is a board that stamps a crawl-day + 30 deadline.
+func StampsBoardDefaultDeadline(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	return slices.Contains(boardDefaultDeadlineHosts, host)
+}
+
+// BoardDefaultDeadlineHosts lists those boards' hosts (without "www.").
+func BoardDefaultDeadlineHosts() []string {
+	return slices.Clone(boardDefaultDeadlineHosts)
 }
