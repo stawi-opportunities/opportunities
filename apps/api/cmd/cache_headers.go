@@ -30,7 +30,19 @@ var (
 const (
 	cacheControlPrivate = "private, no-store"
 	cacheControlNoStore = "no-store"
+	// negativeCache is the shared lifetime of a 4xx answer.
+	negativeCache = "public, max-age=30, s-maxage=30"
 )
+
+// markUncacheable lets a handler behind publicCache say its 200 is a
+// degraded answer (a fallback after a failed query): it is sent no-store.
+func markUncacheable(w http.ResponseWriter) {
+	if cw, ok := w.(*cacheHeaderWriter); ok {
+		cw.degraded = true
+		return
+	}
+	w.Header().Set("Cache-Control", cacheControlNoStore)
+}
 
 // header returns the public Cache-Control value. shared false leaves out
 // s-maxage, so only the visitor's own browser keeps the response.
@@ -49,9 +61,13 @@ func seconds(d time.Duration) string { return strconv.Itoa(int(d / time.Second))
 
 // personalised reports whether the request carries credentials. Public
 // endpoints answer it like any other, but a shared cache must never keep a
-// response to a credentialed request: the next visitor would get it.
+// response to a credentialed request: the next visitor would get it. Only
+// Authorization counts: no public read route authenticates by cookie or sets
+// one, and browsers send analytics cookies on every request, so keying on
+// Cookie would send every real visitor past the edge cache. The cache
+// wrapper strips Set-Cookie so a shared cache can never store a session.
 func personalised(req *http.Request) bool {
-	return req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != ""
+	return req.Header.Get("Authorization") != ""
 }
 
 // publicCache sets Cache-Control on a public read endpoint whose response
@@ -59,16 +75,21 @@ func personalised(req *http.Request) bool {
 //
 //   - a credentialed request gets "private, no-store";
 //   - a 5xx or 429 gets "no-store", so a failure is never cached;
-//   - any other answer (200, and 400/404/410, which are as stable as the
-//     URL) gets the policy, s-maxage included.
+//   - any other 4xx (400/404/410) gets negativeCache: shared for a few
+//     seconds, so a probe flood is absorbed but a listing that appears (or a
+//     fixed deploy) is not hidden for the full policy;
+//   - a response a handler marked degraded (markUncacheable) gets "no-store";
+//   - any other answer gets the policy, s-maxage included.
 func publicCache(p cachePolicy, next http.HandlerFunc) http.HandlerFunc {
 	return cacheWith(p, nil, next)
 }
 
 // countryKeyedCache is publicCache for the feed, which reads CF-IPCountry
-// when the URL names no country. Cloudflare ignores Vary when caching, so
-// such a response gets no s-maxage (only the visitor's browser keeps it);
-// with ?country= it is keyed by the URL alone and Cloudflare may share it.
+// when the URL names no country. Cloudflare ignores Vary and, without
+// s-maxage, uses max-age as the edge TTL, so any response that depends on
+// CF-IPCountry must be "private": a public max-age alone would serve one
+// country's feed to everyone. With ?country= the response is keyed by the
+// URL alone and may be shared.
 func countryKeyedCache(p cachePolicy, next http.HandlerFunc) http.HandlerFunc {
 	return cacheWith(p, []string{"CF-IPCountry"}, next)
 }
@@ -79,13 +100,14 @@ func cacheWith(p cachePolicy, varyHeaders []string, next http.HandlerFunc) http.
 		if personalised(req) {
 			cw.value = cacheControlPrivate
 		} else {
-			shared := true
+			cw.value = p.header(true)
+			cw.negative = negativeCache
 			for _, h := range varyHeaders {
 				if strings.TrimSpace(req.Header.Get(h)) != "" && !urlNamesCountry(req) {
-					shared = false
+					cw.value = "private, max-age=" + seconds(p.MaxAge)
+					cw.negative = cw.value
 				}
 			}
-			cw.value = p.header(shared)
 		}
 		// The edge CORS policy echoes the request Origin.
 		cw.Header().Add("Vary", "Origin")
@@ -105,6 +127,8 @@ func urlNamesCountry(req *http.Request) bool {
 type cacheHeaderWriter struct {
 	http.ResponseWriter
 	value       string
+	negative    string
+	degraded    bool
 	wroteHeader bool
 }
 
@@ -112,10 +136,16 @@ func (w *cacheHeaderWriter) WriteHeader(status int) {
 	if !w.wroteHeader {
 		w.wroteHeader = true
 		v := w.value
-		if status >= http.StatusInternalServerError || status == http.StatusTooManyRequests {
+		switch {
+		case status >= http.StatusInternalServerError || status == http.StatusTooManyRequests:
+			v = cacheControlNoStore
+		case status >= http.StatusBadRequest && w.negative != "":
+			v = w.negative
+		case w.degraded && v != cacheControlPrivate:
 			v = cacheControlNoStore
 		}
 		w.Header().Set("Cache-Control", v)
+		w.Header().Del("Set-Cookie")
 	}
 	w.ResponseWriter.WriteHeader(status)
 }

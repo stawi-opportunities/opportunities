@@ -17,8 +17,11 @@ import (
 // rotation, it must not restart the process.
 type dbReadiness struct {
 	db func(ctx context.Context) (*sql.DB, error)
-	// timeout caps one ping: CheckHealth has no caller context, and a
-	// probe that hangs would pin a goroutine per probe.
+	// timeout caps one ping. This is a deliberate exception to the rule of
+	// client-level timeouts: frame.Checker.CheckHealth carries no caller
+	// context, so the only bound on a probe against a hung database is the
+	// one set here; without it every probe would pin a goroutine. 2s sits
+	// inside the kubelet probe timeout so a slow database reads as not ready.
 	timeout time.Duration
 	// ttl is how long a ping result is reused.
 	ttl time.Duration

@@ -840,9 +840,7 @@ func (p *jobsPostgres) SearchPage(ctx context.Context, r searchRequest) (searchP
 		})
 	}
 	hits, next, err := p.scanSearchPage(gctx, db, query, args, keys, sig, limit)
-	if werr := g.Wait(); err == nil {
-		err = werr
-	}
+	err = firstRootCause(err, g.Wait())
 	if err != nil {
 		return searchPage{}, err
 	}
@@ -1116,3 +1114,23 @@ func intToStr(n int) string {
 
 // Compile-time check that jobsPostgres satisfies JobsBackend.
 var _ JobsBackend = (*jobsPostgres)(nil)
+
+// firstRootCause picks the error to report from the page scan and the
+// concurrent count/facets group. A failure in one cancels the shared context
+// and surfaces as "context canceled" in the other, so a cancellation never
+// hides a real error: the first error that is not a cancellation wins.
+func firstRootCause(errs ...error) error {
+	var first error
+	for _, e := range errs {
+		if e == nil {
+			continue
+		}
+		if !errors.Is(e, context.Canceled) {
+			return e
+		}
+		if first == nil {
+			first = e
+		}
+	}
+	return first
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pitabwire/frame/v3/cache"
@@ -29,16 +30,60 @@ type aggregateCache struct {
 	counts cache.Cache[string, int]
 	facets cache.Cache[string, map[string]map[string]int]
 	flight singleflight.Group
+
+	// maxEntries bounds the number of distinct keys held for ttl. Count keys
+	// come from user query text, so without a bound a stream of distinct
+	// searches grows the cache for the whole ttl. A key that would exceed it
+	// is loaded and returned but not stored.
+	maxEntries int
+	mu         sync.Mutex
+	expiries   map[string]time.Time
 }
+
+// defaultAggregateMaxEntries and maxAggregateKeyLen bound the cache: a
+// count entry is small, so 10k keys is a few MB, and a key longer than
+// maxAggregateKeyLen is a query nobody repeats.
+const (
+	defaultAggregateMaxEntries = 10000
+	maxAggregateKeyLen         = 512
+)
 
 func newAggregateCache(ttl time.Duration) *aggregateCache {
 	raw := cache.NewInMemoryCache()
 	return &aggregateCache{
-		ttl:    ttl,
-		raw:    raw,
-		counts: cache.NewGenericCache[string, int](raw, func(k string) string { return "count:" + k }),
-		facets: cache.NewGenericCache[string, map[string]map[string]int](raw, func(k string) string { return "facets:" + k }),
+		ttl:        ttl,
+		maxEntries: defaultAggregateMaxEntries,
+		expiries:   make(map[string]time.Time),
+		raw:        raw,
+		counts:     cache.NewGenericCache[string, int](raw, func(k string) string { return "count:" + k }),
+		facets:     cache.NewGenericCache[string, map[string]map[string]int](raw, func(k string) string { return "facets:" + k }),
 	}
+}
+
+// admit reserves a slot for key, pruning expired reservations first. It
+// reports false when the cache is full of live keys or the key is oversized.
+func (c *aggregateCache) admit(key string) bool {
+	if len(key) > maxAggregateKeyLen {
+		return false
+	}
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if exp, ok := c.expiries[key]; ok && now.Before(exp) {
+		return true
+	}
+	if len(c.expiries) >= c.maxEntries {
+		for k, exp := range c.expiries {
+			if !now.Before(exp) {
+				delete(c.expiries, k)
+			}
+		}
+		if len(c.expiries) >= c.maxEntries {
+			return false
+		}
+	}
+	c.expiries[key] = now.Add(c.ttl)
+	return true
 }
 
 // Close stops the cache's cleanup goroutine.
@@ -64,10 +109,14 @@ func cachedAggregate[V any](
 	} else if err != nil {
 		util.Log(ctx).WithError(err).Debug("aggregate cache: get failed")
 	}
-	shared, err, _ := c.flight.Do(fmt.Sprintf("%T:%s", store, key), func() (any, error) {
+	flightKey := fmt.Sprintf("%T:%s", store, key)
+	shared, err, _ := c.flight.Do(flightKey, func() (any, error) {
 		v, err := load(ctx)
 		if err != nil {
 			return v, err
+		}
+		if !c.admit(flightKey) {
+			return v, nil
 		}
 		if serr := store.Set(ctx, key, v, c.ttl); serr != nil {
 			util.Log(ctx).WithError(serr).Debug("aggregate cache: set failed")

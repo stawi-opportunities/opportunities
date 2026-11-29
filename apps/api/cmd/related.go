@@ -52,6 +52,7 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 			fetchLimit = 24
 		}
 		var hits, fill []job
+		degraded := false
 		if len(terms) > 0 {
 			// One page, no total and no facets: related listings show neither.
 			page, sErr := jm.SearchPage(req.Context(), searchRequest{
@@ -59,6 +60,7 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 			})
 			if sErr != nil {
 				util.Log(req.Context()).WithError(sErr).Warn("related: text search failed; using recent listings")
+				degraded = true
 			}
 			hits = page.Hits
 		}
@@ -109,6 +111,11 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 		pick(true)
 		pick(false)
 
+		if degraded {
+			// Recent listings stand in for the failed text search: do not let
+			// a shared cache keep the weaker answer.
+			markUncacheable(w)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"source_slug": src.Slug,
@@ -145,8 +152,15 @@ func relatedTerms(title, entity string) []string {
 	}
 	if len(tokens) == 0 {
 		if entity = strings.TrimSpace(entity); entity != "" {
-			// The entity is one phrase: all of its words must match.
-			return []string{entity}
+			// The entity is one phrase: all of its words must match. Only
+			// letters and digits survive, so entity text cannot inject
+			// websearch_to_tsquery syntax (or, -negation, "phrases").
+			words := strings.FieldsFunc(entity, func(r rune) bool {
+				return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+			})
+			if len(words) > 0 {
+				return []string{strings.Join(words, " ")}
+			}
 		}
 	}
 	return tokens

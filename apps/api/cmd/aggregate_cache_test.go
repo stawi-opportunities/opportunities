@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -115,4 +116,40 @@ func TestDBReadinessCachesAndReportsErrors(t *testing.T) {
 		_ = c.CheckHealth()
 		return calls.Load() == 2
 	}, time.Second, 10*time.Millisecond)
+}
+
+func TestAggregateCacheBoundsEntries(t *testing.T) {
+	ctx := context.Background()
+	c := newAggregateCache(time.Minute)
+	t.Cleanup(func() { _ = c.Close() })
+	c.maxEntries = 3
+	var loads atomic.Int32
+	load := func(context.Context) (int, error) { return int(loads.Add(1)), nil }
+	for i := 0; i < 10; i++ {
+		_, err := cachedAggregate(ctx, c, c.counts, string(rune('a'+i)), load)
+		require.NoError(t, err)
+	}
+	require.LessOrEqual(t, len(c.expiries), 3, "distinct keys beyond the bound are not tracked")
+	// A key past the bound is still served, just not stored.
+	before := loads.Load()
+	_, err := cachedAggregate(ctx, c, c.counts, "j", load)
+	require.NoError(t, err)
+	require.Equal(t, before+1, loads.Load(), "uncached key reloads")
+	// An admitted key still hits.
+	_, err = cachedAggregate(ctx, c, c.counts, "a", load)
+	require.NoError(t, err)
+	require.Equal(t, before+1, loads.Load())
+
+	t.Run("expired keys make room", func(t *testing.T) {
+		c := newAggregateCache(20 * time.Millisecond)
+		t.Cleanup(func() { _ = c.Close() })
+		c.maxEntries = 1
+		require.True(t, c.admit("x"))
+		require.False(t, c.admit("y"))
+		time.Sleep(30 * time.Millisecond)
+		require.True(t, c.admit("y"))
+	})
+	t.Run("oversized keys are never stored", func(t *testing.T) {
+		require.False(t, c.admit(strings.Repeat("q", maxAggregateKeyLen+1)))
+	})
 }
