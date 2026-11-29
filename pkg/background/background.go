@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 
 	"github.com/pitabwire/frame/v2"
 	"github.com/pitabwire/util"
@@ -29,7 +30,7 @@ type Loop struct {
 // Consumer returns a function that runs every loop concurrently and returns
 // once all of them have returned.
 //
-// A loop that fails cancels the others, and the first failure is returned
+// A loop that fails (or panics) cancels the others, and the first failure is returned
 // (prefixed with the loop name) so Frame stops the service. A loop that
 // returns nil before ctx is cancelled has simply finished; the others keep
 // running, matching Frame's rule that a nil background exit is not a service
@@ -40,7 +41,7 @@ func Consumer(loops ...Loop) func(context.Context) error {
 		g, gctx := errgroup.WithContext(ctx)
 		for _, l := range loops {
 			g.Go(func() error {
-				err := l.Run(gctx)
+				err := runLoop(gctx, l)
 				switch {
 				case err == nil:
 					if gctx.Err() == nil {
@@ -56,6 +57,19 @@ func Consumer(loops ...Loop) func(context.Context) error {
 		}
 		return g.Wait()
 	}
+}
+
+// runLoop runs one loop and turns a panic into an error, so a crashing loop
+// stops the service through Frame instead of killing the process.
+func runLoop(ctx context.Context, l Loop) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			util.Log(ctx).WithField("loop", l.Name).WithField("stack", string(debug.Stack())).
+				Error("background: loop panicked")
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return l.Run(ctx)
 }
 
 // Option registers loops as the service's background consumer. With no

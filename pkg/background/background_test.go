@@ -3,9 +3,12 @@ package background_test
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -72,6 +75,21 @@ func TestConsumer_FailingLoopStopsTheOthersAndIsReturned(t *testing.T) {
 	err := background.Consumer(survivor, failing)(context.Background())
 	require.ErrorIs(t, err, boom)
 	require.Contains(t, err.Error(), "failing")
+}
+
+// M2: a panicking loop must not crash the process; it is returned as an
+// error so Frame stops the service gracefully, and the other loops stop.
+func TestConsumer_PanickingLoopIsReturnedAsAnError(t *testing.T) {
+	survivor, started := startedLoop("survivor")
+	panicking := background.Loop{Name: "panicking", Run: func(context.Context) error {
+		<-started
+		panic("boom")
+	}}
+
+	err := background.Consumer(survivor, panicking)(context.Background())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "panicking")
+	require.Contains(t, err.Error(), "boom")
 }
 
 func TestConsumer_FinishedLoopDoesNotStopTheOthers(t *testing.T) {
@@ -154,13 +172,115 @@ func TestFrame_KeepsOnlyTheLastBackgroundConsumer(t *testing.T) {
 	}
 }
 
-// No service may call frame.WithBackgroundConsumer directly: a second call
-// silently drops the first loop (the worker's ingest drain and the crawler's
-// overdue sweep were lost this way). Register loops with background.Option.
+const (
+	frameImport      = "github.com/pitabwire/frame/v2"
+	backgroundImport = "github.com/stawi-opportunities/opportunities/pkg/background"
+)
+
+// registrations counts, in one Go source file, direct
+// frame.WithBackgroundConsumer calls and background.Option calls, resolving
+// whatever name (alias, dot import) the file imports those packages under.
+func registrations(t *testing.T, path string, src []byte) (direct, options int) {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
+	require.NoError(t, err, path)
+	names := map[string]string{} // local name -> import path
+	dot := map[string]bool{}
+	for _, imp := range f.Imports {
+		p, _ := strconv.Unquote(imp.Path.Value)
+		if p != frameImport && p != backgroundImport {
+			continue
+		}
+		name := filepath.Base(p)
+		if p == frameImport {
+			name = "frame"
+		}
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		if name == "." {
+			dot[p] = true
+			continue
+		}
+		names[name] = p
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		var pkg, fn string
+		switch fun := call.Fun.(type) {
+		case *ast.SelectorExpr:
+			id, ok := fun.X.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			pkg, fn = names[id.Name], fun.Sel.Name
+		case *ast.Ident:
+			fn = fun.Name
+			switch {
+			case dot[frameImport] && fn == "WithBackgroundConsumer":
+				pkg = frameImport
+			case dot[backgroundImport] && fn == "Option":
+				pkg = backgroundImport
+			}
+		}
+		switch {
+		case pkg == frameImport && fn == "WithBackgroundConsumer":
+			direct++
+		case pkg == backgroundImport && fn == "Option":
+			options++
+		}
+		return true
+	})
+	return direct, options
+}
+
+func TestRegistrations_SeesAliasedAndDotImports(t *testing.T) {
+	cases := []struct {
+		name                 string
+		src                  string
+		wantDirect, wantOpts int
+	}{
+		{name: "plain", src: `package p
+import "github.com/pitabwire/frame/v2"
+var _ = frame.WithBackgroundConsumer(nil)`, wantDirect: 1},
+		{name: "aliased", src: `package p
+import fr "github.com/pitabwire/frame/v2"
+var _ = fr.WithBackgroundConsumer(nil)`, wantDirect: 1},
+		{name: "dot import", src: `package p
+import . "github.com/pitabwire/frame/v2"
+var _ = WithBackgroundConsumer(nil)`, wantDirect: 1},
+		{name: "two options, one aliased", src: `package p
+import (
+	"github.com/stawi-opportunities/opportunities/pkg/background"
+	bg "github.com/stawi-opportunities/opportunities/pkg/background"
+)
+var _, _ = background.Option(), bg.Option()`, wantOpts: 2},
+		{name: "unrelated package with the same selector", src: `package p
+import frame "example.com/other"
+var _ = frame.WithBackgroundConsumer(nil)`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			direct, opts := registrations(t, "x.go", []byte(tc.src))
+			require.Equal(t, tc.wantDirect, direct)
+			require.Equal(t, tc.wantOpts, opts)
+		})
+	}
+}
+
+// No service may call frame.WithBackgroundConsumer directly (under any
+// import name): a second call silently drops the first loop (the worker's
+// ingest drain and the crawler's overdue sweep were lost this way). Each
+// service registers its loops with exactly one background.Option.
 func TestNoDirectBackgroundConsumerRegistration(t *testing.T) {
 	root := filepath.Join("..", "..")
-	direct := regexp.MustCompile(`frame\.WithBackgroundConsumer\(`)
+	self := filepath.Join(root, "pkg", "background")
 	var offenders []string
+	optionsPerPackage := map[string]int{}
 	for _, dir := range []string{"apps", "cmd", "pkg"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
 			if err != nil {
@@ -172,22 +292,25 @@ func TestNoDirectBackgroundConsumerRegistration(t *testing.T) {
 				}
 				return nil
 			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			if filepath.ToSlash(filepath.Dir(path)) == filepath.ToSlash(filepath.Join(root, "pkg", "background")) {
+			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || filepath.Dir(path) == self {
 				return nil
 			}
 			src, readErr := os.ReadFile(path)
 			if readErr != nil {
 				return readErr
 			}
-			if direct.Match(src) {
+			direct, opts := registrations(t, path, src)
+			if direct > 0 {
 				offenders = append(offenders, path)
 			}
+			optionsPerPackage[filepath.Dir(path)] += opts
 			return nil
 		})
 		require.NoError(t, err)
 	}
 	require.Empty(t, offenders, "register background loops with background.Option, once per service")
+	for pkg, n := range optionsPerPackage {
+		require.LessOrEqual(t, n, 1, "%s calls background.Option %d times; a later call replaces the earlier loops", pkg, n)
+	}
+	require.NotZero(t, optionsPerPackage[filepath.Join(root, "apps", "worker", "cmd")], "the scan must see the service mains")
 }
