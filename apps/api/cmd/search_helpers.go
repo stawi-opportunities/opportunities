@@ -5,11 +5,15 @@
 package main
 
 import (
+	"context"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pitabwire/util"
 )
 
 // searchText is the free-text query of a listing request: the "what" (q)
@@ -241,4 +245,12 @@ func shapeFacetsForSPA(raw map[string]map[string]int) map[string][]facetEntry {
 		"seniority":       toFacetEntries(raw["seniority"]),
 		"country":         toFacetEntries(raw["country"]),
 	}
+}
+
+// writeUpstreamError answers a failed backend call with 502 and a generic
+// JSON message. The cause is logged, never sent: it can carry SQL, hosts or
+// the caller's own input echoed back.
+func writeUpstreamError(ctx context.Context, w http.ResponseWriter, op string, err error) {
+	util.Log(ctx).WithError(err).WithField("op", op).Error("api: backend call failed")
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": op + " failed"})
 }
