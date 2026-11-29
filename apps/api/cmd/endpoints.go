@@ -417,7 +417,11 @@ func feedSort(q, sort string) string {
 // loadFeedTier runs one tier's query: the shared filters, the query text and
 // the sort, one page from offset. The cursor is the next offset when more
 // rows match.
+//
+// The feed serves every live listing: unlike /api/search it has no
+// last_seen_at window (live listings stay live until reconcile hides them).
 func loadFeedTier(ctx context.Context, jm JobsBackend, id, label, q string, filter []map[string]any, sort string, limit, offset int) (feedTier, error) {
+	filter = append(append([]map[string]any{}, filter...), allTimeFilter())
 	rows, total, _, err := jm.Search(ctx, q, filter, sort, limit, offset, nil)
 	if err != nil {
 		return feedTier{}, err
@@ -510,6 +514,14 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 		tierName := qs.Get("tier")
 		if tierName == "" {
 			tierName = qs.Get("id")
+		}
+		// The SPA's loadTierPage sends no tier name, only the scope the feed
+		// echoed: a country means the local tier.
+		if tierName == "" {
+			tierName = "global"
+			if strings.TrimSpace(qs.Get("country")) != "" {
+				tierName = "local"
+			}
 		}
 		limit := parseLimit(qs.Get("limit"), 20, 50)
 		q := searchText(qs)

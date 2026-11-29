@@ -51,7 +51,7 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 		if fetchLimit < 24 {
 			fetchLimit = 24
 		}
-		var hits []job
+		var hits, fill []job
 		if q != "" {
 			rows, _, _, sErr := jm.Search(req.Context(), strings.Join(strings.Fields(q), " or "), filter, "relevance", fetchLimit, 0, nil)
 			if sErr != nil {
@@ -65,7 +65,7 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 				http.Error(w, sErr.Error(), http.StatusBadGateway)
 				return
 			}
-			hits = append(hits, rows...)
+			fill = rows
 		}
 
 		out := make([]job, 0, limit)
@@ -98,6 +98,11 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 				out = append(out, h)
 			}
 		}
+		// Text matches first (same employer, then others); recent listings
+		// of the same kind and country only fill the remaining slots.
+		pick(true)
+		pick(false)
+		hits = fill
 		pick(true)
 		pick(false)
 

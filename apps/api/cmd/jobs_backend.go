@@ -534,7 +534,8 @@ func (p *jobsPostgres) Search(
 	}
 	q = strings.TrimSpace(q)
 	where, args := postgresWhere(filter)
-	args = append(args, defaultSince())
+	since := searchSince(filter)
+	args = append(args, since)
 	sinceIdx := len(args)
 	// 1-month window applies to BOTH the text-match path and the
 	// listing fallback. We chain it as an extra WHERE clause so the
@@ -633,7 +634,7 @@ func (p *jobsPostgres) Search(
 	}
 
 	cwhere, cargs := postgresWhere(filter)
-	cargs = append(cargs, defaultSince())
+	cargs = append(cargs, since)
 	csinceIdx := len(cargs)
 	var countQ string
 	if q == "" || p.searchBackend == "plain" {
@@ -669,6 +670,23 @@ func (p *jobsPostgres) Search(
 	}
 	facets, _ := p.Facets(ctx)
 	return hits, total, facets, nil
+}
+
+// allTimeFilter is the filter clause that drops Search's 1-month
+// last_seen_at window (see the package comment).
+func allTimeFilter() map[string]any {
+	return map[string]any{"since": "alltime"}
+}
+
+// searchSince is the lower bound of Search's last_seen_at window: one month
+// back, or no bound when filter carries allTimeFilter.
+func searchSince(filter []map[string]any) time.Time {
+	for _, clause := range filter {
+		if v, ok := clause["since"].(string); ok && v == "alltime" {
+			return time.Time{}
+		}
+	}
+	return defaultSince()
 }
 
 // titleMatchExpr is true when the query matches the title itself. Relevance

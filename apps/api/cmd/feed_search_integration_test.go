@@ -152,6 +152,17 @@ func TestFeed_QueryFiltersAndRanksEveryTier(t *testing.T) {
 		require.Equal(t, []string{"fe-ng"}, tierSlugs(got.Tiers[0]))
 	})
 
+	t.Run("the feed keeps live listings not re-seen for a month", func(t *testing.T) {
+		_, err := db.ExecContext(ctx, `UPDATE opportunities SET last_seen_at = now() - interval '45 days' WHERE canonical_id = 'fe-ng'`)
+		require.NoError(t, err)
+		var got feedWire
+		require.Equal(t, http.StatusOK, getJSON(t, h, "/api/feed?country=NG", &got))
+		require.Equal(t, "local", got.Tiers[0].ID)
+		require.Equal(t, []string{"fe-ng"}, tierSlugs(got.Tiers[0]))
+		_, err = db.ExecContext(ctx, `UPDATE opportunities SET last_seen_at = now() WHERE canonical_id = 'fe-ng'`)
+		require.NoError(t, err)
+	})
+
 	t.Run("tier_limit caps each tier and yields a cursor", func(t *testing.T) {
 		var got feedWire
 		require.Equal(t, http.StatusOK, getJSON(t, h, "/api/feed?tier_limit=2", &got))
@@ -183,6 +194,14 @@ func TestFeedTier_PagesTheQueriedTier(t *testing.T) {
 	var local feedTierWire
 	require.Equal(t, http.StatusOK, getJSON(t, h, "/api/feed/tier?tier=local&country=ug&q=nurse", &local))
 	require.Equal(t, []string{"np-ug"}, tierSlugs(local))
+
+	// The SPA's loadTierPage sends the echoed scope, not a tier name.
+	var spaLocal feedTierWire
+	require.Equal(t, http.StatusOK, getJSON(t, h, "/api/feed/tier?q=nurse&category=&remote_type=&sort=recent&country=UG&countries=&language=&limit=25", &spaLocal))
+	require.Equal(t, []string{"np-ug"}, tierSlugs(spaLocal))
+	var spaGlobal feedTierWire
+	require.Equal(t, http.StatusOK, getJSON(t, h, "/api/feed/tier?q=nurse&sort=recent&country=&countries=&language=&limit=25", &spaGlobal))
+	require.Len(t, spaGlobal.Jobs, 3)
 
 	var none feedTierWire
 	require.Equal(t, http.StatusOK, getJSON(t, h, "/api/feed/tier?tier=global&q=zzqxqzzqx", &none))
