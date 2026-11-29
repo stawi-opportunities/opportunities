@@ -3,8 +3,9 @@
 //
 // Long-running process model (Frame async decision tree):
 //
-//   - Postgres drain loop → frame.WithBackgroundConsumer
-//     Frame owns the goroutine and ties exit to service shutdown.
+//   - Postgres drain loop + catalog-command runner → one Frame background
+//     consumer (pkg/background); Frame owns the goroutine and ties exit to
+//     service shutdown.
 //   - Concurrent claim processing → Frame workerpool (WorkManager ants pool).
 //   - Opportunity embedding (external HTTP) → Frame Queue subscriber
 //     (WORKER_EMBED_QUEUE_URL) with durable retry — prefer GCP Pub/Sub.
@@ -30,6 +31,7 @@ import (
 
 	workercfg "github.com/stawi-opportunities/opportunities/apps/worker/config"
 	workersvc "github.com/stawi-opportunities/opportunities/apps/worker/service"
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
@@ -77,10 +79,8 @@ func main() {
 	// by the crawler, which cannot reach the product DB; the worker applies
 	// them.
 	commands := workersvc.NewCatalogCommandRunner(store, 0)
-	initOpts := []frame.Option{
-		frame.WithBackgroundConsumer(processor.Run),
-		frame.WithBackgroundConsumer(commands.Run),
-	}
+	loops := workersvc.BackgroundLoops(processor, commands)
+	initOpts := []frame.Option{background.Option(loops...)}
 
 	// Optional durable embed + fan-out via Pub/Sub. Never register a GCP
 	// transport without credentials — Frame fatals on open failure and would
@@ -141,7 +141,7 @@ func main() {
 		mgr.SetStrict(false)
 	}
 
-	util.Log(ctx).Info("worker: starting (BackgroundConsumer=postgres drain)")
+	util.Log(ctx).WithField("background_loops", background.Names(loops...)).Info("worker: starting")
 	if err := svc.Run(ctx, ""); err != nil {
 		util.Log(ctx).WithError(err).Fatal("worker: frame.Run failed")
 	}

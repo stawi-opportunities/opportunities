@@ -22,6 +22,7 @@ import (
 
 	frontiercfg "github.com/stawi-opportunities/opportunities/apps/frontier-worker/config"
 	frontiersvc "github.com/stawi-opportunities/opportunities/apps/frontier-worker/service"
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
@@ -195,7 +196,7 @@ func main() {
 
 	svc.Init(ctx,
 		frame.WithRegisterEvents(handlers...),
-		frame.WithBackgroundConsumer(func(bgCtx context.Context) error {
+		background.Option(background.Loop{Name: "heartbeat", Run: func(bgCtx context.Context) error {
 			t := time.NewTicker(idleTick)
 			defer t.Stop()
 			for {
@@ -206,7 +207,7 @@ func main() {
 					handler.Tick(bgCtx)
 				}
 			}
-		}),
+		}}),
 	)
 
 	// Loose mode — the worker subscribes to the catch-all

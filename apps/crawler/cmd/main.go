@@ -22,6 +22,7 @@ import (
 	crawlerconfig "github.com/stawi-opportunities/opportunities/apps/crawler/config"
 	"github.com/stawi-opportunities/opportunities/apps/crawler/service"
 	"github.com/stawi-opportunities/opportunities/pkg/analytics"
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -771,26 +772,26 @@ func main() {
 	adminMux.HandleFunc("GET /admin/crawl_jobs",
 		service.CrawlJobsAdminHandler(crawlRepo))
 
-	// Init options: HTTP admin + optional BackgroundConsumer for overdue
-	// sweeps. Frame owns the background goroutine (do not use bare go).
-	initOpts := []frame.Option{frame.WithHTTPHandler(adminHandler)}
-	if cfg.InternalOverdueInterval > 0 {
-		// Long-running resilience loop when Trustage schedules are down.
-		// Frame.WithBackgroundConsumer ties lifecycle to svc.Run / stop.
-		batch := cfg.CrawlOverdueBatch
-		interval := cfg.InternalOverdueInterval
-		initOpts = append(initOpts, frame.WithBackgroundConsumer(func(bgCtx context.Context) error {
-			return service.RunInternalOverdueLoop(bgCtx, svc, sourceRepo, sourceRepo, crawlAdmitter, batch, interval)
-		}))
-		log.WithField("interval", interval.String()).Info("crawler: internal-overdue via Frame BackgroundConsumer")
-	}
-	if cfg.RetentionInterval > 0 {
-		interval := cfg.RetentionInterval
-		initOpts = append(initOpts, frame.WithBackgroundConsumer(func(bgCtx context.Context) error {
-			return service.RunRetentionLoop(bgCtx, dbFn, repository.DefaultRetentionPolicy(), interval)
-		}))
-		log.WithField("interval", interval.String()).Info("crawler: crawl retention via Frame BackgroundConsumer")
-	}
+	// Init options: HTTP admin + the background loops (internal-overdue
+	// sweep when Trustage schedules are down, crawl retention), registered
+	// as one Frame background consumer: Frame keeps only the last
+	// WithBackgroundConsumer, so each loop must not be registered alone.
+	overdueBatch := cfg.CrawlOverdueBatch
+	overdueInterval := cfg.InternalOverdueInterval
+	retentionInterval := cfg.RetentionInterval
+	loops := service.BackgroundLoops(
+		overdueInterval, func(bgCtx context.Context) error {
+			return service.RunInternalOverdueLoop(bgCtx, svc, sourceRepo, sourceRepo, crawlAdmitter, overdueBatch, overdueInterval)
+		},
+		retentionInterval, func(bgCtx context.Context) error {
+			return service.RunRetentionLoop(bgCtx, dbFn, repository.DefaultRetentionPolicy(), retentionInterval)
+		},
+	)
+	log.WithField("background_loops", background.Names(loops...)).
+		WithField("internal_overdue_interval", overdueInterval.String()).
+		WithField("retention_interval", retentionInterval.String()).
+		Info("crawler: background loops")
+	initOpts := []frame.Option{frame.WithHTTPHandler(adminHandler), background.Option(loops...)}
 
 	svc.Init(ctx, initOpts...)
 

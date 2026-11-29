@@ -24,6 +24,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/handlers"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
@@ -182,7 +183,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		Template: cfg.MessageTemplateInterviewScheduled,
 		Interval: poll,
 	}
-	go worker.Run(ctx)
+	// Frame owns the drain goroutine (one background consumer per service).
+	outboxLoop := background.Loop{Name: "notification-outbox", Run: func(bgCtx context.Context) error {
+		worker.Run(bgCtx)
+		return nil
+	}}
 
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
@@ -219,7 +224,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, err
 	}
-	return []frame.Option{frame.WithHTTPHandler(httpmw.CORS(origins, mux))}, nil
+	return []frame.Option{
+		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
+		background.Option(outboxLoop),
+	}, nil
 }
 
 func setupCalendarClient(

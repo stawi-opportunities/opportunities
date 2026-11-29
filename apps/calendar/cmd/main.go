@@ -18,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/handlers"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 )
@@ -137,7 +138,12 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *calconfig.Config)
 	if poll <= 0 {
 		poll = 60 * time.Second
 	}
-	go (&business.SyncWorker{Service: biz, Interval: poll}).Run(ctx)
+	// Frame owns the sync goroutine (one background consumer per service).
+	syncWorker := &business.SyncWorker{Service: biz, Interval: poll}
+	syncLoop := background.Loop{Name: "calendar-sync", Run: func(bgCtx context.Context) error {
+		syncWorker.Run(bgCtx)
+		return nil
+	}}
 
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
@@ -170,5 +176,8 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *calconfig.Config)
 	if err != nil {
 		return nil, err
 	}
-	return []frame.Option{frame.WithHTTPHandler(httpmw.CORS(origins, mux))}, nil
+	return []frame.Option{
+		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
+		background.Option(syncLoop),
+	}, nil
 }
