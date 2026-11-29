@@ -89,6 +89,7 @@ col candidate_match_events.score numeric
 col candidate_match_indexes.candidate_id text not null
 col candidate_match_indexes.countries text[] not null default '{}'::text[]
 col candidate_match_indexes.daily_cap bigint not null default 25
+col candidate_match_indexes.embedded_at timestamp with time zone
 col candidate_match_indexes.embedding vector(1024) not null
 col candidate_match_indexes.enabled boolean not null default true
 col candidate_match_indexes.kinds text[] not null default '{job}'::text[]
@@ -103,6 +104,7 @@ col candidate_matches.candidate_id text not null
 col candidate_matches.created_at timestamp with time zone not null default now()
 col candidate_matches.dismissed_at timestamp with time zone
 col candidate_matches.last_event_id text
+col candidate_matches.last_matched_at timestamp with time zone not null default now()
 col candidate_matches.match_id text not null
 col candidate_matches.metadata jsonb not null default '{}'::jsonb
 col candidate_matches.opportunity_id text not null

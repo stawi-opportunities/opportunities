@@ -323,6 +323,7 @@ func main() {
 		Limits:    freetier.Default(),
 		Tier:      freetier.SQLTier{DB: sqlDB},
 		Shortlist: matching.NewStore(sqlDB),
+		MinScore:  cfg.MatchingMinScore,
 	}
 	matchAlerts := &alerts.Dispatcher{
 		Notify:      notificationCli,

@@ -183,18 +183,28 @@ func MatchHandler(deps MatchDeps) http.HandlerFunc {
 		eventRows := make([]eventsv1.MatchRow, 0, len(res.Matches))
 		for _, h := range res.Matches {
 			eventRows = append(eventRows, eventsv1.MatchRow{CanonicalID: h.CanonicalID, ApplyURL: h.ApplyURL, Score: h.Score})
-			if !view.Allows(h.CanonicalID) {
+			if !view.Paid {
 				continue
 			}
-			row := matchResponseRow{CanonicalID: h.CanonicalID, Slug: h.Slug, Title: h.Title, Company: h.Company, Reasons: h.Reasons}
-			if view.ShowFitScore() {
-				score := h.Score
-				row.Score = &score
+			score := h.Score
+			rows = append(rows, matchResponseRow{CanonicalID: h.CanonicalID, Slug: h.Slug, Title: h.Title,
+				Company: h.Company, Reasons: h.Reasons, Score: &score, ApplyURL: h.ApplyURL})
+		}
+		if !view.Paid {
+			// The free tier shows its shortlist — the stored matches it
+			// unlocks — not this run's hits filtered by it: a run whose hits
+			// all rank below the shortlist would otherwise show nothing.
+			for _, sr := range view.Rows {
+				row := matchResponseRow{CanonicalID: sr.OpportunityID, Slug: sr.Slug, Title: sr.Title, Company: sr.Company}
+				if view.ShowFitScore() {
+					score := sr.Score
+					row.Score = &score
+				}
+				if view.ShowDirectApply() {
+					row.ApplyURL = sr.ApplyURL
+				}
+				rows = append(rows, row)
 			}
-			if view.ShowDirectApply() {
-				row.ApplyURL = h.ApplyURL
-			}
-			rows = append(rows, row)
 		}
 		resp := matchResponse{
 			OK: true, CandidateID: res.CandidateID, MatchBatchID: res.MatchBatchID, Matches: rows,

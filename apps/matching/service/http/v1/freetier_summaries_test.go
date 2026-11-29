@@ -23,7 +23,7 @@ func (p paidSet) Paid(_ context.Context, s string) (bool, error) { return p[s], 
 
 type noShortlist struct{}
 
-func (noShortlist) FreeShortlist(context.Context, string, int, int) (matching.FreeShortlist, error) {
+func (noShortlist) FreeShortlist(context.Context, string, int, int, float64) (matching.FreeShortlist, error) {
 	return matching.FreeShortlist{}, nil
 }
 

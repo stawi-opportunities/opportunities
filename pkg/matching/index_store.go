@@ -74,7 +74,16 @@ INSERT INTO candidate_match_indexes
      kinds, countries, salary_floor_usd, remote_only, rerank_text, enabled, updated_at)
 VALUES ($1, $2::vector, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
 ON CONFLICT (candidate_id) DO UPDATE
-   SET embedding        = EXCLUDED.embedding,
+   SET embedded_at      = CASE
+                            WHEN candidate_match_indexes.embedding IS DISTINCT FROM EXCLUDED.embedding
+                              OR candidate_match_indexes.kinds IS DISTINCT FROM EXCLUDED.kinds
+                              OR candidate_match_indexes.countries IS DISTINCT FROM EXCLUDED.countries
+                              OR candidate_match_indexes.salary_floor_usd IS DISTINCT FROM EXCLUDED.salary_floor_usd
+                              OR candidate_match_indexes.remote_only IS DISTINCT FROM EXCLUDED.remote_only
+                            THEN now()
+                            ELSE candidate_match_indexes.embedded_at
+                          END,
+       embedding        = EXCLUDED.embedding,
        min_score        = EXCLUDED.min_score,
        daily_cap        = EXCLUDED.daily_cap,
        weekly_cap       = EXCLUDED.weekly_cap,
@@ -91,6 +100,9 @@ ON CONFLICT (candidate_id) DO UPDATE
 `
 
 // Upsert inserts or fully replaces the CandidateIndex for ci.CandidateID.
+// Replacing the embedding or the filters (a new CV or new preferences)
+// stamps embedded_at; the first insert leaves it NULL, so a first-time
+// candidate's earlier matches all count.
 func (s *IndexStore) Upsert(ctx context.Context, ci CandidateIndex) error {
 	var floor any
 	if ci.SalaryFloorUSD != nil {
@@ -137,6 +149,13 @@ func (s *IndexStore) UpsertFilters(ctx context.Context, candidateID string, f In
 	kinds := kindsOrDefault(f.Kinds)
 	res, err := s.db.ExecContext(ctx, `
 UPDATE candidate_match_indexes SET
+    embedded_at = CASE
+                    WHEN kinds IS DISTINCT FROM $2::text[]
+                      OR countries IS DISTINCT FROM $3::text[]
+                      OR salary_floor_usd IS DISTINCT FROM COALESCE($4::bigint, salary_floor_usd)
+                      OR remote_only IS DISTINCT FROM $5
+                    THEN now() ELSE embedded_at
+                  END,
     kinds = $2,
     countries = $3,
     salary_floor_usd = COALESCE($4, salary_floor_usd),

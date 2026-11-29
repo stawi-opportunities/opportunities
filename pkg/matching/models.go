@@ -22,6 +22,10 @@ type CandidateMatchIndexRecord struct {
 	RerankText string    `gorm:"type:text;not null;default:''"`
 	Enabled    bool      `gorm:"not null;default:true"`
 	UpdatedAt  time.Time `gorm:"not null;default:now()"`
+	// EmbeddedAt is when the embedding last changed (new CV or new
+	// preferences). Matches not found since then belong to the old profile;
+	// the free shortlist ignores them.
+	EmbeddedAt *time.Time
 	// Embedding is the candidate's pgvector, written and read with raw SQL;
 	// gorm only creates it (no read or write permission).
 	Embedding *string `gorm:"type:vector(1024);not null;->:false;<-:false;index:candidate_match_indexes_embedding_hnsw,type:hnsw,expression:embedding vector_cosine_ops,where:enabled=true"`
@@ -64,6 +68,9 @@ type CandidateMatchRecord struct {
 	Metadata     json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
 	CreatedAt    time.Time       `gorm:"not null;default:now();index:candidate_matches_candidate_status_score_idx,priority:4,sort:desc;index:candidate_matches_candidate_created_idx,priority:2,sort:desc;index:candidate_matches_active_score_idx,priority:3,sort:desc"`
 	UpdatedAt    time.Time       `gorm:"not null;default:now()"`
+	// LastMatchedAt is when a match run last found this pair, whether or
+	// not it raised the score (see upsertOneSQL).
+	LastMatchedAt time.Time `gorm:"not null;default:now()"`
 }
 
 func (CandidateMatchRecord) TableName() string { return "candidate_matches" }
