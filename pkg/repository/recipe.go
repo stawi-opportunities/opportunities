@@ -13,13 +13,11 @@ import (
 // SourceRecipe is one row of the source_recipes history table. It embeds
 // domain.BaseModel like every other persisted model (xid PK + timestamps +
 // soft-delete, id auto-assigned in BeforeCreate). The struct drives the schema
-// via GORM AutoMigrate (see repository.Migrate); the partial unique index
-// enforcing one active recipe per source is migration
-// 20260611_0133_source_recipes_active_uniq (GORM tags can't express a
-// WHERE-filtered index).
+// via GORM AutoMigrate (see repository.Migrate), including the partial unique
+// index idx_source_recipes_active (one active recipe per source).
 type SourceRecipe struct {
 	domain.BaseModel
-	SourceID         string          `gorm:"column:source_id;type:varchar(20);not null;index:idx_source_recipes_source,priority:1"`
+	SourceID         string          `gorm:"column:source_id;type:varchar(20);not null;index:idx_source_recipes_source,priority:1;uniqueIndex:idx_source_recipes_active,where:status = 'active'"`
 	Version          int             `gorm:"column:version;not null;index:idx_source_recipes_source,priority:2,sort:desc"`
 	Recipe           json.RawMessage `gorm:"column:recipe;type:jsonb;not null"`
 	Status           string          `gorm:"column:status;type:varchar(16);not null;default:active"`

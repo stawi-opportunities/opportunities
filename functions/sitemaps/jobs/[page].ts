@@ -1,5 +1,5 @@
 // /sitemaps/jobs/<n>.xml: one chunk of listing URLs (see _lib/sitemap.ts).
-import { siteUrl, type Env } from '../../_lib/env';
+import { cacheNamespace, siteUrl, type Env } from '../../_lib/env';
 import {
   BudgetExceeded,
   cacheStartStore,
@@ -16,13 +16,14 @@ export const onRequestGet: PagesFunction<Env, 'page'> = async (ctx) => {
   const url = new URL(ctx.request.url);
 
   const cache = (caches as unknown as { default: Cache }).default;
-  const key = new Request(new URL(`/sitemaps/jobs/${n}.xml`, url).toString());
+  const ns = cacheNamespace(ctx.env, ctx.request);
+  const key = new Request(`${new URL(`/sitemaps/jobs/${n}.xml`, url)}?${ns}`);
   const hit = await cache.match(key);
   if (hit) return hit;
 
   try {
     if (n > (await chunkTotal(ctx.env))) return new Response('Not found', { status: 404 });
-    const entries = await chunkEntries(ctx.env, n, cacheStartStore(url.origin));
+    const entries = await chunkEntries(ctx.env, n, cacheStartStore(url.origin, ns));
     const res = new Response(urlsetXml(siteUrl(ctx.env), entries), { headers: XML_HEADERS });
     ctx.waitUntil(cache.put(key, res.clone()));
     return res;

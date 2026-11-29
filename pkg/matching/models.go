@@ -8,8 +8,6 @@ import (
 )
 
 // CandidateMatchIndexRecord is mutable candidate matching configuration.
-// The pgvector embedding column and HNSW index are added by capability SQL;
-// GORM owns every ordinary column.
 type CandidateMatchIndexRecord struct {
 	CandidateID    string         `gorm:"primaryKey;type:text"`
 	MinScore       float64        `gorm:"not null;default:0.5"`
@@ -23,6 +21,9 @@ type CandidateMatchIndexRecord struct {
 	RerankText string    `gorm:"type:text;not null;default:''"`
 	Enabled    bool      `gorm:"not null;default:true"`
 	UpdatedAt  time.Time `gorm:"not null;default:now()"`
+	// Embedding is the candidate's pgvector, written and read with raw SQL;
+	// gorm only creates it (no read or write permission).
+	Embedding *string `gorm:"type:vector(1024);not null;->:false;<-:false;index:candidate_match_indexes_embedding_hnsw,type:hnsw,expression:embedding vector_cosine_ops,where:enabled=true"`
 }
 
 func (CandidateMatchIndexRecord) TableName() string { return "candidate_match_indexes" }
@@ -48,19 +49,20 @@ func (MatchRuleRecord) TableName() string { return "match_rules" }
 
 type CandidateMatchRecord struct {
 	MatchID       string  `gorm:"primaryKey;type:text"`
-	CandidateID   string  `gorm:"type:text;not null;uniqueIndex:candidate_matches_pair_uniq,priority:1;index:candidate_matches_candidate_status_score_idx,priority:1;index:candidate_matches_candidate_created_idx,priority:1"`
-	OpportunityID string  `gorm:"type:text;not null;uniqueIndex:candidate_matches_pair_uniq,priority:2;index:candidate_matches_opportunity_idx"`
+	CandidateID   string  `gorm:"type:text;not null;uniqueIndex:candidate_matches_pair_uniq,priority:1;index:candidate_matches_candidate_status_score_idx,priority:1;index:candidate_matches_candidate_created_idx,priority:1;index:candidate_matches_active_score_idx,priority:1,where:status NOT IN ('overflow'\\, 'dismissed')"`
+	OpportunityID string  `gorm:"type:text;not null;uniqueIndex:candidate_matches_pair_uniq,priority:2;index:candidate_matches_opportunity_idx;index:candidate_matches_active_score_idx,priority:4"`
 	Status        string  `gorm:"type:text;not null;default:new;index:candidate_matches_candidate_status_score_idx,priority:2"`
 	Score         float64 `gorm:"not null;index:candidate_matches_candidate_status_score_idx,priority:3,sort:desc"`
-	RerankScore   *float64
-	RerankerUsed  bool `gorm:"not null;default:false"`
-	ViewedAt      *time.Time
-	AppliedAt     *time.Time
-	DismissedAt   *time.Time
-	LastEventID   *string         `gorm:"type:text"`
-	Metadata      json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
-	CreatedAt     time.Time       `gorm:"not null;default:now();index:candidate_matches_candidate_status_score_idx,priority:4,sort:desc;index:candidate_matches_candidate_created_idx,priority:2,sort:desc"`
-	UpdatedAt     time.Time       `gorm:"not null;default:now()"`
+	// RerankScore falls back to Score in the feed order (the active-score index).
+	RerankScore  *float64 `gorm:"index:candidate_matches_active_score_idx,priority:2,expression:(COALESCE(rerank_score\\, score)) DESC"`
+	RerankerUsed bool     `gorm:"not null;default:false"`
+	ViewedAt     *time.Time
+	AppliedAt    *time.Time
+	DismissedAt  *time.Time
+	LastEventID  *string         `gorm:"type:text"`
+	Metadata     json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
+	CreatedAt    time.Time       `gorm:"not null;default:now();index:candidate_matches_candidate_status_score_idx,priority:4,sort:desc;index:candidate_matches_candidate_created_idx,priority:2,sort:desc;index:candidate_matches_active_score_idx,priority:3,sort:desc"`
+	UpdatedAt    time.Time       `gorm:"not null;default:now()"`
 }
 
 func (CandidateMatchRecord) TableName() string { return "candidate_matches" }

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"unicode"
+
+	"github.com/pitabwire/util"
 )
 
 // relatedHandler serves GET /api/opportunities/{id}/related — similar listings
@@ -27,20 +29,21 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		if src == nil {
-			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		if !servePublicly(w, src) {
 			return
 		}
 
-		// Prefer full-text search on distinctive title tokens; fall back to
-		// kind+country filter when the title is too short.
+		// Full-text search on the distinctive title tokens, any of them
+		// (websearch OR): requiring every token only ever matched the
+		// listing itself. Same kind and country as the source listing;
+		// recent listings of that kind and country fill a short result.
 		q := relatedQueryFromTitle(src.Title, src.IssuingEntity)
 		filter := []map[string]any{}
 		if k := strings.TrimSpace(src.Kind); k != "" {
-			filter = append(filter, map[string]any{"term": map[string]any{"kind": k}})
+			filter = append(filter, map[string]any{"equals": map[string]any{"kind": k}})
 		}
 		if c := strings.TrimSpace(src.Country); c != "" {
-			filter = append(filter, map[string]any{"term": map[string]any{"country": c}})
+			filter = append(filter, map[string]any{"equals": map[string]any{"country": c}})
 		}
 
 		// Over-fetch then drop self + de-dupe.
@@ -48,25 +51,21 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 		if fetchLimit < 24 {
 			fetchLimit = 24
 		}
-		var hits []job
+		var hits, fill []job
 		if q != "" {
-			rows, _, _, sErr := jm.Search(req.Context(), q, filter, "posted_at", fetchLimit, 0, nil)
+			rows, _, _, sErr := jm.Search(req.Context(), strings.Join(strings.Fields(q), " or "), filter, "relevance", fetchLimit, 0, nil)
 			if sErr != nil {
-				// Soft-fail to filtered list without text query.
-				rows, sErr = jm.SearchFiltered(req.Context(), filter, fetchLimit, "posted_at")
-				if sErr != nil {
-					http.Error(w, sErr.Error(), http.StatusBadGateway)
-					return
-				}
+				util.Log(req.Context()).WithError(sErr).Warn("related: text search failed; using recent listings")
 			}
 			hits = rows
-		} else {
+		}
+		if len(hits) <= limit {
 			rows, sErr := jm.SearchFiltered(req.Context(), filter, fetchLimit, "posted_at")
 			if sErr != nil {
 				http.Error(w, sErr.Error(), http.StatusBadGateway)
 				return
 			}
-			hits = rows
+			fill = rows
 		}
 
 		out := make([]job, 0, limit)
@@ -99,6 +98,11 @@ func relatedHandler(jm JobsBackend) http.HandlerFunc {
 				out = append(out, h)
 			}
 		}
+		// Text matches first (same employer, then others); recent listings
+		// of the same kind and country only fill the remaining slots.
+		pick(true)
+		pick(false)
+		hits = fill
 		pick(true)
 		pick(false)
 

@@ -53,9 +53,9 @@ export interface StartStore {
   put(n: number, cursor: string): Promise<void>;
 }
 
-export function cacheStartStore(origin: string): StartStore {
+export function cacheStartStore(origin: string, ns = ''): StartStore {
   const cache = (caches as unknown as { default: Cache }).default;
-  const key = (n: number) => new Request(`${origin}/__sitemap-state/start/${n}`);
+  const key = (n: number) => new Request(`${origin}/__sitemap-state/start/${n}?${ns}`);
   return {
     async get(n) {
       const hit = await cache.match(key(n));

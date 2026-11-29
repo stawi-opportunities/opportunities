@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test';
 import { islandReady, mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
 import { OTHER_KINDS } from '../fixtures/data.mjs';

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test';
 import { mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
 import { LONG_TITLE } from '../fixtures/data.mjs';

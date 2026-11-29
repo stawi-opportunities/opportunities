@@ -42,7 +42,7 @@ const CrawlRunOwnerMaxLen = 64
 type CrawlRun struct {
 	BaseModel
 
-	SourceID string         `gorm:"column:source_id;type:varchar(20);not null;index" json:"source_id"`
+	SourceID string         `gorm:"column:source_id;type:varchar(20);not null;index;uniqueIndex:idx_crawl_runs_active,where:status IN ('running'\\,'paused')" json:"source_id"`
 	Status   CrawlRunStatus `gorm:"column:status;type:varchar(20);not null;default:'running'" json:"status"`
 
 	// Cursor is opaque JSON owned by the iterator (recipe or connector) — the

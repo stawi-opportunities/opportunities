@@ -9,9 +9,9 @@
 // Anything unexpected (API error, missing mount) serves the static shell
 // unchanged: the island then fetches client-side as before.
 
-import { apiGet, isPreviewHost, type Env } from './env';
+import { apiGet, cacheNamespace, isPreviewHost, type Env } from './env';
 import { decodeEntities, jsonForScript } from './job-page';
-import { buildId } from './build';
+import { buildId, islandSearch } from './build';
 import type { IslandEnv, Need, Rendered } from '../../ui/app/src/ssr/entry';
 
 const CACHE = 'public, max-age=60, s-maxage=120, stale-while-revalidate=600';
@@ -37,21 +37,28 @@ export function mountDataset(html: string, mountId: string): Record<string, stri
   return out;
 }
 
-export async function serveIsland(ctx: Ctx, spec: IslandSpec): Promise<Response> {
+export async function serveIsland(
+  ctx: Ctx,
+  spec: IslandSpec,
+  /** The static shell; defaults to ctx.next() (static file after _redirects). */
+  loadShell: () => Promise<Response> = () => ctx.next()
+): Promise<Response> {
   const { request } = ctx;
   if (request.method !== 'GET' && request.method !== 'HEAD') return ctx.next();
   const url = new URL(request.url);
 
-  const shell = await ctx.next();
+  const shell = await loadShell();
   if (!shell.ok || !(shell.headers.get('content-type') ?? '').includes('text/html')) return shell;
   const text = await shell.text();
   const fallback = () => preview(new Response(text, shell), url);
 
-  // Keyed by build: cached HTML must never outlive the bundles it references.
+  // Keyed by build (cached HTML must never outlive the bundles it
+  // references) and only by the query params the islands read, so utm_*
+  // and other noise share one cached page.
   const cache = (caches as unknown as { default: Cache }).default;
-  const sep = url.search ? '&' : '?';
+  const search = islandSearch(url);
   const key = new Request(
-    `${url.origin}${url.pathname}${url.search}${sep}__build=${encodeURIComponent(buildId(text))}`,
+    `${url.origin}${url.pathname}${search}${search ? '&' : '?'}__build=${encodeURIComponent(buildId(text))}${cacheNamespace(ctx.env, request)}`,
     { method: 'GET' }
   );
   const hit = await cache.match(key);
@@ -59,7 +66,7 @@ export async function serveIsland(ctx: Ctx, spec: IslandSpec): Promise<Response>
 
   const dataset = mountDataset(text, spec.mountId);
   if (!dataset) return fallback();
-  const env: IslandEnv = { pathname: url.pathname, search: url.search, dataset };
+  const env: IslandEnv = { pathname: url.pathname, search: islandSearch(url), dataset };
 
   let rendered: Rendered;
   try {

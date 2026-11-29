@@ -126,6 +126,10 @@ func PostgresContainerNoMigrate(t *testing.T, ctx context.Context) *sql.DB {
 
 	require.Eventually(t, func() bool { return db.PingContext(ctx) == nil },
 		60*time.Second, 250*time.Millisecond, "postgres ping")
+	// The product models carry pgvector columns, so AutoMigrate of them needs
+	// the type first, as the matching setup migrate creates it (migrate.Run).
+	_, err = db.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS vector`)
+	require.NoError(t, err)
 
 	return db
 }
@@ -190,10 +194,10 @@ func ApplyCapabilitySQLDir(t *testing.T, ctx context.Context, db *sql.DB, dir st
 	}
 }
 
-// ApplyGreenfieldSchema mirrors production migration jobs: GORM creates
-// ordinary PostgreSQL tables, then the app-specific capability SQL enables
-// pgvector indexes, search_tsv (lakebase_text / ts_rank path — no pg_search),
-// append-only triggers, and partial indexes.
+// ApplyGreenfieldSchema mirrors the production setup Jobs: the gorm models
+// build every table, column and index (pgvector HNSW, search_tsv, partial
+// indexes), then the capability SQL adds the append-only triggers and the
+// crawl_signals view.
 func ApplyGreenfieldSchema(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})

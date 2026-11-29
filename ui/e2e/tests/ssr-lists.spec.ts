@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test';
 import { islandReady, mockBackends } from '../support/mock';
 
 // List pages are server-rendered with the real island components (see
@@ -64,4 +64,19 @@ test('a deep link to page 2 is server-rendered too, and paging continues client-
   expect(calls.filter((c) => c.startsWith('/opportunities/api/search?'))).toHaveLength(1);
   const res = await page.request.get(deep);
   expect(await res.text()).toMatch(/Page <!-- -->2/);
+});
+
+test('tracking params share the cached list page; island params do not', async ({ request, viewport }) => {
+  test.skip(!!process.env.BASE_URL || (viewport?.width ?? 0) < 768, 'local fixture API only, once per run');
+  const apiPort = Number(process.env.FIXTURE_API_PORT || 8790);
+  const hits = async () =>
+    ((await (await fetch(`http://127.0.0.1:${apiPort}/__hits`)).json()) as { hits: number }).hits;
+
+  await request.get('/tenders/?utm_source=whatsapp');
+  const after1 = await hits();
+  await request.get('/tenders/?utm_source=x&fbclid=y');
+  expect(await hits()).toBe(after1); // served from the edge cache
+
+  await request.get('/tenders/?kind=deal&cursor=zz');
+  expect(await hits()).toBeGreaterThan(after1); // a different page: rendered
 });

@@ -14,16 +14,16 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
-// Migrate AutoMigrates crawl-plane table shape, then applies capability SQL.
+// Migrate builds the crawl-plane schema from Models() with AutoMigrate, then
+// applies the capability SQL (triggers, the crawl_signals view).
 //
 // Crawl Neon owns sources, frontier, ingest queue/events, and crawl_jobs.
 // Product catalog tables (opportunities, identities, lineage) are migrated by
 // apps/matching against product Neon — not here.
 //
-// pool.Migrate AutoMigrates models before applying PostgreSQL-specific SQL.
 // It runs on Frame's migration pool (prepared statements off) because the
-// capability SQL files hold several statements each, which PostgreSQL
-// refuses to prepare (SQLSTATE 42601).
+// capability SQL file holds several statements, which PostgreSQL refuses to
+// prepare (SQLSTATE 42601).
 func Migrate(ctx context.Context, dbManager datastore.Manager, migrationsDirPath string) error {
 	dbPool := dbManager.GetPool(ctx, datastore.DefaultMigrationPoolName)
 	if dbPool == nil {
@@ -57,9 +57,6 @@ func migratePool(ctx context.Context, dbPool pool.Pool, migrationsDirPath string
 	// Crawl control + durable ingest only. No product catalog models.
 	if err := dbPool.Migrate(ctx, migrationsDirPath, Models()...); err != nil {
 		return fmt.Errorf("pool migrate: %w", err)
-	}
-	if err := ensureConcurrentIndexes(ctx, dbPool); err != nil {
-		return fmt.Errorf("concurrent indexes: %w", err)
 	}
 
 	return nil

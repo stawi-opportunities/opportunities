@@ -1,7 +1,7 @@
 // Package repository: CrawlRunRepository persists crawl_runs — the durable
 // state machine that makes crawling resumable and bounded. One active run per
 // source is enforced by the partial unique index idx_crawl_runs_active
-// (apps/crawler/migrations/0001/20260612_0134_crawl_runs_active_uniq.sql); a
+// (declared on domain.CrawlRun); a
 // per-source lease (owner + lease_expires_at) serialises the consumers driving
 // a run's slices, and the watchdog reclaims runs whose lease lapsed.
 package repository

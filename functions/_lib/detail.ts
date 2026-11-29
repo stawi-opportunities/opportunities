@@ -16,7 +16,7 @@
 // prefix, or by canonical id, 301s to its one canonical URL.
 
 import { kindRoute, type ListingKind } from '../../ui/app/src/utils/opportunityHref';
-import { apiGet, isPreviewHost, siteUrl, type Env } from './env';
+import { apiGet, cacheNamespace, isPreviewHost, siteUrl, type Env } from './env';
 import {
   buildBreadcrumbs,
   buildJobPosting,
@@ -61,8 +61,15 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
   const url = new URL(request.url);
   const segs = ((ctx.params.path as string[] | undefined) ?? []).filter(Boolean);
 
-  // /<type>/ itself: the list page, first page server-rendered.
-  if (segs.length === 0) return serveIsland(ctx as never, JOB_LIST);
+  // /<type>/ itself: the list page, first page server-rendered. Its shell is
+  // fetched by the normalised path: for /jobs/%2e/ the runtime hands us
+  // /jobs/, but ctx.next() would apply _redirects to the raw path and serve
+  // the detail shell.
+  if (segs.length === 0) {
+    return serveIsland(ctx as never, JOB_LIST, () =>
+      ctx.env.ASSETS.fetch(new Request(new URL(url.pathname, url), request))
+    );
+  }
   if (segs.length !== 1) return notFound(ctx, url, pageKind);
   const slug = safeDecode(segs[0]!);
   if (slug.length > 300 || /[\s<>"]/.test(slug)) return notFound(ctx, url, pageKind);
@@ -79,7 +86,7 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
   const shell = await ctx.env.ASSETS.fetch(new Request(new URL(shellInfo.path, url), { method: 'GET' }));
   const shellText = shell.ok ? await shell.text() : '';
   const cacheKey = new Request(
-    `${url.origin}${url.pathname}?__build=${encodeURIComponent(buildId(shellText))}`,
+    `${url.origin}${url.pathname}?__build=${encodeURIComponent(buildId(shellText))}${cacheNamespace(env, request)}`,
     { method: 'GET' }
   );
   const cached = await cache.match(cacheKey);

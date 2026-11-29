@@ -92,34 +92,6 @@ const unavailableSkip = "15 minutes"
 // backfill stops retrying it.
 const DefaultMaxAttempts = 5
 
-// EnsureColumn adds how_to_apply and description_raw if missing
-// (idempotent). It takes an ACCESS EXCLUSIVE lock on opportunities, so it
-// is for setup and the operator CLI only, never a backfill tick; the lock
-// wait is capped by lock_timeout so it cannot queue the live table behind it.
-func EnsureColumn(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("howtoapply: ensure columns: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '`+ddlLockTimeout+`'`); err != nil {
-		return fmt.Errorf("howtoapply: ensure columns: set lock_timeout: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `ALTER TABLE opportunities
-  ADD COLUMN IF NOT EXISTS how_to_apply text,
-  ADD COLUMN IF NOT EXISTS description_raw text`); err != nil {
-		return fmt.Errorf("howtoapply: ensure columns: alter opportunities: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("howtoapply: ensure columns: commit: %w", err)
-	}
-	return nil
-}
-
-// ddlLockTimeout caps how long schema changes on opportunities wait for
-// their lock.
-const ddlLockTimeout = "5s"
-
 // failureCooldown is how long a row whose peel failed is skipped before the
 // backfill retries it (a Postgres interval).
 const failureCooldown = "1 hour"

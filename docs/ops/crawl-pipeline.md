@@ -96,7 +96,7 @@ Current decision: deploy with `publish`, and switch to `hold` once the backlog (
 
 Rows are claimed with a 15-minute lease, renewed every 5 minutes while the peel runs (including while it waits for an inference slot), so the loop, the Trustage tick and replicas never peel the same row. Each replica is capped separately, so N crawler replicas can hold N × `INFERENCE_MAX_CONCURRENCY` model calls. Lower the concurrency if user-facing chat or matching slows down.
 
-**Rollout order.** Deploy and run the matching setup Job first. It adds `description_raw` under a 5s `lock_timeout` and builds the backlog index `CONCURRENTLY`. Then deploy the crawler, which runs the backfill. Deploy the worker, which starts holding listings, last. If the worker has to go first, pause the backfill (the Trustage schedule and `HOW_TO_APPLY_BACKFILL_INTERVAL=0`) until the crawler is updated. An older backfill does not know `description_raw`. The placeholder is too short for it to select, and the new code treats any row that still has raw text as unpeeled.
+**Rollout order.** Deploy and run the matching setup Job first. Its AutoMigrate adds `description_raw` and the backlog index from the opportunities model. Then deploy the crawler, which runs the backfill. Deploy the worker, which starts holding listings, last. If the worker has to go first, pause the backfill (the Trustage schedule and `HOW_TO_APPLY_BACKFILL_INTERVAL=0`) until the crawler is updated. An older backfill does not know `description_raw`. The placeholder is too short for it to select, and the new code treats any row that still has raw text as unpeeled.
 
 ## Full-crawl reconciliation
 

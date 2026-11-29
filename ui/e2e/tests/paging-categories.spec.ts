@@ -1,5 +1,5 @@
 import { readdirSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../support/test';
 import { islandReady, mockBackends } from '../support/mock';
 
 test.describe('list paging uses the API cursors as opaque tokens', () => {

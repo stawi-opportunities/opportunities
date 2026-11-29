@@ -5,9 +5,6 @@ package billing_test
 import (
 	"context"
 	"database/sql"
-	"os"
-	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -134,37 +131,6 @@ func TestStore_ActivationTracking(t *testing.T) {
 	un, err = s.ListPaidUnactivated(ctx, 10)
 	require.NoError(t, err)
 	require.Empty(t, un)
-}
-
-// Rows paid before activated_at existed must not look unactivated, or the
-// reconciler would re-grant historical (possibly expired) subscriptions.
-func TestMigration_BackfillsActivatedAtForExistingPaidRows(t *testing.T) {
-	s, db, ctx := setupStoreDB(t)
-	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "old", CandidateID: "c", PlanID: "pro"}))
-	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "pend", CandidateID: "c", PlanID: "pro"}))
-	_, err := db.ExecContext(ctx, `UPDATE candidate_checkouts SET status='paid', activated_at=NULL, paid_at=NULL, activation_outcome='' WHERE prompt_id='old'`)
-	require.NoError(t, err)
-
-	_, file, _, _ := runtime.Caller(0)
-	sqlPath := filepath.Join(filepath.Dir(file), "..", "..", "apps", "matching", "migrations", "0001",
-		"20261122_0033_checkout_activated_at.sql")
-	body, err := os.ReadFile(sqlPath)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, string(body))
-	require.NoError(t, err)
-
-	un, err := s.ListPaidUnactivated(ctx, 10)
-	require.NoError(t, err)
-	require.Empty(t, un)
-	old, err := s.GetByPromptID(ctx, "old")
-	require.NoError(t, err)
-	require.NotNil(t, old.PaidAt, "backfill approximates paid_at")
-	var outcome string
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT activation_outcome FROM candidate_checkouts WHERE prompt_id='old'`).Scan(&outcome))
-	require.Equal(t, billing.OutcomeApplied, outcome)
-	pend, err := s.GetByPromptID(ctx, "pend")
-	require.NoError(t, err)
-	require.Nil(t, pend.ActivatedAt)
 }
 
 func paidCheckout(t *testing.T, s *billing.Store, ctx context.Context, id, cand, plan string) {
