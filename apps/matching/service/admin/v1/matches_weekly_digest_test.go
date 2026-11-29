@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
+	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
-	"connectrpc.com/connect"
-	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/frametests"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/frametests"
 
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
@@ -86,11 +87,11 @@ type captureNotificationService struct {
 
 func (c *captureNotificationService) Send(
 	_ context.Context,
-	req *connect.Request[notificationv1.SendRequest],
-	_ *connect.ServerStream[notificationv1.SendResponse],
+	req *notificationv1.SendRequest,
+	_ notificationv1connect.NotificationServiceSendServerStream,
 ) error {
 	c.mu.Lock()
-	c.got = append(c.got, req.Msg.GetData()...)
+	c.got = append(c.got, req.GetData()...)
 	c.mu.Unlock()
 	return nil
 }
@@ -300,10 +301,13 @@ func TestMatchesDigestSendsTop3AndRecordsReceipts(t *testing.T) {
 		{MatchID: "m5", OpportunityID: "o5", Score: 0.75, Title: "E"},
 	}}
 	cap := &captureNotificationService{}
-	_, h := notificationv1connect.NewNotificationServiceHandler(cap)
-	srv := httptest.NewServer(h)
+	hServer := connect.NewServer()
+	notificationv1connect.RegisterNotificationServiceHandler(hServer, cap)
+	hMux := http.NewServeMux()
+	connecthttp.Mount(hMux, hServer)
+	srv := httptest.NewServer(hMux)
 	t.Cleanup(srv.Close)
-	cli := notificationv1connect.NewNotificationServiceClient(http.DefaultClient, srv.URL)
+	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
 
 	handler := MatchesWeeklyDigestHandler(MatchesWeeklyDigestDeps{
 		Svc:             svc,
@@ -360,10 +364,13 @@ func TestMatchesDigestDoesNotResendReceipted(t *testing.T) {
 	// Simulate store after first send: no unseen left.
 	unseen := &fakeUnseenSource{top: nil}
 	cap := &captureNotificationService{}
-	_, h := notificationv1connect.NewNotificationServiceHandler(cap)
-	srv := httptest.NewServer(h)
+	hServer := connect.NewServer()
+	notificationv1connect.RegisterNotificationServiceHandler(hServer, cap)
+	hMux := http.NewServeMux()
+	connecthttp.Mount(hMux, hServer)
+	srv := httptest.NewServer(hMux)
 	t.Cleanup(srv.Close)
-	cli := notificationv1connect.NewNotificationServiceClient(http.DefaultClient, srv.URL)
+	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
 
 	handler := MatchesWeeklyDigestHandler(MatchesWeeklyDigestDeps{
 		Svc:             svc,

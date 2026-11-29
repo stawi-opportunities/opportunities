@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pitabwire/frame/v2"
-	fconfig "github.com/pitabwire/frame/v2/config"
-	"github.com/pitabwire/frame/v2/datastore"
+	"github.com/pitabwire/frame/v3"
+	fconfig "github.com/pitabwire/frame/v3/config"
+	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/repository"

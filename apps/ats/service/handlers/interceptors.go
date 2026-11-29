@@ -6,12 +6,13 @@ import (
 	"errors"
 	"net/http"
 
-	"connectrpc.com/connect"
-	"github.com/antinvestor/common/v2/permissions"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/antinvestor/common/v3/permissions"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/pitabwire/frame/v2/security"
-	"github.com/pitabwire/frame/v2/security/authorizer"
-	connectInterceptors "github.com/pitabwire/frame/v2/security/interceptors/connect"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/security/authorizer"
+	connectInterceptors "github.com/pitabwire/frame/v3/security/interceptors/connect"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
@@ -28,27 +29,20 @@ func ServiceDescriptor() protoreflect.ServiceDescriptor {
 
 // DevHeaderClaimsInterceptor injects tenancy claims from X-Profile-ID /
 // X-Tenant-ID / X-Partition-ID when no JWT claims are present (local/dev).
-type DevHeaderClaimsInterceptor struct{}
-
-func (DevHeaderClaimsInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
-	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-		ctx = injectDevClaims(ctx, req.Header())
-		return next(ctx, req)
+// DevHeaderClaimsInterceptor injects tenancy claims from X-Profile-ID /
+// X-Tenant-ID / X-Partition-ID when no JWT claims are present (local/dev).
+func DevHeaderClaimsInterceptor() connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			if info, ok := connect.CallInfoForServerContext(ctx); ok {
+				ctx = injectDevClaims(ctx, info.RequestHeader())
+			}
+			return next(ctx, spec, stream)
+		}
 	}
 }
 
-func (DevHeaderClaimsInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
-	return next
-}
-
-func (DevHeaderClaimsInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
-	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		ctx = injectDevClaims(ctx, conn.RequestHeader())
-		return next(ctx, conn)
-	}
-}
-
-func injectDevClaims(ctx context.Context, h http.Header) context.Context {
+func injectDevClaims(ctx context.Context, h *connect.Header) context.Context {
 	if security.ClaimsFromContext(ctx) != nil {
 		return ctx
 	}
@@ -93,9 +87,11 @@ func NewConnectMux(
 		return nil, err
 	}
 
-	path, h := atsv1connect.NewAtsServiceHandler(impl, connect.WithInterceptors(interceptors...))
+	server := connect.NewServer(interceptors...)
+	atsv1connect.RegisterAtsServiceHandler(server, impl)
+	path := "/" + atsv1connect.AtsServiceName + "/"
 	mux := http.NewServeMux()
-	mux.Handle(path, h)
+	connecthttp.Mount(mux, server)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -110,9 +106,9 @@ func NewConnectMux(
 	return mux, nil
 }
 
-func buildInterceptors(ctx context.Context, opts ConnectOptions) ([]connect.Interceptor, error) {
+func buildInterceptors(ctx context.Context, opts ConnectOptions) ([]connect.ServerInterceptor, error) {
 	log := util.Log(ctx)
-	var chain []connect.Interceptor
+	var chain []connect.ServerInterceptor
 	if opts.Idempotency != nil {
 		// Outer so it wraps auth-settled handlers after claims exist...
 		// For JWT path claims come from DefaultList; idempotency runs inside that.
@@ -121,9 +117,9 @@ func buildInterceptors(ctx context.Context, opts ConnectOptions) ([]connect.Inte
 	}
 	if opts.AllowDevHeaders {
 		log.Warn("ats: Connect using dev tenancy headers; function permissions not enforced")
-		chain = append(chain, DevHeaderClaimsInterceptor{})
+		chain = append(chain, DevHeaderClaimsInterceptor())
 		if opts.Idempotency != nil {
-			chain = append(chain, IdempotencyInterceptor{Store: opts.Idempotency})
+			chain = append(chain, IdempotencyInterceptor{Store: opts.Idempotency}.Interceptor())
 		}
 		return chain, nil
 	}
@@ -131,9 +127,9 @@ func buildInterceptors(ctx context.Context, opts ConnectOptions) ([]connect.Inte
 		return nil, errors.New("ats: authenticator required when AUTH_REQUIRE_JWT=true")
 	}
 
-	var more []connect.Interceptor
+	var more []connect.ServerInterceptor
 	if opts.Idempotency != nil {
-		more = append(more, IdempotencyInterceptor{Store: opts.Idempotency})
+		more = append(more, IdempotencyInterceptor{Store: opts.Idempotency}.Interceptor())
 	}
 	if opts.EnforcePermissions {
 		if opts.Authorizer == nil {

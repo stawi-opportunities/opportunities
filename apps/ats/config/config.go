@@ -1,6 +1,6 @@
 package config
 
-import "github.com/pitabwire/frame/v2/config"
+import "github.com/pitabwire/frame/v3/config"
 
 // Config drives the employer ATS service (Frame ConfigurationDefault + OIDC).
 type Config struct {

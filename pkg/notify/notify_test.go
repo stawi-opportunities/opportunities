@@ -8,9 +8,10 @@ import (
 	"testing"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
-	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
+	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 )
 
 type captureNotificationService struct {
@@ -21,22 +22,25 @@ type captureNotificationService struct {
 
 func (c *captureNotificationService) Send(
 	_ context.Context,
-	req *connect.Request[notificationv1.SendRequest],
-	_ *connect.ServerStream[notificationv1.SendResponse],
+	req *notificationv1.SendRequest,
+	_ notificationv1connect.NotificationServiceSendServerStream,
 ) error {
 	c.mu.Lock()
-	c.got = append(c.got, req.Msg.GetData()...)
+	c.got = append(c.got, req.GetData()...)
 	c.mu.Unlock()
 	return nil
 }
 
 func TestSend_ProfileStyleTemplateAndPayload(t *testing.T) {
 	cap := &captureNotificationService{}
-	_, h := notificationv1connect.NewNotificationServiceHandler(cap)
-	srv := httptest.NewServer(h)
+	hServer := connect.NewServer()
+	notificationv1connect.RegisterNotificationServiceHandler(hServer, cap)
+	hMux := http.NewServeMux()
+	connecthttp.Mount(hMux, hServer)
+	srv := httptest.NewServer(hMux)
 	t.Cleanup(srv.Close)
 
-	cli := notificationv1connect.NewNotificationServiceClient(http.DefaultClient, srv.URL)
+	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
 	err := Send(context.Background(), cli, Message{
 		Template:  DefaultTemplateMatchesReady,
 		ProfileID: "prof_1",
@@ -87,10 +91,13 @@ func TestSend_NilClientError(t *testing.T) {
 
 func TestSend_RequiresTemplateAndProfile(t *testing.T) {
 	cap := &captureNotificationService{}
-	_, h := notificationv1connect.NewNotificationServiceHandler(cap)
-	srv := httptest.NewServer(h)
+	hServer := connect.NewServer()
+	notificationv1connect.RegisterNotificationServiceHandler(hServer, cap)
+	hMux := http.NewServeMux()
+	connecthttp.Mount(hMux, hServer)
+	srv := httptest.NewServer(hMux)
 	t.Cleanup(srv.Close)
-	cli := notificationv1connect.NewNotificationServiceClient(http.DefaultClient, srv.URL)
+	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
 
 	if err := Send(context.Background(), cli, Message{ProfileID: "p"}); err == nil {
 		t.Fatal("want template required")
@@ -115,11 +122,10 @@ type rejectingNotificationService struct {
 }
 
 func (r rejectingNotificationService) Send(
-	context.Context,
-	*connect.Request[notificationv1.SendRequest],
-	*connect.ServerStream[notificationv1.SendResponse],
+	context.Context, *notificationv1.SendRequest,
+	notificationv1connect.NotificationServiceSendServerStream,
 ) error {
-	return connect.NewError(r.code, nil)
+	return connect.NewError(r.code, "")
 }
 
 // A rejected server-streaming Send must surface as an error: the outcome only
@@ -134,10 +140,13 @@ func TestSend_ReturnsTheRejectionOfTheSendStream(t *testing.T) {
 	}
 	for _, code := range codes {
 		t.Run(code.String(), func(t *testing.T) {
-			_, h := notificationv1connect.NewNotificationServiceHandler(rejectingNotificationService{code: code})
-			srv := httptest.NewServer(h)
+			hServer := connect.NewServer()
+			notificationv1connect.RegisterNotificationServiceHandler(hServer, rejectingNotificationService{code: code})
+			hMux := http.NewServeMux()
+			connecthttp.Mount(hMux, hServer)
+			srv := httptest.NewServer(hMux)
 			t.Cleanup(srv.Close)
-			cli := notificationv1connect.NewNotificationServiceClient(http.DefaultClient, srv.URL)
+			cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
 
 			err := Send(context.Background(), cli, Message{Template: "t", ProfileID: "p"})
 			if err == nil {
@@ -158,10 +167,10 @@ type statusNotificationService struct {
 
 func (s *statusNotificationService) Send(
 	_ context.Context,
-	req *connect.Request[notificationv1.SendRequest],
-	stream *connect.ServerStream[notificationv1.SendResponse],
+	req *notificationv1.SendRequest,
+	stream notificationv1connect.NotificationServiceSendServerStream,
 ) error {
-	for _, n := range req.Msg.GetData() {
+	for _, n := range req.GetData() {
 		s.gotIDs = append(s.gotIDs, n.GetId())
 	}
 	for _, r := range s.responses {
@@ -195,10 +204,13 @@ func TestSend_ChecksEveryItemStatus(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &statusNotificationService{responses: tc.responses}
-			_, h := notificationv1connect.NewNotificationServiceHandler(svc)
-			srv := httptest.NewServer(h)
+			hServer := connect.NewServer()
+			notificationv1connect.RegisterNotificationServiceHandler(hServer, svc)
+			hMux := http.NewServeMux()
+			connecthttp.Mount(hMux, hServer)
+			srv := httptest.NewServer(hMux)
 			t.Cleanup(srv.Close)
-			cli := notificationv1connect.NewNotificationServiceClient(http.DefaultClient, srv.URL)
+			cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
 
 			err := Send(context.Background(), cli, Message{ID: "d4l1000000000000000a", Template: "t", ProfileID: "p"})
 			if tc.wantErr && err == nil {
@@ -219,8 +231,8 @@ type nilStreamClient struct {
 	notificationv1connect.NotificationServiceClient
 }
 
-func (nilStreamClient) Send(context.Context, *connect.Request[notificationv1.SendRequest]) (*connect.ServerStreamForClient[notificationv1.SendResponse], error) {
-	return nil, nil
+func (nilStreamClient) Send(context.Context, *notificationv1.SendRequest) (notificationv1connect.NotificationServiceSendClientStream, error) {
+	return notificationv1connect.NotificationServiceSendClientStream{}, nil
 }
 
 func TestSend_NilStreamDoesNotPanic(t *testing.T) {

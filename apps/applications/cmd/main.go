@@ -8,9 +8,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/datastore"
-	"github.com/pitabwire/frame/v2/security"
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 
 	appsconfig "github.com/stawi-opportunities/opportunities/apps/applications/config"

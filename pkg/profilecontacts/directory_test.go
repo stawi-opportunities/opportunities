@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
-	"connectrpc.com/connect"
 )
 
 type fakeProfile struct {
@@ -22,18 +21,18 @@ type fakeProfile struct {
 
 func (f *fakeProfile) CreateContact(
 	_ context.Context,
-	req *connect.Request[profilev1.CreateContactRequest],
-) (*connect.Response[profilev1.CreateContactResponse], error) {
+	req *profilev1.CreateContactRequest,
+) (*profilev1.CreateContactResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.creates++
 	if f.fail != nil {
 		return nil, f.fail
 	}
-	detail := req.Msg.GetContact()
+	detail := req.GetContact()
 	key := detailKey(detail)
 	if c, ok := f.byDetail[key]; ok {
-		return connect.NewResponse(&profilev1.CreateContactResponse{Data: c}), nil
+		return &profilev1.CreateContactResponse{Data: c}, nil
 	}
 	f.seq++
 	c := &profilev1.ContactObject{
@@ -46,13 +45,13 @@ func (f *fakeProfile) CreateContact(
 	}
 	f.byDetail[key] = c
 	f.byID[c.Id] = c
-	return connect.NewResponse(&profilev1.CreateContactResponse{Data: c}), nil
+	return &profilev1.CreateContactResponse{Data: c}, nil
 }
 
 func (f *fakeProfile) GetContacts(
 	_ context.Context,
-	req *connect.Request[profilev1.GetContactsRequest],
-) (*connect.Response[profilev1.GetContactsResponse], error) {
+	req *profilev1.GetContactsRequest,
+) (*profilev1.GetContactsResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.gets++
@@ -61,17 +60,17 @@ func (f *fakeProfile) GetContacts(
 	}
 	var data []*profilev1.ContactObject
 	var missing []string
-	for _, id := range req.Msg.GetIds() {
+	for _, id := range req.GetIds() {
 		if c, ok := f.byID[id]; ok {
 			data = append(data, c)
 		} else {
 			missing = append(missing, id)
 		}
 	}
-	return connect.NewResponse(&profilev1.GetContactsResponse{
+	return &profilev1.GetContactsResponse{
 		Data:       data,
 		MissingIds: missing,
-	}), nil
+	}, nil
 }
 
 func containsAt(s string) bool {

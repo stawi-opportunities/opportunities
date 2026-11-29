@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
-	"github.com/pitabwire/frame/v2/data"
+	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
+	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"

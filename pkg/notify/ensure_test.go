@@ -6,8 +6,8 @@ import (
 	"io"
 	"testing"
 
+	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
-	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
@@ -61,27 +61,26 @@ type ensureAdmin struct {
 }
 
 func (a *ensureAdmin) TemplateSearch(
-	context.Context,
-	*connect.Request[notificationv1.TemplateSearchRequest],
-) (*connect.ServerStreamForClient[notificationv1.TemplateSearchResponse], error) {
-	return nil, io.EOF
+	context.Context, *notificationv1.TemplateSearchRequest,
+) (notificationv1connect.NotificationServiceTemplateSearchClientStream, error) {
+	return notificationv1connect.NotificationServiceTemplateSearchClientStream{}, io.EOF
 }
 
 func (a *ensureAdmin) TemplateSave(
 	_ context.Context,
-	req *connect.Request[notificationv1.TemplateSaveRequest],
-) (*connect.Response[notificationv1.TemplateSaveResponse], error) {
-	name := req.Msg.GetName()
+	req *notificationv1.TemplateSaveRequest,
+) (*notificationv1.TemplateSaveResponse, error) {
+	name := req.GetName()
 	if name == "" {
 		return nil, errors.New("empty name")
 	}
-	if req.Msg.GetData() == nil || len(req.Msg.GetData().GetFields()) == 0 {
+	if req.GetData() == nil || len(req.GetData().GetFields()) == 0 {
 		return nil, errors.New("empty data")
 	}
 	a.saved = append(a.saved, name)
-	return connect.NewResponse(&notificationv1.TemplateSaveResponse{
+	return &notificationv1.TemplateSaveResponse{
 		Data: &notificationv1.Template{Name: name},
-	}), nil
+	}, nil
 }
 
 func TestEnsureAll_SavesMissingTemplates(t *testing.T) {
@@ -101,16 +100,14 @@ func TestEnsureAll_NilClient(t *testing.T) {
 type failSaveAdmin struct{}
 
 func (f *failSaveAdmin) TemplateSearch(
-	context.Context,
-	*connect.Request[notificationv1.TemplateSearchRequest],
-) (*connect.ServerStreamForClient[notificationv1.TemplateSearchResponse], error) {
-	return nil, errors.New("no search")
+	context.Context, *notificationv1.TemplateSearchRequest,
+) (notificationv1connect.NotificationServiceTemplateSearchClientStream, error) {
+	return notificationv1connect.NotificationServiceTemplateSearchClientStream{}, errors.New("no search")
 }
 
 func (f *failSaveAdmin) TemplateSave(
-	context.Context,
-	*connect.Request[notificationv1.TemplateSaveRequest],
-) (*connect.Response[notificationv1.TemplateSaveResponse], error) {
+	context.Context, *notificationv1.TemplateSaveRequest,
+) (*notificationv1.TemplateSaveResponse, error) {
 	return nil, errors.New("save denied")
 }
 

@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	fconfig "github.com/pitabwire/frame/v2/config"
+	fconfig "github.com/pitabwire/frame/v3/config"
 )
 
 // CrawlerConfig embeds Frame's ConfigurationDefault to get database, logging,

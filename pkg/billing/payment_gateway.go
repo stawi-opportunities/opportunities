@@ -9,9 +9,8 @@ import (
 	"time"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
-	"buf.build/gen/go/antinvestor/payment/connectrpc/go/v1/paymentv1connect"
+	"buf.build/gen/go/antinvestor/payment/connectrpc/go/v2/v1/paymentv1connect"
 	paymentv1 "buf.build/gen/go/antinvestor/payment/protocolbuffers/go/v1"
-	"connectrpc.com/connect"
 	"github.com/rs/xid"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -20,9 +19,9 @@ import (
 // legacy direct-prompt path uses. Declaring it locally lets tests substitute a
 // fake without the full Connect client surface.
 type PaymentClient interface {
-	CreatePaymentLink(ctx context.Context, req *connect.Request[paymentv1.CreatePaymentLinkRequest]) (*connect.Response[paymentv1.CreatePaymentLinkResponse], error)
-	InitiatePrompt(ctx context.Context, req *connect.Request[paymentv1.InitiatePromptRequest]) (*connect.Response[paymentv1.InitiatePromptResponse], error)
-	Status(ctx context.Context, req *connect.Request[commonv1.StatusRequest]) (*connect.Response[commonv1.StatusResponse], error)
+	CreatePaymentLink(ctx context.Context, req *paymentv1.CreatePaymentLinkRequest) (*paymentv1.CreatePaymentLinkResponse, error)
+	InitiatePrompt(ctx context.Context, req *paymentv1.InitiatePromptRequest) (*paymentv1.InitiatePromptResponse, error)
+	Status(ctx context.Context, req *commonv1.StatusRequest) (*commonv1.StatusResponse, error)
 }
 
 // Compile-time assertion that the generated client satisfies our subset.
@@ -311,11 +310,11 @@ func (g *paymentGateway) initiateFlutterwave(ctx context.Context, req CheckoutRe
 		Extra: extraStruct,
 	}.Build()
 
-	resp, err := g.pay.InitiatePrompt(ctx, connect.NewRequest(in))
+	resp, err := g.pay.InitiatePrompt(ctx, in)
 	if err != nil {
 		return CheckoutResult{}, fmt.Errorf("billing: initiate prompt: %w", err)
 	}
-	data := resp.Msg.GetData()
+	data := resp.GetData()
 	if id := data.GetId(); id != "" {
 		promptID = id
 	}
@@ -392,14 +391,14 @@ func mapHostedStatus(st HostedSessionStatus) StatusResult {
 func (g *paymentGateway) paymentStatus(ctx context.Context, promptID string) (StatusResult, error) {
 	// service-payment Status expects entity_type=prompt for collection prompts.
 	extras, _ := structpb.NewStruct(map[string]any{"entity_type": "prompt"})
-	resp, err := g.pay.Status(ctx, connect.NewRequest(&commonv1.StatusRequest{
+	resp, err := g.pay.Status(ctx, &commonv1.StatusRequest{
 		Id:     promptID,
 		Extras: extras,
-	}))
+	})
 	if err != nil {
 		return StatusResult{}, fmt.Errorf("billing: payment status: %w", err)
 	}
-	msg := resp.Msg
+	msg := resp
 	st := mapStatus(msg.GetStatus())
 	redirect := payURLFromExtras(msg.GetExtras(), "")
 	errMsg := extraString(msg.GetExtras(), "error")

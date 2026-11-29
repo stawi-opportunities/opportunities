@@ -1,6 +1,6 @@
 package config
 
-import "github.com/pitabwire/frame/v2/config"
+import "github.com/pitabwire/frame/v3/config"
 
 // Config drives the resource calendar service.
 type Config struct {

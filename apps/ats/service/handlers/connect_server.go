@@ -3,7 +3,7 @@ package handlers
 import (
 	"context"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 
 	atsv1 "github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1"
 	"github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1/atsv1connect"
@@ -22,16 +22,16 @@ func NewConnectServer(svc *business.Service) *ConnectServer {
 	return &ConnectServer{svc: svc}
 }
 
-func (s *ConnectServer) GetDashboard(ctx context.Context, _ *connect.Request[atsv1.GetDashboardRequest]) (*connect.Response[atsv1.GetDashboardResponse], error) {
+func (s *ConnectServer) GetDashboard(ctx context.Context, _ *atsv1.GetDashboardRequest) (*atsv1.GetDashboardResponse, error) {
 	d, err := s.svc.Dashboard(ctx)
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.GetDashboardResponse{Dashboard: dashboardProto(d)}), nil
+	return &atsv1.GetDashboardResponse{Dashboard: dashboardProto(d)}, nil
 }
 
-func (s *ConnectServer) ListJobs(ctx context.Context, req *connect.Request[atsv1.ListJobsRequest]) (*connect.Response[atsv1.ListJobsResponse], error) {
-	jobs, err := s.svc.ListJobs(ctx, req.Msg.GetStatus())
+func (s *ConnectServer) ListJobs(ctx context.Context, req *atsv1.ListJobsRequest) (*atsv1.ListJobsResponse, error) {
+	jobs, err := s.svc.ListJobs(ctx, req.GetStatus())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
@@ -39,79 +39,79 @@ func (s *ConnectServer) ListJobs(ctx context.Context, req *connect.Request[atsv1
 	for _, j := range jobs {
 		out = append(out, jobProto(j))
 	}
-	return connect.NewResponse(&atsv1.ListJobsResponse{Jobs: out}), nil
+	return &atsv1.ListJobsResponse{Jobs: out}, nil
 }
 
-func (s *ConnectServer) CreateJob(ctx context.Context, req *connect.Request[atsv1.CreateJobRequest]) (*connect.Response[atsv1.CreateJobResponse], error) {
+func (s *ConnectServer) CreateJob(ctx context.Context, req *atsv1.CreateJobRequest) (*atsv1.CreateJobResponse, error) {
 	j, err := s.svc.CreateJob(ctx, business.CreateJobInput{
-		Title: req.Msg.GetTitle(), Description: req.Msg.GetDescription(),
-		Location: req.Msg.GetLocation(), Status: req.Msg.GetStatus(),
+		Title: req.GetTitle(), Description: req.GetDescription(),
+		Location: req.GetLocation(), Status: req.GetStatus(),
 	})
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.CreateJobResponse{Job: jobProto(j)}), nil
+	return &atsv1.CreateJobResponse{Job: jobProto(j)}, nil
 }
 
-func (s *ConnectServer) GetJob(ctx context.Context, req *connect.Request[atsv1.GetJobRequest]) (*connect.Response[atsv1.GetJobResponse], error) {
-	j, err := s.svc.GetJob(ctx, req.Msg.GetId())
+func (s *ConnectServer) GetJob(ctx context.Context, req *atsv1.GetJobRequest) (*atsv1.GetJobResponse, error) {
+	j, err := s.svc.GetJob(ctx, req.GetId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.GetJobResponse{Job: jobProto(j)}), nil
+	return &atsv1.GetJobResponse{Job: jobProto(j)}, nil
 }
 
-func (s *ConnectServer) UpdateJob(ctx context.Context, req *connect.Request[atsv1.UpdateJobRequest]) (*connect.Response[atsv1.UpdateJobResponse], error) {
+func (s *ConnectServer) UpdateJob(ctx context.Context, req *atsv1.UpdateJobRequest) (*atsv1.UpdateJobResponse, error) {
 	in := business.UpdateJobInput{}
-	if req.Msg.Title != nil {
-		v := req.Msg.GetTitle()
+	if req.Title != nil {
+		v := req.GetTitle()
 		in.Title = &v
 	}
-	if req.Msg.Description != nil {
-		v := req.Msg.GetDescription()
+	if req.Description != nil {
+		v := req.GetDescription()
 		in.Description = &v
 	}
-	if req.Msg.Location != nil {
-		v := req.Msg.GetLocation()
+	if req.Location != nil {
+		v := req.GetLocation()
 		in.Location = &v
 	}
-	if req.Msg.Status != nil {
-		v := req.Msg.GetStatus()
+	if req.Status != nil {
+		v := req.GetStatus()
 		in.Status = &v
 	}
-	j, err := s.svc.UpdateJob(ctx, req.Msg.GetId(), in)
+	j, err := s.svc.UpdateJob(ctx, req.GetId(), in)
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.UpdateJobResponse{Job: jobProto(j)}), nil
+	return &atsv1.UpdateJobResponse{Job: jobProto(j)}, nil
 }
 
-func (s *ConnectServer) CloseJob(ctx context.Context, req *connect.Request[atsv1.CloseJobRequest]) (*connect.Response[atsv1.CloseJobResponse], error) {
-	j, err := s.svc.CloseJob(ctx, req.Msg.GetId())
+func (s *ConnectServer) CloseJob(ctx context.Context, req *atsv1.CloseJobRequest) (*atsv1.CloseJobResponse, error) {
+	j, err := s.svc.CloseJob(ctx, req.GetId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.CloseJobResponse{Job: jobProto(j)}), nil
+	return &atsv1.CloseJobResponse{Job: jobProto(j)}, nil
 }
 
-func (s *ConnectServer) PublishJob(ctx context.Context, req *connect.Request[atsv1.PublishJobRequest]) (*connect.Response[atsv1.PublishJobResponse], error) {
-	j, err := s.svc.PublishJob(ctx, req.Msg.GetId())
+func (s *ConnectServer) PublishJob(ctx context.Context, req *atsv1.PublishJobRequest) (*atsv1.PublishJobResponse, error) {
+	j, err := s.svc.PublishJob(ctx, req.GetId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.PublishJobResponse{Job: jobProto(j)}), nil
+	return &atsv1.PublishJobResponse{Job: jobProto(j)}, nil
 }
 
-func (s *ConnectServer) UnpublishJob(ctx context.Context, req *connect.Request[atsv1.UnpublishJobRequest]) (*connect.Response[atsv1.UnpublishJobResponse], error) {
-	j, err := s.svc.UnpublishJob(ctx, req.Msg.GetId())
+func (s *ConnectServer) UnpublishJob(ctx context.Context, req *atsv1.UnpublishJobRequest) (*atsv1.UnpublishJobResponse, error) {
+	j, err := s.svc.UnpublishJob(ctx, req.GetId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.UnpublishJobResponse{Job: jobProto(j)}), nil
+	return &atsv1.UnpublishJobResponse{Job: jobProto(j)}, nil
 }
 
-func (s *ConnectServer) ListApplications(ctx context.Context, req *connect.Request[atsv1.ListApplicationsRequest]) (*connect.Response[atsv1.ListApplicationsResponse], error) {
-	apps, err := s.svc.ListApplications(ctx, req.Msg.GetJobId(), req.Msg.GetStage())
+func (s *ConnectServer) ListApplications(ctx context.Context, req *atsv1.ListApplicationsRequest) (*atsv1.ListApplicationsResponse, error) {
+	apps, err := s.svc.ListApplications(ctx, req.GetJobId(), req.GetStage())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
@@ -119,48 +119,48 @@ func (s *ConnectServer) ListApplications(ctx context.Context, req *connect.Reque
 	for _, a := range apps {
 		out = append(out, appProto(a))
 	}
-	return connect.NewResponse(&atsv1.ListApplicationsResponse{Applications: out}), nil
+	return &atsv1.ListApplicationsResponse{Applications: out}, nil
 }
 
-func (s *ConnectServer) CreateApplication(ctx context.Context, req *connect.Request[atsv1.CreateApplicationRequest]) (*connect.Response[atsv1.CreateApplicationResponse], error) {
+func (s *ConnectServer) CreateApplication(ctx context.Context, req *atsv1.CreateApplicationRequest) (*atsv1.CreateApplicationResponse, error) {
 	a, err := s.svc.CreateApplication(ctx, business.CreateApplicationInput{
-		JobID: req.Msg.GetJobId(), ProfileID: req.Msg.GetProfileId(), CandidateID: req.Msg.GetCandidateId(),
-		Source: req.Msg.GetSource(), SourceRef: req.Msg.GetSourceRef(), Summary: req.Msg.GetSummary(), Score: req.Msg.GetScore(),
+		JobID: req.GetJobId(), ProfileID: req.GetProfileId(), CandidateID: req.GetCandidateId(),
+		Source: req.GetSource(), SourceRef: req.GetSourceRef(), Summary: req.GetSummary(), Score: req.GetScore(),
 	})
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.CreateApplicationResponse{Application: appProto(a)}), nil
+	return &atsv1.CreateApplicationResponse{Application: appProto(a)}, nil
 }
 
-func (s *ConnectServer) GetApplication(ctx context.Context, req *connect.Request[atsv1.GetApplicationRequest]) (*connect.Response[atsv1.GetApplicationResponse], error) {
-	a, err := s.svc.GetApplication(ctx, req.Msg.GetId())
+func (s *ConnectServer) GetApplication(ctx context.Context, req *atsv1.GetApplicationRequest) (*atsv1.GetApplicationResponse, error) {
+	a, err := s.svc.GetApplication(ctx, req.GetId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.GetApplicationResponse{Application: appProto(a)}), nil
+	return &atsv1.GetApplicationResponse{Application: appProto(a)}, nil
 }
 
-func (s *ConnectServer) AdvanceApplication(ctx context.Context, req *connect.Request[atsv1.AdvanceApplicationRequest]) (*connect.Response[atsv1.AdvanceApplicationResponse], error) {
-	a, err := s.svc.Advance(ctx, req.Msg.GetId(), req.Msg.GetToStage(), req.Msg.GetNote())
+func (s *ConnectServer) AdvanceApplication(ctx context.Context, req *atsv1.AdvanceApplicationRequest) (*atsv1.AdvanceApplicationResponse, error) {
+	a, err := s.svc.Advance(ctx, req.GetId(), req.GetToStage(), req.GetNote())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.AdvanceApplicationResponse{Application: appProto(a)}), nil
+	return &atsv1.AdvanceApplicationResponse{Application: appProto(a)}, nil
 }
 
-func (s *ConnectServer) HireApplication(ctx context.Context, req *connect.Request[atsv1.HireApplicationRequest]) (*connect.Response[atsv1.HireApplicationResponse], error) {
-	a, h, err := s.svc.Hire(ctx, req.Msg.GetId())
+func (s *ConnectServer) HireApplication(ctx context.Context, req *atsv1.HireApplicationRequest) (*atsv1.HireApplicationResponse, error) {
+	a, h, err := s.svc.Hire(ctx, req.GetId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.HireApplicationResponse{
+	return &atsv1.HireApplicationResponse{
 		Application: appProto(a), HireOutcome: hireProto(h),
-	}), nil
+	}, nil
 }
 
-func (s *ConnectServer) ListTalent(ctx context.Context, req *connect.Request[atsv1.ListTalentRequest]) (*connect.Response[atsv1.ListTalentResponse], error) {
-	hits, err := s.svc.ListTalent(ctx, req.Msg.GetJobId(), int(req.Msg.GetLimit()))
+func (s *ConnectServer) ListTalent(ctx context.Context, req *atsv1.ListTalentRequest) (*atsv1.ListTalentResponse, error) {
+	hits, err := s.svc.ListTalent(ctx, req.GetJobId(), int(req.GetLimit()))
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
@@ -168,26 +168,26 @@ func (s *ConnectServer) ListTalent(ctx context.Context, req *connect.Request[ats
 	for _, h := range hits {
 		out = append(out, talentProto(h))
 	}
-	return connect.NewResponse(&atsv1.ListTalentResponse{Talent: out}), nil
+	return &atsv1.ListTalentResponse{Talent: out}, nil
 }
 
-func (s *ConnectServer) AddTalent(ctx context.Context, req *connect.Request[atsv1.AddTalentRequest]) (*connect.Response[atsv1.AddTalentResponse], error) {
-	hit := req.Msg.GetHit()
+func (s *ConnectServer) AddTalent(ctx context.Context, req *atsv1.AddTalentRequest) (*atsv1.AddTalentResponse, error) {
+	hit := req.GetHit()
 	if hit == nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, models.ErrInvalid)
+		return nil, connect.NewError(connect.CodeInvalidArgument, models.ErrInvalid.Error()).WithCause(models.ErrInvalid)
 	}
-	a, err := s.svc.AddTalent(ctx, req.Msg.GetJobId(), models.TalentHit{
+	a, err := s.svc.AddTalent(ctx, req.GetJobId(), models.TalentHit{
 		ProfileID: hit.GetProfileId(), CandidateID: hit.GetCandidateId(),
 		Score: hit.GetScore(), Summary: hit.GetSummary(),
 	})
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.AddTalentResponse{Application: appProto(a)}), nil
+	return &atsv1.AddTalentResponse{Application: appProto(a)}, nil
 }
 
-func (s *ConnectServer) ListInterviews(ctx context.Context, req *connect.Request[atsv1.ListInterviewsRequest]) (*connect.Response[atsv1.ListInterviewsResponse], error) {
-	rows, err := s.svc.ListInterviews(ctx, req.Msg.GetApplicationId())
+func (s *ConnectServer) ListInterviews(ctx context.Context, req *atsv1.ListInterviewsRequest) (*atsv1.ListInterviewsResponse, error) {
+	rows, err := s.svc.ListInterviews(ctx, req.GetApplicationId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
@@ -195,23 +195,23 @@ func (s *ConnectServer) ListInterviews(ctx context.Context, req *connect.Request
 	for _, iv := range rows {
 		out = append(out, interviewProto(iv))
 	}
-	return connect.NewResponse(&atsv1.ListInterviewsResponse{Interviews: out}), nil
+	return &atsv1.ListInterviewsResponse{Interviews: out}, nil
 }
 
-func (s *ConnectServer) ProposeInterview(ctx context.Context, req *connect.Request[atsv1.ProposeInterviewRequest]) (*connect.Response[atsv1.ProposeInterviewResponse], error) {
+func (s *ConnectServer) ProposeInterview(ctx context.Context, req *atsv1.ProposeInterviewRequest) (*atsv1.ProposeInterviewResponse, error) {
 	iv, err := s.svc.ProposeInterview(ctx, business.ProposeInterviewInput{
-		ApplicationID: req.Msg.GetApplicationId(), Type: req.Msg.GetType(),
-		DurationMin: int(req.Msg.GetDurationMin()), Panel: req.Msg.GetPanel(),
-		Location: req.Msg.GetLocation(), VideoURL: req.Msg.GetVideoUrl(),
+		ApplicationID: req.GetApplicationId(), Type: req.GetType(),
+		DurationMin: int(req.GetDurationMin()), Panel: req.GetPanel(),
+		Location: req.GetLocation(), VideoURL: req.GetVideoUrl(),
 	})
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.ProposeInterviewResponse{Interview: interviewProto(iv)}), nil
+	return &atsv1.ProposeInterviewResponse{Interview: interviewProto(iv)}, nil
 }
 
-func (s *ConnectServer) ListInterviewSlots(ctx context.Context, req *connect.Request[atsv1.ListInterviewSlotsRequest]) (*connect.Response[atsv1.ListInterviewSlotsResponse], error) {
-	slots, err := s.svc.ListSlots(ctx, req.Msg.GetInterviewId())
+func (s *ConnectServer) ListInterviewSlots(ctx context.Context, req *atsv1.ListInterviewSlotsRequest) (*atsv1.ListInterviewSlotsResponse, error) {
+	slots, err := s.svc.ListSlots(ctx, req.GetInterviewId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
@@ -219,62 +219,62 @@ func (s *ConnectServer) ListInterviewSlots(ctx context.Context, req *connect.Req
 	for _, sl := range slots {
 		out = append(out, &atsv1.Slot{Start: fmtTime(sl.Start), End: fmtTime(sl.End)})
 	}
-	return connect.NewResponse(&atsv1.ListInterviewSlotsResponse{Slots: out}), nil
+	return &atsv1.ListInterviewSlotsResponse{Slots: out}, nil
 }
 
-func (s *ConnectServer) BookInterview(ctx context.Context, req *connect.Request[atsv1.BookInterviewRequest]) (*connect.Response[atsv1.BookInterviewResponse], error) {
-	start, err := parseTime(req.Msg.GetStart())
+func (s *ConnectServer) BookInterview(ctx context.Context, req *atsv1.BookInterviewRequest) (*atsv1.BookInterviewResponse, error) {
+	start, err := parseTime(req.GetStart())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 	}
-	end, err := parseTime(req.Msg.GetEnd())
+	end, err := parseTime(req.GetEnd())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 	}
 	iv, err := s.svc.BookInterview(ctx, business.BookInterviewInput{
-		InterviewID: req.Msg.GetInterviewId(), Start: start, End: end,
+		InterviewID: req.GetInterviewId(), Start: start, End: end,
 	})
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.BookInterviewResponse{Interview: interviewProto(iv)}), nil
+	return &atsv1.BookInterviewResponse{Interview: interviewProto(iv)}, nil
 }
 
-func (s *ConnectServer) GetInterviewICS(ctx context.Context, req *connect.Request[atsv1.GetInterviewICSRequest]) (*connect.Response[atsv1.GetInterviewICSResponse], error) {
-	ics, err := s.svc.GetInterviewICS(ctx, req.Msg.GetInterviewId())
+func (s *ConnectServer) GetInterviewICS(ctx context.Context, req *atsv1.GetInterviewICSRequest) (*atsv1.GetInterviewICSResponse, error) {
+	ics, err := s.svc.GetInterviewICS(ctx, req.GetInterviewId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.GetInterviewICSResponse{Ics: ics}), nil
+	return &atsv1.GetInterviewICSResponse{Ics: ics}, nil
 }
 
-func (s *ConnectServer) GetMyAvailability(ctx context.Context, _ *connect.Request[atsv1.GetMyAvailabilityRequest]) (*connect.Response[atsv1.GetMyAvailabilityResponse], error) {
+func (s *ConnectServer) GetMyAvailability(ctx context.Context, _ *atsv1.GetMyAvailabilityRequest) (*atsv1.GetMyAvailabilityResponse, error) {
 	a, err := s.svc.GetMyAvailability(ctx)
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.GetMyAvailabilityResponse{Availability: availabilityProto(a)}), nil
+	return &atsv1.GetMyAvailabilityResponse{Availability: availabilityProto(a)}, nil
 }
 
-func (s *ConnectServer) SetMyAvailability(ctx context.Context, req *connect.Request[atsv1.SetMyAvailabilityRequest]) (*connect.Response[atsv1.SetMyAvailabilityResponse], error) {
-	rules := make([]models.WeekRule, 0, len(req.Msg.GetRules()))
-	for _, r := range req.Msg.GetRules() {
+func (s *ConnectServer) SetMyAvailability(ctx context.Context, req *atsv1.SetMyAvailabilityRequest) (*atsv1.SetMyAvailabilityResponse, error) {
+	rules := make([]models.WeekRule, 0, len(req.GetRules()))
+	for _, r := range req.GetRules() {
 		rules = append(rules, models.WeekRule{Weekday: int(r.GetWeekday()), Start: r.GetStart(), End: r.GetEnd()})
 	}
-	ex := make([]models.ExceptionDay, 0, len(req.Msg.GetExceptions()))
-	for _, e := range req.Msg.GetExceptions() {
+	ex := make([]models.ExceptionDay, 0, len(req.GetExceptions()))
+	for _, e := range req.GetExceptions() {
 		ex = append(ex, models.ExceptionDay{Date: e.GetDate(), Blocked: e.GetBlocked()})
 	}
 	a, err := s.svc.SetAvailability(ctx, business.SetAvailabilityInput{
-		Timezone: req.Msg.GetTimezone(), Rules: rules, Exceptions: ex,
+		Timezone: req.GetTimezone(), Rules: rules, Exceptions: ex,
 	})
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.SetMyAvailabilityResponse{Availability: availabilityProto(a)}), nil
+	return &atsv1.SetMyAvailabilityResponse{Availability: availabilityProto(a)}, nil
 }
 
-func (s *ConnectServer) ListMyApplications(ctx context.Context, _ *connect.Request[atsv1.ListMyApplicationsRequest]) (*connect.Response[atsv1.ListMyApplicationsResponse], error) {
+func (s *ConnectServer) ListMyApplications(ctx context.Context, _ *atsv1.ListMyApplicationsRequest) (*atsv1.ListMyApplicationsResponse, error) {
 	apps, err := s.svc.MyApplications(ctx)
 	if err != nil {
 		return nil, mapConnectErr(err)
@@ -283,13 +283,13 @@ func (s *ConnectServer) ListMyApplications(ctx context.Context, _ *connect.Reque
 	for _, a := range apps {
 		out = append(out, appDTOProto(a))
 	}
-	return connect.NewResponse(&atsv1.ListMyApplicationsResponse{Applications: out}), nil
+	return &atsv1.ListMyApplicationsResponse{Applications: out}, nil
 }
 
-func (s *ConnectServer) ScreenSummary(ctx context.Context, req *connect.Request[atsv1.ScreenSummaryRequest]) (*connect.Response[atsv1.ScreenSummaryResponse], error) {
-	text, err := s.svc.ScreenSummary(ctx, req.Msg.GetApplicationId())
+func (s *ConnectServer) ScreenSummary(ctx context.Context, req *atsv1.ScreenSummaryRequest) (*atsv1.ScreenSummaryResponse, error) {
+	text, err := s.svc.ScreenSummary(ctx, req.GetApplicationId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&atsv1.ScreenSummaryResponse{Summary: text}), nil
+	return &atsv1.ScreenSummaryResponse{Summary: text}, nil
 }

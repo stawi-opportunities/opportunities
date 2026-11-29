@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -35,10 +35,10 @@ const SchedulePrefix = "opportunities.source.crawl."
 // per-source schedule sync needs. *workflowv1connect.WorkflowServiceClient
 // satisfies it.
 type WorkflowClient interface {
-	ListWorkflows(context.Context, *connect.Request[workflowv1.ListWorkflowsRequest]) (*connect.Response[workflowv1.ListWorkflowsResponse], error)
-	CreateWorkflow(context.Context, *connect.Request[workflowv1.CreateWorkflowRequest]) (*connect.Response[workflowv1.CreateWorkflowResponse], error)
-	ActivateWorkflow(context.Context, *connect.Request[workflowv1.ActivateWorkflowRequest]) (*connect.Response[workflowv1.ActivateWorkflowResponse], error)
-	ArchiveWorkflow(context.Context, *connect.Request[workflowv1.ArchiveWorkflowRequest]) (*connect.Response[workflowv1.ArchiveWorkflowResponse], error)
+	ListWorkflows(context.Context, *workflowv1.ListWorkflowsRequest) (*workflowv1.ListWorkflowsResponse, error)
+	CreateWorkflow(context.Context, *workflowv1.CreateWorkflowRequest) (*workflowv1.CreateWorkflowResponse, error)
+	ActivateWorkflow(context.Context, *workflowv1.ActivateWorkflowRequest) (*workflowv1.ActivateWorkflowResponse, error)
+	ArchiveWorkflow(context.Context, *workflowv1.ArchiveWorkflowRequest) (*workflowv1.ArchiveWorkflowResponse, error)
 }
 
 // scheduleActive reports whether a source should have a live crawl schedule.
@@ -195,7 +195,7 @@ func EnsureSourceSchedule(ctx context.Context, client WorkflowClient, s *domain.
 	if err != nil {
 		return fmt.Errorf("schedules: build dsl %s: %w", name, err)
 	}
-	createResp, err := client.CreateWorkflow(ctx, connect.NewRequest(&workflowv1.CreateWorkflowRequest{Dsl: dsl}))
+	createResp, err := client.CreateWorkflow(ctx, &workflowv1.CreateWorkflowRequest{Dsl: dsl})
 	if err != nil {
 		if !isAlreadyExistsErr(err) {
 			return fmt.Errorf("schedules: create %s: %w", name, err)
@@ -210,18 +210,18 @@ func EnsureSourceSchedule(ctx context.Context, client WorkflowClient, s *domain.
 		}
 		return activate(ctx, client, name, id)
 	}
-	return activate(ctx, client, name, createResp.Msg.GetWorkflow().GetId())
+	return activate(ctx, client, name, createResp.GetWorkflow().GetId())
 }
 
 // findWorkflow looks up a workflow by exact name across all statuses. Returns
 // the id of a usable (non-archived) one, whether it is already active, the
 // cron of its first schedule and its step auth signature (for drift detection).
 func findWorkflow(ctx context.Context, client WorkflowClient, name string) (id string, active bool, cron, authSig string, err error) {
-	resp, err := client.ListWorkflows(ctx, connect.NewRequest(&workflowv1.ListWorkflowsRequest{Name: name}))
+	resp, err := client.ListWorkflows(ctx, &workflowv1.ListWorkflowsRequest{Name: name})
 	if err != nil {
 		return "", false, "", "", fmt.Errorf("schedules: list %s: %w", name, err)
 	}
-	for _, it := range resp.Msg.GetItems() {
+	for _, it := range resp.GetItems() {
 		if it.GetName() != name {
 			continue
 		}
@@ -260,7 +260,7 @@ func activate(ctx context.Context, client WorkflowClient, name, id string) error
 	if id == "" {
 		return nil
 	}
-	if _, err := client.ActivateWorkflow(ctx, connect.NewRequest(&workflowv1.ActivateWorkflowRequest{Id: id})); err != nil {
+	if _, err := client.ActivateWorkflow(ctx, &workflowv1.ActivateWorkflowRequest{Id: id}); err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return nil
 		}
@@ -278,17 +278,17 @@ func RemoveSourceSchedule(ctx context.Context, client WorkflowClient, sourceID s
 // ArchiveWorkflowByName archives every non-archived workflow with the exact
 // name so Trustage stops firing it. Idempotent.
 func ArchiveWorkflowByName(ctx context.Context, client WorkflowClient, name string) error {
-	listResp, err := client.ListWorkflows(ctx, connect.NewRequest(&workflowv1.ListWorkflowsRequest{Name: name}))
+	listResp, err := client.ListWorkflows(ctx, &workflowv1.ListWorkflowsRequest{Name: name})
 	if err != nil {
 		return fmt.Errorf("schedules: list %s: %w", name, err)
 	}
-	for _, it := range listResp.Msg.GetItems() {
+	for _, it := range listResp.GetItems() {
 		if it.GetName() != name || it.GetStatus() == workflowv1.WorkflowStatus_WORKFLOW_STATUS_ARCHIVED {
 			continue
 		}
-		if _, err := client.ArchiveWorkflow(ctx, connect.NewRequest(&workflowv1.ArchiveWorkflowRequest{
+		if _, err := client.ArchiveWorkflow(ctx, &workflowv1.ArchiveWorkflowRequest{
 			Id: it.GetId(),
-		})); err != nil {
+		}); err != nil {
 			return fmt.Errorf("schedules: archive %s (id=%s): %w", name, it.GetId(), err)
 		}
 	}

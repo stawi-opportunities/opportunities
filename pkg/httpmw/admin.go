@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pitabwire/frame/v2/security"
-	securityhttp "github.com/pitabwire/frame/v2/security/interceptors/httptor"
+	"github.com/pitabwire/frame/v3/security"
+	securityhttp "github.com/pitabwire/frame/v3/security/interceptors/httptor"
 )
 
 // AdminAuthConfig configures RequireAdmin.

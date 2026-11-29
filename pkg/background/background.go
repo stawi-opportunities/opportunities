@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"runtime/debug"
 
-	"github.com/pitabwire/frame/v2"
+	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 	"golang.org/x/sync/errgroup"
 )

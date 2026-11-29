@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/frametests"
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/frametests"
 
 	candidatesconfig "github.com/stawi-opportunities/opportunities/apps/matching/config"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"

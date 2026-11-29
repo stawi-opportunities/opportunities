@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pitabwire/frame/v2"
+	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"

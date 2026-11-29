@@ -3,7 +3,7 @@ package handlers
 import (
 	"testing"
 
-	"github.com/antinvestor/common/v2/permissions"
+	"github.com/antinvestor/common/v3/permissions"
 	"github.com/stretchr/testify/require"
 )
 

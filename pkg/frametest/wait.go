@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pitabwire/frame/v2"
+	"github.com/pitabwire/frame/v3"
 )
 
 // frameInternalEventsQueue is the default queue name Frame registers

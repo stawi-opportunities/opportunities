@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 
 	calendarv1 "github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
@@ -21,28 +21,28 @@ func NewConnectServer(svc *business.Service) *ConnectServer {
 	return &ConnectServer{svc: svc}
 }
 
-func (s *ConnectServer) EnsureResource(ctx context.Context, req *connect.Request[calendarv1.EnsureResourceRequest]) (*connect.Response[calendarv1.EnsureResourceResponse], error) {
+func (s *ConnectServer) EnsureResource(ctx context.Context, req *calendarv1.EnsureResourceRequest) (*calendarv1.EnsureResourceResponse, error) {
 	r, err := s.svc.EnsureResource(ctx, business.EnsureResourceInput{
-		Type: req.Msg.GetType(), SubjectKind: req.Msg.GetSubjectKind(), SubjectID: req.Msg.GetSubjectId(),
-		DisplayName: req.Msg.GetDisplayName(), Timezone: req.Msg.GetTimezone(),
-		Capacity: int(req.Msg.GetCapacity()), MetadataJSON: req.Msg.GetMetadataJson(),
+		Type: req.GetType(), SubjectKind: req.GetSubjectKind(), SubjectID: req.GetSubjectId(),
+		DisplayName: req.GetDisplayName(), Timezone: req.GetTimezone(),
+		Capacity: int(req.GetCapacity()), MetadataJSON: req.GetMetadataJson(),
 	})
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.EnsureResourceResponse{Resource: resourceProto(r)}), nil
+	return &calendarv1.EnsureResourceResponse{Resource: resourceProto(r)}, nil
 }
 
-func (s *ConnectServer) GetResource(ctx context.Context, req *connect.Request[calendarv1.GetResourceRequest]) (*connect.Response[calendarv1.GetResourceResponse], error) {
-	r, err := s.svc.GetResource(ctx, req.Msg.GetId())
+func (s *ConnectServer) GetResource(ctx context.Context, req *calendarv1.GetResourceRequest) (*calendarv1.GetResourceResponse, error) {
+	r, err := s.svc.GetResource(ctx, req.GetId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.GetResourceResponse{Resource: resourceProto(r)}), nil
+	return &calendarv1.GetResourceResponse{Resource: resourceProto(r)}, nil
 }
 
-func (s *ConnectServer) ListResources(ctx context.Context, req *connect.Request[calendarv1.ListResourcesRequest]) (*connect.Response[calendarv1.ListResourcesResponse], error) {
-	rows, err := s.svc.ListResources(ctx, req.Msg.GetType(), req.Msg.GetSubjectKind(), req.Msg.GetSubjectId(), int(req.Msg.GetLimit()))
+func (s *ConnectServer) ListResources(ctx context.Context, req *calendarv1.ListResourcesRequest) (*calendarv1.ListResourcesResponse, error) {
+	rows, err := s.svc.ListResources(ctx, req.GetType(), req.GetSubjectKind(), req.GetSubjectId(), int(req.GetLimit()))
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
@@ -50,45 +50,45 @@ func (s *ConnectServer) ListResources(ctx context.Context, req *connect.Request[
 	for _, r := range rows {
 		out = append(out, resourceProto(r))
 	}
-	return connect.NewResponse(&calendarv1.ListResourcesResponse{Resources: out}), nil
+	return &calendarv1.ListResourcesResponse{Resources: out}, nil
 }
 
-func (s *ConnectServer) SetAvailability(ctx context.Context, req *connect.Request[calendarv1.SetAvailabilityRequest]) (*connect.Response[calendarv1.SetAvailabilityResponse], error) {
-	rules := make([]models.WeekRule, 0, len(req.Msg.GetRules()))
-	for _, r := range req.Msg.GetRules() {
+func (s *ConnectServer) SetAvailability(ctx context.Context, req *calendarv1.SetAvailabilityRequest) (*calendarv1.SetAvailabilityResponse, error) {
+	rules := make([]models.WeekRule, 0, len(req.GetRules()))
+	for _, r := range req.GetRules() {
 		rules = append(rules, models.WeekRule{Weekday: int(r.GetWeekday()), Start: r.GetStart(), End: r.GetEnd()})
 	}
-	ex := make([]models.ExceptionDay, 0, len(req.Msg.GetExceptions()))
-	for _, e := range req.Msg.GetExceptions() {
+	ex := make([]models.ExceptionDay, 0, len(req.GetExceptions()))
+	for _, e := range req.GetExceptions() {
 		ex = append(ex, models.ExceptionDay{Date: e.GetDate(), Blocked: e.GetBlocked()})
 	}
 	a, err := s.svc.SetAvailability(ctx, business.SetAvailabilityInput{
-		ResourceID: req.Msg.GetResourceId(), Timezone: req.Msg.GetTimezone(), Rules: rules, Exceptions: ex,
+		ResourceID: req.GetResourceId(), Timezone: req.GetTimezone(), Rules: rules, Exceptions: ex,
 	})
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.SetAvailabilityResponse{Availability: availabilityProto(a)}), nil
+	return &calendarv1.SetAvailabilityResponse{Availability: availabilityProto(a)}, nil
 }
 
-func (s *ConnectServer) GetAvailability(ctx context.Context, req *connect.Request[calendarv1.GetAvailabilityRequest]) (*connect.Response[calendarv1.GetAvailabilityResponse], error) {
-	a, err := s.svc.GetAvailability(ctx, req.Msg.GetResourceId())
+func (s *ConnectServer) GetAvailability(ctx context.Context, req *calendarv1.GetAvailabilityRequest) (*calendarv1.GetAvailabilityResponse, error) {
+	a, err := s.svc.GetAvailability(ctx, req.GetResourceId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.GetAvailabilityResponse{Availability: availabilityProto(a)}), nil
+	return &calendarv1.GetAvailabilityResponse{Availability: availabilityProto(a)}, nil
 }
 
-func (s *ConnectServer) ListSlots(ctx context.Context, req *connect.Request[calendarv1.ListSlotsRequest]) (*connect.Response[calendarv1.ListSlotsResponse], error) {
-	ws, err := parseTime(req.Msg.GetWindowStart())
+func (s *ConnectServer) ListSlots(ctx context.Context, req *calendarv1.ListSlotsRequest) (*calendarv1.ListSlotsResponse, error) {
+	ws, err := parseTime(req.GetWindowStart())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 	}
-	we, err := parseTime(req.Msg.GetWindowEnd())
+	we, err := parseTime(req.GetWindowEnd())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 	}
-	slots, err := s.svc.ListSlots(ctx, req.Msg.GetResourceIds(), int(req.Msg.GetDurationMin()), ws, we)
+	slots, err := s.svc.ListSlots(ctx, req.GetResourceIds(), int(req.GetDurationMin()), ws, we)
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
@@ -98,19 +98,19 @@ func (s *ConnectServer) ListSlots(ctx context.Context, req *connect.Request[cale
 			Start: sl.Start.UTC().Format(time.RFC3339), End: sl.End.UTC().Format(time.RFC3339),
 		})
 	}
-	return connect.NewResponse(&calendarv1.ListSlotsResponse{Slots: out}), nil
+	return &calendarv1.ListSlotsResponse{Slots: out}, nil
 }
 
-func (s *ConnectServer) ListBusy(ctx context.Context, req *connect.Request[calendarv1.ListBusyRequest]) (*connect.Response[calendarv1.ListBusyResponse], error) {
-	ws, err := parseTime(req.Msg.GetWindowStart())
+func (s *ConnectServer) ListBusy(ctx context.Context, req *calendarv1.ListBusyRequest) (*calendarv1.ListBusyResponse, error) {
+	ws, err := parseTime(req.GetWindowStart())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 	}
-	we, err := parseTime(req.Msg.GetWindowEnd())
+	we, err := parseTime(req.GetWindowEnd())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 	}
-	rows, err := s.svc.ListBusy(ctx, req.Msg.GetResourceIds(), ws, we)
+	rows, err := s.svc.ListBusy(ctx, req.GetResourceIds(), ws, we)
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
@@ -121,88 +121,88 @@ func (s *ConnectServer) ListBusy(ctx context.Context, req *connect.Request[calen
 			End: b.End.UTC().Format(time.RFC3339), Source: b.Source, Note: b.Note,
 		})
 	}
-	return connect.NewResponse(&calendarv1.ListBusyResponse{Intervals: out}), nil
+	return &calendarv1.ListBusyResponse{Intervals: out}, nil
 }
 
-func (s *ConnectServer) CreateBooking(ctx context.Context, req *connect.Request[calendarv1.CreateBookingRequest]) (*connect.Response[calendarv1.CreateBookingResponse], error) {
-	start, err := parseTime(req.Msg.GetStart())
+func (s *ConnectServer) CreateBooking(ctx context.Context, req *calendarv1.CreateBookingRequest) (*calendarv1.CreateBookingResponse, error) {
+	start, err := parseTime(req.GetStart())
 	if err != nil || start.IsZero() {
-		return nil, connect.NewError(connect.CodeInvalidArgument, models.ErrInvalid)
+		return nil, connect.NewError(connect.CodeInvalidArgument, models.ErrInvalid.Error()).WithCause(models.ErrInvalid)
 	}
-	end, err := parseTime(req.Msg.GetEnd())
+	end, err := parseTime(req.GetEnd())
 	if err != nil || end.IsZero() {
-		return nil, connect.NewError(connect.CodeInvalidArgument, models.ErrInvalid)
+		return nil, connect.NewError(connect.CodeInvalidArgument, models.ErrInvalid.Error()).WithCause(models.ErrInvalid)
 	}
-	lines := make([]models.BookingLine, 0, len(req.Msg.GetLines()))
-	for _, ln := range req.Msg.GetLines() {
+	lines := make([]models.BookingLine, 0, len(req.GetLines()))
+	for _, ln := range req.GetLines() {
 		lines = append(lines, models.BookingLine{
 			ResourceID: ln.GetResourceId(), Quantity: int(ln.GetQuantity()),
 		})
 	}
 	b, created, err := s.svc.CreateBooking(ctx, business.CreateBookingInput{
-		Lines: lines, Start: start, End: end, Status: req.Msg.GetStatus(),
-		HoldTTLSeconds: int(req.Msg.GetHoldTtlSeconds()),
-		Source:         req.Msg.GetSource(), SourceRef: req.Msg.GetSourceRef(),
-		OrganizerProfileID: req.Msg.GetOrganizerProfileId(),
-		Title:              req.Msg.GetTitle(), Description: req.Msg.GetDescription(), Location: req.Msg.GetLocation(),
-		IdempotencyKey: req.Msg.GetIdempotencyKey(), MetadataJSON: req.Msg.GetMetadataJson(),
+		Lines: lines, Start: start, End: end, Status: req.GetStatus(),
+		HoldTTLSeconds: int(req.GetHoldTtlSeconds()),
+		Source:         req.GetSource(), SourceRef: req.GetSourceRef(),
+		OrganizerProfileID: req.GetOrganizerProfileId(),
+		Title:              req.GetTitle(), Description: req.GetDescription(), Location: req.GetLocation(),
+		IdempotencyKey: req.GetIdempotencyKey(), MetadataJSON: req.GetMetadataJson(),
 	})
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.CreateBookingResponse{Booking: bookingProto(b, created)}), nil
+	return &calendarv1.CreateBookingResponse{Booking: bookingProto(b, created)}, nil
 }
 
-func (s *ConnectServer) ConfirmBooking(ctx context.Context, req *connect.Request[calendarv1.ConfirmBookingRequest]) (*connect.Response[calendarv1.ConfirmBookingResponse], error) {
-	b, lines, err := s.svc.ConfirmBooking(ctx, req.Msg.GetId())
+func (s *ConnectServer) ConfirmBooking(ctx context.Context, req *calendarv1.ConfirmBookingRequest) (*calendarv1.ConfirmBookingResponse, error) {
+	b, lines, err := s.svc.ConfirmBooking(ctx, req.GetId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.ConfirmBookingResponse{Booking: bookingProto(b, lines)}), nil
+	return &calendarv1.ConfirmBookingResponse{Booking: bookingProto(b, lines)}, nil
 }
 
-func (s *ConnectServer) CancelBooking(ctx context.Context, req *connect.Request[calendarv1.CancelBookingRequest]) (*connect.Response[calendarv1.CancelBookingResponse], error) {
-	b, lines, err := s.svc.CancelBooking(ctx, req.Msg.GetId(), req.Msg.GetReason())
+func (s *ConnectServer) CancelBooking(ctx context.Context, req *calendarv1.CancelBookingRequest) (*calendarv1.CancelBookingResponse, error) {
+	b, lines, err := s.svc.CancelBooking(ctx, req.GetId(), req.GetReason())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.CancelBookingResponse{Booking: bookingProto(b, lines)}), nil
+	return &calendarv1.CancelBookingResponse{Booking: bookingProto(b, lines)}, nil
 }
 
-func (s *ConnectServer) GetBooking(ctx context.Context, req *connect.Request[calendarv1.GetBookingRequest]) (*connect.Response[calendarv1.GetBookingResponse], error) {
-	b, lines, err := s.svc.GetBooking(ctx, req.Msg.GetId())
+func (s *ConnectServer) GetBooking(ctx context.Context, req *calendarv1.GetBookingRequest) (*calendarv1.GetBookingResponse, error) {
+	b, lines, err := s.svc.GetBooking(ctx, req.GetId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.GetBookingResponse{Booking: bookingProto(b, lines)}), nil
+	return &calendarv1.GetBookingResponse{Booking: bookingProto(b, lines)}, nil
 }
 
-func (s *ConnectServer) GetBookingICS(ctx context.Context, req *connect.Request[calendarv1.GetBookingICSRequest]) (*connect.Response[calendarv1.GetBookingICSResponse], error) {
-	ics, err := s.svc.GetBookingICS(ctx, req.Msg.GetId())
+func (s *ConnectServer) GetBookingICS(ctx context.Context, req *calendarv1.GetBookingICSRequest) (*calendarv1.GetBookingICSResponse, error) {
+	ics, err := s.svc.GetBookingICS(ctx, req.GetId())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.GetBookingICSResponse{Ics: ics}), nil
+	return &calendarv1.GetBookingICSResponse{Ics: ics}, nil
 }
 
-func (s *ConnectServer) UpsertExternalConnection(ctx context.Context, req *connect.Request[calendarv1.UpsertExternalConnectionRequest]) (*connect.Response[calendarv1.UpsertExternalConnectionResponse], error) {
+func (s *ConnectServer) UpsertExternalConnection(ctx context.Context, req *calendarv1.UpsertExternalConnectionRequest) (*calendarv1.UpsertExternalConnectionResponse, error) {
 	c, err := s.svc.UpsertExternalConnection(ctx, business.UpsertConnectionInput{
-		ResourceID: req.Msg.GetResourceId(), Provider: req.Msg.GetProvider(),
-		ExternalCalendarID: req.Msg.GetExternalCalendarId(), CredentialsJSON: req.Msg.GetCredentialsJson(),
-		ImportBusy: req.Msg.GetImportBusy(), ExportBookings: req.Msg.GetExportBookings(),
+		ResourceID: req.GetResourceId(), Provider: req.GetProvider(),
+		ExternalCalendarID: req.GetExternalCalendarId(), CredentialsJSON: req.GetCredentialsJson(),
+		ImportBusy: req.GetImportBusy(), ExportBookings: req.GetExportBookings(),
 	})
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.UpsertExternalConnectionResponse{Connection: connectionProto(c)}), nil
+	return &calendarv1.UpsertExternalConnectionResponse{Connection: connectionProto(c)}, nil
 }
 
-func (s *ConnectServer) TriggerSync(ctx context.Context, req *connect.Request[calendarv1.TriggerSyncRequest]) (*connect.Response[calendarv1.TriggerSyncResponse], error) {
-	res, err := s.svc.TriggerSync(ctx, req.Msg.GetConnectionId(), req.Msg.GetImportBusy(), req.Msg.GetExportPending())
+func (s *ConnectServer) TriggerSync(ctx context.Context, req *calendarv1.TriggerSyncRequest) (*calendarv1.TriggerSyncResponse, error) {
+	res, err := s.svc.TriggerSync(ctx, req.GetConnectionId(), req.GetImportBusy(), req.GetExportPending())
 	if err != nil {
 		return nil, mapConnectErr(err)
 	}
-	return connect.NewResponse(&calendarv1.TriggerSyncResponse{
+	return &calendarv1.TriggerSyncResponse{
 		ImportedBlocks: int32(res.Imported), ExportedBookings: int32(res.Exported), Errors: int32(res.Errors),
-	}), nil
+	}, nil
 }

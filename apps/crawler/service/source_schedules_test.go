@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"connectrpc.com/connect"
 	workflowv1 "github.com/antinvestor/service-trustage/gen/go/workflow/v1"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -40,8 +39,8 @@ type fakeWorkflowClient struct {
 	archived []string                         // workflow ids archived
 }
 
-func (f *fakeWorkflowClient) ListWorkflows(_ context.Context, req *connect.Request[workflowv1.ListWorkflowsRequest]) (*connect.Response[workflowv1.ListWorkflowsResponse], error) {
-	name := req.Msg.GetName()
+func (f *fakeWorkflowClient) ListWorkflows(_ context.Context, req *workflowv1.ListWorkflowsRequest) (*workflowv1.ListWorkflowsResponse, error) {
+	name := req.GetName()
 	items := []*workflowv1.WorkflowDefinition{}
 	if id, ok := f.existing[name]; ok {
 		input := map[string]any{"url": "http://crawler/admin/sources/x/crawl", "method": "POST"}
@@ -57,25 +56,25 @@ func (f *fakeWorkflowClient) ListWorkflows(_ context.Context, req *connect.Reque
 			Id: id, Name: name, Status: workflowv1.WorkflowStatus_WORKFLOW_STATUS_ACTIVE, Dsl: dsl,
 		})
 	}
-	return connect.NewResponse(&workflowv1.ListWorkflowsResponse{Items: items}), nil
+	return &workflowv1.ListWorkflowsResponse{Items: items}, nil
 }
 
-func (f *fakeWorkflowClient) CreateWorkflow(_ context.Context, req *connect.Request[workflowv1.CreateWorkflowRequest]) (*connect.Response[workflowv1.CreateWorkflowResponse], error) {
-	name := req.Msg.GetDsl().GetFields()["name"].GetStringValue()
+func (f *fakeWorkflowClient) CreateWorkflow(_ context.Context, req *workflowv1.CreateWorkflowRequest) (*workflowv1.CreateWorkflowResponse, error) {
+	name := req.GetDsl().GetFields()["name"].GetStringValue()
 	f.created = append(f.created, name)
-	f.lastDSL = req.Msg.GetDsl()
-	return connect.NewResponse(&workflowv1.CreateWorkflowResponse{
+	f.lastDSL = req.GetDsl()
+	return &workflowv1.CreateWorkflowResponse{
 		Workflow: &workflowv1.WorkflowDefinition{Id: "wf_" + name, Name: name},
-	}), nil
+	}, nil
 }
 
-func (f *fakeWorkflowClient) ActivateWorkflow(_ context.Context, _ *connect.Request[workflowv1.ActivateWorkflowRequest]) (*connect.Response[workflowv1.ActivateWorkflowResponse], error) {
-	return connect.NewResponse(&workflowv1.ActivateWorkflowResponse{}), nil
+func (f *fakeWorkflowClient) ActivateWorkflow(_ context.Context, _ *workflowv1.ActivateWorkflowRequest) (*workflowv1.ActivateWorkflowResponse, error) {
+	return &workflowv1.ActivateWorkflowResponse{}, nil
 }
 
-func (f *fakeWorkflowClient) ArchiveWorkflow(_ context.Context, req *connect.Request[workflowv1.ArchiveWorkflowRequest]) (*connect.Response[workflowv1.ArchiveWorkflowResponse], error) {
-	f.archived = append(f.archived, req.Msg.GetId())
-	return connect.NewResponse(&workflowv1.ArchiveWorkflowResponse{}), nil
+func (f *fakeWorkflowClient) ArchiveWorkflow(_ context.Context, req *workflowv1.ArchiveWorkflowRequest) (*workflowv1.ArchiveWorkflowResponse, error) {
+	f.archived = append(f.archived, req.GetId())
+	return &workflowv1.ArchiveWorkflowResponse{}, nil
 }
 
 func src(id string, status domain.SourceStatus, intervalSec int) *domain.Source {

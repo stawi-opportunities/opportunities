@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
+	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -35,8 +36,8 @@ type fakeNotification struct {
 
 func (f *fakeNotification) Send(
 	_ context.Context,
-	req *connect.Request[notificationv1.SendRequest],
-	stream *connect.ServerStream[notificationv1.SendResponse],
+	req *notificationv1.SendRequest,
+	stream notificationv1connect.NotificationServiceSendServerStream,
 ) error {
 	if f.latency > 0 {
 		time.Sleep(f.latency)
@@ -44,11 +45,11 @@ func (f *fakeNotification) Send(
 	f.mu.Lock()
 	code := f.failCode
 	if code == 0 {
-		f.got = append(f.got, req.Msg.GetData()...)
+		f.got = append(f.got, req.GetData()...)
 	}
 	f.mu.Unlock()
 	if code != 0 {
-		return connect.NewError(code, nil)
+		return connect.NewError(code, "")
 	}
 	return stream.Send(&notificationv1.SendResponse{})
 }
@@ -76,10 +77,13 @@ func (f *fakeNotification) sentTo(profileID string) []*notificationv1.Notificati
 func newFakeNotification(t *testing.T) (*fakeNotification, notificationv1connect.NotificationServiceClient) {
 	t.Helper()
 	fake := &fakeNotification{}
-	_, h := notificationv1connect.NewNotificationServiceHandler(fake)
-	srv := httptest.NewServer(h)
+	hServer := connect.NewServer()
+	notificationv1connect.RegisterNotificationServiceHandler(hServer, fake)
+	hMux := http.NewServeMux()
+	connecthttp.Mount(hMux, hServer)
+	srv := httptest.NewServer(hMux)
 	t.Cleanup(srv.Close)
-	return fake, notificationv1connect.NewNotificationServiceClient(http.DefaultClient, srv.URL)
+	return fake, notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
 }
 
 type OutboxSuite struct {

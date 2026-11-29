@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/antinvestor/common/v2/servicecatalog"
+	"github.com/antinvestor/common/v3/servicecatalog"
 
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
 )

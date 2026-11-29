@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pitabwire/frame/v2"
-	frameevents "github.com/pitabwire/frame/v2/events"
-	"github.com/pitabwire/frame/v2/frametests"
+	"github.com/pitabwire/frame/v3"
+	frameevents "github.com/pitabwire/frame/v3/events"
+	"github.com/pitabwire/frame/v3/frametests"
 
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 )

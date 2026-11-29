@@ -12,12 +12,13 @@ package notify
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
-	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
+	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
-	"connectrpc.com/connect"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -111,22 +112,33 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		Priority:    priority,
 	}
 
-	req := connect.NewRequest(&notificationv1.SendRequest{
+	req := &notificationv1.SendRequest{
 		Data: []*notificationv1.Notification{n},
-	})
+	}
 	resp, err := cli.Send(ctx, req)
 	if err != nil {
 		log.WithError(err).Error("notify: NotificationService.Send failed")
 		return err
 	}
-	if resp == nil {
+	if resp == (notificationv1connect.NotificationServiceSendClientStream{}) {
 		// Only test doubles return no stream; nothing was confirmed.
 		log.Warn("notify: NotificationService.Send returned no stream")
 		return nil
 	}
 	items := 0
-	for resp.Receive() {
-		for _, st := range resp.Msg().GetData() {
+	for {
+		msg, rerr := resp.Receive()
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			// The RPC outcome (e.g. Unauthenticated, PermissionDenied)
+			// arrives on the stream.
+			_ = resp.Close()
+			log.WithError(rerr).Error("notify: NotificationService.Send rejected")
+			return rerr
+		}
+		for _, st := range msg.GetData() {
 			items++
 			if rejected(st) {
 				_ = resp.Close()
@@ -136,14 +148,6 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 				return err
 			}
 		}
-	}
-	// A server-streaming call reports the RPC outcome (e.g. Unauthenticated,
-	// PermissionDenied) only through Err once Receive returns false; checking
-	// it inside the loop never sees it, so a rejected Send looked delivered.
-	if rerr := resp.Err(); rerr != nil {
-		_ = resp.Close()
-		log.WithError(rerr).Error("notify: NotificationService.Send rejected")
-		return rerr
 	}
 	// The send was accepted: a failing Close must not make the caller
 	// retry, which would deliver the message twice.

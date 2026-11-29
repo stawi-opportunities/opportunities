@@ -8,7 +8,7 @@ import (
 	"path"
 	"strings"
 
-	"buf.build/gen/go/antinvestor/files/connectrpc/go/files/v1/filesv1connect"
+	"buf.build/gen/go/antinvestor/files/connectrpc/go/v2/files/v1/filesv1connect"
 	filesv1 "buf.build/gen/go/antinvestor/files/protocolbuffers/go/files/v1"
 
 	"github.com/stawi-opportunities/opportunities/pkg/archive"
@@ -61,7 +61,10 @@ func (s *FilesServiceStore) Put(ctx context.Context, profileID, filename, conten
 		chunk = 256 << 10
 	}
 
-	stream := s.Client.UploadContent(ctx)
+	stream, err := s.Client.UploadContent(ctx)
+	if err != nil {
+		return FileRef{}, fmt.Errorf("placement: files upload open: %w", err)
+	}
 	idem := "cv-" + profileID + "-" + hash[:16]
 	// accessor_id = platform profile id (proto min_items=1).
 	accessors := []string{profileID}
@@ -95,11 +98,10 @@ func (s *FilesServiceStore) Put(ctx context.Context, profileID, filename, conten
 		}
 	}
 
-	res, err := stream.CloseAndReceive()
+	msg, err := stream.CloseAndReceive()
 	if err != nil {
 		return FileRef{}, fmt.Errorf("placement: files upload finish: %w", err)
 	}
-	msg := res.Msg
 	if msg == nil {
 		return FileRef{}, fmt.Errorf("placement: files upload empty response")
 	}

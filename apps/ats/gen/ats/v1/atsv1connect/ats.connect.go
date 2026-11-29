@@ -5,786 +5,941 @@
 package atsv1connect
 
 import (
-	connect "connectrpc.com/connect"
+	connect "connectrpc.com/connect/v2"
 	context "context"
-	errors "errors"
 	v1 "github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1"
-	http "net/http"
-	strings "strings"
+	sync "sync"
 )
-
-// This is a compile-time assertion to ensure that this generated file and the connect package are
-// compatible. If you get a compiler error that this constant is not defined, this code was
-// generated with a version of connect newer than the one compiled into your binary. You can fix the
-// problem by either regenerating this code with an older version of connect or updating the connect
-// version compiled into your binary.
-const _ = connect.IsAtLeastVersion1_13_0
 
 const (
 	// AtsServiceName is the fully-qualified name of the AtsService service.
 	AtsServiceName = "ats.v1.AtsService"
 )
 
-// These constants are the fully-qualified names of the RPCs defined in this package. They're
-// exposed at runtime as Spec.Procedure and as the final two segments of the HTTP route.
+// These constants are the procedure names of the RPCs defined in this package. They're exposed at
+// runtime as Spec.Procedure and as the final two segments of the HTTP route.
 //
 // Note that these are different from the fully-qualified method names used by
 // google.golang.org/protobuf/reflect/protoreflect. To convert from these constants to
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// AtsServiceGetDashboardProcedure is the fully-qualified name of the AtsService's GetDashboard RPC.
+	// AtsServiceGetDashboardProcedure is the procedure name of the AtsService's GetDashboard RPC.
 	AtsServiceGetDashboardProcedure = "/ats.v1.AtsService/GetDashboard"
-	// AtsServiceListJobsProcedure is the fully-qualified name of the AtsService's ListJobs RPC.
+	// AtsServiceListJobsProcedure is the procedure name of the AtsService's ListJobs RPC.
 	AtsServiceListJobsProcedure = "/ats.v1.AtsService/ListJobs"
-	// AtsServiceCreateJobProcedure is the fully-qualified name of the AtsService's CreateJob RPC.
+	// AtsServiceCreateJobProcedure is the procedure name of the AtsService's CreateJob RPC.
 	AtsServiceCreateJobProcedure = "/ats.v1.AtsService/CreateJob"
-	// AtsServiceGetJobProcedure is the fully-qualified name of the AtsService's GetJob RPC.
+	// AtsServiceGetJobProcedure is the procedure name of the AtsService's GetJob RPC.
 	AtsServiceGetJobProcedure = "/ats.v1.AtsService/GetJob"
-	// AtsServiceUpdateJobProcedure is the fully-qualified name of the AtsService's UpdateJob RPC.
+	// AtsServiceUpdateJobProcedure is the procedure name of the AtsService's UpdateJob RPC.
 	AtsServiceUpdateJobProcedure = "/ats.v1.AtsService/UpdateJob"
-	// AtsServiceCloseJobProcedure is the fully-qualified name of the AtsService's CloseJob RPC.
+	// AtsServiceCloseJobProcedure is the procedure name of the AtsService's CloseJob RPC.
 	AtsServiceCloseJobProcedure = "/ats.v1.AtsService/CloseJob"
-	// AtsServicePublishJobProcedure is the fully-qualified name of the AtsService's PublishJob RPC.
+	// AtsServicePublishJobProcedure is the procedure name of the AtsService's PublishJob RPC.
 	AtsServicePublishJobProcedure = "/ats.v1.AtsService/PublishJob"
-	// AtsServiceUnpublishJobProcedure is the fully-qualified name of the AtsService's UnpublishJob RPC.
+	// AtsServiceUnpublishJobProcedure is the procedure name of the AtsService's UnpublishJob RPC.
 	AtsServiceUnpublishJobProcedure = "/ats.v1.AtsService/UnpublishJob"
-	// AtsServiceListApplicationsProcedure is the fully-qualified name of the AtsService's
-	// ListApplications RPC.
-	AtsServiceListApplicationsProcedure = "/ats.v1.AtsService/ListApplications"
-	// AtsServiceCreateApplicationProcedure is the fully-qualified name of the AtsService's
-	// CreateApplication RPC.
-	AtsServiceCreateApplicationProcedure = "/ats.v1.AtsService/CreateApplication"
-	// AtsServiceGetApplicationProcedure is the fully-qualified name of the AtsService's GetApplication
+	// AtsServiceListApplicationsProcedure is the procedure name of the AtsService's ListApplications
 	// RPC.
+	AtsServiceListApplicationsProcedure = "/ats.v1.AtsService/ListApplications"
+	// AtsServiceCreateApplicationProcedure is the procedure name of the AtsService's CreateApplication
+	// RPC.
+	AtsServiceCreateApplicationProcedure = "/ats.v1.AtsService/CreateApplication"
+	// AtsServiceGetApplicationProcedure is the procedure name of the AtsService's GetApplication RPC.
 	AtsServiceGetApplicationProcedure = "/ats.v1.AtsService/GetApplication"
-	// AtsServiceAdvanceApplicationProcedure is the fully-qualified name of the AtsService's
+	// AtsServiceAdvanceApplicationProcedure is the procedure name of the AtsService's
 	// AdvanceApplication RPC.
 	AtsServiceAdvanceApplicationProcedure = "/ats.v1.AtsService/AdvanceApplication"
-	// AtsServiceHireApplicationProcedure is the fully-qualified name of the AtsService's
-	// HireApplication RPC.
+	// AtsServiceHireApplicationProcedure is the procedure name of the AtsService's HireApplication RPC.
 	AtsServiceHireApplicationProcedure = "/ats.v1.AtsService/HireApplication"
-	// AtsServiceListTalentProcedure is the fully-qualified name of the AtsService's ListTalent RPC.
+	// AtsServiceListTalentProcedure is the procedure name of the AtsService's ListTalent RPC.
 	AtsServiceListTalentProcedure = "/ats.v1.AtsService/ListTalent"
-	// AtsServiceAddTalentProcedure is the fully-qualified name of the AtsService's AddTalent RPC.
+	// AtsServiceAddTalentProcedure is the procedure name of the AtsService's AddTalent RPC.
 	AtsServiceAddTalentProcedure = "/ats.v1.AtsService/AddTalent"
-	// AtsServiceListInterviewsProcedure is the fully-qualified name of the AtsService's ListInterviews
-	// RPC.
+	// AtsServiceListInterviewsProcedure is the procedure name of the AtsService's ListInterviews RPC.
 	AtsServiceListInterviewsProcedure = "/ats.v1.AtsService/ListInterviews"
-	// AtsServiceProposeInterviewProcedure is the fully-qualified name of the AtsService's
-	// ProposeInterview RPC.
+	// AtsServiceProposeInterviewProcedure is the procedure name of the AtsService's ProposeInterview
+	// RPC.
 	AtsServiceProposeInterviewProcedure = "/ats.v1.AtsService/ProposeInterview"
-	// AtsServiceListInterviewSlotsProcedure is the fully-qualified name of the AtsService's
+	// AtsServiceListInterviewSlotsProcedure is the procedure name of the AtsService's
 	// ListInterviewSlots RPC.
 	AtsServiceListInterviewSlotsProcedure = "/ats.v1.AtsService/ListInterviewSlots"
-	// AtsServiceBookInterviewProcedure is the fully-qualified name of the AtsService's BookInterview
-	// RPC.
+	// AtsServiceBookInterviewProcedure is the procedure name of the AtsService's BookInterview RPC.
 	AtsServiceBookInterviewProcedure = "/ats.v1.AtsService/BookInterview"
-	// AtsServiceGetInterviewICSProcedure is the fully-qualified name of the AtsService's
-	// GetInterviewICS RPC.
+	// AtsServiceGetInterviewICSProcedure is the procedure name of the AtsService's GetInterviewICS RPC.
 	AtsServiceGetInterviewICSProcedure = "/ats.v1.AtsService/GetInterviewICS"
-	// AtsServiceGetMyAvailabilityProcedure is the fully-qualified name of the AtsService's
-	// GetMyAvailability RPC.
+	// AtsServiceGetMyAvailabilityProcedure is the procedure name of the AtsService's GetMyAvailability
+	// RPC.
 	AtsServiceGetMyAvailabilityProcedure = "/ats.v1.AtsService/GetMyAvailability"
-	// AtsServiceSetMyAvailabilityProcedure is the fully-qualified name of the AtsService's
-	// SetMyAvailability RPC.
+	// AtsServiceSetMyAvailabilityProcedure is the procedure name of the AtsService's SetMyAvailability
+	// RPC.
 	AtsServiceSetMyAvailabilityProcedure = "/ats.v1.AtsService/SetMyAvailability"
-	// AtsServiceListMyApplicationsProcedure is the fully-qualified name of the AtsService's
+	// AtsServiceListMyApplicationsProcedure is the procedure name of the AtsService's
 	// ListMyApplications RPC.
 	AtsServiceListMyApplicationsProcedure = "/ats.v1.AtsService/ListMyApplications"
-	// AtsServiceScreenSummaryProcedure is the fully-qualified name of the AtsService's ScreenSummary
-	// RPC.
+	// AtsServiceScreenSummaryProcedure is the procedure name of the AtsService's ScreenSummary RPC.
 	AtsServiceScreenSummaryProcedure = "/ats.v1.AtsService/ScreenSummary"
+)
+
+var (
+	atsServiceGetDashboardSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetDashboard"),
+			Procedure:        AtsServiceGetDashboardProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceListJobsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListJobs"),
+			Procedure:        AtsServiceListJobsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceCreateJobSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("CreateJob"),
+			Procedure:  AtsServiceCreateJobProcedure,
+		}
+	})
+	atsServiceGetJobSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetJob"),
+			Procedure:        AtsServiceGetJobProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceUpdateJobSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("UpdateJob"),
+			Procedure:  AtsServiceUpdateJobProcedure,
+		}
+	})
+	atsServiceCloseJobSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("CloseJob"),
+			Procedure:  AtsServiceCloseJobProcedure,
+		}
+	})
+	atsServicePublishJobSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("PublishJob"),
+			Procedure:  AtsServicePublishJobProcedure,
+		}
+	})
+	atsServiceUnpublishJobSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("UnpublishJob"),
+			Procedure:  AtsServiceUnpublishJobProcedure,
+		}
+	})
+	atsServiceListApplicationsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListApplications"),
+			Procedure:        AtsServiceListApplicationsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceCreateApplicationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("CreateApplication"),
+			Procedure:  AtsServiceCreateApplicationProcedure,
+		}
+	})
+	atsServiceGetApplicationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetApplication"),
+			Procedure:        AtsServiceGetApplicationProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceAdvanceApplicationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("AdvanceApplication"),
+			Procedure:  AtsServiceAdvanceApplicationProcedure,
+		}
+	})
+	atsServiceHireApplicationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("HireApplication"),
+			Procedure:  AtsServiceHireApplicationProcedure,
+		}
+	})
+	atsServiceListTalentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListTalent"),
+			Procedure:        AtsServiceListTalentProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceAddTalentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("AddTalent"),
+			Procedure:  AtsServiceAddTalentProcedure,
+		}
+	})
+	atsServiceListInterviewsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListInterviews"),
+			Procedure:        AtsServiceListInterviewsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceProposeInterviewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ProposeInterview"),
+			Procedure:  AtsServiceProposeInterviewProcedure,
+		}
+	})
+	atsServiceListInterviewSlotsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListInterviewSlots"),
+			Procedure:        AtsServiceListInterviewSlotsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceBookInterviewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("BookInterview"),
+			Procedure:  AtsServiceBookInterviewProcedure,
+		}
+	})
+	atsServiceGetInterviewICSSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetInterviewICS"),
+			Procedure:        AtsServiceGetInterviewICSProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceGetMyAvailabilitySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetMyAvailability"),
+			Procedure:        AtsServiceGetMyAvailabilityProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceSetMyAvailabilitySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("SetMyAvailability"),
+			Procedure:  AtsServiceSetMyAvailabilityProcedure,
+		}
+	})
+	atsServiceListMyApplicationsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListMyApplications"),
+			Procedure:        AtsServiceListMyApplicationsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceScreenSummarySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ScreenSummary"),
+			Procedure:  AtsServiceScreenSummaryProcedure,
+		}
+	})
 )
 
 // AtsServiceClient is a client for the ats.v1.AtsService service.
 type AtsServiceClient interface {
-	GetDashboard(context.Context, *connect.Request[v1.GetDashboardRequest]) (*connect.Response[v1.GetDashboardResponse], error)
-	ListJobs(context.Context, *connect.Request[v1.ListJobsRequest]) (*connect.Response[v1.ListJobsResponse], error)
-	CreateJob(context.Context, *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error)
-	GetJob(context.Context, *connect.Request[v1.GetJobRequest]) (*connect.Response[v1.GetJobResponse], error)
-	UpdateJob(context.Context, *connect.Request[v1.UpdateJobRequest]) (*connect.Response[v1.UpdateJobResponse], error)
-	CloseJob(context.Context, *connect.Request[v1.CloseJobRequest]) (*connect.Response[v1.CloseJobResponse], error)
-	PublishJob(context.Context, *connect.Request[v1.PublishJobRequest]) (*connect.Response[v1.PublishJobResponse], error)
-	UnpublishJob(context.Context, *connect.Request[v1.UnpublishJobRequest]) (*connect.Response[v1.UnpublishJobResponse], error)
-	ListApplications(context.Context, *connect.Request[v1.ListApplicationsRequest]) (*connect.Response[v1.ListApplicationsResponse], error)
-	CreateApplication(context.Context, *connect.Request[v1.CreateApplicationRequest]) (*connect.Response[v1.CreateApplicationResponse], error)
-	GetApplication(context.Context, *connect.Request[v1.GetApplicationRequest]) (*connect.Response[v1.GetApplicationResponse], error)
-	AdvanceApplication(context.Context, *connect.Request[v1.AdvanceApplicationRequest]) (*connect.Response[v1.AdvanceApplicationResponse], error)
-	HireApplication(context.Context, *connect.Request[v1.HireApplicationRequest]) (*connect.Response[v1.HireApplicationResponse], error)
-	ListTalent(context.Context, *connect.Request[v1.ListTalentRequest]) (*connect.Response[v1.ListTalentResponse], error)
-	AddTalent(context.Context, *connect.Request[v1.AddTalentRequest]) (*connect.Response[v1.AddTalentResponse], error)
-	ListInterviews(context.Context, *connect.Request[v1.ListInterviewsRequest]) (*connect.Response[v1.ListInterviewsResponse], error)
-	ProposeInterview(context.Context, *connect.Request[v1.ProposeInterviewRequest]) (*connect.Response[v1.ProposeInterviewResponse], error)
-	ListInterviewSlots(context.Context, *connect.Request[v1.ListInterviewSlotsRequest]) (*connect.Response[v1.ListInterviewSlotsResponse], error)
-	BookInterview(context.Context, *connect.Request[v1.BookInterviewRequest]) (*connect.Response[v1.BookInterviewResponse], error)
-	GetInterviewICS(context.Context, *connect.Request[v1.GetInterviewICSRequest]) (*connect.Response[v1.GetInterviewICSResponse], error)
-	GetMyAvailability(context.Context, *connect.Request[v1.GetMyAvailabilityRequest]) (*connect.Response[v1.GetMyAvailabilityResponse], error)
-	SetMyAvailability(context.Context, *connect.Request[v1.SetMyAvailabilityRequest]) (*connect.Response[v1.SetMyAvailabilityResponse], error)
+	GetDashboard(context.Context, *v1.GetDashboardRequest) (*v1.GetDashboardResponse, error)
+	ListJobs(context.Context, *v1.ListJobsRequest) (*v1.ListJobsResponse, error)
+	CreateJob(context.Context, *v1.CreateJobRequest) (*v1.CreateJobResponse, error)
+	GetJob(context.Context, *v1.GetJobRequest) (*v1.GetJobResponse, error)
+	UpdateJob(context.Context, *v1.UpdateJobRequest) (*v1.UpdateJobResponse, error)
+	CloseJob(context.Context, *v1.CloseJobRequest) (*v1.CloseJobResponse, error)
+	PublishJob(context.Context, *v1.PublishJobRequest) (*v1.PublishJobResponse, error)
+	UnpublishJob(context.Context, *v1.UnpublishJobRequest) (*v1.UnpublishJobResponse, error)
+	ListApplications(context.Context, *v1.ListApplicationsRequest) (*v1.ListApplicationsResponse, error)
+	CreateApplication(context.Context, *v1.CreateApplicationRequest) (*v1.CreateApplicationResponse, error)
+	GetApplication(context.Context, *v1.GetApplicationRequest) (*v1.GetApplicationResponse, error)
+	AdvanceApplication(context.Context, *v1.AdvanceApplicationRequest) (*v1.AdvanceApplicationResponse, error)
+	HireApplication(context.Context, *v1.HireApplicationRequest) (*v1.HireApplicationResponse, error)
+	ListTalent(context.Context, *v1.ListTalentRequest) (*v1.ListTalentResponse, error)
+	AddTalent(context.Context, *v1.AddTalentRequest) (*v1.AddTalentResponse, error)
+	ListInterviews(context.Context, *v1.ListInterviewsRequest) (*v1.ListInterviewsResponse, error)
+	ProposeInterview(context.Context, *v1.ProposeInterviewRequest) (*v1.ProposeInterviewResponse, error)
+	ListInterviewSlots(context.Context, *v1.ListInterviewSlotsRequest) (*v1.ListInterviewSlotsResponse, error)
+	BookInterview(context.Context, *v1.BookInterviewRequest) (*v1.BookInterviewResponse, error)
+	GetInterviewICS(context.Context, *v1.GetInterviewICSRequest) (*v1.GetInterviewICSResponse, error)
+	GetMyAvailability(context.Context, *v1.GetMyAvailabilityRequest) (*v1.GetMyAvailabilityResponse, error)
+	SetMyAvailability(context.Context, *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error)
 	// Candidate self-view of applications (same permission as application view).
-	ListMyApplications(context.Context, *connect.Request[v1.ListMyApplicationsRequest]) (*connect.Response[v1.ListMyApplicationsResponse], error)
-	ScreenSummary(context.Context, *connect.Request[v1.ScreenSummaryRequest]) (*connect.Response[v1.ScreenSummaryResponse], error)
+	ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error)
+	ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error)
 }
 
-// NewAtsServiceClient constructs a client for the ats.v1.AtsService service. By default, it uses
-// the Connect protocol with the binary Protobuf Codec, asks for gzipped responses, and sends
-// uncompressed requests. To use the gRPC or gRPC-Web protocols, supply the connect.WithGRPC() or
-// connect.WithGRPCWeb() options.
-//
-// The URL supplied here should be the base URL for the Connect or gRPC server (for example,
-// http://api.acme.com or https://acme.com/grpc).
-func NewAtsServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) AtsServiceClient {
-	baseURL = strings.TrimRight(baseURL, "/")
-	atsServiceMethods := v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods()
-	return &atsServiceClient{
-		getDashboard: connect.NewClient[v1.GetDashboardRequest, v1.GetDashboardResponse](
-			httpClient,
-			baseURL+AtsServiceGetDashboardProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("GetDashboard")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		listJobs: connect.NewClient[v1.ListJobsRequest, v1.ListJobsResponse](
-			httpClient,
-			baseURL+AtsServiceListJobsProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("ListJobs")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		createJob: connect.NewClient[v1.CreateJobRequest, v1.CreateJobResponse](
-			httpClient,
-			baseURL+AtsServiceCreateJobProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("CreateJob")),
-			connect.WithClientOptions(opts...),
-		),
-		getJob: connect.NewClient[v1.GetJobRequest, v1.GetJobResponse](
-			httpClient,
-			baseURL+AtsServiceGetJobProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("GetJob")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		updateJob: connect.NewClient[v1.UpdateJobRequest, v1.UpdateJobResponse](
-			httpClient,
-			baseURL+AtsServiceUpdateJobProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("UpdateJob")),
-			connect.WithClientOptions(opts...),
-		),
-		closeJob: connect.NewClient[v1.CloseJobRequest, v1.CloseJobResponse](
-			httpClient,
-			baseURL+AtsServiceCloseJobProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("CloseJob")),
-			connect.WithClientOptions(opts...),
-		),
-		publishJob: connect.NewClient[v1.PublishJobRequest, v1.PublishJobResponse](
-			httpClient,
-			baseURL+AtsServicePublishJobProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("PublishJob")),
-			connect.WithClientOptions(opts...),
-		),
-		unpublishJob: connect.NewClient[v1.UnpublishJobRequest, v1.UnpublishJobResponse](
-			httpClient,
-			baseURL+AtsServiceUnpublishJobProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("UnpublishJob")),
-			connect.WithClientOptions(opts...),
-		),
-		listApplications: connect.NewClient[v1.ListApplicationsRequest, v1.ListApplicationsResponse](
-			httpClient,
-			baseURL+AtsServiceListApplicationsProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("ListApplications")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		createApplication: connect.NewClient[v1.CreateApplicationRequest, v1.CreateApplicationResponse](
-			httpClient,
-			baseURL+AtsServiceCreateApplicationProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("CreateApplication")),
-			connect.WithClientOptions(opts...),
-		),
-		getApplication: connect.NewClient[v1.GetApplicationRequest, v1.GetApplicationResponse](
-			httpClient,
-			baseURL+AtsServiceGetApplicationProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("GetApplication")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		advanceApplication: connect.NewClient[v1.AdvanceApplicationRequest, v1.AdvanceApplicationResponse](
-			httpClient,
-			baseURL+AtsServiceAdvanceApplicationProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("AdvanceApplication")),
-			connect.WithClientOptions(opts...),
-		),
-		hireApplication: connect.NewClient[v1.HireApplicationRequest, v1.HireApplicationResponse](
-			httpClient,
-			baseURL+AtsServiceHireApplicationProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("HireApplication")),
-			connect.WithClientOptions(opts...),
-		),
-		listTalent: connect.NewClient[v1.ListTalentRequest, v1.ListTalentResponse](
-			httpClient,
-			baseURL+AtsServiceListTalentProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("ListTalent")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		addTalent: connect.NewClient[v1.AddTalentRequest, v1.AddTalentResponse](
-			httpClient,
-			baseURL+AtsServiceAddTalentProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("AddTalent")),
-			connect.WithClientOptions(opts...),
-		),
-		listInterviews: connect.NewClient[v1.ListInterviewsRequest, v1.ListInterviewsResponse](
-			httpClient,
-			baseURL+AtsServiceListInterviewsProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("ListInterviews")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		proposeInterview: connect.NewClient[v1.ProposeInterviewRequest, v1.ProposeInterviewResponse](
-			httpClient,
-			baseURL+AtsServiceProposeInterviewProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("ProposeInterview")),
-			connect.WithClientOptions(opts...),
-		),
-		listInterviewSlots: connect.NewClient[v1.ListInterviewSlotsRequest, v1.ListInterviewSlotsResponse](
-			httpClient,
-			baseURL+AtsServiceListInterviewSlotsProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("ListInterviewSlots")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		bookInterview: connect.NewClient[v1.BookInterviewRequest, v1.BookInterviewResponse](
-			httpClient,
-			baseURL+AtsServiceBookInterviewProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("BookInterview")),
-			connect.WithClientOptions(opts...),
-		),
-		getInterviewICS: connect.NewClient[v1.GetInterviewICSRequest, v1.GetInterviewICSResponse](
-			httpClient,
-			baseURL+AtsServiceGetInterviewICSProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("GetInterviewICS")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		getMyAvailability: connect.NewClient[v1.GetMyAvailabilityRequest, v1.GetMyAvailabilityResponse](
-			httpClient,
-			baseURL+AtsServiceGetMyAvailabilityProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("GetMyAvailability")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		setMyAvailability: connect.NewClient[v1.SetMyAvailabilityRequest, v1.SetMyAvailabilityResponse](
-			httpClient,
-			baseURL+AtsServiceSetMyAvailabilityProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("SetMyAvailability")),
-			connect.WithClientOptions(opts...),
-		),
-		listMyApplications: connect.NewClient[v1.ListMyApplicationsRequest, v1.ListMyApplicationsResponse](
-			httpClient,
-			baseURL+AtsServiceListMyApplicationsProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("ListMyApplications")),
-			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-			connect.WithClientOptions(opts...),
-		),
-		screenSummary: connect.NewClient[v1.ScreenSummaryRequest, v1.ScreenSummaryResponse](
-			httpClient,
-			baseURL+AtsServiceScreenSummaryProcedure,
-			connect.WithSchema(atsServiceMethods.ByName("ScreenSummary")),
-			connect.WithClientOptions(opts...),
-		),
-	}
-}
-
-// atsServiceClient implements AtsServiceClient.
-type atsServiceClient struct {
-	getDashboard       *connect.Client[v1.GetDashboardRequest, v1.GetDashboardResponse]
-	listJobs           *connect.Client[v1.ListJobsRequest, v1.ListJobsResponse]
-	createJob          *connect.Client[v1.CreateJobRequest, v1.CreateJobResponse]
-	getJob             *connect.Client[v1.GetJobRequest, v1.GetJobResponse]
-	updateJob          *connect.Client[v1.UpdateJobRequest, v1.UpdateJobResponse]
-	closeJob           *connect.Client[v1.CloseJobRequest, v1.CloseJobResponse]
-	publishJob         *connect.Client[v1.PublishJobRequest, v1.PublishJobResponse]
-	unpublishJob       *connect.Client[v1.UnpublishJobRequest, v1.UnpublishJobResponse]
-	listApplications   *connect.Client[v1.ListApplicationsRequest, v1.ListApplicationsResponse]
-	createApplication  *connect.Client[v1.CreateApplicationRequest, v1.CreateApplicationResponse]
-	getApplication     *connect.Client[v1.GetApplicationRequest, v1.GetApplicationResponse]
-	advanceApplication *connect.Client[v1.AdvanceApplicationRequest, v1.AdvanceApplicationResponse]
-	hireApplication    *connect.Client[v1.HireApplicationRequest, v1.HireApplicationResponse]
-	listTalent         *connect.Client[v1.ListTalentRequest, v1.ListTalentResponse]
-	addTalent          *connect.Client[v1.AddTalentRequest, v1.AddTalentResponse]
-	listInterviews     *connect.Client[v1.ListInterviewsRequest, v1.ListInterviewsResponse]
-	proposeInterview   *connect.Client[v1.ProposeInterviewRequest, v1.ProposeInterviewResponse]
-	listInterviewSlots *connect.Client[v1.ListInterviewSlotsRequest, v1.ListInterviewSlotsResponse]
-	bookInterview      *connect.Client[v1.BookInterviewRequest, v1.BookInterviewResponse]
-	getInterviewICS    *connect.Client[v1.GetInterviewICSRequest, v1.GetInterviewICSResponse]
-	getMyAvailability  *connect.Client[v1.GetMyAvailabilityRequest, v1.GetMyAvailabilityResponse]
-	setMyAvailability  *connect.Client[v1.SetMyAvailabilityRequest, v1.SetMyAvailabilityResponse]
-	listMyApplications *connect.Client[v1.ListMyApplicationsRequest, v1.ListMyApplicationsResponse]
-	screenSummary      *connect.Client[v1.ScreenSummaryRequest, v1.ScreenSummaryResponse]
-}
-
-// GetDashboard calls ats.v1.AtsService.GetDashboard.
-func (c *atsServiceClient) GetDashboard(ctx context.Context, req *connect.Request[v1.GetDashboardRequest]) (*connect.Response[v1.GetDashboardResponse], error) {
-	return c.getDashboard.CallUnary(ctx, req)
-}
-
-// ListJobs calls ats.v1.AtsService.ListJobs.
-func (c *atsServiceClient) ListJobs(ctx context.Context, req *connect.Request[v1.ListJobsRequest]) (*connect.Response[v1.ListJobsResponse], error) {
-	return c.listJobs.CallUnary(ctx, req)
-}
-
-// CreateJob calls ats.v1.AtsService.CreateJob.
-func (c *atsServiceClient) CreateJob(ctx context.Context, req *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error) {
-	return c.createJob.CallUnary(ctx, req)
-}
-
-// GetJob calls ats.v1.AtsService.GetJob.
-func (c *atsServiceClient) GetJob(ctx context.Context, req *connect.Request[v1.GetJobRequest]) (*connect.Response[v1.GetJobResponse], error) {
-	return c.getJob.CallUnary(ctx, req)
-}
-
-// UpdateJob calls ats.v1.AtsService.UpdateJob.
-func (c *atsServiceClient) UpdateJob(ctx context.Context, req *connect.Request[v1.UpdateJobRequest]) (*connect.Response[v1.UpdateJobResponse], error) {
-	return c.updateJob.CallUnary(ctx, req)
-}
-
-// CloseJob calls ats.v1.AtsService.CloseJob.
-func (c *atsServiceClient) CloseJob(ctx context.Context, req *connect.Request[v1.CloseJobRequest]) (*connect.Response[v1.CloseJobResponse], error) {
-	return c.closeJob.CallUnary(ctx, req)
-}
-
-// PublishJob calls ats.v1.AtsService.PublishJob.
-func (c *atsServiceClient) PublishJob(ctx context.Context, req *connect.Request[v1.PublishJobRequest]) (*connect.Response[v1.PublishJobResponse], error) {
-	return c.publishJob.CallUnary(ctx, req)
-}
-
-// UnpublishJob calls ats.v1.AtsService.UnpublishJob.
-func (c *atsServiceClient) UnpublishJob(ctx context.Context, req *connect.Request[v1.UnpublishJobRequest]) (*connect.Response[v1.UnpublishJobResponse], error) {
-	return c.unpublishJob.CallUnary(ctx, req)
-}
-
-// ListApplications calls ats.v1.AtsService.ListApplications.
-func (c *atsServiceClient) ListApplications(ctx context.Context, req *connect.Request[v1.ListApplicationsRequest]) (*connect.Response[v1.ListApplicationsResponse], error) {
-	return c.listApplications.CallUnary(ctx, req)
-}
-
-// CreateApplication calls ats.v1.AtsService.CreateApplication.
-func (c *atsServiceClient) CreateApplication(ctx context.Context, req *connect.Request[v1.CreateApplicationRequest]) (*connect.Response[v1.CreateApplicationResponse], error) {
-	return c.createApplication.CallUnary(ctx, req)
-}
-
-// GetApplication calls ats.v1.AtsService.GetApplication.
-func (c *atsServiceClient) GetApplication(ctx context.Context, req *connect.Request[v1.GetApplicationRequest]) (*connect.Response[v1.GetApplicationResponse], error) {
-	return c.getApplication.CallUnary(ctx, req)
-}
-
-// AdvanceApplication calls ats.v1.AtsService.AdvanceApplication.
-func (c *atsServiceClient) AdvanceApplication(ctx context.Context, req *connect.Request[v1.AdvanceApplicationRequest]) (*connect.Response[v1.AdvanceApplicationResponse], error) {
-	return c.advanceApplication.CallUnary(ctx, req)
-}
-
-// HireApplication calls ats.v1.AtsService.HireApplication.
-func (c *atsServiceClient) HireApplication(ctx context.Context, req *connect.Request[v1.HireApplicationRequest]) (*connect.Response[v1.HireApplicationResponse], error) {
-	return c.hireApplication.CallUnary(ctx, req)
-}
-
-// ListTalent calls ats.v1.AtsService.ListTalent.
-func (c *atsServiceClient) ListTalent(ctx context.Context, req *connect.Request[v1.ListTalentRequest]) (*connect.Response[v1.ListTalentResponse], error) {
-	return c.listTalent.CallUnary(ctx, req)
-}
-
-// AddTalent calls ats.v1.AtsService.AddTalent.
-func (c *atsServiceClient) AddTalent(ctx context.Context, req *connect.Request[v1.AddTalentRequest]) (*connect.Response[v1.AddTalentResponse], error) {
-	return c.addTalent.CallUnary(ctx, req)
-}
-
-// ListInterviews calls ats.v1.AtsService.ListInterviews.
-func (c *atsServiceClient) ListInterviews(ctx context.Context, req *connect.Request[v1.ListInterviewsRequest]) (*connect.Response[v1.ListInterviewsResponse], error) {
-	return c.listInterviews.CallUnary(ctx, req)
-}
-
-// ProposeInterview calls ats.v1.AtsService.ProposeInterview.
-func (c *atsServiceClient) ProposeInterview(ctx context.Context, req *connect.Request[v1.ProposeInterviewRequest]) (*connect.Response[v1.ProposeInterviewResponse], error) {
-	return c.proposeInterview.CallUnary(ctx, req)
-}
-
-// ListInterviewSlots calls ats.v1.AtsService.ListInterviewSlots.
-func (c *atsServiceClient) ListInterviewSlots(ctx context.Context, req *connect.Request[v1.ListInterviewSlotsRequest]) (*connect.Response[v1.ListInterviewSlotsResponse], error) {
-	return c.listInterviewSlots.CallUnary(ctx, req)
-}
-
-// BookInterview calls ats.v1.AtsService.BookInterview.
-func (c *atsServiceClient) BookInterview(ctx context.Context, req *connect.Request[v1.BookInterviewRequest]) (*connect.Response[v1.BookInterviewResponse], error) {
-	return c.bookInterview.CallUnary(ctx, req)
-}
-
-// GetInterviewICS calls ats.v1.AtsService.GetInterviewICS.
-func (c *atsServiceClient) GetInterviewICS(ctx context.Context, req *connect.Request[v1.GetInterviewICSRequest]) (*connect.Response[v1.GetInterviewICSResponse], error) {
-	return c.getInterviewICS.CallUnary(ctx, req)
-}
-
-// GetMyAvailability calls ats.v1.AtsService.GetMyAvailability.
-func (c *atsServiceClient) GetMyAvailability(ctx context.Context, req *connect.Request[v1.GetMyAvailabilityRequest]) (*connect.Response[v1.GetMyAvailabilityResponse], error) {
-	return c.getMyAvailability.CallUnary(ctx, req)
-}
-
-// SetMyAvailability calls ats.v1.AtsService.SetMyAvailability.
-func (c *atsServiceClient) SetMyAvailability(ctx context.Context, req *connect.Request[v1.SetMyAvailabilityRequest]) (*connect.Response[v1.SetMyAvailabilityResponse], error) {
-	return c.setMyAvailability.CallUnary(ctx, req)
-}
-
-// ListMyApplications calls ats.v1.AtsService.ListMyApplications.
-func (c *atsServiceClient) ListMyApplications(ctx context.Context, req *connect.Request[v1.ListMyApplicationsRequest]) (*connect.Response[v1.ListMyApplicationsResponse], error) {
-	return c.listMyApplications.CallUnary(ctx, req)
-}
-
-// ScreenSummary calls ats.v1.AtsService.ScreenSummary.
-func (c *atsServiceClient) ScreenSummary(ctx context.Context, req *connect.Request[v1.ScreenSummaryRequest]) (*connect.Response[v1.ScreenSummaryResponse], error) {
-	return c.screenSummary.CallUnary(ctx, req)
+// NewAtsServiceClient constructs a client for the ats.v1.AtsService service. Multiple service
+// clients may share a single connect.Client.
+func NewAtsServiceClient(client *connect.Client) AtsServiceClient {
+	return &atsServiceClient{client: client}
 }
 
 // AtsServiceHandler is an implementation of the ats.v1.AtsService service.
 type AtsServiceHandler interface {
-	GetDashboard(context.Context, *connect.Request[v1.GetDashboardRequest]) (*connect.Response[v1.GetDashboardResponse], error)
-	ListJobs(context.Context, *connect.Request[v1.ListJobsRequest]) (*connect.Response[v1.ListJobsResponse], error)
-	CreateJob(context.Context, *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error)
-	GetJob(context.Context, *connect.Request[v1.GetJobRequest]) (*connect.Response[v1.GetJobResponse], error)
-	UpdateJob(context.Context, *connect.Request[v1.UpdateJobRequest]) (*connect.Response[v1.UpdateJobResponse], error)
-	CloseJob(context.Context, *connect.Request[v1.CloseJobRequest]) (*connect.Response[v1.CloseJobResponse], error)
-	PublishJob(context.Context, *connect.Request[v1.PublishJobRequest]) (*connect.Response[v1.PublishJobResponse], error)
-	UnpublishJob(context.Context, *connect.Request[v1.UnpublishJobRequest]) (*connect.Response[v1.UnpublishJobResponse], error)
-	ListApplications(context.Context, *connect.Request[v1.ListApplicationsRequest]) (*connect.Response[v1.ListApplicationsResponse], error)
-	CreateApplication(context.Context, *connect.Request[v1.CreateApplicationRequest]) (*connect.Response[v1.CreateApplicationResponse], error)
-	GetApplication(context.Context, *connect.Request[v1.GetApplicationRequest]) (*connect.Response[v1.GetApplicationResponse], error)
-	AdvanceApplication(context.Context, *connect.Request[v1.AdvanceApplicationRequest]) (*connect.Response[v1.AdvanceApplicationResponse], error)
-	HireApplication(context.Context, *connect.Request[v1.HireApplicationRequest]) (*connect.Response[v1.HireApplicationResponse], error)
-	ListTalent(context.Context, *connect.Request[v1.ListTalentRequest]) (*connect.Response[v1.ListTalentResponse], error)
-	AddTalent(context.Context, *connect.Request[v1.AddTalentRequest]) (*connect.Response[v1.AddTalentResponse], error)
-	ListInterviews(context.Context, *connect.Request[v1.ListInterviewsRequest]) (*connect.Response[v1.ListInterviewsResponse], error)
-	ProposeInterview(context.Context, *connect.Request[v1.ProposeInterviewRequest]) (*connect.Response[v1.ProposeInterviewResponse], error)
-	ListInterviewSlots(context.Context, *connect.Request[v1.ListInterviewSlotsRequest]) (*connect.Response[v1.ListInterviewSlotsResponse], error)
-	BookInterview(context.Context, *connect.Request[v1.BookInterviewRequest]) (*connect.Response[v1.BookInterviewResponse], error)
-	GetInterviewICS(context.Context, *connect.Request[v1.GetInterviewICSRequest]) (*connect.Response[v1.GetInterviewICSResponse], error)
-	GetMyAvailability(context.Context, *connect.Request[v1.GetMyAvailabilityRequest]) (*connect.Response[v1.GetMyAvailabilityResponse], error)
-	SetMyAvailability(context.Context, *connect.Request[v1.SetMyAvailabilityRequest]) (*connect.Response[v1.SetMyAvailabilityResponse], error)
+	GetDashboard(context.Context, *v1.GetDashboardRequest) (*v1.GetDashboardResponse, error)
+	ListJobs(context.Context, *v1.ListJobsRequest) (*v1.ListJobsResponse, error)
+	CreateJob(context.Context, *v1.CreateJobRequest) (*v1.CreateJobResponse, error)
+	GetJob(context.Context, *v1.GetJobRequest) (*v1.GetJobResponse, error)
+	UpdateJob(context.Context, *v1.UpdateJobRequest) (*v1.UpdateJobResponse, error)
+	CloseJob(context.Context, *v1.CloseJobRequest) (*v1.CloseJobResponse, error)
+	PublishJob(context.Context, *v1.PublishJobRequest) (*v1.PublishJobResponse, error)
+	UnpublishJob(context.Context, *v1.UnpublishJobRequest) (*v1.UnpublishJobResponse, error)
+	ListApplications(context.Context, *v1.ListApplicationsRequest) (*v1.ListApplicationsResponse, error)
+	CreateApplication(context.Context, *v1.CreateApplicationRequest) (*v1.CreateApplicationResponse, error)
+	GetApplication(context.Context, *v1.GetApplicationRequest) (*v1.GetApplicationResponse, error)
+	AdvanceApplication(context.Context, *v1.AdvanceApplicationRequest) (*v1.AdvanceApplicationResponse, error)
+	HireApplication(context.Context, *v1.HireApplicationRequest) (*v1.HireApplicationResponse, error)
+	ListTalent(context.Context, *v1.ListTalentRequest) (*v1.ListTalentResponse, error)
+	AddTalent(context.Context, *v1.AddTalentRequest) (*v1.AddTalentResponse, error)
+	ListInterviews(context.Context, *v1.ListInterviewsRequest) (*v1.ListInterviewsResponse, error)
+	ProposeInterview(context.Context, *v1.ProposeInterviewRequest) (*v1.ProposeInterviewResponse, error)
+	ListInterviewSlots(context.Context, *v1.ListInterviewSlotsRequest) (*v1.ListInterviewSlotsResponse, error)
+	BookInterview(context.Context, *v1.BookInterviewRequest) (*v1.BookInterviewResponse, error)
+	GetInterviewICS(context.Context, *v1.GetInterviewICSRequest) (*v1.GetInterviewICSResponse, error)
+	GetMyAvailability(context.Context, *v1.GetMyAvailabilityRequest) (*v1.GetMyAvailabilityResponse, error)
+	SetMyAvailability(context.Context, *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error)
 	// Candidate self-view of applications (same permission as application view).
-	ListMyApplications(context.Context, *connect.Request[v1.ListMyApplicationsRequest]) (*connect.Response[v1.ListMyApplicationsResponse], error)
-	ScreenSummary(context.Context, *connect.Request[v1.ScreenSummaryRequest]) (*connect.Response[v1.ScreenSummaryResponse], error)
+	ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error)
+	ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error)
 }
 
-// NewAtsServiceHandler builds an HTTP handler from the service implementation. It returns the path
-// on which to mount the handler and the handler itself.
-//
-// By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
-// and JSON codecs. They also support gzip compression.
-func NewAtsServiceHandler(svc AtsServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
-	atsServiceMethods := v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods()
-	atsServiceGetDashboardHandler := connect.NewUnaryHandler(
-		AtsServiceGetDashboardProcedure,
-		svc.GetDashboard,
-		connect.WithSchema(atsServiceMethods.ByName("GetDashboard")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
+// RegisterAtsServiceHandler registers svc as the ats.v1.AtsService implementation on server.
+func RegisterAtsServiceHandler(server *connect.Server, svc AtsServiceHandler) {
+	adapter := atsServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: atsServiceGetDashboardSpec(), Handler: adapter.getDashboard},
+		connect.Method{Spec: atsServiceListJobsSpec(), Handler: adapter.listJobs},
+		connect.Method{Spec: atsServiceCreateJobSpec(), Handler: adapter.createJob},
+		connect.Method{Spec: atsServiceGetJobSpec(), Handler: adapter.getJob},
+		connect.Method{Spec: atsServiceUpdateJobSpec(), Handler: adapter.updateJob},
+		connect.Method{Spec: atsServiceCloseJobSpec(), Handler: adapter.closeJob},
+		connect.Method{Spec: atsServicePublishJobSpec(), Handler: adapter.publishJob},
+		connect.Method{Spec: atsServiceUnpublishJobSpec(), Handler: adapter.unpublishJob},
+		connect.Method{Spec: atsServiceListApplicationsSpec(), Handler: adapter.listApplications},
+		connect.Method{Spec: atsServiceCreateApplicationSpec(), Handler: adapter.createApplication},
+		connect.Method{Spec: atsServiceGetApplicationSpec(), Handler: adapter.getApplication},
+		connect.Method{Spec: atsServiceAdvanceApplicationSpec(), Handler: adapter.advanceApplication},
+		connect.Method{Spec: atsServiceHireApplicationSpec(), Handler: adapter.hireApplication},
+		connect.Method{Spec: atsServiceListTalentSpec(), Handler: adapter.listTalent},
+		connect.Method{Spec: atsServiceAddTalentSpec(), Handler: adapter.addTalent},
+		connect.Method{Spec: atsServiceListInterviewsSpec(), Handler: adapter.listInterviews},
+		connect.Method{Spec: atsServiceProposeInterviewSpec(), Handler: adapter.proposeInterview},
+		connect.Method{Spec: atsServiceListInterviewSlotsSpec(), Handler: adapter.listInterviewSlots},
+		connect.Method{Spec: atsServiceBookInterviewSpec(), Handler: adapter.bookInterview},
+		connect.Method{Spec: atsServiceGetInterviewICSSpec(), Handler: adapter.getInterviewICS},
+		connect.Method{Spec: atsServiceGetMyAvailabilitySpec(), Handler: adapter.getMyAvailability},
+		connect.Method{Spec: atsServiceSetMyAvailabilitySpec(), Handler: adapter.setMyAvailability},
+		connect.Method{Spec: atsServiceListMyApplicationsSpec(), Handler: adapter.listMyApplications},
+		connect.Method{Spec: atsServiceScreenSummarySpec(), Handler: adapter.screenSummary},
 	)
-	atsServiceListJobsHandler := connect.NewUnaryHandler(
-		AtsServiceListJobsProcedure,
-		svc.ListJobs,
-		connect.WithSchema(atsServiceMethods.ByName("ListJobs")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceCreateJobHandler := connect.NewUnaryHandler(
-		AtsServiceCreateJobProcedure,
-		svc.CreateJob,
-		connect.WithSchema(atsServiceMethods.ByName("CreateJob")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceGetJobHandler := connect.NewUnaryHandler(
-		AtsServiceGetJobProcedure,
-		svc.GetJob,
-		connect.WithSchema(atsServiceMethods.ByName("GetJob")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceUpdateJobHandler := connect.NewUnaryHandler(
-		AtsServiceUpdateJobProcedure,
-		svc.UpdateJob,
-		connect.WithSchema(atsServiceMethods.ByName("UpdateJob")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceCloseJobHandler := connect.NewUnaryHandler(
-		AtsServiceCloseJobProcedure,
-		svc.CloseJob,
-		connect.WithSchema(atsServiceMethods.ByName("CloseJob")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServicePublishJobHandler := connect.NewUnaryHandler(
-		AtsServicePublishJobProcedure,
-		svc.PublishJob,
-		connect.WithSchema(atsServiceMethods.ByName("PublishJob")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceUnpublishJobHandler := connect.NewUnaryHandler(
-		AtsServiceUnpublishJobProcedure,
-		svc.UnpublishJob,
-		connect.WithSchema(atsServiceMethods.ByName("UnpublishJob")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceListApplicationsHandler := connect.NewUnaryHandler(
-		AtsServiceListApplicationsProcedure,
-		svc.ListApplications,
-		connect.WithSchema(atsServiceMethods.ByName("ListApplications")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceCreateApplicationHandler := connect.NewUnaryHandler(
-		AtsServiceCreateApplicationProcedure,
-		svc.CreateApplication,
-		connect.WithSchema(atsServiceMethods.ByName("CreateApplication")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceGetApplicationHandler := connect.NewUnaryHandler(
-		AtsServiceGetApplicationProcedure,
-		svc.GetApplication,
-		connect.WithSchema(atsServiceMethods.ByName("GetApplication")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceAdvanceApplicationHandler := connect.NewUnaryHandler(
-		AtsServiceAdvanceApplicationProcedure,
-		svc.AdvanceApplication,
-		connect.WithSchema(atsServiceMethods.ByName("AdvanceApplication")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceHireApplicationHandler := connect.NewUnaryHandler(
-		AtsServiceHireApplicationProcedure,
-		svc.HireApplication,
-		connect.WithSchema(atsServiceMethods.ByName("HireApplication")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceListTalentHandler := connect.NewUnaryHandler(
-		AtsServiceListTalentProcedure,
-		svc.ListTalent,
-		connect.WithSchema(atsServiceMethods.ByName("ListTalent")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceAddTalentHandler := connect.NewUnaryHandler(
-		AtsServiceAddTalentProcedure,
-		svc.AddTalent,
-		connect.WithSchema(atsServiceMethods.ByName("AddTalent")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceListInterviewsHandler := connect.NewUnaryHandler(
-		AtsServiceListInterviewsProcedure,
-		svc.ListInterviews,
-		connect.WithSchema(atsServiceMethods.ByName("ListInterviews")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceProposeInterviewHandler := connect.NewUnaryHandler(
-		AtsServiceProposeInterviewProcedure,
-		svc.ProposeInterview,
-		connect.WithSchema(atsServiceMethods.ByName("ProposeInterview")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceListInterviewSlotsHandler := connect.NewUnaryHandler(
-		AtsServiceListInterviewSlotsProcedure,
-		svc.ListInterviewSlots,
-		connect.WithSchema(atsServiceMethods.ByName("ListInterviewSlots")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceBookInterviewHandler := connect.NewUnaryHandler(
-		AtsServiceBookInterviewProcedure,
-		svc.BookInterview,
-		connect.WithSchema(atsServiceMethods.ByName("BookInterview")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceGetInterviewICSHandler := connect.NewUnaryHandler(
-		AtsServiceGetInterviewICSProcedure,
-		svc.GetInterviewICS,
-		connect.WithSchema(atsServiceMethods.ByName("GetInterviewICS")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceGetMyAvailabilityHandler := connect.NewUnaryHandler(
-		AtsServiceGetMyAvailabilityProcedure,
-		svc.GetMyAvailability,
-		connect.WithSchema(atsServiceMethods.ByName("GetMyAvailability")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceSetMyAvailabilityHandler := connect.NewUnaryHandler(
-		AtsServiceSetMyAvailabilityProcedure,
-		svc.SetMyAvailability,
-		connect.WithSchema(atsServiceMethods.ByName("SetMyAvailability")),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceListMyApplicationsHandler := connect.NewUnaryHandler(
-		AtsServiceListMyApplicationsProcedure,
-		svc.ListMyApplications,
-		connect.WithSchema(atsServiceMethods.ByName("ListMyApplications")),
-		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
-		connect.WithHandlerOptions(opts...),
-	)
-	atsServiceScreenSummaryHandler := connect.NewUnaryHandler(
-		AtsServiceScreenSummaryProcedure,
-		svc.ScreenSummary,
-		connect.WithSchema(atsServiceMethods.ByName("ScreenSummary")),
-		connect.WithHandlerOptions(opts...),
-	)
-	return "/ats.v1.AtsService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case AtsServiceGetDashboardProcedure:
-			atsServiceGetDashboardHandler.ServeHTTP(w, r)
-		case AtsServiceListJobsProcedure:
-			atsServiceListJobsHandler.ServeHTTP(w, r)
-		case AtsServiceCreateJobProcedure:
-			atsServiceCreateJobHandler.ServeHTTP(w, r)
-		case AtsServiceGetJobProcedure:
-			atsServiceGetJobHandler.ServeHTTP(w, r)
-		case AtsServiceUpdateJobProcedure:
-			atsServiceUpdateJobHandler.ServeHTTP(w, r)
-		case AtsServiceCloseJobProcedure:
-			atsServiceCloseJobHandler.ServeHTTP(w, r)
-		case AtsServicePublishJobProcedure:
-			atsServicePublishJobHandler.ServeHTTP(w, r)
-		case AtsServiceUnpublishJobProcedure:
-			atsServiceUnpublishJobHandler.ServeHTTP(w, r)
-		case AtsServiceListApplicationsProcedure:
-			atsServiceListApplicationsHandler.ServeHTTP(w, r)
-		case AtsServiceCreateApplicationProcedure:
-			atsServiceCreateApplicationHandler.ServeHTTP(w, r)
-		case AtsServiceGetApplicationProcedure:
-			atsServiceGetApplicationHandler.ServeHTTP(w, r)
-		case AtsServiceAdvanceApplicationProcedure:
-			atsServiceAdvanceApplicationHandler.ServeHTTP(w, r)
-		case AtsServiceHireApplicationProcedure:
-			atsServiceHireApplicationHandler.ServeHTTP(w, r)
-		case AtsServiceListTalentProcedure:
-			atsServiceListTalentHandler.ServeHTTP(w, r)
-		case AtsServiceAddTalentProcedure:
-			atsServiceAddTalentHandler.ServeHTTP(w, r)
-		case AtsServiceListInterviewsProcedure:
-			atsServiceListInterviewsHandler.ServeHTTP(w, r)
-		case AtsServiceProposeInterviewProcedure:
-			atsServiceProposeInterviewHandler.ServeHTTP(w, r)
-		case AtsServiceListInterviewSlotsProcedure:
-			atsServiceListInterviewSlotsHandler.ServeHTTP(w, r)
-		case AtsServiceBookInterviewProcedure:
-			atsServiceBookInterviewHandler.ServeHTTP(w, r)
-		case AtsServiceGetInterviewICSProcedure:
-			atsServiceGetInterviewICSHandler.ServeHTTP(w, r)
-		case AtsServiceGetMyAvailabilityProcedure:
-			atsServiceGetMyAvailabilityHandler.ServeHTTP(w, r)
-		case AtsServiceSetMyAvailabilityProcedure:
-			atsServiceSetMyAvailabilityHandler.ServeHTTP(w, r)
-		case AtsServiceListMyApplicationsProcedure:
-			atsServiceListMyApplicationsHandler.ServeHTTP(w, r)
-		case AtsServiceScreenSummaryProcedure:
-			atsServiceScreenSummaryHandler.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
 }
 
 // UnimplementedAtsServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAtsServiceHandler struct{}
 
-func (UnimplementedAtsServiceHandler) GetDashboard(context.Context, *connect.Request[v1.GetDashboardRequest]) (*connect.Response[v1.GetDashboardResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.GetDashboard is not implemented"))
+func (UnimplementedAtsServiceHandler) GetDashboard(context.Context, *v1.GetDashboardRequest) (*v1.GetDashboardResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetDashboard is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) ListJobs(context.Context, *connect.Request[v1.ListJobsRequest]) (*connect.Response[v1.ListJobsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.ListJobs is not implemented"))
+func (UnimplementedAtsServiceHandler) ListJobs(context.Context, *v1.ListJobsRequest) (*v1.ListJobsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListJobs is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) CreateJob(context.Context, *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.CreateJob is not implemented"))
+func (UnimplementedAtsServiceHandler) CreateJob(context.Context, *v1.CreateJobRequest) (*v1.CreateJobResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.CreateJob is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) GetJob(context.Context, *connect.Request[v1.GetJobRequest]) (*connect.Response[v1.GetJobResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.GetJob is not implemented"))
+func (UnimplementedAtsServiceHandler) GetJob(context.Context, *v1.GetJobRequest) (*v1.GetJobResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetJob is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) UpdateJob(context.Context, *connect.Request[v1.UpdateJobRequest]) (*connect.Response[v1.UpdateJobResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.UpdateJob is not implemented"))
+func (UnimplementedAtsServiceHandler) UpdateJob(context.Context, *v1.UpdateJobRequest) (*v1.UpdateJobResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.UpdateJob is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) CloseJob(context.Context, *connect.Request[v1.CloseJobRequest]) (*connect.Response[v1.CloseJobResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.CloseJob is not implemented"))
+func (UnimplementedAtsServiceHandler) CloseJob(context.Context, *v1.CloseJobRequest) (*v1.CloseJobResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.CloseJob is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) PublishJob(context.Context, *connect.Request[v1.PublishJobRequest]) (*connect.Response[v1.PublishJobResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.PublishJob is not implemented"))
+func (UnimplementedAtsServiceHandler) PublishJob(context.Context, *v1.PublishJobRequest) (*v1.PublishJobResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.PublishJob is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) UnpublishJob(context.Context, *connect.Request[v1.UnpublishJobRequest]) (*connect.Response[v1.UnpublishJobResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.UnpublishJob is not implemented"))
+func (UnimplementedAtsServiceHandler) UnpublishJob(context.Context, *v1.UnpublishJobRequest) (*v1.UnpublishJobResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.UnpublishJob is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) ListApplications(context.Context, *connect.Request[v1.ListApplicationsRequest]) (*connect.Response[v1.ListApplicationsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.ListApplications is not implemented"))
+func (UnimplementedAtsServiceHandler) ListApplications(context.Context, *v1.ListApplicationsRequest) (*v1.ListApplicationsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListApplications is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) CreateApplication(context.Context, *connect.Request[v1.CreateApplicationRequest]) (*connect.Response[v1.CreateApplicationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.CreateApplication is not implemented"))
+func (UnimplementedAtsServiceHandler) CreateApplication(context.Context, *v1.CreateApplicationRequest) (*v1.CreateApplicationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.CreateApplication is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) GetApplication(context.Context, *connect.Request[v1.GetApplicationRequest]) (*connect.Response[v1.GetApplicationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.GetApplication is not implemented"))
+func (UnimplementedAtsServiceHandler) GetApplication(context.Context, *v1.GetApplicationRequest) (*v1.GetApplicationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetApplication is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) AdvanceApplication(context.Context, *connect.Request[v1.AdvanceApplicationRequest]) (*connect.Response[v1.AdvanceApplicationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.AdvanceApplication is not implemented"))
+func (UnimplementedAtsServiceHandler) AdvanceApplication(context.Context, *v1.AdvanceApplicationRequest) (*v1.AdvanceApplicationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.AdvanceApplication is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) HireApplication(context.Context, *connect.Request[v1.HireApplicationRequest]) (*connect.Response[v1.HireApplicationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.HireApplication is not implemented"))
+func (UnimplementedAtsServiceHandler) HireApplication(context.Context, *v1.HireApplicationRequest) (*v1.HireApplicationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.HireApplication is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) ListTalent(context.Context, *connect.Request[v1.ListTalentRequest]) (*connect.Response[v1.ListTalentResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.ListTalent is not implemented"))
+func (UnimplementedAtsServiceHandler) ListTalent(context.Context, *v1.ListTalentRequest) (*v1.ListTalentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListTalent is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) AddTalent(context.Context, *connect.Request[v1.AddTalentRequest]) (*connect.Response[v1.AddTalentResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.AddTalent is not implemented"))
+func (UnimplementedAtsServiceHandler) AddTalent(context.Context, *v1.AddTalentRequest) (*v1.AddTalentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.AddTalent is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) ListInterviews(context.Context, *connect.Request[v1.ListInterviewsRequest]) (*connect.Response[v1.ListInterviewsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.ListInterviews is not implemented"))
+func (UnimplementedAtsServiceHandler) ListInterviews(context.Context, *v1.ListInterviewsRequest) (*v1.ListInterviewsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListInterviews is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) ProposeInterview(context.Context, *connect.Request[v1.ProposeInterviewRequest]) (*connect.Response[v1.ProposeInterviewResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.ProposeInterview is not implemented"))
+func (UnimplementedAtsServiceHandler) ProposeInterview(context.Context, *v1.ProposeInterviewRequest) (*v1.ProposeInterviewResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ProposeInterview is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) ListInterviewSlots(context.Context, *connect.Request[v1.ListInterviewSlotsRequest]) (*connect.Response[v1.ListInterviewSlotsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.ListInterviewSlots is not implemented"))
+func (UnimplementedAtsServiceHandler) ListInterviewSlots(context.Context, *v1.ListInterviewSlotsRequest) (*v1.ListInterviewSlotsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListInterviewSlots is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) BookInterview(context.Context, *connect.Request[v1.BookInterviewRequest]) (*connect.Response[v1.BookInterviewResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.BookInterview is not implemented"))
+func (UnimplementedAtsServiceHandler) BookInterview(context.Context, *v1.BookInterviewRequest) (*v1.BookInterviewResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.BookInterview is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) GetInterviewICS(context.Context, *connect.Request[v1.GetInterviewICSRequest]) (*connect.Response[v1.GetInterviewICSResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.GetInterviewICS is not implemented"))
+func (UnimplementedAtsServiceHandler) GetInterviewICS(context.Context, *v1.GetInterviewICSRequest) (*v1.GetInterviewICSResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetInterviewICS is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) GetMyAvailability(context.Context, *connect.Request[v1.GetMyAvailabilityRequest]) (*connect.Response[v1.GetMyAvailabilityResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.GetMyAvailability is not implemented"))
+func (UnimplementedAtsServiceHandler) GetMyAvailability(context.Context, *v1.GetMyAvailabilityRequest) (*v1.GetMyAvailabilityResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetMyAvailability is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) SetMyAvailability(context.Context, *connect.Request[v1.SetMyAvailabilityRequest]) (*connect.Response[v1.SetMyAvailabilityResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.SetMyAvailability is not implemented"))
+func (UnimplementedAtsServiceHandler) SetMyAvailability(context.Context, *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.SetMyAvailability is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) ListMyApplications(context.Context, *connect.Request[v1.ListMyApplicationsRequest]) (*connect.Response[v1.ListMyApplicationsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.ListMyApplications is not implemented"))
+func (UnimplementedAtsServiceHandler) ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMyApplications is not implemented")
 }
 
-func (UnimplementedAtsServiceHandler) ScreenSummary(context.Context, *connect.Request[v1.ScreenSummaryRequest]) (*connect.Response[v1.ScreenSummaryResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ats.v1.AtsService.ScreenSummary is not implemented"))
+func (UnimplementedAtsServiceHandler) ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ScreenSummary is not implemented")
+}
+
+type atsServiceClient struct {
+	client *connect.Client
+}
+
+func (c *atsServiceClient) GetDashboard(ctx context.Context, req *v1.GetDashboardRequest) (*v1.GetDashboardResponse, error) {
+	var res v1.GetDashboardResponse
+	if err := c.client.CallUnary(ctx, atsServiceGetDashboardSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListJobs(ctx context.Context, req *v1.ListJobsRequest) (*v1.ListJobsResponse, error) {
+	var res v1.ListJobsResponse
+	if err := c.client.CallUnary(ctx, atsServiceListJobsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) CreateJob(ctx context.Context, req *v1.CreateJobRequest) (*v1.CreateJobResponse, error) {
+	var res v1.CreateJobResponse
+	if err := c.client.CallUnary(ctx, atsServiceCreateJobSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) GetJob(ctx context.Context, req *v1.GetJobRequest) (*v1.GetJobResponse, error) {
+	var res v1.GetJobResponse
+	if err := c.client.CallUnary(ctx, atsServiceGetJobSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) UpdateJob(ctx context.Context, req *v1.UpdateJobRequest) (*v1.UpdateJobResponse, error) {
+	var res v1.UpdateJobResponse
+	if err := c.client.CallUnary(ctx, atsServiceUpdateJobSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) CloseJob(ctx context.Context, req *v1.CloseJobRequest) (*v1.CloseJobResponse, error) {
+	var res v1.CloseJobResponse
+	if err := c.client.CallUnary(ctx, atsServiceCloseJobSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) PublishJob(ctx context.Context, req *v1.PublishJobRequest) (*v1.PublishJobResponse, error) {
+	var res v1.PublishJobResponse
+	if err := c.client.CallUnary(ctx, atsServicePublishJobSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) UnpublishJob(ctx context.Context, req *v1.UnpublishJobRequest) (*v1.UnpublishJobResponse, error) {
+	var res v1.UnpublishJobResponse
+	if err := c.client.CallUnary(ctx, atsServiceUnpublishJobSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListApplications(ctx context.Context, req *v1.ListApplicationsRequest) (*v1.ListApplicationsResponse, error) {
+	var res v1.ListApplicationsResponse
+	if err := c.client.CallUnary(ctx, atsServiceListApplicationsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) CreateApplication(ctx context.Context, req *v1.CreateApplicationRequest) (*v1.CreateApplicationResponse, error) {
+	var res v1.CreateApplicationResponse
+	if err := c.client.CallUnary(ctx, atsServiceCreateApplicationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) GetApplication(ctx context.Context, req *v1.GetApplicationRequest) (*v1.GetApplicationResponse, error) {
+	var res v1.GetApplicationResponse
+	if err := c.client.CallUnary(ctx, atsServiceGetApplicationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) AdvanceApplication(ctx context.Context, req *v1.AdvanceApplicationRequest) (*v1.AdvanceApplicationResponse, error) {
+	var res v1.AdvanceApplicationResponse
+	if err := c.client.CallUnary(ctx, atsServiceAdvanceApplicationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) HireApplication(ctx context.Context, req *v1.HireApplicationRequest) (*v1.HireApplicationResponse, error) {
+	var res v1.HireApplicationResponse
+	if err := c.client.CallUnary(ctx, atsServiceHireApplicationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListTalent(ctx context.Context, req *v1.ListTalentRequest) (*v1.ListTalentResponse, error) {
+	var res v1.ListTalentResponse
+	if err := c.client.CallUnary(ctx, atsServiceListTalentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) AddTalent(ctx context.Context, req *v1.AddTalentRequest) (*v1.AddTalentResponse, error) {
+	var res v1.AddTalentResponse
+	if err := c.client.CallUnary(ctx, atsServiceAddTalentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListInterviews(ctx context.Context, req *v1.ListInterviewsRequest) (*v1.ListInterviewsResponse, error) {
+	var res v1.ListInterviewsResponse
+	if err := c.client.CallUnary(ctx, atsServiceListInterviewsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ProposeInterview(ctx context.Context, req *v1.ProposeInterviewRequest) (*v1.ProposeInterviewResponse, error) {
+	var res v1.ProposeInterviewResponse
+	if err := c.client.CallUnary(ctx, atsServiceProposeInterviewSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListInterviewSlots(ctx context.Context, req *v1.ListInterviewSlotsRequest) (*v1.ListInterviewSlotsResponse, error) {
+	var res v1.ListInterviewSlotsResponse
+	if err := c.client.CallUnary(ctx, atsServiceListInterviewSlotsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) BookInterview(ctx context.Context, req *v1.BookInterviewRequest) (*v1.BookInterviewResponse, error) {
+	var res v1.BookInterviewResponse
+	if err := c.client.CallUnary(ctx, atsServiceBookInterviewSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) GetInterviewICS(ctx context.Context, req *v1.GetInterviewICSRequest) (*v1.GetInterviewICSResponse, error) {
+	var res v1.GetInterviewICSResponse
+	if err := c.client.CallUnary(ctx, atsServiceGetInterviewICSSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) GetMyAvailability(ctx context.Context, req *v1.GetMyAvailabilityRequest) (*v1.GetMyAvailabilityResponse, error) {
+	var res v1.GetMyAvailabilityResponse
+	if err := c.client.CallUnary(ctx, atsServiceGetMyAvailabilitySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) SetMyAvailability(ctx context.Context, req *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error) {
+	var res v1.SetMyAvailabilityResponse
+	if err := c.client.CallUnary(ctx, atsServiceSetMyAvailabilitySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListMyApplications(ctx context.Context, req *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error) {
+	var res v1.ListMyApplicationsResponse
+	if err := c.client.CallUnary(ctx, atsServiceListMyApplicationsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ScreenSummary(ctx context.Context, req *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error) {
+	var res v1.ScreenSummaryResponse
+	if err := c.client.CallUnary(ctx, atsServiceScreenSummarySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type atsServiceHandler struct{ svc AtsServiceHandler }
+
+func (h atsServiceHandler) getDashboard(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetDashboardRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetDashboard(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listJobs(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListJobsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListJobs(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) createJob(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateJobRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateJob(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) getJob(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetJobRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetJob(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) updateJob(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateJobRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateJob(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) closeJob(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CloseJobRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CloseJob(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) publishJob(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PublishJobRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PublishJob(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) unpublishJob(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UnpublishJobRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UnpublishJob(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listApplications(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListApplicationsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListApplications(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) createApplication(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateApplicationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateApplication(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) getApplication(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetApplicationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetApplication(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) advanceApplication(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AdvanceApplicationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AdvanceApplication(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) hireApplication(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HireApplicationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.HireApplication(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listTalent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListTalentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListTalent(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) addTalent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AddTalentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AddTalent(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listInterviews(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListInterviewsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListInterviews(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) proposeInterview(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ProposeInterviewRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ProposeInterview(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listInterviewSlots(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListInterviewSlotsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListInterviewSlots(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) bookInterview(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BookInterviewRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.BookInterview(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) getInterviewICS(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetInterviewICSRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetInterviewICS(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) getMyAvailability(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetMyAvailabilityRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetMyAvailability(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) setMyAvailability(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetMyAvailabilityRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetMyAvailability(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listMyApplications(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListMyApplicationsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListMyApplications(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) screenSummary(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ScreenSummaryRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ScreenSummary(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

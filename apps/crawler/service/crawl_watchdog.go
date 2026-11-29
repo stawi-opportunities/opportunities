@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/pitabwire/frame/v2"
+	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 	"github.com/rs/xid"
 

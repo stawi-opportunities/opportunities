@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/pitabwire/frame/v2/cache"
+	"github.com/pitabwire/frame/v3/cache"
 )
 
 // startCounters returns a *Counters wired against Frame's

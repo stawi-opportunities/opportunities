@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	fconfig "github.com/pitabwire/frame/v2/config"
+	fconfig "github.com/pitabwire/frame/v3/config"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"

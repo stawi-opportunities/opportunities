@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"net/http"
 
-	"connectrpc.com/connect"
-	apis "github.com/antinvestor/common/v2"
-	"github.com/antinvestor/common/v2/connection"
-	"github.com/antinvestor/common/v2/servicecatalog"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	apis "github.com/antinvestor/common/v3"
+	"github.com/antinvestor/common/v3/connection"
+	"github.com/antinvestor/common/v3/servicecatalog"
 
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
 )
@@ -57,9 +58,9 @@ func NewClient(
 }
 
 // NewDirectClient dials without OAuth mesh (local/dev or gateway that injects auth).
-func NewDirectClient(httpClient connect.HTTPClient, baseURL string) calendarv1connect.CalendarServiceClient {
+func NewDirectClient(httpClient connecthttp.HTTPClient, baseURL string) calendarv1connect.CalendarServiceClient {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
-	return calendarv1connect.NewCalendarServiceClient(httpClient, baseURL)
+	return calendarv1connect.NewCalendarServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, baseURL)))
 }

@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	fconfig "github.com/pitabwire/frame/v2/config"
+	fconfig "github.com/pitabwire/frame/v3/config"
 )
 
 // Trustage's tenancy service account is service_trustage, and that is the

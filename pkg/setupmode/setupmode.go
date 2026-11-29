@@ -6,8 +6,8 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/config"
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/config"
 )
 
 // LegacyMigrateEnv is the pre-Frame-setup variable that deploy manifests and

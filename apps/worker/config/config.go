@@ -4,7 +4,7 @@ package config
 import (
 	"time"
 
-	fconfig "github.com/pitabwire/frame/v2/config"
+	fconfig "github.com/pitabwire/frame/v3/config"
 )
 
 type Config struct {

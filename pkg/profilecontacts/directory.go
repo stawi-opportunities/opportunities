@@ -18,9 +18,8 @@ import (
 	"fmt"
 	"strings"
 
-	"buf.build/gen/go/antinvestor/profile/connectrpc/go/profile/v1/profilev1connect"
+	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
-	"connectrpc.com/connect"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -53,8 +52,8 @@ type Directory interface {
 
 // ProfileClient is the subset of ProfileServiceClient we need (testable).
 type ProfileClient interface {
-	CreateContact(context.Context, *connect.Request[profilev1.CreateContactRequest]) (*connect.Response[profilev1.CreateContactResponse], error)
-	GetContacts(context.Context, *connect.Request[profilev1.GetContactsRequest]) (*connect.Response[profilev1.GetContactsResponse], error)
+	CreateContact(context.Context, *profilev1.CreateContactRequest) (*profilev1.CreateContactResponse, error)
+	GetContacts(context.Context, *profilev1.GetContactsRequest) (*profilev1.GetContactsResponse, error)
 }
 
 // Service backs Directory with ProfileService RPCs.
@@ -152,7 +151,7 @@ func (s *Service) EnsureDetails(
 			Contact: detail,
 			Extras:  extras,
 		}
-		resp, cErr := s.Client.CreateContact(ctx, connect.NewRequest(req))
+		resp, cErr := s.Client.CreateContact(ctx, req)
 		if cErr != nil {
 			// The detail is personal data; log only its kind.
 			log.WithError(cErr).WithField("contact_kind", kind).
@@ -162,10 +161,10 @@ func (s *Service) EnsureDetails(
 			}
 			continue
 		}
-		if resp == nil || resp.Msg == nil || resp.Msg.GetData() == nil {
+		if resp == nil || resp.GetData() == nil {
 			continue
 		}
-		c := resp.Msg.GetData()
+		c := resp.GetData()
 		id := strings.TrimSpace(c.GetId())
 		if id == "" {
 			continue
@@ -215,14 +214,14 @@ func (s *Service) Resolve(
 			end = len(clean)
 		}
 		chunk := clean[i:end]
-		resp, rErr := s.Client.GetContacts(ctx, connect.NewRequest(&profilev1.GetContactsRequest{
+		resp, rErr := s.Client.GetContacts(ctx, &profilev1.GetContactsRequest{
 			Ids: chunk,
-		}))
+		})
 		if rErr != nil {
 			return found, missing, fmt.Errorf("profilecontacts: GetContacts: %w", rErr)
 		}
-		if resp != nil && resp.Msg != nil {
-			for _, c := range resp.Msg.GetData() {
+		if resp != nil {
+			for _, c := range resp.GetData() {
 				if c == nil || strings.TrimSpace(c.GetId()) == "" {
 					continue
 				}
@@ -232,7 +231,7 @@ func (s *Service) Resolve(
 					Type:   c.GetType().String(),
 				})
 			}
-			missing = append(missing, resp.Msg.GetMissingIds()...)
+			missing = append(missing, resp.GetMissingIds()...)
 		}
 	}
 	return found, missing, nil

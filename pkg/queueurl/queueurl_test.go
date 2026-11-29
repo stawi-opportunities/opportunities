@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/frametests"
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/frametests"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"

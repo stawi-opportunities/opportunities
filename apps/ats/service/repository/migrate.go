@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/pitabwire/frame/v2/datastore"
+	"github.com/pitabwire/frame/v3/datastore"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 )

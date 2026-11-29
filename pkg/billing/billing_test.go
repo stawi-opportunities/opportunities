@@ -9,7 +9,6 @@ import (
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	paymentv1 "buf.build/gen/go/antinvestor/payment/protocolbuffers/go/v1"
-	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -89,25 +88,25 @@ type fakePayment struct {
 	lastStatus *commonv1.StatusRequest
 }
 
-func (f *fakePayment) CreatePaymentLink(_ context.Context, _ *connect.Request[paymentv1.CreatePaymentLinkRequest]) (*connect.Response[paymentv1.CreatePaymentLinkResponse], error) {
+func (f *fakePayment) CreatePaymentLink(_ context.Context, _ *paymentv1.CreatePaymentLinkRequest) (*paymentv1.CreatePaymentLinkResponse, error) {
 	f.sawLink = true
 	if f.err != nil {
 		return nil, f.err
 	}
-	return connect.NewResponse(paymentv1.CreatePaymentLinkResponse_builder{Data: f.linkResp}.Build()), nil
+	return paymentv1.CreatePaymentLinkResponse_builder{Data: f.linkResp}.Build(), nil
 }
 
-func (f *fakePayment) InitiatePrompt(_ context.Context, req *connect.Request[paymentv1.InitiatePromptRequest]) (*connect.Response[paymentv1.InitiatePromptResponse], error) {
+func (f *fakePayment) InitiatePrompt(_ context.Context, req *paymentv1.InitiatePromptRequest) (*paymentv1.InitiatePromptResponse, error) {
 	f.sawPrompt = true
-	f.lastPrompt = req.Msg
+	f.lastPrompt = req
 	if f.err != nil {
 		return nil, f.err
 	}
-	return connect.NewResponse(paymentv1.InitiatePromptResponse_builder{Data: f.promptResp}.Build()), nil
+	return paymentv1.InitiatePromptResponse_builder{Data: f.promptResp}.Build(), nil
 }
 
-func (f *fakePayment) Status(_ context.Context, req *connect.Request[commonv1.StatusRequest]) (*connect.Response[commonv1.StatusResponse], error) {
-	f.lastStatus = req.Msg
+func (f *fakePayment) Status(_ context.Context, req *commonv1.StatusRequest) (*commonv1.StatusResponse, error) {
+	f.lastStatus = req
 	f.statusCalls++
 	if f.err != nil {
 		return nil, f.err
@@ -117,9 +116,9 @@ func (f *fakePayment) Status(_ context.Context, req *connect.Request[commonv1.St
 		if idx >= len(f.statusSequence) {
 			idx = len(f.statusSequence) - 1
 		}
-		return connect.NewResponse(f.statusSequence[idx]), nil
+		return f.statusSequence[idx], nil
 	}
-	return connect.NewResponse(f.statusResp), nil
+	return f.statusResp, nil
 }
 
 func proPlan(t *testing.T) billing.Plan {

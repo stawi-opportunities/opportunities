@@ -2,12 +2,13 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
-	"buf.build/gen/go/antinvestor/notification/connectrpc/go/notification/v1/notificationv1connect"
+	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
-	"connectrpc.com/connect"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -15,8 +16,8 @@ import (
 // TemplateAdmin is the subset of NotificationServiceClient used to ensure templates.
 // *notificationv1connect client satisfies this in production.
 type TemplateAdmin interface {
-	TemplateSearch(context.Context, *connect.Request[notificationv1.TemplateSearchRequest]) (*connect.ServerStreamForClient[notificationv1.TemplateSearchResponse], error)
-	TemplateSave(context.Context, *connect.Request[notificationv1.TemplateSaveRequest]) (*connect.Response[notificationv1.TemplateSaveResponse], error)
+	TemplateSearch(context.Context, *notificationv1.TemplateSearchRequest) (notificationv1connect.NotificationServiceTemplateSearchClientStream, error)
+	TemplateSave(context.Context, *notificationv1.TemplateSaveRequest) (*notificationv1.TemplateSaveResponse, error)
 }
 
 // EnsureAll creates any missing opportunities notification templates in
@@ -78,12 +79,12 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition) error {
 		return fmt.Errorf("template %s extra: %w", name, err)
 	}
 
-	_, err = cli.TemplateSave(ctx, connect.NewRequest(&notificationv1.TemplateSaveRequest{
+	_, err = cli.TemplateSave(ctx, &notificationv1.TemplateSaveRequest{
 		Name:         name,
 		LanguageCode: lang,
 		Data:         data,
 		Extra:        extra,
-	}))
+	})
 	if err != nil {
 		// Race: another replica created it; treat as success if it now exists.
 		if exists2, e2 := templateExists(ctx, cli, name); e2 == nil && exists2 {
@@ -95,21 +96,24 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition) error {
 }
 
 func templateExists(ctx context.Context, cli TemplateAdmin, name string) (bool, error) {
-	stream, err := cli.TemplateSearch(ctx, connect.NewRequest(&notificationv1.TemplateSearchRequest{
+	stream, err := cli.TemplateSearch(ctx, &notificationv1.TemplateSearchRequest{
 		Query:        name,
 		LanguageCode: "en",
 		Count:        50,
 		Page:         0,
-	}))
+	})
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = stream.Close() }()
 
-	for stream.Receive() {
-		msg := stream.Msg()
-		if msg == nil {
-			continue
+	for {
+		msg, err := stream.Receive()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return false, err
 		}
 		for _, t := range msg.GetData() {
 			if strings.EqualFold(strings.TrimSpace(t.GetName()), name) {
@@ -117,9 +121,7 @@ func templateExists(ctx context.Context, cli TemplateAdmin, name string) (bool, 
 			}
 		}
 	}
-	if err := stream.Err(); err != nil {
-		return false, err
-	}
+
 	return false, nil
 }
 

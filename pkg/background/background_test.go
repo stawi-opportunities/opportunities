@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pitabwire/frame/v2"
-	"github.com/pitabwire/frame/v2/frametests"
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/frametests"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/background"
@@ -173,7 +173,7 @@ func TestFrame_KeepsOnlyTheLastBackgroundConsumer(t *testing.T) {
 }
 
 const (
-	frameImport      = "github.com/pitabwire/frame/v2"
+	frameImport      = "github.com/pitabwire/frame/v3"
 	backgroundImport = "github.com/stawi-opportunities/opportunities/pkg/background"
 )
 
@@ -245,13 +245,13 @@ func TestRegistrations_SeesAliasedAndDotImports(t *testing.T) {
 		wantDirect, wantOpts int
 	}{
 		{name: "plain", src: `package p
-import "github.com/pitabwire/frame/v2"
+import "github.com/pitabwire/frame/v3"
 var _ = frame.WithBackgroundConsumer(nil)`, wantDirect: 1},
 		{name: "aliased", src: `package p
-import fr "github.com/pitabwire/frame/v2"
+import fr "github.com/pitabwire/frame/v3"
 var _ = fr.WithBackgroundConsumer(nil)`, wantDirect: 1},
 		{name: "dot import", src: `package p
-import . "github.com/pitabwire/frame/v2"
+import . "github.com/pitabwire/frame/v3"
 var _ = WithBackgroundConsumer(nil)`, wantDirect: 1},
 		{name: "two options, one aliased", src: `package p
 import (
