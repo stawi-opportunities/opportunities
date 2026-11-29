@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -22,6 +25,63 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
+// Page caps. A recipe without max_pages crawls up to DefaultMaxPages; no
+// recipe crawls more than MaxPagesCeiling pages in one pass. Reaching either
+// cap with pages left marks the crawl truncated.
+const (
+	DefaultMaxPages = 200
+	MaxPagesCeiling = 2000
+)
+
+// Truncation reasons: why a crawl did not observe the whole board. The empty
+// reason means complete (pagination ended naturally, nothing was skipped).
+const (
+	TruncatedMaxPages      = "max_pages"
+	TruncatedTenantFailed  = "tenant_failed"
+	TruncatedDetailFetch   = "detail_fetch_failed"
+	TruncatedCrossHostNext = "cross_host_next"
+	TruncatedNextURL       = "next_url_invalid"
+	TruncatedUnpaginated   = "unpaginated_listing"
+	TruncatedSitemapFetch  = "sitemap_fetch_failed"
+)
+
+// ErrRateLimited is returned when a page answered 429 after the HTTP client's
+// own retries: the slice ends with an error and the run is retried later from
+// this page, instead of the crawl ending as if the board were done.
+var ErrRateLimited = errors.New("recipe: rate limited")
+
+// effectiveMaxPages applies the default and the safety ceiling to a
+// recipe's max_pages.
+func effectiveMaxPages(p Pagination) int {
+	n := p.MaxPages
+	if n <= 0 {
+		n = DefaultMaxPages
+	}
+	return min(n, MaxPagesCeiling)
+}
+
+// pageFingerprint identifies a page by the records (or detail URLs) on it, so
+// an endpoint that ignores the page parameter is detected on its first repeat.
+func pageFingerprint(keys []string) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	for _, k := range keys {
+		h.Write([]byte(k))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+func itemsFingerprint(items []domain.ExternalOpportunity) string {
+	keys := make([]string, 0, len(items))
+	for _, it := range items {
+		keys = append(keys, it.ExternalID+"|"+it.ApplyURL+"|"+it.Title)
+	}
+	return pageFingerprint(keys)
+}
+
 // Executor runs a recipe deterministically — no LLM. It is constructed per
 // source with that source's active recipe and a Fetcher for HTTP.
 type Executor struct {
@@ -32,6 +92,22 @@ type Executor struct {
 	// (and its index) is fetched once per crawl, not once per page.
 	sitemapURLs   []string
 	sitemapLoaded bool
+
+	// truncated is the first reason this crawl stopped short of the whole
+	// board ("" while complete). Seeded from the resume state, so a skip in
+	// an earlier slice carries through to the run's end.
+	truncated string
+}
+
+// Truncation reports why the crawl so far did not observe the whole board,
+// or "" when it is complete. Meaningful once the last page reported done.
+func (e *Executor) Truncation() string { return e.truncated }
+
+func (e *Executor) markTruncated(reason string) {
+	if e.truncated == "" {
+		e.truncated = reason
+		telemetry.RecordCrawlSilentLoss("truncated_" + reason)
+	}
 }
 
 // NewExecutor builds an Executor for a recipe + fetcher.
@@ -129,20 +205,31 @@ func extractAPIRecords(root any, itemsPath string) ([]any, error) {
 // opportunity from it. Cross-host detail links are skipped (SSRF guard).
 // It returns the items, the listing's raw body, its HTTP status, the listing
 // PageContext (for next-link pagination), and any error.
-func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL string) (items []domain.ExternalOpportunity, raw []byte, status int, listPC *PageContext, err error) {
+//
+// fp fingerprints the listing's detail URLs ("" when it has none). When it
+// equals prevFP the listing repeats the previous page (the site ignores the
+// page parameter): repeated is true and no detail page is fetched.
+func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, prevFP string) (items []domain.ExternalOpportunity, raw []byte, status int, listPC *PageContext, fp string, repeated bool, err error) {
 	raw, status, err = e.fetch(ctx, listURL)
 	if err != nil {
-		return nil, raw, status, nil, err
+		return nil, raw, status, nil, "", false, err
+	}
+	if status == 429 {
+		return nil, raw, status, nil, "", false, fmt.Errorf("%w: listing %s", ErrRateLimited, listURL)
 	}
 	if status < 200 || status >= 300 {
-		return nil, raw, status, nil, fmt.Errorf("listing %s returned status %d", listURL, status)
+		return nil, raw, status, nil, "", false, fmt.Errorf("listing %s returned status %d", listURL, status)
 	}
 	listPC, err = NewPageContext(listURL, string(raw), nil)
 	if err != nil {
-		return nil, raw, status, nil, err
+		return nil, raw, status, nil, "", false, err
 	}
 
 	detailURLs := e.collectDetailURLs(listPC, listURL)
+	fp = pageFingerprint(detailURLs)
+	if fp != "" && fp == prevFP {
+		return nil, raw, status, listPC, fp, true, nil
+	}
 	skipped := 0
 	for _, du := range detailURLs {
 		if !sameHost(src.BaseURL, du) {
@@ -161,15 +248,16 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL stri
 		}
 		pc, perr := NewPageContext(du, string(body), nil)
 		if perr != nil {
-			return items, raw, status, listPC, perr
+			return items, raw, status, listPC, fp, false, perr
 		}
 		opp, berr := buildOpportunity(pc, src, e.recipe)
 		if berr != nil {
-			return items, raw, status, listPC, berr
+			return items, raw, status, listPC, fp, false, berr
 		}
 		items = append(items, opp)
 	}
 	if skipped > 0 {
+		e.markTruncated(TruncatedDetailFetch)
 		// A listing whose detail pages are unreachable yields fewer jobs
 		// while reporting success — make the degradation visible.
 		util.Log(ctx).WithField("listing", listURL).
@@ -177,7 +265,7 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL stri
 			WithField("fetched", len(items)).
 			Warn("recipe: detail pages skipped (fetch error or non-2xx)")
 	}
-	return items, raw, status, listPC, nil
+	return items, raw, status, listPC, fp, false, nil
 }
 
 // collectDetailURLs returns the job-detail URLs on a listing page. The
@@ -260,20 +348,32 @@ type PageState struct {
 	url    string
 	page   int
 	cursor string
+	// truncated carries the crawl's truncation reason across pages and
+	// slices; fp is the previous page's fingerprint (repeat detection).
+	truncated string
+	fp        string
 }
 
 // Page fetches and extracts ONE page (one api response, or one listing page
 // plus its detail pages) and computes the next PageState. done is true when
 // there are no more pages. This is the unit the CrawlIterator adapter drives.
+//
+// Whether the crawl observed the whole board is reported by Truncation once a
+// page returned done.
 func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (items []domain.ExternalOpportunity, raw []byte, status int, next PageState, done bool, err error) {
+	if e.truncated == "" {
+		e.truncated = st.truncated
+	}
 	switch {
 	case e.recipe.Acquisition == "api":
-		return e.apiPaged(ctx, src, st)
+		items, raw, status, next, done, err = e.apiPaged(ctx, src, st)
 	case e.recipe.List.Mode == "sitemap":
-		return e.sitemapPaged(ctx, src, st)
+		items, raw, status, next, done, err = e.sitemapPaged(ctx, src, st)
 	default:
-		return e.htmlPaged(ctx, src, st)
+		items, raw, status, next, done, err = e.htmlPaged(ctx, src, st)
 	}
+	next.truncated = e.truncated
+	return items, raw, status, next, done, err
 }
 
 // sitemapBatch is how many detail pages one sitemap page fetches+extracts.
@@ -304,6 +404,7 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 	for _, u := range e.sitemapURLs[start:end] {
 		body, status, ferr := e.fetch(ctx, u)
 		if ferr != nil || status < 200 || status >= 300 {
+			e.markTruncated(TruncatedDetailFetch)
 			continue
 		}
 		pc, perr := NewPageContext(u, string(body), nil)
@@ -316,8 +417,18 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 	}
 	nextPage := st.page + 1
 	maxPages := e.recipe.List.Pagination.MaxPages
-	done := end >= len(e.sitemapURLs) || (maxPages > 0 && nextPage >= maxPages)
-	return items, nil, 200, PageState{page: nextPage}, done, nil
+	if maxPages <= 0 {
+		maxPages = MaxPagesCeiling
+	}
+	maxPages = min(maxPages, MaxPagesCeiling)
+	if end >= len(e.sitemapURLs) {
+		return items, nil, 200, PageState{page: nextPage}, true, nil
+	}
+	if nextPage >= maxPages {
+		e.markTruncated(TruncatedMaxPages)
+		return items, nil, 200, PageState{page: nextPage}, true, nil
+	}
+	return items, nil, 200, PageState{page: nextPage}, false, nil
 }
 
 // loadSitemapURLs fetches the sitemap (or sitemap index, recursing one
@@ -343,10 +454,17 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	// sitemap (.xml/.xml.gz, or contains "sitemap") is fetched and its
 	// <loc>s collected; everything else is a candidate job URL.
 	for _, root := range roots {
-		locs := e.fetchLocs(ctx, root)
+		locs, ok := e.fetchLocs(ctx, root)
+		if !ok {
+			e.markTruncated(TruncatedSitemapFetch)
+		}
 		for _, loc := range locs {
 			if isSitemapURL(loc) {
-				for _, sub := range e.fetchLocs(ctx, loc) {
+				subs, subOK := e.fetchLocs(ctx, loc)
+				if !subOK {
+					e.markTruncated(TruncatedSitemapFetch)
+				}
+				for _, sub := range subs {
 					add(sub)
 				}
 				continue
@@ -385,11 +503,12 @@ func (e *Executor) sitemapRoots(ctx context.Context, src domain.Source) []string
 	return roots
 }
 
-// fetchLocs fetches a sitemap (gunzipping .gz) and returns its <loc> values.
-func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) []string {
+// fetchLocs fetches a sitemap (gunzipping .gz) and returns its <loc> values;
+// ok is false when the sitemap could not be fetched.
+func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) (locs []string, ok bool) {
 	body, status, err := e.fetch(ctx, sitemapURL)
 	if err != nil || status != 200 || len(body) == 0 {
-		return nil
+		return nil, false
 	}
 	if strings.HasSuffix(sitemapURL, ".gz") {
 		if zr, zerr := gzip.NewReader(bytes.NewReader(body)); zerr == nil {
@@ -403,7 +522,7 @@ func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) []string {
 	for _, m := range locRe.FindAllStringSubmatch(string(body), -1) {
 		out = append(out, strings.TrimSpace(html.UnescapeString(m[1])))
 	}
-	return out
+	return out, true
 }
 
 var locRe = regexp.MustCompile(`(?s)<loc>\s*(.*?)\s*</loc>`)
@@ -508,6 +627,7 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		if perr != nil {
 			util.Log(ctx).WithError(perr).WithField("tenant", tenant).
 				Warn("recipe.api: tenant failed; skipping")
+			e.markTruncated(TruncatedTenantFailed)
 			return nil, raw, status, PageState{page: pg + 1}, done, nil
 		}
 		return items, raw, status, PageState{page: pg + 1}, done, nil
@@ -529,31 +649,41 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 	}
 	items, raw, status, root, err := e.apiPage(ctx, src, pageURL, "")
 	if err != nil {
-		// A 429 deep into pagination means "enough for now" — end cleanly
-		// (we already have the earlier pages). Only page 1 is a real fail.
-		if pg > 1 && status == 429 {
-			return nil, raw, status, PageState{}, true, nil
+		// A 429 that survived the HTTP client's retries: end the slice with
+		// an error so the run is retried later from this page. Ending
+		// "done" would make the partial crawl look complete.
+		if status == 429 {
+			return nil, raw, status, PageState{}, false, fmt.Errorf("%w: %w", ErrRateLimited, err)
 		}
 		return nil, raw, status, PageState{}, true, err
 	}
 
-	maxPages := p.MaxPages
-	if maxPages <= 0 {
-		maxPages = 1
-	}
+	maxPages := effectiveMaxPages(p)
 	switch p.Mode {
 	case "page_param":
-		if len(items) == 0 || pg >= maxPages {
+		fp := itemsFingerprint(items)
+		if len(items) == 0 || fp == st.fp {
+			// An empty page, or the previous page again (the endpoint
+			// ignores the page parameter): the board ended.
 			return items, raw, status, PageState{}, true, nil
 		}
-		return items, raw, status, PageState{page: pg + 1}, false, nil
+		if pg >= maxPages {
+			e.markTruncated(TruncatedMaxPages)
+			return items, raw, status, PageState{}, true, nil
+		}
+		return items, raw, status, PageState{page: pg + 1, fp: fp}, false, nil
 	case "cursor":
 		cur := ""
 		if !p.Cursor.empty() && root != nil {
 			cur = jsonPathScalar(p.Cursor.JSONPath, root)
 		}
-		// Stop on: no cursor, no progress (cursor didn't advance), empty page, or cap.
-		if cur == "" || cur == st.cursor || len(items) == 0 || pg >= maxPages {
+		// The board ended: no cursor, no progress (it didn't advance), or an
+		// empty page.
+		if cur == "" || cur == st.cursor || len(items) == 0 {
+			return items, raw, status, PageState{}, true, nil
+		}
+		if pg >= maxPages {
+			e.markTruncated(TruncatedMaxPages)
 			return items, raw, status, PageState{}, true, nil
 		}
 		return items, raw, status, PageState{page: pg + 1, cursor: cur}, false, nil
@@ -574,36 +704,56 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 			return nil, nil, 0, PageState{}, true, err
 		}
 	}
-	items, raw, status, listPC, err := e.htmlPage(ctx, src, listURL)
+	items, raw, status, listPC, fp, repeated, err := e.htmlPage(ctx, src, listURL, st.fp)
 	if err != nil {
+		if errors.Is(err, ErrRateLimited) {
+			return nil, raw, status, PageState{}, false, err
+		}
 		return nil, raw, status, PageState{}, true, err
+	}
+	if repeated {
+		// The listing repeats the previous page: the board ended.
+		return nil, raw, status, PageState{}, true, nil
 	}
 
 	p := e.recipe.List.Pagination
-	maxPages := p.MaxPages
-	if maxPages <= 0 {
-		maxPages = 1
-	}
+	maxPages := effectiveMaxPages(p)
 	switch p.Mode {
 	case "next_link":
 		nextURL := ""
 		if listPC != nil && !p.Next.empty() {
 			nextURL, _ = Evaluate(p.Next, listPC)
 		}
-		if nextURL == "" || pg >= maxPages || !sameHost(src.BaseURL, nextURL) {
+		switch {
+		case nextURL == "":
+			return items, raw, status, PageState{}, true, nil
+		case !sameHost(src.BaseURL, nextURL):
+			e.markTruncated(TruncatedCrossHostNext)
+			return items, raw, status, PageState{}, true, nil
+		case pg >= maxPages:
+			e.markTruncated(TruncatedMaxPages)
 			return items, raw, status, PageState{}, true, nil
 		}
-		return items, raw, status, PageState{url: nextURL, page: pg + 1}, false, nil
+		return items, raw, status, PageState{url: nextURL, page: pg + 1, fp: fp}, false, nil
 	case "page_param":
-		if len(items) == 0 || pg >= maxPages {
+		if fp == "" {
+			// No job links on this page: the board ended.
+			return items, raw, status, PageState{}, true, nil
+		}
+		if pg >= maxPages {
+			e.markTruncated(TruncatedMaxPages)
 			return items, raw, status, PageState{}, true, nil
 		}
 		nextURL, err := e.htmlListURL(src, pg+1)
 		if err != nil {
+			e.markTruncated(TruncatedNextURL)
 			return items, raw, status, PageState{}, true, nil
 		}
-		return items, raw, status, PageState{url: nextURL, page: pg + 1}, false, nil
+		return items, raw, status, PageState{url: nextURL, page: pg + 1, fp: fp}, false, nil
 	default:
+		// One listing page with no pagination rule: the board may well
+		// have more pages than this one.
+		e.markTruncated(TruncatedUnpaginated)
 		return items, raw, status, PageState{}, true, nil
 	}
 }

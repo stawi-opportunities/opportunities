@@ -103,19 +103,21 @@ type KindRule struct {
 }
 
 type Pagination struct {
-	Mode     string         `json:"mode"`
-	Param    string         `json:"param,omitempty"`
-	Cursor   FieldExtractor `json:"cursor,omitzero"`
-	Next     FieldExtractor `json:"next,omitzero"`
-	MaxPages int            `json:"max_pages,omitempty"`
+	Mode   string         `json:"mode"`
+	Param  string         `json:"param,omitempty"`
+	Cursor FieldExtractor `json:"cursor,omitzero"`
+	Next   FieldExtractor `json:"next,omitzero"`
+	// MaxPages caps one pass (unset: DefaultMaxPages; never more than
+	// MaxPagesCeiling). Reaching it with pages left marks the crawl truncated.
+	MaxPages int `json:"max_pages,omitempty"`
 	// FirstPage is the page index used for the first request (default 1).
 	// 0-based APIs (e.g. The Muse) set this to 0. Pointer so omitempty
 	// still allows an explicit zero.
 	FirstPage *int `json:"first_page,omitempty"`
 	// DelayMs paces a paginated api crawl (politeness). Deep APIs
 	// (himalayas: 1700+ pages) rate-limit an undelayed loop; this sleeps
-	// between pages. A 429 deep into pagination is then treated as "you
-	// have enough for now" and ends the crawl cleanly rather than failing.
+	// between pages. A 429 that outlives the HTTP client's retries ends the
+	// slice with ErrRateLimited; the run resumes from that page later.
 	DelayMs int `json:"delay_ms,omitempty"`
 }
 
