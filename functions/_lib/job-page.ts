@@ -159,6 +159,17 @@ function countryName(code: string): string {
   }
 }
 
+/** "southern_africa" / "east-africa" → "Southern Africa"; real names unchanged. */
+export function humanizePlace(value: string | undefined): string | undefined {
+  const v = value?.trim();
+  if (!v) return undefined;
+  if (!/^[a-z0-9]+(?:[_-][a-z0-9]+)+$/.test(v)) return v;
+  return v
+    .split(/[_-]+/)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
 /** City, region, country with duplicates ("Kenya" region in KE) removed. */
 export function locationParts(snap: JobSnapshot): {
   city?: string;
@@ -169,8 +180,8 @@ export function locationParts(snap: JobSnapshot): {
   const loc = snap.anchor_location ?? {};
   const country = loc.country?.trim().toUpperCase() || undefined;
   const cName = country && /^[A-Z]{2}$/.test(country) ? countryName(country) : country;
-  const city = loc.city?.trim() || undefined;
-  let region = loc.region?.trim() || undefined;
+  const city = humanizePlace(loc.city);
+  let region = humanizePlace(loc.region);
   if (region && (region.toUpperCase() === country || region.toLowerCase() === cName?.toLowerCase() || region === city)) {
     region = undefined;
   }

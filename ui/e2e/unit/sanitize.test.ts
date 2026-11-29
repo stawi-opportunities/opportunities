@@ -156,6 +156,11 @@ describe('sanitizeDescription: linear time on hostile input', () => {
     ['many attributes, no close', '<p ' + 'a=b '.repeat(5000)],
     ['tag name run', '<' + 'a'.repeat(20000)],
     ['nested lt', '<'.repeat(20000)],
+    // Review of #233: unmatched close tags against a deep open stack were
+    // quadratic (342 KiB took 5s, past the Workers CPU limit).
+    ['deep opens, unmatched closes', '<b>'.repeat(60000) + '</i>'.repeat(60000)],
+    ['deep matched nesting', '<span>'.repeat(30000) + 'x' + '</span>'.repeat(30000)],
+    ['huge plain body', '<p>' + 'word '.repeat(400000) + '</p>'],
   ];
   for (const [name, input] of cases) {
     it(`${name} finishes fast and stays inert`, async () => {
@@ -165,4 +170,20 @@ describe('sanitizeDescription: linear time on hostile input', () => {
       expect(unsafeIn(out)).toEqual([]);
     });
   }
+});
+
+describe('sanitizeDescription: bounded output', () => {
+  it('caps nesting depth (deeper tags are unwrapped, text kept)', async () => {
+    const out = await sanitizeDescription('<span>'.repeat(1000) + 'deep' + '</span>'.repeat(1000));
+    expect((out.match(/<span>/g) ?? []).length).toBeLessThanOrEqual(256);
+    expect(out).toContain('deep');
+    expect(unsafeIn(out)).toEqual([]);
+  });
+
+  it('caps input size', async () => {
+    const out = await sanitizeDescription('<p>' + 'a'.repeat(2_000_000) + '</p>');
+    expect(out.length).toBeLessThan(300_000);
+    expect(out.startsWith('<p>')).toBe(true);
+    expect(out.endsWith('</p>')).toBe(true);
+  });
 });

@@ -68,7 +68,16 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
   }
 
   const cache = (caches as unknown as { default: Cache }).default;
-  const cacheKey = new Request(`${url.origin}${url.pathname}`, { method: 'GET' });
+  // The rendered page references the build's hashed /app/assets/*; key the
+  // edge cache by build, so a deploy never serves HTML pointing at the
+  // previous build's (now missing) bundles.
+  const shellInfo = SHELLS[pageKind];
+  const shell = await ctx.env.ASSETS.fetch(new Request(new URL(shellInfo.path, url), { method: 'GET' }));
+  const shellText = shell.ok ? await shell.text() : '';
+  const cacheKey = new Request(
+    `${url.origin}${url.pathname}?__build=${encodeURIComponent(buildId(shellText))}`,
+    { method: 'GET' }
+  );
   const cached = await cache.match(cacheKey);
   if (cached) return withPreviewNoindex(cached, url);
 
@@ -117,15 +126,13 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
     `<script type="application/ld+json">${jsonForScript(crumbs)}</script>` +
     `<script type="application/json" id="opportunity-snapshot">${jsonForScript(embedded)}</script>`;
 
-  const shellInfo = SHELLS[route.kind];
-  const shell = await ctx.env.ASSETS.fetch(new Request(new URL(shellInfo.path, url), { method: 'GET' }));
-  if (!shell.ok) return unavailable(ctx, url, pageKind);
+  if (!shellText) return unavailable(ctx, url, pageKind);
 
   const page = new HTMLRewriter()
     .on(SHELL_HEAD, { element: (el) => void el.remove() })
     .on('head', { element: (el) => void el.append(head, { html: true }) })
     .on(shellInfo.mount, { element: (el) => void el.setInnerContent(article, { html: true }) })
-    .transform(shell);
+    .transform(new Response(shellText, { headers: { 'Content-Type': HTML } }));
 
   const headers = new Headers({ 'Content-Type': HTML, 'Cache-Control': expired ? CACHE_GONE : CACHE_OK });
   if (expired) headers.set('X-Robots-Tag', 'noindex');
@@ -196,4 +203,10 @@ function safeDecode(s: string): string {
   } catch {
     return s;
   }
+}
+
+
+/** Build identity of a shell page: its hashed app entry (changes every deploy that changes the app). */
+export function buildId(shellHtml: string): string {
+  return shellHtml.match(/\/app\/assets\/main-[A-Za-z0-9_-]+\.js/)?.[0] ?? 'none';
 }

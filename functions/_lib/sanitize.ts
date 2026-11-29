@@ -34,6 +34,11 @@ const DROP_WITH_CONTENT = new Set([
 
 const SAFE_SCHEME = /^(https?:|mailto:)/i;
 
+/** Open-element depth limit: deeper tags are unwrapped (keeps close-tag lookup bounded). */
+const MAX_DEPTH = 256;
+/** Input limit in characters (~200 KB); longer descriptions are cut first. */
+const MAX_INPUT = 200_000;
+
 type Attr = { name: string; value: string };
 type Tok =
   | { t: 'text'; v: string }
@@ -165,7 +170,7 @@ export function sanitizeHtml(src: string): string {
   const stack: string[] = [];
   let skip: string | null = null; // inside a dropped element: its name
 
-  for (const tok of tokens(src.replace(/\0/g, ''))) {
+  for (const tok of tokens(src.slice(0, MAX_INPUT).replace(/\0/g, ''))) {
     if (skip) {
       if (tok.t === 'close' && tok.name === skip) skip = null;
       continue;
@@ -182,6 +187,7 @@ export function sanitizeHtml(src: string): string {
       }
       const name = RENAME[tok.name] ?? tok.name;
       if (!KEEP.has(name)) continue; // unwrap: drop the tag, keep the (escaped) text
+      if (!VOID.has(name) && stack.length >= MAX_DEPTH) continue; // too deep: unwrap
       if (name === 'a') {
         const href = hrefOf(tok.attrs);
         out.push(
@@ -208,6 +214,6 @@ export function sanitizeHtml(src: string): string {
 export async function sanitizeDescription(raw: string | undefined): Promise<string> {
   const body = (raw ?? '').trim();
   if (!body) return '';
-  if (!body.includes('<')) return textToHtml(body);
+  if (!body.includes('<')) return textToHtml(body.slice(0, MAX_INPUT));
   return sanitizeHtml(body);
 }

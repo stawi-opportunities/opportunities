@@ -154,6 +154,18 @@ describe('meta and head', () => {
 });
 
 describe('article and status inputs', () => {
+  it('humanises raw region codes in the place line and JSON-LD', () => {
+    const s = snap({ anchor_location: { country: 'ZA', region: 'southern_africa', city: '' } });
+    expect(locationParts(s).region).toBe('Southern Africa');
+    expect(ld(s)!.jobLocation).toEqual({
+      '@type': 'Place',
+      address: { '@type': 'PostalAddress', addressRegion: 'Southern Africa', addressCountry: 'ZA' },
+    });
+    expect(locationParts(snap({ anchor_location: { region: 'east-africa' } })).region).toBe('East Africa');
+    // Real names are left alone.
+    expect(locationParts(snap({ anchor_location: { region: 'Rift Valley' } })).region).toBe('Rift Valley');
+  });
+
   it('dedupes a region that repeats the country', () => {
     expect(locationParts(snap())).toEqual({ city: 'Nairobi', region: undefined, country: 'KE', countryName: 'Kenya' });
   });
