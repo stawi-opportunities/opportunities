@@ -5,10 +5,13 @@ package sitemapcrawler
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -64,16 +67,32 @@ type sitemapURL struct {
 type Connector struct {
 	client     *httpx.Client
 	sourceType domain.SourceType
+	limiter    *httpx.HostLimiter
+}
+
+// Option configures a Connector.
+type Option func(*Connector)
+
+// WithHostLimiter paces every sitemap and detail fetch on the crawler's
+// shared per-host limiter.
+func WithHostLimiter(l *httpx.HostLimiter) Option {
+	return func(c *Connector) { c.limiter = l }
 }
 
 // New creates a Connector with the default SourceSitemap type.
-func New(client *httpx.Client) *Connector {
-	return &Connector{client: client, sourceType: domain.SourceSitemap}
+func New(client *httpx.Client, opts ...Option) *Connector {
+	c := &Connector{client: client, sourceType: domain.SourceSitemap}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
 }
 
 // NewTyped creates a Connector that reports the given SourceType.
-func NewTyped(client *httpx.Client, st domain.SourceType) *Connector {
-	return &Connector{client: client, sourceType: st}
+func NewTyped(client *httpx.Client, st domain.SourceType, opts ...Option) *Connector {
+	c := New(client, opts...)
+	c.sourceType = st
+	return c
 }
 
 // Type returns the SourceType this connector handles.
@@ -86,11 +105,40 @@ func (c *Connector) Type() domain.SourceType { return c.sourceType }
 func (c *Connector) Crawl(_ context.Context, source domain.Source) connectors.CrawlIterator {
 	return &iterator{
 		client:     c.client,
+		limiter:    c.limiter,
 		sourceType: c.sourceType,
 		baseURL:    strings.TrimRight(source.BaseURL, "/"),
 		batchSize:  batchSize,
 		lastSeenAt: source.LastSeenAt,
 	}
+}
+
+// cursor is the resume state persisted between crawl slices: how far into
+// the discovered URL list the run got, and the last URL it finished (the
+// list is re-read each slice and may have shifted).
+type cursor struct {
+	Pos  int    `json:"pos"`
+	Last string `json:"last,omitempty"`
+}
+
+// CrawlResume continues a run from the checkpoint of an earlier slice, so a
+// sitemap larger than one slice is read to the end over several slices
+// instead of re-reading its first pages every time. A nil or unreadable
+// checkpoint starts from the top, as Crawl does.
+func (c *Connector) CrawlResume(ctx context.Context, source domain.Source, cp *connectors.CheckpointState) connectors.CrawlIterator {
+	it, _ := c.Crawl(ctx, source).(*iterator)
+	if cp == nil || len(cp.Cursor) == 0 {
+		return it
+	}
+	var cur cursor
+	if err := json.Unmarshal(cp.Cursor, &cur); err != nil || cur.Pos < 0 {
+		return it
+	}
+	it.resume = &cur
+	// The run already started: entries the first slice kept must not be
+	// dropped now as "unchanged since the last crawl".
+	it.lastSeenAt = nil
+	return it
 }
 
 // --------------------------------------------------------------------------
@@ -99,6 +147,9 @@ func (c *Connector) Crawl(_ context.Context, source domain.Source) connectors.Cr
 
 type iterator struct {
 	client     *httpx.Client
+	limiter    *httpx.HostLimiter
+	resume     *cursor // set by CrawlResume
+	lastDone   string  // last URL of the most recent batch
 	sourceType domain.SourceType
 	baseURL    string
 	lastSeenAt *time.Time // skip sitemap entries older than this
@@ -131,6 +182,7 @@ func (it *iterator) Next(ctx context.Context) bool {
 			it.done = true
 			return false
 		}
+		it.pos = it.resumePos()
 	}
 
 	// Advance until we fill a non-empty structured batch or run out of URLs.
@@ -142,13 +194,18 @@ func (it *iterator) Next(ctx context.Context) bool {
 		}
 		batch := it.jobURLs[it.pos:end]
 		it.pos = end
+		it.lastDone = batch[len(batch)-1]
 
 		jobs := make([]domain.ExternalOpportunity, 0, len(batch))
 		var lastStatus int
 		var lastBody []byte
 		structured, skipped := 0, 0
 		for _, u := range batch {
-			opp, body, status, ok := fetchStructuredJob(ctx, it.client, u, it.sourceType)
+			if err := it.limiter.Wait(ctx, u, 0); err != nil {
+				it.err = err
+				return false
+			}
+			opp, body, status, ok := fetchStructuredJob(httpx.WithHostLimit(ctx, it.limiter, 0), it.client, u, it.sourceType)
 			lastStatus, lastBody = status, body
 			if !ok || opp == nil {
 				skipped++
@@ -220,10 +277,60 @@ func fetchStructuredJob(ctx context.Context, client *httpx.Client, pageURL strin
 }
 
 func (it *iterator) Items() []domain.ExternalOpportunity { return it.jobs }
-func (it *iterator) RawPayload() []byte                   { return it.raw }
-func (it *iterator) HTTPStatus() int                      { return it.status }
-func (it *iterator) Err() error                           { return it.err }
-func (it *iterator) Cursor() json.RawMessage              { return nil }
+func (it *iterator) RawPayload() []byte                  { return it.raw }
+func (it *iterator) HTTPStatus() int                     { return it.status }
+func (it *iterator) Err() error                          { return it.err }
+
+// Cursor is the resume point after the most recent batch (nil before the
+// sitemap was read).
+func (it *iterator) Cursor() json.RawMessage {
+	if it.jobURLs == nil {
+		return nil
+	}
+	b, err := json.Marshal(cursor{Pos: it.pos, Last: it.lastDone})
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// Checkpoint is the resume state the crawl handler persists after each
+// batch; nil until the sitemap was read.
+func (it *iterator) Checkpoint() *connectors.CheckpointState {
+	cur := it.Cursor()
+	if cur == nil {
+		return nil
+	}
+	return &connectors.CheckpointState{Cursor: cur, PageIdx: it.pos / max(it.batchSize, 1), LastURL: it.lastDone}
+}
+
+var (
+	_ connectors.ResumableConnector     = (*Connector)(nil)
+	_ connectors.CheckpointableIterator = (*iterator)(nil)
+	_ connectors.ExhaustibleIterator    = (*iterator)(nil)
+)
+
+// Exhausted reports that the batch just returned was the sitemap's last.
+func (it *iterator) Exhausted() bool {
+	return it.jobURLs != nil && it.pos >= len(it.jobURLs)
+}
+
+// resumePos is where a resumed run continues in the freshly read URL
+// list: after the last URL it finished when that URL is still listed,
+// else at the saved position (clamped to the list).
+func (it *iterator) resumePos() int {
+	if it.resume == nil {
+		return 0
+	}
+	if it.resume.Last != "" {
+		for i, u := range it.jobURLs {
+			if u == it.resume.Last {
+				return i + 1
+			}
+		}
+	}
+	return min(it.resume.Pos, len(it.jobURLs))
+}
 
 // Content returns nil — JobPosting fields are on each item.
 func (it *iterator) Content() *content.Extracted { return nil }
@@ -300,7 +407,10 @@ func (it *iterator) parseSitemap(ctx context.Context, sitemapURL string, depth i
 	if depth > 3 {
 		return nil, nil
 	}
-	raw, status, err := it.client.Get(ctx, sitemapURL, nil)
+	if err := it.limiter.Wait(ctx, sitemapURL, 0); err != nil {
+		return nil, fmt.Errorf("wait for %s: %w", sitemapURL, err)
+	}
+	raw, status, err := it.client.Get(httpx.WithHostLimit(ctx, it.limiter, 0), sitemapURL, nil)
 	it.raw = raw
 	it.status = status
 	if err != nil {
@@ -308,6 +418,9 @@ func (it *iterator) parseSitemap(ctx context.Context, sitemapURL string, depth i
 	}
 	if status != 200 {
 		return nil, fmt.Errorf("sitemap %s returned status %d", sitemapURL, status)
+	}
+	if raw, err = gunzipSitemap(raw); err != nil {
+		return nil, fmt.Errorf("gunzip sitemap %s: %w", sitemapURL, err)
 	}
 
 	// Try to parse as sitemapindex first.
@@ -364,4 +477,23 @@ func isJobURL(u string) bool {
 		}
 	}
 	return false
+}
+
+// maxSitemapBytes bounds a decompressed sitemap (the protocol caps one
+// file at 50 MB).
+const maxSitemapBytes = 64 * 1024 * 1024
+
+// gunzipSitemap decompresses a .xml.gz sitemap served as a gzip file (not
+// as Content-Encoding, which the HTTP client already undoes). Other bodies
+// are returned unchanged.
+func gunzipSitemap(raw []byte) ([]byte, error) {
+	if len(raw) < 2 || raw[0] != 0x1f || raw[1] != 0x8b {
+		return raw, nil
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = zr.Close() }()
+	return io.ReadAll(io.LimitReader(zr, maxSitemapBytes))
 }

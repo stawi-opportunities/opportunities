@@ -1,0 +1,184 @@
+// Package robots parses robots.txt and answers whether a crawler may fetch
+// a URL: User-agent groups, Allow and Disallow with Google's '*' and '$'
+// pattern syntax, matched against path plus query (RFC 9309). Cache keeps
+// the parsed rules per host so the crawler can check every fetch.
+package robots
+
+import (
+	"bufio"
+	"net/url"
+	"strings"
+)
+
+// MaxBodyBytes is how much of a robots.txt is parsed (RFC 9309 asks
+// crawlers to parse at least 500 KiB).
+const MaxBodyBytes = 512 * 1024
+
+// Rules are the Allow and Disallow patterns that apply to one crawler.
+// The zero value allows everything.
+type Rules struct {
+	disallow []string
+	allow    []string
+	// denyAll marks rules synthesised for an unreachable robots.txt.
+	denyAll bool
+}
+
+// AllowAll is the rule set for a site without robots.txt.
+func AllowAll() Rules { return Rules{} }
+
+// DisallowAll is the rule set for a site whose robots.txt could not be
+// read (RFC 9309 section 2.3.1.4: assume complete disallow).
+func DisallowAll() Rules { return Rules{denyAll: true} }
+
+// Allowed reports whether path (path plus query, as from PathOf) may be
+// fetched. The longest matching pattern wins; Allow wins a tie.
+func (r Rules) Allowed(path string) bool {
+	if r.denyAll {
+		return false
+	}
+	if path == "" {
+		path = "/"
+	}
+	bestLen := -1
+	bestAllow := true
+	for _, p := range r.disallow {
+		if matched, n := match(p, path); matched && n > bestLen {
+			bestLen = n
+			bestAllow = false
+		}
+	}
+	for _, p := range r.allow {
+		if matched, n := match(p, path); matched && n >= bestLen {
+			bestLen = n
+			bestAllow = true
+		}
+	}
+	return bestAllow
+}
+
+// match reports whether pattern matches path and the pattern's length.
+// '*' matches any run of characters and a trailing '$' anchors the end;
+// otherwise a pattern is a prefix. An empty pattern matches nothing.
+func match(pattern, path string) (bool, int) {
+	if pattern == "" {
+		return false, 0
+	}
+	anchored := strings.HasSuffix(pattern, "$")
+	body := strings.TrimSuffix(pattern, "$")
+	if !globMatch(body, path, anchored) {
+		return false, 0
+	}
+	return true, len(pattern)
+}
+
+// globMatch reports whether path starts with (or, when anchored, equals) a
+// pattern whose only metacharacter is '*'.
+func globMatch(pattern, path string, anchored bool) bool {
+	parts := strings.Split(pattern, "*")
+	if !strings.HasPrefix(path, parts[0]) {
+		return false
+	}
+	rest := path[len(parts[0]):]
+	if len(parts) == 1 {
+		return !anchored || rest == ""
+	}
+	for i, part := range parts[1:] {
+		last := i == len(parts)-2
+		if last && anchored {
+			return strings.HasSuffix(rest, part)
+		}
+		idx := strings.Index(rest, part)
+		if idx < 0 {
+			return false
+		}
+		rest = rest[idx+len(part):]
+	}
+	return true
+}
+
+// PathOf is the part of a URL robots rules are matched against: the path
+// plus the query string, as a crawler requests it.
+func PathOf(u *url.URL) string {
+	p := u.EscapedPath()
+	if p == "" {
+		p = "/"
+	}
+	if u.RawQuery != "" {
+		p += "?" + u.RawQuery
+	}
+	return p
+}
+
+// Parse returns the rules of body that apply to userAgent. The most
+// specific User-agent token contained in userAgent selects its groups;
+// with none, the '*' groups apply. Every group naming the chosen token is
+// merged (RFC 9309 section 2.2.1). An empty User-agent value names no
+// agent.
+func Parse(body, userAgent string) Rules {
+	type group struct {
+		agents []string
+		rules  Rules
+	}
+	var (
+		groups  []group
+		current *group
+	)
+	if len(body) > MaxBodyBytes {
+		body = body[:MaxBodyBytes]
+	}
+	scanner := bufio.NewScanner(strings.NewReader(body))
+	scanner.Buffer(make([]byte, 0, 64*1024), 64*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if i := strings.Index(line, "#"); i >= 0 {
+			line = line[:i]
+		}
+		line = strings.TrimSpace(line)
+		colon := strings.Index(line, ":")
+		if line == "" || colon < 0 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(line[:colon]))
+		val := strings.TrimSpace(line[colon+1:])
+		switch key {
+		case "user-agent":
+			if current == nil || len(current.rules.disallow) > 0 || len(current.rules.allow) > 0 {
+				groups = append(groups, group{})
+				current = &groups[len(groups)-1]
+			}
+			current.agents = append(current.agents, strings.ToLower(val))
+		case "disallow":
+			if current != nil {
+				current.rules.disallow = append(current.rules.disallow, val)
+			}
+		case "allow":
+			if current != nil {
+				current.rules.allow = append(current.rules.allow, val)
+			}
+		}
+	}
+
+	uaLower := strings.ToLower(userAgent)
+	chosen := ""
+	for i := range groups {
+		for _, a := range groups[i].agents {
+			if a != "" && a != "*" && strings.Contains(uaLower, a) && len(a) > len(chosen) {
+				chosen = a
+			}
+		}
+	}
+	if chosen == "" {
+		chosen = "*"
+	}
+	var merged Rules
+	for i := range groups {
+		for _, a := range groups[i].agents {
+			if a == chosen {
+				merged.disallow = append(merged.disallow, groups[i].rules.disallow...)
+				merged.allow = append(merged.allow, groups[i].rules.allow...)
+				break
+			}
+		}
+	}
+	return merged
+}

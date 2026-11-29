@@ -487,6 +487,9 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		sliceMaxDur = 120 * time.Second
 	}
 	sliceDeadline := time.Now().Add(sliceMaxDur)
+	if honestFetch(src.Type, rec, usedRecipe) {
+		ctx = httpx.WithPlain(ctx)
+	}
 	var iter connectors.CrawlIterator
 	if usedRecipe {
 		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher),
@@ -949,4 +952,19 @@ func (h *CrawlRequestHandler) enqueueFrontier(
 		WithField("skipped", skipped).
 		Info("crawl.request: enqueued URLs into frontier")
 	return enqueued, skipped
+}
+
+// honestFetch reports whether a crawl identifies with the crawler's own
+// User-Agent alone (no browser header bundle): API, ATS and sitemap
+// sources serve machine clients and are fetched as the bot they are. HTML
+// listing boards keep browser emulation for now.
+func honestFetch(t domain.SourceType, rec *recipe.Recipe, usedRecipe bool) bool {
+	if usedRecipe && rec != nil {
+		return rec.Acquisition == "api" || rec.List.Mode == "sitemap"
+	}
+	switch t {
+	case domain.SourceAPI, domain.SourceSitemap, domain.SourceWorkday, domain.SourceSmartRecruitersAPI:
+		return true
+	}
+	return false
 }

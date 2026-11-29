@@ -1,0 +1,38 @@
+{
+ "total": 44,
+ "jobPostings": [
+  {
+   "title": "Group Executive Head: Advocacy and Regulatory Affairs",
+   "externalPath": "/job/Johannesburg/Group-Executive-Head--Advocacy-and-Regulatory-Affairs_R-15993048",
+   "locationsText": "Johannesburg",
+   "postedOn": "Posted 2 Days Ago",
+   "remoteType": "Hybrid",
+   "bulletFields": [
+    "R-15993048",
+    "2026-12-04"
+   ]
+  },
+  {
+   "title": "Chief Compliance Officer: Africa Regions",
+   "externalPath": "/job/Sandton/Chief-Compliance-Officer--Africa-Regions_R-15993046",
+   "locationsText": "Sandton",
+   "postedOn": "Posted 2 Days Ago",
+   "remoteType": "Hybrid",
+   "bulletFields": [
+    "R-15993046",
+    "2026-12-04"
+   ]
+  },
+  {
+   "title": "Payments Officer",
+   "externalPath": "/job/Torres-Rani/Payments-Officer_R-15993041-1",
+   "locationsText": "Torres Rani",
+   "postedOn": "Posted 2 Days Ago",
+   "bulletFields": [
+    "R-15993041",
+    "2026-12-03"
+   ]
+  }
+ ],
+ "userAuthenticated": false
+}

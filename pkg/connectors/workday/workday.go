@@ -1,157 +1,376 @@
-// Package workday implements a Connector for Workday job boards.
+// Package workday crawls a Workday career site through its public CXS API:
+// POST {origin}/wday/cxs/{tenant}/{site}/jobs pages through the postings
+// (offset/limit), and GET {origin}/wday/cxs/{tenant}/{site}{externalPath}
+// returns each posting's full description, country and closing date. These
+// are the JSON endpoints the career site's own page calls.
 package workday
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"strings"
+	"time"
 
-	connectors "github.com/stawi-opportunities/opportunities/pkg/connectors"
+	"github.com/pitabwire/util"
+
+	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/content"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
-// Connector crawls Workday-hosted job boards.
-type Connector struct{ client *httpx.Client }
+// pageSize is how many postings one list request asks for (the career
+// site's own page uses 20).
+const pageSize = 20
 
-// New creates a Workday Connector using the provided HTTP client.
-func New(client *httpx.Client) *Connector { return &Connector{client: client} }
+// Connector crawls Workday career sites.
+type Connector struct {
+	client  *httpx.Client
+	limiter *httpx.HostLimiter
+}
+
+// Option configures a Connector.
+type Option func(*Connector)
+
+// WithHostLimiter paces every request on the crawler's per-host limiter.
+func WithHostLimiter(l *httpx.HostLimiter) Option {
+	return func(c *Connector) { c.limiter = l }
+}
+
+// New returns a Workday connector.
+func New(client *httpx.Client, opts ...Option) *Connector {
+	c := &Connector{client: client}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
+}
 
 // Type returns the SourceType this connector handles.
 func (c *Connector) Type() domain.SourceType { return domain.SourceWorkday }
 
-// Crawl fetches all job postings from the Workday API for the given source.
-// Workday's /wday/cxs/jobs endpoint returns the full first batch in one
-// response; like Greenhouse we model it as page=1 and emit a checkpoint
-// so the resume path can short-circuit a redelivery that already
-// processed the page.
-func (c *Connector) Crawl(ctx context.Context, src domain.Source) connectors.CrawlIterator {
-	return c.crawlFrom(ctx, src, 1, "")
+// Board is a Workday career site named by a source base URL, either
+// https://{tenant}.{wdN}.myworkdayjobs.com[/{locale}]/{site} or
+// https://{wdN}.myworkdaysite.com[/{locale}]/recruiting/{tenant}/{site}.
+type Board struct {
+	Origin string // https://absa.wd3.myworkdayjobs.com
+	Tenant string // absa
+	Site   string // ABSAcareersite
+	// pagePrefix is the path before /job/... on the human career site.
+	pagePrefix string
 }
 
-// CrawlResume picks up at the page index recorded in cp. For Workday
-// (single-page CXS endpoint) a non-zero resume page just means
-// "you already processed this; treat it as done" — the iter reports
-// consumed=true on construction. Behaves identically to Crawl when
-// cp is nil or its page <= 1.
+var localeSegment = regexp.MustCompile(`^[a-z]{2}-[A-Z]{2}$`)
+
+// ParseBoard reads the tenant and site from a source base URL.
+func ParseBoard(baseURL string) (Board, error) {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || u.Host == "" {
+		return Board{}, fmt.Errorf("workday: invalid base url %q", baseURL)
+	}
+	host := strings.ToLower(u.Hostname())
+	var segs []string
+	for _, s := range strings.Split(strings.Trim(u.Path, "/"), "/") {
+		if s != "" && !localeSegment.MatchString(s) {
+			segs = append(segs, s)
+		}
+	}
+	origin := "https://" + host
+	switch {
+	case strings.HasSuffix(host, ".myworkdayjobs.com") && len(segs) == 1:
+		return Board{Origin: origin, Tenant: strings.SplitN(host, ".", 2)[0], Site: segs[0], pagePrefix: "/" + segs[0]}, nil
+	case strings.HasSuffix(host, ".myworkdaysite.com") && len(segs) == 3 && segs[0] == "recruiting":
+		return Board{Origin: origin, Tenant: segs[1], Site: segs[2], pagePrefix: "/recruiting/" + segs[1] + "/" + segs[2]}, nil
+	}
+	return Board{}, fmt.Errorf("workday: base url %q must name one career site on myworkdayjobs.com or myworkdaysite.com", baseURL)
+}
+
+func (b Board) api() string { return b.Origin + "/wday/cxs/" + b.Tenant + "/" + b.Site }
+
+// ListURL is the postings search endpoint.
+func (b Board) ListURL() string { return b.api() + "/jobs" }
+
+// DetailURL is the JSON endpoint for one posting.
+func (b Board) DetailURL(externalPath string) string { return b.api() + externalPath }
+
+// PageURL is the human career-site page of one posting.
+func (b Board) PageURL(externalPath string) string { return b.Origin + b.pagePrefix + externalPath }
+
+// cursor is the resume state between crawl slices.
+type cursor struct {
+	Offset int `json:"offset"`
+	Total  int `json:"total,omitempty"`
+}
+
+// Crawl pages through every posting of the source's career site.
+func (c *Connector) Crawl(_ context.Context, src domain.Source) connectors.CrawlIterator {
+	it := &iter{client: c.client, limiter: c.limiter, src: src, total: -1}
+	it.board, it.err = ParseBoard(src.BaseURL)
+	return it
+}
+
+// CrawlResume continues at the offset an earlier slice reached. A cursor
+// from the previous single-page connector ({"page":N}) or an unreadable
+// one starts from the top.
 func (c *Connector) CrawlResume(ctx context.Context, src domain.Source, cp *connectors.CheckpointState) connectors.CrawlIterator {
-	startPage := 1
-	lastURL := ""
-	if cp != nil {
-		var s struct {
-			Page int `json:"page"`
-		}
-		if err := json.Unmarshal(cp.Cursor, &s); err == nil && s.Page > 0 {
-			startPage = s.Page
-		}
-		lastURL = cp.LastURL
+	it, _ := c.Crawl(ctx, src).(*iter)
+	if cp == nil || len(cp.Cursor) == 0 || it.err != nil {
+		return it
 	}
-	return c.crawlFrom(ctx, src, startPage, lastURL)
+	var cur cursor
+	if err := json.Unmarshal(cp.Cursor, &cur); err == nil && cur.Offset > 0 {
+		it.offset = cur.Offset
+		if cur.Total > 0 {
+			it.total = cur.Total
+		}
+	}
+	return it
 }
 
-func (c *Connector) crawlFrom(ctx context.Context, src domain.Source, startPage int, lastURL string) connectors.CrawlIterator {
-	base := strings.TrimSuffix(src.BaseURL, "/")
-	u := base + "/wday/cxs/jobs"
-
-	if startPage > 1 {
-		return &iter{src: src, page: startPage, consumed: true, lastURL: lastURL}
-	}
-
-	body, status, err := c.client.Get(ctx, u, nil)
-	if err != nil {
-		return &iter{src: src, page: startPage, raw: body, httpStatus: status, err: err, lastURL: u}
-	}
-	// Same dead-board guard as greenhouse: a non-200 must fail the crawl,
-	// not decode into zero postings. NOTE: this endpoint shape
-	// ({base}/wday/cxs/jobs via GET) has never returned data for a real
-	// tenant — Workday's CXS API is POST {host}/wday/cxs/{tenant}/{site}/jobs
-	// — but the only Workday source in prod (microsoft.wd5) 500s even on
-	// its human careers page, so there is no live board to rebuild and
-	// verify against. Revisit when a real Workday source is added.
-	if status != 200 {
-		return &iter{src: src, page: startPage, raw: body, httpStatus: status,
-			err: fmt.Errorf("workday board: status %d on %s", status, u), lastURL: u}
-	}
-
-	var payload struct {
-		JobPostings []struct {
-			BulletFields  []string `json:"bulletFields"`
-			Title         string   `json:"title"`
-			ExternalPath  string   `json:"externalPath"`
-			LocationsText string   `json:"locationsText"`
-			ID            string   `json:"id"`
-		} `json:"jobPostings"`
-	}
-	if jErr := json.Unmarshal(body, &payload); jErr != nil {
-		return &iter{src: src, page: startPage, raw: body, httpStatus: status, err: fmt.Errorf("decode workday payload: %w", jErr), lastURL: u}
-	}
-
-	out := make([]domain.ExternalOpportunity, 0, len(payload.JobPostings))
-	for _, j := range payload.JobPostings {
-		d := strings.Join(j.BulletFields, " ")
-		out = append(out, domain.ExternalOpportunity{
-			Kind:          "job",
-			ExternalID:    j.ID,
-			SourceURL:     src.BaseURL,
-			ApplyURL:      base + "/job/" + j.ExternalPath,
-			Title:         j.Title,
-			IssuingEntity: base,
-			LocationText:  j.LocationsText,
-			Description:   d,
-		})
-	}
-
-	return &iter{
-		src:        src,
-		page:       startPage,
-		jobs:       out,
-		raw:        body,
-		httpStatus: status,
-		lastURL:    u,
-	}
+type listResponse struct {
+	Total       int `json:"total"`
+	JobPostings []struct {
+		Title         string   `json:"title"`
+		ExternalPath  string   `json:"externalPath"`
+		LocationsText string   `json:"locationsText"`
+		BulletFields  []string `json:"bulletFields"`
+	} `json:"jobPostings"`
 }
 
-// iter is a single-page CrawlIterator that also implements
-// CheckpointableIterator. See greenhouse iter for the per-page
-// semantics — Workday tracks page state the same way.
+type descriptor struct {
+	Descriptor string `json:"descriptor"`
+}
+
+type detailResponse struct {
+	JobPostingInfo struct {
+		ID             string     `json:"id"`
+		Title          string     `json:"title"`
+		JobDescription string     `json:"jobDescription"`
+		Location       string     `json:"location"`
+		StartDate      string     `json:"startDate"`
+		EndDate        string     `json:"endDate"`
+		TimeType       string     `json:"timeType"`
+		JobReqID       string     `json:"jobReqId"`
+		RemoteType     string     `json:"remoteType"`
+		ExternalURL    string     `json:"externalUrl"`
+		Country        descriptor `json:"country"`
+		// JobRequisitionLocation carries the country when a posting
+		// lists no location of its own ("various locations").
+		JobRequisitionLocation struct {
+			Country descriptor `json:"country"`
+		} `json:"jobRequisitionLocation"`
+	} `json:"jobPostingInfo"`
+	HiringOrganization struct {
+		Name string `json:"name"`
+	} `json:"hiringOrganization"`
+}
+
 type iter struct {
-	src        domain.Source
-	page       int
+	client  *httpx.Client
+	limiter *httpx.HostLimiter
+	src     domain.Source
+	board   Board
+
+	offset int
+	total  int // -1 until the first page reports it
+	done   bool
+
 	jobs       []domain.ExternalOpportunity
 	raw        []byte
 	httpStatus int
 	err        error
-	consumed   bool
-	lastURL    string
 }
 
-func (it *iter) Next(_ context.Context) bool {
-	if it.err != nil || it.consumed {
+func (it *iter) get(ctx context.Context, u string, body []byte) ([]byte, int, error) {
+	if err := it.limiter.Wait(ctx, u, 0); err != nil {
+		return nil, 0, err
+	}
+	ctx = httpx.WithHostLimit(ctx, it.limiter, 0)
+	hdr := map[string]string{"Accept": "application/json"}
+	if body == nil {
+		return it.client.Get(ctx, u, hdr)
+	}
+	hdr["Content-Type"] = "application/json"
+	return it.client.Post(ctx, u, body, hdr)
+}
+
+// Next fetches one page of postings and each posting's detail.
+func (it *iter) Next(ctx context.Context) bool {
+	if it.err != nil || it.done {
 		return false
 	}
-	it.consumed = true
-	it.page++
+	if it.total >= 0 && it.offset >= it.total {
+		it.done = true
+		return false
+	}
+	req, _ := json.Marshal(map[string]any{
+		"appliedFacets": map[string]any{}, "limit": pageSize, "offset": it.offset, "searchText": "",
+	})
+	body, status, err := it.get(ctx, it.board.ListURL(), req)
+	it.raw, it.httpStatus = body, status
+	if err != nil {
+		it.err = fmt.Errorf("workday list %s: %w", it.board.ListURL(), err)
+		return false
+	}
+	if status != 200 {
+		it.err = fmt.Errorf("workday list %s: status %d", it.board.ListURL(), status)
+		return false
+	}
+	var page listResponse
+	if err := json.Unmarshal(body, &page); err != nil {
+		it.err = fmt.Errorf("decode workday list: %w", err)
+		return false
+	}
+	// Workday reports the total on the first page only (later pages say 0).
+	if it.total < 0 || (it.offset == 0 && page.Total > 0) {
+		it.total = page.Total
+	}
+	if len(page.JobPostings) == 0 {
+		it.done = true
+		return false
+	}
+
+	it.jobs = it.jobs[:0]
+	for _, p := range page.JobPostings {
+		opp, derr := it.detail(ctx, p.ExternalPath, p.Title, p.LocationsText)
+		if derr != nil {
+			if ctx.Err() != nil {
+				it.err = ctx.Err()
+				return false
+			}
+			util.Log(ctx).WithError(derr).WithField("path", p.ExternalPath).Warn("workday: posting skipped")
+			continue
+		}
+		it.jobs = append(it.jobs, opp)
+	}
+	it.offset += len(page.JobPostings)
 	return true
+}
+
+var orgCodePrefix = regexp.MustCompile(`^\d+\s+`)
+
+func (it *iter) detail(ctx context.Context, path, listTitle, listLocation string) (domain.ExternalOpportunity, error) {
+	if path == "" {
+		return domain.ExternalOpportunity{}, errors.New("posting without externalPath")
+	}
+	body, status, err := it.get(ctx, it.board.DetailURL(path), nil)
+	if err != nil {
+		return domain.ExternalOpportunity{}, err
+	}
+	if status != 200 {
+		return domain.ExternalOpportunity{}, fmt.Errorf("detail status %d", status)
+	}
+	var d detailResponse
+	if err := json.Unmarshal(body, &d); err != nil {
+		return domain.ExternalOpportunity{}, fmt.Errorf("decode detail: %w", err)
+	}
+	info := d.JobPostingInfo
+	title := firstNonEmpty(info.Title, listTitle)
+	city := firstNonEmpty(info.Location, listLocation)
+	countryName := firstNonEmpty(info.Country.Descriptor, info.JobRequisitionLocation.Country.Descriptor)
+	country := locale.InferCountry(countryName)
+	if country == "" {
+		country = locale.InferCountry(city)
+	}
+	employer := strings.TrimSpace(orgCodePrefix.ReplaceAllString(d.HiringOrganization.Name, ""))
+	if employer == "" {
+		employer = firstNonEmpty(it.src.Name, it.board.Tenant)
+	}
+	apply := firstNonEmpty(info.ExternalURL, it.board.PageURL(path))
+
+	opp := domain.ExternalOpportunity{
+		Kind:          "job",
+		SourceID:      it.src.ID,
+		ExternalID:    firstNonEmpty(info.JobReqID, info.ID, path),
+		SourceURL:     it.board.PageURL(path),
+		Title:         title,
+		Description:   info.JobDescription,
+		IssuingEntity: employer,
+		ApplyURL:      apply,
+		LocationText:  joinNonEmpty(city, countryName),
+		Remote:        strings.EqualFold(info.RemoteType, "remote"),
+		PostedAt:      parseDay(info.StartDate),
+		Deadline:      parseDay(info.EndDate),
+		Source:        domain.SourceWorkday,
+		Attributes:    map[string]any{"ats_platform": "workday"},
+	}
+	if country != "" || city != "" {
+		opp.AnchorLocation = &domain.Location{Country: country, City: city}
+	}
+	if info.TimeType != "" {
+		opp.Attributes["employment_type"] = info.TimeType
+	}
+	return opp, nil
+}
+
+func parseDay(s string) *time.Time {
+	t, err := time.Parse("2006-01-02", strings.TrimSpace(s))
+	if err != nil {
+		return nil
+	}
+	return &t
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func joinNonEmpty(parts ...string) string {
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" && !containsFold(out, p) {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func containsFold(xs []string, s string) bool {
+	for _, x := range xs {
+		if strings.EqualFold(x, s) {
+			return true
+		}
+	}
+	return false
 }
 
 func (it *iter) Items() []domain.ExternalOpportunity { return it.jobs }
 func (it *iter) RawPayload() []byte                  { return it.raw }
 func (it *iter) HTTPStatus() int                     { return it.httpStatus }
 func (it *iter) Err() error                          { return it.err }
-func (it *iter) Cursor() json.RawMessage             { return nil }
 func (it *iter) Content() *content.Extracted         { return nil }
 
-// Checkpoint serializes the iter's page index + last-fetched URL for
-// the crawl handler to persist. Implements connectors.CheckpointableIterator.
+// Cursor is the offset the next page starts at.
+func (it *iter) Cursor() json.RawMessage {
+	b, err := json.Marshal(cursor{Offset: it.offset, Total: max(it.total, 0)})
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// Checkpoint is the resume state the crawl handler persists after each page.
 func (it *iter) Checkpoint() *connectors.CheckpointState {
-	cursor, _ := json.Marshal(struct {
-		Page int `json:"page"`
-	}{Page: it.page})
 	return &connectors.CheckpointState{
-		Cursor:  cursor,
-		PageIdx: it.page,
-		LastURL: it.lastURL,
+		Cursor: it.Cursor(), PageIdx: it.offset / pageSize, LastURL: it.board.ListURL(),
 	}
 }
+
+var (
+	_ connectors.ResumableConnector     = (*Connector)(nil)
+	_ connectors.CheckpointableIterator = (*iter)(nil)
+	_ connectors.ExhaustibleIterator    = (*iter)(nil)
+)
+
+// Exhausted reports that the page just returned was the last one.
+func (it *iter) Exhausted() bool { return it.total >= 0 && it.offset >= it.total }

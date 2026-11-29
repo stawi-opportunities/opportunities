@@ -32,9 +32,9 @@ func BuildRegistry(ctx context.Context, client *httpx.Client, loader *definition
 	reg := connectors.NewRegistry()
 
 	// Engines — behaviour is parameterized by source.base_url + recipe/config.
-	reg.Register(workday.New(client))
+	reg.Register(workday.New(client, workday.WithHostLimiter(limiter)))
 	reg.Register(smartrecruiters.New(client, smartrecruiters.WithHostLimiter(limiter)))
-	reg.Register(sitemapcrawler.New(client))
+	reg.Register(sitemapcrawler.New(client, sitemapcrawler.WithHostLimiter(limiter)))
 
 	// Schema.org JobPosting JSON-LD on listing/detail pages.
 	reg.Register(structured.NewHTMLJSONLD(client, domain.SourceSchemaOrg))

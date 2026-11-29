@@ -16,6 +16,9 @@ type CrawlerConfig struct {
 
 	UserAgent      string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://stawicv.com)"`
 	HTTPTimeoutSec int    `env:"HTTP_TIMEOUT_SEC" envDefault:"20"`
+	// RespectRobots makes every outbound crawl fetch obey the host's
+	// robots.txt for UserAgent. Off only for tests against local fixtures.
+	RespectRobots bool `env:"CRAWL_RESPECT_ROBOTS" envDefault:"true"`
 
 	// InferenceTimeoutSec bounds a single LLM call (extraction / recipe
 	// synthesis). It must be far larger than HTTPTimeoutSec: page fetches want

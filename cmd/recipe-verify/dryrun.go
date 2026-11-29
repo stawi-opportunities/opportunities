@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stawi-opportunities/opportunities/apps/crawler/service"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
@@ -232,4 +235,62 @@ func writeJSONL(path string, rows []sampleRow) error {
 		}
 	}
 	return f.Close()
+}
+
+// runEngine dry-crawls a source with one of the crawler's connector engines
+// (as production builds them: robots enforced on every fetch, paced per
+// host, identifying honestly) and reports like the recipe dry crawl. It
+// returns the process exit code.
+func runEngine(ctx context.Context, src *domain.Source, reg *opportunity.Registry, ua string, d dryCrawl) int {
+	client := httpx.NewClient(30*time.Second, ua).RespectRobots()
+	limiter := httpx.NewHostLimiter(time.Second)
+	conn, ok := service.BuildRegistry(ctx, client, nil, limiter).Get(src.Type)
+	if !ok {
+		fmt.Printf("FAIL: no connector for engine %q\n", src.Type)
+		return 2
+	}
+	ctx = httpx.WithPlain(ctx)
+	fmt.Printf("── dry crawl: %s engine, %d pages (robots enforced per fetch) ──\n", src.Type, d.pages)
+	it := conn.Crawl(ctx, *src)
+	var (
+		rows     []sampleRow
+		found    int
+		rejected = map[string]int{}
+	)
+	for page := 0; page < d.pages && it.Next(ctx); page++ {
+		for _, opp := range it.Items() {
+			found++
+			res := crawlaccept.Accept(crawlaccept.Input{Opp: opp, Source: src, Kinds: reg})
+			if res.Rejected != nil {
+				rejected[res.Rejected.Reason+" "+strings.Join(res.Rejected.Missing, ",")]++
+				continue
+			}
+			if res.Accepted != nil {
+				rows = append(rows, toSample(res.Accepted))
+			}
+		}
+	}
+	if err := it.Err(); err != nil {
+		fmt.Printf("iterator error: %v (status=%d)\n", err, it.HTTPStatus())
+	}
+	fmt.Printf("found=%d accepted=%d rejected=%d exhausted=%v\n", found, len(rows), found-len(rows), connectors.Exhausted(it))
+	for reason, n := range rejected {
+		fmt.Printf("     rejected %-40s %d\n", reason, n)
+	}
+	printCompleteness(rows)
+	for i, r := range rows {
+		if i >= d.print {
+			break
+		}
+		fmt.Printf("     • %s | %s | %s | %s | deadline=%s | %s\n",
+			trunc(r.Title, 60), trunc(r.IssuingEntity, 35), r.Country, trunc(r.Location, 30), r.Deadline, trunc(r.ApplyURL, 80))
+	}
+	if d.out != "" {
+		fatal(writeJSONL(d.out, rows), "write sample")
+		fmt.Printf("wrote %d listings to %s\n", len(rows), d.out)
+	}
+	if len(rows) == 0 {
+		return 1
+	}
+	return 0
 }

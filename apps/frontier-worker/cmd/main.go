@@ -128,6 +128,11 @@ func main() {
 		}
 	}
 	httpClient := httpx.NewClientFromDoer(doer, cfg.UserAgent)
+	if cfg.RespectRobots {
+		// Every fetch checks the host's robots.txt (cached per host) for
+		// the crawler's User-Agent; a disallowed URL is never requested.
+		httpClient.RespectRobots()
+	}
 
 	// Geocoder + normalizer.
 	geocoder := geocode.New()

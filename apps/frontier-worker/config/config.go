@@ -18,7 +18,10 @@ type Config struct {
 	OpportunityKindsDir string `env:"OPPORTUNITY_KINDS_DIR" envDefault:"/etc/opportunity-kinds"`
 
 	// UserAgent for outbound HTTP. Mirrors crawler.
-	UserAgent string `env:"USER_AGENT" envDefault:"StawiBot/1.0 (+https://stawi.org)"`
+	UserAgent string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://stawicv.com)"`
+	// RespectRobots makes every outbound crawl fetch obey the host's
+	// robots.txt for UserAgent. Off only for tests against local fixtures.
+	RespectRobots bool `env:"CRAWL_RESPECT_ROBOTS" envDefault:"true"`
 
 	// HTTPTimeoutSec bounds the per-URL fetch. Default 20s.
 	HTTPTimeoutSec int `env:"HTTP_TIMEOUT_SEC" envDefault:"20"`

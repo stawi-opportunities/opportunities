@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/workday"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
@@ -169,5 +170,16 @@ func TestRetirementsNameSeededRowsWithReplacements(t *testing.T) {
 			}
 			require.Truef(t, replaced, "%s: %s has no replacement seed", r.ID, s.BaseURL)
 		}
+	}
+}
+
+// Workday seeds name one career site each, in a form the connector reads.
+func TestWorkdaySeedsNameACareerSite(t *testing.T) {
+	for _, s := range loadRepoSeeds(t) {
+		if s.SourceType != domain.SourceWorkday {
+			continue
+		}
+		_, err := workday.ParseBoard(s.BaseURL)
+		require.NoErrorf(t, err, "%s entry %d", s.file, s.index)
 	}
 }

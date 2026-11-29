@@ -15,6 +15,8 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // stubHTTP returns a fixed response for every request.
@@ -296,7 +298,7 @@ Allow: /private/public
 User-agent: badbot
 Disallow: /
 `
-	allowed := parseRobots(body, "stawi-bot/1.0").allowed
+	allowed := robots.Parse(body, "stawi-bot/1.0").Allowed
 	if !allowed("/jobs") {
 		t.Errorf("expected /jobs allowed under * group")
 	}
@@ -307,7 +309,7 @@ Disallow: /
 		t.Errorf("/private/public/x should be allowed (longer match)")
 	}
 
-	bad := parseRobots(body, "badbot").allowed
+	bad := robots.Parse(body, "badbot").Allowed
 	if bad("/anything") {
 		t.Errorf("badbot should be disallowed everywhere")
 	}

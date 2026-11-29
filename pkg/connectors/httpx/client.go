@@ -3,6 +3,7 @@
 package httpx
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 const (
@@ -50,8 +53,60 @@ type Client struct {
 	// content-encoding negotiation). On by default — most public job
 	// boards 403 the default Go signature but serve a browser-shaped
 	// request fine. Disable with PlainMode for endpoints that want us to
-	// identify honestly (e.g. our own internal services).
+	// identify honestly (e.g. our own internal services). WithPlain on a
+	// request context turns it off for that request.
 	browser bool
+	// robots, when set, refuses URLs the host's robots.txt disallows for
+	// userAgent (RespectRobots).
+	robots *robots.Cache
+}
+
+type plainKey struct{}
+
+// WithPlain marks ctx so requests made with it identify honestly: only the
+// crawler's User-Agent, no browser header bundle. The crawler uses it for
+// API, sitemap and ATS sources, which serve machine clients and have no
+// reason to see a browser.
+func WithPlain(ctx context.Context) context.Context {
+	return context.WithValue(ctx, plainKey{}, true)
+}
+
+// IsPlain reports whether ctx was marked with WithPlain.
+func IsPlain(ctx context.Context) bool {
+	v, _ := ctx.Value(plainKey{}).(bool)
+	return v
+}
+
+// RespectRobots makes every request check the host's robots.txt for the
+// client's User-Agent first (fetched once per host and cached, see
+// robots.Cache). A disallowed URL fails with robots.ErrDisallowed and is
+// never requested. Returns the receiver for chaining.
+func (c *Client) RespectRobots(opts ...robots.Option) *Client {
+	c.robots = robots.NewCache(c.fetchRobots, c.userAgent, opts...)
+	return c
+}
+
+// fetchRobots reads a robots.txt once, identifying honestly, without the
+// robots gate or retries (the cache decides what a failure means).
+func (c *Client) fetchRobots(ctx context.Context, robotsURL string) ([]byte, int, error) {
+	body, status, _, err := c.doRequest(WithPlain(ctx), http.MethodGet, robotsURL, nil, nil)
+	return body, status, err
+}
+
+// checkRobots returns robots.ErrDisallowed (wrapped) for a URL the host
+// forbids; nil when robots are not enforced or the URL is allowed.
+func (c *Client) checkRobots(ctx context.Context, url string) error {
+	if c.robots == nil {
+		return nil
+	}
+	ok, err := c.robots.Allowed(ctx, url)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%s: %w", url, robots.ErrDisallowed)
+	}
+	return nil
 }
 
 // NewClient creates a Client with the given request timeout and User-Agent
@@ -88,7 +143,7 @@ func (c *Client) PlainMode() *Client {
 // caller's per-request headers, which always win — so a connector
 // asking for Accept: application/json still gets it.
 func (c *Client) applyHeaders(req *http.Request, headers map[string]string) {
-	if c.browser {
+	if c.browser && !IsPlain(req.Context()) {
 		for k, v := range browserHeaders(c.userAgent) {
 			req.Header.Set(k, v)
 		}
@@ -105,6 +160,20 @@ func (c *Client) applyHeaders(req *http.Request, headers map[string]string) {
 // backoff with jitter between attempts. The raw response body, HTTP status
 // code, and any error are returned.
 func (c *Client) Get(ctx context.Context, url string, headers map[string]string) ([]byte, int, error) {
+	return c.send(ctx, http.MethodGet, url, nil, headers)
+}
+
+// Post performs a POST of body to url with the same retries, pacing and
+// robots gate as Get. For read-only query endpoints (an ATS job search),
+// where a repeated request is harmless.
+func (c *Client) Post(ctx context.Context, url string, body []byte, headers map[string]string) ([]byte, int, error) {
+	return c.send(ctx, http.MethodPost, url, body, headers)
+}
+
+func (c *Client) send(ctx context.Context, method, url string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+	if err := c.checkRobots(ctx, url); err != nil {
+		return nil, 0, err
+	}
 	// Bound the whole retry sequence. If the caller already set a
 	// deadline we respect it; otherwise impose overallBudget so the
 	// 5-attempt loop can't run unboundedly (~220s worst case).
@@ -141,7 +210,11 @@ func (c *Client) Get(ctx context.Context, url string, headers map[string]string)
 			}
 		}
 
-		body, status, ra, err := c.doGet(ctx, url, headers)
+		body, status, hdr, err := c.doRequest(ctx, method, url, reqBody, headers)
+		var ra time.Duration
+		if hdr != nil {
+			ra = parseRetryAfter(hdr.Get("Retry-After"), time.Now())
+		}
 		if err != nil {
 			// Network-level error — retry.
 			lastErr = err
@@ -189,18 +262,13 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 	return 0
 }
 
-// doGet performs a single HTTP GET without any retry logic. retryAfter is
-// the response's Retry-After (0 when absent).
-func (c *Client) doGet(ctx context.Context, url string, headers map[string]string) (body []byte, status int, retryAfter time.Duration, err error) {
-	body, status, hdr, err := c.doGetHeader(ctx, url, headers)
-	if hdr != nil {
-		retryAfter = parseRetryAfter(hdr.Get("Retry-After"), time.Now())
+// doRequest performs one request without retries or the robots gate.
+func (c *Client) doRequest(ctx context.Context, method, url string, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
+	var rd io.Reader
+	if reqBody != nil {
+		rd = bytes.NewReader(reqBody)
 	}
-	return body, status, retryAfter, err
-}
-
-func (c *Client) doGetHeader(ctx context.Context, url string, headers map[string]string) ([]byte, int, http.Header, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, method, url, rd)
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("build request: %w", err)
 	}

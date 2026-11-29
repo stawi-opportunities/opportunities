@@ -63,15 +63,28 @@ func main() {
 	sampleOut := flag.String("sample-out", "", "write accepted listings of the dry crawl as JSON lines")
 	printN := flag.Int("print", 10, "accepted listings of the dry crawl to print")
 	timeout := flag.Duration("timeout", 3*time.Minute, "overall deadline for the run")
+	engine := flag.String("engine", "", "dry-crawl with a connector engine instead of a recipe (workday, sitemap, smartrecruiters_api, schema_org)")
 	flag.Parse()
 
-	if *recipePath == "" || *baseURL == "" {
-		fmt.Fprintln(os.Stderr, "usage: recipe-verify -recipe recipe.json -base-url https://…")
+	if (*recipePath == "" && *engine == "") || *baseURL == "" {
+		fmt.Fprintln(os.Stderr, "usage: recipe-verify -recipe recipe.json -base-url https://… | -engine workday -base-url https://…")
 		os.Exit(2)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+
+	if *engine != "" {
+		reg, err := opportunity.LoadFromDir(*kindsDir)
+		fatal(err, "load kind registry")
+		src := domain.Source{
+			Type: domain.SourceType(*engine), BaseURL: *baseURL,
+			Country: strings.ToUpper(strings.TrimSpace(*country)),
+			Kinds:   strings.Split(*kinds, ","), Status: domain.SourceActive,
+		}
+		src.ID = "recipe-verify"
+		os.Exit(runEngine(ctx, &src, reg, *userAgent, dryCrawl{pages: max(*pages, 1), out: *sampleOut, print: *printN}))
+	}
 
 	raw, err := readInput(*recipePath)
 	fatal(err, "read recipe")

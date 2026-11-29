@@ -1,0 +1,160 @@
+package robots
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ErrDisallowed is returned for a URL the site's robots.txt forbids.
+var ErrDisallowed = errors.New("robots.txt disallows this URL")
+
+// Fetcher GETs a robots.txt URL. It must not itself consult the cache.
+type Fetcher func(ctx context.Context, robotsURL string) (body []byte, status int, err error)
+
+const (
+	// DefaultTTL is how long a fetched robots.txt is trusted (RFC 9309
+	// section 2.4 recommends not caching for more than 24 hours).
+	DefaultTTL = 24 * time.Hour
+	// DefaultUnreachableTTL is how long an unreachable robots.txt (5xx,
+	// network error) keeps a host disallowed before it is fetched again.
+	DefaultUnreachableTTL = 10 * time.Minute
+)
+
+// Cache answers Allowed for any URL from the robots.txt of its host,
+// fetched once per host and kept for the TTL. Concurrent callers for one
+// host share a single fetch. It is safe for concurrent use.
+type Cache struct {
+	fetch          Fetcher
+	userAgent      string
+	ttl            time.Duration
+	unreachableTTL time.Duration
+	now            func() time.Time
+
+	mu    sync.Mutex
+	hosts map[string]*entry
+}
+
+type entry struct {
+	ready   chan struct{}
+	rules   Rules
+	expires time.Time
+}
+
+// Option configures a Cache.
+type Option func(*Cache)
+
+// WithTTL sets how long a fetched robots.txt is trusted.
+func WithTTL(d time.Duration) Option { return func(c *Cache) { c.ttl = d } }
+
+// WithUnreachableTTL sets how long an unreachable robots.txt blocks a host.
+func WithUnreachableTTL(d time.Duration) Option { return func(c *Cache) { c.unreachableTTL = d } }
+
+// WithClock overrides the clock (tests).
+func WithClock(now func() time.Time) Option { return func(c *Cache) { c.now = now } }
+
+// NewCache returns a cache that fetches robots.txt with fetch and applies
+// the rules for userAgent.
+func NewCache(fetch Fetcher, userAgent string, opts ...Option) *Cache {
+	c := &Cache{
+		fetch: fetch, userAgent: userAgent,
+		ttl: DefaultTTL, unreachableTTL: DefaultUnreachableTTL,
+		now: time.Now, hosts: map[string]*entry{},
+	}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
+}
+
+// IsRobotsURL reports whether rawURL is a site's /robots.txt.
+func IsRobotsURL(u *url.URL) bool { return u.Path == "/robots.txt" }
+
+// Allowed reports whether the crawler may fetch rawURL. It returns an
+// error only when the URL cannot be parsed or ctx ends while the host's
+// robots.txt is being read; robots.txt itself is always allowed.
+func (c *Cache) Allowed(ctx context.Context, rawURL string) (bool, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return false, fmt.Errorf("robots: invalid url %q", rawURL)
+	}
+	if IsRobotsURL(u) {
+		return true, nil
+	}
+	rules, err := c.rulesFor(ctx, strings.ToLower(u.Scheme), strings.ToLower(u.Host))
+	if err != nil {
+		return false, err
+	}
+	return rules.Allowed(PathOf(u)), nil
+}
+
+func (c *Cache) rulesFor(ctx context.Context, scheme, host string) (Rules, error) {
+	key := scheme + "://" + host
+	for {
+		c.mu.Lock()
+		e, ok := c.hosts[key]
+		if ok {
+			select {
+			case <-e.ready:
+				if c.now().Before(e.expires) {
+					c.mu.Unlock()
+					return e.rules, nil
+				}
+				// Expired: fall through and refetch.
+			default:
+				c.mu.Unlock()
+				select {
+				case <-e.ready:
+					continue
+				case <-ctx.Done():
+					return Rules{}, fmt.Errorf("robots: wait for %s: %w", key, ctx.Err())
+				}
+			}
+		}
+		e = &entry{ready: make(chan struct{})}
+		c.hosts[key] = e
+		c.mu.Unlock()
+
+		rules, ttl, ferr := c.load(ctx, key+"/robots.txt")
+		c.mu.Lock()
+		if ferr != nil {
+			// The caller's context ended: nothing was learnt about the
+			// host, so do not cache a verdict.
+			delete(c.hosts, key)
+			close(e.ready)
+			c.mu.Unlock()
+			return Rules{}, ferr
+		}
+		e.rules, e.expires = rules, c.now().Add(ttl)
+		close(e.ready)
+		c.mu.Unlock()
+		return rules, nil
+	}
+}
+
+// load fetches and parses one robots.txt. 2xx is parsed; any other 4xx
+// means no restrictions (RFC 9309 section 2.3.1.3); 5xx, 429 and network
+// errors mean the site is unreachable and everything is disallowed for a
+// short while (section 2.3.1.4).
+func (c *Cache) load(ctx context.Context, robotsURL string) (Rules, time.Duration, error) {
+	body, status, err := c.fetch(ctx, robotsURL)
+	if ctx.Err() != nil {
+		return Rules{}, 0, fmt.Errorf("robots: fetch %s: %w", robotsURL, ctx.Err())
+	}
+	switch {
+	case err != nil || status >= 500 || status == 0 || status == http.StatusTooManyRequests:
+		return DisallowAll(), c.unreachableTTL, nil
+	case status >= 200 && status < 300:
+		return Parse(string(body), c.userAgent), c.ttl, nil
+	case status >= 400:
+		return AllowAll(), c.ttl, nil
+	default:
+		// 1xx/3xx left unresolved by the client: treat as unreachable.
+		return DisallowAll(), c.unreachableTTL, nil
+	}
+}
