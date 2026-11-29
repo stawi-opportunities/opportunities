@@ -162,6 +162,9 @@ func (s *MigrateSuite) TestRun_UpgradeAllowsSeveralHardKeysPerCanonical() {
 	s.Require().NoError(db.Exec(`CREATE TABLE opportunity_identities (hard_key text PRIMARY KEY,
 		canonical_id varchar(20) NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`).Error)
 	s.Require().NoError(db.Exec(`CREATE UNIQUE INDEX idx_opportunity_identities_canonical_id ON opportunity_identities (canonical_id)`).Error)
+	s.Require().NoError(db.Exec(`CREATE TABLE opportunities (canonical_id varchar(20) PRIMARY KEY,
+		attributes jsonb NOT NULL DEFAULT '{}')`).Error)
+	s.Require().NoError(db.Exec(`CREATE INDEX opportunities_peel_backlog_idx ON opportunities ((attributes->>'how_to_apply_peel'))`).Error)
 
 	s.Require().NoError(migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
 	// Re-running the setup Job finds the index gone and changes nothing.
@@ -171,4 +174,8 @@ func (s *MigrateSuite) TestRun_UpgradeAllowsSeveralHardKeysPerCanonical() {
 	var idx []string
 	s.Require().NoError(db.Raw(`SELECT indexname FROM pg_indexes WHERE tablename = 'opportunity_identities' ORDER BY 1`).Scan(&idx).Error)
 	s.Equal([]string{"opportunity_identities_canonical_idx", "opportunity_identities_pkey"}, idx)
+
+	var peelIdx []string
+	s.Require().NoError(db.Raw(`SELECT indexname FROM pg_indexes WHERE tablename = 'opportunities' AND indexname LIKE 'opportunities_peel_backlog%' ORDER BY 1`).Scan(&peelIdx).Error)
+	s.Equal([]string{"opportunities_peel_backlog_v2_idx"}, peelIdx, "the superseded backlog index is dropped")
 }

@@ -93,6 +93,10 @@ var legacyIndexes = []struct {
 	// postings to one canonical; the model declares a plain index under
 	// another name.
 	{&jobqueue.OpportunityIdentityRecord{}, "idx_opportunity_identities_canonical_id"},
+	// The peel backlog index was renamed (opportunities_peel_backlog_v2_idx)
+	// when its predicate gained the peel-version re-queue; gorm never alters
+	// or drops the old one, which would otherwise be maintained for nothing.
+	{&jobqueue.OpportunityRecord{}, "opportunities_peel_backlog_idx"},
 }
 
 func dropLegacyIndexes(db *gorm.DB) error {
