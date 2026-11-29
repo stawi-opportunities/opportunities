@@ -1497,11 +1497,20 @@ func setupNotificationClient(
 	ctx context.Context,
 	cfg *candidatesconfig.CandidatesConfig,
 ) (notificationv1connect.NotificationServiceClient, error) {
-	return connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
 		Endpoint:              cfg.NotificationServiceURI,
 		WorkloadAPITargetPath: cfg.NotificationServiceWorkloadAPITargetPath,
 		ServiceID:             servicecatalog.ServiceNotification,
 	}, notificationv1connect.NewNotificationServiceClient)
+	if err != nil {
+		return nil, err
+	}
+	sender := notify.SenderPartition{TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID}
+	if sender.Validate() != nil {
+		util.Log(ctx).Warn("notify: NOTIFICATION_SENDER_TENANT_ID/PARTITION_ID unset — mail is sent under this service account's partition, not the Stawi CV product partition")
+		return cli, nil
+	}
+	return notify.FromPartition(cli, sender)
 }
 
 // ensureNotificationTemplates saves the opportunities product templates in

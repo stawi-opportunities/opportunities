@@ -56,6 +56,7 @@ Production SPA: `VITE_OIDC_*` + `@stawi/auth-runtime` Bearer via `runtime.fetch`
 |-----|---------|
 | `NOTIFICATION_SERVICE_URI` | Interview email/ICS delivery |
 | `MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED` | Notify template name |
+| `NOTIFICATION_SENDER_TENANT_ID` / `NOTIFICATION_SENDER_PARTITION_ID` | **Required with `NOTIFICATION_SERVICE_URI`.** The Stawi CV product partition candidate mail is sent under; its `support_contacts.email` (hello@stawicv.com) is the From address |
 | `PUBLIC_SITE_URL` | Deep links in invites |
 | `ATS_MATCHING_DATABASE_URL` | Optional `candidate_profiles` read DB |
 | `ATS_PRODUCT_DATABASE_URL` | Optional dual-write to product opportunities |

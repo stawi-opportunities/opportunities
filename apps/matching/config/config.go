@@ -206,6 +206,13 @@ type CandidatesConfig struct {
 	// NotificationServiceWorkloadAPITargetPath is the SPIFFE workload API
 	// target for service-notification (profile/fintech use the same pattern).
 	NotificationServiceWorkloadAPITargetPath string `env:"NOTIFICATION_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:"/ns/notifications/sa/service-notification"`
+	// NotificationSenderTenantID / NotificationSenderPartitionID name the
+	// Stawi CV product partition that candidate mail is sent under and its
+	// templates are kept in: its support_contacts.email (hello@stawicv.com)
+	// is the From address. Unset sends under this service account's own
+	// partition (the platform's sender).
+	NotificationSenderTenantID    string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
+	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
 	// Message templates registered in service-notification (profile-style
 	// MESSAGE_TEMPLATE_* config; override without code changes).
 	MessageTemplateMatchesReady     string `env:"MESSAGE_TEMPLATE_MATCHES_READY" envDefault:"template.opportunities.matches.ready"`

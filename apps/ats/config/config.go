@@ -20,6 +20,13 @@ type Config struct {
 	NotificationServiceURI string `env:"NOTIFICATION_SERVICE_URI" envDefault:""`
 	// NotificationServiceWorkloadAPITargetPath optional SPIFFE path.
 	NotificationServiceWorkloadAPITargetPath string `env:"NOTIFICATION_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:"/ns/notifications/sa/service-notification"`
+	// NotificationSenderTenantID / NotificationSenderPartitionID name the
+	// Stawi CV product partition (not the employer's) that candidate mail is
+	// sent under: service-notification takes the From address from that
+	// partition's support_contacts.email (hello@stawicv.com) and looks the
+	// templates up there. Required with NOTIFICATION_SERVICE_URI.
+	NotificationSenderTenantID    string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
+	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
 	// MessageTemplateInterviewScheduled is the notification template name.
 	MessageTemplateInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
 

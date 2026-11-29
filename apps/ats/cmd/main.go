@@ -27,6 +27,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 )
 
@@ -135,7 +136,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 
 	notifyClient, err := setupNotificationClient(ctx, cfg)
 	if err != nil {
-		log.WithError(err).Warn("ats: notification client unavailable; outbox will retry")
+		return nil, fmt.Errorf("ats: notification client: %w", err)
 	}
 
 	if cfg.CalendarServiceURI == "" {
@@ -264,11 +265,22 @@ func setupNotificationClient(
 	if cfg.NotificationServiceURI == "" {
 		return nil, nil
 	}
-	return connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+	sender := notify.SenderPartition{TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID}
+	if err := sender.Validate(); err != nil {
+		// Without it mail goes out under the ATS service account's own
+		// partition, From the platform address instead of hello@stawicv.com.
+		return nil, fmt.Errorf("NOTIFICATION_SENDER_TENANT_ID and NOTIFICATION_SENDER_PARTITION_ID "+
+			"(the Stawi CV product partition) are required with NOTIFICATION_SERVICE_URI: %w", err)
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
 		Endpoint:              cfg.NotificationServiceURI,
 		WorkloadAPITargetPath: cfg.NotificationServiceWorkloadAPITargetPath,
 		ServiceID:             servicecatalog.ServiceNotification,
 	}, notificationv1connect.NewNotificationServiceClient)
+	if err != nil {
+		return nil, err
+	}
+	return notify.FromPartition(cli, sender)
 }
 
 func openOptionalSQL(ctx context.Context, dsn string) (*sql.DB, error) {
