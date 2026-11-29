@@ -230,9 +230,10 @@ type CandidatesConfig struct {
 	// BillingReconcileBatch bounds how many pending checkouts one
 	// POST /_admin/billing/reconcile sweep examines.
 	BillingReconcileBatch int `env:"BILLING_RECONCILE_BATCH" envDefault:"200"`
-	// PublicSiteURL is the candidate SPA origin used as return_url after
-	// hosted checkout (…/dashboard/?billing=success).
-	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://opportunities.stawi.org"`
+	// PublicSiteURL is the public site origin, the one place this service
+	// takes it from: checkout return and cancel URLs
+	// (…/dashboard/?billing=success), e-mail links and the pricing link.
+	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://stawicv.com"`
 	// CheckoutServiceURI is the base for checkout's internal session API
 	// (cluster DNS, e.g. http://service-payment-checkout.finance.svc:80).
 	// When set, CreateCheckout opens pay.stawi.org embedded card checkout

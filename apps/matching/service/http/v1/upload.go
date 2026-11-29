@@ -248,8 +248,11 @@ func processCVUpload(ctx context.Context, deps UploadDeps, in cvUploadInput) (*c
 
 	// 1. Plain text — required.
 	text, err := extractText(deps.Text, in.Filename, in.Body)
+	if errors.Is(err, extraction.ErrCVDocumentTooLarge) {
+		return nil, &processErr{Code: "document_too_large", Message: "cv document exceeds size limits", Err: err}
+	}
 	if err != nil {
-		return nil, &processErr{Code: "text_extraction_failed", Message: err.Error(), Err: err}
+		return nil, &processErr{Code: "text_extraction_failed", Message: "could not read text from the cv file", Err: err}
 	}
 	if strings.TrimSpace(text) == "" {
 		return nil, &processErr{Code: "empty_cv", Message: "extracted cv text is empty"}
@@ -571,6 +574,8 @@ func writeUploadProcessError(w http.ResponseWriter, err error) {
 	switch pe.Code {
 	case "text_extraction_failed":
 		http.Error(w, fmt.Sprintf(`{"error":"text extraction: %s"}`, pe.Message), http.StatusUnprocessableEntity)
+	case "document_too_large":
+		http.Error(w, `{"error":"cv document exceeds size limits","code":"document_too_large"}`, http.StatusRequestEntityTooLarge)
 	case "empty_cv":
 		http.Error(w, `{"error":"extracted text is empty"}`, http.StatusUnprocessableEntity)
 	case "structure_unavailable", "structure_failed":

@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -140,7 +141,7 @@ func TestPaymentGateway_CardRequiresHostedCheckout(t *testing.T) {
 	// OAuth-only Flutterwave cannot multipay without FLWSECK / encrypted card.
 	fp := &fakePayment{}
 	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL: "https://opportunities.stawi.org",
+		PublicSiteURL: "https://stawicv.com",
 	})
 	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
 		CandidateID: "cand_1", Plan: proPlan(t), Email: "a@b.co",
@@ -169,7 +170,7 @@ func TestPaymentGateway_LegacyPromptWhenPreferCardDisabled(t *testing.T) {
 		statusSequence: []*commonv1.StatusResponse{queued, ready},
 	}
 	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL:        "https://opportunities.stawi.org",
+		PublicSiteURL:        "https://stawicv.com",
 		PreferCard:           preferCardFalse(),
 		RedirectPollAttempts: 5,
 		RedirectPollInterval: time.Millisecond,
@@ -200,7 +201,7 @@ func TestPaymentGateway_NoPayURLBecomesFailed(t *testing.T) {
 		}.Build(),
 	}
 	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL:        "https://opportunities.stawi.org",
+		PublicSiteURL:        "https://stawicv.com",
 		PreferCard:           preferCardFalse(),
 		RedirectPollAttempts: 3,
 		RedirectPollInterval: time.Millisecond,
@@ -218,7 +219,7 @@ func TestPaymentGateway_DoesNotTreatSuccessURLAsPayURL(t *testing.T) {
 	t.Parallel()
 	// Provider echoes our success_url under redirect_url — must not navigate there.
 	successFields, err := structFields(map[string]string{
-		"redirect_url": "https://opportunities.stawi.org/dashboard/?billing=success&prompt_id=chk_echo",
+		"redirect_url": "https://stawicv.com/dashboard/?billing=success&prompt_id=chk_echo",
 	})
 	require.NoError(t, err)
 	fp := &fakePayment{
@@ -230,7 +231,7 @@ func TestPaymentGateway_DoesNotTreatSuccessURLAsPayURL(t *testing.T) {
 		}.Build(),
 	}
 	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL:        "https://opportunities.stawi.org",
+		PublicSiteURL:        "https://stawicv.com",
 		PreferCard:           preferCardFalse(),
 		RedirectPollAttempts: 2,
 		RedirectPollInterval: time.Millisecond,
@@ -293,7 +294,7 @@ func TestPaymentGateway_HostedCheckoutPreferred(t *testing.T) {
 	}
 	fp := &fakePayment{}
 	g := billing.NewPaymentGatewayWithCheckout(fp, fc, billing.GatewayOptions{
-		PublicSiteURL: "https://opportunities.stawi.org",
+		PublicSiteURL: "https://stawicv.com",
 	})
 	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
 		CandidateID: "cand_h",
@@ -311,7 +312,14 @@ func TestPaymentGateway_HostedCheckoutPreferred(t *testing.T) {
 	require.Equal(t, []string{"card"}, fc.last.Methods)
 	// Platform profile id is what checkout uses for GetById (contacts + au_name).
 	require.Equal(t, "prof_platform_1", fc.last.ProfileID)
-	require.Contains(t, fc.last.ReturnURL, "billing=success")
+	// The browser comes back to the public site (PUBLIC_SITE_URL), not to pay.
+	ret, err := url.Parse(fc.last.ReturnURL)
+	require.NoError(t, err)
+	require.Equal(t, "https", ret.Scheme)
+	require.Equal(t, "stawicv.com", ret.Host)
+	require.Equal(t, "/dashboard/", ret.Path)
+	require.Equal(t, "success", ret.Query().Get("billing"))
+	require.Equal(t, res.PromptID, ret.Query().Get("prompt_id"))
 }
 
 func TestPaymentGateway_HostedCheckout_ProfileIDFallsBackToCandidate(t *testing.T) {
@@ -321,7 +329,7 @@ func TestPaymentGateway_HostedCheckout_ProfileIDFallsBackToCandidate(t *testing.
 		},
 	}
 	g := billing.NewPaymentGatewayWithCheckout(&fakePayment{}, fc, billing.GatewayOptions{
-		PublicSiteURL: "https://opportunities.stawi.org",
+		PublicSiteURL: "https://stawicv.com",
 	})
 	_, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
 		CandidateID: "jwt_sub_as_profile", Plan: proPlan(t),

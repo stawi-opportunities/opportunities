@@ -14,7 +14,7 @@ import {
 } from '../../../functions/_lib/job-page';
 
 const NOW = Date.parse('2026-11-29T09:00:00Z');
-const URL_ = 'https://opportunities.stawi.org/jobs/data-analyst-1/';
+const URL_ = 'https://stawicv.com/jobs/data-analyst-1/';
 
 function snap(over: Partial<JobSnapshot> = {}): JobSnapshot {
   return {

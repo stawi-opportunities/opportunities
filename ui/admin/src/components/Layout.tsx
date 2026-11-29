@@ -189,7 +189,10 @@ export function Layout() {
 
   const handleLogout = useCallback(async () => {
     try {
-      await authRuntime().logout();
+      // Top-level navigation to Hydra's end-session endpoint: a background
+      // request would go without Hydra's cookie where third-party cookies
+      // are blocked.
+      await authRuntime().logout({ redirectToIdP: true });
     } catch {
       toast("Logout failed", { type: "error" });
     }

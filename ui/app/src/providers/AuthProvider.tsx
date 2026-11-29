@@ -124,7 +124,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ready,
       runtime,
       login: () => runtime.ensureAuthenticated(),
-      logout: () => runtime.logout(),
+      // Sign-out ends Hydra's session by navigating the page to its
+      // end-session endpoint. The site and oauth2 are different sites, so a
+      // background request would go without Hydra's cookie wherever
+      // third-party cookies are blocked, and the session would survive.
+      logout: () => runtime.logout({ redirectToIdP: true }),
     }),
     [state, hasSession, ready, runtime]
   );

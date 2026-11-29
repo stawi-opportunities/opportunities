@@ -9,7 +9,9 @@ func TestResolvePlansURL(t *testing.T) {
 		{name: "explicit wins", plans: "https://x.test/plans", site: "https://site.test", want: "https://x.test/plans"},
 		{name: "derived from public site", site: "https://opportunities.example.test", want: "https://opportunities.example.test/pricing/"},
 		{name: "trailing slash on site", site: "https://opportunities.example.test/", want: "https://opportunities.example.test/pricing/"},
-		{name: "nothing configured falls back to the opportunities site", want: "https://opportunities.stawi.org/pricing/"},
+		{name: "whitespace-only plans URL is unset", plans: "  ", site: "https://stawicv.com", want: "https://stawicv.com/pricing/"},
+		{name: "nothing configured gives no link rather than a guessed host"},
+		{name: "blank site is not a host", site: " / ", want: ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1499,8 +1499,9 @@ func setupNotificationClient(
 	}, notificationv1connect.NewNotificationServiceClient)
 }
 
-// ensureNotificationTemplates creates the opportunities product templates in
-// service-notification if missing. Called from the setup/migrate Job.
+// ensureNotificationTemplates saves the opportunities product templates in
+// service-notification from the catalog, replacing stored copies, so wording
+// changes ship with a release. Called from the setup/migrate Job.
 // Fatals when NOTIFICATION_SERVICE_URI is set but ensure fails so digests
 // cannot silently drop. Skips with a warning when URI is empty (local/dev).
 func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.CandidatesConfig) {
@@ -1526,9 +1527,9 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 		PassEndingSoon:        cfg.MessageTemplatePassEndingSoon,
 		PassEnded:             cfg.MessageTemplatePassEnded,
 	}
-	if err := notify.EnsureFromConfig(ctx, cli, tpls); err != nil {
-		log.WithError(err).Fatal("setup: ensure notification templates")
+	if err := notify.SyncFromConfig(ctx, cli, tpls); err != nil {
+		log.WithError(err).Fatal("setup: sync notification templates")
 	}
 	log.WithField("templates", notify.RequiredTemplateNames()).
-		Info("setup: notification templates ensured")
+		Info("setup: notification templates synced")
 }

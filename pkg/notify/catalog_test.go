@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/brand"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
@@ -124,4 +125,23 @@ func TestCatalog_PassEmailsRender(t *testing.T) {
 	var b strings.Builder
 	require.NoError(t, template.Must(template.New("t").Parse(defs[notify.DefaultTemplatePassEndingSoon].Data["text"])).Execute(&b, vars))
 	require.Contains(t, b.String(), "do not renew automatically")
+}
+
+// Templates carry the product name from pkg/brand and never a site host:
+// every link comes from the payload (dashboard_url, plans_url, book_url),
+// which the services build from PUBLIC_SITE_URL.
+func TestCatalog_BrandAndNoHostLiterals(t *testing.T) {
+	branded := 0
+	for _, def := range notify.Catalog(notify.Templates{}) {
+		for part, body := range def.Data {
+			require.NotContains(t, body, "Stawi Opportunities", "%s %s", def.Name, part)
+			for _, host := range []string{"stawi.org", "stawicv.com", "http://", "https://"} {
+				require.NotContains(t, body, host, "%s %s: links must come from the payload", def.Name, part)
+			}
+			if strings.Contains(body, brand.Name) {
+				branded++
+			}
+		}
+	}
+	require.GreaterOrEqual(t, branded, 5, "footers and subjects name the product")
 }
