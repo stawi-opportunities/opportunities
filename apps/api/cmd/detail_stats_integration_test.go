@@ -71,6 +71,25 @@ func TestJobDetail_404sListingsThatAreNotLive(t *testing.T) {
 	// The canonical id resolves too (dashboard cards hold only the id).
 	require.Equal(t, http.StatusOK, get("c-live").Code)
 
+	require.Equal(t, true, body["live"])
+
+	// Saved-job surfaces can still resolve a closed listing explicitly.
+	for _, id := range []string{"hidden", "expired", "closed"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/opportunities/"+id+"?include_closed=1", nil)
+		req.SetPathValue("id", id)
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, id)
+		var b map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &b))
+		require.Equal(t, false, b["live"], id)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/opportunities/no-such-listing?include_closed=1", nil)
+	req.SetPathValue("id", "no-such-listing")
+	rec = httptest.NewRecorder()
+	h(rec, req)
+	require.Equal(t, http.StatusNotFound, rec.Code)
+
 	for _, id := range []string{"hidden", "expired", "closed", "no-such-listing"} {
 		rec := get(id)
 		require.Equal(t, http.StatusNotFound, rec.Code, "%s: %s", id, rec.Body.String())

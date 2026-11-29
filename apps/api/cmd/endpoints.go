@@ -210,7 +210,10 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 		}
 		// A hidden, closed or expired listing is gone for the public: 404 it
 		// like an unknown slug, so the job page can answer with a real 404.
-		if j == nil || !j.Live {
+		// include_closed=1 still resolves it (with "live": false) for
+		// surfaces that show a member's own history, such as saved jobs.
+		includeClosed := req.URL.Query().Get("include_closed") == "1"
+		if j == nil || (!j.Live && !includeClosed) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 			return
 		}
@@ -231,8 +234,8 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 		// (new rows stored as HTML; legacy markdown/plain converted at read).
 		descHTML := publish.DescriptionHTML(j.Description)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"schema_version": 1,
-			"id":             j.CanonicalID, "slug": j.Slug, "kind": j.Kind,
+			"schema_version": 1, "live": j.Live,
+			"id": j.CanonicalID, "slug": j.Slug, "kind": j.Kind,
 			"title": j.Title, "description": descHTML,
 			// Public flag only — how_to_apply body is on GET /me/opportunities/{id}/apply.
 			"has_how_to_apply": j.HasHowToApply,
