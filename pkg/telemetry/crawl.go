@@ -18,6 +18,7 @@ var (
 	SourceHealthEvents metric.Int64Counter
 	RetentionExpired   metric.Int64Counter
 	HowToApplyBacklog  metric.Int64Gauge
+	HowToApplyUnavail  metric.Int64Counter
 )
 
 // InitCrawl registers the crawl-pipeline metrics. Called from Init().
@@ -62,7 +63,23 @@ func InitCrawl() error {
 	HowToApplyBacklog, err = meter.Int64Gauge("howtoapply.backlog.rows",
 		metric.WithDescription("Active opportunities waiting for the how-to-apply peel, by state (pending/stale/legacy)"),
 	)
+	if err != nil {
+		return err
+	}
+
+	HowToApplyUnavail, err = meter.Int64Counter("howtoapply.peel.unavailable",
+		metric.WithDescription("How-to-apply peels that failed because inference was unavailable, by reason (transport/rate_or_5xx/auth_or_config/cancelled)"),
+	)
 	return err
+}
+
+// RecordHowToApplyUnavailable counts one peel that failed because inference
+// was unavailable.
+func RecordHowToApplyUnavailable(reason string) {
+	if HowToApplyUnavail == nil {
+		return
+	}
+	HowToApplyUnavail.Add(context.Background(), 1, metric.WithAttributes(attribute.String("reason", reason)))
 }
 
 // RecordHowToApplyBacklog records the rows waiting for the how-to-apply

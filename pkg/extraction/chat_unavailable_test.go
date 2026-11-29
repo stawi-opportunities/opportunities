@@ -3,6 +3,7 @@ package extraction
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -98,3 +99,58 @@ func TestPeelHowToApply_UnparseableAnswerIsAContentFailure(t *testing.T) {
 type llmFunc func(context.Context, string) (string, error)
 
 func (f llmFunc) Complete(ctx context.Context, p string) (string, error) { return f(ctx, p) }
+
+// Each unavailable error carries why (for the metric and the alert) and the
+// HTTP status when there was one.
+func TestChat_UnavailableReason(t *testing.T) {
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(code)
+		}
+	}
+	tests := []struct {
+		name       string
+		handler    http.HandlerFunc
+		closed     bool
+		wantReason string
+		wantStatus int
+	}{
+		{name: "endpoint down", closed: true, wantReason: ReasonTransport},
+		{name: "5xx", handler: status(http.StatusBadGateway), wantReason: ReasonRateOr5xx, wantStatus: http.StatusBadGateway},
+		{name: "429", handler: status(http.StatusTooManyRequests), wantReason: ReasonRateOr5xx, wantStatus: http.StatusTooManyRequests},
+		{name: "401", handler: status(http.StatusUnauthorized), wantReason: ReasonAuthOrConfig, wantStatus: http.StatusUnauthorized},
+		{name: "403", handler: status(http.StatusForbidden), wantReason: ReasonAuthOrConfig, wantStatus: http.StatusForbidden},
+		{name: "404", handler: status(http.StatusNotFound), wantReason: ReasonAuthOrConfig, wantStatus: http.StatusNotFound},
+		{name: "408", handler: status(http.StatusRequestTimeout), wantReason: ReasonTransport, wantStatus: http.StatusRequestTimeout},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := tc.handler
+			if h == nil {
+				h = status(http.StatusOK)
+			}
+			srv := httptest.NewServer(h)
+			if tc.closed {
+				srv.Close()
+			} else {
+				defer srv.Close()
+			}
+			_, err := New(Config{BaseURL: srv.URL, Model: "m"}).chat(context.Background(), "p", true)
+			reason, code := UnavailableReason(err)
+			if reason != tc.wantReason || code != tc.wantStatus {
+				t.Fatalf("UnavailableReason(%v) = %q, %d; want %q, %d", err, reason, code, tc.wantReason, tc.wantStatus)
+			}
+		})
+	}
+	if r, _ := UnavailableReason(fmt.Errorf("x: %w", context.DeadlineExceeded)); r != ReasonCancelled {
+		t.Fatalf("ctx deadline reason = %q", r)
+	}
+	if r, _ := UnavailableReason(errors.New("parse")); r != "" {
+		t.Fatalf("content failure reason = %q", r)
+	}
+	_, err := New(Config{Model: "m"}).chat(context.Background(), "p", true)
+	if r, _ := UnavailableReason(err); r != ReasonAuthOrConfig {
+		t.Fatalf("missing base URL reason = %q", r)
+	}
+}

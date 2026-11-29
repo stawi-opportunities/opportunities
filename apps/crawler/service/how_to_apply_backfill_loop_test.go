@@ -102,7 +102,7 @@ func TestHowToApplyBackfillLoop_FullOfPeelsOrFailuresReRuns(t *testing.T) {
 func outageTicks(n int) []howtoapply.Result {
 	out := make([]howtoapply.Result, n)
 	for i := range out {
-		out[i] = howtoapply.Result{Scanned: 2, Unavailable: 2}
+		out[i] = howtoapply.Result{Scanned: 2, Unavailable: 2, Outage: true}
 	}
 	return out
 }
@@ -140,4 +140,26 @@ func TestBackfillBackoff(t *testing.T) {
 			t.Fatalf("backfillBackoff(streak %d) = %v, want %v", streak, got, want)
 		}
 	}
+}
+
+// One unavailable row is not an outage: the loop keeps its normal interval
+// (the row is set aside; other rows run).
+func TestHowToApplyBackfillLoop_IsolatedUnavailableIsNotAnOutage(t *testing.T) {
+	const interval = 30 * time.Millisecond
+	results := make([]howtoapply.Result, 6)
+	for i := range results {
+		results[i] = howtoapply.Result{Scanned: 1, Unavailable: 1}
+	}
+	ticks := &scriptedTicks{results: results}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, 10, interval, 0, time.Hour) }()
+	require.Eventually(t, func() bool { return ticks.count() >= 5 }, 2*time.Second, 2*time.Millisecond,
+		"no backoff: ticks keep the interval")
+}
+
+func TestOutageLogEscalatesAfterAnHour(t *testing.T) {
+	start := time.Now()
+	require.False(t, outageEscalated(start, start.Add(59*time.Minute)))
+	require.True(t, outageEscalated(start, start.Add(61*time.Minute)))
 }

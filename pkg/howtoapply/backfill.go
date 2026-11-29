@@ -18,6 +18,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // Peeler is satisfied by *extraction.Extractor (NVIDIA Build chat path).
@@ -53,6 +54,10 @@ type Result struct {
 	// Unavailable counts peels that failed because the model endpoint was
 	// unavailable (extraction.IsUnavailable); they cost the row nothing.
 	Unavailable int `json:"unavailable"`
+	// Outage: the endpoint looked down for the whole tick (two different
+	// rows unavailable, or an auth/config error); the tick stopped early and
+	// the loop backs off.
+	Outage bool `json:"outage"`
 }
 
 // BackfillOptions controls a single admin/CLI batch.
@@ -69,7 +74,19 @@ type BackfillOptions struct {
 	// background loop never peel the same row; the inference client's
 	// INFERENCE_MAX_CONCURRENCY semaphore still bounds the model calls.
 	Concurrency int
+	// MaxUnavailable converts a row's consecutive unavailable results on
+	// ticks that were not outages (a prompt that always times out or always
+	// gets a 5xx) into one content failure (default DefaultMaxUnavailable).
+	MaxUnavailable int
 }
+
+// DefaultMaxUnavailable is how many isolated unavailable results in a row a
+// listing gets before one counts as a content failure.
+const DefaultMaxUnavailable = 10
+
+// unavailableSkip is how long a row that came back unavailable is set aside
+// (no attempt used) so other rows get their turn.
+const unavailableSkip = "15 minutes"
 
 // DefaultMaxAttempts is how many failed peels a row gets before the
 // backfill stops retrying it.
@@ -197,6 +214,7 @@ SELECT canonical_id, slug, kind, COALESCE(title,''),
 		q += `
    AND COALESCE(attributes->>'how_to_apply_peel_failed_at','') < to_char((now() - interval '` + failureCooldown + `') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
    AND COALESCE(attributes->>'how_to_apply_peel_lease','') < ` + isoNow + `
+   AND COALESCE(attributes->>'how_to_apply_peel_unavailable_at','') < to_char((now() - interval '` + unavailableSkip + `') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
  ORDER BY ` + backlogOrder
 	} else {
 		q += `
@@ -282,6 +300,9 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 	if opts.Concurrency <= 0 {
 		opts.Concurrency = 1
 	}
+	if opts.MaxUnavailable <= 0 {
+		opts.MaxUnavailable = DefaultMaxUnavailable
+	}
 	if opts.Force || opts.DryRun {
 		return runBatch(ctx, db, peeler, opts)
 	}
@@ -293,6 +314,9 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 		taken    atomic.Int64
 		outage   atomic.Bool
 		wg       sync.WaitGroup
+		// isolated holds the rows that came back unavailable; on a tick
+		// that was not an outage each counts toward MaxUnavailable.
+		isolated []Row
 	)
 	fail := func(err error) {
 		mu.Lock()
@@ -329,7 +353,14 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 				switch {
 				case perr != nil && extraction.IsUnavailable(perr):
 					res.Unavailable++
-					outage.Store(true)
+					reason, _ := unavailableReason(ctx, perr)
+					isolated = append(isolated, r)
+					// One unavailable row may be that row's prompt; two
+					// different rows, or an auth/config error, mean the
+					// endpoint is down: stop claiming.
+					if reason == extraction.ReasonAuthOrConfig || len(isolated) >= 2 {
+						outage.Store(true)
+					}
 				case perr != nil:
 					res.Failed++
 				case did:
@@ -346,7 +377,57 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 		})
 	}
 	wg.Wait()
+	res.Outage = outage.Load()
+	if !res.Outage && firstErr == nil {
+		for _, r := range isolated {
+			converted, err := countUnavailable(ctx, db, r, opts)
+			if err != nil {
+				return res, err
+			}
+			if converted {
+				res.Unavailable--
+				res.Failed++
+			}
+		}
+	}
 	return res, firstErr
+}
+
+// unavailableReason classifies an unavailable peel; a cancelled tick is
+// "cancelled" whatever the transport reported.
+func unavailableReason(ctx context.Context, err error) (string, int) {
+	if ctx.Err() != nil {
+		return extraction.ReasonCancelled, 0
+	}
+	return extraction.UnavailableReason(err)
+}
+
+// countUnavailable records an isolated unavailable result for the row; at
+// MaxUnavailable in a row it becomes one content failure (markFailed, which
+// also clears the count).
+func countUnavailable(ctx context.Context, db *sql.DB, r Row, opts BackfillOptions) (converted bool, err error) {
+	var n int
+	err = db.QueryRowContext(ctx, `
+UPDATE opportunities
+   SET attributes = attributes || jsonb_build_object('how_to_apply_peel_unavailable_count',
+         COALESCE((attributes->>'how_to_apply_peel_unavailable_count')::int, 0) + 1)
+ WHERE canonical_id = $1 AND COALESCE(description_raw,'') = $2
+RETURNING (attributes->>'how_to_apply_peel_unavailable_count')::int`, r.CanonicalID, r.Raw).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("howtoapply: count unavailable: %w", err)
+	}
+	if n < opts.MaxUnavailable {
+		return false, nil
+	}
+	if err := markFailed(ctx, db, r, opts.MaxAttempts); err != nil {
+		return false, fmt.Errorf("howtoapply: mark failed after %d unavailable: %w", n, err)
+	}
+	util.Log(ctx).WithField("canonical_id", r.CanonicalID).WithField("unavailable_in_a_row", n).
+		Warn("how-to-apply backfill: row keeps coming back unavailable; counted as a failure")
+	return true, nil
 }
 
 var errMarkFailed = errors.New("howtoapply: mark failed")
@@ -366,13 +447,13 @@ func processClaimed(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts 
 		return did, nil
 	}
 	if extraction.IsUnavailable(err) {
-		// Not the row's fault (endpoint down, overloaded, slot wait, tick
-		// cancelled): no attempt is used and the row is handed back for a
-		// later tick; the loop backs off on a tick of these. A cancelled
-		// tick cannot write, so its lease simply lapses.
+		// Not (necessarily) the row's fault: no attempt is used. The row is
+		// set aside for unavailableSkip so other rows get their turn. A
+		// cancelled tick cannot write, so its lease simply lapses.
+		reportUnavailable(ctx, r, err)
 		if ctx.Err() == nil {
-			if rerr := releaseLease(ctx, db, r); rerr != nil {
-				util.Log(ctx).WithError(rerr).WithField("canonical_id", r.CanonicalID).Warn("how-to-apply backfill: lease release failed")
+			if rerr := setAsideUnavailable(ctx, db, r); rerr != nil {
+				util.Log(ctx).WithError(rerr).WithField("canonical_id", r.CanonicalID).Warn("how-to-apply backfill: set-aside failed")
 			}
 		}
 		return false, err
@@ -381,6 +462,34 @@ func processClaimed(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts 
 		return false, fmt.Errorf("%w: %w", errMarkFailed, merr)
 	}
 	return false, err
+}
+
+// reportUnavailable counts an unavailable peel by reason; an auth/config
+// error needs an operator, so it is logged at Error with its status.
+func reportUnavailable(ctx context.Context, r Row, err error) {
+	reason, status := unavailableReason(ctx, err)
+	telemetry.RecordHowToApplyUnavailable(reason)
+	entry := util.Log(ctx).WithError(err).WithField("canonical_id", r.CanonicalID).
+		WithField("reason", reason).WithField("status", status)
+	if reason == extraction.ReasonAuthOrConfig {
+		entry.Error("how-to-apply backfill: inference rejected the request (auth or config); fix INFERENCE_* or the gateway")
+		return
+	}
+	entry.Debug("how-to-apply backfill: inference unavailable for row")
+}
+
+// setAsideUnavailable releases this claim and stamps the row so FetchBatch
+// skips it for unavailableSkip.
+func setAsideUnavailable(ctx context.Context, db *sql.DB, r Row) error {
+	_, err := db.ExecContext(ctx, `
+UPDATE opportunities
+   SET attributes = (attributes - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner')
+       || jsonb_build_object('how_to_apply_peel_unavailable_at', `+isoNow+`)
+ WHERE canonical_id = $1 AND attributes->>'how_to_apply_peel_lease_owner' = $2`, r.CanonicalID, r.LeaseOwner)
+	if err != nil {
+		return fmt.Errorf("howtoapply: set aside: %w", err)
+	}
+	return nil
 }
 
 // peelLeased runs the peel while keeping the row's lease; the renewer stops
@@ -427,6 +536,7 @@ UPDATE opportunities SET
   description = CASE WHEN `+trimSQL(`COALESCE(description_raw,'')`)+` <> '' THEN description_raw ELSE description END,
   description_raw = NULL,
   attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
+                - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count'
                 - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at')
     || jsonb_build_object('how_to_apply_peel', 'none')
     || CASE WHEN `+trimSQL(`COALESCE(description_raw,'')`)+` <> '' THEN jsonb_build_object('description', description_raw) ELSE '{}'::jsonb END
@@ -455,8 +565,12 @@ func runBatch(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptio
 		res.Scanned++
 		did, err := ProcessOne(ctx, db, peeler, r, opts.Force, opts.DryRun, opts.MinRunes)
 		if err != nil && extraction.IsUnavailable(err) {
+			// Stop at the first one, like the leased path: the rest would
+			// fail the same way.
+			reportUnavailable(ctx, r, err)
 			res.Unavailable++
-			continue
+			res.Outage = true
+			return res, nil
 		}
 		if err != nil {
 			res.Failed++
@@ -514,7 +628,8 @@ WITH next AS (
 )
 UPDATE opportunities o SET
   description = CASE WHEN next.give_up AND o.description_raw IS NOT NULL THEN $4 ELSE o.description END,
-  attributes = (COALESCE(o.attributes,'{}'::jsonb) - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner')
+  attributes = (COALESCE(o.attributes,'{}'::jsonb) - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
+                - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
     || jsonb_build_object(
          'how_to_apply_peel_failed_at', `+isoNow+`,
          'how_to_apply_peel_attempts', COALESCE((o.attributes->>'how_to_apply_peel_attempts')::int, 0) + 1)
@@ -535,7 +650,8 @@ UPDATE opportunities SET
   how_to_apply = NULL,
   description_raw = NULL,
   attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply'
-                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner')
+                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
+                - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
     || jsonb_build_object('description', to_jsonb($2::text),
                           'how_to_apply_peel', 'none'),
   updated_at = now()
@@ -550,7 +666,8 @@ UPDATE opportunities SET
   how_to_apply = NULLIF($3,''),
   description_raw = NULL,
   attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply'
-                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner')
+                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
+                - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
     || jsonb_build_object('description', to_jsonb($2::text),
                           'how_to_apply_peel', 'ok'),
   updated_at = now()

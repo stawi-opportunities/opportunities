@@ -97,7 +97,8 @@ func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 func reportBackfillTick(ctx context.Context, db *sql.DB, res howtoapply.Result, driver string) *howtoapply.Backlog {
 	log := util.Log(ctx)
 	entry := log.WithField("driver", driver).WithField("scanned", res.Scanned).WithField("peeled", res.Peeled).
-		WithField("skipped", res.Skipped).WithField("failed", res.Failed).WithField("unavailable", res.Unavailable)
+		WithField("skipped", res.Skipped).WithField("failed", res.Failed).WithField("unavailable", res.Unavailable).
+		WithField("outage", res.Outage)
 	backlog, err := howtoapply.CountBacklog(ctx, db)
 	if err != nil {
 		log.WithError(err).Warn("how-to-apply backfill: backlog count failed")
@@ -135,14 +136,15 @@ func RunHowToApplyBackfillLoop(ctx context.Context, deps HowToApplyBackfillDeps,
 }
 
 // runHowToApplyBackfillLoop runs tick until ctx ends: back to back while a
-// tick's peels and failures fill the limit, else every interval. A tick on
-// which the model endpoint was unavailable for every row it took backs off
+// tick's peels and failures fill the limit, else every interval. An outage
+// tick (Result.Outage: different rows unavailable, or auth/config) backs off
 // exponentially (backfillBackoff) up to maxBackoff, so an outage neither
 // spins the loop nor walks the backlog. The first tick runs after firstDelay.
 func runHowToApplyBackfillLoop(ctx context.Context, tick func(context.Context) (howtoapply.Result, error), limit int, interval, firstDelay, maxBackoff time.Duration) error {
 	timer := time.NewTimer(firstDelay)
 	defer timer.Stop()
 	outages := 0
+	var outageSince time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -157,11 +159,21 @@ func runHowToApplyBackfillLoop(ctx context.Context, tick func(context.Context) (
 		case err != nil:
 			outages = 0
 			util.Log(ctx).WithError(err).Error("how-to-apply backfill loop: tick failed")
-		case res.Scanned > 0 && res.Unavailable == res.Scanned:
+		case res.Outage:
+			if outages == 0 {
+				outageSince = time.Now()
+			}
 			outages++
 			next = backfillBackoff(interval, outages, maxBackoff)
-			util.Log(ctx).WithField("outage_ticks", outages).WithField("next_in", next.String()).
-				Warn("how-to-apply backfill loop: inference unavailable; backing off")
+			entry := util.Log(ctx).WithField("outage_ticks", outages).WithField("next_in", next.String()).
+				WithField("outage_for", time.Since(outageSince).Round(time.Second).String())
+			if outageEscalated(outageSince, time.Now()) {
+				// Alert: inference has been unavailable to the backfill for
+				// over an hour (docs/ops/crawl-pipeline.md).
+				entry.Error("how-to-apply backfill loop: inference unavailable for over an hour; backing off")
+			} else {
+				entry.Warn("how-to-apply backfill loop: inference unavailable; backing off")
+			}
 		case res.Peeled+res.Failed >= limit:
 			// A full tick of model work means more is waiting. Skipped rows
 			// (too short, marked done) are no model work: re-running on them
@@ -187,6 +199,12 @@ func backfillBackoff(interval time.Duration, outages int, maxBackoff time.Durati
 	}
 	return min(wait, max(maxBackoff, interval))
 }
+
+// outageEscalation is how long an outage lasts before the loop logs it at
+// Error (the alert).
+const outageEscalation = time.Hour
+
+func outageEscalated(since, now time.Time) bool { return now.Sub(since) > outageEscalation }
 
 // backfillMaxBackoff caps the in-process loop's outage backoff.
 const backfillMaxBackoff = 30 * time.Minute
