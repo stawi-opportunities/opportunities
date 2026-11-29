@@ -68,7 +68,7 @@ func (s *EmbedSkipSuite) SetupSuite() {
 	}
 	s.crawl, s.product = open(), open()
 	s.Require().NoError(s.crawl.AutoMigrate(&domain.Source{}, &jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}, &jobqueue.CatalogCommandRecord{}))
-	s.Require().NoError(s.product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunitySourceRecord{}))
+	s.Require().NoError(s.product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
 	s.store = jobqueue.New(func(context.Context, bool) *gorm.DB { return s.crawl }).
 		WithProductDB(func(context.Context, bool) *gorm.DB { return s.product })
 	for _, id := range []string{"s1", "s2"} {
