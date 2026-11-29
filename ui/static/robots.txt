@@ -1,9 +1,11 @@
 User-agent: *
 Allow: /
 
-# Per-job pages are served from a shared shell rewrite under /jobs/*;
-# crawlers should follow the listing pages to discover individual roles.
+# Listing pages (/jobs/<slug>/ and the other types) are server-rendered and
+# listed in the sitemap index below. Account and sign-in pages are not content.
 Disallow: /auth/
+Disallow: /login/
+Disallow: /admin/
 Disallow: /dashboard/
 Disallow: /onboarding/
 

@@ -1,14 +1,21 @@
 {
   "name": "opportunities-ui-e2e",
   "private": true,
-  "description": "Browser e2e (Playwright, system Chrome) and no-JS contract tests for the built site served by wrangler pages dev with the API mocked.",
+  "description": "Edge and browser tests: unit tests for the Pages Functions (vitest), browser e2e (Playwright, system Chrome) and no-JS contract tests against the built site served by wrangler pages dev with the API mocked.",
   "type": "module",
   "scripts": {
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc -p ../../functions/tsconfig.json --noEmit",
     "e2e": "playwright test"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.11.0",
+    "@cloudflare/workers-types": "5.20261129.1",
     "@playwright/test": "1.65.1",
+    "@types/node": "24.19.4",
+    "jsdom": "27.4.0",
+    "typescript": "5.9.3",
+    "vitest": "4.1.7",
     "wrangler": "4.169.1"
   }
 }

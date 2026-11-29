@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildJobPosting,
+  buildMeta,
+  escapeHtml,
+  headTags,
+  isExpired,
+  jsonForScript,
+  locationParts,
+  plainText,
+  renderArticle,
+  truncate,
+  type JobSnapshot,
+} from '../../../functions/_lib/job-page';
+
+const NOW = Date.parse('2026-11-29T09:00:00Z');
+const URL_ = 'https://opportunities.stawi.org/jobs/data-analyst-1/';
+
+function snap(over: Partial<JobSnapshot> = {}): JobSnapshot {
+  return {
+    kind: 'job',
+    id: 'canon-1',
+    slug: 'data-analyst-1',
+    title: 'Data Analyst',
+    description: '<p>Analyse data.</p>',
+    issuing_entity: 'Safaricom',
+    apply_url: 'https://www.brightermonday.co.ke/listings/x',
+    posted_at: '2026-11-27T00:00:00Z',
+    deadline: '2026-12-27T00:00:00Z',
+    anchor_location: { country: 'KE', region: 'Kenya', city: 'Nairobi' },
+    remote: false,
+    attributes: { employment_type: 'full_time' },
+    ...over,
+  };
+}
+
+const ld = (s: JobSnapshot) =>
+  buildJobPosting(s, { url: URL_, descriptionHtml: '<p>Analyse data.</p>', now: NOW, siteUrl: 'x' });
+
+describe('jsonForScript', () => {
+  it('cannot close the script element or open a comment', () => {
+    const out = jsonForScript({ d: '</script><script>alert(1)</script><!-- -->', l: ' ' });
+    expect(out).not.toMatch(/<\/script|<!--|<|>/i);
+    expect(JSON.parse(out)).toEqual({ d: '</script><script>alert(1)</script><!-- -->', l: ' ' });
+  });
+});
+
+describe('buildJobPosting', () => {
+  it('has Google’s required and recommended fields with schema.org enums', () => {
+    expect(ld(snap())).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'JobPosting',
+      title: 'Data Analyst',
+      description: '<p>Analyse data.</p>',
+      datePosted: '2026-11-27T00:00:00Z',
+      validThrough: '2026-12-27T00:00:00Z',
+      url: URL_,
+      identifier: { '@type': 'PropertyValue', name: 'Stawi Jobs', value: 'canon-1' },
+      hiringOrganization: { '@type': 'Organization', name: 'Safaricom' },
+      directApply: false,
+      employmentType: 'FULL_TIME',
+      jobLocation: {
+        '@type': 'Place',
+        address: { '@type': 'PostalAddress', addressLocality: 'Nairobi', addressCountry: 'KE' },
+      },
+      potentialAction: {
+        '@type': 'ApplyAction',
+        target: { '@type': 'EntryPoint', url: 'https://www.brightermonday.co.ke/listings/x' },
+      },
+    });
+  });
+
+  it('omits validThrough without a future source deadline', () => {
+    expect(ld(snap({ deadline: undefined }))).not.toHaveProperty('validThrough');
+    expect(ld(snap({ deadline: 'not a date' }))).not.toHaveProperty('validThrough');
+    expect(ld(snap({ deadline: '2026-11-01T00:00:00Z' }))).not.toHaveProperty('validThrough');
+  });
+
+  it('omits employmentType values schema.org does not define', () => {
+    expect(ld(snap({ attributes: { employment_type: 'seasonal' } }))).not.toHaveProperty('employmentType');
+  });
+
+  it('remote jobs are TELECOMMUTE with an applicant country', () => {
+    const out = ld(snap({ remote: true }))!;
+    expect(out.jobLocationType).toBe('TELECOMMUTE');
+    expect(out.applicantLocationRequirements).toEqual({ '@type': 'Country', name: 'KE' });
+  });
+
+  it('baseSalary only with an amount and an ISO currency, unit from salary_period', () => {
+    expect(
+      ld(snap({ amount_min: 120000, amount_max: 180000, currency: 'KES', attributes: { salary_period: 'month' } }))!
+        .baseSalary
+    ).toEqual({
+      '@type': 'MonetaryAmount',
+      currency: 'KES',
+      value: { '@type': 'QuantitativeValue', unitText: 'MONTH', minValue: 120000, maxValue: 180000 },
+    });
+    expect(ld(snap({ amount_min: 5, currency: '' }))).not.toHaveProperty('baseSalary');
+  });
+
+  it('is null when a required field is missing', () => {
+    expect(ld(snap({ posted_at: undefined }))).toBeNull();
+    expect(ld(snap({ issuing_entity: '' }))).toBeNull();
+    expect(
+      buildJobPosting(snap(), { url: URL_, descriptionHtml: '  ', now: NOW, siteUrl: 'x' })
+    ).toBeNull();
+  });
+
+  it('ignores non-http apply URLs', () => {
+    expect(ld(snap({ apply_url: 'javascript:alert(1)' }))).not.toHaveProperty('potentialAction');
+  });
+});
+
+describe('meta and head', () => {
+  it('title, description and canonical describe the job', () => {
+    const m = buildMeta(snap(), URL_);
+    expect(m.title).toBe('Data Analyst at Safaricom — Stawi Jobs');
+    expect(m.description).toBe('Safaricom is hiring a Data Analyst in Nairobi, Kenya. Analyse data.');
+    expect(m.canonical).toBe(URL_);
+  });
+
+  it('decodes entities in scraped titles and escapes everything it emits', () => {
+    const m = buildMeta(snap({ title: 'IT &amp; Ops "<b>"' }), URL_);
+    expect(m.title).toBe('IT & Ops "<b>" at Safaricom — Stawi Jobs');
+    const head = headTags(m, { noindex: true });
+    expect(head).toContain('<title>IT &amp; Ops &quot;&lt;b&gt;&quot; at Safaricom — Stawi Jobs</title>');
+    expect(head).toContain('<meta name="robots" content="noindex">');
+    expect(headTags(m, { noindex: false })).not.toContain('robots');
+  });
+
+  it('keeps descriptions under 160 characters on a word boundary', () => {
+    const d = buildMeta(snap({ description: `<p>${'word '.repeat(80)}</p>` }), URL_).description;
+    expect(d.length).toBeLessThanOrEqual(160);
+    expect(d.endsWith('…')).toBe(true);
+    expect(truncate('short', 160)).toBe('short');
+  });
+
+  it('plainText strips markup and scripts', () => {
+    expect(plainText('<p>a&amp;b</p><script>x()</script><li>c</li>')).toBe('a&b c');
+  });
+});
+
+describe('article and status inputs', () => {
+  it('dedupes a region that repeats the country', () => {
+    expect(locationParts(snap())).toEqual({ city: 'Nairobi', region: undefined, country: 'KE', countryName: 'Kenya' });
+  });
+
+  it('isExpired only for a past source deadline', () => {
+    expect(isExpired(snap(), NOW)).toBe(false);
+    expect(isExpired(snap({ deadline: '2026-11-01T00:00:00Z' }), NOW)).toBe(true);
+    expect(isExpired(snap({ deadline: undefined }), NOW)).toBe(false);
+  });
+
+  it('renders an escaped h1 without the kind badge inside it', () => {
+    const html = renderArticle(snap({ title: '<img src=x onerror=alert(1)>' }), '<p>d</p>', NOW);
+    expect(html).toContain(`<h1 class="break-words text-2xl font-bold text-main [overflow-wrap:anywhere] sm:text-3xl">${escapeHtml('<img src=x onerror=alert(1)>')}</h1>`);
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain('Full-time');
+    expect(html).not.toContain('full_time');
+  });
+});

@@ -1,6 +1,8 @@
 baseURL = "https://opportunities.stawi.org/"
 languageCode = "en"
 title = "Stawi Jobs"
+# No taxonomy pages (tags/categories are API-driven); keeps /tags/ out of the sitemap.
+disableKinds = ["taxonomy", "term"]
 
 [params]
   description = "Sign in for personalized job matches and connect with employers looking for candidates like you."
@@ -84,7 +86,9 @@ title = "Stawi Jobs"
 [sitemap]
   changefreq = "daily"
   priority = 0.5
-  filename = "sitemap.xml"
+  # /sitemap.xml is a sitemap index served by functions/sitemap.xml.ts; it
+  # lists this page sitemap plus the listing chunks.
+  filename = "sitemap-pages.xml"
 
 [build]
   [build.buildStats]
