@@ -102,6 +102,15 @@ func TestSmokeTestSourceListingsAreNeverPublic(t *testing.T) {
 	require.Contains(t, serve(searchHandler(jm, nil, nil), "/api/search?q=backend", "").Body.String(), realSlug,
 		"a real listing ingested the same way is served")
 
+	// An operator cannot unhide it either: a clear 409, and it stays hidden.
+	admin := &jobsAdmin{db: dbFn}
+	req := httptest.NewRequest(http.MethodPost, "/admin/opportunities/"+smokeSlug+"/unhide", nil)
+	req.SetPathValue("slug", smokeSlug)
+	rec := httptest.NewRecorder()
+	admin.handleUnhide(rec, req)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "smoke_source_hidden")
+
 	for _, id := range []string{"c-smoke", smokeSlug} {
 		rec := serve(jobByIDHandler(jm), "/api/opportunities/"+id, id)
 		require.Equal(t, http.StatusNotFound, rec.Code, "%s: %s", id, rec.Body.String())

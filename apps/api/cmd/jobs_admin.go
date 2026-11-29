@@ -329,6 +329,10 @@ func (a *jobsAdmin) handlePatch(w http.ResponseWriter, r *http.Request) {
 	args = append(args, slug)
 	sql := `UPDATE opportunities SET ` + strings.Join(sets, ", ") + ` WHERE slug = ?`
 	res := a.db(r.Context(), false).WithContext(r.Context()).Exec(sql, args...)
+	if isSmokeSourceVisible(res.Error) {
+		writeError(w, http.StatusConflict, "smoke_source_hidden", "a listing from the smoke-test source cannot be made visible")
+		return
+	}
 	if res.Error != nil {
 		writeError(w, http.StatusInternalServerError, "update_failed", res.Error.Error())
 		return
@@ -383,6 +387,10 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 		`UPDATE opportunities SET hidden = false, hidden_reason = NULL, updated_at = now() WHERE slug = ?`,
 		slug,
 	)
+	if isSmokeSourceVisible(res.Error) {
+		writeError(w, http.StatusConflict, "smoke_source_hidden", "a listing from the smoke-test source cannot be made visible")
+		return
+	}
 	if res.Error != nil {
 		writeError(w, http.StatusInternalServerError, "unhide_failed", res.Error.Error())
 		return
@@ -579,4 +587,10 @@ func toAdminOpportunity(r *jobqueue.OpportunityRecord) adminOpportunity {
 		}
 	}
 	return out
+}
+
+// isSmokeSourceVisible reports whether err is the schema refusing to make a
+// smoke-test listing visible (constraint opportunities_smoke_source_hidden).
+func isSmokeSourceVisible(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "opportunities_smoke_source_hidden")
 }
