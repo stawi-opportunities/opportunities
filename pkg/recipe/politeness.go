@@ -1,14 +1,9 @@
 package recipe
 
 import (
-	"context"
-	"fmt"
-	"net/url"
-	"strings"
-	"sync"
 	"time"
 
-	"golang.org/x/time/rate"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 )
 
 // DefaultHostInterval is the default spacing between two requests a recipe
@@ -16,55 +11,14 @@ import (
 // the crawler is not configured otherwise.
 const DefaultHostInterval = time.Second
 
-// HostLimiter spaces requests per host. One limiter is shared by every
-// recipe crawl in the process, so two sources on the same host (or many
-// slices of one source) do not multiply its request rate.
-type HostLimiter struct {
-	interval time.Duration
-
-	mu    sync.Mutex
-	hosts map[string]*rate.Limiter
-}
+// HostLimiter spaces requests per host (httpx.HostLimiter): one shared by
+// every recipe crawl in the process. The client's own retries wait on it too
+// (the executor passes it down with httpx.WithHostLimit).
+type HostLimiter = httpx.HostLimiter
 
 // NewHostLimiter builds a limiter allowing one request per interval per host.
 // A zero interval only applies the per-recipe delay_ms floors.
-func NewHostLimiter(interval time.Duration) *HostLimiter {
-	return &HostLimiter{interval: max(interval, 0), hosts: map[string]*rate.Limiter{}}
-}
-
-// Wait blocks until a request to rawURL's host is allowed, spacing requests
-// to that host by at least the limiter's interval and minInterval. A host
-// once asked to slow down (a recipe's delay_ms) stays at the slower rate.
-func (l *HostLimiter) Wait(ctx context.Context, rawURL string, minInterval time.Duration) error {
-	iv := max(l.interval, minInterval)
-	if iv <= 0 {
-		return nil
-	}
-	host := hostKey(rawURL)
-	l.mu.Lock()
-	lim, ok := l.hosts[host]
-	limit := rate.Every(iv)
-	switch {
-	case !ok:
-		lim = rate.NewLimiter(limit, 1)
-		l.hosts[host] = lim
-	case limit < lim.Limit():
-		lim.SetLimit(limit)
-	}
-	l.mu.Unlock()
-	if err := lim.Wait(ctx); err != nil {
-		return fmt.Errorf("recipe: wait for host %s: %w", host, err)
-	}
-	return nil
-}
-
-func hostKey(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" {
-		return rawURL
-	}
-	return strings.ToLower(u.Host)
-}
+func NewHostLimiter(interval time.Duration) *HostLimiter { return httpx.NewHostLimiter(interval) }
 
 // minInterval is the spacing a recipe asks for: its delay_ms, never below the
 // crawler's default.

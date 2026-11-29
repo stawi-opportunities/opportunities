@@ -254,7 +254,11 @@ func main() {
 	}
 
 	// Connector registry.
-	registry := service.BuildRegistry(ctx, httpClient, loader)
+	// One per-host limiter for the whole process: recipe crawls and the
+	// paging API engines share it, so sources on one host never multiply
+	// its request rate.
+	hostLimiter := recipe.NewHostLimiter(cfg.CrawlHostInterval)
+	registry := service.BuildRegistry(ctx, httpClient, loader, hostLimiter)
 	log.Info("connectors: structured extracts only (APIs, schema.org JSON-LD, recipes, specs)")
 
 	// Archive R2 client + raw_ref repository. Same R2 account token
@@ -326,6 +330,13 @@ func main() {
 		}
 	}
 
+	runLeaseTTLSec, leaseClamped := cfg.EffectiveRunLeaseTTLSec()
+	if leaseClamped {
+		log.WithField("configured", cfg.CrawlRunLeaseTTLSec).WithField("slice_max_seconds", cfg.CrawlSliceMaxSeconds).
+			WithField("effective", runLeaseTTLSec).
+			Warn("crawler: CRAWL_RUN_LEASE_TTL_SEC is shorter than a slice; raised so the watchdog never reclaims a live slice")
+	}
+
 	ingestQueue := jobqueue.NewProducer(dbFn, cfg.IngestMaxPending)
 	crawlAdmitter := jobqueue.NewCapacityAdmitter(ingestQueue, cfg.IngestMaxPending, cfg.IngestMaxOldestAge, nil)
 
@@ -345,14 +356,14 @@ func main() {
 		Admitter:            crawlAdmitter,
 		SliceMaxPages:       cfg.CrawlSliceMaxPages,
 		SliceMaxSeconds:     cfg.CrawlSliceMaxSeconds,
-		RunLeaseTTLSec:      cfg.CrawlRunLeaseTTLSec,
+		RunLeaseTTLSec:      runLeaseTTLSec,
 		RunStuckMaxAttempts: cfg.CrawlRunStuckMaxAttempts,
 		IngestMaxPending:    cfg.IngestMaxPending,
 		IngestMaxOldestAge:  cfg.IngestMaxOldestAge,
 		Frontier:            urlFrontier,
 		RecipeRepo:          recipeRepo,
 		RecipeEnabled:       cfg.RecipeEnabled,
-		HostLimiter:         recipe.NewHostLimiter(cfg.CrawlHostInterval),
+		HostLimiter:         hostLimiter,
 	})
 	pageDoneH := service.NewPageCompletedHandler(sourceRepo)
 	// Drift-triggered recipe regeneration: when a recipe-driven source's
@@ -703,7 +714,7 @@ func main() {
 	// Static-synced cron; see definitions/trustage/crawl-runs-sweep.json.
 	adminMux.HandleFunc("POST /admin/crawl/runs/sweep",
 		service.CrawlRunWatchdogHandler(svc, crawlRunRepo, crawlAdmitter,
-			cfg.CrawlRunWatchdogBatch, cfg.CrawlRunStuckMaxAttempts, cfg.CrawlRunLeaseTTLSec))
+			cfg.CrawlRunWatchdogBatch, cfg.CrawlRunStuckMaxAttempts, runLeaseTTLSec))
 	adminMux.HandleFunc("POST /admin/crawl/watchdog", watchdog)
 
 	// Admin: bulk reset quality-window counters on all active sources.

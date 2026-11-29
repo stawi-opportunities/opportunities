@@ -27,12 +27,13 @@ import (
 // BuildRegistry creates a connector Registry of crawl ENGINES only.
 // Site-specific boards are data: a source row + extraction recipe (or
 // schema.org / sitemap). There are no per-board Go packages.
-func BuildRegistry(ctx context.Context, client *httpx.Client, loader *definitions.R2Loader) *connectors.Registry {
+// limiter (optional) paces the API engines that page through one shared host.
+func BuildRegistry(ctx context.Context, client *httpx.Client, loader *definitions.R2Loader, limiter *httpx.HostLimiter) *connectors.Registry {
 	reg := connectors.NewRegistry()
 
 	// Engines — behaviour is parameterized by source.base_url + recipe/config.
 	reg.Register(workday.New(client))
-	reg.Register(smartrecruiters.New(client))
+	reg.Register(smartrecruiters.New(client, smartrecruiters.WithHostLimiter(limiter)))
 	reg.Register(sitemapcrawler.New(client))
 
 	// Schema.org JobPosting JSON-LD on listing/detail pages.

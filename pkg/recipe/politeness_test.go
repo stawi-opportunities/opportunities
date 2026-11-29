@@ -143,8 +143,8 @@ func TestPoliteness_DetailRateLimitEndsTheSlice(t *testing.T) {
 }
 
 // The slice deadline is checked between detail fetches: a listing page whose
-// details outlast the slice returns what it has and repeats the same page in
-// the next slice (done=false, same position), instead of overrunning.
+// details outlast the slice returns what it has, and the next slice resumes
+// this page after the details already processed (done=false).
 func TestPoliteness_SliceDeadlineStopsBetweenDetailFetches(t *testing.T) {
 	var fetched int
 	var mu sync.Mutex
@@ -171,7 +171,87 @@ func TestPoliteness_SliceDeadlineStopsBetweenDetailFetches(t *testing.T) {
 	assert.False(t, done)
 	assert.Len(t, items, 1, "stops after the first detail fetch once the deadline passed")
 	assert.Equal(t, 1, fetched)
-	assert.Equal(t, start.page, next.page)
-	assert.Equal(t, start.url, next.url)
-	assert.Equal(t, start.fp, next.fp, "the next slice repeats this page")
+	assert.Equal(t, 1, next.page, "still on this listing page")
+	assert.Equal(t, src.BaseURL, next.url)
+	assert.Equal(t, start.fp, next.fp, "repeat detection still compares with the previous page")
+	assert.Equal(t, 1, next.detail, "resumes after the first detail")
+	assert.NotEmpty(t, next.detailFP)
+}
+
+// H2 repro: every slice's deadline has already passed when it reaches the
+// detail fetches. Before the fix each slice re-fetched /d/1 and resumed at the
+// same position, so /d/2 was never fetched and the run looped forever. The
+// cut position is now part of the resume state: each slice fetches the next
+// detail page, and the listing completes.
+func TestPoliteness_DeadlineCutPagesProgressAcrossSlices(t *testing.T) {
+	var mu sync.Mutex
+	fetched := map[string]int{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/p1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, listing([]string{"/d/1", "/d/2", "/d/3"}, ""))
+	})
+	mux.HandleFunc("/d/", func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		fetched[req.URL.Path]++
+		mu.Unlock()
+		_, _ = fmt.Fprint(w, ldDetail)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	src := jobSource()
+	src.BaseURL = srv.URL + "/p1"
+
+	st, done := PageState{}, false
+	var all int
+	for slice := 0; slice < 10 && !done; slice++ {
+		// A fresh executor per slice, resumed from the persisted state, as
+		// the crawl handler does.
+		raw, err := MarshalState(st)
+		require.NoError(t, err)
+		resumed, err := UnmarshalState(raw)
+		require.NoError(t, err)
+		e := NewExecutor(htmlRecipe(Pagination{Mode: "next_link", Next: nextLink}), httptestFetcher{client: srv.Client()},
+			WithDeadline(time.Now().Add(-time.Second)))
+		var items []domain.ExternalOpportunity
+		items, _, _, st, done, err = e.Page(context.Background(), src, resumed)
+		require.NoError(t, err)
+		all += len(items)
+	}
+	require.True(t, done, "the listing completes")
+	assert.Equal(t, map[string]int{"/d/1": 1, "/d/2": 1, "/d/3": 1}, fetched, "each detail page fetched exactly once")
+	assert.Equal(t, 3, all)
+}
+
+func TestPoliteness_DeadlineCutSitemapBatchProgresses(t *testing.T) {
+	var mu sync.Mutex
+	fetched := map[string]int{}
+	srv, base := sitemapServer(t, 3, nil)
+	_ = base
+	src := domain.Source{BaseURL: base, Kinds: []string{"job"}}
+	counting := countingFetcher{inner: httptestFetcher{client: srv.Client()}, mu: &mu, seen: fetched}
+
+	st, done := PageState{}, false
+	for slice := 0; slice < 10 && !done; slice++ {
+		e := NewExecutor(sitemapRecipe(0), counting, WithDeadline(time.Now().Add(-time.Second)))
+		var err error
+		_, _, _, st, done, err = e.Page(context.Background(), src, st)
+		require.NoError(t, err)
+	}
+	require.True(t, done)
+	for i := 1; i <= 3; i++ {
+		assert.Equal(t, 1, fetched[fmt.Sprintf("%s/job/%d", base, i)], "job %d", i)
+	}
+}
+
+type countingFetcher struct {
+	inner Fetcher
+	mu    *sync.Mutex
+	seen  map[string]int
+}
+
+func (c countingFetcher) Get(ctx context.Context, u string) ([]byte, int, error) {
+	c.mu.Lock()
+	c.seen[u]++
+	c.mu.Unlock()
+	return c.inner.Get(ctx, u)
 }

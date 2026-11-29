@@ -21,6 +21,7 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
@@ -138,9 +139,12 @@ func NewExecutor(r *Recipe, f Fetcher, opts ...Option) *Executor {
 //
 // Every fetch first waits on the per-host limiter (politeness).
 func (e *Executor) fetch(ctx context.Context, url string) ([]byte, int, error) {
-	if err := e.limiter.Wait(ctx, url, minInterval(e.recipe.List.Pagination, 0)); err != nil {
+	iv := minInterval(e.recipe.List.Pagination, 0)
+	if err := e.limiter.Wait(ctx, url, iv); err != nil {
 		return nil, 0, err
 	}
+	// The HTTP client's retries of this request wait on the limiter too.
+	ctx = httpx.WithHostLimit(ctx, e.limiter, iv)
 	if h := e.recipe.List.Headers; len(h) > 0 {
 		if hf, ok := e.fetcher.(HeaderedFetcher); ok {
 			return hf.GetH(ctx, url, h)
@@ -233,8 +237,9 @@ type htmlPageResult struct {
 	// parameter); no detail page was fetched.
 	repeated bool
 	// cut: the slice deadline passed between detail fetches; items holds
-	// what was fetched and the page must be repeated in the next slice.
-	cut bool
+	// what was fetched and the next slice resumes at detail cutAt.
+	cut   bool
+	cutAt int
 }
 
 // isRateLimited reports a 429, whether the fetcher returned it as an error
@@ -245,7 +250,11 @@ func isRateLimited(status int) bool { return status == 429 }
 // ItemSelector + Link, fetches each same-host detail page, and builds an
 // opportunity from it. Cross-host detail links are skipped (SSRF guard).
 // A 429 on the listing or a detail page ends the page with ErrRateLimited.
-func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, prevFP string) (htmlPageResult, error) {
+//
+// resumeAt/resumeFP resume a page an earlier slice cut short: when the
+// listing still has fingerprint resumeFP, its first resumeAt same-host detail
+// pages are skipped (already processed).
+func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, prevFP string, resumeAt int, resumeFP string) (htmlPageResult, error) {
 	var r htmlPageResult
 	var err error
 	r.raw, r.status, err = e.fetch(ctx, listURL)
@@ -268,13 +277,20 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 		r.repeated = true
 		return r, nil
 	}
-	skipped, attempted := 0, 0
+	if resumeFP != r.fp {
+		resumeAt = 0 // the listing changed: start it over
+	}
+	skipped, attempted, index := 0, 0, 0
 	for _, du := range detailURLs {
 		if !sameHost(src.BaseURL, du) {
 			continue
 		}
+		index++
+		if index <= resumeAt {
+			continue // processed by an earlier slice
+		}
 		if attempted > 0 && e.pastDeadline() {
-			r.cut = true
+			r.cut, r.cutAt = true, index-1
 			break
 		}
 		attempted++
@@ -393,6 +409,12 @@ type PageState struct {
 	// slices; fp is the previous page's fingerprint (repeat detection).
 	truncated string
 	fp        string
+	// detail is how many detail pages of this listing page (or sitemap
+	// batch) earlier slices already processed, when the slice deadline cut
+	// the page short; detailFP fingerprints that listing page, so a changed
+	// listing restarts at its first detail.
+	detail   int
+	detailFP string
 }
 
 // Page fetches and extracts ONE page (one api response, or one listing page
@@ -435,18 +457,20 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 		e.sitemapURLs = urls
 		e.sitemapLoaded = true
 	}
-	start := st.page * sitemapBatch
+	start := st.page*sitemapBatch + st.detail
 	if start >= len(e.sitemapURLs) {
 		return nil, nil, 200, PageState{}, true, nil
 	}
-	end := min(start+sitemapBatch, len(e.sitemapURLs))
+	end := min(st.page*sitemapBatch+sitemapBatch, len(e.sitemapURLs))
 
 	var items []domain.ExternalOpportunity
 	for k, u := range e.sitemapURLs[start:end] {
 		if k > 0 && e.pastDeadline() {
-			// The slice is over: deliver what we have and repeat this
-			// batch in the next slice.
-			return items, nil, 200, st, false, nil
+			// The slice is over: deliver what we have; the next slice
+			// resumes at the first URL of the batch not yet fetched.
+			cut := st
+			cut.detail = st.detail + k
+			return items, nil, 200, cut, false, nil
 		}
 		body, status, ferr := e.fetch(ctx, u)
 		if isRateLimited(status) {
@@ -753,7 +777,7 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 			return nil, nil, 0, PageState{}, true, err
 		}
 	}
-	res, err := e.htmlPage(ctx, src, listURL, st.fp)
+	res, err := e.htmlPage(ctx, src, listURL, st.fp, st.detail, st.detailFP)
 	items, raw, status, listPC, fp := res.items, res.raw, res.status, res.listPC, res.fp
 	if err != nil {
 		if errors.Is(err, ErrRateLimited) {
@@ -762,8 +786,11 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 		return nil, raw, status, PageState{}, true, err
 	}
 	if res.cut {
-		// The slice deadline passed mid-page: repeat this page next slice.
-		return items, raw, status, st, false, nil
+		// The slice deadline passed mid-page: the next slice re-reads this
+		// listing and resumes at the first detail not yet processed.
+		cut := st
+		cut.url, cut.page, cut.detail, cut.detailFP = listURL, pg, res.cutAt, res.fp
+		return items, raw, status, cut, false, nil
 	}
 	if res.repeated {
 		// The listing repeats the previous page: the crawl ends, and

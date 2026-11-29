@@ -25,24 +25,42 @@ const (
 )
 
 // Connector crawls SmartRecruiters-hosted job boards.
-type Connector struct{ client *httpx.Client }
+type Connector struct {
+	client  *httpx.Client
+	limiter *httpx.HostLimiter
+}
+
+// Option configures a Connector.
+type Option func(*Connector)
+
+// WithHostLimiter paces page requests through the crawler's shared per-host
+// limiter (every company board is on the same API host).
+func WithHostLimiter(l *httpx.HostLimiter) Option {
+	return func(c *Connector) { c.limiter = l }
+}
 
 var _ connectors.ResumableConnector = (*Connector)(nil)
 
 // New creates a SmartRecruiters Connector using the provided HTTP client.
-func New(client *httpx.Client) *Connector { return &Connector{client: client} }
+func New(client *httpx.Client, opts ...Option) *Connector {
+	c := &Connector{client: client}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
+}
 
 // Type returns the SourceType this connector handles.
 func (c *Connector) Type() domain.SourceType { return domain.SourceSmartRecruitersAPI }
 
 // Crawl pages through every posting of the source's company.
 func (c *Connector) Crawl(_ context.Context, src domain.Source) connectors.CrawlIterator {
-	return &iterator{client: c.client, src: src}
+	return &iterator{client: c.client, limiter: c.limiter, src: src}
 }
 
 // CrawlResume continues a crawl from a checkpoint produced by the iterator.
 func (c *Connector) CrawlResume(_ context.Context, src domain.Source, cp *connectors.CheckpointState) connectors.CrawlIterator {
-	it := &iterator{client: c.client, src: src}
+	it := &iterator{client: c.client, limiter: c.limiter, src: src}
 	if cp != nil && len(cp.Cursor) > 0 {
 		var cur cursor
 		if err := json.Unmarshal(cp.Cursor, &cur); err == nil && cur.Offset > 0 {
@@ -75,8 +93,9 @@ type postingsPage struct {
 
 // iterator yields one API page (up to 100 postings) per Next.
 type iterator struct {
-	client *httpx.Client
-	src    domain.Source
+	client  *httpx.Client
+	limiter *httpx.HostLimiter
+	src     domain.Source
 
 	offset int // offset of the next page to fetch
 	pages  int
@@ -102,7 +121,11 @@ func (it *iterator) Next(ctx context.Context) bool {
 	q.Set("offset", strconv.Itoa(it.offset))
 	u := strings.TrimSuffix(it.src.BaseURL, "/") + "/postings?" + q.Encode()
 
-	body, status, err := it.client.Get(ctx, u, nil)
+	if err := it.limiter.Wait(ctx, u, 0); err != nil {
+		it.err = err
+		return false
+	}
+	body, status, err := it.client.Get(httpx.WithHostLimit(ctx, it.limiter, 0), u, nil)
 	it.raw, it.status, it.items = body, status, nil
 	if err != nil {
 		it.err = err

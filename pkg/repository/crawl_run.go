@@ -157,9 +157,9 @@ func (r *CrawlRunRepository) Claim(
 }
 
 // Progress persists per-page state and renews the lease so an actively-running
-// slice is never reclaimed by the watchdog. A persisted page is progress, so
-// it resets attempt: only slices (or owners) that die or fail before
-// advancing accumulate toward the stuck ceiling. Counters are accumulated in
+// slice is never reclaimed by the watchdog. A cursor that advanced is
+// progress and resets attempt: only slices (or owners) that die or fail
+// before advancing accumulate toward the stuck ceiling. Counters are accumulated in
 // the handler and flushed at slice end (Yield/Complete), not per page.
 // Returns ErrRunLeaseLost when owner no longer holds the run.
 func (r *CrawlRunRepository) Progress(
@@ -167,9 +167,11 @@ func (r *CrawlRunRepository) Progress(
 ) error {
 	now := time.Now().UTC()
 	updates := map[string]any{
-		"cursor":           datatypesOrNil(cursor),
-		"page_idx":         pageIdx,
-		"attempt":          0,
+		"cursor":   datatypesOrNil(cursor),
+		"page_idx": pageIdx,
+		// Only a cursor that moved is progress (compared as jsonb): a slice
+		// that keeps re-reading one position must reach the stuck ceiling.
+		"attempt":          gorm.Expr("CASE WHEN cursor IS DISTINCT FROM ?::jsonb THEN 0 ELSE attempt END", datatypesOrNil(cursor)),
 		"last_progress_at": now,
 		"lease_expires_at": now.Add(leaseTTL),
 		"updated_at":       now,

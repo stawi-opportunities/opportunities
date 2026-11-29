@@ -243,3 +243,21 @@ type CrawlerConfig struct {
 	// registry. Mounted as a ConfigMap in production at this path.
 	OpportunityKindsDir string `env:"OPPORTUNITY_KINDS_DIR" envDefault:"/etc/opportunity-kinds"`
 }
+
+// leaseSliceMarginSec is the slack the run lease keeps over a slice: a slice
+// can overrun its budget by the fetch in flight when the deadline passes.
+const leaseSliceMarginSec = 60
+
+// EffectiveRunLeaseTTLSec is CrawlRunLeaseTTLSec, raised to at least
+// CrawlSliceMaxSeconds plus a margin: a shorter lease lets the watchdog take
+// a run away from a live pod mid-slice. clamped reports the raise.
+func (c CrawlerConfig) EffectiveRunLeaseTTLSec() (sec int, clamped bool) {
+	slice := c.CrawlSliceMaxSeconds
+	if slice <= 0 {
+		slice = 120
+	}
+	if floor := slice + leaseSliceMarginSec; c.CrawlRunLeaseTTLSec < floor {
+		return floor, true
+	}
+	return c.CrawlRunLeaseTTLSec, false
+}

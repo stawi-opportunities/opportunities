@@ -1,11 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/pitabwire/frame/v2"
@@ -224,6 +226,19 @@ func (h *CrawlRequestHandler) requestReconcile(ctx context.Context, src *domain.
 	if err != nil {
 		log.WithError(err).Warn("crawl.request: source reconciliation request failed")
 	}
+}
+
+// sameCursor reports whether two resume cursors denote the same position
+// (compared as JSON values, so formatting does not matter).
+func sameCursor(a, b json.RawMessage) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return len(a) == len(b)
+	}
+	var va, vb any
+	if json.Unmarshal(a, &va) != nil || json.Unmarshal(b, &vb) != nil {
+		return bytes.Equal(a, b)
+	}
+	return reflect.DeepEqual(va, vb)
 }
 
 // sliceLeaseToken is the run lease owner for one slice: the process owner
@@ -527,6 +542,9 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	advance := func() bool {
 		if cpi, ok := iter.(connectors.CheckpointableIterator); ok {
 			if cp := cpi.Checkpoint(); cp != nil {
+				// Progress means the cursor moved; re-reading the same
+				// position (a page cut short and repeated) is not.
+				moved := !sameCursor(runCursor, cp.Cursor)
 				runCursor, runPageIdx, runLastURL = cp.Cursor, cp.PageIdx, cp.LastURL
 				if run != nil && h.deps.RunRepo != nil {
 					if err := h.deps.RunRepo.Progress(ctx, run.ID, sliceOwner, cp.Cursor, cp.PageIdx, cp.LastURL, leaseTTL); err != nil {
@@ -535,7 +553,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 							return true
 						}
 						util.Log(ctx).WithError(err).Warn("crawl.request: run progress persist failed")
-					} else {
+					} else if moved {
 						progressed = true
 					}
 				}
