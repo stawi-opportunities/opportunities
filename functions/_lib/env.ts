@@ -11,7 +11,7 @@ export interface Env {
    * production.
    */
   E2E_CACHE_NS_HEADER?: string;
-  /** Tests only: API pages per sitemap chunk (default 20). */
+  /** Tests only: API pages per sitemap chunk (default 5). */
   SITEMAP_PAGES_PER_CHUNK?: string;
 }
 
