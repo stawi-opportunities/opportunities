@@ -242,11 +242,11 @@ func (s *BusinessSuite) TestCandidateMyApplicationsAndBook() {
 
 	// H12: the candidate's own tenancy is not the employer's, yet they see
 	// their application (ListMyApplications was tenant-filtered).
+	// A profile a recruiter typed in (no consent) is not shown to its owner;
+	// the consented apply path is covered in PipelineSuite.
 	mine, _, err := deps.Svc.MyApplications(cand, 0, "")
 	require.NoError(t, err)
-	require.Len(t, mine, 1)
-	require.Equal(t, "CandRole", mine[0].JobTitle)
-	require.Empty(t, mine[0].Summary, "employer notes are not shown to the candidate")
+	require.Empty(t, mine, "an application the candidate never made is not theirs to see")
 
 	// The candidate cannot read the employer's interviews.
 	_, err = deps.Svc.ListSlots(cand, iv.ID)

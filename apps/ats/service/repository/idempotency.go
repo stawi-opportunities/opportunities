@@ -49,8 +49,11 @@ func (r *idempotencyRepository) Get(ctx context.Context, scope, key, route strin
 }
 
 // staleClaim is how long an in-progress claim blocks its key: a claim
-// older than this belongs to a request that died, and is taken over.
-const staleClaim = 2 * time.Minute
+// older than this belongs to a request that died, and is taken over. It is
+// far above any handler's run time (their peers have client timeouts well
+// under a minute), so a slow request is never run twice; a request whose
+// response could not be stored blocks its key this long, not forever.
+const staleClaim = 30 * time.Minute
 
 func (r *idempotencyRepository) Claim(ctx context.Context, rec *models.IdempotencyRecord) (*models.IdempotencyRecord, error) {
 	if rec == nil || rec.TenantID == "" {

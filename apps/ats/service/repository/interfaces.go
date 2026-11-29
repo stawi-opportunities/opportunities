@@ -58,8 +58,11 @@ type ApplicationRepository interface {
 	// hire is set, records the hire outcome. ErrConflict when a changed
 	// since it was read (a concurrent advance), so no update is lost.
 	Transition(ctx context.Context, a *models.Application, fields []string, ev *models.StageEvent, hire *models.HireOutcome) error
+	// RecordCandidateApply stores the candidate's consent, note and source
+	// on an application already in the pipeline (in the job's partition).
+	RecordCandidateApply(ctx context.Context, a *models.Application) error
 	// ListByProfileAllTenants lists a candidate's applications across every
-	// employer, newest first.
+	// employer they applied or consented to, newest first.
 	ListByProfileAllTenants(ctx context.Context, profileID string, page Page) ([]*models.Application, error)
 	// CountByProfileSince counts applications a candidate created since t
 	// across every employer (apply rate limit).

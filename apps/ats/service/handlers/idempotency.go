@@ -52,7 +52,8 @@ const maxIdempotencyKey = 160
 //   - reusing the key for a different request gets INVALID_ARGUMENT;
 //   - a failed first request releases the key, so the client can retry.
 //
-// The key is scoped by the caller's tenant, so tenants cannot collide.
+// The key is scoped by the caller (tenant, partition and profile), so two
+// callers can never see each other's responses.
 // Requests without the header run normally.
 type IdempotencyInterceptor struct {
 	Store repository.IdempotencyRepository
@@ -88,11 +89,14 @@ func (i IdempotencyInterceptor) Interceptor() connect.ServerInterceptor {
 			if claims == nil {
 				return next(ctx, spec, stream)
 			}
-			// Scope: the tenant; a candidate (any tenant) is scoped by profile.
-			scope := claims.GetTenantID()
-			if route == "ApplyToJob" || scope == "" {
+			// Scope: the caller in their workspace (tenant, partition and
+			// profile), so a key can only ever replay the same caller's own
+			// response; a candidate (any tenant) is scoped by profile alone.
+			scope := claims.GetTenantID() + "/" + claims.GetPartitionID() + "/" + claims.GetProfileID()
+			if route == "ApplyToJob" || claims.GetTenantID() == "" {
 				scope = "profile:" + claims.GetProfileID()
 			}
+			scope = scopeKey(scope)
 			return i.serve(ctx, spec, stream, next, md, claims, scope, key, route)
 		}
 	}
@@ -199,6 +203,13 @@ func (r *replayStream) Receive(msg any) error {
 func (r *replayStream) Send(msg any) error {
 	r.sent = msg
 	return r.ServerStream.Send(msg)
+}
+
+// scopeKey is a fixed-width form of a caller scope (it is stored in the
+// 50-character tenant_id column).
+func scopeKey(scope string) string {
+	sum := sha256.Sum256([]byte(scope))
+	return "idem:" + hex.EncodeToString(sum[:20])
 }
 
 func procedureName(full string) string {

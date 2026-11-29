@@ -88,7 +88,7 @@ type Booking struct {
 	Location           string    `gorm:"type:text;not null;default:''" json:"location"`
 	// IdempotencyKey is unique per (tenant, partition) when set, so a
 	// retried CreateBooking can never insert a second booking.
-	IdempotencyKey string     `gorm:"type:varchar(160);not null;default:'';uniqueIndex:cal_booking_tenant_idem,expression:tenant_id\\,partition_id\\,idempotency_key,where:idempotency_key <> ''" json:"idempotency_key"`
+	IdempotencyKey string     `gorm:"type:varchar(160);not null;default:'';uniqueIndex:cal_booking_tenant_idem,expression:tenant_id\\,partition_id\\,idempotency_key,where:idempotency_key <> '' AND deleted_at IS NULL" json:"idempotency_key"`
 	ICSUID         string     `gorm:"type:varchar(120);not null;default:''" json:"ics_uid"`
 	HoldExpiresAt  *time.Time `json:"hold_expires_at,omitempty"`
 	MetadataJSON   string     `gorm:"type:text;not null;default:'{}'" json:"metadata_json"`

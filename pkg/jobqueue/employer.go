@@ -62,6 +62,11 @@ func (s *Store) ApplyEmployerListing(ctx context.Context, l eventsv1.EmployerLis
 		return false, fmt.Errorf("%w: a listed job needs a title and an apply URL", ErrInvalidEmployerListing)
 	}
 	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Serialise every message of this job, including the first ones,
+		// when there is no employer_listings row yet to lock.
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "employer_listing:"+l.JobID).Error; err != nil {
+			return fmt.Errorf("lock employer listing: %w", err)
+		}
 		var prior EmployerListingRecord
 		res := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("job_id = ?", l.JobID).Limit(1).Find(&prior)
 		if res.Error != nil {
@@ -103,7 +108,22 @@ func (s *Store) ApplyEmployerListing(ctx context.Context, l eventsv1.EmployerLis
 func upsertEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1) error {
 	const kind = "job"
 	id := l.JobID
+	// The slug (and so the public URL) is fixed when the listing is first
+	// created; a title edit does not move the page.
 	slug := makeSlug(kind, l.Title, l.EmployerName, id)
+	var existing []struct {
+		Slug     string
+		SourceID *string
+	}
+	if err := tx.Raw(`SELECT slug, source_id FROM opportunities WHERE canonical_id = ?`, id).Scan(&existing).Error; err != nil {
+		return fmt.Errorf("read employer listing: %w", err)
+	}
+	if len(existing) == 1 {
+		if existing[0].SourceID == nil || *existing[0].SourceID != EmployerSourceID {
+			return fmt.Errorf("%w: id %s belongs to another source", ErrInvalidEmployerListing, id)
+		}
+		slug = existing[0].Slug
+	}
 	applyURL := strings.ReplaceAll(l.ApplyURLTemplate, "{slug}", slug)
 	posted := time.Now().UTC()
 	if t, err := time.Parse(time.RFC3339, l.PublishedAt); err == nil {
@@ -128,7 +148,7 @@ func upsertEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1) error {
 			apply_url, posted_at, status, first_seen_at, last_seen_at, attributes, hidden, hidden_reason)
 		VALUES (?, ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), ?, ?, ?, 'active', NOW(), NOW(), ?::jsonb, false, NULL)
 		ON CONFLICT (canonical_id) DO UPDATE SET
-			slug=EXCLUDED.slug, title=EXCLUDED.title, description=EXCLUDED.description,
+			title=EXCLUDED.title, description=EXCLUDED.description,
 			issuing_entity=EXCLUDED.issuing_entity, city=EXCLUDED.city, remote=EXCLUDED.remote,
 			apply_url=EXCLUDED.apply_url, posted_at=COALESCE(opportunities.posted_at, EXCLUDED.posted_at),
 			status='active', last_seen_at=NOW(), attributes=opportunities.attributes || EXCLUDED.attributes,

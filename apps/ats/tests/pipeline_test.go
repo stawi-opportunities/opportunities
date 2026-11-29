@@ -402,3 +402,32 @@ func (s *PipelineSuite) TestTransition_StaleCopyIsRefused() {
 	require.Equal(t, models.StageScreen, got.Stage)
 	require.Equal(t, models.AppStatusActive, got.Status)
 }
+
+// A recruiter cannot plant an application on someone's profile and have it
+// pass for theirs: it is hidden from the candidate until they apply, and
+// their apply then records their own consent and note on it.
+func (s *PipelineSuite) TestApplyToJob_UpgradesARecruiterAddedApplication() {
+	t := s.T()
+	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
+	emp := s.listedJob(ctx, deps, "Planted")
+	seeker := "seeker-" + util.IDString()
+	cand := CandidateContext(ctx, seeker)
+	planted, err := deps.Svc.CreateApplication(emp.ctx, business.CreateApplicationInput{JobID: emp.job.ID, ProfileID: seeker})
+	require.NoError(t, err)
+
+	mine, _, err := deps.Svc.MyApplications(cand, 0, "")
+	require.NoError(t, err)
+	require.Empty(t, mine)
+
+	a, created, err := deps.Svc.ApplyToJob(cand, business.ApplyInput{JobID: emp.job.ID, Consent: true, CoverNote: "Mine now"})
+	require.NoError(t, err)
+	require.False(t, created)
+	require.Equal(t, planted.ID, a.ID)
+	require.Equal(t, models.SourceApplyForm, a.Source)
+	require.NotNil(t, a.ConsentAt)
+	require.Equal(t, "Mine now", a.CoverNote)
+	mine, _, err = deps.Svc.MyApplications(cand, 0, "")
+	require.NoError(t, err)
+	require.Len(t, mine, 1)
+	s.requireOutboxRow(ctx, deps, "application."+business.ApplicationReceived+":"+a.ID)
+}

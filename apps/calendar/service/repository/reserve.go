@@ -58,6 +58,19 @@ func (r *bookingRepository) Reserve(ctx context.Context, req ReserveRequest) (
 			if err != nil {
 				return err
 			}
+			if existing != nil && !holdsTime(existing, time.Now().UTC()) {
+				// A canceled booking or a lapsed hold no longer holds the
+				// slot: free its key so this request books afresh (and
+				// never "replays" a booking that blocks nothing).
+				if err := tx.Table(models.Booking{}.TableName()).Where("id = ?", existing.ID).
+					Update("idempotency_key", "").Error; err != nil {
+					return fmt.Errorf("calendar: release idempotency key: %w", err)
+				}
+				existing = nil
+			}
+			if existing != nil && (!existing.StartAt.Equal(b.StartAt) || !existing.EndAt.Equal(b.EndAt)) {
+				return fmt.Errorf("%w: idempotency key already used for another time", models.ErrConflict)
+			}
 			if existing != nil {
 				var got []*models.BookingLine
 				if err := tx.Where("booking_id = ?", existing.ID).Find(&got).Error; err != nil {
@@ -110,6 +123,18 @@ func (r *bookingRepository) Reserve(ctx context.Context, req ReserveRequest) (
 // excludeBookingID.
 func (r *bookingRepository) BusyIntervals(ctx context.Context, tenantID, partitionID string, resourceIDs []string, from, to time.Time, excludeBookingID string) (map[string][]models.BusyInterval, error) {
 	return loadBusy(r.Pool().DB(ctx, true), tenantID, partitionID, resourceIDs, from, to, excludeBookingID)
+}
+
+// holdsTime reports whether b still occupies its interval.
+func holdsTime(b *models.Booking, now time.Time) bool {
+	switch b.Status {
+	case models.BookingConfirmed:
+		return true
+	case models.BookingHold:
+		return b.HoldExpiresAt == nil || b.HoldExpiresAt.After(now)
+	default:
+		return false
+	}
 }
 
 func advisoryXactLock(tx *gorm.DB, key string) error {

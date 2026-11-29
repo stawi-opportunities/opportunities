@@ -111,6 +111,19 @@ func (s *Service) ApplyToJob(ctx context.Context, in ApplyInput) (app *models.Ap
 		return nil, false, err
 	}
 	if existing != nil {
+		if existing.Source == models.SourceApplyForm {
+			return existing, false, nil
+		}
+		// The profile is already in this pipeline without having applied
+		// (a recruiter added it, or it came from talent): the candidate's
+		// own application now records their consent and note on it.
+		now := time.Now().UTC()
+		existing.Source, existing.ConsentAt, existing.ConsentText = models.SourceApplyForm, &now, ConsentStatementV1
+		existing.CoverNote = strings.TrimSpace(in.CoverNote)
+		if err := s.Applications.RecordCandidateApply(ctx, existing); err != nil {
+			return nil, false, err
+		}
+		s.notifyApplication(ctx, existing, j, ApplicationReceived)
 		return existing, false, nil
 	}
 	recent, err := s.Applications.CountByProfileSince(ctx, profileID, time.Now().UTC().Add(-ApplyRateWindow))
@@ -301,6 +314,8 @@ func (s *Service) MyApplications(ctx context.Context, pageSize int32, pageToken 
 	if err != nil {
 		return nil, "", err
 	}
+	// Only applications the candidate made or consented to: a profile a
+	// recruiter typed into a pipeline is not shown to its owner.
 	rows, err := s.Applications.ListByProfileAllTenants(ctx, profileID, page)
 	if err != nil {
 		return nil, "", err

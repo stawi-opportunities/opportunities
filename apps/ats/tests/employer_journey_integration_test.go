@@ -326,6 +326,27 @@ func (s *EmployerJourneySuite) TestCatalogAppliesOnlyNewerRevisions() {
 	_, err = cat.store.ApplyEmployerListing(ctx, hijack)
 	require.ErrorIs(t, err, jobqueue.ErrInvalidEmployerListing)
 
+	// The first messages of a new job, delivered concurrently, still end in
+	// the newest state (there is no row to lock yet: the advisory lock).
+	for range 5 {
+		jid := util.IDString()
+		first := eventsv1.EmployerListingV1{JobID: jid, TenantID: "t", PartitionID: "p", Revision: 1, Listed: true,
+			Title: "Race " + jid, ApplyURLTemplate: "https://stawicv.test/jobs/{slug}/#apply"}
+		closed := first
+		closed.Revision, closed.Listed, closed.Reason = 2, false, "closed"
+		var wg sync.WaitGroup
+		for _, m := range []eventsv1.EmployerListingV1{closed, first} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, aerr := cat.store.ApplyEmployerListing(ctx, m)
+				require.NoError(t, aerr)
+			}()
+		}
+		wg.Wait()
+		require.Empty(t, cat.search(t, jid), "the close (revision 2) wins whatever the order")
+	}
+
 	// A moderator's hide survives the employer republishing.
 	relisted := listed
 	relisted.Revision = 4

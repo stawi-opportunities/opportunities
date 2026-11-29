@@ -80,7 +80,7 @@ func (r *applicationRepository) ListByJob(ctx context.Context, tenantID, partiti
 
 func (r *applicationRepository) ListByProfileAllTenants(ctx context.Context, profileID string, page Page) ([]*models.Application, error) {
 	q := r.Pool().DB(SystemScope(ctx, "candidate: own applications"), true).
-		Where("profile_id = ?", profileID)
+		Where("profile_id = ? AND consent_at IS NOT NULL", profileID)
 	var out []*models.Application
 	if err := keyset(q, page).Find(&out).Error; err != nil {
 		return nil, fmt.Errorf("ats: list applications for profile: %w", err)
@@ -166,6 +166,11 @@ func (r *applicationRepository) Transition(ctx context.Context, a *models.Applic
 		}
 		return nil
 	})
+}
+
+func (r *applicationRepository) RecordCandidateApply(ctx context.Context, a *models.Application) error {
+	return updateVersioned(r.Pool().DB(SystemScope(ctx, "candidate apply: consent on an existing application"), false),
+		a, []string{"source", "consent_at", "consent_text", "cover_note"})
 }
 
 type stageEventRepository struct {

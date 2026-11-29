@@ -273,3 +273,42 @@ func (s *BusinessSuite) TestMigrate_RepairsDuplicateKeysAndRetiresGlobalIndexes(
 		Order("id").Pluck("idempotency_key", &keys).Error)
 	require.Equal(t, []string{"dup", ""}, keys, "the oldest booking keeps the key")
 }
+
+// A canceled booking or a lapsed hold does not "replay" for its key: the
+// retry books the slot again, and reusing a key for another time is a
+// conflict, not a silent replay of the old booking.
+func (s *BusinessSuite) TestCreateBooking_KeyOfACanceledBookingBooksAgain() {
+	t := s.T()
+	ctx, deps := s.CreateServiceInMode(t, tenancy.ModeHybrid)
+	actor := ClaimsContext(ctx, "t-replay-"+util.IDString(), "p1", "recruiter-1")
+	res, slot := s.bookableResource(actor, deps, "prof-replay")
+	in := business.CreateBookingInput{
+		Lines: []models.BookingLine{{ResourceID: res.ID}}, Start: slot.Start, End: slot.End,
+		IdempotencyKey: "ats_interview_x",
+	}
+	first, _, err := deps.Svc.CreateBooking(actor, in)
+	require.NoError(t, err)
+	_, _, err = deps.Svc.CancelBooking(actor, first.ID, "rollback")
+	require.NoError(t, err)
+
+	second, _, err := deps.Svc.CreateBooking(actor, in)
+	require.NoError(t, err)
+	require.NotEqual(t, first.ID, second.ID, "the canceled booking is not replayed")
+	require.Equal(t, models.BookingConfirmed, second.Status)
+
+	other := in
+	other.Start, other.End = slot.Start.Add(time.Hour), slot.End.Add(time.Hour)
+	_, _, err = deps.Svc.CreateBooking(actor, other)
+	require.ErrorIs(t, err, models.ErrConflict, "the key belongs to another time")
+
+	// A lapsed hold frees its key too.
+	hold := in
+	hold.IdempotencyKey, hold.Status, hold.HoldTTLSeconds = "hold-key", models.BookingHold, 1
+	hold.Start, hold.End = slot.Start.Add(2*time.Hour), slot.End.Add(2*time.Hour)
+	h, _, err := deps.Svc.CreateBooking(actor, hold)
+	require.NoError(t, err)
+	time.Sleep(1100 * time.Millisecond)
+	again, _, err := deps.Svc.CreateBooking(actor, hold)
+	require.NoError(t, err)
+	require.NotEqual(t, h.ID, again.ID)
+}

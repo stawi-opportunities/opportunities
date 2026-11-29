@@ -469,7 +469,10 @@ func (s *Service) CancelBooking(ctx context.Context, id, reason string) (*models
 	}
 	b.Status = models.BookingCanceled
 	b.CancelReason = reason
-	if _, err := s.Bookings.Update(ctx, b, "status", "cancel_reason", "modified_at", "modified_by"); err != nil {
+	// A canceled booking frees its idempotency key: the same request may
+	// book again (for example an ATS interview retried after a rollback).
+	b.IdempotencyKey = ""
+	if _, err := s.Bookings.Update(ctx, b, "status", "cancel_reason", "idempotency_key", "modified_at", "modified_by"); err != nil {
 		return nil, nil, err
 	}
 	lines, err := s.Lines.ListByBooking(ctx, b.ID)
