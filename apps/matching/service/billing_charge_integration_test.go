@@ -137,7 +137,7 @@ func TestBillingChargesLocallyAndSendsOneReceipt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "receipt_"+kes, mails[0].ID)
 	require.Equal(t, "prof_ke", mails[0].ProfileID)
-	require.Equal(t, "1,300.00", mails[0].Variables["amount"])
+	require.Equal(t, "1,300", mails[0].Variables["amount"])
 	require.Equal(t, "KES", mails[0].Variables["currency"])
 	require.NotEmpty(t, mails[0].Variables["access_until"], "the pass end of %s", cand.ID)
 }

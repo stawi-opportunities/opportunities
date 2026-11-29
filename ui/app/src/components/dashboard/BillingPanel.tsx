@@ -1,3 +1,4 @@
+import { PlanPriceText } from '@/components/billing/PlanPriceText';
 import { useEffect, useState } from 'react';
 import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { Button } from '@/components/ui/Button';
@@ -76,7 +77,7 @@ export function BillingPanel({
               <span className="font-medium">{info.name}</span>
               <span className="text-secondary">
                 {' '}
-                · ${info.price}/{t('dash.perMonth')}
+                · <PlanPriceText plan={info.id} />/{t('dash.perMonth')}
               </span>
               {' · '}
               {cancelAtPeriodEnd ? (
@@ -99,7 +100,9 @@ export function BillingPanel({
             </p>
           </div>
           <div className="text-right text-sm font-medium text-main">
-            <p className="text-2xl font-semibold">${info.price}</p>
+            <p className="text-2xl font-semibold">
+              <PlanPriceText plan={info.id} />
+            </p>
             <p className="text-xs font-normal text-secondary">{t('dash.perMonth')}</p>
           </div>
         </div>

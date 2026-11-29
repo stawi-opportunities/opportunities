@@ -1,3 +1,4 @@
+import { PlanPriceText } from '@/components/billing/PlanPriceText';
 import { useState } from 'react';
 import { OFFERED_PLANS, type PlanId } from '@/utils/plans';
 import type { StringKey } from '@/i18n/strings';
@@ -42,7 +43,7 @@ export function PlanSelector({ value, onChange, t }: Props) {
                 {p.name}
               </span>
               <span className="text-xl font-bold text-gray-900 dark:text-white">
-                US${p.price}
+                <PlanPriceText plan={p.id} />
                 <span className="text-sm font-normal text-gray-500 dark:text-gray-400">
                   {t('dash.perMonth')}
                 </span>

@@ -1,3 +1,5 @@
+import { UsdCardLink } from '@/components/billing/UsdCardLink';
+import { usePlanPrice } from '@/utils/localPrice';
 import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
@@ -62,7 +64,7 @@ export function CompletePaymentPanel({
 function RetryCheckoutButton({ plan }: { plan: PlanId }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const info = planById(plan);
+  const { label } = usePlanPrice(plan);
 
   const go = async () => {
     setBusy(true);
@@ -78,8 +80,9 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
   return (
     <div>
       <Button variant="primary" size="sm" type="button" onClick={() => void go()} disabled={busy}>
-        {busy ? 'Opening payment…' : `Pay $${info.price}/mo`}
+        {busy ? 'Opening payment…' : `Pay ${label}/mo`}
       </Button>
+      <UsdCardLink plan={plan} disabled={busy} />
       {err && <p className="mt-2 text-xs text-red-700 dark:text-red-400">{err}</p>}
     </div>
   );

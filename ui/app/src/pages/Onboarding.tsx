@@ -1,3 +1,6 @@
+import { PlanPriceText } from '@/components/billing/PlanPriceText';
+import { UsdCardLink } from '@/components/billing/UsdCardLink';
+import { usePlanPrice } from '@/utils/localPrice';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/providers/AuthProvider';
 import { fetchMeCV, submitOnboarding } from '@/api/profile';
@@ -88,6 +91,7 @@ export default function Onboarding() {
   const [fields, setFields] = useState<OnboardingChatFields>({});
   const [messages, setMessages] = useState<OnboardingChatMessage[]>([]);
   const [plan, setPlan] = useState<PlanId>(readPlanFromQuery);
+  const planPrice = usePlanPrice(plan);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -470,7 +474,7 @@ export default function Onboarding() {
                   <span
                     className={`shrink-0 text-sm font-semibold ${selected ? 'text-white' : 'text-gray-700 dark:text-stone-200'}`}
                   >
-                    ${p.price}
+                    <PlanPriceText plan={p.id} />
                     <span className="font-normal">/mo</span>
                   </span>
                 </div>
@@ -503,8 +507,9 @@ export default function Onboarding() {
       >
         {submitting
           ? 'Opening checkout…'
-          : `Continue to payment: ${planById(plan).name}, $${planById(plan).price}/mo`}
+          : `Continue to payment: ${planById(plan).name}, ${planPrice.label}/mo`}
       </button>
+      <UsdCardLink plan={plan} disabled={submitting} />
 
       {submitError && (
         <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">

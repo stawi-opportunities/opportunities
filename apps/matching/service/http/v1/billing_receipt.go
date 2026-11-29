@@ -94,8 +94,9 @@ func (m *ReceiptMailer) SendReceipt(ctx context.Context, r billing.Receipt) erro
 	return notify.Send(ctx, m.Notify, msg)
 }
 
-// FormatMinor formats ledger units (hundredths) as a decimal amount with
-// thousands separators: 130000 -> "1,300.00".
+// FormatMinor formats ledger units (hundredths) as an amount with thousands
+// separators, without decimals when the amount is whole: 130000 -> "1,300",
+// 250 -> "2.50".
 func FormatMinor(minor int64) string {
 	neg := minor < 0
 	if neg {
@@ -109,7 +110,10 @@ func FormatMinor(minor int64) string {
 		}
 		b.WriteRune(c)
 	}
-	out := fmt.Sprintf("%s.%02d", b.String(), minor%100)
+	out := b.String()
+	if minor%100 != 0 {
+		out = fmt.Sprintf("%s.%02d", out, minor%100)
+	}
 	if neg {
 		return "-" + out
 	}

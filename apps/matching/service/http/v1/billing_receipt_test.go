@@ -40,7 +40,7 @@ func TestReceiptMailer_PassReceipt(t *testing.T) {
 	require.Equal(t, notify.DefaultTemplatePaymentReceipt, got.Template)
 	require.Equal(t, "prof_1", got.ProfileID, "mailed to the person's profile")
 	require.Equal(t, "Starter pass (1 month)", got.Variables["item_name"])
-	require.Equal(t, "1,300.00", got.Variables["amount"])
+	require.Equal(t, "1,300", got.Variables["amount"], "whole amounts show no decimals")
 	require.Equal(t, "KES", got.Variables["currency"])
 	require.Equal(t, "29 November 2026", got.Variables["paid_on"])
 	require.Equal(t, "29 December 2026", got.Variables["access_until"])
@@ -61,13 +61,13 @@ func TestReceiptMailer_OneTimeProductHasNoAccessUntil(t *testing.T) {
 		PromptID: "chk_ats", CandidateID: "cand_2", PlanID: "ats_report", AmountCents: 200, Currency: "USD", PaidAt: time.Now(),
 	}))
 	require.Equal(t, "CV ATS Report", got.Variables["item_name"])
-	require.Equal(t, "2.00", got.Variables["amount"])
+	require.Equal(t, "2", got.Variables["amount"])
 	require.Equal(t, "", got.Variables["access_until"])
 }
 
 func TestFormatMinor(t *testing.T) {
 	t.Parallel()
-	for in, want := range map[int64]string{0: "0.00", 5: "0.05", 1000: "10.00", 130000: "1,300.00", 74000000: "740,000.00", 123456789: "1,234,567.89"} {
+	for in, want := range map[int64]string{0: "0", 5: "0.05", 250: "2.50", 1000: "10", 130000: "1,300", 74000000: "740,000", 123456789: "1,234,567.89"} {
 		require.Equal(t, want, v1.FormatMinor(in))
 	}
 }
