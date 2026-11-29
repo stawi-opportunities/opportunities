@@ -66,6 +66,6 @@ test('category pages for any slug load the listing shell, curated ones keep thei
   const shell = await (await request.get('/categories/healthcare-but-not-curated/', { maxRedirects: 0 })).text();
   expect(shell).toMatch(/data-category-from-path/);
   const curated = await (await request.get('/categories/programming/', { maxRedirects: 0 })).text();
-  expect(curated).toMatch(/<link rel="?canonical"? href="?https:\/\/opportunities\.stawi\.org\/categories\/programming\/"?/);
+  expect(curated).toMatch(/<link rel="?canonical"? href="?https:\/\/stawicv\.com\/categories\/programming\/"?/);
   expect(curated).toMatch(/data-category="?programming"?/);
 });
