@@ -66,6 +66,18 @@ const (
 // running during a rollout, ever peels the placeholder itself.
 const HeldPlaceholder = "<p>Details coming shortly.</p>"
 
+// PeelSpaceChars is the Unicode White_Space set (what strings.TrimSpace
+// trims). SQL trims with btrim(text, PeelSpaceChars) and Go with
+// TrimPeelText, so both sides measure the same text the same way.
+const PeelSpaceChars = "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+// TrimPeelText trims PeelSpaceChars from both ends.
+func TrimPeelText(s string) string { return strings.Trim(s, PeelSpaceChars) }
+
+// PeelTextLen is the length the peel rules compare against MinPeelRunes:
+// runes after TrimPeelText (SQL: length(btrim(text, PeelSpaceChars))).
+func PeelTextLen(s string) int { return utf8.RuneCountInString(TrimPeelText(s)) }
+
 // MinPeelRunes is the shortest text the how-to-apply peel processes; it
 // matches the backfill's default minimum.
 const MinPeelRunes = 80
@@ -94,7 +106,7 @@ func (p peelPrior) peeled() bool {
 	if p.Mark == PeelStale {
 		return true
 	}
-	if strings.TrimSpace(p.Raw) != "" {
+	if TrimPeelText(p.Raw) != "" {
 		return false
 	}
 	return strings.TrimSpace(p.HowToApply) != "" || p.Mark == PeelOK || p.Mark == PeelNone
@@ -102,7 +114,7 @@ func (p peelPrior) peeled() bool {
 
 // held: the raw text waits privately behind a placeholder or excerpt.
 func (p peelPrior) held() bool {
-	return !p.peeled() && (p.Mark == PeelPending || p.Mark == PeelFailed || strings.TrimSpace(p.Raw) != "")
+	return !p.peeled() && (p.Mark == PeelPending || p.Mark == PeelFailed || TrimPeelText(p.Raw) != "")
 }
 
 // peelPlan overrides what the generic merge wrote for the description,
@@ -133,7 +145,7 @@ func planPeel(mode UnpeeledMode, prior peelPrior, desc, how, hash string) (peelP
 
 	// Text too short to peel (the backfill skips it) is published as is:
 	// holding it would leave the placeholder up for good.
-	if utf8.RuneCountInString(strings.TrimSpace(desc)) < MinPeelRunes {
+	if PeelTextLen(desc) < MinPeelRunes {
 		switch {
 		case prior.Exists && prior.peeled():
 			if !changed {
@@ -162,7 +174,7 @@ func planPeel(mode UnpeeledMode, prior peelPrior, desc, how, hash string) (peelP
 
 	case prior.Exists && prior.held():
 		raw, reset := prior.Raw, false
-		if changed || strings.TrimSpace(raw) == "" {
+		if changed || TrimPeelText(raw) == "" {
 			raw, reset = desc, true
 		}
 		mark := prior.Mark

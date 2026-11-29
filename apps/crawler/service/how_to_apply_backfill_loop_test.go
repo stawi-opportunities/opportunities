@@ -66,3 +66,34 @@ func TestHowToApplyBackfillLoop_KeepsGoingAfterAnError(t *testing.T) {
 	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, 10, 20*time.Millisecond, 0) }()
 	require.Eventually(t, func() bool { return ticks.count() >= 3 }, 2*time.Second, 5*time.Millisecond)
 }
+
+// Review repro: a tick that scanned its full limit but only skipped rows
+// did no model work, so it must not trigger an immediate re-run (that
+// hot-spun the loop, rewriting rows back to back).
+func TestHowToApplyBackfillLoop_SkippedTicksDoNotSpin(t *testing.T) {
+	const limit = 10
+	ticks := &scriptedTicks{results: []howtoapply.Result{
+		{Scanned: limit, Skipped: limit}, {Scanned: limit, Skipped: limit}, {Scanned: limit, Skipped: limit},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, limit, time.Hour, 0) }()
+	require.Eventually(t, func() bool { return ticks.count() == 1 }, time.Second, 5*time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
+	require.Equal(t, 1, ticks.count(), "a tick of skips waits the interval")
+}
+
+// Failed peels are model work too: a full tick of failures re-runs (the
+// failed rows are cooled down, so the next tick reaches other rows).
+func TestHowToApplyBackfillLoop_FullOfPeelsOrFailuresReRuns(t *testing.T) {
+	const limit = 4
+	ticks := &scriptedTicks{results: []howtoapply.Result{
+		{Scanned: limit, Peeled: 2, Failed: 2}, {Scanned: limit, Peeled: 1, Skipped: 3},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, limit, time.Hour, 0) }()
+	require.Eventually(t, func() bool { return ticks.count() == 2 }, time.Second, 5*time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
+	require.Equal(t, 2, ticks.count())
+}

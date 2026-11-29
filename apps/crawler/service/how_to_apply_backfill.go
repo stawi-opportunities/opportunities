@@ -114,9 +114,9 @@ func reportBackfillTick(ctx context.Context, db *sql.DB, res howtoapply.Result, 
 }
 
 // RunHowToApplyBackfillLoop peels the backlog from inside the crawler
-// (HOW_TO_APPLY_BACKFILL_INTERVAL). A tick that comes back full means more
-// is waiting, so the next one starts at once; otherwise the loop waits
-// interval. Rows are claimed with a lease, so this loop, the Trustage tick
+// (HOW_TO_APPLY_BACKFILL_INTERVAL). A tick whose peels and failures fill
+// the limit means more is waiting, so the next one starts at once;
+// otherwise the loop waits interval. Rows are claimed with a lease, so this loop, the Trustage tick
 // and other replicas never peel the same row, and the inference semaphore
 // (INFERENCE_MAX_CONCURRENCY) still bounds the model calls.
 func RunHowToApplyBackfillLoop(ctx context.Context, deps HowToApplyBackfillDeps, interval time.Duration) error {
@@ -135,7 +135,7 @@ func RunHowToApplyBackfillLoop(ctx context.Context, deps HowToApplyBackfillDeps,
 }
 
 // runHowToApplyBackfillLoop runs tick until ctx ends: back to back while a
-// tick processes the full limit, else every interval. The first tick runs
+// tick's peels and failures fill the limit, else every interval. The first tick runs
 // after firstDelay.
 func runHowToApplyBackfillLoop(ctx context.Context, tick func(context.Context) (howtoapply.Result, error), limit int, interval, firstDelay time.Duration) error {
 	timer := time.NewTimer(firstDelay)
@@ -153,7 +153,10 @@ func runHowToApplyBackfillLoop(ctx context.Context, tick func(context.Context) (
 			return nil
 		case err != nil:
 			util.Log(ctx).WithError(err).Error("how-to-apply backfill loop: tick failed")
-		case res.Scanned >= limit:
+		case res.Peeled+res.Failed >= limit:
+			// A full tick of model work means more is waiting. Skipped rows
+			// (too short, marked done) are no model work: re-running on them
+			// would spin.
 			next = 0
 		}
 		timer.Reset(next)

@@ -397,3 +397,44 @@ func TestBackfill_TickTakesNoTableLock(t *testing.T) {
 	require.ErrorContains(t, err, "lock timeout")
 	require.Less(t, time.Since(start), 15*time.Second)
 }
+
+// Review repro: text padded with newlines or Unicode spaces looked long
+// enough to SQL (btrim strips only spaces) but too short to Go, so the row was
+// skipped, handed straight back, and re-claimed for the whole tick while the
+// real backlog starved. Both sides now measure alike, and a too-short row is
+// published and marked done instead of handed back.
+func TestBackfill_PaddedShortTextDoesNotStarveTheBacklog(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	now := time.Now()
+	short := strings.Repeat("x", 70)
+	seedRaw(t, db, "pad-nl", "Engineer", placeholder, "", short+strings.Repeat("\n", 20), `{"how_to_apply_peel":"pending"}`, now)
+	seedRaw(t, db, "pad-nbsp", "Engineer", placeholder, "", short+strings.Repeat(" ", 20), `{"how_to_apply_peel":"pending"}`, now.Add(-time.Minute))
+	seed(t, db, "pad-legacy", "Engineer", short+strings.Repeat("\t", 20), "", "", now.Add(-2*time.Minute))
+	seedRaw(t, db, "good", "Engineer", placeholder, "", body+"To apply, email jobs@example.test.", `{"how_to_apply_peel":"pending"}`, now.Add(-time.Hour))
+
+	peeler := &splitPeeler{}
+	res, err := howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 25, Concurrency: 1})
+	require.NoError(t, err)
+	require.Equal(t, howtoapply.Result{Scanned: 4, Peeled: 1, Skipped: 3}, res, "each row is taken once")
+	require.EqualValues(t, 1, peeler.calls.Load(), "short rows never reach the model")
+	_, how, _, mark, _ := peelState(t, db, "good")
+	require.Equal(t, "ok", mark)
+	require.NotEmpty(t, how)
+
+	for _, id := range []string{"pad-nl", "pad-nbsp"} {
+		desc, _, raw, mark, _ := peelState(t, db, id)
+		require.Equal(t, "none", mark, id)
+		require.Empty(t, raw, id)
+		require.True(t, strings.HasPrefix(desc, short), "%s publishes its text: %q", id, desc)
+	}
+	_, _, _, mark, _ = peelState(t, db, "pad-legacy")
+	require.Equal(t, "none", mark)
+
+	res, err = howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 25, Concurrency: 1})
+	require.NoError(t, err)
+	require.Zero(t, res.Scanned, "nothing is handed back")
+	b, err := howtoapply.CountBacklog(ctx, db)
+	require.NoError(t, err)
+	require.Zero(t, b.Total())
+}

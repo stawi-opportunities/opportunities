@@ -3,6 +3,7 @@ package jobqueue
 import (
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -153,5 +154,18 @@ func TestExcerptHTML(t *testing.T) {
 	}
 	if got := ExcerptHTML("<p> </p>"); got != HeldPlaceholder {
 		t.Fatalf("empty text falls back to the placeholder, got %q", got)
+	}
+}
+
+// PeelSpaceChars is the White_Space set strings.TrimSpace uses, spelled out
+// so SQL (btrim with this set) and Go measure text the same way.
+func TestPeelSpaceCharsMatchesUnicodeSpace(t *testing.T) {
+	for r := rune(0); r <= 0x3000; r++ {
+		if unicode.IsSpace(r) != strings.ContainsRune(PeelSpaceChars, r) {
+			t.Fatalf("U+%04X: IsSpace=%v, in PeelSpaceChars=%v", r, unicode.IsSpace(r), !unicode.IsSpace(r))
+		}
+	}
+	if got := PeelTextLen(" \n\t abc　\r\n"); got != 3 {
+		t.Fatalf("PeelTextLen = %d", got)
 	}
 }

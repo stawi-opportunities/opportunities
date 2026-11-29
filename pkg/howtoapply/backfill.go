@@ -11,7 +11,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
+
+	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
@@ -71,18 +74,21 @@ const DefaultMaxAttempts = 5
 func EnsureColumn(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("howtoapply: ensure columns: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '`+ddlLockTimeout+`'`); err != nil {
-		return err
+		return fmt.Errorf("howtoapply: ensure columns: set lock_timeout: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `ALTER TABLE opportunities
   ADD COLUMN IF NOT EXISTS how_to_apply text,
   ADD COLUMN IF NOT EXISTS description_raw text`); err != nil {
-		return err
+		return fmt.Errorf("howtoapply: ensure columns: alter opportunities: %w", err)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("howtoapply: ensure columns: commit: %w", err)
+	}
+	return nil
 }
 
 // ddlLockTimeout caps how long schema changes on opportunities wait for
@@ -93,17 +99,50 @@ const ddlLockTimeout = "5s"
 // backfill retries it (a Postgres interval).
 const failureCooldown = "1 hour"
 
-// claimLease is how long a claimed row is reserved for one peel. It must
-// outlast a peel with all its retries (four attempts at the inference
-// timeout, plus backoff).
-const claimLease = "15 minutes"
+// leaseDuration is how long a claim reserves a row. The lease is renewed
+// every leaseDuration/3 while the peel runs (it may wait for an inference
+// slot first), so it only lapses when the process holding it is gone.
+var leaseDuration = 15 * time.Minute
 
-// isoNow and isoLease render now() and now()+claimLease like the stamps in
-// attributes, so they compare as text.
-const (
-	isoNow   = `to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`
-	isoLease = `to_char((now() + interval '` + claimLease + `') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`
-)
+// isoNow renders now() like the stamps in attributes, so they compare as
+// text.
+const isoNow = `to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`
+
+// isoLease renders now()+leaseDuration the same way.
+func isoLease() string {
+	return fmt.Sprintf(`to_char((now() + interval '%d seconds') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
+		int(leaseDuration/time.Second))
+}
+
+// trimSQL trims jobqueue.PeelSpaceChars, exactly as jobqueue.TrimPeelText
+// does in Go (plain btrim strips only spaces).
+func trimSQL(expr string) string {
+	return "btrim(" + expr + ", '" + jobqueue.PeelSpaceChars + "')"
+}
+
+// descriptionSQL is the description column returned to Go: the trimmed
+// description, else attributes.description.
+func descriptionSQL(table string) string {
+	return `COALESCE(NULLIF(` + trimSQL(table+`description`) + `,''), COALESCE(` + table + `attributes->>'description',''))`
+}
+
+// peelSourceLenSQL is the length of the text a peel would read, measured
+// like jobqueue.PeelTextLen(peelSource(row)).
+var peelSourceLenSQL = `length(COALESCE(NULLIF(` + trimSQL(`description_raw`) + `,''), NULLIF(` + trimSQL(`description`) + `,''), ` +
+	trimSQL(`COALESCE(attributes->>'description','')`) + `))`
+
+// peelSource is the text a peel reads: the held raw text, else the
+// description (with the stored instructions appended when forced).
+func peelSource(r Row, force bool) string {
+	if src := jobqueue.TrimPeelText(r.Raw); src != "" {
+		return src
+	}
+	src := jobqueue.TrimPeelText(r.Description)
+	if force && jobqueue.TrimPeelText(r.HowToApply) != "" {
+		src += "\n\n## How to Apply\n\n" + jobqueue.TrimPeelText(r.HowToApply)
+	}
+	return src
+}
 
 // FetchBatch loads the next work set. Non-force returns rows waiting for a
 // peel: held new listings (pending), edited rows (stale) and legacy rows that
@@ -139,11 +178,11 @@ func fetchQuery(force bool) string {
 	}
 	q := `
 SELECT canonical_id, slug, kind, COALESCE(title,''),
-       COALESCE(NULLIF(btrim(description),''), COALESCE(attributes->>'description','')),
+       ` + descriptionSQL("") + `,
        COALESCE(how_to_apply,''), COALESCE(description_raw,''), COALESCE(attributes,'{}')
   FROM opportunities
  WHERE ` + where + `
-   AND length(COALESCE(NULLIF(btrim(description_raw),''), NULLIF(btrim(description),''), COALESCE(attributes->>'description',''))) >= $2`
+   AND ` + peelSourceLenSQL + ` >= $2`
 	if !force {
 		// Rows that failed recently are set aside for failureCooldown so a
 		// handful the model cannot handle never fill every tick.
@@ -168,13 +207,7 @@ func ProcessOne(ctx context.Context, db *sql.DB, peeler Peeler, r Row, force, dr
 	if minRunes <= 0 {
 		minRunes = 80
 	}
-	src := strings.TrimSpace(r.Raw)
-	if src == "" {
-		src = strings.TrimSpace(r.Description)
-		if force && strings.TrimSpace(r.HowToApply) != "" {
-			src += "\n\n## How to Apply\n\n" + strings.TrimSpace(r.HowToApply)
-		}
-	}
+	src := peelSource(r, force)
 	if utf8.RuneCountInString(src) < minRunes {
 		return false, nil
 	}
@@ -202,11 +235,11 @@ func claimQuery() string {
 	inner = strings.Replace(inner, "LIMIT $1", "LIMIT 1 FOR UPDATE SKIP LOCKED", 1)
 	return `
 UPDATE opportunities o
-   SET attributes = COALESCE(o.attributes,'{}'::jsonb) || jsonb_build_object('how_to_apply_peel_lease', ` + isoLease + `)
+   SET attributes = COALESCE(o.attributes,'{}'::jsonb) || jsonb_build_object('how_to_apply_peel_lease', ` + isoLease() + `)
   FROM (` + inner + `) next
  WHERE o.canonical_id = next.canonical_id
 RETURNING o.canonical_id, o.slug, o.kind, COALESCE(o.title,''),
-       COALESCE(NULLIF(btrim(o.description),''), COALESCE(o.attributes->>'description','')),
+       ` + descriptionSQL("o.") + `,
        COALESCE(o.how_to_apply,''), COALESCE(o.description_raw,''), COALESCE(o.attributes,'{}')`
 }
 
@@ -264,7 +297,9 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 					fail(ctx.Err())
 					return
 				}
-				r, ok, err := claimOne(ctx, db, opts.MinRunes)
+				// Claim regardless of length: a row too short to peel is
+				// published and marked done below, never left in the backlog.
+				r, ok, err := claimOne(ctx, db, 0)
 				if err != nil {
 					fail(err)
 					return
@@ -297,14 +332,20 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 
 var errMarkFailed = errors.New("howtoapply: mark failed")
 
-// processClaimed peels one claimed row; a failure is recorded on the row.
+// processClaimed peels one claimed row, renewing its lease meanwhile. Text
+// too short to peel is published and marked done, never handed back (it
+// would be re-claimed at once); a failure is recorded on the row.
 func processClaimed(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts BackfillOptions) (bool, error) {
-	did, err := ProcessOne(ctx, db, peeler, r, false, false, opts.MinRunes)
-	if err == nil {
-		if !did {
-			// Skipped rows (too short) give their lease back.
-			_ = releaseLease(ctx, db, r)
+	if utf8.RuneCountInString(peelSource(r, false)) < opts.MinRunes {
+		if err := markTooShort(ctx, db, r); err != nil {
+			return false, fmt.Errorf("%w: too short: %w", errMarkFailed, err)
 		}
+		return false, nil
+	}
+	stop := keepLease(ctx, db, r)
+	did, err := ProcessOne(ctx, db, peeler, r, false, false, opts.MinRunes)
+	stop()
+	if err == nil {
 		return did, nil
 	}
 	// A cancelled tick is not the row's fault; its lease lapses on its own.
@@ -314,6 +355,58 @@ func processClaimed(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts 
 		}
 	}
 	return false, err
+}
+
+// keepLease renews the row's lease every leaseDuration/3 until stop is
+// called, so a peel that waits for an inference slot keeps its claim.
+func keepLease(ctx context.Context, db *sql.DB, r Row) (stop func()) {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		t := time.NewTicker(leaseDuration / 3)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if _, err := db.ExecContext(ctx, `UPDATE opportunities
+   SET attributes = attributes || jsonb_build_object('how_to_apply_peel_lease', `+isoLease()+`)
+ WHERE canonical_id = $1 AND attributes ? 'how_to_apply_peel_lease'`, r.CanonicalID); err != nil && ctx.Err() == nil {
+					util.Log(ctx).WithError(err).WithField("canonical_id", r.CanonicalID).Warn("how-to-apply backfill: lease renewal failed")
+				}
+			}
+		}
+	})
+	return func() {
+		close(done)
+		wg.Wait()
+	}
+}
+
+// markTooShort publishes a row whose text is too short to hold separate
+// instructions and marks it none, matching the worker's short-text rule
+// (jobqueue.MinPeelRunes). A held row publishes its raw text.
+func markTooShort(ctx context.Context, db *sql.DB, r Row) error {
+	res, err := db.ExecContext(ctx, `
+UPDATE opportunities SET
+  description = CASE WHEN `+trimSQL(`COALESCE(description_raw,'')`)+` <> '' THEN description_raw ELSE description END,
+  description_raw = NULL,
+  attributes = (COALESCE(attributes,'{}'::jsonb) - 'how_to_apply_peel_lease'
+                - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at')
+    || jsonb_build_object('how_to_apply_peel', 'none')
+    || CASE WHEN `+trimSQL(`COALESCE(description_raw,'')`)+` <> '' THEN jsonb_build_object('description', description_raw) ELSE '{}'::jsonb END
+ WHERE canonical_id = $1 AND COALESCE(description_raw,'') = $2`, r.CanonicalID, r.Raw)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// A recrawl stored new text meanwhile: let the next tick take it.
+		return releaseLease(ctx, db, r)
+	}
+	return nil
 }
 
 // runBatch is the force / dry-run path: one unleased batch, peeled in order.
@@ -383,7 +476,7 @@ UPDATE opportunities o SET
 // row still holds the raw text that was peeled: a recrawl that stored a newer
 // edit meanwhile wins, and the next tick peels that.
 func writeMarkNone(ctx context.Context, db *sql.DB, r Row, cleanDesc string) error {
-	_, err := db.ExecContext(ctx, `
+	res, err := db.ExecContext(ctx, `
 UPDATE opportunities SET
   description = NULLIF($2,''),
   how_to_apply = NULL,
@@ -394,11 +487,11 @@ UPDATE opportunities SET
                           'how_to_apply_peel', 'none'),
   updated_at = now()
  WHERE canonical_id = $1 AND COALESCE(description_raw,'') = $3`, r.CanonicalID, cleanDesc, r.Raw)
-	return err
+	return releaseIfSuperseded(ctx, db, r, res, err)
 }
 
 func writeSplit(ctx context.Context, db *sql.DB, r Row, clean, how string) error {
-	_, err := db.ExecContext(ctx, `
+	res, err := db.ExecContext(ctx, `
 UPDATE opportunities SET
   description = NULLIF($2,''),
   how_to_apply = NULLIF($3,''),
@@ -409,7 +502,20 @@ UPDATE opportunities SET
                           'how_to_apply_peel', 'ok'),
   updated_at = now()
  WHERE canonical_id = $1 AND COALESCE(description_raw,'') = $4`, r.CanonicalID, clean, how, r.Raw)
-	return err
+	return releaseIfSuperseded(ctx, db, r, res, err)
+}
+
+// releaseIfSuperseded gives the lease back when a guarded write matched no
+// row because a recrawl stored newer text meanwhile, so the next tick peels
+// that text instead of waiting for the lease to lapse.
+func releaseIfSuperseded(ctx context.Context, db *sql.DB, r Row, res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return releaseLease(ctx, db, r)
+	}
+	return nil
 }
 
 // Compile-time check: *extraction.Extractor implements Peeler.
