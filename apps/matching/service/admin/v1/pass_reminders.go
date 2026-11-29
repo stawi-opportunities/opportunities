@@ -162,12 +162,13 @@ func sendPassNotice(ctx context.Context, deps PassRemindersDeps, site, template 
 	if profileID == "" {
 		profileID = n.CandidateID // legacy rows: id is the profile id
 	}
+	// Only sellable plans are named and offered for renewal: a pass on a
+	// withdrawn plan (Managed) reads "your pass" and renews as Starter.
 	planName := ""
 	plan := strings.TrimSpace(n.PlanID)
 	if p, ok := billing.PlanByID(billing.PlanID(plan)); ok {
 		planName = p.Name
-	}
-	if plan == "" {
+	} else {
 		plan = string(billing.PlanStarter)
 	}
 	err := deps.Send(ctx, notify.Message{

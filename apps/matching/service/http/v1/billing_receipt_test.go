@@ -71,3 +71,16 @@ func TestFormatMinor(t *testing.T) {
 		require.Equal(t, want, v1.FormatMinor(in))
 	}
 }
+
+func TestReceiptMailer_WithdrawnPlanIsNotNamed(t *testing.T) {
+	t.Parallel()
+	var got notify.Message
+	m := &v1.ReceiptMailer{
+		Candidates: candidatesByID{"cand_3": {ProfileID: "prof_3"}}, Template: "t",
+		Send: func(_ context.Context, msg notify.Message) error { got = msg; return nil },
+	}
+	require.NoError(t, m.SendReceipt(context.Background(), billing.Receipt{
+		PromptID: "chk_old", CandidateID: "cand_3", PlanID: "managed", AmountCents: 20000, Currency: "USD", PaidAt: time.Now(),
+	}))
+	require.Equal(t, "Stawi CV pass (1 month)", got.Variables["item_name"], "Managed is not sold; its name is not used")
+}

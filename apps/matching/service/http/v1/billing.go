@@ -187,9 +187,14 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			return
 		}
 
+		if billing.IsWithdrawnPlan(in.PlanID) {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "plan_not_available",
+				"the Managed plan is not available; choose Starter")
+			return
+		}
 		plan, ok := billing.PlanByID(billing.PlanID(strings.ToLower(strings.TrimSpace(in.PlanID))))
 		if !ok {
-			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_plan", "plan must be one of: starter, pro, managed")
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_plan", "plan must be starter")
 			return
 		}
 

@@ -165,3 +165,26 @@ func TestPassReminders_CancelledRunClaimsNothingMore(t *testing.T) {
 		t.Fatalf("left unclaimed = %d, want 1", len(store.soon))
 	}
 }
+
+func TestPassReminders_WithdrawnPlanRenewsAsStarter(t *testing.T) {
+	end := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+	store := &fakePassStore{soon: []domain.PassNotice{{CandidateID: "xid_m", ProfileID: "prof_m", PlanID: "managed", PeriodEnd: end}}}
+	var sent []notify.Message
+	send := func(_ context.Context, msg notify.Message) error { sent = append(sent, msg); return nil }
+	h := PassRemindersHandler(PassRemindersDeps{
+		Store: store, Send: send, PublicSiteURL: "https://site.test",
+		Now: func() time.Time { return end.Add(-48 * time.Hour) },
+	})
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodPost, "/_admin/billing/pass_reminders", nil))
+
+	if len(sent) != 1 {
+		t.Fatalf("sent %d emails", len(sent))
+	}
+	if sent[0].Variables["plan_name"] != "" {
+		t.Fatalf("Managed is not named in the email: %v", sent[0].Variables["plan_name"])
+	}
+	if got := sent[0].Variables["renew_url"]; got != "https://site.test/dashboard/?renew=starter#billing" {
+		t.Fatalf("renew_url = %v", got)
+	}
+}

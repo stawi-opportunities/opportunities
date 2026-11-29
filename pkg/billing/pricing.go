@@ -26,11 +26,11 @@ type localPrice struct {
 }
 
 var localPrices = map[string]localPrice{
-	"KE": {Currency: "KES", Units: map[PlanID]int64{PlanStarter: 1300, PlanManaged: 26000, ProductATSReport: 260}},
-	"NG": {Currency: "NGN", Units: map[PlanID]int64{PlanStarter: 15000, PlanManaged: 300000, ProductATSReport: 3000}},
-	"GH": {Currency: "GHS", Units: map[PlanID]int64{PlanStarter: 150, PlanManaged: 3000, ProductATSReport: 30}},
-	"UG": {Currency: "UGX", Units: map[PlanID]int64{PlanStarter: 37000, PlanManaged: 740000, ProductATSReport: 7500}},
-	"ZA": {Currency: "ZAR", Units: map[PlanID]int64{PlanStarter: 190, PlanManaged: 3700, ProductATSReport: 38}},
+	"KE": {Currency: "KES", Units: map[PlanID]int64{PlanStarter: 1300, ProductATSReport: 260}},
+	"NG": {Currency: "NGN", Units: map[PlanID]int64{PlanStarter: 15000, ProductATSReport: 3000}},
+	"GH": {Currency: "GHS", Units: map[PlanID]int64{PlanStarter: 150, ProductATSReport: 30}},
+	"UG": {Currency: "UGX", Units: map[PlanID]int64{PlanStarter: 37000, ProductATSReport: 7500}},
+	"ZA": {Currency: "ZAR", Units: map[PlanID]int64{PlanStarter: 190, ProductATSReport: 38}},
 }
 
 // Charge is what a checkout asks the payer for.

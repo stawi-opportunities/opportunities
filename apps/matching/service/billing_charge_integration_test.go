@@ -96,6 +96,21 @@ func TestBillingChargesLocallyAndSendsOneReceipt(t *testing.T) {
 		return amount, currency, route
 	}
 
+	// Managed is withdrawn: refused before anything is charged or recorded.
+	{
+		var buf bytes.Buffer
+		require.NoError(t, json.NewEncoder(&buf).Encode(map[string]string{"plan_id": "managed"}))
+		r := httptest.NewRequest(http.MethodPost, "/billing/checkout", &buf)
+		r.Header.Set("X-Candidate-ID", "prof_managed")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), "plan_not_available")
+		var n int
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM candidate_checkouts`).Scan(&n))
+		require.Zero(t, n)
+	}
+
 	kes := checkout("prof_ke", "KE", map[string]string{"plan_id": "starter"})
 	amount, currency, route := ledger(kes)
 	require.Equal(t, []any{int64(130000), "KES", "CHECKOUT"}, []any{amount, currency, route})

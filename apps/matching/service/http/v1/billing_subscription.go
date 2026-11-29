@@ -136,9 +136,14 @@ func ChangePlanHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "invalid JSON")
 			return
 		}
+		if billing.IsWithdrawnPlan(in.PlanID) {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "plan_not_available",
+				"the Managed plan is not available; choose Starter")
+			return
+		}
 		planID, ok := billing.NormalizePlan(in.PlanID)
 		if !ok {
-			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_plan", "plan must be starter, pro, or managed")
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_plan", "plan must be starter")
 			return
 		}
 
@@ -156,14 +161,6 @@ func ChangePlanHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "same_plan", "already on that plan")
 			return
 		}
-		// Block free upgrades: starter → managed must use checkout until proration exists.
-		cur, _ := billing.NormalizePlan(cand.PlanID)
-		if cur == billing.PlanStarter && (planID == billing.PlanManaged || planID == billing.PlanPro) {
-			httpmw.ProblemJSON(w, http.StatusPaymentRequired, "checkout_required",
-				"upgrade to Managed requires a new checkout — open Billing and pay for Managed")
-			return
-		}
-
 		if err := deps.Candidates.ChangePlan(ctx, cand.ID, string(planID), true); err != nil {
 			if errors.Is(err, repository.ErrNoActivePass) || errors.Is(err, repository.ErrCandidateNotFound) {
 				httpmw.ProblemJSON(w, http.StatusConflict, "not_subscribed", "active subscription required to change plan")

@@ -64,7 +64,8 @@ func (m *ReceiptMailer) SendReceipt(ctx context.Context, r billing.Receipt) erro
 		return ErrReceiptRecipient
 	}
 
-	itemName := r.PlanID
+	// Withdrawn plans (Managed) are not named in the receipt.
+	itemName := "Stawi CV pass (1 month)"
 	if p, ok := billing.ProductByID(billing.PlanID(r.PlanID)); ok {
 		itemName = p.Name
 		if !billing.IsOneTimeProduct(p.ID) {

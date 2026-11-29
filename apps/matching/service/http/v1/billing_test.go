@@ -14,10 +14,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
 
 // --- GET /billing/plans ------------------------------------------------
@@ -50,7 +52,7 @@ func TestPlansHandler_ReturnsCatalogAndRoute(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, "KE", body.Country)
 	require.Equal(t, "CHECKOUT", body.Route, "provider-neutral route label")
-	require.Len(t, body.Plans, 2) // starter + managed
+	require.Len(t, body.Plans, 1, "only Starter is sold")
 	starter := body.Plans[0]
 	require.Equal(t, "starter", starter.ID)
 	require.Equal(t, 1000, starter.USDCents, "the USD catalog price stays for older clients")
@@ -110,10 +112,31 @@ func TestCheckoutHandler_NilStoreFailsClosed(t *testing.T) {
 	}}
 	h := httpmw.NewCandidateAuth(nil)(v1.CheckoutHandler(v1.CheckoutDeps{Gateway: gw}))
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, candReq(t, http.MethodPost, "/billing/checkout", "cand_1", `{"plan_id":"managed"}`))
+	h.ServeHTTP(rec, candReq(t, http.MethodPost, "/billing/checkout", "cand_1", `{"plan_id":"starter"}`))
 	require.Equal(t, http.StatusBadGateway, rec.Code)
 	require.Contains(t, rec.Body.String(), "checkout_store_unavailable")
 	require.Equal(t, "cand_1", gw.lastReq.CandidateID)
+}
+
+func TestCheckoutAndChangePlan_RefuseWithdrawnPlans(t *testing.T) {
+	t.Parallel()
+	for _, plan := range []string{"managed", "Managed", "pro"} {
+		gw := &stubGateway{}
+		h := httpmw.NewCandidateAuth(nil)(v1.CheckoutHandler(v1.CheckoutDeps{Gateway: gw}))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, candReq(t, http.MethodPost, "/billing/checkout", "cand_1", `{"plan_id":"`+plan+`"}`))
+		require.Equal(t, http.StatusBadRequest, rec.Code, plan)
+		require.Contains(t, rec.Body.String(), "plan_not_available")
+		require.Contains(t, rec.Body.String(), "choose Starter")
+		require.Empty(t, gw.lastReq.CandidateID, "no checkout is started for %s", plan)
+
+		repo := repository.NewCandidateRepository(func(context.Context, bool) *gorm.DB { return nil })
+		ch := httpmw.NewCandidateAuth(nil)(v1.ChangePlanHandler(v1.BillingLifecycleDeps{Candidates: repo}))
+		rec = httptest.NewRecorder()
+		ch.ServeHTTP(rec, candReq(t, http.MethodPost, "/billing/change-plan", "cand_1", `{"plan_id":"`+plan+`"}`))
+		require.Equal(t, http.StatusBadRequest, rec.Code, plan)
+		require.Contains(t, rec.Body.String(), "plan_not_available")
+	}
 }
 
 func TestCheckoutHandler_RejectsUnknownPlan(t *testing.T) {

@@ -31,15 +31,9 @@ func structFields(m map[string]string) (*structpb.Struct, error) {
 func TestCatalog_MirrorsPlansTs(t *testing.T) {
 	t.Parallel()
 	c := billing.Catalog()
-	require.Len(t, c, 2)
-	byID := map[billing.PlanID]billing.Plan{}
-	for _, p := range c {
-		byID[p.ID] = p
-	}
-	require.Equal(t, 1000, byID[billing.PlanStarter].USDCents)
-	require.Equal(t, 20000, byID[billing.PlanManaged].USDCents)
-	_, hasPro := byID[billing.PlanPro]
-	require.False(t, hasPro, "pro is no longer sold")
+	require.Len(t, c, 1, "only Starter is sold until auto-apply is robust")
+	require.Equal(t, billing.PlanStarter, c[0].ID)
+	require.Equal(t, 1000, c[0].USDCents)
 }
 
 func TestPlanByID_And_Normalize(t *testing.T) {
@@ -47,17 +41,24 @@ func TestPlanByID_And_Normalize(t *testing.T) {
 	_, ok := billing.PlanByID("pro")
 	require.False(t, ok, "pro not in sellable catalog")
 	_, ok = billing.PlanByID("managed")
-	require.True(t, ok)
+	require.False(t, ok, "managed is withdrawn")
 	_, ok = billing.PlanByID("free")
 	require.False(t, ok)
 
-	// Legacy pro checkouts map to managed.
-	id, ok := billing.NormalizePlan("  Pro ")
+	id, ok := billing.NormalizePlan("  Starter ")
 	require.True(t, ok)
-	require.Equal(t, billing.PlanManaged, id)
+	require.Equal(t, billing.PlanStarter, id)
+	for _, raw := range []string{"  Pro ", "managed", "free"} {
+		_, ok = billing.NormalizePlan(raw)
+		require.False(t, ok, raw)
+	}
+	require.True(t, billing.IsWithdrawnPlan(" Managed "))
+	require.True(t, billing.IsWithdrawnPlan("pro"))
+	require.False(t, billing.IsWithdrawnPlan("starter"))
+	require.False(t, billing.IsWithdrawnPlan("free"))
 
-	_, ok = billing.NormalizePlan("free")
-	require.False(t, ok)
+	// Rows that still hold Managed keep its entitlements.
+	require.Equal(t, "agent", billing.EntitlementsFor(billing.PlanManaged).Priority)
 }
 
 // --- payment gateway adapter ------------------------------------------
@@ -112,8 +113,8 @@ func (f *fakePayment) Status(_ context.Context, req *commonv1.StatusRequest) (*c
 
 func proPlan(t *testing.T) billing.Plan {
 	t.Helper()
-	// historical name; checkout tests use Managed ($200).
-	p, ok := billing.PlanByID(billing.PlanManaged)
+	// historical name; checkout tests use Starter, the plan on sale.
+	p, ok := billing.PlanByID(billing.PlanStarter)
 	require.True(t, ok)
 	return p
 }

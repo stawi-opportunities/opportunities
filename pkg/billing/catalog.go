@@ -47,18 +47,26 @@ type Plan struct {
 	USDCents int `json:"usd_cents"`
 }
 
-// catalog is the sellable subscription catalog (two tiers). Mirrors ui/app/src/utils/plans.ts.
+// catalog is the sellable subscription catalog. Mirrors ui/app/src/utils/plans.ts.
+// Only Starter is sold until auto-apply is real and robust (owner decision,
+// 2026-11-29): Managed is withdrawn, kept only for rows that hold it.
 var catalog = []Plan{
 	{
 		ID: PlanStarter, Name: "Starter",
 		Description: "AI-matched jobs and digests — review and apply yourself from the dashboard.",
 		Interval:    "month", Amount: 10, Currency: "USD", USDCents: 1000,
 	},
-	{
-		ID: PlanManaged, Name: "Managed",
-		Description: "Priority AI-matched jobs and digests — higher invoke allowance and agent-priority alerts.",
-		Interval:    "month", Amount: 200, Currency: "USD", USDCents: 20000,
-	},
+}
+
+// IsWithdrawnPlan reports whether raw names a plan that is no longer sold
+// (managed, legacy pro): checkout and change-plan refuse it with a clear
+// error; existing rows keep their entitlements (EntitlementsFor).
+func IsWithdrawnPlan(raw string) bool {
+	switch PlanID(strings.TrimSpace(strings.ToLower(raw))) {
+	case PlanManaged, PlanPro:
+		return true
+	}
+	return false
 }
 
 // oneTimeProducts are non-subscription purchases (not listed on /billing/plans).
@@ -116,13 +124,10 @@ func PlanByID(id PlanID) (Plan, bool) {
 	return Plan{}, false
 }
 
-// NormalizePlan trims + validates a raw plan string into a known sellable tier.
-// Legacy "pro" maps to managed for checkout/upgrade paths.
+// NormalizePlan trims + validates a raw plan string into a known sellable
+// tier. Withdrawn plans (managed, pro) are not sellable.
 func NormalizePlan(raw string) (PlanID, bool) {
 	id := PlanID(strings.TrimSpace(strings.ToLower(raw)))
-	if id == PlanPro {
-		return PlanManaged, true
-	}
 	if _, ok := PlanByID(id); ok {
 		return id, true
 	}
