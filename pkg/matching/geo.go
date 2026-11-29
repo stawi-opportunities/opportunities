@@ -2,6 +2,7 @@ package matching
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -57,6 +58,14 @@ var countryNames = map[string]string{
 var cityCountries = map[string]string{
 	// Africa
 	"nairobi": "KE", "mombasa": "KE", "kisumu": "KE", "nakuru": "KE", "eldoret": "KE", "thika": "KE",
+	"nyeri": "KE", "kisii": "KE", "naivasha": "KE", "westlands": "KE", "kericho": "KE", "machakos": "KE",
+	"kiambu": "KE", "garissa": "KE", "malindi": "KE", "kakamega": "KE", "meru": "KE", "nanyuki": "KE", "diani": "KE",
+	"warri": "NG", "onitsha": "NG", "jos": "NG", "ilorin": "NG", "abeokuta": "NG", "akure": "NG", "calabar": "NG",
+	"victoria island": "NG", "yaba": "NG", "sunyani": "GH", "cape coast": "GH", "koforidua": "GH", "legon": "GH",
+	"mukono": "UG", "wakiso": "UG", "lira": "UG", "mbale": "UG", "arua": "UG", "fort portal": "UG", "masaka": "UG",
+	"soweto": "ZA", "polokwane": "ZA", "rustenburg": "ZA", "nelspruit": "ZA", "mbombela": "ZA", "east london": "ZA",
+	"pietermaritzburg": "ZA", "kimberley": "ZA", "free state": "ZA", "north west": "ZA",
+	"lilongwe": "MW", "blantyre": "MW", "gaborone": "BW", "windhoek": "NA", "maputo": "MZ", "douala": "CM", "yaoundé": "CM",
 	"lagos": "NG", "abuja": "NG", "port harcourt": "NG", "ibadan": "NG", "kano": "NG", "enugu": "NG",
 	"ikeja": "NG", "lekki": "NG", "benin city": "NG", "kaduna": "NG", "owerri": "NG", "uyo": "NG",
 	"accra": "GH", "kumasi": "GH", "tema": "GH", "takoradi": "GH", "tamale": "GH",
@@ -179,7 +188,15 @@ var (
 
 // ParsePlace resolves a free-text location ("Nairobi, Kenya", "Remote (UK)",
 // "Berlin, Berlin, Deutschland", "Nigeria, NG") into countries and regions.
-func ParsePlace(text string) (p Place) {
+// Countries are ordered by where they first appear in the text.
+func ParsePlace(text string) Place { return parsePlace(text, true) }
+
+// parsePlaceInTitle reads places out of a listing title: like ParsePlace but
+// without bare two-letter codes, which in titles are usually departments
+// ("Officer (HR)", "Support (IT)").
+func parsePlaceInTitle(text string) Place { return parsePlace(text, false) }
+
+func parsePlace(text string, isoSegments bool) (p Place) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return p
@@ -194,68 +211,85 @@ func ParsePlace(text string) (p Place) {
 			worldwide = true
 		}
 	}
-	defer func() {
-		// "Anywhere in the Netherlands" names a place: worldwide only when
-		// no place is named.
-		p.Worldwide = worldwide && len(p.Countries) == 0 && len(p.Regions) == 0
-	}()
-	seen := map[string]bool{}
-	add := func(cc string) {
-		if cc != "" && !seen[cc] {
-			seen[cc] = true
-			p.Countries = append(p.Countries, cc)
+	at := map[string]int{} // country -> first position in the text
+	add := func(cc string, pos int) {
+		if cc == "" {
+			return
+		}
+		if old, ok := at[cc]; !ok || pos < old {
+			at[cc] = pos
 		}
 	}
 	seenRegion := map[string]bool{}
-	// Whole phrases first (multi-word names), then single segments.
-	for name, cc := range countryNames {
-		if len(name) > 3 && containsPhrase(lower, name) {
-			add(cc)
-		}
-	}
-	for name, cc := range cityCountries {
-		if containsPhrase(lower, name) {
-			add(cc)
-		}
-	}
-	for name, r := range regionNames {
-		if containsPhrase(lower, name) && !seenRegion[r] {
+	addRegion := func(r string) {
+		if !seenRegion[r] {
 			seenRegion[r] = true
 			p.Regions = append(p.Regions, r)
 		}
 	}
-	for _, w := range reWord.FindAllString(text, -1) {
-		switch w {
+	for name, cc := range countryNames {
+		if len(name) > 3 {
+			if i := phraseIndex(lower, name); i >= 0 {
+				add(cc, i)
+			}
+		}
+	}
+	for name, cc := range cityCountries {
+		if i := phraseIndex(lower, name); i >= 0 {
+			add(cc, i)
+		}
+	}
+	for name, r := range regionNames {
+		if containsPhrase(lower, name) {
+			addRegion(r)
+		}
+	}
+	for _, loc := range reWord.FindAllStringIndex(text, -1) {
+		switch text[loc[0]:loc[1]] {
 		case "US", "USA", "U.S.":
-			add("US")
+			add("US", loc[0])
 		case "UK":
-			add("GB")
+			add("GB", loc[0])
 		case "EU", "EEA", "DACH":
-			if !seenRegion[RegionEurope] {
-				seenRegion[RegionEurope] = true
-				p.Regions = append(p.Regions, RegionEurope)
-			}
+			addRegion(RegionEurope)
 		case "EMEA":
-			if !seenRegion[RegionEMEA] {
-				seenRegion[RegionEMEA] = true
-				p.Regions = append(p.Regions, RegionEMEA)
+			addRegion(RegionEMEA)
+		}
+	}
+	if isoSegments {
+		pos := 0
+		for _, seg := range reLocSplit.Split(text, -1) {
+			i := strings.Index(text[pos:], seg)
+			if i >= 0 {
+				pos += i
+			}
+			seg = strings.TrimSpace(seg)
+			if seg == "" {
+				continue
+			}
+			if cc, ok := countryNames[strings.ToLower(seg)]; ok {
+				add(cc, pos)
+				continue
+			}
+			// A bare upper-case ISO code segment ("Nigeria, NG", "Darmstadt, DE").
+			if m := reISOPair.FindStringSubmatch(seg); m != nil && len(seg) == 2 && knownISO(m[1]) {
+				add(m[1], pos)
 			}
 		}
 	}
-	for _, seg := range reLocSplit.Split(text, -1) {
-		seg = strings.TrimSpace(seg)
-		if seg == "" {
-			continue
-		}
-		if cc, ok := countryNames[strings.ToLower(seg)]; ok {
-			add(cc)
-			continue
-		}
-		// A bare upper-case ISO code segment ("Nigeria, NG", "Darmstadt, DE").
-		if m := reISOPair.FindStringSubmatch(seg); m != nil && len(seg) == 2 && knownISO(m[1]) {
-			add(m[1])
-		}
+	for cc := range at {
+		p.Countries = append(p.Countries, cc)
 	}
+	sort.Slice(p.Countries, func(a, b int) bool {
+		if at[p.Countries[a]] != at[p.Countries[b]] {
+			return at[p.Countries[a]] < at[p.Countries[b]]
+		}
+		return p.Countries[a] < p.Countries[b]
+	})
+	sort.Strings(p.Regions)
+	// "Anywhere in the Netherlands" names a place: worldwide only when no
+	// place is named.
+	p.Worldwide = worldwide && len(p.Countries) == 0 && len(p.Regions) == 0
 	return p
 }
 
@@ -272,22 +306,22 @@ func knownISO(cc string) bool {
 }
 
 // containsPhrase reports whether phrase occurs in s on word boundaries.
-func containsPhrase(s, phrase string) bool {
-	for i := 0; ; {
+func containsPhrase(s, phrase string) bool { return phraseIndex(s, phrase) >= 0 }
+
+// phraseIndex is the byte offset of phrase in s on word boundaries (-1 if absent).
+func phraseIndex(s, phrase string) int {
+	for i := 0; i < len(s); {
 		j := strings.Index(s[i:], phrase)
 		if j < 0 {
-			return false
+			return -1
 		}
 		start := i + j
-		end := start + len(phrase)
-		if boundaryBefore(s, start) && boundaryAfter(s, end) {
-			return true
+		if boundaryBefore(s, start) && boundaryAfter(s, start+len(phrase)) {
+			return start
 		}
 		i = start + 1
-		if i >= len(s) {
-			return false
-		}
 	}
+	return -1
 }
 
 func boundaryBefore(s string, i int) bool {

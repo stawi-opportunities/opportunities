@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -267,7 +268,7 @@ func TestFit_ExperienceRequirementsInTheDescription(t *testing.T) {
 		gap     int
 	}{
 		{"graduate, 3-5 years asked", grad, job("Accountant", "<li>Minimum of 3-5 years' experience in accounting</li>"), true, 2},
-		{"graduate, 2 years asked", grad, job("Accountant", "Requires 2 years of relevant experience."), false, 1},
+		{"graduate, 2 years asked", grad, job("Accountant", "Requires 2 years of relevant experience."), true, 2},
 		{"graduate, 1-2 years asked", grad, job("Accountant", "1–2 years professional experience"), false, 1},
 		{"graduate, entry role", grad, job("Accountant", "0-1 years experience. Fresh graduates welcome."), false, 0},
 		{"lead, 1-2 years asked", lead, job("Customer Service Representative", "1-2 years experience in customer service"), true, -2},
@@ -282,4 +283,84 @@ func TestFit_ExperienceRequirementsInTheDescription(t *testing.T) {
 			require.Equal(t, tc.gap, r.Gap)
 		})
 	}
+}
+
+// Regressions from review: each case once misclassified a common listing.
+func TestReviewRegressions_TitlesAndPlaces(t *testing.T) {
+	for title, want := range map[string]int{
+		"Staff Nurse":                    matching.BandUnknown,
+		"Staff Accountant":               matching.BandUnknown,
+		"Staff Software Engineer":        matching.BandLead,
+		"Lead Generation Specialist":     matching.BandUnknown,
+		"Executive Assistant to the CEO": matching.BandEntry,
+		"Personal Assistant to the COO":  matching.BandEntry,
+	} {
+		require.Equal(t, want, matching.TitleBand(title), title)
+	}
+
+	ke := nairobiNurse()
+	// "(IT)" in a title is a department, not Italy.
+	require.Equal(t, matching.LocationMatch, matching.LocationFit(ke, matching.JobFacts{Title: "Systems Administrator (IT)", Country: "KE"}))
+	// A remote listing's country column is the employer's office, not a limit.
+	require.Equal(t, matching.LocationMatch, matching.LocationFit(ke, matching.JobFacts{Title: "Nurse Reviewer", Remote: true, Country: "US", LocationText: "Remote"}))
+	// Towns local boards use on their own.
+	for _, town := range []string{"Nyeri", "Naivasha", "Westlands, Nairobi", "Kisii"} {
+		require.Equal(t, matching.LocationMatch, matching.LocationFit(ke, matching.JobFacts{Title: "Nurse", LocationText: town}), town)
+	}
+	// An on-site region that contains the seeker's country is not blocked.
+	require.Equal(t, matching.LocationUnknown, matching.LocationFit(ke, matching.JobFacts{Title: "Nurse", LocationText: "East Africa"}))
+	// Country order follows the text, so the home country is stable.
+	require.Equal(t, []string{"KE", "GB"}, matching.ParsePlace("Nairobi / London").Countries)
+	require.Equal(t, []string{"GB", "KE"}, matching.ParsePlace("London or Nairobi").Countries)
+	// A residency capture stops at the sentence end.
+	ng := &matching.SeekerProfile{Titles: []string{"Engineer"}, HomeCountry: "NG", RemoteOnly: true}
+	require.Equal(t, matching.LocationBlocked, matching.LocationFit(ng, matching.JobFacts{Title: "Engineer", Remote: true,
+		Description: "You must be based in Kenya. Our HQ is in Nigeria."}))
+	// English is always workable, even when the CV lists only other languages.
+	require.True(t, matching.LanguageFit(&matching.SeekerProfile{Languages: []string{"sw"}}, matching.JobFacts{Title: "Nurse", Language: "en"}))
+}
+
+func TestReviewRegressions_ExperienceRequirements(t *testing.T) {
+	cal := matching.DefaultFitCalibration()
+	senior := &matching.SeekerProfile{Titles: []string{"Engineer"}, Band: matching.BandSenior, Years: 10, HomeCountry: "NG", AcceptCountries: []string{"NG"}}
+	bandOnly := &matching.SeekerProfile{Titles: []string{"Engineer"}, Band: matching.BandSenior, HomeCountry: "NG", AcceptCountries: []string{"NG"}}
+	in := func(desc string) matching.FitInput {
+		return matching.FitInput{Job: matching.JobFacts{Title: "Engineer", Country: "NG", Description: desc}, Semantic: 0.6, Title: 0.9, HasTitle: true}
+	}
+	cases := []struct {
+		name string
+		p    *matching.SeekerProfile
+		desc string
+		gap  int
+	}{
+		{"5+ years is a minimum, not a cap", senior, "5+ years of experience", 0},
+		{"2+ years is a minimum, not a cap", senior, "2+ years experience", 0},
+		{"an explicit low range is over-qualified", senior, "1-2 years experience", -2},
+		{"company copy does not set the bar", senior, "With 20 years of experience in the market, we hire. You have 3+ years of experience.", 0},
+		{"age is not experience", senior, "Must be 18 years old with experience in sales.", 0},
+		{"band without years: senior vs 3+ years", bandOnly, "3+ years of experience", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := matching.Fit(tc.p, in(tc.desc), cal)
+			require.Equal(t, tc.gap, r.Gap)
+		})
+	}
+}
+
+func TestGapFill_SameTitleWithoutEmployerIsNotARepost(t *testing.T) {
+	now := time.Now()
+	store := &fakeStore{}
+	_, err := matching.GapFill(context.Background(), matching.GapFillInput{
+		CandidateID: "u", Embedding: unitVec(1024, 0), Since: now.Add(-time.Hour), MinScore: 0.45, Seeker: nairobiNurse(),
+	}, matching.GapFillDeps{
+		KNN: &fakeRevKNN{hits: []matching.OppHit{
+			{OpportunityID: "a", Title: "Registered Nurse", Country: "KE", Distance: 0.3, FirstSeenAt: now},
+			{OpportunityID: "b", Title: "Registered Nurse", Country: "KE", Distance: 0.3, FirstSeenAt: now},
+		}},
+		Store: store, EventLog: &fakeEventLog{}, Reranker: matching.NoopReranker{}, Weights: matching.DefaultWeights(),
+		Titles: fixedTitles{sims: map[string]float64{"Registered Nurse": 0.9}},
+	})
+	require.NoError(t, err)
+	require.Len(t, store.ms, 2)
 }

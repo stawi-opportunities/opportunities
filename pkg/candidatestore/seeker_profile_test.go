@@ -62,7 +62,8 @@ func TestSeniorityBand(t *testing.T) {
 func TestLanguageCodes(t *testing.T) {
 	require.Equal(t, []string{"en"}, candidatestore.LanguageCodes(nil))
 	require.ElementsMatch(t, []string{"en", "sw"}, candidatestore.LanguageCodes([]string{"English", "Kiswahili (native)"}))
-	require.Equal(t, []string{"fr"}, candidatestore.LanguageCodes([]string{"fr"}))
+	require.ElementsMatch(t, []string{"fr", "en"}, candidatestore.LanguageCodes([]string{"fr"}), "English is always workable")
+	require.ElementsMatch(t, []string{"sw", "en"}, candidatestore.LanguageCodes([]string{"Kiswahili"}))
 }
 
 func TestSeekerProfileFromFields_RemoteOnly(t *testing.T) {

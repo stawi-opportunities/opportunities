@@ -91,7 +91,7 @@ var reYears = regexp.MustCompile(`\d+`)
 // reNotATitle matches preferred-role entries that describe a wish rather than
 // name a job ("fully remote roles", "ICU positions in Kenya or the UK",
 // "leadership roles").
-var reNotATitle = regexp.MustCompile(`(?i)\b(roles?|positions?|opportunities|jobs?|track)\b`)
+var reNotATitle = regexp.MustCompile(`(?i)\b(roles|positions|opportunities|jobs)\b|-track\b`)
 
 func looksLikeTitle(t string) bool {
 	return !reNotATitle.MatchString(t) && len(strings.Fields(t)) <= 8
@@ -148,7 +148,7 @@ var languageISO = map[string]string{
 }
 
 // LanguageCodes maps CV language entries ("English (fluent)", "Kiswahili",
-// "fr") to ISO 639-1 codes. English is assumed when nothing maps.
+// "fr") to ISO 639-1 codes, always including English.
 func LanguageCodes(langs []string) []string {
 	var out []string
 	for _, l := range langs {
@@ -163,10 +163,8 @@ func LanguageCodes(langs []string) []string {
 			}
 		}
 	}
-	if len(out) == 0 {
-		return []string{"en"}
-	}
-	return out
+	// The CV was written (or is read) in English: English is always workable.
+	return appendUniq(out, "en")
 }
 
 func appendUniq(xs []string, x string) []string {

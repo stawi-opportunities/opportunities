@@ -80,15 +80,17 @@ func LocationFit(p *SeekerProfile, j JobFacts) string {
 	if len(place.Countries) == 0 && len(place.Regions) == 0 {
 		// No stated location: titles often carry it ("Data Engineer – London",
 		// "Support Agent (remote) - Bulgaria").
-		fromTitle := ParsePlace(j.Title)
+		fromTitle := parsePlaceInTitle(j.Title)
 		place.Countries, place.Regions = fromTitle.Countries, fromTitle.Regions
 		place.RemoteWord = place.RemoteWord || fromTitle.RemoteWord
 		place.Worldwide = place.Worldwide || fromTitle.Worldwide
 	}
-	if cc := CountryCode(j.Country); cc != "" {
+	remote := j.Remote || strings.EqualFold(j.RemoteType, "remote") || (place.RemoteWord && !strings.EqualFold(j.RemoteType, "hybrid") && !strings.EqualFold(j.RemoteType, "onsite"))
+	// The country column is where the listing is; for a remote listing it is
+	// often only the employer's head office, not a residency limit.
+	if cc := CountryCode(j.Country); cc != "" && !remote {
 		place.Countries = appendUnique(place.Countries, cc)
 	}
-	remote := j.Remote || strings.EqualFold(j.RemoteType, "remote") || (place.RemoteWord && !strings.EqualFold(j.RemoteType, "hybrid") && !strings.EqualFold(j.RemoteType, "onsite"))
 	home := p.HomeCountry
 	accepts := func(cc string) bool {
 		if cc == home {
@@ -131,9 +133,18 @@ func LocationFit(p *SeekerProfile, j JobFacts) string {
 		return LocationUnknown
 	}
 	if len(place.Countries) == 0 {
-		// An on-site listing that never says where it is: most such listings
-		// in the catalogue are on-site abroad, so only a stated place
-		// qualifies (relocators still see them).
+		// A region that contains an accepted country ("East Africa").
+		for _, r := range place.Regions {
+			for _, cc := range append([]string{home}, p.AcceptCountries...) {
+				if cc != "" && regionHas(r, cc) {
+					return LocationUnknown
+				}
+			}
+		}
+		// An on-site listing that never says where it is, or names a place the
+		// gazetteer does not know: in this catalogue those are overwhelmingly
+		// on-site abroad (unlisted European towns), so only a stated place
+		// qualifies; relocators still see them.
 		if p.Relocate {
 			return LocationUnknown
 		}
@@ -154,7 +165,8 @@ func LocationFit(p *SeekerProfile, j JobFacts) string {
 // works in. Unknown posting language passes.
 func LanguageFit(p *SeekerProfile, j JobFacts) bool {
 	speaks := func(lang string) bool {
-		if len(p.Languages) == 0 {
+		// The CV is read in English, so English is always workable.
+		if lang == "en" || len(p.Languages) == 0 {
 			return lang == "en"
 		}
 		for _, l := range p.Languages {
@@ -191,10 +203,14 @@ var titleLanguages = map[string]string{
 var reTitleLanguage = regexp.MustCompile(`(?i)\b(german|dutch|french|spanish|italian|portuguese|polish|swedish|norwegian|danish|finnish|czech|hungarian|romanian|greek|turkish|russian|ukrainian|arabic|hebrew|japanese|korean|chinese|mandarin|cantonese|hindi|thai|vietnamese|indonesian|bulgarian|slovak|croatian|serbian|flemish|swahili|amharic)(?:[- ]speaking|[- ]speakers?| customer| support| sales| native| fluent| back office| linguist| translator| account| market)\b`)
 
 var (
-	reTitleIntern  = regexp.MustCompile(`(?i)\b(intern|interns|internship|trainee|traineeship|apprentice|apprenticeship|industrial attachment|attachment|werkstudent|werkstudentin|praktikum|praktikant|praktikantin|ausbildung|azubi|stagiaire|alternance|alternant|working student|graduate programme|graduate program|graduate trainee|national service|nysc)\b`)
-	reTitleExec    = regexp.MustCompile(`(?i)\b(director|chief|vp|svp|evp|vice president|cto|ceo|cfo|coo|cmo|cio|ciso|managing partner|general manager|country manager|managing director|executive director)\b`)
-	reTitleLead    = regexp.MustCompile(`(?i)\b(head of|head,|lead|principal|staff|senior manager|team lead|teamleiter|leiter|leiterin|supervisor)\b`)
-	reTitleManager = regexp.MustCompile(`(?i)\b(manager|managerin)\b`)
+	reTitleIntern = regexp.MustCompile(`(?i)\b(intern|interns|internship|trainee|traineeship|apprentice|apprenticeship|industrial attachment|attachment|werkstudent|werkstudentin|praktikum|praktikant|praktikantin|ausbildung|azubi|stagiaire|alternance|alternant|working student|graduate programme|graduate program|graduate trainee|national service|nysc)\b`)
+	reTitleExec   = regexp.MustCompile(`(?i)\b(director|chief|vp|svp|evp|vice president|cto|ceo|cfo|coo|cmo|cio|ciso|managing partner|general manager|country manager|managing director|executive director)\b`)
+	reTitleLead   = regexp.MustCompile(`(?i)\b(head of|head,|lead|principal|staff (?:software |data |machine learning |ml |site reliability |security |backend |frontend |platform )?(?:engineer|scientist|developer|architect)|senior manager|team lead|teamleiter|leiter|leiterin|supervisor)\b`)
+	// Lead-word titles that are not leadership roles.
+	reTitleLeadNot = regexp.MustCompile(`(?i)\blead (generation|gen)\b`)
+	// Assistant roles to an executive are entry/mid roles, not executive ones.
+	reTitleAssistantTo = regexp.MustCompile(`(?i)\b(executive assistant|personal assistant|assistant to|admin(istrative)? assistant)\b`)
+	reTitleManager     = regexp.MustCompile(`(?i)\b(manager|managerin)\b`)
 	// Manager titles that are individual-contributor or mid roles.
 	reTitleICManager = regexp.MustCompile(`(?i)\b(account|accounts|relationship|client|customer success|community|social media|content|campaign|case|property|office|store|shift|project|product|programme|program|portfolio|territory|key account|business development|marketing|brand|events?|assistant|junior)\s+manager\b`)
 	reTitleSenior    = regexp.MustCompile(`(?i)\b(senior|sr\.?|experienced|expert)\b`)
@@ -207,9 +223,11 @@ func TitleBand(title string) int {
 	switch {
 	case reTitleIntern.MatchString(title):
 		return BandIntern
+	case reTitleAssistantTo.MatchString(title):
+		return BandEntry
 	case reTitleExec.MatchString(title):
 		return BandExec
-	case reTitleLead.MatchString(title):
+	case reTitleLead.MatchString(title) && !reTitleLeadNot.MatchString(title):
 		return BandLead
 	case reTitleSenior.MatchString(title):
 		return BandSenior
@@ -237,47 +255,67 @@ func SeniorityGap(p *SeekerProfile, j JobFacts) int {
 }
 
 // reYearsRequired finds an experience requirement: "3+ years of experience",
-// "2-4 years' experience", "minimum of 5 years relevant experience",
-// "at least 7 years in".
-var reYearsRequired = regexp.MustCompile(`(?i)(?:minimum(?: of)?|at least|min\.?)?\s*\b(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|–|to)\s*(\d{1,2})\s*)?\+?\s*years?['’]?\s*(?:of\s+)?(?:\w+\s+){0,3}?(?:experience|exp\b|in a similar role|in a related role)`)
+// "2-4 years' experience", "minimum of 5 years relevant experience".
+var reYearsRequired = regexp.MustCompile(`(?i)\b(\d{1,2})\s*(\+|plus)?\s*(?:(?:-|–|to)\s*(\d{1,2})\s*)?\+?\s*years?['’]?\s+(?:of\s+)?(?:[\pL-]+\s+){0,3}?(?:experience|exp\b)`)
 
-// requiredYears returns the experience a listing asks for (the first stated
-// requirement), ok=false when it states none.
-func requiredYears(desc string) (lo, hi int, ok bool) {
+// requiredYears returns the smallest experience requirement a listing states
+// (company copy such as "20 years of experience in the market" is larger than
+// the requirement, so the minimum is the requirement). ranged is true when it
+// is an explicit range ("2-4 years").
+func requiredYears(desc string) (lo, hi int, ranged, ok bool) {
 	if desc == "" {
-		return 0, 0, false
+		return 0, 0, false, false
 	}
-	m := reYearsRequired.FindStringSubmatch(reTagStrip.ReplaceAllString(desc, " "))
-	if m == nil {
-		return 0, 0, false
+	for _, m := range reYearsRequired.FindAllStringSubmatch(reTagStrip.ReplaceAllString(desc, " "), 8) {
+		if reAgeWords.MatchString(m[0]) {
+			continue // "18 years old with experience"
+		}
+		l, _ := strconv.Atoi(m[1])
+		h, r := l, false
+		if m[3] != "" {
+			h, _ = strconv.Atoi(m[3])
+			r = m[2] == ""
+		}
+		if l > 25 || h < l {
+			continue
+		}
+		if !ok || l < lo {
+			lo, hi, ranged, ok = l, h, r, true
+		}
 	}
-	lo, _ = strconv.Atoi(m[1])
-	hi = lo
-	if m[2] != "" {
-		hi, _ = strconv.Atoi(m[2])
-	}
-	if lo > 30 || hi < lo {
-		return 0, 0, false
-	}
-	return lo, hi, true
+	return lo, hi, ranged, ok
 }
+
+var reAgeWords = regexp.MustCompile(`(?i)\b(old|of age|aged)\b`)
+
+// bandYears is the experience a band implies when the CV gives no years.
+var bandYears = map[int]int{BandIntern: 0, BandEntry: 1, BandMid: 3, BandSenior: 6, BandLead: 10, BandExec: 15}
 
 // experienceGap compares a listing's stated experience requirement with the
 // seeker's years, as a band gap: +2 when it asks for far more than they have
-// (or 3+ years from a graduate), -2 when a senior would be far over it, ±1
-// for a near miss, 0 when it fits or either side is unknown.
+// (or 2+ years from a graduate), +1 for a near miss, -2 when an experienced
+// seeker is far over an explicit range ("1-2 years"); 0 when it fits or
+// either side is unknown. "5+ years" is a minimum, never a cap.
 func experienceGap(p *SeekerProfile, desc string) int {
-	lo, hi, ok := requiredYears(desc)
-	if !ok || (p.Years <= 0 && p.Band == BandUnknown) {
+	lo, hi, ranged, ok := requiredYears(desc)
+	if !ok {
 		return 0
+	}
+	years := p.Years
+	if years <= 0 {
+		y, known := bandYears[p.Band]
+		if !known {
+			return 0
+		}
+		years = y
 	}
 	entry := p.Band != BandUnknown && p.Band <= BandEntry
 	switch {
-	case lo >= p.Years+3 || (entry && lo >= 3):
+	case lo >= years+3 || (entry && lo >= 2):
 		return 2
-	case lo > p.Years || (entry && lo >= 1):
+	case lo > years || (entry && lo >= 1):
 		return 1
-	case p.Band >= BandSenior && hi+4 <= p.Years:
+	case ranged && p.Band >= BandMid && hi+4 <= years:
 		return -2
 	}
 	return 0
@@ -387,7 +425,7 @@ func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
 // reResidency finds where a remote listing's applicants must live or be
 // allowed to work: "must be based in the UK", "candidates located in
 // Germany", "authorized to work in the United States", "US citizens only".
-var reResidency = regexp.MustCompile(`(?i)(?:must|should|need to|required to)\s+(?:be\s+)?(?:currently\s+)?(?:based|located|residing|living|resident)\s+in\s+(?:the\s+)?([\pL .,&-]{2,60})|(?:candidates|applicants)\s+(?:must\s+be\s+)?(?:based|located|residing)\s+in\s+(?:the\s+)?([\pL .,&-]{2,60})|(?:authori[sz]ed|eligible|right)\s+to\s+work\s+in\s+(?:the\s+)?([\pL .,&-]{2,40})|\b(US|U\.S\.|UK|EU)\s+(?:citizens?|residents?)\b|(?:open|available)\s+(?:only\s+)?to\s+(?:candidates|residents|applicants)\s+(?:in|of|from)\s+(?:the\s+)?([\pL .,&-]{2,60})`)
+var reResidency = regexp.MustCompile(`(?i)(?:must|should|need to|required to)\s+(?:be\s+)?(?:currently\s+)?(?:based|located|residing|living|resident)\s+in\s+(?:the\s+)?([\pL ,&-]{2,60})|(?:candidates|applicants)\s+(?:must\s+be\s+)?(?:based|located|residing)\s+in\s+(?:the\s+)?([\pL ,&-]{2,60})|(?:authori[sz]ed|eligible|right)\s+to\s+work\s+in\s+(?:the\s+)?([\pL ,&-]{2,40})|\b(US|U\.S\.|UK|EU)\s+(?:citizens?|residents?)\b|(?:open|available)\s+(?:only\s+)?to\s+(?:candidates|residents|applicants)\s+(?:in|of|from)\s+(?:the\s+)?([\pL ,&-]{2,60})`)
 
 // residencyLimit returns the places a remote listing's description limits
 // applicants to (empty when it states none).

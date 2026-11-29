@@ -116,11 +116,14 @@ func rankForSeeker(ctx context.Context, p *SeekerProfile, hits []OppHit, titles 
 	seen := make(map[string]bool, len(out))
 	dedup := out[:0]
 	for _, s := range out {
-		k := roleKey(s.hit.Title, s.hit.IssuingEntity)
-		if seen[k] {
-			continue
+		// Without an employer two same-title postings may be different roles.
+		if strings.TrimSpace(s.hit.IssuingEntity) != "" {
+			k := roleKey(s.hit.Title, s.hit.IssuingEntity)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
 		}
-		seen[k] = true
 		dedup = append(dedup, s)
 	}
 	return dedup

@@ -638,6 +638,17 @@ func main() {
 		EmbedQueue:   cfg.CandidateEmbeddingQueueName,
 		ModelVersion: cfg.EmbeddingModel,
 	}
+	if sqlDB != nil {
+		placementSvc.SeekerQuery = func(ctx context.Context, candidateID string) string {
+			p, err := candidatestore.LoadSeekerProfile(ctx, sqlDB, candidateID)
+			if err != nil {
+				util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).
+					Warn("placement: seeker profile unavailable; embedding the persona summary")
+				return ""
+			}
+			return p.QueryText()
+		}
+	}
 	if matchIndexStore != nil {
 		// Assign only a real store: a nil *IndexStore in the interface
 		// field would pass placement's nil checks and panic on use.

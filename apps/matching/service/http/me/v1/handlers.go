@@ -464,9 +464,11 @@ func putRules(d *Deps) http.HandlerFunc {
 		// the rules write succeeded and the change is committed.
 		if d.IndexStore != nil && d.Debouncer != nil && d.KNN != nil {
 			if idx, ierr := d.IndexStore.Get(r.Context(), cand); ierr == nil {
+				seeker, embedding := seekerForRefresh(r.Context(), d, idx.Embedding, cand)
 				_, _ = matching.RunCandidateChange(r.Context(), matching.CandidateChange{
 					CandidateID:    cand,
-					Embedding:      idx.Embedding,
+					Embedding:      embedding,
+					Seeker:         seeker,
 					Countries:      idx.Countries,
 					Kinds:          idx.Kinds,
 					SalaryFloorUSD: idx.SalaryFloorUSD,
@@ -476,7 +478,7 @@ func putRules(d *Deps) http.HandlerFunc {
 					Debouncer: d.Debouncer,
 					GapFill: matching.GapFillDeps{
 						KNN: d.KNN, Store: d.Matches, EventLog: d.MatchEvents,
-						Reranker: d.Reranker, Weights: d.Weights,
+						Reranker: d.Reranker, Weights: d.Weights, Titles: d.Titles,
 					},
 				})
 			}
