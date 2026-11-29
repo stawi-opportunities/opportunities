@@ -211,7 +211,15 @@ func Prepare(opp *domain.ExternalOpportunity, src *domain.Source) {
 	if strings.TrimSpace(opp.Kind) == "" {
 		opp.Kind = "job"
 	}
-	// Country: extracted city/country preferred; fill blanks from source.
+	// Country, as ISO-3166 alpha-2: the extracted country, else one the
+	// location text names, else the source's (normalize.ResolveCountry).
+	// Resolved before the source fill below, so the source's country does
+	// not pass for an extracted one.
+	country := normalize.ResolveCountry(opp.AnchorLocation, opp.LocationText, src.Country)
+	// Fill a blank country from the source and build a blank location text
+	// from the structured location, with the values as extracted: that text
+	// is part of the listing's hard key, so normalising the country must not
+	// change it (it would fork every such listing into a new canonical).
 	if src.Country != "" {
 		if opp.AnchorLocation == nil {
 			opp.AnchorLocation = &domain.Location{Country: src.Country}
@@ -219,7 +227,6 @@ func Prepare(opp *domain.ExternalOpportunity, src *domain.Source) {
 			opp.AnchorLocation.Country = src.Country
 		}
 	}
-	// Location text from structured location when free-text blank.
 	if strings.TrimSpace(opp.LocationText) == "" && opp.AnchorLocation != nil {
 		parts := make([]string, 0, 3)
 		for _, p := range []string{opp.AnchorLocation.City, opp.AnchorLocation.Region, opp.AnchorLocation.Country} {
@@ -228,6 +235,12 @@ func Prepare(opp *domain.ExternalOpportunity, src *domain.Source) {
 			}
 		}
 		opp.LocationText = strings.Join(parts, ", ")
+	}
+	if country != "" {
+		if opp.AnchorLocation == nil {
+			opp.AnchorLocation = &domain.Location{}
+		}
+		opp.AnchorLocation.Country = country
 	}
 }
 

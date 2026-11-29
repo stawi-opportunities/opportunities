@@ -212,6 +212,7 @@ func ApplyGreenfieldSchema(t *testing.T, ctx context.Context, db *sql.DB) {
 		&jobqueue.QueueRecord{},
 		&jobqueue.OpportunityRecord{},
 		&jobqueue.OpportunityIdentityRecord{},
+		&jobqueue.OpportunityDedupeKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
 		&jobqueue.IngestEventRecord{},

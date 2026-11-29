@@ -83,7 +83,7 @@ func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *go
 		return
 	}
 	util.Log(ctx).WithField("titles", rep.Titles).WithField("locations", rep.Locations).
-		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).
+		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).WithField("countries", rep.Countries).
 		Info("catalog data fixture complete")
 }
 

@@ -1,0 +1,88 @@
+package domain
+
+import "testing"
+
+func TestBuildDedupeKey_SameListingOnTwoBoards(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b [5]string // kind, company, title, place, country
+	}{
+		{"legal suffix and case", [5]string{"job", "Safaricom PLC", "Software Engineer", "nairobi", "KE"},
+			[5]string{"job", "safaricom", "SOFTWARE ENGINEER", "nairobi", "KE"}},
+		{"leading the and punctuation", [5]string{"job", "The Coca-Cola Company", "Sales Rep.", "lagos", "NG"},
+			[5]string{"job", "Coca Cola Company", "Sales Rep", "lagos", "NG"}},
+		{"gender markers", [5]string{"job", "Siemens AG", "Data Engineer (m/w/d)", "munich", "DE"},
+			[5]string{"job", "Siemens", "Data Engineer (f/m/x)", "munich", "DE"}},
+		{"entities", [5]string{"job", "Procter &amp; Gamble", "R&amp;D Lead", "cape town", "ZA"},
+			[5]string{"job", "Procter & Gamble", "R&D Lead", "cape town", "ZA"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ka := BuildDedupeKey(c.a[0], c.a[1], DecodeEntities(c.a[2]), c.a[3], c.a[4])
+			kb := BuildDedupeKey(c.b[0], DecodeEntities(c.b[1]), DecodeEntities(c.b[2]), c.b[3], c.b[4])
+			if ka == "" || ka != kb {
+				t.Fatalf("want one key, got %q and %q", ka, kb)
+			}
+		})
+	}
+}
+
+func TestBuildDedupeKey_DistinctListings(t *testing.T) {
+	base := [5]string{"job", "Acme", "Accountant", "nairobi", "KE"}
+	cases := []struct {
+		name  string
+		other [5]string
+	}{
+		{"other city", [5]string{"job", "Acme", "Accountant", "mombasa", "KE"}},
+		{"other country", [5]string{"job", "Acme", "Accountant", "nairobi", "UG"}},
+		{"other title", [5]string{"job", "Acme", "Senior Accountant", "nairobi", "KE"}},
+		{"other employer", [5]string{"job", "Acme Bank", "Accountant", "nairobi", "KE"}},
+		{"other kind", [5]string{"internship", "Acme", "Accountant", "nairobi", "KE"}},
+	}
+	want := BuildDedupeKey(base[0], base[1], base[2], base[3], base[4])
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := BuildDedupeKey(c.other[0], c.other[1], c.other[2], c.other[3], c.other[4]); got == want {
+				t.Fatalf("distinct listings share key %q", got)
+			}
+		})
+	}
+}
+
+func TestBuildDedupeKey_UnknownPartsGiveNoKey(t *testing.T) {
+	for name, args := range map[string][5]string{
+		"no employer": {"job", "", "Accountant", "nairobi", "KE"},
+		"no title":    {"job", "Acme", "", "nairobi", "KE"},
+		"no place":    {"job", "Acme", "Accountant", "", "KE"},
+		"no kind":     {"", "Acme", "Accountant", "nairobi", "KE"},
+	} {
+		if got := BuildDedupeKey(args[0], args[1], args[2], args[3], args[4]); got != "" {
+			t.Errorf("%s: want no key, got %q", name, got)
+		}
+	}
+}
+
+func TestDedupePlace(t *testing.T) {
+	cases := []struct {
+		name, city, loc, country string
+		remote                   bool
+		want                     string
+	}{
+		{"city wins", "Nairobi", "Westlands, Nairobi", "KE", false, "nairobi"},
+		{"first segment of text", "", "Nairobi, Kenya", "KE", false, "nairobi"},
+		{"text equal to city spelling", "", "Nairobi", "KE", false, "nairobi"},
+		{"country only text", "", "Kenya", "KE", false, ""},
+		{"country code text", "", "KE", "KE", false, ""},
+		{"remote", "", "Remote", "", true, "remote"},
+		{"remote with country", "", "Remote, Kenya", "KE", true, "remote"},
+		{"remote word not remote flag", "", "Remote job", "", false, ""},
+		{"nothing", "", "", "", false, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := DedupePlace(c.city, c.loc, c.country, c.remote); got != c.want {
+				t.Errorf("DedupePlace = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

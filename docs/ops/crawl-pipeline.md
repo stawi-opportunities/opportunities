@@ -58,7 +58,13 @@ When admission closes, a crawl run **yields** after the current page; the run wa
 
 Workers claim with `FOR UPDATE SKIP LOCKED` and a bounded lease. One transaction:
 
-1. Resolve `opportunity_identities.hard_key`
+1. Resolve `opportunity_identities.hard_key`; a posting never seen before
+   joins the live canonical owning its cross-source dedupe key
+   (`opportunity_dedupe_keys`: kind, employer, title, city or place,
+   country) unless that canonical already has a listing from the same
+   source (a second opening there). Countries are stored as ISO-3166
+   alpha-2 codes, inferred from the location text when the extractor gives
+   none.
 2. Upsert `opportunities`
 3. Upsert `opportunity_sources` lineage
 4. Refresh visibility (`hidden` if no active lineage)

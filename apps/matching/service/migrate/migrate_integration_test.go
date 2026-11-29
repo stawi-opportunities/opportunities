@@ -136,3 +136,37 @@ func (s *MigrateSuite) TestRun_FreshDatabaseAppliesFullMigrationSet() {
 		})
 	}
 }
+
+// A database built before cross-source dedupe has a unique index on
+// opportunity_identities.canonical_id (one hard key per canonical). The
+// setup Job drops it, so several boards' postings can share a canonical.
+func (s *MigrateSuite) TestRun_UpgradeAllowsSeveralHardKeysPerCanonical() {
+	t := s.T()
+	ctx := context.Background()
+	dsn := testhelpers.PostgresDSN(t, ctx)
+
+	var cfg candidatesconfig.CandidatesConfig
+	cfg.DatabasePrimaryURL = []string{dsn}
+	cfg.DatabaseMigrationPath = migrationsDir(t)
+	cfg.DoSetup = true
+	ctx, svc := frame.NewServiceWithContext(ctx,
+		frame.WithName("matching-migrate-upgrade-test"),
+		frame.WithConfig(&cfg),
+		frame.WithSystemPrincipalAllowGlobal(migrate.SystemPrincipalService),
+		frame.WithDatastore(),
+	)
+	defer svc.Stop(ctx)
+	db := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(migrate.SystemScope(ctx, "test"), false)
+
+	// The schema as the previous release left it.
+	s.Require().NoError(db.Exec(`CREATE TABLE opportunity_identities (hard_key text PRIMARY KEY,
+		canonical_id varchar(20) NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`).Error)
+	s.Require().NoError(db.Exec(`CREATE UNIQUE INDEX idx_opportunity_identities_canonical_id ON opportunity_identities (canonical_id)`).Error)
+
+	s.Require().NoError(migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
+
+	s.Require().NoError(db.Exec(`INSERT INTO opportunity_identities (hard_key, canonical_id) VALUES ('a', 'c1'), ('b', 'c1')`).Error)
+	var idx []string
+	s.Require().NoError(db.Raw(`SELECT indexname FROM pg_indexes WHERE tablename = 'opportunity_identities' ORDER BY 1`).Scan(&idx).Error)
+	s.Equal([]string{"opportunity_identities_canonical_idx", "opportunity_identities_pkey"}, idx)
+}

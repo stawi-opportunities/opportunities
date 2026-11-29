@@ -41,6 +41,7 @@ func Models() []any {
 		&domain.OpportunityFlag{},
 		&jobqueue.OpportunityRecord{},
 		&jobqueue.OpportunityIdentityRecord{},
+		&jobqueue.OpportunityDedupeKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
 	}

@@ -99,13 +99,30 @@ type OpportunityRecord struct {
 
 func (OpportunityRecord) TableName() string { return "opportunities" }
 
+// OpportunityIdentityRecord maps a board posting's hard key to its
+// canonical. One canonical has several hard keys when boards list the same
+// opportunity (see OpportunityDedupeKeyRecord).
 type OpportunityIdentityRecord struct {
 	HardKey     string    `gorm:"primaryKey;type:text"`
-	CanonicalID string    `gorm:"type:varchar(20);not null;uniqueIndex"`
+	CanonicalID string    `gorm:"type:varchar(20);not null;index:opportunity_identities_canonical_idx"`
 	CreatedAt   time.Time `gorm:"not null;default:now()"`
 }
 
 func (OpportunityIdentityRecord) TableName() string { return "opportunity_identities" }
+
+// OpportunityDedupeKeyRecord maps a cross-source identity
+// (domain.BuildDedupeKey: kind, employer, title, place, country) to the
+// canonical that owns it, so a listing first seen on another board joins
+// that canonical instead of becoming a duplicate. opportunity_identities
+// stays the within-source identity (one hard key per board posting).
+type OpportunityDedupeKeyRecord struct {
+	DedupeKey   string    `gorm:"primaryKey;type:varchar(64)"`
+	CanonicalID string    `gorm:"type:varchar(20);not null;index"`
+	CreatedAt   time.Time `gorm:"not null;default:now()"`
+	UpdatedAt   time.Time `gorm:"not null;default:now()"`
+}
+
+func (OpportunityDedupeKeyRecord) TableName() string { return "opportunity_dedupe_keys" }
 
 type OpportunitySourceRecord struct {
 	CanonicalID    string    `gorm:"primaryKey;type:varchar(20);not null;index"`

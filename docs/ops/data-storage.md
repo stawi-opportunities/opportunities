@@ -29,7 +29,8 @@ How data is stored, why each shape exists, and whether it is fit for production.
 │  CRAWL          sources, source_recipes, crawl_runs, crawl_jobs  │
 │                 url_frontier, host_state                         │
 │  INGEST         job_ingest_queue ──► job_ingest_events (AO)      │
-│  SERVE          opportunity_identities, opportunities,           │
+│  SERVE          opportunity_identities, opportunity_dedupe_keys, │
+│                 opportunities,                                   │
 │                 opportunity_sources, companies, flags            │
 │  CANDIDATE      candidate_profiles, preferences, match_rules     │
 │  MATCH          candidate_match_indexes (HNSW), candidate_matches│
@@ -84,7 +85,8 @@ How data is stored, why each shape exists, and whether it is fit for production.
 
 | Store | Type | Role | Robustness | Efficiency |
 |-------|------|------|------------|------------|
-| **`opportunity_identities`** | OLTP | `hard_key` → `canonical_id` | PK hard_key; UK canonical | O(1) merge |
+| **`opportunity_identities`** | OLTP | `hard_key` (one board posting) → `canonical_id` | PK hard_key; index canonical (several boards' postings share one) | O(1) merge |
+| **`opportunity_dedupe_keys`** | OLTP | Cross-source key (kind, employer, title, place, country) → owning `canonical_id` | PK dedupe_key | First sighting on a second board joins a live canonical |
 | **`opportunities`** | OLTP + vector | Serving row | Apply URL CHECK; partial facet indexes; **HNSW on embedding** (gorm model) | HNSW required for KNN scale |
 | **`opportunity_sources`** | OLTP | Lineage / multi-source | PK `(canonical, source, external)`; active flag | Full-crawl recon hides stale |
 | **`companies`** | OLTP | Issuer rollup | UK slug | Lightweight |
@@ -172,7 +174,7 @@ External payment/billing services are SoT for rails; local row is product entitl
 |-------|-------|---------|
 | Ingest queue + worker TX | **Excellent** | Lease, SKIP LOCKED, idempotent, single TX merge |
 | Append-only event tables | **Good** | Append-only guards; no automatic retention — revisit pg_partman if volume warrants |
-| Identity merge | **Good** | hard_key; apply-URL identity reduces collisions |
+| Identity merge | **Good** | hard_key per board posting; apply-URL identity reduces collisions; cross-source dedupe key joins the same listing from other boards |
 | Opportunity serving indexes | **Good** | Facet partials + HNSW for embeddings |
 | Candidate match index | **Excellent** | HNSW + caps denormalized |
 | Recipe dual-write | **OK** | TX-protected; document as intentional |

@@ -1,0 +1,107 @@
+package jobqueue
+
+import (
+	"fmt"
+	"strings"
+
+	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
+)
+
+// normalizeCountry stores the country as its ISO-3166 alpha-2 code
+// ("SOUTH AFRICA" is ZA), in the column and in attributes. A value that
+// names no country is dropped rather than stored. Queue payloads written
+// by older crawlers still carry names.
+func normalizeCountry(c *Canonical) {
+	c.Country = locale.CountryCode(c.Country)
+	if c.Attributes == nil {
+		return
+	}
+	if _, ok := c.Attributes["country"]; !ok {
+		return
+	}
+	if c.Country == "" {
+		delete(c.Attributes, "country")
+		return
+	}
+	c.Attributes["country"] = c.Country
+}
+
+// dedupeKey is the canonical's cross-source identity (domain.BuildDedupeKey).
+// The smoke-test source never takes part: its synthetic listings must not
+// join, or be joined by, real ones.
+func dedupeKey(c Canonical) string {
+	if c.SourceID == SmokeTestSourceID {
+		return ""
+	}
+	loc, _ := c.Attributes["location_text"].(string)
+	place := domain.DedupePlace(c.City, loc, c.Country, c.Remote)
+	return domain.BuildDedupeKey(c.Kind, c.IssuingEntity, c.Title, place, c.Country)
+}
+
+// resolveIdentity returns the canonical a posting belongs to.
+//
+// The hard key (one board posting) decides first. A posting never seen
+// before joins the canonical owning its cross-source dedupe key when that
+// canonical is live (active and visible) and has no listing from this same
+// source: a second listing on one board with the same employer, title and
+// place is a separate opening, not a duplicate. Otherwise c.CandidateID
+// becomes a new canonical. A transaction-scoped advisory lock on the dedupe
+// key serialises two boards' first sightings of one listing, so they cannot
+// both create a canonical.
+func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
+	var existing []string
+	if err := tx.Raw(`SELECT canonical_id FROM opportunity_identities WHERE hard_key = ?`, c.HardKey).
+		Scan(&existing).Error; err != nil {
+		return "", fmt.Errorf("resolve identity: %w", err)
+	}
+	if len(existing) == 1 {
+		return existing[0], nil
+	}
+	target := c.CandidateID
+	if key != "" {
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "dedupe:"+key).Error; err != nil {
+			return "", fmt.Errorf("lock dedupe key: %w", err)
+		}
+		var owners []string
+		if err := tx.Raw(`SELECT dk.canonical_id FROM opportunity_dedupe_keys dk
+			JOIN opportunities o ON o.canonical_id = dk.canonical_id
+			WHERE dk.dedupe_key = ? AND o.status = 'active' AND o.hidden = false AND o.kind = ?
+			  AND NOT EXISTS (SELECT 1 FROM opportunity_sources os
+				WHERE os.canonical_id = dk.canonical_id AND os.source_id = ?)`,
+			key, c.Kind, c.SourceID).Scan(&owners).Error; err != nil {
+			return "", fmt.Errorf("resolve dedupe key: %w", err)
+		}
+		if len(owners) == 1 {
+			target = owners[0]
+		}
+	}
+	var canonicalID string
+	if err := tx.Raw(`INSERT INTO opportunity_identities (hard_key, canonical_id) VALUES (?, ?)
+		ON CONFLICT (hard_key) DO UPDATE SET hard_key=EXCLUDED.hard_key
+		RETURNING canonical_id`, c.HardKey, target).Scan(&canonicalID).Error; err != nil {
+		return "", fmt.Errorf("resolve identity: %w", err)
+	}
+	return canonicalID, nil
+}
+
+// registerDedupeKey records canonicalID as the owner of its dedupe key, so
+// a later board's listing can join it. An owner that is still live keeps
+// the key; one that closed or was hidden hands it over, so a re-posted
+// listing does not revive a closed canonical.
+func registerDedupeKey(tx *gorm.DB, key, canonicalID string) error {
+	if strings.TrimSpace(key) == "" {
+		return nil
+	}
+	if err := tx.Exec(`INSERT INTO opportunity_dedupe_keys (dedupe_key, canonical_id) VALUES (?, ?)
+		ON CONFLICT (dedupe_key) DO UPDATE SET canonical_id = EXCLUDED.canonical_id, updated_at = now()
+		WHERE opportunity_dedupe_keys.canonical_id <> EXCLUDED.canonical_id
+		  AND NOT EXISTS (SELECT 1 FROM opportunities o
+			WHERE o.canonical_id = opportunity_dedupe_keys.canonical_id AND o.status = 'active' AND o.hidden = false)`,
+		key, canonicalID).Error; err != nil {
+		return fmt.Errorf("register dedupe key: %w", err)
+	}
+	return nil
+}

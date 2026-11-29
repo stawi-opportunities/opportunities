@@ -334,6 +334,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 	if c.SeenAt.IsZero() {
 		c.SeenAt = time.Now().UTC()
 	}
+	normalizeCountry(&c)
 	// Drop any leaked paywalled body from attributes before persist —
 	// attributes are returned on the public opportunities API.
 	if c.Attributes != nil {
@@ -349,14 +350,15 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 	// the public description (HOW_TO_APPLY_UNPEELED_MODE), a peeled row keeps
 	// its peeled description, and a source edit is queued for a re-peel.
 	contentHash, _ := c.Attributes["content_hash"].(string)
+	key := dedupeKey(c)
 	var canonicalID string
 	var embedCurrent, hiddenAfter bool
 	productWrite := func(tx *gorm.DB) error {
-		if err := tx.Raw(`INSERT INTO opportunity_identities (hard_key, canonical_id) VALUES (?, ?)
-			ON CONFLICT (hard_key) DO UPDATE SET hard_key=EXCLUDED.hard_key
-			RETURNING canonical_id`, c.HardKey, c.CandidateID).Scan(&canonicalID).Error; err != nil {
-			return fmt.Errorf("resolve identity: %w", err)
+		id, idErr := resolveIdentity(tx, c, key)
+		if idErr != nil {
+			return idErr
 		}
+		canonicalID = id
 		prior, err := loadPeelPrior(tx, canonicalID, c.SourceID, c.ExternalID)
 		if err != nil {
 			return err
@@ -453,7 +455,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			Scan(&hiddenAfter).Error; err != nil {
 			return fmt.Errorf("refresh opportunity visibility: %w", err)
 		}
-		return nil
+		return registerDedupeKey(tx, key, canonicalID)
 	}
 
 	ackCrawl := func(tx *gorm.DB) error {

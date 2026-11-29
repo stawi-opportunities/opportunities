@@ -307,6 +307,10 @@ col opportunities.source_id character varying(20)
 col opportunities.status text not null default 'active'::text
 col opportunities.title text not null
 col opportunities.updated_at timestamp with time zone not null default now()
+col opportunity_dedupe_keys.canonical_id character varying(20) not null
+col opportunity_dedupe_keys.created_at timestamp with time zone not null default now()
+col opportunity_dedupe_keys.dedupe_key character varying(64) not null
+col opportunity_dedupe_keys.updated_at timestamp with time zone not null default now()
 col opportunity_flags.created_at timestamp with time zone not null default now()
 col opportunity_flags.deleted_at timestamp with time zone
 col opportunity_flags.description text
@@ -358,6 +362,7 @@ con match_run_events match_run_events_pkey PRIMARY KEY (run_id, started_at)
 con opportunities opportunities_apply_url_required CHECK ((btrim(apply_url) <> ''::text))
 con opportunities opportunities_pkey PRIMARY KEY (canonical_id)
 con opportunities opportunities_smoke_source_hidden CHECK ((((source_id)::text IS DISTINCT FROM 'zz-smoke-test'::text) OR hidden))
+con opportunity_dedupe_keys opportunity_dedupe_keys_pkey PRIMARY KEY (dedupe_key)
 con opportunity_flags opportunity_flags_pkey PRIMARY KEY (id)
 con opportunity_identities opportunity_identities_pkey PRIMARY KEY (hard_key)
 con opportunity_sources fk_opportunities_sources FOREIGN KEY (canonical_id) REFERENCES opportunities(canonical_id) ON DELETE CASCADE
@@ -434,11 +439,11 @@ idx idx_opportunities_posted_at CREATE INDEX idx_opportunities_posted_at ON publ
 idx idx_opportunities_slug CREATE UNIQUE INDEX idx_opportunities_slug ON public.opportunities USING btree (slug)
 idx idx_opportunities_source_id CREATE INDEX idx_opportunities_source_id ON public.opportunities USING btree (source_id)
 idx idx_opportunities_status CREATE INDEX idx_opportunities_status ON public.opportunities USING btree (status)
+idx idx_opportunity_dedupe_keys_canonical_id CREATE INDEX idx_opportunity_dedupe_keys_canonical_id ON public.opportunity_dedupe_keys USING btree (canonical_id)
 idx idx_opportunity_flags_deleted_at CREATE INDEX idx_opportunity_flags_deleted_at ON public.opportunity_flags USING btree (deleted_at)
 idx idx_opportunity_flags_opportunity_slug CREATE INDEX idx_opportunity_flags_opportunity_slug ON public.opportunity_flags USING btree (opportunity_slug)
 idx idx_opportunity_flags_reason CREATE INDEX idx_opportunity_flags_reason ON public.opportunity_flags USING btree (reason)
 idx idx_opportunity_flags_submitted_by CREATE INDEX idx_opportunity_flags_submitted_by ON public.opportunity_flags USING btree (submitted_by)
-idx idx_opportunity_identities_canonical_id CREATE UNIQUE INDEX idx_opportunity_identities_canonical_id ON public.opportunity_identities USING btree (canonical_id)
 idx idx_opportunity_sources_active CREATE INDEX idx_opportunity_sources_active ON public.opportunity_sources USING btree (active)
 idx idx_opportunity_sources_canonical_id CREATE INDEX idx_opportunity_sources_canonical_id ON public.opportunity_sources USING btree (canonical_id)
 idx idx_opportunity_sources_last_seen_at CREATE INDEX idx_opportunity_sources_last_seen_at ON public.opportunity_sources USING btree (last_seen_at)
@@ -461,7 +466,9 @@ idx opportunities_pkey CREATE UNIQUE INDEX opportunities_pkey ON public.opportun
 idx opportunities_search_tsv_gin CREATE INDEX opportunities_search_tsv_gin ON public.opportunities USING gin (search_tsv)
 idx opportunities_seniority_idx CREATE INDEX opportunities_seniority_idx ON public.opportunities USING btree (seniority) WHERE ((hidden = false) AND (status = 'active'::text) AND (seniority IS NOT NULL))
 idx opportunities_sitemap_idx CREATE INDEX opportunities_sitemap_idx ON public.opportunities USING btree (canonical_id, slug, kind, posted_at, first_seen_at, deadline) WHERE ((hidden = false) AND (status = 'active'::text))
+idx opportunity_dedupe_keys_pkey CREATE UNIQUE INDEX opportunity_dedupe_keys_pkey ON public.opportunity_dedupe_keys USING btree (dedupe_key)
 idx opportunity_flags_pkey CREATE UNIQUE INDEX opportunity_flags_pkey ON public.opportunity_flags USING btree (id)
+idx opportunity_identities_canonical_idx CREATE INDEX opportunity_identities_canonical_idx ON public.opportunity_identities USING btree (canonical_id)
 idx opportunity_identities_pkey CREATE UNIQUE INDEX opportunity_identities_pkey ON public.opportunity_identities USING btree (hard_key)
 idx opportunity_sources_pkey CREATE UNIQUE INDEX opportunity_sources_pkey ON public.opportunity_sources USING btree (canonical_id, source_id, external_id)
 idx opportunity_sources_source_idx CREATE INDEX opportunity_sources_source_idx ON public.opportunity_sources USING btree (source_id, last_seen_at DESC)
