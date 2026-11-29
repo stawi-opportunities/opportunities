@@ -1,4 +1,4 @@
-﻿{{ define "main" }}
+{{ define "main" }}
 
 {{/* HomeRedirect island: signed-in visitors go straight to /dashboard/. */}}
 <div id="mount-home-redirect"></div>
@@ -26,14 +26,14 @@
       Sign in for personalized matches and connect with employers looking for candidates like you.
     </p>
 
-    {{/* React island: Get Started â†’ OIDC login (same as nav Sign in). */}}
+    {{/* React island: Get Started → OIDC login (same as nav Sign in). */}}
     <div id="mount-home-cta">
       <a
         href="/search/"
         class="mt-8 inline-flex items-center gap-2 rounded-full bg-accent-500 px-8 py-3.5 text-base font-semibold text-navy-950 shadow-sm transition-colors hover:bg-accent-400"
       >
         Browse jobs
-        <span aria-hidden="true">â†’</span>
+        <span aria-hidden="true">→</span>
       </a>
     </div>
 

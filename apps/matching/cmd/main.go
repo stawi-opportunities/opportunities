@@ -41,6 +41,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/archive"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
 	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
@@ -140,6 +141,19 @@ func main() {
 			log.WithError(err).Fatal("migrate failed")
 		}
 		log.Info("migration complete")
+
+		// Repair catalog rows older ingest code left uncleaned (entity and
+		// shouted titles, placeholder countries, board-default deadlines,
+		// missing categories). Idempotent; a failure is logged and does not
+		// hold back the release, the next setup Job retries it.
+		fixCtx := migrate.SystemScope(ctx, "catalog data fixture")
+		if rep, fixErr := catalogfix.Run(fixCtx, dbFn(fixCtx, false)); fixErr != nil {
+			log.WithError(fixErr).Error("catalog data fixture failed")
+		} else {
+			log.WithField("titles", rep.Titles).WithField("locations", rep.Locations).
+				WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).
+				Info("catalog data fixture complete")
+		}
 
 		// Ensure service-notification templates exist for this product.
 		// Same setup Job as migrate. Requires

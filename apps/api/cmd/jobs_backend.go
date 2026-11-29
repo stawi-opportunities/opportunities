@@ -62,6 +62,9 @@ type job struct {
 	// visibilityHidden (moderation, flags, reconcile: never acknowledged
 	// publicly) or visibilityClosed (inactive or past its deadline).
 	Visibility string `json:"-"`
+	// Category is the first attributes.categories label (the functional
+	// category ingest derives for jobs).
+	Category string `json:"-"`
 }
 
 // JobsBackend is the read API every public endpoint uses.
@@ -264,19 +267,7 @@ func scanJob(rows *sql.Rows, extra ...any) (job, error) {
 			if v, ok := attrs["funding_focus"].(string); ok {
 				j.FundingFocus = v
 			}
-			// Categories: human labels stored as []string under attributes.
-			// We keep them on Attributes for the detail response; the
-			// searchResult.category string is resolved separately when a
-			// registry label function is provided.
-			if raw, ok := attrs["categories"]; ok {
-				switch vv := raw.(type) {
-				case []any:
-					// no-op on Categories ([]int64 legacy); labels ride in attributes
-					_ = vv
-				case []string:
-					_ = vv
-				}
-			}
+			j.Category = firstCategory(attrs)
 		}
 	}
 	_ = categoryRaw
@@ -722,6 +713,18 @@ func (p *jobsPostgres) lakebaseBM25Available(ctx context.Context, db *sql.DB) bo
 		return false
 	}
 	return ok
+}
+
+// firstCategory returns the first category label stored under
+// attributes.categories, or "".
+func firstCategory(attrs map[string]any) string {
+	list, _ := attrs["categories"].([]any)
+	for _, v := range list {
+		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------------------

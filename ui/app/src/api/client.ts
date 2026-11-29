@@ -32,7 +32,10 @@ export async function jobsApiGet<T>(path: string, params: ApiParams = {}): Promi
     if (attempt > 0) {
       await new Promise<void>((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** (attempt - 1)));
     }
-    const res = await fetch(url.toString(), { credentials: 'omit' });
+    // 'same-origin' sends no cookies to the cross-origin API (same effect as
+    // 'omit') and matches <link rel=preload as=fetch crossorigin=anonymous>,
+    // so list pages can reuse the request started during HTML parse.
+    const res = await fetch(url.toString(), { credentials: 'same-origin' });
     if (res.ok) return (await res.json()) as T;
     const body = await res.text().catch(() => '');
     lastError = new ApiError(res.status, `${path}: HTTP ${res.status}`, body);

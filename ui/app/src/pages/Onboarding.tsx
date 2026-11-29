@@ -22,9 +22,13 @@ import { isChatReady } from '@/onboarding/chatHeuristic';
 import { safeReplace } from '@/utils/safeNavigate';
 import { useUserContext } from '@/hooks/useUserContext';
 import { UserStageBanner } from '@/components/UserStageBanner';
-import { pathMatchesStageHome } from '@/utils/userStage';
+import { freeTierDashboardEnabled, pathMatchesStageHome } from '@/utils/userStage';
 
 type Phase = 'chat' | 'plan';
+
+function errorText(e: unknown, fallback: string): string {
+  return e instanceof Error && e.message ? e.message : fallback;
+}
 
 function readPlanFromQuery(): PlanId {
   if (typeof window === 'undefined') return 'starter';
@@ -35,14 +39,17 @@ function readPlanFromQuery(): PlanId {
 }
 
 /**
- * Funnel: sign-in → intake chat (auto-advances when ready) → compact paywall
- * (one-tap plan → checkout). No free-tier exit; subscription required.
+ * Funnel: sign-in → intake chat (auto-advances when ready) → compact paywall.
+ * On the paywall, tapping a plan only selects it; checkout starts from the
+ * explicit "Continue to payment" button. "Skip for now" goes to the dashboard
+ * when the free tier is on (site-params freeTierDashboard), else to search.
  */
 export default function Onboarding() {
   const { t } = useI18n();
   const { state, hasSession, ready, login } = useAuth();
   const wasAuthenticated = useRef(hasSession);
   const userCtx = useUserContext({ loadProfile: true });
+  const freeTier = freeTierDashboardEnabled();
 
   // Canonical stage owns the island: entitled users never stay on paywall.
   useEffect(() => {
@@ -85,6 +92,7 @@ export default function Onboarding() {
   const [plan, setPlan] = useState<PlanId>(readPlanFromQuery);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [draftLoaded, setDraftLoaded] = useState(false);
   const [cvOnFile, setCvOnFile] = useState(false);
   const wizardStepRef = useRef<1 | 2 | 3>(1);
@@ -115,7 +123,19 @@ export default function Onboarding() {
     if (!hasSession || draftLoaded) return;
     let cancelled = false;
     (async () => {
-      const [draft, cv] = await Promise.all([fetchOnboardingDraft(), fetchMeCV()]);
+      let draft: Awaited<ReturnType<typeof fetchOnboardingDraft>>;
+      let cv: Awaited<ReturnType<typeof fetchMeCV>>;
+      try {
+        [draft, cv] = await Promise.all([fetchOnboardingDraft(), fetchMeCV()]);
+      } catch (e) {
+        if (cancelled) return;
+        // Start fresh rather than spin forever, but say why the answers are gone.
+        setLoadError(
+          `We couldn't load your saved answers (${errorText(e, 'network error')}). You can start again below.`
+        );
+        setDraftLoaded(true);
+        return;
+      }
       if (cancelled) return;
 
       let f = draftToChatFields(draft.fields);
@@ -210,70 +230,86 @@ export default function Onboarding() {
     };
   }
 
-  /** One-tap: select plan, save profile, open Flutterwave. */
-  async function checkoutPlan(selected: PlanId) {
+  /** Selecting a plan only selects it; payment starts from the confirm button. */
+  function selectPlan(selected: PlanId) {
     if (submitting) return;
     setPlan(selected);
+    setSubmitError(null);
+  }
+
+  /**
+   * Saves the onboarding draft and the matching profile. The draft is an
+   * autosave (the profile submit carries the same answers), so its failure
+   * is logged, not fatal; a failed profile submit stops the flow and is shown.
+   */
+  async function persistProfile(step: 1 | 2 | 3, selected: PlanId) {
+    try {
+      await saveOnboardingDraft(step, fieldsToDraft(fields, selected), messages);
+    } catch (e) {
+      console.warn('[onboarding] draft autosave failed', e);
+    }
+    try {
+      await submitOnboarding(profilePayload(selected));
+    } catch (e) {
+      throw new Error(`We couldn't save your profile (${errorText(e, 'network error')}).`);
+    }
+  }
+
+  /** Explicit confirm: save the profile, then open hosted checkout for the selected plan. */
+  async function confirmPayment() {
+    if (submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const payStep = bumpWizardStep(3);
-      await saveOnboardingDraft(payStep, fieldsToDraft(fields, selected), messages).catch(
-        () => undefined
-      );
-      await submitOnboarding(profilePayload(selected)).catch(() => undefined);
-      await startCheckoutAndNavigate({ plan_id: selected });
+      await persistProfile(bumpWizardStep(3), plan);
+      try {
+        await startCheckoutAndNavigate({ plan_id: plan });
+      } catch (e) {
+        throw new Error(
+          `We couldn't start checkout (${errorText(e, 'network error')}). You have not been charged.`
+        );
+      }
     } catch (e) {
-      setSubmitError(e instanceof Error && e.message ? e.message : t('error.somethingWrong'));
+      setSubmitError(errorText(e, t('error.somethingWrong')));
       setSubmitting(false);
     }
   }
 
-  /** Exit without paying: save the profile and go browse opportunities publicly. */
+  /**
+   * Exit without paying. With the free tier on, the dashboard (free shortlist)
+   * is the destination; with the hard paywall, public job search.
+   */
   async function skipForNow() {
     if (submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const step = bumpWizardStep(2);
-      await saveOnboardingDraft(step, fieldsToDraft(fields, plan), messages).catch(() => undefined);
-      await submitOnboarding(profilePayload(plan)).catch(() => undefined);
-      try {
-        sessionStorage.setItem('stawi.onboardingSkipped', '1');
-      } catch {
-        // non-critical
-      }
-      window.location.assign('/search/');
+      await persistProfile(bumpWizardStep(2), plan);
+      window.location.assign(freeTier ? '/dashboard/' : '/search/');
     } catch (e) {
-      setSubmitError(e instanceof Error && e.message ? e.message : t('error.somethingWrong'));
+      setSubmitError(errorText(e, t('error.somethingWrong')));
       setSubmitting(false);
     }
   }
 
-  /** Keep answers but exit onboarding entirely — no subscription, back to the site. */
+  /** Keep answers but exit onboarding — no subscription, back to browsing jobs
+   *  (not "/", which sends signed-in users to their stage home). */
   async function saveAndExit() {
     if (submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const step = bumpWizardStep(2);
-      await saveOnboardingDraft(step, fieldsToDraft(fields, plan), messages).catch(() => undefined);
-      await submitOnboarding(profilePayload(plan)).catch(() => undefined);
-      try {
-        sessionStorage.removeItem('stawi.onboardingSkipped');
-      } catch {
-        // non-critical
-      }
-      window.location.assign('/');
+      await persistProfile(bumpWizardStep(2), plan);
+      window.location.assign('/jobs/');
     } catch (e) {
-      setSubmitError(e instanceof Error && e.message ? e.message : t('error.somethingWrong'));
+      setSubmitError(errorText(e, t('error.somethingWrong')));
       setSubmitting(false);
     }
   }
 
   if (!ready) {
     return (
-      <div className="flex min-h-[40vh] items-center justify-center text-sm text-gray-400">
+      <div className="flex min-h-[40vh] items-center justify-center text-sm text-secondary">
         Loading…
       </div>
     );
@@ -314,6 +350,11 @@ export default function Onboarding() {
       >
         <div className="mx-auto w-full max-w-2xl space-y-3 px-4 pt-4">
           <UserStageBanner stage={userCtx} />
+          {loadError && (
+            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+              {loadError}
+            </p>
+          )}
           <header className="px-0.5">
             <p className="text-xs font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-300">
               {userCtx.label}
@@ -350,7 +391,7 @@ export default function Onboarding() {
             onComplete={(f, meta) => void goToPlan(f, meta?.messages ?? messages)}
           />
         ) : (
-          <div className="flex flex-1 items-center justify-center text-sm text-stone-400">
+          <div className="flex flex-1 items-center justify-center text-sm text-secondary">
             Loading…
           </div>
         )}
@@ -367,6 +408,11 @@ export default function Onboarding() {
       <div className="mb-5">
         <UserStageBanner stage={userCtx} />
       </div>
+      {loadError && (
+        <p className="mb-5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          {loadError}
+        </p>
+      )}
       <header className="mb-6 text-center">
         <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
           {userCtx.label}
@@ -400,15 +446,18 @@ export default function Onboarding() {
         </div>
       )}
 
-      <div className="space-y-3">
+      <div className="space-y-3" role="radiogroup" aria-label="Choose a plan">
         {PLANS.map((p) => {
           const selected = plan === p.id;
           return (
             <button
               key={p.id}
               type="button"
+              role="radio"
+              aria-checked={selected}
+              data-plan={p.id}
               disabled={submitting}
-              onClick={() => void checkoutPlan(p.id)}
+              onClick={() => selectPlan(p.id)}
               className={`group flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition disabled:opacity-60 ${
                 selected
                   ? 'border-navy-900 bg-navy-900 text-white shadow-md dark:border-blue-500 dark:bg-blue-600'
@@ -419,31 +468,43 @@ export default function Onboarding() {
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-base font-semibold">{p.name}</span>
                   <span
-                    className={`shrink-0 text-sm font-semibold ${selected ? 'text-white/90' : 'text-gray-700 dark:text-stone-200'}`}
+                    className={`shrink-0 text-sm font-semibold ${selected ? 'text-white' : 'text-gray-700 dark:text-stone-200'}`}
                   >
                     ${p.price}
-                    <span className="font-normal opacity-70">/mo</span>
+                    <span className="font-normal">/mo</span>
                   </span>
                 </div>
                 <p
-                  className={`mt-0.5 text-sm ${selected ? 'text-white/80' : 'text-gray-600 dark:text-stone-400'}`}
+                  className={`mt-0.5 text-sm ${selected ? 'text-white' : 'text-gray-600 dark:text-stone-300'}`}
                 >
                   {p.tagline}
                 </p>
               </div>
               <span
-                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${
-                  selected
-                    ? 'bg-white text-navy-900'
-                    : 'bg-navy-900 text-white group-hover:bg-navy-800 dark:bg-blue-600'
+                aria-hidden="true"
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                  selected ? 'border-white bg-white' : 'border-stone-400 dark:border-stone-500'
                 }`}
               >
-                {submitting && plan === p.id ? '…' : 'Pay →'}
+                {selected && <span className="h-2.5 w-2.5 rounded-full bg-navy-900" />}
               </span>
             </button>
           );
         })}
       </div>
+
+      <button
+        type="button"
+        onClick={() => void confirmPayment()}
+        disabled={submitting}
+        aria-busy={submitting}
+        data-testid="confirm-payment"
+        className="mt-5 inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-navy-900 px-6 py-3 text-sm font-semibold text-white hover:bg-navy-800 disabled:opacity-70 dark:bg-blue-600 dark:hover:bg-blue-500"
+      >
+        {submitting
+          ? 'Opening checkout…'
+          : `Continue to payment: ${planById(plan).name}, $${planById(plan).price}/mo`}
+      </button>
 
       {submitError && (
         <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
@@ -460,8 +521,8 @@ export default function Onboarding() {
         <a href="/privacy/" className="underline" target="_blank" rel="noreferrer">
           privacy policy
         </a>
-        . Selected: <strong>{planById(plan).name}</strong> — you can switch by tapping the other
-        plan.
+        . Selected: <strong>{planById(plan).name}</strong>. Tap the other plan to switch; you are
+        only charged after you continue to payment.
       </p>
 
       <div className="mt-6 border-t border-stone-200 pt-4 dark:border-navy-700">
@@ -475,7 +536,9 @@ export default function Onboarding() {
             onClick={() => void skipForNow()}
             className="text-sm font-medium text-gray-600 underline-offset-2 hover:text-gray-900 hover:underline disabled:opacity-50 dark:text-stone-300 dark:hover:text-white"
           >
-            Skip for now — explore without matching
+            {freeTier
+              ? 'Skip for now: use your free shortlist'
+              : 'Skip for now: explore without matching'}
           </button>
           <button
             type="button"

@@ -30,13 +30,16 @@ export default function StatsLine({ slug }: { slug: string }) {
   }, [slug]);
 
   if (!stats) return null;
-  if (stats.views_total === 0 && stats.applies_total === 0) return null;
+  // Malformed or empty payloads render nothing rather than "NaNk views".
+  const views = Number.isFinite(stats.views_total) ? stats.views_total : 0;
+  const applies = Number.isFinite(stats.applies_total) ? stats.applies_total : 0;
+  if (views === 0 && applies === 0) return null;
 
   return (
     <p className="mt-3 text-xs text-secondary">
-      <span aria-hidden>👁</span> {fmt(stats.views_total)} {t('stats.views')}
+      <span aria-hidden>👁</span> {fmt(views)} {t('stats.views')}
       {' • '}
-      <span aria-hidden>✉</span> {fmt(stats.applies_total)} {t('stats.applies')}
+      <span aria-hidden>✉</span> {fmt(applies)} {t('stats.applies')}
     </p>
   );
 }

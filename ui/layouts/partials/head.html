@@ -1,6 +1,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{ if .IsHome }}{{ .Site.Title }}{{ else }}{{ .Title }} — {{ .Site.Title }}{{ end }}</title>
+{{ with .Params.robots }}<meta name="robots" content="{{ . }}">{{ end }}
 <meta name="description" content="{{ with .Description }}{{ . }}{{ else }}{{ .Site.Params.description }}{{ end }}">
 
 <!-- Open Graph -->
@@ -95,6 +96,8 @@
     "oidcRedirectURI"    (.Site.Params.oidcRedirectURI | default "")
     "posthogApiKey"      (.Site.Params.posthogApiKey | default "")
     "posthogHost"        (.Site.Params.posthogHost | default "")
+    "freeTierDashboard"  (cond (isset .Site.Params "freetierdashboard") .Site.Params.freeTierDashboard true)
+    "freeShortlistSize"  (cond (isset .Site.Params "freeshortlistsize") .Site.Params.freeShortlistSize 3)
   | jsonify }}'>
 
 <!-- CSS: served from /css/main.css (pre-built by PostCSS+Tailwind).
@@ -109,6 +112,8 @@
 {{ with .Site.Params.apiURL }}<link rel="preconnect" href="{{ (urls.Parse .).Scheme }}://{{ (urls.Parse .).Host }}" crossorigin>{{ end }}
 <!-- Unsplash CDN hosts the profession photos on the home page. -->
 <link rel="preconnect" href="https://images.unsplash.com" crossorigin>
+{{/* List pages: start the first API page request while the HTML parses. */}}
+{{ with .Params.preloadAPI }}<link rel="preload" as="fetch" crossorigin="anonymous" href="{{ $.Site.Params.apiURL }}{{ . }}">{{ end }}
 
 <!-- React app entry. In `hugo server` we load directly from the Vite dev
      server (HMR); in production we load the hashed bundle recorded in
