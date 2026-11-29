@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -70,4 +71,54 @@ func TestHostLimiter_SlowerRequestWins(t *testing.T) {
 	start := time.Now()
 	require.NoError(t, lim.Wait(ctx, "https://a.example/3", 0))
 	assert.GreaterOrEqual(t, time.Since(start), 60*time.Millisecond, "the host stays at the slower rate")
+}
+
+// Slots are scheduled an interval apart, whatever the goroutines' wake-up
+// jitter: OnGrant reports the scheduled time.
+func TestHostLimiter_GrantedSlotsAreSpaced(t *testing.T) {
+	const interval = 20 * time.Millisecond
+	lim := NewHostLimiter(interval)
+	var mu sync.Mutex
+	var slots []time.Time
+	lim.OnGrant(func(host string, at time.Time) {
+		assert.Equal(t, "example.test", host)
+		mu.Lock()
+		slots = append(slots, at)
+		mu.Unlock()
+	})
+	var wg sync.WaitGroup
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			assert.NoError(t, lim.Wait(context.Background(), "https://EXAMPLE.test/x", 0))
+		}()
+	}
+	wg.Wait()
+	require.Len(t, slots, 5)
+	slices.SortFunc(slots, func(a, b time.Time) int { return a.Compare(b) })
+	for i := 1; i < len(slots); i++ {
+		// rate.Every stores the interval as a float rate: allow 1µs of rounding.
+		assert.GreaterOrEqual(t, slots[i].Sub(slots[i-1]), interval-time.Microsecond)
+	}
+}
+
+// A wait cut short by its context fails, gives its slot back and reports no
+// grant.
+func TestHostLimiter_CancelledWaitGivesTheSlotBack(t *testing.T) {
+	lim := NewHostLimiter(time.Hour)
+	grants := 0
+	lim.OnGrant(func(string, time.Time) { grants++ })
+	require.NoError(t, lim.Wait(context.Background(), "https://a.test/", 0))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(10 * time.Millisecond); cancel() }()
+	err := lim.Wait(ctx, "https://a.test/", 0)
+	require.ErrorIs(t, err, context.Canceled)
+
+	short, cancel2 := context.WithTimeout(context.Background(), time.Second)
+	defer cancel2()
+	require.ErrorIs(t, lim.Wait(short, "https://a.test/", 0), context.DeadlineExceeded,
+		"a slot an hour away is refused at once under a 1s deadline")
+	assert.Equal(t, 1, grants)
 }

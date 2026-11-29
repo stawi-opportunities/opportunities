@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -27,12 +28,31 @@ func (s *stampServer) stamp() {
 	s.mu.Unlock()
 }
 
+// slotRounding absorbs rate.Every storing the interval as a float rate
+// (slots land 59.999999ms apart for 60ms); it is not wake-up jitter.
+const slotRounding = time.Microsecond
+
+// observedLimiter is a host limiter that records the scheduled time of every
+// slot it grants (ordered, since a token bucket hands slots out in order).
+func observedLimiter(interval time.Duration) (*HostLimiter, *stampServer) {
+	grants := &stampServer{}
+	lim := NewHostLimiter(interval)
+	lim.OnGrant(func(_ string, at time.Time) {
+		grants.mu.Lock()
+		grants.times = append(grants.times, at)
+		grants.mu.Unlock()
+	})
+	return lim, grants
+}
+
 func (s *stampServer) minGap() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ts := slices.Clone(s.times)
+	slices.SortFunc(ts, func(a, b time.Time) int { return a.Compare(b) })
 	gap := time.Duration(1<<62 - 1)
-	for i := 1; i < len(s.times); i++ {
-		gap = min(gap, s.times[i].Sub(s.times[i-1]))
+	for i := 1; i < len(ts); i++ {
+		gap = min(gap, ts[i].Sub(ts[i-1]))
 	}
 	return gap
 }
@@ -57,12 +77,17 @@ func TestPoliteness_DetailAndListingFetchesAreSpacedPerHost(t *testing.T) {
 	const interval = 60 * time.Millisecond
 	src := jobSource()
 	src.BaseURL = srv.URL + "/p1"
+	lim, grants := observedLimiter(interval)
 	e := NewExecutor(htmlRecipe(Pagination{Mode: "next_link", Next: nextLink}), httptestFetcher{client: srv.Client()},
-		WithHostLimiter(NewHostLimiter(interval)))
+		WithHostLimiter(lim))
 	_, err := drain(t, e, src)
 	require.NoError(t, err)
 	require.Len(t, stamps.times, 6)
-	assert.GreaterOrEqual(t, stamps.minGap(), interval-5*time.Millisecond)
+	// Every fetch took a limiter slot, and the slots are spaced by the
+	// interval. Slot times, not request arrival times: when a woken
+	// goroutine's request reaches the server is up to the runtime.
+	require.Len(t, grants.times, 6)
+	assert.GreaterOrEqual(t, grants.minGap(), interval-slotRounding)
 }
 
 // The limiter is shared: two sources on one host do not double its rate.
@@ -75,7 +100,7 @@ func TestPoliteness_LimiterIsSharedAcrossSources(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	const interval = 50 * time.Millisecond
-	shared := NewHostLimiter(interval)
+	shared, grants := observedLimiter(interval)
 	var wg sync.WaitGroup
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
@@ -92,7 +117,8 @@ func TestPoliteness_LimiterIsSharedAcrossSources(t *testing.T) {
 	}
 	wg.Wait()
 	require.Len(t, stamps.times, 6)
-	assert.GreaterOrEqual(t, stamps.minGap(), interval-5*time.Millisecond)
+	require.Len(t, grants.times, 6)
+	assert.GreaterOrEqual(t, grants.minGap(), interval-slotRounding)
 }
 
 // A recipe's own delay_ms is honoured when it is slower than the default.
