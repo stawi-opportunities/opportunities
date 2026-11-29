@@ -272,6 +272,25 @@ export function search(params) {
   };
 }
 
+/**
+ * GET /api/sitemap/opportunities (backend #241): every live listing of every
+ * kind in keyset pages; `total` only on the first page; opaque cursors.
+ */
+export function sitemapFeed(params) {
+  const limit = Math.min(Number(params.get('limit') ?? 5000) || 5000, 10000);
+  const cursor = params.get('cursor') ?? '';
+  const start = decodeCursor(cursor);
+  const all = [...JOBS, ...OTHER_KINDS];
+  const items = all.slice(start, start + limit).map((j) => ({
+    slug: j.slug,
+    kind: j.kind ?? 'job',
+    lastmod: (j.posted_at ?? '').slice(0, 10),
+  }));
+  const next = start + items.length;
+  const body = { items, has_more: next < all.length, cursor_next: next < all.length ? encodeCursor(next) : '' };
+  return cursor ? body : { ...body, total: all.length };
+}
+
 /** GET /api/categories: every kind, ?kind= narrows (backend #232 shape). */
 export function categories(params) {
   const kind = params.get('kind');
@@ -318,6 +337,13 @@ export function route(pathname, params) {
   }
   if (p === '/api/stats') return { status: 200, body: stats() };
   if (p === '/api/categories') return { status: 200, body: categories(params) };
+  if (p === '/api/sitemap/opportunities') {
+    try {
+      return { status: 200, body: sitemapFeed(params) };
+    } catch {
+      return { status: 400, body: { error: 'invalid cursor' } };
+    }
+  }
   if ((m = p.match(/^\/api\/categories\/([^/]+)\/(?:opportunities|jobs)$/))) {
     return { status: 200, body: categoryListings(decodeURIComponent(m[1]), params) };
   }

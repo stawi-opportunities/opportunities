@@ -11,8 +11,8 @@ export interface Env {
    * production.
    */
   E2E_CACHE_NS_HEADER?: string;
-  /** Tests only: API pages per sitemap chunk (default 5). */
-  SITEMAP_PAGES_PER_CHUNK?: string;
+  /** Tests only: sitemap feed page size = URLs per chunk (default 5000). */
+  SITEMAP_FEED_LIMIT?: string;
 }
 
 export function apiBase(env: Env): string {
