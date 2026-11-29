@@ -43,7 +43,7 @@ require (
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/mmcdole/gofeed v1.4.0
 	github.com/nguyenthenguyen/docx v0.0.0-20230621112118-9c8e795a11db
-	github.com/pitabwire/frame/v3 v3.0.4
+	github.com/pitabwire/frame/v3 v3.0.5
 	github.com/pitabwire/util v0.9.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/rs/xid v1.6.0

@@ -58,6 +58,10 @@ type job struct {
 	ApplyURL          string         `json:"apply_url"`
 	Attributes        map[string]any `json:"attributes,omitempty"`
 	SourceID          uint64         `json:"source_id,omitempty"`
+	// Visibility is the listing's public state: visibilityLive (served),
+	// visibilityHidden (moderation, flags, reconcile: never acknowledged
+	// publicly) or visibilityClosed (inactive or past its deadline).
+	Visibility string `json:"-"`
 }
 
 // JobsBackend is the read API every public endpoint uses.
@@ -166,7 +170,8 @@ func defaultSince() time.Time {
 	return time.Now().UTC().AddDate(0, -1, 0)
 }
 
-// activePred returns the universal predicate that keeps live rows.
+// activePred returns the universal predicate that keeps live rows. The
+// visibility column of selectColumns is 'live' for exactly these rows.
 func activePred() string {
 	return `hidden = false
 	  AND status = 'active'
@@ -202,7 +207,7 @@ func scanJob(rows *sql.Rows) (job, error) {
 		&remote, &apply,
 		&postedAt, &deadline,
 		&currency, &amountMin, &amountMax,
-		&quality, &attrsRaw, &categoryRaw,
+		&quality, &attrsRaw, &categoryRaw, &j.Visibility,
 	); err != nil {
 		return j, err
 	}
@@ -270,6 +275,13 @@ func scanJob(rows *sql.Rows) (job, error) {
 	return j, nil
 }
 
+// Public visibility states of a listing (job.Visibility).
+const (
+	visibilityLive   = "live"
+	visibilityHidden = "hidden"
+	visibilityClosed = "closed"
+)
+
 const selectColumns = `canonical_id, slug, kind,
 	title, description,
 	(how_to_apply IS NOT NULL AND btrim(how_to_apply) <> '') AS has_how_to_apply,
@@ -278,7 +290,10 @@ const selectColumns = `canonical_id, slug, kind,
 	remote, apply_url,
 	posted_at, deadline,
 	currency, amount_min, amount_max,
-	quality_score, attributes, NULL::text AS categories_placeholder`
+	quality_score, attributes, NULL::text AS categories_placeholder,
+	CASE WHEN hidden THEN 'hidden'
+	     WHEN status <> 'active' OR (deadline IS NOT NULL AND deadline <= now()) THEN 'closed'
+	     ELSE 'live' END AS visibility`
 
 // GetBySlug fetches one row by opportunities.slug. Postgres-side this
 // is a unique-index hit, so latency is ~0.5ms. Also accepts canonical_id
@@ -325,14 +340,18 @@ func (p *jobsPostgres) Count(ctx context.Context, filter []map[string]any) (int,
 	return n, nil
 }
 
-// CountCompanies returns the number of recorded issuing organisations.
+// CountCompanies returns the number of distinct employers with a live
+// listing: issuing_entity compared case- and space-insensitively. The
+// companies table is never populated, so counting it reported 0.
 func (p *jobsPostgres) CountCompanies(ctx context.Context) (int, error) {
 	db, err := p.sqlDB(ctx, true)
 	if err != nil {
 		return 0, err
 	}
 	var n int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM companies`).Scan(&n); err != nil {
+	q := `SELECT count(DISTINCT lower(btrim(issuing_entity))) FROM opportunities
+	      WHERE ` + activePred() + ` AND btrim(coalesce(issuing_entity, '')) <> ''`
+	if err := db.QueryRowContext(ctx, q).Scan(&n); err != nil {
 		return 0, fmt.Errorf("postgres: count companies: %w", err)
 	}
 	return n, nil
@@ -699,7 +718,7 @@ func scanJobMaybeBM25(rows *sql.Rows, hasScore bool) (job, error) {
 		&remote, &apply,
 		&postedAt, &deadline,
 		&currency, &amountMin, &amountMax,
-		&quality, &attrsRaw, &categoryRaw,
+		&quality, &attrsRaw, &categoryRaw, &j.Visibility,
 		&score,
 	); err != nil {
 		return j, err

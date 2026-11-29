@@ -208,8 +208,7 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		if j == nil {
-			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		if !servePublicly(w, j) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -242,6 +241,26 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			"attributes": attrs,
 		})
 	}
+}
+
+// servePublicly answers for a listing the public may not see and reports
+// whether the caller may go on serving it. Only a live listing is served. A
+// hidden one (moderation, flags, reconcile) answers exactly like an unknown
+// slug, so its existence is never revealed; an expired or closed one is 410
+// Gone, so the job page can tell search engines it is permanently gone.
+// Neither body carries the listing, and no parameter widens this: a
+// member's own saved or applied listings come from the authenticated /me
+// feed.
+func servePublicly(w http.ResponseWriter, j *job) bool {
+	switch {
+	case j == nil || j.Visibility == visibilityHidden:
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return false
+	case j.Visibility != visibilityLive:
+		writeJSON(w, http.StatusGone, map[string]string{"error": "gone"})
+		return false
+	}
+	return true
 }
 
 func topHandler(jm JobsBackend) http.HandlerFunc {
@@ -374,15 +393,18 @@ func jobStatsHandler(jm JobsBackend) http.HandlerFunc {
 			return
 		}
 		countries := len(facets["country"])
-		// Company count: best-effort via the Postgres backend; a fresh
-		// environment without the companies table just reports 0.
+		// Company count: distinct employers of live listings. A failure is
+		// an error, never a misleading 0.
 		totalCompanies := 0
 		if cc, ok := jm.(interface {
 			CountCompanies(context.Context) (int, error)
 		}); ok {
-			if n, cerr := cc.CountCompanies(ctx); cerr == nil {
-				totalCompanies = n
+			n, cerr := cc.CountCompanies(ctx)
+			if cerr != nil {
+				http.Error(w, cerr.Error(), http.StatusBadGateway)
+				return
 			}
+			totalCompanies = n
 		}
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		w.Header().Set("Content-Type", "application/json")
