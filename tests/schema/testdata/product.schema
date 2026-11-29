@@ -1,0 +1,408 @@
+col application_attachments.application_id text not null
+col application_attachments.attachment_id text not null
+col application_attachments.bytes bigint not null
+col application_attachments.content_type text not null
+col application_attachments.created_at timestamp with time zone not null default now()
+col application_attachments.deleted_at timestamp with time zone
+col application_attachments.filename text
+col application_attachments.r2_key text not null
+col application_events.actor text not null
+col application_events.application_id text not null
+col application_events.candidate_id text not null
+col application_events.data jsonb not null default '{}'::jsonb
+col application_events.event_id text not null
+col application_events.from_status text
+col application_events.kind text not null
+col application_events.occurred_at timestamp with time zone not null default now()
+col application_events.to_status text
+col application_notes.application_id text not null
+col application_notes.body text not null
+col application_notes.created_at timestamp with time zone not null default now()
+col application_notes.deleted_at timestamp with time zone
+col application_notes.note_id text not null
+col application_notes.updated_at timestamp with time zone not null default now()
+col application_reminders.application_id text not null
+col application_reminders.completed_at timestamp with time zone
+col application_reminders.created_at timestamp with time zone not null default now()
+col application_reminders.deleted_at timestamp with time zone
+col application_reminders.due_at timestamp with time zone not null
+col application_reminders.note text
+col application_reminders.reminder_id text not null
+col application_reminders.status text not null
+col application_reminders.updated_at timestamp with time zone not null default now()
+col applications.application_id text not null
+col applications.candidate_id text not null
+col applications.created_at timestamp with time zone not null default now()
+col applications.current_stage text
+col applications.last_event_id text
+col applications.match_id text not null
+col applications.metadata jsonb not null default '{}'::jsonb
+col applications.opportunity_id text not null
+col applications.status text not null
+col applications.submitted_at timestamp with time zone
+col applications.updated_at timestamp with time zone not null default now()
+col candidate_applications.apply_url text
+col candidate_applications.candidate_id character varying(20) not null
+col candidate_applications.canonical_job_id character varying(20) not null
+col candidate_applications.cover_letter text
+col candidate_applications.created_at timestamp with time zone not null default now()
+col candidate_applications.deleted_at timestamp with time zone
+col candidate_applications.id character varying(20) not null
+col candidate_applications.match_id character varying(20)
+col candidate_applications.method character varying(20)
+col candidate_applications.response_at timestamp with time zone
+col candidate_applications.response_type character varying(20)
+col candidate_applications.status character varying(20) not null default 'pending'::character varying
+col candidate_applications.submitted_at timestamp with time zone
+col candidate_applications.updated_at timestamp with time zone not null default now()
+col candidate_checkouts.activated_at timestamp with time zone
+col candidate_checkouts.activation_attempts bigint not null default 0
+col candidate_checkouts.activation_claimed_at timestamp with time zone
+col candidate_checkouts.activation_error text not null default ''::text
+col candidate_checkouts.activation_outcome text not null default ''::text
+col candidate_checkouts.amount_cents bigint not null default 0
+col candidate_checkouts.candidate_id text not null
+col candidate_checkouts.country text not null default ''::text
+col candidate_checkouts.created_at timestamp with time zone not null default now()
+col candidate_checkouts.currency text not null default ''::text
+col candidate_checkouts.error text not null default ''::text
+col candidate_checkouts.next_activation_at timestamp with time zone
+col candidate_checkouts.paid_at timestamp with time zone
+col candidate_checkouts.plan_id text not null
+col candidate_checkouts.prompt_id text not null
+col candidate_checkouts.redirect_url text not null default ''::text
+col candidate_checkouts.route text not null default ''::text
+col candidate_checkouts.status text not null default 'pending'::text
+col candidate_checkouts.subscription_id text not null default ''::text
+col candidate_checkouts.updated_at timestamp with time zone not null default now()
+col candidate_match_events.candidate_id text not null
+col candidate_match_events.canonical_id text not null
+col candidate_match_events.data jsonb not null default '{}'::jsonb
+col candidate_match_events.event_id text not null
+col candidate_match_events.kind text not null
+col candidate_match_events.occurred_at timestamp with time zone not null default now()
+col candidate_match_events.opportunity_id text not null
+col candidate_match_events.path text not null
+col candidate_match_events.rerank_score numeric
+col candidate_match_events.reranker_used boolean not null default false
+col candidate_match_events.score numeric
+col candidate_match_indexes.candidate_id text not null
+col candidate_match_indexes.countries text[] not null default '{}'::text[]
+col candidate_match_indexes.daily_cap bigint not null default 25
+col candidate_match_indexes.embedding vector(1024) not null
+col candidate_match_indexes.enabled boolean not null default true
+col candidate_match_indexes.kinds text[] not null default '{job}'::text[]
+col candidate_match_indexes.min_score numeric not null default 0.5
+col candidate_match_indexes.remote_only boolean not null default false
+col candidate_match_indexes.rerank_text text not null default ''::text
+col candidate_match_indexes.salary_floor_usd bigint
+col candidate_match_indexes.updated_at timestamp with time zone not null default now()
+col candidate_match_indexes.weekly_cap bigint not null default 100
+col candidate_matches.applied_at timestamp with time zone
+col candidate_matches.candidate_id text not null
+col candidate_matches.created_at timestamp with time zone not null default now()
+col candidate_matches.dismissed_at timestamp with time zone
+col candidate_matches.last_event_id text
+col candidate_matches.match_id text not null
+col candidate_matches.metadata jsonb not null default '{}'::jsonb
+col candidate_matches.opportunity_id text not null
+col candidate_matches.rerank_score numeric
+col candidate_matches.reranker_used boolean not null default false
+col candidate_matches.score numeric not null
+col candidate_matches.status text not null default 'new'::text
+col candidate_matches.updated_at timestamp with time zone not null default now()
+col candidate_matches.viewed_at timestamp with time zone
+col candidate_placement_profiles.candidate_id text not null
+col candidate_placement_profiles.conversation_digest text not null default ''::text
+col candidate_placement_profiles.missing text[] not null default '{}'::text[]
+col candidate_placement_profiles.preferences_text text not null default ''::text
+col candidate_placement_profiles.qualifications_text text not null default ''::text
+col candidate_placement_profiles.ready boolean not null default false
+col candidate_placement_profiles.summary_text text not null default ''::text
+col candidate_placement_profiles.updated_at timestamp with time zone not null default now()
+col candidate_placement_profiles.version bigint not null default 1
+col candidate_preferences.candidate_id text not null
+col candidate_preferences.opt_ins jsonb not null default '{}'::jsonb
+col candidate_preferences.updated_at timestamp with time zone not null default now()
+col candidate_profiles.auto_apply boolean not null default false
+col candidate_profiles.bio text
+col candidate_profiles.cancel_at_period_end boolean not null default false
+col candidate_profiles.certifications text
+col candidate_profiles.comm_email boolean not null default true
+col candidate_profiles.comm_sms boolean not null default false
+col candidate_profiles.comm_telegram boolean not null default false
+col candidate_profiles.comm_whatsapp boolean not null default false
+col candidate_profiles.created_at timestamp with time zone not null default now()
+col candidate_profiles.currency character varying(10)
+col candidate_profiles.current_period_end timestamp with time zone
+col candidate_profiles.current_title text
+col candidate_profiles.cv_contact_ids text[] not null default '{}'::text[]
+col candidate_profiles.cv_content_hash character varying(64)
+col candidate_profiles.cv_report_json jsonb default '{}'::jsonb
+col candidate_profiles.cv_score bigint not null default 0
+col candidate_profiles.cv_scored_at timestamp with time zone
+col candidate_profiles.cv_scored_version character varying(32)
+col candidate_profiles.cv_storage_uri text
+col candidate_profiles.cv_url text
+col candidate_profiles.deleted_at timestamp with time zone
+col candidate_profiles.education text
+col candidate_profiles.education_history jsonb default '[]'::jsonb
+col candidate_profiles.email_digest character varying(20) not null default 'weekly'::character varying
+col candidate_profiles.experience_level character varying(30)
+col candidate_profiles.id character varying(20) not null
+col candidate_profiles.industries text
+col candidate_profiles.job_search_status character varying(30)
+col candidate_profiles.languages text
+col candidate_profiles.last_contacted_at timestamp with time zone
+col candidate_profiles.last_digest_at timestamp with time zone
+col candidate_profiles.last_matched_at timestamp with time zone
+col candidate_profiles.legacy_emails_unmigrated text
+col candidate_profiles.marketing_emails boolean not null default false
+col candidate_profiles.match_alerts boolean not null default false
+col candidate_profiles.matches_sent bigint not null default 0
+col candidate_profiles.name character varying(255)
+col candidate_profiles.needs_sponsorship boolean
+col candidate_profiles.onboarding_draft jsonb not null default '{}'::jsonb
+col candidate_profiles.plan_id character varying(100)
+col candidate_profiles.preferred_countries text
+col candidate_profiles.preferred_locations text
+col candidate_profiles.preferred_regions text
+col candidate_profiles.preferred_roles text
+col candidate_profiles.preferred_timezones text
+col candidate_profiles.profile_id character varying(255)
+col candidate_profiles.remote_preference character varying(20)
+col candidate_profiles.salary_max real
+col candidate_profiles.salary_min real
+col candidate_profiles.seniority character varying(30)
+col candidate_profiles.skills text[]
+col candidate_profiles.status character varying(20) not null default 'unverified'::character varying
+col candidate_profiles.strong_skills text[]
+col candidate_profiles.subscription character varying(20) not null default 'free'::character varying
+col candidate_profiles.subscription_id character varying(255)
+col candidate_profiles.target_job_title text
+col candidate_profiles.tools_frameworks text[]
+col candidate_profiles.updated_at timestamp with time zone not null default now()
+col candidate_profiles.us_work_auth boolean
+col candidate_profiles.wants_ats_report boolean not null default false
+col candidate_profiles.weekly_summary boolean not null default true
+col candidate_profiles.work_history jsonb default '[]'::jsonb
+col candidate_profiles.working_skills text[]
+col candidate_profiles.years_experience bigint
+col candidate_saved_jobs.candidate_id text not null
+col candidate_saved_jobs.created_at timestamp with time zone not null default now()
+col candidate_saved_jobs.opportunity_id text not null
+col engagement_events.candidate_id text
+col engagement_events.data jsonb not null default '{}'::jsonb
+col engagement_events.event_id text not null
+col engagement_events.kind text not null
+col engagement_events.occurred_at timestamp with time zone not null default now()
+col engagement_events.opportunity_id text not null
+col engagement_events.source text not null
+col idempotency_keys.candidate_id text not null
+col idempotency_keys.created_at timestamp with time zone not null default now()
+col idempotency_keys.expires_at timestamp with time zone not null
+col idempotency_keys.key text not null
+col idempotency_keys.response_body jsonb not null
+col idempotency_keys.response_headers jsonb not null default '{}'::jsonb
+col idempotency_keys.route_group text not null
+col idempotency_keys.status_code bigint not null
+col match_notification_receipts.candidate_id text not null
+col match_notification_receipts.channel text not null default 'email'::text
+col match_notification_receipts.match_id text not null
+col match_notification_receipts.opportunity_id text not null
+col match_notification_receipts.sent_at timestamp with time zone not null default now()
+col match_rules.autoapply boolean not null default false
+col match_rules.candidate_id text not null
+col match_rules.document jsonb not null
+col match_rules.enabled boolean not null default true
+col match_rules.updated_at timestamp with time zone not null default now()
+col match_rules.version bigint not null default 1
+col match_run_events.candidate_id text
+col match_run_events.candidates_scanned bigint not null default 0
+col match_run_events.canonical_id text
+col match_run_events.data jsonb not null default '{}'::jsonb
+col match_run_events.finished_at timestamp with time zone
+col match_run_events.latency_ms bigint
+col match_run_events.matches_written bigint not null default 0
+col match_run_events.path text not null
+col match_run_events.reranker_status text
+col match_run_events.run_id text not null
+col match_run_events.started_at timestamp with time zone not null default now()
+col match_run_events.status text not null
+col match_run_events.triggered_by text not null
+col opportunities.amount_max numeric
+col opportunities.amount_min numeric
+col opportunities.apply_url text not null
+col opportunities.attributes jsonb not null default '{}'::jsonb
+col opportunities.canonical_id character varying(20) not null
+col opportunities.city text
+col opportunities.country text
+col opportunities.created_at timestamp with time zone not null default now()
+col opportunities.currency text
+col opportunities.deadline timestamp with time zone
+col opportunities.description text
+col opportunities.description_raw text
+col opportunities.embedding vector(1024)
+col opportunities.employment_type text
+col opportunities.first_seen_at timestamp with time zone not null default now()
+col opportunities.geo_scope text
+col opportunities.hidden boolean not null default false
+col opportunities.hidden_reason text
+col opportunities.how_to_apply text
+col opportunities.issuing_entity text
+col opportunities.kind text not null
+col opportunities.last_seen_at timestamp with time zone not null default now()
+col opportunities.posted_at timestamp with time zone
+col opportunities.quality_score numeric
+col opportunities.region text
+col opportunities.remote boolean not null default false
+col opportunities.search_tsv tsvector default to_tsvector('english'::regconfig, ((((((((((((((((COALESCE(title, ''::text) || ' '::text) || COALESCE(description, ''::text)) || ' '::text) || COALESCE(issuing_entity, ''::text)) || ' '::text) || COALESCE(city, ''::text)) || ' '::text) || COALESCE(region, ''::text)) || ' '::text) || COALESCE(country, ''::text)) || ' '::text) || COALESCE(employment_type, ''::text)) || ' '::text) || COALESCE(seniority, ''::text)) || ' '::text) || COALESCE(slug, ''::text)))
+col opportunities.seniority text
+col opportunities.slug text not null
+col opportunities.source_id character varying(20)
+col opportunities.status text not null default 'active'::text
+col opportunities.title text not null
+col opportunities.updated_at timestamp with time zone not null default now()
+col opportunity_flags.created_at timestamp with time zone not null default now()
+col opportunity_flags.deleted_at timestamp with time zone
+col opportunity_flags.description text
+col opportunity_flags.id character varying(20) not null
+col opportunity_flags.opportunity_kind character varying(40) not null
+col opportunity_flags.opportunity_slug character varying(255) not null
+col opportunity_flags.reason character varying(20) not null
+col opportunity_flags.resolution_action character varying(20)
+col opportunity_flags.resolved_at timestamp with time zone
+col opportunity_flags.resolved_by character varying(64)
+col opportunity_flags.submitted_by character varying(64) not null
+col opportunity_flags.updated_at timestamp with time zone not null default now()
+col opportunity_identities.canonical_id character varying(20) not null
+col opportunity_identities.created_at timestamp with time zone not null default now()
+col opportunity_identities.hard_key text not null
+col opportunity_sources.active boolean not null default true
+col opportunity_sources.apply_url text not null
+col opportunity_sources.canonical_id character varying(20) not null
+col opportunity_sources.content_hash character varying(64)
+col opportunity_sources.external_id text not null default ''::text
+col opportunity_sources.first_seen_at timestamp with time zone not null default now()
+col opportunity_sources.inactive_after timestamp with time zone
+col opportunity_sources.last_crawl_run_id character varying(20)
+col opportunity_sources.last_seen_at timestamp with time zone not null default now()
+col opportunity_sources.source_id character varying(20) not null
+con application_attachments application_attachments_pkey PRIMARY KEY (attachment_id)
+con application_events application_events_pkey PRIMARY KEY (event_id, occurred_at)
+con application_notes application_notes_pkey PRIMARY KEY (note_id)
+con application_reminders application_reminders_pkey PRIMARY KEY (reminder_id)
+con applications applications_pkey PRIMARY KEY (application_id)
+con candidate_applications candidate_applications_pkey PRIMARY KEY (id)
+con candidate_checkouts candidate_checkouts_pkey PRIMARY KEY (prompt_id)
+con candidate_match_events candidate_match_events_pkey PRIMARY KEY (event_id, occurred_at)
+con candidate_match_indexes candidate_match_indexes_pkey PRIMARY KEY (candidate_id)
+con candidate_matches candidate_matches_pkey PRIMARY KEY (match_id)
+con candidate_placement_profiles candidate_placement_profiles_pkey PRIMARY KEY (candidate_id)
+con candidate_preferences candidate_preferences_pkey PRIMARY KEY (candidate_id)
+con candidate_profiles candidate_profiles_pkey PRIMARY KEY (id)
+con candidate_saved_jobs candidate_saved_jobs_pkey PRIMARY KEY (candidate_id, opportunity_id)
+con engagement_events engagement_events_pkey PRIMARY KEY (event_id, occurred_at)
+con idempotency_keys idempotency_keys_pkey PRIMARY KEY (candidate_id, key, route_group)
+con match_notification_receipts match_notification_receipts_pkey PRIMARY KEY (candidate_id, match_id, channel)
+con match_rules match_rules_pkey PRIMARY KEY (candidate_id)
+con match_run_events match_run_events_pkey PRIMARY KEY (run_id, started_at)
+con opportunities opportunities_apply_url_required CHECK ((btrim(apply_url) <> ''::text))
+con opportunities opportunities_pkey PRIMARY KEY (canonical_id)
+con opportunity_flags opportunity_flags_pkey PRIMARY KEY (id)
+con opportunity_identities opportunity_identities_pkey PRIMARY KEY (hard_key)
+con opportunity_sources fk_opportunities_sources FOREIGN KEY (canonical_id) REFERENCES opportunities(canonical_id) ON DELETE CASCADE
+con opportunity_sources opportunity_sources_apply_url_required CHECK ((btrim(apply_url) <> ''::text))
+con opportunity_sources opportunity_sources_pkey PRIMARY KEY (canonical_id, source_id, external_id)
+ext vector
+fn app_tenancy_bound() 4a203355b4daddf1548361875bd633ac
+fn app_tenancy_matches(row_tenant_id text, row_partition_id text) 8c1bb6fe843548547f6c2c428de1a5be
+fn append_only_guard() 7a41ebaef2ce145960e31dc1c4a6a080
+idx application_attachments_app_idx CREATE INDEX application_attachments_app_idx ON public.application_attachments USING btree (application_id, created_at DESC, deleted_at) WHERE (deleted_at IS NULL)
+idx application_attachments_pkey CREATE UNIQUE INDEX application_attachments_pkey ON public.application_attachments USING btree (attachment_id)
+idx application_events_app_time_idx CREATE INDEX application_events_app_time_idx ON public.application_events USING btree (application_id, occurred_at DESC)
+idx application_events_candidate_time_idx CREATE INDEX application_events_candidate_time_idx ON public.application_events USING btree (candidate_id, occurred_at DESC)
+idx application_events_pkey CREATE UNIQUE INDEX application_events_pkey ON public.application_events USING btree (event_id, occurred_at)
+idx application_notes_app_idx CREATE INDEX application_notes_app_idx ON public.application_notes USING btree (application_id, created_at DESC, deleted_at) WHERE (deleted_at IS NULL)
+idx application_notes_pkey CREATE UNIQUE INDEX application_notes_pkey ON public.application_notes USING btree (note_id)
+idx application_reminders_app_idx CREATE INDEX application_reminders_app_idx ON public.application_reminders USING btree (application_id, due_at) WHERE (deleted_at IS NULL)
+idx application_reminders_due_idx CREATE INDEX application_reminders_due_idx ON public.application_reminders USING btree (due_at) WHERE ((status = 'pending'::text) AND (deleted_at IS NULL))
+idx application_reminders_pkey CREATE UNIQUE INDEX application_reminders_pkey ON public.application_reminders USING btree (reminder_id)
+idx applications_candidate_opportunity CREATE UNIQUE INDEX applications_candidate_opportunity ON public.applications USING btree (candidate_id, opportunity_id)
+idx applications_candidate_status_idx CREATE INDEX applications_candidate_status_idx ON public.applications USING btree (candidate_id, status, created_at DESC)
+idx applications_pkey CREATE UNIQUE INDEX applications_pkey ON public.applications USING btree (application_id)
+idx candidate_applications_pkey CREATE UNIQUE INDEX candidate_applications_pkey ON public.candidate_applications USING btree (id)
+idx candidate_checkouts_pkey CREATE UNIQUE INDEX candidate_checkouts_pkey ON public.candidate_checkouts USING btree (prompt_id)
+idx candidate_match_events_candidate_time_idx CREATE INDEX candidate_match_events_candidate_time_idx ON public.candidate_match_events USING btree (candidate_id, occurred_at DESC)
+idx candidate_match_events_pkey CREATE UNIQUE INDEX candidate_match_events_pkey ON public.candidate_match_events USING btree (event_id, occurred_at)
+idx candidate_match_indexes_embedding_hnsw CREATE INDEX candidate_match_indexes_embedding_hnsw ON public.candidate_match_indexes USING hnsw (embedding vector_cosine_ops) WHERE (enabled = true)
+idx candidate_match_indexes_pkey CREATE UNIQUE INDEX candidate_match_indexes_pkey ON public.candidate_match_indexes USING btree (candidate_id)
+idx candidate_matches_active_score_idx CREATE INDEX candidate_matches_active_score_idx ON public.candidate_matches USING btree (candidate_id, COALESCE(rerank_score, score) DESC, created_at DESC, opportunity_id) WHERE (status <> ALL (ARRAY['overflow'::text, 'dismissed'::text]))
+idx candidate_matches_candidate_created_idx CREATE INDEX candidate_matches_candidate_created_idx ON public.candidate_matches USING btree (candidate_id, created_at DESC)
+idx candidate_matches_candidate_status_score_idx CREATE INDEX candidate_matches_candidate_status_score_idx ON public.candidate_matches USING btree (candidate_id, status, score DESC, created_at DESC)
+idx candidate_matches_opportunity_idx CREATE INDEX candidate_matches_opportunity_idx ON public.candidate_matches USING btree (opportunity_id)
+idx candidate_matches_pair_uniq CREATE UNIQUE INDEX candidate_matches_pair_uniq ON public.candidate_matches USING btree (candidate_id, opportunity_id)
+idx candidate_matches_pkey CREATE UNIQUE INDEX candidate_matches_pkey ON public.candidate_matches USING btree (match_id)
+idx candidate_placement_profiles_pkey CREATE UNIQUE INDEX candidate_placement_profiles_pkey ON public.candidate_placement_profiles USING btree (candidate_id)
+idx candidate_preferences_pkey CREATE UNIQUE INDEX candidate_preferences_pkey ON public.candidate_preferences USING btree (candidate_id)
+idx candidate_profiles_pkey CREATE UNIQUE INDEX candidate_profiles_pkey ON public.candidate_profiles USING btree (id)
+idx candidate_saved_jobs_pkey CREATE UNIQUE INDEX candidate_saved_jobs_pkey ON public.candidate_saved_jobs USING btree (candidate_id, opportunity_id)
+idx engagement_events_candidate_time_idx CREATE INDEX engagement_events_candidate_time_idx ON public.engagement_events USING btree (candidate_id, occurred_at DESC) WHERE (candidate_id IS NOT NULL)
+idx engagement_events_opp_time_idx CREATE INDEX engagement_events_opp_time_idx ON public.engagement_events USING btree (opportunity_id, occurred_at DESC)
+idx engagement_events_pkey CREATE UNIQUE INDEX engagement_events_pkey ON public.engagement_events USING btree (event_id, occurred_at)
+idx idempotency_keys_pkey CREATE UNIQUE INDEX idempotency_keys_pkey ON public.idempotency_keys USING btree (candidate_id, key, route_group)
+idx idx_candidate_applications_candidate_id CREATE INDEX idx_candidate_applications_candidate_id ON public.candidate_applications USING btree (candidate_id)
+idx idx_candidate_applications_canonical_job_id CREATE INDEX idx_candidate_applications_canonical_job_id ON public.candidate_applications USING btree (canonical_job_id)
+idx idx_candidate_applications_deleted_at CREATE INDEX idx_candidate_applications_deleted_at ON public.candidate_applications USING btree (deleted_at)
+idx idx_candidate_applications_match_id CREATE INDEX idx_candidate_applications_match_id ON public.candidate_applications USING btree (match_id)
+idx idx_candidate_checkouts_candidate_created CREATE INDEX idx_candidate_checkouts_candidate_created ON public.candidate_checkouts USING btree (candidate_id, created_at DESC)
+idx idx_candidate_checkouts_paid_unactivated CREATE INDEX idx_candidate_checkouts_paid_unactivated ON public.candidate_checkouts USING btree (activated_at) WHERE ((status = 'paid'::text) AND (activated_at IS NULL))
+idx idx_candidate_checkouts_status CREATE INDEX idx_candidate_checkouts_status ON public.candidate_checkouts USING btree (status, created_at) WHERE (status = 'pending'::text)
+idx idx_candidate_profiles_deleted_at CREATE INDEX idx_candidate_profiles_deleted_at ON public.candidate_profiles USING btree (deleted_at)
+idx idx_candidate_profiles_profile_id CREATE INDEX idx_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id)
+idx idx_candidate_saved_jobs_candidate_created CREATE INDEX idx_candidate_saved_jobs_candidate_created ON public.candidate_saved_jobs USING btree (candidate_id, created_at DESC)
+idx idx_flag_slug_user CREATE UNIQUE INDEX idx_flag_slug_user ON public.opportunity_flags USING btree (opportunity_slug, submitted_by)
+idx idx_idempotency_keys_expires_at CREATE INDEX idx_idempotency_keys_expires_at ON public.idempotency_keys USING btree (expires_at)
+idx idx_opportunities_country CREATE INDEX idx_opportunities_country ON public.opportunities USING btree (country)
+idx idx_opportunities_deadline CREATE INDEX idx_opportunities_deadline ON public.opportunities USING btree (deadline)
+idx idx_opportunities_hidden CREATE INDEX idx_opportunities_hidden ON public.opportunities USING btree (hidden)
+idx idx_opportunities_kind CREATE INDEX idx_opportunities_kind ON public.opportunities USING btree (kind)
+idx idx_opportunities_last_seen_at CREATE INDEX idx_opportunities_last_seen_at ON public.opportunities USING btree (last_seen_at)
+idx idx_opportunities_posted_at CREATE INDEX idx_opportunities_posted_at ON public.opportunities USING btree (posted_at)
+idx idx_opportunities_slug CREATE UNIQUE INDEX idx_opportunities_slug ON public.opportunities USING btree (slug)
+idx idx_opportunities_source_id CREATE INDEX idx_opportunities_source_id ON public.opportunities USING btree (source_id)
+idx idx_opportunities_status CREATE INDEX idx_opportunities_status ON public.opportunities USING btree (status)
+idx idx_opportunity_flags_deleted_at CREATE INDEX idx_opportunity_flags_deleted_at ON public.opportunity_flags USING btree (deleted_at)
+idx idx_opportunity_flags_opportunity_slug CREATE INDEX idx_opportunity_flags_opportunity_slug ON public.opportunity_flags USING btree (opportunity_slug)
+idx idx_opportunity_flags_reason CREATE INDEX idx_opportunity_flags_reason ON public.opportunity_flags USING btree (reason)
+idx idx_opportunity_flags_submitted_by CREATE INDEX idx_opportunity_flags_submitted_by ON public.opportunity_flags USING btree (submitted_by)
+idx idx_opportunity_identities_canonical_id CREATE UNIQUE INDEX idx_opportunity_identities_canonical_id ON public.opportunity_identities USING btree (canonical_id)
+idx idx_opportunity_sources_active CREATE INDEX idx_opportunity_sources_active ON public.opportunity_sources USING btree (active)
+idx idx_opportunity_sources_canonical_id CREATE INDEX idx_opportunity_sources_canonical_id ON public.opportunity_sources USING btree (canonical_id)
+idx idx_opportunity_sources_last_seen_at CREATE INDEX idx_opportunity_sources_last_seen_at ON public.opportunity_sources USING btree (last_seen_at)
+idx idx_opportunity_sources_source_id CREATE INDEX idx_opportunity_sources_source_id ON public.opportunity_sources USING btree (source_id)
+idx match_notification_receipts_cand_sent_idx CREATE INDEX match_notification_receipts_cand_sent_idx ON public.match_notification_receipts USING btree (candidate_id, sent_at DESC)
+idx match_notification_receipts_pkey CREATE UNIQUE INDEX match_notification_receipts_pkey ON public.match_notification_receipts USING btree (candidate_id, match_id, channel)
+idx match_rules_pkey CREATE UNIQUE INDEX match_rules_pkey ON public.match_rules USING btree (candidate_id)
+idx match_run_events_pkey CREATE UNIQUE INDEX match_run_events_pkey ON public.match_run_events USING btree (run_id, started_at)
+idx opportunities_active_closing_soon_idx CREATE INDEX opportunities_active_closing_soon_idx ON public.opportunities USING btree (deadline, posted_at DESC NULLS LAST) WHERE ((hidden = false) AND (status = 'active'::text))
+idx opportunities_active_recent_idx CREATE INDEX opportunities_active_recent_idx ON public.opportunities USING btree (last_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text))
+idx opportunities_embedding_hnsw CREATE INDEX opportunities_embedding_hnsw ON public.opportunities USING hnsw (embedding vector_cosine_ops) WHERE ((embedding IS NOT NULL) AND (hidden = false) AND (status = 'active'::text))
+idx opportunities_employment_type_idx CREATE INDEX opportunities_employment_type_idx ON public.opportunities USING btree (employment_type) WHERE ((hidden = false) AND (status = 'active'::text) AND (employment_type IS NOT NULL))
+idx opportunities_geo_scope_idx CREATE INDEX opportunities_geo_scope_idx ON public.opportunities USING btree (geo_scope) WHERE ((hidden = false) AND (status = 'active'::text) AND (geo_scope IS NOT NULL))
+idx opportunities_kind_country_idx CREATE INDEX opportunities_kind_country_idx ON public.opportunities USING btree (kind, country, last_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text))
+idx opportunities_peel_backlog_idx CREATE INDEX opportunities_peel_backlog_idx ON public.opportunities USING btree (((COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) = 'stale'::text)) DESC, first_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text) AND (COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) <> 'failed'::text) AND ((description_raw IS NOT NULL) OR ((COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) = ''::text) AND ((how_to_apply IS NULL) OR (btrim(how_to_apply) = ''::text)))))
+idx opportunities_pkey CREATE UNIQUE INDEX opportunities_pkey ON public.opportunities USING btree (canonical_id)
+idx opportunities_seniority_idx CREATE INDEX opportunities_seniority_idx ON public.opportunities USING btree (seniority) WHERE ((hidden = false) AND (status = 'active'::text) AND (seniority IS NOT NULL))
+idx opportunity_flags_pkey CREATE UNIQUE INDEX opportunity_flags_pkey ON public.opportunity_flags USING btree (id)
+idx opportunity_identities_pkey CREATE UNIQUE INDEX opportunity_identities_pkey ON public.opportunity_identities USING btree (hard_key)
+idx opportunity_sources_pkey CREATE UNIQUE INDEX opportunity_sources_pkey ON public.opportunity_sources USING btree (canonical_id, source_id, external_id)
+idx opportunity_sources_source_idx CREATE INDEX opportunity_sources_source_idx ON public.opportunity_sources USING btree (source_id, last_seen_at DESC)
+trg CREATE TRIGGER application_events_append_only BEFORE DELETE OR UPDATE ON public.application_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
+trg CREATE TRIGGER application_events_no_truncate BEFORE TRUNCATE ON public.application_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()
+trg CREATE TRIGGER candidate_match_events_append_only BEFORE DELETE OR UPDATE ON public.candidate_match_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
+trg CREATE TRIGGER candidate_match_events_no_truncate BEFORE TRUNCATE ON public.candidate_match_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()
+trg CREATE TRIGGER engagement_events_append_only BEFORE DELETE OR UPDATE ON public.engagement_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
+trg CREATE TRIGGER engagement_events_no_truncate BEFORE TRUNCATE ON public.engagement_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()
+trg CREATE TRIGGER match_run_events_append_only BEFORE DELETE OR UPDATE ON public.match_run_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
+trg CREATE TRIGGER match_run_events_no_truncate BEFORE TRUNCATE ON public.match_run_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()
