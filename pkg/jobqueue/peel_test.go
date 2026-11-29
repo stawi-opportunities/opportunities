@@ -64,7 +64,10 @@ func TestPlanPeel(t *testing.T) {
 			want: peelPlan{Description: HeldPlaceholder, Raw: edited, Mark: PeelPending, ResetFailures: true}},
 		{name: "held and given up, unchanged: stays failed", mode: UnpeeledHold,
 			prior: peelPrior{Exists: true, Description: HeldPlaceholder, Raw: full, Mark: PeelFailed, SourceHash: "h1", HasSource: true}, desc: full, hash: "h1", wantOK: true,
-			want: peelPlan{Description: HeldPlaceholder, Raw: full, Mark: PeelFailed}},
+			want: peelPlan{Description: ExcerptHTML(full), Raw: full, Mark: PeelFailed}},
+		{name: "given up, publish mode publishes the raw text", mode: UnpeeledPublish,
+			prior: peelPrior{Exists: true, Description: HeldPlaceholder, Raw: full, Mark: PeelFailed, SourceHash: "h1", HasSource: true}, desc: full, hash: "h1", wantOK: true,
+			want: peelPlan{Description: full, Raw: full, Mark: PeelFailed}},
 		{name: "held row receives a peeled listing", mode: UnpeeledHold, prior: held, desc: public, how: howText, wantOK: true,
 			want: peelPlan{Description: public, Mark: PeelOK, ResetFailures: true}},
 
@@ -75,6 +78,14 @@ func TestPlanPeel(t *testing.T) {
 			want: peelPlan{Description: "<p>Short.</p>", Mark: PeelNone, ResetFailures: true}},
 		{name: "peeled row, unchanged short recrawl keeps the peeled description", mode: UnpeeledHold, prior: peeled, desc: "<p>Short.</p>", hash: "h1", wantOK: true,
 			want: peelPlan{Description: public, Mark: PeelOK}},
+		// Rollout hazard: an older backfill peeled the placeholder itself
+		// and marked the row none/ok while the raw text still waits.
+		{name: "raw text with mark none is still held", mode: UnpeeledHold,
+			prior: peelPrior{Exists: true, Description: HeldPlaceholder, Raw: full, Mark: PeelNone, SourceHash: "h1", HasSource: true}, desc: full, hash: "h1", wantOK: true,
+			want: peelPlan{Description: HeldPlaceholder, Raw: full, Mark: PeelPending}},
+		{name: "raw text with mark ok is still held", mode: UnpeeledHold,
+			prior: peelPrior{Exists: true, Description: HeldPlaceholder, Raw: full, Mark: PeelOK, SourceHash: "h1", HasSource: true}, desc: edited, hash: "h2", wantOK: true,
+			want: peelPlan{Description: HeldPlaceholder, Raw: edited, Mark: PeelPending, ResetFailures: true}},
 		{name: "legacy unpeeled public row is held on recrawl", mode: UnpeeledHold, prior: legacy, desc: full, hash: "h1", wantOK: true,
 			want: peelPlan{Description: HeldPlaceholder, Raw: full, Mark: PeelPending, ResetFailures: true}},
 		{name: "legacy unpeeled row in publish mode merges as before", mode: UnpeeledPublish, prior: legacy, desc: full, hash: "h1"},
@@ -124,5 +135,23 @@ func TestExcerpt(t *testing.T) {
 	}
 	if got := excerpt("<p>Short &amp; sweet.</p>", 50); got != "Short & sweet." {
 		t.Fatalf("excerpt = %q", got)
+	}
+}
+
+// The placeholder must stay clearly under the peel minimum, so no backfill
+// (including an older build still running during rollout) treats it as text
+// worth peeling.
+func TestHeldPlaceholderIsTooShortToPeel(t *testing.T) {
+	if n := utf8.RuneCountInString(HeldPlaceholder); n >= MinPeelRunes/2 {
+		t.Fatalf("placeholder is %d runes; keep it under %d", n, MinPeelRunes/2)
+	}
+}
+
+func TestExcerptHTML(t *testing.T) {
+	if got := ExcerptHTML("<p>Build &amp; run.</p>"); got != "<p>Build &amp; run.</p>" {
+		t.Fatalf("ExcerptHTML = %q", got)
+	}
+	if got := ExcerptHTML("<p> </p>"); got != HeldPlaceholder {
+		t.Fatalf("empty text falls back to the placeholder, got %q", got)
 	}
 }

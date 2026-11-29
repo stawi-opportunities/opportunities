@@ -759,13 +759,14 @@ func main() {
 		howToApplyUnavailable = howToApplyErr.Error()
 		log.WithError(howToApplyErr).Warn("how-to-apply backfill disabled")
 	}
-	adminMux.HandleFunc("POST /admin/how-to-apply/backfill",
-		service.HowToApplyBackfillHandler(service.HowToApplyBackfillDeps{
-			DB:          howToApplySQL,
-			Unavailable: howToApplyUnavailable,
-			Peeler:      howToApplyPeeler,
-			Limit:       cfg.HowToApplyBackfillLimit,
-		}))
+	howToApplyDeps := service.HowToApplyBackfillDeps{
+		DB:          howToApplySQL,
+		Unavailable: howToApplyUnavailable,
+		Peeler:      howToApplyPeeler,
+		Limit:       cfg.HowToApplyBackfillLimit,
+		Concurrency: cfg.HowToApplyBackfillConcurrency,
+	}
+	adminMux.HandleFunc("POST /admin/how-to-apply/backfill", service.HowToApplyBackfillHandler(howToApplyDeps))
 
 	// Admin: authoritative PostgreSQL ingestion pressure.
 	adminMux.HandleFunc("GET /admin/crawl/status", func(w http.ResponseWriter, r *http.Request) {
@@ -804,9 +805,21 @@ func main() {
 			return service.RunRetentionLoop(bgCtx, dbFn, repository.DefaultRetentionPolicy(), retentionInterval)
 		},
 	)
+	// The in-process how-to-apply backfill drains the backlog between the
+	// Trustage ticks (HOW_TO_APPLY_BACKFILL_INTERVAL; needs inference and the
+	// product database).
+	howToApplyInterval := cfg.HowToApplyBackfillInterval
+	if howToApplyInterval > 0 && howToApplyDeps.DB != nil && howToApplyDeps.Peeler != nil {
+		loops = append(loops, background.Loop{Name: "how-to-apply-backfill", Run: func(bgCtx context.Context) error {
+			return service.RunHowToApplyBackfillLoop(bgCtx, howToApplyDeps, howToApplyInterval)
+		}})
+	}
 	log.WithField("background_loops", background.Names(loops...)).
 		WithField("internal_overdue_interval", overdueInterval.String()).
 		WithField("retention_interval", retentionInterval.String()).
+		WithField("how_to_apply_backfill_interval", howToApplyInterval.String()).
+		WithField("how_to_apply_backfill_limit", cfg.HowToApplyBackfillLimit).
+		WithField("how_to_apply_backfill_concurrency", cfg.HowToApplyBackfillConcurrency).
 		Info("crawler: background loops")
 	initOpts := []frame.Option{frame.WithHTTPHandler(adminHandler), background.Option(loops...)}
 

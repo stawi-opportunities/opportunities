@@ -61,8 +61,10 @@ const (
 	PeelFailedAtKey = "how_to_apply_peel_failed_at"
 )
 
-// HeldPlaceholder is the public description of a held listing.
-const HeldPlaceholder = "<p>Full details for this listing are being prepared and will appear shortly.</p>"
+// HeldPlaceholder is the public description of a held listing. It is kept
+// well under MinPeelRunes so no backfill, including an older build still
+// running during a rollout, ever peels the placeholder itself.
+const HeldPlaceholder = "<p>Details coming shortly.</p>"
 
 // MinPeelRunes is the shortest text the how-to-apply peel processes; it
 // matches the backfill's default minimum.
@@ -84,12 +86,23 @@ type peelPrior struct {
 	HasSource  bool
 }
 
+// peeled: the public description is a peel result. A row with raw text
+// still waiting is not peeled even if it is marked ok or none (an older
+// backfill may have peeled the placeholder and marked it); only stale rows,
+// peeled once and then edited, keep raw text.
 func (p peelPrior) peeled() bool {
-	return strings.TrimSpace(p.HowToApply) != "" || p.Mark == PeelOK || p.Mark == PeelNone || p.Mark == PeelStale
+	if p.Mark == PeelStale {
+		return true
+	}
+	if strings.TrimSpace(p.Raw) != "" {
+		return false
+	}
+	return strings.TrimSpace(p.HowToApply) != "" || p.Mark == PeelOK || p.Mark == PeelNone
 }
 
+// held: the raw text waits privately behind a placeholder or excerpt.
 func (p peelPrior) held() bool {
-	return p.Mark == PeelPending || p.Mark == PeelFailed || strings.TrimSpace(p.Raw) != ""
+	return !p.peeled() && (p.Mark == PeelPending || p.Mark == PeelFailed || strings.TrimSpace(p.Raw) != "")
 }
 
 // peelPlan overrides what the generic merge wrote for the description,
@@ -153,10 +166,14 @@ func planPeel(mode UnpeeledMode, prior peelPrior, desc, how, hash string) (peelP
 			raw, reset = desc, true
 		}
 		mark := prior.Mark
-		if mark == "" || (reset && mark == PeelFailed) {
+		if mark != PeelPending && mark != PeelFailed || (reset && mark == PeelFailed) {
 			mark = PeelPending
 		}
-		return peelPlan{Description: publicUnpeeled(mode, raw), Raw: raw, Mark: mark, ResetFailures: reset}, true
+		pub := publicUnpeeled(mode, raw)
+		if mark == PeelFailed {
+			pub = GivenUpPublic(mode, raw)
+		}
+		return peelPlan{Description: pub, Raw: raw, Mark: mark, ResetFailures: reset}, true
 
 	case mode == UnpeeledPublish:
 		return peelPlan{}, false
@@ -173,9 +190,26 @@ func publicUnpeeled(mode UnpeeledMode, raw string) string {
 	case UnpeeledPublish:
 		return raw
 	case UnpeeledExcerpt:
-		if ex := excerpt(raw, excerptRunes); ex != "" {
-			return "<p>" + html.EscapeString(ex) + "</p>"
-		}
+		return ExcerptHTML(raw)
+	}
+	return HeldPlaceholder
+}
+
+// GivenUpPublic is what a held listing shows once the backfill gave up
+// peeling it: the opening of the text (the raw text in publish mode), so a
+// listing the model cannot handle does not keep the placeholder for good.
+func GivenUpPublic(mode UnpeeledMode, raw string) string {
+	if mode == UnpeeledPublish {
+		return raw
+	}
+	return ExcerptHTML(raw)
+}
+
+// ExcerptHTML is the opening of the text as one escaped paragraph, or the
+// placeholder when there is no text.
+func ExcerptHTML(raw string) string {
+	if ex := excerpt(raw, excerptRunes); ex != "" {
+		return "<p>" + html.EscapeString(ex) + "</p>"
 	}
 	return HeldPlaceholder
 }

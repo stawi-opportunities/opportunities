@@ -1,10 +1,12 @@
 package service
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/pitabwire/util"
 
@@ -25,8 +27,12 @@ type HowToApplyBackfillDeps struct {
 	// Unavailable explains why DB is nil; it is returned with 503.
 	Unavailable string
 	Peeler      howtoapply.Peeler
-	// Limit is the default max rows per tick when the request omits limit.
+	// Limit is the default max rows per tick when the request omits limit
+	// (HOW_TO_APPLY_BACKFILL_LIMIT).
 	Limit int
+	// Concurrency is how many rows a tick peels at once
+	// (HOW_TO_APPLY_BACKFILL_CONCURRENCY).
+	Concurrency int
 }
 
 // backfillResponse is the tick result plus the remaining backlog.
@@ -61,9 +67,10 @@ func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 			return
 		}
 		opts := howtoapply.BackfillOptions{
-			Limit:  deps.Limit,
-			Force:  r.URL.Query().Get("force") == "true" || r.URL.Query().Get("force") == "1",
-			DryRun: r.URL.Query().Get("dry_run") == "true",
+			Limit:       deps.Limit,
+			Concurrency: deps.Concurrency,
+			Force:       r.URL.Query().Get("force") == "true" || r.URL.Query().Get("force") == "1",
+			DryRun:      r.URL.Query().Get("dry_run") == "true",
 		}
 		if opts.Limit <= 0 {
 			opts.Limit = 25
@@ -79,21 +86,76 @@ func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 			http.Error(w, `{"error":"backfill failed"}`, http.StatusBadGateway)
 			return
 		}
-		entry := log.WithField("scanned", res.Scanned).WithField("peeled", res.Peeled).
-			WithField("skipped", res.Skipped).WithField("failed", res.Failed)
-		out := backfillResponse{Result: res}
-		if backlog, berr := howtoapply.CountBacklog(ctx, deps.DB); berr != nil {
-			log.WithError(berr).Warn("how-to-apply backfill: backlog count failed")
-		} else {
-			out.Backlog = &backlog
-			telemetry.RecordHowToApplyBacklog("pending", backlog.Pending)
-			telemetry.RecordHowToApplyBacklog("stale", backlog.Stale)
-			telemetry.RecordHowToApplyBacklog("legacy", backlog.Legacy)
-			entry = entry.WithField("backlog_pending", backlog.Pending).WithField("backlog_stale", backlog.Stale).
-				WithField("backlog_legacy", backlog.Legacy).WithField("backlog_total", backlog.Total())
-		}
-		entry.Info("how-to-apply backfill tick")
+		out := backfillResponse{Result: res, Backlog: reportBackfillTick(ctx, deps.DB, res, "http")}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
+	}
+}
+
+// reportBackfillTick logs a tick with the backlog left and records the
+// backlog gauge. It returns nil when the backlog could not be counted.
+func reportBackfillTick(ctx context.Context, db *sql.DB, res howtoapply.Result, driver string) *howtoapply.Backlog {
+	log := util.Log(ctx)
+	entry := log.WithField("driver", driver).WithField("scanned", res.Scanned).WithField("peeled", res.Peeled).
+		WithField("skipped", res.Skipped).WithField("failed", res.Failed)
+	backlog, err := howtoapply.CountBacklog(ctx, db)
+	if err != nil {
+		log.WithError(err).Warn("how-to-apply backfill: backlog count failed")
+		entry.Info("how-to-apply backfill tick")
+		return nil
+	}
+	telemetry.RecordHowToApplyBacklog("pending", backlog.Pending)
+	telemetry.RecordHowToApplyBacklog("stale", backlog.Stale)
+	telemetry.RecordHowToApplyBacklog("legacy", backlog.Legacy)
+	entry.WithField("backlog_pending", backlog.Pending).WithField("backlog_stale", backlog.Stale).
+		WithField("backlog_legacy", backlog.Legacy).WithField("backlog_total", backlog.Total()).
+		Info("how-to-apply backfill tick")
+	return &backlog
+}
+
+// RunHowToApplyBackfillLoop peels the backlog from inside the crawler
+// (HOW_TO_APPLY_BACKFILL_INTERVAL). A tick that comes back full means more
+// is waiting, so the next one starts at once; otherwise the loop waits
+// interval. Rows are claimed with a lease, so this loop, the Trustage tick
+// and other replicas never peel the same row, and the inference semaphore
+// (INFERENCE_MAX_CONCURRENCY) still bounds the model calls.
+func RunHowToApplyBackfillLoop(ctx context.Context, deps HowToApplyBackfillDeps, interval time.Duration) error {
+	limit := deps.Limit
+	if limit <= 0 {
+		limit = 25
+	}
+	tick := func(ctx context.Context) (howtoapply.Result, error) {
+		res, err := howtoapply.Run(ctx, deps.DB, deps.Peeler, howtoapply.BackfillOptions{Limit: limit, Concurrency: deps.Concurrency})
+		if err == nil {
+			reportBackfillTick(ctx, deps.DB, res, "loop")
+		}
+		return res, err
+	}
+	return runHowToApplyBackfillLoop(ctx, tick, limit, interval, interval)
+}
+
+// runHowToApplyBackfillLoop runs tick until ctx ends: back to back while a
+// tick processes the full limit, else every interval. The first tick runs
+// after firstDelay.
+func runHowToApplyBackfillLoop(ctx context.Context, tick func(context.Context) (howtoapply.Result, error), limit int, interval, firstDelay time.Duration) error {
+	timer := time.NewTimer(firstDelay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-timer.C:
+		}
+		res, err := tick(ctx)
+		next := interval
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case err != nil:
+			util.Log(ctx).WithError(err).Error("how-to-apply backfill loop: tick failed")
+		case res.Scanned >= limit:
+			next = 0
+		}
+		timer.Reset(next)
 	}
 }

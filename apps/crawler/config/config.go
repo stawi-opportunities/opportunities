@@ -44,11 +44,21 @@ type CrawlerConfig struct {
 	// inference. The cron fires every 15 min, so N here ≈ N recipes per 15 min.
 	RecipeBackfillLimit int `env:"RECIPE_BACKFILL_LIMIT" envDefault:"25"`
 
-	// HowToApplyBackfillLimit caps rows peeld per Trustage tick
-	// (POST /admin/how-to-apply/backfill). Each row is one NVIDIA Build
-	// chat call (meta/llama-3.1-8b-instruct). Keep small to share quota
-	// with recipe generation.
+	// HowToApplyBackfillLimit caps rows peeled per backfill tick, whether the
+	// Trustage tick (POST /admin/how-to-apply/backfill) or the in-process
+	// loop. Each row is one chat call.
 	HowToApplyBackfillLimit int `env:"HOW_TO_APPLY_BACKFILL_LIMIT" envDefault:"25"`
+	// HowToApplyBackfillConcurrency is how many rows a tick peels at once.
+	// The default matches INFERENCE_MAX_CONCURRENCY, so a draining backfill
+	// can use every inference slot of this process (recipe generation then
+	// waits for a slot); lower it to leave GPU room for user-facing chat.
+	HowToApplyBackfillConcurrency int `env:"HOW_TO_APPLY_BACKFILL_CONCURRENCY" envDefault:"2"`
+	// HowToApplyBackfillInterval runs the backfill inside the crawler: a full
+	// tick starts the next one at once (draining the backlog), otherwise the
+	// loop waits this long. 0 disables it, leaving only the Trustage tick.
+	// Rows are leased, so replicas and the Trustage tick never peel a row
+	// twice; each replica runs its own loop, within its own inference cap.
+	HowToApplyBackfillInterval time.Duration `env:"HOW_TO_APPLY_BACKFILL_INTERVAL" envDefault:"1m"`
 
 	// CrawlOverdueBatch caps how many overdue sources the catch-up sweep
 	// (POST /admin/sources/crawl-overdue) dispatches per tick. The sweep

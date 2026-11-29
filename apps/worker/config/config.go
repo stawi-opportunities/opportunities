@@ -27,6 +27,8 @@ type Config struct {
 	// "hold" (default) publishes a placeholder and keeps the raw text private,
 	// "excerpt" publishes the opening (can leak instructions near the top),
 	// "publish" publishes the raw text, paywalled instructions included.
+	// Rollout: run publish until the backlog drains, then hold; deploy the
+	// crawler before the worker (docs/ops/crawl-pipeline.md).
 	HowToApplyUnpeeledMode string `env:"HOW_TO_APPLY_UNPEELED_MODE" envDefault:"hold"`
 
 	// Embeddings — optional. Dimensions must match opportunities.embedding

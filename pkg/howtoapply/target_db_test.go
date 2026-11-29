@@ -115,6 +115,8 @@ func (s *TargetDBSuite) TestRunReadsAndWritesTheProductDB() {
 	ctx := context.Background()
 	db, err := howtoapply.ResolveTargetDB(ctx, s.product, s.crawl)
 	s.Require().NoError(err)
+	// Setup (matching migrate, or the CLI) owns the columns; Run never alters.
+	s.Require().NoError(howtoapply.EnsureColumn(ctx, db))
 
 	res, err := howtoapply.Run(ctx, db, stubPeeler{}, howtoapply.BackfillOptions{Limit: 5})
 

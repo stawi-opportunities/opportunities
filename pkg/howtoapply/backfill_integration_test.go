@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/howtoapply"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
 
@@ -164,7 +167,7 @@ func TestBackfill_FailingRowsDoNotBlockTheQueue(t *testing.T) {
 	require.Equal(t, 3, res.Scanned)
 }
 
-const placeholder = "<p>Full details for this listing are being prepared and will appear shortly.</p>"
+const placeholder = jobqueue.HeldPlaceholder
 
 // A held listing is peeled from its private raw text: the peel publishes the
 // public part and clears the raw copy.
@@ -211,11 +214,11 @@ func pendingCount(t *testing.T, db *sql.DB) int {
 }
 
 // A row that keeps failing is given up after MaxAttempts and leaves the
-// backlog; a held row keeps its placeholder.
+// backlog; a held row falls back to an excerpt instead of the placeholder.
 func TestBackfill_GivesUpAfterMaxAttempts(t *testing.T) {
 	ctx := context.Background()
 	db := newBackfillDB(t)
-	seedRaw(t, db, "bad", "bad listing", placeholder, "", body+"To apply, write in.", `{"how_to_apply_peel":"pending"}`, time.Now())
+	seedRaw(t, db, "bad", "bad listing", placeholder, "", strings.Repeat(body, 6)+"To apply, write in.", `{"how_to_apply_peel":"pending"}`, time.Now())
 	peeler := &splitPeeler{}
 	expireCooldown := func() {
 		_, err := db.Exec(`UPDATE opportunities SET attributes = attributes - 'how_to_apply_peel_failed_at'`)
@@ -230,7 +233,8 @@ func TestBackfill_GivesUpAfterMaxAttempts(t *testing.T) {
 	desc, _, raw, mark, attempts := peelState(t, db, "bad")
 	require.Equal(t, "failed", mark)
 	require.Equal(t, "3", attempts)
-	require.Equal(t, placeholder, desc, "a held row stays held")
+	require.Equal(t, jobqueue.GivenUpPublic(jobqueue.UnpeeledExcerpt, raw), desc, "a given-up held row publishes its opening, not the placeholder")
+	require.True(t, strings.HasPrefix(desc, "<p>Build and run"), desc)
 	require.NotEmpty(t, raw)
 
 	res, err := howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 5, MaxAttempts: 3})
@@ -283,4 +287,113 @@ func TestCountBacklog(t *testing.T) {
 	b, err := howtoapply.CountBacklog(ctx, db)
 	require.NoError(t, err)
 	require.Equal(t, howtoapply.Backlog{Pending: 2, Stale: 1, Legacy: 1}, b)
+}
+
+// Rollout hazard: an older backfill peeled the placeholder and marked the row
+// none while its raw text still waits. The row stays in the backlog and the
+// raw text is peeled.
+func TestBackfill_RawTextMarkedNoneIsStillPeeled(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	seedRaw(t, db, "half", "Engineer", placeholder, "", body+"To apply, email jobs@example.test.", `{"how_to_apply_peel":"none"}`, time.Now())
+
+	b, err := howtoapply.CountBacklog(ctx, db)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, b.Pending)
+	res, err := howtoapply.Run(ctx, db, &splitPeeler{}, howtoapply.BackfillOptions{Limit: 5})
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Peeled)
+	desc, how, raw, mark, _ := peelState(t, db, "half")
+	require.Equal(t, strings.TrimSpace(body), desc)
+	require.Equal(t, "To apply, email jobs@example.test.", how)
+	require.Empty(t, raw)
+	require.Equal(t, "ok", mark)
+}
+
+// concurrentPeeler records the peak number of peels in flight and how often
+// each row was peeled.
+type concurrentPeeler struct {
+	mu       sync.Mutex
+	inFlight int
+	peak     int
+	seen     map[string]int
+}
+
+func (p *concurrentPeeler) PeelHowToApply(_ context.Context, title, _, desc string) (string, string, error) {
+	p.mu.Lock()
+	p.inFlight++
+	p.peak = max(p.peak, p.inFlight)
+	p.seen[title]++
+	p.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	p.mu.Lock()
+	p.inFlight--
+	p.mu.Unlock()
+	i := strings.Index(desc, "To apply")
+	return strings.TrimSpace(desc[:i]), desc[i:], nil
+}
+
+// Concurrent ticks (replicas, the background loop and the HTTP tick) claim
+// rows with a lease: every row is peeled exactly once, Concurrency rows at a
+// time, and no tick exceeds its limit.
+func TestBackfill_ConcurrentRunsPeelEachRowOnce(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	for i := range 40 {
+		seedRaw(t, db, fmt.Sprintf("r%02d", i), fmt.Sprintf("row-%02d", i), placeholder, "", body+"To apply, email jobs@example.test.",
+			`{"how_to_apply_peel":"pending"}`, time.Now().Add(-time.Duration(i)*time.Minute))
+	}
+	peeler := &concurrentPeeler{seen: map[string]int{}}
+	var wg sync.WaitGroup
+	results := make([]howtoapply.Result, 3)
+	for i := range results {
+		wg.Go(func() {
+			res, err := howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 15, Concurrency: 3})
+			assert.NoError(t, err)
+			results[i] = res
+		})
+	}
+	wg.Wait()
+	total := 0
+	for _, r := range results {
+		require.LessOrEqual(t, r.Scanned, 15)
+		total += r.Peeled
+	}
+	require.Equal(t, 40, total, "every row peeled")
+	require.Len(t, peeler.seen, 40)
+	for title, n := range peeler.seen {
+		require.Equal(t, 1, n, "%s peeled %d times", title, n)
+	}
+	require.Greater(t, peeler.peak, 1, "rows are peeled concurrently")
+	require.LessOrEqual(t, peeler.peak, 9)
+	b, err := howtoapply.CountBacklog(ctx, db)
+	require.NoError(t, err)
+	require.Zero(t, b.Total())
+}
+
+// A tick never alters the table: it must not queue for ACCESS EXCLUSIVE
+// behind readers of the live opportunities table.
+func TestBackfill_TickTakesNoTableLock(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	seedRaw(t, db, "held", "Engineer", placeholder, "", body+"To apply, email jobs@example.test.", `{"how_to_apply_peel":"pending"}`, time.Now())
+
+	reader, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = reader.Rollback() }()
+	_, err = reader.ExecContext(ctx, `LOCK TABLE opportunities IN ACCESS SHARE MODE`)
+	require.NoError(t, err)
+
+	tickCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res, err := howtoapply.Run(tickCtx, db, &splitPeeler{}, howtoapply.BackfillOptions{Limit: 5})
+	require.NoError(t, err, "the tick must not wait for a table lock")
+	require.Equal(t, 1, res.Peeled)
+
+	// The setup/CLI column add gives up after lock_timeout instead of
+	// queueing the table behind it.
+	start := time.Now()
+	err = howtoapply.EnsureColumn(ctx, db)
+	require.ErrorContains(t, err, "lock timeout")
+	require.Less(t, time.Since(start), 15*time.Second)
 }

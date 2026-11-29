@@ -3,9 +3,12 @@ package migrate
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pitabwire/frame/v2/datastore"
 
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
@@ -50,18 +53,53 @@ func Run(ctx context.Context, dbManager datastore.Manager, migrationPath string)
 		return errors.New("matching migrate: migration pool is not initialised " +
 			"(process is not in setup/migrate mode; see pkg/setupmode)")
 	}
+	sqlDB, err := pool.DB(ctx, false).DB()
+	if err != nil {
+		return fmt.Errorf("matching migrate: sql handle: %w", err)
+	}
+	// Add the opportunities peel columns before AutoMigrate, under a
+	// lock_timeout, so the ALTER cannot queue the live catalog behind it
+	// (AutoMigrate's own ALTER has no timeout; it then finds the columns).
+	if err := ensureOpportunityColumns(ctx, sqlDB); err != nil {
+		return fmt.Errorf("matching migrate: %w", err)
+	}
 	if err := pool.Migrate(ctx, migrationPath, Models()...); err != nil {
 		return fmt.Errorf("matching migrate: %w", err)
 	}
 	// Indexes built CONCURRENTLY cannot go in a migration file: Frame runs
 	// each file inside a transaction. Build them here, after the schema
 	// exists, on a plain connection.
-	sqlDB, err := pool.DB(ctx, false).DB()
-	if err != nil {
-		return fmt.Errorf("matching migrate: sql handle: %w", err)
-	}
 	if err := howtoapply.EnsureBacklogIndex(ctx, sqlDB); err != nil {
 		return fmt.Errorf("matching migrate: %w", err)
 	}
 	return nil
+}
+
+// ensureOpportunityColumns adds the how-to-apply columns to an existing
+// opportunities table, retrying when the short lock_timeout expires. A fresh
+// database has no table yet; AutoMigrate creates it with the columns.
+func ensureOpportunityColumns(ctx context.Context, db *sql.DB) error {
+	var exists bool
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('opportunities') IS NOT NULL`).Scan(&exists); err != nil {
+		return fmt.Errorf("inspect opportunities: %w", err)
+	}
+	if !exists {
+		return nil
+	}
+	var err error
+	for attempt := 1; attempt <= 5; attempt++ {
+		if err = howtoapply.EnsureColumn(ctx, db); err == nil {
+			return nil
+		}
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" { // lock_not_available
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt) * 2 * time.Second):
+		}
+	}
+	return fmt.Errorf("add opportunities peel columns: %w", err)
 }

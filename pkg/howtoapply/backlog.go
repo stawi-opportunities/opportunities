@@ -6,15 +6,18 @@ import (
 	"fmt"
 )
 
-// The backlog is the set of active rows waiting for a peel: held new
-// listings (pending), edited rows (stale) and legacy rows never peeled (no
-// marker and no how_to_apply). FetchBatch and BacklogIndexSQL share these
+// The backlog is the set of active rows waiting for a peel: every row with
+// raw text waiting in description_raw (held new listings, edited rows marked
+// stale, and rows an older backfill marked ok/none by peeling the
+// placeholder), plus legacy rows never peeled (no marker, no how_to_apply).
+// Rows the backfill gave up on (failed) are out. FetchBatch and BacklogIndexSQL share these
 // clauses verbatim so the planner can use the partial index.
 const (
 	activePredicate  = `hidden=false AND status='active'`
 	backlogPredicate = activePredicate + `
-   AND COALESCE(attributes->>'how_to_apply_peel','') IN ('','pending','stale')
-   AND (COALESCE(attributes->>'how_to_apply_peel','') IN ('pending','stale') OR how_to_apply IS NULL OR btrim(how_to_apply)='')`
+   AND COALESCE(attributes->>'how_to_apply_peel','') <> 'failed'
+   AND (description_raw IS NOT NULL
+        OR (COALESCE(attributes->>'how_to_apply_peel','') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)='')))`
 	// backlogOrder peels edited rows first, then the newest listings.
 	backlogOrder = `(COALESCE(attributes->>'how_to_apply_peel','') = 'stale') DESC, first_seen_at DESC`
 )
@@ -67,9 +70,9 @@ func (b Backlog) Total() int64 { return b.Pending + b.Stale + b.Legacy }
 func CountBacklog(ctx context.Context, db *sql.DB) (Backlog, error) {
 	var b Backlog
 	err := db.QueryRowContext(ctx, `SELECT
-		count(*) FILTER (WHERE attributes->>'how_to_apply_peel' = 'pending'),
+		count(*) FILTER (WHERE description_raw IS NOT NULL AND COALESCE(attributes->>'how_to_apply_peel','') <> 'stale'),
 		count(*) FILTER (WHERE attributes->>'how_to_apply_peel' = 'stale'),
-		count(*) FILTER (WHERE COALESCE(attributes->>'how_to_apply_peel','') = '')
+		count(*) FILTER (WHERE description_raw IS NULL)
 		FROM opportunities WHERE `+backlogPredicate).Scan(&b.Pending, &b.Stale, &b.Legacy)
 	if err != nil {
 		return b, fmt.Errorf("howtoapply: count backlog: %w", err)
