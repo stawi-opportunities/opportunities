@@ -119,3 +119,16 @@ func TestRespectRobotsUnreachableHostIsSkipped(t *testing.T) {
 	require.True(t, errors.Is(err, robots.ErrDisallowed), "got %v", err)
 	assert.Zero(t, jobHits)
 }
+
+// The reachability probe obeys robots.txt too.
+func TestVerifyObeysRobots(t *testing.T) {
+	rs := &robotsServer{robots: "User-agent: *\nDisallow: /private\n"}
+	srv := httptest.NewServer(http.HandlerFunc(rs.handler))
+	defer srv.Close()
+	c := NewClient(5*time.Second, botUA).RespectRobots()
+	_, err := c.Verify(context.Background(), srv.URL+"/private/x")
+	require.ErrorIs(t, err, robots.ErrDisallowed)
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	assert.Zero(t, rs.hits["/private/x"])
+}

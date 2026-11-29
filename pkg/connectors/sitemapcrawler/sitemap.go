@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/spec/schemaorgjsonld"
 	"github.com/stawi-opportunities/opportunities/pkg/content"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // batchSize is how many sitemap URLs we attempt per Next() call. Each URL
@@ -119,6 +121,10 @@ func (c *Connector) Crawl(_ context.Context, source domain.Source) connectors.Cr
 type cursor struct {
 	Pos  int    `json:"pos"`
 	Last string `json:"last,omitempty"`
+	// Since is the lastmod cutoff the run started with: every slice of the
+	// run filters the sitemap the same way, so Pos and Last keep pointing
+	// into the same list.
+	Since *time.Time `json:"since,omitempty"`
 }
 
 // CrawlResume continues a run from the checkpoint of an earlier slice, so a
@@ -135,9 +141,10 @@ func (c *Connector) CrawlResume(ctx context.Context, source domain.Source, cp *c
 		return it
 	}
 	it.resume = &cur
-	// The run already started: entries the first slice kept must not be
-	// dropped now as "unchanged since the last crawl".
-	it.lastSeenAt = nil
+	// The run's own cutoff, not the source's current LastSeenAt (which a
+	// finished slice may have moved): entries the first slice kept must not
+	// be dropped as unchanged, nor unchanged ones fetched.
+	it.lastSeenAt = cur.Since
 	return it
 }
 
@@ -199,14 +206,17 @@ func (it *iterator) Next(ctx context.Context) bool {
 		jobs := make([]domain.ExternalOpportunity, 0, len(batch))
 		var lastStatus int
 		var lastBody []byte
-		structured, skipped := 0, 0
+		structured, skipped, disallowed := 0, 0, 0
 		for _, u := range batch {
 			if err := it.limiter.Wait(ctx, u, 0); err != nil {
 				it.err = err
 				return false
 			}
-			opp, body, status, ok := fetchStructuredJob(httpx.WithHostLimit(ctx, it.limiter, 0), it.client, u, it.sourceType)
+			opp, body, status, ok, ferr := fetchStructuredJob(httpx.WithHostLimit(ctx, it.limiter, 0), it.client, u, it.sourceType)
 			lastStatus, lastBody = status, body
+			if errors.Is(ferr, robots.ErrDisallowed) {
+				disallowed++
+			}
 			if !ok || opp == nil {
 				skipped++
 				continue
@@ -216,17 +226,19 @@ func (it *iterator) Next(ctx context.Context) bool {
 		}
 		it.raw = lastBody
 		it.status = lastStatus
+		if disallowed > 0 {
+			util.Log(ctx).WithField("url", it.baseURL).WithField("disallowed", disallowed).
+				Warn("sitemapcrawler: robots.txt disallows job pages; skipped")
+		}
 		if structured > 0 || skipped > 0 {
 			util.Log(ctx).
 				WithField("structured", structured).
 				WithField("skipped_no_jsonld", skipped).
 				Debug("sitemapcrawler: structured detail batch")
 		}
-		if len(jobs) == 0 {
-			// Entire batch lacked structured data — try next batch rather
-			// than returning empty Items() which would look like end-of-iter.
-			continue
-		}
+		// An empty batch is still a page: returning it lets the crawl
+		// handler checkpoint, renew its lease and honour the slice budget
+		// instead of this call fetching batch after batch on its own.
 		it.jobs = jobs
 		return true
 	}
@@ -237,23 +249,26 @@ func (it *iterator) Next(ctx context.Context) bool {
 
 // fetchStructuredJob GETs a detail URL and maps the first schema.org
 // JobPosting. Returns ok=false when the page has no usable structured data.
-func fetchStructuredJob(ctx context.Context, client *httpx.Client, pageURL string, srcType domain.SourceType) (*domain.ExternalOpportunity, []byte, int, bool) {
+func fetchStructuredJob(ctx context.Context, client *httpx.Client, pageURL string, srcType domain.SourceType) (*domain.ExternalOpportunity, []byte, int, bool, error) {
 	if client == nil {
-		return nil, nil, 0, false
+		return nil, nil, 0, false, nil
 	}
 	body, status, err := client.Get(ctx, pageURL, map[string]string{
 		"Accept": "text/html,application/xhtml+xml",
 	})
-	if err != nil || status != 200 || len(body) == 0 {
-		return nil, body, status, false
+	if err != nil {
+		return nil, body, status, false, err
+	}
+	if status != 200 || len(body) == 0 {
+		return nil, body, status, false, nil
 	}
 	postings := schemaorgjsonld.ExtractJobPostings(body)
 	if len(postings) == 0 {
-		return nil, body, status, false
+		return nil, body, status, false, nil
 	}
 	opp, mapErr := schemaorgjsonld.MapJobPosting(postings[0])
 	if mapErr != nil || opp == nil {
-		return nil, body, status, false
+		return nil, body, status, false, nil
 	}
 	// Identity + apply URL defaults from the page we just fetched.
 	opp.Source = srcType
@@ -268,12 +283,12 @@ func fetchStructuredJob(ctx context.Context, client *httpx.Client, pageURL strin
 	// ExtractJobPostings; when still empty (sparse publishers) use a
 	// placeholder so valid JobPostings are not dropped entirely.
 	if strings.TrimSpace(opp.Title) == "" {
-		return nil, body, status, false
+		return nil, body, status, false, nil
 	}
 	if strings.TrimSpace(opp.IssuingEntity) == "" {
 		opp.IssuingEntity = "Unknown"
 	}
-	return opp, body, status, true
+	return opp, body, status, true, nil
 }
 
 func (it *iterator) Items() []domain.ExternalOpportunity { return it.jobs }
@@ -287,7 +302,7 @@ func (it *iterator) Cursor() json.RawMessage {
 	if it.jobURLs == nil {
 		return nil
 	}
-	b, err := json.Marshal(cursor{Pos: it.pos, Last: it.lastDone})
+	b, err := json.Marshal(cursor{Pos: it.pos, Last: it.lastDone, Since: it.lastSeenAt})
 	if err != nil {
 		return nil
 	}
@@ -372,6 +387,9 @@ func (it *iterator) discover(ctx context.Context) error {
 // the conventional /sitemap.xml location.
 func (it *iterator) findSitemapURLs(ctx context.Context) []string {
 	robotsURL := it.baseURL + "/robots.txt"
+	if err := it.limiter.Wait(ctx, robotsURL, 0); err != nil {
+		return nil
+	}
 	raw, status, err := it.client.Get(ctx, robotsURL, nil)
 	if err == nil && status == 200 {
 		urls := parseSitemapDirectives(string(raw))

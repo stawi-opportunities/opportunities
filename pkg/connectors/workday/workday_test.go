@@ -61,6 +61,8 @@ type fakeWorkday struct {
 	gets   []string // detail paths
 	mu     sync.Mutex
 	broken string // detail path answered 500
+	// hideTotal reports total 0 on every page.
+	hideTotal bool
 }
 
 func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
@@ -77,7 +79,7 @@ func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
 		require.NoError(f.t, json.Unmarshal(b, &q))
 		var page listResponse
 		// Like Workday, only the first page carries the total.
-		if q.Offset == 0 {
+		if q.Offset == 0 && !f.hideTotal {
 			page.Total = f.total
 		}
 		for i := q.Offset; i < min(q.Offset+q.Limit, f.total); i++ {
@@ -203,6 +205,18 @@ func TestCrawlSkipsABrokenPosting(t *testing.T) {
 	got := drain(context.Background(), it, 2)
 	require.NoError(t, it.Err())
 	assert.Len(t, got, 2)
+}
+
+// A first page reporting total 0 means "not reported": paging continues
+// until an empty page instead of stopping after the first.
+func TestCrawlZeroTotalPagesUntilEmpty(t *testing.T) {
+	f := newFake(t, 25)
+	f.hideTotal = true
+	c := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0"))
+	it := c.Crawl(context.Background(), absa)
+	got := drain(context.Background(), it, 5)
+	require.NoError(t, it.Err())
+	assert.Len(t, got, 25)
 }
 
 // The old connector's {"page":N} checkpoint starts the board over.

@@ -145,20 +145,62 @@ func TestSitemapCrawlResumeFallsBackToPosition(t *testing.T) {
 	assert.Len(t, drain(context.Background(), it, 5), 5)
 }
 
-// The incremental lastmod filter applies to a fresh run only: a resumed run
-// must finish the URLs its first slice kept.
-func TestSitemapCrawlResumeIgnoresLastSeen(t *testing.T) {
+// Every slice of a run filters the sitemap with the cutoff the run started
+// with (carried in the cursor), not the source's current LastSeenAt, so the
+// saved position points into the same list.
+func TestSitemapCrawlResumeKeepsTheRunsCutoff(t *testing.T) {
 	_, srv := newBoard(t, 30)
 	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0"))
-	seen := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC) // after every lastmod
-	src := domain.Source{BaseURL: srv.URL, LastSeenAt: &seen}
+	moved := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC) // after every lastmod
+	src := domain.Source{BaseURL: srv.URL, LastSeenAt: &moved}
 
 	fresh := c.Crawl(context.Background(), src)
 	assert.Empty(t, drain(context.Background(), fresh, 5), "unchanged entries are skipped on a fresh run")
 
+	// The run began with no cutoff; a later slice sees the source's moved
+	// LastSeenAt but must keep reading the unfiltered list.
 	cur, _ := json.Marshal(cursor{Pos: 20, Last: srv.URL + "/job/j019"})
 	resumed := c.CrawlResume(context.Background(), src, &connectors.CheckpointState{Cursor: cur})
 	assert.Len(t, drain(context.Background(), resumed, 5), 10)
+
+	// The run began with the cutoff: the resumed slice filters the same way.
+	cur, _ = json.Marshal(cursor{Pos: 0, Since: &moved})
+	filtered := c.CrawlResume(context.Background(), domain.Source{BaseURL: srv.URL}, &connectors.CheckpointState{Cursor: cur})
+	assert.Empty(t, drain(context.Background(), filtered, 5))
+
+	// An older cutoff keeps every entry and is carried to the next slice.
+	older := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	cur, _ = json.Marshal(cursor{Pos: 0, Since: &older})
+	kept := c.CrawlResume(context.Background(), domain.Source{BaseURL: srv.URL}, &connectors.CheckpointState{Cursor: cur})
+	assert.Len(t, drain(context.Background(), kept, 1), batchSize)
+	var next cursor
+	require.NoError(t, json.Unmarshal(kept.Cursor(), &next))
+	require.NotNil(t, next.Since)
+	assert.True(t, next.Since.Equal(older))
+}
+
+// A batch without any JobPosting is still returned as a (empty) page, so
+// the crawl handler can checkpoint and stop at its slice budget.
+func TestSitemapCrawlReturnsEmptyBatches(t *testing.T) {
+	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0"))
+	empty := &board{lastmod: "2026-11-01", fetched: map[string]int{}}
+	for i := range 45 {
+		empty.jobs = append(empty.jobs, fmt.Sprintf("blank%03d", i))
+	}
+	var esrv *httptest.Server
+	esrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/job/") {
+			_, _ = w.Write([]byte("<html><body>no structured data</body></html>"))
+			return
+		}
+		empty.handler(&esrv)(w, r)
+	}))
+	defer esrv.Close()
+	it := c.Crawl(context.Background(), domain.Source{BaseURL: esrv.URL})
+	require.True(t, it.Next(context.Background()), "an empty batch is a page")
+	assert.Empty(t, it.Items())
+	assert.NotNil(t, it.(connectors.CheckpointableIterator).Checkpoint())
+	assert.False(t, connectors.Exhausted(it))
 }
 
 func TestSitemapCrawlBadCursorStartsOver(t *testing.T) {

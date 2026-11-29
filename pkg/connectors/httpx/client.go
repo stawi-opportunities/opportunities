@@ -80,7 +80,8 @@ func IsPlain(ctx context.Context) bool {
 // RespectRobots makes every request check the host's robots.txt for the
 // client's User-Agent first (fetched once per host and cached, see
 // robots.Cache). A disallowed URL fails with robots.ErrDisallowed and is
-// never requested. Returns the receiver for chaining.
+// never requested. Only the requested URL is checked, not redirect hops.
+// Returns the receiver for chaining.
 func (c *Client) RespectRobots(opts ...robots.Option) *Client {
 	c.robots = robots.NewCache(c.fetchRobots, c.userAgent, opts...)
 	return c
@@ -316,6 +317,9 @@ const maxBodyBytes = 32 * 1024 * 1024
 // the scheduler calls it before every crawl dispatch, and we don't want a
 // slow probe to hold up the queue.
 func (c *Client) Verify(ctx context.Context, url string) (int, error) {
+	if err := c.checkRobots(ctx, url); err != nil {
+		return 0, err
+	}
 	vctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 

@@ -242,7 +242,9 @@ func writeJSONL(path string, rows []sampleRow) error {
 // host, identifying honestly) and reports like the recipe dry crawl. It
 // returns the process exit code.
 func runEngine(ctx context.Context, src *domain.Source, reg *opportunity.Registry, ua string, d dryCrawl) int {
-	client := httpx.NewClient(30*time.Second, ua).RespectRobots()
+	// Public-only, as the crawler: sitemap <loc>s and ATS links are
+	// third-party URLs (SSRF guard).
+	client := httpx.NewClientFromDoer(httpx.NewPublicClient(30*time.Second), ua).RespectRobots()
 	limiter := httpx.NewHostLimiter(time.Second)
 	conn, ok := service.BuildRegistry(ctx, client, nil, limiter).Get(src.Type)
 	if !ok {

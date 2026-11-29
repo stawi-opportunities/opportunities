@@ -22,6 +22,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/content"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // pageSize is how many postings one list request asks for (the career
@@ -227,7 +228,9 @@ func (it *iter) Next(ctx context.Context) bool {
 		return false
 	}
 	// Workday reports the total on the first page only (later pages say 0).
-	if it.total < 0 || (it.offset == 0 && page.Total > 0) {
+	// A zero total means "not reported": the crawl then ends on an empty
+	// page instead of after the first one.
+	if page.Total > 0 && (it.total < 0 || it.offset == 0) {
 		it.total = page.Total
 	}
 	if len(page.JobPostings) == 0 {
@@ -242,6 +245,10 @@ func (it *iter) Next(ctx context.Context) bool {
 			if ctx.Err() != nil {
 				it.err = ctx.Err()
 				return false
+			}
+			if errors.Is(derr, robots.ErrDisallowed) {
+				util.Log(ctx).WithField("path", p.ExternalPath).Warn("workday: robots.txt disallows the posting; skipped")
+				continue
 			}
 			util.Log(ctx).WithError(derr).WithField("path", p.ExternalPath).Warn("workday: posting skipped")
 			continue
