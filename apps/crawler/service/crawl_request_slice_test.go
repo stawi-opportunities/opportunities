@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -64,10 +66,12 @@ type recordingRuns struct {
 	fails     int
 	// progressErr is returned by Progress (e.g. repository.ErrRunLeaseLost).
 	progressErr error
+	// startAttempt is the attempt count of the run StartRun returns.
+	startAttempt int
 }
 
 func (r *recordingRuns) StartRun(_ context.Context, sourceID string, _ time.Time, _ string, _ time.Duration) (*domain.CrawlRun, bool, error) {
-	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: time.Now().UTC()}
+	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: time.Now().UTC(), Attempt: r.startAttempt}
 	run.ID = "run-1"
 	return run, true, nil
 }
@@ -227,4 +231,74 @@ func TestCrawlRequest_LostLeaseAbandonsTheSlice(t *testing.T) {
 	require.Zero(t, runs.fails)
 	time.Sleep(100 * time.Millisecond)
 	require.Zero(t, continuations.Len())
+}
+
+// erroringIterator serves `pages` pages, then fails.
+type erroringIterator struct{ pagedIterator }
+
+func (it *erroringIterator) Err() error {
+	if it.served >= it.pages {
+		return errors.New("upstream 503")
+	}
+	return nil
+}
+
+// The stuck ceiling counts consecutive slices without progress. A slice that
+// persisted pages (Progress resets attempt in the store) and then hit one
+// transient error must be yielded for a retry, not failed as stuck on the
+// attempt count read when the slice claimed the run.
+func TestCrawlRequest_ErrorAfterProgressIsNotStuck(t *testing.T) {
+	cases := []struct {
+		name      string
+		pages     int
+		wantYield int
+		wantFail  int
+	}{
+		{name: "a page persisted, then an error: yield for retry", pages: 1, wantYield: 1},
+		{name: "error before any page: the ceiling is reached", pages: 0, wantFail: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-stuck-test"), frametests.WithNoopDriver())
+			defer svc.Stop(ctx)
+
+			src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+			src.ID = "src-1"
+			reg := connectors.NewRegistry()
+			reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator {
+				return &erroringIterator{pagedIterator{pages: tc.pages}}
+			}})
+			runs := &recordingRuns{startAttempt: 4}
+			h := NewCrawlRequestHandler(CrawlRequestDeps{
+				Svc:                 svc,
+				Sources:             &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+				Registry:            reg,
+				RunRepo:             runs,
+				SliceMaxPages:       50,
+				RunStuckMaxAttempts: 5,
+			})
+			body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+				RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+			}))
+			require.NoError(t, err)
+			raw := json.RawMessage(body)
+			require.NoError(t, h.Execute(ctx, &raw))
+
+			require.Equal(t, tc.wantYield, runs.yields, "Yield calls")
+			require.Equal(t, tc.wantFail, runs.fails, "Fail calls")
+		})
+	}
+}
+
+// The slice lease token is stored in crawl_runs.owner (varchar(64)): it must
+// fit whatever process owner is configured, and stay unique per slice.
+func TestSliceLeaseToken_FitsTheOwnerColumn(t *testing.T) {
+	for _, owner := range []string{"crawler-" + strings.Repeat("x", 20), strings.Repeat("p", 200), ""} {
+		a, b := sliceLeaseToken(owner), sliceLeaseToken(owner)
+		require.LessOrEqual(t, len(a), domain.CrawlRunOwnerMaxLen, owner)
+		require.NotEqual(t, a, b, "unique per slice")
+	}
+	require.True(t, strings.HasPrefix(sliceLeaseToken("crawler-abc"), "crawler-abc:"))
 }

@@ -188,6 +188,16 @@ func NewCrawlRequestHandler(deps CrawlRequestDeps) *CrawlRequestHandler {
 	return &CrawlRequestHandler{deps: deps}
 }
 
+// sliceLeaseToken is the run lease owner for one slice: the process owner
+// plus a per-message id, bounded to the crawl_runs.owner column.
+func sliceLeaseToken(owner string) string {
+	id := xid.New().String()
+	if max := domain.CrawlRunOwnerMaxLen - len(id) - 1; len(owner) > max {
+		owner = owner[:max]
+	}
+	return owner + ":" + id
+}
+
 // Name implements frame.EventI.
 func (h *CrawlRequestHandler) Name() string { return eventsv1.TopicCrawlRequests }
 
@@ -343,7 +353,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	}
 	// The lease token is per slice: a redelivered continuation handled by
 	// another goroutine of this pod must lose the claim, not share it.
-	sliceOwner := h.deps.Owner + ":" + xid.New().String()
+	sliceOwner := sliceLeaseToken(h.deps.Owner)
 	var run *domain.CrawlRun
 	if h.deps.RunRepo != nil {
 		if req.RunID != "" {
@@ -456,6 +466,9 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		// leaseLost: another worker took the run over (this slice outlived
 		// its lease). Stop at once and write nothing more to the run.
 		leaseLost bool
+		// progressed: this slice persisted at least one page, which reset
+		// the run's attempt count in the store (Progress).
+		progressed bool
 	)
 	sliceMaxPages := h.deps.SliceMaxPages
 	if sliceMaxPages <= 0 {
@@ -483,6 +496,8 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 							return true
 						}
 						util.Log(ctx).WithError(err).Warn("crawl.request: run progress persist failed")
+					} else {
+						progressed = true
 					}
 				}
 			}
@@ -628,7 +643,13 @@ pages:
 			log.WithField("run_id", run.ID).Warn("crawl.request: run lease lost to another worker; abandoning this slice")
 		case iterErr != nil:
 			stuckMax := h.deps.RunStuckMaxAttempts
-			if stuckMax > 0 && run.Attempt+1 >= stuckMax {
+			// run.Attempt was read at claim time; a persisted page has
+			// since reset the stored count to 0.
+			prior := run.Attempt
+			if progressed {
+				prior = 0
+			}
+			if stuckMax > 0 && prior+1 >= stuckMax {
 				if e := h.deps.RunRepo.Fail(ctx, run.ID, owner, "iterator_failed", iterErr.Error(), jobsFound, jobsEmitted, jobsRejected); e != nil {
 					log.WithError(e).Warn("crawl.request: run Fail failed")
 				}

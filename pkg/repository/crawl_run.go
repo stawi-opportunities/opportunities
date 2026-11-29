@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -113,9 +114,9 @@ func (r *CrawlRunRepository) activeOwnedBy(ctx context.Context, id, owner string
 		Where("id = ? AND owner = ? AND status IN ?", id, owner, domain.ActiveCrawlRunStatuses)
 }
 
-func fenced(res *gorm.DB) error {
+func fenced(op string, res *gorm.DB) error {
 	if res.Error != nil {
-		return res.Error
+		return fmt.Errorf("crawl run %s: %w", op, res.Error)
 	}
 	if res.RowsAffected == 0 {
 		return ErrRunLeaseLost
@@ -176,7 +177,7 @@ func (r *CrawlRunRepository) Progress(
 	if lastURL != "" {
 		updates["last_url"] = lastURL
 	}
-	return fenced(r.activeOwnedBy(ctx, id, owner).Updates(updates))
+	return fenced("progress", r.activeOwnedBy(ctx, id, owner).Updates(updates))
 }
 
 // Yield ends a slice with pages still remaining: persist the cursor, count the
@@ -214,7 +215,7 @@ func (r *CrawlRunRepository) Yield(
 	if lastURL != "" {
 		updates["last_url"] = lastURL
 	}
-	return fenced(r.activeOwnedBy(ctx, id, owner).Updates(updates))
+	return fenced("yield", r.activeOwnedBy(ctx, id, owner).Updates(updates))
 }
 
 // Complete marks a run finished (the iterator reached the end of the board),
@@ -242,23 +243,26 @@ func (r *CrawlRunRepository) Complete(
 	if lastURL != "" {
 		updates["last_url"] = lastURL
 	}
-	return fenced(r.activeOwnedBy(ctx, id, owner).Updates(updates))
+	return fenced("complete", r.activeOwnedBy(ctx, id, owner).Updates(updates))
 }
 
 // Fail marks a run terminally failed and releases the lease (leaving the source
 // free to start a fresh pass on its next scheduled tick). Returns
 // ErrRunLeaseLost when owner no longer holds the run.
 func (r *CrawlRunRepository) Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error {
-	return fenced(r.activeOwnedBy(ctx, id, owner).Updates(failUpdates(code, message, dFound, dEmitted, dRejected)))
+	return fenced("fail", r.activeOwnedBy(ctx, id, owner).Updates(failUpdates(code, message, dFound, dEmitted, dRejected)))
 }
 
 // ForceFail fails an active run whoever owns it: the operator reset that
 // frees a wedged source's single-flight slot. The owner, if still alive, loses
 // its lease and stops at its next write.
 func (r *CrawlRunRepository) ForceFail(ctx context.Context, id, code, message string) error {
-	return r.db(ctx, false).Model(&domain.CrawlRun{}).
+	if err := r.db(ctx, false).Model(&domain.CrawlRun{}).
 		Where("id = ? AND status IN ?", id, domain.ActiveCrawlRunStatuses).
-		Updates(failUpdates(code, message, 0, 0, 0)).Error
+		Updates(failUpdates(code, message, 0, 0, 0)).Error; err != nil {
+		return fmt.Errorf("crawl run force fail: %w", err)
+	}
+	return nil
 }
 
 func failUpdates(code, message string, dFound, dEmitted, dRejected int) map[string]any {
@@ -307,7 +311,7 @@ func (r *CrawlRunRepository) Reclaim(ctx context.Context, run *domain.CrawlRun, 
 		"updated_at":       now,
 	})
 	if res.Error != nil {
-		return false, res.Error
+		return false, fmt.Errorf("crawl run reclaim: %w", res.Error)
 	}
 	return res.RowsAffected == 1, nil
 }
@@ -320,7 +324,7 @@ func (r *CrawlRunRepository) FailLapsed(ctx context.Context, run *domain.CrawlRu
 	}
 	res := r.stillLapsed(ctx, run, time.Now().UTC()).Updates(failUpdates(code, message, 0, 0, 0))
 	if res.Error != nil {
-		return false, res.Error
+		return false, fmt.Errorf("crawl run fail lapsed: %w", res.Error)
 	}
 	return res.RowsAffected == 1, nil
 }
