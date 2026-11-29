@@ -36,19 +36,3 @@ test('real hashed assets are immutable; HTML and misses never are', async ({ req
   }
   expect(bad).toEqual([]);
 });
-
-// /jobs/%2e/ and /jobs/%2e%2e/: the Workers runtime normalises dot segments
-// (RFC 3986) before Functions run, so they ARE /jobs/ and / (verified with
-// curl --path-as-is; a Function only sees the normalised URL). What matters
-// is that they never present as a separate page: they carry the canonical
-// of the normalised URL. (Playwright's client normalises too.)
-test('dot-segment URLs resolve to the normalised page and its canonical', async ({ request }) => {
-  for (const [path, canonical] of [
-    ['/jobs/%2e/', 'https://opportunities.stawi.org/jobs/'],
-    ['/scholarships/%2e/', 'https://opportunities.stawi.org/scholarships/'],
-  ]) {
-    const html = await (await request.get(path)).text();
-    expect(html, path).toContain(canonical);
-    expect(html, path).toMatch(/<link rel="?canonical"?/);
-  }
-});

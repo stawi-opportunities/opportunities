@@ -57,8 +57,10 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
   const url = new URL(request.url);
   const segs = ((ctx.params.path as string[] | undefined) ?? []).filter(Boolean);
 
-  // /<type>/ itself is the static list page.
-  if (segs.length === 0) return ctx.next();
+  // /<type>/ itself is the static list page. Fetch it by the normalised
+  // path: for /jobs/%2e/ the runtime hands us /jobs/, but ctx.next() would
+  // apply _redirects to the raw path and serve the detail shell.
+  if (segs.length === 0) return ctx.env.ASSETS.fetch(new Request(new URL(url.pathname, url), request));
   if (segs.length !== 1) return notFound(ctx, url, pageKind);
   const slug = safeDecode(segs[0]!);
   if (slug.length > 300 || /[\s<>"]/.test(slug)) return notFound(ctx, url, pageKind);

@@ -3,6 +3,8 @@
 // deployed site with BASE_URL=https://... (CONTRACT_LIVE=1 skips the cases
 // that need fixture-only slugs). Listing URLs are discovered from the
 // sitemap, so the same checks work on real data.
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 // @ts-ignore -- plain ESM fixture module
 import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
@@ -75,6 +77,42 @@ test.describe('sitemaps', () => {
   test('chunks past the end are 404', async ({ request }) => {
     expect((await request.get('/sitemaps/jobs/999.xml', { maxRedirects: 0 })).status()).toBe(404);
     expect((await request.get('/sitemaps/jobs/0.xml', { maxRedirects: 0 })).status()).toBe(404);
+  });
+});
+
+/** GET with the path sent byte for byte (like curl --path-as-is): no client-side dot-segment normalisation. */
+function rawGet(base: string, path: string): Promise<{ status: number; body: string; headers: Record<string, string | string[] | undefined> }> {
+  const u = new URL(base);
+  const req = u.protocol === 'https:' ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    const r = req({ host: u.hostname, port: u.port || undefined, path, method: 'GET', headers: { host: u.host } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString(), headers: res.headers }));
+    });
+    r.on('error', reject);
+    r.end();
+  });
+}
+
+test.describe('dot segments sent raw', () => {
+  test('/jobs/%2e/ is the jobs list (not the detail shell); %2e%2e is never an indexable listing', async ({ baseURL }) => {
+    for (const [path, canonical] of [
+      ['/jobs/%2e/', `${SITE}/jobs/`],
+      ['/jobs/%2E/', `${SITE}/jobs/`],
+      ['/scholarships/%2e/', `${SITE}/scholarships/`],
+    ] as const) {
+      const res = await rawGet(baseURL!, path);
+      expect(res.status, path).toBe(200);
+      expect(canonicalOf(res.body), path).toBe(canonical);
+      expect(res.body, path).not.toMatch(/id="?mount-(job|scholarship)-detail"?/);
+    }
+    for (const path of ['/jobs/%2e%2e/', '/jobs/%2e%2e/x/']) {
+      const res = await rawGet(baseURL!, path);
+      const indexableShell =
+        /id="?mount-[a-z-]+-detail"?/.test(res.body) && !/<meta name="?robots"? content="?noindex/.test(head(res.body));
+      expect(indexableShell, path).toBe(false);
+    }
   });
 });
 
