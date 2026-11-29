@@ -49,10 +49,12 @@ var crawlingStatuses = []domain.SourceStatus{domain.SourceActive, domain.SourceD
 type CrawlRunStore interface {
 	StartRun(ctx context.Context, sourceID string, scheduledAt time.Time, owner string, leaseTTL time.Duration) (*domain.CrawlRun, bool, error)
 	Claim(ctx context.Context, id, owner string, leaseTTL time.Duration) (*domain.CrawlRun, bool, error)
-	Progress(ctx context.Context, id string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration) error
-	Yield(ctx context.Context, id string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration, dFound, dEmitted, dRejected int) error
-	Complete(ctx context.Context, id string, cursor json.RawMessage, pageIdx int, lastURL string, dFound, dEmitted, dRejected int) error
-	Fail(ctx context.Context, id, code, message string, dFound, dEmitted, dRejected int) error
+	// Progress, Yield, Complete and Fail are fenced on the lease owner and
+	// return repository.ErrRunLeaseLost once another worker took the run over.
+	Progress(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration) error
+	Yield(ctx context.Context, id, owner string, failed bool, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration, dFound, dEmitted, dRejected int) error
+	Complete(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, dFound, dEmitted, dRejected int) error
+	Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error
 }
 
 // CrawlRequestDeps bundles the handler's collaborators so construction
@@ -447,6 +449,9 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		runLastURL = resumeLastURL
 		pagesSlice int
 		bounded    bool
+		// leaseLost: another worker took the run over (this slice outlived
+		// its lease). Stop at once and write nothing more to the run.
+		leaseLost bool
 	)
 	sliceMaxPages := h.deps.SliceMaxPages
 	if sliceMaxPages <= 0 {
@@ -468,7 +473,11 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 			if cp := cpi.Checkpoint(); cp != nil {
 				runCursor, runPageIdx, runLastURL = cp.Cursor, cp.PageIdx, cp.LastURL
 				if run != nil && h.deps.RunRepo != nil {
-					if err := h.deps.RunRepo.Progress(ctx, run.ID, cp.Cursor, cp.PageIdx, cp.LastURL, leaseTTL); err != nil {
+					if err := h.deps.RunRepo.Progress(ctx, run.ID, h.deps.Owner, cp.Cursor, cp.PageIdx, cp.LastURL, leaseTTL); err != nil {
+						if errors.Is(err, repository.ErrRunLeaseLost) {
+							leaseLost = true
+							return true
+						}
 						util.Log(ctx).WithError(err).Warn("crawl.request: run progress persist failed")
 					}
 				}
@@ -607,24 +616,29 @@ pages:
 	//     backpressure-gated continuation.
 	//   - exhausted: the iterator reached the end — complete the run, freeing
 	//     the source for a fresh pass on its next scheduled tick.
+	//   - lease lost: another worker owns the run now; leave it alone.
 	if run != nil && h.deps.RunRepo != nil {
+		owner := h.deps.Owner
 		switch {
+		case leaseLost:
+			log.WithField("run_id", run.ID).Warn("crawl.request: run lease lost to another worker; abandoning this slice")
 		case iterErr != nil:
 			stuckMax := h.deps.RunStuckMaxAttempts
 			if stuckMax > 0 && run.Attempt+1 >= stuckMax {
-				if e := h.deps.RunRepo.Fail(ctx, run.ID, "iterator_failed", iterErr.Error(), jobsFound, jobsEmitted, jobsRejected); e != nil {
+				if e := h.deps.RunRepo.Fail(ctx, run.ID, owner, "iterator_failed", iterErr.Error(), jobsFound, jobsEmitted, jobsRejected); e != nil {
 					log.WithError(e).Warn("crawl.request: run Fail failed")
 				}
-			} else if e := h.deps.RunRepo.Yield(ctx, run.ID, runCursor, runPageIdx, runLastURL, leaseTTL, jobsFound, jobsEmitted, jobsRejected); e != nil {
+			} else if e := h.deps.RunRepo.Yield(ctx, run.ID, owner, true, runCursor, runPageIdx, runLastURL, leaseTTL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Yield (after error) failed")
 			}
 		case bounded:
-			if e := h.deps.RunRepo.Yield(ctx, run.ID, runCursor, runPageIdx, runLastURL, leaseTTL, jobsFound, jobsEmitted, jobsRejected); e != nil {
+			if e := h.deps.RunRepo.Yield(ctx, run.ID, owner, false, runCursor, runPageIdx, runLastURL, leaseTTL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Yield failed")
+				break
 			}
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
-			if e := h.deps.RunRepo.Complete(ctx, run.ID, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
+			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
 			} else if h.deps.IngestQueue != nil {
 				if e := h.deps.IngestQueue.ReconcileSource(ctx, src.ID, run.StartedAt); e != nil {
