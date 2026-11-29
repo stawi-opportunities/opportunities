@@ -15,6 +15,8 @@ import (
 type ReembedStore interface {
 	StaleEmbeddings(ctx context.Context, limit int) ([]jobqueue.StaleEmbedding, error)
 	SetEmbeddingVersioned(ctx context.Context, canonicalID string, vec []float32) error
+	FailEmbedding(ctx context.Context, canonicalID string) error
+	WithReembedLock(ctx context.Context, fn func() error) (bool, error)
 }
 
 // BatchEmbedder embeds several texts in one request.
@@ -52,9 +54,16 @@ func (r *Reembedder) Run(ctx context.Context) error {
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
 	for {
-		if n, err := r.Step(ctx); err != nil {
+		var n int
+		ran, err := r.store.WithReembedLock(ctx, func() error {
+			var stepErr error
+			n, stepErr = r.Step(ctx)
+			return stepErr
+		})
+		switch {
+		case err != nil:
 			util.Log(ctx).WithError(err).Warn("reembed: batch failed; retrying next tick")
-		} else if n > 0 {
+		case ran && n > 0:
 			util.Log(ctx).WithField("listings", n).WithField("version", extraction.DocumentEmbedVersion).
 				Info("reembed: listings re-embedded")
 		}
@@ -66,7 +75,10 @@ func (r *Reembedder) Run(ctx context.Context) error {
 	}
 }
 
-// Step re-embeds one batch and returns how many listings it updated.
+// Step re-embeds one batch and returns how many listings it updated. A batch
+// the embedder rejects is retried one listing at a time; a listing that still
+// fails is counted against it (jobqueue.ReembedMaxAttempts), so one bad row
+// never blocks the backfill.
 func (r *Reembedder) Step(ctx context.Context) (int, error) {
 	rows, err := r.store.StaleEmbeddings(ctx, r.batch)
 	if err != nil || len(rows) == 0 {
@@ -77,18 +89,49 @@ func (r *Reembedder) Step(ctx context.Context) (int, error) {
 		texts[i] = extraction.EmbedInput(row.Title, row.IssuingEntity, row.Description)
 	}
 	vecs, err := r.embedder.EmbedBatch(ctx, texts)
-	if err != nil {
-		return 0, fmt.Errorf("reembed: embed %d listings: %w", len(rows), err)
+	if err == nil && len(vecs) != len(rows) {
+		err = fmt.Errorf("reembed: %d vectors for %d listings", len(vecs), len(rows))
 	}
-	if len(vecs) != len(rows) {
-		return 0, fmt.Errorf("reembed: %d vectors for %d listings", len(vecs), len(rows))
+	if err != nil {
+		if len(rows) == 1 {
+			return 0, r.fail(ctx, rows[0].CanonicalID, err)
+		}
+		util.Log(ctx).WithError(err).WithField("listings", len(rows)).Warn("reembed: batch rejected; retrying one by one")
+		vecs = make([][]float32, len(rows))
+		for i := range rows {
+			one, oneErr := r.embedder.EmbedBatch(ctx, texts[i:i+1])
+			if oneErr == nil && len(one) == 1 && len(one[0]) > 0 {
+				vecs[i] = one[0]
+				continue
+			}
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			if fErr := r.fail(ctx, rows[i].CanonicalID, oneErr); fErr != nil {
+				return 0, fErr
+			}
+		}
 	}
 	done := 0
 	for i, row := range rows {
+		if len(vecs[i]) == 0 {
+			continue
+		}
 		if err := r.store.SetEmbeddingVersioned(ctx, row.CanonicalID, vecs[i]); err != nil {
-			return done, fmt.Errorf("reembed: store %s: %w", row.CanonicalID, err)
+			if fErr := r.fail(ctx, row.CanonicalID, err); fErr != nil {
+				return done, fErr
+			}
+			continue
 		}
 		done++
 	}
 	return done, nil
+}
+
+func (r *Reembedder) fail(ctx context.Context, canonicalID string, cause error) error {
+	util.Log(ctx).WithError(cause).WithField("canonical_id", canonicalID).Warn("reembed: listing failed")
+	if err := r.store.FailEmbedding(ctx, canonicalID); err != nil {
+		return fmt.Errorf("reembed: record failure %s: %w", canonicalID, err)
+	}
+	return nil
 }

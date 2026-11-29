@@ -83,6 +83,9 @@ type OpportunityRecord struct {
 	// vector was built with (0: none or before versioning); the worker's
 	// re-embed loop brings older rows up to date.
 	EmbeddingVersion int `gorm:"not null;default:0;index:opportunities_embedding_version_idx,where:hidden=false AND status='active'"`
+	// EmbeddingAttempts counts failed re-embeds of this row; the loop skips a
+	// row after reembedMaxAttempts so one bad listing never stalls the rest.
+	EmbeddingAttempts int `gorm:"not null;default:0"`
 	// SearchTSV is the generated full-text column the jobs API searches
 	// (search_tsv @@ websearch_to_tsquery), served by a GIN index; gorm only
 	// creates it.

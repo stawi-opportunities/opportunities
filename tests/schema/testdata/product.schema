@@ -153,6 +153,7 @@ col candidate_profiles.email_digest character varying(20) not null default 'week
 col candidate_profiles.employer_discoverable boolean not null default false
 col candidate_profiles.employer_discoverable_at timestamp with time zone
 col candidate_profiles.experience_level character varying(30)
+col candidate_profiles.first_match_alerted_at timestamp with time zone
 col candidate_profiles.id character varying(20) not null
 col candidate_profiles.industries text
 col candidate_profiles.job_search_status character varying(30)
@@ -288,6 +289,7 @@ col opportunities.description text
 col opportunities.description_raw text
 col opportunities.embedded_content_hash text
 col opportunities.embedding vector(1024)
+col opportunities.embedding_attempts bigint not null default 0
 col opportunities.embedding_version bigint not null default 0
 col opportunities.employment_type text
 col opportunities.first_seen_at timestamp with time zone not null default now()

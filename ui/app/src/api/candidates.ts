@@ -632,6 +632,8 @@ export interface MatchWidening {
   label: string;
   /** How many more matches it would show. */
   count: number;
+  /** Count is a floor ("3+"): capped for the free tier. */
+  count_capped?: boolean;
   countries?: string[];
 }
 

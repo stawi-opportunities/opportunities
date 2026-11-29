@@ -37,6 +37,7 @@ describe('EmptyShortlist', () => {
           kind: 'nearby',
           label: 'Include roles in Uganda, Tanzania and Rwanda',
           count: 3,
+          count_capped: true,
           countries: ['UG', 'TZ', 'RW'],
         },
         { kind: 'remote', label: 'Also show remote roles open to Kenya', count: 1 },
@@ -48,7 +49,7 @@ describe('EmptyShortlist', () => {
 
     expect(screen.getByText(/haven.t found a role that fits your CV yet/)).toBeInTheDocument();
     const nearby = await screen.findByRole('button', {
-      name: /Include roles in Uganda, Tanzania and Rwanda \(3 roles\)/,
+      name: /Include roles in Uganda, Tanzania and Rwanda \(3\+ roles\)/,
     });
     expect(
       screen.getByRole('button', { name: /remote roles open to Kenya \(1 role\)/ })
@@ -80,8 +81,9 @@ describe('EmptyShortlist when matches exist', () => {
       alerts: { email: true, delay_hours: 0 },
       suggestions: [],
     });
-    render(<EmptyShortlist onWidened={vi.fn()} />);
-    await waitFor(() => expect(fetchState).toHaveBeenCalled());
+    const onEmptyChange = vi.fn();
+    render(<EmptyShortlist onWidened={vi.fn()} onEmptyChange={onEmptyChange} />);
+    await waitFor(() => expect(onEmptyChange).toHaveBeenCalledWith(false));
     await waitFor(() => expect(screen.queryByTestId('empty-shortlist')).not.toBeInTheDocument());
   });
 });

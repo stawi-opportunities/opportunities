@@ -151,6 +151,9 @@ type CandidateProfile struct {
 	// below/above" choice from the empty shortlist: "", "below", "above" or
 	// "both" (matching.SeekerProfile.AcceptBelow/AcceptAbove).
 	MatchSeniorityWiden string `gorm:"type:varchar(10);not null;default:''" json:"match_seniority_widen,omitempty"`
+	// FirstMatchAlertedAt is when the empty shortlist's promised email (the
+	// first match) was queued; set once.
+	FirstMatchAlertedAt *time.Time `json:"first_match_alerted_at,omitempty"`
 
 	// Matching metadata
 	MatchesSent     int        `gorm:"not null;default:0" json:"matches_sent"`
