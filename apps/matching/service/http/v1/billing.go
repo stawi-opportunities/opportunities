@@ -22,14 +22,37 @@ import (
 // billingPlan mirrors ui/app/src/api/billing.ts BillingPlan.
 // Amount is major units (10 = US$10); USDCents is minor units (1000 = US$10).
 // Pricing pages must format with usd_cents/100 (or amount as-is) — never amount/100.
+// Price is what the caller's country is charged by default (local currency
+// where there is a local price, else USD); Prices lists every option, the
+// default first (a local price, then USD card).
 type billingPlan struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Interval    string `json:"interval"`
-	Amount      int    `json:"amount"`
-	Currency    string `json:"currency"`
-	USDCents    int    `json:"usd_cents"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Interval    string         `json:"interval"`
+	Amount      int            `json:"amount"`
+	Currency    string         `json:"currency"`
+	USDCents    int            `json:"usd_cents"`
+	Price       billingPrice   `json:"price"`
+	Prices      []billingPrice `json:"prices"`
+}
+
+// billingPrice is one charge option: a decimal major-unit amount
+// ("1300.00") in a currency, and the methods it is paid with.
+type billingPrice struct {
+	Amount   string `json:"amount"`
+	Currency string `json:"currency"`
+	// CardOnly marks the USD option, paid by card.
+	CardOnly bool `json:"card_only"`
+}
+
+func plansPrices(p billing.Plan, country string) (billingPrice, []billingPrice) {
+	opts := billing.ChargeOptions(p, country)
+	out := make([]billingPrice, 0, len(opts))
+	for _, c := range opts {
+		out = append(out, billingPrice{Amount: c.Amount, Currency: c.Currency, CardOnly: c.Currency == billing.CurrencyUSD})
+	}
+	return out[0], out
 }
 
 // billingPlansResponse mirrors ui/app/src/api/billing.ts BillingPlansResponse.
@@ -40,20 +63,23 @@ type billingPlansResponse struct {
 }
 
 // PlansHandler serves GET /billing/plans. Public (no auth) — the UI fetches
-// it with credentials omitted. Returns the static plan catalog plus the
-// payment route (always Flutterwave). country is sniffed from CF-IPCountry
-// for display only.
+// it with credentials omitted. Returns the plan catalog priced for the
+// caller's country (CF-IPCountry, set by Cloudflare: the API is reachable
+// only through the Cloudflare tunnel) and the collection route label.
 func PlansHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		country := strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry")))
 		plans := billing.Catalog()
 		out := billingPlansResponse{
 			Country: country,
-			Route:   string(billing.RouteFlutterwave),
+			Route:   string(billing.RouteCheckout),
 			Plans:   make([]billingPlan, 0, len(plans)),
 		}
 		for _, p := range plans {
+			price, prices := plansPrices(p, country)
 			out.Plans = append(out.Plans, billingPlan{
+				Price:       price,
+				Prices:      prices,
 				ID:          string(p.ID),
 				Name:        p.Name,
 				Description: p.Description,
@@ -96,10 +122,13 @@ type checkoutInput struct {
 	PlanID string `json:"plan_id"`
 	Email  string `json:"email"`
 	Phone  string `json:"phone"`
+	// Currency is the payer's choice among the plan's prices: "USD" pays
+	// by card in USD; "" (or the local currency) the country's default.
+	Currency string `json:"currency"`
 }
 
 // checkoutResponse is the SPA envelope for POST /billing/checkout.
-// Happy path: status=redirect + redirect_url → browser goes to Flutterwave.
+// Happy path: status=redirect + redirect_url → browser goes to the hosted checkout page.
 type checkoutResponse struct {
 	Status         string `json:"status"`
 	Route          string `json:"route"`
@@ -114,7 +143,7 @@ type checkoutResponse struct {
 //
 // Required steps:
 //  1. Validate plan
-//  2. Gateway.CreateCheckout (Flutterwave prompt + short-poll URL)
+//  2. Gateway.CreateCheckout (hosted checkout session, priced for the country)
 //  3. Persist checkout ledger row (best-effort)
 //  4. Return {status, redirect_url, prompt_id} for the SPA
 func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
@@ -173,6 +202,7 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			ProfileID:   profileID,   // JWT sub → ProfileService contacts
 			Plan:        plan,
 			Country:     country,
+			Currency:    in.Currency,
 		})
 		if errors.Is(err, billing.ErrGatewayUnavailable) {
 			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "billing_unavailable", "payment provider is not configured")
@@ -196,6 +226,7 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 					"could not record checkout — try again shortly")
 				return
 			}
+			chargedMinor, chargedCurrency := billing.LedgerAmount(res, plan)
 			persistStatus := res.Status
 			if persistStatus == billing.StatusRedirect {
 				persistStatus = billing.StatusPending
@@ -204,11 +235,11 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 				PromptID:       res.PromptID,
 				CandidateID:    candidateID,
 				PlanID:         string(plan.ID),
-				Route:          string(res.Route),
+				Route:          string(billing.NormalizeRoute(res.Route)),
 				Status:         persistStatus,
 				SubscriptionID: res.SubscriptionID,
-				AmountCents:    int64(plan.USDCents),
-				Currency:       plan.Currency,
+				AmountCents:    chargedMinor,
+				Currency:       chargedCurrency,
 				Country:        country,
 				RedirectURL:    res.RedirectURL,
 				Error:          res.Error,
@@ -224,7 +255,7 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(checkoutResponse{
 			Status:         string(res.Status),
-			Route:          string(res.Route),
+			Route:          string(billing.NormalizeRoute(res.Route)),
 			RedirectURL:    res.RedirectURL,
 			PromptID:       res.PromptID,
 			SubscriptionID: res.SubscriptionID,

@@ -1,8 +1,8 @@
 import type { PlanId } from '@/utils/plans';
 import { authRuntime } from '@/auth/runtime';
 
-// Billing API — Flutterwave-only checkout.
-// Happy path: createCheckout → redirect_url → Flutterwave →
+// Billing API — hosted checkout (pay.stawi.org; Fincra behind it).
+// Happy path: createCheckout → redirect_url → hosted checkout →
 // /dashboard/?billing=success&prompt_id=… → activation + celebrate.
 
 // ── Plans ─────────────────────────────────────────────────────────
@@ -15,11 +15,24 @@ export interface BillingPlan {
   /** Major currency units (10 = US$10). Not cents. */
   amount: number;
   currency: string;
-  /** Authoritative price in USD cents (1000 = US$10). Prefer this for display math. */
+  /** Catalog price in USD cents (1000 = US$10). */
   usd_cents: number;
+  /** What the visitor's country is charged by default ("1300.00" KES; USD elsewhere). */
+  price?: BillingPrice;
+  /** Every option, the default first: the local price, then USD card. */
+  prices?: BillingPrice[];
 }
 
-export type BillingRoute = 'FLUTTERWAVE';
+export interface BillingPrice {
+  /** Decimal major units, e.g. "1300.00". */
+  amount: string;
+  currency: string;
+  /** The USD option, paid by card. */
+  card_only: boolean;
+}
+
+/** 'FLUTTERWAVE' is the label of earlier releases, still accepted for one release. */
+export type BillingRoute = 'CHECKOUT' | 'FLUTTERWAVE';
 
 export interface BillingPlansResponse {
   country: string;
@@ -59,6 +72,8 @@ export interface CheckoutCreateInput {
   plan_id: PlanId;
   email?: string;
   phone?: string;
+  /** 'USD' pays by card in USD; omitted: the country's default price. */
+  currency?: string;
 }
 
 /** POST /billing/checkout — auth'd. */
@@ -67,6 +82,7 @@ export async function createCheckout(input: CheckoutCreateInput): Promise<Checko
     plan_id: input.plan_id,
     email: input.email ?? '',
     phone: input.phone ?? '',
+    ...(input.currency ? { currency: input.currency } : {}),
   });
   try {
     return await authRuntime().fetch('/matching/billing/checkout', {

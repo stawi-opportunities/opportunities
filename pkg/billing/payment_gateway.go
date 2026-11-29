@@ -82,7 +82,7 @@ func (g *paymentGateway) CreateCheckout(ctx context.Context, req CheckoutRequest
 	if g.checkout == nil {
 		return CheckoutResult{
 			Status: StatusFailed,
-			Route:  RouteFlutterwave,
+			Route:  RouteCheckout,
 			Error:  "checkout is not configured: set CHECKOUT_SERVICE_URI so payers open the hosted checkout page",
 		}, nil
 	}
@@ -177,7 +177,7 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	if pageURL == "" {
 		return CheckoutResult{
 			Status:   StatusFailed,
-			Route:    RouteFlutterwave,
+			Route:    RouteCheckout,
 			PromptID: sessionID,
 			Error:    "checkout page url missing",
 		}, nil
@@ -187,7 +187,7 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	// ledger, return URL, and webhook share one key.
 	return CheckoutResult{
 		Status:      StatusRedirect,
-		Route:       RouteFlutterwave,
+		Route:       RouteCheckout,
 		PromptID:    sessionID,
 		RedirectURL: pageURL,
 		Amount:      charge.Amount,

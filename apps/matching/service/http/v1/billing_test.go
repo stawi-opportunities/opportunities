@@ -36,12 +36,39 @@ func TestPlansHandler_ReturnsCatalogAndRoute(t *testing.T) {
 		Plans   []struct {
 			ID       string `json:"id"`
 			USDCents int    `json:"usd_cents"`
+			Price    struct {
+				Amount   string `json:"amount"`
+				Currency string `json:"currency"`
+			} `json:"price"`
+			Prices []struct {
+				Amount   string `json:"amount"`
+				Currency string `json:"currency"`
+				CardOnly bool   `json:"card_only"`
+			} `json:"prices"`
 		} `json:"plans"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, "KE", body.Country)
-	require.Equal(t, "FLUTTERWAVE", body.Route)
+	require.Equal(t, "CHECKOUT", body.Route, "provider-neutral route label")
 	require.Len(t, body.Plans, 2) // starter + managed
+	starter := body.Plans[0]
+	require.Equal(t, "starter", starter.ID)
+	require.Equal(t, 1000, starter.USDCents, "the USD catalog price stays for older clients")
+	require.Equal(t, "1300.00", starter.Price.Amount, "Kenya is priced in KES")
+	require.Equal(t, "KES", starter.Price.Currency)
+	require.Len(t, starter.Prices, 2)
+	require.Equal(t, "USD", starter.Prices[1].Currency, "USD card beside the local price")
+	require.True(t, starter.Prices[1].CardOnly)
+}
+
+func TestPlansHandler_USDOutsideLocalPriceCountries(t *testing.T) {
+	t.Parallel()
+	req := httptest.NewRequest(http.MethodGet, "/billing/plans", nil)
+	req.Header.Set("CF-IPCountry", "FR")
+	rec := httptest.NewRecorder()
+	v1.PlansHandler().ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"price":{"amount":"10.00","currency":"USD","card_only":true}`)
 }
 
 // --- POST /billing/checkout --------------------------------------------

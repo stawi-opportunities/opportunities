@@ -16,14 +16,26 @@ const (
 	StatusFailed Status = "failed"
 )
 
-// Route is the legacy route label the API returns with a checkout.
+// Route is the collection route label the API returns with a checkout.
 type Route string
 
-// RouteFlutterwave is the route label the API and the SPA still carry
-// (BillingRoute 'FLUTTERWAVE'). Collection is the hosted checkout of
-// service-payment, routed to Fincra; the label names no provider any more
-// and is renamed with the API contract.
-const RouteFlutterwave Route = "FLUTTERWAVE"
+const (
+	// RouteCheckout is the hosted checkout of service-payment (pay.stawi.org);
+	// the deployment decides the provider behind it (Fincra).
+	RouteCheckout Route = "CHECKOUT"
+	// RouteFlutterwave is the label earlier releases returned and stored on
+	// ledger rows. Deprecated: still accepted from clients and old rows for
+	// one release; nothing returns it any more.
+	RouteFlutterwave Route = "FLUTTERWAVE"
+)
+
+// NormalizeRoute maps a stored or client-sent label to the current one.
+func NormalizeRoute(r Route) Route {
+	if r == RouteFlutterwave || r == "" {
+		return RouteCheckout
+	}
+	return r
+}
 
 // CheckoutRequest is the input to start a payment.
 type CheckoutRequest struct {

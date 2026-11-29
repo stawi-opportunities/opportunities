@@ -66,7 +66,8 @@ export interface BillingPlan {
   usd_cents: number;
 }
 
-export type BillingRoute = 'FLUTTERWAVE';
+/** 'FLUTTERWAVE' is the label of earlier releases, still accepted for one release. */
+export type BillingRoute = 'CHECKOUT' | 'FLUTTERWAVE';
 
 export interface BillingPlansResponse {
   country: string;

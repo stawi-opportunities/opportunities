@@ -212,6 +212,29 @@ func Catalog(cfg Templates) []Definition {
 				"text": "{{if eq .status \"received\"}}Your application{{if .job_title}} for {{.job_title}}{{end}} was received.{{else if eq .status \"hired\"}}Congratulations, you were hired{{if .job_title}} for {{.job_title}}{{end}}.{{else}}The employer has decided not to move forward with your application{{if .job_title}} for {{.job_title}}{{end}}.{{end}}\n{{if .applications_url}}Your applications: {{.applications_url}}\n{{end}}",
 			},
 		},
+		{
+			Name:         cfg.PaymentReceiptTemplate(),
+			LanguageCode: "en",
+			Description:  "Receipt of a paid checkout, sent once when the purchase is activated; variables item_name, amount, currency, paid_on, reference, access_until (passes), dashboard_url.",
+			Data: map[string]string{
+				"subject": "Your " + brand.Name + " receipt{{if .item_name}}: {{.item_name}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Thank you for your payment.</p>
+  <table style="border-collapse:collapse">
+    <tr><td style="padding:4px 12px 4px 0;color:#64748b">Item</td><td style="padding:4px 0"><strong>{{.item_name}}</strong></td></tr>
+    <tr><td style="padding:4px 12px 4px 0;color:#64748b">Amount</td><td style="padding:4px 0"><strong>{{.currency}} {{.amount}}</strong></td></tr>
+    <tr><td style="padding:4px 12px 4px 0;color:#64748b">Paid on</td><td style="padding:4px 0">{{.paid_on}}</td></tr>
+    {{if .access_until}}<tr><td style="padding:4px 12px 4px 0;color:#64748b">Access until</td><td style="padding:4px 0">{{.access_until}}</td></tr>{{end}}
+    <tr><td style="padding:4px 12px 4px 0;color:#64748b">Reference</td><td style="padding:4px 0">{{.reference}}</td></tr>
+  </table>
+  {{if .access_until}}<p>Passes do not renew automatically and you will not be charged again.</p>{{end}}
+  <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open your dashboard</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Keep this email as your receipt.</p>
+</body></html>`,
+				"text": "Thank you for your payment.\nItem: {{.item_name}}\nAmount: {{.currency}} {{.amount}}\nPaid on: {{.paid_on}}\n{{if .access_until}}Access until: {{.access_until}}\n{{end}}Reference: {{.reference}}\nDashboard: {{.dashboard_url}}\n",
+			},
+		},
 	}
 }
 

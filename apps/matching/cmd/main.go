@@ -279,16 +279,7 @@ func main() {
 	} else {
 		log.Warn("notify: NOTIFICATION_SERVICE_URI unset ΓÇö candidate notifications will not be queued")
 	}
-	notifyTemplates := notify.Templates{
-		MatchesReady:     cfg.MessageTemplateMatchesReady,
-		MatchesFree:      cfg.MessageTemplateMatchesFree,
-		MatchesDigest:    cfg.MessageTemplateMatchesDigest,
-		WeeklyJobsDigest: cfg.MessageTemplateWeeklyJobsDigest,
-		CVStaleNudge:     cfg.MessageTemplateCVStaleNudge,
-		ATSReport:        cfg.MessageTemplateATSReport,
-		PassEndingSoon:   cfg.MessageTemplatePassEndingSoon,
-		PassEnded:        cfg.MessageTemplatePassEnded,
-	}
+	notifyTemplates := notifyTemplatesFromConfig(&cfg)
 	// Soft ensure at runtime so a missed setup Job can self-heal without
 	// blocking boot. Setup path still fails hard if ensure fails.
 	if notificationCli != nil {
@@ -923,6 +914,14 @@ func main() {
 				FreeTier:      freeGate,
 			}
 			billingActivator = billingActivator.WithOneTimeFulfiller(&httpv1.ATSReportFulfiller{Deps: atsReportDeps})
+			if notificationCli != nil {
+				billingActivator = billingActivator.WithReceiptSender(&httpv1.ReceiptMailer{
+					Candidates:    candidateRepo,
+					Notify:        notificationCli,
+					Template:      notifyTemplates.PaymentReceiptTemplate(),
+					PublicSiteURL: cfg.PublicSiteURL,
+				})
+			}
 			mux.Handle("POST /me/tools/ats-report", authMW(httpv1.ATSReportCheckoutHandler(atsReportDeps)))
 			log.Info("billing: ATS report one-time product ($2) enabled")
 		} else {
@@ -1567,5 +1566,6 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		PassEndingSoon:        cfg.MessageTemplatePassEndingSoon,
 		PassEnded:             cfg.MessageTemplatePassEnded,
 		ATSApplicationUpdated: cfg.MessageTemplateATSApplicationUpdated,
+		PaymentReceipt:        cfg.MessageTemplatePaymentReceipt,
 	}
 }

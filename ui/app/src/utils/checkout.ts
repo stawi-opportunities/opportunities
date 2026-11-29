@@ -92,7 +92,7 @@ export async function startCheckoutAndNavigate(
   throw new Error(res.error || 'Payment page was not ready. Please try again.');
 }
 
-/** True when the URL is our SPA return landing, not Flutterwave's pay page. */
+/** True when the URL is our SPA return landing, not the provider's pay page. */
 function isOurReturnURL(u: string): boolean {
   return (
     u.includes('billing=success') ||

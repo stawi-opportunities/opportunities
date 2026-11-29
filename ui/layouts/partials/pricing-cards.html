@@ -45,7 +45,7 @@
   })();
   var hint = document.getElementById("pricing-provider-hint");
   if (hint) {
-    hint.textContent = "Pay securely by card or mobile money, depending on your country.";
+    hint.textContent = "Pay securely by card, mobile money or bank transfer.";
   }
   if (!base) return;
   var url = base.replace(/\/$/, "") + "/billing/plans";
@@ -60,13 +60,17 @@
         var amountEl = card.querySelector('[data-role="amount"]');
         var note   = card.querySelector('[data-role="usd-note"]');
         if (!amountEl) return;
-        // Catalog: amount = major units (10 = $10); usd_cents = minor units.
-        // Prefer usd_cents so we never treat major as cents (which showed $0 / $2).
+        // price: what this visitor's country is charged ("1300.00" KES);
+        // older APIs only send the USD catalog (usd_cents = minor units).
         var cents = typeof p.usd_cents === "number" && p.usd_cents > 0
           ? p.usd_cents
           : (typeof p.amount === "number" ? p.amount * 100 : 0);
-        var currency = p.currency || "USD";
+        var currency = "USD";
         var major = cents / 100;
+        if (p.price && p.price.currency && !isNaN(parseFloat(p.price.amount))) {
+          currency = p.price.currency;
+          major = parseFloat(p.price.amount);
+        }
         var formatted;
         try {
           formatted = new Intl.NumberFormat(undefined, {
@@ -79,7 +83,7 @@
         }
         amountEl.textContent = formatted;
         if (currency !== "USD" && note && typeof p.usd_cents === "number") {
-          note.textContent = "\u2248 US$" + (p.usd_cents / 100).toFixed(0) + " / month";
+          note.textContent = "or US$" + (p.usd_cents / 100).toFixed(0) + " by card";
           note.classList.remove("hidden");
         }
       });

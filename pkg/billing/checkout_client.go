@@ -15,8 +15,8 @@ import (
 )
 
 // CheckoutSessionClient creates hosted checkout sessions on pay.stawi.org
-// (service-payment apps/checkout). Provider-agnostic: the session page embeds
-// card collection and routes to whatever payment method.route is configured.
+// (service-payment apps/checkout). Provider-agnostic: the page offers the
+// methods the deployment routes (Fincra) for the session's currency.
 type CheckoutSessionClient interface {
 	CreateSession(ctx context.Context, req CreateHostedSessionRequest) (CreateHostedSessionResult, error)
 	GetSession(ctx context.Context, refOrOrderRef string) (HostedSessionStatus, error)

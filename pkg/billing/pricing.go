@@ -5,6 +5,11 @@ import (
 	"strings"
 )
 
+// minorPerMajor is the ledger's unit: hundredths of the currency unit, for
+// every currency (amount_cents; whole-unit currencies such as UGX store
+// 37000 UGX as 3700000).
+const minorPerMajor = 100
+
 // CurrencyUSD is the catalog currency and the charge currency outside the
 // local-price countries.
 const CurrencyUSD = "USD"
@@ -75,4 +80,37 @@ func LocalCurrencies() map[string]string {
 		out[country] = lp.Currency
 	}
 	return out
+}
+
+// LedgerAmount is what a checkout charged, for the ledger row: hundredths of
+// the currency unit and the currency. A result without a charge (older
+// gateways, tests) records the catalog USD price.
+func LedgerAmount(res CheckoutResult, plan Plan) (int64, string) {
+	if minor, ok := parseMinor(res.Amount); ok && strings.TrimSpace(res.Currency) != "" {
+		return minor, strings.ToUpper(strings.TrimSpace(res.Currency))
+	}
+	return int64(plan.USDCents), CurrencyUSD
+}
+
+// parseMinor parses a decimal major-unit amount ("1300.00", "10", "2.5")
+// into hundredths.
+func parseMinor(amount string) (int64, bool) {
+	amount = strings.TrimSpace(amount)
+	if amount == "" {
+		return 0, false
+	}
+	whole, frac, _ := strings.Cut(amount, ".")
+	if len(frac) > 2 {
+		return 0, false
+	}
+	frac += strings.Repeat("0", 2-len(frac))
+	w, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil || w < 0 {
+		return 0, false
+	}
+	f, err := strconv.ParseInt(frac, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return w*minorPerMajor + f, true
 }

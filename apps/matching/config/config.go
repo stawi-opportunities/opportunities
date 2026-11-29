@@ -236,6 +236,9 @@ type CandidatesConfig struct {
 	// MessageTemplateATSApplicationUpdated is created by this setup Job for
 	// the ATS app's application-status mail (received, rejected, hired).
 	MessageTemplateATSApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`
+	// MessageTemplatePaymentReceipt is the receipt emailed once per paid
+	// checkout when its purchase is activated.
+	MessageTemplatePaymentReceipt string `env:"MESSAGE_TEMPLATE_PAYMENT_RECEIPT" envDefault:"template.opportunities.billing.receipt"`
 	// BillingWebhookSecret is the HMAC-SHA256 key of the payment completion
 	// webhook: X-Payment-Signature = sha256=hex(HMAC(secret,
 	// "<X-Payment-Timestamp>.<raw body>")), timestamp within 5 minutes.
@@ -249,9 +252,8 @@ type CandidatesConfig struct {
 	// (…/dashboard/?billing=success), e-mail links and the pricing link.
 	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://stawicv.com"`
 	// CheckoutServiceURI is the base for checkout's internal session API
-	// (cluster DNS, e.g. http://service-payment-checkout.finance.svc:80).
-	// When set, CreateCheckout opens pay.stawi.org embedded card checkout
-	// (Stripe Link style) instead of a Flutterwave multipay redirect.
+	// (cluster DNS, e.g. http://service-payment-checkout.prod-payments.svc).
+	// Required for billing: CreateCheckout opens the hosted checkout page.
 	CheckoutServiceURI string `env:"CHECKOUT_SERVICE_URI" envDefault:""`
 	// CheckoutInternalToken authenticates POST /internal/v1/sessions on checkout.
 	// Must match CHECKOUT_INTERNAL_TOKEN or CHECKOUT_SIGNING_SECRET there.

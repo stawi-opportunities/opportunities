@@ -19,6 +19,13 @@ type Templates struct {
 	// ATSApplicationUpdated must match the ATS app's
 	// MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED.
 	ATSApplicationUpdated string
+	// PaymentReceipt is emailed once per paid checkout on activation.
+	PaymentReceipt string
+}
+
+// PaymentReceiptTemplate returns the payment receipt template.
+func (t Templates) PaymentReceiptTemplate() string {
+	return OrDefault(t.PaymentReceipt, DefaultTemplatePaymentReceipt)
 }
 
 // Ready returns the matches-ready template (every-match alert).

@@ -60,9 +60,36 @@ type OneTimeFulfiller interface {
 // late webhooks cannot re-grant access. The one exception is a paid checkout
 // with no activated_at: its earlier activation failed, so it is retried.
 type Activator struct {
-	store   CheckoutStore
-	subs    SubscriptionActivator
-	oneTime OneTimeFulfiller
+	store    CheckoutStore
+	subs     SubscriptionActivator
+	oneTime  OneTimeFulfiller
+	receipts ReceiptSender
+}
+
+// Receipt is the confirmation emailed for a paid checkout.
+type Receipt struct {
+	PromptID    string
+	CandidateID string
+	PlanID      string
+	// AmountCents / Currency are what was charged (ledger units: hundredths
+	// of the currency unit).
+	AmountCents int64
+	Currency    string
+	PaidAt      time.Time
+}
+
+// ReceiptSender emails a receipt. It must be idempotent per PromptID: the
+// activator sends again when an activation is retried after a crash.
+type ReceiptSender interface {
+	SendReceipt(ctx context.Context, r Receipt) error
+}
+
+// WithReceiptSender registers the receipt email of paid checkouts.
+func (a *Activator) WithReceiptSender(r ReceiptSender) *Activator {
+	if a != nil {
+		a.receipts = r
+	}
+	return a
 }
 
 // NewActivator builds an Activator.
@@ -139,10 +166,33 @@ func (a *Activator) Activate(ctx context.Context, promptID string, status Status
 		}
 		return err
 	}
+	a.sendReceipt(actx, row)
 	if err := a.store.MarkActivated(actx, promptID, outcome); err != nil {
 		return fmt.Errorf("billing: activate: %w", err)
 	}
 	return nil
+}
+
+// sendReceipt emails the receipt of a granted checkout. Best effort: a
+// failure is logged and never undoes the grant. It runs before the
+// activation is recorded, so a crash in between sends it again on retry,
+// which the sender deduplicates per prompt id.
+func (a *Activator) sendReceipt(ctx context.Context, row Checkout) {
+	if a.receipts == nil {
+		return
+	}
+	paidAt := time.Now().UTC()
+	if row.PaidAt != nil {
+		paidAt = row.PaidAt.UTC()
+	}
+	err := a.receipts.SendReceipt(ctx, Receipt{
+		PromptID: row.PromptID, CandidateID: row.CandidateID, PlanID: row.PlanID,
+		AmountCents: row.AmountCents, Currency: row.Currency, PaidAt: paidAt,
+	})
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("prompt_id", row.PromptID).
+			Warn("billing: receipt email not sent")
+	}
 }
 
 // activationTimeout bounds one activation (one-time fulfilment scores a CV

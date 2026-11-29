@@ -89,6 +89,7 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			return
 		}
 
+		chargedMinor, chargedCurrency := billing.LedgerAmount(res, product)
 		persistStatus := res.Status
 		if persistStatus == billing.StatusRedirect {
 			persistStatus = billing.StatusPending
@@ -97,10 +98,10 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			PromptID:    res.PromptID,
 			CandidateID: candidateID,
 			PlanID:      string(product.ID),
-			Route:       string(res.Route),
+			Route:       string(billing.NormalizeRoute(res.Route)),
 			Status:      persistStatus,
-			AmountCents: int64(product.USDCents),
-			Currency:    product.Currency,
+			AmountCents: chargedMinor,
+			Currency:    chargedCurrency,
 			Country:     country,
 			RedirectURL: res.RedirectURL,
 			Error:       res.Error,
@@ -118,6 +119,7 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			"amount_usd":   product.Amount,
 			"usd_cents":    product.USDCents,
 			"currency":     product.Currency,
+			"charged":      map[string]string{"amount": res.Amount, "currency": res.Currency},
 			"status":       string(res.Status),
 			"redirect_url": res.RedirectURL,
 			"prompt_id":    res.PromptID,
