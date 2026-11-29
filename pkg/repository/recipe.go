@@ -33,11 +33,20 @@ func (SourceRecipe) TableName() string { return "source_recipes" }
 // RecipeRepository persists per-source extraction recipes: the active recipe
 // inline on the source plus full version history with atomic swap and rollback.
 type RecipeRepository struct {
-	db func(ctx context.Context, readOnly bool) *gorm.DB
+	db        func(ctx context.Context, readOnly bool) *gorm.DB
+	productDB func(ctx context.Context, readOnly bool) *gorm.DB
 }
 
 func NewRecipeRepository(db func(ctx context.Context, readOnly bool) *gorm.DB) *RecipeRepository {
 	return &RecipeRepository{db: db}
+}
+
+// WithProductDB sets the product database, which holds opportunity_sources
+// in the split deployment (PRODUCT_DATABASE_URL). Without it every query
+// uses the crawl database (single-database mode).
+func (r *RecipeRepository) WithProductDB(db func(ctx context.Context, readOnly bool) *gorm.DB) *RecipeRepository {
+	r.productDB = db
+	return r
 }
 
 // Active returns the source's active recipe, or nil when it has none. An empty
@@ -145,7 +154,8 @@ func (r *RecipeRepository) History(ctx context.Context, sourceID string) ([]Sour
 // RecentURLs returns up to `limit` distinct, recently-crawled detail-page URLs
 // for a source (newest first) — real, known-fetchable pages that seed recipe
 // generation far better than a bare BaseURL. URLs come from compact parsed
-// source lineage rather than retained HTTP response bodies.
+// source lineage (opportunity_sources, in the product database when one is
+// wired) rather than retained HTTP response bodies.
 // Returns an empty slice (not an error) when the source has crawled nothing yet.
 func (r *RecipeRepository) RecentURLs(ctx context.Context, sourceID string, limit int) ([]string, error) {
 	if limit <= 0 {
@@ -158,7 +168,11 @@ func (r *RecipeRepository) RecentURLs(ctx context.Context, sourceID string, limi
 		WHERE source_id = ? AND apply_url IS NOT NULL AND apply_url <> ''
 		ORDER BY last_seen_at DESC
 		LIMIT ?`
-	if err := r.db(ctx, true).Raw(q, sourceID, limit*8).Scan(&rows).Error; err != nil {
+	db := r.db
+	if r.productDB != nil {
+		db = r.productDB
+	}
+	if err := db(ctx, true).Raw(q, sourceID, limit*8).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	seen := make(map[string]bool, len(rows))

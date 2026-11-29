@@ -4,9 +4,12 @@ package repository_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
@@ -104,4 +107,48 @@ func TestRecipeRepo_Rollback(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, 1, got.Version)
+}
+
+// F24: in the split deployment opportunity_sources lives in the product
+// database, not the crawl database. Sample apply URLs for recipe generation
+// must come from the product database, else generation always falls back to
+// the base URL.
+func TestRecipeRepo_RecentURLsReadTheProductDatabase(t *testing.T) {
+	crawl, ctx := setupRecipeDB(t)
+	product, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainerNoMigrate(t, ctx)}), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunitySourceRecord{}))
+	now := time.Now().UTC()
+	for i, u := range []string{"https://x.io/jobs/1", "https://x.io/jobs/2", "https://x.io/jobs/2", "https://x.io/jobs/3"} {
+		require.NoError(t, product.Create(&jobqueue.OpportunitySourceRecord{
+			CanonicalID: fmt.Sprintf("c%d", i), SourceID: "s1", ExternalID: fmt.Sprintf("e%d", i),
+			ApplyURL: u, LastSeenAt: now.Add(time.Duration(i) * time.Minute),
+		}).Error)
+	}
+	require.NoError(t, product.Create(&jobqueue.OpportunitySourceRecord{
+		CanonicalID: "other", SourceID: "s2", ExternalID: "e", ApplyURL: "https://y.io/jobs/9", LastSeenAt: now,
+	}).Error)
+
+	repo := repository.NewRecipeRepository(dbFn(crawl)).WithProductDB(dbFn(product))
+	got, err := repo.RecentURLs(ctx, "s1", 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"https://x.io/jobs/3", "https://x.io/jobs/2"}, got, "newest distinct apply URLs of the source")
+
+	got, err = repo.RecentURLs(ctx, "unknown", 2)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+// Single-database mode (no product DB wired) keeps reading the one database.
+func TestRecipeRepo_RecentURLsSingleDatabase(t *testing.T) {
+	ctx := context.Background()
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainerNoMigrate(t, ctx)}), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, g.AutoMigrate(&jobqueue.OpportunitySourceRecord{}))
+	require.NoError(t, g.Create(&jobqueue.OpportunitySourceRecord{
+		CanonicalID: "c1", SourceID: "s1", ExternalID: "e1", ApplyURL: "https://x.io/jobs/1", LastSeenAt: time.Now().UTC(),
+	}).Error)
+	got, err := repository.NewRecipeRepository(dbFn(g)).RecentURLs(ctx, "s1", 4)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"https://x.io/jobs/1"}, got)
 }

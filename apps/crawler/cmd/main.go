@@ -156,6 +156,11 @@ func main() {
 	// Repositories.
 	sourceRepo := repository.NewSourceRepository(dbFn)
 	recipeRepo := repository.NewRecipeRepository(dbFn)
+	// Recipe sample URLs come from opportunity_sources, which the split
+	// deployment keeps in the product database (PRODUCT_DATABASE_URL).
+	if productPool := svc.DatastoreManager().GetPool(ctx, productPoolName); productPool != nil {
+		recipeRepo.WithProductDB(productPool.DB)
+	}
 	// Bundled stock recipes for common public API boards.
 	if serr := stock.LoadDefault(); serr != nil {
 		log.WithError(serr).Warn("stock recipes: not loaded (STOCK_RECIPES_DIR / definitions/stock-recipes)")
