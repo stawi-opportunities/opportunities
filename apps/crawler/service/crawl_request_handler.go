@@ -57,13 +57,24 @@ type CrawlRunStore interface {
 	Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error
 }
 
+// SourceReconciler requests the post-crawl reconciliation of a source's
+// listings (satisfied by *jobqueue.Store).
+type SourceReconciler interface {
+	RequestSourceReconcile(ctx context.Context, sourceID string, crawlStartedAt time.Time) error
+}
+
 // CrawlRequestDeps bundles the handler's collaborators so construction
 // stays one-shot and tests can inject fakes without ceremony.
 type CrawlRequestDeps struct {
 	Svc *frame.Service
 	// IngestQueue is the required durable PostgreSQL processing boundary.
 	IngestQueue *jobqueue.Store
-	Sources     SourceGetter
+	// Reconciler records, on the crawl database, that a source finished a
+	// full crawl; the dual-DB worker then deactivates the listings that crawl
+	// did not observe on the product database (the crawler holds no product
+	// tables). Nil skips reconciliation.
+	Reconciler SourceReconciler
+	Sources    SourceGetter
 	// StatusSetter (optional) pauses a source the handler can't crawl — no
 	// connector and no recipe (e.g. an individual ATS board whose connector was
 	// migrated to an aggregate recipe). nil disables auto-pause.
@@ -672,9 +683,12 @@ pages:
 			}
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
-			} else if h.deps.IngestQueue != nil {
-				if e := h.deps.IngestQueue.ReconcileSource(ctx, src.ID, run.StartedAt); e != nil {
-					log.WithError(e).Warn("crawl.request: source reconciliation failed")
+			} else if h.deps.Reconciler != nil && (!src.FrontierEnabled || h.deps.Frontier == nil) {
+				// A frontier source's run only discovered URLs: its listings
+				// are fetched later and known URLs are not re-fetched, so
+				// "not seen by this run" says nothing about them.
+				if e := h.deps.Reconciler.RequestSourceReconcile(ctx, src.ID, run.StartedAt); e != nil {
+					log.WithError(e).Warn("crawl.request: source reconciliation request failed")
 				}
 			}
 		}

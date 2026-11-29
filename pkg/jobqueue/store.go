@@ -361,7 +361,10 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 }
 
 // ReconcileSource marks listings not observed in a completed full crawl as
-// inactive, then hides canonicals with no remaining active source.
+// inactive, then hides canonicals with no remaining active source. It writes
+// the product database, so only the dual-DB worker calls it (through the
+// reconcile_source catalog command); the crawler records the request with
+// RequestSourceReconcile.
 func (s *Store) ReconcileSource(ctx context.Context, sourceID string, crawlStartedAt time.Time) error {
 	return s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`UPDATE opportunity_sources SET active=false, inactive_after=?

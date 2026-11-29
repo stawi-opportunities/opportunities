@@ -68,10 +68,12 @@ type recordingRuns struct {
 	progressErr error
 	// startAttempt is the attempt count of the run StartRun returns.
 	startAttempt int
+	startedAt    time.Time
 }
 
 func (r *recordingRuns) StartRun(_ context.Context, sourceID string, _ time.Time, _ string, _ time.Duration) (*domain.CrawlRun, bool, error) {
-	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: time.Now().UTC(), Attempt: r.startAttempt}
+	r.startedAt = time.Now().UTC()
+	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: r.startedAt, Attempt: r.startAttempt}
 	run.ID = "run-1"
 	return run, true, nil
 }
