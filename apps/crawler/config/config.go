@@ -34,6 +34,10 @@ type CrawlerConfig struct {
 	// to the inference back-end (INFERENCE_MAX_CONCURRENCY). Callers beyond
 	// the cap wait for a slot (or their ctx) instead of queueing on the model
 	// server, where they would time out and waste GPU work. 0 disables.
+	// The in-cluster vLLM runs 8 sequences at once (--max-num-seqs=8) and
+	// is shared with user-facing matching (#260), so the default stays 2;
+	// segment peels are short (~20 output tokens), so a deployment may raise
+	// it once INFERENCE_PRIORITY_ENABLED lets matching overtake crawling.
 	InferenceMaxConcurrency int `env:"INFERENCE_MAX_CONCURRENCY" envDefault:"2"`
 	// InferencePriority is the vLLM scheduling priority of this process's
 	// chat calls (INFERENCE_PRIORITY; lower runs first). Crawling is
@@ -54,13 +58,14 @@ type CrawlerConfig struct {
 
 	// HowToApplyBackfillLimit caps rows peeled per backfill tick, whether the
 	// Trustage tick (POST /admin/how-to-apply/backfill) or the in-process
-	// loop. Each row is one chat call.
-	HowToApplyBackfillLimit int `env:"HOW_TO_APPLY_BACKFILL_LIMIT" envDefault:"25"`
+	// loop. Each row is at most one short chat call (the model answers with
+	// segment numbers; text with no sign of instructions needs none).
+	HowToApplyBackfillLimit int `env:"HOW_TO_APPLY_BACKFILL_LIMIT" envDefault:"50"`
 	// HowToApplyBackfillConcurrency is how many rows a tick peels at once.
-	// The default matches INFERENCE_MAX_CONCURRENCY, so a draining backfill
-	// can use every inference slot of this process (recipe generation then
-	// waits for a slot); lower it to leave GPU room for user-facing chat.
-	HowToApplyBackfillConcurrency int `env:"HOW_TO_APPLY_BACKFILL_CONCURRENCY" envDefault:"2"`
+	// The default is one below INFERENCE_MAX_CONCURRENCY, so a draining
+	// backfill leaves a slot of this process to recipe generation; lower it
+	// to leave GPU room for user-facing chat.
+	HowToApplyBackfillConcurrency int `env:"HOW_TO_APPLY_BACKFILL_CONCURRENCY" envDefault:"1"`
 	// HowToApplyBackfillInterval runs the backfill inside the crawler: a full
 	// tick starts the next one at once (draining the backlog), otherwise the
 	// loop waits this long. 0 disables it, leaving only the Trustage tick.

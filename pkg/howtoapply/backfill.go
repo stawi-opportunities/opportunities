@@ -47,7 +47,11 @@ type Row struct {
 type Result struct {
 	Scanned int `json:"scanned"`
 	Peeled  int `json:"peeled"`
-	Skipped int `json:"skipped"` // no instructions found / too short
+	// None counts rows found to hold no instructions (by the model, or by
+	// the pre-check that skips text with no sign of any).
+	None int `json:"none"`
+	// Skipped counts rows too short to peel, published as they are.
+	Skipped int `json:"skipped"`
 	// Failed counts content failures (the model's answer was unusable);
 	// they use up the row's attempts.
 	Failed int `json:"failed"`
@@ -197,34 +201,52 @@ SELECT canonical_id, slug, kind, COALESCE(title,''),
 	return q
 }
 
-// ProcessOne peels a single row and optionally writes the result.
+// outcome is what one peel did.
+type outcome int
+
+const (
+	outShort  outcome = iota // too short to peel; nothing written
+	outNone                  // no instructions found
+	outPeeled                // instructions split off
+)
+
+// ProcessOne peels a single row and optionally writes the result; peeled
+// reports whether instructions were split off.
 func ProcessOne(ctx context.Context, db *sql.DB, peeler Peeler, r Row, force, dryRun bool, minRunes int) (peeled bool, err error) {
+	out, err := processOne(ctx, db, peeler, r, force, dryRun, minRunes)
+	return out == outPeeled, err
+}
+
+func processOne(ctx context.Context, db *sql.DB, peeler Peeler, r Row, force, dryRun bool, minRunes int) (outcome, error) {
 	if peeler == nil {
-		return false, fmt.Errorf("howtoapply: peeler is nil (INFERENCE_* / NVIDIA Build not configured)")
+		return outShort, fmt.Errorf("howtoapply: peeler is nil (INFERENCE_* / NVIDIA Build not configured)")
 	}
 	if minRunes <= 0 {
 		minRunes = 80
 	}
 	src := peelSource(r, force)
 	if utf8.RuneCountInString(src) < minRunes {
-		return false, nil
+		return outShort, nil
 	}
 	clean, how, err := peeler.PeelHowToApply(ctx, r.Title, r.Kind, src)
 	if err != nil {
-		return false, err
+		return outNone, err
 	}
 	how = strings.TrimSpace(how)
 	clean = strings.TrimSpace(clean)
 	if clean == "" {
-		return false, errEmptyDescription
-	}
-	if dryRun {
-		return how != "", nil
+		return outNone, errEmptyDescription
 	}
 	if how == "" {
-		return false, writeMarkNone(ctx, db, r, clean)
+		if dryRun {
+			return outNone, nil
+		}
+		return outNone, writeMarkNone(ctx, db, r, clean, jobqueue.PeelSourceFingerprint(src))
 	}
-	return true, writeSplit(ctx, db, r, clean, how)
+	if dryRun {
+		return outPeeled, nil
+	}
+	return outPeeled, writeSplit(ctx, db, r, clean, how, jobqueue.PeelSourceFingerprint(src))
 }
 
 // claimQuery leases the next backlog row ($1 minimum length) and returns it.
@@ -335,10 +357,8 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 					}
 				case perr != nil:
 					res.Failed++
-				case did:
-					res.Peeled++
 				default:
-					res.Skipped++
+					res.count(did)
 				}
 				mu.Unlock()
 				if perr != nil && errors.Is(perr, errMarkFailed) {
@@ -364,6 +384,23 @@ func Run(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptions) (
 	}
 	return res, firstErr
 }
+
+// count adds one row's outcome.
+func (res *Result) count(out outcome) {
+	switch out {
+	case outPeeled:
+		res.Peeled++
+	case outNone:
+		res.None++
+	default:
+		res.Skipped++
+	}
+}
+
+// ModelWork is how many rows of the tick reached a verdict or a content
+// failure: the rows that left the backlog or were cooled down. Too-short
+// rows and unavailable results are not counted.
+func (res Result) ModelWork() int { return res.Peeled + res.None + res.Failed }
 
 // unavailableReason classifies an unavailable peel; a cancelled tick is
 // "cancelled" whatever the transport reported.
@@ -407,12 +444,12 @@ var errMarkFailed = errors.New("howtoapply: mark failed")
 // processClaimed peels one claimed row, renewing its lease meanwhile. Text
 // too short to peel is published and marked done, never handed back (it
 // would be re-claimed at once); a failure is recorded on the row.
-func processClaimed(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts BackfillOptions) (bool, error) {
+func processClaimed(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts BackfillOptions) (outcome, error) {
 	if utf8.RuneCountInString(peelSource(r, false)) < opts.MinRunes {
 		if err := markTooShort(ctx, db, r); err != nil {
-			return false, fmt.Errorf("%w: too short: %w", errMarkFailed, err)
+			return outShort, fmt.Errorf("%w: too short: %w", errMarkFailed, err)
 		}
-		return false, nil
+		return outShort, nil
 	}
 	did, err := peelLeased(ctx, db, peeler, r, opts)
 	if err == nil {
@@ -428,12 +465,12 @@ func processClaimed(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts 
 				util.Log(ctx).WithError(rerr).WithField("canonical_id", r.CanonicalID).Warn("how-to-apply backfill: set-aside failed")
 			}
 		}
-		return false, err
+		return outNone, err
 	}
 	if merr := markFailed(ctx, db, r, opts.MaxAttempts); merr != nil {
-		return false, fmt.Errorf("%w: %w", errMarkFailed, merr)
+		return outNone, fmt.Errorf("%w: %w", errMarkFailed, merr)
 	}
-	return false, err
+	return outNone, err
 }
 
 // reportUnavailable counts an unavailable peel by reason; an auth/config
@@ -466,10 +503,10 @@ UPDATE opportunities
 
 // peelLeased runs the peel while keeping the row's lease; the renewer stops
 // however the peel ends.
-func peelLeased(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts BackfillOptions) (bool, error) {
+func peelLeased(ctx context.Context, db *sql.DB, peeler Peeler, r Row, opts BackfillOptions) (outcome, error) {
 	stop := keepLease(ctx, db, r)
 	defer stop()
-	return ProcessOne(ctx, db, peeler, r, false, false, opts.MinRunes)
+	return processOne(ctx, db, peeler, r, false, false, opts.MinRunes)
 }
 
 // keepLease renews the row's lease every leaseDuration/3 until stop is
@@ -535,7 +572,7 @@ func runBatch(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptio
 			return res, ctx.Err()
 		}
 		res.Scanned++
-		did, err := ProcessOne(ctx, db, peeler, r, opts.Force, opts.DryRun, opts.MinRunes)
+		did, err := processOne(ctx, db, peeler, r, opts.Force, opts.DryRun, opts.MinRunes)
 		if err != nil && extraction.IsUnavailable(err) {
 			// Stop at the first one, like the leased path: the rest would
 			// fail the same way.
@@ -553,11 +590,7 @@ func runBatch(ctx context.Context, db *sql.DB, peeler Peeler, opts BackfillOptio
 			}
 			continue
 		}
-		if did {
-			res.Peeled++
-		} else {
-			res.Skipped++
-		}
+		res.count(did)
 	}
 	return res, nil
 }
@@ -614,8 +647,10 @@ UPDATE opportunities o SET
 
 // writeMarkNone and writeSplit store a peel result. Both only apply while the
 // row still holds the raw text that was peeled: a recrawl that stored a newer
-// edit meanwhile wins, and the next tick peels that.
-func writeMarkNone(ctx context.Context, db *sql.DB, r Row, cleanDesc string) error {
+// edit meanwhile wins, and the next tick peels that. srcFP fingerprints the
+// text that was peeled (jobqueue.PeelSourceKey), so a recrawl delivering
+// the same text again does not queue a re-peel.
+func writeMarkNone(ctx context.Context, db *sql.DB, r Row, cleanDesc, srcFP string) error {
 	res, err := db.ExecContext(ctx, `
 UPDATE opportunities SET
   description = NULLIF($2,''),
@@ -625,13 +660,14 @@ UPDATE opportunities SET
                 - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
                 - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
     || jsonb_build_object('description', to_jsonb($2::text),
-                          'how_to_apply_peel', 'none'),
+                          'how_to_apply_peel', 'none',
+                          'how_to_apply_peel_src', $4::text),
   updated_at = now()
- WHERE canonical_id = $1 AND COALESCE(description_raw,'') = $3`, r.CanonicalID, cleanDesc, r.Raw)
+ WHERE canonical_id = $1 AND COALESCE(description_raw,'') = $3`, r.CanonicalID, cleanDesc, r.Raw, srcFP)
 	return releaseIfSuperseded(ctx, db, r, res, err)
 }
 
-func writeSplit(ctx context.Context, db *sql.DB, r Row, clean, how string) error {
+func writeSplit(ctx context.Context, db *sql.DB, r Row, clean, how, srcFP string) error {
 	res, err := db.ExecContext(ctx, `
 UPDATE opportunities SET
   description = NULLIF($2,''),
@@ -641,9 +677,10 @@ UPDATE opportunities SET
                 - 'how_to_apply_peel_attempts' - 'how_to_apply_peel_failed_at' - 'how_to_apply_peel_lease' - 'how_to_apply_peel_lease_owner'
                 - 'how_to_apply_peel_unavailable_at' - 'how_to_apply_peel_unavailable_count')
     || jsonb_build_object('description', to_jsonb($2::text),
-                          'how_to_apply_peel', 'ok'),
+                          'how_to_apply_peel', 'ok',
+                          'how_to_apply_peel_src', $5::text),
   updated_at = now()
- WHERE canonical_id = $1 AND COALESCE(description_raw,'') = $4`, r.CanonicalID, clean, how, r.Raw)
+ WHERE canonical_id = $1 AND COALESCE(description_raw,'') = $4`, r.CanonicalID, clean, how, r.Raw, srcFP)
 	return releaseIfSuperseded(ctx, db, r, res, err)
 }
 

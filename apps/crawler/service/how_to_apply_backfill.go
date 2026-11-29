@@ -46,7 +46,7 @@ type backfillResponse struct {
 // schedule so historical rows get how_to_apply without a one-shot CLI.
 //
 //	POST /admin/how-to-apply/backfill?limit=25&force=false
-//	→ 200 { scanned, peeled, skipped, failed, unavailable, backlog: {pending, stale, legacy} }
+//	→ 200 { scanned, peeled, none, skipped, failed, unavailable, backlog: {pending, stale, legacy} }
 //	→ 503 when INFERENCE_* is unset
 func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -80,13 +80,14 @@ func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 				opts.Limit = n
 			}
 		}
+		started := time.Now()
 		res, err := howtoapply.Run(ctx, deps.DB, deps.Peeler, opts)
 		if err != nil {
 			log.WithError(err).Error("how-to-apply backfill failed")
 			http.Error(w, `{"error":"backfill failed"}`, http.StatusBadGateway)
 			return
 		}
-		out := backfillResponse{Result: res, Backlog: reportBackfillTick(ctx, deps.DB, res, "http")}
+		out := backfillResponse{Result: res, Backlog: reportBackfillTick(ctx, deps.DB, res, "http", time.Since(started))}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 	}
@@ -94,11 +95,15 @@ func HowToApplyBackfillHandler(deps HowToApplyBackfillDeps) http.HandlerFunc {
 
 // reportBackfillTick logs a tick with the backlog left and records the
 // backlog gauge. It returns nil when the backlog could not be counted.
-func reportBackfillTick(ctx context.Context, db *sql.DB, res howtoapply.Result, driver string) *howtoapply.Backlog {
+func reportBackfillTick(ctx context.Context, db *sql.DB, res howtoapply.Result, driver string, took time.Duration) *howtoapply.Backlog {
 	log := util.Log(ctx)
 	entry := log.WithField("driver", driver).WithField("scanned", res.Scanned).WithField("peeled", res.Peeled).
-		WithField("skipped", res.Skipped).WithField("failed", res.Failed).WithField("unavailable", res.Unavailable).
-		WithField("outage", res.Outage)
+		WithField("none", res.None).WithField("skipped", res.Skipped).WithField("failed", res.Failed).
+		WithField("unavailable", res.Unavailable).WithField("outage", res.Outage).
+		WithField("took", took.Round(time.Millisecond).String())
+	if took > 0 && res.Scanned > 0 {
+		entry = entry.WithField("rows_per_min", float64(res.Scanned)/took.Minutes())
+	}
 	backlog, err := howtoapply.CountBacklog(ctx, db)
 	if err != nil {
 		log.WithError(err).Warn("how-to-apply backfill: backlog count failed")
@@ -126,9 +131,10 @@ func RunHowToApplyBackfillLoop(ctx context.Context, deps HowToApplyBackfillDeps,
 		limit = 25
 	}
 	tick := func(ctx context.Context) (howtoapply.Result, error) {
+		started := time.Now()
 		res, err := howtoapply.Run(ctx, deps.DB, deps.Peeler, howtoapply.BackfillOptions{Limit: limit, Concurrency: deps.Concurrency})
 		if err == nil {
-			reportBackfillTick(ctx, deps.DB, res, "loop")
+			reportBackfillTick(ctx, deps.DB, res, "loop", time.Since(started))
 		}
 		return res, err
 	}
@@ -136,7 +142,8 @@ func RunHowToApplyBackfillLoop(ctx context.Context, deps HowToApplyBackfillDeps,
 }
 
 // runHowToApplyBackfillLoop runs tick until ctx ends: back to back while a
-// tick's peels and failures fill the limit, else every interval. An outage
+// tick's verdicts (peeled or none) and failures fill the limit, else every
+// interval. An outage
 // tick (Result.Outage: different rows unavailable, or auth/config) backs off
 // exponentially (backfillBackoff) up to maxBackoff, so an outage neither
 // spins the loop nor walks the backlog. The first tick runs after firstDelay.
@@ -174,10 +181,11 @@ func runHowToApplyBackfillLoop(ctx context.Context, tick func(context.Context) (
 			} else {
 				entry.Warn("how-to-apply backfill loop: inference unavailable; backing off")
 			}
-		case res.Peeled+res.Failed >= limit:
-			// A full tick of model work means more is waiting. Skipped rows
-			// (too short, marked done) are no model work: re-running on them
-			// would spin.
+		case res.ModelWork() >= limit:
+			// A full tick of verdicts means more is waiting. A "none"
+			// verdict is model work like a peel: the row left the backlog.
+			// Skipped rows (too short, marked done) are not: re-running on
+			// them would spin.
 			outages = 0
 			next = 0
 		default:
@@ -208,3 +216,32 @@ func outageEscalated(since, now time.Time) bool { return now.Sub(since) > outage
 
 // backfillMaxBackoff caps the in-process loop's outage backoff.
 const backfillMaxBackoff = 30 * time.Minute
+
+// HowToApplyBacklogHandler reports the rows waiting for a peel, for
+// operators deciding when HOW_TO_APPLY_UNPEELED_MODE can move to hold.
+//
+//	GET /admin/how-to-apply/backlog → 200 {pending, stale, legacy, total}
+func HowToApplyBacklogHandler(db *sql.DB, unavailable string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if db == nil {
+			if unavailable == "" {
+				unavailable = "database not configured"
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": unavailable})
+			return
+		}
+		b, err := howtoapply.CountBacklog(r.Context(), db)
+		if err != nil {
+			util.Log(r.Context()).WithError(err).Error("how-to-apply backlog count failed")
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "backlog count failed"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(struct {
+			howtoapply.Backlog
+			Total int64 `json:"total"`
+		}{b, b.Total()})
+	}
+}

@@ -813,6 +813,7 @@ func main() {
 		Concurrency: cfg.HowToApplyBackfillConcurrency,
 	}
 	adminMux.HandleFunc("POST /admin/how-to-apply/backfill", service.HowToApplyBackfillHandler(howToApplyDeps))
+	adminMux.HandleFunc("GET /admin/how-to-apply/backlog", service.HowToApplyBacklogHandler(howToApplySQL, howToApplyUnavailable))
 
 	// Admin: authoritative PostgreSQL ingestion pressure.
 	adminMux.HandleFunc("GET /admin/crawl/status", func(w http.ResponseWriter, r *http.Request) {

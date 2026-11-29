@@ -198,6 +198,17 @@ func (c chatLLM) Complete(ctx context.Context, prompt string) (string, error) {
 	return c.e.chat(ctx, prompt, true)
 }
 
+// CompleteCapped is Complete with max_tokens capped (see cappedLLM).
+func (c chatLLM) CompleteCapped(ctx context.Context, prompt string, maxTokens int64) (string, error) {
+	return c.e.chatCapped(ctx, prompt, true, maxTokens)
+}
+
+// cappedLLM is an LLM that can bound the length of one answer. Prompts with
+// a short, structured answer use it when the LLM offers it.
+type cappedLLM interface {
+	CompleteCapped(ctx context.Context, prompt string, maxTokens int64) (string, error)
+}
+
 // scriptContentRe matches <script type="application/ld+json">...</script>.
 var scriptContentRe = regexp.MustCompile(`(?is)<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
 

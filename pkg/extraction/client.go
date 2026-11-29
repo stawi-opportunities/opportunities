@@ -243,12 +243,22 @@ type Config struct {
 // a `json_schema` variant instead, so if you ever point this at CF,
 // drop the flag at the call site.
 func (e *Extractor) chat(ctx context.Context, prompt string, expectJSON bool) (string, error) {
+	return e.chatCapped(ctx, prompt, expectJSON, 0)
+}
+
+// chatCapped is chat with max_tokens lowered to outputCap when outputCap>0,
+// for prompts whose answer is known to be short: the model cannot run on
+// for thousands of tokens, holding a slot and KV cache, on a bad answer.
+func (e *Extractor) chatCapped(ctx context.Context, prompt string, expectJSON bool, outputCap int64) (string, error) {
 	if e.baseURL == "" {
 		return "", unavailable(ReasonAuthOrConfig, 0, errors.New("chat: no inference base URL configured"))
 	}
 	maxTokens, err := e.outputTokensFor(prompt)
 	if err != nil {
 		return "", err
+	}
+	if outputCap > 0 {
+		maxTokens = min(maxTokens, outputCap)
 	}
 	body := map[string]any{
 		"model":      e.model,

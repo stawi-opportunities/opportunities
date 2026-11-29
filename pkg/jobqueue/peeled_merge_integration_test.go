@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/howtoapply"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
@@ -241,4 +242,62 @@ func TestComplete_PublishModeUnpeeledTextIsDeliberatelyPublic(t *testing.T) {
 	r := h.row()
 	require.Equal(t, public, r.desc, "a peeled row stays clean on an unchanged recrawl")
 	require.NotContains(t, r.attrDesc, instr)
+}
+
+// splitAtApply is a peeler that splits at "<p>To apply".
+type splitAtApply struct{ calls int }
+
+func (p *splitAtApply) PeelHowToApply(_ context.Context, _, _, desc string) (string, string, error) {
+	p.calls++
+	i := strings.Index(desc, "<p>To apply")
+	if i < 0 {
+		return desc, "", nil
+	}
+	return desc[:i], desc[i:], nil
+}
+
+// Review repro (prod: hundreds of rows turned stale at once): a recrawl that
+// moves the content hash for another field, with the same text, must not
+// queue a re-peel. The backfill records which text it peeled; only a real
+// text edit is stale.
+func TestComplete_SameTextUnderANewHashIsNotRepeeled(t *testing.T) {
+	h := newPeelHarness(t, jobqueue.UnpeeledHold)
+	ctx := context.Background()
+	peeler := &splitAtApply{}
+
+	h.ingest(full, "", "h1")
+	res, err := howtoapply.Run(ctx, h.sqlDB, peeler, howtoapply.BackfillOptions{Limit: 5})
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Peeled)
+	r := h.row()
+	require.Equal(t, public, r.desc)
+	require.Equal(t, jobqueue.PeelOK, r.mark)
+
+	h.ingest(full, "", "h2")
+	r = h.row()
+	require.Equal(t, jobqueue.PeelOK, r.mark, "same text under a new hash stays peeled")
+	require.Empty(t, r.raw)
+	require.Equal(t, public, r.desc)
+	backlog, err := howtoapply.CountBacklog(ctx, h.sqlDB)
+	require.NoError(t, err)
+	require.Zero(t, backlog.Total(), "nothing is queued")
+
+	h.ingest(edited, "", "h3")
+	r = h.row()
+	require.Equal(t, jobqueue.PeelStale, r.mark, "a real edit is still re-peeled")
+	require.Equal(t, edited, r.raw)
+	res, err = howtoapply.Run(ctx, h.sqlDB, peeler, howtoapply.BackfillOptions{Limit: 5})
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Peeled)
+	require.Equal(t, 2, peeler.calls)
+	r = h.row()
+	require.Equal(t, newPublic, r.desc)
+	require.Equal(t, jobqueue.PeelOK, r.mark)
+
+	// Publish mode, same text under a new hash: the peeled description stays.
+	h.consumer = h.consumer.WithUnpeeledMode(jobqueue.UnpeeledPublish)
+	h.ingest(edited, "", "h4")
+	r = h.row()
+	require.Equal(t, newPublic, r.desc, "publish mode keeps the peel result for unchanged text")
+	require.Equal(t, jobqueue.PeelOK, r.mark)
 }
