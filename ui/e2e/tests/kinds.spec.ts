@@ -59,7 +59,7 @@ test('curated category pages keep their own page (rules run before static files)
   const res = await request.get('/categories/programming/', { maxRedirects: 0 });
   expect(res.status()).toBe(200);
   const html = await res.text();
-  expect(html).toMatch(/<link rel="?canonical"? href="?https:\/\/opportunities\.stawi\.org\/categories\/programming\/"?/);
+  expect(html).toMatch(/<link rel="?canonical"? href="?https:\/\/stawicv\.com\/categories\/programming\/"?/);
 });
 
 test('the first list page needs no API request (server-rendered) and has no stray preload', async ({ page }) => {
