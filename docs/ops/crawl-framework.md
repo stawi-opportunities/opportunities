@@ -38,7 +38,12 @@ The crawler takes no shortcuts round a site's signals:
   Ecobank by host, UNDP, UN Women and UNFPA by host and site), and their
   seeds insert paused. The admin create, verify and dry-run paths and source
   discovery refuse them too (`sourceverify.IsBlockedURL`). On a host denied
-  by site, a requisition REST call that names no site is refused as well.
+  by site, the path is decoded and cleaned (`//`, `.` and `..`) before the
+  site is read; a Candidate Experience REST resource takes its site only
+  from its `finder` parameter, and a job-content resource
+  (`recruitingCEJobRequisitions`, `recruitingCEJobPostings`, …) that names
+  no site is refused; a site token with anything but letters, digits and
+  `_` (after trimming spaces and quotes) is refused rather than read.
 - **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
   per recipe with `delay_ms` (ReliefWeb 2s).
 - **robots.txt exemptions.** None. A narrow exemption for ReliefWeb's API
@@ -230,8 +235,8 @@ lists only that location, server side). The host must be on
   East Africa first (KE, UG, TZ, RW, ET, SS, SO, BI, CD), then NG, GH and
   ZA. Only requisitions located there (primary or secondary location; a
   pseudo-code such as UN's `U2` falls back to the country in the location
-  text), or remote / home-based and naming Africa or a market country, are
-  fetched and emitted. "Remote" comes from the workplace type or a location;
+  text), or remote / home-based and naming Africa, a market country or a
+  market nationality ("Kenyan nationals"), are fetched and emitted. "Remote" comes from the workplace type or a location;
   a title saying "remote" or "homebased" counts only for a role with no
   concrete location, and such a role that names no market country is
   `location_unknown` (it may be an on-site role whose location is missing).

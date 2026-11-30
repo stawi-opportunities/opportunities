@@ -154,3 +154,40 @@ func TestValidCountryCodes(t *testing.T) {
 		}
 	}
 }
+
+// East African duty stations NGO and UN boards post from, and DR Congo's
+// name in the inverted ISO list form (which, split on its comma, would read
+// as the Republic of the Congo).
+func TestInferCountry_EastAfricanDutyStations(t *testing.T) {
+	cases := map[string]string{
+		"Kakuma": "KE", "Dadaab, Kenya": "KE", "Lodwar": "KE",
+		"Garowe": "SO", "Baidoa, Somalia": "SO",
+		"Gitega": "BI",
+		"Arua":   "UG", "Gulu, Uganda": "UG",
+		"Jigjiga": "ET", "Jijiga": "ET", "Gambella": "ET",
+		"Kasulu": "TZ", "Kibondo": "TZ", "Zanzibar": "TZ",
+		"Bukavu":                                "CD",
+		"Congo, The Democratic Republic of the": "CD",
+		"Kinshasa, Congo, The Democratic Republic of the": "CD",
+		"Congo (the Democratic Republic of the)":          "CD",
+		"Goma, Congo, Democratic Republic of":             "CD",
+	}
+	for in, want := range cases {
+		if got := InferCountry(in); got != want {
+			t.Errorf("InferCountry(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"Congo, The Democratic Republic of the":  "CD",
+		"Congo (the Democratic Republic of the)": "CD",
+		"Democratic Republic of the Congo":       "CD",
+		"Republic of the Congo":                  "CG",
+	} {
+		if got := CountryCode(in); got != want {
+			t.Errorf("CountryCode(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := InferCountry("Brazzaville, Republic of the Congo"); got == "CD" {
+		t.Errorf("the Republic of the Congo read as DR Congo")
+	}
+}

@@ -36,10 +36,14 @@ func IsEastAfrica(code string) bool {
 	return slices.Contains(eastAfrica, strings.ToUpper(strings.TrimSpace(code)))
 }
 
-// namesRe matches free text naming Africa or a market country, as a whole
-// word: a remote role is in the market only when its text says so.
-var namesRe = regexp.MustCompile(`(?i)\b(africa|african|kenya|uganda|tanzania|rwanda|ethiopia|south sudan|somalia|burundi|` +
-	`democratic republic of (the )?congo|d\.?r\.? ?congo|drc|nigeria|ghana)\b`)
+// namesRe matches free text naming Africa or a market country, or a
+// market nationality ("Kenyan nationals only"), as a whole word: a remote
+// role is in the market only when its text says so.
+var namesRe = regexp.MustCompile(`(?i)\b(africa|african|` +
+	`kenya|kenyans?|uganda|ugandans?|tanzania|tanzanians?|rwanda|rwandans?|ethiopia|ethiopians?|` +
+	`south sudan|south sudanese|somalia|somalis?|somaliland|burundi|burundians?|` +
+	`democratic republic of (the )?congo|d\.?r\.? ?congo|drc|congolese|` +
+	`nigeria|nigerians?|ghana|ghanaians?|south africans?)\b`)
 
 // NamedInText reports whether text names Africa or a market country.
 func NamedInText(text string) bool { return namesRe.MatchString(text) }

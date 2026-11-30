@@ -123,7 +123,7 @@ var diacritics = strings.NewReplacer(
 // case. "UK" is GB. Empty when the value is not a country, so callers never
 // store a name or a typo as a country code.
 func CountryCode(s string) string {
-	f := foldCountry(s)
+	f := foldCountry(canonicalCountryForms(s))
 	if f == "" {
 		return ""
 	}

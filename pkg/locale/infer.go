@@ -17,7 +17,7 @@ import (
 // market shows up in the crawler output; normalization calls this whenever
 // the extractor leaves country empty.
 func InferCountry(locationText string) string {
-	s := strings.ToLower(strings.TrimSpace(locationText))
+	s := canonicalCountryForms(strings.ToLower(strings.TrimSpace(locationText)))
 	if s == "" {
 		return ""
 	}
@@ -40,6 +40,17 @@ func InferCountry(locationText string) string {
 		return ""
 	}
 	return city
+}
+
+// invertedDRC is the ISO 3166 list form of DR Congo's name, "Congo, The
+// Democratic Republic of the" (and "Congo (the Democratic Republic of the)").
+// Split on its comma it would read as the Republic of the Congo.
+var invertedDRC = regexp.MustCompile(`(?i)\bcongo\s*[,(]\s*(?:the\s+)?democratic\s+republic\s+of(?:\s+the)?\s*\)?`)
+
+// canonicalCountryForms rewrites inverted country names into the plain form
+// before the text is split into segments.
+func canonicalCountryForms(s string) string {
+	return invertedDRC.ReplaceAllString(s, "democratic republic of the congo")
 }
 
 // foldSegments splits a location text into folded segments.
@@ -159,18 +170,20 @@ var inferRules = []inferRule{
 	mustRule("GR", `greece`, `athens`, `athína`, `thessaloniki`),
 
 	// Africa
-	mustRule("KE", `kenya`, `nairobi`, `mombasa`, `kisumu`, `nakuru`, `eldoret`),
-	mustRule("UG", `uganda`, `kampala`, `entebbe`, `jinja`),
-	mustRule("TZ", `tanzania`, `dar es salaam`, `dodoma`, `arusha`, `mwanza`),
+	mustRule("KE", `kenya`, `nairobi`, `mombasa`, `kisumu`, `nakuru`, `eldoret`,
+		`kakuma`, `dadaab`, `lodwar`),
+	mustRule("UG", `uganda`, `kampala`, `entebbe`, `jinja`, `arua`, `gulu`),
+	mustRule("TZ", `tanzania`, `dar es salaam`, `dodoma`, `arusha`, `mwanza`,
+		`kasulu`, `kibondo`, `zanzibar`),
 	mustRule("RW", `rwanda`, `kigali`),
-	mustRule("ET", `ethiopia`, `addis ababa`),
+	mustRule("ET", `ethiopia`, `addis ababa`, `jigjiga`, `jijiga`, `gambella`, `gambela`),
 	mustRule("NG", `nigeria`, `lagos`, `abuja`, `port harcourt`, `kano`, `ibadan`),
 	mustRule("GH", `ghana`, `accra`, `kumasi`, `takoradi`),
 	mustRule("ZA", `south africa`, `johannesburg`, `joburg`, `cape town`, `pretoria`, `durban`, `sandton`,
 		`gauteng`, `midrand`, `centurion`, `gqeberha`, `port elizabeth`, `bloemfontein`),
 	mustRule("SS", `south sudan`, `juba`),
 	mustRule("SD", `khartoum`, `port sudan`),
-	mustRule("SO", `somalia`, `mogadishu`, `hargeisa`),
+	mustRule("SO", `somalia`, `mogadishu`, `hargeisa`, `garowe`, `baidoa`),
 	mustRule("BW", `botswana`, `gaborone`, `francistown`),
 	mustRule("ZM", `zambia`, `lusaka`, `ndola`, `kitwe`),
 	mustRule("ZW", `zimbabwe`, `harare`, `bulawayo`),
@@ -181,8 +194,8 @@ var inferRules = []inferRule{
 	mustRule("SC", `seychelles`),
 	mustRule("LS", `lesotho`, `maseru`),
 	mustRule("SZ", `eswatini`, `swaziland`, `mbabane`),
-	mustRule("BI", `burundi`, `bujumbura`),
-	mustRule("CD", `democratic republic of the congo`, `dr congo`, `drc`, `kinshasa`, `lubumbashi`, `goma`),
+	mustRule("BI", `burundi`, `bujumbura`, `gitega`),
+	mustRule("CD", `democratic republic of the congo`, `dr congo`, `drc`, `kinshasa`, `lubumbashi`, `goma`, `bukavu`),
 	mustRule("EG", `egypt`, `cairo`, `giza`),
 	mustRule("MA", `morocco`, `casablanca`, `rabat`, `marrakech`, `marrakesh`, `tangier`),
 	mustRule("TN", `tunisia`, `tunis`, `sousse`),

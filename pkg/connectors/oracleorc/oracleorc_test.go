@@ -930,3 +930,21 @@ func TestOldOrBadCursorsAreTruncated(t *testing.T) {
 		assert.Equal(t, TruncatedBadCursor, reason, raw)
 	}
 }
+
+// The URLs the engine builds are read by the deny list the way it means
+// them: every URL of a denied site is refused, every URL of another site on
+// the same pod is not.
+func TestEngineURLsAgainstTheDenyList(t *testing.T) {
+	for base, denied := range map[string]bool{
+		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1":    true,
+		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_2003": true,
+		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5001": false,
+		siteURL: false,
+	} {
+		b, err := ParseBoard(base)
+		require.NoError(t, err)
+		for _, u := range []string{b.ListURL(0, listPageSize), b.ListURL(99, listPageSize+1), b.DetailURL("38332"), b.JobURL("38332")} {
+			assert.Equal(t, denied, crawlpolicy.TermsForbidden(u), u)
+		}
+	}
+}

@@ -26,10 +26,14 @@ func TestContains(t *testing.T) {
 
 func TestNamedInText(t *testing.T) {
 	for _, s := range []string{"Home Based - East and Southern Africa", "Remote (Kenya nationals)", "Juba, South Sudan",
-		"Remote - DR Congo", "Democratic Republic of the Congo", "DRC", "open to African nationals"} {
+		"Remote - DR Congo", "Democratic Republic of the Congo", "DRC", "open to African nationals",
+		"Kenyan nationals only", "Ugandan", "Tanzanian citizens", "Rwandans", "Ethiopian national",
+		"South Sudanese nationals", "Somali speaker", "Somaliland", "Burundian", "Congolese nationals",
+		"Nigerian", "Ghanaians", "South African citizens"} {
 		assert.True(t, NamedInText(s), s)
 	}
-	for _, s := range []string{"Home Based - India", "Remote", "Republic of the Congo", "Brazzaville", "Kenyatta Avenue hdrc"} {
+	for _, s := range []string{"Home Based - India", "Remote", "Republic of the Congo", "Brazzaville", "Kenyatta Avenue hdrc",
+		"Sudanese nationals", "Somalian Street", "Kenyanised", "Ghanaianx"} {
 		assert.False(t, NamedInText(s), s)
 	}
 }
