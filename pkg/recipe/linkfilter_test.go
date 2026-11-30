@@ -98,3 +98,40 @@ func TestValidate_LinkFilter(t *testing.T) {
 		t.Error("unknown link filter accepted")
 	}
 }
+
+// A career site whose /sitemap.xml is an RSS feed of its open jobs
+// (Nedbank's SuccessFactors site): each item's <link> is a job page; the
+// channel's own link is not.
+func TestSitemapMode_RSSFeedSitemap(t *testing.T) {
+	var base string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>Jobs</title><link>%[1]s/</link>`+
+			`<item><title>A (National, ZA)</title><link>%[1]s/job/National-A/1/</link></item>`+
+			`<item><title>B (Windhoek, NA)</title><link>%[1]s/job/Windhoek-B/2/</link></item>`+
+			`</channel></rss>`, base)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	base = srv.URL
+	rec := &Recipe{
+		Acquisition: "structured_data",
+		Kind:        KindRule{Mode: "fixed", Fixed: "job"},
+		List:        ListRule{Mode: "sitemap", LinkPattern: "/job/", Pagination: Pagination{Mode: "none"}},
+		Detail: DetailRule{
+			Title:         FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.title"},
+			Description:   FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.description"},
+			IssuingEntity: FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.hiringOrganization.name"},
+			ApplyURL:      FieldExtractor{From: []string{"page_url"}},
+		},
+	}
+	ex := NewExecutor(rec, httptestFetcher{client: srv.Client()})
+	urls, err := ex.ListDetailURLs(context.Background(), domain.Source{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{base + "/job/National-A/1/", base + "/job/Windhoek-B/2/"}
+	if fmt.Sprint(urls) != fmt.Sprint(want) {
+		t.Fatalf("urls = %v, want %v", urls, want)
+	}
+}

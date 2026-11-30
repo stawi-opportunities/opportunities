@@ -898,10 +898,25 @@ func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) ([]string, 
 	for _, m := range locRe.FindAllStringSubmatch(string(body), -1) {
 		out = append(out, strings.TrimSpace(html.UnescapeString(m[1])))
 	}
+	if len(out) == 0 && rssRe.Match(body) {
+		// Some career sites serve their sitemap as an RSS feed of every
+		// open job (Nedbank's SuccessFactors /sitemap.xml): each item's
+		// <link> is a job page.
+		for _, item := range itemRe.FindAllSubmatch(body, -1) {
+			if m := linkRe.FindSubmatch(item[1]); m != nil {
+				out = append(out, strings.TrimSpace(html.UnescapeString(string(m[1]))))
+			}
+		}
+	}
 	return out, nil
 }
 
-var locRe = regexp.MustCompile(`(?s)<loc>\s*(.*?)\s*</loc>`)
+var (
+	locRe  = regexp.MustCompile(`(?s)<loc>\s*(.*?)\s*</loc>`)
+	rssRe  = regexp.MustCompile(`(?i)<rss[\s>]`)
+	itemRe = regexp.MustCompile(`(?s)<item>(.*?)</item>`)
+	linkRe = regexp.MustCompile(`(?s)<link>\s*(.*?)\s*</link>`)
+)
 
 func isSitemapURL(u string) bool {
 	l := strings.ToLower(u)

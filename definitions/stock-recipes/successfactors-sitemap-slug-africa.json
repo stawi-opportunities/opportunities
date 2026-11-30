@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "acquisition": "structured_data",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "sitemap",
+    "link_pattern": "/job/",
+    "pagination": {
+      "mode": "none",
+      "max_pages": 40,
+      "delay_ms": 1500
+    },
+    "link_filter": "africa"
+  },
+  "detail": {
+    "record_source": "microdata",
+    "title": {
+      "from": [
+        "microdata"
+      ],
+      "microdata": "title",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "selector"
+      ],
+      "selector": "[itemprop=description]",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "microdata"
+      ],
+      "microdata": "hiringOrganization",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "location_text": {
+      "from": [
+        "meta"
+      ],
+      "meta": "description",
+      "transform": [
+        "trim"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "meta"
+      ],
+      "meta": "description",
+      "transform": [
+        "african_country"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "microdata"
+      ],
+      "microdata": "datePosted",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "microdata"
+      ],
+      "microdata": "validThrough",
+      "transform": [
+        "parse_date"
+      ]
+    }
+  }
+}

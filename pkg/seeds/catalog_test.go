@@ -127,6 +127,7 @@ func TestAfricanCoverageSeedsArePaced(t *testing.T) {
 		filepath.Join(repoSeedsDir, "ngo", "reliefweb.json"),
 		filepath.Join(repoSeedsDir, "ats", "greenhouse-africa.json"),
 		filepath.Join(repoSeedsDir, "africa", "ea-boards.json"),
+		filepath.Join(repoSeedsDir, "ats", "successfactors-africa.json"),
 		filepath.Join(repoSeedsDir, "ats", "employers-africa.json"),
 		filepath.Join(repoSeedsDir, "ats", "icims-africa.json"),
 	}

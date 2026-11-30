@@ -33,6 +33,9 @@ var moneyValidRe = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 var dateLayouts = []string{
 	time.RFC3339, "2006-01-02T15:04:05", "2006-01-02",
 	"02/01/2006", "01/02/2006", "January 2, 2006", "Jan 2, 2006", "2 January 2006",
+	// Java's Date.toString, which SAP SuccessFactors career sites print
+	// in their microdata ("Wed Nov 04 02:00:00 UTC 2026").
+	time.UnixDate,
 }
 
 var labelPrefix = regexp.MustCompile(`^\s*\pL[\pL /&-]{0,40}:\s*`)
@@ -101,6 +104,15 @@ var transformRegistry = map[string]transformFn{
 			return cc, nil
 		}
 		return "", fmt.Errorf("country_code: no country in %q", s)
+	},
+	// african_country is the African country a free text names first (a
+	// country or a known town: "Project Coordinator - NOA Zambia (DC)" →
+	// ZM); an error when it names none, so the field falls back.
+	"african_country": func(s string, _ transformCtx) (string, error) {
+		if cc := locale.AfricanCountryIn(s); cc != "" {
+			return cc, nil
+		}
+		return "", fmt.Errorf("african_country: no African place in %q", s)
 	},
 	"infer_country": func(s string, _ transformCtx) (string, error) {
 		if cc := locale.InferCountry(s); cc != "" {
