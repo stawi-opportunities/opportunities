@@ -55,11 +55,15 @@ func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
 	// A seeker whose current role leads people ("Regional Sales Manager",
 	// "Head of HR") is at least lead level, whatever the seniority word says.
 	// A supervisor title alone does not make them a manager.
-	if own := firstNonEmptyStr(pf.CurrentTitle, pf.TargetJobTitle); pf.YearsExperience >= 5 && matching.ManagesPeople(own) {
+	own := firstNonEmptyStr(pf.CurrentTitle, pf.TargetJobTitle)
+	if pf.YearsExperience >= 5 && matching.ManagesPeople(own) {
 		p.Manages = true
 		if tb := matching.TitleBand(own); tb > p.Band {
 			p.Band = tb
 		}
+	} else if pf.YearsExperience >= 3 && matching.SupervisesPeople(own) {
+		// A supervisor steps down mildly to frontline titles, unblocked.
+		p.Supervises = true
 	}
 
 	// Home is the first place the CV names; every place named (CV location,

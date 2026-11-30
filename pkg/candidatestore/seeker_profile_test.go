@@ -116,5 +116,7 @@ func TestSeekerProfileFromFields_ManagersAndGenericTitles(t *testing.T) {
 	// title does not lift them to lead level.
 	sup := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{CurrentTitle: "Warehouse Supervisor", YearsExperience: 7})
 	require.False(t, sup.Manages)
+	require.True(t, sup.Supervises, "a supervisor still steps down mildly to frontline titles")
 	require.Equal(t, matching.BandSenior, sup.Band)
+	require.False(t, p.Supervises)
 }

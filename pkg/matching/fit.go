@@ -49,6 +49,10 @@ type SeekerProfile struct {
 	// Manages: their own role leads people (a manager / head title); a
 	// listing without management in its title is then a step down.
 	Manages bool
+	// Supervises: their own role supervises a shift, desk or crew (a
+	// supervisor title, not a manager): a title without management in it
+	// is a mild step down, ranked lower like a manager's.
+	Supervises bool
 	// AcceptBelow / AcceptAbove (> 0): a role one level below / above is a
 	// full fit (the empty shortlist's "include roles one level below/above").
 	AcceptBelow, AcceptAbove int
@@ -293,27 +297,34 @@ func supportNouns(title string) []string {
 	return ms
 }
 
+// SupervisesPeople reports whether a seeker's own title supervises a shift,
+// desk or crew ("Front Office Supervisor") without managing a function.
+func SupervisesPeople(title string) bool {
+	return reSupervisor.MatchString(title) && !ManagesPeople(title)
+}
+
 // icBand reads the level of a title with no explicit seniority cue, for
 // comparison with a more senior seeker only: support roles are entry level
 // (unless the seeker's own title is that support occupation: a receptionist
-// of six years is a receptionist), and for a seeker who manages people
-// (SeekerProfile.Manages) a title without management in it is an
-// individual-contributor role one level below them — a step down to rank
-// lower, never a block. BandUnknown when it cannot say.
-func icBand(p *SeekerProfile, seekerTitle, title string) int {
+// of six years is a receptionist). step is true for a seeker who manages or
+// supervises people (SeekerProfile.Manages / Supervises) and a title without
+// management in it: an individual-contributor role one level below them —
+// ranked lower (StepDownFactor), never blocked. BandUnknown when it cannot
+// say.
+func icBand(p *SeekerProfile, seekerTitle, title string) (band int, step bool) {
 	if nouns := supportNouns(title); len(nouns) > 0 {
 		own := strings.ToLower(seekerTitle)
 		for _, n := range nouns {
 			if strings.Contains(own, n) {
-				return BandUnknown
+				return BandUnknown, false
 			}
 		}
-		return BandEntry
+		return BandEntry, false
 	}
-	if p.Manages && !reTitleManagement.MatchString(title) {
-		return max(p.Band-1, BandEntry)
+	if (p.Manages || p.Supervises) && !reTitleManagement.MatchString(title) {
+		return max(p.Band-1, BandIntern), true
 	}
-	return BandUnknown
+	return BandUnknown, false
 }
 
 // SeniorityGap is listing band minus seeker band (0 when either is unknown).
@@ -323,23 +334,32 @@ func SeniorityGap(p *SeekerProfile, j JobFacts) int {
 	if len(p.Titles) > 0 {
 		seekerTitle = p.Titles[0]
 	}
-	return seniorityGap(p, seekerTitle, j)
+	gap, _ := seniorityGap(p, seekerTitle, j)
+	return gap
 }
 
-func seniorityGap(p *SeekerProfile, seekerTitle string, j JobFacts) int {
+// seniorityGap also reports whether the gap is a manager's or supervisor's
+// step down to an individual-contributor role (always exactly -1).
+func seniorityGap(p *SeekerProfile, seekerTitle string, j JobFacts) (int, bool) {
 	if p.Band == BandUnknown {
-		return 0
+		return 0, false
 	}
 	b := TitleBand(j.Title)
 	if b == BandUnknown {
 		// Only ever used to find a role too junior for the seeker, never to
 		// raise one out of reach ("Nursing Officer" is a graduate grade).
-		if ib := icBand(p, seekerTitle, j.Title); ib != BandUnknown && ib < p.Band {
+		if ib, step := icBand(p, seekerTitle, j.Title); ib != BandUnknown && ib < p.Band {
+			if step {
+				if gap := widenGap(p, -1); gap != -1 {
+					return gap, false
+				}
+				return -1, true
+			}
 			b = ib
 		}
 	}
 	if b == BandUnknown {
-		return 0
+		return 0, false
 	}
 	gap := b - p.Band
 	// An entry-level support role for someone five or more years in is a
@@ -347,7 +367,7 @@ func seniorityGap(p *SeekerProfile, seekerTitle string, j JobFacts) int {
 	if b <= BandEntry && p.Years >= 5 && gap == -1 {
 		gap = -2
 	}
-	return widenGap(p, gap)
+	return widenGap(p, gap), false
 }
 
 // widenGap applies the seeker's chosen seniority widening to a band gap:
@@ -510,9 +530,21 @@ func ramp(x, lo, hi float64) float64 {
 	return v
 }
 
+// OneLevelFactor scales the fit of a listing one level from the seeker (or
+// a near miss on its stated experience).
+const OneLevelFactor = 0.85
+
+// StepDownFactor scales the fit of an individual-contributor role for a
+// seeker who manages or supervises people. It is steeper than a one-level
+// gap: only a strong title and profile match ("Sales Executive" for a sales
+// manager) stays above the show floor; a weak one ("Accountant" for a
+// finance manager) falls under it. Measured by tests/eval/matching.
+const StepDownFactor = 0.78
+
 // Fit applies the seeker rules to one listing and scores it.
 func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
 	r := FitResult{Location: LocationUnknown, Semantic: in.Semantic, Title: in.Title, HasTitle: in.HasTitle}
+	stepDown := false
 	if p.Known() {
 		r.Location = LocationFit(p, in.Job)
 		if r.Location == LocationBlocked {
@@ -525,7 +557,7 @@ func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
 		if seekerTitle == "" && len(p.Titles) > 0 {
 			seekerTitle = p.Titles[0]
 		}
-		r.Gap = seniorityGap(p, seekerTitle, in.Job)
+		r.Gap, stepDown = seniorityGap(p, seekerTitle, in.Job)
 		if r.Gap <= -2 || r.Gap >= 2 {
 			return FitResult{Blocked: true, Reason: "seniority", Location: r.Location, Gap: r.Gap}
 		}
@@ -549,8 +581,11 @@ func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
 	if in.HasTitle {
 		fit = 0.5*ramp(in.Title, cal.TitleLo, cal.TitleHi) + 0.5*sem
 	}
-	if r.Gap != 0 {
-		fit *= 0.85
+	switch {
+	case stepDown:
+		fit *= StepDownFactor
+	case r.Gap != 0:
+		fit *= OneLevelFactor
 	}
 	if r.Location == LocationUnknown && p.Known() {
 		fit *= 0.9

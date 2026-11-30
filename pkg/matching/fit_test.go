@@ -392,6 +392,8 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 	civil := ke("Civil Engineer", matching.BandSenior, 8, false)
 	deputy := ke("Deputy Headteacher", matching.BandLead, 12, true)
 	accountant := ke("Accountant", matching.BandMid, 4, false)
+	supervisor := ke("Front Office Supervisor", matching.BandLead, 7, false)
+	supervisor.Supervises = true
 	cases := []struct {
 		name    string
 		p       *matching.SeekerProfile
@@ -423,6 +425,9 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 		{"sales executive for a sales manager", salesManager, in("Sales Executive", "Sales Manager", ""), false, true},
 		{"business development executive for a sales manager", salesManager, in("Business Development Executive", "Sales Manager", ""), false, true},
 		{"territory sales representative for a sales manager", salesManager, in("Territory Sales Representative", "Sales Manager", ""), false, true},
+		{"guest relations executive for a front office supervisor", supervisor, in("Guest Relations Executive", "Front Office Supervisor", ""), false, true},
+		{"front office supervisor for a front office supervisor", supervisor, in("Front Office Supervisor", "Front Office Supervisor", ""), false, false},
+		{"receptionist for a front office supervisor", supervisor, in("Receptionist", "Front Office Supervisor", ""), true, false},
 		// Adjacent fields.
 		{"backend developer for a data engineer", dataEngineer, in("Backend Developer", "Data Engineer", ""), false, false},
 		{"data engineer for a backend developer", backend, in("Data Engineer", "Backend Developer", ""), false, false},
@@ -457,6 +462,16 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 	require.Equal(t, matching.BandSenior, matching.TitleBand("Clerk of Works"))
 	require.Equal(t, matching.BandLead, matching.TitleBand("Headteacher"))
 	require.Equal(t, matching.BandLead, matching.TitleBand("Head Teacher"))
+
+	// A manager's step down to an individual-contributor role is steeper
+	// than a one-level gap: a strong match stays above the show floor, a
+	// weak one falls under it.
+	strong := matching.FitInput{Job: matching.JobFacts{Title: "Sales Executive", Country: "KE"}, Semantic: 0.62, Title: 0.92, HasTitle: true, SeekerTitle: "Sales Manager"}
+	weak := matching.FitInput{Job: matching.JobFacts{Title: "Accountant", Country: "KE"}, Semantic: 0.56, Title: 0.86, HasTitle: true, SeekerTitle: "Finance Manager"}
+	financeManager := ke("Finance Manager", matching.BandLead, 14, true)
+	require.GreaterOrEqual(t, matching.Fit(salesManager, strong, cal).Score, cal.ShowFloor)
+	require.Less(t, matching.Fit(financeManager, weak, cal).Score, cal.ShowFloor)
+	require.Less(t, matching.StepDownFactor, matching.OneLevelFactor)
 
 	for title, want := range map[string]bool{
 		"Sales Manager": true, "Head of HR": true, "Headteacher": true,
