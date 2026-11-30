@@ -17,6 +17,16 @@ col catalog_commands.run_id character varying(20) not null default ''::character
 col catalog_commands.source_id character varying(20) not null
 col catalog_commands.status character varying(16) not null default 'pending'::character varying
 col catalog_commands.updated_at timestamp with time zone not null default now()
+col closed_source_parks.active bigint not null default 0
+col closed_source_parks.parked_at timestamp with time zone not null default now()
+col closed_source_parks.released bigint not null default 0
+col closed_source_parks.released_at timestamp with time zone
+col closed_source_parks.released_by character varying(64) not null default ''::character varying
+col closed_source_parks.source_id character varying(20) not null
+col closed_source_parks.updated_at timestamp with time zone not null default now()
+col closed_source_parks.waiting_since timestamp with time zone not null
+col closed_source_parks.waiting_state character varying(32) not null
+col closed_source_parks.would_hide bigint not null default 0
 col crawl_jobs.attempt bigint not null default 1
 col crawl_jobs.created_at timestamp with time zone not null default now()
 col crawl_jobs.deleted_at timestamp with time zone
@@ -39,6 +49,7 @@ col crawl_runs.cursor jsonb
 col crawl_runs.deleted_at timestamp with time zone
 col crawl_runs.error_code text
 col crawl_runs.error_message text
+col crawl_runs.filtered boolean not null default false
 col crawl_runs.id character varying(20) not null
 col crawl_runs.jobs_emitted bigint not null default 0
 col crawl_runs.jobs_found bigint not null default 0
@@ -164,6 +175,7 @@ col url_frontier.canonical_url_hash character(64) not null
 col url_frontier.claimed_at timestamp with time zone
 col url_frontier.claimed_by text
 col url_frontier.completed_at timestamp with time zone
+col url_frontier.deferrals bigint not null default 0
 col url_frontier.enqueued_at timestamp with time zone not null default now()
 col url_frontier.host text not null
 col url_frontier.last_error text
@@ -176,6 +188,7 @@ col url_frontier.url_id character varying(20) not null
 con catalog_commands catalog_commands_kind_valid CHECK (((kind)::text = ANY ((ARRAY['deactivate_source'::character varying, 'reconcile_source'::character varying])::text[])))
 con catalog_commands catalog_commands_pkey PRIMARY KEY (id)
 con catalog_commands catalog_commands_status_valid CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'processing'::character varying, 'done'::character varying, 'superseded'::character varying, 'dead'::character varying])::text[])))
+con closed_source_parks closed_source_parks_pkey PRIMARY KEY (source_id)
 con crawl_jobs crawl_jobs_pkey PRIMARY KEY (id, scheduled_at)
 con crawl_runs crawl_runs_pkey PRIMARY KEY (id)
 con host_state host_state_pkey PRIMARY KEY (host)
@@ -191,6 +204,7 @@ fn app_tenancy_matches(row_tenant_id text, row_partition_id text) 8c1bb6fe843548
 fn ingest_events_guard() 678b2a5e9d7b02963190254a64229160
 fn refresh_crawl_signals() d150ddbbeb03992c7a7268492acb74a4
 idx catalog_commands_pkey CREATE UNIQUE INDEX catalog_commands_pkey ON public.catalog_commands USING btree (id)
+idx closed_source_parks_pkey CREATE UNIQUE INDEX closed_source_parks_pkey ON public.closed_source_parks USING btree (source_id)
 idx crawl_jobs_idempotency_idx CREATE UNIQUE INDEX crawl_jobs_idempotency_idx ON public.crawl_jobs USING btree (idempotency_key, scheduled_at)
 idx crawl_jobs_pkey CREATE UNIQUE INDEX crawl_jobs_pkey ON public.crawl_jobs USING btree (id, scheduled_at)
 idx crawl_jobs_source_time_idx CREATE INDEX crawl_jobs_source_time_idx ON public.crawl_jobs USING btree (source_id, scheduled_at DESC)

@@ -64,6 +64,7 @@ type recordingRuns struct {
 	yields    int
 	completes int
 	fails     int
+	filtered  int
 	// progressErr is returned by Progress (e.g. repository.ErrRunLeaseLost).
 	progressErr error
 	// startAttempt is the attempt count of the run StartRun returns.
@@ -91,6 +92,12 @@ func (r *recordingRuns) Progress(context.Context, string, string, json.RawMessag
 func (r *recordingRuns) Yield(context.Context, string, string, bool, json.RawMessage, int, string, time.Duration, int, int, int) error {
 	r.mu.Lock()
 	r.yields++
+	r.mu.Unlock()
+	return nil
+}
+func (r *recordingRuns) MarkFiltered(context.Context, string, string) error {
+	r.mu.Lock()
+	r.filtered++
 	r.mu.Unlock()
 	return nil
 }
@@ -344,4 +351,39 @@ func TestCrawlRequest_UnchangedCursorIsNotProgress(t *testing.T) {
 	require.NoError(t, h.Execute(ctx, &raw))
 	require.Equal(t, 1, runs.fails, "no cursor movement: the ceiling is reached")
 	require.Zero(t, runs.yields)
+}
+
+type filteredIterator struct{ exhaustibleIterator }
+
+func (it *filteredIterator) Filtered() bool { return true }
+
+// A run whose iterator skipped unchanged entries is marked filtered before
+// it completes (crawl_runs.filtered, read by the MaxAge exemption).
+func TestCrawlRequest_FilteredRunIsMarked(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-filtered-test"), frametests.WithNoopDriver())
+	defer svc.Stop(ctx)
+	go func() { _ = svc.Run(ctx, "") }()
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 2*time.Second)
+
+	src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+	src.ID = "src-1"
+	reg := connectors.NewRegistry()
+	reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator {
+		return &filteredIterator{exhaustibleIterator{pagedIterator{pages: 1}}}
+	}})
+	runs := &recordingRuns{}
+	h := NewCrawlRequestHandler(CrawlRequestDeps{
+		Svc: svc, Sources: &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+		Registry: reg, RunRepo: runs, SliceMaxPages: 50,
+	})
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+		RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+	}))
+	require.NoError(t, err)
+	raw := json.RawMessage(body)
+	require.NoError(t, h.Execute(ctx, &raw))
+	require.Equal(t, 1, runs.completes)
+	require.Equal(t, 1, runs.filtered)
 }

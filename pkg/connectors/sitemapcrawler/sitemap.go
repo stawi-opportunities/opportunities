@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,6 +130,9 @@ type cursor struct {
 	// in its (filtered) URL list, Last the last URL finished there (the
 	// list is re-read each slice and may have shifted).
 	Leaf int `json:"leaf,omitempty"`
+	// Parents is the chain of nested sitemap indexes (outermost first)
+	// expanded to reach LeafURL; a resumed slice re-expands it.
+	Parents []string `json:"parents,omitempty"`
 	// LeafURL is the leaf being read: a later slice finds it by URL in
 	// the re-read index (Leaf is only a fallback hint).
 	LeafURL string `json:"leaf_url,omitempty"`
@@ -194,6 +198,8 @@ type iterator struct {
 	urls   []string // job URLs of the current leaf (nil: not read yet)
 	pos    int      // position in urls
 	last   string   // last URL finished
+	// parentOf maps a leaf expanded from a nested index to that index.
+	parentOf map[string]string
 	// leafCache holds a root urlset already fetched while listing.
 	leafCache map[string][]byte
 
@@ -238,7 +244,7 @@ func (it *iterator) Next(ctx context.Context) bool {
 			return false
 		}
 		it.listed = true
-		it.relocate()
+		it.relocate(ctx)
 	}
 	for it.urls == nil || it.pos >= len(it.urls) {
 		if it.urls != nil { // current leaf finished
@@ -330,16 +336,30 @@ func (it *iterator) end() {
 // relocate finds a resumed run's leaf in the freshly listed index by URL.
 // When the leaf has gone from the index, the pass continues at the saved
 // position but is truncated: what it would have read there is unknown.
-func (it *iterator) relocate() {
+func (it *iterator) relocate(ctx context.Context) {
 	r := it.resume
 	if r == nil || r.LeafURL == "" {
 		return
 	}
-	for i, l := range it.leaves {
-		if l == r.LeafURL {
-			it.leaf, r.Leaf = i, i
-			return
+	// A leaf below nested indexes: re-expand the chain that led to it.
+	for _, parent := range r.Parents {
+		i := slices.Index(it.leaves, parent)
+		if i < 0 {
+			break
 		}
+		raw, err := it.fetchSitemap(ctx, parent)
+		var idx sitemapIndex
+		if err != nil || xml.Unmarshal(raw, &idx) != nil || len(idx.Sitemaps) == 0 {
+			break
+		}
+		it.leaf = i
+		it.expand(idx)
+		// The index itself has no URLs: drop it so it is not read again.
+		it.leaves = slices.Delete(it.leaves, i, i+1)
+	}
+	if i := slices.Index(it.leaves, r.LeafURL); i >= 0 {
+		it.leaf, r.Leaf = i, i
+		return
 	}
 	it.markTruncated(TruncatedSitemapChanged)
 	it.leaf = min(r.Leaf, len(it.leaves))
@@ -361,6 +381,9 @@ func (it *iterator) resumePos(urls []string) int {
 				return i + 1
 			}
 		}
+		// The last URL finished is gone from the leaf: the position may
+		// skip or repeat URLs.
+		it.markTruncated(TruncatedSitemapChanged)
 	}
 	return min(r.Pos, len(urls))
 }
@@ -368,15 +391,18 @@ func (it *iterator) resumePos(urls []string) int {
 // listLeaves reads robots.txt and the root sitemaps to list the leaf
 // sitemaps, in order. Only the roots are fetched here: the children of a
 // root index are taken as leaves (a child that turns out to be an index
-// itself is expanded when it is read, see readLeaf). Only robots.txt and
-// the roots can close the host: a root robots.txt disallows, or terms
-// forbid, ends the crawl; anything below is skipped and truncates the pass.
+// itself is expanded when it is read, see readLeaf). Only robots.txt (when
+// it cannot be read) and the roots can close the host: the crawl ends when
+// every root is disallowed or forbidden; a closed root among others, or
+// anything below a root, is skipped and truncates the pass.
 func (it *iterator) listLeaves(ctx context.Context) error {
 	roots, err := it.findSitemapURLs(ctx)
 	if err != nil {
 		return err
 	}
 	seen := map[string]bool{}
+	var closedErr error
+	closedRoots := 0
 	for _, r := range roots {
 		if seen[r] {
 			continue
@@ -384,8 +410,18 @@ func (it *iterator) listLeaves(ctx context.Context) error {
 		seen[r] = true
 		raw, err := it.fetchSitemap(ctx, r)
 		if err != nil {
-			if blocking(err) {
+			if errors.Is(err, robots.ErrUnreachable) {
 				return fmt.Errorf("sitemapcrawler: %w", err)
+			}
+			if blocking(err) {
+				// One closed root among several is skipped: the host is
+				// closed only when every root is.
+				closedRoots++
+				if closedErr == nil {
+					closedErr = err
+				}
+				it.markTruncated(TruncatedSitemapFetch)
+				continue
 			}
 			it.leafFailed = true
 			it.markTruncated(TruncatedSitemapFetch)
@@ -413,6 +449,9 @@ func (it *iterator) listLeaves(ctx context.Context) error {
 			it.leafCache = map[string][]byte{}
 		}
 		it.leafCache[r] = raw
+	}
+	if closedRoots > 0 && closedRoots == len(seen) {
+		return fmt.Errorf("sitemapcrawler: every root sitemap: %w", closedErr)
 	}
 	return nil
 }
@@ -490,8 +529,24 @@ func (it *iterator) expand(idx sitemapIndex) {
 	if len(it.leaves)+len(kids) >= maxLeaves {
 		it.markTruncated(TruncatedSitemapCap)
 	}
+	if it.parentOf == nil {
+		it.parentOf = map[string]string{}
+	}
+	for _, k := range kids {
+		it.parentOf[k] = it.leaves[it.leaf]
+	}
 	rest := append(kids, it.leaves[it.leaf+1:]...)
 	it.leaves = append(it.leaves[:it.leaf+1], rest...)
+}
+
+// parentChain is the nested index chain (outermost first) that was
+// expanded to reach leaf; empty for a leaf listed by a root.
+func (it *iterator) parentChain(leaf string) []string {
+	var chain []string
+	for p, ok := it.parentOf[leaf]; ok && len(chain) < 8; p, ok = it.parentOf[p] {
+		chain = append([]string{p}, chain...)
+	}
+	return chain
 }
 
 // unchanged reports whether a lastmod is before the run's cutoff. A
@@ -573,7 +628,7 @@ func (it *iterator) Cursor() json.RawMessage {
 		leafURL = it.leaves[it.leaf]
 	}
 	b, err := json.Marshal(cursor{
-		Leaf: it.leaf, LeafURL: leafURL, Pos: it.pos, Last: it.last, Since: it.lastSeenAt,
+		Leaf: it.leaf, LeafURL: leafURL, Parents: it.parentChain(leafURL), Pos: it.pos, Last: it.last, Since: it.lastSeenAt,
 		Trunc: it.trunc, Filtered: it.filtered, Seen: it.seen, Failed: it.leafFailed,
 	})
 	if err != nil {
@@ -614,7 +669,12 @@ func (it *iterator) Completeness() (bool, string) {
 	return true, ""
 }
 
+// Filtered reports whether the run skipped entries unchanged since the
+// last crawl (connectors.IncrementalReporter).
+func (it *iterator) Filtered() bool { return it.filtered }
+
 var (
+	_ connectors.IncrementalReporter    = (*iterator)(nil)
 	_ connectors.ResumableConnector     = (*Connector)(nil)
 	_ connectors.CheckpointableIterator = (*iterator)(nil)
 	_ connectors.ExhaustibleIterator    = (*iterator)(nil)

@@ -18,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 func TestParseBoard(t *testing.T) {
@@ -264,4 +265,26 @@ func TestCrawlStopsAtTheOffsetCap(t *testing.T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	assert.Empty(t, f.posts)
+}
+
+// A later page closed to the crawler ends the pass there (truncated), and
+// the board is not closed: no error.
+func TestLaterClosedPageTruncatesThePass(t *testing.T) {
+	f := newFake(t, 45)
+	c := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0"))
+	it := c.Crawl(context.Background(), absa).(*iter)
+	require.True(t, it.Next(context.Background()))
+	// Simulate the gate refusing the next list page.
+	it.client = httpx.NewClientFromDoer(denyAll{}, "opportunities-bot/2.0")
+	assert.False(t, it.Next(context.Background()))
+	require.NoError(t, it.Err())
+	complete, reason := it.Completeness()
+	assert.False(t, complete)
+	assert.Equal(t, "page_closed", reason)
+}
+
+type denyAll struct{}
+
+func (denyAll) Do(req *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("%s: %w", req.URL, robots.ErrDisallowed)
 }

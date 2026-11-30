@@ -34,22 +34,22 @@ func (f *fakeFrontier) Enqueue(context.Context, []frontier.URL) ([]frontier.Enqu
 	return nil, nil
 }
 func (f *fakeFrontier) Dequeue(context.Context, int, string) ([]frontier.URL, error) { return nil, nil }
-func (f *fakeFrontier) Complete(_ context.Context, id string) error {
+func (f *fakeFrontier) Complete(_ context.Context, id, _ string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.completed = append(f.completed, id)
 	return nil
 }
-func (f *fakeFrontier) Defer(_ context.Context, id string, until time.Time, _ string) error {
+func (f *fakeFrontier) Defer(_ context.Context, id, _ string, until time.Time, _ string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.deferred == nil {
 		f.deferred = map[string]time.Time{}
 	}
 	f.deferred[id] = until
-	return nil
+	return false, nil
 }
-func (f *fakeFrontier) Fail(_ context.Context, id string, _ error, _ int) error {
+func (f *fakeFrontier) Fail(_ context.Context, id, _ string, _ error, _ int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.failed = append(f.failed, id)

@@ -52,3 +52,50 @@ func TestSaveVerificationReport_KeepsStopsAndSkipsTermsForbiddenBoards(t *testin
 	require.NoError(t, err)
 	require.Nil(t, row.LastVerifiedAt, "a terms-forbidden board is not touched at all")
 }
+
+// A status change by an operator (pause, resume, stop, start) clears the
+// waiting state, so a stale wait never counts toward parking; the
+// crawler's own active/degraded moves keep it.
+func TestStatusTransitionsClearTheWait(t *testing.T) {
+	g, _, ctx := setupCandidateDB(t)
+	repo := repository.NewSourceRepository(func(context.Context, bool) *gorm.DB { return g })
+	s := &domain.Source{Type: domain.SourceGenericHTML, BaseURL: "https://wait.example.com", Status: domain.SourceActive, Kinds: pq.StringArray{"job"}}
+	_, err := repo.InsertIfAbsent(ctx, s)
+	require.NoError(t, err)
+	row, err := repo.GetByTypeAndURL(ctx, domain.SourceGenericHTML, "https://wait.example.com")
+	require.NoError(t, err)
+	since := time.Now().Add(-20 * 24 * time.Hour)
+	wait := func() { require.NoError(t, repo.SetWaiting(ctx, row.ID, &since, "robots_disallowed")) }
+	waiting := func() bool {
+		got, err := repo.GetByID(ctx, row.ID)
+		require.NoError(t, err)
+		return got.WaitingSince != nil || got.WaitingState != ""
+	}
+
+	wait()
+	moved, err := repo.TransitionStatus(ctx, row.ID, []domain.SourceStatus{domain.SourceActive}, domain.SourceDegraded)
+	require.NoError(t, err)
+	require.True(t, moved)
+	require.True(t, waiting(), "the crawler's degrade keeps the wait")
+
+	steps := []struct {
+		name   string
+		change func() error
+	}{
+		{"pause", func() error { return repo.PauseSource(ctx, row.ID) }},
+		{"resume", func() error {
+			_, err := repo.TransitionStatus(ctx, row.ID, []domain.SourceStatus{domain.SourcePaused}, domain.SourceActive)
+			return err
+		}},
+		{"stop", func() error { return repo.StopSource(ctx, row.ID, "op", time.Now()) }},
+		{"start", func() error { return repo.StartSource(ctx, row.ID) }},
+		{"set", func() error { return repo.SetStatus(ctx, row.ID, domain.SourcePaused) }},
+		{"enable", func() error { return repo.EnableSource(ctx, row.ID) }},
+	}
+	for _, st := range steps {
+		name, change := st.name, st.change
+		wait()
+		require.NoError(t, change(), name)
+		require.False(t, waiting(), "%s must clear the wait", name)
+	}
+}

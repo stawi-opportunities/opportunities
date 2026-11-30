@@ -55,42 +55,57 @@ The crawler takes no shortcuts round a site's signals:
 Every crawl that is not a success (a wait or a failure) adds to the
 source's `unproductive_runs`; a success resets it. The waiting state
 (`waiting_state`, `waiting_since`) always describes the latest crawl: any
-other outcome (failure, tuning, success) ends it, and entering a state from
-any other starts its clock afresh. After 28 unproductive runs (about a week
-at the 6h recheck) a waiting source is demoted to `degraded` so it shows in
-health reporting.
+other outcome (failure, tuning, success) ends it, any operator status
+change (pause, resume, stop, start) clears it, and entering a waiting state
+from any other starts its clock afresh. A waiting source is rechecked no
+sooner than 6h later, and Trustage schedules every source at least every
+12h; after 28 unproductive runs (one to two weeks at those cadences) it is
+demoted to `degraded` so it shows in health reporting. The demotion is
+logged at Info and no alert rule fires on it (ReliefWeb, waiting on its
+appname and robots.txt, sits in this state without paging anyone).
 
 `authorization_pending` is only a 401, or a 403 whose body names the
-credential (ReliefWeb's "You are not using an approved appname", an invalid
-API key); any other 403 (a WAF or block page) is an ordinary failure.
+credential (an appname, an API key or token: ReliefWeb's "You are not
+using an approved appname"); any other 403 (a WAF or block page, a bare
+"unauthorized") is an ordinary failure.
 
 `last_seen_at` (the sitemap lastmod cutoff) only moves after a finished,
 untruncated pass that saw listings (`pass_ended` on the page-completed
 event), never mid-run, after a failure or after an empty pass.
 
-**Takedown of closed sources.** An active or degraded source that robots.txt
-or its terms have closed (`robots_disallowed`, `terms_forbidden`) for
-`RETENTION_EXPIRE_CLOSED_GRACE` (default 14 days) has the listings last
-seen before its wait began taken down by the worker's expiry sweep, up to
-`RETENTION_EXPIRE_MAX_ROWS` of the oldest per sweep (no fraction breaker:
-the whole board is expected to go). Paused and disabled sources are never
-affected: the four terms-forbidden boards (Jobberman, BrighterMonday) are
-paused so their listings stay until their deadlines, per the owner.
+**Closed sources are parked, never taken down automatically.** An active or
+degraded source in `robots_disallowed` or `terms_forbidden` for longer than
+`RETENTION_EXPIRE_CLOSED_GRACE` (default 14 days), whose latest crawl run in
+the last 48h ended in that same state, is parked by the worker's expiry
+sweep: a row in `closed_source_parks` records the waiting state and how many
+listings a takedown would hide. Nothing is hidden. An operator reviews it
+and releases it (`jobqueue.Store.ReleaseClosedSource`, to be wired into the
+admin Operations page next to the parked-expiry release), which takes down
+the listings last seen before the wait began. A stale wait (no recent closed
+run, e.g. after a pause or an outage) neither parks nor ages out a source.
+Paused and disabled sources are never considered.
 
-Within a sitemap, only robots.txt and the root sitemaps can close a host: a
-leaf or sub-sitemap that robots.txt or terms close is skipped and the pass
-is truncated. The sitemap connector names the leaf it is reading by URL, so
-a pass resumes in the right leaf when the index changes (and is truncated
-when that leaf has gone).
+**Sitemaps.** robots.txt that cannot be read closes the host; otherwise a
+host is closed only when every root sitemap is disallowed or forbidden. A
+closed root among others, a closed leaf or sub-sitemap, or a closed later
+page of an API, HTML or Workday listing is skipped and truncates the pass.
+The sitemap connector reads one leaf per page and names it by URL in its
+cursor, with the chain of nested indexes that led to it, so a resumed slice
+re-expands nested indexes and finds its leaf even when the index changed (a
+vanished leaf, or a last URL no longer listed, truncates the pass). A pass
+that skipped entries by lastmod is recorded on its crawl run
+(`crawl_runs.filtered`), whatever its truncation.
 
-**Frontier.** A URL whose source is paused or stopped, or that robots.txt or
-terms close, is deferred (back to pending later, no attempt spent), never
-dropped.
+**Frontier.** A URL whose source is paused or stopped, that robots.txt or
+terms close, or whose host's robots.txt cannot be read, is deferred (back
+to pending later, no attempt spent). Complete, Fail and Defer act only
+under the worker's own claim. A URL deferred more than 28 times in a row is
+dropped and counted as a silent loss (`frontier_deferred_too_often`).
 
-**MaxAge and incremental sources.** A source whose latest completed pass was
-incremental (sitemap lastmod cutoff) is exempt from the 30-day MaxAge rule:
-its unchanged listings are not re-read, so their `last_seen_at` does not
-move although they are still listed.
+**MaxAge and incremental sources.** A source with any crawl run in the
+MaxAge window that skipped entries by lastmod (`crawl_runs.filtered`) is
+exempt from the 30-day MaxAge rule: its unchanged listings are not re-read,
+so their `last_seen_at` does not move although they are still listed.
 
 **robots.txt groups** match the crawler's product token
 (`opportunities-bot`), not any substring of the User-Agent.

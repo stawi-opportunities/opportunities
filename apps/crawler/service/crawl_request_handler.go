@@ -58,6 +58,9 @@ type CrawlRunStore interface {
 	Progress(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration) error
 	Yield(ctx context.Context, id, owner string, failed bool, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration, dFound, dEmitted, dRejected int) error
 	Complete(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, dFound, dEmitted, dRejected int, truncated string) error
+	// MarkFiltered records that the run skipped entries unchanged since the
+	// last crawl (crawl_runs.filtered).
+	MarkFiltered(ctx context.Context, id, owner string) error
 	Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error
 }
 
@@ -755,6 +758,11 @@ pages:
 				// a connector that cannot tell).
 				log.WithField("run_id", run.ID).WithField("truncated", reason).
 					Info("crawl.request: run completed without a full pass of the board")
+			}
+			if connectors.Filtered(iter) {
+				if e := h.deps.RunRepo.MarkFiltered(ctx, run.ID, owner); e != nil {
+					log.WithError(e).Warn("crawl.request: run MarkFiltered failed")
+				}
 			}
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected, truncated); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")

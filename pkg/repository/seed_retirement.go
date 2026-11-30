@@ -64,7 +64,7 @@ func (r *SeedRetirementRepository) ApplyOnce(ctx context.Context, id string, t d
 		}
 		upd := tx.Model(&domain.Source{}).
 			Where("id = ? AND status IN ?", src.ID, []domain.SourceStatus{domain.SourceActive, domain.SourceDegraded, domain.SourcePending}).
-			Updates(map[string]any{"status": domain.SourcePaused, "last_stopped_at": at, "last_stopped_by": "seed-retire:" + id})
+			Updates(withWaitCleared(map[string]any{"status": domain.SourcePaused, "last_stopped_at": at, "last_stopped_by": "seed-retire:" + id}))
 		if upd.Error != nil {
 			return upd.Error
 		}

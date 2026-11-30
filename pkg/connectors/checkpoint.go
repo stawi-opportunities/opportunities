@@ -85,3 +85,16 @@ func Completeness(it CrawlIterator) (bool, string) {
 	}
 	return c.Completeness()
 }
+
+// IncrementalReporter is the optional extension a CrawlIterator implements
+// to report that the run skipped entries unchanged since the last crawl
+// (a sitemap lastmod cutoff), independently of any truncation.
+type IncrementalReporter interface {
+	Filtered() bool
+}
+
+// Filtered reports whether it skipped unchanged entries.
+func Filtered(it CrawlIterator) bool {
+	r, ok := it.(IncrementalReporter)
+	return ok && r.Filtered()
+}

@@ -47,6 +47,12 @@ const (
 	TruncatedNextURL       = "next_url_invalid"
 	TruncatedUnpaginated   = "unpaginated_listing"
 	TruncatedSitemapFetch  = "sitemap_fetch_failed"
+	// TruncatedPageClosed: a page after the first is closed to the crawler
+	// by robots.txt or the site's terms; the pass stops there.
+	TruncatedPageClosed = "page_closed"
+	// TruncatedSitemapChanged: a resumed sitemap pass could not find the
+	// last URL it finished and fell back to a position.
+	TruncatedSitemapChanged = "sitemap_changed"
 	// TruncatedAmbiguousEnd: the crawl stopped on an empty page past the
 	// first, or on a repeat of the previous page; a block or challenge page
 	// looks the same, so the pass is not vouched for as complete.
@@ -70,7 +76,7 @@ var ErrAuthorizationPending = errors.New("recipe: api authorisation pending")
 // "You are not using an approved appname".
 var authorizationMarkers = []string{
 	"approved appname", "appname", "api key", "api_key", "apikey", "access key",
-	"invalid key", "invalid token", "not authorized", "not authorised", "unauthorized",
+	"invalid key", "invalid token", "access token",
 }
 
 // authorizationPending reports whether an api response refuses the
@@ -504,6 +510,11 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 	if st.url != "" {
 		if idx := indexOf(e.sitemapURLs, st.url); idx >= 0 {
 			start = idx + 1
+		} else {
+			// The last URL finished is gone from the sitemap: the saved
+			// position may now skip or repeat URLs, so the pass cannot
+			// vouch for the whole board.
+			e.markTruncated(TruncatedSitemapChanged)
 		}
 	}
 	at := func(pos int) PageState {
@@ -589,18 +600,25 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	// sitemap (.xml/.xml.gz, or contains "sitemap") is fetched and its
 	// <loc>s collected; everything else is a candidate job URL.
 	var firstErr error
-	// failed records a sitemap fetch failure. Only robots.txt (unreachable)
-	// or a root sitemap can close the host: a root the host's robots.txt or
-	// terms close, or an unreadable robots.txt anywhere, ends the crawl with
-	// that cause; a sub-sitemap robots.txt or terms close is skipped and
-	// only truncates the pass.
+	// failed records a sitemap fetch failure. An unreadable robots.txt ends
+	// the crawl; the host is closed only when every root sitemap is
+	// disallowed or forbidden; a closed root among others, or a closed
+	// sub-sitemap, is skipped and only truncates the pass.
+	closedRoots := 0
+	var closedErr error
 	failed := func(err error, root bool) error {
 		e.markTruncated(TruncatedSitemapFetch)
 		if firstErr == nil {
 			firstErr = err
 		}
-		if errors.Is(err, robots.ErrUnreachable) || (root && hostClosed(err)) {
+		if errors.Is(err, robots.ErrUnreachable) {
 			return err
+		}
+		if root && hostClosed(err) {
+			closedRoots++
+			if closedErr == nil {
+				closedErr = err
+			}
 		}
 		return nil
 	}
@@ -627,6 +645,10 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 			add(loc)
 		}
 	}
+	// The host is closed only when every root is.
+	if closedRoots > 0 && closedRoots == len(roots) {
+		return nil, fmt.Errorf("sitemap: every root sitemap: %w", closedErr)
+	}
 	if len(out) == 0 {
 		if firstErr != nil {
 			return nil, fmt.Errorf("sitemap: no job URLs matching %q under %v: %w", pat, roots, firstErr)
@@ -634,6 +656,12 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 		return nil, fmt.Errorf("sitemap: no job URLs matching %q under %v", pat, roots)
 	}
 	return out, nil
+}
+
+// pageClosed reports whether err is one page closed to the crawler by
+// robots.txt or the site's terms (not an unreadable robots.txt).
+func pageClosed(err error) bool {
+	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden)
 }
 
 // hostClosed reports whether err closes the whole host to the crawler:
@@ -810,6 +838,12 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		return nil, nil, 0, PageState{}, true, err
 	}
 	items, raw, status, root, err := e.apiPage(ctx, src, pageURL, "")
+	if err != nil && pg > first && pageClosed(err) {
+		// A later page robots.txt or terms close ends the pass there: the
+		// pass is truncated, the source is not closed.
+		e.markTruncated(TruncatedPageClosed)
+		return nil, raw, status, PageState{}, true, nil
+	}
 	if err != nil {
 		// A 429 that survived the HTTP client's retries: end the slice with
 		// an error so the run is retried later from this page. Ending
@@ -879,6 +913,10 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 	}
 	res, err := e.htmlPage(ctx, src, listURL, st.fp, st.detail, st.detailFP)
 	items, raw, status, listPC, fp := res.items, res.raw, res.status, res.listPC, res.fp
+	if err != nil && pg > 1 && pageClosed(err) {
+		e.markTruncated(TruncatedPageClosed)
+		return nil, raw, status, PageState{}, true, nil
+	}
 	if err != nil {
 		if errors.Is(err, ErrRateLimited) {
 			return nil, raw, status, PageState{}, false, err

@@ -144,8 +144,10 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 	// Any crawl that is not a success counts toward escalation; a success
 	// resets the count (RecordSuccess).
 	if p.ErrorCode != "" {
+		// The waiting bookkeeping drives escalation and parking: a failed
+		// write is retried (the event is not acknowledged), not dropped.
 		if err := h.repo.BumpUnproductive(ctx, src.ID); err != nil {
-			log.WithError(err).Warn("page-completed: BumpUnproductive failed")
+			return fmt.Errorf("page-completed: bump unproductive runs: %w", err)
 		}
 	}
 	// The waiting state always describes the latest crawl: any other
@@ -154,7 +156,7 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 	// closed and then failing for another reason is not "closed" any more.
 	if !isWaitingCode(p.ErrorCode) && (src.WaitingState != "" || src.WaitingSince != nil) {
 		if err := h.repo.SetWaiting(ctx, src.ID, nil, ""); err != nil {
-			log.WithError(err).Warn("page-completed: clear waiting state failed")
+			return fmt.Errorf("page-completed: clear waiting state: %w", err)
 		}
 	}
 
@@ -173,7 +175,7 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 		// starts afresh).
 		if src.WaitingSince == nil || src.WaitingState != p.ErrorCode {
 			if err := h.repo.SetWaiting(ctx, src.ID, &now, p.ErrorCode); err != nil {
-				log.WithError(err).Warn("page-completed: SetWaiting failed")
+				return fmt.Errorf("page-completed: record waiting state: %w", err)
 			}
 		}
 		if src.UnproductiveRuns+1 >= WaitEscalateRuns && src.Status == domain.SourceActive {
@@ -184,7 +186,7 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 			} else if moved {
 				telemetry.RecordSourceHealthEvent("waiting_escalated")
 				log.WithField("state", p.ErrorCode).WithField("unproductive_runs", src.UnproductiveRuns+1).
-					Warn("page-completed: source waiting for about a week; demoted to degraded")
+					Info("page-completed: source waiting for a long time; demoted to degraded")
 			}
 		}
 		if err := h.repo.ScheduleNextCrawl(ctx, src.ID, now.Add(SourceWaitRecheck), src.HealthScore); err != nil {

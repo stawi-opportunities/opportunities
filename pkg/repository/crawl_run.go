@@ -250,6 +250,13 @@ func (r *CrawlRunRepository) Complete(
 	return fenced("complete", r.activeOwnedBy(ctx, id, owner).Updates(updates))
 }
 
+// MarkFiltered records that the run skipped entries unchanged since the
+// last crawl (domain.CrawlRun.Filtered). Returns ErrRunLeaseLost when owner
+// no longer holds the run.
+func (r *CrawlRunRepository) MarkFiltered(ctx context.Context, id, owner string) error {
+	return fenced("mark filtered", r.activeOwnedBy(ctx, id, owner).Updates(map[string]any{"filtered": true}))
+}
+
 // Fail marks a run terminally failed and releases the lease (leaving the source
 // free to start a fresh pass on its next scheduled tick). Returns
 // ErrRunLeaseLost when owner no longer holds the run.

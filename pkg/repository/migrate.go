@@ -47,6 +47,7 @@ func Models() []any {
 		&jobqueue.QueueRecord{},
 		&jobqueue.IngestEventRecord{},
 		&jobqueue.CatalogCommandRecord{},
+		&jobqueue.ClosedSourceParkRecord{},
 	}
 	return append(models, frontier.Schema()...)
 }

@@ -82,6 +82,9 @@ type row struct {
 	CompletedAt      *time.Time `gorm:"column:completed_at"`
 	NextAttemptAt    *time.Time `gorm:"column:next_attempt_at"`
 	Metadata         []byte     `gorm:"column:metadata;type:jsonb;not null;default:'{}'"`
+	// Deferrals counts Defer calls since the URL was last fetched; past
+	// MaxDeferrals the URL is dropped (state failed).
+	Deferrals int `gorm:"column:deferrals;not null;default:0"`
 }
 
 // TableName binds row → url_frontier so GORM doesn't pluralise.
@@ -494,14 +497,14 @@ func (f *PostgresFrontier) UnparkSource(ctx context.Context, sourceID string) (i
 // Complete marks the URL done + bumps the per-host success
 // counter + frees the concurrency slot. Best-effort host_state
 // update — a missing host_state row should not fail Complete.
-func (f *PostgresFrontier) Complete(ctx context.Context, urlID string) error {
+func (f *PostgresFrontier) Complete(ctx context.Context, urlID, claimedBy string) error {
 	if urlID == "" {
 		return errors.New("frontier complete: empty url_id")
 	}
 	return f.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		var r row
-		if err := tx.Where("url_id = ?", urlID).First(&r).Error; err != nil {
-			return fmt.Errorf("frontier complete load: %w", err)
+		r, err := loadClaimed(tx, urlID, claimedBy)
+		if err != nil {
+			return fmt.Errorf("frontier complete: %w", err)
 		}
 		now := time.Now().UTC()
 		if err := tx.Model(&row{}).
@@ -510,6 +513,7 @@ func (f *PostgresFrontier) Complete(ctx context.Context, urlID string) error {
 				"state":        string(StateDone),
 				"completed_at": now,
 				"last_error":   "",
+				"deferrals":    0,
 			}).Error; err != nil {
 			return fmt.Errorf("frontier complete flip: %w", err)
 		}
@@ -530,7 +534,7 @@ func (f *PostgresFrontier) Complete(ctx context.Context, urlID string) error {
 // returns to state='pending' with next_attempt_at = now() + backoff
 // (exponential, capped at MaxBackoff). At attempts == maxAttempts
 // the row transitions to state='failed' permanently.
-func (f *PostgresFrontier) Fail(ctx context.Context, urlID string, runErr error, maxAttempts int) error {
+func (f *PostgresFrontier) Fail(ctx context.Context, urlID, claimedBy string, runErr error, maxAttempts int) error {
 	if urlID == "" {
 		return errors.New("frontier fail: empty url_id")
 	}
@@ -543,9 +547,9 @@ func (f *PostgresFrontier) Fail(ctx context.Context, urlID string, runErr error,
 	}
 
 	return f.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		var r row
-		if err := tx.Where("url_id = ?", urlID).First(&r).Error; err != nil {
-			return fmt.Errorf("frontier fail load: %w", err)
+		r, err := loadClaimed(tx, urlID, claimedBy)
+		if err != nil {
+			return fmt.Errorf("frontier fail: %w", err)
 		}
 
 		updates := map[string]any{
@@ -584,25 +588,50 @@ func (f *PostgresFrontier) Fail(ctx context.Context, urlID string, runErr error,
 	})
 }
 
+// loadClaimed locks the URL's row and checks this worker still holds the
+// claim, so a second Complete/Fail/Defer (or one by a worker whose claim
+// was reaped) cannot release the host's in-flight slot twice.
+func loadClaimed(tx *gorm.DB, urlID, claimedBy string) (row, error) {
+	var r row
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("url_id = ?", urlID).First(&r).Error; err != nil {
+		return r, fmt.Errorf("load url %s: %w", urlID, err)
+	}
+	if r.State != string(StateInFlight) || r.ClaimedBy != claimedBy {
+		return r, fmt.Errorf("url %s (state %s, claimed by %q): %w", urlID, r.State, r.ClaimedBy, ErrNotClaimed)
+	}
+	return r, nil
+}
+
 // Defer implements Frontier.Defer: back to pending at until, the claim's
 // attempt given back, and the host's in-flight slot released.
-func (f *PostgresFrontier) Defer(ctx context.Context, urlID string, until time.Time, reason string) error {
+func (f *PostgresFrontier) Defer(ctx context.Context, urlID, claimedBy string, until time.Time, reason string) (bool, error) {
 	if urlID == "" {
-		return errors.New("frontier defer: empty url_id")
+		return false, errors.New("frontier defer: empty url_id")
 	}
-	return f.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		var r row
-		if err := tx.Where("url_id = ?", urlID).First(&r).Error; err != nil {
-			return fmt.Errorf("frontier defer load: %w", err)
+	dropped := false
+	err := f.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		r, err := loadClaimed(tx, urlID, claimedBy)
+		if err != nil {
+			return fmt.Errorf("frontier defer: %w", err)
 		}
-		if err := tx.Model(&row{}).Where("url_id = ?", urlID).Updates(map[string]any{
+		updates := map[string]any{
 			"state":           string(StatePending),
 			"next_attempt_at": until.UTC(),
 			"attempts":        gorm.Expr("GREATEST(attempts - 1, 0)"),
+			"deferrals":       gorm.Expr("deferrals + 1"),
 			"last_error":      reason,
-			"claimed_by":      nil,
+			"claimed_by":      "",
 			"claimed_at":      nil,
-		}).Error; err != nil {
+		}
+		if r.Deferrals+1 > MaxDeferrals {
+			// Deferred for too long: drop it (the source or the URL is
+			// closed for good, or paused indefinitely); a later crawl of
+			// the source re-enqueues it if it is still listed.
+			updates["state"] = string(StateFailed)
+			updates["last_error"] = "deferred too often: " + reason
+			dropped = true
+		}
+		if err := tx.Model(&row{}).Where("url_id = ?", urlID).Updates(updates).Error; err != nil {
 			return fmt.Errorf("frontier defer flip: %w", err)
 		}
 		if r.Host != "" {
@@ -613,4 +642,10 @@ func (f *PostgresFrontier) Defer(ctx context.Context, urlID string, until time.T
 		}
 		return nil
 	})
+	return dropped, err
 }
+
+// MaxDeferrals is how many times in a row a URL may be deferred (at the
+// frontier-worker's 6h to 24h intervals, a week or more) before it is
+// dropped.
+const MaxDeferrals = 28

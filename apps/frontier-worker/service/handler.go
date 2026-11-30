@@ -31,6 +31,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // Deps bundles the collaborators the frontier-worker needs.
@@ -177,6 +178,20 @@ func (h *Handler) drain(ctx context.Context) error {
 // emits VariantIngestedV1, and Completes the frontier row. On any
 // transport / status error the worker calls Fail with the configured
 // retry budget so the URL backs off and retries.
+// deferURL defers u; a URL deferred too often is dropped (counted as a
+// silent loss so it shows on the crawl dashboards).
+func (h *Handler) deferURL(ctx context.Context, u frontier.URL, after time.Duration, reason string) {
+	dropped, err := h.deps.Frontier.Defer(ctx, u.URLID, h.workerID, time.Now().Add(after), reason)
+	switch {
+	case err != nil:
+		util.Log(ctx).WithError(err).WithField("url_id", u.URLID).Warn("frontier-worker: defer failed")
+	case dropped:
+		telemetry.RecordCrawlSilentLoss("frontier_deferred_too_often")
+		util.Log(ctx).WithField("url_id", u.URLID).WithField("reason", reason).
+			Warn("frontier-worker: URL deferred too often; dropped")
+	}
+}
+
 const (
 	// deferNotCrawling is how long a URL of a paused or stopped source
 	// waits before it is looked at again.
@@ -206,7 +221,7 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	src, err := h.deps.Sources.GetByID(ctx, u.SourceID)
 	if err != nil {
 		log.WithError(err).Warn("frontier-worker: source lookup failed")
-		_ = h.deps.Frontier.Fail(ctx, u.URLID, err, h.deps.MaxAttempts)
+		_ = h.deps.Frontier.Fail(ctx, u.URLID, h.workerID, err, h.deps.MaxAttempts)
 		return
 	}
 	if src == nil {
@@ -217,7 +232,7 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 		// to catch up before the row lands in 'failed'.
 		notFoundErr := fmt.Errorf("source %s not found (possible replica lag)", u.SourceID)
 		log.Warn("frontier-worker: source not found; retrying")
-		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, notFoundErr, h.deps.MaxAttempts); failErr != nil {
+		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, h.workerID, notFoundErr, h.deps.MaxAttempts); failErr != nil {
 			log.WithError(failErr).Warn("frontier-worker: Fail failed")
 		}
 		return
@@ -227,25 +242,23 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 		// Deferred, not dropped: a pause is temporary and the URL is still
 		// wanted when the source resumes.
 		log.WithField("status", src.Status).Debug("frontier-worker: source not crawling; URL deferred without fetching")
-		if err := h.deps.Frontier.Defer(ctx, u.URLID, time.Now().Add(deferNotCrawling), "source "+string(src.Status)); err != nil {
-			log.WithError(err).Warn("frontier-worker: defer failed")
-		}
+		h.deferURL(ctx, u, deferNotCrawling, "source "+string(src.Status))
 		return
 	}
 
 	body, status, err := h.deps.Fetcher.Get(ctx, u.CanonicalURL, nil)
-	if errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden) {
-		// The site closes this URL to the crawler for now: deferred (no
-		// attempt spent), so a robots.txt change does not lose it.
-		log.WithError(err).Info("frontier-worker: URL closed by robots.txt or terms; deferred")
-		if derr := h.deps.Frontier.Defer(ctx, u.URLID, time.Now().Add(deferClosed), err.Error()); derr != nil {
-			log.WithError(derr).Warn("frontier-worker: defer failed")
-		}
+	if errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden) ||
+		errors.Is(err, robots.ErrUnreachable) {
+		// Closed to the crawler for now (robots.txt, terms), or robots.txt
+		// cannot be read: deferred, no attempt spent, so neither a robots
+		// change nor a robots outage loses the URL.
+		log.WithError(err).Info("frontier-worker: URL closed or robots.txt unreachable; deferred")
+		h.deferURL(ctx, u, deferClosed, err.Error())
 		return
 	}
 	if err != nil {
 		log.WithError(err).Warn("frontier-worker: fetch failed")
-		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, err, h.deps.MaxAttempts); failErr != nil {
+		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, h.workerID, err, h.deps.MaxAttempts); failErr != nil {
 			log.WithError(failErr).Warn("frontier-worker: Fail failed")
 		}
 		return
@@ -253,7 +266,7 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	if status < 200 || status >= 300 {
 		statusErr := fmt.Errorf("HTTP %d", status)
 		log.WithField("status", status).Warn("frontier-worker: non-2xx")
-		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, statusErr, h.deps.MaxAttempts); failErr != nil {
+		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, h.workerID, statusErr, h.deps.MaxAttempts); failErr != nil {
 			log.WithError(failErr).Warn("frontier-worker: Fail failed")
 		}
 		return
@@ -280,7 +293,7 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	if len(items) == 0 {
 		// No structured job data — complete URL without inventing a stub.
 		log.Debug("frontier-worker: no structured JobPosting; completing without emit")
-		if err := h.deps.Frontier.Complete(ctx, u.URLID); err != nil {
+		if err := h.deps.Frontier.Complete(ctx, u.URLID, h.workerID); err != nil {
 			log.WithError(err).Warn("frontier-worker: complete failed")
 		}
 		return
@@ -353,13 +366,13 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	// pipeline. Fail (retryable) instead of Complete so we don't
 	// silently lose the URL — only Complete when every emit succeeded.
 	if emitErr != nil {
-		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, emitErr, h.deps.MaxAttempts); failErr != nil {
+		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, h.workerID, emitErr, h.deps.MaxAttempts); failErr != nil {
 			log.WithError(failErr).Warn("frontier-worker: Fail failed")
 		}
 		return
 	}
 
-	if err := h.deps.Frontier.Complete(ctx, u.URLID); err != nil {
+	if err := h.deps.Frontier.Complete(ctx, u.URLID, h.workerID); err != nil {
 		log.WithError(err).Warn("frontier-worker: complete failed")
 	}
 }

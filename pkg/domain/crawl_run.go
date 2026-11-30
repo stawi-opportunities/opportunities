@@ -72,7 +72,12 @@ type CrawlRun struct {
 	// cap, unpaginated listing, skipped detail fetch, ...); empty when it
 	// did. The retention expiry sweep counts only untruncated runs as proof
 	// that a listing missing from them is gone.
-	Truncated    string `gorm:"column:truncated;type:text;not null;default:''" json:"truncated,omitempty"`
+	Truncated string `gorm:"column:truncated;type:text;not null;default:''" json:"truncated,omitempty"`
+	// Filtered: the run skipped entries unchanged since the last crawl
+	// (sitemap lastmod cutoff), whatever its truncation reason. Such a run
+	// did not re-observe unchanged listings, so the expiry sweep's MaxAge
+	// rule does not apply to the source.
+	Filtered     bool   `gorm:"column:filtered;not null;default:false" json:"filtered,omitempty"`
 	ErrorCode    string `gorm:"column:error_code;type:text" json:"error_code,omitempty"`
 	ErrorMessage string `gorm:"column:error_message;type:text" json:"error_message,omitempty"`
 }

@@ -77,8 +77,10 @@ type Config struct {
 	RetentionExpireMaxRows     int           `env:"RETENTION_EXPIRE_MAX_ROWS" envDefault:"500"`
 	RetentionExpireMinRows     int           `env:"RETENTION_EXPIRE_MIN_ROWS" envDefault:"5"`
 	// RetentionExpireClosedGrace: a source robots.txt or its terms closed
-	// to the crawler (and still active) keeps its listings this long after
-	// its wait began; then they are taken down (0 disables the rule).
+	// to the crawler (and still active), whose latest crawl in the last 48h
+	// was that closed outcome, is parked for an operator after this long
+	// (closed_source_parks); nothing is taken down automatically (0
+	// disables the rule).
 	RetentionExpireClosedGrace time.Duration `env:"RETENTION_EXPIRE_CLOSED_GRACE" envDefault:"336h"`
 	// RetentionExpireMaxTotal caps the listings hidden by one sweep across
 	// all sources; the sweep stops and logs an error when it is hit.

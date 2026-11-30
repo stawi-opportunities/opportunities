@@ -219,3 +219,76 @@ func TestSitemapMode_DisallowedSubSitemapIsSkipped(t *testing.T) {
 		t.Fatalf("truncation = %q", ex.Truncation())
 	}
 }
+
+// Two roots, one closed by robots.txt: the open root is read and the pass
+// truncated; with every root closed the host is closed.
+func TestSitemapMode_OneClosedRootAmongSeveral(t *testing.T) {
+	b := "https://board.example"
+	jobPage := `<html><head><script type="application/ld+json">{"@type":"JobPosting","title":"Role","description":"A long enough description for this role to pass.","hiringOrganization":{"name":"Acme"}}</script></head></html>`
+	rec := &Recipe{
+		Acquisition: "structured_data", Kind: KindRule{Mode: "fixed", Fixed: "job"},
+		List: ListRule{Mode: "sitemap", LinkPattern: "/job/"},
+		Detail: DetailRule{
+			Title:         FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.title"},
+			Description:   FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.description"},
+			IssuingEntity: FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.hiringOrganization.name"},
+			ApplyURL:      FieldExtractor{From: []string{"page_url"}},
+		},
+	}
+	robotsTxt := "User-agent: *\nDisallow: /private/\nSitemap: " + b + "/jobs.xml\nSitemap: " + b + "/private/sitemap.xml\n"
+	f := routeFetcher{
+		errs: map[string]error{"/private/sitemap.xml": fmt.Errorf("get: %w", robots.ErrDisallowed)},
+		bodies: map[string]string{
+			"/robots.txt": robotsTxt,
+			"/jobs.xml":   `<urlset><url><loc>` + b + `/job/open-1</loc></url></urlset>`,
+			"/job/open-1": jobPage,
+		},
+	}
+	ex := NewExecutor(rec, f)
+	items, _, _, _, _, err := ex.Page(context.Background(), domain.Source{BaseURL: b}, PageState{})
+	if err != nil || len(items) != 1 || ex.Truncation() != TruncatedSitemapFetch {
+		t.Fatalf("items=%d err=%v truncation=%q", len(items), err, ex.Truncation())
+	}
+
+	f.errs["/jobs.xml"] = fmt.Errorf("get: %w", robots.ErrDisallowed)
+	_, _, _, _, _, err = NewExecutor(rec, f).Page(context.Background(), domain.Source{BaseURL: b}, PageState{})
+	if !errors.Is(err, robots.ErrDisallowed) {
+		t.Fatalf("every root closed: err = %v", err)
+	}
+}
+
+// A resume whose anchor URL is gone falls back to the position and marks
+// the pass truncated.
+func TestSitemapMode_ResumeFallbackIsTruncated(t *testing.T) {
+	b := "https://board.example"
+	jobPage := `<html><head><script type="application/ld+json">{"@type":"JobPosting","title":"Role","description":"A long enough description for this role to pass.","hiringOrganization":{"name":"Acme"}}</script></head></html>`
+	f := routeFetcher{bodies: map[string]string{
+		"/sitemap.xml": `<urlset><url><loc>` + b + `/job/1</loc></url><url><loc>` + b + `/job/2</loc></url></urlset>`,
+		"/job/1":       jobPage, "/job/2": jobPage,
+	}}
+	rec := &Recipe{
+		Acquisition: "structured_data", Kind: KindRule{Mode: "fixed", Fixed: "job"},
+		List: ListRule{Mode: "sitemap", Endpoint: b + "/sitemap.xml", LinkPattern: "/job/"},
+		Detail: DetailRule{
+			Title:         FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.title"},
+			Description:   FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.description"},
+			IssuingEntity: FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.hiringOrganization.name"},
+			ApplyURL:      FieldExtractor{From: []string{"page_url"}},
+		},
+	}
+	saved, err := MarshalState(PageState{page: 0, detail: 1, url: b + "/job/gone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := UnmarshalState(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex := NewExecutor(rec, f)
+	if _, _, _, _, _, err := ex.Page(context.Background(), domain.Source{BaseURL: b}, st); err != nil {
+		t.Fatal(err)
+	}
+	if ex.Truncation() != TruncatedSitemapChanged {
+		t.Fatalf("truncation = %q", ex.Truncation())
+	}
+}

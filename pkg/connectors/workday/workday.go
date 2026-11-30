@@ -20,6 +20,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/content"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
@@ -185,6 +186,9 @@ type iter struct {
 	total  int // -1 until the first page reports it
 	done   bool
 	lastFP string // externalPaths of the previous page
+	// truncated: the pass stopped before the board's end (a later page
+	// closed to the crawler).
+	truncated bool
 
 	jobs       []domain.ExternalOpportunity
 	raw        []byte
@@ -219,6 +223,13 @@ func (it *iter) Next(ctx context.Context) bool {
 	})
 	body, status, err := it.get(ctx, it.board.ListURL(), req)
 	it.raw, it.httpStatus = body, status
+	if err != nil && it.offset > 0 && (errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden)) {
+		// A later page closed to the crawler ends the pass there; the
+		// board is not closed.
+		it.truncated = true
+		it.done = true
+		return false
+	}
 	if err != nil {
 		it.err = fmt.Errorf("workday list %s: %w", it.board.ListURL(), err)
 		return false
@@ -399,6 +410,16 @@ var (
 	_ connectors.CheckpointableIterator = (*iter)(nil)
 	_ connectors.ExhaustibleIterator    = (*iter)(nil)
 )
+
+// Completeness never vouches for the whole board (a posting whose detail
+// failed is skipped, so a pass is not proof a missing listing is gone); it
+// names the truncation when a later page was closed to the crawler.
+func (it *iter) Completeness() (bool, string) {
+	if it.truncated {
+		return false, "page_closed"
+	}
+	return false, connectors.NotReported
+}
 
 // Exhausted reports that the page just returned was the last one.
 func (it *iter) Exhausted() bool {

@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -186,5 +188,22 @@ func TestPageCompletedRobotsUnreachableIsAFailure(t *testing.T) {
 	runPageCompleted(t, NewPageCompletedHandler(repo), eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeRobotsUnreachable})
 	if len(repo.failure) != 1 {
 		t.Fatalf("failure not recorded: %v", repo.failure)
+	}
+}
+
+type failingBumpRepo struct{ *fakeSourceHealthRepo }
+
+func (failingBumpRepo) BumpUnproductive(context.Context, string) error { return errors.New("db down") }
+
+// The waiting bookkeeping is not lost on a database error: the event is
+// not acknowledged, so it is redelivered.
+func TestPageCompletedWaitingWriteFailureIsRetried(t *testing.T) {
+	repo := failingBumpRepo{newFakeHealthRepo()}
+	h := NewPageCompletedHandler(repo)
+	env := eventsv1.NewEnvelope(eventsv1.TopicCrawlPageCompleted, eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeRobotsDisallowed})
+	raw, _ := json.Marshal(env)
+	rm := json.RawMessage(raw)
+	if err := h.Execute(context.Background(), &rm); err == nil {
+		t.Fatal("a failed waiting write must fail the event")
 	}
 }
