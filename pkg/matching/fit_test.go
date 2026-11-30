@@ -403,6 +403,9 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 	farmSup.Supervises = true
 	financeMgr := ke("Finance Manager", matching.BandLead, 14, true)
 	financeDirector := ke("Finance Director", matching.BandExec, 15, true)
+	fo12 := ke("Front Office Supervisor", matching.BandLead, 12, false)
+	fo12.Supervises = true
+	hrMgr := ke("HR Manager", matching.BandLead, 10, true)
 	ceo := ke("Chief Executive Officer", matching.BandExec, 20, true)
 	gm := ke("General Manager", matching.BandExec, 15, true)
 	countryDirector := ke("Country Director", matching.BandExec, 15, true)
@@ -454,7 +457,18 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 		{"front office supervisor for a front office supervisor", supervisor, in("Front Office Supervisor", "Front Office Supervisor", ""), false, false},
 		// Managers and supervisors stepping down to support titles: a
 		// penalty, never a block.
-		{"receptionist for a front-office manager", frontOffice, in("Front Desk Receptionist", "Front Office Manager", ""), false, true},
+		// A lead-band manager steps down at most two bands: a support title
+		// is three, and blocks like the Junior title it equals.
+		{"receptionist for a front-office manager", frontOffice, in("Front Desk Receptionist", "Front Office Manager", ""), true, false},
+		// B: the outcome does not depend on how the title is worded.
+		{"B supervisor of 12 years, receptionist", fo12, in("Receptionist", "Front Office Supervisor", ""), false, true},
+		{"B supervisor of 12 years, junior front office agent", fo12, in("Junior Front Office Agent", "Front Office Supervisor", ""), false, true},
+		{"B finance manager, accounts clerk", financeMgr, in("Accounts Clerk", "Finance Manager", ""), true, false},
+		{"B finance manager, junior accountant", financeMgr, in("Junior Accountant", "Finance Manager", ""), true, false},
+		{"B HR manager, HR clerk", hrMgr, in("HR Clerk", "HR Manager", ""), true, false},
+		{"B HR manager, HR assistant", hrMgr, in("HR Assistant", "HR Manager", ""), true, false},
+		{"B finance director, accountant", financeDirector, in("Accountant", "Finance Director", ""), false, true},
+		{"B finance director, senior accountant", financeDirector, in("Senior Accountant", "Finance Director", ""), false, true},
 		{"receptionist for a front office supervisor", supervisor, in("Receptionist", "Front Office Supervisor", ""), false, true},
 		{"receptionist matching a supervisor's old receptionist title", supervisorOnceReceptionist, in("Receptionist", "Receptionist", ""), false, true},
 		{"farm assistant for a farm supervisor", farmSup, in("Farm Assistant", "Farm Supervisor", ""), false, true},
@@ -502,7 +516,7 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 				if tc.penal {
 					full := tc.in
 					full.Job.Description = ""
-					require.Less(t, r.Score, matching.Fit(&matching.SeekerProfile{Titles: tc.p.Titles,
+					require.Less(t, r.Score, matching.Fit(&matching.SeekerProfile{Titles: tc.p.Titles, Band: matching.BandUnknown,
 						HomeCountry: "KE", AcceptCountries: []string{"KE"}}, full, cal).Score, "ranked down")
 				}
 			}
@@ -528,6 +542,18 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 	tourismGRE.Industry = "Tourism"
 	hotelAccountant := ke("Administrative Officer", matching.BandMid, 4, false)
 	hotelAccountant.Industry = "Hospitality"
+	exHotelFO := ke("Front Office Officer", matching.BandMid, 6, false)
+	exHotelFO.Titles = []string{"Front Office Officer", "Hotel Receptionist"}
+	exHotelFO.CurrentTitles = []string{"Front Office Officer"}
+	exHotelFO.Industry = "Banking"
+	exHotelCSO := ke("Customer Service Officer", matching.BandMid, 6, false)
+	exHotelCSO.Titles = []string{"Customer Service Officer", "Guest Relations Officer"}
+	exHotelCSO.CurrentTitles = []string{"Customer Service Officer"}
+	exHotelCSO.Industry = "Hospitality"
+	exHotelGRO := ke("Guest Relations Officer", matching.BandMid, 6, false)
+	exHotelGRO.Titles = []string{"Guest Relations Officer", "Hotel Front Office Agent"}
+	exHotelGRO.CurrentTitles = []string{"Guest Relations Officer"}
+	exHotelGRO.Industry = "Healthcare"
 	bankFO := ke("Front Office Officer", matching.BandMid, 4, false)
 	bankFO.Industry = "Banking"
 	airline := ke("Reservations Agent", matching.BandMid, 4, false)
@@ -593,6 +619,13 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 		// A supervisor who started as a receptionist: the listing matches
 		// their old title, and is still not hotel work.
 		{"dairy front office via an old receptionist title", startedAsReceptionist, job("Front Office/Receptionist", "Receptionist", "Jamii Maziwa", "en", long("Answer calls, receive visitors and keep the visitor book.")), true},
+		// H19-H21: a past hotel job does not make a seeker a hotel seeker
+		// in their current field.
+		{"H19 front office officer, once a hotel receptionist, bank listing", exHotelFO, job("Front Office Officer", "Hotel Receptionist", "Equity Bank", "en", long("Open accounts, process deposits and resolve customer queries at the branch.")), false},
+		{"H20 customer service officer, once in a hotel, bank listing", exHotelCSO, job("Front Office Officer", "Guest Relations Officer", "KCB Bank", "en", long("Serve customers in the banking hall.")), false},
+		{"H21 hospital guest relations officer, once in a hotel", exHotelGRO, job("Guest Relations Officer", "Guest Relations Officer", "Nairobi Hospital", "en", long("Guide patients and visitors and handle complaints on the wards.")), false},
+		// H23 / Low C: a hotel named after a bank is a hotel.
+		{"H23 Bank Hotel Nairobi", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Bank Hotel Nairobi", "en", "Join our team."), false},
 		// Seekers whose own work is not hotel work keep their matches.
 		{"bank front office officer", bankFO, job("Front Office Officer", "Front Office Officer", "First Bank", "en", long("Open accounts, process deposits and resolve customer queries at the branch.")), false},
 		{"airline reservations agent", airline, job("Reservations Agent", "Reservations Agent", "Kenya Airways", "en", long("Make and change flight bookings and handle passenger check-in queries.")), false},

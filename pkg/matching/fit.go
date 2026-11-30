@@ -312,50 +312,31 @@ func SupervisesPeople(title string) bool {
 	return reSupervisor.MatchString(title) && !ManagesPeople(title)
 }
 
-// icBand reads the level of a title with no explicit seniority cue, for
-// comparison with a more senior seeker only.
-//
-//   - Support roles are entry level, unless the seeker's own title is that
-//     support occupation (a receptionist of six years is a receptionist) or
-//     the listing also names the seeker's own occupation ("Driver cum
-//     Messenger" for a driver).
-//   - For a seeker who manages or supervises people (SeekerProfile.Manages /
-//     Supervises), a title without management in it, support titles
-//     included, is one level below them: step is true, and the gap is
-//     ranked lower (StepDownFactor), never blocked.
-//
-// BandUnknown when it cannot say.
-func icBand(p *SeekerProfile, seekerTitle, title string) (band int, step bool) {
-	leads := p.Manages || p.Supervises
-	if nouns := supportNouns(title); len(nouns) > 0 {
-		own := strings.ToLower(strings.Join(ownTitles(p, seekerTitle), " | "))
-		for _, n := range nouns {
-			if strings.Contains(own, n) {
-				return BandUnknown, false
+// supportEntry reports whether a title with no explicit seniority cue is an
+// entry-level support role for this seeker: it names a support occupation
+// ("Receptionist", "Accounts Clerk") that is not the seeker's own (a
+// receptionist of six years is a receptionist) and is not listed beside
+// their own occupation ("Driver cum Messenger" for a driver).
+func supportEntry(p *SeekerProfile, seekerTitle, title string) bool {
+	nouns := supportNouns(title)
+	if len(nouns) == 0 {
+		return false
+	}
+	own := strings.ToLower(strings.Join(ownTitles(p, seekerTitle), " | "))
+	for _, n := range nouns {
+		if strings.Contains(own, n) {
+			return false
+		}
+	}
+	// "Assisting" only grades an occupation ("Assisting Accountant").
+	if !onlySupportModifiers(nouns) {
+		for _, t := range ownTitles(p, seekerTitle) {
+			if noun := occupationNoun(t); noun != "" && containsWord(title, noun) {
+				return false
 			}
 		}
-		// A support occupation listed beside theirs ("Driver cum Messenger",
-		// "Office Driver/Messenger") is their occupation with extra duties.
-		// "Assisting" only grades it ("Assisting Accountant").
-		if !onlySupportModifiers(nouns) {
-			for _, t := range ownTitles(p, seekerTitle) {
-				if noun := occupationNoun(t); noun != "" && containsWord(title, noun) {
-					return BandUnknown, false
-				}
-			}
-		}
-		// Supervisors and lead-band managers step down to support roles
-		// (ranked lower); an executive does not (a general manager is not
-		// shown receptionist roles).
-		if leads && p.Band <= BandLead {
-			return max(p.Band-1, BandIntern), true
-		}
-		return BandEntry, false
 	}
-	if leads && !reTitleManagement.MatchString(title) {
-		return max(p.Band-1, BandIntern), true
-	}
-	return BandUnknown, false
+	return true
 }
 
 // ownTitles are the titles that count as the seeker's own occupation. For
@@ -444,46 +425,49 @@ func seniorityGap(p *SeekerProfile, seekerTitle string, j JobFacts) (int, bool) 
 	if p.Band == BandUnknown {
 		return 0, false
 	}
-	// Their own (target or current) title: the band a title implies is not
-	// a level away from someone who holds it (a clerk of works of ten
-	// years).
+	// Their own title: the band a title implies is not a level away from
+	// someone who holds it (a clerk of works of ten years).
 	for _, own := range ownTitles(p, seekerTitle) {
 		if sameTitle(own, j.Title) {
 			return 0, false
 		}
 	}
+	leads := (p.Manages || p.Supervises) && !reTitleManagement.MatchString(j.Title)
 	b := TitleBand(j.Title)
 	if b == BandUnknown {
 		// Only ever used to find a role too junior for the seeker, never to
 		// raise one out of reach ("Nursing Officer" is a graduate grade).
-		if ib, step := icBand(p, seekerTitle, j.Title); ib != BandUnknown && ib < p.Band {
-			if step {
-				if gap := widenGap(p, -1); gap != -1 {
-					return gap, false
-				}
-				return -1, true
-			}
-			b = ib
+		switch {
+		case supportEntry(p, seekerTitle, j.Title):
+			b = BandEntry
+		case leads:
+			// An individual-contributor title with no level of its own
+			// ("Sales Executive", "Accountant") is one level below a
+			// manager or supervisor.
+			return stepDown(p)
+		default:
+			return 0, false
 		}
-	}
-	if b == BandUnknown {
-		return 0, false
 	}
 	gap := b - p.Band
-	// A seeker who manages or supervises people stepping down to a
-	// frontline title ("Farm Assistant" for a farm supervisor) is one level
-	// down, ranked lower, not blocked. Internships stay out of reach.
-	// (A one-level gap to a mid or senior title keeps the ordinary
-	// one-level factor.)
-	// At most two bands, and only for supervisors and lead-band managers:
-	// an executive is not shown entry roles (a finance director and
-	// "Junior Accountant").
-	if (gap == -2 || (gap == -1 && b <= BandEntry)) && b >= BandEntry && p.Band <= BandLead &&
-		(p.Manages || p.Supervises) && !reTitleManagement.MatchString(j.Title) {
-		if g := widenGap(p, -1); g != -1 {
-			return g, false
+	if gap < 0 && leads && b >= BandEntry {
+		// A manager or supervisor stepping down to a title without
+		// management in it is ranked lower (StepDownFactor), however the
+		// title is worded ("Receptionist", "Junior Front Office Agent"):
+		//   - supervisors: to any entry-level or higher title;
+		//   - managers and executives: within two bands; further is
+		//     another career stage (a finance manager and "Junior
+		//     Accountant" or "Accounts Clerk") and blocks.
+		// A one-level gap to a mid or senior title keeps the ordinary
+		// one-level factor. Internships stay out of reach.
+		switch {
+		case gap == -1 && b > BandEntry:
+			return widenGap(p, gap), false
+		case p.Supervises && !p.Manages, gap >= -2:
+			return stepDown(p)
+		default:
+			return gap, false
 		}
-		return -1, true
 	}
 	// An entry-level support role for someone five or more years in is a
 	// step back, not a match.
@@ -491,6 +475,16 @@ func seniorityGap(p *SeekerProfile, seekerTitle string, j JobFacts) (int, bool) 
 		gap = -2
 	}
 	return widenGap(p, gap), false
+}
+
+// stepDown is a manager's or supervisor's step down to an individual-
+// contributor role: one level below them, ranked lower (step), or a full
+// fit when they chose to include roles one level below.
+func stepDown(p *SeekerProfile) (int, bool) {
+	if g := widenGap(p, -1); g != -1 {
+		return g, false
+	}
+	return -1, true
 }
 
 // widenGap applies the seeker's chosen seniority widening to a band gap:
@@ -1024,7 +1018,9 @@ const minContextWords = 40
 // officer, a hospital's guest relations officer, or a travel, catering or
 // food-and-beverage seeker is not.
 func seekerInHospitality(p *SeekerProfile, seekerTitle string) bool {
-	titles := append([]string{seekerTitle}, ownTitles(p, seekerTitle)...)
+	// Their current work only: a former hotel receptionist who is now a
+	// bank's front office officer is not a hotel seeker.
+	titles := currentTitles(p, seekerTitle)
 	for _, t := range titles {
 		if domainsOf(reHospitalityAmbiguous.ReplaceAllString(t, " "))&domHospitality != 0 {
 			return true
@@ -1041,6 +1037,18 @@ func seekerInHospitality(p *SeekerProfile, seekerTitle string) bool {
 		}
 	}
 	return false
+}
+
+// currentTitles are the seeker's target and current titles
+// (CurrentTitles), else their first title, else the given one.
+func currentTitles(p *SeekerProfile, seekerTitle string) []string {
+	switch {
+	case p != nil && len(p.CurrentTitles) > 0:
+		return p.CurrentTitles
+	case p != nil && len(p.Titles) > 0:
+		return p.Titles[:1]
+	}
+	return []string{seekerTitle}
 }
 
 // Function words that tell French and Swahili text from English when a
@@ -1103,6 +1111,9 @@ func hospitalityUnconfirmed(p *SeekerProfile, seekerTitle string, j JobFacts) bo
 	}
 	if domainsOf(reHospitalityAmbiguous.ReplaceAllString(j.Title, " "))&domHospitality != 0 {
 		return false // the title names hotel work itself ("Hotel Receptionist")
+	}
+	if reHospitalityVenue.MatchString(j.Employer) || reHotelBrand.MatchString(j.Employer) {
+		return false // the employer is a hotel ("Bank Hotel Nairobi")
 	}
 	if reNonHotelEmployer.MatchString(j.Employer) {
 		return true // an airline's, bank's, hospital's or insurer's front office
