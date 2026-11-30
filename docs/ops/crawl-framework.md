@@ -87,7 +87,16 @@ The crawler takes no shortcuts round a site's signals:
   locations too; a list of countries (Himalayas' restrictions, read with the
   extractor's explicit `join`) is kept when one is African. `list.location_keep_unknown` names the tenants of African
   employers (or "*") whose listings are kept when their location is not
-  recognised at all (a small town, "Countries of Operations"). Launch priority is East Africa (Kenya, Uganda, Tanzania, Rwanda,
+  recognised at all (a small town, "Countries of Operations").
+  Two pre-filters keep global boards cheap. A sitemap recipe with
+  `list.link_filter: "africa"` reads only the job URLs whose path names an
+  African country or town (`locale.NamesAfricanPlace`: Accor and Standard
+  Chartered put the place in the slug), so a 7,000-URL board costs a few
+  dozen page reads; its pass still reads every URL the filter keeps, so it
+  stays complete for what the source holds. Workday skips the detail
+  request of a list row whose single location names a non-African country
+  outright ("London, United Kingdom"); a row with several places ("2
+  Locations"), a bare city or a remote arrangement is read in full. Launch priority is East Africa (Kenya, Uganda, Tanzania, Rwanda,
   Ethiopia), then the rest of Africa: EA-heavy seeds are `hot` and the
   Greenhouse tenants are ordered East Africa first. A multi-tenant pass
   whose tenant list changes between slices is truncated
@@ -246,6 +255,35 @@ nothing, so every listing would age out.
 **Redirects and identity.** Every redirect hop is checked against the terms
 deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 `Sec-*` headers: the client drops them and `Recipe.Validate` rejects them.
+
+### Board-specific notes
+
+- **Corporate Staffing (KE)** and **Jobweb Kenya** are read from the
+  newest pages of their own listing, as window feeds (`list.window`),
+  never reconciled; listings expire by their closing date or MaxAge.
+  Corporate Staffing's sitemap lags by two months and holds a 26,000-post
+  archive; its JSON-LD title is sometimes another post's, so the title
+  comes from the page's h1, and pages without JSON-LD give employer,
+  location and dates from their labelled lines (`after_label`). Jobweb asks
+  for `Crawl-delay: 60` and publishes no feed or REST route for jobs, so a
+  pass reads only its homepage (the ~21 newest jobs) at one request a
+  minute; a slice of 120s then reads the homepage and one job, and a pass
+  spans about 20 slices.
+- **SAP SuccessFactors career sites** (`successfactors-sitemap`, and
+  `successfactors-sitemap-africa` with the Africa filter for global
+  employers): the site's own sitemap and the microdata on each job page
+  (no JSON-LD); dates are Java-style ("Wed Nov 04 02:00:00 UTC 2026") and
+  the country is the address's trailing code (`country_code`). The
+  `/services/` RSS is closed by robots.txt on these sites.
+- **iCIMS** (`icims-sitemap-africa`): the site sitemap and JSON-LD; the
+  one-year `validThrough` iCIMS prints on every posting is a placeholder
+  and is not read as a deadline.
+- **Taleo** is not supported. The engine would be built only for two or
+  more permitted tenants; on 2026-11-30 there were none (Britam and Aga
+  Khan University forbid reuse, WHO and FAO allow only non-commercial use,
+  Equity Bank's terms could not be read).
+- PDF adverts (county boards, DPSA circulars) are not crawled yet: see
+  [pdf-adverts-design.md](./pdf-adverts-design.md).
 
 ## Engines only (code)
 
