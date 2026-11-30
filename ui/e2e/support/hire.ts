@@ -2,6 +2,39 @@ import type { Page, Route } from '@playwright/test';
 import { API } from './mock';
 
 type Job = { id: string; title: string; description: string; location: string; status: string; visibility: string; opportunity_id?: string; employer_name?: string };
+type Role = 'owner' | 'recruiter' | 'interviewer';
+type WS = { id: string; name: string; members: { profile_id: string; role: Role }[] };
+type Inv = { id: string; workspace_id: string; email: string; role: Role; status: string; token: string; accepted_by?: string };
+
+/** The workspace every signed-in test starts in unless it seeds its own. */
+export const DEFAULT_WORKSPACES: WS[] = [{ id: 'ws_1', name: 'Acme Ltd', members: [{ profile_id: 'prof_e2e_recruiter', role: 'owner' }] }];
+
+/** Methods any signed-in person may call; every other one needs X-Workspace-Id. */
+const SELF_SERVICE = new Set([
+  'CreateWorkspace',
+  'ListMyWorkspaces',
+  'AcceptInvite',
+  'ApplyToJob',
+  'ListMyApplications',
+  'ListMyInterviews',
+  'ListMyInterviewSlots',
+  'BookMyInterview',
+]);
+
+/** What each role may do (apps/ats proto role_bindings, coarsely). */
+const MANAGE = new Set(['InviteMember', 'ListInvites', 'RevokeInvite', 'ChangeMemberRole', 'RemoveMember']);
+const WRITE = new Set(['CreateJob', 'PublishJob', 'UnpublishJob', 'CloseJob', 'AdvanceApplication', 'HireApplication']);
+
+class RpcError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
 type App = { id: string; job_id: string; profile_id: string; stage: string; source: string; status: string; summary?: string; cover_note?: string; consent_at?: string; employer_name?: string };
 
 /**
@@ -38,14 +71,79 @@ export function hireBackend(
     /** Interviews per application id; slots per interview id. */
     interviews?: Record<string, { id: string; status: string; slot_start?: string }[]>;
     slots?: Record<string, { start: string; end: string }[]>;
+    /** Company workspaces; DEFAULT_WORKSPACES when left out. */
+    workspaces?: WS[];
+    /** Profiles without a verified email (they cannot create a workspace). */
+    unverified?: string[];
+    /** ListMyInterviews fails (a candidate sees an error, not "none"). */
+    failMyInterviews?: boolean;
   } = {}
 ) {
   const jobs: Job[] = [...(seed.jobs ?? [])];
   const apps: App[] = [...(seed.apps ?? [])];
-  const calls: { method: string; body: Record<string, unknown> }[] = [];
+  const workspaces: WS[] = structuredClone(seed.workspaces ?? DEFAULT_WORKSPACES);
+  const invites: Inv[] = [];
+  const calls: { method: string; body: Record<string, unknown>; profile: string; workspace: string }[] = [];
   let n = 100;
+  // The caller of the request being handled, and the workspace it acts in.
+  let caller = '';
+  let site = '';
+  let ws: WS | undefined;
+
+  const wsOut = (w: WS) => ({ id: w.id, name: w.name, partition_id: `part_${w.id}`, role: w.members.find((m) => m.profile_id === caller)?.role });
+  const invOut = (i: Inv) => ({ id: i.id, email: i.email, role: i.role, status: i.status, accepted_by: i.accepted_by });
+
+  const listMine = (b: Record<string, unknown>) => ({ interviews: ownApp(String(b.application_id)) ? (seed.interviews?.[String(b.application_id)] ?? []) : [] });
 
   const handlers: Record<string, (b: Record<string, unknown>) => unknown> = {
+    ListMyWorkspaces: () => ({ workspaces: workspaces.filter((w) => w.members.some((m) => m.profile_id === caller)).map(wsOut) }),
+    CreateWorkspace: (b) => {
+      if (seed.unverified?.includes(caller)) throw new RpcError('permission_denied', 403, 'verify your email address before creating a company workspace');
+      const name = String(b.name ?? '').trim();
+      if (name.length < 2) throw new RpcError('invalid_argument', 400, 'name must be 2-100 characters');
+      const w: WS = { id: `ws_${n++}`, name, members: [{ profile_id: caller, role: 'owner' }] };
+      workspaces.push(w);
+      return { workspace: wsOut(w), created: true };
+    },
+    AcceptInvite: (b) => {
+      const inv = invites.find((i) => i.token === b.token && i.status === 'pending');
+      if (!inv) throw new RpcError('not_found', 404, 'invite not found');
+      const w = workspaces.find((x) => x.id === inv.workspace_id)!;
+      inv.status = 'accepted';
+      inv.accepted_by = caller;
+      if (!w.members.some((m) => m.profile_id === caller)) w.members.push({ profile_id: caller, role: inv.role });
+      return { workspace: wsOut(w) };
+    },
+    ListMembers: () => ({ members: ws!.members }),
+    InviteMember: (b) => {
+      const inv: Inv = {
+        id: `inv_${n++}`,
+        workspace_id: ws!.id,
+        email: String(b.email),
+        role: (b.role as Role) ?? 'recruiter',
+        status: 'pending',
+        token: `tok_${n++}`,
+      };
+      invites.push(inv);
+      return { invite: invOut(inv), invite_url: `${site}/ats/invite?token=${inv.token}` };
+    },
+    ListInvites: () => ({ invites: invites.filter((i) => i.workspace_id === ws!.id).map(invOut) }),
+    RevokeInvite: (b) => {
+      const inv = invites.find((i) => i.id === b.id && i.workspace_id === ws!.id);
+      if (!inv) throw new RpcError('not_found', 404, 'invite not found');
+      inv.status = 'revoked';
+      return {};
+    },
+    ChangeMemberRole: (b) => {
+      const m = ws!.members.find((x) => x.profile_id === b.profile_id);
+      if (!m) throw new RpcError('not_found', 404, 'member not found');
+      m.role = b.role as Role;
+      return { member: m };
+    },
+    RemoveMember: (b) => {
+      ws!.members = ws!.members.filter((x) => x.profile_id !== b.profile_id);
+      return {};
+    },
     GetDashboard: () => ({
       dashboard: {
         open_jobs: jobs.filter((j) => j.status !== 'closed').length,
@@ -89,6 +187,20 @@ export function hireBackend(
     ListMyApplications: () => ({ applications: seed.myApps ?? [] }),
     ListInterviews: (b) => ({ interviews: seed.interviews?.[String(b.application_id)] ?? [] }),
     ListInterviewSlots: (b) => ({ slots: seed.slots?.[String(b.interview_id)] ?? [] }),
+    // Candidate side: only the caller's own application (as apps/ats).
+    ListMyInterviews: (b) => {
+      if (seed.failMyInterviews) throw new RpcError('unavailable', 503, 'calendar down');
+      return listMine(b);
+    },
+    ListMyInterviewSlots: (b) => {
+      ownInterview(String(b.application_id), String(b.interview_id));
+      return { slots: seed.slots?.[String(b.interview_id)] ?? [] };
+    },
+    BookMyInterview: (b) => {
+      const iv = ownInterview(String(b.application_id), String(b.interview_id));
+      Object.assign(iv, { status: 'scheduled', slot_start: String(b.start) });
+      return { interview: iv };
+    },
   };
 
   async function install(page: Page) {
@@ -97,21 +209,65 @@ export function hireBackend(
       if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors() });
       const method = new URL(req.url()).pathname.split('/').pop()!;
       const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
-      calls.push({ method, body });
+      const headers = await req.allHeaders();
+      caller = subject(headers['authorization']);
+      site = headers['origin'] ?? new URL(page.url()).origin;
+      const wsId = headers['x-workspace-id'] ?? '';
+      calls.push({ method, body, profile: caller, workspace: wsId });
       const h = handlers[method];
       if (!h) return r.fulfill({ status: 501, headers: cors(), json: { code: 'unimplemented', message: `${method} is not mocked` } });
-      return r.fulfill({ status: 200, headers: cors(), json: toWire(h(body)) });
+      try {
+        ws = SELF_SERVICE.has(method) ? undefined : authorize(method, wsId);
+        return r.fulfill({ status: 200, headers: cors(), json: toWire(h(body)) });
+      } catch (e) {
+        if (!(e instanceof RpcError)) throw e;
+        return r.fulfill({ status: e.status, headers: cors(), json: { code: e.code, message: e.message } });
+      }
     });
+  }
+
+  function ownApp(applicationId: string): boolean {
+    if (!(seed.myApps ?? []).some((a) => a.id === applicationId)) throw new RpcError('not_found', 404, 'application not found');
+    return true;
+  }
+  function ownInterview(applicationId: string, interviewId: string) {
+    ownApp(applicationId);
+    const iv = (seed.interviews?.[applicationId] ?? []).find((x) => x.id === interviewId);
+    if (!iv) throw new RpcError('not_found', 404, 'interview not found');
+    return iv;
+  }
+
+  /** As apps/ats WorkspaceInterceptor: name a workspace, be a member, hold the role. */
+  function authorize(method: string, wsId: string): WS {
+    if (!wsId) throw new RpcError('invalid_argument', 400, 'X-Workspace-Id is required');
+    const w = workspaces.find((x) => x.id === wsId);
+    const role = w?.members.find((m) => m.profile_id === caller)?.role;
+    if (!w || !role) throw new RpcError('permission_denied', 403, 'not a member of this workspace');
+    if (MANAGE.has(method) && role !== 'owner') throw new RpcError('permission_denied', 403, 'owners only');
+    if (WRITE.has(method) && role === 'interviewer') throw new RpcError('permission_denied', 403, 'recruiters only');
+    return w;
   }
 
   /** One call as the browser would see it (for unit/hire-wire.test.ts). */
   function respond(method: string, body: Record<string, unknown>): unknown {
+    caller = 'prof_e2e_recruiter';
+    ws = workspaces[0];
     const h = handlers[method];
     if (!h) throw new Error(`${method} is not mocked`);
     return toWire(h(body));
   }
 
-  return { install, respond, jobs, apps, calls };
+  return { install, respond, jobs, apps, calls, workspaces, invites };
+}
+
+/** The profile a Bearer token names (the e2e IdP signs nothing: alg none). */
+function subject(authorization: string | undefined): string {
+  const jwt = authorization?.replace(/^Bearer\s+/i, '') ?? '';
+  try {
+    return String(JSON.parse(Buffer.from(jwt.split('.')[1] ?? '', 'base64url').toString()).sub ?? '');
+  } catch {
+    return '';
+  }
 }
 
 function cors() {

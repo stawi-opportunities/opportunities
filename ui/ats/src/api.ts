@@ -6,6 +6,12 @@
 import { authFetchJson } from "./auth";
 import {
   fromTalentHit,
+  toInvite,
+  toMember,
+  toWorkspace,
+  type WireInvite,
+  type WireMember,
+  type WireWorkspace,
   toApplication,
   toAvailability,
   toDashboard,
@@ -73,6 +79,47 @@ export type Interview = {
 };
 
 export type Slot = { start: string; end: string };
+
+export type Role = "owner" | "recruiter" | "interviewer";
+
+/** A company workspace and the signed-in person's role in it. */
+export type Workspace = { id: string; name: string; role: Role; created_at?: string };
+
+export type Member = { profile_id: string; role: Role; created_at?: string };
+
+export type Invite = {
+  id: string;
+  email: string;
+  role: Role;
+  status: "pending" | "accepted" | "revoked" | "expired";
+  expires_at?: string;
+  accepted_by?: string;
+};
+
+/**
+ * The workspace employer calls act in, sent as X-Workspace-Id. The server
+ * checks the caller is a member; this is only which of their workspaces.
+ */
+let currentWorkspace = "";
+const WS_KEY = "hire_workspace_id";
+
+export function setCurrentWorkspace(id: string): void {
+  currentWorkspace = id;
+  try {
+    if (id) localStorage.setItem(WS_KEY, id);
+    else localStorage.removeItem(WS_KEY);
+  } catch {
+    /* storage blocked: the choice lasts for this page only */
+  }
+}
+
+export function rememberedWorkspace(): string {
+  try {
+    return localStorage.getItem(WS_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 export type Dashboard = {
   open_jobs: number;
@@ -170,6 +217,18 @@ export function toRpcError(e: unknown): RpcError {
   return new RpcError("unknown", msg);
 }
 
+/** Calls about the person themselves: no workspace. */
+const SELF_SERVICE = new Set([
+  "CreateWorkspace",
+  "ListMyWorkspaces",
+  "AcceptInvite",
+  "ApplyToJob",
+  "ListMyApplications",
+  "ListMyInterviews",
+  "ListMyInterviewSlots",
+  "BookMyInterview",
+]);
+
 async function rpc<TReq extends object, TRes>(
   method: string,
   body: TReq,
@@ -181,6 +240,9 @@ async function rpc<TReq extends object, TRes>(
   };
   if (opts?.idempotencyKey) {
     headers["Idempotency-Key"] = opts.idempotencyKey;
+  }
+  if (currentWorkspace && !SELF_SERVICE.has(method)) {
+    headers["X-Workspace-Id"] = currentWorkspace;
   }
   try {
     return await authFetchJson<TRes>(`${SERVICE}/${method}`, {
@@ -224,6 +286,50 @@ async function allPages<T>(
 // Requests are sent with proto field names (protojson accepts them);
 // responses arrive in lowerCamelCase and go through the wire.ts mappers.
 export const api = {
+  listMyWorkspaces: async () => {
+    const r = await rpc<Record<string, never>, { workspaces?: WireWorkspace[] }>("ListMyWorkspaces", {});
+    return (r.workspaces ?? []).map(toWorkspace);
+  },
+  createWorkspace: async (name: string) => {
+    const r = await rpc<{ name: string }, { workspace?: WireWorkspace; created?: boolean }>(
+      "CreateWorkspace",
+      { name },
+      { idempotencyKey: newIdempotencyKey("create_ws") },
+    );
+    return { workspace: toWorkspace(r.workspace), created: r.created ?? false };
+  },
+  acceptInvite: async (token: string) => {
+    const r = await rpc<{ token: string }, { workspace?: WireWorkspace }>("AcceptInvite", { token });
+    return toWorkspace(r.workspace);
+  },
+  listMembers: async () => {
+    const r = await rpc<Record<string, never>, { members?: WireMember[] }>("ListMembers", {});
+    return (r.members ?? []).map(toMember);
+  },
+  inviteMember: async (email: string, role: Role) => {
+    const r = await rpc<{ email: string; role: Role }, { invite?: WireInvite; inviteUrl?: string }>("InviteMember", {
+      email,
+      role,
+    });
+    return { invite: toInvite(r.invite), url: r.inviteUrl ?? "" };
+  },
+  listInvites: async () => {
+    const r = await rpc<Record<string, never>, { invites?: WireInvite[] }>("ListInvites", {});
+    return (r.invites ?? []).map(toInvite);
+  },
+  revokeInvite: async (id: string) => {
+    await rpc<{ id: string }, Record<string, never>>("RevokeInvite", { id });
+  },
+  changeMemberRole: async (profileId: string, role: Role) => {
+    const r = await rpc<{ profile_id: string; role: Role }, { member?: WireMember }>("ChangeMemberRole", {
+      profile_id: profileId,
+      role,
+    });
+    return toMember(r.member);
+  },
+  removeMember: async (profileId: string) => {
+    await rpc<{ profile_id: string }, Record<string, never>>("RemoveMember", { profile_id: profileId });
+  },
   dashboard: async () => {
     const r = await rpc<Record<string, never>, { dashboard?: WireDashboard }>("GetDashboard", {});
     return toDashboard(r.dashboard);
@@ -335,6 +441,29 @@ export const api = {
       { interview_id: interviewId, start, end },
       { idempotencyKey: newIdempotencyKey("book") },
     );
+    return toInterview(r.interview);
+  },
+  // Candidate side: interviews of the caller's own application (any employer).
+  listMyInterviews: async (applicationId: string) => {
+    const r = await rpc<{ application_id: string }, { interviews?: WireInterview[] }>("ListMyInterviews", {
+      application_id: applicationId,
+    });
+    return { interviews: (r.interviews ?? []).map(toInterview) };
+  },
+  listMyInterviewSlots: async (applicationId: string, interviewId: string) => {
+    const r = await rpc<{ application_id: string; interview_id: string }, { slots?: WireSlot[] }>(
+      "ListMyInterviewSlots",
+      { application_id: applicationId, interview_id: interviewId },
+    );
+    return { slots: (r.slots ?? []).map(toSlot) };
+  },
+  bookMyInterview: async (applicationId: string, interviewId: string, start: string, end: string) => {
+    const r = await rpc<object, { interview?: WireInterview }>("BookMyInterview", {
+      application_id: applicationId,
+      interview_id: interviewId,
+      start,
+      end,
+    });
     return toInterview(r.interview);
   },
   listMyApplications: async () => {

@@ -223,12 +223,50 @@ test('an applicant from the job board shows their cover note and when they share
 });
 
 test.describe('Hire: candidate side', () => {
-  // The interview RPCs on main are tenant-scoped to the employer, so a
-  // candidate cannot list or book from Hire yet: the section is hidden.
-  test('"My interviews" is not offered until there is a candidate API', async ({ page }) => {
-    await signIn(page);
-    await expect(page.getByRole('link', { name: /interviews/i })).toHaveCount(0);
+  // A candidate has no company workspace: "My interviews" is their own page
+  // (the interview email links to it), on the candidate interview calls.
+  const candidate = {
+    workspaces: [],
+    myApps: [{ id: 'app_9', job_id: 'job_x', job_title: 'Data Analyst', profile_id: 'me', stage: 'interview', source: 'apply_form', status: 'active' }],
+    interviews: { app_9: [{ id: 'iv_1', status: 'proposed' }] },
+  };
+
+  async function openAsCandidate(page: Page, slots: Record<string, { start: string; end: string }[]>, failMyInterviews = false) {
+    await mockBackends(page);
+    await mockIdp(page);
+    const backend = hireBackend(structuredClone({ ...candidate, slots, failMyInterviews }));
+    await backend.install(page);
     await page.goto('/ats/interviews/');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Today');
+    await page.getByRole('button', { name: 'Sign in to start hiring' }).click();
+    await expect(page.getByRole('heading', { name: 'My interviews', level: 1 })).toBeVisible();
+    return backend;
+  }
+
+  test('with no open times, a candidate is told to wait, not to set employer hours', async ({ page }) => {
+    await openAsCandidate(page, { iv_1: [] });
+    await page.getByRole('button', { name: 'Choose an interview time' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('No times open yet');
+    await expect(dialog.getByRole('button', { name: 'Set your hours' })).toHaveCount(0);
+  });
+
+  test('a candidate books a time on their own application, without a workspace', async ({ page }) => {
+    const start = '2026-12-02T09:00:00Z';
+    const backend = await openAsCandidate(page, { iv_1: [{ start, end: '2026-12-02T09:30:00Z' }] });
+    await page.getByRole('button', { name: 'Choose an interview time' }).click();
+    await page.getByRole('dialog').getByRole('list').getByRole('button').first().click();
+    await expect(page.getByText('You are booked.')).toBeVisible();
+    const book = backend.calls.find((c) => c.method === 'BookMyInterview');
+    expect(book).toMatchObject({ body: { application_id: 'app_9', interview_id: 'iv_1', start }, workspace: '' });
+    expect(backend.calls.filter((c) => ['ListInterviews', 'ListInterviewSlots', 'BookInterview'].includes(c.method))).toEqual([]);
+    // No company workspace was asked for.
+    await expect(page.getByRole('heading', { name: 'Create your company workspace' })).toHaveCount(0);
+  });
+
+  test('when the interviews cannot be loaded, the candidate sees an error with a retry, not "none"', async ({ page }) => {
+    await openAsCandidate(page, {}, true);
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByRole('button', { name: /try again|retry/i })).toBeVisible();
+    await expect(page.getByText('No interview requested yet.')).toHaveCount(0);
   });
 });

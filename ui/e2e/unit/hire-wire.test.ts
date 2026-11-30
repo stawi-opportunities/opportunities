@@ -11,6 +11,9 @@ import {
   toInterview,
   toJob,
   toSlot,
+  toInvite,
+  toMember,
+  toWorkspace,
   type WireApplication,
   type WireAvailability,
   type WireDashboard,
@@ -90,6 +93,10 @@ describe('the e2e mock speaks the recorded wire format', () => {
     ['CloseJob', { id: 'job_1' }],
     ['ListApplications', { job_id: 'job_1' }],
     ['AdvanceApplication', { id: 'app_1', to_stage: 'screen' }],
+    ['ListMyWorkspaces', {}],
+    ['ListMembers', {}],
+    ['InviteMember', { email: 'x@y.co', role: 'recruiter' }],
+    ['ListInvites', {}],
   ])('%s: every key the mock sends is one the server sends', (method, body) => {
     const mock = hireBackend({ jobs: [{ ...job }], apps: [{ ...app }] });
     const ours = new Set(paths(mock.respond(method, body)));
@@ -103,6 +110,37 @@ describe('the e2e mock speaks the recorded wire format', () => {
       n: 2,
       nested: [{ slotStart: 'a' }],
     });
+  });
+});
+
+// Company workspaces (ats.v1 Workspace, Member, Invite).
+describe('workspace mappers', () => {
+  it('map the protojson shape and default what the wire leaves out', () => {
+    expect(toWorkspace({ id: 'ws_1', name: 'Acme', partitionId: 'p1', role: 'recruiter', createdAt: 't' })).toEqual({
+      id: 'ws_1',
+      name: 'Acme',
+      role: 'recruiter',
+      created_at: 't',
+    });
+    // An unknown role is the least-privileged one, never owner.
+    expect(toWorkspace({ id: 'ws_2', role: 'admin' }).role).toBe('interviewer');
+    expect(toWorkspace(undefined)).toMatchObject({ id: '', name: '', role: 'interviewer' });
+    expect(toMember({ profileId: 'prof_a', role: 'owner' })).toMatchObject({ profile_id: 'prof_a', role: 'owner' });
+    expect(toInvite({ id: 'inv_1', email: 'a@b.co', role: 'recruiter', status: 'accepted', acceptedBy: 'prof_b' })).toMatchObject({
+      status: 'accepted',
+      accepted_by: 'prof_b',
+    });
+    expect(toInvite({ id: 'inv_2', status: 'weird' }).status).toBe('pending');
+  });
+
+  it('the mock answers workspace calls in protojson that the mappers read', () => {
+    const mock = hireBackend();
+    // respond() acts as the seeded owner in the first workspace.
+    const members = mock.respond('ListMembers', {}) as { members: object[] };
+    expect(members.members.map(toMember)).toEqual([{ profile_id: 'prof_e2e_recruiter', role: 'owner', created_at: undefined }]);
+    const inv = mock.respond('InviteMember', { email: 'x@y.co', role: 'recruiter' }) as { invite: object; inviteUrl: string };
+    expect(toInvite(inv.invite)).toMatchObject({ email: 'x@y.co', role: 'recruiter', status: 'pending' });
+    expect(inv.inviteUrl).toMatch(/\/ats\/invite\?token=tok_/);
   });
 });
 

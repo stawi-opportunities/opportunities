@@ -9,7 +9,7 @@
  * responses (recorded by apps/ats/tests/wire_record_test.go) and the mappers
  * are tested against it.
  */
-import type { Application, Availability, Dashboard, Interview, Job, Slot, TalentHit } from "./api";
+import type { Application, Availability, Dashboard, Interview, Invite, Job, Member, Role, Slot, TalentHit, Workspace } from "./api";
 
 export type WireJob = {
   id?: string;
@@ -172,5 +172,45 @@ export function toAvailability(w: WireAvailability | undefined): Availability | 
     // weekday 0 (Sunday) is a zero value and arrives without the field.
     rules: (w.rules ?? []).map((r) => ({ weekday: r.weekday ?? 0, start: s(r.start), end: s(r.end) })),
     exceptions: (w.exceptions ?? []).map((e) => ({ date: s(e.date), blocked: e.blocked ?? false })),
+  };
+}
+
+export type WireWorkspace = { id?: string; name?: string; partitionId?: string; role?: string; createdAt?: string };
+export type WireMember = { profileId?: string; role?: string; createdAt?: string };
+export type WireInvite = {
+  id?: string;
+  email?: string;
+  role?: string;
+  status?: string;
+  expiresAt?: string;
+  createdAt?: string;
+  acceptedBy?: string;
+};
+
+const ROLES: Role[] = ["owner", "recruiter", "interviewer"];
+const role = (v: string | undefined): Role => (ROLES.includes(v as Role) ? (v as Role) : "interviewer");
+
+export function toWorkspace(w: WireWorkspace | undefined): Workspace {
+  const x = w ?? {};
+  return { id: s(x.id), name: s(x.name), role: role(x.role), created_at: opt(x.createdAt) };
+}
+
+export function toMember(w: WireMember | undefined): Member {
+  const x = w ?? {};
+  return { profile_id: s(x.profileId), role: role(x.role), created_at: opt(x.createdAt) };
+}
+
+const STATUSES: Invite["status"][] = ["pending", "accepted", "revoked", "expired"];
+
+export function toInvite(w: WireInvite | undefined): Invite {
+  const x = w ?? {};
+  const st = STATUSES.includes(x.status as Invite["status"]) ? (x.status as Invite["status"]) : "pending";
+  return {
+    id: s(x.id),
+    email: s(x.email),
+    role: role(x.role),
+    status: st,
+    expires_at: opt(x.expiresAt),
+    accepted_by: opt(x.acceptedBy),
   };
 }

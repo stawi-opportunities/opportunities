@@ -3,7 +3,8 @@ import { BRAND } from "@design/brand";
 import { SECTIONS, hrefFor, navigate, type Section } from "../router";
 import { Lockup } from "./Lockup";
 
-const ICONS: Record<Section, ReactNode> = {
+// Navigation sections only ("interviews" is the candidate's own page, not a tab).
+const ICONS: Partial<Record<Section, ReactNode>> = {
   today: <path d="M4 5h16v15H4zM4 10h16M9 3v4M15 3v4" />,
   jobs: <path d="M4 8h16v11H4zM9 8V5h6v3" />,
   pipeline: <path d="M4 6h4v12H4zM10 6h4v8h-4zM16 6h4v5h-4z" />,
@@ -41,7 +42,7 @@ export function HireHeader({ children }: { children?: ReactNode }) {
  * Signed-in frame: section rail on desktop, five-tab bottom bar on phones
  * (every tab fits on one row), main content in between.
  */
-export function Shell({ section, children }: { section: Section; children: ReactNode }) {
+export function Shell({ section, children, headerExtra }: { section: Section; children: ReactNode; headerExtra?: ReactNode }) {
   const go = (e: React.MouseEvent<HTMLAnchorElement>, id: Section) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -55,7 +56,7 @@ export function Shell({ section, children }: { section: Section; children: React
       >
         Skip to main content
       </a>
-      <HireHeader />
+      <HireHeader>{headerExtra}</HireHeader>
       <div className="mx-auto flex max-w-container gap-8 px-gutter pt-6 lg:pt-10">
         <nav aria-label="Hire" className="sticky top-28 hidden h-fit w-52 shrink-0 lg:block">
           <ul className="flex flex-col gap-1">

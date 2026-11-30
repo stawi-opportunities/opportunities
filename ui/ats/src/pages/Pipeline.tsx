@@ -419,7 +419,8 @@ export function SlotDialog({
   onBooked,
   audience = "employer",
 }: {
-  booking: { id: string; slots: Slot[]; name: string } | null;
+  /** applicationId is set on the candidate side (their own application). */
+  booking: { id: string; slots: Slot[]; name: string; applicationId?: string } | null;
   onClose: () => void;
   onBooked: () => void;
   /** Who is picking: the employer sets hours; a candidate can only wait for new times. */
@@ -432,7 +433,11 @@ export function SlotDialog({
     setBusy(s.start);
     setError("");
     try {
-      await api.bookInterview(booking.id, s.start, s.end);
+      if (audience === "candidate" && booking.applicationId) {
+        await api.bookMyInterview(booking.applicationId, booking.id, s.start, s.end);
+      } else {
+        await api.bookInterview(booking.id, s.start, s.end);
+      }
       onBooked();
     } catch (e) {
       setError(errorText(e));

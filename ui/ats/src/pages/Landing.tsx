@@ -2,6 +2,7 @@ import { useState } from "react";
 import { BRAND } from "@design/brand";
 import { HireHeader } from "../components/Shell";
 import { login } from "../auth";
+import { captureInviteToken } from "../invite-token";
 
 const POINTS = [
   ["Post a job in two minutes", `Title, place and what the work is. Share it on ${BRAND.name} job search with one tap.`],
@@ -10,7 +11,18 @@ const POINTS = [
 ] as const;
 
 /** Signed-out: what Hire is, in one screen, and one way in. */
-export function Landing({ available }: { available: boolean }) {
+export function Landing({
+  available,
+  invite = false,
+  inviteToken = "",
+}: {
+  available: boolean;
+  invite?: boolean;
+  inviteToken?: string;
+}) {
+  // Signed out on an invite link: move the token off the URL before
+  // anything else (sign-in returns to the token-free /ats/invite).
+  useState(() => (invite ? captureInviteToken(inviteToken) : ""));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const signIn = async () => {
@@ -32,7 +44,13 @@ export function Landing({ available }: { available: boolean }) {
             <div>
               <span className="inline-flex rounded-full bg-brand-deep px-3 py-1 text-sm font-semibold text-white">For employers · free while in beta</span>
               <h1 className="mt-5 text-5xl text-white">
-                <span className="tone-light tone-mint">Hire from people</span> already looking.
+                {invite ? (
+                  "You have been invited to hire with your team."
+                ) : (
+                  <>
+                    <span className="tone-light tone-mint">Hire from people</span> already looking.
+                  </>
+                )}
               </h1>
               <p className="mt-5 max-w-xl text-lg text-white">
                 {BRAND.hireName} is the simple hiring desk behind {BRAND.name}: post a job, see the best-fit candidates and book
@@ -41,7 +59,7 @@ export function Landing({ available }: { available: boolean }) {
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 {available ? (
                   <button type="button" className="btn-light btn-lg" onClick={() => void signIn()} disabled={busy} aria-busy={busy || undefined}>
-                    {busy ? "Opening sign-in…" : "Sign in to start hiring"}
+                    {busy ? "Opening sign-in…" : invite ? "Sign in to accept the invite" : "Sign in to start hiring"}
                   </button>
                 ) : (
                   <p className="rounded-xl bg-white/15 px-4 py-3 font-semibold text-white">

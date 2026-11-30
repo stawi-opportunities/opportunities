@@ -1,16 +1,22 @@
 import { useEffect, useState } from "react";
 
 /** Hire's sections. Each has a real URL so reload and back/forward work. */
-export type Section = "today" | "jobs" | "pipeline" | "settings";
+export type Section = "today" | "jobs" | "pipeline" | "interviews" | "settings";
 
 export const SECTIONS: { id: Section; label: string; path: string }[] = [
   { id: "today", label: "Today", path: "" },
   { id: "jobs", label: "Jobs", path: "jobs/" },
   { id: "pipeline", label: "Pipeline", path: "pipeline/" },
-  // "My interviews" (candidate booking) is hidden: main's interview RPCs are
-  // tenant-scoped to the employer, so a candidate cannot list or book from
-  // here yet. Bring it back when the API has candidate interview calls.
   { id: "settings", label: "Settings", path: "settings/" },
+];
+
+/**
+ * Pages outside the employer sections: "My interviews" is the candidate's
+ * own page (the interview email links here). It needs no company
+ * workspace and is not in the employer navigation.
+ */
+export const CANDIDATE_PAGES: { id: Section; label: string; path: string }[] = [
+  { id: "interviews", label: "My interviews", path: "interviews/" },
 ];
 
 const BASE = import.meta.env.BASE_URL; // "/ats/" in production, "/" in dev
@@ -19,20 +25,27 @@ export interface Route {
   section: Section;
   /** Selected job on the pipeline (?job=). */
   jobId: string;
+  /** On the invite page (/ats/invite?token=…). */
+  invite: boolean;
+  /** The invite token on the invite page, else "". */
+  inviteToken: string;
 }
 
 export function parseRoute(pathname: string, search: string): Route {
   const rest = pathname.startsWith(BASE) ? pathname.slice(BASE.length) : pathname.replace(/^\//, "");
   const first = rest.split("/")[0] ?? "";
-  const found = SECTIONS.find((s) => s.path === (first ? `${first}/` : ""));
+  const found = [...SECTIONS, ...CANDIDATE_PAGES].find((s) => s.path === (first ? `${first}/` : ""));
+  const q = new URLSearchParams(search);
   return {
     section: found?.id ?? "today",
-    jobId: new URLSearchParams(search).get("job") ?? "",
+    jobId: q.get("job") ?? "",
+    invite: first === "invite",
+    inviteToken: first === "invite" ? (q.get("token") ?? "") : "",
   };
 }
 
 export function hrefFor(section: Section, jobId = ""): string {
-  const s = SECTIONS.find((x) => x.id === section)!;
+  const s = [...SECTIONS, ...CANDIDATE_PAGES].find((x) => x.id === section)!;
   return `${BASE}${s.path}${jobId ? `?job=${encodeURIComponent(jobId)}` : ""}`;
 }
 
