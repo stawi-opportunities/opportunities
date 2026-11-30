@@ -707,6 +707,7 @@ func (pl searchPlan) countSQL() string {
 // planSearch builds the SQL of r.
 func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchRequest) (searchPlan, error) {
 	q := normalizeSearchQuery(r.Q)
+	titleQ := normalizeSearchQuery(r.TitleQ)
 	terms := []string{}
 	anyMode := false
 	if q == "" && len(r.AnyTerms) > 0 {
@@ -805,7 +806,7 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 		}
 		snapshotCount()
 		keys = queryKeys(r.Sort, titleMatch, score, scoreDesc)
-		if titleQ := normalizeSearchQuery(r.TitleQ); !anyMode && titleQ != "" {
+		if !anyMode && titleQ != "" {
 			// Bound only when the order uses the title key: PostgreSQL
 			// rejects a parameter no expression references.
 			rank := titleRankExpr(len(args)+1, len(args)+2, titleMatch)
@@ -819,7 +820,7 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 		snapshotCount()
 	}
 
-	sig := orderSignature(keys, q)
+	sig := orderSignature(keys, q, titleQ)
 	page := `LIMIT $` + intToStr(len(args)+1)
 	if r.After != "" {
 		vals, err := decodeCursor(r.After, sig, keys)

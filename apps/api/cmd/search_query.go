@@ -77,43 +77,45 @@ func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r)
 // tsquery text, q=IT would match nothing and "IT jobs" would match every
 // listing saying "jobs". AI, HR and PR are not stop words, so search_tsv
 // already matches them.
+//
+// The upper-case form is the acronym anywhere in q. Another casing is the
+// stop word ("is it remote", "Sales or Marketing"), except that a leading
+// "it" is the acronym when leadingAnyCase: people type "it support" and
+// "it jobs", while a query rarely starts with the pronoun.
 type stopwordAcronym struct {
-	word string
-	// caseSensitive: only the upper-case form is the acronym. "or" is far
-	// more often the conjunction ("Sales or Marketing") than the theatre.
-	caseSensitive bool
+	word           string
+	leadingAnyCase bool
 }
 
 var stopwordAcronyms = []stopwordAcronym{
-	{word: "IT"},
-	{word: "OR", caseSensitive: true},
+	{word: "IT", leadingAnyCase: true},
+	{word: "OR"},
 }
 
 // pattern is the PostgreSQL regex matching the acronym as a whole word.
 func (a stopwordAcronym) pattern() string { return `\m` + a.word + `\M` }
 
-// operator is the regex match operator: ~ (case-sensitive) or ~*.
+// operator is the title regex match operator: ~* where titles spell the
+// acronym in any case ("It Support"), ~ where only the upper case is it.
 func (a stopwordAcronym) operator() string {
-	if a.caseSensitive {
-		return "~"
+	if a.leadingAnyCase {
+		return "~*"
 	}
-	return "~*"
+	return "~"
 }
 
-func (a stopwordAcronym) is(token string) bool {
-	if a.caseSensitive {
-		return token == a.word
-	}
-	return strings.EqualFold(token, a.word)
+// is reports whether token is the acronym; first is true for q's first word.
+func (a stopwordAcronym) is(token string, first bool) bool {
+	return token == a.word || (first && a.leadingAnyCase && strings.EqualFold(token, a.word))
 }
 
 // splitStopwordAcronyms takes the stop-word acronyms out of q: rest is the
 // text left for plainto_tsquery, acronyms the ones q holds, each once.
 func splitStopwordAcronyms(q string) (rest string, acronyms []stopwordAcronym) {
 	kept := make([]string, 0, 8)
-	for _, tok := range strings.Fields(q) {
+	for n, tok := range strings.Fields(q) {
 		core := strings.TrimFunc(tok, func(r rune) bool { return !isWordRune(r) })
-		i := slices.IndexFunc(stopwordAcronyms, func(a stopwordAcronym) bool { return a.is(core) })
+		i := slices.IndexFunc(stopwordAcronyms, func(a stopwordAcronym) bool { return a.is(core, n == 0) })
 		if i < 0 {
 			kept = append(kept, tok)
 			continue

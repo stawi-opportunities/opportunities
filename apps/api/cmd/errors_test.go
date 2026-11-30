@@ -18,7 +18,7 @@ import (
 // error the handler used to echo.
 func TestDecodeCursor_RejectsBytesPostgresCannotStore(t *testing.T) {
 	keys := browseKeys("recent")
-	sig := orderSignature(keys, "")
+	sig := orderSignature(keys, "", "")
 	craft := func(id string) string {
 		raw, _ := json.Marshal(cursorWire{Sig: sig, Values: []string{
 			"2026-11-29T00:00:00Z", "2026-11-29T00:00:00Z", id,

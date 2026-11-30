@@ -136,12 +136,16 @@ func afterSQL(keys []sortKey, first int) string {
 
 // orderSignature identifies an order, so a cursor is only replayed
 // against the order (and query) it was cut from.
-func orderSignature(keys []sortKey, q string) string {
+func orderSignature(keys []sortKey, q, titleQ string) string {
 	h := sha256.New()
 	for _, k := range keys {
 		_, _ = fmt.Fprintf(h, "%s|%t|", k.expr, k.desc)
 	}
+	// titleQ binds the graded title key's values, so a cursor cut under one
+	// titleQ does not resume another. NUL separates it from q.
 	h.Write([]byte(q))
+	h.Write([]byte{0})
+	h.Write([]byte(titleQ))
 	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 

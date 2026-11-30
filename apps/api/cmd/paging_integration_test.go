@@ -145,7 +145,7 @@ func TestPaging_KeysetCursorsNeverRepeatOrSkip(t *testing.T) {
 
 		// A well-signed cursor smuggling a NUL byte never reaches PostgreSQL.
 		keys := browseKeys("recent")
-		raw, err := json.Marshal(cursorWire{Sig: orderSignature(keys, ""), Values: []string{
+		raw, err := json.Marshal(cursorWire{Sig: orderSignature(keys, "", ""), Values: []string{
 			"2026-11-29T00:00:00Z", "2026-11-29T00:00:00Z", "r\x00",
 		}})
 		require.NoError(t, err)

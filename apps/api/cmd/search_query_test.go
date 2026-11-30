@@ -83,10 +83,18 @@ func TestSplitStopwordAcronyms(t *testing.T) {
 	}{
 		{"none", "Registered Nurse", "Registered Nurse", nil},
 		{"IT alone", "IT", "", []string{"IT"}},
-		{"it lower case with words", "it support Nairobi", "support Nairobi", []string{"IT"}},
+		{"it lower case, first word", "it support Nairobi", "support Nairobi", []string{"IT"}},
+		{"it lower case, whole query", "it", "", []string{"IT"}},
+		{"It title case, first word", "It Support", "Support", []string{"IT"}},
+		{"it lower case later is the pronoun", "is it remote", "is it remote", nil},
+		{"get it done", "get it done", "get it done", nil},
+		{"make it count", "make it count", "make it count", nil},
+		{"IT upper case later is the acronym", "Head of IT", "Head of", []string{"IT"}},
+		{"leading it, later it", "it make it count", "make it count", []string{"IT"}},
 		{"punctuated", "(IT) Officer", "Officer", []string{"IT"}},
-		{"once each", "IT it IT", "", []string{"IT"}},
+		{"once each", "IT it IT", "it", []string{"IT"}},
 		{"OR upper case is theatre", "OR Nurse", "Nurse", []string{"OR"}},
+		{"or lower case first word stays text", "or nurse", "or nurse", nil},
 		{"or lower case stays text", "Sales or Marketing", "Sales or Marketing", nil},
 		{"both", "IT OR", "", []string{"IT", "OR"}},
 		{"not inside words", "Submit Orders", "Submit Orders", nil},
@@ -103,4 +111,13 @@ func TestSplitStopwordAcronyms(t *testing.T) {
 			require.Equal(t, tc.want, words)
 		})
 	}
+}
+
+func TestOrderSignature_BindsTitleQ(t *testing.T) {
+	keys := queryKeys("relevance", "title_rank", "score", true)
+	base := orderSignature(keys, "nurse", "nurse")
+	require.Equal(t, base, orderSignature(keys, "nurse", "nurse"))
+	require.NotEqual(t, base, orderSignature(keys, "nurse", ""), "a cursor cut with a title rank resumes only that rank")
+	require.NotEqual(t, base, orderSignature(keys, "nurse", "registered nurse"))
+	require.NotEqual(t, orderSignature(keys, "ab", ""), orderSignature(keys, "a", "b"), "q and titleQ are separated")
 }

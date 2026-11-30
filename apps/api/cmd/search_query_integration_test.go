@@ -48,6 +48,9 @@ var pastedTitleFixture = []fixtureListing{
 	{id: "it-support", title: "IT Support Officer", description: "Helpdesk.", postedDaysAgo: 9},
 	{id: "head-it", title: "Head of IT", description: "Infrastructure.", postedDaysAgo: 9},
 	{id: "submit", title: "Submittals Clerk", description: "Submit it on time, it is support work.", postedDaysAgo: 1},
+	{id: "remote-dev", title: "Remote Developer", description: "Is it remote? Fully.", postedDaysAgo: 9},
+	{id: "fixer", title: "Operations Fixer", description: "Get things done.", postedDaysAgo: 9},
+	{id: "counter", title: "Stock Counter", description: "Make every unit count.", postedDaysAgo: 9},
 	{id: "or-nurse", title: "OR Nurse (Theatre)", description: "Scrub nurse.", postedDaysAgo: 9},
 	{id: "nbsp", title: "Senior\u00a0Data \u00a0 Engineer", description: "Pipelines.", postedDaysAgo: 9},
 	{id: "data-eng", title: "Data Engineer, Senior", description: "Pipelines.", postedDaysAgo: 1},
@@ -87,7 +90,7 @@ func TestSearch_PastedTitlesAndSymbols(t *testing.T) {
 		{"title with no-break spaces, typed with plain ones", "Senior Data Engineer", "nbsp"},
 		{"ai", "ai", "ai-eng"},
 		{"hr", "hr", "hr-off"},
-		{"it, lower case", "it support", "it-support"},
+		{"it, lower case first word", "it support", "it-support"},
 		{"OR theatre", "OR Nurse", "or-nurse"},
 		{"or between words stays a conjunction", "Sales or Marketing", "sales-mkt"},
 		{"C++", "C++", "cpp"},
@@ -143,6 +146,17 @@ func TestSearch_PastedTitlesAndSymbols(t *testing.T) {
 		before(slugs, "ai-eng", "maint")
 		slugs, _ = searchSlugs(t, h, "hr")
 		before(slugs, "hr-off", "shrubs")
+	})
+
+	t.Run("a later lower-case it is the pronoun", func(t *testing.T) {
+		for _, tc := range []struct{ q, want string }{
+			{"is it remote", "remote-dev"},
+			{"get it done", "fixer"},
+			{"make it count", "counter"},
+		} {
+			slugs, _ := searchSlugs(t, h, tc.q)
+			require.Contains(t, slugs, tc.want, "q=%q", tc.q)
+		}
 	})
 
 	t.Run("IT matches the word in titles only", func(t *testing.T) {
