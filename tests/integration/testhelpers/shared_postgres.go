@@ -81,7 +81,7 @@ func sharedDatabase(t *testing.T, ctx context.Context, template string) string {
 
 	admin, err := sql.Open("pgx", adminDSN)
 	require.NoError(t, err)
-	defer admin.Close()
+	defer func() { _ = admin.Close() }()
 	require.Eventually(t, func() bool { return admin.PingContext(ctx) == nil },
 		60*time.Second, 250*time.Millisecond, "postgres ping")
 
@@ -107,7 +107,7 @@ func sharedDatabase(t *testing.T, ctx context.Context, template string) string {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		_, _ = conn.ExecContext(c, fmt.Sprintf(`DROP DATABASE IF EXISTS %q WITH (FORCE)`, name))
 	})
 	return withDatabase(adminDSN, name)
