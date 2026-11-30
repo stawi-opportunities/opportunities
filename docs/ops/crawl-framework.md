@@ -326,6 +326,61 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   page (the ~42 newest jobs, about two days) at one request a minute; a
   slice of 120s then reads a listing and one job, and a pass spans about
   45 slices.
+- **Opportunities for Young Kenyans (KE)** posts jobs as WordPress
+  articles. Its robots.txt asks for `Crawl-delay: 120`, so a pass is one
+  request to the REST API for the newest 100 posts (`delay_ms` 120000), a
+  window that is never reconciled; non-job categories (shortlists,
+  scholarships, CV tips, tenders, scam warnings, forms) are excluded by
+  `categories_exclude`. The employer comes from the post title ("7
+  Vacancies Open At SBM Bank", "Safaricom Hiring ...":
+  `employer_from_title`); a title naming none gives no employer and the
+  accept gate refuses it. The board republishes adverts as new posts (a
+  new URL each time, "-2", "-11"), and the catalogue's identity treats two
+  listings of one source with the same employer and title as two openings,
+  so the recipe collapses them (`list.collapse_reposts`): of the copies in
+  one response, only the oldest is listed, so a repost seen beside its
+  original never becomes a second listing. A repost published after the
+  original has left the 100-post window is a new listing; the original,
+  no longer observed, ages out by MaxAge.
+- **Corporate Staffing categories** (drivers, security, hotel,
+  technicians): each category page is a source of its own on the
+  `corporatestaffing-co-ke-category` recipe (the main recipe's fields, the
+  source's base URL as listing, three pages), a window feed. A category's
+  first page reaches back two months, past the main listing's window.
+- **Rwanda MIFOTRA** (`recruitment.mifotra.gov.rw`): the portal's
+  open-advertisements API answers a zlib stream as a JSON object of bytes
+  (`list.encoding: zlib_byte_object`), which the portal's own page
+  inflates; it is a transport encoding, not an access control. Each
+  listing links to the portal's own deep link for the advert (`/?q=` and
+  base64 of `{"id": ...}`, `id_query_link`). The one response is not
+  vouched for as the whole board (unpaginated); listings expire by their
+  closing date.
+- **Uganda Public Service Commission** (`vacancies.psc.go.ug`): its advert
+  list was empty when added and no populated copy has been seen, so the
+  list is a window feed: a pass never takes listings down, and an empty
+  list expires nothing. Adverts leave by MaxAge (they print no structured
+  closing date).
+- **NGO Jobs in Africa**: Yoast sitemap index (`/sitemap_index.xml`, so a
+  renamed or split job sitemap is still found), job pages with microdata.
+  The theme fills the address with placeholders ("Abc road", "CF",
+  "3201"); only `addressLocality` (the country) is read.
+- **Keejob (TN)**: its job sitemap and JobPosting JSON-LD; the country is
+  the JSON-LD's own `addressCountry`. Its terms say the site's content and
+  database are protected by intellectual property law but forbid neither
+  extraction nor reuse, and the site publishes its offers for machines
+  (RSS, Markdown, llms.txt).
+- **Batch 4 employer boards** (2026-11-30): Diageo (EABL's Kenyan and
+  Tanzanian roles), PwC (experienced and campus), Unilever, Mastercard
+  and AstraZeneca (careers and emerging talent) on Workday; Capitec and
+  Sappi on SuccessFactors; Talent Safari, thndr and Taptap Send on Ashby;
+  Thunes and NewGlobe on Greenhouse. Their terms pages could not be read
+  or say nothing on crawling. Not added: Citi (robots.txt closes its board
+  and its terms forbid scraping), GE HealthCare (terms forbid systematic
+  extraction), Abbott and NMI (terms allow only non-commercial use), Gold
+  Fields (three South African roles whose address is truncated to "So",
+  which would read as Somalia), DHL (a Phenom site: no engine, and about
+  5,000 page reads of 1.2 MB for some 80 African roles) and Somali Jobs
+  (its list loads only through a CSRF-token POST, with no sitemap).
 - **SAP SuccessFactors career sites** (`successfactors-sitemap`, and
   `successfactors-sitemap-africa` with the Africa filter for global
   employers): the site's own sitemap and the microdata on each job page
