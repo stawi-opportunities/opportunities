@@ -112,3 +112,42 @@ func ValidCountryCodes() []string {
 	sort.Strings(codes)
 	return codes
 }
+
+// LocationCountry is the country a location field names, for fields that
+// may end in a code ("National, ZA", "SOKOTO (SKT), NG, 34269", "Nairobi,
+// KEN"), a country name ("Secunda, South Africa") or only a known place.
+// A bare two-letter part after a city that is also a US state or Canadian
+// province code ("Boston, MA", "Nashville, TN", "Dover, DE") is never read
+// as a country: the place rules decide those (Massachusetts, not Morocco),
+// and with no known town it is the state's country.
+// Empty when no country can be told.
+func LocationCountry(text string) string {
+	s := strings.TrimSpace(text)
+	if f := foldCountry(s); len(f) == 2 || len(f) == 3 {
+		return CountryCode(s)
+	}
+	if code := ExplicitCountry(s); code != "" {
+		return code
+	}
+	parts := strings.Split(s, ",")
+	subdivision := ""
+	for i := len(parts) - 1; i >= 1; i-- {
+		p := foldCountry(parts[i])
+		switch {
+		case len(p) == 2 && usStateCodes[p]:
+			subdivision = "US" // a state, not a country
+		case len(p) == 2 && caProvinceCodes[p]:
+			subdivision = "CA"
+		case len(p) == 2 || len(p) == 3:
+			if code := CountryCode(p); code != "" {
+				return code
+			}
+		}
+	}
+	if code := InferCountry(s); code != "" {
+		return code
+	}
+	// "Omaha, NE": the city is unknown, and the code reads as the state
+	// unless a known town says otherwise ("Niamey, NE" is Niger).
+	return subdivision
+}

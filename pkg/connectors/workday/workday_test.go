@@ -408,15 +408,22 @@ func TestCrawlSkipsTheDetailOfAPostingListedOutsideAfrica(t *testing.T) {
 
 func TestListedOutsideAfrica(t *testing.T) {
 	for in, want := range map[string]bool{
-		"London, United Kingdom": true,
-		"Paris, France":          true,
-		"Nairobi, Kenya":         false,
-		"Cairo, Egypt":           false,
-		"2 Locations":            false,
-		"Bangalore":              false,
-		"Remote, United States":  false,
-		"Home-based, Germany":    false,
-		"":                       false,
+		"London, United Kingdom":             true,
+		"Paris, France":                      true,
+		"Nairobi, Kenya":                     false,
+		"Cairo, Egypt":                       false,
+		"2 Locations":                        false,
+		"Bangalore":                          false,
+		"Remote, United States":              false,
+		"Home-based, Germany":                false,
+		"USA - Kansas - Lenexa":              true,
+		"BEL - Brussels":                     true,
+		"USA, California, Sacramento, 95834": true,
+		"KEN - Nairobi":                      false,
+		"Kenya - Nairobi":                    false,
+		"Boston, MA":                         false, // a state code is not read as Morocco
+		"Dar es Salaam - TZA":                false,
+		"":                                   false,
 	} {
 		assert.Equal(t, want, listedOutsideAfrica(in), in)
 	}

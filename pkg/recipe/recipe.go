@@ -40,6 +40,11 @@ type FieldExtractor struct {
 	Prefix    string        `json:"prefix,omitempty"`
 	Transform TransformList `json:"transform,omitempty"`
 	Required  bool          `json:"required,omitempty"`
+	// Label, when set, drops a leading "<Label>:" (any case, spaces
+	// around the colon) from the resolved value, for boards that print
+	// their fields as labelled lines ("Employer: KCB Bank"). Only that
+	// label is removed: a value that does not start with it is kept whole.
+	Label string `json:"label,omitempty"`
 	// Join, when set, reads a "record" JSON path that resolves to a list
 	// of plain values as one value joined by Join (Himalayas'
 	// locationRestrictions: ["Kenya", "Uganda"] → "Kenya; Uganda").
@@ -163,6 +168,13 @@ type ListRule struct {
 	// employers hire mostly elsewhere (a US-only tenant would otherwise
 	// flood the catalogue). Empty: keep everything.
 	LocationFilter string `json:"location_filter,omitempty"`
+	// SitemapPattern (sitemap mode, optional) is a substring a nested
+	// sitemap's URL must contain to be read: a WordPress index lists page,
+	// post and taxonomy sitemaps beside the job ones, and the job
+	// sitemaps split into job_listing-sitemap2.xml and so on past 1,000
+	// entries, so pointing at the index with "job_listing-sitemap" reads
+	// every job sitemap and nothing else.
+	SitemapPattern string `json:"sitemap_pattern,omitempty"`
 	// LinkFilter pre-filters a sitemap's job URLs before their pages are
 	// fetched. "africa": only URLs whose path names an African country or
 	// town (locale.NamesAfricanPlace) are read; for global boards that put

@@ -13,7 +13,7 @@
       "max_pages": 40,
       "delay_ms": 1500
     },
-    "link_filter": "africa"
+    "location_filter": "africa"
   },
   "detail": {
     "record_source": "microdata",
@@ -52,20 +52,10 @@
         "page_url"
       ]
     },
-    "location_text": {
-      "from": [
-        "meta"
-      ],
-      "meta": "description",
-      "transform": [
-        "trim"
-      ]
-    },
     "anchor_country": {
       "from": [
-        "meta"
+        "page_url"
       ],
-      "meta": "description",
       "transform": [
         "african_country"
       ]

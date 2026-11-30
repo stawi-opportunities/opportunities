@@ -14,7 +14,8 @@
       "max_pages": 40,
       "delay_ms": 1500
     },
-    "endpoint": "/job_listing-sitemap.xml"
+    "endpoint": "/sitemap_index.xml",
+    "sitemap_pattern": "job_listing-sitemap"
   },
   "detail": {
     "record_source": "json_ld",

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,4 +85,22 @@ func TestICIMSAfricaRecipeOnRealPages(t *testing.T) {
 	assert.Equal(t, "Kigali", it.LocationText)
 	assert.Nil(t, it.Deadline)
 	require.NotNil(t, it.PostedAt)
+}
+
+// An iCIMS posting whose location is the "UNAVAILABLE" placeholder takes
+// its country from the page title ("… in Kigali | Careers at Rwanda"), so
+// the Africa filter keeps it.
+func TestICIMSPlaceholderLocationFallsBackToTheTitle(t *testing.T) {
+	raw, err := os.ReadFile("testdata/icims-jhpiego-rw.html")
+	require.NoError(t, err)
+	page := strings.NewReplacer(`"addressCountry":"RW"`, `"addressCountry":"UNAVAILABLE"`,
+		`"addressLocality":"Kigali"`, `"addressLocality":"UNAVAILABLE"`).Replace(string(raw))
+	require.NotEqual(t, string(raw), page)
+	file := filepath.Join(t.TempDir(), "unavailable.html")
+	require.NoError(t, os.WriteFile(file, []byte(page), 0o600))
+	srv := serveSite(t, map[string]string{"/jobs/8347/consultancy/job": file})
+	items, trunc := runSitemapRecipe(t, "icims-sitemap-africa", srv)
+	assert.Empty(t, trunc)
+	require.Len(t, items, 1)
+	assert.Equal(t, "RW", items[0].AnchorLocation.Country)
 }

@@ -11,7 +11,18 @@
     "detail_pattern": "^https?://[^/]+/jobs/[^/?#]+/?$",
     "window": true,
     "pagination": {
-      "mode": "none",
+      "mode": "next_link",
+      "next": {
+        "from": [
+          "selector"
+        ],
+        "selector": "a[href*='/jobs/page/']",
+        "attr": "href",
+        "transform": [
+          "absolute_url"
+        ]
+      },
+      "max_pages": 2,
       "delay_ms": 60000
     }
   },

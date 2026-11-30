@@ -479,12 +479,36 @@ func (it *iter) Exhausted() bool {
 // bare city names no country, so both are read in full; so is a remote
 // row, which the detail may open to Africa.
 func listedOutsideAfrica(locationsText string) bool {
-	code := locale.ExplicitCountry(locationsText)
+	code := listCountry(locationsText)
 	if code == "" || locale.IsAfrican(code) {
 		return false
 	}
 	eligible, _ := locale.AfricaMatch(locationsText, "")
 	return !eligible && !remoteText.MatchString(locationsText)
+}
+
+// listCountry is the country a list row's location names outright: as a
+// whole segment ("Paris, France"), or as the first or last part of a
+// Workday hierarchy written with commas or dashes, by name or ISO-3 code
+// ("USA - Kansas - Lenexa", "BEL - Brussels", "USA, California,
+// Sacramento, 95834"). Two-letter parts never count: they collide with
+// state codes ("Boston, MA").
+func listCountry(text string) string {
+	if code := locale.ExplicitCountry(text); code != "" {
+		return code
+	}
+	parts := strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == '-' || r == '–' })
+	if len(parts) < 2 {
+		return ""
+	}
+	for _, p := range []string{parts[0], parts[len(parts)-1]} {
+		if p = strings.TrimSpace(p); len(p) >= 3 {
+			if code := locale.CountryCode(p); code != "" {
+				return code
+			}
+		}
+	}
+	return ""
 }
 
 var remoteText = regexp.MustCompile(`(?i)\b(remote|anywhere|worldwide|home[- ]?based|virtual)\b`)

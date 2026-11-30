@@ -38,20 +38,11 @@ var dateLayouts = []string{
 	time.UnixDate,
 }
 
-var labelPrefix = regexp.MustCompile(`^\s*\pL[\pL /&-]{0,40}:\s*`)
-
 var transformRegistry = map[string]transformFn{
 	"trim":  func(s string, _ transformCtx) (string, error) { return strings.TrimSpace(s), nil },
 	"lower": func(s string, _ transformCtx) (string, error) { return strings.ToLower(s), nil },
 	"collapse_ws": func(s string, _ transformCtx) (string, error) {
 		return strings.TrimSpace(wsRe.ReplaceAllString(s, " ")), nil
-	},
-	// after_label drops a leading "Label:" ("Employer: KCB Bank" → "KCB
-	// Bank"), for boards that print their fields as labelled lines. The
-	// label is words only, so a value that merely contains a colon (an
-	// ISO timestamp, "10:00") passes through.
-	"after_label": func(s string, _ transformCtx) (string, error) {
-		return strings.TrimSpace(labelPrefix.ReplaceAllString(s, "")), nil
 	},
 	"html_to_text": func(s string, _ transformCtx) (string, error) {
 		doc, err := goquery.NewDocumentFromReader(strings.NewReader(s))
@@ -83,29 +74,24 @@ var transformRegistry = map[string]transformFn{
 		return stripped, nil
 	},
 	// country_code reads an ISO 3166-1 alpha-2 code from a location field
-	// that ends in a country code or name ("ZA", "National, ZA",
-	// "SOKOTO (SKT), NG, 34269", "Kenya"), trying the whole value and then
-	// each comma-separated part from the end, then the place inference
-	// rules. An unknown place is an error, so the field falls back.
+	// (locale.LocationCountry: "ZA", "National, ZA", "SOKOTO (SKT), NG,
+	// 34269", "Kenya"; "Boston, MA" is the US, not Morocco). An unknown
+	// place is an error, so the field falls back.
 	"country_code": func(s string, _ transformCtx) (string, error) {
-		if cc := locale.CountryCode(s); cc != "" {
-			return cc, nil
-		}
-		parts := strings.Split(s, ",")
-		for i := len(parts) - 1; i >= 0; i-- {
-			if cc := locale.CountryCode(parts[i]); cc != "" {
-				return cc, nil
-			}
-		}
-		if cc := locale.InferCountry(s); cc != "" {
+		if cc := locale.LocationCountry(s); cc != "" {
 			return cc, nil
 		}
 		return "", fmt.Errorf("country_code: no country in %q", s)
 	},
-	// african_country is the African country a free text names first (a
-	// country or a known town: "Project Coordinator - NOA Zambia (DC)" →
-	// ZM); an error when it names none, so the field falls back.
+	// african_country is the African country a free text, or a page URL's
+	// path, names first (a country or a known town: "/job/Nairobi-National-
+	// Project-Coordinator-NOA/1/" → KE); an error when it names none, so
+	// the field falls back.
 	"african_country": func(s string, _ transformCtx) (string, error) {
+		if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
+			// A page URL: read its decoded path ("/job/Yaound%C3%A9-…").
+			s = u.Path
+		}
 		if cc := locale.AfricanCountryIn(s); cc != "" {
 			return cc, nil
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
@@ -90,7 +91,8 @@ func TestCorporateStaffingRecipeOnRealPages(t *testing.T) {
 // Jobweb Kenya's homepage lists its 21 newest jobs; the recipe follows
 // each /jobs/<slug>/ link once, plus the two other links under /jobs/ (the
 // next page and a tag), which give no listing and which the detail
-// pattern marks as not a job page. Its pass is a window.
+// pattern marks as not a job page, then reads the second listing page
+// (here empty) and stops there: two pages per pass. Its pass is a window.
 func TestJobwebKenyaRecipeListsTheNewestJobs(t *testing.T) {
 	const host = "https://jobwebkenya.com"
 	var srv *httptest.Server
@@ -120,15 +122,26 @@ func TestJobwebKenyaRecipeListsTheNewestJobs(t *testing.T) {
 	require.Equal(t, 60000, rec.List.Pagination.DelayMs, "Jobweb asks for a 60s Crawl-delay")
 	rec.List.Pagination.DelayMs = 0
 	e := recipe.NewExecutor(&rec, recipe.NewHTTPFetcher(httpx.NewClient(5*time.Second, "opportunities-bot/2.0")))
-	items, _, _, _, done, err := e.Page(context.Background(), domain.Source{BaseURL: srv.URL, Kinds: []string{"job"}}, recipe.PageState{})
-	require.NoError(t, err)
-	assert.True(t, done)
+	var (
+		items    []domain.ExternalOpportunity
+		unusable []connectors.UnusablePage
+	)
+	st := recipe.PageState{}
+	for range 5 {
+		page, _, _, next, done, err := e.Page(context.Background(), domain.Source{BaseURL: srv.URL, Kinds: []string{"job"}}, st)
+		require.NoError(t, err)
+		items = append(items, page...)
+		unusable = append(unusable, e.UnusablePages()...)
+		if done {
+			break
+		}
+		st = next
+	}
 	assert.Equal(t, "feed_window", e.Truncation())
-	require.Len(t, details, 23)
+	require.Len(t, details, 24, "21 jobs, the tag and next-page links, and the second listing page")
 	assert.Contains(t, details, "/jobs/page/2/")
 	assert.Contains(t, details, "/job-tag/jobs/")
 	require.Len(t, items, 21)
-	unusable := e.UnusablePages()
 	require.Len(t, unusable, 2)
 	for _, u := range unusable {
 		assert.True(t, u.NotDetail, u.URL)

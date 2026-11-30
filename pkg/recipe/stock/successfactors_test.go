@@ -65,22 +65,31 @@ func TestSuccessFactorsAfricaVariantFilters(t *testing.T) {
 	require.NotNil(t, items[0].Deadline)
 }
 
-// ILO's SuccessFactors pages carry no location microdata; the place is in
-// the URL slug and the page's meta description. Only the African slugs
-// are read, and the country comes from the description.
+// ILO's SuccessFactors pages carry no location microdata and their titles
+// rarely name the country ("National Project Coordinator - NOA"); the
+// duty station leads the URL slug, so the country comes from the page URL
+// and the Africa filter keeps only those. A Nairobi posting whose title
+// names no place is tagged KE; a Geneva one is read and dropped.
 func TestSuccessFactorsSlugVariantOnILO(t *testing.T) {
-	var hits []string
+	raw, err := os.ReadFile("testdata/sf-ilo-detail.html")
+	require.NoError(t, err)
+	plain := filepath.Join(t.TempDir(), "nairobi.html")
+	require.NoError(t, os.WriteFile(plain, []byte(strings.ReplaceAll(string(raw), "ProAgro Youth -  NOA Zambia (DC)", "- NOA")), 0o600))
 	srv := serveSite(t, map[string]string{
-		"/job/Lusaka-National-Project-Coordinator-ProAgro-Youth-NOA-Zambia-%28DC%29/1460922433/": "sf-ilo-detail.html",
-		"/job/Geneva-Director-Social-Security-Development-Branch/1452386133/":                    "sf-ilo-detail.html",
+		"/job/Nairobi-National-Project-Coordinator-NOA/1460424333/":           plain,
+		"/job/Geneva-Director-Social-Security-Development-Branch/1452386133/": plain,
+		"/job/Yaound%C3%A9-Coordinateur-national-de-projet-NOA/1460425633/":   plain,
 	})
-	srv.Config.Handler = recordPaths(srv.Config.Handler, &hits)
 	items, trunc := runSitemapRecipe(t, "successfactors-sitemap-slug-africa", srv)
 	assert.Empty(t, trunc)
-	require.Len(t, items, 1)
-	assert.Equal(t, "ZM", items[0].AnchorLocation.Country)
-	assert.Contains(t, items[0].Title, "National Project Coordinator")
-	for _, h := range hits {
-		assert.NotContains(t, h, "Geneva")
+	got := map[string]string{}
+	for _, it := range items {
+		require.NotNil(t, it.AnchorLocation, it.SourceURL)
+		got[it.SourceURL[len(srv.URL):]] = it.AnchorLocation.Country
+		assert.Contains(t, it.Title, "National Project Coordinator")
 	}
+	assert.Equal(t, map[string]string{
+		"/job/Nairobi-National-Project-Coordinator-NOA/1460424333/":         "KE",
+		"/job/Yaound%C3%A9-Coordinateur-national-de-projet-NOA/1460425633/": "CM",
+	}, got)
 }

@@ -93,10 +93,18 @@ The crawler takes no shortcuts round a site's signals:
   African country or town (`locale.NamesAfricanPlace`: Accor and Standard
   Chartered put the place in the slug), so a 7,000-URL board costs a few
   dozen page reads; its pass still reads every URL the filter keeps, so it
-  stays complete for what the source holds. Workday skips the detail
-  request of a list row whose single location names a non-African country
-  outright ("London, United Kingdom"); a row with several places ("2
-  Locations"), a bare city or a remote arrangement is read in full. Launch priority is East Africa (Kenya, Uganda, Tanzania, Rwanda,
+  stays complete for what the source holds. A sitemap read in full whose
+  jobs the filter all leaves out is an empty pass, not a failure; it
+  observes nothing, so it never reconciles (`ErrNothingObserved`), and a
+  sitemap that cannot be read or lists no job is still an error. Workday
+  skips the detail request of a list row whose single location names a
+  non-African country outright ("London, United Kingdom", "USA - Kansas -
+  Lenexa", "BEL - Brussels"; a two-letter part never counts, since "MA"
+  is also Massachusetts); a row with several places ("2 Locations"), a
+  bare city or a remote arrangement is read in full. A location field's
+  trailing two-letter code that is also a US state or Canadian province
+  code is read as the state, not a country (`locale.LocationCountry`:
+  "Boston, MA" is the US, "Rabat, MA" Morocco). Launch priority is East Africa (Kenya, Uganda, Tanzania, Rwanda,
   Ethiopia), then the rest of Africa: EA-heavy seeds are `hot` and the
   Greenhouse tenants are ordered East Africa first. A multi-tenant pass
   whose tenant list changes between slices is truncated
@@ -264,20 +272,34 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   Corporate Staffing's sitemap lags by two months and holds a 26,000-post
   archive; its JSON-LD title is sometimes another post's, so the title
   comes from the page's h1, and pages without JSON-LD give employer,
-  location and dates from their labelled lines (`after_label`). Jobweb asks
-  for `Crawl-delay: 60` and publishes no feed or REST route for jobs, so a
-  pass reads only its homepage (the ~21 newest jobs) at one request a
-  minute; a slice of 120s then reads the homepage and one job, and a pass
-  spans about 20 slices.
+  location and dates from their labelled lines (a field's `label` drops
+  that one "Employer:" prefix); a pass reads the newest 5 pages (about 200
+  posts, five days). Jobweb asks for `Crawl-delay: 60` and its job feed
+  carries only 10 items, so a pass reads its homepage and second listing
+  page (the ~42 newest jobs, about two days) at one request a minute; a
+  slice of 120s then reads a listing and one job, and a pass spans about
+  45 slices.
 - **SAP SuccessFactors career sites** (`successfactors-sitemap`, and
   `successfactors-sitemap-africa` with the Africa filter for global
   employers): the site's own sitemap and the microdata on each job page
   (no JSON-LD); dates are Java-style ("Wed Nov 04 02:00:00 UTC 2026") and
-  the country is the address's trailing code (`country_code`). The
-  `/services/` RSS is closed by robots.txt on these sites.
+  the country is the address's trailing code (`country_code`) or a known
+  town, never `addressCountry` alone. ILO's pages have no location at
+  all: `successfactors-sitemap-slug-africa` takes the country from the
+  duty station that leads the URL slug (`african_country` on the page
+  URL) and keeps only African ones. The `/services/` RSS is closed by
+  robots.txt on these sites.
 - **iCIMS** (`icims-sitemap-africa`): the site sitemap and JSON-LD; the
   one-year `validThrough` iCIMS prints on every posting is a placeholder
-  and is not read as a deadline.
+  and is not read as a deadline; a location of "UNAVAILABLE" falls back to
+  the page title ("… in Kigali | Careers at Rwanda"). A source whose
+  transform cannot read one source's value (a placeholder) tries the
+  field's next source.
+- **WordPress job boards** (Jobweb Ghana, Job Search Malawi): the Yoast
+  index with `list.sitemap_pattern: "job_listing-sitemap"`, so every job
+  sitemap is read once the board passes 1,000 jobs and splits it
+  (`job_listing-sitemap2.xml`), and the page, post and taxonomy sitemaps
+  are not.
 - **Taleo** is not supported. The engine would be built only for two or
   more permitted tenants; on 2026-11-30 there were none (Britam and Aga
   Khan University forbid reuse, WHO and FAO allow only non-commercial use,

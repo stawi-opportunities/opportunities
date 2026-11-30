@@ -15,10 +15,14 @@ import (
 // yields a non-empty value after fx.Transform is applied. Returns "" (no error)
 // when nothing resolves — required-ness is enforced later by opportunity.Verify.
 func Evaluate(fx FieldExtractor, pc *PageContext) (string, error) {
+	var transformErr error
 	for _, src := range fx.From {
 		raw, err := resolveRaw(src, fx, pc)
 		if err != nil {
 			return "", err
+		}
+		if fx.Label != "" {
+			raw = stripLabel(raw, fx.Label)
 		}
 		if raw == "" {
 			continue
@@ -28,13 +32,30 @@ func Evaluate(fx FieldExtractor, pc *PageContext) (string, error) {
 		}
 		out, err := applyTransforms(raw, fx.Transform, transformCtx{BaseURL: pc.URL})
 		if err != nil {
-			return "", err
+			// This source's value does not fit (a placeholder such as
+			// "UNAVAILABLE" for a country): try the next source.
+			transformErr = err
+			continue
 		}
 		if out != "" {
 			return out, nil
 		}
 	}
-	return "", nil
+	return "", transformErr
+}
+
+// stripLabel drops a leading "<label>:" from v, ignoring case and the
+// spaces around the colon; v is returned trimmed and otherwise whole.
+func stripLabel(v, label string) string {
+	v = strings.TrimSpace(v)
+	if len(v) < len(label) || !strings.EqualFold(v[:len(label)], label) {
+		return v
+	}
+	rest := strings.TrimLeft(v[len(label):], " \t")
+	if !strings.HasPrefix(rest, ":") {
+		return v
+	}
+	return strings.TrimSpace(rest[1:])
 }
 
 // EvaluateList resolves a multi-valued field (e.g. categories/skills). For

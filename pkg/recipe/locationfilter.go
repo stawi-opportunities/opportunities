@@ -53,5 +53,16 @@ func (r *Recipe) linkKept(raw string) bool {
 	if u, err := url.Parse(raw); err == nil {
 		path = u.Path
 	}
-	return locale.NamesAfricanPlace(path)
+	if !locale.NamesAfricanPlace(path) {
+		return false
+	}
+	// A slug that also names a place the rules pin outside Africa, and
+	// nothing they read as African, is that place: "hotel-chadstone-
+	// melbourne-mgallery-collection-chad" is Melbourne, its last word a
+	// truncated "Chadstone", not Chad.
+	words := strings.NewReplacer("-", " ", "_", " ", "/", " ").Replace(path)
+	if c := locale.InferCountry(words); c != "" && !locale.IsAfrican(c) {
+		return false
+	}
+	return true
 }
