@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState, SkeletonRows } from '@/components/ui/States';
 import { EmptyShortlist } from './EmptyShortlist';
 import { LocationNudgeNotice } from '@/components/feedback/LocationNudgeNotice';
+import { MatchesBoardLinks } from '@/components/external/MatchesBoardLinks';
 import { alertTimingText, type TierAccess } from '@/utils/freeTier';
 import {
   DEFAULT_MIN_FIT_PERCENT,
@@ -299,6 +300,8 @@ export function MatchesPanel({
         tier={tier}
         onUpgrade={onUpgrade}
       />
+
+      <MatchesBoardLinks />
     </div>
   );
 }

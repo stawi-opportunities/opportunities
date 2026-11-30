@@ -12,6 +12,7 @@ import { categoryLabel } from '@/utils/format';
 import { countryName } from '@/utils/listing';
 import { KINDS, kindMeta, type KindMeta } from '@design/kinds';
 import { useIsland, type IslandEnv } from '@/ssr/island';
+import { ExternalBoardLinks } from '@/components/external/ExternalBoardLinks';
 import {
   activeFilterCount,
   FILTER_KEYS,
@@ -26,6 +27,8 @@ import {
 // Matches the request list pages preload in <head> (content front matter
 // preloadAPI), so the first page is fetched once, while the HTML parses.
 export const PAGE_SIZE = 25;
+/** Below this many job results, offer the search on other job boards too. */
+export const FEW_RESULTS = 10;
 
 export interface ListingBrowserProps {
   /** Listing type; default job. */
@@ -348,6 +351,16 @@ export function ListingBrowser({
               nextHref={nextCursor ? hrefFor(state.page + 1, nextCursor) : undefined}
               onPrev={goPrev}
               onNext={goNext}
+            />
+          )}
+
+          {meta.kind === 'job' && query.data && total < FEW_RESULTS && (
+            <ExternalBoardLinks
+              className="mt-6"
+              q={state.q}
+              town={state.l}
+              countries={state.filters.country ? [state.filters.country] : []}
+              placement={results.length === 0 ? 'search_empty' : 'search_results'}
             />
           )}
         </div>

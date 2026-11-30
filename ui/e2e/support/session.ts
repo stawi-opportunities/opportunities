@@ -44,6 +44,8 @@ export interface CandidateState {
   feedback?: Record<string, { vote: string; reason?: string; reason_text?: string }>;
   /** Location nudge in force (with `feedback`): ISO-2 countries. */
   nudge?: string[];
+  /** GET /me/profile-fields body (saved preferences); default empty. */
+  profileFields?: Record<string, unknown>;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -279,7 +281,8 @@ async function candidateApi(route: Route, s: CandidateState) {
       });
     }
   }
-  if (path === '/me/profile-fields' || path === '/me/notifications') return json(200, {});
+  if (path === '/me/profile-fields') return json(200, s.profileFields ?? {});
+  if (path === '/me/notifications') return json(200, {});
   if (path.startsWith('/billing/')) return json(200, { items: [] });
   return json(200, {});
 }

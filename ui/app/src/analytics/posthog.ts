@@ -173,3 +173,18 @@ export type WhatsAppPlacement = 'dashboard_card' | 'onboarding' | 'settings_help
 export function trackWhatsAppJoin(placement: WhatsAppPlacement): void {
   withClient((p) => p.capture('whatsapp_join_click', { placement }));
 }
+
+/** Where an outbound link to another job board was shown. */
+export type ExternalBoardPlacement = 'search_results' | 'search_empty' | 'matches';
+
+export interface ExternalBoardClickAttrs {
+  board: string;
+  placement: ExternalBoardPlacement;
+  country?: string;
+  has_query: boolean;
+}
+
+/** A seeker followed a link-out to another job board (the URL itself is not sent). */
+export function trackExternalBoardClick(attrs: ExternalBoardClickAttrs): void {
+  withClient((p) => p.capture('external_board_click', { ...attrs }));
+}

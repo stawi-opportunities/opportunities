@@ -10,6 +10,9 @@ export const QUERY_KEYS = {
   // Subscription status (/me/subscription)
   SUBSCRIPTION: ['me-subscription'] as const,
 
+  // Structured profile + match preferences (GET /me/profile-fields)
+  PROFILE_FIELDS: ['profile-fields'] as const,
+
   // CV + placement readiness (GET /me/cv)
   ME_CV: ['me-cv'] as const,
 
