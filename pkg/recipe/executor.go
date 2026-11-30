@@ -264,7 +264,11 @@ func (e *Executor) apiPage(ctx context.Context, src domain.Source, pageURL, tena
 	if status < 200 || status >= 300 {
 		return nil, raw, status, nil, fmt.Errorf("api page %s returned status %d", pageURL, status)
 	}
-	if err = json.Unmarshal(raw, &root); err != nil {
+	doc, err := decodePayload(e.recipe.List.Encoding, raw)
+	if err != nil {
+		return nil, raw, status, nil, fmt.Errorf("api page %s: %w", pageURL, err)
+	}
+	if err = json.Unmarshal(doc, &root); err != nil {
 		return nil, raw, status, nil, fmt.Errorf("api page %s: invalid JSON: %w", pageURL, err)
 	}
 	recs, err := extractAPIRecords(root, e.recipe.List.ItemsPath)
@@ -572,6 +576,9 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 			}
 		}
 		items = kept
+	}
+	if e.recipe.List.CollapseReposts {
+		items = collapseReposts(items)
 	}
 	return items, raw, status, next, done, err
 }

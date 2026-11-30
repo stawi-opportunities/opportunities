@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "acquisition": "structured_data",
+  "kind": {
+    "mode": "source_default"
+  },
+  "list": {
+    "mode": "selector",
+    "link_pattern": "/job/",
+    "detail_pattern": "^https?://[^/]+/job/[^/?#]+/?$",
+    "window": true,
+    "pagination": {
+      "mode": "next_link",
+      "next": {
+        "from": [
+          "selector"
+        ],
+        "selector": "a.next.page-numbers",
+        "attr": "href",
+        "transform": [
+          "absolute_url"
+        ]
+      },
+      "max_pages": 3,
+      "delay_ms": 1500
+    }
+  },
+  "detail": {
+    "record_source": "html",
+    "title": {
+      "from": [
+        "selector",
+        "json_ld"
+      ],
+      "selector": "h1.entry-title",
+      "json_path": "$.title",
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.description",
+      "selector": ".entry-content",
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "xpath",
+        "json_ld"
+      ],
+      "xpath": "//div[contains(@class,'wp-block-kadence-advancedheading')][starts-with(normalize-space(.),'Employer:')]",
+      "json_path": "$.hiringOrganization.name",
+      "transform": [
+        "trim"
+      ],
+      "label": "Employer"
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "const"
+      ],
+      "const": "KE"
+    },
+    "location_text": {
+      "from": [
+        "xpath",
+        "json_ld"
+      ],
+      "xpath": "//div[contains(@class,'wp-block-kadence-advancedheading')][starts-with(normalize-space(.),'Location:')]",
+      "json_path": "$.jobLocation.address.streetAddress",
+      "transform": [
+        "trim"
+      ],
+      "label": "Location"
+    },
+    "posted_at": {
+      "from": [
+        "json_ld",
+        "xpath"
+      ],
+      "json_path": "$.datePosted",
+      "xpath": "//div[contains(@class,'wp-block-kadence-advancedheading')][starts-with(normalize-space(.),'Date Posted:')]",
+      "transform": [
+        "parse_date"
+      ],
+      "label": "Date Posted"
+    },
+    "deadline": {
+      "from": [
+        "json_ld",
+        "xpath"
+      ],
+      "json_path": "$.validThrough",
+      "xpath": "//div[contains(@class,'wp-block-kadence-advancedheading')][starts-with(normalize-space(.),'Deadline:')]",
+      "transform": [
+        "parse_date"
+      ],
+      "label": "Deadline"
+    },
+    "categories": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.industry"
+    }
+  }
+}

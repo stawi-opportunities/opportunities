@@ -132,6 +132,7 @@ func TestAfricanCoverageSeedsArePaced(t *testing.T) {
 		filepath.Join(repoSeedsDir, "ats", "employers-africa.json"),
 		filepath.Join(repoSeedsDir, "ats", "icims-africa.json"),
 		filepath.Join(repoSeedsDir, "africa", "west-southern-boards.json"),
+		filepath.Join(repoSeedsDir, "africa", "ea-boards-batch4.json"),
 	}
 	for _, f := range files {
 		raw, err := os.ReadFile(f) //nolint:gosec // repo fixture

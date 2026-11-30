@@ -99,6 +99,15 @@ func TestStockRecipesWindowFeeds(t *testing.T) {
 		// Crawl-delay of 60s rules out walking its sitemap).
 		"corporatestaffing-co-ke": "https://www.corporatestaffing.co.ke",
 		"jobwebkenya":             "https://jobwebkenya.com",
+		// The newest 100 posts of a WordPress board with a 120s
+		// Crawl-delay: one request a pass.
+		"opportunitiesforyoungkenyans": "https://opportunitiesforyoungkenyans.co.ke",
+		// Its informal-heavy categories, read the same way.
+		"corporatestaffing-co-ke-category": "https://www.corporatestaffing.co.ke/category/driver-jobs-in-kenya/",
+		// Uganda PSC's advert list: its populated layout has never been
+		// seen (the list was empty when added), so a pass never vouches
+		// for the whole board.
+		"psc-uganda": "https://vacancies.psc.go.ug",
 	}
 	for _, name := range Names() {
 		rec := Get(name)

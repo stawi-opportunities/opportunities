@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "/api/recruitment/open-advertisements",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "encoding": "zlib_byte_object",
+    "items_path": "$",
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 2000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.positionName",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.jobDescriptions",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.entityName",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.id",
+      "required": true,
+      "transform": [
+        "id_query_link",
+        "absolute_url"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "const"
+      ],
+      "const": "RW"
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.openingDate",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.closingDate",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "attributes": {
+      "employment_type": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.employeeGroupName"
+      },
+      "vacancies": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.numberOfPosts"
+      }
+    }
+  }
+}

@@ -205,8 +205,17 @@ type ListRule struct {
 	// the api endpoint. The engine crawls each tenant in one pass
 	// (skipping dead boards), so 36 Greenhouse boards become a single
 	// source row whose tenant list is data, not code. api mode only.
-	Tenants    []string   `json:"tenants,omitempty"`
-	Pagination Pagination `json:"pagination"`
+	Tenants []string `json:"tenants,omitempty"`
+	// Encoding names how an api response wraps its JSON document ("":
+	// plain JSON). PayloadZlibByteObject: the bytes of a zlib stream keyed
+	// by index under "_data_". api mode only.
+	Encoding string `json:"encoding,omitempty"`
+	// CollapseReposts keeps one listing per employer and title on a page:
+	// a board that republishes the same advert as a new post (a new URL
+	// each time) lists it once, under its oldest copy on the page, so a
+	// repost seen with the original does not become a second listing.
+	CollapseReposts bool       `json:"collapse_reposts,omitempty"`
+	Pagination      Pagination `json:"pagination"`
 }
 
 type DetailRule struct {
@@ -355,6 +364,9 @@ func (r *Recipe) Validate() error {
 	}
 	if f := r.List.LocationFilter; f != "" && f != LocationFilterAfrica {
 		errs = append(errs, fmt.Errorf("list.location_filter %q is not one of: %s", f, LocationFilterAfrica))
+	}
+	if enc := r.List.Encoding; enc != "" && (!validPayloadEncodings[enc] || r.Acquisition != "api") {
+		errs = append(errs, fmt.Errorf("list.encoding %q: only %q, in api acquisition", enc, PayloadZlibByteObject))
 	}
 	if r.List.DetailPattern != "" {
 		if _, err := regexp.Compile(r.List.DetailPattern); err != nil {

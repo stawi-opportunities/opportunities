@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "acquisition": "selectors",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "selector",
+    "endpoint": "/Advert/Adverts",
+    "link_pattern": "/Advert/Details/",
+    "detail_pattern": "^https?://[^/]+/Advert/Details/[0-9]+/?$",
+    "window": true,
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 3000
+    }
+  },
+  "detail": {
+    "record_source": "html",
+    "title": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "//dl[contains(@class,'dl-horizontal')]/dt[normalize-space(.)='Post']/following-sibling::dd[1]",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "selector"
+      ],
+      "selector": ".panel-body",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "//dl[contains(@class,'dl-horizontal')]/dt[normalize-space(.)='Ministry/Department']/following-sibling::dd[1]",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "const"
+      ],
+      "const": "UG"
+    },
+    "attributes": {
+      "salary_scale": {
+        "from": [
+          "xpath"
+        ],
+        "xpath": "//dl[contains(@class,'dl-horizontal')]/dt[normalize-space(.)='Scale']/following-sibling::dd[1]",
+        "transform": [
+          "collapse_ws"
+        ]
+      }
+    }
+  }
+}
