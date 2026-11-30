@@ -176,7 +176,8 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 	require.Equal(t, 2, rep.Locations)
 	require.Equal(t, 1, rep.Deadlines)
 	require.Equal(t, 3, rep.Relabelled)
-	require.Equal(t, 10, rep.Categories)
+	require.Equal(t, []any{"hospitality"}, load(t, ctx, db, "otherboard").Attrs["categories"], "a cook is hospitality work")
+	require.Equal(t, 11, rep.Categories)
 
 	// Idempotent: a second run changes nothing.
 	again, err := catalogfix.Run(ctx, g)
