@@ -1320,8 +1320,12 @@ func main() {
 			// Persona-owned vectors are rebuilt by the placement re-embed
 			// worker above, from the persona.
 			QueuePersona: func(ctx context.Context, candidateID string) error {
+				// A fresh reason per claim: a candidate whose vector goes
+				// stale again is queued again, not deduped against an
+				// earlier, settled rebuild (the claim lease already stops
+				// duplicates).
 				return placement.EnqueueReembed(dbFn(ctx, false).WithContext(ctx), candidateID,
-					fmt.Sprintf("embed-version-%d", matching.CandidateEmbedVersion))
+					fmt.Sprintf("embed-version-%d-%s", matching.CandidateEmbedVersion, util.IDString()))
 			},
 			Batch: cfg.CandidateReembedBatch, Interval: cfg.CandidateReembedInterval,
 		}).Loop())

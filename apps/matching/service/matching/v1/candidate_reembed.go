@@ -43,7 +43,7 @@ type CandidateReembedder struct {
 		EmbedBatch(ctx context.Context, texts []string) ([][]float32, error)
 	}
 	// QueuePersona queues a persona rebuild for a persona-owned vector
-	// (placement.EnqueueReembed); nil leaves persona-owned vectors stale.
+	// (placement.EnqueueReembed); nil marks them -1 (next refresh rebuilds).
 	QueuePersona func(ctx context.Context, candidateID string) error
 	Batch        int
 	Interval     time.Duration
@@ -94,6 +94,11 @@ func (r *CandidateReembedder) Step(ctx context.Context) (int, error) {
 	for _, c := range claimed {
 		if c.PersonaOwned {
 			if r.QueuePersona == nil {
+				// No persona rebuild here: leave it for the next refresh
+				// rather than re-claiming it every lease.
+				if err := r.Index.MarkCandidateVectorUnbuildable(ctx, c.CandidateID); err != nil {
+					return 0, err
+				}
 				continue
 			}
 			if err := r.QueuePersona(ctx, c.CandidateID); err != nil {

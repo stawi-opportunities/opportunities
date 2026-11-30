@@ -165,12 +165,11 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, code, kind, msg)
 			return
 		}
-		sl, err := d.Matches.FreeShortlist(ctx, ms.matchKey, 1, 0, d.shortlistFloor())
-		if err != nil {
-			ProblemFromError(w, err)
-			return
+		hasMatch := func() (bool, error) {
+			sl, err := d.Matches.FreeShortlist(ctx, ms.matchKey, 1, 0, d.shortlistFloor())
+			return err == nil && len(sl.Rows) > 0, err
 		}
-		if len(sl.Rows) > 0 {
+		notEmpty := func() {
 			d.EmptyStates.drop(ctx, ms.matchKey)
 			// They have a match: an earlier empty-state promise is moot.
 			if err := candidatestore.ClearFirstMatchOwed(ctx, d.DB, ms.matchKey); err != nil {
@@ -178,12 +177,31 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(emptyStateResp{Suggestions: []matching.Widening{}})
+		}
+		found, err := hasMatch()
+		if err != nil {
+			ProblemFromError(w, err)
+			return
+		}
+		if found {
+			notEmpty()
 			return
 		}
 		// The shortlist is empty: we owe them an email for their first
 		// match. Only seekers who see this promise are owed one.
 		if err := candidatestore.MarkFirstMatchOwed(ctx, d.DB, ms.matchKey); err != nil {
 			ProblemFromError(w, err)
+			return
+		}
+		// A fan-out that wrote their first match between the read above and
+		// the mark saw nothing owed and sent no email: look again, so the
+		// promise is only made while the shortlist is still empty (a fan-out
+		// after the mark sees it and keeps it).
+		if found, err = hasMatch(); err != nil {
+			ProblemFromError(w, err)
+			return
+		} else if found {
+			notEmpty()
 			return
 		}
 		if cached, ok := d.EmptyStates.get(ctx, ms.matchKey); ok {
