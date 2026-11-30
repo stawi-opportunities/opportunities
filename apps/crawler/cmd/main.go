@@ -98,6 +98,15 @@ func seedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn fun
 	}
 	util.Log(ctx).WithField("entries", rep.Entries).WithField("inserted", rep.Inserted).
 		Info("seed sources loaded")
+	retired, err := seeds.Retirements()
+	if err != nil {
+		return err
+	}
+	n, err := seeds.ApplyRetirements(ctx, repository.NewSourceRepository(dbFn), retired)
+	if err != nil {
+		return fmt.Errorf("retire replaced seed sources: %w", err)
+	}
+	util.Log(ctx).WithField("paused", n).Info("seed retirements applied")
 	return nil
 }
 

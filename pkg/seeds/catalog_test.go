@@ -142,3 +142,32 @@ func TestAfricanCoverageSeedsArePaced(t *testing.T) {
 		}
 	}
 }
+
+// Every retired source is a seeded row with a different-type replacement
+// seed on the same base URL, so the retirement never leaves a board
+// uncrawled.
+func TestRetirementsNameSeededRowsWithReplacements(t *testing.T) {
+	list, err := Retirements()
+	require.NoError(t, err)
+	require.NotEmpty(t, list)
+	seeded := map[string]bool{}
+	byURL := map[string][]domain.SourceType{}
+	for _, s := range loadRepoSeeds(t) {
+		seeded[string(s.SourceType)+" "+s.BaseURL] = true
+		byURL[s.BaseURL] = append(byURL[s.BaseURL], s.SourceType)
+	}
+	for _, r := range list {
+		require.LessOrEqual(t, len(r.Marker()), 64, r.ID)
+		require.NotEmpty(t, r.Reason)
+		for _, s := range r.Sources {
+			require.Truef(t, seeded[string(s.SourceType)+" "+s.BaseURL], "%s: %s %s is not a seed", r.ID, s.SourceType, s.BaseURL)
+			replaced := false
+			for _, typ := range byURL[s.BaseURL] {
+				if typ != s.SourceType {
+					replaced = true
+				}
+			}
+			require.Truef(t, replaced, "%s: %s has no replacement seed", r.ID, s.BaseURL)
+		}
+	}
+}

@@ -63,3 +63,12 @@ func TestSitemapRecipesArePaced(t *testing.T) {
 		require.GreaterOrEqual(t, rec.List.Pagination.DelayMs, 1000, name)
 	}
 }
+
+// ReliefWeb's API only answers an approved appname; the owner requested
+// "stawicv".
+func TestReliefWebUsesTheRequestedAppname(t *testing.T) {
+	require.NoError(t, LoadDir(repoDir))
+	rec := Get("reliefweb-api-jobs")
+	require.NotNil(t, rec)
+	require.Equal(t, "stawicv", rec.List.Params["appname"])
+}

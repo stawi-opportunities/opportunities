@@ -18,9 +18,10 @@ import (
 )
 
 // The African coverage seeds land with their stock recipe active, the
-// declared country and status: the MyJobMag sitemap sources and the
-// Greenhouse feed crawl at once, the ReliefWeb API sources wait (paused)
-// for an approved appname.
+// declared country and status: the MyJobMag sitemap sources, the
+// Greenhouse feed and the ReliefWeb API sources are active (ReliefWeb
+// answers once it approves the appname; until then the crawler treats its
+// 403 as pending authorisation).
 func TestSeedLoad_AfricanSourcesGetTheirRecipes(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := testhelpers.PostgresContainerNoMigrate(t, ctx)
@@ -46,8 +47,8 @@ func TestSeedLoad_AfricanSourcesGetTheirRecipes(t *testing.T) {
 		{domain.SourceSitemap, "https://www.myjobmag.com", "NG", domain.SourceActive, "sitemap"},
 		{domain.SourceSitemap, "https://www.myjobmag.co.za", "ZA", domain.SourceActive, "sitemap"},
 		{domain.SourceAPI, "https://boards-api.greenhouse.io", "", domain.SourceActive, "api"},
-		{domain.SourceAPI, "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN", "KE", domain.SourcePaused, "api"},
-		{domain.SourceAPI, "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=UGA", "UG", domain.SourcePaused, "api"},
+		{domain.SourceAPI, "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN", "KE", domain.SourceActive, "api"},
+		{domain.SourceAPI, "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=UGA", "UG", domain.SourceActive, "api"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.baseURL, func(t *testing.T) {
