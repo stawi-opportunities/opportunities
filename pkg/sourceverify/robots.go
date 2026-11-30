@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
@@ -29,6 +30,12 @@ func NewRobotsHTTPChecker(client HTTPDoer) *RobotsHTTPChecker {
 // Allowed implements RobotsChecker.
 func (r *RobotsHTTPChecker) Allowed(ctx context.Context, rawURL, userAgent string) (bool, error) {
 	if r.client == nil {
+		return true, nil
+	}
+	// The crawler's one robots.txt exemption (ReliefWeb's official API,
+	// fetched with the registered appname): verification must not report
+	// it as disallowed.
+	if httpx.RobotsExemptEndpoint(rawURL) {
 		return true, nil
 	}
 	target, err := url.Parse(rawURL)

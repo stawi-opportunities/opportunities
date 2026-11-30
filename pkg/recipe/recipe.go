@@ -158,6 +158,11 @@ type ListRule struct {
 	// employers hire mostly elsewhere (a US-only tenant would otherwise
 	// flood the catalogue). Empty: keep everything.
 	LocationFilter string `json:"location_filter,omitempty"`
+	// LocationKeepUnknown lists tenants (or "*" for the source) of African
+	// employers whose listings the location filter keeps when their
+	// location is not recognised at all (a small town, "Countries of
+	// Operations", none): such an employer hires where it operates.
+	LocationKeepUnknown []string `json:"location_keep_unknown,omitempty"`
 	// DetailPattern (optional, a Go regular expression) matches the URL of
 	// a job-detail page. A page that gives no usable listing is reported
 	// to the crawl only when it matches; one that does not (a category or

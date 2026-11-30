@@ -11,8 +11,9 @@ import (
 // open to it (ListRule.LocationFilter).
 const LocationFilterAfrica = "africa"
 
-// keepForMarket applies the recipe's location filter to a built listing.
-func (r *Recipe) keepForMarket(opp domain.ExternalOpportunity) bool {
+// keepForMarket applies the recipe's location filter to a listing built
+// from tenant's board ("" outside multi-tenant recipes).
+func (r *Recipe) keepForMarket(opp domain.ExternalOpportunity, tenant string) bool {
 	if r.List.LocationFilter != LocationFilterAfrica {
 		return true
 	}
@@ -24,5 +25,18 @@ func (r *Recipe) keepForMarket(opp domain.ExternalOpportunity) bool {
 	if opp.Remote && country == "" && strings.TrimSpace(opp.LocationText) == "" {
 		return true
 	}
-	return locale.AfricaEligible(opp.LocationText, country)
+	eligible, known := locale.AfricaMatch(opp.LocationText, country)
+	if !known && r.keepsUnknown(tenant) {
+		return true
+	}
+	return eligible
+}
+
+func (r *Recipe) keepsUnknown(tenant string) bool {
+	for _, t := range r.List.LocationKeepUnknown {
+		if t == "*" || (tenant != "" && strings.EqualFold(t, tenant)) {
+			return true
+		}
+	}
+	return false
 }

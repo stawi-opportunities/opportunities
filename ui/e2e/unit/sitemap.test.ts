@@ -69,3 +69,25 @@ describe('listing sitemap chunks over opaque cursors', () => {
     expect(await chunkEntries(env, 99, memStore(), 50)).toEqual([]);
   });
 });
+
+describe('sources that forbid redistribution', () => {
+  it('leave their listings out of the sitemap chunks (Himalayas terms); other listings stay', async () => {
+    vi.stubGlobal('fetch', async () =>
+      new Response(
+        JSON.stringify({
+          total: 3,
+          has_more: false,
+          results: [
+            { slug: 'kept-1', kind: 'job', posted_at: '2026-11-30T00:00:00Z', apply_url: 'https://boards.greenhouse.io/x/1' },
+            { slug: 'himalayas-1', kind: 'job', apply_url: 'https://himalayas.app/companies/acme/jobs/dev?utm_source=api' },
+            { slug: 'kept-2', kind: 'job', apply_url: 'https://nothimalayas.app/jobs/2' },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+    const store: StartStore = { get: async () => undefined, put: async () => undefined };
+    const paths = (await chunkEntries(env, 1, store)).map((e) => e.path);
+    expect(paths).toEqual(['/jobs/kept-1/', '/jobs/kept-2/']);
+  });
+});

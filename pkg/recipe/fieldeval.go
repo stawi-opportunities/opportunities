@@ -174,6 +174,22 @@ func jsonPathScalar(path string, root any) string {
 		return strconv.FormatFloat(t, 'f', -1, 64)
 	case bool:
 		return strconv.FormatBool(t)
+	case []any:
+		// A list of plain values (Himalayas' locationRestrictions:
+		// ["Kenya", "Uganda"]) reads as one value, joined by "; " (the
+		// values may contain commas: "Bonaire, Sint Eustatius and Saba").
+		parts := make([]string, 0, len(t))
+		for _, e := range t {
+			switch ev := e.(type) {
+			case string:
+				if ev = strings.TrimSpace(ev); ev != "" {
+					parts = append(parts, ev)
+				}
+			case float64:
+				parts = append(parts, strconv.FormatFloat(ev, 'f', -1, 64))
+			}
+		}
+		return strings.Join(parts, "; ")
 	default:
 		return ""
 	}

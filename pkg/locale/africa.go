@@ -10,7 +10,7 @@ import (
 // another market ("Remote, US", "Remote - Europe").
 var (
 	remoteWords     = regexp.MustCompile(`\b(remote|anywhere|worldwide|global|distributed|work from home|wfh)\b`)
-	openRegionWords = regexp.MustCompile(`\b(africa|african|emea|mea|sub-saharan|ssa)\b`)
+	openRegionWords = regexp.MustCompile(`\b(africa|african|emea|mea|sub-saharan|ssa|eat|e\.a\.t|east africa time)\b|utc ?\+ ?0?3\b|gmt ?\+ ?0?3\b`)
 	locationParts   = regexp.MustCompile(`\s+(?:or|and)\s+|[;/&|,]`)
 	locationNoise   = regexp.MustCompile(`[\s,;:/|()\[\]\-–—.+&]+|\b(and|or|in|based|only|first|friendly|position|role|team|time ?zones?|timezone)\b`)
 )
@@ -18,34 +18,54 @@ var (
 // AfricaEligible reports whether a listing someone in Africa can take: it is
 // located in an African country (country, when known, decides; else the
 // location text), one of several places it names is, or it is a remote role
-// open to Africa ("Remote", "Anywhere", "Remote - EMEA", "Remote, Africa").
-// A role tied to another market ("Remote, US", "Remote - Europe") or with no
-// usable location is not.
+// open to Africa ("Remote", "Anywhere", "Remote - EMEA", "Remote, Africa",
+// "Remote (EAT)", "UTC+3"). A role tied to another market ("Remote, US",
+// "Remote - Europe") or with no usable location is not.
 func AfricaEligible(locationText, country string) bool {
+	ok, _ := AfricaMatch(locationText, country)
+	return ok
+}
+
+// AfricaMatch is AfricaEligible plus whether the location was recognised at
+// all: known is false for a location naming no country, region or remote
+// arrangement the rules know (a small town, "Countries of Operations",
+// empty), which a source of an African employer may keep.
+func AfricaMatch(locationText, country string) (eligible, known bool) {
 	loc := strings.ToLower(strings.TrimSpace(locationText))
 	if country == "" {
 		country = InferCountry(loc)
 	}
 	if country != "" {
-		return IsAfrican(country)
+		return IsAfrican(country), true
 	}
+	named := false
 	for _, part := range locationParts.Split(loc, -1) {
-		if c := InferCountry(part); c != "" && IsAfrican(c) {
-			return true
+		if c := InferCountry(part); c != "" {
+			if IsAfrican(c) {
+				return true, true
+			}
+			named = true
 		}
 	}
 	if openRegionWords.MatchString(loc) {
-		return true
+		return true, true
 	}
 	if !remoteWords.MatchString(loc) {
-		return false // no usable location
+		return false, named // a place elsewhere, or nothing recognised
 	}
 	rest := remoteWords.ReplaceAllString(loc, " ")
 	rest = locationNoise.ReplaceAllString(rest, " ")
-	return strings.TrimSpace(rest) == ""
+	return strings.TrimSpace(rest) == "", true
 }
 
-// IsAfrican reports whether an ISO-3166 alpha-2 country is in Africa.
+// IsAfrican reports whether an ISO-3166 alpha-2 country is in Africa:
+// every country of an African region, and the African island states and
+// territories the regions leave out (Seychelles, Réunion, Mayotte, Saint
+// Helena).
 func IsAfrican(country string) bool {
+	switch strings.ToUpper(strings.TrimSpace(country)) {
+	case "SC", "RE", "YT", "SH":
+		return true
+	}
 	return strings.HasSuffix(string(RegionOf(country)), "_africa")
 }

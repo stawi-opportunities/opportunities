@@ -17,6 +17,9 @@
       "m-kopa"
     ],
     "location_filter": "africa",
+    "location_keep_unknown": [
+      "*"
+    ],
     "pagination": {
       "mode": "none",
       "delay_ms": 1000

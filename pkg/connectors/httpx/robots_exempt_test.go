@@ -70,3 +70,34 @@ func TestRobotsExemptionIsReliefWebsJobsAPIOnly(t *testing.T) {
 	require.Equal(t, []string{api}, d.seen)
 	assert.Equal(t, []string{botUA}, d.ua, "the API request keeps the honest User-Agent")
 }
+
+// The exemption covers the exempt URL only: a redirect out of it (another
+// host, or another path) is refused, by the public client's redirect policy
+// and, whatever the doer, before the answer is used.
+func TestRobotsExemptionRefusesRedirectsOut(t *testing.T) {
+	const api = "https://api.reliefweb.int/v2/jobs?appname=stawicv"
+	mk := func(u string) *http.Request {
+		r, err := http.NewRequest(http.MethodGet, u, nil)
+		require.NoError(t, err)
+		return r
+	}
+	require.ErrorIs(t, publicRedirectPolicy(mk("https://reliefweb.int/jobs"), []*http.Request{mk(api)}), ErrExemptRedirect)
+	require.ErrorIs(t, publicRedirectPolicy(mk("https://api.reliefweb.int/v2/reports?appname=stawicv"), []*http.Request{mk(api)}), ErrExemptRedirect)
+	require.NoError(t, publicRedirectPolicy(mk("https://api.reliefweb.int/v2/jobs/?appname=stawicv"), []*http.Request{mk(api)}))
+	require.NoError(t, publicRedirectPolicy(mk("https://example.org/b"), []*http.Request{mk("https://example.org/a")}), "not exempt: not affected")
+
+	d := redirectedDoer{to: "https://elsewhere.example/jobs"}
+	_, _, err := NewClientFromDoer(d, botUA).RespectRobots().Get(context.Background(), api, nil)
+	require.ErrorIs(t, err, ErrExemptRedirect)
+}
+
+// redirectedDoer answers as if the request had been redirected to `to`.
+type redirectedDoer struct{ to string }
+
+func (d redirectedDoer) Do(r *http.Request) (*http.Response, error) {
+	final, _ := http.NewRequest(http.MethodGet, d.to, nil)
+	if r.URL.Path == "/robots.txt" {
+		final = r
+	}
+	return &http.Response{StatusCode: 200, Header: http.Header{}, Request: final, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+}

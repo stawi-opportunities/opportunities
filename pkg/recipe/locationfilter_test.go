@@ -34,11 +34,43 @@ func TestAfricaLocationFilter(t *testing.T) {
 	}
 	r := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica}}
 	for loc, want := range cases {
-		assert.Equal(t, want, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}), loc)
+		assert.Equal(t, want, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, ""), loc)
 	}
 	// An anchor country decides when present.
-	assert.True(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "HQ", AnchorLocation: &domain.Location{Country: "GH"}}))
-	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "Remote", AnchorLocation: &domain.Location{Country: "US"}}))
+	assert.True(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "HQ", AnchorLocation: &domain.Location{Country: "GH"}}, ""))
+	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "Remote", AnchorLocation: &domain.Location{Country: "US"}}, ""))
 	// No filter keeps everything.
-	assert.True(t, (&Recipe{}).keepForMarket(domain.ExternalOpportunity{LocationText: "Remote, US"}))
+	assert.True(t, (&Recipe{}).keepForMarket(domain.ExternalOpportunity{LocationText: "Remote, US"}, ""))
+}
+
+// East African secondary towns and camps, DR Congo spellings, Seychelles
+// and remote roles in East Africa Time are recognised as African.
+func TestAfricaLocationFilterEastAfricanPlaces(t *testing.T) {
+	r := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica}}
+	for _, loc := range []string{
+		"Kakamega", "Bungoma", "Busia", "Thika", "Machakos", "Gulu", "Lira", "Mbale", "Masaka",
+		"Zanzibar", "Mbeya", "Iringa", "Morogoro", "Huye", "Rubavu", "Musanze", "Gitega", "Ngozi",
+		"Bahir Dar", "Mekelle", "Hawassa", "Dire Dawa", "Kakuma", "Dadaab", "Garissa", "Malakal",
+		"Wau", "Bor", "Kismayo", "Baidoa", "Garowe", "Bukavu", "Bunia", "Goma",
+		"Congo, Democratic Republic of the", "LUKULA AU KONGO CENTRAL", "Victoria, Seychelles",
+		"Remote (EAT)", "Remote, UTC+3", "Remote - GMT+3",
+	} {
+		assert.True(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, ""), loc)
+	}
+}
+
+// An African employer's listing whose location is not recognised at all (a
+// small town, "Countries of Operations") is kept for the tenants (or "*")
+// in location_keep_unknown, and dropped for the others; a listing placed
+// elsewhere is dropped for every tenant.
+func TestAfricaLocationFilterKeepUnknown(t *testing.T) {
+	r := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica, LocationKeepUnknown: []string{"oafkenya"}}}
+	for _, loc := range []string{"Rukanga", "Countries of Operations", ""} {
+		assert.True(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, "oafkenya"), loc)
+		assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, "branch"), loc)
+	}
+	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "Remote, US"}, "oafkenya"))
+	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "London"}, "oafkenya"))
+	all := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica, LocationKeepUnknown: []string{"*"}}}
+	assert.True(t, all.keepForMarket(domain.ExternalOpportunity{LocationText: "Ondo State"}, "m-kopa"))
 }

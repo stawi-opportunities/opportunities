@@ -126,8 +126,17 @@ func publicRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if crawlpolicy.TermsForbidden(req.URL.String()) {
 		return fmt.Errorf("httpx: redirect to %s: %w", req.URL.Host, crawlpolicy.ErrTermsForbidden)
 	}
+	// The robots.txt exemption covers the exempt URL itself: a redirect
+	// would carry the crawler past robots.txt onto another host or path.
+	if len(via) > 0 && robotsExempt(via[0].URL.String()) && !robotsExempt(req.URL.String()) {
+		return fmt.Errorf("httpx: redirect of a robots-exempt request to %s refused: %w", req.URL.Redacted(), ErrExemptRedirect)
+	}
 	return nil
 }
+
+// ErrExemptRedirect is a robots-exempt request (robotsExempt) that the
+// server redirected somewhere the exemption does not cover.
+var ErrExemptRedirect = errors.New("httpx: redirect out of a robots.txt exemption")
 
 // defaultThirdPartyTransport is the one shared transport for every
 // thirdPartyClient built without its own: a clone of http.DefaultTransport,

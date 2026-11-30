@@ -52,6 +52,9 @@ type ExpiryPolicy struct {
 	// breaker; a source a seed retirement paused is the exception (it is
 	// not coming back, so its listings age out). Zero disables the rule.
 	MaxAge time.Duration
+	// drain: the source is retired (sourceRetiredBySeed); its expiry skips
+	// the fraction breaker and takes at most MaxRows per sweep.
+	drain bool
 	// ClosedGrace: a source robots.txt or its terms have closed to the
 	// crawler (sources.waiting_state robots_disallowed or terms_forbidden)
 	// for this long, and whose latest crawl run in the last ClosedRecentRun
@@ -209,7 +212,15 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 			out = append(out, res)
 			continue
 		}
-		res, err := s.expireSource(ctx, sourceID, threshold, p, int64(p.MaxTotal)-total, false)
+		sp := p
+		// A source a seed retirement paused is not coming back: all its
+		// listings reach MaxAge together, which the fraction breaker would
+		// park for ever. It drains instead, MaxRows per sweep.
+		if sp.drain, err = s.sourceRetiredBySeed(ctx, sourceID); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		res, err := s.expireSource(ctx, sourceID, threshold, sp, int64(p.MaxTotal)-total, false)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -479,6 +490,16 @@ var (
 	ErrReleaseTooLarge = errors.New("jobqueue: closed source is over the release ceiling; nothing was released")
 )
 
+// sourceRetiredBySeed reports whether a seed retirement paused the source.
+func (s *Store) sourceRetiredBySeed(ctx context.Context, sourceID string) (bool, error) {
+	var rows []struct{ Status, LastStoppedBy string }
+	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT status, COALESCE(last_stopped_by, '') AS last_stopped_by
+		FROM sources WHERE id = ?`, sourceID).Scan(&rows).Error; err != nil {
+		return false, fmt.Errorf("read source %s: %w", sourceID, err)
+	}
+	return len(rows) == 1 && retiredBySeed(rows[0].Status, rows[0].LastStoppedBy), nil
+}
+
 // retiredBySeed: a source paused by a seed retirement
 // (pkg/seeds.Retirement.Marker), which stays paused.
 func retiredBySeed(status, lastStoppedBy string) bool {
@@ -509,6 +530,27 @@ func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore t
 		active, wouldHide, err := measureStaleLineage(tx, sourceID, staleBefore)
 		if err != nil {
 			return err
+		}
+		if p.drain && wouldHide > int64(p.MaxRows) {
+			// A retired source drains: this sweep takes the oldest MaxRows
+			// (to the nearest last_seen_at), the next sweeps the rest.
+			var cut []time.Time
+			if err := tx.Raw(`SELECT os.last_seen_at FROM opportunity_sources os
+				WHERE os.source_id = ? AND os.active AND os.last_seen_at < ?
+				  AND NOT EXISTS (SELECT 1 FROM opportunity_sources keep
+				    WHERE keep.canonical_id = os.canonical_id AND keep.active
+				      AND (keep.source_id <> ? OR keep.last_seen_at >= ?))
+				ORDER BY os.last_seen_at OFFSET ? LIMIT 1`,
+				sourceID, staleBefore, sourceID, staleBefore, p.MaxRows).Scan(&cut).Error; err != nil {
+				return fmt.Errorf("drain cutoff: %w", err)
+			}
+			if len(cut) == 1 {
+				staleBefore = cut[0]
+				res.StaleBefore = staleBefore
+				if active, wouldHide, err = measureStaleLineage(tx, sourceID, staleBefore); err != nil {
+					return err
+				}
+			}
 		}
 		res.Active, res.WouldExpire = active, wouldHide
 		res.Parked = !force && breakerParks(p, active, wouldHide)
@@ -609,8 +651,10 @@ func (s *Store) ReleaseExpiry(ctx context.Context, sourceID string, p ExpiryPoli
 // MaxRows of a source's listings, or at least MinRows and over MaxFraction of
 // them, leaves the source alone.
 func breakerParks(p ExpiryPolicy, active, wouldHide int64) bool {
+	// A draining (retired) source is bounded by MaxRows only: its listings
+	// all reach MaxAge together, so the fraction would always trip.
 	return wouldHide > int64(p.MaxRows) ||
-		(wouldHide >= int64(p.MinRows) && float64(wouldHide) > p.MaxFraction*float64(active))
+		(!p.drain && wouldHide >= int64(p.MinRows) && float64(wouldHide) > p.MaxFraction*float64(active))
 }
 
 // PreviewExpiry measures what a sweep with p would do at now, per source,

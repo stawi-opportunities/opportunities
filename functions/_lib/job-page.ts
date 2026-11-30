@@ -291,8 +291,8 @@ const SALARY_UNIT: Record<string, string> = {
 export const NO_REDISTRIBUTION_HOSTS: readonly string[] = ['himalayas.app'];
 
 /** Whether the listing's source forbids redistributing it as structured data. */
-export function redistributionForbidden(snap: JobSnapshot): boolean {
-  if (!snap.apply_url) return false;
+export function redistributionForbidden(snap: { apply_url?: string }): boolean {
+  if (typeof snap.apply_url !== 'string' || !snap.apply_url) return false;
   let host: string;
   try {
     host = new URL(snap.apply_url).hostname.toLowerCase().replace(/\.$/, '');

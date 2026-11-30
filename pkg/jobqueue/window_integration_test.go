@@ -126,3 +126,33 @@ func TestExpireStale_RetiredSourcesAgeOut(t *testing.T) {
 	h, _ = d.hidden(t, "c-old-operator")
 	require.False(t, h, "an operator's pause keeps the listings")
 }
+
+// All of a retired source's listings reach MaxAge together; the fraction
+// breaker would park it for ever (and log an Error every sweep). It drains
+// instead: at most MaxRows per sweep, oldest first, never parked.
+func TestExpireStale_RetiredSourceDrainsPastTheBreaker(t *testing.T) {
+	d := newDualDB(t)
+	now := time.Now().UTC()
+	d.addSource(t, "retired", domain.SourceActive)
+	for i := 0; i < 12; i++ {
+		d.observe(t, "retired", fmt.Sprintf("old-%d", i), fmt.Sprintf("c-old-%d", i), now.Add(-40*day-time.Duration(i)*time.Hour))
+	}
+	require.NoError(t, d.crawl.Exec(`UPDATE sources SET status = 'paused', last_stopped_by = 'seed-retire:remote-feeds-2026-12' WHERE id = 'retired'`).Error)
+	p := jobqueue.ExpiryPolicy{MaxAge: 30 * day, MaxRows: 5, MinRows: 2, MaxFraction: 0.3}
+	hiddenCount := func() int {
+		n := 0
+		for i := 0; i < 12; i++ {
+			if h, _ := d.hidden(t, fmt.Sprintf("c-old-%d", i)); h {
+				n++
+			}
+		}
+		return n
+	}
+	for sweep, want := range []int{5, 10, 12, 12} {
+		got := d.expire(t, p)
+		require.False(t, got["retired"].Parked, "sweep %d: never parked", sweep+1)
+		require.Equal(t, want, hiddenCount(), "sweep %d", sweep+1)
+	}
+	h, _ := d.hidden(t, "c-old-11")
+	require.True(t, h, "the oldest went first")
+}

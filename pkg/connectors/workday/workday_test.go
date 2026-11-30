@@ -367,3 +367,18 @@ func TestCrawlKeepsAfricaEligiblePostings(t *testing.T) {
 	it = New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(), absa)
 	assert.Len(t, drain(context.Background(), it, 2), 3, "postings in Johannesburg are kept")
 }
+
+// A posting whose primary place is elsewhere but which also lists an
+// African location (additionalLocations) is kept.
+func TestCrawlKeepsPostingsWithAnAdditionalAfricanLocation(t *testing.T) {
+	f := newFake(t, 2)
+	elsewhere := strings.NewReplacer(`"South Africa"`, `"United States of America"`, `"ZA"`, `"US"`, `"Johannesburg"`, `"New York"`)
+	f.detail = []byte(strings.Replace(elsewhere.Replace(string(f.detail)), `"jobPostingInfo": {`, `"jobPostingInfo": {"additionalLocations": ["Geneva, Switzerland", "Nairobi, Kenya"],`, 1))
+	require.Contains(t, string(f.detail), "additionalLocations")
+	it := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(),
+		domain.Source{BaseURL: "https://absa.wd3.myworkdayjobs.com/ABSAcareersite", Name: "Global NGO"})
+	got := drain(context.Background(), it, 2)
+	require.NoError(t, it.Err())
+	require.Len(t, got, 2)
+	assert.Equal(t, "Geneva, Switzerland; Nairobi, Kenya", got[0].Attributes["additional_locations"])
+}

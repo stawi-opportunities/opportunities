@@ -151,6 +151,9 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 	// slow down: the run backs off and resumes; nothing about the source's
 	// health, failures or waiting state changes.
 	if p.ErrorCode == CodeRateLimited {
+		// Surfaced in source health reporting (the health-event metric),
+		// without touching the source's score.
+		telemetry.RecordSourceHealthEvent(CodeRateLimited)
 		log.Debug("page-completed: rate-limited slice; no health bookkeeping")
 		return nil
 	}

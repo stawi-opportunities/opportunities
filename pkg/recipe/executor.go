@@ -343,7 +343,12 @@ type htmlPageResult struct {
 
 // isRateLimited reports a 429, whether the fetcher returned it as an error
 // (after its own retries) or as a plain status.
-func isRateLimited(status int) bool { return status == 429 }
+//
+// A robots.txt the host answers with 429 counts too (the fetch fails with
+// crawlpolicy.ErrRateLimited before the page is asked for).
+func isRateLimited(status int, err error) bool {
+	return status == 429 || errors.Is(err, crawlpolicy.ErrRateLimited)
+}
 
 // htmlPage fetches one listing page, enumerates detail URLs via the recipe's
 // ItemSelector + Link, fetches each same-host detail page, and builds an
@@ -357,7 +362,7 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 	var r htmlPageResult
 	var err error
 	r.raw, r.status, err = e.fetch(ctx, listURL)
-	if isRateLimited(r.status) {
+	if isRateLimited(r.status, err) {
 		return r, fmt.Errorf("%w: listing %s", ErrRateLimited, listURL)
 	}
 	if err != nil {
@@ -394,7 +399,7 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 		}
 		attempted++
 		body, st, ferr := e.fetch(ctx, du)
-		if isRateLimited(st) {
+		if isRateLimited(st, ferr) {
 			return r, fmt.Errorf("%w: detail %s", ErrRateLimited, du)
 		}
 		if ferr != nil || st < 200 || st >= 300 {
@@ -553,9 +558,16 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 	}
 	next.truncated = e.truncated
 	if e.recipe.List.LocationFilter != "" && len(items) > 0 {
+		tenant := ""
+		if tenants := e.recipe.List.Tenants; len(tenants) > 0 {
+			// One page is one tenant: the page this call read.
+			if i := max(st.page, 1) - 1; i < len(tenants) {
+				tenant = tenants[i]
+			}
+		}
 		kept := items[:0]
 		for _, it := range items {
-			if e.recipe.keepForMarket(it) {
+			if e.recipe.keepForMarket(it, tenant) {
 				kept = append(kept, it)
 			}
 		}
@@ -695,7 +707,7 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 			return items, nil, 200, at(start + k), false, nil
 		}
 		body, status, ferr := e.fetch(ctx, u)
-		if isRateLimited(status) {
+		if isRateLimited(status, ferr) {
 			return items, nil, status, at(start + k), false, fmt.Errorf("%w: %s", ErrRateLimited, u)
 		}
 		if ferr != nil || status < 200 || status >= 300 {
@@ -766,6 +778,12 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	closedRoots := 0
 	var closedErr error
 	failed := func(err error, root bool) error {
+		// A host rate-limiting the crawler (robots.txt or a sitemap
+		// answering 429) ends the slice for a back-off; the pass resumes
+		// later rather than going on without those sitemaps.
+		if isRateLimited(0, err) {
+			return fmt.Errorf("%w: %w", ErrRateLimited, err)
+		}
 		e.markTruncated(TruncatedSitemapFetch)
 		if firstErr == nil {
 			firstErr = err
@@ -1016,7 +1034,7 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		// A 429 that survived the HTTP client's retries: end the slice with
 		// an error so the run is retried later from this page. Ending
 		// "done" would make the partial crawl look complete.
-		if status == 429 {
+		if isRateLimited(status, err) {
 			return nil, raw, status, PageState{}, false, fmt.Errorf("%w: %w", ErrRateLimited, err)
 		}
 		return nil, raw, status, PageState{}, true, err
@@ -1091,7 +1109,7 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 		return nil, raw, status, PageState{}, true, nil
 	}
 	if err != nil {
-		if errors.Is(err, ErrRateLimited) {
+		if errors.Is(err, crawlpolicy.ErrRateLimited) {
 			return nil, raw, status, PageState{}, false, err
 		}
 		return nil, raw, status, PageState{}, true, err

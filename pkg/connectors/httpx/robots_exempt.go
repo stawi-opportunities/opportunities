@@ -19,14 +19,28 @@ import (
 // appname=stawicv. ReliefWeb's HTML site (reliefweb.int), any other API
 // path and every other host stay under robots.txt.
 func robotsExempt(rawURL string) bool {
+	u, ok := exemptEndpoint(rawURL)
+	return ok && u.Query().Get("appname") == reliefWebAppName
+}
+
+// RobotsExemptEndpoint reports whether rawURL is the endpoint of the robots
+// exemption, whatever its query: a source's base URL names the endpoint and
+// the recipe adds the registered appname when it fetches. Source and recipe
+// verification use it, so they do not report a URL the crawler may fetch as
+// disallowed.
+func RobotsExemptEndpoint(rawURL string) bool {
+	_, ok := exemptEndpoint(rawURL)
+	return ok
+}
+
+func exemptEndpoint(rawURL string) (*url.URL, bool) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
-		return false
+		return nil, false
 	}
-	return strings.EqualFold(u.Hostname(), reliefWebAPIHost) &&
+	return u, strings.EqualFold(u.Hostname(), reliefWebAPIHost) &&
 		strings.EqualFold(u.Scheme, "https") &&
-		strings.TrimSuffix(u.Path, "/") == reliefWebJobsPath &&
-		u.Query().Get("appname") == reliefWebAppName
+		strings.TrimSuffix(u.Path, "/") == reliefWebJobsPath
 }
 
 const (

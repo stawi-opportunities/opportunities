@@ -282,7 +282,10 @@ func (it *iterator) Next(ctx context.Context) bool {
 			// robots.txt that cannot be read closes the whole host. A leaf
 			// that robots.txt or terms close is one part of the board:
 			// skipped, and the pass is truncated (not the board closed).
-			if errors.Is(err, robots.ErrUnreachable) {
+			// A host rate-limiting the crawler (HTTP 429, robots.txt
+			// included) ends the slice for a back-off: the leaf is read
+			// when the run resumes, not skipped.
+			if errors.Is(err, robots.ErrUnreachable) || errors.Is(err, crawlpolicy.ErrRateLimited) {
 				it.err = fmt.Errorf("sitemapcrawler: %s: %w", it.leaves[it.leaf], err)
 				return false
 			}
@@ -296,6 +299,7 @@ func (it *iterator) Next(ctx context.Context) bool {
 		it.seen += len(urls) - it.pos
 	}
 
+	start, prevLast := it.pos, it.last
 	end := min(it.pos+it.batchSize, len(it.urls))
 	batch := it.urls[it.pos:end]
 	it.pos = end
@@ -311,6 +315,13 @@ func (it *iterator) Next(ctx context.Context) bool {
 		opp, body, status, ok, ferr := fetchStructuredJob(httpx.WithHostLimit(ctx, it.limiter, 0), it.client, u, it.sourceType)
 		it.raw, it.status = body, status
 		it.detailFetches++
+		if errors.Is(ferr, crawlpolicy.ErrRateLimited) {
+			// Rate-limited: stop so the run resumes at this batch after its
+			// back-off (the batch's earlier pages are read again).
+			it.pos, it.last = start, prevLast
+			it.err = fmt.Errorf("sitemapcrawler: %s: %w", u, ferr)
+			return false
+		}
 		switch {
 		case errors.Is(ferr, robots.ErrDisallowed):
 			disallowed++
@@ -444,7 +455,7 @@ func (it *iterator) listLeaves(ctx context.Context) error {
 		seen[r] = true
 		raw, err := it.fetchSitemap(ctx, r)
 		if err != nil {
-			if errors.Is(err, robots.ErrUnreachable) {
+			if errors.Is(err, robots.ErrUnreachable) || errors.Is(err, crawlpolicy.ErrRateLimited) {
 				return fmt.Errorf("sitemapcrawler: %w", err)
 			}
 			if blocking(err) {

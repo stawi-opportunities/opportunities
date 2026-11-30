@@ -1,14 +1,20 @@
 package stock
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 )
 
@@ -98,4 +104,29 @@ func TestStockRecipesWindowFeeds(t *testing.T) {
 		require.Equal(t, isWindow, rec.List.Window, "%s: list.window", name)
 		require.Equal(t, isWindow, rec.WindowFeed(base), "%s: WindowFeed", name)
 	}
+}
+
+// The reviewer's case, on a real Himalayas page (2026-11-30, excerpts
+// trimmed): locationRestrictions is a list of countries. A listing
+// restricted to countries outside Africa (US, Brazil, Netherlands, Latin
+// America) is dropped; one open to an African country (alone or in a
+// list) or unrestricted (worldwide) is kept.
+func TestHimalayasAfricaFilterOnARealPage(t *testing.T) {
+	require.NoError(t, LoadDir(repoDir))
+	page, err := os.ReadFile("testdata/himalayas-page.json")
+	require.NoError(t, err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(page) }))
+	defer srv.Close()
+	rec := *Get("himalayas")
+	rec.List.Endpoint = srv.URL + "/jobs/api"
+	e := recipe.NewExecutor(&rec, recipe.NewHTTPFetcher(httpx.NewClient(5*time.Second, "opportunities-bot/2.0")))
+	items, _, _, _, _, err := e.Page(context.Background(), domain.Source{BaseURL: srv.URL, Kinds: []string{"job"}}, recipe.PageState{})
+	require.NoError(t, err)
+	var kept []string
+	for _, it := range items {
+		kept = append(kept, it.LocationText)
+	}
+	arab := "Algeria; Bahrain; Comoros; Djibouti; Egypt; Iraq; Jordan; Kuwait; Lebanon; Libya; Mauritania; Morocco; Oman; Qatar; Saudi Arabia; Somalia; Sudan; Syrian Arab Republic; Tunisia; United Arab Emirates; Yemen"
+	require.ElementsMatch(t, []string{"Kenya", arab, "", "", "", ""}, kept,
+		"Kenya, an Arab-world list naming African countries and the four worldwide roles; 14 restricted elsewhere are dropped")
 }

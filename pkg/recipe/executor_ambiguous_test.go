@@ -9,11 +9,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
@@ -313,4 +316,18 @@ func TestWindowFeedHostMatching(t *testing.T) {
 	assert.True(t, IsWindowSource("https://board.example.org", `{"list":{"mode":"api","endpoint":"https://remoteok.com/api"}}`))
 	assert.False(t, IsWindowSource("https://board.example.org", `{"list":{"mode":"api","endpoint":"/api"}}`))
 	assert.False(t, IsWindowSource("https://board.example.org", "{}"))
+}
+
+// A sitemap recipe whose host answers robots.txt with 429 ends the slice as
+// rate-limited (a back-off), not as a failed sitemap truncating the pass.
+func TestRateLimitedRobotsBacksOffASitemapRecipe(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+	client := httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots()
+	e := NewExecutor(sitemapRecipe(0), NewHTTPFetcher(client))
+	_, _, _, _, _, err := e.Page(context.Background(), domain.Source{BaseURL: srv.URL, Kinds: []string{"job"}}, PageState{})
+	require.ErrorIs(t, err, crawlpolicy.ErrRateLimited)
+	assert.Empty(t, e.Truncation())
 }

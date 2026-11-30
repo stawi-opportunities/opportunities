@@ -249,6 +249,10 @@ func (c *Client) send(ctx context.Context, method, url string, reqBody []byte, h
 		if hdr != nil {
 			ra = parseRetryAfter(hdr.Get("Retry-After"), time.Now())
 		}
+		if errors.Is(err, ErrExemptRedirect) || errors.Is(err, crawlpolicy.ErrTermsForbidden) {
+			// A refused redirect is the site's answer, not a network fault.
+			return nil, status, err
+		}
 		if err != nil {
 			// Network-level error — retry.
 			lastErr = err
@@ -323,6 +327,11 @@ func (c *Client) doRequest(ctx context.Context, method, url string, reqBody []by
 		return nil, 0, nil, fmt.Errorf("do request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// Whatever doer is used: a robots-exempt request answered from
+	// somewhere the exemption does not cover is not used.
+	if robotsExempt(url) && resp.Request != nil && resp.Request.URL != nil && !robotsExempt(resp.Request.URL.String()) {
+		return nil, resp.StatusCode, resp.Header, fmt.Errorf("%s: %w", url, ErrExemptRedirect)
+	}
 
 	// 32MB cap. Single-page ATS APIs return the whole board in one JSON
 	// response — boards.greenhouse.io/coupang measures 14.5MB with

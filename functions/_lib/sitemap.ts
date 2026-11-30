@@ -14,7 +14,7 @@
 // unlike offsets.
 
 import { apiGet, type Env } from './env';
-import { escapeHtml } from './job-page';
+import { escapeHtml, redistributionForbidden } from './job-page';
 import { opportunityHref } from '../../ui/app/src/utils/opportunityHref';
 
 const PAGE = 50;
@@ -33,7 +33,7 @@ interface SearchPage {
   has_more?: boolean;
   cursor_next?: string;
   limit?: number;
-  results: { slug: string; kind?: string; posted_at?: string }[];
+  results: { slug: string; kind?: string; posted_at?: string; apply_url?: string }[];
 }
 
 export class BudgetExceeded extends Error {}
@@ -109,6 +109,9 @@ export async function chunkEntries(
     const p = await page(env, cursor ?? '');
     if (pageNo >= first) {
       for (const r of p.results ?? []) {
+        // A source whose terms forbid passing its listings on through feeds
+        // (Himalayas) stays out of the sitemap; the page itself is served.
+        if (redistributionForbidden(r)) continue;
         const path = opportunityHref(r.kind, r.slug);
         if (!path || seen.has(path)) continue;
         seen.add(path);

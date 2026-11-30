@@ -69,3 +69,25 @@ func TestRobotsHTTPCheckerStatusPolicy(t *testing.T) {
 		}
 	}
 }
+
+// Verification knows the crawler's one robots.txt exemption (ReliefWeb's
+// official jobs API): a ReliefWeb source is not reported as disallowed,
+// while ReliefWeb's site and other API paths still follow robots.txt.
+func TestRobotsHTTPCheckerKnowsTheExemption(t *testing.T) {
+	c := NewRobotsHTTPChecker(robotsDoer{body: "User-agent: *\nDisallow: /\n"})
+	ctx := context.Background()
+	for url, want := range map[string]bool{
+		"https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN": true,
+		"https://api.reliefweb.int/v2/jobs?appname=stawicv":                              true,
+		"https://api.reliefweb.int/v2/reports":                                           false,
+		"https://reliefweb.int/jobs":                                                     false,
+	} {
+		got, err := c.Allowed(ctx, url, "opportunities-bot/2.0")
+		if err != nil {
+			t.Fatalf("Allowed(%q): %v", url, err)
+		}
+		if got != want {
+			t.Errorf("Allowed(%q) = %v, want %v", url, got, want)
+		}
+	}
+}

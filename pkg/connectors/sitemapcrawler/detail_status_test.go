@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 // serveOddDetail serves a one-leaf board of three postings whose second
@@ -39,8 +40,9 @@ func serveOddDetail(t *testing.T, status int, body string) *httptest.Server {
 }
 
 // Only a 404/410 proves a posting is gone. Any other unproductive detail
-// page (blocked, rate limited, failing, or a 200 with no JobPosting) leaves
-// the pass truncated, so reconcile never closes listings it did not see.
+// page (blocked, failing, or a 200 with no JobPosting) leaves the pass
+// truncated, so reconcile never closes listings it did not see. A 429 is a
+// back-off instead (TestDetailRateLimitEndsTheSlice).
 func TestDetailOutcomeDecidesCompleteness(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -52,7 +54,6 @@ func TestDetailOutcomeDecidesCompleteness(t *testing.T) {
 		{"gone is a takedown", http.StatusGone, "", true},
 		{"forbidden", http.StatusForbidden, "", false},
 		{"unauthorized", http.StatusUnauthorized, "", false},
-		{"rate limited", http.StatusTooManyRequests, "", false},
 		{"server error", http.StatusInternalServerError, "", false},
 		{"bad gateway", http.StatusBadGateway, "", false},
 		{"200 without JSON-LD", http.StatusOK, "<html><body>Please enable JavaScript</body></html>", false},
@@ -78,4 +79,19 @@ func TestDetailOutcomeDecidesCompleteness(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A detail page still answering 429 after the client's retries ends the
+// slice as rate-limited (the run backs off and resumes at that batch); the
+// pass is not marked truncated by it, and the batch is read again later.
+func TestDetailRateLimitEndsTheSlice(t *testing.T) {
+	srv := serveOddDetail(t, http.StatusTooManyRequests, "")
+	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots())
+	ctx := context.Background()
+	it := c.Crawl(ctx, plain(srv.URL)).(*iterator)
+	for it.Next(ctx) {
+	}
+	require.ErrorIs(t, it.Err(), crawlpolicy.ErrRateLimited)
+	assert.Empty(t, it.trunc)
+	assert.Zero(t, it.pos, "the batch is read again when the run resumes")
 }
