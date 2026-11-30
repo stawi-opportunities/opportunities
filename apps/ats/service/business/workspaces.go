@@ -129,8 +129,9 @@ func (s *Service) CreateWorkspace(ctx context.Context, name string) (*models.Wor
 		capDay = DefaultWorkspaceDailyCap
 	}
 	ws := &models.Workspace{Name: display, NameKey: key, OwnerProfileID: profileID}
+	perOwner := orDefault(s.WorkspacePerOwnerDaily, WorkspaceCreateLimit)
 	existing, err := s.Workspaces.ReserveWorkspace(ctx, ws, repository.CreateLimits{
-		PerOwnerPerDay: WorkspaceCreateLimit, OwnedMax: WorkspaceOwnedLimit,
+		PerOwnerPerDay: perOwner, OwnedMax: orDefault(s.WorkspaceOwnedMax, WorkspaceOwnedLimit),
 		GlobalPerDay: capDay, StaleAfter: workspaceReservationTTL,
 	}, time.Now().UTC())
 	if err != nil {
@@ -448,4 +449,11 @@ func WorkspaceNameFromContext(ctx context.Context) string {
 func WorkspaceCreatedAtFromContext(ctx context.Context) time.Time {
 	b, _ := ctx.Value(workspaceCtxKey{}).(boundWorkspace)
 	return b.created
+}
+
+func orDefault(v, def int64) int64 {
+	if v <= 0 {
+		return def
+	}
+	return v
 }

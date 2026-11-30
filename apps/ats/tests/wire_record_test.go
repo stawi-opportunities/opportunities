@@ -37,10 +37,11 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 	t.Cleanup(srv.Close)
 
 	recorded := map[string]json.RawMessage{}
-	// who: an identity (tenant, partition, profile) as the dev headers carry it.
-	type who struct{ tenant, partition, profile string }
-	rec := who{"t1", "p1", "rec-1"}
-	cand := who{"t-cand", "p-cand", "cand-1"}
+	// who: an identity (tenant, partition, profile) as the dev headers carry
+	// it, and the company workspace an employer call acts in (X-Workspace-Id).
+	type who struct{ tenant, partition, profile, workspace string }
+	rec := who{"t1", "p1", "rec-1", ""}
+	cand := who{"t-cand", "p-cand", "cand-1", ""}
 	call := func(as who, method string, body any, wantStatus int) map[string]any {
 		t.Helper()
 		raw, mErr := json.Marshal(body)
@@ -53,6 +54,9 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 		req.Header.Set("X-Profile-ID", as.profile)
 		req.Header.Set("X-Tenant-ID", as.tenant)
 		req.Header.Set("X-Partition-ID", as.partition)
+		if as.workspace != "" {
+			req.Header.Set(handlers.WorkspaceHeader, as.workspace)
+		}
 		res, dErr := srv.Client().Do(req)
 		require.NoError(t, dErr)
 		defer func() { _ = res.Body.Close() }()
@@ -98,6 +102,18 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 	for wd := 0; wd < 7; wd++ {
 		rules = append(rules, map[string]any{"weekday": wd, "start": "00:00", "end": "23:59"})
 	}
+	// The employer's company workspace: every employer call below acts in it.
+	ws := obj(call(rec, "CreateWorkspace", map[string]any{"name": "Acme Dairies"}, http.StatusOK), "workspace")
+	camel(ws, "id", "name", "partitionId", "role")
+	rec.workspace, _ = ws["id"].(string)
+	first(call(rec, "ListMyWorkspaces", map[string]any{}, http.StatusOK), "workspaces")
+	member := first(call(rec, "ListMembers", map[string]any{}, http.StatusOK), "members")
+	camel(member, "profileId", "role")
+	invite := call(rec, "InviteMember", map[string]any{"email": "mate@example.com", "role": "recruiter"}, http.StatusOK)
+	require.NotEmpty(t, invite["inviteUrl"])
+	camel(obj(invite, "invite"), "id", "email", "role", "status", "expiresAt")
+	first(call(rec, "ListInvites", map[string]any{}, http.StatusOK), "invites")
+
 	call(rec, "SetMyAvailability", map[string]any{"timezone": "UTC", "rules": rules}, http.StatusOK)
 	avail := obj(call(rec, "GetMyAvailability", map[string]any{}, http.StatusOK), "availability")
 	camel(avail, "profileId", "timezone", "rules")
@@ -166,6 +182,23 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 	camel(booked, "slotStart", "slotEnd")
 	call(rec, "GetInterviewICS", map[string]any{"interview_id": ivID}, http.StatusOK)
 
+	// The candidate sees the interview proposed on their own application and
+	// books it themselves (no workspace).
+	appliedID, _ := applied["id"].(string)
+	call(rec, "AdvanceApplication", map[string]any{"id": appliedID, "to_stage": "screen"}, http.StatusOK)
+	candIV := obj(call(rec, "ProposeInterview", map[string]any{
+		"application_id": appliedID, "duration_min": 30, "type": "screen",
+	}, http.StatusOK), "interview")
+	candIVID, _ := candIV["id"].(string)
+	myIV := first(call(cand, "ListMyInterviews", map[string]any{"application_id": appliedID}, http.StatusOK), "interviews")
+	require.NotContains(t, myIV, "panel", "the panel is the employer's")
+	mySlot := first(call(cand, "ListMyInterviewSlots", map[string]any{
+		"application_id": appliedID, "interview_id": candIVID,
+	}, http.StatusOK), "slots")
+	camel(obj(call(cand, "BookMyInterview", map[string]any{
+		"application_id": appliedID, "interview_id": candIVID, "start": mySlot["start"], "end": mySlot["end"],
+	}, http.StatusOK), "interview"), "slotStart", "slotEnd")
+
 	call(rec, "UnpublishJob", map[string]any{"id": jobID}, http.StatusOK)
 	call(rec, "CloseJob", map[string]any{"id": jobID}, http.StatusOK)
 
@@ -175,6 +208,8 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 	require.NotEmpty(t, bad["message"])
 	missing := call(rec, "CloseJob", map[string]any{"id": "no-such-job"}, http.StatusNotFound)
 	require.Equal(t, "not_found", missing["code"])
+	noWS := call(who{rec.tenant, rec.partition, rec.profile, ""}, "ListJobs", map[string]any{}, http.StatusForbidden)
+	require.Equal(t, "permission_denied", noWS["code"], "an employer call names its workspace")
 
 	if out := os.Getenv("HIRE_RECORD_OUT"); out != "" {
 		data, mErr := json.MarshalIndent(recorded, "", "  ")

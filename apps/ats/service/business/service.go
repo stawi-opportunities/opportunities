@@ -65,6 +65,12 @@ type Deps struct {
 	// WorkspaceDailyCap caps new workspaces a day across all employers
 	// (0: DefaultWorkspaceDailyCap).
 	WorkspaceDailyCap int64
+	// WorkspacePerOwnerDaily caps one owner's new workspaces a day
+	// (0: WorkspaceCreateLimit).
+	WorkspacePerOwnerDaily int64
+	// WorkspaceOwnedMax caps the workspaces one person owns
+	// (0: WorkspaceOwnedLimit).
+	WorkspaceOwnedMax int64
 	Notify            Notifier
 	AI                AIAssistant
 	// Calendar is required: all availability, slots, and bookings go through service_calendar.

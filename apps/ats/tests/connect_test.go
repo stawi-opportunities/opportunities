@@ -68,6 +68,9 @@ func (s *ConnectSuite) TestConnectListCreateJobAndPublish() {
 func (s *ConnectSuite) devClient(ctx context.Context, deps *Deps, tenant, partition, profile string) atsv1connect.AtsServiceClient {
 	t := s.T()
 	workspace := ""
+	// Dev identities reuse profile ids across tests and tenants: lift the
+	// per-person workspace limits for this service.
+	deps.Svc.WorkspacePerOwnerDaily, deps.Svc.WorkspaceOwnedMax = 1000, 1000
 	if tenant != "stawicv-tenant" {
 		ws, _, err := deps.Svc.CreateWorkspace(ClaimsContext(ctx, tenant, partition, profile), "Workspace "+tenant)
 		require.NoError(t, err)
