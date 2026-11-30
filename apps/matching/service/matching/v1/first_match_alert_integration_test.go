@@ -321,8 +321,10 @@ func TestFanOut_PaidFirstMatchIsSentPastRejectedHigherMatches(t *testing.T) {
 		_, err := e.db.ExecContext(e.ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status)
 			VALUES ($1::varchar(20), $1::text, 'job', 'Nurse', 'https://x.test/' || $1::text, 'active')`, id)
 		require.NoError(t, err)
-		_, err = e.db.ExecContext(e.ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
-			VALUES ('m-'||$1::text, 'paidrej', $1::text, 'new', 0.999)`, id)
+		// Ranked above the new listing (which scores 1.0): effective score
+		// COALESCE(rerank_score, score) = 1.5, and current (found now).
+		_, err = e.db.ExecContext(e.ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score, rerank_score, last_matched_at)
+			VALUES ('m-'||$1::text, 'paidrej', $1::text, 'new', 0.999, 1.5, now())`, id)
 		require.NoError(t, err)
 		_, err = fs.Put(e.ctx, matching.FeedbackInput{CandidateID: "paidrej", OpportunityID: id, Vote: matching.VoteNotForMe})
 		require.NoError(t, err)
