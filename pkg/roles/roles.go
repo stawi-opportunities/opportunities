@@ -20,7 +20,7 @@ type group struct {
 
 var groups = []group{
 	{en: "cook", sw: "mpishi", aliases: []string{"chef", "wapishi", "kitchen hand"}},
-	{en: "security guard", sw: "mlinzi", aliases: []string{"watchman", "guard", "askari", "walinzi", "night guard", "gateman"}},
+	{en: "security guard", sw: "mlinzi", aliases: []string{"watchman", "askari", "walinzi", "night guard", "gateman"}},
 	{en: "driver", sw: "dereva", aliases: []string{"madereva", "chauffeur"}},
 	{en: "house help", sw: "mfanyakazi wa nyumbani", aliases: []string{"househelp", "housegirl", "house girl",
 		"house maid", "housemaid", "maid", "nanny", "domestic worker", "msichana wa kazi", "dada wa kazi", "yaya"}},
@@ -29,9 +29,9 @@ var groups = []group{
 	{en: "cleaner", sw: "msafishaji", aliases: []string{"janitor", "wasafishaji", "cleaning staff"}},
 	{en: "waiter", sw: "mhudumu", aliases: []string{"waitress", "wahudumu", "waiting staff"}},
 	{en: "shop attendant", sw: "muuzaji", aliases: []string{"shop assistant", "shopkeeper", "sales attendant", "wauzaji"}},
-	{en: "mason", sw: "fundi wa mjengo", aliases: []string{"construction worker", "mjengo", "builder"}},
+	{en: "mason", sw: "fundi wa mjengo", aliases: []string{"construction worker", "mjengo"}},
 	{en: "casual worker", sw: "kibarua", aliases: []string{"casual labourer", "general worker", "general labourer", "vibarua", "casuals"}},
-	{en: "motorcycle rider", sw: "boda boda", aliases: []string{"boda", "boda boda rider", "rider"}},
+	{en: "motorcycle rider", sw: "boda boda", aliases: []string{"boda", "boda boda rider", "delivery rider"}},
 	{en: "plumber", sw: "fundi bomba"},
 	{en: "electrician", sw: "fundi umeme"},
 	{en: "mechanic", sw: "fundi magari", aliases: []string{"fundi wa magari"}},
@@ -69,18 +69,24 @@ func find(ws, phrase []string) int {
 	return -1
 }
 
-// QueryVariants returns search texts that say what q says with one
-// occupation named another way ("mpishi nairobi" → "cook nairobi",
-// "chef nairobi", …), at most limit of them. q itself is not among them,
-// and q naming no known occupation gives none. Where several names of
-// occupations overlap in q, the longest is replaced ("security guard", not
-// "guard").
-func QueryVariants(q string, limit int) []string {
+// Alternative is q with the occupation it names called another way: Name
+// is that other name, Rest the rest of q's words, and Text the whole
+// rewritten query ("mpishi nairobi" → Name "cook", Rest "nairobi", Text
+// "cook nairobi").
+type Alternative struct {
+	Name, Rest, Text string
+}
+
+// Alternatives returns q with one occupation named another way, at most
+// limit of them. q itself is not among them, and q naming no known
+// occupation gives none. Where several names of occupations overlap in q,
+// the longest is replaced ("security guard", not "guard").
+func Alternatives(q string, limit int) []Alternative {
 	ws := words(q)
 	if len(ws) == 0 || limit <= 0 {
 		return nil
 	}
-	var out []string
+	var out []Alternative
 	seen := map[string]bool{strings.Join(ws, " "): true}
 	for _, g := range groups {
 		start, length := -1, 0
@@ -96,17 +102,29 @@ func QueryVariants(q string, limit int) []string {
 		if start < 0 {
 			continue
 		}
+		rest := strings.Join(append(append([]string{}, ws[:start]...), ws[start+length:]...), " ")
 		for _, t := range g.terms() {
-			v := strings.Join(append(append(append([]string{}, ws[:start]...), words(t)...), ws[start+length:]...), " ")
-			if seen[v] {
+			name := strings.Join(words(t), " ")
+			text := strings.Join(append(append(append([]string{}, ws[:start]...), words(t)...), ws[start+length:]...), " ")
+			if seen[text] {
 				continue
 			}
-			seen[v] = true
-			out = append(out, v)
+			seen[text] = true
+			out = append(out, Alternative{Name: name, Rest: rest, Text: text})
 			if len(out) == limit {
 				return out
 			}
 		}
+	}
+	return out
+}
+
+// QueryVariants is the Text of each of q's Alternatives.
+func QueryVariants(q string, limit int) []string {
+	alts := Alternatives(q, limit)
+	out := make([]string, 0, len(alts))
+	for _, a := range alts {
+		out = append(out, a.Text)
 	}
 	return out
 }

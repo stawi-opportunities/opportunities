@@ -788,11 +788,20 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 			tsq := tsqFn + `('english', $` + intToStr(qIdx) + `)`
 			if !anyMode {
 				// Each other name of an occupation the query names is an
-				// alternative match (tsquery OR), ranked like the query.
-				if variants := roles.QueryVariants(tsText, maxQueryVariants); len(variants) > 0 {
-					for _, v := range variants {
-						args = append(args, v)
-						tsq += ` || plainto_tsquery('english', $` + intToStr(len(args)) + `)`
+				// alternative match (tsquery OR). The name is matched as a
+				// phrase, so "house help" needs those words together, not
+				// "in-house" anywhere and "help" anywhere else.
+				// The rest of the query (a town, say) still matches as
+				// plain words.
+				if alts := roles.Alternatives(tsText, maxQueryVariants); len(alts) > 0 {
+					for _, a := range alts {
+						args = append(args, a.Name)
+						alt := `phraseto_tsquery('english', $` + intToStr(len(args)) + `)`
+						if a.Rest != "" {
+							args = append(args, a.Rest)
+							alt = `(` + alt + ` && plainto_tsquery('english', $` + intToStr(len(args)) + `))`
+						}
+						tsq += ` || ` + alt
 					}
 					tsq = `(` + tsq + `)`
 				}

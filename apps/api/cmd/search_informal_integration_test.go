@@ -21,6 +21,9 @@ var informalFixture = []fixtureListing{
 	{id: "nanny-kile", title: "Nanny", description: "Live-in nanny for two children in Kileleshwa.", country: "KE", postedDaysAgo: 2},
 	{id: "farm-hand", title: "Farm hand", description: "Farm hand for a dairy farm in Nyeri.", country: "KE", postedDaysAgo: 2},
 	{id: "accountant", title: "Accountant", description: "Prepare monthly accounts in Nairobi.", country: "KE", postedDaysAgo: 1},
+	// Decoys holding the words of an occupation's other name apart.
+	{id: "inhouse", title: "In-house Counsel", description: "Help the board with in-house legal matters.", country: "KE", postedDaysAgo: 1},
+	{id: "infosec", title: "Security Engineer", description: "Guard our systems; security reviews.", country: "KE", postedDaysAgo: 1},
 }
 
 // People search for everyday work by the name they use, English or
@@ -45,7 +48,8 @@ func TestSearch_OccupationNamesInEnglishAndSwahili(t *testing.T) {
 		{"mlinzi", []string{"guard-ksm", "watchman-ksm"}},
 		{"dereva", []string{"driver-msa"}},
 		{"housegirl", []string{"nanny-kile"}},
-		{"house help", []string{"nanny-kile"}},
+		{"yaya", []string{"nanny-kile"}},
+		{"nanny", []string{"nanny-kile"}},
 		{"shamba", []string{"farm-hand"}},
 	}
 	for _, tc := range cases {

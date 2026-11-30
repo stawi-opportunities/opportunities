@@ -37,6 +37,7 @@ func TestQueryVariants_SwahiliAndEnglishNames(t *testing.T) {
 
 func TestQueryVariants_NoOccupationNoLimit(t *testing.T) {
 	require.Empty(t, QueryVariants("software engineer", 10))
+	require.Empty(t, QueryVariants("guard", 10), "a bare guard is too broad (Data Guard, guard against)")
 	require.Empty(t, QueryVariants("", 10))
 	require.Empty(t, QueryVariants("cook", 0))
 	require.Len(t, QueryVariants("house help", 3), 3)
@@ -60,4 +61,10 @@ func TestEquivalents(t *testing.T) {
 	require.Empty(t, Equivalents("Head Chef"))
 	require.Empty(t, Equivalents("Software Engineer"))
 	require.Empty(t, Equivalents(""))
+}
+
+func TestAlternatives_SplitTheNameFromTheRest(t *testing.T) {
+	alts := Alternatives("Mpishi Nairobi", 20)
+	require.Contains(t, alts, Alternative{Name: "cook", Rest: "nairobi", Text: "cook nairobi"})
+	require.Contains(t, Alternatives("askari", 20), Alternative{Name: "security guard", Text: "security guard"})
 }
