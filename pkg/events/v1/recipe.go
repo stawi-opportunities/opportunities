@@ -33,8 +33,9 @@ type RecipeGenerateV1 struct {
 // rate crosses RECIPE_REGEN_REJECT_RATE over a sliding window). Consumed by
 // RecipeRegenerateHandler, which runs the same Generator → Validator → Store
 // pipeline but performs an atomic swap so the old recipe keeps serving until
-// the new one passes the validation gate. After RECIPE_MAX_REGEN_FAILURES
-// consecutive failures the source is marked "needs_tuning" for operator review.
+// the new one passes the validation gate. A regeneration that fails its
+// generation attempts (RECIPE_MAX_GEN_ATTEMPTS) marks the source
+// "needs_tuning" for operator review, as a first generation does.
 //
 // Wire format only — this event is not persisted in the event ledger log.
 type RecipeRegenerateV1 struct {
@@ -50,8 +51,7 @@ type RecipeRegenerateV1 struct {
 	// recorded for observability and the operator UI.
 	RejectRate float64 `json:"reject_rate,omitempty"`
 
-	// Attempt is 1 for a fresh regeneration; bumped on each failure.
-	// When Attempt > RECIPE_MAX_REGEN_FAILURES the handler stops
-	// retrying and sets needs_tuning.
+	// Attempt is 1 for a fresh regeneration. The handler does not count
+	// failures across events; RECIPE_MAX_GEN_ATTEMPTS bounds one run.
 	Attempt int `json:"attempt,omitempty"`
 }

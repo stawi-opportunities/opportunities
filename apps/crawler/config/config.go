@@ -234,13 +234,12 @@ type CrawlerConfig struct {
 	// extraction recipes (structured, deterministic) are preferred over
 	// connectors when present. Generation still requires an LLM for
 	// synthesising new recipes; execution does not.
-	RecipeEnabled          bool    `env:"RECIPE_ENABLED"            envDefault:"true"`
-	RecipeSampleCount      int     `env:"RECIPE_SAMPLE_COUNT"       envDefault:"4"` // reserved for Plan 5 backfill sampling
-	RecipePassThreshold    float64 `env:"RECIPE_PASS_THRESHOLD"     envDefault:"0.8"`
-	RecipeMaxGenAttempts   int     `env:"RECIPE_MAX_GEN_ATTEMPTS"   envDefault:"3"`
-	RecipeRegenRejectRate  float64 `env:"RECIPE_REGEN_REJECT_RATE"  envDefault:"0.5"`
-	RecipeRegenMinPages    int     `env:"RECIPE_REGEN_MIN_PAGES"    envDefault:"20"`
-	RecipeMaxRegenFailures int     `env:"RECIPE_MAX_REGEN_FAILURES" envDefault:"3"`
+	RecipeEnabled         bool    `env:"RECIPE_ENABLED"            envDefault:"true"`
+	RecipeSampleCount     int     `env:"RECIPE_SAMPLE_COUNT"       envDefault:"4"` // reserved for Plan 5 backfill sampling
+	RecipePassThreshold   float64 `env:"RECIPE_PASS_THRESHOLD"     envDefault:"0.8"`
+	RecipeMaxGenAttempts  int     `env:"RECIPE_MAX_GEN_ATTEMPTS"   envDefault:"3"`
+	RecipeRegenRejectRate float64 `env:"RECIPE_REGEN_REJECT_RATE"  envDefault:"0.5"`
+	RecipeRegenMinPages   int     `env:"RECIPE_REGEN_MIN_PAGES"    envDefault:"20"`
 
 	// Analytics (OpenObserve) — shared across every opportunities service.
 	AnalyticsBaseURL  string `env:"ANALYTICS_BASE_URL" envDefault:""`

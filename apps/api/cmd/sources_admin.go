@@ -214,7 +214,15 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	// Recipe routes must be registered before bare /admin/sources/{id} patterns
 	// that could otherwise steal the path (Go 1.22+ ServeMux is specific-first
 	// for method+path, but keep recipe paths registered via registerRecipesAdmin).
-	registerRecipesAdmin(mux, repo, recipeRepo, reg, connClient, connReg, generateRecipe)
+	settingsRepo := crawlsettings.NewRepository(crawlDB)
+	registerRecipesAdmin(mux, repo, recipeRepo, reg, connClient, connReg, generateRecipe,
+		func(c context.Context) float64 {
+			t, err := strconv.ParseFloat(settingsRepo.ComponentValue(c, crawlsettings.ComponentCrawler, crawlsettings.KeyRecipePassThreshold), 64)
+			if err != nil {
+				return 0
+			}
+			return t
+		})
 	log.Info("source admin: recipe + test-crawl endpoints wired")
 
 	mux.HandleFunc("GET /admin/sources/discovered", requireAdmin(a.handleListDiscovered))

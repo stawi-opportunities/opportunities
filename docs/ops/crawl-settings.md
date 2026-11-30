@@ -53,7 +53,7 @@ Registered: 40 knobs, 22 live and 18 restart.
 | `INFERENCE_MAX_CONCURRENCY` | 2 | Simultaneous chat calls per process (`inference.max_concurrency`, 1..64; also frontier worker) | 2 | Admin (restart) |
 | `CRAWL_RUN_LEASE_TTL_SEC` | 300 | Per-source run lease | 900 | Deploy-only: it must stay above the slice and below the `crawler-events` consumer `ack_wait` (1200s) set in `EVENTS_QUEUE_URL`. `EffectiveRunLeaseTTLSec` already raises it to slice + 60s, and the slice maximum of 900s keeps that floor at 960s, below the ack wait |
 | `RECIPE_MAX_GEN_ATTEMPTS` | 3 | Generation attempts per recipe (`recipe.NewGenerator`) | - | Deploy-only: each attempt is several LLM calls. Candidate for a future restart setting |
-| `RECIPE_MAX_REGEN_FAILURES` | 3 | Not read anywhere on main | - | Deploy-only: no consumer, so it does nothing. Remove or wire it |
+| `RECIPE_MAX_REGEN_FAILURES` | - | Removed: it had no consumer. A failed regeneration flags the source for tuning after `RECIPE_MAX_GEN_ATTEMPTS`, as a first generation does | - | Removed |
 | `HTTP_TIMEOUT_SEC` | 20 | Client-level timeout of the public fetch client (`httpx.NewPublicClient`) | - | Deploy-only: sized together with the slice budget and the per-host limiter. Candidate restart setting |
 | `INFERENCE_TIMEOUT_SEC` | 120 | Timeout of one LLM call | 120 | Deploy-only: depends on the gateway and model behind `INFERENCE_BASE_URL` |
 | `INFERENCE_PRIORITY` | 10 | vLLM scheduling priority of crawl chat calls | - | Deploy-only: only meaningful with matching vLLM configuration |
@@ -306,7 +306,7 @@ Recipes are edited through the recipe editor (`apps/api/cmd/recipes_admin.go`):
 | `MaxPagesCeiling` | `pkg/recipe/executor.go:34` | 2000 | Keep. A safety ceiling on one pass; raising it is a reviewed code change |
 | `sitemapBatch` | `pkg/recipe/executor.go:443` | 25 | Keep. Internal batching |
 | `DefaultHostInterval` | `pkg/recipe/politeness.go:12` | 1s | Keep. Fallback only; `CRAWL_HOST_INTERVAL` is the setting |
-| Recipe editor pass threshold | `apps/api/cmd/recipes_admin.go:63` | 0.8 | Candidate. Read `recipe.pass_threshold` so test-runs and generation agree |
+| Recipe editor pass threshold | `apps/api/cmd/recipes_admin.go` (`passThresh`) | `recipe.pass_threshold` | Done: the test-run applies the crawler's value (its report, else the override, else 0.8), so test-runs and generation agree |
 | `NeedsTuningTTL` | `apps/crawler/service/recipe_backfill_handler.go:22` | 7 days | Candidate for a live setting (recipe retry cooldown) |
 | Recipe backfill source list cap | `apps/crawler/service/recipe_backfill_handler.go:58` | 1000 | Fix in code. Beyond 1000 active and degraded sources, the rest are never considered; page through the list instead of adding a setting |
 | `OverdueSlack` | `apps/crawler/service/source_crawl_handler.go:133` | 1h | Keep. It must exceed the per-source cron jitter so the sweep never races a healthy tick |

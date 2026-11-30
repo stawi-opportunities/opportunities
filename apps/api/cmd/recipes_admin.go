@@ -36,13 +36,30 @@ import (
 type recipeGenerateFn func(ctx context.Context, sourceID string, sampleURLs []string, reason string) error
 
 type recipesAdmin struct {
-	sources    sourceAdminRepo
-	recipes    *repository.RecipeRepository
-	registry   *opportunity.Registry
-	client     *httpx.Client
-	connReg    *connectors.Registry
-	passThresh float64
-	generate   recipeGenerateFn
+	sources  sourceAdminRepo
+	recipes  *repository.RecipeRepository
+	registry *opportunity.Registry
+	client   *httpx.Client
+	connReg  *connectors.Registry
+	// passThreshold is the crawler's recipe pass threshold
+	// (recipe.pass_threshold), read per test-run so the test applies the
+	// same gate generation does.
+	passThreshold func(ctx context.Context) float64
+	generate      recipeGenerateFn
+}
+
+// defaultPassThreshold is recipe.pass_threshold's default, used when no
+// settings store is wired.
+const defaultPassThreshold = 0.8
+
+func (a *recipesAdmin) passThresh(ctx context.Context) float64 {
+	if a.passThreshold == nil {
+		return defaultPassThreshold
+	}
+	if t := a.passThreshold(ctx); t > 0 {
+		return t
+	}
+	return defaultPassThreshold
 }
 
 func registerRecipesAdmin(
@@ -53,15 +70,16 @@ func registerRecipesAdmin(
 	client *httpx.Client,
 	connReg *connectors.Registry,
 	generate recipeGenerateFn,
+	passThreshold func(ctx context.Context) float64,
 ) {
 	a := &recipesAdmin{
-		sources:    sources,
-		recipes:    recipes,
-		registry:   reg,
-		client:     client,
-		connReg:    connReg,
-		passThresh: 0.8,
-		generate:   generate,
+		sources:       sources,
+		recipes:       recipes,
+		registry:      reg,
+		client:        client,
+		connReg:       connReg,
+		passThreshold: passThreshold,
+		generate:      generate,
 	}
 	// More specific routes first.
 	mux.HandleFunc("GET /admin/sources/{id}/recipe", requireAdmin(a.handleGetActive))
@@ -300,11 +318,12 @@ func (a *recipesAdmin) handleTestRecipe(w http.ResponseWriter, r *http.Request) 
 func (a *recipesAdmin) dryRunRecipe(ctx context.Context, src *domain.Source, rec *recipe.Recipe, sampleN int) (map[string]any, error) {
 	fetcher := recipe.NewHTTPFetcher(a.client)
 	ex := recipe.NewExecutor(rec, fetcher)
+	threshold := a.passThresh(ctx)
 
 	out := map[string]any{
 		"source_id":   src.ID,
 		"acquisition": rec.Acquisition,
-		"threshold":   a.passThresh,
+		"threshold":   threshold,
 		"structural":  "ok",
 		"verified":    false,
 	}
@@ -381,7 +400,7 @@ func (a *recipesAdmin) dryRunRecipe(ctx context.Context, src *domain.Source, rec
 	out["pass_rate"] = rep.PassRate
 	out["sample_fetch_notes"] = fetchNotes
 	out["gate"] = "detail_samples"
-	out["verified"] = rep.PassRate >= a.passThresh && len(items) > 0
+	out["verified"] = rep.PassRate >= threshold && len(items) > 0
 	return out, nil
 }
 

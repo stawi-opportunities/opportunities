@@ -336,3 +336,18 @@ func TestAdminGate_VerifiesTheJWT(t *testing.T) {
 		t.Fatalf("no authenticator must fail closed: %d", rr.Code)
 	}
 }
+
+// The recipe test-run applies the configured pass threshold, not a constant.
+func TestRecipesAdmin_PassThresholdFromSettings(t *testing.T) {
+	a := &recipesAdmin{passThreshold: func(context.Context) float64 { return 0.95 }}
+	if got := a.passThresh(context.Background()); got != 0.95 {
+		t.Fatalf("threshold %v", got)
+	}
+	a.passThreshold = func(context.Context) float64 { return 0 }
+	if got := a.passThresh(context.Background()); got != defaultPassThreshold {
+		t.Fatalf("unreadable setting falls back to the default, got %v", got)
+	}
+	if got := (&recipesAdmin{}).passThresh(context.Background()); got != defaultPassThreshold {
+		t.Fatalf("no settings: default, got %v", got)
+	}
+}

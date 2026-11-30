@@ -121,3 +121,24 @@ func ProviderFromReport(rep *EffectiveReport) *Provider {
 	p.snap.Store(&snap)
 	return p
 }
+
+// ComponentValue returns key as component runs it: its latest report when
+// there is one, else the stored override, else the default. For a surface
+// that applies a consumer's rule (the api's recipe test-run applies the
+// crawler's pass threshold). A read failure falls back to the default.
+func (r *Repository) ComponentValue(ctx context.Context, component, key string) string {
+	d, ok := Lookup(key)
+	if !ok {
+		return ""
+	}
+	if rep, err := r.Reported(ctx, component); err == nil && rep != nil {
+		if v, ok := rep.Values[key]; ok {
+			if norm, err := d.Normalize(v); err == nil {
+				return norm
+			}
+		}
+	}
+	p := NewProvider(r, WithLookupEnv(func(string) (string, bool) { return "", false }))
+	_ = p.Refresh(ctx)
+	return p.Raw(key)
+}
