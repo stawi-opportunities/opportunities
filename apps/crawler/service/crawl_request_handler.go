@@ -575,6 +575,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		return pagesSlice >= sliceMaxPages || time.Now().After(sliceDeadline)
 	}
 
+	frontierRun := src.FrontierEnabled && h.deps.Frontier != nil
 pages:
 	for iter.Next(ctx) {
 		status = iter.HTTPStatus()
@@ -588,7 +589,7 @@ pages:
 		// takes ownership from here under per-host politeness.
 		//
 		// Sources with FrontierEnabled=false use source-level extraction.
-		if src.FrontierEnabled && h.deps.Frontier != nil {
+		if frontierRun {
 			enqueued, skipped := h.enqueueFrontier(ctx, src, pageItems)
 			jobsFound += enqueued + skipped
 			jobsEmitted += enqueued
@@ -747,6 +748,14 @@ pages:
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
 			complete, reason := connectors.Completeness(iter)
+			// A listing the board shows but the accept gate refused (empty
+			// fields from a challenge page, a layout the recipe no longer
+			// matches) was not observed: a pass with any is not the whole
+			// board, so it neither reconciles nor moves the incremental
+			// cutoff. Frontier runs only discover URLs.
+			if (complete || reason == connectors.Incremental) && !frontierRun && run.JobsRejected+jobsRejected > 0 {
+				complete, reason = false, TruncatedItemsRejected
+			}
 			passEnded = complete || reason == connectors.Incremental
 			truncated := ""
 			if !complete {
@@ -992,6 +1001,10 @@ func (h *CrawlRequestHandler) enqueueFrontier(
 }
 
 // Error codes of a source that waits rather than fails.
+// TruncatedItemsRejected is the truncation recorded on a run whose pass
+// otherwise ended complete but whose listings the accept gate refused.
+const TruncatedItemsRejected = "items_rejected"
+
 const (
 	// CodeAuthorizationPending: the provider refused the source's API key
 	// or appname (401/403), e.g. a ReliefWeb appname not approved yet.

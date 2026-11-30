@@ -16,6 +16,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
 
 type recordingReconciler struct {
@@ -123,6 +124,67 @@ func TestCrawlRequest_ReconcileOnlyAfterACompletePass(t *testing.T) {
 			require.Equal(t, runs.startedAt, got.CrawlStartedAt, "cutoff is the run's start")
 			require.Equal(t, tc.found, got.JobsFound)
 			require.Equal(t, tc.emitted, got.JobsEmitted)
+		})
+	}
+}
+
+// itemIterator is a one-page, complete iterator yielding the given items.
+type itemIterator struct {
+	reportingIterator
+	items []domain.ExternalOpportunity
+}
+
+func (it *itemIterator) Items() []domain.ExternalOpportunity { return it.items }
+
+// A pass that ended complete but whose listings the accept gate refused (a
+// challenge page gives a listing with empty fields) did not observe those
+// postings: it must not reconcile them away, whether the refusal was in an
+// earlier slice of the run or in this one.
+func TestCrawlRequest_RejectedListingsBlockReconcile(t *testing.T) {
+	kinds, err := opportunity.LoadFromDir("../../../definitions/opportunity-kinds")
+	require.NoError(t, err)
+	cases := []struct {
+		name          string
+		items         []domain.ExternalOpportunity
+		startRejected int
+	}{
+		{name: "rejected in an earlier slice", startRejected: 1},
+		{name: "rejected in this slice", items: []domain.ExternalOpportunity{{Kind: "job", ApplyURL: "https://jobs.example.test/1"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-reject-test"), frametests.WithNoopDriver())
+			defer svc.Stop(ctx)
+
+			src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test",
+				Kinds: []string{"job"}}
+			src.ID = "src-1"
+			reg := connectors.NewRegistry()
+			reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator {
+				return &itemIterator{reportingIterator: reportingIterator{exhaustibleIterator: exhaustibleIterator{pagedIterator{pages: 1}}, complete: true}, items: tc.items}
+			}})
+			runs := &recordingRuns{startFound: 40, startEmitted: 38, startRejected: tc.startRejected}
+			rec := &recordingReconciler{}
+			h := NewCrawlRequestHandler(CrawlRequestDeps{
+				Svc:        svc,
+				Sources:    &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+				Registry:   reg,
+				RunRepo:    runs,
+				Reconciler: rec,
+				Kinds:      kinds,
+			})
+			body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+				RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+			}))
+			require.NoError(t, err)
+			raw := json.RawMessage(body)
+			require.NoError(t, h.Execute(ctx, &raw))
+
+			require.Equal(t, 1, runs.completes)
+			require.Equal(t, TruncatedItemsRejected, runs.truncated)
+			require.Empty(t, rec.calls, "no reconcile after a pass with refused listings")
 		})
 	}
 }

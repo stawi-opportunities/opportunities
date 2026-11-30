@@ -151,6 +151,11 @@ type cursor struct {
 	Prefix string   `json:"prefix,omitempty"`
 	Ahead  []string `json:"ahead,omitempty"`
 	AheadN int      `json:"ahead_n,omitempty"`
+	// AheadExpanded: an entry ahead of LeafURL is a nested index this run
+	// expanded in an earlier slice. A resumed slice re-expands only the
+	// chain to LeafURL, so a change inside that index (a child inserted
+	// or moved there) cannot be seen: the pass is truncated.
+	AheadExpanded bool `json:"ahead_expanded,omitempty"`
 	// Since is the lastmod cutoff the run started with: every slice of the
 	// run filters the sitemap the same way.
 	Since *time.Time `json:"since,omitempty"`
@@ -622,6 +627,8 @@ func (it *iterator) prefixUnchanged(r *cursor) bool {
 	switch {
 	case !ok || r.Prefix == "":
 		return false // untraceable, or a cursor saved without a prefix
+	case r.AheadExpanded:
+		return false // a nested index ahead was not re-read
 	case sum == r.Prefix:
 		return true
 	case r.AheadN > maxAhead || len(r.Ahead) != r.AheadN:
@@ -731,6 +738,12 @@ func (it *iterator) Cursor() json.RawMessage {
 	}
 	if ahead, sum, ok := it.prefix(leafURL); ok {
 		cur.Prefix, cur.AheadN = sum, len(ahead)
+		for _, u := range ahead {
+			if _, expanded := it.kidsOf[u]; expanded {
+				cur.AheadExpanded = true
+				break
+			}
+		}
 		if len(ahead) <= maxAhead {
 			cur.Ahead = make([]string, len(ahead))
 			for i, u := range ahead {

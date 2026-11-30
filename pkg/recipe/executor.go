@@ -57,6 +57,11 @@ const (
 	// first, or on a repeat of the previous page; a block or challenge page
 	// looks the same, so the pass is not vouched for as complete.
 	TruncatedAmbiguousEnd = "ambiguous_end"
+	// TruncatedDetailUnusable: a detail page answered 2xx but yielded no
+	// usable listing (a challenge or interstitial page, markup the recipe
+	// no longer matches). The posting may well be live, so the pass does
+	// not vouch for the board.
+	TruncatedDetailUnusable = "detail_unusable"
 )
 
 // ErrRateLimited is returned when a page answered 429 after the HTTP client's
@@ -324,7 +329,7 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 	if resumeFP != r.fp {
 		resumeAt = 0 // the listing changed: start it over
 	}
-	skipped, attempted, index := 0, 0, 0
+	skipped, unusable, attempted, index := 0, 0, 0, 0
 	for _, du := range detailURLs {
 		if !sameHost(src.BaseURL, du) {
 			continue
@@ -347,15 +352,19 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 			telemetry.RecordCrawlSilentLoss("detail_fetch_skip")
 			continue // skip a detail page we can't fetch; keep crawling
 		}
-		pc, perr := NewPageContext(du, string(body), nil)
-		if perr != nil {
-			return r, perr
-		}
-		opp, berr := buildOpportunity(pc, src, e.recipe)
-		if berr != nil {
-			return r, berr
+		opp, ok := e.detailItem(src, du, body)
+		if !ok {
+			unusable++
+			telemetry.RecordCrawlSilentLoss("detail_unusable")
+			continue
 		}
 		r.items = append(r.items, opp)
+	}
+	if unusable > 0 {
+		e.markTruncated(TruncatedDetailUnusable)
+		util.Log(ctx).WithField("listing", listURL).WithField("unusable", unusable).
+			WithField("fetched", len(r.items)).
+			Warn("recipe: detail pages yielded no usable listing; pass truncated")
 	}
 	if skipped > 0 {
 		e.markTruncated(TruncatedDetailFetch)
@@ -367,6 +376,22 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 			Warn("recipe: detail pages skipped (fetch error or non-2xx)")
 	}
 	return r, nil
+}
+
+// detailItem builds the listing on a fetched detail page. ok is false when
+// the page yields nothing usable: it does not parse, the recipe cannot
+// build from it, or the result has no title (what a challenge or
+// interstitial page gives). The caller truncates the pass.
+func (e *Executor) detailItem(src domain.Source, pageURL string, body []byte) (domain.ExternalOpportunity, bool) {
+	pc, err := NewPageContext(pageURL, string(body), nil)
+	if err != nil {
+		return domain.ExternalOpportunity{}, false
+	}
+	opp, err := buildOpportunity(pc, src, e.recipe)
+	if err != nil || strings.TrimSpace(opp.Title) == "" {
+		return domain.ExternalOpportunity{}, false
+	}
+	return opp, true
 }
 
 // collectDetailURLs returns the job-detail URLs on a listing page. The
@@ -544,13 +569,16 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 			e.markTruncated(TruncatedDetailFetch)
 			continue
 		}
-		pc, perr := NewPageContext(u, string(body), nil)
-		if perr != nil {
+		opp, ok := e.detailItem(src, u, body)
+		if !ok {
+			// A 2xx page with no usable listing (a challenge page, a
+			// changed layout): the posting may be live, so the pass
+			// cannot vouch for the board.
+			e.markTruncated(TruncatedDetailUnusable)
+			telemetry.RecordCrawlSilentLoss("detail_unusable")
 			continue
 		}
-		if opp, berr := buildOpportunity(pc, src, e.recipe); berr == nil {
-			items = append(items, opp)
-		}
+		items = append(items, opp)
 	}
 	maxPages := e.recipe.List.Pagination.MaxPages
 	if maxPages <= 0 {
@@ -880,8 +908,13 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 			cur = jsonPathScalar(p.Cursor.JSONPath, root)
 		}
 		// The board ended: no cursor, no progress (it didn't advance), or an
-		// empty page.
+		// empty page. An empty page past the first, or a cursor that did not
+		// advance, is ambiguous (a block or challenge page looks the same),
+		// so it does not count as complete.
 		if cur == "" || cur == st.cursor || len(items) == 0 {
+			if (len(items) == 0 && pg > first) || (cur != "" && cur == st.cursor) {
+				e.markTruncated(TruncatedAmbiguousEnd)
+			}
 			return items, raw, status, PageState{}, true, nil
 		}
 		if pg >= maxPages {
@@ -946,6 +979,11 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 			nextURL, _ = Evaluate(p.Next, listPC)
 		}
 		switch {
+		case nextURL == "" && fp == "" && pg > 1:
+			// Past page 1, a page with neither job links nor a next link
+			// is ambiguous (a block or challenge page looks the same).
+			e.markTruncated(TruncatedAmbiguousEnd)
+			return items, raw, status, PageState{}, true, nil
 		case nextURL == "":
 			return items, raw, status, PageState{}, true, nil
 		case !sameHost(src.BaseURL, nextURL):

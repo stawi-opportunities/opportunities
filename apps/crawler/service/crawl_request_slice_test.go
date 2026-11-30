@@ -72,6 +72,10 @@ type recordingRuns struct {
 	startedAt    time.Time
 	// startFound / startEmitted are the totals of the run's earlier slices.
 	startFound, startEmitted int
+	// startRejected is the rejected total of the run's earlier slices.
+	startRejected int
+	// truncated is the truncation the last Complete recorded.
+	truncated string
 	// startCursor is the run's persisted cursor when the slice claims it.
 	startCursor json.RawMessage
 }
@@ -79,7 +83,7 @@ type recordingRuns struct {
 func (r *recordingRuns) StartRun(_ context.Context, sourceID string, _ time.Time, _ string, _ time.Duration) (*domain.CrawlRun, bool, error) {
 	r.startedAt = time.Now().UTC()
 	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: r.startedAt, Attempt: r.startAttempt,
-		JobsFound: r.startFound, JobsEmitted: r.startEmitted, Cursor: r.startCursor}
+		JobsFound: r.startFound, JobsEmitted: r.startEmitted, JobsRejected: r.startRejected, Cursor: r.startCursor}
 	run.ID = "run-1"
 	return run, true, nil
 }
@@ -101,9 +105,10 @@ func (r *recordingRuns) MarkFiltered(context.Context, string, string) error {
 	r.mu.Unlock()
 	return nil
 }
-func (r *recordingRuns) Complete(context.Context, string, string, json.RawMessage, int, string, int, int, int, string) error {
+func (r *recordingRuns) Complete(_ context.Context, _, _ string, _ json.RawMessage, _ int, _ string, _, _, _ int, truncated string) error {
 	r.mu.Lock()
 	r.completes++
+	r.truncated = truncated
 	r.mu.Unlock()
 	return nil
 }

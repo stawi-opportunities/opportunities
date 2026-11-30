@@ -79,11 +79,11 @@ func TestChangesThatSkipNothingKeepThePassComplete(t *testing.T) {
 	}
 }
 
-// nestedBoard serves index → [sub1 (a, b), sub2 (c, d)]; sub2's children
-// can change between slices.
+// nestedBoard serves index → [sub1 (a, b), sub2 (c, d)]; both nested
+// indexes' children can change between slices.
 type nestedBoard struct {
-	mu   sync.Mutex
-	sub2 []string
+	mu         sync.Mutex
+	sub1, sub2 []string
 }
 
 func (n *nestedBoard) serve(t *testing.T) *httptest.Server {
@@ -106,7 +106,7 @@ func (n *nestedBoard) serve(t *testing.T) *httptest.Server {
 		case r.URL.Path == "/index.xml":
 			index("sub1", "sub2")
 		case r.URL.Path == "/sub1.xml":
-			index("a", "b")
+			index(n.sub1...)
 		case r.URL.Path == "/sub2.xml":
 			index(n.sub2...)
 		case strings.HasSuffix(r.URL.Path, ".xml"):
@@ -123,47 +123,62 @@ func (n *nestedBoard) serve(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// A run that expanded sub1 earlier and stopped in d (under sub2) resumes by
-// re-expanding sub2 alone: sub1 stays unexpanded in the new listing, which
-// is not a change. Reordering sub2's children ahead of d is one.
-func TestNestedPrefixAllowsForExpansion(t *testing.T) {
-	run := func(t *testing.T, sub2After []string) (bool, string) {
-		n := &nestedBoard{sub2: []string{"c", "d"}}
-		srv := n.serve(t)
-		c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0"))
-		ctx := context.Background()
-		it := c.Crawl(ctx, plain(srv.URL)).(*iterator)
-		var got []string
-		for it.Next(ctx) {
-			for _, o := range it.Items() {
-				got = append(got, o.Title)
-			}
-			if len(got) > 0 && got[len(got)-1] == "c-2" {
-				break
-			}
+// resumeNested runs the board until the cursor is in leaf stopAt, lets
+// change rewrite the nested indexes, resumes, and returns the resumed
+// pass's completeness and the cursor it resumed from.
+func resumeNested(t *testing.T, stopAt string, change func(n *nestedBoard)) (cursor, bool, string) {
+	t.Helper()
+	n := &nestedBoard{sub1: []string{"a", "b"}, sub2: []string{"c", "d"}}
+	srv := n.serve(t)
+	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0"))
+	ctx := context.Background()
+	it := c.Crawl(ctx, plain(srv.URL)).(*iterator)
+	var cur cursor
+	for range 20 {
+		require.True(t, it.Next(ctx), "the pass reaches %s", stopAt)
+		require.NoError(t, json.Unmarshal(it.Checkpoint().Cursor, &cur))
+		if strings.HasSuffix(cur.LeafURL, "/"+stopAt+".xml") {
+			break
 		}
-		require.Equal(t, []string{"a-1", "a-2", "b-1", "b-2", "c-1", "c-2"}, got)
-		require.True(t, it.Next(ctx), "move into d")
-		cp := it.Checkpoint()
-		var cur cursor
-		require.NoError(t, json.Unmarshal(cp.Cursor, &cur))
-		require.True(t, strings.HasSuffix(cur.LeafURL, "/d.xml"), cur.LeafURL)
-		require.Equal(t, 2, cur.AheadN, "sub1 at the top level, c under sub2")
-
-		n.mu.Lock()
-		n.sub2 = sub2After
-		n.mu.Unlock()
-		next := c.CrawlResume(ctx, plain(srv.URL), cp)
-		titlesOf(ctx, next, 10)
-		require.NoError(t, next.Err())
-		return next.(*iterator).Completeness()
 	}
-	t.Run("unchanged", func(t *testing.T) {
-		complete, reason := run(t, []string{"c", "d"})
+	require.True(t, strings.HasSuffix(cur.LeafURL, "/"+stopAt+".xml"), cur.LeafURL)
+	cp := it.Checkpoint()
+
+	n.mu.Lock()
+	change(n)
+	n.mu.Unlock()
+	next := c.CrawlResume(ctx, plain(srv.URL), cp)
+	titlesOf(ctx, next, 20)
+	require.NoError(t, next.Err())
+	complete, reason := next.(*iterator).Completeness()
+	return cur, complete, reason
+}
+
+// A resumed slice re-expands only the chain of nested indexes leading to
+// its leaf. Changes inside that chain ahead of the leaf are detected; a
+// nested index ahead of the leaf that an earlier slice expanded is not
+// re-read, so a change inside it (the reviewer's case: sub1 gains a child
+// while the cursor is in d) cannot be ruled out and the pass is truncated.
+func TestNestedPrefix(t *testing.T) {
+	unchanged := func(*nestedBoard) {}
+	t.Run("leaf under the first nested index, unchanged: complete", func(t *testing.T) {
+		cur, complete, reason := resumeNested(t, "b", unchanged)
+		require.False(t, cur.AheadExpanded)
 		assert.True(t, complete, reason)
 	})
-	t.Run("child moved ahead", func(t *testing.T) {
-		complete, reason := run(t, []string{"e", "c", "d"})
+	t.Run("child moved ahead inside the chain: truncated", func(t *testing.T) {
+		_, complete, reason := resumeNested(t, "d", func(n *nestedBoard) { n.sub2 = []string{"e", "c", "d"} })
+		assert.False(t, complete)
+		assert.Equal(t, TruncatedSitemapChanged, reason)
+	})
+	t.Run("child added inside an earlier nested index: truncated", func(t *testing.T) {
+		cur, complete, reason := resumeNested(t, "d", func(n *nestedBoard) { n.sub1 = []string{"a", "b", "new"} })
+		require.True(t, cur.AheadExpanded, "sub1, ahead of d, was expanded by an earlier slice")
+		assert.False(t, complete)
+		assert.Equal(t, TruncatedSitemapChanged, reason)
+	})
+	t.Run("earlier nested index unchanged: still truncated (not re-read)", func(t *testing.T) {
+		_, complete, reason := resumeNested(t, "d", unchanged)
 		assert.False(t, complete)
 		assert.Equal(t, TruncatedSitemapChanged, reason)
 	})

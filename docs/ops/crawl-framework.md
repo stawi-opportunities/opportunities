@@ -98,7 +98,14 @@ complete only when it saw the whole board. In the sitemap connector a
 detail page that answers 404 or 410 is a takedown; any other unproductive
 detail page (401, 403, 429, 5xx, a transport error, robots.txt, or a 200
 without a usable JobPosting) truncates the pass (`detail_fetch`). Workday
-never vouches for a whole board.
+never vouches for a whole board. Recipes do the same: a detail page that
+answers 2xx but yields no usable listing (no title, unparseable, or the
+recipe cannot build from it) truncates the pass (`detail_unusable`) on
+sitemap and HTML listings; an empty page past the first ends an HTML
+`next_link` or API `cursor` crawl as `ambiguous_end`, as `page_param` does,
+and so does an API cursor that does not advance. Whatever the connector,
+a run in which the accept gate refused any listing is recorded as
+`items_rejected`: it neither reconciles nor moves the incremental cutoff.
 
 **Sitemaps.** robots.txt that cannot be read closes the host; otherwise a
 host is closed only when every root sitemap is disallowed or forbidden. A
@@ -112,7 +119,9 @@ cursor also records what was listed ahead of its leaf, level by level along
 that chain (a fingerprint, and a short hash per entry up to 512 entries): a
 leaf inserted or moved ahead of the cursor would never be read by the pass,
 so it truncates the pass (`sitemap_changed`); a leaf already read dropping
-out does not. A cursor saved without that record truncates on resume.
+out does not. A resumed slice re-expands only the chain to its leaf, so when
+a nested index ahead of the leaf was expanded by an earlier slice, a change
+inside it cannot be seen: the pass is truncated. A cursor saved without that record truncates on resume.
 When robots.txt refuses every job page a slice tried, the sitemap and
 Workday connectors end the run in the `robots_disallowed` wait. A pass
 that skipped entries by lastmod is recorded on its crawl run
