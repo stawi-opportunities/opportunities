@@ -1,4 +1,4 @@
-import type { SettingDef, SettingView } from "@/api/admin-client";
+import type { EffectiveReport, SettingDef, SettingView } from "@/api/admin-client";
 
 const UNIT_NS: Record<string, number> = {
   ns: 1,
@@ -211,14 +211,47 @@ export function sameSettingValue(def: Pick<SettingDef, "type">, a: string, b: st
  */
 export function pendingRestart(s: SettingView): string | null {
   if (s.apply !== "restart" || s.override === null || !s.effective) return null;
-  const reported = Object.values(s.effective);
+  const reported = Object.values(s.effective).flatMap(reportedValues);
   if (reported.length === 0) return null;
-  return reported.some((e) => !sameSettingValue(s, e.value, s.override!)) ? s.override : null;
+  return reported.some((v) => !sameSettingValue(s, v, s.override!)) ? s.override : null;
+}
+
+/** Every value a component's pods report: its distinct values, else the one value. */
+export function reportedValues(e: EffectiveReport): string[] {
+  return e.values && e.values.length > 0 ? e.values : [e.value];
+}
+
+/**
+ * disagreement is the warning for a component whose pods report different
+ * values ("crawler pods disagree: 2, 4 — a rollout may be in progress"), or
+ * null when they agree.
+ */
+export function disagreement(component: string, e: EffectiveReport): string | null {
+  if (!e.disagree) return null;
+  const vals = reportedValues(e);
+  return `${component} pods disagree: ${vals.join(", ")} — a rollout may be in progress`;
+}
+
+/** Whether a setting is a safety knob: a bulk switch or a breaker with a confirm rule. */
+export function isSafetyKnob(s: Pick<SettingDef, "confirm"> & { confirm_when?: string }): boolean {
+  return s.confirm || !!s.confirm_when;
 }
 
 /** What applies once the override is removed: the deploy env var, else the default. */
 export function resetExplanation(s: SettingView): string {
-  return `The override (${s.override}) is removed. After the reset the value set in the deploy environment variable ${s.env} applies, or the default ${s.default} when ${s.env} is not set.`;
+  return `The override (${s.override}) is removed. After the reset the deploy env value of ${s.env} applies, or the default ${s.default}; the api cannot see the env value.`;
+}
+
+/**
+ * confirmWhenHint reads the server's confirm_when ("below the default",
+ * "above the default", "0 (no limit)") as a field hint.
+ */
+export function confirmWhenHint(s: Pick<SettingDef, "default"> & { confirm_when?: string }): string | null {
+  const w = s.confirm_when?.trim();
+  if (!w) return null;
+  if (/^0\b/.test(w)) return `Asks for confirmation when set to ${w}.`;
+  if (/the default$/.test(w)) return `Asks for confirmation when set ${w} (${s.default}).`;
+  return `Asks for confirmation when set ${w}.`;
 }
 
 /**

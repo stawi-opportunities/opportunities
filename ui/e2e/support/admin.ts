@@ -19,7 +19,7 @@ type Setting = {
   key: string; group: string; label: string; description: string; type: string; default: string; env: string;
   enum?: string[]; min?: string; max?: string; consumers: string[]; apply: 'live' | 'restart'; confirm: boolean;
   override: string | null; version: number; updated_by?: string; updated_at?: string; confirm_when?: string;
-  effective?: Record<string, { value: string; reported_at: string; stale: boolean }>;
+  effective?: Record<string, { value: string; reported_at: string; stale: boolean; instances?: number; disagree?: boolean; values?: string[] }>;
 };
 
 function settings(): Setting[] {
@@ -48,14 +48,28 @@ function settings(): Setting[] {
       min: '250ms', max: '60s', env: 'CRAWL_HOST_INTERVAL', consumers: ['crawler'], apply: 'restart', confirm: false,
       override: '2s', version: 1, updated_by: 'prof_other', updated_at: '2026-11-29T10:00:00Z',
       // The crawler started before the override: it still runs with what it loaded then.
-      effective: { crawler: { value: '1s', reported_at: '2026-11-30T08:59:30Z', stale: false } },
+      effective: { crawler: { value: '1s', reported_at: '2026-11-30T08:59:30Z', stale: false, instances: 2, disagree: false, values: ['1s'] } },
     },
     {
       key: 'reconcile.max_fraction', group: 'reconcile', label: 'Breaker: largest share hidden',
       description: 'Reconcile parks instead of hiding more than this share of a source.', type: 'float', default: '0.3',
       min: '0', max: '1', env: 'RECONCILE_MAX_FRACTION', consumers: ['worker'], apply: 'live', confirm: false,
-      confirm_when: 'above default', override: null, version: 0,
-      effective: { worker: { value: '0.3', reported_at: '2026-11-30T08:59:30Z', stale: false } },
+      confirm_when: 'above the default', override: null, version: 0,
+      effective: { worker: { value: '0.3', reported_at: '2026-11-30T08:59:30Z', stale: false, instances: 1, disagree: false, values: ['0.3'] } },
+    },
+    {
+      key: 'reconcile.max_rows', group: 'reconcile', label: 'Breaker: most rows hidden',
+      description: 'Reconcile parks instead of hiding more than this many listings of a source in one run.', type: 'int',
+      default: '500', min: '0', max: '100000', env: 'RECONCILE_MAX_ROWS', consumers: ['worker'], apply: 'live', confirm: false,
+      confirm_when: '0 (no limit)', override: null, version: 0,
+    },
+    {
+      key: 'crawl.slice_pages', group: 'crawl', label: 'Pages per slice',
+      description: 'Listing pages one crawl slice fetches.', type: 'int', default: '4', min: '1', max: '50',
+      env: 'CRAWL_SLICE_PAGES', consumers: ['crawler'], apply: 'live', confirm: false, override: '4', version: 2,
+      updated_by: 'prof_other', updated_at: '2026-11-30T08:58:00Z',
+      // Mid-rollout: one crawler pod has refreshed, the other still runs the old value.
+      effective: { crawler: { value: '4', reported_at: '2026-11-30T08:59:30Z', stale: false, instances: 2, disagree: true, values: ['2', '4'] } },
     },
   ];
 }
@@ -77,8 +91,13 @@ export const DRY_RUN_REPORT = {
 export type AdminCall = { method: string; path: string; query: URLSearchParams; body: unknown; headers: Record<string, string> };
 
 export type AdminMock = {
-  /** Every non-GET admin call, in order. */
+  /** Every non-GET admin call, in order (path relative to the api: /admin/...). */
   calls: AdminCall[];
+  /**
+   * Admin calls made against the bare api root (api.stawi.org/admin/*), which
+   * the gateway does not route: any entry here is a wrong base URL.
+   */
+  stray: string[];
   /** Server-side bounds that differ from what the page loaded (a bound tightened by a deploy). */
   serverMax: Record<string, number>;
   /** Simulates another operator's write: bumps the stored version and value. */
@@ -86,7 +105,8 @@ export type AdminMock = {
 };
 
 /**
- * Admin API (api.stawi.org/admin/*): the ops overview plus a small stateful
+ * Admin API: the gateway routes api.stawi.org/opportunities/admin/* to the
+ * api's /admin/*, so that is the only prefix served here. The ops overview plus a small stateful
  * crawl-control backend (settings with versions and confirm gates, an audit
  * log, and one source's create → verify → approve lifecycle). Anything else
  * answers an empty object.
@@ -95,6 +115,7 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
   const state = { settings: settings(), audit: [] as Array<Record<string, unknown>>, sources: new Map<string, Record<string, unknown>>() };
   const mock: AdminMock = {
     calls: [],
+    stray: [],
     serverMax: {},
     changeElsewhere: (key, value) => {
       const s = state.settings.find((x) => x.key === key)!;
@@ -113,7 +134,13 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     });
   };
 
+  // The bare root is not routed by the gateway: record and refuse.
   await page.route(`${API}/admin/**`, async (r: Route) => {
+    mock.stray.push(`${r.request().method()} ${new URL(r.request().url()).pathname}`);
+    return r.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, json: { error: 'not routed' } });
+  });
+
+  await page.route(`${API}/opportunities/admin/**`, async (r: Route) => {
     const headers = {
       'access-control-allow-origin': '*',
       // No custom headers: an audit reason travels in the body or the query.
@@ -124,7 +151,8 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     const method = req.method();
     if (method === 'OPTIONS') return r.fulfill({ status: 204, headers });
     const url = new URL(req.url());
-    const path = url.pathname;
+    // Strip the gateway prefix: assertions name the api's own /admin/* path.
+    const path = url.pathname.replace(/^\/opportunities(?=\/admin\/)/, '');
     const body = req.postData() ? JSON.parse(req.postData()!) : undefined;
     const json = (status: number, j: unknown) => r.fulfill({ status, headers, json: j });
     const err = (status: number, code: string, message: string) => json(status, { error: { code, message } });
@@ -142,6 +170,10 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
       const expected = method === 'PUT' ? body.expected_version : Number(url.searchParams.get('expected_version'));
       const confirmed = method === 'PUT' ? !!body.confirm : url.searchParams.get('confirm') === 'true';
       const reason = method === 'PUT' ? body.reason ?? '' : url.searchParams.get('reason') ?? '';
+      // A reset of any safety knob always asks: the env fallback is invisible to the api.
+      if (method === 'DELETE' && (s.confirm || s.confirm_when) && !confirmed) {
+        return err(428, 'confirm_required', `resetting ${s.label} applies the deploy env value, which the api cannot see; resend with confirm=true`);
+      }
       if (method === 'PUT') {
         const v = String(body.value).trim();
         if (s.type === 'int' && mock.serverMax[key] !== undefined && Number(v) > mock.serverMax[key]) {
@@ -150,8 +182,14 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
       }
       if (s.confirm && !confirmed) return err(428, 'confirm_required', 'this switch can hide or expose listings in bulk; resend with confirm=true');
       // The server, not the page, decides when loosening a breaker needs confirming.
-      if (method === 'PUT' && s.confirm_when === 'above default' && Number(body.value) > Number(s.default) && !confirmed) {
-        return err(428, 'confirm_required', `raising ${key} above its default ${s.default} loosens the breaker; resend with confirm=true`);
+      if (method === 'PUT' && s.confirm_when && !confirmed) {
+        const v = Number(body.value);
+        const d = Number(s.default);
+        const loosens =
+          (s.confirm_when === 'above the default' && v > d) ||
+          (s.confirm_when === 'below the default' && v < d) ||
+          (s.confirm_when === '0 (no limit)' && v === 0);
+        if (loosens) return err(428, 'confirm_required', `this value loosens ${s.label} beyond its default (${s.default}); resend with confirm=true`);
       }
       if (expected !== s.version) return err(409, 'version_conflict', 'crawlsettings: setting changed since it was read; reload and retry');
       const before = s.override === null ? null : { value: s.override, version: s.version };

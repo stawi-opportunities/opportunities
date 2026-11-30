@@ -5,16 +5,20 @@ import {
   parseAdminError,
   resetSetting,
   setSetting,
+  type EffectiveReport,
   type SettingView,
 } from "@/api/admin-client";
 import { Button, Card, ErrorBlock, LoadingSkeleton, StatusBadge, useToast } from "@/components/ui";
 import { ReasonDialog } from "@/components/ReasonDialog";
 import {
   confirmExplanation,
+  confirmWhenHint,
+  disagreement,
   GROUP_LABELS,
   groupSettings,
   initialValue,
   isDirty,
+  isSafetyKnob,
   pendingRestart,
   resetExplanation,
   serverConfirmMessage,
@@ -99,6 +103,16 @@ export function Settings() {
   );
 }
 
+/** "(2 pods, since start-up)": how many pods report, and how fresh the value is. */
+function inForceNotes(apply: SettingView["apply"], e: EffectiveReport): string {
+  const notes = [
+    (e.instances ?? 0) > 1 ? `${e.instances} pods` : "",
+    apply === "restart" ? "since start-up" : "",
+    e.stale ? "not reported recently" : "",
+  ].filter(Boolean);
+  return notes.length ? ` (${notes.join(", ")})` : "";
+}
+
 function when(iso?: string) {
   return iso ? new Date(iso).toLocaleString() : "";
 }
@@ -123,6 +137,13 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
   const clientError = validateSetting(s, value);
   const dirty = isDirty(s, value);
   const pending = pendingRestart(s);
+  const safety = isSafetyKnob(s);
+  const whenHint = s.confirm ? null : confirmWhenHint(s);
+  const effective = Object.entries(s.effective ?? {});
+  const disagreements = effective.flatMap(([c, e]) => {
+    const d = disagreement(c, e);
+    return d ? [d] : [];
+  });
 
   const onFail = (e: unknown, action: "save" | "reset") => {
     const err = parseAdminError(e);
@@ -229,15 +250,20 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
         <p className="mt-1 text-xs text-secondary">
           <code>{s.key}</code> · read by {s.consumers.join(", ")}
         </p>
-        {s.effective && Object.keys(s.effective).length > 0 && (
+        {disagreements.length > 0 && (
+          <p className="mt-1 text-xs font-semibold text-warning-ink" data-testid="disagree">
+            {disagreements.join(" · ")}
+          </p>
+        )}
+        {effective.length > 0 && (
           <p className="mt-1 text-xs text-secondary" data-testid="in-force">
             In force:{" "}
-            {Object.entries(s.effective).map(([component, e], i) => (
+            {effective.map(([component, e], i) => (
               <span key={component}>
                 {i > 0 ? " · " : ""}
-                {component} <span className="font-semibold text-main">{e.value}</span>
-                {s.apply === "restart" ? " (since start-up)" : ""}
-                {e.stale ? " (not reported recently)" : ""}
+                {component}{" "}
+                <span className="font-semibold text-main">{e.disagree ? (e.values ?? [e.value]).join(" / ") : e.value}</span>
+                {inForceNotes(s.apply, e)}
               </span>
             ))}
             {pending !== null && (
@@ -286,9 +312,9 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
           />
         )}
         {hint && !errorText && <p className="field-hint !text-xs">{hint}</p>}
-        {s.confirm_when && !s.confirm && (
+        {whenHint && (
           <p className="field-hint !text-xs" data-testid="confirm-when">
-            Asks for confirmation when set {s.confirm_when}.
+            {whenHint}
           </p>
         )}
         {errorText && (
@@ -352,14 +378,17 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
         message={[
           resetExplanation(s),
           s.confirm ? confirmExplanation(s, s.default) : "",
-          !s.confirm && serverConfirm ? serverConfirm : "",
+          !s.confirm && s.confirm_when ? "If that value loosens this safety rule, it applies without another check." : "",
+          !safety && serverConfirm ? serverConfirm : "",
         ]
           .filter(Boolean)
           .join(" ")}
         confirmLabel="Reset"
-        variant={s.confirm || serverConfirm ? "danger" : "primary"}
+        variant={safety || serverConfirm ? "danger" : "primary"}
         busy={reset.isPending}
-        onConfirm={(r) => reset.mutate({ confirm: s.confirm || serverConfirm !== null, reason: r })}
+        // The server always asks before resetting a safety knob (the env
+        // fallback is invisible to it): this dialog is that confirmation.
+        onConfirm={(r) => reset.mutate({ confirm: safety || serverConfirm !== null, reason: r })}
         onCancel={() => {
           setConfirming(null);
           setServerConfirm(null);

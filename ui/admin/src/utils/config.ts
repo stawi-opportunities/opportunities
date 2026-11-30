@@ -6,8 +6,11 @@
 // HUGO_PARAMS_* at Hugo build time.
 
 export interface SiteConfig {
-  /** Admin trace API origin (bare api.stawi.org root). The admin
-   *  /admin/* routes live on the api service alongside /jobs/*. */
+  /** Opportunities api base, prefix included (https://api.stawi.org/opportunities).
+   *  The gateway routes /opportunities/admin/* to the api's /admin/*, so every
+   *  admin call is made against this base. */
+  apiURL: string;
+  /** Bare api.stawi.org root (candidate-facing services). Not used for /admin/*. */
   candidatesAPIURL: string;
   /** OIDC issuer (Ory Hydra). */
   oidcIssuer: string;
@@ -20,6 +23,7 @@ export interface SiteConfig {
 }
 
 const DEFAULTS: SiteConfig = {
+  apiURL: "https://api.stawi.org/opportunities",
   candidatesAPIURL: "https://api.stawi.org",
   oidcIssuer: "https://oauth2.stawi.org",
   // Production SPA client + partition (same as ui/app).
@@ -37,6 +41,14 @@ export function getConfig(): SiteConfig {
   if (cached) return cached;
   cached = loadFromMeta();
   return cached;
+}
+
+/**
+ * adminAPIBase is the base every /admin/* call is made against: the site's
+ * apiURL without a trailing slash, so `${base}/admin/settings` never doubles up.
+ */
+export function adminAPIBase(cfg: Pick<SiteConfig, "apiURL">): string {
+  return cfg.apiURL.trim().replace(/\/+$/, "");
 }
 
 function loadFromMeta(): SiteConfig {

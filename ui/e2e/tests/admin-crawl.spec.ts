@@ -174,6 +174,7 @@ test('crawl settings: confirm gate, validation, conflict, and the audit log', as
   await page.getByRole('button', { name: 'Filter' }).click();
   await expect(page).toHaveURL(/resource_id=reconcile.grace/);
   await expect(page.getByTestId('audit-entry')).toHaveCount(1);
+  expect(mock.stray).toEqual([]);
 });
 
 test('crawl settings: restart knobs, server-asked confirmation and reset wording', async ({ page }) => {
@@ -183,18 +184,29 @@ test('crawl settings: restart knobs, server-asked confirmation and reset wording
 
   // A restart knob shows what the process loaded at start-up and the override still waiting for a restart.
   const spacing = page.locator('form[data-setting="crawl.host_interval"]');
-  await expect(spacing.getByTestId('in-force')).toHaveText('In force: crawler 1s (since start-up) · override 2s applies after restart');
+  await expect(spacing.getByTestId('in-force')).toHaveText('In force: crawler 1s (2 pods, since start-up) · override 2s applies after restart');
   // A live knob keeps the plain wording.
   const fraction = page.locator('form[data-setting="reconcile.max_fraction"]');
   await expect(fraction.getByTestId('in-force')).toHaveText('In force: worker 0.3');
+  await expect(spacing.getByTestId('disagree')).toHaveCount(0);
+
+  // Pods of one component disagree mid-rollout: said plainly.
+  const slice = page.locator('form[data-setting="crawl.slice_pages"]');
+  await expect(slice.getByTestId('disagree')).toHaveText('crawler pods disagree: 2, 4 — a rollout may be in progress');
+  await expect(slice.getByTestId('in-force')).toHaveText('In force: crawler 2 / 4 (2 pods)');
+
+  // The confirm rule reads with the server's wording.
+  await expect(page.locator('form[data-setting="reconcile.max_rows"]').getByTestId('confirm-when')).toHaveText(
+    'Asks for confirmation when set to 0 (no limit).'
+  );
 
   // A knob that is not a bulk switch: the server still asks to confirm loosening it.
-  await expect(fraction.getByTestId('confirm-when')).toHaveText('Asks for confirmation when set above default.');
+  await expect(fraction.getByTestId('confirm-when')).toHaveText('Asks for confirmation when set above the default (0.3).');
   await fraction.getByLabel('Breaker: largest share hidden', { exact: true }).fill('0.6');
   await fraction.getByLabel(/^Reason for/).fill('board relaunch expected');
   await fraction.getByRole('button', { name: 'Save' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('Raising reconcile.max_fraction above its default 0.3 loosens the breaker.');
+  await expect(dialog).toContainText('This value loosens Breaker: largest share hidden beyond its default (0.3).');
   await expect(dialog).not.toContainText('resend with confirm');
   await dialog.getByRole('button', { name: 'Change it' }).click();
   await expect(fraction.getByTestId('effective')).toContainText('Override: 0.6 by prof_e2e_recruiter');
@@ -208,14 +220,30 @@ test('crawl settings: restart knobs, server-asked confirmation and reset wording
   const limit = page.locator('form[data-setting="how_to_apply.backfill_limit"]');
   await limit.getByRole('button', { name: 'Reset' }).click();
   await expect(dialog).toContainText(
-    'After the reset the value set in the deploy environment variable HOW_TO_APPLY_BACKFILL_LIMIT applies, or the default 25 when HOW_TO_APPLY_BACKFILL_LIMIT is not set.'
+    'After the reset the deploy env value of HOW_TO_APPLY_BACKFILL_LIMIT applies, or the default 25; the api cannot see the env value.'
   );
   await dialog.getByLabel(/^Reason/).fill('back to deploy value');
   await dialog.getByRole('button', { name: 'Reset' }).click();
   await expect(limit.getByTestId('effective')).toContainText('Uses the deploy value of HOW_TO_APPLY_BACKFILL_LIMIT');
   const del = mock.calls.find((c) => c.method === 'DELETE' && c.path === '/admin/settings/how_to_apply.backfill_limit');
   expect(del?.query.get('reason')).toBe('back to deploy value');
+  expect(del?.query.get('confirm')).toBeNull();
+
+  // Resetting a safety knob: the server always asks (it cannot see the env
+  // fallback), so the dialog is that confirmation and the one DELETE carries it.
+  await fraction.getByRole('button', { name: 'Reset' }).click();
+  await expect(dialog).toContainText(
+    'After the reset the deploy env value of RECONCILE_MAX_FRACTION applies, or the default 0.3; the api cannot see the env value.'
+  );
+  await dialog.getByRole('button', { name: 'Reset' }).click();
+  await expect(fraction.getByTestId('effective')).toContainText('Uses the deploy value of RECONCILE_MAX_FRACTION');
+  const fdel = mock.calls.filter((c) => c.method === 'DELETE' && c.path === '/admin/settings/reconcile.max_fraction');
+  expect(fdel).toHaveLength(1);
+  expect(fdel[0]!.query.get('confirm')).toBe('true');
+
   expect(mock.calls.filter((c) => 'x-admin-reason' in c.headers)).toEqual([]);
+  // Every admin call went to the gateway's /opportunities/admin/* prefix.
+  expect(mock.stray).toEqual([]);
   await noSideScroll(page);
 });
 

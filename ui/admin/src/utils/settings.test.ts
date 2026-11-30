@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { SettingDef, SettingView } from "@/api/admin-client";
 import {
+  confirmWhenHint,
+  disagreement,
   formatNanos,
+  isSafetyKnob,
   groupSettings,
   isDirty,
   parseGoDuration,
   pendingRestart,
+  reportedValues,
   resetExplanation,
   sameSettingValue,
   serverConfirmMessage,
@@ -154,13 +158,67 @@ describe("pendingRestart", () => {
         }),
       ),
     ).toBe("4"));
+  it("flags a pod still on the old value while its peers run the override", () =>
+    expect(
+      pendingRestart(
+        view({
+          effective: {
+            crawler: { value: "4", values: ["2", "4"], instances: 3, disagree: true, reported_at: "", stale: false },
+          },
+        }),
+      ),
+    ).toBe("4"));
+  it("is null when every pod runs the override", () =>
+    expect(
+      pendingRestart(
+        view({ effective: { crawler: { value: "4", values: ["4"], instances: 3, disagree: false, reported_at: "", stale: false } } }),
+      ),
+    ).toBeNull());
+});
+
+describe("reportedValues", () => {
+  it("uses the distinct values when present", () =>
+    expect(reportedValues({ value: "2", values: ["2", "4"], reported_at: "", stale: false })).toEqual(["2", "4"]));
+  it("falls back to the one value (older server, or an empty list)", () => {
+    expect(reportedValues({ value: "2", reported_at: "", stale: false })).toEqual(["2"]);
+    expect(reportedValues({ value: "2", values: [], reported_at: "", stale: false })).toEqual(["2"]);
+  });
+});
+
+describe("disagreement", () => {
+  it("names the component and the values its pods report", () =>
+    expect(
+      disagreement("crawler", { value: "4", values: ["2", "4"], instances: 2, disagree: true, reported_at: "", stale: false }),
+    ).toBe("crawler pods disagree: 2, 4 — a rollout may be in progress"));
+  it("is null when the pods agree", () =>
+    expect(disagreement("crawler", { value: "4", values: ["4"], instances: 3, disagree: false, reported_at: "", stale: false })).toBeNull());
+  it("is null for a report without the field", () =>
+    expect(disagreement("worker", { value: "4", reported_at: "", stale: false })).toBeNull());
+});
+
+describe("confirmWhenHint", () => {
+  it.each([
+    ["below the default", "0.6", "Asks for confirmation when set below the default (0.6)."],
+    ["above the default", "0.3", "Asks for confirmation when set above the default (0.3)."],
+    ["0 (no limit)", "500", "Asks for confirmation when set to 0 (no limit)."],
+  ])("%s", (when, dflt, want) => expect(confirmWhenHint({ confirm_when: when, default: dflt })).toBe(want));
+  it("is null without a rule", () => expect(confirmWhenHint({ default: "1" })).toBeNull());
+});
+
+describe("isSafetyKnob", () => {
+  it("is a bulk switch or a knob with a confirm rule", () => {
+    expect(isSafetyKnob({ confirm: true })).toBe(true);
+    expect(isSafetyKnob({ confirm: false, confirm_when: "above the default" })).toBe(true);
+    expect(isSafetyKnob({ confirm: false })).toBe(false);
+    expect(isSafetyKnob({ confirm: false, confirm_when: "" })).toBe(false);
+  });
 });
 
 describe("resetExplanation", () => {
   it("names the env var and the default", () => {
     const s: SettingView = { ...def({ env: "CRAWL_X", default: "25" }), override: "40", version: 2 };
     expect(resetExplanation(s)).toBe(
-      "The override (40) is removed. After the reset the value set in the deploy environment variable CRAWL_X applies, or the default 25 when CRAWL_X is not set.",
+      "The override (40) is removed. After the reset the deploy env value of CRAWL_X applies, or the default 25; the api cannot see the env value.",
     );
   });
 });
@@ -169,6 +227,16 @@ describe("serverConfirmMessage", () => {
   it("drops the API instruction", () =>
     expect(serverConfirmMessage("raising the breaker above its default loosens it; resend with confirm=true")).toBe(
       "Raising the breaker above its default loosens it.",
+    ));
+  it("reads the server's breaker message", () =>
+    expect(
+      serverConfirmMessage(
+        "this value loosens Breaker: largest share hidden beyond its default (0.3); resend with confirm=true",
+      ),
+    ).toBe("This value loosens Breaker: largest share hidden beyond its default (0.3)."));
+  it("reads the server's bulk-switch message", () =>
+    expect(serverConfirmMessage("this switch can hide or expose listings in bulk; resend with confirm=true")).toBe(
+      "This switch can hide or expose listings in bulk.",
     ));
   it("falls back when nothing is left", () =>
     expect(serverConfirmMessage("resend with confirm=true")).toBe("The server asks you to confirm this change."));

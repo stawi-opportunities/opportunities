@@ -1,5 +1,5 @@
 import { createAuthRuntime, type AuthRuntime } from "@stawi/auth-runtime";
-import { getConfig } from "@/utils/config";
+import { adminAPIBase, getConfig } from "@/utils/config";
 
 // Module-level singleton — same pattern as ui/app/src/auth/runtime.ts.
 // One auth runtime across the SPA so React components and any
@@ -19,11 +19,10 @@ export function authRuntime(): AuthRuntime {
     clientId: cfg.oidcClientID,
     installationId: cfg.oidcInstallationID,
     idpBaseUrl: cfg.oidcIssuer,
-    // Admin /admin/trace/* is served by the
-    // api service at the bare api.stawi.org root (alongside /jobs/*).
-    // candidatesAPIURL is the bare root by convention; the matching
-    // service's /matching/* prefix is added inline by call sites.
-    apiBaseUrl: cfg.candidatesAPIURL,
+    // Every call this SPA makes is an /admin/* call on the opportunities api,
+    // which the gateway serves at <apiURL>/admin/* (/opportunities/admin/* →
+    // the api's /admin/*). The bare api.stawi.org root does not route there.
+    apiBaseUrl: adminAPIBase(cfg),
     redirectUri: cfg.oidcRedirectURI,
     // The one post-logout URI registered on the client is the site root.
     logoutRedirectUri: `${window.location.origin}/`,
@@ -932,6 +931,19 @@ export type SettingDef = {
   confirm: boolean;
 };
 
+/** One component's report of the value it runs with, across its pods. */
+export type EffectiveReport = {
+  value: string;
+  reported_at: string;
+  stale: boolean;
+  /** Pods of this component that reported recently. */
+  instances?: number;
+  /** Fresh reports from this component's pods carry different values. */
+  disagree?: boolean;
+  /** The distinct values its pods report. */
+  values?: string[];
+};
+
 /** Mirrors crawlsettings.View: the Def plus its admin override, if any. */
 export type SettingView = SettingDef & {
   override: string | null;
@@ -943,11 +955,12 @@ export type SettingView = SettingDef & {
    * what it resolved on its last refresh (override, its env, or the default);
    * for a restart setting it is the value the process loaded at start-up.
    */
-  effective?: Record<string, { value: string; reported_at: string; stale: boolean }>;
+  effective?: Record<string, EffectiveReport>;
   /**
    * When a write needs confirm=true even though the setting is not a bulk
-   * switch, e.g. "below default" for a breaker the server will not let be
-   * loosened silently. The server decides; this is only a hint.
+   * switch: "below the default", "above the default" or "0 (no limit)" for a
+   * breaker the server will not let be loosened silently. The server decides;
+   * this is only a hint.
    */
   confirm_when?: string;
 };
