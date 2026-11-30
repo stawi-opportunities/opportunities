@@ -68,3 +68,16 @@ func TestSanitizeHTML_ATSReportKeepsItsStyles(t *testing.T) {
 	}
 	require.Contains(t, out, "Backend &lt;script&gt;alert(1)&lt;/script&gt; Engineer", "CV text stays text")
 }
+
+// Links and dropped content match service-notification's policy.
+func TestSanitizeHTML_LinksAndDroppedContent(t *testing.T) {
+	out := SanitizeHTML(`<head><title>Secret title</title></head><p><a href="https://stawicv.com/x">ok</a> <a href="/rel">rel</a></p><noscript>ns</noscript><svg><text>s</text></svg>`)
+	require.Contains(t, out, `href="https://stawicv.com/x"`)
+	require.Contains(t, out, "noreferrer")
+	require.Contains(t, out, "noopener")
+	require.NotContains(t, out, "nofollow")
+	require.NotContains(t, out, `href="/rel"`, "relative links are dropped")
+	for _, gone := range []string{"Secret title", ">ns<", ">s<"} {
+		require.NotContains(t, out, gone)
+	}
+}

@@ -15,7 +15,9 @@ const TrustedHTMLSuffix = "_html"
 
 // Inline style values an email may keep (every other property or value is
 // dropped, so url(), expression(), position and the like never survive).
-// Kept identical to service-notification's pkg/templating policy.
+// Kept identical to service-notification's pkg/templating policy (same
+// elements, attributes, link schemes and rel, dropped-content elements and
+// styles); change both together.
 var (
 	styleColor      = regexp.MustCompile(`^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))$`)
 	styleFontWeight = regexp.MustCompile(`^(normal|bold|[1-9]00)$`)
@@ -41,8 +43,10 @@ var trustedHTMLPolicy = func() *bluemonday.Policy {
 	p.AllowAttrs("href").OnElements("a")
 	p.AllowURLSchemes("http", "https", "mailto")
 	p.RequireParseableURLs(true)
-	p.RequireNoFollowOnLinks(true)
-	p.AddTargetBlankToFullyQualifiedLinks(true)
+	p.RequireNoReferrerOnLinks(true)
+	p.AddTargetBlankToFullyQualifiedLinks(true) // also rel=noopener
+	// Dropped with their content (script and style are by default).
+	p.SkipElementsContent("head", "title", "noscript", "template", "iframe", "object", "embed", "svg", "math")
 	p.AllowStyles("color", "background-color").Matching(styleColor).Globally()
 	p.AllowStyles("font-weight").Matching(styleFontWeight).Globally()
 	p.AllowStyles("font-size").Matching(styleFontSize).Globally()
