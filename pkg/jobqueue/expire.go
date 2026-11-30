@@ -201,7 +201,7 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 			out = append(out, res)
 			continue
 		}
-		res, err := s.expireSource(ctx, sourceID, threshold, p, int64(p.MaxTotal)-total)
+		res, err := s.expireSource(ctx, sourceID, threshold, p, int64(p.MaxTotal)-total, false)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -425,7 +425,7 @@ func (s *Store) ReleaseClosedSource(ctx context.Context, sourceID, operator stri
 	sp := p
 	sp.Mode = ReconcileEnforce
 	sp.MaxFraction, sp.MinRows, sp.MaxRows = 1, closedReleaseCeiling, closedReleaseCeiling
-	res, err := s.expireSource(ctx, sourceID, threshold, sp, closedReleaseCeiling)
+	res, err := s.expireSource(ctx, sourceID, threshold, sp, closedReleaseCeiling, false)
 	if err != nil {
 		return res, err
 	}
@@ -473,7 +473,9 @@ func sourceHealthy(status string, needsTuning bool, consecutiveFailures int) boo
 
 // expireSource sweeps one source; remaining is how many more listings the
 // sweep may hide before the global cap.
-func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore time.Time, p ExpiryPolicy, remaining int64) (SourceExpiry, error) {
+//
+// force bypasses the blast-radius breaker (an operator release, ReleaseExpiry).
+func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore time.Time, p ExpiryPolicy, remaining int64, force bool) (SourceExpiry, error) {
 	res := SourceExpiry{SourceID: sourceID, StaleBefore: staleBefore}
 	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var locked bool
@@ -490,8 +492,8 @@ func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore t
 			return err
 		}
 		res.Active, res.WouldExpire = active, wouldHide
-		res.Parked = wouldHide > int64(p.MaxRows) ||
-			(wouldHide >= int64(p.MinRows) && float64(wouldHide) > p.MaxFraction*float64(active))
+		res.Parked = !force && (wouldHide > int64(p.MaxRows) ||
+			(wouldHide >= int64(p.MinRows) && float64(wouldHide) > p.MaxFraction*float64(active)))
 		if wouldHide == 0 || res.Parked || p.Mode != ReconcileEnforce {
 			return nil
 		}
@@ -537,4 +539,50 @@ func measureStaleLineage(tx *gorm.DB, sourceID string, staleBefore time.Time) (a
 		return 0, 0, fmt.Errorf("measure stale lineage: %w", err)
 	}
 	return row.Active, row.WouldHide, nil
+}
+
+// ReleaseCeiling bounds an operator release of one source's expiry: even with
+// the breaker bypassed, a release that would hide more listings than this is
+// deferred (reported, nothing hidden).
+const ReleaseCeiling = 10000
+
+// ErrReleaseClosedSource: the source is closed to the crawler (robots.txt
+// or its terms); its listings are released with ReleaseClosedSource.
+var ErrReleaseClosedSource = errors.New("jobqueue: the source is closed to the crawler; release it as a closed source")
+
+// ErrReleaseNeedsEnforce refuses a release while expiry is not enforcing.
+var ErrReleaseNeedsEnforce = errors.New("jobqueue: expiry release needs expiry mode enforce")
+
+// ReleaseExpiry runs the expiry of one source now with the blast-radius
+// breaker bypassed: the operator reviewed the source's crawls and confirmed
+// its listings are gone. The staleness rules (minimum age, missed runs,
+// maximum age) still decide which listings qualify, and ReleaseCeiling caps
+// the release.
+func (s *Store) ReleaseExpiry(ctx context.Context, sourceID string, p ExpiryPolicy, now time.Time) (SourceExpiry, error) {
+	if s == nil || s.db == nil {
+		return SourceExpiry{}, errors.New("jobqueue: database is not configured")
+	}
+	p = p.withDefaults()
+	if p.Mode != ReconcileEnforce {
+		return SourceExpiry{}, ErrReleaseNeedsEnforce
+	}
+	threshold, closed, err := s.expiryThreshold(ctx, sourceID, p, now.UTC())
+	if err != nil {
+		return SourceExpiry{}, err
+	}
+	if closed {
+		// A source closed to the crawler is parked by its own rule and
+		// released through ReleaseClosedSource.
+		return SourceExpiry{}, ErrReleaseClosedSource
+	}
+	if threshold.IsZero() {
+		return SourceExpiry{SourceID: sourceID}, nil
+	}
+	res, err := s.expireSource(ctx, sourceID, threshold, p, ReleaseCeiling, true)
+	if err == nil {
+		util.Log(ctx).WithField("source_id", sourceID).WithField("expired", res.Expired).
+			WithField("would_expire", res.WouldExpire).WithField("deferred", res.Deferred).
+			Warn("catalog expiry: operator released the breaker for one source")
+	}
+	return res, err
 }

@@ -135,6 +135,9 @@ type CrawlRequestDeps struct {
 	// self-re-enqueues. Zero falls back to 50 pages / 120s.
 	SliceMaxPages   int
 	SliceMaxSeconds int
+	// SliceMaxPagesFn, when set, is read per slice instead of SliceMaxPages
+	// (runtime settings: crawl.slice_max_pages).
+	SliceMaxPagesFn IntFn
 
 	// RunLeaseTTLSec is the per-source run lease, renewed every page. Zero
 	// falls back to 5 minutes.
@@ -547,7 +550,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		// the run's attempt count in the store (Progress).
 		progressed bool
 	)
-	sliceMaxPages := h.deps.SliceMaxPages
+	sliceMaxPages := h.deps.SliceMaxPagesFn.resolve(h.deps.SliceMaxPages)
 	if sliceMaxPages <= 0 {
 		sliceMaxPages = 50
 	}

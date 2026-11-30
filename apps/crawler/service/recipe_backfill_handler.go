@@ -28,6 +28,9 @@ type RecipeBackfillDeps struct {
 	Targets map[domain.SourceType]bool
 	Emit    func(ctx context.Context, sourceID string) error
 	Limit   int
+	// LimitFn, when set, is read on every call instead of Limit (runtime
+	// settings: recipe.backfill_limit).
+	LimitFn IntFn
 }
 
 // RecipeBackfillHandler is POSTed by the trustage cron
@@ -77,7 +80,7 @@ func RecipeBackfillHandler(deps RecipeBackfillDeps) http.HandlerFunc {
 			eligible = append(eligible, *s)
 		}
 
-		queued, err := BackfillRecipes(ctx, eligible, deps.Targets, deps.Limit, deps.Emit)
+		queued, err := BackfillRecipes(ctx, eligible, deps.Targets, deps.LimitFn.resolve(deps.Limit), deps.Emit)
 		if err != nil {
 			util.Log(ctx).WithError(err).WithField("queued", queued).Error("recipe-backfill: emit failed")
 			http.Error(w, err.Error(), http.StatusInternalServerError)

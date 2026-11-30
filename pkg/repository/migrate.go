@@ -9,6 +9,8 @@ import (
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
@@ -49,6 +51,9 @@ func Models() []any {
 		&jobqueue.CatalogCommandRecord{},
 		&jobqueue.ClosedSourceParkRecord{},
 		&jobqueue.UnobservedListingRecord{},
+		// Admin runtime settings and the audit log of every admin change.
+		&crawlsettings.Setting{},
+		&adminaudit.Entry{},
 	}
 	return append(models, frontier.Schema()...)
 }

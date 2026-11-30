@@ -36,6 +36,11 @@ type Store struct {
 	// lineageNoSourceURL: the product database has no
 	// opportunity_sources.source_url yet (DetectLineageColumns).
 	lineageNoSourceURL bool
+	// unpeeledFn and reconcileFn, when set, are read on every use instead of
+	// the fixed values above (runtime settings: an admin change applies
+	// without a restart).
+	unpeeledFn  func() UnpeeledMode
+	reconcileFn func() ReconcilePolicy
 }
 
 // lineageUpsertSQL upserts one opportunity_sources row; %[1]s and %[2]s
@@ -97,11 +102,27 @@ func (s *Store) WithUnpeeledMode(m UnpeeledMode) *Store {
 	return s
 }
 
+// WithUnpeeledModeFunc makes the store read the unpeeled mode from fn on
+// every ingest (runtime settings). It takes precedence over WithUnpeeledMode.
+func (s *Store) WithUnpeeledModeFunc(fn func() UnpeeledMode) *Store {
+	if s != nil {
+		s.unpeeledFn = fn
+	}
+	return s
+}
+
 func (s *Store) unpeeledMode() UnpeeledMode {
-	if s == nil || s.unpeeled == "" {
+	if s == nil {
 		return UnpeeledHold
 	}
-	return s.unpeeled
+	m := s.unpeeled
+	if s.unpeeledFn != nil {
+		m = s.unpeeledFn()
+	}
+	if m == "" {
+		return UnpeeledHold
+	}
+	return m
 }
 
 func New(db DBFunc) *Store { return &Store{db: db} }

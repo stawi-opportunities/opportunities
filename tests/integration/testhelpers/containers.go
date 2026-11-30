@@ -29,9 +29,11 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
@@ -262,6 +264,8 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 		&domain.CandidateProfile{},
 		&domain.CandidateApplication{},
 		&domain.OpportunityFlag{},
+		&crawlsettings.Setting{},
+		&adminaudit.Entry{},
 	}
 	models = append(models, frontier.Schema()...)
 	models = append(models, matching.Schema()...)

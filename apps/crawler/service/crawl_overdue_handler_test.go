@@ -74,7 +74,7 @@ func TestCrawlOverdueDispatchesAndLeases(t *testing.T) {
 		return want, 0
 	})
 
-	h := CrawlOverdueHandler(svc, fakes, fakes, admit, 25)
+	h := CrawlOverdueHandler(svc, fakes, fakes, admit, StaticInt(25))
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodPost, "/admin/sources/crawl-overdue", nil))
 
@@ -139,7 +139,7 @@ func TestCrawlOverdueStopsBatchWhenGateCloses(t *testing.T) {
 		return want, 0
 	})
 
-	h := CrawlOverdueHandler(svc, fakes, fakes, admit, 25)
+	h := CrawlOverdueHandler(svc, fakes, fakes, admit, StaticInt(25))
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodPost, "/admin/sources/crawl-overdue", nil))
 

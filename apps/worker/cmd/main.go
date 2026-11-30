@@ -19,6 +19,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/datastore"
@@ -30,6 +31,7 @@ import (
 	workercfg "github.com/stawi-opportunities/opportunities/apps/worker/config"
 	workersvc "github.com/stawi-opportunities/opportunities/apps/worker/service"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
@@ -69,8 +71,9 @@ func main() {
 	} else {
 		util.Log(ctx).Warn("worker: PRODUCT_DATABASE_URL unset — single-DB mode (dev only)")
 	}
-	unpeeledMode, err := jobqueue.ParseUnpeeledMode(cfg.HowToApplyUnpeeledMode)
-	if err != nil {
+	// Env values must still parse: a typo fails the boot instead of silently
+	// running on the default.
+	if _, err := jobqueue.ParseUnpeeledMode(cfg.HowToApplyUnpeeledMode); err != nil {
 		util.Log(ctx).WithError(err).Fatal("worker: invalid HOW_TO_APPLY_UNPEELED_MODE")
 	}
 	// Transitional: a worker that starts before the matching setup Job has
@@ -79,18 +82,25 @@ func main() {
 		util.Log(ctx).WithError(derr).
 			Warn("worker: opportunity_sources.source_url missing; listings' page URLs are not recorded until the next restart")
 	}
-	store = store.WithIngestLease(cfg.PostgresLease).WithUnpeeledMode(unpeeledMode)
-	util.Log(ctx).WithField("how_to_apply_unpeeled_mode", string(unpeeledMode)).Info("worker: unpeeled listing policy")
-	reconcileMode, rerr := jobqueue.ParseReconcileMode(cfg.ReconcileMode)
-	if rerr != nil {
-		util.Log(ctx).WithError(rerr).Fatal("worker: invalid RECONCILE_MODE")
+	if _, err := jobqueue.ParseReconcileMode(cfg.ReconcileMode); err != nil {
+		util.Log(ctx).WithError(err).Fatal("worker: invalid RECONCILE_MODE")
 	}
-	store = store.WithReconcilePolicy(jobqueue.ReconcilePolicy{
-		Mode: reconcileMode, Grace: cfg.ReconcileGrace,
-		MaxFraction: cfg.ReconcileMaxFraction, MaxRows: cfg.ReconcileMaxRows,
-		MinRows: cfg.ReconcileMinRows, MissedPasses: cfg.ReconcileMissedPasses,
-	})
-	util.Log(ctx).WithField("reconcile_mode", string(reconcileMode)).Info("worker: source reconciliation policy")
+	if _, err := jobqueue.ParseReconcileMode(cfg.RetentionExpireMode); err != nil {
+		util.Log(ctx).WithError(err).Fatal("worker: invalid RETENTION_EXPIRE_MODE")
+	}
+	// Runtime crawl settings (admin UI): overrides in crawl_settings win over
+	// env. The peel, reconcile and expiry policies are read on every use, so
+	// an admin change applies within the provider's refresh interval.
+	settings := crawlsettings.NewProvider(crawlsettings.NewRepository(pool.DB))
+	loadSettings(ctx, settings)
+	applyRestartSettings(&cfg, settings)
+	store = store.WithIngestLease(cfg.PostgresLease).
+		WithUnpeeledModeFunc(unpeeledModeFunc(settings)).
+		WithReconcilePolicyFunc(reconcilePolicyFunc(settings))
+	util.Log(ctx).WithField("how_to_apply_unpeeled_mode", settings.String(crawlsettings.KeyHowToApplyUnpeeledMode)).
+		WithField("reconcile_mode", settings.String(crawlsettings.KeyReconcileMode)).
+		WithField("retention_expire_mode", settings.String(crawlsettings.KeyExpiryMode)).
+		Info("worker: catalog policies (live from crawl settings)")
 	processor := workersvc.NewPostgresProcessor(store, "",
 		cfg.PostgresBatchSize, cfg.PostgresConcurrency, cfg.PostgresPollInterval,
 		cfg.PostgresLease, cfg.PostgresMaxAttempts,
@@ -133,8 +143,10 @@ func main() {
 	if ex != nil && cfg.ReembedEnabled {
 		reembed = workersvc.NewReembedder(store, ex, cfg.ReembedBatch, cfg.ReembedInterval)
 	}
-	expiry := catalogExpiry(ctx, cfg, store)
-	loops := workersvc.BackgroundLoops(processor, commands, expiry, reembed)
+	expiry := workersvc.NewCatalogExpiry(store, expiryPolicyFunc(settings)(), settings.Duration(crawlsettings.KeyExpiryInterval)).
+		WithRuntime(expiryPolicyFunc(settings), func() time.Duration { return settings.Duration(crawlsettings.KeyExpiryInterval) })
+	loops := append(workersvc.BackgroundLoops(processor, commands, expiry, reembed),
+		background.Loop{Name: "crawl-settings", Run: settings.Run})
 	initOpts := []frame.Option{background.Option(loops...)}
 
 	// Optional durable embed + fan-out via Pub/Sub. Never register a GCP
@@ -218,27 +230,6 @@ func gcpCredentialsOK() bool {
 	}
 	// Explicit opt-in for environments that inject ADC another way.
 	return os.Getenv("GOOGLE_CLOUD_ALLOW_DEFAULT_ADC") == "true"
-}
-
-// catalogExpiry builds the retention expiry sweep from the RETENTION_EXPIRE_*
-// settings, or returns nil when RETENTION_EXPIRE_MODE is off.
-func catalogExpiry(ctx context.Context, cfg workercfg.Config, store *jobqueue.Store) *workersvc.CatalogExpiry {
-	mode, err := jobqueue.ParseReconcileMode(cfg.RetentionExpireMode)
-	if err != nil {
-		util.Log(ctx).WithError(err).Fatal("worker: invalid RETENTION_EXPIRE_MODE")
-	}
-	util.Log(ctx).WithField("retention_expire_mode", string(mode)).
-		WithField("min_age", cfg.RetentionExpireMinAge.String()).WithField("max_age", cfg.RetentionExpireMaxAge.String()).
-		Info("worker: catalog retention expiry policy")
-	if mode == jobqueue.ReconcileOff {
-		return nil
-	}
-	return workersvc.NewCatalogExpiry(store, jobqueue.ExpiryPolicy{
-		Mode: mode, MinAge: cfg.RetentionExpireMinAge, MissedRuns: cfg.RetentionExpireMissedRuns,
-		MaxAge: cfg.RetentionExpireMaxAge, ClosedGrace: cfg.RetentionExpireClosedGrace,
-		MaxFraction: cfg.RetentionExpireMaxFraction,
-		MaxRows:     cfg.RetentionExpireMaxRows, MinRows: cfg.RetentionExpireMinRows, MaxTotal: cfg.RetentionExpireMaxTotal,
-	}, cfg.RetentionExpireInterval)
 }
 
 // productPoolName is the Frame datastore pool for PRODUCT_DATABASE_URL.

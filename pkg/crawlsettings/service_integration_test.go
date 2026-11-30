@@ -1,0 +1,108 @@
+//go:build integration
+
+package crawlsettings_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
+	cs "github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
+	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
+)
+
+func setup(t *testing.T) (context.Context, func(context.Context, bool) *gorm.DB) {
+	t.Helper()
+	ctx := context.Background()
+	sqlDB := testhelpers.PostgresContainer(t, ctx)
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{})
+	require.NoError(t, err)
+	return ctx, func(context.Context, bool) *gorm.DB { return g }
+}
+
+func TestServiceSetAuditsAndHotReloads(t *testing.T) {
+	ctx, db := setup(t)
+	svc := cs.NewService(cs.NewRepository(db))
+	audit := adminaudit.NewRepository(db)
+	p := cs.NewProvider(cs.NewRepository(db), cs.WithLookupEnv(func(string) (string, bool) { return "", false }))
+	require.NoError(t, p.Refresh(ctx))
+	require.Equal(t, 25, p.Int(cs.KeyHowToApplyBackfillLimit))
+
+	// Validation: out of range, wrong type, unknown key.
+	_, err := svc.Set(ctx, cs.SetRequest{Key: cs.KeyHowToApplyBackfillLimit, Value: "500", ActorID: "op1"})
+	require.ErrorIs(t, err, cs.ErrInvalidValue)
+	_, err = svc.Set(ctx, cs.SetRequest{Key: cs.KeyHowToApplyBackfillLimit, Value: "lots", ActorID: "op1"})
+	require.ErrorIs(t, err, cs.ErrInvalidValue)
+	_, err = svc.Set(ctx, cs.SetRequest{Key: "crawl.respect_robots", Value: "false", ActorID: "op1"})
+	require.ErrorIs(t, err, cs.ErrUnknownKey, "robots handling is not a setting")
+	// No actor: nothing is written (the audit row is mandatory).
+	_, err = svc.Set(ctx, cs.SetRequest{Key: cs.KeyHowToApplyBackfillLimit, Value: "50"})
+	require.ErrorIs(t, err, adminaudit.ErrNoActor)
+
+	row, err := svc.Set(ctx, cs.SetRequest{Key: cs.KeyHowToApplyBackfillLimit, Value: "50", ExpectedVersion: 0, ActorID: "op1", Reason: "drain"})
+	require.NoError(t, err)
+	require.Equal(t, 1, row.Version)
+
+	// A stale write is refused and changes nothing.
+	_, err = svc.Set(ctx, cs.SetRequest{Key: cs.KeyHowToApplyBackfillLimit, Value: "60", ExpectedVersion: 0, ActorID: "op2"})
+	require.ErrorIs(t, err, cs.ErrVersionConflict)
+	row, err = svc.Set(ctx, cs.SetRequest{Key: cs.KeyHowToApplyBackfillLimit, Value: "60", ExpectedVersion: 1, ActorID: "op2"})
+	require.NoError(t, err)
+	require.Equal(t, 2, row.Version)
+
+	// Hot reload: the consumer sees the new value after a refresh.
+	require.NoError(t, p.Refresh(ctx))
+	require.Equal(t, 60, p.Int(cs.KeyHowToApplyBackfillLimit))
+
+	// Audit trail: who, what, old -> new.
+	entries, err := audit.List(ctx, adminaudit.Filter{ResourceType: "setting", ResourceID: cs.KeyHowToApplyBackfillLimit})
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	latest := entries[0]
+	require.Equal(t, "op2", latest.ActorID)
+	require.Equal(t, "setting.update", latest.Action)
+	var before, after struct {
+		Value   string `json:"value"`
+		Version int    `json:"version"`
+	}
+	require.NoError(t, json.Unmarshal(latest.Before, &before))
+	require.NoError(t, json.Unmarshal(latest.After, &after))
+	require.Equal(t, "50", before.Value)
+	require.Equal(t, "60", after.Value)
+	require.Equal(t, 2, after.Version)
+	require.Nil(t, entries[1].Before, "the first override had no previous value")
+	require.Equal(t, "drain", entries[1].Reason)
+
+	// Reset removes the override and is audited.
+	require.NoError(t, svc.Reset(ctx, cs.ResetRequest{Key: cs.KeyHowToApplyBackfillLimit, ExpectedVersion: 2, ActorID: "op1"}))
+	require.NoError(t, p.Refresh(ctx))
+	require.Equal(t, 25, p.Int(cs.KeyHowToApplyBackfillLimit))
+	entries, err = audit.List(ctx, adminaudit.Filter{Action: "setting.reset"})
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Nil(t, entries[0].After)
+}
+
+func TestServiceConfirmSwitches(t *testing.T) {
+	ctx, db := setup(t)
+	svc := cs.NewService(cs.NewRepository(db))
+	_, err := svc.Set(ctx, cs.SetRequest{Key: cs.KeyReconcileMode, Value: "dry_run", ActorID: "op1"})
+	require.ErrorIs(t, err, cs.ErrConfirmRequired)
+	views, err := svc.List(ctx)
+	require.NoError(t, err)
+	for _, v := range views {
+		if v.Key == cs.KeyReconcileMode {
+			require.Nil(t, v.Override, "an unconfirmed switch writes nothing")
+		}
+	}
+	_, err = svc.Set(ctx, cs.SetRequest{Key: cs.KeyReconcileMode, Value: "dry_run", ActorID: "op1", Confirmed: true})
+	require.NoError(t, err)
+	err = svc.Reset(ctx, cs.ResetRequest{Key: cs.KeyReconcileMode, ExpectedVersion: 1, ActorID: "op1"})
+	require.True(t, errors.Is(err, cs.ErrConfirmRequired))
+}

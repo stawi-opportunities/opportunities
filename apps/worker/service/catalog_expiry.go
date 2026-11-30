@@ -28,6 +28,10 @@ type CatalogExpiry struct {
 	store    expiryStore
 	policy   jobqueue.ExpiryPolicy
 	interval time.Duration
+	// policyFn and intervalFn, when set, are read before every sweep
+	// (runtime settings) instead of policy and interval.
+	policyFn   func() jobqueue.ExpiryPolicy
+	intervalFn func() time.Duration
 	// firstDelay and now are seams for tests.
 	firstDelay func(time.Duration) time.Duration
 	now        func() time.Time
@@ -51,11 +55,35 @@ func NewCatalogExpiry(store expiryStore, policy jobqueue.ExpiryPolicy, interval 
 	}
 }
 
+// WithRuntime makes the sweep read its policy and interval before every
+// sweep, so an admin change applies without a restart. A policy whose mode is
+// off skips the sweep (the loop keeps running, so it can be turned back on).
+func (c *CatalogExpiry) WithRuntime(policy func() jobqueue.ExpiryPolicy, interval func() time.Duration) *CatalogExpiry {
+	c.policyFn, c.intervalFn = policy, interval
+	return c
+}
+
+func (c *CatalogExpiry) currentPolicy() jobqueue.ExpiryPolicy {
+	if c.policyFn != nil {
+		return c.policyFn()
+	}
+	return c.policy
+}
+
+func (c *CatalogExpiry) currentInterval() time.Duration {
+	if c.intervalFn != nil {
+		if d := c.intervalFn(); d > 0 {
+			return d
+		}
+	}
+	return c.interval
+}
+
 // Run sweeps after a random first delay, then every interval, until ctx is
 // cancelled. Errors are logged, never returned (a returned error would stop
 // the whole worker).
 func (c *CatalogExpiry) Run(ctx context.Context) error {
-	timer := time.NewTimer(c.firstDelay(c.interval))
+	timer := time.NewTimer(c.firstDelay(c.currentInterval()))
 	defer timer.Stop()
 	for {
 		select {
@@ -66,14 +94,18 @@ func (c *CatalogExpiry) Run(ctx context.Context) error {
 		c.Sweep(ctx)
 		// Re-arm after the sweep: a slow sweep must not queue the next one
 		// right behind it.
-		timer.Reset(c.interval)
+		timer.Reset(c.currentInterval())
 	}
 }
 
 // Sweep runs one expiry pass and logs what it did.
 func (c *CatalogExpiry) Sweep(ctx context.Context) {
+	policy := c.currentPolicy()
+	if policy.Mode == jobqueue.ReconcileOff {
+		return
+	}
 	started := c.now()
-	results, err := c.store.ExpireStale(ctx, c.policy, started)
+	results, err := c.store.ExpireStale(ctx, policy, started)
 	var expired, would, parked int64
 	for _, r := range results {
 		expired += r.Expired
@@ -83,7 +115,7 @@ func (c *CatalogExpiry) Sweep(ctx context.Context) {
 		}
 	}
 	telemetry.RecordRetentionExpired(expired)
-	log := util.Log(ctx).WithField("mode", string(c.policy.Mode)).WithField("sources", len(results)).
+	log := util.Log(ctx).WithField("mode", string(policy.Mode)).WithField("sources", len(results)).
 		WithField("expired", expired).WithField("would_expire", would).WithField("parked_sources", parked).
 		WithField("duration", time.Since(started).String())
 	if err != nil {

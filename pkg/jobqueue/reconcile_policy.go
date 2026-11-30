@@ -68,12 +68,30 @@ func (s *Store) WithReconcilePolicy(p ReconcilePolicy) *Store {
 	return s
 }
 
+// WithReconcilePolicyFunc makes the store read the reconcile policy from fn
+// for every command (runtime settings). It takes precedence over
+// WithReconcilePolicy; unset fields take the defaults as there.
+func (s *Store) WithReconcilePolicyFunc(fn func() ReconcilePolicy) *Store {
+	if s != nil {
+		s.reconcileFn = fn
+	}
+	return s
+}
+
 func (s *Store) reconcilePolicy() ReconcilePolicy {
 	d := DefaultReconcilePolicy()
-	if s == nil || s.reconcile == nil {
+	if s == nil {
 		return d
 	}
-	p := *s.reconcile
+	var p ReconcilePolicy
+	switch {
+	case s.reconcileFn != nil:
+		p = s.reconcileFn()
+	case s.reconcile != nil:
+		p = *s.reconcile
+	default:
+		return d
+	}
 	if p.Mode == "" {
 		p.Mode = d.Mode
 	}

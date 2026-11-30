@@ -24,6 +24,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
@@ -88,6 +89,9 @@ func main() {
 		}
 		log.WithField("kinds", reg.Known()).Info("opportunity registry: loaded from disk")
 	}
+
+	// Runtime crawl settings (admin UI) overlay env before anything is sized.
+	applySettings(ctx, &cfg, crawlsettings.NewProvider(crawlsettings.NewRepository(dbFn)))
 
 	// Repositories.
 	sourceRepo := repository.NewSourceRepository(dbFn)

@@ -223,6 +223,7 @@ func (a *recipesAdmin) handlePut(w http.ResponseWriter, r *http.Request) {
 	if model == "" {
 		model = "operator"
 	}
+	prev, _ := a.recipes.Active(r.Context(), src.ID)
 	if err := a.recipes.Activate(r.Context(), src.ID, &rec, 1.0, model, map[string]any{
 		"source": "admin_put", "at": time.Now().UTC(),
 	}); err != nil {
@@ -233,7 +234,7 @@ func (a *recipesAdmin) handlePut(w http.ResponseWriter, r *http.Request) {
 	_ = a.sources.Update(r.Context(), src.ID, map[string]any{
 		"needs_tuning": false, "needs_tuning_at": nil,
 	})
-	logAction(r, "recipe_activate", src.ID)
+	recordAudit(r, adminAudit, "recipe.activate", "recipe", src.ID, prev, &rec)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "activated": true, "source_id": src.ID, "recipe": rec,
 	})
@@ -409,7 +410,7 @@ func (a *recipesAdmin) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "emit_failed", err.Error())
 		return
 	}
-	logAction(r, "recipe_generate", src.ID)
+	recordAudit(r, adminAudit, "recipe.generate", "recipe", src.ID, nil, map[string]any{"reason": reason, "sample_urls": req.SampleURLs})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok": true, "queued": true, "source_id": src.ID,
 		"message": "recipe.generate.v1 emitted; crawler will synthesize and activate if pass rate clears threshold",
@@ -440,12 +441,13 @@ func (a *recipesAdmin) handleRollback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing_version", "version required")
 		return
 	}
+	prev, _ := a.recipes.Active(r.Context(), src.ID)
 	if err := a.recipes.Rollback(r.Context(), src.ID, req.Version); err != nil {
 		writeError(w, http.StatusBadRequest, "rollback_failed", err.Error())
 		return
 	}
-	logAction(r, "recipe_rollback", src.ID)
 	rec, _ := a.recipes.Active(r.Context(), src.ID)
+	recordAudit(r, adminAudit, "recipe.rollback", "recipe", src.ID, prev, map[string]any{"version": req.Version, "recipe": rec})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "source_id": src.ID, "version": req.Version, "recipe": rec,
 	})

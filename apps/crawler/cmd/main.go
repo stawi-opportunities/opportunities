@@ -26,6 +26,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
@@ -208,6 +209,13 @@ func main() {
 		log.Info("crawler: setup complete")
 		return
 	}
+
+	// Runtime crawl settings (admin UI): overrides in crawl_settings win over
+	// env. Start-up-only knobs are overlaid on cfg now; live knobs are read
+	// through the provider on every use and refreshed every 30s.
+	settings := crawlsettings.NewProvider(crawlsettings.NewRepository(dbFn))
+	loadSettings(ctx, settings)
+	applyRestartSettings(&cfg, settings)
 
 	// Repositories.
 	sourceRepo := repository.NewSourceRepository(dbFn)
@@ -396,6 +404,7 @@ func main() {
 		RunRepo:             crawlRunRepo,
 		Admitter:            crawlAdmitter,
 		SliceMaxPages:       cfg.CrawlSliceMaxPages,
+		SliceMaxPagesFn:     liveInt(settings, crawlsettings.KeyCrawlSliceMaxPages),
 		SliceMaxSeconds:     cfg.CrawlSliceMaxSeconds,
 		RunLeaseTTLSec:      runLeaseTTLSec,
 		RunStuckMaxAttempts: cfg.CrawlRunStuckMaxAttempts,
@@ -742,7 +751,7 @@ func main() {
 	// a never-activated workflow, or Trustage downtime. Static-synced cron;
 	// see definitions/trustage/source-crawl-overdue.json.
 	adminMux.HandleFunc("POST /admin/sources/crawl-overdue",
-		service.CrawlOverdueHandler(svc, sourceRepo, sourceRepo, crawlAdmitter, cfg.CrawlOverdueBatch))
+		service.CrawlOverdueHandler(svc, sourceRepo, sourceRepo, crawlAdmitter, liveInt(settings, crawlsettings.KeyCrawlOverdueBatch)))
 
 	// Crawl-pipeline liveness watchdog: ERROR-logs (and reports) when sources
 	// are due but nothing has crawled in hours. Static-synced cron; see
@@ -779,6 +788,7 @@ func main() {
 			Enabled: cfg.RecipeEnabled,
 			Targets: service.RecipeBackfillTargets,
 			Limit:   cfg.RecipeBackfillLimit,
+			LimitFn: liveInt(settings, crawlsettings.KeyRecipeBackfillLimit),
 			Emit: func(emitCtx context.Context, sourceID string) error {
 				evtMgr := svc.EventsManager()
 				if evtMgr == nil {
@@ -802,11 +812,14 @@ func main() {
 		log.WithError(howToApplyErr).Warn("how-to-apply backfill disabled")
 	}
 	howToApplyDeps := service.HowToApplyBackfillDeps{
-		DB:          howToApplySQL,
-		Unavailable: howToApplyUnavailable,
-		Peeler:      howToApplyPeeler,
-		Limit:       cfg.HowToApplyBackfillLimit,
-		Concurrency: cfg.HowToApplyBackfillConcurrency,
+		DB:            howToApplySQL,
+		Unavailable:   howToApplyUnavailable,
+		Peeler:        howToApplyPeeler,
+		Limit:         cfg.HowToApplyBackfillLimit,
+		Concurrency:   cfg.HowToApplyBackfillConcurrency,
+		LimitFn:       liveInt(settings, crawlsettings.KeyHowToApplyBackfillLimit),
+		ConcurrencyFn: liveInt(settings, crawlsettings.KeyHowToApplyBackfillConcurrency),
+		IntervalFn:    func() time.Duration { return settings.Duration(crawlsettings.KeyHowToApplyBackfillInterval) },
 	}
 	adminMux.HandleFunc("POST /admin/how-to-apply/backfill", service.HowToApplyBackfillHandler(howToApplyDeps))
 	adminMux.HandleFunc("GET /admin/how-to-apply/backlog", service.HowToApplyBacklogHandler(howToApplySQL, howToApplyUnavailable))
@@ -837,7 +850,7 @@ func main() {
 	// sweep when Trustage schedules are down, crawl retention), registered
 	// as one Frame background consumer: Frame keeps only the last
 	// WithBackgroundConsumer, so each loop must not be registered alone.
-	overdueBatch := cfg.CrawlOverdueBatch
+	overdueBatch := liveInt(settings, crawlsettings.KeyCrawlOverdueBatch)
 	overdueInterval := cfg.InternalOverdueInterval
 	retentionInterval := cfg.RetentionInterval
 	loops := service.BackgroundLoops(
@@ -851,18 +864,21 @@ func main() {
 	// The in-process how-to-apply backfill drains the backlog between the
 	// Trustage ticks (HOW_TO_APPLY_BACKFILL_INTERVAL; needs inference and the
 	// product database).
-	howToApplyInterval := cfg.HowToApplyBackfillInterval
-	if howToApplyInterval > 0 && howToApplyDeps.DB != nil && howToApplyDeps.Peeler != nil {
+	// The loop is registered whenever it can run: its interval is a live
+	// setting, and 0 pauses it without a restart.
+	howToApplyInterval := settings.Duration(crawlsettings.KeyHowToApplyBackfillInterval)
+	if howToApplyDeps.DB != nil && howToApplyDeps.Peeler != nil {
 		loops = append(loops, background.Loop{Name: "how-to-apply-backfill", Run: func(bgCtx context.Context) error {
 			return service.RunHowToApplyBackfillLoop(bgCtx, howToApplyDeps, howToApplyInterval)
 		}})
 	}
+	loops = append(loops, background.Loop{Name: "crawl-settings", Run: settings.Run})
 	log.WithField("background_loops", background.Names(loops...)).
 		WithField("internal_overdue_interval", overdueInterval.String()).
 		WithField("retention_interval", retentionInterval.String()).
 		WithField("how_to_apply_backfill_interval", howToApplyInterval.String()).
-		WithField("how_to_apply_backfill_limit", cfg.HowToApplyBackfillLimit).
-		WithField("how_to_apply_backfill_concurrency", cfg.HowToApplyBackfillConcurrency).
+		WithField("how_to_apply_backfill_limit", howToApplyDeps.LimitFn()).
+		WithField("how_to_apply_backfill_concurrency", howToApplyDeps.ConcurrencyFn()).
 		Info("crawler: background loops")
 	initOpts := []frame.Option{frame.WithHTTPHandler(adminHandler), background.Option(loops...)}
 

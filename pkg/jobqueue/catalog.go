@@ -583,3 +583,54 @@ func (s *Store) Discard(ctx context.Context, item Item, reason string) error {
 			fmt.Sprintf(`{"reason":%q}`, reason))
 	})
 }
+
+// CatalogCommandView is a catalog command as the admin UI lists it.
+type CatalogCommandView struct {
+	ID          string     `json:"id"`
+	Kind        string     `json:"kind"`
+	SourceID    string     `json:"source_id"`
+	Status      string     `json:"status"`
+	Outcome     string     `json:"outcome"`
+	Reason      string     `json:"reason"`
+	RunID       string     `json:"run_id"`
+	JobsEmitted int        `json:"jobs_emitted"`
+	Force       bool       `json:"force"`
+	Attempt     int        `json:"attempt"`
+	LastError   *string    `json:"last_error"`
+	CutoffAt    *time.Time `json:"cutoff_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ProcessedAt *time.Time `json:"processed_at"`
+}
+
+// ListCatalogCommands lists catalog commands newest first, optionally
+// filtered by status and kind (limit 1..200).
+func (s *Store) ListCatalogCommands(ctx context.Context, status, kind string, limit int) ([]CatalogCommandView, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	q := s.db(ctx, true).WithContext(ctx).Model(&CatalogCommandRecord{})
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	if kind != "" {
+		q = q.Where("kind = ?", kind)
+	}
+	var out []CatalogCommandView
+	if err := q.Order("created_at DESC").Limit(limit).Find(&out).Error; err != nil {
+		return nil, fmt.Errorf("list catalog commands: %w", err)
+	}
+	return out, nil
+}
+
+// CatalogCommandByID loads one command (nil when absent).
+func (s *Store) CatalogCommandByID(ctx context.Context, id string) (*CatalogCommandView, error) {
+	var out []CatalogCommandView
+	if err := s.db(ctx, true).WithContext(ctx).Model(&CatalogCommandRecord{}).
+		Where("id = ?", id).Limit(1).Find(&out).Error; err != nil {
+		return nil, fmt.Errorf("load catalog command %s: %w", id, err)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return &out[0], nil
+}
