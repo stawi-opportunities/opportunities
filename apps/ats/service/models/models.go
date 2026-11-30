@@ -223,6 +223,8 @@ const (
 	OutboxKindApplicationUpdated = "application.updated"
 	// OutboxKindWorkspaceInvite is a workspace invitation email.
 	OutboxKindWorkspaceInvite = "workspace.invite"
+	// OutboxKindInterviewProposed asks a candidate to pick an interview time.
+	OutboxKindInterviewProposed = "interview.proposed"
 
 	// Why a job left the public board (EmployerListingV1.Reason).
 	ListingReasonUnpublished = "unpublished"

@@ -225,6 +225,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		Template:            cfg.MessageTemplateInterviewScheduled,
 		ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
 		InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
+		ProposedTemplate:    cfg.MessageTemplateInterviewProposed,
 		Listings:            listings,
 		Interval:            poll,
 	}

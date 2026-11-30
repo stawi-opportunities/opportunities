@@ -376,12 +376,15 @@ func (s *Service) RemoveMember(ctx context.Context, profileID string) error {
 
 type workspaceCtxKey struct{}
 
-type boundWorkspace struct{ id, name, role string }
+type boundWorkspace struct {
+	id, name, role string
+	created        time.Time
+}
 
 // WithWorkspace records the workspace a request is bound to (set by the
 // handlers' workspace interceptor after it verified membership).
 func WithWorkspace(ctx context.Context, ws *models.Workspace, role string) context.Context {
-	return context.WithValue(ctx, workspaceCtxKey{}, boundWorkspace{id: ws.ID, name: ws.Name, role: role})
+	return context.WithValue(ctx, workspaceCtxKey{}, boundWorkspace{id: ws.ID, name: ws.Name, role: role, created: ws.CreatedAt})
 }
 
 // WorkspaceIDFromContext is the bound workspace id ("" when none).
@@ -394,4 +397,11 @@ func WorkspaceIDFromContext(ctx context.Context) string {
 func WorkspaceNameFromContext(ctx context.Context) string {
 	b, _ := ctx.Value(workspaceCtxKey{}).(boundWorkspace)
 	return b.name
+}
+
+// WorkspaceCreatedAtFromContext is when the bound workspace was created
+// (zero when none is bound).
+func WorkspaceCreatedAtFromContext(ctx context.Context) time.Time {
+	b, _ := ctx.Value(workspaceCtxKey{}).(boundWorkspace)
+	return b.created
 }

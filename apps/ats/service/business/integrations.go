@@ -39,6 +39,9 @@ type Notifier interface {
 	EnqueueApplicationUpdate(ctx context.Context, application *models.Application, job *models.Job, status string) error
 	// EnqueueWorkspaceInvite records the invitation email to inv.Email.
 	EnqueueWorkspaceInvite(ctx context.Context, inv *models.WorkspaceInvite, workspaceName, inviteURL string) error
+	// EnqueueInterviewProposed records the "pick a time" email to the
+	// candidate of a newly proposed interview.
+	EnqueueInterviewProposed(ctx context.Context, interview *models.Interview, application *models.Application, job *models.Job) error
 }
 
 // AIAssistant provides recruiter assist.
@@ -265,6 +268,49 @@ func (n NotificationNotifier) EnqueueWorkspaceInvite(ctx context.Context, inv *m
 	}
 	row.TenantID, row.PartitionID = inv.TenantID, inv.PartitionID
 	return n.Outbox.CreateFor(ctx, row)
+}
+
+// EnqueueInterviewProposed records the "pick a time" email (delivered by
+// the outbox drain, under the Stawi CV partition like all candidate mail).
+func (n NotificationNotifier) EnqueueInterviewProposed(ctx context.Context, iv *models.Interview, a *models.Application, job *models.Job) error {
+	if iv == nil || a == nil || a.ProfileID == "" || n.Outbox == nil {
+		return nil
+	}
+	payload := map[string]any{
+		"interview_id": iv.ID, "application_id": a.ID, "profile_id": a.ProfileID,
+		"duration_min": iv.DurationMin, "job_title": "", "employer_name": "", "book_url": "",
+	}
+	if job != nil {
+		payload["job_title"] = job.Title
+		payload["employer_name"] = job.EmployerName
+	}
+	if n.SiteBaseURL != "" {
+		payload["book_url"] = InterviewsURL(n.SiteBaseURL)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("ats: encode interview proposal: %w", err)
+	}
+	row := &models.OutboxMessage{
+		Kind: models.OutboxKindInterviewProposed, PayloadJSON: string(raw), Status: models.OutboxPending,
+		IdempotencyKey: "interview.proposed:" + iv.ID,
+	}
+	row.TenantID, row.PartitionID = iv.TenantID, iv.PartitionID
+	if err := n.Outbox.CreateFor(ctx, row); err != nil && !data.ErrorIsDuplicateKey(err) {
+		return err
+	}
+	return nil
+}
+
+// proposedMessage builds the "pick a time" email from its outbox payload.
+func proposedMessage(template, id string, payload map[string]any) notify.Message {
+	profileID, _ := payload["profile_id"].(string)
+	return notify.Message{
+		ID:        id,
+		Template:  notify.OrDefault(template, notify.DefaultTemplateATSInterviewProposed),
+		ProfileID: profileID,
+		Variables: payload,
+	}
 }
 
 // inviteMessage builds the invitation from its outbox payload.

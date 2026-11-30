@@ -282,6 +282,9 @@ type CandidatesConfig struct {
 	// MessageTemplateATSWorkspaceInvite is created by this setup Job for the
 	// ATS app's workspace invitation.
 	MessageTemplateATSWorkspaceInvite string `env:"MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE" envDefault:"template.opportunities.ats.workspace.invite"`
+	// MessageTemplateATSInterviewProposed is created by this setup Job for
+	// the ATS app's "pick an interview time" email.
+	MessageTemplateATSInterviewProposed string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED" envDefault:"template.opportunities.ats.interview.proposed"`
 	// BillingWebhookSecret is the HMAC-SHA256 key of the payment completion
 	// webhook: X-Payment-Signature = sha256=hex(HMAC(secret,
 	// "<X-Payment-Timestamp>.<raw body>")), timestamp within 5 minutes.

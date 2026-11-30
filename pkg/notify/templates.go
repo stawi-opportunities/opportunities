@@ -21,6 +21,8 @@ type Templates struct {
 	ATSApplicationUpdated string
 	// ATSWorkspaceInvite must match MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE.
 	ATSWorkspaceInvite string
+	// ATSInterviewProposed must match MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED.
+	ATSInterviewProposed string
 }
 
 // Ready returns the matches-ready template (every-match alert).
@@ -72,6 +74,11 @@ func (t Templates) PassEndedTemplate() string {
 // ATSApplicationUpdatedTemplate returns the ATS application-status template.
 func (t Templates) ATSApplicationUpdatedTemplate() string {
 	return OrDefault(t.ATSApplicationUpdated, DefaultTemplateATSApplicationUpdated)
+}
+
+// ATSInterviewProposedTemplate returns the "pick an interview time" template.
+func (t Templates) ATSInterviewProposedTemplate() string {
+	return OrDefault(t.ATSInterviewProposed, DefaultTemplateATSInterviewProposed)
 }
 
 // ATSWorkspaceInviteTemplate returns the Hire workspace invitation template.

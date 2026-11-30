@@ -44,6 +44,10 @@ const (
 	// one-month pass reminder and expiry emails.
 	DefaultTemplatePassEndingSoon = "template.opportunities.pass.ending_soon"
 	DefaultTemplatePassEnded      = "template.opportunities.pass.ended"
+	// DefaultTemplateATSInterviewProposed asks a candidate to pick a time
+	// for an interview an employer proposed
+	// (apps/ats MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED).
+	DefaultTemplateATSInterviewProposed = "template.opportunities.ats.interview.proposed"
 	// DefaultTemplateATSWorkspaceInvite is the Hire workspace invitation
 	// (apps/ats MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE).
 	DefaultTemplateATSWorkspaceInvite = "template.opportunities.ats.workspace.invite"

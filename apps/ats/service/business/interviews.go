@@ -40,7 +40,8 @@ func (s *Service) ProposeInterview(ctx context.Context, in ProposeInterviewInput
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.GetApplication(ctx, in.ApplicationID); err != nil {
+	app, err := s.GetApplication(ctx, in.ApplicationID)
+	if err != nil {
 		return nil, err
 	}
 	if err := validateInterviewText(in); err != nil {
@@ -76,6 +77,11 @@ func (s *Service) ProposeInterview(ctx context.Context, in ProposeInterviewInput
 	}
 	if err := s.Interviews.Create(ctx, iv); err != nil {
 		return nil, fmt.Errorf("ats: create interview: %w", err)
+	}
+	// The candidate is asked to pick a time (the interview is proposed
+	// either way; a failed enqueue is logged, as for the booked email).
+	if err := s.Notify.EnqueueInterviewProposed(ctx, iv, app, s.jobOf(ctx, sc, app.JobID)); err != nil {
+		util.Log(ctx).WithError(err).WithField("interview_id", iv.ID).Error("ats: interview proposal email not recorded")
 	}
 	return iv, nil
 }

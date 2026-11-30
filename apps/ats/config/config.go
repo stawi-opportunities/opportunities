@@ -32,6 +32,8 @@ type Config struct {
 	// MessageTemplateApplicationUpdated is the application-status template
 	// (received, rejected, hired).
 	MessageTemplateApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`
+	// MessageTemplateInterviewProposed asks the candidate to pick a time.
+	MessageTemplateInterviewProposed string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED" envDefault:"template.opportunities.ats.interview.proposed"`
 	// MessageTemplateWorkspaceInvite is the workspace invitation template.
 	MessageTemplateWorkspaceInvite string `env:"MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE" envDefault:"template.opportunities.ats.workspace.invite"`
 

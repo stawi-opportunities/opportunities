@@ -288,8 +288,12 @@ func (s *EmployerJourneySuite) TestEmployerJourney() {
 	require.Eventually(t, func() bool {
 		return len(box.to(seeker, notify.DefaultTemplateATSApplicationUpdated)) == 2 &&
 			len(box.to(seeker, notify.DefaultTemplateATSInterviewScheduled)) == 1 &&
+			len(box.to(seeker, notify.DefaultTemplateATSInterviewProposed)) == 1 &&
 			len(box.to("talent-"+word, notify.DefaultTemplateATSApplicationUpdated)) == 1
 	}, 10*time.Second, 50*time.Millisecond, "received + hired + interview to the applicant, rejected to the talent")
+	proposed := box.to(seeker, notify.DefaultTemplateATSInterviewProposed)[0]
+	require.Equal(t, "https://stawicv.test/ats/interviews/", proposed.vars["book_url"], "the candidate is asked to pick a time")
+	require.Equal(t, "Acme Ltd", proposed.vars["employer_name"])
 	interview := box.to(seeker, notify.DefaultTemplateATSInterviewScheduled)[0]
 	require.Contains(t, interview.vars["ics"], "BEGIN:VCALENDAR")
 	require.Equal(t, "https://stawicv.test/ats/interviews/", interview.vars["book_url"], "the email links to the candidate's booking page")

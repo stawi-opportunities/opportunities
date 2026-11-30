@@ -31,6 +31,8 @@ type OutboxWorker struct {
 	ApplicationTemplate string
 	// InviteTemplate is the workspace invitation template.
 	InviteTemplate string
+	// ProposedTemplate is the "pick an interview time" template.
+	ProposedTemplate string
 	// Listings publishes listing changes; nil leaves them pending.
 	Listings ListingPublisher
 	// Interval between drain cycles.
@@ -149,6 +151,8 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 		out = applicationMessage(w.ApplicationTemplate, msg.ID, payload)
 	case models.OutboxKindWorkspaceInvite:
 		out = inviteMessage(w.InviteTemplate, msg.ID, payload)
+	case models.OutboxKindInterviewProposed:
+		out = proposedMessage(w.ProposedTemplate, msg.ID, payload)
 	default:
 		out = interviewMessage(w.Template, msg.ID, payload)
 	}
