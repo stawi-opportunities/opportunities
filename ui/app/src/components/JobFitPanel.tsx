@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fitJob, type JobFitResult } from '@/api/tools';
 import { useAuth } from '@/providers/AuthProvider';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/hooks/useToast';
+import { MatchFeedbackControls } from '@/components/feedback/MatchFeedbackControls';
+import { useMatchFeedbackStore } from '@/stores/matchFeedbackStore';
 
 /**
  * Job-page fitness checker. Uses stored CV + opportunity_id when available.
@@ -20,6 +22,17 @@ export function JobFitPanel({
   const { push: toast } = useToast();
   const [fit, setFit] = useState<JobFitResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const loadFeedback = useMatchFeedbackStore((s) => s.load);
+  const feedbackAvailable = useMatchFeedbackStore((s) => s.available === true);
+
+  // The seeker's vote on this listing (both copies of the panel share it
+  // through the store; the second finds it already loaded).
+  useEffect(() => {
+    if (!ready || !hasSession || !opportunityId) return;
+    const st = useMatchFeedbackStore.getState();
+    if (st.available === false || opportunityId in st.votes) return;
+    void loadFeedback([opportunityId]);
+  }, [ready, hasSession, opportunityId, loadFeedback]);
 
   if (!ready) return null;
 
@@ -85,6 +98,21 @@ export function JobFitPanel({
           {loading ? 'Checking…' : fit ? 'Re-check fit' : 'Check fit'}
         </Button>
       </div>
+
+      {feedbackAvailable && opportunityId && (
+        <div className="mt-5 border-t border-muted pt-4">
+          <p className="text-sm font-semibold text-main">Is this a good match for you?</p>
+          <p className="mt-0.5 text-xs text-secondary">
+            “Not for me” keeps it out of your shortlist and emails.
+          </p>
+          <MatchFeedbackControls
+            opportunityId={opportunityId}
+            source="listing"
+            title={title}
+            className="mt-3"
+          />
+        </div>
+      )}
 
       {fit && (
         <div className="mt-5 space-y-3">

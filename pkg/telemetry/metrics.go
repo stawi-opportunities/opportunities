@@ -19,6 +19,9 @@ var (
 	PreferenceTriggeredRuns metric.Int64Counter
 	MatchSideEffectsDropped metric.Int64Counter
 	ChatSessionEndsDropped  metric.Int64Counter
+	MatchFeedbackVotes      metric.Int64Counter
+	MatchFeedbackUndos      metric.Int64Counter
+	ShortlistItemsServed    metric.Int64Counter
 )
 
 // Init registers all pipeline metrics with the global OTel meter provider.
@@ -77,6 +80,28 @@ func Init() error {
 
 	ChatSessionEndsDropped, err = meter.Int64Counter("matching.chat.session_ends_dropped",
 		metric.WithDescription("Retired chat-agent sessions not ended because the end queue was full"),
+	)
+	if err != nil {
+		return err
+	}
+
+	MatchFeedbackVotes, err = meter.Int64Counter("matching.feedback.votes",
+		metric.WithDescription("Match feedback votes recorded, by vote (good|not_for_me), reason and source; "+
+			"feedback rate = votes / matching.shortlist.items_served, not-for-me rate by reason = votes{vote=not_for_me,reason} / votes"),
+	)
+	if err != nil {
+		return err
+	}
+
+	MatchFeedbackUndos, err = meter.Int64Counter("matching.feedback.undos",
+		metric.WithDescription("Match feedback votes cleared (undo)"),
+	)
+	if err != nil {
+		return err
+	}
+
+	ShortlistItemsServed, err = meter.Int64Counter("matching.shortlist.items_served",
+		metric.WithDescription("Matches served on the shortlist feed (the denominator of the feedback rate)"),
 	)
 	if err != nil {
 		return err
@@ -151,4 +176,40 @@ func RecordChatSessionEndsDropped(n int) {
 		return
 	}
 	ChatSessionEndsDropped.Add(context.Background(), int64(n))
+}
+
+// RecordMatchFeedback counts one recorded vote. reason is "" for a good
+// match or a not-for-me without a reason ("none" is recorded then).
+func RecordMatchFeedback(vote, reason, source string) {
+	if MatchFeedbackVotes == nil {
+		return
+	}
+	if reason == "" {
+		reason = "none"
+	}
+	if source == "" {
+		source = "unknown"
+	}
+	MatchFeedbackVotes.Add(context.Background(), 1,
+		metric.WithAttributes(
+			attribute.String("vote", vote),
+			attribute.String("reason", reason),
+			attribute.String("source", source),
+		))
+}
+
+// RecordMatchFeedbackUndo counts one cleared vote.
+func RecordMatchFeedbackUndo() {
+	if MatchFeedbackUndos == nil {
+		return
+	}
+	MatchFeedbackUndos.Add(context.Background(), 1)
+}
+
+// RecordShortlistItemsServed counts matches served on the shortlist feed.
+func RecordShortlistItemsServed(n int) {
+	if ShortlistItemsServed == nil || n <= 0 {
+		return
+	}
+	ShortlistItemsServed.Add(context.Background(), int64(n))
 }

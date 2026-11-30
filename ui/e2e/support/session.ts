@@ -37,6 +37,11 @@ export interface CandidateState {
   cvAsync?: { readyAfterMs: number; outcome: 'done' | 'failed'; gap?: boolean; startedAt?: number };
   /** Make the next PUT /me/cv fail with this status and problem body. */
   cvUploadError?: { status: number; body: Record<string, unknown> };
+  /**
+   * Match feedback votes by listing id. Undefined: the endpoint is not
+   * deployed (404, as before the backend ships), so the UI must hide it.
+   */
+  feedback?: Record<string, { vote: string; reason?: string; reason_text?: string }>;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -237,6 +242,31 @@ async function candidateApi(route: Route, s: CandidateState) {
     return json(200, { ok: true });
   }
   if (path.startsWith('/me/saved-jobs')) return json(200, { ok: true });
+  if (path === '/me/match-feedback' || path.startsWith('/me/match-feedback/')) {
+    if (!s.feedback) return route.fulfill({ status: 404, headers: cors(), body: '404 page not found' });
+    const votes = s.feedback;
+    if (path === '/me/match-feedback' && method === 'GET') {
+      const ids = (url.searchParams.get('ids') ?? '').split(',').filter(Boolean);
+      const items: Record<string, unknown> = {};
+      for (const id of ids) if (votes[id]) items[id] = { opportunity_id: id, ...votes[id] };
+      return json(200, { items });
+    }
+    const id = decodeURIComponent(path.slice('/me/match-feedback/'.length));
+    if (method === 'DELETE') {
+      delete votes[id];
+      return json(200, { avoid_countries: [], avoid_changed: false });
+    }
+    if (method === 'PUT') {
+      const b = (s.posts[path]?.at(-1) ?? {}) as { vote: string; reason?: string; reason_text?: string };
+      votes[id] = { vote: b.vote, reason: b.reason ?? '', reason_text: b.reason_text ?? '' };
+      const wrongLoc = Object.values(votes).filter((v) => v.vote === 'not_for_me' && v.reason === 'wrong_location').length;
+      return json(200, {
+        feedback: { opportunity_id: id, ...votes[id], updated_at: iso(NOW) },
+        avoid_countries: wrongLoc >= 2 ? ['DE'] : [],
+        avoid_changed: wrongLoc === 2 && b.reason === 'wrong_location',
+      });
+    }
+  }
   if (path === '/me/profile-fields' || path === '/me/notifications') return json(200, {});
   if (path.startsWith('/billing/')) return json(200, { items: [] });
   return json(200, {});

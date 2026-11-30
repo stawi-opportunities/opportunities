@@ -51,6 +51,14 @@ type OpportunityFanOutConsumerDeps struct {
 	Seekers matching.SeekerLookup
 	// Titles compares the listing title with seeker titles. Optional.
 	Titles matching.TitleSimilarity
+	// Feedback reads the seeker's match feedback: no alert goes out for a
+	// listing they marked "not for me". Optional.
+	Feedback FeedbackLookup
+}
+
+// FeedbackLookup reads a candidate's votes on listings (matching.FeedbackStore).
+type FeedbackLookup interface {
+	Get(ctx context.Context, candidateID string, opportunityIDs []string) (map[string]matching.Feedback, error)
 }
 
 type opportunityFacts interface {
@@ -206,6 +214,9 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 		if c.deps.DB == nil {
 			continue
 		}
+		if c.markedNotForMe(ctx, m.CandidateID, m.OpportunityID) {
+			continue
+		}
 		ok, err := candidateWantsMatchAlerts(ctx, c.deps.DB, m.CandidateID)
 		if err != nil {
 			util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).
@@ -263,6 +274,23 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 			}
 		}
 	}
+}
+
+// markedNotForMe reports whether the candidate marked the listing "not for
+// me" (seen on its listing page before fan-out matched it). A failed lookup
+// sends the alert: the vote still hides it from the shortlist and digests.
+func (c *OpportunityFanOutConsumer) markedNotForMe(ctx context.Context, candidateID, opportunityID string) bool {
+	if c.deps.Feedback == nil {
+		return false
+	}
+	fb, err := c.deps.Feedback.Get(ctx, candidateID, []string{opportunityID})
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).
+			Warn("fanout: match feedback lookup failed; alert not suppressed")
+		return false
+	}
+	f, ok := fb[opportunityID]
+	return ok && f.Vote == matching.VoteNotForMe
 }
 
 // candidateWantsMatchAlerts is true only when match_alerts is explicitly true.

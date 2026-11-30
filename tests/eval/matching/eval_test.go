@@ -150,6 +150,23 @@ func TestMatchingEval(t *testing.T) {
 
 	m := Compute(results)
 	report := Report(m, results)
+
+	// Feedback-derived set (EVAL_FEEDBACK_CASES, the admin export): graded
+	// by real seekers' votes, reported next to the CV set.
+	var fbMetrics *FeedbackMetrics
+	if path := os.Getenv("EVAL_FEEDBACK_CASES"); path != "" {
+		fbCases, err := LoadFeedbackCases(path)
+		require.NoError(t, err)
+		fbResults := make([]FeedbackCaseResult, 0, len(fbCases))
+		for _, c := range fbCases {
+			r, err := env.RunFeedbackCase(ctx, c, 10)
+			require.NoError(t, err)
+			fbResults = append(fbResults, r)
+		}
+		fm := ComputeFeedback(fbResults, func(id string) bool { _, ok := byID[id]; return ok })
+		fbMetrics = &fm
+		report += FeedbackReport(fm, fbResults)
+	}
 	out := envOr("EVAL_REPORT_DIR", filepath.Join(os.TempDir(), "stawi-eval"))
 	require.NoError(t, os.MkdirAll(out, 0o750))
 	stamp := now.Format("20060102-150405")
@@ -167,6 +184,11 @@ func TestMatchingEval(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(out, "pairs-"+stamp+".json"), pj, 0o600))
 	mj, _ := json.MarshalIndent(m, "", "  ")
 	t.Logf("metrics:\n%s", mj)
+	if fbMetrics != nil {
+		fj, _ := json.MarshalIndent(fbMetrics, "", "  ")
+		require.NoError(t, os.WriteFile(filepath.Join(out, "feedback-metrics-"+stamp+".json"), fj, 0o600))
+		t.Logf("feedback-derived set (precision@10 %.3f vs CV set %.3f):\n%s", fbMetrics.PrecisionAt10, m.PrecisionAt10, fj)
+	}
 
 	if *flagOnly != "" || *flagNoJudge {
 		return

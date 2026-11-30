@@ -262,3 +262,36 @@ func TestDispatcher_FirstMatchAlertRechecksEmailNotAlerts(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, "first-1", got[0].GetPayload().AsMap()["candidate_id"])
 }
+
+// A listing the candidate marked "not for me" never reaches an alert, and an
+// alert with nothing else in it is not sent. Votes are read through the RLS
+// store, as in production.
+func TestDispatcher_LeavesOutNotForMe(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	capture, cli := notifyClient(t)
+	limits := freetier.Default()
+	limits.AlertDelayHours = 0
+	fs := matching.NewFeedbackStore(db)
+	d := &alerts.Dispatcher{
+		Notify:   cli,
+		SiteURL:  "https://site.test",
+		FreeTier: &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)},
+		Hidden:   fs.HiddenOpportunityIDs,
+	}
+	a := seed(t, ctx, db, "paid-nfm", "paid", true, 3)
+	_, err := fs.Put(ctx, matching.FeedbackInput{CandidateID: "paid-nfm", OpportunityID: "paid-nfm-o01", Vote: matching.VoteNotForMe})
+	require.NoError(t, err)
+	require.NoError(t, d.Send(ctx, a))
+	got := capture.take()
+	require.Len(t, got, 1)
+	ms := matchesOf(t, got[0])
+	require.Len(t, ms, 2)
+	for _, m := range ms {
+		require.NotEqual(t, "paid-nfm-o01", m["canonical_id"])
+	}
+
+	only := alerts.Alert{CandidateID: "paid-nfm", BatchID: "b2", Matches: a.Matches[:1]}
+	require.NoError(t, d.Send(ctx, only))
+	require.Empty(t, capture.take(), "an alert holding only hidden listings is not sent")
+}

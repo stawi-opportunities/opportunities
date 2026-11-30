@@ -12,6 +12,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // OpportunityFeedStore is the read surface the handler depends on —
@@ -205,6 +206,11 @@ func OpportunitiesHandler(deps OpportunitiesDeps) http.HandlerFunc {
 				// would hold only locked ones.
 				out.NextCursor = ""
 			}
+		}
+
+		if filter == matching.FilterMatches {
+			// Denominator of the match feedback rate.
+			telemetry.RecordShortlistItemsServed(len(out.Items))
 		}
 
 		w.Header().Set("Content-Type", "application/json")

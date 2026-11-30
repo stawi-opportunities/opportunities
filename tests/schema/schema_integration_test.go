@@ -109,6 +109,12 @@ func snapshot(t *testing.T, db *gorm.DB) string {
 		   LEFT JOIN pg_depend dep ON dep.objid = p.oid AND dep.deptype = 'e'
 		  WHERE n.nspname = 'public' AND dep.objid IS NULL`,
 		`SELECT 'mv ' || matviewname || ' ' || md5(definition) FROM pg_matviews WHERE schemaname = 'public'`,
+		`SELECT 'rls ' || c.relname || CASE WHEN c.relforcerowsecurity THEN ' force' ELSE '' END FROM pg_class c
+		   JOIN pg_namespace n ON n.oid = c.relnamespace
+		  WHERE n.nspname = 'public' AND c.relrowsecurity`,
+		`SELECT 'pol ' || tablename || ' ' || policyname || ' ' || permissive || ' ' || cmd || ' ' || array_to_string(roles, ',') ||
+		        ' USING ' || COALESCE(qual, '') || ' CHECK ' || COALESCE(with_check, '')
+		   FROM pg_policies WHERE schemaname = 'public'`,
 		`SELECT 'rel ' || c.relname || ' ' || array_to_string(c.reloptions, ',') FROM pg_class c
 		   JOIN pg_namespace n ON n.oid = c.relnamespace
 		  WHERE n.nspname = 'public' AND c.reloptions IS NOT NULL AND c.relkind IN ('r', 'm')`,

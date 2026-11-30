@@ -151,6 +151,14 @@ type CandidateProfile struct {
 	// below/above" choice from the empty shortlist: "", "below", "above" or
 	// "both" (matching.SeekerProfile.AcceptBelow/AcceptAbove).
 	MatchSeniorityWiden string `gorm:"type:varchar(10);not null;default:''" json:"match_seniority_widen,omitempty"`
+	// MatchAvoidCountries are countries whose on-site listings the seeker
+	// keeps rejecting as "wrong location" (matching.FeedbackAvoidCountries
+	// derives it from their feedback; matching.SeekerProfile.AvoidCountries).
+	// Never edited by hand; stated preferences always win over it.
+	MatchAvoidCountries pq.StringArray `gorm:"type:text[];not null;default:'{}'" json:"-"`
+	// MatchAvoidUntil is when MatchAvoidCountries stops holding (its votes
+	// leave the window); readers ignore the list after it.
+	MatchAvoidUntil *time.Time `json:"-"`
 	// FirstMatchOwedAt is set when the seeker saw the empty shortlist and was
 	// promised an email for their first match; fan-out clears it when it
 	// sends that email. NULL (the default, and every pre-existing row) means

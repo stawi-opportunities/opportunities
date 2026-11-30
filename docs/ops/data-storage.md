@@ -122,6 +122,7 @@ How data is stored, why each shape exists, and whether it is fit for production.
 | **`match_run_events`** | Append-only | Run telemetry | Trigger-guarded; no automatic retention | Ops only |
 | **`engagement_events`** | Append-only | Beacons | Trigger-guarded; no automatic retention | Good |
 | **`candidate_saved_jobs`** | OLTP | Stars | Composite PK | Fine |
+| **`candidate_match_feedback`** | OLTP | Good / not-for-me votes (last wins) | Composite PK; **forced RLS** per candidate ([matching pipeline](matching-pipeline.md#match-feedback)) | Small; `updated_at` index for metrics/export windows |
 
 **Valkey debounce** (`matching:debounce:{id}`): multi-pod; SETNX preferred over Exists+Set when tightening races.
 

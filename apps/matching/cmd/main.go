@@ -217,6 +217,8 @@ func main() {
 		log.WithError(err).Fatal("candidates: unwrap PostgreSQL pool")
 	}
 	candStore := candidatestore.NewReader(sqlDB)
+	// Match feedback (good / not for me): RLS-scoped per candidate.
+	feedbackStore := matching.NewFeedbackStore(sqlDB)
 
 	// --- AI extractor ---
 	var extractor *extraction.Extractor
@@ -377,6 +379,7 @@ func main() {
 		FreeTier:    freeGate,
 		DB:          dbFn,
 		WantsAlerts: wantsMatchAlerts,
+		Hidden:      feedbackStore.HiddenOpportunityIDs,
 		WantsFirstMatch: func(ctx context.Context, candidateID string) bool {
 			if sqlDB == nil {
 				return false
@@ -610,6 +613,7 @@ func main() {
 					Facts:           matchKNN,
 					Seekers:         candidatestore.SeekerStore{DB: sqlDBPipe},
 					Titles:          fanOutTitles,
+					Feedback:        matching.NewFeedbackStore(sqlDBPipe),
 				})
 				svc.Init(ctx, frame.WithRegisterSubscriber(foRef, foURI, foConsumer))
 				// Operator re-fan-out publishes onto the queue this consumer drains.
@@ -920,6 +924,18 @@ func main() {
 	mux.Handle("POST /me/saved-jobs", savedJobsHandler)
 	mux.Handle("DELETE /me/saved-jobs/{opportunity_id}", savedJobsHandler)
 
+	// /me/match-feedback — "Good match" / "Not for me" on a match. A
+	// not-for-me vote hides the listing from the shortlist and digests.
+	matchFeedbackHandler := authMW(httpv1.MatchFeedbackHandler(httpv1.MatchFeedbackDeps{
+		Store: feedbackStore,
+		Seekers: func(ctx context.Context, candidateID string) (*matching.SeekerProfile, error) {
+			return candidatestore.LoadSeekerProfile(ctx, sqlDB, candidateID)
+		},
+	}))
+	mux.Handle("GET /me/match-feedback", matchFeedbackHandler)
+	mux.Handle("PUT /me/match-feedback/{opportunity_id}", matchFeedbackHandler)
+	mux.Handle("DELETE /me/match-feedback/{opportunity_id}", matchFeedbackHandler)
+
 	// /me/opportunities ΓÇö unified feed (joins matches + saved + applications).
 	// Constructs a fresh *matching.Store from the same pool the subscription
 	// handler uses. Guard against nil: if the DB is unavailable, skip the
@@ -1141,6 +1157,28 @@ func main() {
 			})))
 	}
 
+	// Match feedback for operators: aggregate metrics, the anonymised eval
+	// export (make eval-matching EVAL_FEEDBACK_CASES=…) and the supply-gap
+	// report (empty or thin shortlists by occupation and country).
+	feedbackAdmin := adminv1.MatchFeedbackAdminDeps{
+		Store: feedbackStore,
+		Seekers: func(ctx context.Context, candidateID string) (*matching.SeekerProfile, error) {
+			return candidatestore.LoadSeekerProfile(ctx, sqlDB, candidateID)
+		},
+		ShortlistFloor: matching.ShortlistFloor(cfg.MatchingMinScore),
+	}
+	mux.Handle("GET /_admin/matches/feedback/metrics",
+		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackMetricsHandler(feedbackAdmin)))
+	mux.Handle("GET /_admin/matches/feedback/export",
+		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackExportHandler(feedbackAdmin)))
+	mux.Handle("GET /_admin/matches/supply-gaps",
+		httpmw.RequireAdmin(adminAuth, adminv1.SupplyGapsHandler(adminv1.SupplyGapsDeps{
+			Gaps: func(ctx context.Context, opt matching.SupplyGapOptions) ([]matching.SupplyGap, error) {
+				return matching.SupplyGaps(ctx, sqlDB, opt)
+			},
+			ShortlistFloor: matching.ShortlistFloor(cfg.MatchingMinScore),
+		})))
+
 	// --- Trustage admin endpoints (shared secret or admin JWT) ---
 	mux.Handle("POST /_admin/cv/stale_nudge",
 		httpmw.RequireAdmin(adminAuth, adminv1.CVStaleNudgeHandler(adminv1.CVStaleNudgeDeps{
@@ -1171,6 +1209,7 @@ func main() {
 			Templates:       notifyTemplates,
 			ProfileID:       profileIDForCandidate,
 			PublicSiteURL:   cfg.PublicSiteURL,
+			Hidden:          feedbackStore,
 		})))
 
 	// POST /_admin/matches/weekly_digest ΓÇö Trustage digest cron (schedule

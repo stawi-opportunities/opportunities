@@ -673,7 +673,7 @@ WITH base AS (
   SELECT match_id, opportunity_id, ` + rowScore + ` AS score, created_at
   FROM candidate_matches
   WHERE candidate_id = $1
-    AND ` + matchActive + onlyUnlocked + `
+    AND ` + matchActive + onlyUnlocked + notForMeFilter("$1", "candidate_matches.opportunity_id") + `
     AND ` + effScore + ` >= ` + bind(minScore) + `
 )`
 	case FilterStarred:
@@ -700,7 +700,7 @@ WITH base AS (
   SELECT DISTINCT ON (opportunity_id) match_id, opportunity_id, score, created_at
   FROM (
     SELECT match_id, opportunity_id, ` + rowScore + ` AS score, created_at FROM candidate_matches
-      WHERE candidate_id = $1 AND ` + matchActive + onlyUnlocked + `
+      WHERE candidate_id = $1 AND ` + matchActive + onlyUnlocked + notForMeFilter("$1", "candidate_matches.opportunity_id") + `
     UNION ALL
     SELECT m.match_id, s.opportunity_id, 0 AS score, s.created_at
       FROM candidate_saved_jobs s
@@ -755,70 +755,78 @@ WHERE 1=1` + cursorWhere + `
 ORDER BY b.score DESC, b.created_at DESC, b.opportunity_id ASC
 LIMIT $` + fmt.Sprint(len(args))
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return ListOpportunitiesPage{}, fmt.Errorf("matching: list opportunities: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
+	// The not-for-me filter reads candidate_match_feedback, whose policy
+	// needs the candidate bound to the transaction.
 	out := make([]OpportunityFeedItem, 0, limit)
-	for rows.Next() {
-		var (
-			item       OpportunityFeedItem
-			matchID    sql.NullString
-			appStatus  sql.NullString
-			appAt      sql.NullTime
-			appUpdated sql.NullTime
-			appMethod  sql.NullString
-			postedAt   sql.NullTime
-			deadline   sql.NullTime
-			amtMin     sql.NullFloat64
-			amtMax     sql.NullFloat64
-		)
-		if err := rows.Scan(
-			&matchID, &item.OpportunityID, &item.Score, &item.CreatedAt, &item.ApplyURL,
-			&item.Starred, &appStatus, &appAt, &appUpdated, &appMethod,
-			&item.Slug, &item.Title, &item.Kind, &item.IssuingEntity,
-			&item.Country, &item.Region, &item.City, &item.Remote,
-			&postedAt, &deadline, &amtMin, &amtMax, &item.Currency, &item.HasHowToApply, &item.Reason,
-		); err != nil {
-			return ListOpportunitiesPage{}, fmt.Errorf("matching: scan opportunity feed: %w", err)
+	err := inCandidateTx(ctx, s.db, p.CandidateID, true, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, q, args...)
+		if err != nil {
+			return fmt.Errorf("matching: list opportunities: %w", err)
 		}
-		if matchID.Valid {
-			item.MatchID = matchID.String
-		}
-		if postedAt.Valid {
-			t := postedAt.Time
-			item.PostedAt = &t
-		}
-		if deadline.Valid {
-			t := deadline.Time
-			item.Deadline = &t
-		}
-		if amtMin.Valid {
-			v := amtMin.Float64
-			item.AmountMin = &v
-		}
-		if amtMax.Valid {
-			v := amtMax.Float64
-			item.AmountMax = &v
-		}
-		if appStatus.Valid {
-			method := "manual"
-			if appMethod.Valid && appMethod.String != "" {
-				method = appMethod.String
+		defer func() { _ = rows.Close() }()
+
+		for rows.Next() {
+			var (
+				item       OpportunityFeedItem
+				matchID    sql.NullString
+				appStatus  sql.NullString
+				appAt      sql.NullTime
+				appUpdated sql.NullTime
+				appMethod  sql.NullString
+				postedAt   sql.NullTime
+				deadline   sql.NullTime
+				amtMin     sql.NullFloat64
+				amtMax     sql.NullFloat64
+			)
+			if err := rows.Scan(
+				&matchID, &item.OpportunityID, &item.Score, &item.CreatedAt, &item.ApplyURL,
+				&item.Starred, &appStatus, &appAt, &appUpdated, &appMethod,
+				&item.Slug, &item.Title, &item.Kind, &item.IssuingEntity,
+				&item.Country, &item.Region, &item.City, &item.Remote,
+				&postedAt, &deadline, &amtMin, &amtMax, &item.Currency, &item.HasHowToApply, &item.Reason,
+			); err != nil {
+				return fmt.Errorf("matching: scan opportunity feed: %w", err)
 			}
-			item.Application = &ApplicationSummary{
-				Status:      appStatus.String,
-				AppliedAt:   appAt.Time,
-				LastEventAt: appUpdated.Time,
-				Method:      method,
+			if matchID.Valid {
+				item.MatchID = matchID.String
 			}
+			if postedAt.Valid {
+				t := postedAt.Time
+				item.PostedAt = &t
+			}
+			if deadline.Valid {
+				t := deadline.Time
+				item.Deadline = &t
+			}
+			if amtMin.Valid {
+				v := amtMin.Float64
+				item.AmountMin = &v
+			}
+			if amtMax.Valid {
+				v := amtMax.Float64
+				item.AmountMax = &v
+			}
+			if appStatus.Valid {
+				method := "manual"
+				if appMethod.Valid && appMethod.String != "" {
+					method = appMethod.String
+				}
+				item.Application = &ApplicationSummary{
+					Status:      appStatus.String,
+					AppliedAt:   appAt.Time,
+					LastEventAt: appUpdated.Time,
+					Method:      method,
+				}
+			}
+			out = append(out, item)
 		}
-		out = append(out, item)
-	}
-	if err := rows.Err(); err != nil {
-		return ListOpportunitiesPage{}, fmt.Errorf("matching: list opportunities rows: %w", err)
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("matching: list opportunities rows: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return ListOpportunitiesPage{}, err
 	}
 
 	hasMore := len(out) > limit

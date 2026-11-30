@@ -67,6 +67,11 @@ type SeekerProfile struct {
 	// Relocate: they say they would move abroad; on-site elsewhere is then
 	// not a hard mismatch.
 	Relocate bool
+	// AvoidCountries are countries whose on-site listings the seeker keeps
+	// marking "not for me: wrong location" (FeedbackAvoidCountries), less
+	// any they state as home or acceptable. An on-site listing only in them
+	// is blocked even for a relocator; remote listings are unaffected.
+	AvoidCountries []string
 }
 
 // Known reports whether the profile carries enough to apply fit rules.
@@ -155,6 +160,9 @@ func LocationFit(p *SeekerProfile, j JobFacts) string {
 	if p.RemoteOnly {
 		return LocationBlocked
 	}
+	if avoidsAll(p, place.Countries, accepts) {
+		return LocationBlocked
+	}
 	if home == "" && len(p.AcceptCountries) == 0 {
 		return LocationUnknown
 	}
@@ -185,6 +193,30 @@ func LocationFit(p *SeekerProfile, j JobFacts) string {
 		return LocationUnknown
 	}
 	return LocationBlocked
+}
+
+// avoidsAll reports whether an on-site listing's countries are all ones the
+// seeker avoids (and none they accept: stated preferences win).
+func avoidsAll(p *SeekerProfile, countries []string, accepts func(string) bool) bool {
+	if len(p.AvoidCountries) == 0 || len(countries) == 0 {
+		return false
+	}
+	for _, cc := range countries {
+		if accepts(cc) {
+			return false
+		}
+		avoided := false
+		for _, a := range p.AvoidCountries {
+			if a == cc {
+				avoided = true
+				break
+			}
+		}
+		if !avoided {
+			return false
+		}
+	}
+	return true
 }
 
 // LanguageFit reports whether the posting's language is one the seeker

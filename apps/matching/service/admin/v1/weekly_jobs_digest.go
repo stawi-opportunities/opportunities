@@ -22,9 +22,12 @@ import (
 // weekly jobs digest cares about. Kept narrow so test fakes don't
 // have to construct full domain rows.
 type UnpaidCandidate struct {
-	ID      string
-	Country string
-	Locale  string
+	ID string
+	// MatchKey is the key the candidate's matches and match feedback are
+	// stored under (the platform profile id; "" falls back to ID).
+	MatchKey string
+	Country  string
+	Locale   string
 	// Kinds is the set of opportunity-kind IDs the candidate opted
 	// into (e.g. ["job", "scholarship"]). When empty, the handler
 	// falls back to []string{"job"} so the digest still has
@@ -87,6 +90,31 @@ type WeeklyJobsDigestDeps struct {
 	// Claimer stamps last_digest_at before each send, the same gate as the
 	// matches digest, so a retried or interrupted run never sends twice.
 	Claimer DigestClaimer
+	// Hidden lists the listings each candidate marked "not for me"; they
+	// are left out of the digest. Nil hides nothing.
+	Hidden HiddenListingLister
+}
+
+// HiddenListingLister returns the listings a candidate marked "not for me"
+// (matching.FeedbackStore).
+type HiddenListingLister interface {
+	HiddenOpportunityIDs(ctx context.Context, candidateID string) (map[string]struct{}, error)
+}
+
+// withoutHidden drops the listings the candidate marked "not for me" and
+// keeps at most limit jobs.
+func withoutHidden(jobs []eventsv1.DigestJob, hidden map[string]struct{}, limit int) []eventsv1.DigestJob {
+	out := jobs[:0:0]
+	for _, j := range jobs {
+		if _, h := hidden[j.CanonicalID]; h {
+			continue
+		}
+		out = append(out, j)
+		if len(out) == limit {
+			break
+		}
+	}
+	return out
 }
 
 type weeklyJobsDigestResponse struct {
@@ -187,12 +215,30 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 			if len(kinds) == 0 {
 				kinds = []string{"job"}
 			}
-			jobs, jobErr := deps.Jobs.ListNewJobs(ctx, since, c.Country, kinds, jobLimit)
+			var hidden map[string]struct{}
+			if deps.Hidden != nil {
+				key := c.MatchKey
+				if key == "" {
+					key = c.ID
+				}
+				h, hErr := deps.Hidden.HiddenOpportunityIDs(ctx, key)
+				if hErr != nil {
+					log.WithError(hErr).WithField("candidate_id", c.ID).Warn("weekly-jobs-digest: hidden listings lookup failed")
+					resp.Failed++
+					continue
+				}
+				hidden = h
+			}
+			// Ask for enough extra rows to fill the list after the hidden
+			// ones are dropped (bounded).
+			fetch := jobLimit + min(len(hidden), 2*jobLimit)
+			jobs, jobErr := deps.Jobs.ListNewJobs(ctx, since, c.Country, kinds, fetch)
 			if jobErr != nil {
 				log.WithError(jobErr).WithField("candidate_id", c.ID).Warn("weekly-jobs-digest: ListNewJobs failed")
 				resp.Failed++
 				continue
 			}
+			jobs = withoutHidden(jobs, hidden, jobLimit)
 			if len(jobs) == 0 {
 				// No new jobs to surface — skip rather than send an
 				// empty digest the user will read as spam.
@@ -328,6 +374,7 @@ func (l *RepoUnpaidCandidateLister) ListUnpaid(ctx context.Context) ([]UnpaidCan
 		}
 		out = append(out, UnpaidCandidate{
 			ID:            r.ID,
+			MatchKey:      r.MatchKey(),
 			Country:       country,
 			Locale:        deriveLocale(r),
 			Kinds:         inferKinds(r),

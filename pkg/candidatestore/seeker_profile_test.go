@@ -121,3 +121,9 @@ func TestSeekerProfileFromFields_ManagersAndGenericTitles(t *testing.T) {
 	require.Equal(t, matching.BandSenior, sup.Band)
 	require.False(t, p.Supervises)
 }
+
+func TestAvoidableCountries_StatedPreferencesWin(t *testing.T) {
+	p := &matching.SeekerProfile{HomeCountry: "KE", AcceptCountries: []string{"KE", "GB"}}
+	require.Equal(t, []string{"DE", "FR"}, candidatestore.AvoidableCountries(p, []string{"de", "GB", "KE", " ", "DE", "FR"}))
+	require.Nil(t, candidatestore.AvoidableCountries(p, nil))
+}

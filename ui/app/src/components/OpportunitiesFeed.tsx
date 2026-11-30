@@ -27,6 +27,7 @@ import { canDirectApply, canSeeFitScore, type TierAccess } from '@/utils/freeTie
 import { LockedMatches } from '@/components/dashboard/LockedMatches';
 import { SavedLimitNotice } from '@/components/dashboard/SavedLimitNotice';
 import { SkeletonRows } from '@/components/ui/States';
+import { useMatchFeedbackStore } from '@/stores/matchFeedbackStore';
 import {
   compareScoreDesc,
   DEFAULT_MIN_FIT_PERCENT,
@@ -257,6 +258,19 @@ export function OpportunitiesFeed({
     void load(filter);
   }, [filter, sort, load, preferScoreSort, pageSize, minScore]);
 
+  // Match feedback on the shortlist: read the seeker's votes on the shown
+  // matches (once per listing). The first answer also says whether the
+  // endpoint exists; until it does, the cards keep Dismiss and no buttons.
+  const feedbackView = filter === 'matches';
+  const loadFeedback = useMatchFeedbackStore((s) => s.load);
+  useEffect(() => {
+    if (!feedbackView || items.length === 0) return;
+    const st = useMatchFeedbackStore.getState();
+    if (st.available === false) return;
+    const ids = items.map((it) => it.opportunity_id).filter((id) => !(id in st.votes));
+    if (ids.length > 0) void loadFeedback(ids);
+  }, [feedbackView, items, loadFeedback]);
+
   // Optional enrichment: when feed lacked title/slug, resolve by id (API accepts slug or canonical_id).
   useEffect(() => {
     const need = items.filter(
@@ -469,6 +483,7 @@ export function OpportunitiesFeed({
                   showScore={showScore}
                   onDismiss={filter === 'matches' || (it.score ?? 0) > 0 ? onDismiss : undefined}
                   actionsMode={filter === 'matches' ? 'triage' : 'full'}
+                  showFeedback={feedbackView}
                   isPending={pendingItems.has(it.opportunity_id)}
                 />
               ))}

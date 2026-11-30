@@ -11,6 +11,8 @@ import { getTypeMeta } from '@/constants/opportunityTypes';
 import { urgencyForDeadline } from '@/utils/deadline';
 import { scoreToPercent, whyMatched } from '@/utils/matchScore';
 import { opportunityHref } from '@/utils/opportunityHref';
+import { MatchFeedbackControls } from '@/components/feedback/MatchFeedbackControls';
+import { useMatchFeedbackStore } from '@/stores/matchFeedbackStore';
 
 function detailUrl(snapshot: OpportunitySnapshot): string {
   return opportunityHref(snapshot.kind, snapshot.slug) ?? '';
@@ -49,6 +51,11 @@ interface Props {
   actionsMode?: OpportunityCardActionsMode;
   /** Free tier may hide the fit score (ui/data/free_tier.json fitScore). */
   showScore?: boolean;
+  /**
+   * Match shortlist: offer "Good match" / "Not for me" (shown only once the
+   * feedback endpoint is known to exist; it then replaces Dismiss).
+   */
+  showFeedback?: boolean;
 }
 
 const STATUS_KEYS: Record<string, StringKey> = {
@@ -70,6 +77,7 @@ export function OpportunityCard({
   isPending,
   actionsMode = 'full',
   showScore = true,
+  showFeedback = false,
 }: Props) {
   const { t } = useI18n();
   const { hasSession } = useAuth();
@@ -94,6 +102,10 @@ export function OpportunityCard({
   const typeMeta = snapshot?.kind ? getTypeMeta(snapshot.kind) : null;
   const listingHref = snapshot ? detailUrl(snapshot) : '';
   const isTriage = actionsMode === 'triage';
+  const feedbackOn = useMatchFeedbackStore((s) => showFeedback && s.available === true);
+  const hiddenByVote = useMatchFeedbackStore(
+    (s) => feedbackOn && s.votes[item.opportunity_id]?.vote === 'not_for_me'
+  );
 
   const meta = (
     <>
@@ -175,19 +187,43 @@ export function OpportunityCard({
     </Button>
   );
 
-  const dismissButton = canDismiss ? (
-    <Button
-      type="button"
-      variant="ghost"
-      size="md"
-      onClick={() => onDismiss!(item.match_id!, item.opportunity_id)}
-      aria-label="Dismiss match"
-      disabled={isPending}
-      title="Hide this match — improves future digests"
-    >
-      {t('cta.dismiss')}
-    </Button>
+  const feedbackControls = feedbackOn ? (
+    <MatchFeedbackControls
+      opportunityId={item.opportunity_id}
+      source="shortlist"
+      title={title}
+      className="mt-3"
+    />
   ) : null;
+
+  // "Not for me" replaces Dismiss where feedback is available.
+  const dismissButton =
+    canDismiss && !feedbackOn ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="md"
+        onClick={() => onDismiss!(item.match_id!, item.opportunity_id)}
+        aria-label="Dismiss match"
+        disabled={isPending}
+        title="Hide this match — improves future digests"
+      >
+        {t('cta.dismiss')}
+      </Button>
+    ) : null;
+
+  if (hiddenByVote) {
+    // Voted "not for me": collapse to one line plus the optional reason, so
+    // the shortlist does not jump; Undo (toast) brings the card back.
+    return (
+      <li className="ds-list-item" data-testid="match-hidden">
+        <p className="text-sm text-secondary">
+          Hidden: <span className="font-semibold text-main">{title}</span>
+        </p>
+        {feedbackControls}
+      </li>
+    );
+  }
 
   return (
     <li
@@ -257,6 +293,7 @@ export function OpportunityCard({
             </>
           )}
         </div>
+        {isTriage && feedbackControls}
       </div>
     </li>
   );

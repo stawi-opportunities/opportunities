@@ -25,22 +25,25 @@ const ICON: Record<Toast['variant'], string> = {
 };
 
 const AUTO_DISMISS_MS = 4_000;
+// A toast with an action (Undo) stays long enough to reach it.
+const ACTION_DISMISS_MS = 8_000;
 
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string) => void }) {
   const [exiting, setExiting] = useState(false);
+  const duration = toast.durationMs ?? (toast.action ? ACTION_DISMISS_MS : AUTO_DISMISS_MS);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       setExiting(true);
       setTimeout(() => onDismiss(toast.id), 200);
-    }, AUTO_DISMISS_MS);
+    }, duration);
     return () => clearTimeout(timer);
-  }, [toast.id, onDismiss]);
+  }, [toast.id, onDismiss, duration]);
 
   return (
     <div
-      role="alert"
-      aria-live="assertive"
+      role={toast.action ? 'status' : 'alert'}
+      aria-live={toast.action ? 'polite' : 'assertive'}
       className={`flex items-start gap-3 rounded-lg border p-4 shadow-md transition-all duration-200 ${
         exiting ? 'translate-x-full opacity-0' : 'translate-x-0 opacity-100'
       } ${VARIANT_CLASSES[toast.variant]}`}
@@ -49,6 +52,18 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
         {ICON[toast.variant]}
       </span>
       <p className="flex-1 text-sm">{toast.message}</p>
+      {toast.action && (
+        <button
+          type="button"
+          onClick={() => {
+            toast.action?.onAction();
+            onDismiss(toast.id);
+          }}
+          className="-my-1 min-h-[36px] shrink-0 rounded-full px-3 text-sm font-semibold underline underline-offset-[3px] hover:decoration-2 focus:outline-none focus:ring-2 focus:ring-current"
+        >
+          {toast.action.label}
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onDismiss(toast.id)}
@@ -82,7 +97,7 @@ function ToastStack() {
 
   return (
     <div
-      className="pointer-events-none fixed bottom-4 right-4 z-[9999] flex w-full max-w-sm flex-col gap-2"
+      className="pointer-events-none fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-4 right-4 z-[9999] flex flex-col gap-2 sm:bottom-4 sm:left-auto sm:w-full sm:max-w-sm"
       aria-label="Notifications"
     >
       {toasts.map((t) => (

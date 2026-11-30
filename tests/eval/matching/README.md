@@ -73,6 +73,33 @@ The judge is the same model family the product uses for CV sectioning, so its
 verdicts were spot-checked by hand; read the report (`EVAL_REPORT_DIR`,
 default `$TMPDIR/stawi-eval`) when a number moves.
 
+## Feedback-derived set
+
+Real seekers' "Good match" / "Not for me" votes grade the matcher too. Export
+them anonymised from the matching service and pass the file:
+
+```
+curl -H "X-Admin-Token: $ADMIN_SHARED_SECRET" \
+  "$MATCHING/_admin/matches/feedback/export?days=180" > ~/.cache/stawi-eval/feedback-cases.jsonl
+make eval-matching EVAL_AI_BASE_URL=... EVAL_FEEDBACK_CASES=~/.cache/stawi-eval/feedback-cases.jsonl
+```
+
+Each case (one seeker) carries the matcher's features only (no personal
+details) and labelled listing ids. The seeker profile is rebuilt from the
+features, its query text embedded (as `SeekerForMatch` does) and ranked
+against the snapshot; the seeker's own votes are not applied, so the numbers
+measure the matcher, not the hiding. Reported after the CV set
+(`feedback-metrics-<stamp>.json` and the report's last section):
+
+- precision@10: relevant / labelled among the listings the top 10 shows;
+- not-for-me leak@10: not-relevant votes whose listing still reaches the top 10;
+- good recall@10: relevant votes whose listing reaches the top 10;
+- labels in catalogue: votes on listings the snapshot still has (only these
+  are graded; take the snapshot soon after the export).
+
+The feedback set has no thresholds yet: record a baseline from a few weeks of
+votes first. Never commit an export.
+
 ## Catalogue supply
 
 `TestCatalogueSupply` estimates, per case, how many live listings pass the

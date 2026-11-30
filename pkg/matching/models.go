@@ -206,6 +206,35 @@ type PlacementReembedOutboxRecord struct {
 
 func (PlacementReembedOutboxRecord) TableName() string { return "placement_reembed_outbox" }
 
+// MatchFeedbackRecord is one seeker's verdict on one listing: "good" or
+// "not_for_me" with an optional reason. One row per (candidate,
+// opportunity); a new vote replaces the old one (last vote wins). Row-level
+// security limits every read and write to the candidate bound to the
+// transaction (see feedback.go and the matching capability SQL).
+type MatchFeedbackRecord struct {
+	CandidateID   string `gorm:"primaryKey;type:text"`
+	OpportunityID string `gorm:"primaryKey;type:text"`
+	// MatchID and MatchScore are the match the vote was cast on, when the
+	// listing was a match ("" / NULL when voted from a listing page with no
+	// match row).
+	MatchID    string   `gorm:"type:text;not null;default:''"`
+	MatchScore *float64 `gorm:"type:double precision"`
+	Vote       string   `gorm:"type:text;not null;check:candidate_match_feedback_vote_valid,vote IN ('good','not_for_me')"`
+	Reason     string   `gorm:"type:text;not null;default:'';check:candidate_match_feedback_reason_valid,reason IN ('','wrong_level','wrong_field','wrong_location','pay','already_applied','other')"`
+	// ReasonText is the seeker's own words for reason "other" (short).
+	ReasonText string `gorm:"type:text;not null;default:'';check:candidate_match_feedback_reason_text_len,char_length(reason_text) <= 140"`
+	// Source is where the vote was cast: shortlist or listing.
+	Source string `gorm:"type:text;not null;default:''"`
+	// ListingCountry is the ISO-2 country of an on-site listing when the
+	// vote was cast ("" for remote or unresolved), so a location reason can
+	// nudge the seeker's preferences without re-reading the listing.
+	ListingCountry string    `gorm:"type:text;not null;default:''"`
+	CreatedAt      time.Time `gorm:"not null;default:now()"`
+	UpdatedAt      time.Time `gorm:"not null;default:now();index:candidate_match_feedback_updated_idx"`
+}
+
+func (MatchFeedbackRecord) TableName() string { return "candidate_match_feedback" }
+
 // Schema returns the ordinary matching tables owned by GORM.
 func Schema() []any {
 	return []any{
@@ -220,5 +249,6 @@ func Schema() []any {
 		&MatchNotificationReceiptRecord{},
 		&MatchAlertOutboxRecord{},
 		&PlacementReembedOutboxRecord{},
+		&MatchFeedbackRecord{},
 	}
 }

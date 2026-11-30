@@ -25,6 +25,15 @@ const SCREENS: { name: string; next: string; state: () => CandidateState; ready:
     ready: (p) => expect(p.getByText(/^Match 12:/)).toBeVisible(),
   },
   {
+    name: 'dashboard (paid, match feedback with a hidden match)',
+    next: '/dashboard/',
+    state: () => candidateState({ subscription: 'active', plan: 'starter', feedback: {} }),
+    ready: async (p) => {
+      await p.getByRole('button', { name: /^Not for me: Match 01:/ }).click();
+      await expect(p.getByTestId('not-for-me-reasons')).toBeVisible();
+    },
+  },
+  {
     name: 'saved (free, at limit)',
     next: '/dashboard/',
     state: () => {

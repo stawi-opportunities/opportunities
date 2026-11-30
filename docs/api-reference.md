@@ -101,6 +101,9 @@ Requires JWT (OIDC). Gateway may strip a `/matching` prefix.
 |---------|---------|
 | `GET /me/subscription` | Plan / paid status |
 | `GET /me/opportunities` | Unified feed (matches + saved + applications) |
+| `GET /me/match-feedback?ids=a,b` | The seeker's own votes on these listings (≤100 ids; `{"items":{id:{vote,reason,reason_text,updated_at}}}`) |
+| `PUT /me/match-feedback/{opportunity_id}` | Record a vote: `{"vote":"good"\|"not_for_me","reason":"wrong_level"\|"wrong_field"\|"wrong_location"\|"pay"\|"already_applied"\|"other","reason_text":"≤140 chars, other only","source":"shortlist"\|"listing"}`. Last vote wins. `not_for_me` hides the listing from the shortlist and digests at once. Response carries `avoid_countries` / `avoid_changed` (location nudge, see [matching pipeline](ops/matching-pipeline.md#match-feedback)). 404 `listing_not_found`, 400 `invalid_feedback` |
+| `DELETE /me/match-feedback/{opportunity_id}` | Clear the vote (undo) |
 | `POST /me/chat` | Shared placement chat (prefs + qualifications intake). Body may include `context` (`placement` \| `opportunity`) and `opportunity{…}` for listing side-chat. Always delegates to platform **chat-agent** (`CHAT_AGENT_*` required; no local fallback — 503/502 on misconfig or agent errors). |
 | `GET/PUT /me/onboarding` | Onboarding draft + message transcript |
 | `PUT /me/cv` | CV → files service + sync placement summary; AI sectioning queued (see below) |

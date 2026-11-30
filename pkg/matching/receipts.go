@@ -2,6 +2,7 @@ package matching
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 )
@@ -17,7 +18,7 @@ func (s *Store) ListTopUnseenMatchesForDigest(ctx context.Context, candidateID, 
 	if channel == "" {
 		channel = "email"
 	}
-	const q = `
+	q := `
 SELECT m.match_id,
        m.opportunity_id,
        COALESCE(o.apply_url, ''),
@@ -34,23 +35,30 @@ WHERE m.candidate_id = $1
      WHERE r.candidate_id = m.candidate_id
        AND r.match_id = m.match_id
        AND r.channel = $2
-  )
+  )` + notForMeFilter("$1", "m.opportunity_id") + `
 ORDER BY m.score DESC, m.created_at DESC
 LIMIT $3`
-	rows, err := s.db.QueryContext(ctx, q, candidateID, channel, limit)
-	if err != nil {
-		return nil, fmt.Errorf("matching: list unseen digest matches: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
 	out := make([]DigestMatch, 0, limit)
-	for rows.Next() {
-		var d DigestMatch
-		if err := rows.Scan(&d.MatchID, &d.OpportunityID, &d.ApplyURL, &d.Score, &d.Title, &d.Company, &d.Slug); err != nil {
-			return nil, fmt.Errorf("matching: scan unseen digest match: %w", err)
+	// The not-for-me filter needs the candidate bound (feedback RLS).
+	err := inCandidateTx(ctx, s.db, candidateID, true, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, q, candidateID, channel, limit)
+		if err != nil {
+			return fmt.Errorf("matching: list unseen digest matches: %w", err)
 		}
-		out = append(out, d)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var d DigestMatch
+			if err := rows.Scan(&d.MatchID, &d.OpportunityID, &d.ApplyURL, &d.Score, &d.Title, &d.Company, &d.Slug); err != nil {
+				return fmt.Errorf("matching: scan unseen digest match: %w", err)
+			}
+			out = append(out, d)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // InsertNotificationReceipts upserts receipt rows for each digest match so

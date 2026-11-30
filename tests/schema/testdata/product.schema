@@ -86,6 +86,17 @@ col candidate_match_events.path text not null
 col candidate_match_events.rerank_score numeric
 col candidate_match_events.reranker_used boolean not null default false
 col candidate_match_events.score numeric
+col candidate_match_feedback.candidate_id text not null
+col candidate_match_feedback.created_at timestamp with time zone not null default now()
+col candidate_match_feedback.listing_country text not null default ''::text
+col candidate_match_feedback.match_id text not null default ''::text
+col candidate_match_feedback.match_score double precision
+col candidate_match_feedback.opportunity_id text not null
+col candidate_match_feedback.reason text not null default ''::text
+col candidate_match_feedback.reason_text text not null default ''::text
+col candidate_match_feedback.source text not null default ''::text
+col candidate_match_feedback.updated_at timestamp with time zone not null default now()
+col candidate_match_feedback.vote text not null
 col candidate_match_indexes.candidate_id text not null
 col candidate_match_indexes.countries text[] not null default '{}'::text[]
 col candidate_match_indexes.daily_cap bigint not null default 25
@@ -166,6 +177,8 @@ col candidate_profiles.last_digest_at timestamp with time zone
 col candidate_profiles.last_matched_at timestamp with time zone
 col candidate_profiles.marketing_emails boolean not null default false
 col candidate_profiles.match_alerts boolean not null default false
+col candidate_profiles.match_avoid_countries text[] not null default '{}'::text[]
+col candidate_profiles.match_avoid_until timestamp with time zone
 col candidate_profiles.match_seniority_widen character varying(10) not null default ''::character varying
 col candidate_profiles.matches_sent bigint not null default 0
 col candidate_profiles.name character varying(255)
@@ -367,6 +380,10 @@ con applications applications_pkey PRIMARY KEY (application_id)
 con candidate_applications candidate_applications_pkey PRIMARY KEY (id)
 con candidate_checkouts candidate_checkouts_pkey PRIMARY KEY (prompt_id)
 con candidate_match_events candidate_match_events_pkey PRIMARY KEY (event_id, occurred_at)
+con candidate_match_feedback candidate_match_feedback_pkey PRIMARY KEY (candidate_id, opportunity_id)
+con candidate_match_feedback candidate_match_feedback_reason_text_len CHECK ((char_length(reason_text) <= 140))
+con candidate_match_feedback candidate_match_feedback_reason_valid CHECK ((reason = ANY (ARRAY[''::text, 'wrong_level'::text, 'wrong_field'::text, 'wrong_location'::text, 'pay'::text, 'already_applied'::text, 'other'::text])))
+con candidate_match_feedback candidate_match_feedback_vote_valid CHECK ((vote = ANY (ARRAY['good'::text, 'not_for_me'::text])))
 con candidate_match_indexes candidate_match_indexes_pkey PRIMARY KEY (candidate_id)
 con candidate_matches candidate_matches_pkey PRIMARY KEY (match_id)
 con candidate_placement_profiles candidate_placement_profiles_pkey PRIMARY KEY (candidate_id)
@@ -413,6 +430,8 @@ idx candidate_applications_pkey CREATE UNIQUE INDEX candidate_applications_pkey 
 idx candidate_checkouts_pkey CREATE UNIQUE INDEX candidate_checkouts_pkey ON public.candidate_checkouts USING btree (prompt_id)
 idx candidate_match_events_candidate_time_idx CREATE INDEX candidate_match_events_candidate_time_idx ON public.candidate_match_events USING btree (candidate_id, occurred_at DESC)
 idx candidate_match_events_pkey CREATE UNIQUE INDEX candidate_match_events_pkey ON public.candidate_match_events USING btree (event_id, occurred_at)
+idx candidate_match_feedback_pkey CREATE UNIQUE INDEX candidate_match_feedback_pkey ON public.candidate_match_feedback USING btree (candidate_id, opportunity_id)
+idx candidate_match_feedback_updated_idx CREATE INDEX candidate_match_feedback_updated_idx ON public.candidate_match_feedback USING btree (updated_at)
 idx candidate_match_indexes_embedding_hnsw CREATE INDEX candidate_match_indexes_embedding_hnsw ON public.candidate_match_indexes USING hnsw (embedding vector_cosine_ops) WHERE (enabled = true)
 idx candidate_match_indexes_pkey CREATE UNIQUE INDEX candidate_match_indexes_pkey ON public.candidate_match_indexes USING btree (candidate_id)
 idx candidate_matches_active_score_idx CREATE INDEX candidate_matches_active_score_idx ON public.candidate_matches USING btree (candidate_id, COALESCE(rerank_score, score) DESC, created_at DESC, opportunity_id) WHERE (status <> ALL (ARRAY['overflow'::text, 'dismissed'::text]))
@@ -505,6 +524,11 @@ idx opportunity_sources_source_url_idx CREATE INDEX opportunity_sources_source_u
 idx placement_reembed_outbox_due_idx CREATE INDEX placement_reembed_outbox_due_idx ON public.placement_reembed_outbox USING btree (status, next_attempt_at)
 idx placement_reembed_outbox_pkey CREATE UNIQUE INDEX placement_reembed_outbox_pkey ON public.placement_reembed_outbox USING btree (id)
 idx uq_candidate_profiles_profile_id CREATE UNIQUE INDEX uq_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id) WHERE (((profile_id)::text <> ''::text) AND (deleted_at IS NULL))
+pol candidate_match_feedback candidate_match_feedback_delete PERMISSIVE DELETE public USING (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif")) CHECK 
+pol candidate_match_feedback candidate_match_feedback_insert PERMISSIVE INSERT public USING  CHECK (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif"))
+pol candidate_match_feedback candidate_match_feedback_read PERMISSIVE SELECT public USING ((candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif")) OR ( SELECT (COALESCE(current_setting('stawi.feedback_scope'::text, true), ''::text) = 'service'::text))) CHECK 
+pol candidate_match_feedback candidate_match_feedback_update PERMISSIVE UPDATE public USING (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif")) CHECK (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif"))
+rls candidate_match_feedback force
 trg CREATE TRIGGER application_events_append_only BEFORE DELETE OR UPDATE ON public.application_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER application_events_no_truncate BEFORE TRUNCATE ON public.application_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER candidate_match_events_append_only BEFORE DELETE OR UPDATE ON public.candidate_match_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()

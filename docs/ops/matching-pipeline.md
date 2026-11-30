@@ -103,6 +103,93 @@ and email channel also gate delivery.
 Trustage match-digest cron should fire **at least hourly** so twice_daily
 windows work across timezones (see `definitions/trustage/README.md`).
 
+## Match feedback
+
+Seekers rate a match on the shortlist card or the listing page's fit panel:
+**Good match** or **Not for me**, with an optional reason (wrong level, wrong
+field, wrong location, pay, already applied, other + ≤140 chars). Endpoints:
+[API reference](../api-reference.md#candidate-surface-appsmatching).
+
+**Storage.** `candidate_match_feedback`, one row per (candidate, listing),
+last vote wins (`matching.MatchFeedbackRecord`, `matching.FeedbackStore`).
+The row keeps the match id and score the vote was cast on and the listing's
+on-site country.
+
+**Row-level security.** The table has `FORCE ROW LEVEL SECURITY` and one
+policy per command (`apps/matching/migrations/0001/20261130_0035_match_feedback_rls.sql`):
+a transaction sees and writes only the rows of the candidate bound with
+`set_config('stawi.feedback_candidate', <id>, true)`; the service scope
+(`stawi.feedback_scope = service`) reads every row (metrics, export, supply
+gaps) and cannot insert, update or delete any; an unbound transaction sees nothing. Both settings are
+transaction-local, so they are safe behind a transaction-mode pooler. The
+policy binds only roles that are not superuser and not `BYPASSRLS`; every
+query also filters by candidate itself. `TestFeedback_RLSIsolation` proves it
+as a non-superuser role.
+
+**Used at once.**
+
+- `not_for_me` leaves the listing out of the matches feed (`GET
+  /me/opportunities?filter=matches`, and the all feed unless saved or
+  applied), the paid match digest, the free weekly jobs digest and every
+  match alert (`alerts.Dispatcher` filters at delivery, so an alert queued
+  for the free-tier delay before the vote leaves it out too). The legacy
+  `GET /candidates/match` response is not filtered (the app does not use it). Undo (`DELETE`) or a later `good` vote brings it back. The
+  free shortlist keeps the slot (as with dismiss), so hiding never reveals a
+  locked match.
+- **Location nudge (conservative).** `wrong_location` on on-site listings in
+  one country, twice (different listings, within 180 days), adds that
+  country to `candidate_profiles.match_avoid_countries` (at most 5). The
+  seeker profile then blocks on-site listings only in avoided countries
+  (`SeekerProfile.AvoidCountries`, `LocationFit`). Remote listings, listings
+  in several or no resolvable countries, and countries the seeker states as
+  home or acceptable are never affected. The list is recomputed from the
+  votes on every change (serialised per seeker), so undo takes it back, and
+  `match_avoid_until` records when its votes leave the window: after that
+  the list is ignored until the next vote recomputes it. The seeker is told
+  ("We'll show fewer on-site roles in Germany") only about countries the
+  nudge actually applies to. Other reasons change no
+  preference (no reliable direction for level/field; pay data is sparse;
+  already-applied means the match was right).
+
+**Metrics.** OTel counters `matching.feedback.votes{vote,reason,source}`,
+`matching.feedback.undos` and `matching.shortlist.items_served`: feedback
+rate = votes / items served; not-for-me rate by reason = votes{vote=not_for_me,
+reason} / votes. From the database, per window:
+
+```
+curl -H "X-Admin-Token: $ADMIN_SHARED_SECRET" "$MATCHING/_admin/matches/feedback/metrics?days=30"
+```
+
+returns votes, voters, `feedback_rate` (shortlist matches found in the window
+that got a vote), `not_for_me_rate` and `not_for_me_by_reason`.
+
+**Eval workflow.** Export anonymised cases and grade the matcher against them
+next to the 41 CVs:
+
+```
+curl -H "X-Admin-Token: $ADMIN_SHARED_SECRET" \
+  "$MATCHING/_admin/matches/feedback/export?days=180" > ~/.cache/stawi-eval/feedback-cases.jsonl
+make eval-matching EVAL_AI_BASE_URL=... EVAL_FEEDBACK_CASES=~/.cache/stawi-eval/feedback-cases.jsonl
+```
+
+Each line is one seeker: matcher features (titles, seniority band, years,
+skills, industry, home/accepted/avoided countries, remote preference,
+languages; scrubbed of emails, phone numbers and "at <employer>"), listing
+ids and labels (`relevant` for good and for "already applied",
+`not_relevant` otherwise). No name, contact, CV text or free-text reason
+leaves the database; `case_id` is an HMAC of the candidate id under a random
+salt (pass `&salt=…` to keep ids stable between exports). Keep the file out
+of the repository. See `tests/eval/matching/README.md`.
+
+**Supply gaps.** Seekers with an empty or thin shortlist, grouped by
+occupation and country, worst first (no seeker named):
+
+```
+curl -H "X-Admin-Token: $ADMIN_SHARED_SECRET" "$MATCHING/_admin/matches/supply-gaps?thin=3&min_seekers=2"
+```
+
+Sourcing reads it to decide which boards to add next.
+
 ## Deploy env
 
 ### Matching

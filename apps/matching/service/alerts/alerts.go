@@ -78,6 +78,36 @@ type Dispatcher struct {
 	// WantsFirstMatch is re-checked for a FirstMatch alert (nil: yes): the
 	// candidate still accepts email from Stawi CV.
 	WantsFirstMatch func(ctx context.Context, candidateID string) bool
+	// Hidden lists the listings the candidate marked "not for me"; they are
+	// left out of every alert, including one queued before the vote (nil:
+	// none are).
+	Hidden func(ctx context.Context, candidateID string) (map[string]struct{}, error)
+}
+
+// withoutNotForMe drops the listings the candidate marked "not for me". A
+// failed lookup keeps the alert whole (logged): the vote still hides them
+// from the shortlist and digests.
+func (d *Dispatcher) withoutNotForMe(ctx context.Context, a Alert) Alert {
+	if d.Hidden == nil || len(a.Matches) == 0 {
+		return a
+	}
+	hidden, err := d.Hidden(ctx, a.CandidateID)
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("candidate_id", a.CandidateID).
+			Warn("alerts: match feedback lookup failed; alert not filtered")
+		return a
+	}
+	if len(hidden) == 0 {
+		return a
+	}
+	keep := make([]Match, 0, len(a.Matches))
+	for _, m := range a.Matches {
+		if _, h := hidden[m.CanonicalID]; !h {
+			keep = append(keep, m)
+		}
+	}
+	a.Matches = keep
+	return a
 }
 
 // Send delivers a now when the candidate has paid (or alerts are not
@@ -137,6 +167,9 @@ func teaser(n int) string {
 // when set, is the outbox row id: the notification service stores a
 // repeated id once.
 func (d *Dispatcher) deliver(ctx context.Context, a Alert, id string) error {
+	if a = d.withoutNotForMe(ctx, a); len(a.Matches) == 0 {
+		return nil
+	}
 	view, err := d.FreeTier.View(ctx, a.CandidateID, a.CandidateID)
 	if err != nil {
 		return fmt.Errorf("alerts: free tier: %w", err)

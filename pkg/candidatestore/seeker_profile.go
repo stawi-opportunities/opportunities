@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -328,9 +329,15 @@ const (
 )
 
 func applySeniorityWiden(ctx context.Context, db *sql.DB, key string, p *matching.SeekerProfile) error {
-	var w string
-	err := db.QueryRowContext(ctx, `SELECT COALESCE(match_seniority_widen, '') FROM candidate_profiles
-		WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, key).Scan(&w)
+	var (
+		w     string
+		avoid pq.StringArray
+	)
+	// The feedback-derived avoid list counts only while its votes are inside
+	// their window (match_avoid_until; matching.FeedbackAvoidCountries).
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(match_seniority_widen, ''),
+		CASE WHEN match_avoid_until IS NULL OR match_avoid_until > now() THEN COALESCE(match_avoid_countries, '{}') ELSE '{}' END
+		FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, key).Scan(&w, &avoid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -343,7 +350,32 @@ func applySeniorityWiden(ctx context.Context, db *sql.DB, key string, p *matchin
 	if w == WidenAbove || w == WidenBoth {
 		p.AcceptAbove = 1
 	}
+	p.AvoidCountries = AvoidableCountries(p, avoid)
 	return nil
+}
+
+// AvoidableCountries is the feedback-derived avoid list less the countries
+// the seeker states as home or acceptable: a stated preference always wins
+// over what their "wrong location" votes suggest.
+func AvoidableCountries(p *matching.SeekerProfile, avoid []string) []string {
+	var out []string
+	for _, cc := range avoid {
+		cc = strings.ToUpper(strings.TrimSpace(cc))
+		if cc == "" || cc == p.HomeCountry {
+			continue
+		}
+		stated := false
+		for _, a := range p.AcceptCountries {
+			if a == cc {
+				stated = true
+				break
+			}
+		}
+		if !stated {
+			out = appendUniq(out, cc)
+		}
+	}
+	return out
 }
 
 // AddSeniorityWiden records "include roles one level below/above" (dir is
