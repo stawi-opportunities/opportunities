@@ -44,6 +44,7 @@ vi.mock('@/api/candidates', () => ({
 
 vi.mock('@/api/profile', () => ({
   fetchMeCV: vi.fn(() => Promise.resolve(null)),
+  fetchProfileFields: vi.fn(() => Promise.resolve(null)),
   submitOnboarding: vi.fn(),
   fetchMeSubscription: vi.fn(() =>
     Promise.resolve({

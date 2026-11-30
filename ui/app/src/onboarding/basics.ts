@@ -64,6 +64,29 @@ export const LANGUAGES: { code: string; label: string }[] = [
 
 const SWAHILI_COUNTRIES = new Set(['KE', 'TZ', 'UG']);
 
+/** Employment types: how someone wants to work, not the job (pkg/domain IsEmploymentType). */
+const EMPLOYMENT_TYPES = new Set([
+  'full-time',
+  'full time',
+  'fulltime',
+  'part-time',
+  'part time',
+  'parttime',
+  'contract',
+  'freelance',
+  'temporary',
+  'casual',
+  'internship',
+  'remote',
+  'hybrid',
+  'onsite',
+  'on-site',
+]);
+
+export function isEmploymentType(s: string): boolean {
+  return EMPLOYMENT_TYPES.has(s.trim().toLowerCase());
+}
+
 /** Languages a seeker in `country` most likely works in. */
 export function defaultLanguages(country: string): string[] {
   return SWAHILI_COUNTRIES.has(country.toUpperCase()) ? ['en', 'sw'] : ['en'];
@@ -91,6 +114,7 @@ const EN = {
   'job.otherHint': 'For example: welder, chef, data clerk',
   'job.error': 'Pick a job or type the one you want.',
   'job.max': 'You can pick up to 3. Tap one to remove it.',
+  'job.notType': 'Tell us the job (for example "Cook"), not the hours or contract.',
   'cv.shortcut': 'Have a CV? Upload it instead.',
   'cv.title': 'Have a CV?',
   'cv.lead': 'Upload it and we fill in what we can. You can skip this.',

@@ -39,6 +39,7 @@ vi.mock('@/api/profile', async (orig) => ({
   fetchMeCV: vi.fn(),
   submitOnboarding: vi.fn(),
   uploadCV: vi.fn(),
+  fetchProfileFields: vi.fn(),
 }));
 vi.mock('@/api/candidates', () => ({
   fetchOnboardingDraft: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock('@/api/candidates', () => ({
 const submit = profile.submitOnboarding as ReturnType<typeof vi.fn>;
 const fetchCV = profile.fetchMeCV as ReturnType<typeof vi.fn>;
 const uploadCV = profile.uploadCV as ReturnType<typeof vi.fn>;
+const fetchSaved = profile.fetchProfileFields as ReturnType<typeof vi.fn>;
 const fetchDraft = candidates.fetchOnboardingDraft as ReturnType<typeof vi.fn>;
 const saveDraft = candidates.saveOnboardingDraft as ReturnType<typeof vi.fn>;
 const refresh = candidates.refreshMyMatches as ReturnType<typeof vi.fn>;
@@ -78,6 +80,7 @@ beforeEach(() => {
   setLocation();
   fetchDraft.mockResolvedValue({ step: 1, fields: {}, messages: [] });
   fetchCV.mockResolvedValue({ ok: true, present: false });
+  fetchSaved.mockResolvedValue(null);
   saveDraft.mockResolvedValue(undefined);
   submit.mockResolvedValue({ id: 'c1', profile_id: 'p1' });
   refresh.mockResolvedValue({ ok: true, matches_written: 3, opps_scanned: 40 });
@@ -277,5 +280,94 @@ describe('onboarding minimum (no CV needed)', () => {
     fireEvent.click(screen.getByTestId('basics-finish'));
     expect(await screen.findByRole('radiogroup', { name: 'Choose a plan' })).toBeVisible();
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('prefills from the saved profile: a known title is a pick, the country and town are kept', async () => {
+    fetchSaved.mockResolvedValue({
+      target_job_title: 'Cook',
+      preferred_countries: ['ug'],
+      preferred_locations: ['Gulu'],
+      languages: ['English', 'Kiswahili'],
+    });
+    render(<Onboarding />);
+    await screen.findByText('What work are you looking for?');
+    expect(screen.getByRole('button', { name: /^Cook/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText(/Another job/)).toHaveValue('');
+    next();
+    await screen.findByText('Where do you want to work?');
+    expect(screen.getByLabelText('Country')).toHaveValue('UG');
+    expect(screen.getByLabelText(/Town or area/)).toHaveValue('Gulu');
+    expect(screen.getByRole('button', { name: /Kiswahili/ })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+
+  it('a saved title that is not an occupation shows as "another job"', async () => {
+    fetchSaved.mockResolvedValue({
+      target_job_title: 'Senior Accountant',
+      preferred_roles: ['Auditor'],
+    });
+    render(<Onboarding />);
+    await screen.findByText('What work are you looking for?');
+    expect(screen.getByLabelText(/Another job/)).toHaveValue('Senior Accountant');
+    next();
+    expect(await screen.findByText('Where do you want to work?')).toBeVisible();
+  });
+
+  it('a remote-only profile shows "Remote only" and keeps it on submit', async () => {
+    fetchSaved.mockResolvedValue({
+      target_job_title: 'Software developer',
+      preferred_regions: ['remote'],
+    });
+    render(<Onboarding />);
+    await screen.findByText('What work are you looking for?');
+    next();
+    await screen.findByText('Where do you want to work?');
+    expect(screen.getByLabelText('Country')).toHaveValue('REMOTE');
+    next();
+    await screen.findByText('When can you start?');
+    fireEvent.click(screen.getByTestId('basics-finish'));
+    await waitFor(() => expect(submit).toHaveBeenCalled());
+    expect(submit.mock.calls[0]![0]).toMatchObject({
+      country: '',
+      preferred_regions: ['remote'],
+      target_job_title: 'Software developer',
+    });
+  });
+
+  it('every East African country is offered first, and any other country can be searched', async () => {
+    render(<Onboarding />);
+    await screen.findByText('What work are you looking for?');
+    fireEvent.click(screen.getByRole('button', { name: /^Cook/ }));
+    next();
+    await screen.findByText('Where do you want to work?');
+    const select = screen.getByLabelText('Country') as HTMLSelectElement;
+    const east = [...select.querySelectorAll('optgroup[label="East Africa"] option')].map(
+      (o) => o.textContent
+    );
+    expect(east.slice(0, 4)).toEqual(['Kenya', 'Uganda', 'Tanzania', 'Rwanda']);
+    expect(east).toEqual(expect.arrayContaining(['Burundi', 'South Sudan', 'Somalia', 'DR Congo']));
+    expect(
+      select.querySelectorAll('optgroup[label="Rest of Africa"] option').length
+    ).toBeGreaterThan(40);
+
+    fireEvent.change(select, { target: { value: '__other__' } });
+    fireEvent.change(screen.getByLabelText('Search countries'), { target: { value: 'germ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Germany' }));
+    expect(screen.getByRole('button', { name: 'Change country' })).toBeVisible();
+    next();
+    await screen.findByText('When can you start?');
+    fireEvent.click(screen.getByTestId('basics-finish'));
+    await waitFor(() => expect(submit).toHaveBeenCalled());
+    expect(submit.mock.calls[0]![0]).toMatchObject({ country: 'DE', preferred_languages: ['en'] });
+  });
+
+  it('an employment type is not a job', async () => {
+    render(<Onboarding />);
+    await screen.findByText('What work are you looking for?');
+    fireEvent.change(screen.getByLabelText(/Another job/), { target: { value: 'Full-time' } });
+    next();
+    expect(await screen.findByText(/not the hours or contract/)).toBeVisible();
   });
 });

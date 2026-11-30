@@ -7,7 +7,8 @@ import {
   type ProfileFieldsPayload,
 } from '@/api/profile';
 import { Button } from '@/components/ui/Button';
-import { ONBOARDING_COUNTRIES } from '@/constants/countries';
+import { REMOTE_ONLY, isPickableCountry } from '@/constants/countries';
+import { CountryPicker } from './CountryPicker';
 import {
   AVAILABILITY,
   LANGUAGES,
@@ -15,6 +16,7 @@ import {
   OCCUPATIONS,
   basicsCopy as c,
   defaultLanguages,
+  isEmploymentType,
   looksLikePhone,
   type Availability,
 } from '@/onboarding/basics';
@@ -34,15 +36,26 @@ export interface BasicsAnswers {
 }
 
 const KNOWN = new Set(OCCUPATIONS.map((o) => o.label.toLowerCase()));
-const COUNTRY_CODES = new Set(ONBOARDING_COUNTRIES.map((x) => x.code));
 
-/** Prefill from a saved draft (resume after abandoning mid-way). */
+/**
+ * Prefill from what we already hold (the draft, merged with the saved
+ * profile): a saved title that is one of the occupations shows as a pick,
+ * any other as "another job"; a remote-only profile shows "Remote only".
+ */
 export function answersFromFields(f: OnboardingChatFields): BasicsAnswers {
-  const picks = (f.job_types ?? []).filter((j) => KNOWN.has(j.toLowerCase()));
   const title = f.target_job_title?.trim() ?? '';
-  const otherJob = title && !KNOWN.has(title.toLowerCase()) ? title : '';
+  const titleKnown = Boolean(title) && KNOWN.has(title.toLowerCase());
+  const picks = [...(titleKnown ? [title] : []), ...(f.job_types ?? [])].filter((j, i, all) => {
+    const k = j.toLowerCase();
+    return KNOWN.has(k) && all.findIndex((x) => x.toLowerCase() === k) === i;
+  });
+  const otherJob = title && !titleKnown && !isEmploymentType(title) ? title : '';
   const rawCountry = (f.preferred_countries?.[0] ?? f.country ?? '').toUpperCase();
-  const country = COUNTRY_CODES.has(rawCountry) ? rawCountry : '';
+  const country = isPickableCountry(rawCountry)
+    ? rawCountry
+    : f.preferred_regions?.includes('remote')
+      ? REMOTE_ONLY
+      : '';
   const status = f.job_search_status as Availability | undefined;
   return {
     occupations: canonical(picks).slice(0, MAX_OCCUPATIONS),
@@ -56,21 +69,77 @@ export function answersFromFields(f: OnboardingChatFields): BasicsAnswers {
   };
 }
 
+const LANGUAGE_NAMES: Record<string, string> = {
+  english: 'en',
+  swahili: 'sw',
+  kiswahili: 'sw',
+  french: 'fr',
+  arabic: 'ar',
+  amharic: 'am',
+};
+
+function languageCodes(langs: string[]): string[] {
+  const out: string[] = [];
+  for (const l of langs) {
+    const low = l.trim().toLowerCase();
+    const code =
+      low.length === 2 ? low : Object.entries(LANGUAGE_NAMES).find(([n]) => low.includes(n))?.[1];
+    if (code && LANGUAGES.some((x) => x.code === code) && !out.includes(code)) out.push(code);
+  }
+  return out;
+}
+
+/**
+ * Fill the answers the draft lacks from the saved profile (CV reading,
+ * profile hub, an earlier onboarding), so a seeker sent back for one
+ * missing answer sees what we already know instead of a blank form.
+ */
+export function withProfileDefaults(
+  f: OnboardingChatFields,
+  pf: ProfileFieldsPayload | null | undefined
+): OnboardingChatFields {
+  if (!pf) return f;
+  const out = { ...f };
+  if (!out.target_job_title?.trim() && pf.target_job_title?.trim()) {
+    out.target_job_title = pf.target_job_title.trim();
+  }
+  if (!out.job_types?.length && pf.preferred_roles?.length) out.job_types = pf.preferred_roles;
+  if (!out.preferred_countries?.length && pf.preferred_countries?.length) {
+    out.preferred_countries = pf.preferred_countries.map((c) => c.toUpperCase());
+  }
+  if (!out.preferred_regions?.length && pf.preferred_regions?.length) {
+    out.preferred_regions = pf.preferred_regions;
+  }
+  if (!out.preferred_languages?.length && pf.languages?.length) {
+    const codes = languageCodes(pf.languages);
+    if (codes.length) out.preferred_languages = codes;
+  }
+  if (!out.town?.trim() && pf.preferred_locations?.[0]?.trim()) {
+    out.town = pf.preferred_locations[0].trim();
+  }
+  if (!out.job_search_status && pf.job_search_status) out.job_search_status = pf.job_search_status;
+  if (!out.experience_level && pf.experience_level) out.experience_level = pf.experience_level;
+  return out;
+}
+
 /** Draft / profile fields for these answers (the payload is built from them). */
 export function answersToFields(
   a: BasicsAnswers,
   base: OnboardingChatFields
 ): OnboardingChatFields {
   const other = a.otherJob.trim();
+  const remote = a.country === REMOTE_ONLY;
+  const regions = base.preferred_regions ?? [];
   return {
     ...base,
     // The typed job wins; otherwise the first pick is the target title.
     target_job_title: other || a.occupations[0] || base.target_job_title,
     job_types: a.occupations,
-    country: a.country,
-    preferred_countries: [a.country],
-    // Remote-only is not offered here; picking a country clears it.
-    preferred_regions: (base.preferred_regions ?? []).filter((r) => r !== 'remote'),
+    // Remote only: no country, the "remote" region (the server counts it as
+    // the place). Otherwise the stored regions are kept as they are.
+    country: remote ? '' : a.country,
+    preferred_countries: remote ? [] : [a.country],
+    preferred_regions: remote && !regions.includes('remote') ? [...regions, 'remote'] : regions,
     town: a.town.trim() || undefined,
     preferred_languages: a.languages,
     job_search_status: a.availability,
@@ -154,7 +223,7 @@ export function BasicsForm({
         else next.otherJob = title;
       }
       const cc = (pf.preferred_countries?.[0] ?? '').toUpperCase();
-      if (!prev.country && COUNTRY_CODES.has(cc)) {
+      if (!prev.country && isPickableCountry(cc)) {
         next.country = cc;
         if (!langsTouched) next.languages = defaultLanguages(cc);
       }
@@ -193,6 +262,11 @@ export function BasicsForm({
     if (step === 1) {
       if (a.occupations.length === 0 && !a.otherJob.trim()) {
         setErrors({ job: c('job.error') });
+        document.getElementById(ids.other)?.focus();
+        return;
+      }
+      if (a.occupations.length === 0 && isEmploymentType(a.otherJob)) {
+        setErrors({ job: c('job.notType') });
         document.getElementById(ids.other)?.focus();
         return;
       }
@@ -329,21 +403,14 @@ export function BasicsForm({
             <label htmlFor={ids.country} className="field-label">
               {c('place.country')}
             </label>
-            <select
+            <CountryPicker
               id={ids.country}
-              className="input-field"
               value={a.country}
-              onChange={(e) => setCountry(e.target.value)}
-              aria-invalid={errors.country ? true : undefined}
-              aria-describedby={errors.country ? `${ids.country}-err` : undefined}
-            >
-              <option value="">{c('place.countryChoose')}</option>
-              {ONBOARDING_COUNTRIES.map((x) => (
-                <option key={x.code} value={x.code}>
-                  {x.name}
-                </option>
-              ))}
-            </select>
+              onChange={setCountry}
+              chooseLabel={c('place.countryChoose')}
+              invalid={Boolean(errors.country)}
+              describedBy={errors.country ? `${ids.country}-err` : undefined}
+            />
             {errors.country && (
               <p id={`${ids.country}-err`} className="field-error" role="alert">
                 {errors.country}

@@ -23,6 +23,9 @@ func TestOnboardingMissing(t *testing.T) {
 		{name: "occupation pick instead of title", cand: &CandidateProfile{PreferredRoles: "House help, Cook", PreferredCountries: "UG"}, want: []string{}},
 		{name: "legacy json occupation list", cand: &CandidateProfile{PreferredRoles: `["Farm worker"]`, PreferredCountries: `["TZ"]`}, want: []string{}},
 		{name: "remote-only legacy profile", cand: &CandidateProfile{TargetJobTitle: "Developer", PreferredRegions: `["remote"]`}, want: []string{}},
+		{name: "employment types only are not a job", cand: &CandidateProfile{TargetJobTitle: "Internship", PreferredRoles: "Full-time, part time", PreferredCountries: "KE"},
+			want: []string{OnboardingNeedJob}},
+		{name: "a job among employment types", cand: &CandidateProfile{PreferredRoles: "Full-time, Cook", PreferredCountries: "KE"}, want: []string{}},
 		{name: "region that is not remote", cand: &CandidateProfile{TargetJobTitle: "Developer", PreferredRegions: "Africa"}, want: []string{OnboardingNeedCountry}},
 	}
 	for _, tc := range cases {
@@ -48,4 +51,11 @@ func TestSplitList(t *testing.T) {
 		require.Equal(t, want, SplitList(in), "SplitList(%q)", in)
 	}
 	require.Equal(t, "Cook, House help", JoinList([]string{" Cook", "", "House help "}))
+}
+
+func TestMergeList(t *testing.T) {
+	require.Equal(t, []string{"Cook", "Accountant"}, MergeList([]string{"Cook", " "}, []string{"cook", "Accountant"}))
+	require.Empty(t, MergeList(nil, nil))
+	require.True(t, IsEmploymentType(" Full-Time "))
+	require.False(t, IsEmploymentType("Casual labourer"))
 }

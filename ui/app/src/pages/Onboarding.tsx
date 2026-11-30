@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/providers/AuthProvider';
-import { fetchMeCV, submitOnboarding, type OnboardingPayload } from '@/api/profile';
+import {
+  fetchMeCV,
+  fetchProfileFields,
+  submitOnboarding,
+  type OnboardingPayload,
+} from '@/api/profile';
 import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -25,6 +30,7 @@ import { freeTierDashboardEnabled, pathMatchesStageHome } from '@/utils/userStag
 import {
   BasicsForm,
   answersToFields,
+  withProfileDefaults,
   type BasicsAnswers,
 } from '@/components/onboarding/BasicsForm';
 import { refreshMyMatches } from '@/api/candidates';
@@ -155,8 +161,14 @@ export default function Onboarding() {
     (async () => {
       let draft: Awaited<ReturnType<typeof fetchOnboardingDraft>>;
       let cv: Awaited<ReturnType<typeof fetchMeCV>>;
+      let saved: Awaited<ReturnType<typeof fetchProfileFields>> = null;
       try {
-        [draft, cv] = await Promise.all([fetchOnboardingDraft(), fetchMeCV()]);
+        [draft, cv, saved] = await Promise.all([
+          fetchOnboardingDraft(),
+          fetchMeCV(),
+          // The saved profile only fills gaps in the form: never fatal.
+          fetchProfileFields().catch(() => null),
+        ]);
       } catch (e) {
         if (cancelled) return;
         // Start fresh rather than spin forever, but say why the answers are gone.
@@ -168,7 +180,7 @@ export default function Onboarding() {
       }
       if (cancelled) return;
 
-      let f = draftToChatFields(draft.fields);
+      let f = withProfileDefaults(draftToChatFields(draft.fields), saved);
       let msgs = filterPlacementMessages(draft.messages ?? []);
       f = mergeCVIntoFields(f, cv);
 

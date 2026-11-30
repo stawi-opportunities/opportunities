@@ -35,7 +35,11 @@ vi.mock('@/hooks/useUserContext', () => ({
 
 // Checkout is an external payment provider: the boundary is stubbed.
 vi.mock('@/utils/checkout', () => ({ startCheckoutAndNavigate: vi.fn() }));
-vi.mock('@/api/profile', () => ({ fetchMeCV: vi.fn(), submitOnboarding: vi.fn() }));
+vi.mock('@/api/profile', () => ({
+  fetchMeCV: vi.fn(),
+  submitOnboarding: vi.fn(),
+  fetchProfileFields: vi.fn(async () => null),
+}));
 vi.mock('@/api/candidates', () => ({
   fetchOnboardingDraft: vi.fn(),
   saveOnboardingDraft: vi.fn(),

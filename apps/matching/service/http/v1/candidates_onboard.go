@@ -143,64 +143,11 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 			return
 		}
 
-		// job_types carries occupation names ("Cook", "House help"): they
-		// become extra seeker titles. A seeker who only picked occupations
-		// gets the first as the target title the match vector is built from.
-		jobTypes := domain.SplitList(domain.JoinList(in.JobTypes))
-		title := strings.TrimSpace(in.TargetJobTitle)
-		if title == "" && len(jobTypes) > 0 {
-			title = jobTypes[0]
-		}
 		contactIDs := onboardPhoneContact(ctx, deps.Contacts, in.Phone)
 
 		candidateID, err := deps.Store.OnboardAtomically(ctx, profileID, func(c *domain.CandidateProfile) {
 			c.ProfileID = profileID
-			c.TargetJobTitle = title
-			c.ExperienceLevel = in.ExperienceLevel
-			c.JobSearchStatus = in.JobSearchStatus
-			c.WantsATSReport = in.WantsATSReport
-			// Comma-separated, the form the profile hub and the matcher read
-			// (candidatestore.splitCSV); JSON arrays here were read back as
-			// `["Cook"` and dropped from the seeker's titles and languages.
-			c.PreferredRegions = domain.JoinList(in.PreferredRegions)
-			c.PreferredTimezones = domain.JoinList(in.PreferredTimezones)
-			c.Languages = domain.JoinList(in.PreferredLanguages)
-			c.PreferredRoles = domain.JoinList(jobTypes)
-			c.PreferredCountries = strings.TrimSpace(in.Country)
-			if town := strings.TrimSpace(in.Town); town != "" {
-				c.PreferredLocations = town
-			}
-			if in.WhatsAppAlerts {
-				c.CommWhatsapp = true
-			}
-			for _, id := range contactIDs {
-				if !slices.Contains(c.CVContactIDs, id) {
-					c.CVContactIDs = append(c.CVContactIDs, id)
-				}
-			}
-			// The plan the seeker picked is what checkout will sell them. An
-			// entitled candidate (paid, trial, past_due) keeps the plan and
-			// tier they hold: onboarding never downgrades a purchase. The
-			// store writes neither billing column (see SaveOnboarding).
-			if !billing.Entitled(string(c.Subscription)) {
-				c.PlanID = in.Plan
-			}
-			c.Status = domain.CandidateActive
-			if in.SalaryMin != nil {
-				c.SalaryMin = *in.SalaryMin
-			}
-			if in.SalaryMax != nil {
-				c.SalaryMax = *in.SalaryMax
-			}
-			if in.USWorkAuth != nil {
-				c.USWorkAuth = in.USWorkAuth
-			}
-			if in.NeedsSponsorship != nil {
-				c.NeedsSponsorship = in.NeedsSponsorship
-			}
-			if in.Currency != "" {
-				c.Currency = in.Currency
-			}
+			applyOnboarding(c, in, contactIDs)
 		})
 		if err != nil {
 			log.WithError(err).WithField("profile_id", profileID).
@@ -230,6 +177,88 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 			"id":         candidateID, // product-local job-seeker id
 			"profile_id": profileID,   // platform person (JWT sub)
 		})
+	}
+}
+
+// applyOnboarding merges the submitted answers into the job-seeker row. It
+// only ever adds: a blank or missing answer keeps what the row holds (from
+// the CV, the profile hub or an earlier onboarding), so a seeker sent back
+// to onboarding for one missing answer loses nothing else.
+//
+//   - job_types are occupations ("Cook", "House help"): they go in front of
+//     the stored preferred roles (extra seeker titles), never replace them.
+//     With no typed title, the first occupation is the target title the
+//     match vector is built from.
+//   - town goes in front of the stored preferred locations.
+//   - currency changes only together with a submitted salary.
+//
+// Lists are written comma-separated, the form the profile hub and the
+// matcher read (candidatestore.splitCSV).
+func applyOnboarding(c *domain.CandidateProfile, in onboardPayload, contactIDs []string) {
+	jobs := make([]string, 0, len(in.JobTypes))
+	for _, j := range domain.SplitList(domain.JoinList(in.JobTypes)) {
+		if !domain.IsEmploymentType(j) {
+			jobs = append(jobs, j)
+		}
+	}
+	title := strings.TrimSpace(in.TargetJobTitle)
+	if domain.IsEmploymentType(title) {
+		title = ""
+	}
+	if title == "" && len(jobs) > 0 && strings.TrimSpace(c.TargetJobTitle) == "" {
+		title = jobs[0]
+	}
+	setIf(&c.TargetJobTitle, title)
+	setIf(&c.ExperienceLevel, in.ExperienceLevel)
+	setIf(&c.JobSearchStatus, in.JobSearchStatus)
+	setIf(&c.PreferredCountries, in.Country)
+	setIf(&c.PreferredRegions, domain.JoinList(in.PreferredRegions))
+	setIf(&c.PreferredTimezones, domain.JoinList(in.PreferredTimezones))
+	setIf(&c.Languages, domain.JoinList(in.PreferredLanguages))
+	// Employment types the chat sends stay in roles as before (the matcher
+	// drops them from titles); occupations go first.
+	c.PreferredRoles = domain.JoinList(domain.MergeList(
+		domain.SplitList(domain.JoinList(in.JobTypes)), domain.SplitList(c.PreferredRoles)))
+	if town := strings.TrimSpace(in.Town); town != "" {
+		c.PreferredLocations = domain.JoinList(domain.MergeList([]string{town}, domain.SplitList(c.PreferredLocations)))
+	}
+	if in.WhatsAppAlerts {
+		c.CommWhatsapp = true
+	}
+	for _, id := range contactIDs {
+		if !slices.Contains(c.CVContactIDs, id) {
+			c.CVContactIDs = append(c.CVContactIDs, id)
+		}
+	}
+	c.WantsATSReport = c.WantsATSReport || in.WantsATSReport
+	// The plan the seeker picked is what checkout will sell them. An
+	// entitled candidate (paid, trial, past_due) keeps the plan and tier
+	// they hold: onboarding never downgrades a purchase. The store writes
+	// neither billing column (see SaveOnboarding).
+	if !billing.Entitled(string(c.Subscription)) {
+		c.PlanID = in.Plan
+	}
+	c.Status = domain.CandidateActive
+	if in.SalaryMin != nil || in.SalaryMax != nil {
+		if in.SalaryMin != nil {
+			c.SalaryMin = *in.SalaryMin
+		}
+		if in.SalaryMax != nil {
+			c.SalaryMax = *in.SalaryMax
+		}
+		setIf(&c.Currency, in.Currency)
+	}
+	if in.USWorkAuth != nil {
+		c.USWorkAuth = in.USWorkAuth
+	}
+	if in.NeedsSponsorship != nil {
+		c.NeedsSponsorship = in.NeedsSponsorship
+	}
+}
+
+func setIf(dst *string, v string) {
+	if v = strings.TrimSpace(v); v != "" {
+		*dst = v
 	}
 }
 

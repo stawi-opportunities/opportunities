@@ -338,3 +338,89 @@ func TestCandidatesOnboardHandler_PhoneIsBestEffort(t *testing.T) {
 		})
 	}
 }
+
+// A seeker whose CV filled the profile is sent back to onboarding for the
+// one answer missing (the country). Submitting it must not wipe what the CV
+// and profile hub stored: blank answers keep the row's values, occupations
+// and the town go in front of the stored lists, and the currency changes
+// only together with a salary.
+func TestCandidatesOnboardHandler_ReonboardingKeepsRicherProfile(t *testing.T) {
+	t.Parallel()
+	store := &fakeOnboardStore{seed: &domain.CandidateProfile{
+		TargetJobTitle:     "Senior Accountant",
+		ExperienceLevel:    "senior",
+		JobSearchStatus:    "open_to_offers",
+		PreferredRoles:     "Accountant, Auditor",
+		PreferredRegions:   "Africa",
+		PreferredTimezones: "EAT",
+		Languages:          "en, fr",
+		PreferredLocations: "Nairobi, Mombasa",
+		SalaryMin:          100000,
+		SalaryMax:          150000,
+		Currency:           "KES",
+		WantsATSReport:     true,
+	}}
+	h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+
+	// What the onboarding form sends: its answers, blanks for the rest,
+	// the default USD currency without a salary.
+	const body = `{
+	  "target_job_title": "", "experience_level": "", "job_search_status": "",
+	  "job_types": ["Cook"], "preferred_regions": [], "preferred_timezones": [],
+	  "preferred_languages": [], "country": "KE", "town": "Kisumu",
+	  "currency": "USD", "wants_ats_report": false, "plan": "starter", "agree_terms": true
+	}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqOnboard(t, body))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	c := store.updatedCand
+	require.Equal(t, "Senior Accountant", c.TargetJobTitle, "a pick never replaces a stored title")
+	require.Equal(t, "senior", c.ExperienceLevel)
+	require.Equal(t, "open_to_offers", c.JobSearchStatus)
+	require.Equal(t, "Cook, Accountant, Auditor", c.PreferredRoles)
+	require.Equal(t, "Africa", c.PreferredRegions)
+	require.Equal(t, "EAT", c.PreferredTimezones)
+	require.Equal(t, "en, fr", c.Languages)
+	require.Equal(t, "Kisumu, Nairobi, Mombasa", c.PreferredLocations)
+	require.Equal(t, "KE", c.PreferredCountries)
+	require.Equal(t, "KES", c.Currency, "no salary submitted: currency unchanged")
+	require.EqualValues(t, 100000, c.SalaryMin)
+	require.True(t, c.WantsATSReport)
+	require.True(t, c.OnboardingComplete())
+}
+
+func TestCandidatesOnboardHandler_SubmittedAnswersReplaceAndSalarySetsCurrency(t *testing.T) {
+	t.Parallel()
+	store := &fakeOnboardStore{seed: &domain.CandidateProfile{
+		TargetJobTitle: "Accountant", Languages: "en", Currency: "KES", SalaryMin: 1,
+		PreferredLocations: "Kisumu, Nairobi",
+	}}
+	h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+	const body = `{"target_job_title":"Driver","preferred_languages":["en","sw"],"country":"UG",
+	  "town":"kisumu","salary_min":500,"currency":"USD","plan":"starter","agree_terms":true}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqOnboard(t, body))
+	require.Equal(t, http.StatusOK, rec.Code)
+	c := store.updatedCand
+	require.Equal(t, "Driver", c.TargetJobTitle)
+	require.Equal(t, "en, sw", c.Languages)
+	require.Equal(t, "UG", c.PreferredCountries)
+	require.Equal(t, "kisumu, Nairobi", c.PreferredLocations, "the town is not listed twice")
+	require.EqualValues(t, 500, c.SalaryMin)
+	require.Equal(t, "USD", c.Currency)
+}
+
+// Employment types are not jobs: they never become the target title.
+func TestCandidatesOnboardHandler_EmploymentTypesAreNotTheJob(t *testing.T) {
+	t.Parallel()
+	store := &fakeOnboardStore{}
+	h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+	const body = `{"target_job_title":"Internship","job_types":["Full-time","Nurse"],"country":"KE",
+	  "plan":"starter","agree_terms":true}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqOnboard(t, body))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "Nurse", store.updatedCand.TargetJobTitle)
+	require.True(t, store.updatedCand.OnboardingComplete())
+}

@@ -5,6 +5,7 @@ package repository_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -56,6 +57,18 @@ func (e *passEnv) caps(key string) (daily, weekly int) {
 	require.NoError(e.t, e.db.QueryRowContext(e.ctx,
 		`SELECT daily_cap, weekly_cap FROM candidate_match_indexes WHERE candidate_id = $1`, key).Scan(&daily, &weekly))
 	return daily, weekly
+}
+
+// passEndFrom is what the database computes for "from + one pass": the
+// month arithmetic runs in the database's time zone, so a Go-side
+// AddDate in local time disagrees whenever local and database dates fall
+// in different months (e.g. 00:05 EAT on the 1st).
+func (e *passEnv) passEndFrom(from string, args ...any) time.Time {
+	e.t.Helper()
+	var at time.Time
+	require.NoError(e.t, e.db.QueryRowContext(e.ctx,
+		`SELECT (`+from+`) + $`+fmt.Sprint(len(args)+1)+`::interval`, append(args, repository.PassLength)...).Scan(&at))
+	return at
 }
 
 func (e *passEnv) row(id string) *domain.CandidateProfile {
@@ -117,7 +130,7 @@ func TestActivateSubscription_KeysCapsOnProfileIDMatchIndex(t *testing.T) {
 	require.Equal(t, domain.SubscriptionPaid, got.Subscription)
 	require.Equal(t, "starter", got.PlanID)
 	require.NotNil(t, got.CurrentPeriodEnd)
-	require.WithinDuration(t, time.Now().AddDate(0, 1, 0), *got.CurrentPeriodEnd, time.Hour)
+	require.WithinDuration(t, e.passEndFrom("now()"), *got.CurrentPeriodEnd, time.Minute)
 	daily, weekly := e.caps("prof_pay")
 	require.Equal(t, []int{2, 5}, []int{daily, weekly}, "paid caps land on the profile-keyed index")
 
@@ -133,7 +146,7 @@ func TestActivateSubscription_KeysCapsOnProfileIDMatchIndex(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 	got = e.row(c.ID)
-	require.WithinDuration(t, firstEnd.AddDate(0, 1, 0), *got.CurrentPeriodEnd, time.Minute)
+	require.WithinDuration(t, e.passEndFrom("$1::timestamptz", firstEnd), *got.CurrentPeriodEnd, time.Second)
 	daily, weekly = e.caps("prof_pay")
 	require.Equal(t, []int{50, 0}, []int{daily, weekly})
 
@@ -141,7 +154,7 @@ func TestActivateSubscription_KeysCapsOnProfileIDMatchIndex(t *testing.T) {
 	e.exec(`UPDATE candidate_profiles SET subscription='free', current_period_end = now() - interval '10 days' WHERE id=$1`, c.ID)
 	_, err = e.repo.ActivateSubscription(e.ctx, c.ID, "sub_3", "starter")
 	require.NoError(t, err)
-	require.WithinDuration(t, time.Now().AddDate(0, 1, 0), *e.row(c.ID).CurrentPeriodEnd, time.Hour)
+	require.WithinDuration(t, e.passEndFrom("now()"), *e.row(c.ID).CurrentPeriodEnd, time.Minute)
 
 	// Granting to nobody is an error, not a silent success.
 	_, err = e.repo.ActivateSubscription(e.ctx, "nobody", "sub_x", "starter")
