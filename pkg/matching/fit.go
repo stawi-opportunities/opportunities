@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	lru "github.com/hashicorp/golang-lru/v2"
 )
@@ -307,27 +308,108 @@ func SupervisesPeople(title string) bool {
 }
 
 // icBand reads the level of a title with no explicit seniority cue, for
-// comparison with a more senior seeker only: support roles are entry level
-// (unless the seeker's own title is that support occupation: a receptionist
-// of six years is a receptionist). step is true for a seeker who manages or
-// supervises people (SeekerProfile.Manages / Supervises) and a title without
-// management in it: an individual-contributor role one level below them —
-// ranked lower (StepDownFactor), never blocked. BandUnknown when it cannot
-// say.
+// comparison with a more senior seeker only.
+//
+//   - Support roles are entry level, unless the seeker's own title is that
+//     support occupation (a receptionist of six years is a receptionist) or
+//     the listing also names the seeker's own occupation ("Driver cum
+//     Messenger" for a driver).
+//   - For a seeker who manages or supervises people (SeekerProfile.Manages /
+//     Supervises), a title without management in it, support titles
+//     included, is one level below them: step is true, and the gap is
+//     ranked lower (StepDownFactor), never blocked.
+//
+// BandUnknown when it cannot say.
 func icBand(p *SeekerProfile, seekerTitle, title string) (band int, step bool) {
+	leads := p.Manages || p.Supervises
 	if nouns := supportNouns(title); len(nouns) > 0 {
-		own := strings.ToLower(seekerTitle)
+		// Their own occupation is their target or current title, not a
+		// role they held years ago (a front office supervisor who started
+		// as a receptionist).
+		own := strings.ToLower(strings.Join(primaryTitles(p, seekerTitle), " | "))
 		for _, n := range nouns {
 			if strings.Contains(own, n) {
 				return BandUnknown, false
 			}
 		}
+		// A support occupation listed beside theirs ("Driver cum Messenger",
+		// "Office Driver/Messenger") is their occupation with extra duties.
+		// "Assisting" only grades it ("Assisting Accountant").
+		if !onlySupportModifiers(nouns) {
+			for _, t := range primaryTitles(p, seekerTitle) {
+				if noun := occupationNoun(t); noun != "" && containsWord(title, noun) {
+					return BandUnknown, false
+				}
+			}
+		}
+		if leads {
+			return max(p.Band-1, BandIntern), true
+		}
 		return BandEntry, false
 	}
-	if (p.Manages || p.Supervises) && !reTitleManagement.MatchString(title) {
+	if leads && !reTitleManagement.MatchString(title) {
 		return max(p.Band-1, BandIntern), true
 	}
 	return BandUnknown, false
+}
+
+// primaryTitles are the seeker's own occupation: their first two titles
+// (target and current; SeekerProfile.Titles is most important first), or
+// the given title when the profile lists none.
+func primaryTitles(p *SeekerProfile, seekerTitle string) []string {
+	if len(p.Titles) == 0 {
+		return []string{seekerTitle}
+	}
+	return p.Titles[:min(2, len(p.Titles))]
+}
+
+// supportModifiers are support words that grade an occupation rather than
+// name another one.
+var supportModifiers = map[string]bool{"assisting": true, "helper": true}
+
+func onlySupportModifiers(nouns []string) bool {
+	for _, n := range nouns {
+		if !supportModifiers[n] {
+			return false
+		}
+	}
+	return true
+}
+
+// genericRoleNouns name a grade or a relation, not an occupation.
+var genericRoleNouns = map[string]bool{
+	"officer": true, "manager": true, "supervisor": true, "assistant": true, "executive": true,
+	"lead": true, "head": true, "staff": true, "specialist": true, "coordinator": true,
+	"associate": true, "consultant": true, "representative": true, "agent": true,
+}
+
+// occupationNoun is the last word of a title when it names an occupation
+// ("Long Haul Truck Driver" → "driver"); "" for a grade ("Finance Officer").
+func occupationNoun(title string) string {
+	words := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) })
+	if len(words) == 0 || genericRoleNouns[words[len(words)-1]] {
+		return ""
+	}
+	return words[len(words)-1]
+}
+
+func containsWord(title, word string) bool {
+	for _, w := range strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if w == word {
+			return true
+		}
+	}
+	return false
+}
+
+// sameTitle: two titles that read the same once case, punctuation and
+// spacing are ignored.
+func sameTitle(a, b string) bool {
+	norm := func(s string) string {
+		return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
+	}
+	na := norm(a)
+	return na != "" && na == norm(b)
 }
 
 // SeniorityGap is listing band minus seeker band (0 when either is unknown).
@@ -347,6 +429,14 @@ func seniorityGap(p *SeekerProfile, seekerTitle string, j JobFacts) (int, bool) 
 	if p.Band == BandUnknown {
 		return 0, false
 	}
+	// Their own (target or current) title: the band a title implies is not
+	// a level away from someone who holds it (a clerk of works of ten
+	// years).
+	for _, own := range primaryTitles(p, seekerTitle) {
+		if sameTitle(own, j.Title) {
+			return 0, false
+		}
+	}
 	b := TitleBand(j.Title)
 	if b == BandUnknown {
 		// Only ever used to find a role too junior for the seeker, never to
@@ -365,6 +455,18 @@ func seniorityGap(p *SeekerProfile, seekerTitle string, j JobFacts) (int, bool) 
 		return 0, false
 	}
 	gap := b - p.Band
+	// A seeker who manages or supervises people stepping down to a
+	// frontline title ("Farm Assistant" for a farm supervisor) is one level
+	// down, ranked lower and never blocked. Internships stay out of reach.
+	// (A one-level gap to a mid or senior title keeps the ordinary
+	// one-level factor.)
+	if (gap <= -2 || (gap == -1 && b <= BandEntry)) && b >= BandEntry &&
+		(p.Manages || p.Supervises) && !reTitleManagement.MatchString(j.Title) {
+		if g := widenGap(p, -1); g != -1 {
+			return g, false
+		}
+		return -1, true
+	}
 	// An entry-level support role for someone five or more years in is a
 	// step back, not a match.
 	if b <= BandEntry && p.Years >= 5 && gap == -1 {
@@ -455,8 +557,8 @@ func experienceGap(p *SeekerProfile, desc string) int {
 	entry := p.Band != BandUnknown && p.Band <= BandEntry
 	switch {
 	// An entry-level seeker against "2 years" is a near miss (ranked down);
-	// three or more is out of reach.
-	case lo >= years+3 || (entry && lo >= 3):
+	// three or more is out of reach unless they already have that many.
+	case lo >= years+3 || (entry && lo >= 3 && lo > years):
 		return 2
 	case lo > years || (entry && lo >= 1):
 		return 1
@@ -581,7 +683,7 @@ func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
 		// "Guest Relations" or "Front Office" at a property consultancy, a
 		// bank or a dairy is not hotel work: a hospitality seeker's match on
 		// those words alone needs the listing to be about accommodation.
-		if in.SeekerTitle != "" && hospitalityUnconfirmed(in.SeekerTitle, in.Job) {
+		if in.SeekerTitle != "" && hospitalityUnconfirmed(p, in.SeekerTitle, in.Job) {
 			return FitResult{Blocked: true, Reason: "occupation", Location: r.Location, Gap: r.Gap}
 		}
 	}
@@ -868,34 +970,85 @@ func computeDomains(title string) domainSet {
 var (
 	domHospitality = domainBit("hospitality")
 	// reHospitalityAmbiguous are hospitality title words other trades use
-	// too: guest relations (events, property), front office (banking),
-	// reservations (airlines, clinics), concierge (property).
+	// too: guest relations (events, property, hospitals), front office
+	// (banks, law firms), reservations (airlines, clinics), concierge
+	// (property).
 	reHospitalityAmbiguous = regexp.MustCompile(`(?i)\b(guests?|front office|reservations?|concierge)\b`)
-	// reHospitalityContext: the listing is about accommodation or food
-	// service. Not "guests" or "hospitality" alone: client-facing roles
-	// elsewhere use both ("hospitality arrangements for guests").
-	reHospitalityContext = regexp.MustCompile(`(?i)\b(hotels?|motels?|lodges?|resorts?|guest ?houses?|inns?|hostels?|camps?|safari|villas?|rooms|room (?:service|division|attendants?|bookings?|reservations?|rates?)|check-?ins?|check-?outs?|housekeeping|accommodation|food (?:and|&) beverage|f ?& ?b|restaurants?|occupancy|night audit|guests['’]? stay|in-house guests)\b`)
+	// reHospitalityIndustry: a seeker's stated industry that is hotel work.
+	reHospitalityIndustry = regexp.MustCompile(`(?i)\b(hospitality|hotels?|h[oô]tellerie|lodging|tourism|travel (?:and|&) tourism|food (?:and|&) beverage|catering|restaurants?)\b`)
+	// reHospitalityVenue: a place people stay or eat (English, French
+	// accents, Swahili).
+	reHospitalityVenue = regexp.MustCompile(`(?i)\b(h[oôó]tel(?:s|es|i)?|motels?|lodges?|resorts?|guest ?houses?|inns?|hostels?|camps?|safari|villas?|restaurants?|mgahawa|nyumba ya wageni)\b`)
+	// reHospitalityGuest: what is done for guests there.
+	reHospitalityGuest = regexp.MustCompile(`(?i)\b(guests?|rooms?|room service|check-?ins?|check-?outs?|housekeeping|accommodation|occupancy|night audit|food (?:and|&) beverage|f ?& ?b|bookings?|r[eé]servations?|chambres?|h[ée]bergement|wageni|malazi|vyumba|chumba)\b`)
+	// reHospitalityStrong: phrases only hotel work uses; two distinct ones
+	// confirm it without a venue word.
+	reHospitalityStrong = regexp.MustCompile(`(?i)\b(in-house guests|guests['’]? stay|housekeeping|night audit|room service|room division|rooms division|occupancy|food (?:and|&) beverage|front office operations|opera pms|wageni)\b`)
+	// reHotelBrand: hotel groups and brands an employer name may carry
+	// without the word "hotel".
+	reHotelBrand = regexp.MustCompile(`(?i)\b(serena|hilton|radisson|marriott|sarova|kempinski|fairmont|hyatt|protea|sheraton|m[oö]venpick|best western|ibis|novotel|four points|golden tulip|tamarind|heritage|accor|pullman|sofitel|mgallery|swiss[oô]tel|intercontinental|holiday inn|crowne plaza|park inn|southern sun|tsogo sun|sun international|pride ?inn|dusit)\b`)
 )
 
-// hospitalityUnconfirmed reports whether the listing shares only the
-// hospitality field with the seeker, its title is hospitality only through
-// ambiguous words, and neither its description nor its employer is about
-// accommodation or food service. An empty description confirms nothing
-// either way (the listing keeps the benefit of the doubt).
-func hospitalityUnconfirmed(seekerTitle string, j JobFacts) bool {
-	shared := domainsOf(seekerTitle) & domainsOf(j.Title)
-	if shared != domHospitality {
+// minContextWords: a description shorter than this says too little to
+// confirm or deny a field.
+const minContextWords = 40
+
+// seekerInHospitality: the seeker's own title is hotel work once the
+// ambiguous words are gone ("Hotel Front Office Supervisor", "Chef de
+// Partie"), or their stated industry is. A bank's front office officer or a
+// hospital's guest relations officer is not.
+func seekerInHospitality(p *SeekerProfile, seekerTitle string) bool {
+	for _, t := range append([]string{seekerTitle}, primaryTitles(p, seekerTitle)...) {
+		if domainsOf(reHospitalityAmbiguous.ReplaceAllString(t, " "))&domHospitality != 0 {
+			return true
+		}
+	}
+	return p != nil && reHospitalityIndustry.MatchString(p.Industry)
+}
+
+// hospitalityConfirmed: the listing is about a place people stay or eat —
+// a venue word and something done for its guests, two distinct hotel-only
+// phrases, or a venue or hotel brand in the employer's name. One stray word
+// does not confirm it: "check-in" (airlines), "hotel loans" (banks),
+// "rooms for admission" (hospitals).
+func hospitalityConfirmed(desc, employer string) bool {
+	if reHospitalityVenue.MatchString(employer) || reHotelBrand.MatchString(employer) {
+		return true
+	}
+	if reHospitalityVenue.MatchString(desc) && reHospitalityGuest.MatchString(desc) {
+		return true
+	}
+	seen := map[string]bool{}
+	for _, m := range reHospitalityStrong.FindAllString(desc, -1) {
+		seen[strings.ToLower(m)] = true
+	}
+	return len(seen) >= 2
+}
+
+// hospitalityUnconfirmed reports whether a hotel-work seeker's match on a
+// listing rests only on ambiguous hospitality words that the listing does
+// not back up: it shares no other field with the seeker's closest title,
+// its title is hospitality only through those words, and neither its
+// description nor its employer is about accommodation or food service. A
+// listing that says too little (under minContextWords) or is not in English
+// keeps the benefit of the doubt.
+func hospitalityUnconfirmed(p *SeekerProfile, seekerTitle string, j JobFacts) bool {
+	jd := domainsOf(j.Title)
+	if jd&domHospitality == 0 || jd&^domHospitality&domainsOf(seekerTitle) != 0 || !seekerInHospitality(p, seekerTitle) {
 		return false
 	}
-	t := reHospitalityAmbiguous.ReplaceAllString(j.Title, " ")
-	if domainsOf(t)&domHospitality != 0 {
+	if domainsOf(reHospitalityAmbiguous.ReplaceAllString(j.Title, " "))&domHospitality != 0 {
 		return false // the title names hotel work itself ("Hotel Receptionist")
 	}
-	desc := reTagStrip.ReplaceAllString(j.Description, " ")
-	if strings.TrimSpace(desc) == "" {
+	if lang := strings.ToLower(strings.TrimSpace(j.Language)); lang != "" && lang != "en" {
 		return false
 	}
-	return !reHospitalityContext.MatchString(desc) && !reHospitalityContext.MatchString(j.Employer)
+	desc := reTagStrip.ReplaceAllString(j.Description, " ")
+	desc = strings.TrimPrefix(strings.TrimSpace(desc), j.Title)
+	if len(strings.Fields(desc)) < minContextWords {
+		return false
+	}
+	return !hospitalityConfirmed(desc, j.Employer)
 }
 
 var (

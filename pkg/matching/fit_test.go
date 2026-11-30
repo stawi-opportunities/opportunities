@@ -3,6 +3,7 @@ package matching_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -394,6 +395,16 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 	accountant := ke("Accountant", matching.BandMid, 4, false)
 	supervisor := ke("Front Office Supervisor", matching.BandLead, 7, false)
 	supervisor.Supervises = true
+	supervisorOnceReceptionist := ke("Front Office Supervisor", matching.BandLead, 7, false)
+	supervisorOnceReceptionist.Titles = append(supervisorOnceReceptionist.Titles, "Guest Relations Officer", "Receptionist")
+	supervisorOnceReceptionist.Supervises = true
+	farmSup := ke("Farm Supervisor", matching.BandSenior, 7, false)
+	farmSup.Supervises = true
+	financeMgr := ke("Finance Manager", matching.BandLead, 14, true)
+	driver := ke("Driver", matching.BandSenior, 6, false)
+	accountant5 := ke("Accountant", matching.BandMid, 5, false)
+	juniorAcc := ke("Junior Accountant", matching.BandEntry, 4, false)
+	clerkOfWorks := ke("Clerk of Works", matching.BandLead, 10, false)
 	cases := []struct {
 		name    string
 		p       *matching.SeekerProfile
@@ -403,7 +414,7 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 	}{
 		// Intended blocks.
 		{"school bus driver for a truck driver", trucker, in("School Bus Driver", "Long Haul Truck Driver", ""), true, false},
-		{"receptionist for a front-office manager", frontOffice, in("Front Desk Receptionist", "Front Office Manager", ""), true, false},
+
 		{"accounts clerk for a paralegal", paralegal, in("Accounts Clerk", "Legal Clerk", ""), true, false},
 		{"legal counsel for a paralegal", paralegal, in("Legal Counsel II", "Paralegal", ""), true, false},
 		{"key account manager for an accountant", accountant, in("Key Account Manager", "Accountant", ""), true, false},
@@ -427,7 +438,22 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 		{"territory sales representative for a sales manager", salesManager, in("Territory Sales Representative", "Sales Manager", ""), false, true},
 		{"guest relations executive for a front office supervisor", supervisor, in("Guest Relations Executive", "Front Office Supervisor", ""), false, true},
 		{"front office supervisor for a front office supervisor", supervisor, in("Front Office Supervisor", "Front Office Supervisor", ""), false, false},
-		{"receptionist for a front office supervisor", supervisor, in("Receptionist", "Front Office Supervisor", ""), true, false},
+		// Managers and supervisors stepping down to support titles: a
+		// penalty, never a block.
+		{"receptionist for a front-office manager", frontOffice, in("Front Desk Receptionist", "Front Office Manager", ""), false, true},
+		{"receptionist for a front office supervisor", supervisor, in("Receptionist", "Front Office Supervisor", ""), false, true},
+		{"receptionist matching a supervisor's old receptionist title", supervisorOnceReceptionist, in("Receptionist", "Receptionist", ""), false, true},
+		{"farm assistant for a farm supervisor", farmSup, in("Farm Assistant", "Farm Supervisor", ""), false, true},
+		{"finance intern for a finance manager stays out of reach", financeMgr, in("Finance Intern", "Finance Manager", ""), true, false},
+		// The listing names the seeker's own occupation alongside support duties.
+		{"driver cum messenger for a driver", driver, in("Driver cum Messenger", "Driver", ""), false, false},
+		{"office driver/messenger for a driver", driver, in("Office Driver/Messenger", "Driver", ""), false, false},
+		{"messenger for a driver", driver, in("Office Messenger", "Driver", ""), true, false},
+		{"assisting accountant for an accountant of five years", accountant5, in("Assisting Accountant", "Accountant", ""), true, false},
+		// Experience a junior title already has.
+		{"3 years asked of a junior accountant with 4", juniorAcc, in("Accountant", "Junior Accountant", "Minimum 3 years experience in accounting."), false, true},
+		// Their own title is no level away.
+		{"clerk of works for a clerk of works of ten years", clerkOfWorks, in("Clerk of Works", "Clerk of Works", ""), false, false},
 		// Adjacent fields.
 		{"backend developer for a data engineer", dataEngineer, in("Backend Developer", "Data Engineer", ""), false, false},
 		{"data engineer for a backend developer", backend, in("Data Engineer", "Backend Developer", ""), false, false},
@@ -457,28 +483,67 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 		})
 	}
 	// Ambiguous hospitality titles count as hospitality only when the
-	// listing is about accommodation or food service.
-	sup := ke("Front Office Supervisor", matching.BandMid, 7, false)
-	job := func(title, employer, desc string) matching.FitInput {
-		return matching.FitInput{Job: matching.JobFacts{Title: title, Country: "KE", Employer: employer, Description: desc},
-			Semantic: 0.6, Title: 0.9, HasTitle: true, SeekerTitle: "Front Office Supervisor"}
+	// listing is about accommodation or food service — and only for a
+	// seeker whose own work is hotel work.
+	hotelSup := ke("Front Office Supervisor", matching.BandMid, 7, false)
+	hotelSup.Industry = "Hospitality"
+	hotelSup.Languages = []string{"en", "fr", "sw"}
+	hotelChef := ke("Hotel Front Office Supervisor", matching.BandMid, 7, false)
+	startedAsReceptionist := ke("Front Office Supervisor", matching.BandLead, 7, false)
+	startedAsReceptionist.Titles = append(startedAsReceptionist.Titles, "Guest Relations Officer", "Receptionist")
+	startedAsReceptionist.Supervises, startedAsReceptionist.Industry = true, "Hospitality"
+	bankFO := ke("Front Office Officer", matching.BandMid, 4, false)
+	bankFO.Industry = "Banking"
+	airline := ke("Reservations Agent", matching.BandMid, 4, false)
+	airline.Industry = "Aviation"
+	hospitalGRO := ke("Guest Relations Officer", matching.BandMid, 4, false)
+	hospitalGRO.Industry = "Healthcare"
+	lawFOM := ke("Front Office Manager", matching.BandLead, 8, false)
+	lawFOM.Industry = "Legal services"
+	long := func(text string) string { // a description long enough to judge
+		return text + " " + strings.Repeat("The role holder works closely with the team and reports on progress every week. ", 6)
+	}
+	consultancy := long("Serve as the first point of contact for visitors to company offices and show houses. Ensure all guests receive a positive experience. Support hospitality arrangements for guests and stakeholders. Experience in guest relations, front office operations or hospitality.")
+	job := func(title, seekerTitle, employer, lang, desc string) matching.FitInput {
+		return matching.FitInput{Job: matching.JobFacts{Title: title, Country: "KE", Employer: employer, Language: lang, Description: desc},
+			Semantic: 0.6, Title: 0.9, HasTitle: true, SeekerTitle: seekerTitle}
 	}
 	for _, hc := range []struct {
 		name    string
+		p       *matching.SeekerProfile
 		in      matching.FitInput
 		blocked bool
 	}{
-		{"guest relations at a property consultancy", job("Guest Relations Executive", "Accurex Leadership and Management Consultants",
-			"Serve as the first point of contact for visitors to company offices and show houses. Ensure all guests receive a positive experience. Support hospitality arrangements for guests and stakeholders."), true},
-		{"front office at a dairy", job("Front Office Executive", "Jamii Maziwa", "Answer calls, receive visitors and keep the visitor book."), true},
-		{"guest relations at a hotel", job("Guest Relations Executive", "Sarova", "Welcome in-house guests, handle check-in queries and coordinate with housekeeping."), false},
-		{"front office named by a hotel employer", job("Front Office Executive", "Nairobi Transit Hotel", "Join our hospitality team."), false},
-		{"reservations with rooms in the description", job("Reservations Agent", "", "Manage bookings for 120 rooms across two properties."), false},
-		{"no description: benefit of the doubt", job("Guest Relations Executive", "", ""), false},
-		{"title names the hotel", job("Hotel Front Office Executive", "", "Answer calls and receive visitors."), false},
+		// Hotel-work seekers: blocked from non-hotel listings named like hotel work.
+		{"guest relations at a property consultancy", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "Accurex Leadership and Management Consultants", "en", consultancy), true},
+		{"front office at a dairy", hotelSup, job("Front Office Executive", "Front Office Supervisor", "Jamii Maziwa", "en", long("Answer calls, receive visitors and keep the visitor book.")), true},
+		{"hotel-titled seeker, consultancy listing", hotelChef, job("Guest Relations Executive", "Hotel Front Office Supervisor", "Accurex Consultants", "en", consultancy), true},
+		{"airline check-in alone does not confirm", hotelSup, job("Reservations Officer", "Front Office Supervisor", "Kenya Airways", "en", long("Handle passenger check-in and ticket changes at the airport.")), true},
+		{"hotel loans alone do not confirm", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Equity Bank", "en", long("Advise customers on hotel loans and open accounts.")), true},
+		{"rooms for admission alone do not confirm", hotelSup, job("Guest Relations Officer", "Front Office Supervisor", "Aga Khan Hospital", "en", long("Guide patients to rooms for admission and answer enquiries.")), true},
+		// Confirmed hotel work.
+		{"guest relations at a hotel", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "", "en", long("Welcome guests to the hotel, handle check-in queries and coordinate with housekeeping.")), false},
+		{"hotel-only phrases without the word hotel", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "", "en", long("Welcome in-house guests and coordinate with housekeeping and the night audit.")), false},
+		{"brand employer", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "Sarova", "en", long("Welcome visitors and answer calls.")), false},
+		{"venue employer", hotelSup, job("Front Office Executive", "Front Office Supervisor", "Nairobi Transit Hotel", "en", long("Join our team.")), false},
+		{"accented venue", hotelSup, job("Réceptionniste Front Office", "Front Office Supervisor", "", "en", long("Accueil des clients de l'hôtel, gestion des réservations et des chambres.")), false},
+		{"Swahili venue and guests", hotelSup, job("Guest Relations Officer", "Front Office Supervisor", "", "en", long("Kupokea wageni wa hoteli na kusimamia vyumba.")), false},
+		// Too little to judge, or not English: benefit of the doubt.
+		{"short description", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "Accurex Consultants", "en", "Welcome visitors and answer calls."), false},
+		{"no description", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "", "", ""), false},
+		{"non-English listing", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "Accurex", "fr", consultancy), false},
+		{"title names the hotel", hotelSup, job("Hotel Front Office Executive", "Front Office Supervisor", "", "en", long("Answer calls and receive visitors.")), false},
+		// A supervisor who started as a receptionist: the listing matches
+		// their old title, and is still not hotel work.
+		{"dairy front office via an old receptionist title", startedAsReceptionist, job("Front Office/Receptionist", "Receptionist", "Jamii Maziwa", "en", long("Answer calls, receive visitors and keep the visitor book.")), true},
+		// Seekers whose own work is not hotel work keep their matches.
+		{"bank front office officer", bankFO, job("Front Office Officer", "Front Office Officer", "First Bank", "en", long("Open accounts, process deposits and resolve customer queries at the branch.")), false},
+		{"airline reservations agent", airline, job("Reservations Agent", "Reservations Agent", "Kenya Airways", "en", long("Make and change flight bookings and handle passenger check-in queries.")), false},
+		{"hospital guest relations officer", hospitalGRO, job("Guest Relations Officer", "Guest Relations Officer", "Nairobi Hospital", "en", long("Guide patients and visitors and handle complaints on the wards.")), false},
+		{"law-firm front office manager", lawFOM, job("Front Office Manager", "Front Office Manager", "Kaplan & Stratton Advocates", "en", long("Run reception, client intake and the records room for the firm.")), false},
 	} {
 		t.Run(hc.name, func(t *testing.T) {
-			r := matching.Fit(sup, hc.in, cal)
+			r := matching.Fit(hc.p, hc.in, cal)
 			require.Equal(t, hc.blocked, r.Blocked, "reason=%s", r.Reason)
 			if hc.blocked {
 				require.Equal(t, "occupation", r.Reason)
