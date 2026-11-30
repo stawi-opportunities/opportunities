@@ -99,3 +99,16 @@ func TestRemoteOnlyStated(t *testing.T) {
 		require.Equal(t, want, candidatestore.RemoteOnlyStated(text), text)
 	}
 }
+
+func TestSeekerProfileFromFields_ManagersAndGenericTitles(t *testing.T) {
+	p := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{
+		CurrentTitle: "Regional Sales Manager", Seniority: "Senior", YearsExperience: 13,
+		PreferredRoles: []string{"Associate", "Volunteer", "Head of Sales"},
+	})
+	require.True(t, p.Manages)
+	require.Equal(t, matching.BandLead, p.Band, "a manager is at least lead level")
+	require.Equal(t, []string{"Regional Sales Manager", "Head of Sales"}, p.Titles, "generic titles are dropped")
+
+	ic := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{CurrentTitle: "M&E Specialist", YearsExperience: 10})
+	require.False(t, ic.Manages)
+}

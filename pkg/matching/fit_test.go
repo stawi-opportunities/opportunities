@@ -364,3 +364,47 @@ func TestGapFill_SameTitleWithoutEmployerIsNotARepost(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, store.ms, 2)
 }
+
+// Calibration on the supplemented (African sources) catalogue: the adjacent
+// roles that slipped in once supply grew.
+func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
+	cal := matching.DefaultFitCalibration()
+	in := func(title, seekerTitle, desc string) matching.FitInput {
+		return matching.FitInput{Job: matching.JobFacts{Title: title, Country: "KE", Description: desc},
+			Semantic: 0.6, Title: 0.9, HasTitle: true, SeekerTitle: seekerTitle}
+	}
+	trucker := &matching.SeekerProfile{Titles: []string{"Long Haul Truck Driver"}, Band: matching.BandMid, Years: 9, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	supervisor := &matching.SeekerProfile{Titles: []string{"Front Office Manager"}, Band: matching.BandLead, Years: 7, Manages: true, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	paralegal := &matching.SeekerProfile{Titles: []string{"Paralegal", "Legal Clerk"}, Band: matching.BandEntry, Years: 2, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	grad := &matching.SeekerProfile{Titles: []string{"Registered Nurse"}, Band: matching.BandEntry, Years: 1, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	senior := &matching.SeekerProfile{Titles: []string{"M&E Specialist"}, Band: matching.BandLead, Years: 10, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	cases := []struct {
+		name    string
+		p       *matching.SeekerProfile
+		in      matching.FitInput
+		blocked bool
+	}{
+		{"school bus driver for a truck driver", trucker, in("School Bus Driver", "Long Haul Truck Driver", ""), true},
+		{"tipper truck driver for a truck driver", trucker, in("Tipper Truck Driver", "Long Haul Truck Driver", ""), false},
+		{"company driver for a truck driver", trucker, in("Company Driver", "Long Haul Truck Driver", ""), false},
+		{"receptionist for a front-office manager", supervisor, in("Front Desk Receptionist", "Front Office Manager", ""), true},
+		{"guest relations executive for a manager", supervisor, in("Guest Relations Executive", "Front Office Manager", ""), true},
+		{"front office manager for a manager", supervisor, in("Front Office Manager", "Front Office Manager", ""), false},
+		{"accounts clerk for a paralegal", paralegal, in("Accounts Clerk", "Legal Clerk", ""), true},
+		{"legal counsel for a paralegal", paralegal, in("Legal Counsel II", "Paralegal", ""), true},
+		{"litigation clerk for a paralegal", paralegal, in("Litigation Clerk", "Legal Clerk", ""), false},
+		{"two (2) years for a graduate", grad, in("Registered Nurse", "Registered Nurse", "At least two (2) years of clinical experience."), true},
+		{"MEAL officer for a senior specialist who does not manage", senior, in("MEAL Officer", "M&E Specialist", ""), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.blocked, matching.Fit(tc.p, tc.in, cal).Blocked)
+		})
+	}
+	require.Equal(t, matching.BandLead, matching.TitleBand("Senior HR Manager"))
+	require.Equal(t, matching.BandSenior, matching.TitleBand("Legal Counsel"))
+	require.Equal(t, matching.BandEntry, matching.TitleBand("Junior Legal Counsel"))
+	// "Key Account Manager" is a sales role, not accounting.
+	accountant := &matching.SeekerProfile{Titles: []string{"Accountant"}, Band: matching.BandMid, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	require.True(t, matching.Fit(accountant, in("Key Account Manager", "Accountant", ""), cal).Blocked)
+}

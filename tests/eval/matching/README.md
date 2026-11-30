@@ -81,3 +81,20 @@ case's expected roles. Cases with no supply (nurses, pharmacist, farm
 manager, electrician, teacher in the 2026-11 snapshot) can only be served by
 sourcing more listings, not by matching; an empty shortlist is the honest
 answer for them.
+
+## Supplemented catalogue
+
+`TestSupplementCatalogue` appends the listings a dry crawl of new sources
+accepted (`cmd/recipe-verify -sample-out`, `EVAL_SUPPLEMENT_DIR`) to the
+snapshot, so a source's effect on coverage and precision is measured before
+it is seeded:
+
+```
+EVAL_CATALOGUE=~/.cache/stawi-eval/catalogue.csv.gz EVAL_CATALOGUE_OUT=~/.cache/stawi-eval/catalogue-supp.csv.gz \
+EVAL_SUPPLEMENT_DIR=<samples> EVAL_AI_BASE_URL=... go test -tags 'integration eval' -run TestSupplementCatalogue ./tests/eval/matching/
+make eval-matching EVAL_CATALOGUE=~/.cache/stawi-eval/catalogue-supp.csv.gz EVAL_AI_BASE_URL=...
+```
+
+Report both catalogues when calibrating: more supply brings more adjacent
+roles (a school driver for a truck driver, a receptionist for a front-office
+manager), which the plain catalogue never shows.

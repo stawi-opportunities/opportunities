@@ -52,6 +52,14 @@ func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
 	}
 	p.Skills = firstN(nonEmptyStrings(append(append([]string{}, pf.StrongSkills...), pf.Skills...)), 12)
 	p.Band = SeniorityBand(firstNonEmptyStr(pf.Seniority, pf.ExperienceLevel), pf.YearsExperience)
+	// A seeker whose current role leads people ("Regional Sales Manager",
+	// "Head of HR") is at least lead level, whatever the seniority word says.
+	if tb := matching.TitleBand(firstNonEmptyStr(pf.CurrentTitle, pf.TargetJobTitle)); tb >= matching.BandLead && pf.YearsExperience >= 5 {
+		p.Manages = true
+		if tb > p.Band {
+			p.Band = tb
+		}
+	}
 
 	// Home is the first place the CV names; every place named (CV location,
 	// stated preferences) is acceptable for on-site work.
@@ -98,7 +106,15 @@ var reYears = regexp.MustCompile(`\d+`)
 var reNotATitle = regexp.MustCompile(`(?i)\b(roles|positions|opportunities|jobs)\b|-track\b`)
 
 func looksLikeTitle(t string) bool {
-	return !reNotATitle.MatchString(t) && len(strings.Fields(t)) <= 8
+	return !reNotATitle.MatchString(t) && !genericTitles[strings.ToLower(strings.TrimSpace(t))] && len(strings.Fields(t)) <= 8
+}
+
+// genericTitles name no occupation: matching on them pulls in any field.
+var genericTitles = map[string]bool{
+	"associate": true, "volunteer": true, "intern": true, "internship": true, "trainee": true,
+	"graduate": true, "graduate trainee": true, "graduate programme": true, "graduate program": true,
+	"student placement": true, "student placements": true, "national service personnel": true,
+	"consultant": true, "freelancer": true, "contractor": true, "employee": true, "staff": true,
 }
 
 var reRemoteOnly = regexp.MustCompile(`(?i)\b(only (open to|interested in|looking for|seeking|considering) (fully |100% )?remote|remote[- ]only|remote (roles|positions|work|jobs|opportunities) only|only remote)\b`)
