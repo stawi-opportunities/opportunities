@@ -297,9 +297,10 @@ func TestFanOut_NotForMeIsCheckedOnlyForAlertsAndBeforeTheFirstMatchClaim(t *tes
 
 	require.Empty(t, e.notify.got, "a rejected listing is never alerted")
 	require.True(t, e.owed(t, "owed"), "the first-match promise is not used up")
-	// "owed": the rejected listing is not on their shortlist, so it was never
-	// a first match; "quiet" gets no alert at all. Only "alerts" is asked.
-	require.Equal(t, []string{"alerts"}, fb.asked, "no vote lookup for a candidate who gets no alert")
+	// "owed": the rejected listing keeps its free-shortlist slot, so it is a
+	// first match and the vote is read before the claim; "alerts" wants
+	// every match; "quiet" gets no alert at all and is never asked.
+	require.ElementsMatch(t, []string{"owed", "alerts"}, fb.asked, "no vote lookup for a candidate who gets no alert")
 
 	e.fanOut(t)
 	require.Len(t, e.notify.got, 2, "the next listing alerts both, keeping the promise")

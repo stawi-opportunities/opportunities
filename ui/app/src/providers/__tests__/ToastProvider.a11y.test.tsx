@@ -28,11 +28,25 @@ function push(withAction = true) {
 describe('toast accessibility', () => {
   it('keeps a polite live region in the page before any toast is shown', () => {
     render(<ToastProvider>x</ToastProvider>);
-    const region = screen.getByRole('region', { name: 'Notifications' });
+    const region = screen.getByRole('status');
     expect(region).toHaveAttribute('aria-live', 'polite');
     expect(region).toBeEmptyDOMElement();
     push();
     expect(region).toHaveTextContent('Hidden from your shortlist and emails.');
+    // The toast itself has no role: announced once, by the region.
+    expect(screen.getByTestId('toast')).not.toHaveAttribute('role');
+  });
+
+  it('an error toast is a single alert outside the polite region', () => {
+    render(<ToastProvider>x</ToastProvider>);
+    expect(screen.queryByRole('alert')).toBeNull();
+    act(() => {
+      useToastStore.getState().push('Could not save your feedback. Try again.', 'error');
+    });
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent('Could not save your feedback.');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
   it('pauses while hovered and while focus is inside, then resumes where it left off', () => {

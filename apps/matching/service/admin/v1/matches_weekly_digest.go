@@ -19,6 +19,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // DigestAudienceMember is one entitled subscriber considered for a match digest.
@@ -349,6 +350,10 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		var lErr error
 		top, lErr = unseen.ListTopUnseenMatchesForDigest(ctx, key, "email", 3)
 		if lErr != nil {
+			// The list reads the seeker's votes in the same query: a failure
+			// holds the digest back (fail closed) and is counted with the
+			// other feedback lookups.
+			telemetry.RecordFeedbackLookupFailed(telemetry.FeedbackPathMatchesDigest)
 			log.WithError(lErr).WithField("candidate_id", m.ID).
 				Warn("matches-digest: list unseen matches failed")
 			resp.Failed++
@@ -432,7 +437,7 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		// after a successful send, so a failed digest leaves the promise.
 		if deps.SeekerDB != nil && deps.Store != nil {
 			if sErr := candidatestore.SettleFirstMatchPromise(ctx, deps.SeekerDB, deps.Store, key,
-				matching.ShortlistFloor(deps.DefaultMinScore)); sErr != nil {
+				0, matching.ShortlistFloor(deps.DefaultMinScore)); sErr != nil {
 				log.WithError(sErr).WithField("candidate_id", m.ID).
 					Warn("matches-digest: could not settle the first-match promise")
 			}

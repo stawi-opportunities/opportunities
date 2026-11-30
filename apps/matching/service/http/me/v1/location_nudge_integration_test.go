@@ -4,6 +4,7 @@ package v1_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -98,6 +99,9 @@ func TestLocationNudge_ShownRematchedAndReset(t *testing.T) {
 	require.JSONEq(t, `{"countries":[],"rematched":true}`, w.Body.String())
 	require.Equal(t, []string{}, read())
 	require.Equal(t, "new", status(), "reset brings the match back")
+	var dirty sql.NullTime
+	require.NoError(t, owner.QueryRowContext(ctx, `SELECT match_avoid_dirty_at FROM candidate_profiles WHERE id = $1`, cand).Scan(&dirty))
+	require.False(t, dirty.Valid, "a completed rematch (apply and gap-fill) clears the mark")
 
 	w = doMe(t, mux, "GET", "/api/me/matches/empty-state", nil, cand, "")
 	require.Equal(t, http.StatusOK, w.Code)

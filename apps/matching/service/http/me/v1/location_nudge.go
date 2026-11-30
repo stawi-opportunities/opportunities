@@ -140,21 +140,29 @@ func (d *Deps) RematchAfterNudge(ctx context.Context, key string) error {
 		}
 		return candidatestore.AvoidableCountries(seeker, stored)
 	}
-	retired, restored, err := d.Matches.ApplyAvoidToMatches(ctx, matchKey, effective)
+	retired, restored, mark, err := d.Matches.ApplyAvoidToMatches(ctx, matchKey, effective)
 	if err != nil {
 		return fmt.Errorf("rematch: %w", err)
+	}
+	// The dirty mark is cleared only once every step has succeeded; a
+	// failed gap-fill leaves it, and the hourly sweep runs this again.
+	done := func() error {
+		if mark == nil {
+			return nil
+		}
+		return d.Matches.ClearAvoidDirty(ctx, matchKey, *mark)
 	}
 	log := util.Log(ctx).WithField("candidate_id", matchKey).WithField("retired", retired).WithField("restored", restored)
 	idx, err := loadMatchIndex(ctx, d.IndexStore, key, matchKey)
 	if errors.Is(err, matching.ErrNotFound) || (err == nil && len(idx.Embedding) == 0) {
 		log.Info("location-nudge: matches updated (no match index to re-rank)")
-		return nil
+		return done()
 	}
 	if err != nil {
 		return fmt.Errorf("rematch: index: %w", err)
 	}
 	if d.KNN == nil {
-		return nil
+		return done()
 	}
 	ranked, embedding := seekerForRefresh(ctx, d, idx.Embedding, key, matchKey)
 	gapKey := strings.TrimSpace(idx.CandidateID)
@@ -175,5 +183,5 @@ func (d *Deps) RematchAfterNudge(ctx context.Context, key string) error {
 	}
 	d.settleFirstMatch(ctx, matchKey)
 	log.Info("location-nudge: seeker matched again")
-	return nil
+	return done()
 }

@@ -149,7 +149,7 @@ func TestNormalizeOccupation(t *testing.T) {
 	}
 }
 
-func TestKAnonymousCases(t *testing.T) {
+func TestSuppressSmallGroups(t *testing.T) {
 	t.Parallel()
 	mk := func(id, title, cc string) matching.FeedbackEvalCase {
 		return matching.FeedbackEvalCase{CaseID: id, Features: matching.EvalSeekerFeatures{Titles: []string{title}, HomeCountry: cc}}
@@ -159,13 +159,13 @@ func TestKAnonymousCases(t *testing.T) {
 		cases = append(cases, mk("acc"+string(rune('a'+i)), []string{"Accountant", "Senior Accountant", "Accountant (Audit)"}[i%3], "KE"))
 	}
 	cases = append(cases, mk("nurse", "ICU Nurse", "KE"), mk("acc-ug", "Accountant", "UG"))
-	kept, suppressed := matching.KAnonymousCases(cases, matching.MinGroupSize)
+	kept, suppressed := matching.SuppressSmallGroups(cases, matching.MinGroupSize)
 	require.Equal(t, 2, suppressed)
 	require.Len(t, kept, 5)
 	for _, c := range kept {
 		require.Equal(t, "KE", c.Features.HomeCountry)
 	}
-	kept, suppressed = matching.KAnonymousCases(nil, 5)
+	kept, suppressed = matching.SuppressSmallGroups(nil, 5)
 	require.Empty(t, kept)
 	require.Zero(t, suppressed)
 }

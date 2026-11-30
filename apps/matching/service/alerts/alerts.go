@@ -25,6 +25,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // Match is one match in an alert.
@@ -99,6 +100,7 @@ func (d *Dispatcher) withoutNotForMe(ctx context.Context, a Alert) (Alert, error
 	}
 	hidden, err := d.Hidden(ctx, a.CandidateID)
 	if err != nil {
+		telemetry.RecordFeedbackLookupFailed(telemetry.FeedbackPathAlerts)
 		return a, fmt.Errorf("alerts: match feedback: %w", err)
 	}
 	if len(hidden) == 0 {

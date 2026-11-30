@@ -80,3 +80,12 @@ describe('LocationNudgeNotice', () => {
     expect(screen.getByTestId('location-nudge')).toBeInTheDocument();
   });
 });
+
+describe('LocationNudgeNotice semantics', () => {
+  it('announces only the sentence; Reset is outside the live region', () => {
+    render(<LocationNudgeNotice countries={['DE']} />);
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('Fewer on-site roles in Germany');
+    expect(status).not.toContainElement(screen.getByRole('button', { name: /Reset/ }));
+  });
+});

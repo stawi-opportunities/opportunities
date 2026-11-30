@@ -55,7 +55,6 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
 
   return (
     <div
-      role={toast.variant === 'error' ? 'alert' : 'status'}
       data-testid="toast"
       data-paused={paused || undefined}
       onMouseEnter={() => setHovered(true)}
@@ -113,26 +112,35 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
 }
 
 /**
- * The toast region is always in the page (empty when there is nothing to
- * say): a live region must exist before content is added to it for screen
- * readers to announce that content.
+ * Ordinary toasts go in a polite live region (role=status) that is always
+ * in the page, empty when there is nothing to say: a region must exist
+ * before content is added for screen readers to announce it. An error toast
+ * is its own role=alert element outside that region (an alert is announced
+ * when it is inserted), so each toast is announced exactly once.
  */
 function ToastStack() {
   const toasts = useToastStore((s) => s.toasts);
   const dismiss = useToastStore((s) => s.dismiss);
+  const errors = toasts.filter((t) => t.variant === 'error');
+  const others = toasts.filter((t) => t.variant !== 'error');
 
   return (
     <section
       aria-label="Notifications"
-      aria-live="polite"
-      aria-relevant="additions text"
       className="pointer-events-none fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-4 right-4 z-[9999] flex flex-col gap-2 sm:bottom-4 sm:left-auto sm:w-full sm:max-w-sm"
     >
-      {toasts.map((t) => (
-        <div key={t.id} className="pointer-events-auto">
+      {errors.map((t) => (
+        <div key={t.id} role="alert" className="pointer-events-auto">
           <ToastItem toast={t} onDismiss={dismiss} />
         </div>
       ))}
+      <div role="status" aria-live="polite" className="flex flex-col gap-2 empty:hidden">
+        {others.map((t) => (
+          <div key={t.id} className="pointer-events-auto">
+            <ToastItem toast={t} onDismiss={dismiss} />
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

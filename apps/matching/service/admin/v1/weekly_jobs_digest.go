@@ -16,6 +16,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // UnpaidCandidate is the projection of a CandidateProfile that the
@@ -223,6 +224,7 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 				}
 				h, hErr := deps.Hidden.HiddenOpportunityIDs(ctx, key)
 				if hErr != nil {
+					telemetry.RecordFeedbackLookupFailed(telemetry.FeedbackPathWeeklyJobsDigest)
 					log.WithError(hErr).WithField("candidate_id", c.ID).Warn("weekly-jobs-digest: hidden listings lookup failed")
 					resp.Failed++
 					continue

@@ -134,9 +134,15 @@ as a non-superuser role.
   match alert (`alerts.Dispatcher` filters at delivery, so an alert queued
   for the free-tier delay before the vote leaves it out too). The legacy
   `GET /candidates/match` response is not filtered (the app does not use it).
-  Undo (`DELETE`) or a later `good` vote brings it back. Unlike dismiss, a
-  rejected listing gives up its free-shortlist slot: the vote says what the
-  seeker wants, so the next match moves up (see below).
+  Undo (`DELETE`) or a later `good` vote brings it back.
+- **Free tier: no paywall leak.** The free visible set is the top N matches
+  by rank with rejected (and dismissed) ones included: a rejected match
+  keeps its slot and is simply not shown, so a locked match never moves up
+  into view, and undo restores exactly the same set. The locked "N more
+  matches" count leaves rejected listings out. When every visible match is
+  rejected the shortlist reads as empty (`Store.HasShownMatch` with the
+  visible window; paid seekers count their whole shortlist), and the empty
+  state and its first-match promise work as before.
 - **Location nudge (conservative).** `wrong_location` on on-site listings in
   one country, twice (different listings, within 180 days), adds that
   country to `candidate_profiles.match_avoid_countries` (at most 5). The
@@ -160,22 +166,27 @@ as a non-superuser role.
   clears a lapsed one — the seeker is matched again (`Deps.RematchAfterNudge`,
   on the worker pool after a vote): untouched on-site matches in a newly
   avoided country are retired (marked `retired_by: location_nudge`), the
-  nudge's earlier retirements come back (never one the fit-rule Retirer has
+  nudge's earlier retirements come back (only through the nudge: the
+  operator's `UnretireListings` leaves them alone; never one the fit-rule Retirer has
   retired since; recent ones only up to the weekly budget, the rest parked
   as overflow), and a gap-fill run
   (`location_nudge`, not counted against the refresh budget) finds listings
   the old list kept out. The change and the retire/restore are durable:
   every change stamps `candidate_profiles.match_avoid_dirty_at` in the same
-  transaction, only a successful apply (under the per-seeker feedback lock,
-  reading the list in its own transaction) clears it, and the hourly sweep
-  re-applies any profile still marked after 10 minutes.
+  transaction; the apply runs under the per-seeker feedback lock and reads
+  the list in its own transaction, and the mark it read is cleared only
+  after the gap-fill has succeeded too, so the hourly sweep re-runs any
+  profile still marked after 10 minutes. The sweep applies the reason-text
+  retention first and runs every step even when one fails (502 so Trustage
+  retries).
 - **Every reader leaves "not for me" out:** the matches feed, `/api/me/matches`
   (`ListByCandidate`), the paid ATS report's matched jobs, the free
-  shortlist (a rejected listing takes no slot and is not counted as locked,
-  so the next match moves up and the empty state says "empty" when nothing
-  else is left), both digests and every alert.
+  shortlist (as above: the slot stays, the listing is not shown), both
+  digests and every alert.
 - **Fail behaviour, one rule:** when the vote lookup fails, nothing is sent
-  now (fail closed). A rejected listing reaching the seeker breaks a promise
+  now (fail closed), and `matching.feedback.lookup_failed{path}` (alerts,
+  fanout, weekly_jobs_digest, matches_digest) counts it; an OpenObserve
+  alert on it lives in the deploy repo. A rejected listing reaching the seeker breaks a promise
   they can see; a held-back notification loses nothing for good — a queued
   alert is retried with backoff, an immediate one is covered by the digest,
   a digest run is retried next fire, and fan-out reads the vote before it
@@ -215,7 +226,8 @@ leaves the database; `case_id` is an HMAC of the candidate id under a random
 salt (send the same `X-Export-Salt` header to keep ids stable between
 exports; a `salt` query parameter is refused so it never lands in access
 logs). A case is written only when at least 5 exported seekers share its
-occupation and home country (k-anonymity, `matching.MinGroupSize`); the
+occupation and home country (small-group suppression, `matching.MinGroupSize`;
+not a formal k-anonymity guarantee over every feature); the
 `X-Export-Suppressed` header counts the rest. Keep the file out of the
 repository. See `tests/eval/matching/README.md`.
 

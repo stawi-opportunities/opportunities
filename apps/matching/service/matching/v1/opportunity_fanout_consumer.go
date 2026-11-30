@@ -19,6 +19,7 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // OpportunityFanOutConsumerDeps wires Path A (new opportunity → candidates).
@@ -288,6 +289,7 @@ func (c *OpportunityFanOutConsumer) markedNotForMe(ctx context.Context, candidat
 	}
 	fb, err := c.deps.Feedback.Get(ctx, candidateID, []string{opportunityID})
 	if err != nil {
+		telemetry.RecordFeedbackLookupFailed(telemetry.FeedbackPathFanout)
 		util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).
 			Warn("fanout: match feedback lookup failed; alert not sent (fail closed)")
 		return true

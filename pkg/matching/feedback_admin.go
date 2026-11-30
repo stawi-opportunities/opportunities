@@ -270,9 +270,11 @@ type FeedbackEvalCase struct {
 	Labels   []FeedbackLabel    `json:"labels"`
 }
 
-// MinGroupSize is the k of k-anonymity for everything feedback reports
-// leave the database with: no supply-gap group and no exported eval case
-// stands for fewer seekers than this.
+// MinGroupSize is the small-group suppression threshold for everything
+// feedback reports leave the database with: no supply-gap group and no
+// exported eval case stands for fewer seekers than this. It is suppression
+// on the riskiest pair of features, not a formal k-anonymity guarantee
+// over every exported feature.
 const MinGroupSize = 5
 
 // caseGroup is the quasi-identifier of an eval case: its occupation and
@@ -285,9 +287,9 @@ func caseGroup(c FeedbackEvalCase) string {
 	return occ + "|" + c.Features.HomeCountry
 }
 
-// KAnonymousCases keeps the cases whose occupation and home country at
-// least k cases share, in their order, and reports how many it dropped.
-func KAnonymousCases(cases []FeedbackEvalCase, k int) (kept []FeedbackEvalCase, suppressed int) {
+// SuppressSmallGroups keeps the cases whose occupation and home country at
+// least k cases share, in their order, and reports how many it suppressed.
+func SuppressSmallGroups(cases []FeedbackEvalCase, k int) (kept []FeedbackEvalCase, suppressed int) {
 	n := map[string]int{}
 	for _, c := range cases {
 		n[caseGroup(c)]++

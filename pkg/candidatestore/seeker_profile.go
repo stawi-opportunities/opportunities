@@ -514,20 +514,22 @@ func FirstMatchEmailPending(ctx context.Context, db *sql.DB, key string, quiet t
 	return pending, nil
 }
 
-// Shortlister reads a candidate's shortlist (*matching.Store).
+// Shortlister reads whether a candidate's shortlist shows a match (*matching.Store).
 type Shortlister interface {
-	FreeShortlist(ctx context.Context, candidateID string, visible, lockedPreview int, minScore float64) (matching.FreeShortlist, error)
+	HasShownMatch(ctx context.Context, candidateID string, window int, minScore float64) (bool, error)
 }
 
 // SettleFirstMatchPromise drops an outstanding first-match promise once the
-// candidate's shortlist (at floor) has a match: a refresh, a widening or a
-// digest run that found one kept the promise another way.
-func SettleFirstMatchPromise(ctx context.Context, db *sql.DB, sl Shortlister, key string, floor float64) error {
-	got, err := sl.FreeShortlist(ctx, key, 1, 0, floor)
+// candidate's shortlist (at floor) shows a match: a refresh, a widening or a
+// digest run that found one kept the promise another way. window is the
+// free tier's visible count for an unpaid candidate (0: paid, the whole
+// shortlist): matches marked "not for me" keep their rank but show nothing.
+func SettleFirstMatchPromise(ctx context.Context, db *sql.DB, sl Shortlister, key string, window int, floor float64) error {
+	shown, err := sl.HasShownMatch(ctx, key, window, floor)
 	if err != nil {
 		return fmt.Errorf("first match settle %s: %w", key, err)
 	}
-	if len(got.Rows) == 0 {
+	if !shown {
 		return nil
 	}
 	return ClearFirstMatchOwed(ctx, db, key)

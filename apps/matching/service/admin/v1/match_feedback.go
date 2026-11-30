@@ -89,7 +89,7 @@ func MatchFeedbackMetricsHandler(deps MatchFeedbackAdminDeps) http.HandlerFunc {
 //     X-Export-Salt header (never the query string, which access logs
 //     keep); without one a random salt is used, so two exports cannot be
 //     linked.
-//   - k-anonymity: a case is written only when at least
+//   - small-group suppression: a case is written only when at least
 //     matching.MinGroupSize exported seekers share its occupation and home
 //     country (the features most likely to single someone out); smaller
 //     groups are suppressed and counted in X-Export-Suppressed.
@@ -141,7 +141,7 @@ func MatchFeedbackExportHandler(deps MatchFeedbackAdminDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "export_failed", "could not export feedback")
 			return
 		}
-		kept, suppressed := matching.KAnonymousCases(all, matching.MinGroupSize)
+		kept, suppressed := matching.SuppressSmallGroups(all, matching.MinGroupSize)
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Content-Disposition", `attachment; filename="feedback-cases.jsonl"`)
 		w.Header().Set("X-Export-Cases", strconv.Itoa(len(kept)))
@@ -255,7 +255,11 @@ type feedbackSweepResp struct {
 //     failed rematch: the profile stays marked until one succeeds) are
 //     matched again;
 //   - "other" reason text older than matching.ReasonTextRetention is
-//     cleared (the vote stays).
+//     cleared (the vote stays). This runs first and does not depend on the
+//     other steps.
+//
+// Every step runs even when another failed; any failure answers 502 (with
+// the counts and the failed steps) so Trustage retries.
 //
 // A seeker whose rematch fails stays marked and is retried next hour.
 func FeedbackSweepHandler(deps FeedbackSweepDeps) http.HandlerFunc {
@@ -266,14 +270,30 @@ func FeedbackSweepHandler(deps FeedbackSweepDeps) http.HandlerFunc {
 		if limit <= 0 {
 			limit = 500
 		}
-		var resp feedbackSweepResp
-		keys, err := deps.ExpireAvoid(ctx, limit)
-		if err != nil {
-			log.WithError(err).Error("_admin/matches/feedback/sweep: expire nudges failed")
-			httpmw.ProblemJSON(w, http.StatusBadGateway, "sweep_failed", "could not expire location nudges")
-			return
+		var (
+			resp   feedbackSweepResp
+			failed []string
+		)
+		// The retention runs first and on its own: a large rematch backlog
+		// or a failed nudge step never holds it back.
+		if deps.ClearOldReasonText != nil {
+			n, err := deps.ClearOldReasonText(ctx, limit)
+			resp.ReasonTextCleared = n
+			if err != nil {
+				log.WithError(err).Error("_admin/matches/feedback/sweep: reason text retention failed")
+				failed = append(failed, "reason_text")
+			}
 		}
-		resp.Expired = len(keys)
+		var keys []string
+		if deps.ExpireAvoid != nil {
+			expired, err := deps.ExpireAvoid(ctx, limit)
+			if err != nil {
+				log.WithError(err).Error("_admin/matches/feedback/sweep: expire nudges failed")
+				failed = append(failed, "expire")
+			}
+			keys = expired
+			resp.Expired = len(expired)
+		}
 		if deps.DirtyAvoid != nil {
 			// Seekers whose nudge changed at least 10 minutes ago (a vote's
 			// rematch runs on the worker pool within seconds) and whose
@@ -281,8 +301,7 @@ func FeedbackSweepHandler(deps FeedbackSweepDeps) http.HandlerFunc {
 			dirty, err := deps.DirtyAvoid(ctx, 10*time.Minute, limit)
 			if err != nil {
 				log.WithError(err).Error("_admin/matches/feedback/sweep: dirty nudges lookup failed")
-				httpmw.ProblemJSON(w, http.StatusBadGateway, "sweep_failed", "could not read the nudges to repair")
-				return
+				failed = append(failed, "repair")
 			}
 			seen := map[string]bool{}
 			for _, k := range keys {
@@ -296,10 +315,7 @@ func FeedbackSweepHandler(deps FeedbackSweepDeps) http.HandlerFunc {
 			}
 		}
 		for _, k := range keys {
-			if ctx.Err() != nil {
-				break
-			}
-			if deps.Rematch == nil {
+			if ctx.Err() != nil || deps.Rematch == nil {
 				break
 			}
 			if err := deps.Rematch(ctx, k); err != nil {
@@ -309,18 +325,21 @@ func FeedbackSweepHandler(deps FeedbackSweepDeps) http.HandlerFunc {
 			}
 			resp.Rematched++
 		}
-		if deps.ClearOldReasonText != nil {
-			n, err := deps.ClearOldReasonText(ctx, limit)
-			resp.ReasonTextCleared = n
-			if err != nil {
-				log.WithError(err).Error("_admin/matches/feedback/sweep: reason text retention failed")
-				httpmw.ProblemJSON(w, http.StatusBadGateway, "sweep_failed", "could not apply the reason text retention")
-				return
-			}
+		log = log.WithField("expired", resp.Expired).WithField("repaired", resp.Repaired).
+			WithField("rematched", resp.Rematched).WithField("rematch_failed", resp.RematchFailed).
+			WithField("reason_text_cleared", resp.ReasonTextCleared)
+		if len(failed) > 0 {
+			// The steps that could run did; the status lets Trustage retry.
+			log.WithField("failed_steps", failed).Error("_admin/matches/feedback/sweep: incomplete")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(struct {
+				feedbackSweepResp
+				Failed []string `json:"failed"`
+			}{resp, failed})
+			return
 		}
-		log.WithField("expired", resp.Expired).WithField("rematched", resp.Rematched).
-			WithField("rematch_failed", resp.RematchFailed).WithField("reason_text_cleared", resp.ReasonTextCleared).
-			Info("_admin/matches/feedback/sweep: done")
+		log.Info("_admin/matches/feedback/sweep: done")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}

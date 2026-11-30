@@ -32,9 +32,12 @@ type FreeShortlistRow struct {
 
 // FreeShortlist is what an unpaid candidate may see of their matches.
 type FreeShortlist struct {
-	// Unlocked holds the opportunity ids of the matches shown in full.
+	// Unlocked holds the opportunity ids of the top `visible` matches by
+	// rank, including any the candidate marked "not for me" (those are not
+	// shown, but they keep their slot: see FreeShortlist).
 	Unlocked []string
-	// Rows are the unlocked matches themselves, best first.
+	// Rows are the unlocked matches that are shown, best first: Unlocked
+	// less the not-for-me ones.
 	Rows []FreeShortlistRow
 	// LockedCount is how many further active matches exist, capped at the
 	// locked preview. It is all the free tier learns about them.
@@ -65,12 +68,14 @@ func (f FreeShortlist) Allows(opportunityID string) bool {
 // produced no longer hold the free slots. A candidate without an index row
 // keeps every match.
 //
-// A dismissed match keeps its slot, so dismissing never reveals a locked
-// match; overflow rows take none. A listing the candidate marked "not for
-// me" takes no slot and is not counted as locked: the vote is a refinement
-// of what they want, so the next match moves up and fills the slot. The
-// locked count is the remaining non-dismissed current matches, capped at
-// lockedPreview, at the same floor.
+// Dismissed and not-for-me matches keep their slots: the visible set is the
+// top `visible` by rank with them included, so hiding a match never moves a
+// locked one up (no paywall leak), and undoing a vote restores exactly the
+// same set. Hidden ones are simply not in Rows; when every unlocked match is
+// hidden, Rows is empty and the shortlist reads as empty. Overflow rows take
+// no slot. The locked count is the remaining current matches that are
+// neither dismissed nor marked "not for me", capped at lockedPreview, at the
+// same floor.
 func (s *Store) FreeShortlist(ctx context.Context, candidateID string, visible, lockedPreview int, minScore float64) (FreeShortlist, error) {
 	if visible < 0 {
 		visible = 0
@@ -85,7 +90,10 @@ WITH ranked AS (
          COALESCE(m.rerank_score, m.score) AS eff,
          COALESCE(o.slug, '') AS slug, COALESCE(o.title, '') AS title,
          COALESCE(o.issuing_entity, '') AS company, COALESCE(o.apply_url, '') AS apply_url,
-         row_number() OVER (ORDER BY COALESCE(m.rerank_score, m.score) DESC, m.created_at DESC, m.opportunity_id ASC) AS rn
+         row_number() OVER (ORDER BY COALESCE(m.rerank_score, m.score) DESC, m.created_at DESC, m.opportunity_id ASC) AS rn,
+         EXISTS (SELECT 1 FROM candidate_match_feedback f
+                  WHERE f.candidate_id = $1 AND f.opportunity_id = m.opportunity_id
+                    AND f.vote = '` + VoteNotForMe + `') AS nfm
   FROM candidate_matches m
   JOIN opportunities o ON o.canonical_id = m.opportunity_id
     AND COALESCE(o.status, 'active') = 'active'
@@ -95,15 +103,15 @@ WITH ranked AS (
   WHERE m.candidate_id = $1
     AND m.status NOT IN ('overflow', 'retired')
     AND COALESCE(m.rerank_score, m.score) >= $2
-    AND (ci.embedded_at IS NULL OR m.last_matched_at >= ci.embedded_at)` + notForMeFilter("$1", "m.opportunity_id") + `
+    AND (ci.embedded_at IS NULL OR m.last_matched_at >= ci.embedded_at)
 )
-SELECT opportunity_id, status, eff, slug, title, company, apply_url, rn,
-       (SELECT count(*) FROM ranked l WHERE l.rn > $3 AND l.status <> 'dismissed') AS locked
+SELECT opportunity_id, status, eff, slug, title, company, apply_url, rn, nfm,
+       (SELECT count(*) FROM ranked l WHERE l.rn > $3 AND l.status <> 'dismissed' AND NOT l.nfm) AS locked
 FROM ranked
 WHERE rn <= GREATEST($3, 1)
 ORDER BY rn`
 	out := FreeShortlist{Unlocked: []string{}, Rows: []FreeShortlistRow{}, MinScore: floor}
-	// The not-for-me filter reads candidate_match_feedback (candidate RLS).
+	// The not-for-me flag reads candidate_match_feedback (candidate RLS).
 	err := inCandidateTx(ctx, s.db, candidateID, true, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, q, candidateID, floor, visible)
 		if err != nil {
@@ -115,17 +123,21 @@ ORDER BY rn`
 				r      FreeShortlistRow
 				status string
 				rn     int
+				nfm    bool
 				locked int
 			)
-			if err := rows.Scan(&r.OpportunityID, &status, &r.Score, &r.Slug, &r.Title, &r.Company, &r.ApplyURL, &rn, &locked); err != nil {
+			if err := rows.Scan(&r.OpportunityID, &status, &r.Score, &r.Slug, &r.Title, &r.Company, &r.ApplyURL, &rn, &nfm, &locked); err != nil {
 				return fmt.Errorf("matching: free shortlist scan: %w", err)
 			}
 			out.LockedCount = locked
 			if rn > visible {
 				continue
 			}
-			r.Status = MatchStatus(status)
 			out.Unlocked = append(out.Unlocked, r.OpportunityID)
+			if nfm {
+				continue // keeps its slot, not shown
+			}
+			r.Status = MatchStatus(status)
 			out.Rows = append(out.Rows, r)
 		}
 		if err := rows.Err(); err != nil {
@@ -140,4 +152,38 @@ ORDER BY rn`
 		out.LockedCount = lockedPreview
 	}
 	return out, nil
+}
+
+// HasShownMatch reports whether the candidate sees at least one match on
+// their shortlist at the floor: a current match not marked "not for me"
+// among the top `window` by rank (the free tier's visible count), or
+// anywhere when window <= 0 (paid). Rejected matches keep their rank, so a
+// free seeker whose every visible match is rejected has none shown.
+func (s *Store) HasShownMatch(ctx context.Context, candidateID string, window int, minScore float64) (bool, error) {
+	if window > 0 {
+		sl, err := s.FreeShortlist(ctx, candidateID, window, 0, minScore)
+		if err != nil {
+			return false, err
+		}
+		return len(sl.Rows) > 0, nil
+	}
+	var shown bool
+	q := `SELECT EXISTS (
+  SELECT 1 FROM candidate_matches m
+  JOIN opportunities o ON o.canonical_id = m.opportunity_id
+    AND COALESCE(o.status, 'active') = 'active'
+    AND COALESCE(o.hidden, false) = false
+    AND (o.deadline IS NULL OR o.deadline > now())
+  LEFT JOIN candidate_match_indexes ci ON ci.candidate_id = m.candidate_id
+  WHERE m.candidate_id = $1
+    AND m.status NOT IN ('overflow', 'retired')
+    AND COALESCE(m.rerank_score, m.score) >= $2
+    AND (ci.embedded_at IS NULL OR m.last_matched_at >= ci.embedded_at)` + notForMeFilter("$1", "m.opportunity_id") + `)`
+	err := inCandidateTx(ctx, s.db, candidateID, true, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, q, candidateID, ShortlistFloor(minScore)).Scan(&shown)
+	})
+	if err != nil {
+		return false, fmt.Errorf("matching: shown match: %w", err)
+	}
+	return shown, nil
 }

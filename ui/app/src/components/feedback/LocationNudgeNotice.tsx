@@ -61,11 +61,11 @@ export function LocationNudgeNotice({
 
   return (
     <div
-      role="status"
       data-testid="location-nudge"
       className="flex flex-col gap-2 rounded-xl border border-muted bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5"
     >
-      <p className="text-sm text-main">
+      {/* Only the sentence is a live region; the Reset button sits outside it. */}
+      <p role="status" className="text-sm text-main">
         <span className="font-semibold">Fewer on-site roles in {names(countries)}</span>
         <span className="text-secondary"> — from your “wrong location” answers.</span>
       </p>

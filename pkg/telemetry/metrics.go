@@ -22,6 +22,7 @@ var (
 	MatchFeedbackVotes      metric.Int64Counter
 	MatchFeedbackUndos      metric.Int64Counter
 	ShortlistItemsServed    metric.Int64Counter
+	FeedbackLookupFailed    metric.Int64Counter
 )
 
 // Init registers all pipeline metrics with the global OTel meter provider.
@@ -102,6 +103,14 @@ func Init() error {
 
 	ShortlistItemsServed, err = meter.Int64Counter("matching.shortlist.items_served",
 		metric.WithDescription("Matches served on the shortlist feed (the denominator of the feedback rate)"),
+	)
+	if err != nil {
+		return err
+	}
+
+	FeedbackLookupFailed, err = meter.Int64Counter("matching.feedback.lookup_failed",
+		metric.WithDescription("Match feedback lookups that failed, by path (alerts|fanout|weekly_jobs_digest|matches_digest); "+
+			"each one held a notification back (fail closed)"),
 	)
 	if err != nil {
 		return err
@@ -212,4 +221,21 @@ func RecordShortlistItemsServed(n int) {
 		return
 	}
 	ShortlistItemsServed.Add(context.Background(), int64(n))
+}
+
+// Feedback lookup paths (RecordFeedbackLookupFailed).
+const (
+	FeedbackPathAlerts           = "alerts"
+	FeedbackPathFanout           = "fanout"
+	FeedbackPathWeeklyJobsDigest = "weekly_jobs_digest"
+	FeedbackPathMatchesDigest    = "matches_digest"
+)
+
+// RecordFeedbackLookupFailed counts one failed vote lookup on a notification
+// path; the notification was held back (fail closed).
+func RecordFeedbackLookupFailed(path string) {
+	if FeedbackLookupFailed == nil {
+		return
+	}
+	FeedbackLookupFailed.Add(context.Background(), 1, metric.WithAttributes(attribute.String("path", path)))
 }

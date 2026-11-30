@@ -249,8 +249,20 @@ func TestFeedbackSweepHandler(t *testing.T) {
 	require.JSONEq(t, `{"expired":3,"repaired":1,"rematched":3,"rematch_failed":1,"reason_text_cleared":4}`, rec.Body.String())
 	require.Equal(t, []string{"a", "c", "d"}, rematched, "one failed rematch does not stop the others")
 
-	failing := FeedbackSweepHandler(FeedbackSweepDeps{ExpireAvoid: func(context.Context, int) ([]string, error) { return nil, errors.New("db down") }})
+	// A failed expiry neither stops the retention nor the repair.
+	order := []string{}
+	failing := FeedbackSweepHandler(FeedbackSweepDeps{
+		ClearOldReasonText: func(context.Context, int) (int, error) { order = append(order, "retention"); return 2, nil },
+		ExpireAvoid: func(context.Context, int) ([]string, error) {
+			order = append(order, "expire")
+			return nil, errors.New("db down")
+		},
+		DirtyAvoid: func(context.Context, time.Duration, int) ([]string, error) { return []string{"x"}, nil },
+		Rematch:    func(_ context.Context, k string) error { order = append(order, "rematch:"+k); return nil },
+	})
 	rec = httptest.NewRecorder()
 	failing(rec, httptest.NewRequest(http.MethodPost, "/_admin/matches/feedback/sweep", nil))
 	require.Equal(t, http.StatusBadGateway, rec.Code)
+	require.JSONEq(t, `{"expired":0,"repaired":1,"rematched":1,"rematch_failed":0,"reason_text_cleared":2,"failed":["expire"]}`, rec.Body.String())
+	require.Equal(t, []string{"retention", "expire", "rematch:x"}, order, "the retention runs first")
 }

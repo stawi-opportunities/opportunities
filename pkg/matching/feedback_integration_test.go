@@ -482,39 +482,66 @@ func TestFeedback_LocationNudgeIsRaceFreeAndExpires(t *testing.T) {
 	require.Empty(t, p.AvoidCountries, "an expired nudge no longer applies")
 }
 
-// Not-for-me listings leave /api/me/matches and the free shortlist; the
-// next match takes the free slot and the locked count leaves them out.
-func TestFeedback_NotForMeLeavesListByCandidateAndFreeShortlist(t *testing.T) {
+// Not-for-me listings leave /api/me/matches. On the free shortlist they
+// keep their slot (the visible set is the top N with them included), so no
+// locked match moves up; they are not shown and not counted as locked, and
+// undo restores exactly the same set.
+func TestFeedback_NotForMeLeavesListByCandidateAndKeepsFreeSlots(t *testing.T) {
 	owner, app, ctx := feedbackDBs(t)
 	insertListings(t, ctx, owner, listing{id: "o1", country: "KE"}, listing{id: "o2", country: "KE"},
-		listing{id: "o3", country: "KE"}, listing{id: "o4", country: "KE"})
-	insertMatches(t, ctx, owner, "c1", "o1", "o2", "o3", "o4")
+		listing{id: "o3", country: "KE"}, listing{id: "o4", country: "KE"}, listing{id: "o5", country: "KE"})
+	insertMatches(t, ctx, owner, "c1", "o1", "o2", "o3", "o4", "o5")
 	fs := matching.NewFeedbackStore(app)
 	store := matching.NewStore(app)
-	for _, o := range []string{"o1", "o3"} {
+	shown := func(sl matching.FreeShortlist) []string {
+		ids := []string{}
+		for _, r := range sl.Rows {
+			ids = append(ids, r.OpportunityID)
+		}
+		return ids
+	}
+	before, err := store.FreeShortlist(ctx, "c1", 2, 5, 0.5)
+	require.NoError(t, err)
+	require.Equal(t, []string{"o1", "o2"}, before.Unlocked)
+	require.Equal(t, 3, before.LockedCount)
+
+	for _, o := range []string{"o1", "o4"} {
 		_, err := fs.Put(ctx, matching.FeedbackInput{CandidateID: "c1", OpportunityID: o, Vote: matching.VoteNotForMe})
 		require.NoError(t, err)
 	}
-
 	page, err := store.ListByCandidate(ctx, matching.ListByCandidateParams{CandidateID: "c1", Limit: 10})
 	require.NoError(t, err)
 	var ids []string
 	for _, m := range page.Items {
 		ids = append(ids, m.OpportunityID)
 	}
-	require.Equal(t, []string{"o2", "o4"}, ids)
+	require.Equal(t, []string{"o2", "o3", "o5"}, ids)
 
-	sl, err := store.FreeShortlist(ctx, "c1", 1, 5, 0.5)
+	sl, err := store.FreeShortlist(ctx, "c1", 2, 5, 0.5)
 	require.NoError(t, err)
-	require.Equal(t, []string{"o2"}, sl.Unlocked, "the hidden top match gives its slot to the next")
-	require.Equal(t, 1, sl.LockedCount, "a rejected listing is not counted as locked")
+	require.Equal(t, []string{"o1", "o2"}, sl.Unlocked, "the rejected match keeps its slot: o3 does not move up")
+	require.Equal(t, []string{"o2"}, shown(sl))
+	require.Equal(t, 2, sl.LockedCount, "the rejected locked match (o4) is not counted")
 
-	_, err = fs.Delete(ctx, "c1", "o1")
+	has, err := store.HasShownMatch(ctx, "c1", 2, 0.5)
 	require.NoError(t, err)
-	sl, err = store.FreeShortlist(ctx, "c1", 1, 5, 0.5)
+	require.True(t, has)
+	_, err = fs.Put(ctx, matching.FeedbackInput{CandidateID: "c1", OpportunityID: "o2", Vote: matching.VoteNotForMe})
 	require.NoError(t, err)
-	require.Equal(t, []string{"o1"}, sl.Unlocked, "undo gives the slot back")
-	require.Equal(t, 2, sl.LockedCount)
+	has, err = store.HasShownMatch(ctx, "c1", 2, 0.5)
+	require.NoError(t, err)
+	require.False(t, has, "every visible match rejected: the free shortlist reads as empty")
+	has, err = store.HasShownMatch(ctx, "c1", 0, 0.5)
+	require.NoError(t, err)
+	require.True(t, has, "a paid seeker still has o3 and o5")
+
+	for _, o := range []string{"o1", "o2", "o4"} {
+		_, err := fs.Delete(ctx, "c1", o)
+		require.NoError(t, err)
+	}
+	after, err := store.FreeShortlist(ctx, "c1", 2, 5, 0.5)
+	require.NoError(t, err)
+	require.Equal(t, before, after, "undo restores exactly the same set")
 }
 
 // The seeker can reset the nudge: earlier votes stop counting, new ones
@@ -609,16 +636,26 @@ func TestStore_ApplyAvoidToMatches(t *testing.T) {
 		require.NoError(t, owner.QueryRowContext(ctx, `SELECT status FROM candidate_matches WHERE opportunity_id = $1`, opp).Scan(&s))
 		return s
 	}
-	retired, restored, err := store.ApplyAvoidToMatches(ctx, "c1", nil)
+	retired, restored, mark, err := store.ApplyAvoidToMatches(ctx, "c1", nil)
 	require.NoError(t, err)
 	require.Equal(t, 2, retired)
 	require.Zero(t, restored)
-	require.False(t, dirty(), "the matches follow the nudge: mark cleared")
+	require.True(t, dirty(), "the apply alone does not clear the mark (the gap-fill may still fail)")
+	require.NotNil(t, mark)
+	require.NoError(t, store.ClearAvoidDirty(ctx, "c1", *mark))
+	require.False(t, dirty(), "cleared once the whole rematch succeeded")
+
+	// The fit-rule unretire never brings back what the nudge retired while
+	// the country is still avoided.
+	res, err := (&matching.Retirer{DB: app}).UnretireListings(ctx, []string{"de_site"}, false)
+	require.NoError(t, err)
+	require.Zero(t, res.Restored+res.Parked)
+	require.Equal(t, "retired", status("de_site"))
 	require.Equal(t, "retired", status("de_site"))
 	require.Equal(t, "new", status("de_remote"))
 	require.Equal(t, "new", status("ke_site"))
 	require.Equal(t, "viewed", status("de_viewed"))
-	retired, restored, err = store.ApplyAvoidToMatches(ctx, "c1", nil)
+	retired, restored, _, err = store.ApplyAvoidToMatches(ctx, "c1", nil)
 	require.NoError(t, err)
 	require.Zero(t, retired+restored, "idempotent")
 
@@ -627,7 +664,7 @@ func TestStore_ApplyAvoidToMatches(t *testing.T) {
 	require.NoError(t, err)
 	// A stated country (effective list) and an emptied list both restore.
 	setAvoid("{DE}")
-	retired, restored, err = store.ApplyAvoidToMatches(ctx, "c1", func([]string) []string { return nil })
+	retired, restored, _, err = store.ApplyAvoidToMatches(ctx, "c1", func([]string) []string { return nil })
 	require.NoError(t, err)
 	require.Zero(t, retired)
 	require.Equal(t, 1, restored)
@@ -639,13 +676,13 @@ func TestStore_ApplyAvoidToMatches(t *testing.T) {
 
 	// Weekly budget: with no room left, a recent restore is parked as overflow.
 	setAvoid("{DE}")
-	_, _, err = store.ApplyAvoidToMatches(ctx, "c1", nil)
+	_, _, _, err = store.ApplyAvoidToMatches(ctx, "c1", nil)
 	require.NoError(t, err)
 	require.Equal(t, "retired", status("de_site"))
 	_, err = owner.ExecContext(ctx, `INSERT INTO candidate_match_indexes (candidate_id, embedding, weekly_cap) VALUES ('c1', array_fill(0.01, ARRAY[1024])::vector, 2)`)
 	require.NoError(t, err)
 	setAvoid("{}")
-	retired, restored, err = store.ApplyAvoidToMatches(ctx, "c1", nil)
+	retired, restored, _, err = store.ApplyAvoidToMatches(ctx, "c1", nil)
 	require.NoError(t, err)
 	require.Zero(t, restored, "ke_site and de_remote already use the budget of 2")
 	require.Equal(t, "overflow", status("de_site"))
@@ -672,9 +709,22 @@ func TestFeedback_NudgeChangeMarksTheProfileUntilMatchesFollow(t *testing.T) {
 	keys, err = fs.DirtyAvoidKeys(ctx, 0, 10)
 	require.NoError(t, err)
 	require.Equal(t, []string{"c1"}, keys)
-	_, _, err = matching.NewStore(app).ApplyAvoidToMatches(ctx, "c1", nil)
+	_, _, mark, err := matching.NewStore(app).ApplyAvoidToMatches(ctx, "c1", nil)
 	require.NoError(t, err)
 	keys, err = fs.DirtyAvoidKeys(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{"c1"}, keys, "still marked until the rematch completes")
+	// A change after the rematch read the mark keeps its own mark.
+	_, err = owner.ExecContext(ctx, `UPDATE candidate_profiles SET match_avoid_dirty_at = now() + interval '1 second' WHERE id = 'cp1'`)
+	require.NoError(t, err)
+	require.NoError(t, matching.NewStore(app).ClearAvoidDirty(ctx, "c1", *mark))
+	keys, err = fs.DirtyAvoidKeys(ctx, -time.Minute, 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{"c1"}, keys, "a newer change is not cleared by an older rematch")
+	_, _, mark, err = matching.NewStore(app).ApplyAvoidToMatches(ctx, "c1", nil)
+	require.NoError(t, err)
+	require.NoError(t, matching.NewStore(app).ClearAvoidDirty(ctx, "c1", *mark))
+	keys, err = fs.DirtyAvoidKeys(ctx, -time.Minute, 10)
 	require.NoError(t, err)
 	require.Empty(t, keys)
 	_, err = fs.ResetAvoid(ctx, "c1")

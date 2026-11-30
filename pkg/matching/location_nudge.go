@@ -233,13 +233,15 @@ const retiredByNudge = "location_nudge"
 //     match the fit-rule Retirer has retired since (metadata.retired) —
 //     as 'new' up to the candidate's weekly budget for recent matches, the
 //     rest parked as overflow (as UnretireListings does);
-//   - the profile's dirty mark is cleared: the matches follow the nudge.
+//   - it returns the profile's dirty mark as it read it (nil: none); the
+//     caller clears it with ClearAvoidDirty once the follow-up gap-fill has
+//     also succeeded, so a failure anywhere leaves it for the sweep.
 //
 // Matches the seeker acted on (viewed, applied, dismissed) are never touched.
-func (s *Store) ApplyAvoidToMatches(ctx context.Context, candidateID string, effective func(stored []string) []string) (retired, restored int, err error) {
+func (s *Store) ApplyAvoidToMatches(ctx context.Context, candidateID string, effective func(stored []string) []string) (retired, restored int, mark *time.Time, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, 0, fmt.Errorf("matching: apply avoid: begin: %w", err)
+		return 0, 0, nil, fmt.Errorf("matching: apply avoid: begin: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -247,14 +249,18 @@ func (s *Store) ApplyAvoidToMatches(ctx context.Context, candidateID string, eff
 		}
 	}()
 	if err = lockFeedbackCandidate(ctx, tx, candidateID); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
-	var stored pq.StringArray
+	var (
+		stored pq.StringArray
+		dirty  sql.NullTime
+	)
 	err = tx.QueryRowContext(ctx, `
-SELECT CASE WHEN match_avoid_until IS NULL OR match_avoid_until > now() THEN COALESCE(match_avoid_countries, '{}') ELSE '{}' END
-  FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, candidateID).Scan(&stored)
+SELECT CASE WHEN match_avoid_until IS NULL OR match_avoid_until > now() THEN COALESCE(match_avoid_countries, '{}') ELSE '{}' END,
+       match_avoid_dirty_at
+  FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, candidateID).Scan(&stored, &dirty)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, fmt.Errorf("matching: apply avoid: profile: %w", err)
+		return 0, 0, nil, fmt.Errorf("matching: apply avoid: profile: %w", err)
 	}
 	avoid := []string(stored)
 	if effective != nil {
@@ -278,7 +284,7 @@ SELECT m.match_id, m.status, COALESCE(m.metadata->>'retired_by', ''), m.metadata
  ORDER BY COALESCE(m.rerank_score, m.score) DESC, m.created_at DESC
    FOR UPDATE OF m`, candidateID, retiredByNudge)
 	if err != nil {
-		return 0, 0, fmt.Errorf("matching: apply avoid: %w", err)
+		return 0, 0, nil, fmt.Errorf("matching: apply avoid: %w", err)
 	}
 	var toRetire, restoreRecent, restoreOld []string
 	for rows.Next() {
@@ -290,7 +296,7 @@ SELECT m.match_id, m.status, COALESCE(m.metadata->>'retired_by', ''), m.metadata
 		)
 		if err = rows.Scan(&id, &status, &by, &fitRetired, &recent, &j.Title, &j.Country, &j.Remote, &j.RemoteType, &j.LocationText); err != nil {
 			_ = rows.Close()
-			return 0, 0, fmt.Errorf("matching: apply avoid: %w", err)
+			return 0, 0, nil, fmt.Errorf("matching: apply avoid: %w", err)
 		}
 		cc := OnsiteCountry(j)
 		in := cc != "" && avoided[cc]
@@ -307,16 +313,16 @@ SELECT m.match_id, m.status, COALESCE(m.metadata->>'retired_by', ''), m.metadata
 	}
 	if err = rows.Err(); err != nil {
 		_ = rows.Close()
-		return 0, 0, fmt.Errorf("matching: apply avoid: %w", err)
+		return 0, 0, nil, fmt.Errorf("matching: apply avoid: %w", err)
 	}
 	if err = rows.Close(); err != nil {
-		return 0, 0, fmt.Errorf("matching: apply avoid: %w", err)
+		return 0, 0, nil, fmt.Errorf("matching: apply avoid: %w", err)
 	}
 	if len(toRetire) > 0 {
 		if _, err = tx.ExecContext(ctx, `UPDATE candidate_matches
    SET status = 'retired', metadata = metadata || jsonb_build_object('retired_by', $2::text), updated_at = now()
  WHERE match_id = ANY($1)`, pq.StringArray(toRetire), retiredByNudge); err != nil {
-			return 0, 0, fmt.Errorf("matching: apply avoid: retire: %w", err)
+			return 0, 0, nil, fmt.Errorf("matching: apply avoid: retire: %w", err)
 		}
 	}
 	// Recent matches count against the weekly budget (after the retirements
@@ -330,7 +336,7 @@ SELECT (SELECT weekly_cap FROM candidate_match_indexes WHERE candidate_id = $1),
        (SELECT count(*) FROM candidate_matches WHERE candidate_id = $1
           AND status NOT IN ('overflow', 'retired') AND created_at > now() - interval '7 days')`,
 			candidateID).Scan(&budget, &used); err != nil {
-			return 0, 0, fmt.Errorf("matching: apply avoid: weekly budget: %w", err)
+			return 0, 0, nil, fmt.Errorf("matching: apply avoid: weekly budget: %w", err)
 		}
 		if budget.Valid {
 			keep = min(keep, max(int(budget.Int64)-used, 0))
@@ -342,23 +348,33 @@ SELECT (SELECT weekly_cap FROM candidate_match_indexes WHERE candidate_id = $1),
 		if _, err = tx.ExecContext(ctx, `UPDATE candidate_matches
    SET status = 'new', metadata = metadata - 'retired_by', updated_at = now()
  WHERE match_id = ANY($1)`, pq.StringArray(restore)); err != nil {
-			return 0, 0, fmt.Errorf("matching: apply avoid: restore: %w", err)
+			return 0, 0, nil, fmt.Errorf("matching: apply avoid: restore: %w", err)
 		}
 	}
 	if len(park) > 0 {
 		if _, err = tx.ExecContext(ctx, `UPDATE candidate_matches
    SET status = 'overflow', metadata = metadata - 'retired_by', updated_at = now()
  WHERE match_id = ANY($1)`, pq.StringArray(park)); err != nil {
-			return 0, 0, fmt.Errorf("matching: apply avoid: park: %w", err)
+			return 0, 0, nil, fmt.Errorf("matching: apply avoid: park: %w", err)
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE candidate_profiles SET match_avoid_dirty_at = NULL
- WHERE id = (SELECT id FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick+`)
-   AND match_avoid_dirty_at IS NOT NULL`, candidateID); err != nil {
-		return 0, 0, fmt.Errorf("matching: apply avoid: clear mark: %w", err)
-	}
 	if err = tx.Commit(); err != nil {
-		return 0, 0, fmt.Errorf("matching: apply avoid: commit: %w", err)
+		return 0, 0, nil, fmt.Errorf("matching: apply avoid: commit: %w", err)
 	}
-	return len(toRetire), len(restore), nil
+	if dirty.Valid {
+		t := dirty.Time
+		mark = &t
+	}
+	return len(toRetire), len(restore), mark, nil
+}
+
+// ClearAvoidDirty clears the profile's dirty mark when it is still the one
+// a completed rematch read (a change since then keeps its own mark).
+func (s *Store) ClearAvoidDirty(ctx context.Context, candidateID string, mark time.Time) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE candidate_profiles SET match_avoid_dirty_at = NULL
+ WHERE id = (SELECT id FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick+`)
+   AND match_avoid_dirty_at = $2`, candidateID, mark); err != nil {
+		return fmt.Errorf("matching: clear location nudge mark: %w", err)
+	}
+	return nil
 }
