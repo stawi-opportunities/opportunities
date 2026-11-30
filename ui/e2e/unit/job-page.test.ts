@@ -8,6 +8,7 @@ import {
   jsonForScript,
   locationParts,
   plainText,
+  redistributionForbidden,
   renderArticle,
   truncate,
   type JobSnapshot,
@@ -196,5 +197,17 @@ describe('article and status inputs', () => {
     expect(html.match(/data-testid="apply-button"/g)).toHaveLength(2);
     expect(html).toMatch(/Apply on [a-z0-9.-]+\./);
     expect(html).toContain('lg:hidden');
+  });
+});
+
+describe('sources that forbid redistribution', () => {
+  it('carry no JobPosting JSON-LD (Himalayas terms), while other boards do', () => {
+    const himalayas = snap({ apply_url: 'https://himalayas.app/companies/acme/jobs/dev?utm_source=api' });
+    expect(redistributionForbidden(himalayas)).toBe(true);
+    expect(redistributionForbidden(snap({ apply_url: 'https://www.himalayas.app/x' }))).toBe(true);
+    expect(buildJobPosting(himalayas, { url: URL_, descriptionHtml: '<p>Analyse data.</p>', now: NOW, siteUrl: 'x' })).toBeNull();
+    expect(redistributionForbidden(snap({ apply_url: 'https://nothimalayas.app/x' }))).toBe(false);
+    expect(redistributionForbidden(snap())).toBe(false);
+    expect(ld(snap())).not.toBeNull();
   });
 });

@@ -198,6 +198,8 @@ const (
 	deferNotCrawling = 6 * time.Hour
 	// deferClosed is how long a URL robots.txt or terms close waits.
 	deferClosed = 24 * time.Hour
+	// deferRateLimited is how long a URL whose host answered 429 waits.
+	deferRateLimited = 15 * time.Minute
 )
 
 func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
@@ -254,6 +256,13 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 		// change nor a robots outage loses the URL.
 		log.WithError(err).Info("frontier-worker: URL closed or robots.txt unreachable; deferred")
 		h.deferURL(ctx, u, deferClosed, err.Error())
+		return
+	}
+	if errors.Is(err, crawlpolicy.ErrRateLimited) {
+		// The host asked the crawler to slow down (HTTP 429 after the
+		// client's retries): back off, no attempt spent.
+		log.WithError(err).Info("frontier-worker: host rate-limited the crawler; deferred")
+		h.deferURL(ctx, u, deferRateLimited, err.Error())
 		return
 	}
 	if err != nil {

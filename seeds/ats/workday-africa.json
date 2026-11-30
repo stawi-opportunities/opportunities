@@ -152,5 +152,33 @@
       "job"
     ],
     "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://theirc.wd1.myworkdayjobs.com/External_Careers",
+    "name": "International Rescue Committee careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://fhi.wd1.myworkdayjobs.com/FHI_360_External_Career_Portal",
+    "name": "FHI 360 careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
   }
 ]

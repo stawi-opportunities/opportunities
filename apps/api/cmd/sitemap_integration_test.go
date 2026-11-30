@@ -144,3 +144,30 @@ func TestSitemapLimit(t *testing.T) {
 		}
 	}
 }
+
+// Listings from a source whose terms forbid passing them on through feeds
+// (Himalayas) are shown on the site but left out of the sitemap feed and
+// its total; a look-alike host is not.
+func TestSitemapFeed_LeavesOutNoRedistributionSources(t *testing.T) {
+	ctx := context.Background()
+	jm, db := apiBackend(t, ctx)
+	_, err := db.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, posted_at) VALUES
+		('k1', 's-kept', 'job', 'Role', 'https://boards.greenhouse.io/x/jobs/1', now()),
+		('k2', 's-lookalike', 'job', 'Role', 'https://nothimalayas.app/jobs/2', now()),
+		('h1', 's-himalayas', 'job', 'Role', 'https://himalayas.app/companies/acme/jobs/dev?utm_source=api', now()),
+		('h2', 's-himalayas-www', 'job', 'Role', 'https://WWW.himalayas.app/companies/acme/jobs/qa', now())`)
+	require.NoError(t, err)
+
+	rec := httptest.NewRecorder()
+	sitemapHandler(jm)(rec, httptest.NewRequest(http.MethodGet, "/api/sitemap/opportunities?limit=50", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var got sitemapWire
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	var slugs []string
+	for _, it := range got.Items {
+		slugs = append(slugs, it.Slug)
+	}
+	require.ElementsMatch(t, []string{"s-kept", "s-lookalike"}, slugs)
+	require.NotNil(t, got.Total)
+	require.Equal(t, 2, *got.Total)
+}

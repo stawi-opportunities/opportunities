@@ -37,6 +37,16 @@ func NewSeedRetirementRepository(db func(ctx context.Context, readOnly bool) *go
 	return &SeedRetirementRepository{db: db}
 }
 
+// BaseURLsOfType lists the base URLs of every source of engine type t.
+func (r *SeedRetirementRepository) BaseURLsOfType(ctx context.Context, t domain.SourceType) ([]string, error) {
+	var urls []string
+	if err := r.db(ctx, true).Model(&domain.Source{}).Where("type = ?", t).Order("base_url").
+		Pluck("base_url", &urls).Error; err != nil {
+		return nil, fmt.Errorf("list %s sources: %w", t, err)
+	}
+	return urls, nil
+}
+
 // ApplyOnce applies retirement id to the (type, base_url) source the first
 // time it is called for that pair: it records the application and pauses
 // the source when it is still crawling (active, degraded or pending). Later

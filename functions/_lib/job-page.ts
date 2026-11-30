@@ -281,6 +281,28 @@ const SALARY_UNIT: Record<string, string> = {
 };
 
 /**
+ * Sources whose terms forbid passing their listings on to other boards and
+ * search engines "including through feeds or JobPosting structured data"
+ * (Himalayas' API terms). Their listings are shown and link back, but carry
+ * no JobPosting JSON-LD and stay out of the sitemap feed (the API's
+ * noRedistributionHosts in apps/api/cmd/sitemap.go). Recognised by the apply
+ * URL, which these sources point at themselves.
+ */
+export const NO_REDISTRIBUTION_HOSTS: readonly string[] = ['himalayas.app'];
+
+/** Whether the listing's source forbids redistributing it as structured data. */
+export function redistributionForbidden(snap: JobSnapshot): boolean {
+  if (!snap.apply_url) return false;
+  let host: string;
+  try {
+    host = new URL(snap.apply_url).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return false;
+  }
+  return NO_REDISTRIBUTION_HOSTS.some((d) => host === d || host.endsWith('.' + d));
+}
+
+/**
  * schema.org JobPosting per Google's job-posting guidelines, or null when a
  * required property (title, description, datePosted, hiringOrganization) is
  * missing. validThrough only when the source gave a future deadline.
@@ -289,6 +311,7 @@ export function buildJobPosting(
   snap: JobSnapshot,
   opts: { url: string; descriptionHtml: string; now: number; siteUrl: string }
 ): Record<string, unknown> | null {
+  if (redistributionForbidden(snap)) return null;
   const title = cleanTitle(snap);
   const company = cleanCompany(snap);
   const posted = snap.posted_at ? isoInstant(snap.posted_at) : null;

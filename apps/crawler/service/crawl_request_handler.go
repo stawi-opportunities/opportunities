@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"reflect"
 	"time"
@@ -737,10 +738,16 @@ pages:
 	// failing: the run ends cleanly, health is untouched and the source is
 	// rechecked later (page-completed handler).
 	waitCode := waitingCode(iterErr)
+	// A host that answered 429 (robots.txt or a page, after the client's
+	// own retries) asked the crawler to slow down: the run backs off and
+	// resumes from its cursor later, as neither a failure nor a wait.
+	rateLimited := waitCode == "" && errors.Is(iterErr, crawlpolicy.ErrRateLimited)
 	switch {
 	case waitCode != "":
 		log.WithField("state", waitCode).WithField("recheck_after", SourceWaitRecheck.String()).
 			Info("crawl.request: source waiting; rechecking later")
+	case rateLimited:
+		log.WithError(iterErr).Info("crawl.request: host rate-limited the crawler; backing off")
 	case iterErr != nil:
 		log.WithError(iterErr).Warn("crawl.request: iterator failed")
 	}
@@ -765,6 +772,13 @@ pages:
 			// so the watchdog does not re-drive it every lease cycle.
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected, waitCode); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete (waiting source) failed")
+			}
+		case rateLimited:
+			// Release the run with a jittered back-off as its lease: the
+			// watchdog re-drives it from its cursor once that lapses. Not a
+			// failed attempt (the stuck ceiling is untouched).
+			if e := h.deps.RunRepo.Yield(ctx, run.ID, owner, false, runCursor, runPageIdx, runLastURL, rateLimitBackoff(), jobsFound, jobsEmitted, jobsRejected); e != nil {
+				log.WithError(e).Warn("crawl.request: run Yield (rate-limited) failed")
 			}
 		case iterErr != nil:
 			stuckMax := h.deps.RunStuckMaxAttempts
@@ -837,6 +851,9 @@ pages:
 	case waitCode != "":
 		completed.ErrorCode = waitCode
 		completed.ErrorMessage = iterErr.Error()
+	case rateLimited:
+		completed.ErrorCode = CodeRateLimited
+		completed.ErrorMessage = iterErr.Error()
 	case iterErr != nil:
 		completed.ErrorCode = failureCode(iterErr)
 		completed.ErrorMessage = iterErr.Error()
@@ -846,6 +863,8 @@ pages:
 	switch {
 	case waitCode != "":
 		telemetry.RecordCrawlCompletion(waitCode)
+	case rateLimited:
+		telemetry.RecordCrawlCompletion(CodeRateLimited)
 	case iterErr != nil:
 		telemetry.RecordCrawlCompletion("failure")
 	default:
@@ -859,8 +878,11 @@ pages:
 		if iterErr != nil {
 			finalStatus = domain.CrawlFailed
 			errorCode = failureCode(iterErr)
-			if waitCode != "" {
+			switch {
+			case waitCode != "":
 				errorCode = waitCode
+			case rateLimited:
+				errorCode = CodeRateLimited
 			}
 			errorMessage = iterErr.Error()
 		}
@@ -1042,6 +1064,19 @@ func (h *CrawlRequestHandler) enqueueFrontier(
 }
 
 // Error codes of a source that waits rather than fails.
+// CodeRateLimited is the page-completed code of a slice the host rate-limited
+// (HTTP 429): no health, failure or waiting bookkeeping; the run resumes.
+const CodeRateLimited = "rate_limited"
+
+// rateLimitBase is the back-off before a rate-limited run is re-driven;
+// rateLimitBackoff adds up to the same again as jitter, so runs a host
+// rate-limited together are not retried together.
+const rateLimitBase = 5 * time.Minute
+
+func rateLimitBackoff() time.Duration {
+	return rateLimitBase + time.Duration(rand.Int64N(int64(rateLimitBase))) //nolint:gosec // jitter
+}
+
 // TruncatedItemsRejected is the truncation recorded on a run whose pass
 // otherwise ended complete but saw listings it could neither store nor
 // record for the reconcile (no UnobservedRecorder).

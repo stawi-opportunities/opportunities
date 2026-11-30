@@ -63,13 +63,34 @@ func decodeSitemapCursor(c string) (string, error) {
 	return id, nil
 }
 
-// sitemapSQL is the feed's page query ($1 after, $2 limit).
+// sitemapSQL is the feed's page query ($1 after, $2 limit). Listings whose
+// source forbids passing them on through feeds (noRedistributionPred) are
+// left out.
 func sitemapSQL() string {
 	return `SELECT canonical_id, slug, kind, COALESCE(posted_at, first_seen_at)
 		FROM opportunities
-		WHERE ` + activePred() + ` AND canonical_id > $1
+		WHERE ` + activePred() + ` AND ` + redistributablePred() + ` AND canonical_id > $1
 		ORDER BY canonical_id
 		LIMIT $2`
+}
+
+// noRedistributionHosts are sources whose terms forbid passing their
+// listings on to other job boards and search engines "including through
+// feeds or JobPosting structured data" (Himalayas' API terms). Their
+// listings are shown on stawicv.com and link back, but stay out of the
+// public sitemap feed and carry no JobPosting JSON-LD
+// (functions/_lib/job-page.ts: NO_REDISTRIBUTION_HOSTS). Listings are
+// recognised by their apply URL, which these sources always point at
+// themselves.
+var noRedistributionHosts = []string{"himalayas.app"}
+
+// redistributablePred excludes listings of noRedistributionHosts.
+func redistributablePred() string {
+	hosts := make([]string, len(noRedistributionHosts))
+	for i, h := range noRedistributionHosts {
+		hosts[i] = strings.ReplaceAll(h, ".", `\.`)
+	}
+	return `apply_url !~* '^https?://([a-z0-9-]+\.)*(` + strings.Join(hosts, "|") + `)(:[0-9]+)?(/|\?|#|$)'`
 }
 
 // SitemapPage returns up to limit live listings after the canonical id
@@ -109,7 +130,7 @@ func (p *jobsPostgres) SitemapPage(ctx context.Context, after string, limit int,
 	}
 	if withTotal {
 		var n int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM opportunities WHERE `+activePred()).Scan(&n); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM opportunities WHERE `+activePred()+` AND `+redistributablePred()).Scan(&n); err != nil {
 			return sitemapPage{}, fmt.Errorf("postgres: sitemap count: %w", err)
 		}
 		out.Total = &n

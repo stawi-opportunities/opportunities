@@ -17,6 +17,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
@@ -68,6 +69,8 @@ type fakeWorkday struct {
 	ignoreOffset bool
 	// robots is served as /robots.txt (404 when empty).
 	robots string
+	// rateLimitDetail answers every posting detail with 429.
+	rateLimitDetail bool
 }
 
 func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
@@ -105,6 +108,9 @@ func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
 	case req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/wday/cxs/absa/ABSAcareersite/job/"):
 		path := strings.TrimPrefix(req.URL.Path, "/wday/cxs/absa/ABSAcareersite")
 		f.gets = append(f.gets, path)
+		if f.rateLimitDetail {
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
 		if path == f.broken {
 			return &http.Response{StatusCode: 500, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}
@@ -328,4 +334,36 @@ func TestEveryDetailDisallowedIsAWait(t *testing.T) {
 			require.NoError(t, it.Err())
 		})
 	}
+}
+
+// Workday answers a burst with 429. A posting detail still 429 after the
+// client's retries ends the slice as rate-limited (crawlpolicy.ErrRateLimited,
+// a back-off, not a failure), without advancing past the page or emitting a
+// partial page, so its postings are read when the run resumes.
+func TestDetailRateLimitEndsTheSliceWithoutAdvancing(t *testing.T) {
+	f := newFake(t, 3)
+	f.rateLimitDetail = true
+	c := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0"))
+	it := c.Crawl(context.Background(), absa).(*iter)
+	require.False(t, it.Next(context.Background()))
+	require.ErrorIs(t, it.Err(), crawlpolicy.ErrRateLimited)
+	assert.Empty(t, it.Items())
+	assert.Zero(t, it.offset, "the page is read again when the run resumes")
+}
+
+// Global boards (IRC, FHI 360, UNHCR) post mostly outside Africa: only
+// postings someone in Africa can take are kept.
+func TestCrawlKeepsAfricaEligiblePostings(t *testing.T) {
+	f := newFake(t, 3)
+	elsewhere := strings.NewReplacer(`"South Africa"`, `"United States of America"`, `"ZA"`, `"US"`, `"Johannesburg"`, `"New York"`)
+	f.detail = []byte(elsewhere.Replace(string(f.detail)))
+	c := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0"))
+	it := c.Crawl(context.Background(), domain.Source{BaseURL: "https://absa.wd3.myworkdayjobs.com/ABSAcareersite", Name: "Global NGO"})
+	got := drain(context.Background(), it, 2)
+	require.NoError(t, it.Err())
+	assert.Empty(t, got, "postings in New York are dropped")
+
+	f = newFake(t, 3)
+	it = New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(), absa)
+	assert.Len(t, drain(context.Background(), it, 2), 3, "postings in Johannesburg are kept")
 }

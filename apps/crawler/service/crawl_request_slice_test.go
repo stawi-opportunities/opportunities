@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/content"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frametest"
@@ -76,6 +78,9 @@ type recordingRuns struct {
 	startRejected int
 	// truncated is the truncation the last Complete recorded.
 	truncated string
+	// lastYieldFailed / lastYieldLease: the last Yield's failed flag and lease.
+	lastYieldFailed bool
+	lastYieldLease  time.Duration
 	// startCursor is the run's persisted cursor when the slice claims it.
 	startCursor json.RawMessage
 }
@@ -93,9 +98,10 @@ func (r *recordingRuns) Claim(context.Context, string, string, time.Duration) (*
 func (r *recordingRuns) Progress(context.Context, string, string, json.RawMessage, int, string, time.Duration) error {
 	return r.progressErr
 }
-func (r *recordingRuns) Yield(context.Context, string, string, bool, json.RawMessage, int, string, time.Duration, int, int, int) error {
+func (r *recordingRuns) Yield(_ context.Context, _, _ string, failed bool, _ json.RawMessage, _ int, _ string, lease time.Duration, _, _, _ int) error {
 	r.mu.Lock()
 	r.yields++
+	r.lastYieldFailed, r.lastYieldLease = failed, lease
 	r.mu.Unlock()
 	return nil
 }
@@ -391,4 +397,50 @@ func TestCrawlRequest_FilteredRunIsMarked(t *testing.T) {
 	require.NoError(t, h.Execute(ctx, &raw))
 	require.Equal(t, 1, runs.completes)
 	require.Equal(t, 1, runs.filtered)
+}
+
+// rateLimitedIterator serves one page, then the host answers 429.
+type rateLimitedIterator struct{ pagedIterator }
+
+func (it *rateLimitedIterator) Err() error {
+	if it.served >= it.pages {
+		return fmt.Errorf("workday list: %w", crawlpolicy.ErrRateLimited)
+	}
+	return nil
+}
+
+// A host answering 429 (after the client's retries) asks the crawler to slow
+// down: the run is yielded as not failed (the stuck ceiling untouched, even
+// at its last attempt) with a jittered back-off as its lease, and never
+// failed.
+func TestCrawlRequest_RateLimitedBacksOff(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-ratelimit-test"), frametests.WithNoopDriver())
+	defer svc.Stop(ctx)
+
+	src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+	src.ID = "src-1"
+	reg := connectors.NewRegistry()
+	reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator {
+		return &rateLimitedIterator{pagedIterator{pages: 0}}
+	}})
+	runs := &recordingRuns{startAttempt: 4}
+	h := NewCrawlRequestHandler(CrawlRequestDeps{
+		Svc: svc, Sources: &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+		Registry: reg, RunRepo: runs, SliceMaxPages: 50, RunStuckMaxAttempts: 5,
+	})
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+		RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+	}))
+	require.NoError(t, err)
+	raw := json.RawMessage(body)
+	require.NoError(t, h.Execute(ctx, &raw))
+
+	require.Zero(t, runs.fails, "never failed, even at the last attempt")
+	require.Zero(t, runs.completes)
+	require.Equal(t, 1, runs.yields)
+	require.False(t, runs.lastYieldFailed, "not a failed attempt")
+	require.GreaterOrEqual(t, runs.lastYieldLease, rateLimitBase)
+	require.Less(t, runs.lastYieldLease, 2*rateLimitBase)
 }

@@ -4,20 +4,28 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 // ErrDisallowed is returned for a URL the site's robots.txt forbids.
 var ErrDisallowed = errors.New("robots.txt disallows this URL")
 
 // ErrUnreachable is returned while a host's robots.txt cannot be read
-// (5xx, 429, network error): nothing is fetched from the host, and unlike
+// (5xx, network error): nothing is fetched from the host, and unlike
 // ErrDisallowed it is a failure to retry, not the site's decision.
 var ErrUnreachable = errors.New("robots.txt unreachable")
+
+// ErrRateLimited is returned while a host answers its robots.txt with 429:
+// nothing is fetched from the host, but it is the site asking the crawler
+// to slow down, not a failure (it wraps crawlpolicy.ErrRateLimited).
+var ErrRateLimited = fmt.Errorf("robots.txt: %w", crawlpolicy.ErrRateLimited)
 
 // DefaultMaxHosts bounds how many hosts' rules are cached.
 const DefaultMaxHosts = 10000
@@ -32,6 +40,10 @@ const (
 	// DefaultUnreachableTTL is how long an unreachable robots.txt (5xx,
 	// network error) keeps a host disallowed before it is fetched again.
 	DefaultUnreachableTTL = 10 * time.Minute
+	// rateLimitedTTL is how long a robots.txt answering 429 keeps the host
+	// closed before it is asked again (plus up to half again as jitter, so
+	// hosts behind one rate limit are not all retried at once).
+	rateLimitedTTL = 2 * time.Minute
 )
 
 // Cache answers Allowed for any URL from the robots.txt of its host,
@@ -104,10 +116,28 @@ func (c *Cache) Allowed(ctx context.Context, rawURL string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if rules.RateLimited() {
+		return false, fmt.Errorf("%s: %w", u.Host, ErrRateLimited)
+	}
 	if rules.Unreachable() {
 		return false, fmt.Errorf("%s: %w", u.Host, ErrUnreachable)
 	}
 	return rules.Allowed(PathOf(u)), nil
+}
+
+// CrawlDelay is the Crawl-delay rawURL's host asks of the crawler (zero
+// when none, or while its robots.txt cannot be read), from the cached
+// robots.txt (fetched if not cached yet).
+func (c *Cache) CrawlDelay(ctx context.Context, rawURL string) time.Duration {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return 0
+	}
+	rules, err := c.rulesFor(ctx, strings.ToLower(u.Scheme), strings.ToLower(u.Host))
+	if err != nil {
+		return 0
+	}
+	return rules.CrawlDelay()
 }
 
 func (c *Cache) rulesFor(ctx context.Context, scheme, host string) (Rules, error) {
@@ -193,16 +223,19 @@ func isReady(e *entry) bool {
 }
 
 // load fetches and parses one robots.txt. 2xx is parsed; any other 4xx
-// means no restrictions (RFC 9309 section 2.3.1.3); 5xx, 429 and network
-// errors mean the site is unreachable and everything is disallowed for a
-// short while (section 2.3.1.4).
+// means no restrictions (RFC 9309 section 2.3.1.3); 5xx and network errors
+// mean the site is unreachable and everything is disallowed for a short
+// while (section 2.3.1.4). A 429 (after the fetcher's own back-off) closes
+// the host for a short, jittered while as rate-limited, not unreachable.
 func (c *Cache) load(ctx context.Context, robotsURL string) (Rules, time.Duration, error) {
 	body, status, err := c.fetch(ctx, robotsURL)
 	if ctx.Err() != nil {
 		return Rules{}, 0, fmt.Errorf("robots: fetch %s: %w", robotsURL, ctx.Err())
 	}
 	switch {
-	case err != nil || status >= 500 || status == 0 || status == http.StatusTooManyRequests:
+	case err == nil && status == http.StatusTooManyRequests:
+		return rateLimitedRules(), rateLimitedTTL + time.Duration(rand.Int64N(int64(rateLimitedTTL/2))), nil //nolint:gosec // jitter
+	case err != nil || status >= 500 || status == 0:
 		return unreachableRules(), c.unreachableTTL, nil
 	case status >= 200 && status < 300:
 		return Parse(string(body), c.userAgent), c.ttl, nil

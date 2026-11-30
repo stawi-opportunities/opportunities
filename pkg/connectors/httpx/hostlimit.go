@@ -124,6 +124,34 @@ func (l *HostLimiter) Wait(ctx context.Context, rawURL string, minInterval time.
 	return nil
 }
 
+// SlowDown spaces requests to rawURL's host by at least iv from now on
+// (a host's robots.txt Crawl-delay), without reserving a request. It never
+// speeds a host up.
+func (l *HostLimiter) SlowDown(rawURL string, iv time.Duration) {
+	if l == nil || iv <= 0 || iv <= l.interval {
+		return
+	}
+	host := hostKey(rawURL)
+	limit := rate.Every(iv)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.hosts[host]
+	switch {
+	case !ok:
+		l.hosts[host] = &hostEntry{lim: rate.NewLimiter(limit, 1), lastUsed: l.now()}
+	case limit < e.lim.Limit():
+		e.lim.SetLimit(limit)
+	}
+}
+
+// slowHost applies a host's Crawl-delay to the limiter the caller paces
+// with (WithHostLimit); without one there is nothing to slow.
+func slowHost(ctx context.Context, rawURL string, iv time.Duration) {
+	if hl, ok := ctx.Value(hostLimitKey{}).(hostLimit); ok {
+		hl.l.SlowDown(rawURL, iv)
+	}
+}
+
 func (l *HostLimiter) size() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()

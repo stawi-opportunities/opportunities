@@ -47,13 +47,34 @@ The crawler takes no shortcuts round a site's signals:
   allowed site; a site token with anything but letters, digits and
   `_` (after trimming spaces and quotes) is refused rather than read.
 - **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
-  per recipe with `delay_ms` (ReliefWeb 2s).
-- **robots.txt exemptions.** None. A narrow exemption for ReliefWeb's API
-  (`api.reliefweb.int`, only with the approved `appname=stawicv`) was
-  approved by the owner on 2026-11-30 but is not implemented: the change
-  was refused by the coding agent's permission check and waits on an
-  explicit permission grant. Until then the ReliefWeb sources wait as
-  `robots_disallowed`.
+  per recipe with `delay_ms` (ReliefWeb 2s), and to the host's robots.txt
+  `Crawl-delay` (capped at 60s) from the request after the robots.txt read.
+- **Rate limits.** A host answering 429 (robots.txt or a page, after the
+  client's retries with back-off and Retry-After; Workday answers bursts
+  this way) is asking the crawler to slow down: the run is released with a
+  5 to 10 minute jittered lease and re-driven from its cursor, the slice is
+  not a failed attempt, and the source's health, failure count and waiting
+  state do not change (page-completed code `rate_limited`). The frontier
+  worker defers such a URL for 15 minutes.
+- **robots.txt exemptions.** One, by the owner's explicit decision ("Allow
+  ReliefWeb's API by exception", 2026-11-30, confirmed 2026-12-01):
+  ReliefWeb's official jobs API, its documented interface for programmatic
+  access with an appname ReliefWeb registered for us. It is limited to
+  `https://api.reliefweb.int/v2/jobs` with `appname=stawicv`
+  (`pkg/connectors/httpx/robots_exempt.go`); the honest User-Agent and
+  pacing still apply, and ReliefWeb's HTML site, other API paths and every
+  other host stay under robots.txt.
+- **Redistribution.** Listings of sources whose terms forbid passing them
+  on through feeds or JobPosting structured data (Himalayas) are shown and
+  link back, but stay out of the public sitemap feed and carry no
+  JobPosting JSON-LD (by apply-URL host: `noRedistributionHosts` in
+  `apps/api/cmd/sitemap.go`, `NO_REDISTRIBUTION_HOSTS` in
+  `functions/_lib/job-page.ts`).
+- **Market filter.** Workday tenants, and recipes with
+  `list.location_filter: "africa"` (Greenhouse, Ashby, Himalayas), keep
+  only postings located in an African country or remote roles open to
+  Africa (`locale.AfricaEligible`); "Remote, US" and "Remote - Europe" are
+  dropped.
 
 ### Waiting and failing sources
 
@@ -62,7 +83,8 @@ The crawler takes no shortcuts round a site's signals:
 | `authorization_pending` | API answers 401/403 (key or appname not approved) | no health decay or needs_tuning; rechecked every 6h |
 | `robots_disallowed` | robots.txt closes the URLs | same as above |
 | `terms_forbidden` | the board's terms forbid crawling | same as above |
-| `robots_unreachable` | robots.txt answers 5xx/429 or does not answer | a failure: health decays, degrade after 5 |
+| `robots_unreachable` | robots.txt answers 5xx or does not answer | a failure: health decays, degrade after 5 |
+| `rate_limited` | the host answered 429 (robots.txt or a page) after retries | not a failure or a wait: nothing changes; the run backs off 5 to 10 minutes and resumes |
 
 Every crawl that is not a success (a wait or a failure) adds to the
 source's `unproductive_runs`, once per page-completed event (keyed by the
@@ -324,7 +346,7 @@ Never invent apply URLs from the board homepage. Never emit title-empty URL stub
 
 ## Seeds
 
-`seeds/**/*.json` load in the crawler setup Job (`bootstrap` step) into `sources`, insert-only: a seed whose `(source_type, base_url)` already exists (deleted rows included) changes nothing, so operator edits survive every release. `source_type` must be an engine (`api`, `schema_org`, `sitemap`, `generic_html`, `workday`, `smartrecruiters_api`). Optional `"recipe": "remoteok"` installs a stock recipe on a source that has never had a recipe. A seed error fails the setup Job.
+`seeds/**/*.json` load in the crawler setup Job (`bootstrap` step) into `sources`, insert-only: a seed whose `(source_type, base_url)` already exists (deleted rows included) changes nothing, so operator edits survive every release. `source_type` must be an engine (`api`, `schema_org`, `sitemap`, `generic_html`, `workday`, `smartrecruiters_api`). Optional `"recipe": "remoteok"` installs a stock recipe on a source that has never had a recipe; a source still running a stock recipe as a setup Job installed it (nobody replaced it since) follows that stock recipe's new versions. Seeds that replace or drop boards are paused once through `pkg/seeds/retired.json` (`seed_retirements`); an entry can name sources or a whole engine type (`smartrecruiters_api`, closed by its robots.txt). A seed error fails the setup Job.
 
 **Editing a seed never changes an existing source.** That includes a seed that sets `"status": "paused"` to stop a hostile board: it only stops sources inserted from now on. To pause, retune (kinds, priority, interval, name) or delete a source that already exists, use the admin API (the sources endpoints in `apps/api/cmd/sources_admin.go`; crawler `/admin/*` calls take `ADMIN_TOKEN`), then change the seed too so a fresh environment matches. Seeds are the starting state of a new environment, not desired state.
 

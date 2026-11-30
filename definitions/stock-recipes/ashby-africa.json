@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "https://api.ashbyhq.com/posting-api/job-board/{tenant}?includeCompensation=true",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$.jobs",
+    "tenants": [
+      "m-kopa"
+    ],
+    "location_filter": "africa",
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 1000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.descriptionHtml",
+      "required": true
+    },
+    "issuing_entity": {
+      "from": [
+        "const"
+      ],
+      "const": "M-KOPA",
+      "required": true
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.applyUrl",
+      "required": true
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.location"
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.address.postalAddress.addressCountry",
+      "transform": [
+        "infer_country"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.publishedAt",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "attributes": {
+      "external_id": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.id"
+      },
+      "ats_platform": {
+        "from": [
+          "const"
+        ],
+        "const": "ashby"
+      }
+    }
+  }
+}

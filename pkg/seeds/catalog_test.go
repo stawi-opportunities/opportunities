@@ -148,7 +148,8 @@ func TestAfricanCoverageSeedsArePaced(t *testing.T) {
 
 // Every retired source is a seeded row with a different-type replacement
 // seed on the same base URL, so the retirement never leaves a board
-// uncrawled.
+// uncrawled; a dropped board (given up, not replaced) is no longer seeded,
+// nor is any source of a retired engine type.
 func TestRetirementsNameSeededRowsWithReplacements(t *testing.T) {
 	list, err := Retirements()
 	require.NoError(t, err)
@@ -162,7 +163,17 @@ func TestRetirementsNameSeededRowsWithReplacements(t *testing.T) {
 	for _, r := range list {
 		require.LessOrEqual(t, len(r.ID), 52, r.ID)
 		require.NotEmpty(t, r.Reason)
+		for _, typ := range r.SourceTypes {
+			require.Truef(t, r.Dropped, "%s: an engine-type retirement drops the engine", r.ID)
+			for _, s := range loadRepoSeeds(t) {
+				require.NotEqualf(t, typ, s.SourceType, "%s: %s is still seeded", r.ID, s.BaseURL)
+			}
+		}
 		for _, s := range r.Sources {
+			if r.Dropped {
+				require.Falsef(t, seeded[string(s.SourceType)+" "+s.BaseURL], "%s: dropped %s is still seeded", r.ID, s.BaseURL)
+				continue
+			}
 			require.Truef(t, seeded[string(s.SourceType)+" "+s.BaseURL], "%s: %s %s is not a seed", r.ID, s.SourceType, s.BaseURL)
 			replaced := false
 			for _, typ := range byURL[s.BaseURL] {

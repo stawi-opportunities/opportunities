@@ -86,6 +86,7 @@ func TestStockRecipesWindowFeeds(t *testing.T) {
 		"remoteok":           "https://remoteok.com",
 		"jobicy":             "https://jobicy.com",
 		"reliefweb-api-jobs": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN",
+		"himalayas":          "https://himalayas.app",
 	}
 	for _, name := range Names() {
 		rec := Get(name)

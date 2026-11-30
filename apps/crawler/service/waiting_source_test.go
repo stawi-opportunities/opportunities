@@ -255,3 +255,14 @@ func TestPageCompletedRedeliveryCountsTheCrawlOnce(t *testing.T) {
 		t.Fatalf("unproductive runs = %d after a second crawl, want 2", got)
 	}
 }
+
+// A rate-limited slice changes nothing about the source: no health decay,
+// failure, unproductive count or waiting state.
+func TestPageCompletedRateLimitedChangesNothing(t *testing.T) {
+	repo := newFakeHealthRepo()
+	runPageCompleted(t, NewPageCompletedHandler(repo), eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeRateLimited})
+	if len(repo.failure) != 0 || len(repo.unproductive) != 0 || len(repo.waitState) != 0 || len(repo.nextSeen) != 0 {
+		t.Fatalf("rate-limited slice touched the source: failure=%v unproductive=%v wait=%v next=%v",
+			repo.failure, repo.unproductive, repo.waitState, repo.nextSeen)
+	}
+}

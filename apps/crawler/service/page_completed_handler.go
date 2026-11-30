@@ -147,6 +147,13 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 	// source_not_eligible is the crawler refusing a source that is not
 	// crawlable (stopped, paused, pending...), not a failure of the source:
 	// recording it would decay health and could demote/overwrite status.
+	// A rate-limited slice (HTTP 429) is the host asking the crawler to
+	// slow down: the run backs off and resumes; nothing about the source's
+	// health, failures or waiting state changes.
+	if p.ErrorCode == CodeRateLimited {
+		log.Debug("page-completed: rate-limited slice; no health bookkeeping")
+		return nil
+	}
 	if p.ErrorCode == "source_not_eligible" {
 		log.WithField("status", src.Status).Debug("page-completed: source not eligible; no health bookkeeping")
 		return nil

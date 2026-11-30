@@ -149,6 +149,15 @@ type ListRule struct {
 	// never reconciled. Known window feeds are treated so whatever a
 	// stored recipe says (Executor.windowFeed).
 	Window bool `json:"window,omitempty"`
+	// LocationFilter keeps only the listings a market can apply to.
+	// "africa": listings located in an African country (by their location
+	// or anchor country), or remote roles open to Africa ("Remote",
+	// "Anywhere", "Worldwide", "Remote - EMEA", "Remote, Africa"); a role
+	// tied to another country or region ("Remote, US", "Remote - Europe")
+	// or with no usable location is dropped. For global ATS boards whose
+	// employers hire mostly elsewhere (a US-only tenant would otherwise
+	// flood the catalogue). Empty: keep everything.
+	LocationFilter string `json:"location_filter,omitempty"`
 	// DetailPattern (optional, a Go regular expression) matches the URL of
 	// a job-detail page. A page that gives no usable listing is reported
 	// to the crawl only when it matches; one that does not (a category or
@@ -303,6 +312,9 @@ func (r *Recipe) Validate() error {
 	}
 	if !validListMode[r.List.Mode] {
 		errs = append(errs, fmt.Errorf("list.mode %q is invalid", r.List.Mode))
+	}
+	if f := r.List.LocationFilter; f != "" && f != LocationFilterAfrica {
+		errs = append(errs, fmt.Errorf("list.location_filter %q is not one of: %s", f, LocationFilterAfrica))
 	}
 	if r.List.DetailPattern != "" {
 		if _, err := regexp.Compile(r.List.DetailPattern); err != nil {

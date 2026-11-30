@@ -274,6 +274,15 @@ func (it *iter) Next(ctx context.Context) bool {
 				it.err = ctx.Err()
 				return false
 			}
+			if errors.Is(derr, crawlpolicy.ErrRateLimited) {
+				// Workday answers a burst with 429 (robots.txt included):
+				// end the slice here, without advancing past this page, so
+				// the run backs off and re-reads the page later instead of
+				// skipping its postings.
+				it.err = fmt.Errorf("workday detail %s: %w", p.ExternalPath, derr)
+				it.jobs = it.jobs[:0]
+				return false
+			}
 			if errors.Is(derr, robots.ErrDisallowed) {
 				it.detailDisallowed++
 				util.Log(ctx).WithField("path", p.ExternalPath).Warn("workday: robots.txt disallows the posting; skipped")
@@ -281,6 +290,9 @@ func (it *iter) Next(ctx context.Context) bool {
 			}
 			util.Log(ctx).WithError(derr).WithField("path", p.ExternalPath).Warn("workday: posting skipped")
 			continue
+		}
+		if !africaEligible(opp) {
+			continue // a global board's posting elsewhere (Stawi CV serves African job seekers)
 		}
 		it.jobs = append(it.jobs, opp)
 	}
@@ -444,4 +456,16 @@ func (it *iter) Completeness() (bool, string) {
 // Exhausted reports that the page just returned was the last one.
 func (it *iter) Exhausted() bool {
 	return (it.total >= 0 && it.offset >= it.total) || it.offset >= maxOffset
+}
+
+// africaEligible keeps the postings someone in Africa can take: located in
+// an African country, or remote and open to Africa (locale.AfricaEligible).
+// The Workday tenants crawled include global boards (IRC, FHI 360, UNHCR,
+// WFP) whose postings are mostly elsewhere.
+func africaEligible(opp domain.ExternalOpportunity) bool {
+	country := ""
+	if opp.AnchorLocation != nil {
+		country = opp.AnchorLocation.Country
+	}
+	return locale.AfricaEligible(opp.LocationText, country)
 }

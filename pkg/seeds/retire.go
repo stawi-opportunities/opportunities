@@ -31,6 +31,12 @@ type Retirement struct {
 		SourceType domain.SourceType `json:"source_type"`
 		BaseURL    string            `json:"base_url"`
 	} `json:"sources"`
+	// SourceTypes retires every source of these engine types, whatever
+	// its base URL (an engine that can no longer crawl honestly).
+	SourceTypes []domain.SourceType `json:"source_types,omitempty"`
+	// Dropped marks a board given up (dead API, terms, closed engine)
+	// rather than replaced by another seed: its seed entries are removed.
+	Dropped bool `json:"dropped,omitempty"`
 }
 
 // Marker is the last_stopped_by value the retirement stamps.
@@ -57,15 +63,32 @@ func ApplyRetirements(ctx context.Context, repo *repository.SeedRetirementReposi
 		if r.ID == "" || len(r.ID) > 52 {
 			return paused, fmt.Errorf("retirement %q: id must be set and at most 52 characters", r.ID)
 		}
+		type target struct {
+			t    domain.SourceType
+			base string
+		}
+		var targets []target
 		for _, s := range r.Sources {
-			ok, err := repo.ApplyOnce(ctx, r.ID, s.SourceType, s.BaseURL, now)
+			targets = append(targets, target{s.SourceType, s.BaseURL})
+		}
+		for _, t := range r.SourceTypes {
+			urls, err := repo.BaseURLsOfType(ctx, t)
+			if err != nil {
+				return paused, err
+			}
+			for _, u := range urls {
+				targets = append(targets, target{t, u})
+			}
+		}
+		for _, s := range targets {
+			ok, err := repo.ApplyOnce(ctx, r.ID, s.t, s.base, now)
 			if err != nil {
 				return paused, err
 			}
 			if ok {
 				paused++
-				util.Log(ctx).WithField("retirement", r.ID).WithField("type", s.SourceType).
-					WithField("base_url", s.BaseURL).Info("seeds: source retired (paused)")
+				util.Log(ctx).WithField("retirement", r.ID).WithField("type", s.t).
+					WithField("base_url", s.base).Info("seeds: source retired (paused)")
 			}
 		}
 	}

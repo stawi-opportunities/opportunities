@@ -12,8 +12,11 @@ package robots
 
 import (
 	"bufio"
+	"math"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // MaxBodyBytes is how much of a robots.txt is parsed (RFC 9309 asks
@@ -31,6 +34,32 @@ type Rules struct {
 	// read (5xx, 429, network): the host is closed, but as a failure, not
 	// as the site's choice.
 	unreachable bool
+	// rateLimited marks rules synthesised because robots.txt answered 429.
+	rateLimited bool
+	// crawlDelay is the group's Crawl-delay (capped at MaxCrawlDelay).
+	crawlDelay time.Duration
+}
+
+// MaxCrawlDelay caps the Crawl-delay the crawler honours: a site asking
+// for more than a minute between requests is still crawled, a minute apart.
+const MaxCrawlDelay = time.Minute
+
+// CrawlDelay is the Crawl-delay the chosen group asks for (zero when none).
+// Crawl-delay is not part of RFC 9309, but the crawler honours it as a
+// minimum spacing between requests to the host, capped at MaxCrawlDelay.
+func (r Rules) CrawlDelay() time.Duration { return r.crawlDelay }
+
+// parseCrawlDelay reads a Crawl-delay value in seconds (fractions allowed);
+// anything unreadable or not positive is ignored.
+func parseCrawlDelay(val string) time.Duration {
+	secs, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
+	if err != nil || secs <= 0 || math.IsNaN(secs) || math.IsInf(secs, 0) {
+		return 0
+	}
+	if secs >= MaxCrawlDelay.Seconds() {
+		return MaxCrawlDelay
+	}
+	return time.Duration(secs * float64(time.Second))
 }
 
 // AllowAll is the rule set for a site without robots.txt.
@@ -42,6 +71,13 @@ func DisallowAll() Rules { return Rules{denyAll: true} }
 
 // unreachableRules closes a host whose robots.txt could not be read.
 func unreachableRules() Rules { return Rules{denyAll: true, unreachable: true} }
+
+// rateLimitedRules close a host whose robots.txt answered 429.
+func rateLimitedRules() Rules { return Rules{denyAll: true, rateLimited: true} }
+
+// RateLimited reports whether the rules stand for a robots.txt the host
+// answered with 429 (the host is closed for a short while, not failed).
+func (r Rules) RateLimited() bool { return r.rateLimited }
 
 // Unreachable reports whether the rules stand for an unreadable robots.txt.
 func (r Rules) Unreachable() bool { return r.unreachable }
@@ -170,7 +206,7 @@ func Parse(body, userAgent string) Rules {
 		val := strings.TrimSpace(line[colon+1:])
 		switch key {
 		case "user-agent":
-			if current == nil || len(current.rules.disallow) > 0 || len(current.rules.allow) > 0 {
+			if current == nil || len(current.rules.disallow) > 0 || len(current.rules.allow) > 0 || current.rules.crawlDelay > 0 {
 				groups = append(groups, group{})
 				current = &groups[len(groups)-1]
 			}
@@ -182,6 +218,10 @@ func Parse(body, userAgent string) Rules {
 		case "allow":
 			if current != nil {
 				current.rules.allow = append(current.rules.allow, val)
+			}
+		case "crawl-delay":
+			if current != nil {
+				current.rules.crawlDelay = max(current.rules.crawlDelay, parseCrawlDelay(val))
 			}
 		}
 	}
@@ -208,6 +248,7 @@ func Parse(body, userAgent string) Rules {
 			if a == chosen {
 				merged.disallow = append(merged.disallow, groups[i].rules.disallow...)
 				merged.allow = append(merged.allow, groups[i].rules.allow...)
+				merged.crawlDelay = max(merged.crawlDelay, groups[i].rules.crawlDelay)
 				break
 			}
 		}

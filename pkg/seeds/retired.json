@@ -7,5 +7,21 @@
       { "source_type": "generic_html", "base_url": "https://www.myjobmag.com" },
       { "source_type": "generic_html", "base_url": "https://www.myjobmag.co.za" }
     ]
+  },
+  {
+    "id": "themuse-arbeitnow-2026-11",
+    "dropped": true,
+    "reason": "The Muse's public API is gone (404); Arbeitnow's terms ask a commercial fee and it lists few African jobs",
+    "sources": [
+      { "source_type": "api", "base_url": "https://www.themuse.com" },
+      { "source_type": "api", "base_url": "https://arbeitnow.com" }
+    ]
+  },
+  {
+    "id": "smartrecruiters-robots-2026-11",
+    "dropped": true,
+    "reason": "api.smartrecruiters.com robots.txt allows only LinkedInBot (User-agent: * Disallow: /): the smartrecruiters_api engine cannot crawl honestly",
+    "sources": [],
+    "source_types": ["smartrecruiters_api"]
   }
 ]

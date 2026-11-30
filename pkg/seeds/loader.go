@@ -16,6 +16,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
@@ -226,20 +227,19 @@ func LoadAndInsertWithRecipes(ctx context.Context, seedsDir string, repo *reposi
 // overridden. A retried setup Job still attaches a recipe the previous
 // attempt failed to write. Recipe name comes from the seed field, then host
 // lookup.
+//
+// A source whose active recipe is still the stock recipe as installed by a
+// setup Job (model "stock:<name>", nobody replaced it since) follows that
+// stock recipe: when the bundled version changed (new tenants, a pagination
+// fix, list.window), the new version is activated.
 func attachSeedRecipe(ctx context.Context, recipes *repository.RecipeRepository, row *domain.Source, recipeName string) error {
 	active, err := recipes.Active(ctx, row.ID)
 	if err != nil {
 		return fmt.Errorf("active recipe: %w", err)
 	}
-	if active != nil {
-		return nil
-	}
 	history, err := recipes.History(ctx, row.ID)
 	if err != nil {
 		return fmt.Errorf("recipe history: %w", err)
-	}
-	if len(history) > 0 {
-		return nil
 	}
 	name := strings.TrimSpace(recipeName)
 	var rec = stock.Get(name)
@@ -247,6 +247,15 @@ func attachSeedRecipe(ctx context.Context, recipes *repository.RecipeRepository,
 		name, rec = stock.LookupByBaseURL(row.BaseURL)
 	}
 	if rec == nil {
+		return nil
+	}
+	switch {
+	case active == nil && len(history) == 0:
+		// Never had a recipe: install the stock one.
+	case active != nil && len(history) > 0 && history[0].Status == "active" &&
+		history[0].Model == "stock:"+name && !sameRecipe(active, rec):
+		// Still on an older version of the same stock recipe: refresh.
+	default:
 		return nil
 	}
 	if err := recipes.Activate(ctx, row.ID, rec, 1.0, "stock:"+name, map[string]any{
@@ -257,4 +266,13 @@ func attachSeedRecipe(ctx context.Context, recipes *repository.RecipeRepository,
 	util.Log(ctx).WithField("source_id", row.ID).WithField("stock", name).
 		Info("seeds: stock recipe activated")
 	return nil
+}
+
+// sameRecipe compares two recipes ignoring the version Activate stamps.
+func sameRecipe(a, b *recipe.Recipe) bool {
+	ca, cb := *a, *b
+	ca.Version, cb.Version = 0, 0
+	ja, errA := json.Marshal(ca)
+	jb, errB := json.Marshal(cb)
+	return errA == nil && errB == nil && string(ja) == string(jb)
 }

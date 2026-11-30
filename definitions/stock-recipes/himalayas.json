@@ -4,16 +4,19 @@
   "kind": { "mode": "fixed", "fixed": "job" },
   "list": {
     "mode": "api",
+    "window": true,
     "endpoint": "https://himalayas.app/jobs/api",
     "method": "GET",
     "headers": { "Accept": "application/json" },
-    "params": { "limit": "50" },
+    "params": { "limit": "20" },
     "items_path": "$.jobs",
+    "location_filter": "africa",
     "pagination": {
-      "mode": "page_param",
-      "param": "page",
+      "mode": "cursor",
+      "param": "cursor",
+      "cursor": { "from": ["record"], "json_path": "$.nextCursor" },
       "max_pages": 100,
-      "delay_ms": 250
+      "delay_ms": 1000
     }
   },
   "detail": {

@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 const ua = "opportunities-bot/2.0 (+https://stawicv.com)"
@@ -44,22 +46,28 @@ func TestCacheStatusPolicy(t *testing.T) {
 		err         error
 		want        bool
 		unreachable bool
+		rateLimited bool
 	}{
-		{"2xx is parsed", 200, nil, false, false},
-		{"404 means no rules", 404, nil, true, false},
-		{"401 means no rules", 401, nil, true, false},
-		{"429 is unreachable", 429, nil, false, true},
-		{"5xx is unreachable", 503, nil, false, true},
-		{"network error is unreachable", 0, errors.New("dial tcp: refused"), false, true},
+		{"2xx is parsed", 200, nil, false, false, false},
+		{"404 means no rules", 404, nil, true, false, false},
+		{"401 means no rules", 401, nil, true, false, false},
+		{"429 is rate-limited, not unreachable", 429, nil, false, false, true},
+		{"5xx is unreachable", 503, nil, false, true, false},
+		{"network error is unreachable", 0, errors.New("dial tcp: refused"), false, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			site := &fakeSite{body: "User-agent: *\nDisallow: /private\n", status: tc.status, err: tc.err}
 			c := NewCache(site.fetch, ua)
 			got, err := c.Allowed(context.Background(), "https://example.org/private/1")
-			if tc.unreachable {
+			switch {
+			case tc.unreachable:
 				require.ErrorIs(t, err, ErrUnreachable, "an unreadable robots.txt is a failure, not a disallow")
-			} else {
+				require.NotErrorIs(t, err, crawlpolicy.ErrRateLimited)
+			case tc.rateLimited:
+				require.ErrorIs(t, err, crawlpolicy.ErrRateLimited, "a 429 is the host asking us to slow down")
+				require.NotErrorIs(t, err, ErrUnreachable, "and not a failure")
+			default:
 				require.NoError(t, err)
 			}
 			assert.Equal(t, tc.want, got)

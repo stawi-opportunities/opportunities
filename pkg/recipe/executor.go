@@ -72,7 +72,9 @@ const (
 // ErrRateLimited is returned when a page answered 429 after the HTTP client's
 // own retries: the slice ends with an error and the run is retried later from
 // this page, instead of the crawl ending as if the board were done.
-var ErrRateLimited = errors.New("recipe: rate limited")
+// It wraps crawlpolicy.ErrRateLimited, so the crawl backs off rather than
+// failing.
+var ErrRateLimited = fmt.Errorf("recipe: rate limited: %w", crawlpolicy.ErrRateLimited)
 
 // ErrAuthorizationPending is an api page refused because the key or appname
 // the recipe sends is not (yet) authorised: a 401, or a 403 whose body says
@@ -542,6 +544,15 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 		items, raw, status, next, done, err = e.htmlPaged(ctx, src, st)
 	}
 	next.truncated = e.truncated
+	if e.recipe.List.LocationFilter != "" && len(items) > 0 {
+		kept := items[:0]
+		for _, it := range items {
+			if e.recipe.keepForMarket(it) {
+				kept = append(kept, it)
+			}
+		}
+		items = kept
+	}
 	return items, raw, status, next, done, err
 }
 
@@ -554,6 +565,7 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 var windowFeedHosts = []string{
 	"remoteok.com",
 	"remoteok.io",
+	"himalayas.app",
 	"jobicy.com",
 	"api.reliefweb.int",
 }

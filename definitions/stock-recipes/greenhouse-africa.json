@@ -17,8 +17,16 @@
       "moniepoint",
       "branch",
       "jumia",
-      "oneacrefund"
+      "oneacrefund",
+      "oafkenya",
+      "givedirectly",
+      "alxafrica",
+      "acumen",
+      "ozow",
+      "luno",
+      "flyzipline"
     ],
+    "location_filter": "africa",
     "pagination": {
       "mode": "none",
       "delay_ms": 1000
