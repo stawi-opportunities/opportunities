@@ -679,13 +679,22 @@ func (r *CandidateRepository) ListInactiveSince(ctx context.Context, cutoff time
 // GetOnboardingDraft returns the draft for a job-seeker row.
 // id may be candidate_profiles.id or platform profile_id (JWT sub).
 func (r *CandidateRepository) GetOnboardingDraft(ctx context.Context, id string) ([]byte, error) {
+	return r.onboardingDraft(ctx, true, id)
+}
+
+// draftRowSQL picks the live candidate row a draft id names: the row whose
+// profile_id matches, else the one whose id does. Every draft read and the
+// compare-and-set use it, so they address the same row.
+const draftRowSQL = `SELECT id FROM candidate_profiles
+	WHERE (profile_id = ? OR id = ?) AND deleted_at IS NULL
+	ORDER BY CASE WHEN profile_id = ? THEN 0 ELSE 1 END LIMIT 1`
+
+func (r *CandidateRepository) onboardingDraft(ctx context.Context, readOnly bool, id string) ([]byte, error) {
 	var result struct {
 		OnboardingDraft []byte `gorm:"column:onboarding_draft"`
 	}
-	err := r.db(ctx, true).
-		Raw(`SELECT onboarding_draft FROM candidate_profiles
-		     WHERE (profile_id = ? OR id = ?) AND deleted_at IS NULL
-		     ORDER BY CASE WHEN profile_id = ? THEN 0 ELSE 1 END LIMIT 1`, id, id, id).
+	err := r.db(ctx, readOnly).
+		Raw(`SELECT onboarding_draft FROM candidate_profiles WHERE id = (`+draftRowSQL+`)`, id, id, id).
 		Scan(&result).Error
 	if err != nil {
 		return nil, err
@@ -717,6 +726,39 @@ func (r *CandidateRepository) SetOnboardingDraft(ctx context.Context, profileOrC
 		return res.Error
 	}
 	return nil
+}
+
+// GetOnboardingDraftPrimary is GetOnboardingDraft read from the primary,
+// for read-modify-write loops that compare-and-set what they read.
+func (r *CandidateRepository) GetOnboardingDraftPrimary(ctx context.Context, id string) ([]byte, error) {
+	return r.onboardingDraft(ctx, false, id)
+}
+
+// EnsureOnboardingDraftRow makes sure a candidate row exists for this
+// platform profile_id (or candidate id) without touching its draft, so a
+// draft merge can compare-and-set against it.
+func (r *CandidateRepository) EnsureOnboardingDraftRow(ctx context.Context, profileOrCandidateID string) error {
+	if _, err := r.EnsureByProfileID(ctx, profileOrCandidateID); err != nil {
+		if byID, idErr := r.GetByID(ctx, profileOrCandidateID); idErr == nil && byID != nil {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// CompareAndSetOnboardingDraft writes next only while the stored draft
+// still equals prev (jsonb equality; a missing draft equals '{}'). It
+// reports whether it wrote, so a caller merging into the draft can re-read
+// and retry instead of overwriting a concurrent chat turn.
+func (r *CandidateRepository) CompareAndSetOnboardingDraft(ctx context.Context, id string, prev, next []byte) (bool, error) {
+	res := r.db(ctx, false).Exec(`UPDATE candidate_profiles SET onboarding_draft = ?::jsonb, updated_at = NOW()
+		WHERE id = (`+draftRowSQL+`) AND COALESCE(onboarding_draft, '{}'::jsonb) = ?::jsonb`,
+		string(next), id, id, id, string(prev))
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // ClearOnboardingDraft resets the draft to '{}'. id may be candidate id

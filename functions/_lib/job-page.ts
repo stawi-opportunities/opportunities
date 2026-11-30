@@ -231,7 +231,7 @@ export function buildMeta(snap: JobSnapshot, canonical: string): PageMeta {
       : [`${kindRoute(snap.kind).singular}: ${title}`, company ? `from ${company}` : '', place ? `in ${place}` : '']
           .filter(Boolean)
           .join(' ');
-  const body = plainText(snap.description_html ?? snap.description ?? '');
+  const body = plainText(snap.description_html || snap.description || '');
   return {
     title: `${heading} · ${SITE_NAME}`,
     ogTitle: `${heading} · ${SITE_NAME}`,

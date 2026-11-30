@@ -1,7 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 import type { OnboardingChatFields } from '@/api/candidates';
-import { uploadCV } from '@/api/profile';
-import { cvUploadErrorText } from '@/utils/cvUpload';
+import { uploadCV, uploadErrorMessage } from '@/api/profile';
 import { Button } from '@/components/ui/Button';
 import { EXPERIENCE_LEVELS, ONBOARDING_COUNTRIES } from '@/constants/countries';
 import { CvUploadZone, validateCvFile, type CvUploadState } from './CvUploadZone';
@@ -56,7 +55,7 @@ export function QuickProfile({
     } catch (e) {
       setCv({
         kind: 'error',
-        message: `${file.name}: ${cvUploadErrorText(e)} You can also add it later.`,
+        message: `${file.name}: ${uploadErrorMessage(e).text} You can also add it later.`,
       });
     }
   }

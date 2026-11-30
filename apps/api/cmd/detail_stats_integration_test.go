@@ -240,10 +240,10 @@ func TestJobDetail_PeeledRowExposesNoInstructions(t *testing.T) {
 		require.NotContains(t, got.Attributes, "how_to_apply")
 	}
 
-	// The list/search shape carries the same column.
+	// List rows carry only the snippet of the same column (no description).
 	j, err := jm.GetBySlug(ctx, "peeled")
 	require.NoError(t, err)
 	sr := toSearchResult(*j, nil)
-	require.NotContains(t, sr.Description, "example.test")
+	require.NotEmpty(t, sr.Snippet)
 	require.NotContains(t, sr.Snippet, "example.test")
 }

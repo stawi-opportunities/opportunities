@@ -761,6 +761,11 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		}
 		return items, raw, status, PageState{page: pg + 1, cursor: cur}, false, nil
 	default:
+		// One response with no pagination rule. Feed-style APIs answer with
+		// a window of the newest postings (Jobicy's count=50, RemoteOK), not
+		// the whole board, so a listing missing from it may still be live:
+		// the pass is not vouched for as complete and never reconciles.
+		e.markTruncated(TruncatedUnpaginated)
 		return items, raw, status, PageState{}, true, nil
 	}
 }

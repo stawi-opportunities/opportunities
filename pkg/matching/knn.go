@@ -3,6 +3,7 @@ package matching
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -120,6 +121,19 @@ type OppHit struct {
 	// Text is the opportunity's title + truncated description, used as the
 	// document passed to the cross-encoder reranker.
 	Text string
+	// Listing facts the seeker fit rules read (fit.go).
+	Title         string
+	IssuingEntity string
+	Remote        bool
+	RemoteType    string
+	LocationText  string
+	Language      string
+}
+
+// Facts returns the listing fields fit rules read.
+func (h OppHit) Facts() JobFacts {
+	return JobFacts{Title: h.Title, Country: h.Country, LocationText: h.LocationText,
+		Remote: h.Remote, RemoteType: h.RemoteType, Language: h.Language, Description: h.Text}
 }
 
 // reverseKNNSQL is semantic-first: ORDER BY embedding distance uses the
@@ -131,7 +145,13 @@ SELECT canonical_id,
        COALESCE(kind, '')    AS kind,
        COALESCE(country, '') AS country,
        first_seen_at,
-       COALESCE(title,'') || ' ' || left(COALESCE(attributes->>'description',''), 1500) AS text
+       COALESCE(title,'') || ' ' || left(COALESCE(attributes->>'description',''), 1500) AS text,
+       COALESCE(title,'') AS title,
+       COALESCE(issuing_entity,'') AS issuing_entity,
+       remote,
+       COALESCE(attributes->>'remote_type','') AS remote_type,
+       concat_ws(', ', NULLIF(attributes->>'location_text',''), NULLIF(city,''), NULLIF(region,'')) AS location_text,
+       COALESCE(attributes->>'language','') AS language
 FROM opportunities
 WHERE status = 'active'
   AND hidden = false
@@ -176,10 +196,36 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 	for rows.Next() {
 		var h OppHit
 		if err := rows.Scan(&h.OpportunityID, &h.Distance, &h.Kind,
-			&h.Country, &h.FirstSeenAt, &h.Text); err != nil {
+			&h.Country, &h.FirstSeenAt, &h.Text, &h.Title, &h.IssuingEntity, &h.Remote,
+			&h.RemoteType, &h.LocationText, &h.Language); err != nil {
 			return nil, fmt.Errorf("matching: reverse knn scan: %w", err)
 		}
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+const opportunityFactsSQL = `
+SELECT COALESCE(title,''), COALESCE(country,''), remote,
+       COALESCE(attributes->>'remote_type',''),
+       concat_ws(', ', NULLIF(attributes->>'location_text',''), NULLIF(city,''), NULLIF(region,'')),
+       COALESCE(attributes->>'language',''),
+       left(COALESCE(attributes->>'description',''), 1500)
+FROM opportunities
+WHERE canonical_id = $1
+`
+
+// OpportunityFacts reads the listing fields seeker fit rules need
+// (ok=false when the listing is not in the product database).
+func (k *KNN) OpportunityFacts(ctx context.Context, opportunityID string) (JobFacts, bool, error) {
+	var f JobFacts
+	err := k.db.QueryRowContext(ctx, opportunityFactsSQL, opportunityID).
+		Scan(&f.Title, &f.Country, &f.Remote, &f.RemoteType, &f.LocationText, &f.Language, &f.Description)
+	if errors.Is(err, sql.ErrNoRows) {
+		return JobFacts{}, false, nil
+	}
+	if err != nil {
+		return JobFacts{}, false, fmt.Errorf("matching: opportunity facts %s: %w", opportunityID, err)
+	}
+	return f, true, nil
 }

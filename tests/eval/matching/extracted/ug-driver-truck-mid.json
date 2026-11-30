@@ -1,0 +1,117 @@
+{
+  "name": "MUSOKE RONALD KATO",
+  "email": "ronald.k@example.com",
+  "emails": [
+    "ronald.k@example.com"
+  ],
+  "phone": "+256 752 000 643",
+  "phones": [
+    "+256 752 000 643",
+    "+256 772 000 118",
+    "+256 701 000 562"
+  ],
+  "location": "Namanve, Mukono District, Uganda",
+  "current_title": "TRUCK DRIVER (Long Haul / Heavy Goods)",
+  "bio": "I am a responsible and expirienced truck driver with 9 years driving heavy commercial vehicles on the Northern Corridor (Mombasa - Kampala - Kigali - Juba) and within Uganda. I hold a valid class CH (heavy goods with trailer) driving permit and East Africa cross border documents. I have no major accident in my record. I am willing to work for transport companys operating in Uganda, Kenya, Rwanda and South Sudan routes.",
+  "seniority": "mid",
+  "years_experience": 9,
+  "primary_industry": "Transport / Trucking and Logistics",
+  "strong_skills": [
+    "Heavy truck and trailer driving",
+    "Defensive driving",
+    "Cross border documentation",
+    "Pre-trip checks (tyre pressure, oil, brakes, lights)",
+    "Loading supervision",
+    "Driver of Mercedes Actros and Scania 6x4 trucks"
+  ],
+  "working_skills": [
+    "Basic vehicle maintenanance and repairs",
+    "Time management",
+    "Honesty",
+    "Delivery notes handling",
+    "Company tracking and speed limits compliance"
+  ],
+  "tools_frameworks": [
+    "Mercedes Actros",
+    "Scania 6x4",
+    "40ft containers",
+    "Fuel tankers",
+    "GPS tracking",
+    "Speed governor"
+  ],
+  "certifications": [
+    "Certificate in Defensive Driving - Uganda Driving Standards Agency (2019)",
+    "Hazardous Goods (Fuel Tanker) Training Certificate (2021)",
+    "Class B, CM, CH driving permit - valid to 2028",
+    "East African Community driving permit"
+  ],
+  "preferred_roles": [
+    "Long Haul Truck Driver",
+    "Truck Driver"
+  ],
+  "languages": [
+    "Luganda",
+    "English",
+    "Kiswahili"
+  ],
+  "education": "Uganda Certificate of Education (UCE) — Kololo Secondary School (2012)\nCertificate in Defensive Driving — Uganda Driving Standards Agency (2019)\nHazardous Goods (Fuel Tanker) Training Certificate (2021)",
+  "education_history": [
+    {
+      "school": "Kololo Secondary School",
+      "degree": "Uganda Certificate of Education (UCE)",
+      "field": "",
+      "start_date": "",
+      "end_date": "2012",
+      "notes": ""
+    },
+    {
+      "school": "Uganda Driving Standards Agency",
+      "degree": "Certificate",
+      "field": "Defensive Driving",
+      "start_date": "",
+      "end_date": "2019",
+      "notes": ""
+    },
+    {
+      "school": "",
+      "degree": "Certificate",
+      "field": "Hazardous Goods (Fuel Tanker)",
+      "start_date": "",
+      "end_date": "2021",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Great Lakes Haulage Ltd, Kampala",
+      "title": "Long Haul Truck Driver",
+      "start_date": "2020",
+      "end_date": "present",
+      "summary": "Drive Mercedes Actros and Scania 6x4 trucks with 40ft containers and fuel tankers\nRoutes Mombasa to Kampala, Kampala to Kigali, Kampala to Juba via Nimule\nDo pre-trip checks, tyre pressure, oil, brakes, lights\nHandle border documents at Malaba, Busia, Katuna and Elegu borders\nFollow company tracking and speed limits (GPS tracked, speed governor)\nDelivered over 1,500 trips with no cargo loss"
+    },
+    {
+      "company": "Nile Cement Distributors, Tororo",
+      "title": "Truck Driver",
+      "start_date": "2017",
+      "end_date": "2020",
+      "summary": "Deliver cement and building materials to hardwares in Eastern Uganda\nLoading supervision and delivery notes"
+    },
+    {
+      "company": "Fresh Dairy distributors, Kampala",
+      "title": "Delivery Van Driver / Turn boy",
+      "start_date": "2015",
+      "end_date": "2017",
+      "summary": "Milk delivery to shops and supermarkets in Kampala\nStarted as turn boy and become driver after 1 year"
+    }
+  ],
+  "preferred_locations": [
+    "Uganda",
+    "Kenya",
+    "Rwanda",
+    "South Sudan"
+  ],
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

@@ -1,0 +1,128 @@
+{
+  "name": "Ifeoma Grace Eze",
+  "email": "ifeoma.e@example.com",
+  "emails": [
+    "ifeoma.e@example.com"
+  ],
+  "phone": "+234 813 000 4428",
+  "phones": [
+    "+234 813 000 4428"
+  ],
+  "location": "Enugu, Nigeria",
+  "current_title": "Senior Backend Engineer",
+  "bio": "Backend engineer with 8 years of experience designing distributed services, APIs and data pipelines, the last 5 years working remotely for distributed teams. Main languages Go and Python. I have built payment ledgers, event-driven systems on Kafka/NATS and multi-tenant SaaS backends on PostgreSQL. I am looking exclusively for remote positions (no relocation, no on-site) as a Senior or Staff Backend Engineer.",
+  "seniority": "senior",
+  "years_experience": 8,
+  "primary_industry": "Fintech / SaaS backend engineering",
+  "strong_skills": [
+    "Go",
+    "Python",
+    "System design",
+    "Distributed systems",
+    "Payments",
+    "PostgreSQL",
+    "Kafka",
+    "gRPC"
+  ],
+  "working_skills": [
+    "SQL",
+    "REST",
+    "Redis",
+    "NATS",
+    "Docker",
+    "Kubernetes",
+    "AWS",
+    "GCP",
+    "GORM",
+    "sqlc",
+    "SQLAlchemy",
+    "testcontainers",
+    "FastAPI",
+    "Celery",
+    "Django",
+    "BigQuery",
+    "ETL pipelines",
+    "OpenTelemetry",
+    "Prometheus",
+    "Grafana",
+    "Row-level security",
+    "Mentoring",
+    "Design reviews / RFCs"
+  ],
+  "tools_frameworks": [
+    "Go",
+    "Python",
+    "SQL",
+    "gRPC",
+    "Connect RPC",
+    "REST",
+    "PostgreSQL",
+    "Redis",
+    "Kafka",
+    "NATS",
+    "Docker",
+    "Kubernetes",
+    "AWS",
+    "GCP",
+    "GORM",
+    "sqlc",
+    "SQLAlchemy",
+    "testcontainers",
+    "FastAPI",
+    "Celery",
+    "Django",
+    "BigQuery",
+    "OpenTelemetry",
+    "Prometheus",
+    "Grafana",
+    "GitHub"
+  ],
+  "certifications": null,
+  "preferred_roles": [
+    "Senior Backend Engineer",
+    "Staff Backend Engineer"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Igbo (native)"
+  ],
+  "education": "B.Eng in Electronic Engineering — University of Nigeria, Nsukka (2016)",
+  "education_history": [
+    {
+      "school": "University of Nigeria, Nsukka",
+      "degree": "B.Eng",
+      "field": "Electronic Engineering",
+      "start_date": "",
+      "end_date": "2016",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Lumen Ledger Inc.",
+      "title": "Senior Backend Engineer",
+      "start_date": "2022",
+      "end_date": "present",
+      "summary": "Designed and built a double-entry ledger service in Go processing 4m transactions/day\ngRPC / Connect APIs, PostgreSQL with partitioning, idempotency and outbox pattern\nEvent streaming with Kafka; consumers in Go with exactly-once-ish semantics\nReduced p99 latency of the balance API from 480ms to 60ms\nLed design reviews, wrote RFCs and mentored 4 mid-level engineers\nOn-call rotation; observability with OpenTelemetry, Prometheus, Grafana"
+    },
+    {
+      "company": "Tessera Cloud",
+      "title": "Backend Engineer",
+      "start_date": "2020",
+      "end_date": "2022",
+      "summary": "Python (FastAPI, Celery) services for a multi-tenant document processing SaaS\nMigrated hot paths to Go; introduced PostgreSQL row-level security for tenant isolation\nBuilt ETL pipelines into BigQuery for customer analytics"
+    },
+    {
+      "company": "Paystar Nigeria",
+      "title": "Software Engineer",
+      "start_date": "2017",
+      "end_date": "2020",
+      "summary": "Django and Go services for merchant payments and settlement\nIntegrated with NIBSS, card switches and bank APIs"
+    }
+  ],
+  "preferred_locations": null,
+  "remote_preference": "remote",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

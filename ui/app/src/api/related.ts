@@ -1,52 +1,40 @@
 import type { SearchResult } from '@/types/search';
 import { jobsApiGet } from './client';
+import { decodeEntities } from '@/utils/entities';
+
+export { decodeEntities };
 
 /**
  * GET /api/opportunities/{slug}/related. Newer APIs answer two lists:
  * `similar` (embedding neighbours above a quality floor) and `same_company`.
  * Older ones answer a single `results` list, read as `similar`.
  */
+/**
+ * apps/api/cmd/related.go relatedResponse: `similar` (embedding neighbours
+ * above a quality floor), `same_company` = { name, results } (name is null
+ * for a placeholder employer), and `results` repeating `similar` for older
+ * clients. Older APIs sent only `results`; an early draft sent
+ * same_company as a bare array, still accepted.
+ */
 export type RelatedResponse = {
   source_slug: string;
   count?: number;
   similar?: SearchResult[];
-  same_company?: SearchResult[];
-  /** Pre-split APIs: one similar list. */
+  same_company?: { name?: string | null; results?: SearchResult[] } | SearchResult[] | null;
   results?: SearchResult[];
 };
 
 export interface Related {
   similar: SearchResult[];
   sameCompany: SearchResult[];
+  /** The employer as the API names it (decoded); '' when it gave none. */
+  companyName: string;
 }
 
-const NONE: Related = { similar: [], sameCompany: [] };
+const NONE: Related = { similar: [], sameCompany: [], companyName: '' };
 
 /** The rails are below the fold: give up after this long rather than spin. */
 export const RELATED_TIMEOUT_MS = 6000;
-
-const ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: '\u00a0',
-};
-
-/** "AT&amp;T" -> "AT&T": some sources send HTML-escaped names and titles. */
-export function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, code: string) => {
-    if (code[0] === '#') {
-      const n =
-        code[1] === 'x' || code[1] === 'X'
-          ? parseInt(code.slice(2), 16)
-          : parseInt(code.slice(1), 10);
-      return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
-    }
-    return ENTITIES[code.toLowerCase()] ?? m;
-  });
-}
 
 function clean(r: SearchResult): SearchResult {
   const out = { ...r };
@@ -76,14 +64,18 @@ function withTimeout(outer?: AbortSignal): { signal: AbortSignal; done: () => vo
 export function splitRelated(data: RelatedResponse | null | undefined, slug: string): Related {
   if (!data) return NONE;
   const list = (v: unknown) => (Array.isArray(v) ? (v as SearchResult[]) : []);
-  const sameCompany = list(data.same_company)
+  const sc = data.same_company;
+  const block = Array.isArray(sc) ? { results: sc } : (sc ?? {});
+  const sameCompany = list(block.results)
     .filter((r) => r?.slug && r.slug !== slug)
     .map(clean);
   const taken = new Set(sameCompany.map((r) => r.slug));
   const similar = list(data.similar ?? data.results)
     .filter((r) => r?.slug && r.slug !== slug && !taken.has(r.slug))
     .map(clean);
-  return { similar, sameCompany };
+  const name =
+    'name' in block && typeof block.name === 'string' ? decodeEntities(block.name.trim()) : '';
+  return { similar, sameCompany, companyName: name };
 }
 
 /**

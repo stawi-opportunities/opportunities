@@ -1,0 +1,114 @@
+{
+  "name": "Tunde Olamide Fashola",
+  "email": "tunde.f@example.com",
+  "emails": [
+    "tunde.f@example.com"
+  ],
+  "phone": "+234 817 000 6620",
+  "phones": [
+    "+234 817 000 6620"
+  ],
+  "location": "Lekki, Lagos, Nigeria",
+  "current_title": "Senior Product Manager",
+  "bio": "Product manager with 9 years in tech, 6 of them in product, building consumer and merchant fintech products used by millions across Nigeria, Ghana and Kenya. I lead discovery, set strategy and roadmaps, and work closely with engineering, design, data and compliance. Previously a software engineer, so I go deep on technical trade-offs and API products. Looking for Senior PM, Group PM or Head of Product roles. Open to remote, hybrid (Lagos) or relocation to Nairobi or Accra for the right opportunity.",
+  "seniority": "senior",
+  "years_experience": 9,
+  "primary_industry": "fintech",
+  "strong_skills": [
+    "Product strategy and roadmapping",
+    "Discovery and user research",
+    "Fintech and payments",
+    "API products",
+    "Metrics and experimentation",
+    "Stakeholder management",
+    "Agile/Scrum"
+  ],
+  "working_skills": [
+    "Discovery and experimentation (dual-track discovery)",
+    "OKRs",
+    "A/B testing",
+    "KYC (BVN/NIN tiered)",
+    "Merchant acquiring",
+    "Consumer wallet products",
+    "Hiring and mentoring PMs"
+  ],
+  "tools_frameworks": [
+    "Amplitude",
+    "Mixpanel",
+    "SQL",
+    "Jira",
+    "Figma",
+    "Notion",
+    "Java"
+  ],
+  "certifications": [
+    "Product Strategy certificate — Reforge"
+  ],
+  "preferred_roles": [
+    "Senior PM",
+    "Group PM",
+    "Head of Product"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Yoruba (native)"
+  ],
+  "education": "BSc in Computer Science — University of Ibadan (2015) · Second Class Upper\nProduct Strategy certificate — Reforge (2023)",
+  "education_history": [
+    {
+      "school": "Reforge",
+      "degree": "Certificate",
+      "field": "Product Strategy",
+      "start_date": "",
+      "end_date": "2023",
+      "notes": ""
+    },
+    {
+      "school": "University of Ibadan",
+      "degree": "BSc",
+      "field": "Computer Science",
+      "start_date": "",
+      "end_date": "2015",
+      "notes": "Second Class Upper"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Kobopay",
+      "title": "Senior Product Manager, Merchant Payments",
+      "start_date": "2022",
+      "end_date": "present",
+      "summary": "Own the merchant acquiring product line: POS, payment links, settlement and merchant app\nGrew monthly processed volume from $40m to $210m in 24 months\nLed launch in Ghana and Kenya with local card schemes and mobile money integrations\nManage 3 squads (22 engineers, 3 designers, 2 analysts); hired and mentor 2 PMs\nIntroduced dual-track discovery, OKRs and experiment reviews"
+    },
+    {
+      "company": "Naira Wallet Ltd",
+      "title": "Product Manager, Consumer Wallet",
+      "start_date": "2019",
+      "end_date": "2022",
+      "summary": "Built savings and bill payments features; savings product grew to 800k active users\nRan over 60 A/B tests on onboarding and KYC flows; improved activation 18 points\nPartnered with compliance on BVN/NIN-based tiered KYC"
+    },
+    {
+      "company": "Naira Wallet Ltd",
+      "title": "Associate Product Manager",
+      "start_date": "2018",
+      "end_date": "2019",
+      "summary": ""
+    },
+    {
+      "company": "Interswitch-style payments processor",
+      "title": "Software Engineer (Backend, Java)",
+      "start_date": "2016",
+      "end_date": "2018",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Lagos",
+    "Nairobi",
+    "Accra"
+  ],
+  "remote_preference": "remote",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

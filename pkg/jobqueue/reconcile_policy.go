@@ -10,21 +10,22 @@ import (
 type ReconcileMode string
 
 const (
-	// ReconcileDryRun (default) measures and records what a reconcile would
+	// ReconcileDryRun measures and records what a reconcile would
 	// deactivate and changes nothing.
 	ReconcileDryRun ReconcileMode = "dry_run"
-	// ReconcileEnforce deactivates listings the crawl did not observe.
+	// ReconcileEnforce (default) deactivates listings the crawl did not
+	// observe, within the blast-radius breaker.
 	ReconcileEnforce ReconcileMode = "enforce"
 	// ReconcileOff supersedes every reconcile without measuring it.
 	ReconcileOff ReconcileMode = "off"
 )
 
-// ParseReconcileMode accepts dry_run, enforce or off ("" is dry_run).
+// ParseReconcileMode accepts dry_run, enforce or off ("" is enforce).
 func ParseReconcileMode(v string) (ReconcileMode, error) {
 	switch m := ReconcileMode(strings.ToLower(strings.TrimSpace(v))); m {
-	case "", ReconcileDryRun:
-		return ReconcileDryRun, nil
-	case ReconcileEnforce, ReconcileOff:
+	case "", ReconcileEnforce:
+		return ReconcileEnforce, nil
+	case ReconcileDryRun, ReconcileOff:
 		return m, nil
 	default:
 		return "", fmt.Errorf("jobqueue: unknown reconcile mode %q (want dry_run, enforce or off)", v)
@@ -51,14 +52,14 @@ type ReconcilePolicy struct {
 	MissedPasses int
 }
 
-// DefaultReconcilePolicy: dry-run; a listing must be missed by 2
+// DefaultReconcilePolicy: enforce; a listing must be missed by 2
 // consecutive complete passes and be unseen for 48h; the breaker parks a
 // reconcile hiding more than 500 listings, or at least 5 and over 30%.
 func DefaultReconcilePolicy() ReconcilePolicy {
-	return ReconcilePolicy{Mode: ReconcileDryRun, Grace: 48 * time.Hour, MaxFraction: 0.3, MaxRows: 500, MinRows: 5, MissedPasses: 2}
+	return ReconcilePolicy{Mode: ReconcileEnforce, Grace: 48 * time.Hour, MaxFraction: 0.3, MaxRows: 500, MinRows: 5, MissedPasses: 2}
 }
 
-// WithReconcilePolicy sets the reconcile policy. An unset mode is dry-run and
+// WithReconcilePolicy sets the reconcile policy. An unset mode is enforce and
 // unset breaker limits take the defaults; Grace is used as given.
 func (s *Store) WithReconcilePolicy(p ReconcilePolicy) *Store {
 	if s != nil {

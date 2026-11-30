@@ -204,8 +204,11 @@ export function related(slug) {
   // A non-job related item must never get a card (its list route redirects).
   results.push({ ...JOBS[0], slug: SCHOLARSHIP_SLUG, id: SCHOLARSHIP_SLUG, kind: 'scholarship', title: 'DAAD Masters Scholarship 2027' });
   if (slug !== JOBS[0].slug) return { source_slug: slug, count: results.length, results };
-  const sameCompany = [{ ...JOBS[3], company: JOBS[0].company }];
-  return { source_slug: slug, count: results.length + 1, similar: results, same_company: sameCompany };
+  // apps/api/cmd/related.go relatedResponse: similar carries a similarity,
+  // same_company is { name, results }, results repeats similar.
+  const similar = results.map((r, i) => ({ ...r, similarity: Number((0.86 - i * 0.04).toFixed(2)) }));
+  const sameCompany = { name: 'Canonical &amp; Co', results: [{ ...JOBS[3], company: JOBS[0].company }] };
+  return { source_slug: slug, similar, same_company: sameCompany, count: similar.length, results: similar };
 }
 
 function matches(j, q) {

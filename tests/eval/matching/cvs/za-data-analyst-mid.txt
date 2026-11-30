@@ -1,0 +1,44 @@
+THANDIWE NOMVULA DLAMINI
+Data Analyst
+
+thandiwe.d@example.com | +27 71 000 6623 | Johannesburg (Sandton), Gauteng, South Africa
+
+PROFILE
+Data analyst with 4 years of experience in retail and insurance analytics. I turn messy data into dashboards and insights that business teams use, working mostly in SQL, Python and Power BI/Tableau. Experience with customer segmentation, churn analysis, A/B test reporting and building data models in a cloud warehouse (Snowflake). Looking for a Data Analyst, Senior Data Analyst or Analytics Engineer role, hybrid in Johannesburg or fully remote.
+
+EXPERIENCE
+
+Data Analyst — Umoya Insurance Group, Sandton (Mar 2023 – present)
+- Analyse policy, claims and lapse data for the retail insurance business (2.1m policies)
+- Built a lapse-risk segmentation that the retention team uses to prioritise call-backs; lapse rate down 3 points in 12 months
+- Develop and maintain dbt models in Snowflake and Power BI dashboards for Exco
+- Partner with actuarial and marketing teams on campaign measurement
+- Mentor 2 junior analysts and run the team's SQL training sessions
+
+Junior Data Analyst — Savanna Retail (Pty) Ltd, Johannesburg (Jan 2021 – Feb 2023)
+- Weekly sales and stock reporting for 340 stores
+- Basket analysis and loyalty programme reporting in Tableau
+- Automated reporting in Python (pandas) that replaced 15 manual Excel reports
+
+Data Analytics Intern — Savanna Retail (Jul 2020 – Dec 2020)
+
+EDUCATION
+BSc Honours in Statistics — University of the Witwatersrand, 2020
+BSc Mathematical Statistics and Computer Science — University of the Witwatersrand, 2019
+
+CERTIFICATIONS
+Microsoft Certified: Power BI Data Analyst Associate (PL-300), 2022
+dbt Fundamentals, 2023
+SnowPro Core (in progress)
+
+TECHNICAL SKILLS
+SQL (Snowflake, SQL Server, PostgreSQL), Python (pandas, scikit-learn, Jupyter), dbt, Power BI (DAX), Tableau, Excel, Git, basic Airflow, statistics and experiment analysis
+
+LANGUAGES
+English (fluent), isiZulu (home language), Sesotho (conversational)
+
+COMMUNITY
+Co-organiser of a Johannesburg women-in-data meetup (monthly, ~80 members).
+
+REFERENCES
+Available on request.

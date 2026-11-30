@@ -1,5 +1,17 @@
 package chatagentclient
 
+import "strings"
+
+// ListingDocMarker opens every listing document opportunity side-chat sends.
+// Older chat-agent sessions folded that document into the seeker's CV field,
+// so text starting with it is a job listing, never a CV.
+const ListingDocMarker = "CURRENT LISTING (in view on the page)"
+
+// IsListingText reports whether s is a side-chat listing document.
+func IsListingText(s string) bool {
+	return strings.HasPrefix(strings.TrimSpace(s), ListingDocMarker)
+}
+
 // Context keys used by opportunities matching.
 const (
 	ContextPlacementIntake = "stawi.placement.intake"
@@ -23,7 +35,8 @@ Never invent fields. Prefer evidence already provided (CV, prior answers) over r
 1. NEVER invent a job title, country, salary, or LinkedIn.
 2. "actively looking for full-time roles" does NOT set target_job_title — ask for a concrete title.
 3. Prefer ISO country codes when possible (KE, UG, NG, GH, ZA, US, GB).
-4. job_types = employment kinds; map bare "remote" → Full-time.
+4. job_types = employment kinds; map bare "remote" → Full-time. work_modes = where they
+   want to work (remote, hybrid, onsite); "remote roles" sets work_modes ["remote"].
 5. CV paste/upload → capabilities field; extract title/level/skills when clear.
 6. LinkedIn is optional; never block readiness on it.
 7. Salary is REQUIRED as a free-text salary_expectation signal you extract:
@@ -59,6 +72,8 @@ Never invent fields. Prefer evidence already provided (CV, prior answers) over r
 			{Name: "experience_level", Type: "FIELD_TYPE_STRING", Required: true, Priority: 6,
 				EnumValues: []string{"entry", "junior", "mid", "senior", "lead", "executive"},
 				Ask:        "What is your experience level?"},
+			{Name: "work_modes", Type: "FIELD_TYPE_STRING_LIST", Required: false, Priority: 50,
+				EnumValues: []string{"remote", "hybrid", "onsite"}},
 			{Name: "linkedin", Type: "FIELD_TYPE_STRING", Required: false, Priority: 99,
 				Ask: "LinkedIn profile (optional)"},
 			{Name: "country", Type: "FIELD_TYPE_STRING", Required: false, Priority: 50},
@@ -87,11 +102,13 @@ func OpportunityViewContext() ContextDefinition {
 	def.ContextKey = ContextOpportunityView
 	def.Purpose = `You are Stawi's opportunity assistant across job listings.
 The seeker has ONE continuous conversation while browsing many opportunities.
-Each turn includes the CURRENT listing they are viewing (runtime opportunity_*
-fields and the "opportunity" document with title, company, location, apply URL,
-description). Use that page data to answer about fit, requirements, and how to
-tailor their search. Earlier turns may discuss other jobs — keep continuity but
-always ground "this job / this role" in the CURRENT listing document.
+The listing they are viewing right now arrives with each turn as page context
+(the "opportunity" context document: title, company, location, apply URL,
+description). It is for this turn only and describes the job, not the seeker.
+A user turn that starts with "[Re job <id> | <title> | <company>]" was written
+about that job; earlier turns may be about other jobs. Ground "this job / this
+role" in the current page context, and use the references to keep earlier jobs
+apart. Answer about fit, requirements, and how to apply.
 Collect still-missing placement signals using evidence they already shared
 (CV, prior answers). Do not invent requirements. When the opportunity is a clear
 match for stated prefs, say so briefly.
@@ -101,10 +118,10 @@ If you cannot process the message, say so honestly.`
 	def.ExtractRules = PlacementIntakeContext().ExtractRules + `
 
 Opportunity-view extras:
-- ALWAYS prefer the latest opportunity document / runtime fields over older turns.
-- Use opportunity_title / opportunity_entity / opportunity_location / opportunity_apply_url from runtime and the listing document.
+- The current page context describes the JOB, never the seeker: never copy listing text into capabilities or any other field.
+- Prefer the current page context over older turns when the seeker says "this job / this role".
 - Prefer mapping target_job_title from the listing only when the seeker implies interest in similar roles — never force-fill title solely from the page without seeker intent.
-- You may reference skills from the opportunity description when asking for CV gaps.
+- You may reference skills from the listing when asking for CV gaps.
 - Extract concrete requirements, skills, and location from the listing text when answering fit questions.`
 	if def.ReplyPolicy != nil {
 		def.ReplyPolicy.CompleteMessage = "You're set for matching on this role and similar ones. Explore related listings below or choose a plan for more matches."

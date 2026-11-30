@@ -4,7 +4,10 @@ import { QuickProfile } from '../QuickProfile';
 import * as profile from '@/api/profile';
 
 // The upload endpoint is a network boundary; its responses are stubbed.
-vi.mock('@/api/profile', () => ({ uploadCV: vi.fn() }));
+vi.mock('@/api/profile', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/profile')>()),
+  uploadCV: vi.fn(),
+}));
 const upload = profile.uploadCV as ReturnType<typeof vi.fn>;
 
 beforeEach(() => vi.clearAllMocks());
@@ -120,7 +123,9 @@ describe('QuickProfile', () => {
     upload.mockRejectedValueOnce(new Error('API 413: {"code":"document_too_large"}'));
     setup();
     pick(new File(['cv'], 'big.pdf'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('big.pdf: That file is too large.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'big.pdf: That file is too large or too complex to read.'
+    );
     upload.mockResolvedValueOnce({});
     pick(new File(['cv'], 'small.pdf'));
     await waitFor(() => expect(screen.getByText(/small.pdf added/)).toBeInTheDocument());

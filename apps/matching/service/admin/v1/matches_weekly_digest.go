@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -124,6 +126,12 @@ type MatchesWeeklyDigestDeps struct {
 	PublicSiteURL   string
 	// Now injectable for tests.
 	Now func() time.Time
+	// Seekers optional: profile DB + embedder so digests rank with the seeker
+	// fit rules like a refresh (candidatestore.SeekerForMatch). Nil DB keeps
+	// semantic matching on the stored vector.
+	SeekerDB       *sql.DB
+	SeekerEmbedder candidatestore.Embedder
+	Titles         matching.TitleSimilarity
 }
 
 func digestMinScore(indexScore, defaultScore float64) float64 {
@@ -224,6 +232,7 @@ func MatchesWeeklyDigestHandler(deps MatchesWeeklyDigestDeps) http.HandlerFunc {
 			EventLog: deps.EventLog,
 			Reranker: reranker,
 			Weights:  weights,
+			Titles:   deps.Titles,
 		}
 		now := nowFn().UTC()
 		cutoff := now.Add(-since)
@@ -308,9 +317,11 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 	// or inject Unseen fakes for the send path.
 	if deps.KNN != nil && deps.Store != nil {
 		var runErr error
+		seeker, embedding := candidatestore.SeekerForMatch(ctx, deps.SeekerDB, deps.SeekerEmbedder, idx.Embedding, key, m.ID)
 		res, runErr = matching.MatchInvoke(ctx, matching.InvokeInput{
 			CandidateID:    key,
-			Embedding:      idx.Embedding,
+			Embedding:      embedding,
+			Seeker:         seeker,
 			Countries:      idx.Countries,
 			Kinds:          idx.Kinds,
 			SalaryFloorUSD: idx.SalaryFloorUSD,

@@ -1,0 +1,129 @@
+{
+  "name": "BRIAN OCHIENG ODHIAMBO",
+  "email": "brian.o@example.com",
+  "emails": [
+    "brian.o@example.com"
+  ],
+  "phone": "+254 701 000 552",
+  "phones": [
+    "+254 701 000 552"
+  ],
+  "location": "Kisumu, Kenya",
+  "current_title": "Mobile Engineer",
+  "bio": "Mobile developer, 4 years building Android and cross-platform apps for fintech and logistics. Most of my work is Flutter (Dart) with Riverpod, plus native Kotlin for payment SDK integrations. Shipped 6 apps to the Play Store, two with 100k+ installs. Comfortable working remotely or hybrid, prefer Nairobi/Kisumu or remote.",
+  "seniority": "mid",
+  "years_experience": 4,
+  "primary_industry": "fintech",
+  "strong_skills": [
+    "Flutter",
+    "Dart",
+    "Kotlin",
+    "Riverpod",
+    "Android development",
+    "Mobile development",
+    "Play Store publishing"
+  ],
+  "working_skills": [
+    "Java",
+    "Swift",
+    "JavaScript",
+    "Jetpack Compose",
+    "Bloc",
+    "MVVM",
+    "Coroutines",
+    "Firebase",
+    "Firestore",
+    "Room",
+    "Drift",
+    "REST",
+    "GraphQL",
+    "Google Maps SDK",
+    "FCM",
+    "live location tracking",
+    "offline-first sync",
+    "app performance profiling",
+    "unit/widget testing",
+    "Code reviews"
+  ],
+  "tools_frameworks": [
+    "Flutter",
+    "Dart",
+    "Kotlin",
+    "Java",
+    "Swift",
+    "JavaScript",
+    "Jetpack Compose",
+    "Riverpod",
+    "Bloc",
+    "Drift",
+    "Room",
+    "Firebase",
+    "Firestore",
+    "REST",
+    "GraphQL",
+    "Git",
+    "GitHub Actions",
+    "Fastlane",
+    "Codemagic",
+    "Sentry",
+    "MVVM",
+    "Coroutines",
+    "Google Maps SDK",
+    "FCM",
+    "Play Store",
+    "GitHub"
+  ],
+  "certifications": null,
+  "preferred_roles": [
+    "Mobile Developer",
+    "Android Developer",
+    "Flutter Developer"
+  ],
+  "languages": [
+    "English - fluent",
+    "Kiswahili - fluent",
+    "Dholuo - native"
+  ],
+  "education": "BSc in Computer Science — Maseno University (2020) · Final project: offline SMS-based crop price app for farmers",
+  "education_history": [
+    {
+      "school": "Maseno University",
+      "degree": "BSc",
+      "field": "Computer Science",
+      "start_date": "",
+      "end_date": "2020",
+      "notes": "Final project: offline SMS-based crop price app for farmers"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Pesaflow Digital Ltd",
+      "title": "Mobile Engineer",
+      "start_date": "2023",
+      "end_date": "present",
+      "summary": "Lead dev on the agent banking app (Flutter) used by ~3,000 agents\nIntegrated M-Pesa STK push and card payments via native Kotlin plugin\nOffline-first sync using Drift (SQLite); cut failed transactions 40%\nSet up CI with GitHub Actions + Fastlane, automated Play Store releases\nCode reviews for 3 junior developers"
+    },
+    {
+      "company": "Bodaboda Connect",
+      "title": "Android Developer",
+      "start_date": "2021",
+      "end_date": "2023",
+      "summary": "Built rider and customer apps in Kotlin (MVVM, Coroutines, Room)\nGoogle Maps SDK, live location tracking, push notifications (FCM)\nMigrated part of the customer app to Flutter"
+    },
+    {
+      "company": "Freelance / Upwork",
+      "title": "Junior Developer (Contract)",
+      "start_date": "2020",
+      "end_date": "2021",
+      "summary": "Small Flutter apps for local businesses - menus, booking, loyalty cards\nFirebase auth, Firestore, simple REST backends"
+    }
+  ],
+  "preferred_locations": [
+    "Nairobi",
+    "Kisumu"
+  ],
+  "remote_preference": "remote",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

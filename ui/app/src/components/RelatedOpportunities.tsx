@@ -11,6 +11,7 @@ import { JobRow } from '@/components/JobRow';
 import { SkeletonRows } from '@/components/ui/States';
 import { opportunityHref } from '@/utils/opportunityHref';
 import { kindMeta } from '@design/kinds';
+import { decodeEntities } from '@/utils/entities';
 
 export function RelatedOpportunities({
   snap,
@@ -27,7 +28,8 @@ export function RelatedOpportunities({
   });
   const meta = kindMeta(snap.kind);
   const similarHeading = `Similar ${meta.label.toLowerCase()}`;
-  const company = snap.issuing_entity?.trim();
+  // The API's employer name, else the listing's own (both entity-decoded).
+  const company = q.data?.companyName || decodeEntities(snap.issuing_entity?.trim() ?? '');
   const routable = (rows: SearchResult[] | undefined) =>
     (rows ?? []).filter((r) => opportunityHref(r.kind, r.slug)).slice(0, limit);
   const similar = routable(q.data?.similar);

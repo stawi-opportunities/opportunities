@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
 // transformCtx carries side data some transforms need (e.g. the page URL for
@@ -67,6 +69,15 @@ var transformRegistry = map[string]transformFn{
 			return "", fmt.Errorf("parse_money: cannot parse %q as a number", s)
 		}
 		return stripped, nil
+	},
+	// infer_country maps a free-text location ("Lagos, Nigeria", "Remote,
+	// Kenya") onto an ISO 3166-1 alpha-2 code; an unknown place is an
+	// error, so the field falls back to the source's country.
+	"infer_country": func(s string, _ transformCtx) (string, error) {
+		if cc := locale.InferCountry(s); cc != "" {
+			return cc, nil
+		}
+		return "", fmt.Errorf("infer_country: no country in %q", s)
 	},
 	"parse_date": func(s string, _ transformCtx) (string, error) {
 		s = strings.TrimSpace(s)

@@ -36,6 +36,11 @@ type CVUploadedV1 struct {
 	// ExtractedText is the plain-text conversion of the uploaded PDF/DOCX.
 	ExtractedText string `json:"extracted_text"`
 
+	// StructureJobID names the cv_structure_jobs row the cv-extract
+	// consumer finishes after AI sectioning and the profile merge. Empty
+	// on envelopes from before asynchronous sectioning.
+	StructureJobID string `json:"structure_job_id,omitempty"`
+
 	EventID    string    `json:"-"`
 	OccurredAt time.Time `json:"-"`
 }

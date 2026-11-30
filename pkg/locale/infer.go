@@ -11,21 +11,65 @@ import (
 // nothing, because the tiered feed uses country as a hard filter for
 // local/regional sections.
 //
-// The map is hand-curated from the top source countries + their major
-// cities / ISO names / common abbreviations. Add entries here when a
-// new market shows up in the crawler output; the canonical pipeline
-// calls this whenever the LLM extractor leaves country empty.
+// A segment naming a country ("Paris, France", "UK Only") wins; a text
+// naming several ("Portugal, Spain") is multi-country and gets none. Then the
+// hand-curated city and region rules below. Add entries there when a new
+// market shows up in the crawler output; normalization calls this whenever
+// the extractor leaves country empty.
 func InferCountry(locationText string) string {
 	s := strings.ToLower(strings.TrimSpace(locationText))
 	if s == "" {
 		return ""
 	}
+	if code, named := explicitCountry(s); named {
+		return code
+	}
+	city := cityCountry(s)
+	if sub, code := subdivisionCountry(foldSegments(s)); sub != "" {
+		// "Paris, TX" is Texas, not France. A two-letter code that is also
+		// a country ("Berlin, DE", "Pune, IN", "Cambridge, MA") is trusted
+		// only when the city agrees with it; otherwise nothing is guessed.
+		switch {
+		case city == sub:
+			return sub
+		case code != "" && city == strings.ToUpper(code):
+			return city
+		case code == "" || CountryCode(code) == "":
+			return sub
+		}
+		return ""
+	}
+	return city
+}
+
+// foldSegments splits a location text into folded segments.
+func foldSegments(s string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(s, func(r rune) bool {
+		switch r {
+		case ',', ';', '/', '|', '(', ')', '[', ']', '–', '—', '·', '•':
+			return true
+		}
+		return false
+	}) {
+		out = append(out, foldCountry(p))
+	}
+	return out
+}
+
+// cityCountry is the single country the hand-curated city and region rules
+// agree on; empty for none or a conflict ("New York City or London").
+func cityCountry(s string) string {
+	found := ""
 	for _, rule := range inferRules {
 		if rule.pattern.MatchString(s) {
-			return rule.code
+			if found != "" && found != rule.code {
+				return ""
+			}
+			found = rule.code
 		}
 	}
-	return ""
+	return found
 }
 
 type inferRule struct {
@@ -61,7 +105,7 @@ var inferRules = []inferRule{
 		`houston`, `philadelphia`, `san diego`, `portland`, `minneapolis`,
 		`nashville`, `raleigh`, `charlotte`, `phoenix`, `detroit`, `columbus`,
 		`california`, `texas`, `florida`, `virginia`, `massachusetts`,
-		`illinois`, `washington state`, `oregon`, `colorado`, `ohio`, `georgia`,
+		`illinois`, `washington state`, `oregon`, `colorado`, `ohio`,
 	),
 	mustRule("CA",
 		`canada`, `toronto`, `vancouver`, `montreal`, `montréal`,
@@ -73,22 +117,37 @@ var inferRules = []inferRule{
 	mustRule("GB",
 		`united kingdom`, `u\.k\.?`, `england`, `scotland`, `wales`,
 		`london`, `manchester`, `edinburgh`, `glasgow`, `bristol`, `leeds`,
-		`birmingham`, `cambridge`, `oxford`,
+		`birmingham`, `oxford`, `cardiff`, `belfast`, `liverpool`, `sheffield`,
+		`nottingham`, `southampton`, `leicester`, `coventry`, `brighton`, `milton keynes`,
+		`winnersh`, `newcastle upon tyne`,
 	),
 	mustRule("IE", `ireland`, `dublin`, `cork`, `galway`, `limerick`),
 	mustRule("DE",
 		`germany`, `deutschland`,
 		`berlin`, `munich`, `münchen`, `muenchen`, `hamburg`, `frankfurt`,
 		`leipzig`, `bocholt`, `cologne`, `köln`, `koeln`, `düsseldorf`, `duesseldorf`,
-		`stuttgart`, `bremen`, `dresden`, `nuremberg`, `nürnberg`, `hannover`,
+		`stuttgart`, `bremen`, `dresden`, `nuremberg`, `nürnberg`, `hannover`, `hanover`,
+		`mannheim`, `dortmund`, `bonn`, `karlsruhe`, `magdeburg`, `würzburg`, `wuerzburg`,
+		`augsburg`, `bochum`, `aachen`, `kassel`, `bielefeld`, `duisburg`, `rostock`, `cottbus`,
+		`essen`, `münster`, `osnabrück`, `fürth`, `regensburg`, `paderborn`, `saarbrücken`,
+		`heidelberg`, `wuppertal`, `ulm`, `darmstadt`, `offenbach`, `mainz`, `konstanz`,
+		`ludwigsburg`, `wiesbaden`, `freiburg`, `kiel`, `lübeck`, `braunschweig`, `erlangen`,
+		`ingolstadt`, `potsdam`, `chemnitz`, `gelsenkirchen`, `krefeld`, `oldenburg`,
+		`göttingen`, `heilbronn`, `jena`, `erfurt`, `halle \(saale\)`, `gilching`,
+		`bavaria`, `bayern`, `baden-württemberg`, `hesse`, `hessen`, `lower saxony`,
+		`niedersachsen`, `saxony`, `sachsen`, `north rhine-westphalia`, `nordrhein-westfalen`,
+		`nrw`, `thuringia`, `thüringen`, `schleswig-holstein`, `rhineland-palatinate`,
+		`rheinland-pfalz`,
 	),
 	mustRule("FR", `france`, `paris`, `lyon`, `marseille`, `toulouse`, `bordeaux`, `nantes`, `nice`),
 	mustRule("ES", `spain`, `españa`, `espana`, `madrid`, `barcelona`, `valencia`, `sevilla`, `seville`),
 	mustRule("IT", `italy`, `italia`, `rome`, `roma`, `milan`, `milano`, `turin`, `torino`, `naples`, `napoli`),
-	mustRule("NL", `netherlands`, `nederland`, `holland`, `amsterdam`, `rotterdam`, `utrecht`, `the hague`, `den haag`, `eindhoven`),
+	mustRule("NL", `netherlands`, `nederland`, `holland`, `amsterdam`, `rotterdam`, `utrecht`, `the hague`, `den haag`, `eindhoven`,
+		`delft`, `groningen`, `leiden`, `haarlem`, `noord-holland`, `zuid-holland`),
 	mustRule("BE", `belgium`, `belgique`, `brussels`, `bruxelles`, `antwerp`, `antwerpen`, `ghent`),
 	mustRule("PT", `portugal`, `lisbon`, `lisboa`, `porto`),
-	mustRule("CH", `switzerland`, `zurich`, `zürich`, `geneva`, `genève`, `basel`, `lausanne`, `bern`),
+	mustRule("CH", `switzerland`, `zurich`, `zürich`, `geneva`, `genève`, `basel`, `lausanne`, `bern`,
+		`opfikon`, `zug`, `baar`, `lucerne`, `luzern`, `aarau`, `winterthur`, `st\. gallen`, `lugano`),
 	mustRule("AT", `austria`, `vienna`, `wien`, `salzburg`, `graz`),
 	mustRule("SE", `sweden`, `stockholm`, `gothenburg`, `malmö`, `malmo`),
 	mustRule("NO", `norway`, `oslo`, `bergen`, `trondheim`),
@@ -107,8 +166,24 @@ var inferRules = []inferRule{
 	mustRule("ET", `ethiopia`, `addis ababa`),
 	mustRule("NG", `nigeria`, `lagos`, `abuja`, `port harcourt`, `kano`, `ibadan`),
 	mustRule("GH", `ghana`, `accra`, `kumasi`, `takoradi`),
-	mustRule("ZA", `south africa`, `johannesburg`, `joburg`, `cape town`, `pretoria`, `durban`, `sandton`),
-	mustRule("EG", `egypt`, `cairo`, `alexandria`, `giza`),
+	mustRule("ZA", `south africa`, `johannesburg`, `joburg`, `cape town`, `pretoria`, `durban`, `sandton`,
+		`gauteng`, `midrand`, `centurion`, `gqeberha`, `port elizabeth`, `bloemfontein`),
+	mustRule("SS", `south sudan`, `juba`),
+	mustRule("SD", `khartoum`, `port sudan`),
+	mustRule("SO", `somalia`, `mogadishu`, `hargeisa`),
+	mustRule("BW", `botswana`, `gaborone`, `francistown`),
+	mustRule("ZM", `zambia`, `lusaka`, `ndola`, `kitwe`),
+	mustRule("ZW", `zimbabwe`, `harare`, `bulawayo`),
+	mustRule("MZ", `mozambique`, `moçambique`, `maputo`),
+	mustRule("MW", `malawi`, `lilongwe`, `blantyre`),
+	mustRule("NA", `namibia`, `windhoek`),
+	mustRule("MU", `mauritius`, `port louis`, `ebene`),
+	mustRule("SC", `seychelles`),
+	mustRule("LS", `lesotho`, `maseru`),
+	mustRule("SZ", `eswatini`, `swaziland`, `mbabane`),
+	mustRule("BI", `burundi`, `bujumbura`),
+	mustRule("CD", `democratic republic of the congo`, `dr congo`, `drc`, `kinshasa`, `lubumbashi`, `goma`),
+	mustRule("EG", `egypt`, `cairo`, `giza`),
 	mustRule("MA", `morocco`, `casablanca`, `rabat`, `marrakech`, `marrakesh`, `tangier`),
 	mustRule("TN", `tunisia`, `tunis`, `sousse`),
 	mustRule("DZ", `algeria`, `algiers`),

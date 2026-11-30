@@ -1,0 +1,66 @@
+{
+  "name": "DANIEL OKELLO OPIO",
+  "email": "daniel.o@example.com",
+  "emails": [
+    "daniel.o@example.com",
+    "r.namutebi@example.com"
+  ],
+  "phone": "+256 788 000 271",
+  "phones": [
+    "+256 788 000 271",
+    "+256 772 000 905"
+  ],
+  "location": "Kampala, Uganda",
+  "current_title": "Junior Data Analyst",
+  "bio": "Data analyst with 1.5 years of experience cleaning, analysing and visualising data for a microfinance institution. Strong SQL and Excel, building dashboards in Power BI, and learning Python (pandas). Statistics graduate. Looking for a junior/associate data analyst or BI analyst role in Kampala, hybrid or remote.",
+  "seniority": "junior",
+  "years_experience": 2,
+  "primary_industry": "Microfinance",
+  "strong_skills": null,
+  "working_skills": null,
+  "tools_frameworks": null,
+  "certifications": null,
+  "preferred_roles": null,
+  "languages": null,
+  "education": "Bachelor of Statistics — Makerere University (2023) · Second Class Upper",
+  "education_history": [
+    {
+      "school": "Makerere University",
+      "degree": "Bachelor of Statistics",
+      "field": "Statistics",
+      "start_date": "",
+      "end_date": "2023",
+      "notes": "Second Class Upper"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Pearl Microfinance Ltd",
+      "title": "Data Analyst (Junior)",
+      "start_date": "2024-06",
+      "end_date": "present",
+      "summary": "Build and maintain Power BI dashboards for loan portfolio, PAR (portfolio at risk) and branch performance\nWrite SQL queries against the core banking database (MS SQL Server) for monthly management reports\nAutomated a weekly collections report in Excel/Power Query that took 6 hours manually\nSupport the credit team with ad-hoc analysis (repayment trends by product and branch)\nData quality checks on loan officer field data"
+    },
+    {
+      "company": "Uganda Bureau of Statistics (UBOS)",
+      "title": "Data Entry \u0026 Analysis Intern",
+      "start_date": "2024-01",
+      "end_date": "2024-05",
+      "summary": "Cleaned survey data from the National Household Survey sample\nProduced tables in Stata and Excel for the analysis team"
+    },
+    {
+      "company": "Makerere University School of Public Health",
+      "title": "Research Assistant (part-time)",
+      "start_date": "2023",
+      "end_date": "2023",
+      "summary": "Data collection with ODK and data cleaning for a malaria study"
+    }
+  ],
+  "preferred_locations": [
+    "Kampala"
+  ],
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

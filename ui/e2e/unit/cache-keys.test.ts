@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { islandSearch } from '../../../functions/_lib/build';
+import { islandSearch, stylesheetPreload } from '../../../functions/_lib/build';
 import { categorySlugFromPath } from '../../app/src/components/listing/listingState';
 
 describe('list page cache key params', () => {
@@ -50,5 +50,18 @@ describe('category slug from path', () => {
   it('has no slug on other paths', () => {
     expect(categorySlugFromPath('/categories/')).toBeUndefined();
     expect(categorySlugFromPath('/categories/a/b/')).toBeUndefined();
+  });
+});
+
+describe('stylesheet preload header', () => {
+  it('preloads the shell\'s versioned stylesheet', () => {
+    expect(stylesheetPreload('<head><link rel="stylesheet" href="/css/main.css?v=abc123"></head>')).toBe(
+      '</css/main.css?v=abc123>; rel=preload; as=style'
+    );
+    expect(stylesheetPreload('<link rel=stylesheet href=/css/main.css?v=1>')).toBe('</css/main.css?v=1>; rel=preload; as=style');
+  });
+  it('sends nothing without a same-origin stylesheet', () => {
+    expect(stylesheetPreload('<head></head>')).toBe('');
+    expect(stylesheetPreload('<link rel="stylesheet" href="https://cdn.example/x.css">')).toBe('');
   });
 });

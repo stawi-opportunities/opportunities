@@ -1,0 +1,124 @@
+{
+  "name": "THANDIWE NOMVULA DLAMINI",
+  "email": "thandiwe.d@example.com",
+  "emails": [
+    "thandiwe.d@example.com"
+  ],
+  "phone": "+27 71 000 6623",
+  "phones": [
+    "+27 71 000 6623"
+  ],
+  "location": "Johannesburg (Sandton), Gauteng, South Africa",
+  "current_title": "Data Analyst",
+  "bio": "Data analyst with 4 years of experience in retail and insurance analytics. I turn messy data into dashboards and insights that business teams use, working mostly in SQL, Python and Power BI/Tableau. Experience with customer segmentation, churn analysis, A/B test reporting and building data models in a cloud warehouse (Snowflake). Looking for a Data Analyst, Senior Data Analyst or Analytics Engineer role, hybrid in Johannesburg or fully remote.",
+  "seniority": "mid",
+  "years_experience": 4,
+  "primary_industry": "Retail and Insurance",
+  "strong_skills": [
+    "SQL",
+    "Python",
+    "Power BI",
+    "Tableau",
+    "dbt",
+    "Snowflake",
+    "data modelling",
+    "customer segmentation",
+    "churn analysis",
+    "statistics and experiment analysis",
+    "dashboard building",
+    "reporting"
+  ],
+  "working_skills": [
+    "Excel",
+    "Git",
+    "basic Airflow",
+    "A/B test reporting",
+    "basket analysis",
+    "loyalty programme reporting",
+    "mentoring junior analysts",
+    "SQL training sessions",
+    "campaign measurement",
+    "actuarial and marketing team partnership"
+  ],
+  "tools_frameworks": [
+    "SQL (Snowflake, SQL Server, PostgreSQL)",
+    "Python",
+    "pandas",
+    "scikit-learn",
+    "Jupyter",
+    "dbt",
+    "Power BI (DAX)",
+    "Tableau",
+    "Excel",
+    "Git",
+    "Airflow",
+    "Snowflake",
+    "SQL Server",
+    "PostgreSQL"
+  ],
+  "certifications": [
+    "Microsoft Certified: Power BI Data Analyst Associate (PL-300), 2022",
+    "dbt Fundamentals, 2023",
+    "SnowPro Core (in progress)"
+  ],
+  "preferred_roles": [
+    "Data Analyst",
+    "Senior Data Analyst",
+    "Analytics Engineer"
+  ],
+  "languages": [
+    "English (fluent)",
+    "isiZulu (home language)",
+    "Sesotho (conversational)"
+  ],
+  "education": "BSc Honours in Statistics — University of the Witwatersrand (2020)\nBSc in Mathematical Statistics and Computer Science — University of the Witwatersrand (2019)",
+  "education_history": [
+    {
+      "school": "University of the Witwatersrand",
+      "degree": "BSc Honours",
+      "field": "Statistics",
+      "start_date": "",
+      "end_date": "2020",
+      "notes": ""
+    },
+    {
+      "school": "University of the Witwatersrand",
+      "degree": "BSc",
+      "field": "Mathematical Statistics and Computer Science",
+      "start_date": "",
+      "end_date": "2019",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Umoya Insurance Group",
+      "title": "Data Analyst",
+      "start_date": "2023-03",
+      "end_date": "present",
+      "summary": "Analyse policy, claims and lapse data for the retail insurance business (2.1m policies)\nBuilt a lapse-risk segmentation that the retention team uses to prioritise call-backs; lapse rate down 3 points in 12 months\nDevelop and maintain dbt models in Snowflake and Power BI dashboards for Exco\nPartner with actuarial and marketing teams on campaign measurement\nMentor 2 junior analysts and run the team's SQL training sessions"
+    },
+    {
+      "company": "Savanna Retail (Pty) Ltd",
+      "title": "Junior Data Analyst",
+      "start_date": "2021-01",
+      "end_date": "2023-02",
+      "summary": "Weekly sales and stock reporting for 340 stores\nBasket analysis and loyalty programme reporting in Tableau\nAutomated reporting in Python (pandas) that replaced 15 manual Excel reports"
+    },
+    {
+      "company": "Savanna Retail",
+      "title": "Data Analytics Intern",
+      "start_date": "2020-07",
+      "end_date": "2020-12",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Johannesburg",
+    "Remote"
+  ],
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

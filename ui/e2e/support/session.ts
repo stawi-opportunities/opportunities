@@ -32,9 +32,9 @@ export interface CandidateState {
   remindersOff?: boolean;
   /**
    * PR 260 async sectioning: PUT /me/cv answers "processing" and GET /me/cv
-   * stays processing for `polls` reads, then reports `outcome`.
+   * stays processing until readyAfterMs after the upload, then reports `outcome`.
    */
-  cvAsync?: { polls: number; outcome: 'done' | 'failed'; gap?: boolean };
+  cvAsync?: { readyAfterMs: number; outcome: 'done' | 'failed'; gap?: boolean; startedAt?: number };
   /** Make the next PUT /me/cv fail with this status and problem body. */
   cvUploadError?: { status: number; body: Record<string, unknown> };
 }
@@ -165,10 +165,13 @@ async function candidateApi(route: Route, s: CandidateState) {
   }
   if (path === '/me/cv' && method === 'GET') {
     if (!s.cvPresent) return json(200, { ok: true, present: false });
-    const base = { ok: true, present: true, placement_ready: true, cv_length: 1200 };
+    const base = { ok: true, present: true, placement_ready: true, cv_length: 1200, structure_job_id: 'job-1' };
     if (!s.cvAsync) return json(200, base);
-    if (s.cvAsync.polls > 0) {
-      s.cvAsync.polls--;
+    // Processing until readyAfterMs after the upload (or after the first
+    // read, for a read already running when the page opens): every
+    // component that reads /me/cv sees the same state, however often.
+    s.cvAsync.startedAt ??= Date.now();
+    if (Date.now() - s.cvAsync.startedAt < s.cvAsync.readyAfterMs) {
       // A transient answer without structure_status mid-poll (e.g. an older replica).
       if (s.cvAsync.gap) return json(200, base);
       return json(200, { ...base, structure_status: 'processing', fully_processed: false, filled_fields: [] });
@@ -191,7 +194,10 @@ async function candidateApi(route: Route, s: CandidateState) {
       return json(e.status, e.body);
     }
     s.cvPresent = true;
-    if (s.cvAsync) return json(200, { ok: true, cv_length: 1200, structure_status: 'processing', fully_processed: false });
+    if (s.cvAsync) {
+      s.cvAsync.startedAt = Date.now();
+      return json(202, { ok: true, cv_length: 1200, structure_status: 'processing', structure_job_id: 'job-1', fully_processed: false });
+    }
     return json(200, { ok: true, cv_length: 1200, fully_processed: true });
   }
   if (path === '/me/onboarding' && method === 'GET') return json(200, s.draft);

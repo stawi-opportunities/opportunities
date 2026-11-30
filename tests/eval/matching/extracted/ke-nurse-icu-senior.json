@@ -1,0 +1,129 @@
+{
+  "name": "GRACE WANJIRU MWANGI",
+  "email": "grace.m@example.com",
+  "emails": [
+    "grace.m@example.com",
+    "p.otieno@example.com"
+  ],
+  "phone": "+254 712 000 431",
+  "phones": [
+    "+254 712 000 431",
+    "+254 722 000 118"
+  ],
+  "location": "Nairobi, Kenya",
+  "current_title": "Senior ICU Nurse / Shift In-Charge",
+  "bio": "Critical care nurse with 9 years of clinical experience, 7 of them in adult intensive care. Skilled in mechanical ventilation, haemodynamic monitoring, central line care, and management of post-operative cardiothoracic and neurosurgical patients. Currently shift-in-charge of a 14-bed ICU. I enjoy mentoring junior nurses and have led the unit's infection prevention audits for three years. Licensed by the Nursing Council of Kenya. NMC (UK) application in progress; open to ICU positions in Kenya or the United Kingdom.",
+  "seniority": "senior",
+  "years_experience": 9,
+  "primary_industry": "Healthcare / Critical Care Nursing",
+  "strong_skills": [
+    "Mechanical ventilation",
+    "Haemodynamic monitoring",
+    "Central line care",
+    "Team leadership",
+    "Clinical teaching/mentoring",
+    "Infection prevention audits (CLABSI/VAP)",
+    "ICU nursing (adult intensive care)",
+    "Managing post-operative cardiothoracic and neurosurgical patients"
+  ],
+  "working_skills": [
+    "ABG interpretation",
+    "Sedation and pain scoring (RASS, CPOT)",
+    "Early warning scores",
+    "Clinical documentation (eHMIS)",
+    "Arterial line and CVP monitoring",
+    "Inotrope titration",
+    "Ventilated patient management (SIMV, PSV, CPAP)",
+    "One-to-one and one-to-two care for critically ill patients (trauma, sepsis, ARDS)",
+    "Rapid response and cardiac arrest teams",
+    "COVID-19 surge planning",
+    "General ward nursing",
+    "Medication administration",
+    "Wound care",
+    "Patient education",
+    "Theatre recovery rotation"
+  ],
+  "tools_frameworks": [
+    "eHMIS",
+    "RASS",
+    "CPOT",
+    "BLS",
+    "ACLS",
+    "FCCS",
+    "ABG",
+    "SIMV/PSV/CPAP"
+  ],
+  "certifications": [
+    "Basic Life Support (BLS)",
+    "Advanced Cardiac Life Support (ACLS)",
+    "Fundamental Critical Care Support (FCCS)",
+    "Infection Prevention and Control — Ministry of Health certificate",
+    "IELTS Academic: overall 7.5 (2025)"
+  ],
+  "preferred_roles": [
+    "ICU positions in Kenya or the United Kingdom"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Kiswahili (fluent)",
+    "Kikuyu (native)"
+  ],
+  "education": "Higher Diploma in Critical Care Nursing — Kenya Medical Training College, Nairobi (2019)\nBachelor of Science in Nursing — Moi University, Eldoret (2016)\nKCSE — Kenya High School (2010) · Mean Grade A-",
+  "education_history": [
+    {
+      "school": "Kenya Medical Training College, Nairobi",
+      "degree": "Higher Diploma",
+      "field": "Critical Care Nursing",
+      "start_date": "",
+      "end_date": "2019",
+      "notes": ""
+    },
+    {
+      "school": "Moi University, Eldoret",
+      "degree": "Bachelor of Science",
+      "field": "Nursing",
+      "start_date": "",
+      "end_date": "2016",
+      "notes": ""
+    },
+    {
+      "school": "Kenya High School",
+      "degree": "KCSE",
+      "field": "",
+      "start_date": "",
+      "end_date": "2010",
+      "notes": "Mean Grade A-"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Mater Heights Hospital, Nairobi",
+      "title": "Senior ICU Nurse / Shift In-Charge",
+      "start_date": "2020-03",
+      "end_date": "present",
+      "summary": "- Lead a team of 8-10 nurses per shift in a 14-bed mixed medical/surgical ICU\n- Manage ventilated patients (SIMV, PSV, CPAP), arterial lines, CVP monitoring and inotrope titration\n- Coordinate admissions and step-down transfers with consultants and HDU\n- Chair the unit's CLABSI and VAP bundle compliance audits; VAP rate reduced by roughly 30% over 2 years\n- Orient and precept new graduate nurses and interns (approx. 25 mentored to date)"
+    },
+    {
+      "company": "Kenyatta National Hospital (Main ICU), Nairobi",
+      "title": "ICU Staff Nurse",
+      "start_date": "2018-01",
+      "end_date": "2020-02",
+      "summary": "- Provided one-to-one and one-to-two care to critically ill patients including trauma, sepsis and ARDS\n- Participated in rapid response and cardiac arrest teams\n- Served on the COVID-19 surge planning committee during early preparation"
+    },
+    {
+      "company": "St. Agnes Mission Hospital, Nyeri",
+      "title": "Registered Nurse, Medical-Surgical Ward",
+      "start_date": "2016-06",
+      "end_date": "2017-12",
+      "summary": "- General ward nursing, medication administration, wound care, patient education\n- Rotated through theatre recovery for 6 months"
+    }
+  ],
+  "preferred_locations": [
+    "Kenya",
+    "United Kingdom"
+  ],
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

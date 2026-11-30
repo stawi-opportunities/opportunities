@@ -1,0 +1,103 @@
+{
+  "name": "LERATO PRECIOUS MOKOENA",
+  "email": "lerato.m@example.com",
+  "emails": [
+    "lerato.m@example.com",
+    "s.pillay@example.com"
+  ],
+  "phone": "073 000 5518",
+  "phones": [
+    "073 000 5518",
+    "011 000 4421"
+  ],
+  "location": "Soweto, Johannesburg, Gauteng",
+  "current_title": "Learner — Contact Centre Operations",
+  "bio": "I am a friendly, patient and reliable young person looking for my first full-time job as a Customer Service Agent / Call Centre Agent. I have retail cashier experience and I completed a customer service learnership. I can work shifts including weekends. I can work in the office or from home (I have fibre internet and a quiet room).",
+  "seniority": "intern",
+  "years_experience": 5,
+  "primary_industry": "Customer service / Contact centre (BPO)",
+  "strong_skills": [
+    "communication in English and isiZulu",
+    "customer service / call handling",
+    "empathy",
+    "patience",
+    "teamwork"
+  ],
+  "working_skills": [
+    "computer literacy",
+    "basic CRM",
+    "cash handling",
+    "problem solving",
+    "sales upselling",
+    "POPIA basics",
+    "typing speed 40 wpm"
+  ],
+  "tools_frameworks": [
+    "Freshdesk",
+    "basic CRM",
+    "MS Word",
+    "Excel (basic)",
+    "email"
+  ],
+  "certifications": [
+    "NQF Level 4 Learnership: Contact Centre Operations — Ikhaya Skills Academy",
+    "National Senior Certificate (Matric) — Morris Isaacson High School"
+  ],
+  "preferred_roles": [
+    "Customer Service Agent",
+    "Call Centre Agent"
+  ],
+  "languages": [
+    "English",
+    "isiZulu",
+    "Sesotho",
+    "Setswana (basic)"
+  ],
+  "education": "NQF Level 4 Learnership: Contact Centre Operations — Ikhaya Skills Academy (2025) · 12 months\nNational Senior Certificate (Matric) — Morris Isaacson High School (2021) · English HL, isiZulu FAL, Mathematical Literacy, Business Studies, Life Orientation, Tourism",
+  "education_history": [
+    {
+      "school": "Ikhaya Skills Academy",
+      "degree": "NQF Level 4 Learnership",
+      "field": "Contact Centre Operations",
+      "start_date": "2025",
+      "end_date": "2026",
+      "notes": "12 months"
+    },
+    {
+      "school": "Morris Isaacson High School",
+      "degree": "National Senior Certificate (Matric)",
+      "field": "",
+      "start_date": "",
+      "end_date": "2021",
+      "notes": "Subjects: English HL, isiZulu FAL, Mathematical Literacy, Business Studies, Life Orientation, Tourism"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Siyakhona BPO (placed at via Ikhaya Skills Academy)",
+      "title": "Learner — Contact Centre Operations",
+      "start_date": "2025-02",
+      "end_date": "2026-01",
+      "summary": "Took inbound calls for a retail clothing account (order queries, returns, delivery tracking)\nLogged tickets on Freshdesk and escalated complaints to team leader\nAverage QA score 88%\nLearned call handling, empathy, POPIA basics and sales upselling"
+    },
+    {
+      "company": "Shoprite-style supermarket (Jabulani Mall)",
+      "title": "Cashier",
+      "start_date": "2022-03",
+      "end_date": "2025-01",
+      "summary": "Served customers at till, handled cash and card payments, balanced till at end of shift\nHelped with returns desk and customer queries\nPacked shelves and helped with stock takes"
+    },
+    {
+      "company": "Soweto Youth Reading Club",
+      "title": "Volunteer",
+      "start_date": "2020",
+      "end_date": "2022",
+      "summary": "Read with primary school children on Saturdays"
+    }
+  ],
+  "preferred_locations": null,
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

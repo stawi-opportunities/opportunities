@@ -28,6 +28,7 @@ type HostLimiter struct {
 	hosts     map[string]*hostEntry
 	lastSweep time.Time
 	now       func() time.Time
+	onGrant   func(host string, at time.Time)
 }
 
 type hostEntry struct {
@@ -39,6 +40,16 @@ type hostEntry struct {
 // only applies the per-request minimum intervals callers pass to Wait.
 func NewHostLimiter(interval time.Duration) *HostLimiter {
 	return &HostLimiter{interval: max(interval, 0), hosts: map[string]*hostEntry{}, now: time.Now}
+}
+
+// OnGrant registers f to be told, for every request Wait lets through, the
+// host and the time its slot was scheduled for. Scheduled times are what the
+// limiter guarantees (spaced by the interval); when a goroutine actually wakes
+// up after its slot is the scheduler's business. Set it before use.
+func (l *HostLimiter) OnGrant(f func(host string, at time.Time)) {
+	l.mu.Lock()
+	l.onGrant = f
+	l.mu.Unlock()
 }
 
 // Interval is the limiter's base spacing.
@@ -77,11 +88,38 @@ func (l *HostLimiter) Wait(ctx context.Context, rawURL string, minInterval time.
 		e.lim.SetLimit(limit)
 	}
 	e.lastUsed = now
-	lim := e.lim
-	l.mu.Unlock()
-
-	if err := lim.Wait(ctx); err != nil {
+	// rate.Limiter.Wait, spelled out so the slot's scheduled time is known,
+	// and reserved under l.mu: Wait reads the clock before taking the
+	// limiter's own lock, so two concurrent callers can reserve with
+	// out-of-order times and land slots a few µs closer than the interval.
+	if err := ctx.Err(); err != nil {
+		l.mu.Unlock()
 		return fmt.Errorf("httpx: wait for host %s: %w", host, err)
+	}
+	start := time.Now()
+	r := e.lim.ReserveN(start, 1)
+	onGrant := l.onGrant
+	l.mu.Unlock()
+	if !r.OK() {
+		return fmt.Errorf("httpx: wait for host %s: limiter refused the request", host)
+	}
+	delay := r.DelayFrom(start)
+	if dl, ok := ctx.Deadline(); ok && start.Add(delay).After(dl) {
+		r.CancelAt(start)
+		return fmt.Errorf("httpx: wait for host %s: %w", host, context.DeadlineExceeded)
+	}
+	if delay > 0 {
+		t := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			r.Cancel()
+			return fmt.Errorf("httpx: wait for host %s: %w", host, ctx.Err())
+		case <-t.C:
+		}
+	}
+	if onGrant != nil {
+		onGrant(host, start.Add(delay))
 	}
 	return nil
 }

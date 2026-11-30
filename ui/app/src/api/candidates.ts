@@ -296,6 +296,8 @@ export interface OnboardingChatFields {
   preferred_languages?: string[];
   /** Kinds of jobs to notify about (Full-time, Contract, …). */
   job_types?: string[];
+  /** Where the seeker wants to work: remote, hybrid, onsite. */
+  work_modes?: string[];
   country?: string;
   /** LinkedIn URL or handle — optional only; does not unlock readiness. */
   linkedin?: string;
@@ -352,6 +354,12 @@ export type SendMeChatInput = {
   context?: 'placement' | 'opportunity';
   /** When context=opportunity, the listing currently in view. */
   opportunity?: OpportunityChatContext;
+  /**
+   * Preference fields the seeker confirmed with an explicit action this turn.
+   * In opportunity side-chat other preference changes are kept only when the
+   * seeker's own message states them.
+   */
+  confirm_fields?: string[];
 };
 
 /**

@@ -1,0 +1,36 @@
+Tunde Olamide Fashola
+Senior Product Manager
+tunde.f@example.com | +234 817 000 6620 | Lekki, Lagos, Nigeria | linkedin.com/in/tunde-f-example
+
+Summary
+Product manager with 9 years in tech, 6 of them in product, building consumer and merchant fintech products used by millions across Nigeria, Ghana and Kenya. I lead discovery, set strategy and roadmaps, and work closely with engineering, design, data and compliance. Previously a software engineer, so I go deep on technical trade-offs and API products. Looking for Senior PM, Group PM or Head of Product roles. Open to remote, hybrid (Lagos) or relocation to Nairobi or Accra for the right opportunity.
+
+Experience
+
+Senior Product Manager, Merchant Payments — Kobopay (Series B fintech), Lagos | 2022 – present
+- Own the merchant acquiring product line: POS, payment links, settlement and merchant app
+- Grew monthly processed volume from $40m to $210m in 24 months
+- Led launch in Ghana and Kenya with local card schemes and mobile money integrations
+- Manage 3 squads (22 engineers, 3 designers, 2 analysts); hired and mentor 2 PMs
+- Introduced dual-track discovery, OKRs and experiment reviews
+
+Product Manager, Consumer Wallet — Naira Wallet Ltd, Lagos | 2019 – 2022
+- Built savings and bill payments features; savings product grew to 800k active users
+- Ran over 60 A/B tests on onboarding and KYC flows; improved activation 18 points
+- Partnered with compliance on BVN/NIN-based tiered KYC
+
+Associate Product Manager — Naira Wallet Ltd | 2018 – 2019
+
+Software Engineer (Backend, Java) — Interswitch-style payments processor, Lagos | 2016 – 2018
+
+Education
+B.Sc. Computer Science, Second Class Upper — University of Ibadan, 2015
+Product Strategy certificate — Reforge, 2023
+
+Skills
+Product strategy and roadmapping • Discovery and user research • Fintech and payments • API products • Metrics and experimentation (Amplitude, Mixpanel, SQL) • Stakeholder management • Agile/Scrum • Jira, Figma, Notion
+
+Languages
+English (fluent), Yoruba (native)
+
+Referees on request.

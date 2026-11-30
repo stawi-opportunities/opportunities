@@ -36,3 +36,10 @@ test('real hashed assets are immutable; HTML and misses never are', async ({ req
   }
   expect(bad).toEqual([]);
 });
+
+test('server-rendered pages preload the stylesheet in a Link header (Early Hints)', async ({ request }) => {
+  for (const path of ['/jobs/', '/jobs/enterprise-project-manager-at-canonical-2deb8f55/']) {
+    const res = await request.get(path);
+    expect(res.headers()['link'], path).toMatch(/^<\/css\/main\.css\?v=[0-9a-f]+>; rel=preload; as=style/);
+  }
+});

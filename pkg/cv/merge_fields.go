@@ -156,7 +156,7 @@ func MergeExtractedIntoProfileWithText(
 	fillStr(&out.Seniority, extracted.Seniority, "seniority")
 	// Education: AI-structured education_history only (no local free-text parse).
 	mergeEducationFromAI(out, extracted, &filled)
-	fillStr(&out.RemotePref, extracted.RemotePreference, "remote_preference")
+	fillStr(&out.RemotePref, remotePreference(extracted.RemotePreference, rawCV), "remote_preference")
 	fillStr(&out.Currency, extracted.Currency, "currency")
 
 	// Location from CV → preferred_locations when empty.
@@ -442,4 +442,25 @@ func mapSeniorityToLevel(s string) string {
 	default:
 		return s
 	}
+}
+
+// remotePreference maps the sectioning's remote preference onto the profile
+// values (remote | hybrid | onsite | flexible). The model answers "remote"
+// for anyone open to remote work; the profile's "remote" means remote only,
+// so it is kept only when the CV says so ("remote only", "only open to
+// remote work"), and is "flexible" otherwise. A CV that states remote only
+// gets "remote" even when the model left the preference empty.
+func remotePreference(extracted, rawCV string) string {
+	pref := strings.ToLower(strings.TrimSpace(extracted))
+	if rawCV == "" {
+		return extracted
+	}
+	statesOnly := candidatestore.RemoteOnlyStated(rawCV)
+	switch {
+	case statesOnly && (pref == "" || pref == "remote"):
+		return "remote"
+	case pref == "remote":
+		return "flexible"
+	}
+	return extracted
 }

@@ -33,3 +33,16 @@ test('signed out: no WhatsApp invite on public pages', async ({ page }) => {
     await expect(page.locator(`a[href="${brand.whatsappGroupUrl}"]`)).toHaveCount(0);
   }
 });
+
+test('320 px: both card buttons fit inside the card', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await signIn(page, candidateState(), '/dashboard/');
+  const card = page.getByTestId('whatsapp-card');
+  const box = (await card.boundingBox())!;
+  for (const b of [card.getByRole('link', { name: 'Join on WhatsApp' }), card.getByRole('button', { name: 'Not now' })]) {
+    const r = (await b.boundingBox())!;
+    expect(r.x).toBeGreaterThanOrEqual(box.x);
+    expect(r.x + r.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});

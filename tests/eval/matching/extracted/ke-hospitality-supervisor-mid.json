@@ -1,0 +1,100 @@
+{
+  "name": "SAMUEL KAMAU NDUNG'U",
+  "email": "samuel.n@example.com",
+  "emails": [
+    "samuel.n@example.com",
+    "a.rossi@example.com"
+  ],
+  "phone": "+254 727 000 843",
+  "phones": [
+    "+254 727 000 843",
+    "+254 700 000 451"
+  ],
+  "location": "Diani, Kwale County, Kenya",
+  "current_title": "Front Office Supervisor",
+  "bio": "Hospitality professional with 7 years in 4- and 5-star beach resorts and safari lodges on the Kenyan coast and in the Maasai Mara. Currently Front Office Supervisor in a 180-room resort. Strong guest relations, team scheduling, Opera PMS and upselling skills. Happy to relocate within Kenya or to Tanzania (Zanzibar) for the right resort role. Looking for a Front Office Manager, Guest Relations Manager or Duty Manager position.",
+  "seniority": "lead",
+  "years_experience": 7,
+  "primary_industry": "Hospitality",
+  "strong_skills": [
+    "Guest relations",
+    "Complaint handling",
+    "VIP arrivals",
+    "Service recovery",
+    "Team supervision",
+    "Rostering",
+    "Opera PMS",
+    "Revenue upselling",
+    "Team training"
+  ],
+  "working_skills": [
+    "Reservations",
+    "Night audit",
+    "Cash handling",
+    "Cashiering",
+    "Group bookings",
+    "Coordinating game drives and transfers",
+    "Liaising with tour operators",
+    "Check-in/out"
+  ],
+  "tools_frameworks": [
+    "Opera PMS",
+    "Micros POS"
+  ],
+  "certifications": [
+    "Certificate in Food Safety (HACCP Level 2)"
+  ],
+  "preferred_roles": [
+    "Front Office Manager",
+    "Guest Relations Manager",
+    "Duty Manager"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Kiswahili (fluent)",
+    "German (basic)",
+    "Kikuyu"
+  ],
+  "education": "Diploma in Hotel Management — Kenya Utalii College (2017)",
+  "education_history": [
+    {
+      "school": "Kenya Utalii College",
+      "degree": "Diploma",
+      "field": "Hotel Management",
+      "start_date": "",
+      "end_date": "2017",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Coral Sands Beach Resort (5*)",
+      "title": "Front Office Supervisor",
+      "start_date": "2022",
+      "end_date": "present",
+      "summary": "Supervise 12 receptionists, concierge and guest relations staff across 3 shifts\nHandle VIP arrivals, complaints and service recovery; TripAdvisor score maintained at 4.7\nPrepare rosters, train new staff on Opera PMS and the resort's SOPs\nDrove room upgrade upselling programme: about KES 4.5m extra revenue in 2024\nActing Duty Manager on weekends and during manager leave\nEmployee of the Quarter, Coral Sands Beach Resort (Q3 2023)\nLed front office during resort's re-opening after 2023 renovation, 40% occupancy to 85% in four months"
+    },
+    {
+      "company": "Mara Plains Safari Lodge",
+      "title": "Guest Relations Officer",
+      "start_date": "2019",
+      "end_date": "2022",
+      "summary": "Welcomed guests, coordinated game drives, transfers and special occasions\nLiaised with tour operators and handled group bookings"
+    },
+    {
+      "company": "Bahari Hotel",
+      "title": "Receptionist",
+      "start_date": "2017",
+      "end_date": "2019",
+      "summary": "Check-in/out, reservations, night audit, cashiering"
+    }
+  ],
+  "preferred_locations": [
+    "Kenya",
+    "Tanzania (Zanzibar)"
+  ],
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

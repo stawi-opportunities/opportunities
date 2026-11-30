@@ -110,3 +110,23 @@ func TestMergeKeepsFullWorkHistorySummary(t *testing.T) {
 		t.Fatalf("summary truncated: len=%d want=%d", len(desc), len(long))
 	}
 }
+
+func TestMergeExtracted_RemotePreferenceNeedsCVEvidence(t *testing.T) {
+	cases := []struct {
+		name, extracted, cv, want string
+	}{
+		{"open to remote becomes flexible", "remote", "Remote is great, Kumasi or Accra hybrid fine.", "flexible"},
+		{"stated remote only stays remote", "remote", "Senior DevOps Engineer — REMOTE ONLY", "remote"},
+		{"stated remote only fills an empty preference", "", "Seeking remote-only roles in customer support.", "remote"},
+		{"hybrid kept", "hybrid", "Hybrid in Lagos please.", "hybrid"},
+		{"no CV text keeps the model's answer", "remote", "", "remote"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			merged, _ := MergeExtractedIntoProfileWithText(nil, &extraction.CVFields{RemotePreference: tc.extracted}, ParsedContact{}, tc.cv)
+			if merged.RemotePref != tc.want {
+				t.Fatalf("remote preference = %q, want %q", merged.RemotePref, tc.want)
+			}
+		})
+	}
+}

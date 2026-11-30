@@ -179,7 +179,7 @@ func TestConnectorIterator_Completeness(t *testing.T) {
 		complete   bool
 		reason     string
 	}{
-		{name: "single response: complete", pagination: recipe.Pagination{Mode: "none"}, complete: true},
+		{name: "single response: a window, not the board", pagination: recipe.Pagination{Mode: "none"}, reason: recipe.TruncatedUnpaginated},
 		{name: "page_param ends on an empty page: ambiguous", pagination: recipe.Pagination{Mode: "page_param", Param: "page"}, reason: recipe.TruncatedAmbiguousEnd},
 		{name: "capped", pagination: recipe.Pagination{Mode: "page_param", Param: "page", MaxPages: 1}, reason: recipe.TruncatedMaxPages},
 	}

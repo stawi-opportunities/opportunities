@@ -6,10 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/workerpool"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
@@ -18,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // CandidateStore is the read-only interface the match handler needs.
@@ -89,6 +90,11 @@ type MatchDeps struct {
 	// Alerts delivers the match alert (delayed for unpaid candidates). Nil:
 	// no alert.
 	Alerts *alerts.Dispatcher
+	// ServiceCtx is the service's lifetime context (cancelled on shutdown).
+	// The matches-ready side effects run on it in Frame's worker pool, so
+	// a client that disconnects once its matches are computed does not
+	// drop them. Nil runs them inline on the request context.
+	ServiceCtx context.Context
 }
 
 // matchResponse is the JSON body returned from the handler.
@@ -213,36 +219,69 @@ func MatchHandler(deps MatchDeps) http.HandlerFunc {
 			locked := view.LockedCount
 			resp.LockedCount = &locked
 		}
+		// Side effects are owned by the service, not the request: the
+		// domain event goes to the durable events queue and the alert to
+		// the outbox or the notification client (timeouts on the clients).
+		dispatchMatchesReady(ctx, deps, res.CandidateID, res.MatchBatchID, eventRows, res.Matches)
+
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
+	}
+}
 
-		wants := deps.WantsAlerts != nil && deps.WantsAlerts(ctx, res.CandidateID)
-		alert := alerts.Alert{CandidateID: res.CandidateID, BatchID: res.MatchBatchID}
-		for _, h := range res.Matches {
-			alert.Matches = append(alert.Matches, alerts.Match{
-				CanonicalID: h.CanonicalID, Title: h.Title, Company: h.Company,
-				ApplyURL: h.ApplyURL, Slug: h.Slug, Score: h.Score,
-			})
+// dispatchMatchesReady runs publishMatchesReady in Frame's worker pool on
+// the service context, so neither a client disconnect nor the response
+// waits on it. When the pool refuses the job (full or stopping) the side
+// effects are dropped, logged and counted rather than run on the request:
+// the event is a notification, and the next match run re-sends it.
+func dispatchMatchesReady(ctx context.Context, deps MatchDeps, candidateID, batchID string,
+	eventRows []eventsv1.MatchRow, hits []SearchHit,
+) {
+	if deps.Svc == nil || deps.ServiceCtx == nil {
+		publishMatchesReady(ctx, deps, candidateID, batchID, eventRows, hits)
+		return
+	}
+	job := workerpool.NewJob(func(jobCtx context.Context, _ workerpool.JobResultPipe[struct{}]) error {
+		publishMatchesReady(jobCtx, deps, candidateID, batchID, eventRows, hits)
+		return nil
+	})
+	if err := frame.SubmitJob(deps.ServiceCtx, deps.Svc, job); err != nil {
+		telemetry.RecordMatchSideEffectsDropped()
+		util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).
+			Warn("match: worker pool refused matches-ready side effects; dropped")
+	}
+}
+
+// publishMatchesReady emits MatchesReadyV1 and, when the candidate wants
+// alerts, dispatches one. Best-effort: failures are logged.
+func publishMatchesReady(ctx context.Context, deps MatchDeps, candidateID, batchID string,
+	eventRows []eventsv1.MatchRow, hits []SearchHit,
+) {
+	if ctx.Err() != nil {
+		return
+	}
+	log := util.Log(ctx).WithField("candidate_id", candidateID)
+	if deps.Svc != nil {
+		env := eventsv1.NewEnvelope(eventsv1.TopicCandidateMatchesReady, eventsv1.MatchesReadyV1{
+			CandidateID: candidateID, MatchBatchID: batchID, Matches: eventRows,
+		})
+		if err := deps.Svc.EventsManager().Emit(ctx, eventsv1.TopicCandidateMatchesReady, env); err != nil {
+			log.WithError(err).Debug("match: domain event emit failed")
 		}
-		alerter := deps.Alerts
-		go func() {
-			emitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if deps.Svc != nil {
-				env := eventsv1.NewEnvelope(eventsv1.TopicCandidateMatchesReady, eventsv1.MatchesReadyV1{
-					CandidateID: res.CandidateID, MatchBatchID: res.MatchBatchID, Matches: eventRows,
-				})
-				if err := deps.Svc.EventsManager().Emit(emitCtx, eventsv1.TopicCandidateMatchesReady, env); err != nil {
-					util.Log(emitCtx).WithError(err).Debug("match: domain event emit failed")
-				}
-			}
-			// User notify only when match_alerts; always via NotificationService.Send.
-			if wants && alerter != nil {
-				if err := alerter.Send(emitCtx, alert); err != nil {
-					util.Log(emitCtx).WithError(err).Warn("match: match alert failed")
-				}
-			}
-		}()
+	}
+	// User notify only when match_alerts; always via NotificationService.Send.
+	if deps.Alerts == nil || deps.WantsAlerts == nil || !deps.WantsAlerts(ctx, candidateID) {
+		return
+	}
+	alert := alerts.Alert{CandidateID: candidateID, BatchID: batchID}
+	for _, h := range hits {
+		alert.Matches = append(alert.Matches, alerts.Match{
+			CanonicalID: h.CanonicalID, Title: h.Title, Company: h.Company,
+			ApplyURL: h.ApplyURL, Slug: h.Slug, Score: h.Score,
+		})
+	}
+	if err := deps.Alerts.Send(ctx, alert); err != nil {
+		log.WithError(err).Warn("match: match alert failed")
 	}
 }
 

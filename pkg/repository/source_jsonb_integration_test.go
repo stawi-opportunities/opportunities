@@ -19,23 +19,28 @@ import (
 // struct or []string handed to Updates cannot be encoded for a jsonb or
 // text[] column unless it is serialised first.
 
-func TestSourceUpsert_ExistingRowUpdatesJSONBMetadata(t *testing.T) {
+func TestSourceInsertIfAbsent_InsertsJSONBMetadataAndKeepsExistingRow(t *testing.T) {
 	g, _, ctx := setupCandidateDB(t)
 	repo := repository.NewSourceRepository(func(context.Context, bool) *gorm.DB { return g })
 	src := &domain.Source{Type: domain.SourceGenericHTML, BaseURL: "https://upsert.example.com",
 		Status: domain.SourceActive, Kinds: pq.StringArray{"job"},
 		RequiredAttributesByKind: map[string][]string{"job": {"title"}}}
-	require.NoError(t, repo.Upsert(ctx, src), "insert")
+	inserted, err := repo.InsertIfAbsent(ctx, src)
+	require.NoError(t, err, "insert")
+	require.True(t, inserted)
 
-	require.NoError(t, repo.Upsert(ctx, &domain.Source{Type: domain.SourceGenericHTML,
+	inserted, err = repo.InsertIfAbsent(ctx, &domain.Source{Type: domain.SourceGenericHTML,
 		BaseURL: "https://upsert.example.com", Status: domain.SourceActive,
 		Kinds:                    pq.StringArray{"job", "scholarship"},
-		RequiredAttributesByKind: map[string][]string{"job": {"title", "company"}}}), "update existing row")
+		RequiredAttributesByKind: map[string][]string{"job": {"title", "company"}}})
+	require.NoError(t, err, "existing row")
+	require.False(t, inserted)
 
 	got, err := repo.GetByTypeAndURL(ctx, domain.SourceGenericHTML, "https://upsert.example.com")
 	require.NoError(t, err)
-	require.Equal(t, []string{"job", "scholarship"}, []string(got.Kinds))
-	require.Equal(t, map[string][]string{"job": {"title", "company"}}, got.RequiredAttributesByKind)
+	require.Equal(t, src.ID, got.ID)
+	require.Equal(t, []string{"job"}, []string(got.Kinds))
+	require.Equal(t, map[string][]string{"job": {"title"}}, got.RequiredAttributesByKind)
 }
 
 func TestSourceSaveVerificationReport_PersistsReport(t *testing.T) {

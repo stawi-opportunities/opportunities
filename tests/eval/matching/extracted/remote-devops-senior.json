@@ -1,0 +1,142 @@
+{
+  "name": "DAVID MWENDA KIMANI",
+  "email": "david.k@example.com",
+  "emails": [
+    "david.k@example.com"
+  ],
+  "phone": "+254 720 000 199",
+  "phones": [
+    "+254 720 000 199"
+  ],
+  "location": "Nanyuki, Kenya",
+  "current_title": "Senior Platform Engineer",
+  "bio": "Platform engineer with 10 years in infrastructure and operations, 7 of them fully remote for companies in Europe and the US. I build and run Kubernetes platforms, CI/CD pipelines and observability stacks, and I care about reliability, cost and developer experience. I am only looking for fully remote roles (contract or permanent); I am not able to relocate or work on-site. Happy to overlap with EU hours and part of US East.",
+  "seniority": "senior",
+  "years_experience": 10,
+  "primary_industry": "Technology",
+  "strong_skills": [
+    "Kubernetes",
+    "Terraform",
+    "GitOps (Argo CD)",
+    "AWS",
+    "Observability (Prometheus, Grafana, Loki, Tempo, OpenTelemetry)",
+    "CI/CD",
+    "Incident management / on-call",
+    "Platform engineering",
+    "DevOps"
+  ],
+  "working_skills": [
+    "Ansible",
+    "Helm",
+    "Flux",
+    "Docker",
+    "Linux administration",
+    "GCP/GKE",
+    "PostgreSQL operations",
+    "Go",
+    "Bash scripting",
+    "Python",
+    "Vault",
+    "Redis",
+    "NATS",
+    "GitHub Actions",
+    "GitLab CI",
+    "Nagios → Prometheus migration",
+    "Mentoring"
+  ],
+  "tools_frameworks": [
+    "Kubernetes",
+    "Helm",
+    "Argo CD",
+    "Flux",
+    "Terraform",
+    "Terragrunt",
+    "Ansible",
+    "AWS",
+    "GCP",
+    "GKE",
+    "EKS",
+    "k3s",
+    "Docker",
+    "Linux",
+    "GitHub Actions",
+    "GitLab CI",
+    "Prometheus",
+    "Grafana",
+    "Loki",
+    "Tempo",
+    "OpenTelemetry",
+    "Vault",
+    "PostgreSQL",
+    "Redis",
+    "NATS",
+    "Go",
+    "Bash",
+    "Python",
+    "Karpenter",
+    "Nagios",
+    "GitOps",
+    "Spot nodes"
+  ],
+  "certifications": [
+    "Certified Kubernetes Administrator (CKA)",
+    "Certified Kubernetes Security Specialist (CKS)",
+    "AWS Certified Solutions Architect – Professional",
+    "HashiCorp Certified: Terraform Associate"
+  ],
+  "preferred_roles": [
+    "fully remote roles (contract or permanent)",
+    "Senior DevOps / Platform Engineer"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Kiswahili (fluent)",
+    "Kikuyu (native)"
+  ],
+  "education": "BSc in Computer Science — Dedan Kimathi University of Technology (2015)",
+  "education_history": [
+    {
+      "school": "Dedan Kimathi University of Technology",
+      "degree": "BSc",
+      "field": "Computer Science",
+      "start_date": "",
+      "end_date": "2015",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Nordlicht Health GmbH",
+      "title": "Senior Platform Engineer",
+      "start_date": "2022",
+      "end_date": "present",
+      "summary": "Run 6 production Kubernetes clusters (EKS + self-managed k3s at edge) for a healthtech platform\nTerraform + Terragrunt for all AWS infrastructure (~1,200 resources); GitOps with Argo CD\nBuilt the internal developer platform: golden-path templates, preview environments per PR\nObservability: Prometheus, Grafana, Loki, Tempo, OpenTelemetry; defined SLOs with product teams\nCut AWS spend 31% via rightsizing, spot nodes and Karpenter\nOn-call lead, incident commander; wrote the postmortem process\nMentor 3 engineers; interview for the platform team"
+    },
+    {
+      "company": "Brightwave Analytics",
+      "title": "DevOps Engineer",
+      "start_date": "2019",
+      "end_date": "2022",
+      "summary": "Migrated monolith deployments from VMs to Kubernetes (GKE) with Helm\nGitLab CI pipelines, container scanning, secrets in Vault\nPostgreSQL operations: replication, backups, PITR, upgrades"
+    },
+    {
+      "company": "Safiri Telecom Solutions",
+      "title": "Systems Administrator → DevOps Engineer",
+      "start_date": "2016",
+      "end_date": "2019",
+      "summary": "Linux server administration, Ansible automation, Nagios → Prometheus migration"
+    },
+    {
+      "company": "Mount Kenya University",
+      "title": "IT Support / Junior Sysadmin",
+      "start_date": "2015",
+      "end_date": "2016",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": null,
+  "remote_preference": "remote",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

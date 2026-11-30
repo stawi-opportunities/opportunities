@@ -148,6 +148,8 @@ func main() {
 			MaxOutputTokens:     cfg.InferenceMaxOutputTokens,
 			ContextWindowTokens: cfg.InferenceContextTokens,
 			ChatMaxConcurrency:  cfg.InferenceMaxConcurrency,
+			ChatPriority:        cfg.InferencePriority,
+			ChatPriorityEnabled: cfg.InferencePriorityEnabled,
 			// API-key auth and the extractor's own retries: no service
 			// bearer, no Frame retry underneath (outbound.Options).
 			HTTPClient: svc.HTTPClientManager().Client(ctx,

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
 
@@ -97,6 +98,12 @@ func (g *Generator) GenerateFrom(ctx context.Context, src domain.Source, listing
 	var lastErr error
 	for attempt := 0; attempt < g.maxAttempts; attempt++ {
 		raw, err := g.llm.Complete(ctx, prompt)
+		if extraction.IsUnavailable(err) {
+			// The endpoint is down, overloaded or refusing us, or ctx ended:
+			// nothing about this source, and another attempt now would only
+			// fail the same way.
+			return nil, samples, fmt.Errorf("recipe generation: %w", err)
+		}
 		if err != nil {
 			lastErr = err
 			continue

@@ -123,7 +123,7 @@ export function WhatsAppCard() {
         </h2>
         <p className="mt-1 text-sm text-main">Get new-job updates and quick help.</p>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <WhatsAppButton placement="dashboard_card" />
         <button
           type="button"

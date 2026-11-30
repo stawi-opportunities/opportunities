@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,10 +54,10 @@ func TestMeCVGetHandler_ReturnsPresentRefAndQuals(t *testing.T) {
 		Ready:              true,
 		QualificationsText: "## Qualifications\nGo, Postgres, Kubernetes",
 	}}
-	h := httpmw.NewCandidateAuth(nil)(v1.MeCVGetHandler(v1.UploadDeps{
+	h := httpmw.NewCandidateAuth(nil)(v1.MeCVGetHandler(v1.UploadDeps{CV: &cvupload.Service{
 		Profiles:  profiles,
 		Placement: &placement.Service{Store: store},
-	}))
+	}}))
 	req := httptest.NewRequest(http.MethodGet, "/me/cv", nil)
 	req.Header.Set("X-Candidate-ID", "cand_cvget")
 	rec := httptest.NewRecorder()

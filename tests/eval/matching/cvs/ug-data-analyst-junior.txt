@@ -1,0 +1,44 @@
+DANIEL OKELLO OPIO
+Junior Data Analyst
+
+daniel.o@example.com | +256 788 000 271 | Kampala, Uganda | github.com/dokello-example
+
+SUMMARY
+Data analyst with 1.5 years of experience cleaning, analysing and visualising data for a microfinance institution. Strong SQL and Excel, building dashboards in Power BI, and learning Python (pandas). Statistics graduate. Looking for a junior/associate data analyst or BI analyst role in Kampala, hybrid or remote.
+
+EXPERIENCE
+
+Data Analyst (Junior) — Pearl Microfinance Ltd, Kampala (Jun 2024 – present)
+- Build and maintain Power BI dashboards for loan portfolio, PAR (portfolio at risk) and branch performance
+- Write SQL queries against the core banking database (MS SQL Server) for monthly management reports
+- Automated a weekly collections report in Excel/Power Query that took 6 hours manually
+- Support the credit team with ad-hoc analysis (repayment trends by product and branch)
+- Data quality checks on loan officer field data
+
+Data Entry & Analysis Intern — Uganda Bureau of Statistics (UBOS), Kampala (Jan 2024 – May 2024)
+- Cleaned survey data from the National Household Survey sample
+- Produced tables in Stata and Excel for the analysis team
+
+Research Assistant (part-time) — Makerere University School of Public Health (2023)
+- Data collection with ODK and data cleaning for a malaria study
+
+EDUCATION
+Bachelor of Statistics — Makerere University, 2023 (Second Class Upper)
+
+CERTIFICATIONS
+- Google Data Analytics Professional Certificate (Coursera), 2024
+- Microsoft PL-300 Power BI Data Analyst — studying
+
+SKILLS
+SQL (SQL Server, PostgreSQL) • Excel (Power Query, pivot tables) • Power BI (DAX basics) • Python (pandas, matplotlib — beginner/intermediate) • Stata • ODK / KoboToolbox • Data cleaning • Reporting
+
+PROJECTS
+- Kampala boda-boda fares analysis (Python, public dataset) on GitHub
+- Uganda school enrolment dashboard (Power BI, UBOS open data)
+
+LANGUAGES
+English (fluent), Luo/Acholi (native), Luganda (conversational), Kiswahili (basic)
+
+REFERENCES
+Ms. R. Namutebi, Head of Business Intelligence, Pearl Microfinance — r.namutebi@example.com
+Mr. P. Tumusiime, Statistician, UBOS — +256 772 000 905

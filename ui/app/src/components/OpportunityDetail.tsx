@@ -54,6 +54,7 @@ import ScholarshipBody from '@/components/bodies/ScholarshipBody';
 import TenderBody from '@/components/bodies/TenderBody';
 import DealBody from '@/components/bodies/DealBody';
 import FundingBody from '@/components/bodies/FundingBody';
+import { decodeEntities } from '@/utils/entities';
 
 /**
  * The listing the Pages Function rendered into this page (functions/_lib/
@@ -207,7 +208,9 @@ export default function OpportunityDetail() {
           <header className="mt-6">
             <div className="flex items-center gap-3 text-lg font-semibold text-main">
               <IssuingEntityAvatar snap={snap} />
-              <span className="min-w-0 break-words">{snap.issuing_entity}</span>
+              <span className="min-w-0 break-words">
+                {decodeEntities(snap.issuing_entity ?? '')}
+              </span>
             </div>
             <h1 className="mt-4 break-words text-4xl [overflow-wrap:anywhere] sm:text-5xl">
               {displayTitle(snap.title)}

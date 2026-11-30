@@ -85,3 +85,19 @@ func TestEnrich_UnknownCity(t *testing.T) {
 		t.Errorf("unknown city should not produce coords, got %+v", opp.AnchorLocation)
 	}
 }
+
+func TestLookupUnique(t *testing.T) {
+	g := New()
+	if _, ok := g.LookupUnique("Nairobi"); !ok {
+		t.Error("Nairobi is held by one country: want a hit")
+	}
+	if _, ok := g.LookupUnique("Nowhereville"); ok {
+		t.Error("unknown city: want no hit")
+	}
+	// A name two countries share is not unique, whichever came first.
+	g.byCity["springfield"] = domain.Location{City: "Springfield", Country: "US"}
+	g.countriesOf["springfield"] = map[string]struct{}{"US": {}, "GB": {}}
+	if _, ok := g.LookupUnique("Springfield"); ok {
+		t.Error("Springfield is in two countries: want no hit")
+	}
+}

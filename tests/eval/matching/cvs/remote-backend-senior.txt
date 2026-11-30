@@ -1,0 +1,44 @@
+Ifeoma Grace Eze
+Senior Backend Engineer (Go / Python) — seeking fully remote roles only
+
+ifeoma.e@example.com • +234 813 000 4428 • Enugu, Nigeria (WAT, UTC+1) • github.com/ifeoma-example
+
+Summary
+Backend engineer with 8 years of experience designing distributed services, APIs and data pipelines, the last 5 years working remotely for distributed teams. Main languages Go and Python. I have built payment ledgers, event-driven systems on Kafka/NATS and multi-tenant SaaS backends on PostgreSQL. I am looking exclusively for remote positions (no relocation, no on-site) as a Senior or Staff Backend Engineer.
+
+Experience
+
+Senior Backend Engineer — Lumen Ledger Inc. (US fintech, remote) — 2022 to present
+- Designed and built a double-entry ledger service in Go processing 4m transactions/day
+- gRPC / Connect APIs, PostgreSQL with partitioning, idempotency and outbox pattern
+- Event streaming with Kafka; consumers in Go with exactly-once-ish semantics
+- Reduced p99 latency of the balance API from 480ms to 60ms
+- Led design reviews, wrote RFCs and mentored 4 mid-level engineers
+- On-call rotation; observability with OpenTelemetry, Prometheus, Grafana
+
+Backend Engineer — Tessera Cloud (Netherlands, remote) — 2020 to 2022
+- Python (FastAPI, Celery) services for a multi-tenant document processing SaaS
+- Migrated hot paths to Go; introduced PostgreSQL row-level security for tenant isolation
+- Built ETL pipelines into BigQuery for customer analytics
+
+Software Engineer — Paystar Nigeria, Lagos — 2017 to 2020
+- Django and Go services for merchant payments and settlement
+- Integrated with NIBSS, card switches and bank APIs
+
+Education
+B.Eng Electronic Engineering — University of Nigeria, Nsukka, 2016
+
+Skills
+Go, Python, SQL; gRPC, Connect RPC, REST; PostgreSQL, Redis, Kafka, NATS; Docker, Kubernetes; AWS and GCP; GORM, sqlc, SQLAlchemy; testing with testcontainers; system design; distributed systems; payments
+
+Open source
+- Maintainer of a small Go library for idempotency keys (1.2k stars)
+- Talks: GopherCon Africa 2024 — "Building ledgers you can trust"
+
+Remote setup
+Dedicated home office, inverter + solar backup, two ISPs. Comfortable with async work and 4-hour overlap with US East or full overlap with Europe.
+
+Languages
+English (fluent), Igbo (native)
+
+References available on request.

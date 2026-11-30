@@ -1,0 +1,101 @@
+{
+  "name": "AISHA BELLO MOHAMMED",
+  "email": "aisha.b@example.com",
+  "emails": [
+    "aisha.b@example.com",
+    "i.sani@example.com"
+  ],
+  "phone": "0806 000 7781",
+  "phones": [
+    "0806 000 7781",
+    "0803 000 2290"
+  ],
+  "location": "Kano, Nigeria",
+  "current_title": "Field Sales Representative",
+  "bio": "Energetic sales profesional with 4 years experiance selling telecom products, mobile devices and solar home systems to retailers and end customers across Kano, Kaduna and Katsina. I am target driven, I enjoy field work and I have built strong relationship's with dealers. Looking for field sales or key account role in FMCG, telecom, energy or fintech in Northern Nigeria.",
+  "seniority": "mid",
+  "years_experience": 4,
+  "primary_industry": "Retail sales (telecom, FMCG, solar/energy)",
+  "strong_skills": [
+    "Field sales",
+    "Dealer/retailer management",
+    "Prospecting and cold calling",
+    "Negotiation",
+    "Collections",
+    "Customer service"
+  ],
+  "working_skills": [
+    "Microsoft Excel (basic)",
+    "Customer KYC",
+    "Collections follow up",
+    "After sales",
+    "In-store promotions",
+    "Merchandising",
+    "Stock monitoring",
+    "Motorcycle and car driving licence"
+  ],
+  "tools_frameworks": [
+    "Microsoft Excel",
+    "Salesforce mobile",
+    "Kobo"
+  ],
+  "certifications": null,
+  "preferred_roles": [
+    "Field sales",
+    "Key account"
+  ],
+  "languages": [
+    "Hausa (native)",
+    "English (fluent)",
+    "Arabic (reading only)"
+  ],
+  "education": "HND in Marketing — Kano State Polytechnic (2019)\nOND in Business Administration — Kano State Polytechnic (2016)",
+  "education_history": [
+    {
+      "school": "Kano State Polytechnic",
+      "degree": "HND",
+      "field": "Marketing",
+      "start_date": "",
+      "end_date": "2019",
+      "notes": ""
+    },
+    {
+      "school": "Kano State Polytechnic",
+      "degree": "OND",
+      "field": "Business Administration",
+      "start_date": "",
+      "end_date": "2016",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "SunPower Home Solutions Nigeria",
+      "title": "Field Sales Representative",
+      "start_date": "2023-03",
+      "end_date": "present",
+      "summary": "* Sell solar home systems on pay-as-you-go to households and small shops\n* Recruited and manage 18 sales agents in Kano metropolis\n* Achieved average 118% of monthly target in 2024, top 3 rep nationally\n* Do customer KYC, collections follow up and after sales complains\n* Organise market storms and community roadshows"
+    },
+    {
+      "company": "Arewa Mobile Distributors",
+      "title": "Sales Representative",
+      "start_date": "2021-01",
+      "end_date": "2023-02",
+      "summary": "* Covered 220 retail outlets selling SIM cards, airtime, data bundles and phones\n* Grew outlet base from 140 to 220 in 18 months\n* Weekly sales reports to Area Manager, stock monitoring, merchandising"
+    },
+    {
+      "company": "various FMCG brands",
+      "title": "Sales Promoter (Contract)",
+      "start_date": "2019",
+      "end_date": "2020",
+      "summary": "* In-store promotions for beverage and detergent brands in Kano supermarkets"
+    }
+  ],
+  "preferred_locations": [
+    "Northern Nigeria"
+  ],
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

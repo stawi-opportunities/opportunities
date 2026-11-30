@@ -1,12 +1,16 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -22,10 +26,14 @@ func MeCVGetHandler(deps UploadDeps) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		candidateID := httpmw.CandidateFromContext(ctx)
+		cvs := deps.CV
+		if cvs == nil {
+			cvs = &cvupload.Service{}
+		}
 
 		fileID, contentURI, contentHash := "", "", ""
-		if deps.Profiles != nil {
-			ref, err := deps.Profiles.GetCVFileRef(ctx, candidateID)
+		if cvs.Profiles != nil {
+			ref, err := cvs.Profiles.GetCVFileRef(ctx, candidateID)
 			if err != nil {
 				util.Log(ctx).WithError(err).Warn("me/cv GET: profile read failed")
 			} else {
@@ -38,8 +46,8 @@ func MeCVGetHandler(deps UploadDeps) http.HandlerFunc {
 		extracted := ""
 		version := 0
 		ready := false
-		if deps.Placement != nil && deps.Placement.Store != nil {
-			if doc, err := deps.Placement.Store.Get(ctx, candidateID); err == nil && doc != nil {
+		if cvs.Placement != nil && cvs.Placement.Store != nil {
+			if doc, err := cvs.Placement.Store.Get(ctx, candidateID); err == nil && doc != nil {
 				version = doc.Version
 				ready = doc.Ready
 				// Qualifications section is the CV corpus used for capabilities.
@@ -52,8 +60,7 @@ func MeCVGetHandler(deps UploadDeps) http.HandlerFunc {
 		}
 
 		present := fileID != "" || contentURI != "" || extracted != ""
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		resp := map[string]any{
 			"ok":              true,
 			"present":         present,
 			"cv_version":      version,
@@ -63,7 +70,38 @@ func MeCVGetHandler(deps UploadDeps) http.HandlerFunc {
 			"cv_length":       len([]rune(extracted)),
 			"extracted_text":  extracted,
 			"placement_ready": ready,
-		})
+		}
+		addStructureStatus(ctx, cvs, candidateID, resp)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}
+}
+
+// addStructureStatus reports the latest queued upload's AI sectioning:
+// structure_status (processing | done | failed, absent before any async
+// upload), structure_job_id, filled_fields, structure_error, and on done
+// the merged profile_fields and fully_processed=true.
+func addStructureStatus(ctx context.Context, cvs *cvupload.Service, candidateID string, resp map[string]any) {
+	st, err := cvs.CVStatus(ctx, candidateID)
+	if err != nil {
+		util.Log(ctx).WithError(err).Warn("me/cv GET: structure job read failed")
+		return
+	}
+	if st.Status == "" {
+		return
+	}
+	resp["structure_status"] = st.Status
+	resp["structure_job_id"] = st.JobID
+	resp["filled_fields"] = nonNilStrings(st.FilledFields)
+	resp["fully_processed"] = st.Status == candidatestore.CVStructureDone
+	if st.ErrorCode != "" {
+		resp["structure_error"] = st.ErrorCode
+	}
+	if st.Status == candidatestore.CVStructureDone {
+		resp["structure_source"] = "ai"
+		if st.ProfileFields != nil {
+			resp["profile_fields"] = st.ProfileFields
+		}
 	}
 }
 
@@ -76,11 +114,12 @@ func MeCVGetHandler(deps UploadDeps) http.HandlerFunc {
 //  4. Rebuild placement summary (qualifications + preferences)
 //  5. Persist CV text into chat draft for readiness
 //
-// Async: enqueue cv-extract for LLM enrichment only.
+// Async: AI sectioning runs on cv-extract; poll GET /me/cv for
+// structure_status.
 func MeCVHandler(deps UploadDeps) http.HandlerFunc {
 	maxBytes := deps.MaxBytes
 	if maxBytes <= 0 {
-		maxBytes = 10 << 20 // 10 MiB
+		maxBytes = defaultMaxUploadBytes
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -121,7 +160,7 @@ func MeCVHandler(deps UploadDeps) http.HandlerFunc {
 			return
 		}
 
-		result, err := processCVUpload(ctx, deps, cvUploadInput{
+		result, err := deps.CV.Upload(ctx, cvupload.Input{
 			CandidateID: candidateID,
 			Filename:    hdr.Filename,
 			ContentType: hdr.Header.Get("Content-Type"),
@@ -143,27 +182,16 @@ func MeCVHandler(deps UploadDeps) http.HandlerFunc {
 }
 
 func writeMeCVProcessError(w http.ResponseWriter, err error) {
-	pe, ok := err.(*processErr)
-	if !ok {
-		httpmw.ProblemJSON(w, http.StatusBadGateway, "upload_failed", "could not process cv")
-		return
-	}
-	switch pe.Code {
-	case "text_extraction_failed":
-		httpmw.ProblemJSON(w, http.StatusUnprocessableEntity, "text_extraction_failed", pe.Message)
-	case "document_too_large":
-		httpmw.ProblemJSON(w, http.StatusRequestEntityTooLarge, "document_too_large", pe.Message)
-	case "empty_cv":
-		httpmw.ProblemJSON(w, http.StatusUnprocessableEntity, "empty_cv", pe.Message)
-	case "structure_unavailable":
-		httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "structure_unavailable", pe.Message)
-	case "structure_failed":
-		httpmw.ProblemJSON(w, http.StatusUnprocessableEntity, "structure_failed", pe.Message)
-	case "profile_read_failed", "profile_write_failed":
-		httpmw.ProblemJSON(w, http.StatusBadGateway, pe.Code, pe.Message)
-	case "store_failed":
-		httpmw.ProblemJSON(w, http.StatusBadGateway, "store_failed", pe.Message)
-	default:
-		httpmw.ProblemJSON(w, http.StatusBadGateway, "upload_failed", pe.Message)
-	}
+	// problem+json, like the rest of /me/*: title carries the code. A rate
+	// limit also carries retry_after_seconds in the body (the browser
+	// runtime surfaces the body, not the Retry-After header).
+	var ue *cvupload.Error
+	isRate := errors.As(err, &ue) && ue.Code == cvupload.CodeRateLimited
+	writeUploadError(w, err, func(status int, code, msg string) {
+		if isRate {
+			httpmw.ProblemJSONExtra(w, status, code, msg, map[string]any{"retry_after_seconds": int(ue.RetryAfter.Seconds())})
+			return
+		}
+		httpmw.ProblemJSON(w, status, code, msg)
+	})
 }

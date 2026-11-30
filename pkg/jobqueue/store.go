@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
 
@@ -28,7 +30,7 @@ type Store struct {
 	// empty means UnpeeledHold.
 	unpeeled UnpeeledMode
 	// reconcile is the source-reconciliation policy (WithReconcilePolicy);
-	// nil uses DefaultReconcilePolicy (dry-run).
+	// nil uses DefaultReconcilePolicy (enforce).
 	reconcile *ReconcilePolicy
 }
 
@@ -217,6 +219,26 @@ func (s *Store) DeactivateSource(ctx context.Context, sourceID, reason string) e
 	})
 }
 
+// systemHiddenReasons are the hidden_reason values the catalogue itself
+// writes (lineage-derived hides, recomputed from the lineage on every
+// ingest). Any other reason on a hidden listing is a moderator's (admin
+// hide, flag resolution, operator removal) and survives re-crawls.
+var systemHiddenReasons = []string{"smoke-test source", reconcileHiddenReason, expiredHiddenReason}
+
+// systemHiddenReasonPrefix: DeactivateSource reasons ("source stopped: ...").
+const systemHiddenReasonPrefix = "source stopped"
+
+// moderatedSQL is the predicate "this row is hidden by a moderator" for the
+// opportunities table or alias a.
+func moderatedSQL(a string) string {
+	quoted := make([]string, len(systemHiddenReasons))
+	for i, r := range systemHiddenReasons {
+		quoted[i] = "'" + r + "'"
+	}
+	return "(" + a + ".hidden AND COALESCE(" + a + ".hidden_reason,'') NOT IN (" + strings.Join(quoted, ",") +
+		") AND COALESCE(" + a + ".hidden_reason,'') NOT LIKE '" + systemHiddenReasonPrefix + "%')"
+}
+
 type Canonical struct {
 	CandidateID, HardKey, Kind, SourceID, ExternalID, Title string
 	Description, HowToApply, IssuingEntity                  string
@@ -238,7 +260,12 @@ type Canonical struct {
 // callers should log and continue when this returns an error — a missing
 // vector degrades search to non-ANN paths rather than blocking ingest.
 // vec must match the column width (vector(1024)).
-func (s *Store) SetEmbedding(ctx context.Context, canonicalID string, vec []float32) error {
+//
+// contentHash is the FreshnessKey carried by the embed job; it is stored as
+// embedded_content_hash so a later observation of the same input is known to
+// be embedded already. Empty (an old payload, a backfill) leaves the stored
+// key unchanged, which at worst costs one extra re-embed.
+func (s *Store) SetEmbedding(ctx context.Context, canonicalID string, vec []float32, contentHash string) error {
 	if s == nil || s.db == nil {
 		return errors.New("jobqueue: database is not configured")
 	}
@@ -247,9 +274,10 @@ func (s *Store) SetEmbedding(ctx context.Context, canonicalID string, vec []floa
 	}
 	lit := vectorLiteral(vec)
 	return s.product()(ctx, false).WithContext(ctx).Exec(
-		`UPDATE opportunities SET embedding = ?::vector, updated_at = now()
+		`UPDATE opportunities SET embedding = ?::vector,
+		   embedded_content_hash = COALESCE(NULLIF(?, ''), embedded_content_hash), updated_at = now()
 		 WHERE canonical_id = ?`,
-		lit, canonicalID,
+		lit, contentHash, canonicalID,
 	).Error
 }
 
@@ -277,6 +305,13 @@ const staleDeadlineSQL = `(EXCLUDED.deadline IS NULL AND opportunities.deadline 
 	AND opportunities.deadline >= date_trunc('day', opportunities.last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '29 days 12 hours'
 	AND opportunities.deadline <  date_trunc('day', opportunities.last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '31 days 12 hours')`
 
+// ownsRowSQL is true when the sighting's source (the bound parameter) is the
+// one that created the canonical row. A board that joined the canonical
+// through the cross-source dedupe key must not rewrite its title, country
+// or apply link on every sighting, or two boards would flip-flop them; it
+// only fills what the creator left empty.
+const ownsRowSQL = `(opportunities.source_id IS NULL OR opportunities.source_id = ?)`
+
 // staleRegionSQL is true when the stored region is a board's "no location"
 // placeholder (domain.PlaceholderCountryName) and the new observation has a
 // real country and no region of its own.
@@ -289,23 +324,31 @@ const staleRegionSQL = `(EXCLUDED.region IS NULL AND EXCLUDED.country IS NOT NUL
 // never ack on crawl before product commit. Product upserts are idempotent so
 // redelivery after a failed crawl ack is safe.
 func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, error) {
+	res, err := s.CompleteIngest(ctx, item, c)
+	return res.CanonicalID, err
+}
+
+// CompleteIngest is Complete that also reports whether the stored embedding
+// is still current for this observation (CompleteResult.EmbeddingCurrent).
+func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (CompleteResult, error) {
 	if c.CandidateID == "" || c.HardKey == "" || c.Kind == "" || c.Title == "" || c.ApplyURL == "" {
-		return "", errors.New("jobqueue: canonical record misses required fields")
+		return CompleteResult{}, errors.New("jobqueue: canonical record misses required fields")
 	}
 	attrs, err := json.Marshal(c.Attributes)
 	if err != nil {
-		return "", fmt.Errorf("marshal attributes: %w", err)
+		return CompleteResult{}, fmt.Errorf("marshal attributes: %w", err)
 	}
 	if c.SeenAt.IsZero() {
 		c.SeenAt = time.Now().UTC()
 	}
+	normalizeCountry(&c)
 	// Drop any leaked paywalled body from attributes before persist —
 	// attributes are returned on the public opportunities API.
 	if c.Attributes != nil {
 		delete(c.Attributes, "how_to_apply")
 		attrs, err = json.Marshal(c.Attributes)
 		if err != nil {
-			return "", fmt.Errorf("marshal attributes: %w", err)
+			return CompleteResult{}, fmt.Errorf("marshal attributes: %w", err)
 		}
 	}
 
@@ -314,17 +357,24 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 	// the public description (HOW_TO_APPLY_UNPEELED_MODE), a peeled row keeps
 	// its peeled description, and a source edit is queued for a re-peel.
 	contentHash, _ := c.Attributes["content_hash"].(string)
+	key := dedupeKey(c)
 	var canonicalID string
+	var embedCurrent, hiddenAfter bool
 	productWrite := func(tx *gorm.DB) error {
-		if err := tx.Raw(`INSERT INTO opportunity_identities (hard_key, canonical_id) VALUES (?, ?)
-			ON CONFLICT (hard_key) DO UPDATE SET hard_key=EXCLUDED.hard_key
-			RETURNING canonical_id`, c.HardKey, c.CandidateID).Scan(&canonicalID).Error; err != nil {
-			return fmt.Errorf("resolve identity: %w", err)
+		id, idErr := resolveIdentity(tx, c, key)
+		if idErr != nil {
+			return idErr
 		}
+		canonicalID = id
 		prior, err := loadPeelPrior(tx, canonicalID, c.SourceID, c.ExternalID)
 		if err != nil {
 			return err
 		}
+		ePrior, err := loadEmbedPrior(tx, canonicalID, c.SourceID, c.ExternalID)
+		if err != nil {
+			return err
+		}
+		embedCurrent = ePrior.current(FreshnessKey(c))
 		plan, override := planPeel(s.unpeeledMode(), prior, c.Description, c.HowToApply, contentHash)
 		description, rowAttrs := c.Description, attrs
 		if override {
@@ -347,7 +397,7 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			NULLIF(?,''), ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,0), NULLIF(?,0),
 			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, ?)
 		ON CONFLICT (canonical_id) DO UPDATE SET
-			title=COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title),
+			title=CASE WHEN `+ownsRowSQL+` THEN COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title) ELSE opportunities.title END,
 			description=CASE WHEN length(COALESCE(EXCLUDED.description,'')) > length(COALESCE(opportunities.description,'')) THEN EXCLUDED.description ELSE opportunities.description END,
 			how_to_apply=CASE
 				WHEN length(COALESCE(EXCLUDED.how_to_apply,'')) > length(COALESCE(opportunities.how_to_apply,''))
@@ -355,10 +405,10 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 				ELSE COALESCE(NULLIF(EXCLUDED.how_to_apply,''), opportunities.how_to_apply)
 			END,
 			issuing_entity=COALESCE(EXCLUDED.issuing_entity,opportunities.issuing_entity),
-			country=COALESCE(EXCLUDED.country,opportunities.country),
+			country=CASE WHEN `+ownsRowSQL+` THEN COALESCE(EXCLUDED.country,opportunities.country) ELSE COALESCE(opportunities.country,EXCLUDED.country) END,
 			region=CASE WHEN `+staleRegionSQL+` THEN NULL ELSE COALESCE(EXCLUDED.region,opportunities.region) END,
 			city=COALESCE(EXCLUDED.city,opportunities.city), remote=EXCLUDED.remote,
-			apply_url=COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url),
+			apply_url=CASE WHEN `+ownsRowSQL+` THEN COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url) ELSE COALESCE(NULLIF(opportunities.apply_url,''),EXCLUDED.apply_url) END,
 			posted_at=COALESCE(EXCLUDED.posted_at,opportunities.posted_at),
 			deadline=CASE WHEN `+staleDeadline+` THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END,
 			currency=COALESCE(EXCLUDED.currency,opportunities.currency),
@@ -370,11 +420,14 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			attributes=(opportunities.attributes
 				- CASE WHEN `+staleDeadline+` THEN 'deadline' ELSE '' END
 				- CASE WHEN `+staleRegionSQL+` THEN 'region' ELSE '' END) || EXCLUDED.attributes,
-			hidden=(opportunities.source_id IS NOT DISTINCT FROM ?), hidden_reason=NULL, updated_at=now()`,
+			hidden=(opportunities.source_id IS NOT DISTINCT FROM ?) OR `+moderatedSQL("opportunities")+`,
+			hidden_reason=CASE WHEN `+moderatedSQL("opportunities")+` THEN opportunities.hidden_reason ELSE NULL END,
+			updated_at=now()`,
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,
-			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID, SmokeTestSourceID).Error; err != nil {
+			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID,
+			c.SourceID, c.SourceID, c.SourceID, SmokeTestSourceID).Error; err != nil {
 			return fmt.Errorf("upsert opportunity: %w", err)
 		}
 		if override {
@@ -395,18 +448,22 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, contentHash, c.SeenAt, c.SeenAt, item.CrawlRunID).Error; err != nil {
 			return fmt.Errorf("upsert source lineage: %w", err)
 		}
-		// A smoke-test listing stays hidden whatever its lineage says.
-		if err := tx.Exec(`UPDATE opportunities o SET
-			hidden=(o.source_id IS NOT DISTINCT FROM @smoke)
+		// A smoke-test listing stays hidden whatever its lineage says, and a
+		// moderator's hide (an admin or flag takedown) is never undone by a
+		// crawl: only lineage-derived hides are recomputed here.
+		if err := tx.Raw(`UPDATE opportunities o SET
+			hidden=(o.source_id IS NOT DISTINCT FROM @smoke) OR `+moderatedSQL("o")+`
 				OR NOT EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true),
 			hidden_reason=CASE
 				WHEN o.source_id IS NOT DISTINCT FROM @smoke THEN 'smoke-test source'
+				WHEN `+moderatedSQL("o")+` THEN o.hidden_reason
 				WHEN EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true) THEN NULL
 				ELSE 'not observed in latest full crawl' END
-			WHERE o.canonical_id=@id`, map[string]any{"smoke": SmokeTestSourceID, "id": canonicalID}).Error; err != nil {
+			WHERE o.canonical_id=@id RETURNING o.hidden`, map[string]any{"smoke": SmokeTestSourceID, "id": canonicalID}).
+			Scan(&hiddenAfter).Error; err != nil {
 			return fmt.Errorf("refresh opportunity visibility: %w", err)
 		}
-		return nil
+		return registerDedupeKey(tx, key, canonicalID, c.HardKey)
 	}
 
 	ackCrawl := func(tx *gorm.DB) error {
@@ -422,12 +479,12 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 
 	if s.dualDB() {
 		if err := s.product()(ctx, false).WithContext(ctx).Transaction(productWrite); err != nil {
-			return "", err
+			return CompleteResult{}, err
 		}
 		if err := s.db(ctx, false).WithContext(ctx).Transaction(ackCrawl); err != nil {
-			return canonicalID, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
+			return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
 		}
-		return canonicalID, nil
+		return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, nil
 	}
 
 	err = s.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -436,7 +493,10 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 		}
 		return ackCrawl(tx)
 	})
-	return canonicalID, err
+	if err != nil {
+		return CompleteResult{CanonicalID: canonicalID}, err
+	}
+	return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, nil
 }
 
 // ReconcileSource marks listings not observed in a completed full crawl as
@@ -460,18 +520,35 @@ func (s *Store) ReconcileSource(ctx context.Context, sourceID string, crawlStart
 }
 
 func reconcileWrites(tx *gorm.DB, sourceID string, crawlStartedAt, staleBefore time.Time) error {
-	if err := tx.Exec(`UPDATE opportunity_sources SET active=false, inactive_after=?
-		WHERE source_id=? AND active AND last_seen_at < ?`, crawlStartedAt, sourceID, staleBefore).Error; err != nil {
-		return fmt.Errorf("deactivate unseen lineage: %w", err)
+	_, err := deactivateStaleLineage(tx, sourceID, crawlStartedAt, staleBefore, reconcileHiddenReason)
+	return err
+}
+
+// deactivateStaleLineage deactivates the source's lineage last seen before
+// staleBefore (inactive_after = inactiveAfter, so a later observation
+// re-activates it) and hides, with reason, the visible listings of the
+// source left with no active lineage. It returns how many it hid.
+func deactivateStaleLineage(tx *gorm.DB, sourceID string, inactiveAfter, staleBefore time.Time, reason string) (int64, error) {
+	// Only the canonicals whose lineage was just deactivated are candidates:
+	// the hide count then equals what measureStaleLineage measured, and the
+	// statement does not scan the source's whole catalogue.
+	var deactivated []string
+	if err := tx.Raw(`UPDATE opportunity_sources SET active=false, inactive_after=?
+		WHERE source_id=? AND active AND last_seen_at < ? RETURNING canonical_id`,
+		inactiveAfter, sourceID, staleBefore).Scan(&deactivated).Error; err != nil {
+		return 0, fmt.Errorf("deactivate unseen lineage: %w", err)
 	}
-	if err := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
-		WHERE o.hidden = false
-		AND EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=?)
+	if len(deactivated) == 0 {
+		return 0, nil
+	}
+	res := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
+		WHERE o.canonical_id = ANY(?) AND o.hidden = false
 		AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`,
-		reconcileHiddenReason, sourceID).Error; err != nil {
-		return fmt.Errorf("hide unobserved listings: %w", err)
+		reason, pq.Array(deactivated))
+	if res.Error != nil {
+		return 0, fmt.Errorf("hide unobserved listings: %w", res.Error)
 	}
-	return nil
+	return res.RowsAffected, nil
 }
 
 func (s *Store) Retry(ctx context.Context, item Item, cause error, maxAttempts int) error {

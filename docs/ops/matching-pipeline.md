@@ -122,6 +122,9 @@ windows work across timezones (see `definitions/trustage/README.md`).
 `notify.EnsureFromConfig` so missing templates are created via
 `TemplateSave`. See `definitions/notification-templates/README.md`.
 | `MATCHING_FANOUT_ENABLED` | **`false`** | Path A consumer (invoke-only product default) |
+| `MATCHING_REFANOUT_MAX_BATCH` | `500` | Max listings per `/_admin/matches/refanout` call |
+| `MATCHING_REFANOUT_RATE_PER_SEC` | `50` | Re-fan publish rate limit |
+| `MATCHING_REFANOUT_PUBLISH_URI` | fan-out queue URI | Queue URI re-fan publishes to |
 | `OPPORTUNITY_FANOUT_QUEUE_URI` | mem://… | NATS workqueue for fan-out jobs |
 | `OPPORTUNITY_FANOUT_QUEUE_NAME` | subject | Subject / register ref |
 | `CANDIDATE_EMBEDDING_QUEUE_URI` | — | Path C index consumer |
@@ -156,6 +159,181 @@ and matching `OPPORTUNITY_FANOUT_QUEUE_URI` to the same workqueue **and**
 Path A and Path C flags are **independent** (`MATCHING_FANOUT_ENABLED` vs
 `MATCHING_CANDIDATE_CHANGE_ENABLED`). Path C index updates do not generate
 matches.
+
+## Re-fan the catalogue after a matching rule change
+
+Since #255 an unchanged re-crawl of a listing skips the embed job and so its
+fan-out (see "Re-crawl freshness" in `crawl-framework.md`). Changing the
+matching rules (seeker fit rules in `pkg/matching/fit.go`, scoring) therefore
+never reaches listings already in the catalogue. Re-fan them in bulk with
+`POST /_admin/matches/refanout` on the matching service.
+
+What it does: pages through live listings (status `active`, `hidden=false`,
+embedding present, deadline not passed) in `canonical_id` order and publishes
+the same `OpportunityFanOutV1` event the embed worker publishes, with
+`replay=true`. The Path A consumer re-runs `FanOut` under the current rules.
+Embeddings are not recomputed.
+
+**A replay is refresh-only and budget-neutral**, by design:
+
+- It only **raises** the score of matches that already exist and are still
+  `new`. It never inserts new match rows, so it cannot consume the weekly cap,
+  surface unalerted matches in the app or digest, or crowd out genuinely new
+  jobs. Newly-fitting pairs appear through normal fan-out, refresh or digest.
+- It never **retires** matches that no longer fit (the upsert is
+  score-monotonic; dismissed/applied/viewed rows are untouched). Retiring
+  stale matches after a tightening rule change is a separate, explicit pass:
+  see "Retire matches that no longer fit" below.
+- It writes no per-match events, so it does not count toward the daily cap
+  (which counts `generated` events), and it sends no alert and no
+  `candidate.matches.ready` event. Candidates are never notified.
+- Re-running is idempotent; two operators running at once only double-publish
+  the same events, which the consumer handles harmlessly.
+
+Availability: the route is registered with the Path A consumer, so it
+**returns 404 when `MATCHING_FANOUT_ENABLED=false`** (or the fan-out queue URI
+is unset). Prod sets `MATCHING_FANOUT_ENABLED=true` (`release.yaml` in
+deployment.manifests, `opportunities-matching`), so it is available there.
+Auth: `X-Admin-Token` (the `opportunities-admin` secret, key `ADMIN_TOKEN`), an
+admin JWT, or an allowed service caller.
+
+Query parameters (all optional): `kind`, `posted_since`, `seen_since` (RFC3339
+or `YYYY-MM-DD`; `seen_since` filters `last_seen_at`), `after_id` (cursor),
+`limit`, `dry_run=true` (counts, publishes nothing). Publishes are limited to
+`MATCHING_REFANOUT_RATE_PER_SEC` (default 50) and the batch is clamped to
+`rate x 25 s` and `MATCHING_REFANOUT_MAX_BATCH` (default 500), so one call stays
+under Frame's 30 s HTTP write timeout (50/s gives 500 per ~10 s call).
+
+Response: `{"ok":true,"scanned":500,"published":500,"next_after_id":"<id>","done":false}`.
+Pass `next_after_id` as `after_id` until `done` is true. If a publish fails the
+call stops with HTTP 502 and `next_after_id` is the last listing actually
+published; call again with it to resume. Cancelling (Ctrl-C) stops after the
+current publish; the last cursor is the resume point.
+
+```sh
+kubectl -n prod-opportunities port-forward svc/opportunities-matching 8080:80 &
+TOKEN=$(kubectl -n prod-opportunities get secret opportunities-admin -o jsonpath='{.data.ADMIN_TOKEN}' | base64 -d)
+URL=http://localhost:8080/_admin/matches/refanout
+
+# Optional: preview the first page.
+curl -s -XPOST -H "X-Admin-Token: $TOKEN" "$URL?dry_run=true"
+
+# Re-fan everything (add &kind=job or &seen_since=2026-11-01 to narrow).
+after=""
+while :; do
+  r=$(curl -sf -XPOST -H "X-Admin-Token: $TOKEN" "$URL?after_id=$after") || { echo "failed after $after"; break; }
+  echo "$r"
+  [ "$(echo "$r" | jq -r .done)" = true ] && break
+  after=$(echo "$r" | jq -r .next_after_id)
+done
+```
+
+Between batches watch the `svc_opp_fanout` stream backlog (consumer
+`matching-fanout`, `ack_wait=300s`, `max_ack_pending=4`) and the
+`opportunity_fanout: path A complete` logs; pause the loop or lower
+`MATCHING_REFANOUT_RATE_PER_SEC` if the backlog grows. If
+`OPPORTUNITY_FANOUT_QUEUE_URI` is a subscription-only URI, set
+`MATCHING_REFANOUT_PUBLISH_URI` to a publishable URI for the same queue
+(default: the same value).
+
+## Retire matches that no longer fit
+
+After a tightening rule change a re-fan-out cannot remove matches the old rules
+let through. `POST /_admin/matches/refanout?retire=true&kind=job` (same route, auth and
+cursor as above; **`kind` is required**, since fit rules are calibrated per kind) hides them. Accuracy over volume: a candidate should see fewer,
+right matches.
+
+**What gets retired.** For each live listing in the page, every existing match
+with `status='new'` whose candidate now **fails** the current fit rules: the
+same `matching.Fit` path live fan-out uses (`seekerFitsForFanOut`: location,
+language, seniority, occupation blocks, semantic floor, and fit score below
+`max(candidate min_score, ShowFloor 0.70)`). Its status becomes **`retired`**.
+
+**What is never touched:**
+
+- anything but `status='new'`: `viewed`, `applying`, `applied`, `dismissed`,
+  `overflow` (and already `retired`) rows are left alone;
+- a `new` row with `viewed_at`, `applied_at` or `dismissed_at` set (the
+  candidate opened or acted on it), re-checked in the `UPDATE` itself so a
+  candidate acting mid-pass wins;
+- candidates **without a usable seeker profile** (fit rules cannot run), and
+  candidates with no embedded `candidate_match_indexes` row;
+- listings whose facts cannot be read (counted as `skipped`);
+- a below-floor *score* is acted on only when the title signal was actually
+  computed, or there are genuinely no titles to compare (seeker or listing has
+  none). With no title scorer configured, or the embedder down, only hard rule
+  blocks retire, so a semantic-only score never retires anything.
+
+It **never inserts** a match, publishes **no** fan-out event, sends no alert or
+`candidate.matches.ready`, writes no match event and touches no daily/weekly
+budget. It is synchronous (the response carries the counts), so it does not use
+the fan-out queue.
+
+**`retired` semantics.** Hidden from every candidate-facing read, exactly like
+`dismissed`/`overflow`: the app `/me/matches` list (even `?status=retired`) and
+detail/view/dismiss (404), the unified opportunity feed, the free shortlist (no
+slot, not in the locked count), email digests (top and unseen), the ATS report,
+and the weekly cap count (`CountNonOverflowThisWeek`), so a retired match does
+not use up the candidate's weekly allowance. Replay and refresh never revive or overwrite it, so a retire pass is not
+undone in the same sweep. **Live fan-out and gap-fill do revive it**: they write
+a match only when it passes the current fit rules and floor and the candidate's
+caps, so a candidate whose CV or preferences later changed sees the listing
+again (status back to `new`; `metadata.retired` is kept and
+`metadata.revived = {at, was_score}` added). An over-cap (`overflow`) write does not revive.
+Status is a plain text column: no schema change.
+
+**Audit.** `candidate_matches.metadata.retired` =
+`{at, rule, reason, fit_score, score_before, floor, semantic, title_sim,
+has_title, calibration{...}}`. `rule` is `matching.RetireRuleVersion`
+(`fit-2026-11`; bump it when fit rules change); `reason` is the blocking rule
+(`location`, `language`, `seniority`, `occupation`, `semantic`) or
+`below_floor`. Find them:
+`SELECT candidate_id, opportunity_id, metadata->'retired' FROM candidate_matches WHERE status='retired'`.
+
+**Reverse it (rule rollback or a bad pass).** `POST ...refanout?unretire=true`
+sets still-untouched `retired` rows (no viewed/applied/dismissed timestamp) of the
+page's listings back to `new` (no alert), moves the record to
+`metadata.unretired = {at, was, parked_overflow}` and drops `metadata.retired`.
+The weekly budget is re-checked on restore, counted like the live cap
+(non-overflow, non-retired rows of the last 7 days vs the candidate's
+`weekly_cap`): best scores are restored first and the excess is parked as
+`overflow` (`parked_overflow` in the response; `would_park_overflow` on a dry
+run). Rows older than a week are outside that window and always restored. No
+daily-cap check is needed (the daily cap counts `generated` events and a restore
+writes none). Restored `new` matches are ordinary matches again: the next digest
+may include them (they have no receipt) as it would any other unseen match. It
+takes the same `kind`, `posted_since`, `seen_since`, `after_id`, `limit` scope
+and `dry_run=true` (reports `would_unretire`). Like the retire pass it walks
+*live* listings; retired matches on expired/closed listings stay retired (they
+are invisible anyway). A plain re-run of the replay does **not** restore them.
+
+**Safety.** `dry_run=true` returns `would_retire` and `per_listing` totals and
+changes nothing. Always dry-run a page (or the whole catalogue) first. A
+breaker caps retirements per call: `MATCHING_RETIRE_MAX_PER_CALL` (default
+1000); when hit the response has `cap_hit:true`, `done:false` and the cursor
+stays before the unfinished listing, so the next call resumes it (a dry run
+honours the breaker too). Listings per call are limited by
+`MATCHING_RETIRE_MAX_BATCH` (default 50; each loads seeker profiles and may
+embed titles). `MATCHING_RETIRE_MAX_CALL_SECONDS` (default 20) is an in-process
+time budget: the call stops between listings once it is spent, returns
+`time_budget_hit:true`, `done:false` and the resume cursor (always at least one
+listing per call). A dry run that exceeds the breaker inside one listing moves
+the cursor past it and sets `truncated:true` (that listing's `would_retire` is a
+lower bound). Response fields: `retire`, `scanned`, `evaluated`, `retired` /
+`would_retire`, `skipped`, `cap_hit`, `truncated`, `time_budget_hit`, `per_listing`, `next_after_id`, `done`.
+
+```sh
+# Preview, then apply, walking the whole catalogue (retire only after the
+# replay above so rules and scores are current).
+after=""
+while :; do
+  r=$(curl -sf -XPOST -H "X-Admin-Token: $TOKEN" "$URL?retire=true&kind=job&dry_run=true&after_id=$after") || break
+  echo "$r" | jq -c '{scanned,evaluated,would_retire,cap_hit,next_after_id,done}'
+  [ "$(echo "$r" | jq -r .done)" = true ] && break
+  after=$(echo "$r" | jq -r .next_after_id)
+done
+# Apply: same loop without dry_run=true. Undo: replace retire=true with unretire=true.
+```
 
 ## Reliability notes
 

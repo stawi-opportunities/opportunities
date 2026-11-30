@@ -12,9 +12,20 @@
 // Usage:
 //
 //	go run ./cmd/recipe-verify -recipe recipe.json -base-url https://www.example.com \
-//	    [-kinds job] [-samples 3] [-kinds-dir definitions/opportunity-kinds]
+//	    [-kinds job] [-country KE] [-samples 3] [-kinds-dir definitions/opportunity-kinds]
+//	    [-pages 4 -sample-out out.jsonl -print 10]
 //
-// Exit code 0 = recipe verified (gate pass rate met AND page 1 yields items).
+// Before anything is fetched past robots.txt, the base URL, the listing
+// endpoint and every sampled detail page are checked against the site's
+// robots.txt for the crawler's own User-Agent; a disallowed URL fails the
+// run. With -pages, the recipe then crawls that many pages exactly as a
+// crawl slice does (host-paced), every item goes through the production
+// accept path (crawlaccept.Accept: Verify, normalise, pack) and the
+// accepted listings are written to -sample-out as JSON lines: the dry
+// crawl and the quality sample for onboarding a source.
+//
+// Exit code 0 = recipe verified (robots allow it, gate pass rate met AND
+// page 1 yields items).
 package main
 
 import (
@@ -31,7 +42,13 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
+	"github.com/stawi-opportunities/opportunities/pkg/sourceverify"
 )
+
+// crawlerUserAgent is the production crawler's User-Agent
+// (apps/crawler/config USER_AGENT default): robots.txt is evaluated for it
+// and every request carries it, so a dry run sees what production sees.
+const crawlerUserAgent = "opportunities-bot/2.0 (+https://stawicv.com)"
 
 func main() {
 	recipePath := flag.String("recipe", "", "path to recipe JSON (or '-' for stdin)")
@@ -40,6 +57,12 @@ func main() {
 	sampleN := flag.Int("samples", 3, "detail pages to validate against")
 	kindsDir := flag.String("kinds-dir", "definitions/opportunity-kinds", "opportunity kind definitions dir")
 	passThreshold := flag.Float64("threshold", 0.8, "required validation pass rate")
+	country := flag.String("country", "", "source country (ISO 3166-1 alpha-2), the fallback for listings without one")
+	userAgent := flag.String("ua", crawlerUserAgent, "User-Agent for requests and robots.txt")
+	pages := flag.Int("pages", 0, "dry-crawl this many pages through the accept path (0 = skip)")
+	sampleOut := flag.String("sample-out", "", "write accepted listings of the dry crawl as JSON lines")
+	printN := flag.Int("print", 10, "accepted listings of the dry crawl to print")
+	timeout := flag.Duration("timeout", 3*time.Minute, "overall deadline for the run")
 	flag.Parse()
 
 	if *recipePath == "" || *baseURL == "" {
@@ -47,7 +70,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
 	raw, err := readInput(*recipePath)
@@ -70,9 +93,11 @@ func main() {
 
 	src := domain.Source{
 		BaseURL: *baseURL,
+		Country: strings.ToUpper(strings.TrimSpace(*country)),
 		Kinds:   strings.Split(*kinds, ","),
 		Status:  domain.SourceActive,
 	}
+	src.ID = "recipe-verify"
 
 	// Match production's fetch path: direct browser-emulated fetch first, with
 	// a scrape.do unblocker fallback for WAF/anti-bot sites when SCRAPEDO_TOKEN
@@ -91,15 +116,27 @@ func main() {
 		unblocker, desc, _, uerr := httpx.NewUnblocker(ucfg, httpDoer)
 		if uerr != nil || unblocker == nil {
 			fmt.Fprintf(os.Stderr, "warn: unblocker disabled: %v\n", uerr)
-			client = httpx.NewClient(20*time.Second, "opportunities-recipe-verify/1.0")
+			client = httpx.NewClient(20*time.Second, *userAgent)
 		} else {
 			fmt.Fprintf(os.Stderr, "note: unblocker fallback enabled (%s)\n", desc)
-			client = httpx.NewClientFromDoer(httpx.NewFallbackDoer(httpDoer, unblocker), "opportunities-recipe-verify/1.0")
+			client = httpx.NewClientFromDoer(httpx.NewFallbackDoer(httpDoer, unblocker), *userAgent)
 		}
 	} else {
-		client = httpx.NewClient(20*time.Second, "opportunities-recipe-verify/1.0")
+		client = httpx.NewClient(20*time.Second, *userAgent)
 	}
 	fetcher := recipe.NewHTTPFetcher(client)
+	robots := sourceverify.NewRobotsHTTPChecker(httpDoer, 10*time.Second)
+
+	fmt.Printf("\n── robots.txt (%s) ──\n", *userAgent)
+	robotsURLs := []string{*baseURL}
+	if listURL := listEndpoint(&rec, *baseURL); listURL != "" && listURL != *baseURL {
+		robotsURLs = append(robotsURLs, listURL)
+	}
+	checkRobots(ctx, robots, *userAgent, robotsURLs)
+	dry := dryCrawl{
+		pages: *pages, out: *sampleOut, print: *printN,
+		fetcher: fetcher, reg: reg, src: &src,
+	}
 
 	// API mode extracts inline from the JSON response — there are no
 	// separate detail pages, so skip the detail-sample gate and verify
@@ -113,10 +150,16 @@ func main() {
 			os.Exit(1)
 		}
 		verified := 0
+		var firstFail string
 		for i := range items {
 			if v := opportunity.Verify(&items[i], &src, reg); v.OK {
 				verified++
+			} else if firstFail == "" {
+				firstFail = fmt.Sprintf("missing=%v mismatch=%q", v.Missing, v.Mismatch)
 			}
+		}
+		if firstFail != "" {
+			fmt.Printf("     first Verify failure: %s\n", firstFail)
 		}
 		fmt.Printf("OK   page 1: %d items, %d pass Verify, status=%d, more_pages=%v\n", len(items), verified, status, !done)
 		for i, it := range items {
@@ -130,6 +173,7 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("\nVERDICT: VERIFIED — api recipe returns items that pass opportunity.Verify")
+		dry.run(ctx, &rec)
 		return
 	}
 
@@ -149,6 +193,7 @@ func main() {
 	if len(sampleURLs) > *sampleN {
 		sampleURLs = sampleURLs[:*sampleN]
 	}
+	checkRobots(ctx, robots, *userAgent, sampleURLs)
 	var samples []recipe.SamplePage
 	for _, u := range sampleURLs {
 		body, status, ferr := fetcher.Get(ctx, u)
@@ -193,6 +238,7 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Println("\nVERDICT: VERIFIED — recipe extracts required fields from live pages and the list rule yields items")
+	dry.run(ctx, &rec)
 }
 
 func readInput(path string) ([]byte, error) {

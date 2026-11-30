@@ -44,11 +44,23 @@ type OpportunityFanOutConsumerDeps struct {
 	// DefaultMinScore floors when index min_score is unset (unused in FanOut —
 	// candidates carry MinScore on the KNN hit). Kept for symmetry/logging.
 	DefaultMinScore float64
+	// Facts reads the listing's location/language for the seeker fit rules;
+	// with Seekers, fan-out applies the same rules as refresh. Optional.
+	Facts   opportunityFacts
+	Seekers matching.SeekerLookup
+	// Titles compares the listing title with seeker titles. Optional.
+	Titles matching.TitleSimilarity
+}
+
+type opportunityFacts interface {
+	OpportunityFacts(ctx context.Context, opportunityID string) (matching.JobFacts, bool, error)
 }
 
 // OpportunityFanOutConsumer drains SubjectOpportunityFanOut and runs FanOut.
 type OpportunityFanOutConsumer struct {
 	deps OpportunityFanOutConsumerDeps
+	// notify delivers per-match alerts; a field so tests observe it.
+	notify func(context.Context, matching.FanOutResult, eventsv1.OpportunityFanOutV1)
 }
 
 // NewOpportunityFanOutConsumer constructs the queue worker.
@@ -59,7 +71,9 @@ func NewOpportunityFanOutConsumer(d OpportunityFanOutConsumerDeps) *OpportunityF
 	if d.Reranker == nil {
 		d.Reranker = matching.NoopReranker{}
 	}
-	return &OpportunityFanOutConsumer{deps: d}
+	c := &OpportunityFanOutConsumer{deps: d}
+	c.notify = c.notifyMatches
+	return c
 }
 
 // Name is the queue subject.
@@ -104,6 +118,18 @@ func (c *OpportunityFanOutConsumer) Handle(ctx context.Context, _ map[string]str
 		queryText = queryText[:2000]
 	}
 
+	var facts *matching.JobFacts
+	if c.deps.Facts != nil && c.deps.Seekers != nil {
+		f, ok, fErr := c.deps.Facts.OpportunityFacts(ctx, job.OpportunityID)
+		switch {
+		case fErr != nil:
+			util.Log(ctx).WithError(fErr).WithField("opportunity_id", job.OpportunityID).
+				Warn("opportunity_fanout: listing facts unavailable; semantic score only")
+		case ok:
+			facts = &f
+		}
+	}
+
 	res, err := matching.FanOut(ctx, matching.FanOutInput{
 		CanonicalID:   job.OpportunityID,
 		OpportunityID: job.OpportunityID,
@@ -113,6 +139,7 @@ func (c *OpportunityFanOutConsumer) Handle(ctx context.Context, _ map[string]str
 		Embedding:     job.Embedding,
 		FirstSeenAt:   firstSeen,
 		QueryText:     queryText,
+		Job:           facts,
 	}, matching.FanOutDeps{
 		KNN:              c.deps.KNN,
 		Store:            c.deps.Store,
@@ -122,6 +149,9 @@ func (c *OpportunityFanOutConsumer) Handle(ctx context.Context, _ map[string]str
 		DailyCap:         c.deps.DailyCap,
 		WeekCount:        c.deps.Store,
 		EnforceWeeklyCap: true,
+		ReplayOnly:       job.Replay,
+		Seekers:          c.deps.Seekers,
+		Titles:           c.deps.Titles,
 	})
 	if err != nil {
 		return fmt.Errorf("opportunity_fanout: fanout: %w", err)
@@ -135,7 +165,12 @@ func (c *OpportunityFanOutConsumer) Handle(ctx context.Context, _ map[string]str
 
 	// Collect always; user notify only when match_alerts (digests cover the rest).
 	// Delivery is always NotificationService.Send — never product-side email.
-	c.notifyMatches(ctx, res, job)
+	// A replay (operator re-fan-out after a rule change) only refreshes the
+	// match rows; it never alerts.
+	if job.Replay {
+		return nil
+	}
+	c.notify(ctx, res, job)
 	return nil
 }
 

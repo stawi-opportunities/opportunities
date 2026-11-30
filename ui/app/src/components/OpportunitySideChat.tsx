@@ -3,8 +3,10 @@
  * Visible as a right rail on xl+; on smaller screens a FAB opens a slide-over.
  *
  * One shared conversation across all job listings (not per-job sessions).
- * The current page listing is always sent as structured context for the LLM,
- * and a reusable job card widget is shown when referencing a post.
+ * The listing in view is ephemeral context: it is sent with a turn but never
+ * stored. A job enters the history only when the seeker writes about it while
+ * it is open, as a compact reference on that turn; browsing away without
+ * writing leaves nothing behind.
  */
 
 import {
@@ -30,10 +32,16 @@ import {
   opportunityCardFromSnap,
   type OpportunityChatCardData,
 } from '@/components/chat/OpportunityChatCard';
+import { JobContextBar, JobRefLabel } from '@/components/chat/JobContextBar';
 import {
+  appendEngagedTurn,
+  historyForApi,
+  jobRefFromSnap,
   loadOpportunityChat,
   saveOpportunityChat,
+  startsJobRun,
   type OpportunityChatMessage,
+  type OpportunityChatStore,
 } from '@/components/chat/opportunityChatStorage';
 import { useCandidateProfile } from '@/hooks/useCandidateProfile';
 import { useAuth } from '@/providers/AuthProvider';
@@ -127,14 +135,6 @@ function SendSpinner() {
   );
 }
 
-function lastCardSlug(messages: OpportunityChatMessage[]): string | undefined {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const s = messages[i]?.card?.slug;
-    if (s) return s;
-  }
-  return undefined;
-}
-
 export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
   const { state, hasSession, login } = useAuth();
   const profileQ = useCandidateProfile();
@@ -147,12 +147,18 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const lastSnapSlug = useRef<string | null>(null);
+  const storeRef = useRef<OpportunityChatStore>({
+    messages: [],
+    fields: {},
+    jobs: [],
+    updated_at: '',
+  });
 
   const card: OpportunityChatCardData = opportunityCardFromSnap(snap);
+  const jobInView = jobRefFromSnap(snap);
 
-  // Shared multi-job session: restore transcript once; when the listing changes,
-  // append a "you're viewing …" turn with the job card — do not wipe history.
+  // Restore the shared transcript once per listing. Viewing a listing adds
+  // nothing to it: the job is shown as context above the composer instead.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -161,37 +167,14 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
       const seeded = profileToChatFields(profileQ.data, draft.fields);
       const stored = loadOpportunityChat();
       const baseFields = { ...(stored?.fields ?? {}), ...seeded };
-
+      storeRef.current = {
+        messages: stored?.messages ?? [],
+        fields: baseFields,
+        jobs: stored?.jobs ?? [],
+        updated_at: stored?.updated_at ?? '',
+      };
       setFields(baseFields);
-
-      if (!stored?.messages?.length) {
-        const welcome: OpportunityChatMessage = {
-          role: 'assistant',
-          content: buildWelcome(snap),
-          card,
-        };
-        setMessages([welcome]);
-        saveOpportunityChat({ messages: [welcome], fields: baseFields, updated_at: '' });
-        lastSnapSlug.current = snap.slug;
-        setHydrated(true);
-        return;
-      }
-
-      let nextMsgs = stored.messages;
-      // New listing in the shared thread → introduce it with the reusable card.
-      if (lastCardSlug(nextMsgs) !== snap.slug && lastSnapSlug.current !== snap.slug) {
-        nextMsgs = [
-          ...nextMsgs,
-          {
-            role: 'assistant',
-            content: buildWelcome(snap),
-            card,
-          },
-        ];
-        saveOpportunityChat({ messages: nextMsgs, fields: baseFields, updated_at: '' });
-      }
-      setMessages(nextMsgs);
-      lastSnapSlug.current = snap.slug;
+      setMessages(storeRef.current.messages);
       setHydrated(true);
     })();
     return () => {
@@ -199,6 +182,13 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
     };
     // Depend on snap identity + profile seed, not every field.
   }, [snap.id, snap.slug, profileQ.data]);
+
+  function commit(next: OpportunityChatStore) {
+    storeRef.current = next;
+    setMessages(next.messages);
+    setFields(next.fields);
+    saveOpportunityChat(next);
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView?.({ behavior: 'smooth' });
@@ -208,7 +198,7 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
     async (opts: { message: string; cv_text?: string; cv_filename?: string; display?: string }) => {
       const raw = opts.message.trim();
       const hasCv = Boolean(opts.cv_text?.trim());
-      if ((!raw && !hasCv) || sending) return;
+      if ((!raw && !hasCv) || sending || !hydrated) return;
 
       const display = displayUserContent(
         opts.display || raw || (opts.cv_filename ? `Attached CV: ${opts.cv_filename}` : '…')
@@ -217,14 +207,10 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
 
       setSending(true);
       setError(null);
-      const history = messages
-        .filter((m) => m.role === 'user' || m.role === 'assistant')
-        .map((m) =>
-          m.role === 'user'
-            ? { role: m.role, content: displayUserContent(m.content) }
-            : { role: m.role, content: m.content }
-        );
-      setMessages((prev) => [...prev, { role: 'user', content: display }]);
+      const history = historyForApi(storeRef.current.messages);
+      // Sending while a listing is open engages it; a CV upload does not.
+      const job = hasCv ? undefined : jobInView;
+      setMessages((prev) => [...prev, { role: 'user', content: display, ...(job ? { job } : {}) }]);
       setInput('');
 
       try {
@@ -247,68 +233,25 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
             apply_url: snap.apply_url ?? undefined,
           },
         });
-        setFields(res.fields);
-        const replyCard: OpportunityChatCardData | undefined = res.card
-          ? {
-              title: res.card.title,
-              subtitle: res.card.subtitle,
-              href: res.card.href || card.href,
-              apply_url: res.card.apply_url,
-              opportunity_id: res.card.opportunity_id,
-              slug: res.card.slug || snap.slug,
-            }
-          : card;
-
-        const appended: OpportunityChatMessage[] = [
-          ...messages.filter((m) => m.role === 'user' || m.role === 'assistant'),
-          { role: 'user', content: display },
-          { role: 'assistant', content: res.reply, card: replyCard },
-        ];
-
-        // Prefer server transcript for text, then re-attach cards for job widgets.
-        let next: OpportunityChatMessage[];
-        if (res.messages && res.messages.length >= appended.length) {
-          next = res.messages.map((m, i) => {
-            const base: OpportunityChatMessage = {
-              role: m.role,
-              content: m.role === 'user' ? displayUserContent(m.content) : m.content,
-              card: m.card
-                ? {
-                    title: m.card.title,
-                    subtitle: m.card.subtitle,
-                    href: m.card.href,
-                    apply_url: m.card.apply_url,
-                    opportunity_id: m.card.opportunity_id,
-                    slug: m.card.slug,
-                  }
-                : undefined,
-            };
-            // Last assistant turn always shows the current listing card.
-            if (i === res.messages!.length - 1 && m.role === 'assistant' && !base.card) {
-              base.card = replyCard;
-            }
-            return base;
-          });
-        } else {
-          next = appended;
-        }
-
-        setMessages(next);
-        saveOpportunityChat({ messages: next, fields: res.fields, updated_at: '' });
+        commit(
+          appendEngagedTurn(storeRef.current, {
+            user: display,
+            reply: res.reply,
+            job,
+            fields: res.fields,
+          })
+        );
       } catch (e) {
         const honest = chatErrorMessage(e);
         setError(honest);
-        setMessages((prev) => {
-          const next = [...prev, { role: 'assistant' as const, content: honest }];
-          saveOpportunityChat({ messages: next, fields, updated_at: '' });
-          return next;
-        });
+        // A failed turn is shown but not kept: nothing was processed.
+        setMessages((prev) => [...prev, { role: 'assistant' as const, content: honest }]);
       } finally {
         setSending(false);
         inputRef.current?.focus();
       }
     },
-    [fields, messages, sending, snap, card]
+    [fields, sending, hydrated, snap, jobInView]
   );
 
   async function onPickCV(e: ChangeEvent<HTMLInputElement>) {
@@ -326,20 +269,13 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
         text = up.extracted_text ?? '';
         if (!text.trim()) throw new Error('Could not read that file. Try PDF, DOCX, or TXT.');
         if (up.placement_ready) {
-          setMessages((prev) => {
-            const next: OpportunityChatMessage[] = [
-              ...prev,
-              { role: 'user', content: `Attached CV: ${file.name}` },
-              {
-                role: 'assistant',
-                content:
-                  'Your CV is processed and your profile is ready for matching. What would you like to know about this role?',
-                card,
-              },
-            ];
-            saveOpportunityChat({ messages: next, fields, updated_at: '' });
-            return next;
-          });
+          commit(
+            appendEngagedTurn(storeRef.current, {
+              user: `Attached CV: ${file.name}`,
+              reply:
+                'Your CV is processed and your profile is ready for matching. What would you like to know about this role?',
+            })
+          );
           setSending(false);
           return;
         }
@@ -388,12 +324,21 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
         aria-label="Opportunity assistant"
       >
         {!hydrated && <p className="text-center text-sm text-secondary">Loading conversation…</p>}
+        {hydrated && messages.length === 0 && (
+          <div className="space-y-3">
+            <div className="whitespace-pre-wrap text-sm leading-[1.65] text-main">
+              {buildWelcome(snap)}
+            </div>
+            <OpportunityChatCard card={card} />
+          </div>
+        )}
         {messages.map((m, i) => {
           if (m.role === 'user') {
             const text = displayUserContent(m.content);
             const cvName = cvFilenameFromContent(text);
             return (
-              <div key={`u-${i}`} className="flex justify-end">
+              <div key={`u-${i}`} className="flex flex-col items-end">
+                {m.job && startsJobRun(messages, i) ? <JobRefLabel job={m.job} /> : null}
                 <div
                   className={`max-w-[90%] rounded-xl bg-surface-muted px-3.5 py-2 text-sm leading-relaxed text-main ${
                     text.includes('\n') ? 'whitespace-pre-wrap' : ''
@@ -427,6 +372,13 @@ export function OpportunitySideChat({ snap }: { snap: OpportunitySnapshot }) {
           <p className="mb-2 text-center text-xs text-danger-ink" role="alert">
             {error}
           </p>
+        )}
+        {!needsAuth && (
+          <JobContextBar
+            job={jobInView}
+            disabled={sending || !hydrated}
+            onAction={(message) => void runTurn({ message })}
+          />
         )}
         {needsAuth ? (
           <button

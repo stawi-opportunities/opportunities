@@ -35,8 +35,8 @@ func newDualDB(t *testing.T) *dualDB {
 		return g
 	}
 	crawl, product := open(), open()
-	require.NoError(t, crawl.AutoMigrate(&domain.Source{}, &jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}, &jobqueue.CatalogCommandRecord{}))
-	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunitySourceRecord{}))
+	require.NoError(t, crawl.AutoMigrate(&domain.Source{}, &domain.CrawlRun{}, &jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}, &jobqueue.CatalogCommandRecord{}))
+	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
 	store := jobqueue.New(func(context.Context, bool) *gorm.DB { return crawl }).
 		WithProductDB(func(context.Context, bool) *gorm.DB { return product })
 	return &dualDB{ctx: ctx, crawl: crawl, product: product, store: store}

@@ -263,7 +263,6 @@ func latestHandler(jm JobsBackend) http.HandlerFunc {
 			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
-		w.Header().Set("Cache-Control", "public, max-age=30")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"results": toSearchResults(rows, nil)})
 	}
@@ -313,7 +312,6 @@ func categoriesHandler(jm JobsBackend, reg *opportunity.Registry) http.HandlerFu
 		if kind != "" {
 			body["kind"] = kind
 		}
-		w.Header().Set("Cache-Control", "public, max-age=60")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(body)
 	}
@@ -374,7 +372,6 @@ func categoryJobsHandler(jm JobsBackend) http.HandlerFunc {
 			writeUpstreamError(req.Context(), w, "query", err)
 			return
 		}
-		w.Header().Set("Cache-Control", "public, max-age=30")
 		writeJSON(w, http.StatusOK, map[string]any{
 			"category":    slug,
 			"results":     toSearchResults(page.Hits, nil),
@@ -411,7 +408,6 @@ func jobStatsHandler(jm JobsBackend) http.HandlerFunc {
 			}
 			totalCompanies = n
 		}
-		w.Header().Set("Cache-Control", "public, max-age=300")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"total_jobs":      totalJobs,
@@ -559,7 +555,6 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 			resp.Facets = shapeFacetsForSPA(facets)
 		}
 
-		w.Header().Set("Cache-Control", "public, max-age=60")
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}

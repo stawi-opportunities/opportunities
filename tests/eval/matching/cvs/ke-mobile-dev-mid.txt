@@ -1,0 +1,63 @@
+BRIAN OCHIENG ODHIAMBO
+MOBILE DEVELOPER - FLUTTER / KOTLIN
+
+brian.o@example.com   ·   +254 701 000 552   ·   Kisumu, Kenya   ·   github.com/bochieng-dev
+
+=================================================================
+SUMMARY
+=================================================================
+Mobile developer, 4 years building Android and cross-platform apps for
+fintech and logistics. Most of my work is Flutter (Dart) with Riverpod,
+plus native Kotlin for payment SDK integrations. Shipped 6 apps to the
+Play Store, two with 100k+ installs. Comfortable working remotely or
+hybrid, prefer Nairobi/Kisumu or remote.
+
+=================================================================
+EXPERIENCE
+=================================================================
+
+MOBILE ENGINEER                                          2023 - PRESENT
+Pesaflow Digital Ltd (fintech), Nairobi (hybrid)
+ * Lead dev on the agent banking app (Flutter) used by ~3,000 agents
+ * Integrated M-Pesa STK push and card payments via native Kotlin plugin
+ * Offline-first sync using Drift (SQLite); cut failed transactions 40%
+ * Set up CI with GitHub Actions + Fastlane, automated Play Store releases
+ * Code reviews for 3 junior developers
+
+ANDROID DEVELOPER                                        2021 - 2023
+Bodaboda Connect, Kisumu
+ * Built rider and customer apps in Kotlin (MVVM, Coroutines, Room)
+ * Google Maps SDK, live location tracking, push notifications (FCM)
+ * Migrated part of the customer app to Flutter
+
+JUNIOR DEVELOPER (CONTRACT)                              2020 - 2021
+Freelance / Upwork
+ * Small Flutter apps for local businesses - menus, booking, loyalty cards
+ * Firebase auth, Firestore, simple REST backends
+
+=================================================================
+EDUCATION
+=================================================================
+BSc Computer Science - Maseno University, 2020
+ Final project: offline SMS-based crop price app for farmers
+
+=================================================================
+SKILLS
+=================================================================
+Languages ...... Dart, Kotlin, Java, some Swift, JavaScript
+Frameworks ..... Flutter, Jetpack Compose, Riverpod, Bloc
+Data ........... Drift, Room, Firebase, REST, GraphQL
+Tooling ........ Git, GitHub Actions, Fastlane, Codemagic, Sentry
+Other .......... Play Store publishing, app performance profiling,
+                 unit/widget testing
+
+=================================================================
+LANGUAGES
+=================================================================
+English - fluent | Kiswahili - fluent | Dholuo - native
+
+PROJECTS
+ - Shamba Bei: open-source Flutter app showing market crop prices, 5k installs
+ - Contributor to a Flutter M-Pesa plugin on GitHub (bug fixes, docs)
+
+References available on request.

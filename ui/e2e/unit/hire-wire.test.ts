@@ -93,6 +93,10 @@ describe('the e2e mock speaks the recorded wire format', () => {
     ['CloseJob', { id: 'job_1' }],
     ['ListApplications', { job_id: 'job_1' }],
     ['AdvanceApplication', { id: 'app_1', to_stage: 'screen' }],
+    ['ListMyWorkspaces', {}],
+    ['ListMembers', {}],
+    ['InviteMember', { email: 'x@y.co', role: 'recruiter' }],
+    ['ListInvites', {}],
   ])('%s: every key the mock sends is one the server sends', (method, body) => {
     const mock = hireBackend({ jobs: [{ ...job }], apps: [{ ...app }] });
     const ours = new Set(paths(mock.respond(method, body)));
@@ -109,8 +113,7 @@ describe('the e2e mock speaks the recorded wire format', () => {
   });
 });
 
-// Company workspaces (ats.v1 Workspace, Member, Invite). Not in the recorded
-// fixture yet: the server side ships in its own PR; re-record once both land.
+// Company workspaces (ats.v1 Workspace, Member, Invite).
 describe('workspace mappers', () => {
   it('map the protojson shape and default what the wire leaves out', () => {
     expect(toWorkspace({ id: 'ws_1', name: 'Acme', partitionId: 'p1', role: 'recruiter', createdAt: 't' })).toEqual({

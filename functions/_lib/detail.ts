@@ -29,7 +29,7 @@ import {
   type JobSnapshot,
 } from './job-page';
 import { sanitizeDescription } from './sanitize';
-import { buildId } from './build';
+import { buildId, stylesheetPreload } from './build';
 
 export { buildId };
 import { JOB_LIST, serveIsland } from './lists';
@@ -156,6 +156,8 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
     .transform(new Response(shellText, { headers: { 'Content-Type': HTML } }));
 
   const headers = new Headers({ 'Content-Type': HTML, 'Cache-Control': expired ? CACHE_GONE : CACHE_OK });
+  const preload = stylesheetPreload(shellText);
+  if (preload) headers.append('Link', preload);
   if (expired) headers.set('X-Robots-Tag', 'noindex');
   const out = new Response(page.body, { status: expired ? 410 : 200, headers });
   return finish(ctx, cacheKey, out, url);

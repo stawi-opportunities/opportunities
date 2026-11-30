@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/zlib"
+	"context"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -521,4 +522,27 @@ func TestPDFChild_HelperReportsOOMScore(t *testing.T) {
 	adj, err := os.ReadFile("/proc/self/oom_score_adj")
 	require.NoError(t, err)
 	fmt.Printf("exit=%d oom_score_adj=%s\n", code, strings.TrimSpace(string(adj)))
+}
+
+// A caller waiting for a PDF child slot can give up: the wait honours its
+// context instead of blocking.
+func TestExtractTextFromPDFContext_SlotWaitHonoursContext(t *testing.T) {
+	for range pdfChildConcurrency {
+		pdfChildSlots <- struct{}{}
+	}
+	defer func() {
+		for range pdfChildConcurrency {
+			<-pdfChildSlots
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	doc := onePagePDF(flateStream(t, "", []byte("BT ET")), 1)
+
+	start := time.Now()
+	_, err := ExtractTextFromPDFContext(ctx, doc)
+
+	require.ErrorIs(t, err, ErrPDFParserBusy)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(start), 2*time.Second)
 }

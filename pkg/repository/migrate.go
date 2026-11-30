@@ -42,6 +42,7 @@ func Models() []any {
 		&domain.Source{},
 		&domain.CrawlJob{},
 		&SourceRecipe{},
+		&SeedRetirement{},
 		&domain.CrawlRun{},
 		&jobqueue.QueueRecord{},
 		&jobqueue.IngestEventRecord{},

@@ -1,0 +1,48 @@
+ELIKEM KOFI AGBENYEGA
+Computer Science Graduate
+
+elikem.a@example.com | +233 54 000 1187 | Ho / Accra, Ghana | github.com/elikem-example
+
+OBJECTIVE
+Recent Computer Science graduate looking for a graduate trainee, software engineering internship or junior developer role (backend or full stack). I enjoy building APIs and working with data. Open to on-site in Accra, hybrid, or remote.
+
+EDUCATION
+BSc Computer Science, First Class Honours — University of Ghana, Legon (2025)
+Relevant courses: Data Structures & Algorithms, Databases, Operating Systems, Software Engineering, Computer Networks, Machine Learning
+Final year project: "Twi speech-to-text for farmers' market price queries" (Python, Hugging Face, FastAPI)
+
+INTERNSHIPS & EXPERIENCE
+
+Software Engineering Intern — PayGhana Ltd, Accra (Jun 2024 – Sep 2024)
+- Wrote REST endpoints in Python (Django REST Framework) for merchant onboarding
+- Added unit tests and fixed bugs from the backlog
+- Learned Docker and GitHub Actions in the team's CI pipeline
+
+IT Support Intern — Volta Regional Health Directorate, Ho (Jun 2023 – Aug 2023)
+- Set up and maintained workstations, printers and the local network
+- Helped migrate patient records spreadsheets to a simple MySQL database
+
+National Service (current) — Teaching Assistant, Department of Computer Science, University of Ghana (Oct 2025 – present)
+- Lab sessions for Introduction to Programming (Python) for about 120 first years
+
+PROJECTS
+- CampusRide: carpool app for UG students (Flutter + Firebase), 400 users
+- Library API: Go + PostgreSQL REST API with JWT auth (hobby project to learn Go)
+- Kaggle: Ghana house price prediction notebook (top 20%)
+
+TECHNICAL SKILLS
+Python, Java, JavaScript, Go (beginner), SQL
+Django, FastAPI, React (basic), Flutter (basic)
+PostgreSQL, MySQL, Firebase
+Git, Docker, Linux command line
+
+ACTIVITIES
+- Google Developer Student Club, Legon — Lead (2024-2025)
+- Hackathon: 2nd place, Accra Fintech Hackathon 2024
+
+LANGUAGES
+English (fluent), Ewe (native), Twi (conversational)
+
+REFEREES
+Dr. F. Katsriku, Senior Lecturer, Dept. of Computer Science, University of Ghana — f.katsriku@example.com
+Mr. R. Amoah, Engineering Manager, PayGhana Ltd — +233 24 000 5560

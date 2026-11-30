@@ -565,3 +565,49 @@ func TestBackfill_ForcedBatchStopsAtTheFirstUnavailable(t *testing.T) {
 	require.Equal(t, howtoapply.Result{Scanned: 1, Unavailable: 1, Outage: true}, res)
 	require.EqualValues(t, 1, peeler.calls.Load())
 }
+
+// Rows peeled by an older algorithm version (their stored fingerprint lacks
+// the current version prefix) are queued again, with no manual write; rows
+// peeled by the current version, and rows with no fingerprint at all
+// (connector-peeled), are not. The instructions already stored are kept.
+func TestBackfill_RequeuesRowsPeeledByOlderAlgorithm(t *testing.T) {
+	ctx := context.Background()
+	db := newBackfillDB(t)
+	base := time.Now().Add(-48 * time.Hour)
+	text := body + "To apply, email jobs@example.test."
+	oldFP := strings.TrimPrefix(jobqueue.PeelSourceFingerprint(text), jobqueue.PeelAlgoVersion+":")
+	curFP := jobqueue.PeelSourceFingerprint(text)
+
+	seed(t, db, "old-none", "Engineer", text, "", `{"how_to_apply_peel":"none","how_to_apply_peel_src":"`+oldFP+`"}`, base)
+	seed(t, db, "old-ok", "Engineer", body+"To apply, call 0712 345 678.", "Earlier instructions", `{"how_to_apply_peel":"ok","how_to_apply_peel_src":"v1:`+oldFP+`"}`, base)
+	seed(t, db, "cur-none", "Engineer", text, "", `{"how_to_apply_peel":"none","how_to_apply_peel_src":"`+curFP+`"}`, base)
+	seed(t, db, "no-fp", "Engineer", text, "", `{"how_to_apply_peel":"none"}`, base)
+
+	backlog, err := howtoapply.CountBacklog(ctx, db)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, backlog.Total(), "only the two rows peeled by an older version")
+
+	peeler := &splitPeeler{}
+	res, err := howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 25})
+	require.NoError(t, err)
+	require.Equal(t, 2, res.Scanned)
+	require.Equal(t, 2, res.Peeled)
+
+	desc, how, _, mark, _ := peelState(t, db, "old-none")
+	require.Equal(t, "ok", mark)
+	require.NotContains(t, desc, "jobs@example.test")
+	require.Equal(t, "To apply, email jobs@example.test.", how)
+
+	desc, how, _, mark, _ = peelState(t, db, "old-ok")
+	require.Equal(t, "ok", mark)
+	require.NotContains(t, desc, "0712")
+	require.Equal(t, "Earlier instructions\nTo apply, call 0712 345 678.", how, "stored instructions are kept, new ones added")
+
+	var src string
+	require.NoError(t, db.QueryRow(`SELECT attributes->>'how_to_apply_peel_src' FROM opportunities WHERE canonical_id='old-none'`).Scan(&src))
+	require.True(t, strings.HasPrefix(src, jobqueue.PeelAlgoVersion+":"), "re-peel stores the current version, got %q", src)
+
+	res, err = howtoapply.Run(ctx, db, peeler, howtoapply.BackfillOptions{Limit: 25})
+	require.NoError(t, err)
+	require.Zero(t, res.Scanned, "re-peeled rows are not queued again")
+}

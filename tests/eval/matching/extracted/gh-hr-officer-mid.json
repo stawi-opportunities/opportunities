@@ -1,0 +1,108 @@
+{
+  "name": "EFUA ANNAN-BOATENG",
+  "email": "efua.a@example.com",
+  "emails": [
+    "efua.a@example.com",
+    "n.agyeman@example.com"
+  ],
+  "phone": "+233 26 000 4419",
+  "phones": [
+    "+233 26 000 4419",
+    "+233 24 000 6612"
+  ],
+  "location": "Tema, Greater Accra, Ghana",
+  "current_title": "Human Resources Officer",
+  "bio": "HR generalist with 5 years of experience in recruitment, onboarding, employee relations, HR administration and payroll support in manufacturing and services organisations. Member of the Institute of Human Resource Management Practitioners (IHRMP), Ghana. Familiar with the Ghana Labour Act 2003 (Act 651), SSNIT and tier-2 pension administration. Looking for an HR Officer, Senior HR Officer or HR Business Partner (junior) role in Accra or Tema. Hybrid work welcome.",
+  "seniority": "mid",
+  "years_experience": 5,
+  "primary_industry": "Manufacturing and services",
+  "strong_skills": [
+    "Recruitment and selection",
+    "Onboarding",
+    "Employee relations",
+    "HR administration",
+    "Payroll inputs",
+    "Performance management",
+    "Labour law compliance (Act 651)"
+  ],
+  "working_skills": [
+    "Attendance tracking",
+    "Leave management",
+    "Reference checks",
+    "Interview scheduling",
+    "Offer letters",
+    "Staff welfare / wellness events",
+    "SSNIT and tier-2 pension administration"
+  ],
+  "tools_frameworks": [
+    "Sage HR",
+    "BambooHR",
+    "MS Excel",
+    "HRIS"
+  ],
+  "certifications": [
+    "IHRMP Ghana — Associate Member (2021)",
+    "SHRM Essentials of HR Management (online), 2022"
+  ],
+  "preferred_roles": [
+    "HR Officer",
+    "Senior HR Officer",
+    "HR Business Partner (junior)"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Fante (native)",
+    "Twi (fluent)",
+    "Ga (basic)"
+  ],
+  "education": "MA in Human Resource Management — University of Ghana Business School (2023) · Part-time\nBA in Psychology and Sociology — University of Ghana, Legon (2018)",
+  "education_history": [
+    {
+      "school": "University of Ghana Business School",
+      "degree": "MA",
+      "field": "Human Resource Management",
+      "start_date": "",
+      "end_date": "2023",
+      "notes": "part-time"
+    },
+    {
+      "school": "University of Ghana, Legon",
+      "degree": "BA",
+      "field": "Psychology and Sociology",
+      "start_date": "",
+      "end_date": "2018",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Tema Steelworks Ltd",
+      "title": "Human Resources Officer",
+      "start_date": "2022-03",
+      "end_date": "present",
+      "summary": "End-to-end recruitment for 120+ roles per year (skilled trades, supervisors, office staff)\nOnboarding, induction programmes and probation reviews\nMaintain HRIS (Sage HR) and personnel files for 650 employees\nPrepare monthly payroll inputs, SSNIT and tier-2 pension schedules\nHandle grievances and disciplinary processes with line managers and the union\nCoordinated annual performance appraisal cycle and training needs analysis"
+    },
+    {
+      "company": "Goldstar Hospitality Group",
+      "title": "HR Assistant",
+      "start_date": "2020-01",
+      "end_date": "2022-02",
+      "summary": "Scheduling interviews, reference checks and offer letters\nLeave management and attendance tracking\nOrganised staff welfare events and wellness days"
+    },
+    {
+      "company": "Ghana Revenue Authority, HR Department",
+      "title": "National Service Personnel",
+      "start_date": "2018",
+      "end_date": "2019",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Accra",
+    "Tema"
+  ],
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

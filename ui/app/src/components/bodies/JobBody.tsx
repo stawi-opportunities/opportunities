@@ -18,7 +18,8 @@ export default function JobBody({ snap }: { snap: OpportunitySnapshot }) {
   const skillsNice = stringArrayAttr(snap, 'skills_nice_to_have');
 
   // Prefer description (HTML stored at normalize); description_html is legacy.
-  const descriptionHTML = snap.description_html ?? snap.description;
+  // || not ??: an empty description_html falls back to the description.
+  const descriptionHTML = snap.description_html || snap.description;
 
   return (
     <>

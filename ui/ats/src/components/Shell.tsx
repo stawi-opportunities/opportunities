@@ -3,11 +3,11 @@ import { BRAND } from "@design/brand";
 import { SECTIONS, hrefFor, navigate, type Section } from "../router";
 import { Lockup } from "./Lockup";
 
-const ICONS: Record<Section, ReactNode> = {
+// Navigation sections only ("interviews" is the candidate's own page, not a tab).
+const ICONS: Partial<Record<Section, ReactNode>> = {
   today: <path d="M4 5h16v15H4zM4 10h16M9 3v4M15 3v4" />,
   jobs: <path d="M4 8h16v11H4zM9 8V5h6v3" />,
   pipeline: <path d="M4 6h4v12H4zM10 6h4v8h-4zM16 6h4v5h-4z" />,
-  interviews: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2" />,
   settings: <path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4" />,
 };
 
@@ -95,7 +95,7 @@ export function Shell({ section, children, headerExtra }: { section: Section; ch
                 }`}
               >
                 <Icon id={s.id} />
-                <span>{s.id === "interviews" ? "Interviews" : s.label}</span>
+                <span>{s.label}</span>
               </a>
             </li>
           ))}

@@ -8,9 +8,11 @@ import (
 
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/tenancy"
+	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -40,6 +42,7 @@ func Models() []any {
 		&domain.OpportunityFlag{},
 		&jobqueue.OpportunityRecord{},
 		&jobqueue.OpportunityIdentityRecord{},
+		&jobqueue.OpportunityDedupeKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
 	}
@@ -47,6 +50,7 @@ func Models() []any {
 	models = append(models, applications.Schema()...)
 	models = append(models, savedjobs.Schema()...)
 	models = append(models, billing.Schema()...)
+	models = append(models, candidatestore.Schema()...)
 	return models
 }
 
@@ -68,8 +72,42 @@ func Run(ctx context.Context, dbManager datastore.Manager, migrationPath string)
 		Exec(`CREATE EXTENSION IF NOT EXISTS vector`).Error; err != nil {
 		return fmt.Errorf("matching migrate: create extension vector: %w", err)
 	}
+	if err := dropLegacyIndexes(pool.DB(SystemScope(ctx, "drop legacy indexes"), false)); err != nil {
+		return err
+	}
 	if err := pool.Migrate(ctx, migrationPath, Models()...); err != nil {
 		return fmt.Errorf("matching migrate: %w", err)
+	}
+	return nil
+}
+
+// legacyIndexes are indexes earlier releases created that a model no longer
+// declares. AutoMigrate never drops an index, so the setup Job does, before
+// it runs. Each drop is skipped when the table or index is absent.
+var legacyIndexes = []struct {
+	model any
+	name  string
+}{
+	// opportunity_identities allowed one hard key per canonical (a unique
+	// index on canonical_id). Cross-source dedupe maps several boards'
+	// postings to one canonical; the model declares a plain index under
+	// another name.
+	{&jobqueue.OpportunityIdentityRecord{}, "idx_opportunity_identities_canonical_id"},
+	// The peel backlog index was renamed (opportunities_peel_backlog_v2_idx)
+	// when its predicate gained the peel-version re-queue; gorm never alters
+	// or drops the old one, which would otherwise be maintained for nothing.
+	{&jobqueue.OpportunityRecord{}, "opportunities_peel_backlog_idx"},
+}
+
+func dropLegacyIndexes(db *gorm.DB) error {
+	m := db.Migrator()
+	for _, idx := range legacyIndexes {
+		if !m.HasTable(idx.model) || !m.HasIndex(idx.model, idx.name) {
+			continue
+		}
+		if err := m.DropIndex(idx.model, idx.name); err != nil {
+			return fmt.Errorf("matching migrate: drop legacy index %s: %w", idx.name, err)
+		}
 	}
 	return nil
 }

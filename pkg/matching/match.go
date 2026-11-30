@@ -10,6 +10,11 @@ import "time"
 //	applying  — extension started the apply flow
 //	applied   — application submitted; terminal
 //	overflow  — beyond the candidate's daily_cap; hidden from default polls
+//	retired   — an operator retire pass found the candidate no longer fits the
+//	            listing under the current fit rules; hidden from every
+//	            candidate-facing read and from budgets, reversible (see
+//	            Retirer; metadata.retired records why). Only untouched 'new'
+//	            rows are ever retired.
 type MatchStatus string
 
 const (
@@ -19,6 +24,7 @@ const (
 	StatusApplying  MatchStatus = "applying"
 	StatusApplied   MatchStatus = "applied"
 	StatusOverflow  MatchStatus = "overflow"
+	StatusRetired   MatchStatus = "retired"
 )
 
 // IsTerminal reports whether the state must never be downgraded.
@@ -36,7 +42,7 @@ func (s MatchStatus) IsTerminal() bool {
 func AllStatuses() []MatchStatus {
 	return []MatchStatus{
 		StatusNew, StatusViewed, StatusDismissed,
-		StatusApplying, StatusApplied, StatusOverflow,
+		StatusApplying, StatusApplied, StatusOverflow, StatusRetired,
 	}
 }
 

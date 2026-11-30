@@ -1,0 +1,7 @@
+{
+  "min_precision_at_3": 0.90,
+  "min_precision_at_10": 0.88,
+  "max_glaring_at_10": 0.05,
+  "max_glaring_at_3": 0.05,
+  "min_coverage_at_3": 0.15
+}

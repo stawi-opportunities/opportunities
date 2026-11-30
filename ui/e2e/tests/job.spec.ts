@@ -61,7 +61,8 @@ test.describe('search → job → apply', () => {
   test('"More from" the employer sits above similar jobs; a job is never in both', async ({ page }) => {
     await mockBackends(page);
     await page.goto(`/jobs/${JOB.slug}/`);
-    const more = page.getByRole('region', { name: `More from ${JOB.company}` });
+    // The heading uses the API's employer name, entity-decoded (fixture: 'Canonical &amp; Co').
+    const more = page.getByRole('region', { name: 'More from Canonical & Co' });
     await expect(more.getByRole('link')).toHaveCount(1);
     const similar = page.getByRole('region', { name: 'Similar jobs' });
     await expect(similar.getByRole('link')).toHaveCount(3);

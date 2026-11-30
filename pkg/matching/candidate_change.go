@@ -40,6 +40,8 @@ type CandidateChange struct {
 	// QueryText is the candidate-side text (CV summary / skills) fed to the
 	// cross-encoder as the rerank query. Empty disables reranking for this run.
 	QueryText string
+	// Seeker applies the seeker fit rules (GapFillInput.Seeker).
+	Seeker *SeekerProfile
 }
 
 // RunCandidateChange executes Path C. Returns ErrDebounced if the
@@ -71,5 +73,6 @@ func RunCandidateChange(ctx context.Context, in CandidateChange, deps CandidateC
 		DailyCap:       in.DailyCap,
 		WeeklyCap:      in.WeeklyCap,
 		QueryText:      in.QueryText,
+		Seeker:         in.Seeker,
 	}, deps.GapFill)
 }

@@ -1,0 +1,118 @@
+{
+  "name": "SIPHO ANDILE NDLOVU",
+  "email": "sipho.n@example.com",
+  "emails": [
+    "sipho.n@example.com",
+    "r.govender@example.com"
+  ],
+  "phone": "+27 83 000 7764",
+  "phones": [
+    "+27 83 000 7764",
+    "+27 82 000 3317"
+  ],
+  "location": "Durban (Umhlanga), KwaZulu-Natal, South Africa",
+  "current_title": "Human Resources Manager",
+  "bio": "Senior HR professional with 12 years of experience across manufacturing, logistics and retail, including 6 years as HR Manager. Registered Master HR Practitioner with SABPP. Strong in employee and labour relations (LRA, BCEA, EEA), CCMA and Bargaining Council matters, union negotiations, organisational design, talent management and B-BBEE skills development. Looking for HR Manager, Senior HR Business Partner or Head of HR roles in KwaZulu-Natal or Gauteng. Open to hybrid.",
+  "seniority": "senior",
+  "years_experience": 12,
+  "primary_industry": "Logistics",
+  "strong_skills": [
+    "Labour relations and union negotiations",
+    "CCMA representation",
+    "Organisational design and restructuring",
+    "Talent and performance management",
+    "Employment Equity \u0026 B-BBEE"
+  ],
+  "working_skills": [
+    "HR policy",
+    "Payroll oversight",
+    "Coaching line managers",
+    "Disciplinary and grievance processes",
+    "Shop steward forums and talent reviews",
+    "Recruitment and onboarding",
+    "IR support"
+  ],
+  "tools_frameworks": [
+    "SAP SuccessFactors",
+    "SAP",
+    "VIP",
+    "LRA",
+    "BCEA",
+    "EEA",
+    "B-BBEE",
+    "CCMA",
+    "Bargaining Council"
+  ],
+  "certifications": [
+    "SABPP Master HR Practitioner",
+    "Certificate in Labour Law — University of Cape Town"
+  ],
+  "preferred_roles": [
+    "HR Manager",
+    "Senior HR Business Partner",
+    "Head of HR"
+  ],
+  "languages": [
+    "English (fluent)",
+    "isiZulu (home language)",
+    "isiXhosa (conversational)",
+    "Afrikaans (basic)"
+  ],
+  "education": "Master of Commerce in Human Resource Management — University of KwaZulu-Natal (2018)\nBCom Honours in Industrial Psychology — University of KwaZulu-Natal (2011)",
+  "education_history": [
+    {
+      "school": "University of KwaZulu-Natal",
+      "degree": "Master of Commerce",
+      "field": "Human Resource Management",
+      "start_date": "",
+      "end_date": "2018",
+      "notes": ""
+    },
+    {
+      "school": "University of KwaZulu-Natal",
+      "degree": "BCom Honours",
+      "field": "Industrial Psychology",
+      "start_date": "",
+      "end_date": "2011",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Coastal Freight \u0026 Logistics (Pty) Ltd",
+      "title": "Human Resources Manager",
+      "start_date": "2019",
+      "end_date": "present",
+      "summary": "Lead the HR function for 1,400 employees across 6 depots (team of 7: HR officers, payroll, training)\nLead negotiator in annual wage negotiations with SATAWU; concluded 3-year agreement with no strike action\nRepresent the company at CCMA and Bargaining Council; reduced unfair dismissal awards by 60%\nLed a restructuring (Section 189) affecting 120 roles with full consultation compliance\nImplemented SAP SuccessFactors for performance and learning management\nEmployment Equity plan and B-BBEE skills development scorecard improved by 4 points"
+    },
+    {
+      "company": "Natal Packaging Group",
+      "title": "HR Business Partner",
+      "start_date": "2015",
+      "end_date": "2019",
+      "summary": "Business partner to manufacturing and supply chain leadership (650 staff)\nDisciplinary and grievance processes, shop steward forums, talent reviews"
+    },
+    {
+      "company": "Ubuntu Retail Stores",
+      "title": "HR Officer",
+      "start_date": "2012",
+      "end_date": "2015",
+      "summary": "Recruitment, onboarding and IR support for 40 stores"
+    },
+    {
+      "company": "eThekwini Municipality",
+      "title": "HR Intern",
+      "start_date": "2011",
+      "end_date": "2012",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "KwaZulu-Natal",
+    "Gauteng"
+  ],
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

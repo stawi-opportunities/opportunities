@@ -114,16 +114,17 @@ func activeFilter() []map[string]any {
 //	quality_score ← 0 (no proxy in the polymorphic schema)
 //	snippet       ← first 280 chars of description, on a word boundary
 //
-// description and snippet come from the description column: public-only for
-// a peeled row, and whatever HOW_TO_APPLY_UNPEELED_MODE publishes before the
-// peel (see privateAttributeKeys).
+// List rows never carry the description itself: twenty full bodies made a
+// search page ~218 KB. The job page reads it from GET /api/opportunities/{id}.
+// The snippet comes from the description column: public-only for a peeled
+// row, and whatever HOW_TO_APPLY_UNPEELED_MODE publishes before the peel
+// (see privateAttributeKeys).
 type searchResult struct {
 	ID             string     `json:"id"`
 	Slug           string     `json:"slug"`
 	Title          string     `json:"title"`
 	ApplyURL       string     `json:"apply_url"`
 	Company        string     `json:"company"`
-	Description    string     `json:"description,omitempty"`
 	LocationText   string     `json:"location_text"`
 	Country        string     `json:"country"`
 	RemoteType     string     `json:"remote_type"`
@@ -151,7 +152,6 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 		Title:          domain.CleanTitle(j.Title),
 		ApplyURL:       j.ApplyURL,
 		Company:        domain.DecodeEntities(j.IssuingEntity),
-		Description:    j.Description,
 		LocationText:   buildLocationText(j),
 		Country:        j.Country,
 		RemoteType:     deriveRemoteType(j),

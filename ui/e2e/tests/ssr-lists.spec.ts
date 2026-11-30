@@ -21,6 +21,8 @@ for (const p of PAGES) {
     expect((html.match(/data-testid="?job-row-title"?/g) ?? []).length).toBeGreaterThan(0);
     expect(html).toMatch(/id="?ssr-state-mount-[a-z-]+"?/);
     expect(html).not.toMatch(/<link rel="?preload"? as="?fetch"?/);
+    // The rows are server-rendered, so the "list needs JavaScript" note is gone.
+    expect(html).not.toContain('needs JavaScript');
     // Crawlable: real links to listing pages.
     expect(html).toMatch(/href="?\/(jobs|scholarships|tenders|deals|funding)\/[^"/ ]+\/"?/);
   });

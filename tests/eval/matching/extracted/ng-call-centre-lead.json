@@ -1,0 +1,94 @@
+{
+  "name": "BLESSING EKANEM OKON",
+  "email": "blessing.o@example.com",
+  "emails": [
+    "blessing.o@example.com",
+    "u.etim@example.com"
+  ],
+  "phone": "+234 816 000 2254",
+  "phones": [
+    "+234 816 000 2254",
+    "+234 803 000 9182"
+  ],
+  "location": "Port Harcourt / Lagos, Nigeria",
+  "current_title": "Contact Centre Team Lead",
+  "bio": "Customer experience professional | 8 years in inbound and outbound contact centres for banking and telecom | currently team lead over 22 agents | strong in coaching, QA, WFM and escalations | open to on-site, hybrid or fully remote leadership roles",
+  "seniority": "lead",
+  "years_experience": 8,
+  "primary_industry": "Customer Experience / Contact Centres (Banking \u0026 Telecom)",
+  "strong_skills": [
+    "people leadership",
+    "coaching",
+    "QA scoring",
+    "WFM / workforce planning",
+    "escalation management",
+    "KPI reporting (AHT, CSAT, FCR, NPS)"
+  ],
+  "working_skills": [
+    "complaint resolution",
+    "process improvement",
+    "call handling",
+    "floor support",
+    "induction and onboarding"
+  ],
+  "tools_frameworks": [
+    "Genesys Cloud",
+    "Genesys WFM",
+    "Zendesk",
+    "Freshdesk",
+    "Salesforce Service Cloud",
+    "Excel dashboards",
+    "Google Sheets",
+    "Microsoft Teams"
+  ],
+  "certifications": [
+    "COPC Certified CX Practitioner (2022)"
+  ],
+  "preferred_roles": [
+    "leadership roles"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Efik (native)",
+    "Nigerian Pidgin (fluent)"
+  ],
+  "education": "B.Sc. in Mass Communication — University of Uyo (2015)",
+  "education_history": [
+    {
+      "school": "University of Uyo",
+      "degree": "B.Sc.",
+      "field": "Mass Communication",
+      "start_date": "",
+      "end_date": "2015",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Rivers Commercial Bank Plc",
+      "title": "Team Lead, Customer Contact Centre",
+      "start_date": "2021-06",
+      "end_date": "present",
+      "summary": "- lead team of 22 agents across voice, WhatsApp and email channels\n- team CSAT 89% (bank average 82%), FCR 76%\n- daily huddles, weekly 1:1 coaching, call calibration with QA\n- manage escalations: fraud disputes, failed transfers, card issues\n- schedule and adherence monitoring using Genesys WFM\n- interview and onboard new agents, ran 6 induction classes"
+    },
+    {
+      "company": "ConnectTel Nigeria (outsourced via Prime BPO)",
+      "title": "Senior Customer Service Agent / Floor Support",
+      "start_date": "2018-03",
+      "end_date": "2021-05",
+      "summary": "- handled 80-100 calls/day, prepaid and postpaid issues\n- floor support for new hires, buddy system\n- acting supervisor on night shift (6 months)"
+    },
+    {
+      "company": "Prime BPO Services",
+      "title": "Customer Service Agent",
+      "start_date": "2017-01",
+      "end_date": "2018-02",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": null,
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

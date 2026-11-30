@@ -57,7 +57,7 @@ type OpportunityRecord struct {
 	City           *string    `gorm:"type:text"`
 	Remote         bool       `gorm:"not null;default:false"`
 	ApplyURL       string     `gorm:"type:text;not null;check:opportunities_apply_url_required,btrim(apply_url) <> ''"`
-	PostedAt       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:2,sort:desc nulls last;index:opportunities_sitemap_idx,priority:4"`
+	PostedAt       *time.Time `gorm:"index;index:opportunities_company_idx,priority:2,sort:desc nulls last;index:opportunities_active_closing_soon_idx,priority:2,sort:desc nulls last;index:opportunities_sitemap_idx,priority:4"`
 	Deadline       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:1,where:hidden=false AND status='active';index:opportunities_sitemap_idx,priority:6"`
 	Currency       *string    `gorm:"type:text"`
 	AmountMin      *float64
@@ -66,18 +66,29 @@ type OpportunityRecord struct {
 	Seniority      *string   `gorm:"type:text;index:opportunities_seniority_idx,where:hidden=false AND status='active' AND seniority IS NOT NULL"`
 	GeoScope       *string   `gorm:"type:text;index:opportunities_geo_scope_idx,where:hidden=false AND status='active' AND geo_scope IS NOT NULL"`
 	Status         string    `gorm:"type:text;not null;default:active;index"`
-	FirstSeenAt    time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_idx,priority:2,sort:desc;index:opportunities_sitemap_idx,priority:5"`
+	FirstSeenAt    time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_v2_idx,priority:2,sort:desc;index:opportunities_sitemap_idx,priority:5"`
 	LastSeenAt     time.Time `gorm:"not null;default:now();index;index:opportunities_active_recent_idx,sort:desc,where:hidden=false AND status='active';index:opportunities_kind_country_idx,priority:3,sort:desc"`
-	// Attributes carries the peel marker; opportunities_peel_backlog_idx serves
+	// Attributes carries the peel marker; opportunities_peel_backlog_v2_idx serves
 	// howtoapply.FetchBatch, whose predicate (backlogPredicate) it repeats.
-	Attributes json.RawMessage `gorm:"type:jsonb;not null;default:'{}';index:opportunities_peel_backlog_idx,priority:1,expression:(COALESCE(attributes->>'how_to_apply_peel'\\,'') = 'stale') DESC,where:hidden=false AND status='active' AND COALESCE(attributes->>'how_to_apply_peel'\\,'') <> 'failed' AND (description_raw IS NOT NULL OR (COALESCE(attributes->>'how_to_apply_peel'\\,'') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)='')))"`
+	Attributes json.RawMessage `gorm:"type:jsonb;not null;default:'{}';index:opportunities_peel_backlog_v2_idx,priority:1,expression:(COALESCE(attributes->>'how_to_apply_peel'\\,'') = 'stale') DESC,where:hidden=false AND status='active' AND COALESCE(attributes->>'how_to_apply_peel'\\,'') <> 'failed' AND (description_raw IS NOT NULL OR (COALESCE(attributes->>'how_to_apply_peel'\\,'') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)='')) OR (attributes->>'how_to_apply_peel' IN ('ok'\\,'none') AND COALESCE(attributes->>'how_to_apply_peel_src'\\,'') <> '' AND attributes->>'how_to_apply_peel_src' NOT LIKE 'v2:%'))"`
 	// Embedding is the pgvector column the worker writes and matching reads
 	// with raw SQL; gorm only creates it (no read or write permission).
 	Embedding *string `gorm:"type:vector(1024);->:false;<-:false;index:opportunities_embedding_hnsw,type:hnsw,expression:embedding vector_cosine_ops,where:embedding IS NOT NULL AND hidden=false AND status='active'"`
+	// EmbeddedContentHash is the FreshnessKey of the input the stored embedding
+	// was last written for (SetEmbedding). Re-observations skip the embed and
+	// fan-out only while it matches the observation's key; NULL until the
+	// first embed written after this column existed.
+	EmbeddedContentHash *string `gorm:"type:text"`
 	// SearchTSV is the generated full-text column the jobs API searches
 	// (search_tsv @@ websearch_to_tsquery), served by a GIN index; gorm only
 	// creates it.
-	SearchTSV    *string `gorm:"column:search_tsv;index:opportunities_search_tsv_gin,type:gin;type:tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(issuing_entity, '') || ' ' || coalesce(city, '') || ' ' || coalesce(region, '') || ' ' || coalesce(country, '') || ' ' || coalesce(employment_type, '') || ' ' || coalesce(seniority, '') || ' ' || coalesce(slug, ''))) STORED;->:false;<-:false"`
+	SearchTSV *string `gorm:"column:search_tsv;index:opportunities_search_tsv_gin,type:gin;type:tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(issuing_entity, '') || ' ' || coalesce(city, '') || ' ' || coalesce(region, '') || ' ' || coalesce(country, '') || ' ' || coalesce(employment_type, '') || ' ' || coalesce(seniority, '') || ' ' || coalesce(slug, ''))) STORED;->:false;<-:false"`
+	// CompanyKey is the employer name folded for grouping (domain.EmployerKey:
+	// case, punctuation, a leading "the" and trailing legal forms like Ltd or
+	// GmbH dropped). opportunities_company_idx serves the related endpoint's
+	// "more from this employer" list: live rows of one key, newest first. gorm
+	// only creates it.
+	CompanyKey   *string `gorm:"column:company_key;type:text GENERATED ALWAYS AS (NULLIF(regexp_replace(regexp_replace(btrim(regexp_replace(replace(regexp_replace(replace(replace(replace(replace(replace(replace(translate(coalesce(issuing_entity, ''), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '&amp', '&'), '&quot', ' '), '&nbsp', ' '), '&apos', ' '), '&lt', ' '), '&gt', ' '), '&#[0-9]+', ' ', 'g'), '&', ' and '), '[^a-z0-9\\u00c0-\\u1fff\\u2070-\\u2fff\\u3040-\\U0010ffff]+', ' ', 'g')), '^the (?=.)', ''), '(?<=.)( (ltd|limited|plc|inc|incorporated|llc|gmbh|ag|pty|corp|corporation|co|sa|sas|bv|nv|llp|kg|se))+$', ''), '')) STORED;->:false;<-:false;index:opportunities_company_idx,priority:1,where:company_key IS NOT NULL AND hidden=false AND status='active'"`
 	QualityScore *float64
 	Hidden       bool                      `gorm:"not null;default:false;index"`
 	HiddenReason *string                   `gorm:"type:text"`
@@ -88,13 +99,35 @@ type OpportunityRecord struct {
 
 func (OpportunityRecord) TableName() string { return "opportunities" }
 
+// OpportunityIdentityRecord maps a board posting's hard key to its
+// canonical. One canonical has several hard keys when boards list the same
+// opportunity (see OpportunityDedupeKeyRecord).
 type OpportunityIdentityRecord struct {
 	HardKey     string    `gorm:"primaryKey;type:text"`
-	CanonicalID string    `gorm:"type:varchar(20);not null;uniqueIndex"`
+	CanonicalID string    `gorm:"type:varchar(20);not null;index:opportunity_identities_canonical_idx"`
 	CreatedAt   time.Time `gorm:"not null;default:now()"`
 }
 
 func (OpportunityIdentityRecord) TableName() string { return "opportunity_identities" }
+
+// OpportunityDedupeKeyRecord maps a cross-source identity
+// (domain.BuildDedupeKey: kind, employer, title, place, country) to the
+// canonical that owns it, so a listing first seen on another board joins
+// that canonical instead of becoming a duplicate. opportunity_identities
+// stays the within-source identity (one hard key per board posting).
+type OpportunityDedupeKeyRecord struct {
+	DedupeKey   string `gorm:"primaryKey;type:varchar(64)"`
+	CanonicalID string `gorm:"type:varchar(20);not null;index"`
+	// HardKey is the board posting whose sighting registered the key, so a
+	// posting whose title or place changed can retire the key it left behind.
+	// Null on rows written before the column existed; they register it when
+	// their canonical is next sighted.
+	HardKey   *string   `gorm:"type:text;index"`
+	CreatedAt time.Time `gorm:"not null;default:now()"`
+	UpdatedAt time.Time `gorm:"not null;default:now()"`
+}
+
+func (OpportunityDedupeKeyRecord) TableName() string { return "opportunity_dedupe_keys" }
 
 type OpportunitySourceRecord struct {
 	CanonicalID    string    `gorm:"primaryKey;type:varchar(20);not null;index"`

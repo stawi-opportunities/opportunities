@@ -1,22 +1,27 @@
 package main
 
-import "testing"
+import (
+	"testing"
 
-func TestWithSearchBackendDefaultsAndRetiresPgSearch(t *testing.T) {
-	p := newJobsPostgres(nil)
-	if p.searchBackend != "lakebase_text" {
-		t.Fatalf("default backend = %q, want lakebase_text", p.searchBackend)
+	"github.com/stretchr/testify/require"
+)
+
+func TestWithSearchBackend(t *testing.T) {
+	require.Equal(t, searchBackendTSVector, newJobsPostgres(nil).searchBackend, "default backend")
+	cases := []struct{ in, want string }{
+		{"", searchBackendTSVector},
+		{"tsvector", searchBackendTSVector},
+		{"lakebase_text", searchBackendTSVector},
+		{"lakebase", searchBackendTSVector},
+		{"pg_search", searchBackendTSVector},
+		{"paradedb", searchBackendTSVector},
+		{"plain", searchBackendPlain},
+		{" PLAIN ", searchBackendPlain},
+		{"off", searchBackendPlain},
 	}
-	p.withSearchBackend("pg_search")
-	if p.searchBackend != "lakebase_text" {
-		t.Fatalf("pg_search map = %q, want lakebase_text", p.searchBackend)
-	}
-	p.withSearchBackend("plain")
-	if p.searchBackend != "plain" {
-		t.Fatalf("plain = %q", p.searchBackend)
-	}
-	p.withSearchBackend("lakebase")
-	if p.searchBackend != "lakebase_text" {
-		t.Fatalf("lakebase alias = %q", p.searchBackend)
+	for _, tc := range cases {
+		t.Run(tc.in, func(t *testing.T) {
+			require.Equal(t, tc.want, newJobsPostgres(nil).withSearchBackend(tc.in).searchBackend)
+		})
 	}
 }

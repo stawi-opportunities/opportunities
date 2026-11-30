@@ -18,15 +18,17 @@ import (
 	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/servicecatalog"
 	"github.com/pitabwire/frame/v3"
-	frameclient "github.com/pitabwire/frame/v3/client"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/setup"
 	"github.com/pitabwire/util"
 	"github.com/rs/xid"
+	"gorm.io/gorm"
 
 	candidatesconfig "github.com/stawi-opportunities/opportunities/apps/matching/config"
 	adminv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/admin/v1"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	eventv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/events/v1"
 	meV1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
 	httpv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
@@ -45,6 +47,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
 	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
+	"github.com/stawi-opportunities/opportunities/pkg/chatfix"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -56,6 +59,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
@@ -66,6 +70,38 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
+
+// runCatalogFixture repairs catalog rows older ingest code left uncleaned
+// (entity and shouted titles, placeholder countries, board-default deadlines,
+// missing categories). It is an idempotent data fixture of the setup Job: a
+// failure is logged and does not hold back the release; the next setup Job
+// retries it.
+func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) {
+	fixCtx := migrate.SystemScope(ctx, "catalog data fixture")
+	rep, err := catalogfix.Run(fixCtx, dbFn(fixCtx, false))
+	if err != nil {
+		util.Log(ctx).WithError(err).Error("catalog data fixture failed")
+		return
+	}
+	util.Log(ctx).WithField("titles", rep.Titles).WithField("locations", rep.Locations).
+		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).WithField("countries", rep.Countries).
+		Info("catalog data fixture complete")
+}
+
+// runChatFixture removes what older job side-chat left in candidate data:
+// a listing folded into the CV (draft and placement profile) and the
+// "You're viewing" turns added on every listing view. Idempotent; a failure
+// is logged and the next setup Job retries it.
+func runChatFixture(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) {
+	chatCtx := migrate.SystemScope(ctx, "chat data fixture")
+	rep, err := chatfix.Run(chatCtx, dbFn(chatCtx, false))
+	if err != nil {
+		util.Log(ctx).WithError(err).Error("chat data fixture failed")
+		return
+	}
+	util.Log(ctx).WithField("drafts", rep.Drafts).WithField("placements", rep.Placements).
+		Info("chat data fixture complete")
+}
 
 func main() {
 	ctx := context.Background()
@@ -133,35 +169,29 @@ func main() {
 	pool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	dbFn := pool.DB
 
-	// Handle database migration in setup mode (argv setup/migrate, DO_SETUP,
-	// DO_MIGRATION, or legacy DO_DATABASE_MIGRATE — see pkg/setupmode). The gorm
-	// models own the schema; capability SQL adds triggers. The job exits after
-	// migration instead of starting the service.
-	if setupmode.ShouldMigrate(&cfg) {
+	// Setup Job only (argv setup/migrate, DO_SETUP, DO_MIGRATION, or legacy
+	// DO_DATABASE_MIGRATE — see pkg/setupmode), then exit. The gorm models own
+	// the schema; capability SQL adds triggers. Both steps carry well-known
+	// names, so the legacy migrate argv runs them too.
+	svc.Setup().RegisterFunc(setup.NameMigrate, func(sctx context.Context) error {
 		// Product schema: catalog serving tables + candidate/matching/billing,
 		// applied on Frame's migration pool (see migrate.Run).
-		if err := migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()); err != nil {
-			log.WithError(err).Fatal("migrate failed")
-		}
-		log.Info("migration complete")
-
-		// Repair catalog rows older ingest code left uncleaned (entity and
-		// shouted titles, placeholder countries, board-default deadlines,
-		// missing categories). Idempotent; a failure is logged and does not
-		// hold back the release, the next setup Job retries it.
-		fixCtx := migrate.SystemScope(ctx, "catalog data fixture")
-		if rep, fixErr := catalogfix.Run(fixCtx, dbFn(fixCtx, false)); fixErr != nil {
-			log.WithError(fixErr).Error("catalog data fixture failed")
-		} else {
-			log.WithField("titles", rep.Titles).WithField("locations", rep.Locations).
-				WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).
-				Info("catalog data fixture complete")
-		}
-
+		return migrate.Run(sctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath())
+	})
+	svc.Setup().RegisterFunc(setup.NameBootstrap, func(sctx context.Context) error {
+		runCatalogFixture(sctx, dbFn)
+		runChatFixture(sctx, dbFn)
 		// Ensure service-notification templates exist for this product.
-		// Same setup Job as migrate. Requires
-		// NOTIFICATION_SERVICE_URI so TemplateSave can run against the platform.
-		ensureNotificationTemplates(ctx, &cfg)
+		// Requires NOTIFICATION_SERVICE_URI so TemplateSave can run against
+		// the platform.
+		ensureNotificationTemplates(sctx, &cfg)
+		return nil
+	})
+	if setupmode.ShouldMigrate(&cfg) {
+		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
+			log.WithError(err).Fatal("matching: setup failed")
+		}
+		log.Info("matching: setup complete")
 		return
 	}
 
@@ -217,14 +247,19 @@ func main() {
 			RerankModel:         cfg.RerankModel,
 			RerankDialect:       cfg.RerankDialect,
 			Registry:            reg,
-			// External inference (SiliconFlow) authenticates with its own API
-			// key in the Authorization header. The manager normally auto-attaches
-			// this service's OAuth bearer, which would clobber that header ΓåÆ SF
-			// 401. client.WithHTTPNoAuth() (frame v1.97.8+) hands us the full
-			// manager client ΓÇö OTEL spans, retry, connection pooling ΓÇö but with
-			// NO bearer, so the SF key survives. Per-call context deadlines
-			// (PooledReranker, Embed/Prompt) bound each request.
-			HTTPClient: svc.HTTPClientManager().Client(ctx, frameclient.WithHTTPNoAuth()),
+			// API-key auth and the extractor's own retries: no service
+			// bearer, no Frame retry underneath (outbound.Options). Each peer
+			// class gets its timeout at construction: chat generation runs
+			// for minutes, embeddings and rerank for seconds.
+			HTTPClient: svc.HTTPClientManager().Client(ctx,
+				outbound.Options(time.Duration(cfg.InferenceTimeoutSec)*time.Second)...),
+			EmbeddingHTTPClient: svc.HTTPClientManager().Client(ctx,
+				outbound.Options(time.Duration(cfg.EmbeddingTimeoutSec)*time.Second)...),
+			// One process-wide bound on chat calls; user-facing calls run at
+			// INFERENCE_PRIORITY, enrichment at extraction.PriorityBackground.
+			ChatMaxConcurrency:  cfg.InferenceMaxConcurrency,
+			ChatPriority:        cfg.InferencePriority,
+			ChatPriorityEnabled: cfg.InferencePriorityEnabled,
 		})
 		log.WithField("url", redact.URL(infBase)).Info("AI extraction enabled")
 	}
@@ -364,9 +399,25 @@ func main() {
 	if extractor != nil {
 		cvScorer = cv.NewScorer(extractor)
 	}
+	// cvService is the CV upload business layer: the upload handlers and
+	// the queued sectioning share it. Its collaborators are assembled
+	// further down; the queue consumers only start with svc.Run.
+	cvJobs := candidatestore.NewCVJobRepository(dbFn)
+	cvService := &cvupload.Service{
+		Jobs: cvJobs,
+		Enqueue: func(ctx context.Context, envelope []byte) error {
+			return svc.QueueManager().Publish(ctx, eventsv1.SubjectCVExtract, envelope)
+		},
+		// Each upload queues an LLM sectioning job.
+		RateLimit:    cfg.CVUploadRateLimit,
+		RateWindow:   cfg.CVUploadRateWindow,
+		AttemptLimit: cfg.CVUploadAttemptLimit,
+		Workers:      svc.WorkManager(),
+	}
 	if extractor != nil {
 		extractH := eventv1.NewCVExtractHandler(eventv1.CVExtractDeps{
 			Svc:                   svc,
+			Structurer:            cvService,
 			Extractor:             cvExtractorAdapter{extractor},
 			Scorer:                cvScorerAdapter{cvScorer},
 			ExtractorModelVersion: cfg.InferenceModel,
@@ -446,6 +497,11 @@ func main() {
 	// --- Continuous matching pipeline (Path A fan-out + Path C gap-fill) ---
 	// Path A and Path C are independent flags so killing Path C does not stop live fan-out.
 	needMatchPipeline := cfg.MatchingCandidateChangeEnabled || cfg.MatchingFanOutEnabled
+	var (
+		refanOutRef     string
+		refanOutKNN     *matching.KNN
+		refanOutRetirer *matching.Retirer
+	)
 	if needMatchPipeline {
 		gdb := dbFn(ctx, false)
 		sqlDBPipe, err := gdb.DB()
@@ -511,6 +567,10 @@ func main() {
 				if foRef == "" {
 					foRef = eventsv1.SubjectOpportunityFanOut
 				}
+				var fanOutTitles matching.TitleSimilarity
+				if extractor != nil {
+					fanOutTitles = matching.EmbeddingTitleSimilarity{Embedder: extractor}
+				}
 				foConsumer := matchingv1.NewOpportunityFanOutConsumer(matchingv1.OpportunityFanOutConsumerDeps{
 					KNN:             matchKNN,
 					Store:           matchStore,
@@ -525,8 +585,22 @@ func main() {
 					PublicSiteURL:   cfg.PublicSiteURL,
 					DefaultMinScore: cfg.MatchingMinScore,
 					Alerts:          matchAlerts,
+					Facts:           matchKNN,
+					Seekers:         candidatestore.SeekerStore{DB: sqlDBPipe},
+					Titles:          fanOutTitles,
 				})
 				svc.Init(ctx, frame.WithRegisterSubscriber(foRef, foURI, foConsumer))
+				// Operator re-fan-out publishes onto the queue this consumer drains.
+				refanOutRef = foRef + ".refanout"
+				refanOutURI := strings.TrimSpace(cfg.MatchingRefanOutPublishURI)
+				if refanOutURI == "" {
+					refanOutURI = foURI
+				}
+				svc.Init(ctx, queueurl.RegisterPublisher(refanOutRef, refanOutURI))
+				refanOutKNN = matchKNN
+				refanOutRetirer = &matching.Retirer{
+					DB: sqlDBPipe, Facts: matchKNN, Seekers: candidatestore.SeekerStore{DB: sqlDBPipe}, Titles: fanOutTitles,
+				}
 				log.WithField("queue", foRef).WithField("uri", redact.URL(foURI)).
 					Info("matching: Path A fan-out LIVE ΓÇö new jobs ΓåÆ conversation-grounded candidate_matches (weekly+daily caps)")
 			}
@@ -616,8 +690,11 @@ func main() {
 		matchIndexStore = matching.NewIndexStore(sqlDB)
 	}
 	var placementEmbedder placement.Embedder
+	// titleSim compares seeker and listing titles for the occupation gate.
+	var titleSim matching.TitleSimilarity
 	if extractor != nil {
 		placementEmbedder = extractor
+		titleSim = matching.EmbeddingTitleSimilarity{Embedder: extractor}
 	}
 	placementSvc := &placement.Service{
 		Store:        placementStore,
@@ -628,26 +705,35 @@ func main() {
 		EmbedQueue:   cfg.CandidateEmbeddingQueueName,
 		ModelVersion: cfg.EmbeddingModel,
 	}
+	if sqlDB != nil {
+		placementSvc.SeekerQuery = func(ctx context.Context, candidateID string) string {
+			p, err := candidatestore.LoadSeekerProfile(ctx, sqlDB, candidateID)
+			if err != nil {
+				util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).
+					Warn("placement: seeker profile unavailable; embedding the persona summary")
+				return ""
+			}
+			return p.QueryText()
+		}
+	}
 	if matchIndexStore != nil {
 		// Assign only a real store: a nil *IndexStore in the interface
 		// field would pass placement's nil checks and panic on use.
 		placementSvc.Index = matchIndexStore
 	}
 
-	uploadDeps := httpv1.UploadDeps{
-		Svc:       svc,
-		Archive:   arch,
-		Text:      textExtractor{},
-		Files:     cvFiles,
-		Profiles:  profileCV,
-		Placement: placementSvc,
-		Drafts:    candidateRepo,
-		DB:        sqlDB,
-		Contacts:  contactDir,
-	}
+	cvService.Archive = arch
+	cvService.Text = textExtractor{}
+	cvService.Files = cvFiles
+	cvService.Profiles = profileCV
+	cvService.Placement = placementSvc
+	cvService.Drafts = httpv1.CVDraftAdapter{Drafts: candidateRepo}
+	cvService.DB = sqlDB
+	cvService.Contacts = contactDir
 	if extractor != nil {
-		uploadDeps.Structure = cvExtractorAdapter{extractor}
+		cvService.Structure = cvExtractorAdapter{extractor}
 	}
+	uploadDeps := httpv1.UploadDeps{CV: cvService}
 	// Legacy upload/preferences/match paths require auth ΓÇö identity from JWT
 	// subject (or X-Candidate-ID only when OIDC is unset in dev).
 	mux.Handle("POST /candidates/cv/upload", authMW(httpv1.UploadHandler(uploadDeps)))
@@ -661,6 +747,7 @@ func main() {
 	mux.Handle("POST /candidates/preferences", authMW(httpv1.PreferencesHandler(svc, sqlDB)))
 	mux.Handle("GET /candidates/match", authMW(httpv1.MatchHandler(httpv1.MatchDeps{
 		Svc:             svc,
+		ServiceCtx:      ctx,
 		Store:           candStore,
 		Search:          search,
 		Persist:         persistStore,
@@ -723,6 +810,8 @@ func main() {
 	mux.Handle("PUT /me/onboarding", onboardingHandler)
 	// POST /me/chat — shared preference / intake + opportunity side-chat.
 	// Always platform chat-agent; no local LLM/heuristic fallback.
+	// Background loops registered once, at the end, through background.Option.
+	var backgroundLoops []background.Loop
 	var chatHandler http.HandlerFunc
 	if cfg.ChatAgentEnabled && strings.TrimSpace(cfg.ChatAgentServiceURI) != "" {
 		agentClient := chatagentclient.New(
@@ -760,12 +849,15 @@ func main() {
 				}
 			}
 		}
+		chatSessions := httpv1.NewChatSessionStore()
 		chatHandler = httpv1.MeChatAgentHandler(&httpv1.MeChatAgentDeps{
 			Client:    agentClient,
 			Drafts:    candidateRepo,
 			Placement: placementSvc,
 			Profiles:  profileCV,
+			Sessions:  chatSessions,
 		})
+		backgroundLoops = append(backgroundLoops, httpv1.SessionEndLoop(chatSessions, agentClient))
 		util.Log(ctx).WithField("uri", redact.URL(cfg.ChatAgentServiceURI)).Info("me/chat: using platform chat-agent")
 	} else {
 		util.Log(ctx).Error("me/chat: CHAT_AGENT_ENABLED and CHAT_AGENT_SERVICE_URI are required — no local fallback")
@@ -1011,6 +1103,22 @@ func main() {
 			PublicSiteURL: cfg.PublicSiteURL,
 		})))
 
+	// POST /_admin/matches/refanout — operator re-fan-out of the live
+	// catalogue after a matching rule change (docs/ops/matching-pipeline.md).
+	if refanOutKNN != nil {
+		mux.Handle("POST /_admin/matches/refanout",
+			httpmw.RequireAdmin(adminAuth, adminv1.RefanOutHandler(adminv1.RefanOutDeps{
+				Lister:           refanOutKNN,
+				Publisher:        adminv1.NewQueueFanOutPublisher(svc, refanOutRef),
+				MaxBatch:         cfg.MatchingRefanOutMaxBatch,
+				RatePerSec:       cfg.MatchingRefanOutRatePerSec,
+				Retirer:          refanOutRetirer,
+				MaxRetireBatch:   cfg.MatchingRetireMaxBatch,
+				MaxRetirePerCall: cfg.MatchingRetireMaxPerCall,
+				MaxRetireCall:    time.Duration(cfg.MatchingRetireMaxCallSeconds) * time.Second,
+			})))
+	}
+
 	// --- Trustage admin endpoints (shared secret or admin JWT) ---
 	mux.Handle("POST /_admin/cv/stale_nudge",
 		httpmw.RequireAdmin(adminAuth, adminv1.CVStaleNudgeHandler(adminv1.CVStaleNudgeDeps{
@@ -1074,6 +1182,9 @@ func main() {
 					Templates:       notifyTemplates,
 					ProfileID:       profileIDForCandidate,
 					PublicSiteURL:   cfg.PublicSiteURL,
+					SeekerDB:        sqlDB,
+					SeekerEmbedder:  placementEmbedder,
+					Titles:          titleSim,
 				})))
 		} else {
 			log.WithError(dbErr).Warn("_admin/matches/weekly_digest: sql.DB unwrap failed; route not registered")
@@ -1112,6 +1223,7 @@ func main() {
 			// Rebuild embedding on-demand when match refresh finds no vector
 			// (async embed after CV upload can lag or fail silently).
 			Placement: placementSvc,
+			Titles:    titleSim,
 			FreeTier:  freeGate,
 		}
 		meV1.Mount(mux, extDeps, authMW)
@@ -1160,8 +1272,23 @@ func main() {
 
 	svc.Init(ctx, frame.WithHTTPHandler(mux))
 	// The service's only background consumer (pkg/background): delayed
-	// free-tier match alerts fall due here.
-	svc.Init(ctx, background.Option(matchAlerts.Loop(time.Minute)))
+	// free-tier match alerts fall due here, and queued placement re-embeds.
+	// Placement personas rewritten outside a rebuild (setup data fixtures)
+	// get their match vector rebuilt here.
+	reembedDeps := &meV1.Deps{DB: sqlDB, Placement: placementSvc}
+	placementReembed := &placement.ReembedWorker{
+		DB: dbFn,
+		Reembed: func(ctx context.Context, candidateID string) error {
+			return meV1.ReembedCandidate(ctx, reembedDeps, candidateID)
+		},
+	}
+	svc.Init(ctx, background.Option(append(backgroundLoops,
+		matchAlerts.Loop(time.Minute),
+		placementReembed.Loop(time.Minute),
+		// CV sectioning jobs whose queue retries ran out stay processing;
+		// fail them so the candidate is told and can upload again.
+		cvupload.Reaper(cvJobs, 5*time.Minute),
+	)...))
 
 	if err := svc.Run(ctx, ""); err != nil {
 		log.WithError(err).Error("candidates: service run failed")
@@ -1217,8 +1344,12 @@ func (t *onboardMatchTrigger) TriggerInitialMatch(ctx context.Context, candidate
 
 type textExtractor struct{}
 
-func (textExtractor) FromPDF(b []byte) (string, error)  { return extraction.ExtractTextFromPDF(b) }
-func (textExtractor) FromDOCX(b []byte) (string, error) { return extraction.ExtractTextFromDOCX(b) }
+func (textExtractor) FromPDF(ctx context.Context, b []byte) (string, error) {
+	return extraction.ExtractTextFromPDFContext(ctx, b)
+}
+func (textExtractor) FromDOCX(_ context.Context, b []byte) (string, error) {
+	return extraction.ExtractTextFromDOCX(b)
+}
 
 // firstCSVToken returns the first non-empty comma-separated token (for
 // multi-key inference secrets shared with chat-agent).

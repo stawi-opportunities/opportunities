@@ -19,29 +19,51 @@ describe('fetchRelated', () => {
     expect(String(fetchMock.mock.calls[0]![0])).toBe(
       'https://api.stawi.org/opportunities/api/opportunities/qa-engineer-1/related?limit=4'
     );
-    expect(out).toEqual({ similar: [{ slug: 'b' }], sameCompany: [] });
+    expect(out).toEqual({ similar: [{ slug: 'b' }], sameCompany: [], companyName: '' });
   });
 
   it('treats an API error as "no related jobs"', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('nope', { status: 404 })));
-    await expect(fetchRelated('x')).resolves.toEqual({ similar: [], sameCompany: [] });
+    await expect(fetchRelated('x')).resolves.toEqual({
+      similar: [],
+      sameCompany: [],
+      companyName: '',
+    });
   });
 });
 
 describe('splitRelated', () => {
-  it('reads the new similar / same_company lists', () => {
+  it("reads main's shape: same_company is { name, results }", () => {
     expect(
       splitRelated(
-        { source_slug: 'me', similar: [row('a'), row('b')], same_company: [row('c')] },
+        {
+          source_slug: 'me',
+          similar: [row('a'), row('b')],
+          same_company: { name: 'AT&amp;T', results: [row('c')] },
+          results: [row('a'), row('b')],
+        },
         'me'
       )
-    ).toEqual({ similar: [row('a'), row('b')], sameCompany: [row('c')] });
+    ).toEqual({ similar: [row('a'), row('b')], sameCompany: [row('c')], companyName: 'AT&T' });
+  });
+
+  it('a placeholder employer (name null) keeps its rows but names nobody', () => {
+    expect(
+      splitRelated({ source_slug: 'me', same_company: { name: null, results: [row('c')] } }, 'me')
+    ).toMatchObject({ sameCompany: [row('c')], companyName: '' });
+  });
+
+  it('still accepts the early bare-array same_company', () => {
+    expect(splitRelated({ source_slug: 'me', same_company: [row('c')] }, 'me')).toMatchObject({
+      sameCompany: [row('c')],
+    });
   });
 
   it('falls back to results when the API has not split them yet', () => {
     expect(splitRelated({ source_slug: 'me', results: [row('a')] }, 'me')).toEqual({
       similar: [row('a')],
       sameCompany: [],
+      companyName: '',
     });
   });
 
@@ -51,11 +73,11 @@ describe('splitRelated', () => {
         {
           source_slug: 'me',
           similar: [row('me'), row('a'), row('c')],
-          same_company: [row('c'), row('me')],
+          same_company: { name: 'Acme', results: [row('c'), row('me')] },
         },
         'me'
       )
-    ).toEqual({ similar: [row('a')], sameCompany: [row('c')] });
+    ).toEqual({ similar: [row('a')], sameCompany: [row('c')], companyName: 'Acme' });
   });
 
   it('tolerates junk', () => {
@@ -64,8 +86,9 @@ describe('splitRelated', () => {
     ).toEqual({
       similar: [],
       sameCompany: [],
+      companyName: '',
     });
-    expect(splitRelated(null, 'me')).toEqual({ similar: [], sameCompany: [] });
+    expect(splitRelated(null, 'me')).toEqual({ similar: [], sameCompany: [], companyName: '' });
   });
 });
 
@@ -99,7 +122,7 @@ describe('related rails', () => {
     );
     const p = fetchRelated('slow');
     await vi.advanceTimersByTimeAsync(6100);
-    await expect(p).resolves.toEqual({ similar: [], sameCompany: [] });
+    await expect(p).resolves.toEqual({ similar: [], sameCompany: [], companyName: '' });
     vi.useRealTimers();
   });
 });

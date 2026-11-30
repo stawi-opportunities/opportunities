@@ -1,6 +1,7 @@
 // Package catalogfix repairs serving rows written before the ingest
 // normalisation learned to clean them: entity-escaped and shouted titles,
-// a board's placeholder country (Andorra for "no location"), a board's
+// countries stored as names or missing, a board's placeholder country
+// (Andorra for "no location"), a board's
 // synthetic deadline (crawl day + 30), and job rows with no category.
 //
 // Run is an idempotent data fixture. The product setup Job runs it after
@@ -31,6 +32,7 @@ type Report struct {
 	Deadlines  int `json:"deadlines"`
 	Relabelled int `json:"relabelled"`
 	Categories int `json:"categories"`
+	Countries  int `json:"countries"`
 }
 
 // Run applies every repair to the opportunities table of db.
@@ -45,6 +47,11 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	}
 	if rep.Categories, err = fixCategories(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: categories: %w", err)
+	}
+	// Countries before placeholder countries: that repair takes a source's
+	// usual country from its other rows, which must be codes by then.
+	if rep.Countries, err = fixCountries(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: countries: %w", err)
 	}
 	if rep.Titles, err = fixTitles(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: titles: %w", err)

@@ -10,7 +10,7 @@ test.describe.configure({ timeout: 60_000 });
 const cvFile = { name: 'amina-cv.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 fixture') };
 
 test('upload, then "Reading your CV…" while it is processed, then the filled fields', async ({ page }) => {
-  const state = candidateState({ subscription: 'active', plan: 'starter', cvAsync: { polls: 2, outcome: 'done' } });
+  const state = candidateState({ subscription: 'active', plan: 'starter', cvAsync: { readyAfterMs: 6000, outcome: 'done' } });
   await signIn(page, state, '/dashboard/#cv');
   await page.locator('#cv-upload input[type=file]').setInputFiles(cvFile);
   const status = page.getByTestId('cv-reading');
@@ -25,7 +25,7 @@ test('upload, then "Reading your CV…" while it is processed, then the filled f
 });
 
 test('edits made while the CV is read are never overwritten', async ({ page }) => {
-  const state = candidateState({ subscription: 'active', plan: 'starter', cvAsync: { polls: 3, outcome: 'done', gap: true } });
+  const state = candidateState({ subscription: 'active', plan: 'starter', cvAsync: { readyAfterMs: 6000, outcome: 'done', gap: true } });
   await signIn(page, state, '/dashboard/#cv');
   await page.locator('#cv-upload input[type=file]').setInputFiles(cvFile);
   await expect(page.getByTestId('cv-reading')).toContainText('Reading your CV');
@@ -42,7 +42,7 @@ test('edits made while the CV is read are never overwritten', async ({ page }) =
 });
 
 test('sectioning that fails says so calmly; the file is kept', async ({ page }) => {
-  const state = candidateState({ subscription: 'active', plan: 'starter', cvAsync: { polls: 1, outcome: 'failed' } });
+  const state = candidateState({ subscription: 'active', plan: 'starter', cvAsync: { readyAfterMs: 3000, outcome: 'failed' } });
   await signIn(page, state, '/dashboard/#cv');
   await page.locator('#cv-upload input[type=file]').setInputFiles(cvFile);
   await expect(page.getByTestId('cv-reading')).toContainText('could not read the sections');
@@ -50,7 +50,7 @@ test('sectioning that fails says so calmly; the file is kept', async ({ page }) 
 });
 
 test('coming back while a CV is still being read resumes the status', async ({ page }) => {
-  const state = candidateState({ subscription: 'active', plan: 'starter', cvAsync: { polls: 2, outcome: 'done' } });
+  const state = candidateState({ subscription: 'active', plan: 'starter', cvAsync: { readyAfterMs: 6000, outcome: 'done' } });
   await signIn(page, state, '/dashboard/#cv');
   await expect(page.getByTestId('cv-reading')).toContainText('Reading your CV');
   await expect(page.getByText('Your CV is read. We filled 2 empty fields.')).toBeVisible();
@@ -58,7 +58,7 @@ test('coming back while a CV is still being read resumes the status', async ({ p
 
 for (const c of [
   { status: 413, body: { title: 'document_too_large', code: 'document_too_large' }, text: /too large/ },
-  { status: 429, body: { title: 'rate_limited', detail: 'too many uploads' }, text: /Wait a few minutes/ },
+  { status: 429, body: { title: 'rate_limited', detail: 'too many uploads', retry_after_seconds: 120 }, text: /Try again in about 2 minutes/ },
   { status: 503, body: { title: 'enqueue_failed', code: 'enqueue_failed' }, text: /could not start reading/ },
 ]) {
   test(`upload answered ${c.status} reads plainly`, async ({ page }) => {

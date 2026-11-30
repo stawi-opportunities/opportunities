@@ -1,0 +1,11 @@
+[
+  {
+    "id": "myjobmag-page1-2026-11",
+    "reason": "replaced by the MyJobMag job-sitemap sources (seeds/africa/myjobmag-sitemaps.json); the listing-page rows read page 1 only",
+    "sources": [
+      { "source_type": "generic_html", "base_url": "https://www.myjobmag.co.ke" },
+      { "source_type": "generic_html", "base_url": "https://www.myjobmag.com" },
+      { "source_type": "generic_html", "base_url": "https://www.myjobmag.co.za" }
+    ]
+  }
+]

@@ -25,3 +25,14 @@ export function buildId(shellHtml: string): string {
 export function islandSearch(url: URL): string {
   return islandQuery(url.search);
 }
+/**
+ * A Link header that preloads the shell's stylesheet (the versioned
+ * /css/main.css). Sent with server-rendered HTML so the browser, and
+ * Cloudflare's Early Hints, start the one render-blocking request before
+ * the body is parsed. '' when the shell has no stylesheet link.
+ */
+export function stylesheetPreload(shellHtml: string): string {
+  const m = shellHtml.match(/<link\b[^>]*\brel="?stylesheet"?[^>]*\bhref="?([^"\s>]+)"?/);
+  const href = m?.[1];
+  return href && href.startsWith('/') ? `<${href}>; rel=preload; as=style` : '';
+}

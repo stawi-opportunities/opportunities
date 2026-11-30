@@ -1,0 +1,117 @@
+{
+  "name": "Johannes (Hannes) Pieter van der Merwe, CA(SA)",
+  "email": "hannes.v@example.com",
+  "emails": [
+    "hannes.v@example.com",
+    "d.steyn@example.com"
+  ],
+  "phone": "+27 82 000 4471",
+  "phones": [
+    "+27 82 000 4471",
+    "+27 83 000 2290"
+  ],
+  "location": "Stellenbosch, Western Cape, South Africa",
+  "current_title": "Finance Manager",
+  "bio": "I am a Chartered Accountant (SAICA) with 14 years' post-articles experience, the last eight in finance management roles within the agricultural, wine and manufacturing sectors. I have a proven record of strengthening financial controls, organising the finance function around timely and accurate reporting, and partnering with operational colleagues to realise cost savings. I have led finance teams of up to 15 people and reported directly to boards and audit committees. I favour a hands-on, collaborative leadership style and prioritise the development of my staff. I am seeking a Finance Manager, Financial Controller, Head of Finance or CFO position in the Western Cape; hybrid arrangements would be welcome.",
+  "seniority": "manager",
+  "years_experience": 14,
+  "primary_industry": "Agriculture, wine and manufacturing",
+  "strong_skills": [
+    "Financial reporting (IFRS)",
+    "Budgeting and forecasting",
+    "Internal controls and governance",
+    "Treasury and foreign exchange",
+    "Tax compliance (SARS)",
+    "ERP implementation (Sage X3, Pastel, SAP B1)",
+    "Board and audit committee reporting",
+    "Staff development and team leadership",
+    "Group consolidation and annual financial statements",
+    "Auditing",
+    "Cost accounting"
+  ],
+  "working_skills": [
+    "Payroll",
+    "Debtors and creditors administration",
+    "Packhouse cost accounting and seasonal labour",
+    "Daily cash management",
+    "Foreign exchange forward cover",
+    "Contract renegotiation and cost savings",
+    "External auditor and SARS relationships"
+  ],
+  "tools_frameworks": [
+    "IFRS",
+    "Pastel Evolution",
+    "Sage X3",
+    "SAP B1"
+  ],
+  "certifications": [
+    "Chartered Accountant — CA(SA) (South African Institute of Chartered Accountants, 2012)"
+  ],
+  "preferred_roles": [
+    "Finance Manager",
+    "Financial Controller",
+    "Head of Finance",
+    "CFO"
+  ],
+  "languages": [
+    "Afrikaans (home language)",
+    "English (fluent)"
+  ],
+  "education": "Chartered Accountant (CA(SA)) — South African Institute of Chartered Accountants (2012)\nPostgraduate Diploma in Accounting (CTA) — Stellenbosch University (2008)\nBCom (Accounting) — Stellenbosch University (2007)",
+  "education_history": [
+    {
+      "school": "South African Institute of Chartered Accountants",
+      "degree": "Chartered Accountant",
+      "field": "Accounting",
+      "start_date": "",
+      "end_date": "2012",
+      "notes": "CA(SA)"
+    },
+    {
+      "school": "Stellenbosch University",
+      "degree": "Postgraduate Diploma",
+      "field": "Accounting",
+      "start_date": "",
+      "end_date": "2008",
+      "notes": "CTA"
+    },
+    {
+      "school": "Stellenbosch University",
+      "degree": "BCom",
+      "field": "Accounting",
+      "start_date": "",
+      "end_date": "2007",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Boland Wine Estates (Pty) Ltd",
+      "title": "Finance Manager",
+      "start_date": "2018-09",
+      "end_date": "present",
+      "summary": "Responsible for the complete finance function of a group with R1.2bn turnover and four subsidiaries, including export debtors in GBP and EUR\nLead a team of 12 (management accountants, creditors, debtors, payroll and cost accounting)\nPrepare monthly management packs, annual budgets and rolling forecasts for the Executive Committee and Board\nOversaw the migration from Pastel Evolution to Sage X3; the month-end close was shortened from twelve to six working days\nManage the relationship with external auditors, SARS (income tax, VAT, customs and excise) and the group's banks\nAnalysed and renegotiated packaging and logistics contracts, realising savings of roughly R18m per annum\nImplemented a formalised internal controls framework, which was favourably noted by the audit committee"
+    },
+    {
+      "company": "Cape Fruit Packers Ltd",
+      "title": "Financial Accountant, later Senior Financial Accountant",
+      "start_date": "2013-03",
+      "end_date": "2018-08",
+      "summary": "Group consolidations and annual financial statements under IFRS\nCost accounting for packhouse operations and seasonal labour\nTreasury: daily cash management and foreign exchange forward cover"
+    },
+    {
+      "company": "Grant \u0026 Partners Inc.",
+      "title": "Audit Senior / Audit Manager",
+      "start_date": "2009-01",
+      "end_date": "2013-02",
+      "summary": "Audits of listed and privately-owned clients in agriculture and manufacturing\nSupervised audit teams of up to six trainees"
+    }
+  ],
+  "preferred_locations": [
+    "Western Cape"
+  ],
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

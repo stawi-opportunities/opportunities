@@ -1,0 +1,69 @@
+{
+  "name": "Patience Akello Nambi",
+  "email": "patience.n@example.com",
+  "emails": [
+    "patience.n@example.com"
+  ],
+  "phone": "+256 776 000 840",
+  "phones": [
+    "+256 776 000 840"
+  ],
+  "location": "Jinja, Uganda",
+  "current_title": "Senior Content Writer",
+  "bio": "I write long-form content, SEO articles and email copy for B2B SaaS, fintech and travel brands. Six years in, four of them freelance and remote. I am only open to remote work (full-time, part-time or retainer). No on-site roles please, I care for a family member at home.",
+  "seniority": "senior",
+  "years_experience": 6,
+  "primary_industry": "Content marketing / media (B2B SaaS, fintech, travel)",
+  "strong_skills": null,
+  "working_skills": null,
+  "tools_frameworks": null,
+  "certifications": null,
+  "preferred_roles": null,
+  "languages": null,
+  "education": "Bachelor of Arts in Journalism and Communication — Makerere University (2018)",
+  "education_history": [
+    {
+      "school": "Makerere University",
+      "degree": "Bachelor of Arts",
+      "field": "Journalism and Communication",
+      "start_date": "",
+      "end_date": "2018",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Brightpath Marketing Agency",
+      "title": "Senior Content Writer",
+      "start_date": "2023",
+      "end_date": "present",
+      "summary": "Write 8-12 long-form articles a month for SaaS clients (HR tech, accounting software, cybersecurity)\nKeyword research and briefs with Ahrefs and Surfer SEO; several articles ranking top 3 on Google\nEdit work from 4 junior writers, maintain the agency's style guide\nEmail newsletters and landing page copy; one onboarding sequence lifted trial conversion 14%"
+    },
+    {
+      "company": "Upwork / direct clients",
+      "title": "Freelance Content Writer",
+      "start_date": "2021",
+      "end_date": "2023",
+      "summary": "Top Rated Plus on Upwork, 60+ projects, 4.9 rating\nClients: a Kenyan fintech, a UK travel company, a US fitness app, an NGO annual report\nGhost-written LinkedIn posts for two founders"
+    },
+    {
+      "company": "Nile Basin Youth Network",
+      "title": "Communications Officer",
+      "start_date": "2019",
+      "end_date": "2021",
+      "summary": "Wrote donor reports, success stories, press releases and the quarterly newsletter\nManaged the website (WordPress) and social media"
+    },
+    {
+      "company": "a Kampala daily newspaper",
+      "title": "Reporter",
+      "start_date": "2018",
+      "end_date": "2019",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": null,
+  "remote_preference": "remote",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

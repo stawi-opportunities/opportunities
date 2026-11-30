@@ -300,7 +300,7 @@ SELECT m.opportunity_id, m.score,
        COALESCE(o.description,'')
 FROM candidate_matches m
 LEFT JOIN opportunities o ON o.canonical_id = m.opportunity_id
-WHERE m.candidate_id = $1 AND m.status NOT IN ('dismissed')
+WHERE m.candidate_id = $1 AND m.status NOT IN ('dismissed', 'retired')
 ORDER BY m.score DESC
 LIMIT $2`, candidateID, limit)
 	if err != nil {

@@ -163,3 +163,18 @@ func TestOutageLogEscalatesAfterAnHour(t *testing.T) {
 	require.False(t, outageEscalated(start, start.Add(59*time.Minute)))
 	require.True(t, outageEscalated(start, start.Add(61*time.Minute)))
 }
+
+// A "none" verdict is model work too: a tick full of rows the model found no
+// instructions in re-runs at once (those rows left the backlog).
+func TestHowToApplyBackfillLoop_NoneVerdictsReRun(t *testing.T) {
+	const limit = 4
+	ticks := &scriptedTicks{results: []howtoapply.Result{
+		{Scanned: limit, Peeled: 1, None: 3}, {Scanned: 2, None: 2},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, limit, time.Hour, 0, time.Hour) }()
+	require.Eventually(t, func() bool { return ticks.count() == 2 }, time.Second, 5*time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
+	require.Equal(t, 2, ticks.count(), "a partial tick waits the interval")
+}

@@ -5,6 +5,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
@@ -93,4 +97,82 @@ func TestSearch_ExcludesListingsDeactivatedByReconcile(t *testing.T) {
 	n, err := newJobsPostgres(dbFn).Count(ctx, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, n, "counts exclude it too")
+}
+
+// H7: a listing its source stopped showing, on a board no crawl ever vouched
+// for as complete (so no reconcile covers it), is taken down by the worker's
+// retention expiry sweep: gone from search and counts, and its job page
+// answers 404 like an unknown slug. A listing the source still shows stays.
+func TestPublicAPI_ExcludesListingsTakenDownByExpiry(t *testing.T) {
+	ctx := context.Background()
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainer(t, ctx)}), &gorm.Config{})
+	require.NoError(t, err)
+	dbFn := func(context.Context, bool) *gorm.DB { return g }
+	store := jobqueue.New(dbFn)
+	require.NoError(t, g.Create(&domain.Source{
+		BaseModel: domain.BaseModel{ID: "s1"}, Type: domain.SourceGenericHTML,
+		BaseURL: "https://s1.example.com", Status: domain.SourceActive,
+	}).Error)
+
+	now := time.Now().UTC()
+	ingest := func(key string, seenAt time.Time) {
+		t.Helper()
+		body, mErr := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicVariantsIngested, eventsv1.VariantIngestedV1{
+			VariantID: "v-" + key, SourceID: "s1", ExternalID: key, HardKey: "hk-" + key,
+			Kind: "job", Title: "Role " + key, ApplyURL: "https://x.test/" + key, ScrapedAt: seenAt,
+		}))
+		require.NoError(t, mErr)
+		require.NoError(t, store.Enqueue(ctx, jobqueue.EnqueueRequest{
+			VariantID: "v-" + key, SourceID: "s1", IdempotencyKey: "k-" + key, Payload: body,
+		}))
+		items, cErr := store.Claim(ctx, "w", 1, time.Minute)
+		require.NoError(t, cErr)
+		require.Len(t, items, 1)
+		_, cErr = store.Complete(ctx, items[0], jobqueue.Canonical{
+			CandidateID: "c-" + key, HardKey: "hk-" + key, Kind: "job", SourceID: "s1", ExternalID: key,
+			Title: "Role " + key, ApplyURL: "https://x.test/" + key, SeenAt: seenAt, Attributes: map[string]any{},
+		})
+		require.NoError(t, cErr)
+	}
+	ingest("closed", now.Add(-12*24*time.Hour))
+	for _, k := range []string{"live1", "live2", "live3", "live4"} {
+		ingest(k, now.Add(-time.Hour))
+	}
+	for i, started := range []time.Time{now.Add(-6 * 24 * time.Hour), now.Add(-3 * time.Hour)} {
+		require.NoError(t, g.Exec(`INSERT INTO crawl_runs (id, source_id, status, started_at, completed_at, jobs_found)
+			VALUES (?, 's1', 'completed', ?, ?, 4)`, fmt.Sprintf("run-%d", i), started, started.Add(time.Minute)).Error)
+	}
+	var closedSlug string
+	require.NoError(t, g.Raw(`SELECT slug FROM opportunities WHERE canonical_id='c-closed'`).Scan(&closedSlug).Error)
+	require.NotEmpty(t, closedSlug)
+
+	jm := newJobsPostgres(dbFn).withSearchBackend("plain")
+	detail := func(id string) int {
+		req := httptest.NewRequest(http.MethodGet, "/api/opportunities/"+id, nil)
+		req.SetPathValue("id", id)
+		rec := httptest.NewRecorder()
+		jobByIDHandler(jm)(rec, req)
+		return rec.Code
+	}
+	searchBody := func() string {
+		rec := httptest.NewRecorder()
+		searchHandler(jm, nil, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/search", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.String()
+	}
+	require.Equal(t, http.StatusOK, detail(closedSlug), "public until the sweep runs")
+	require.Contains(t, searchBody(), closedSlug)
+
+	res, err := store.ExpireStale(ctx, jobqueue.DefaultExpiryPolicy(), now)
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	require.EqualValues(t, 1, res[0].Expired)
+
+	require.Equal(t, http.StatusNotFound, detail(closedSlug))
+	require.Equal(t, http.StatusNotFound, detail("c-closed"))
+	require.NotContains(t, searchBody(), closedSlug)
+	require.Equal(t, http.StatusOK, detail("c-live1"))
+	n, err := jm.Count(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, 4, n)
 }

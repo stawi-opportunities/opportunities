@@ -1,0 +1,102 @@
+{
+  "name": "Dr. Akosua Nyarko Frimpong",
+  "email": "akosua.f@example.com",
+  "emails": [
+    "akosua.f@example.com",
+    "k.osei@example.com"
+  ],
+  "phone": "+233 50 000 6624",
+  "phones": [
+    "+233 50 000 6624",
+    "+233 24 000 3399"
+  ],
+  "location": "Takoradi, Western Region, Ghana",
+  "current_title": "Pharmacist-in-Charge / Branch Manager",
+  "bio": "Licensed pharmacist (Pharmacy Council of Ghana) with 6 years of experience across hospital and community pharmacy. Experienced in dispensing, clinical pharmacy ward rounds, antimicrobial stewardship, inventory management and NHIS claims. I currently manage a busy community pharmacy branch. I am looking for a Pharmacist, Superintendent Pharmacist or Hospital Pharmacist role in Ghana.",
+  "seniority": "manager",
+  "years_experience": 6,
+  "primary_industry": "Healthcare / Pharmacy",
+  "strong_skills": [
+    "Dispensing and counselling",
+    "Clinical medication review",
+    "Antimicrobial stewardship",
+    "Inventory and expiry management",
+    "Regulatory compliance",
+    "NHIS claims",
+    "Team supervision"
+  ],
+  "working_skills": [
+    "Patient counselling",
+    "Blood pressure and glucose screening services",
+    "Pharmacy software",
+    "Supplier order management",
+    "Expiry control",
+    "Branch revenue management"
+  ],
+  "tools_frameworks": [
+    "mPharma",
+    "Excel"
+  ],
+  "certifications": [
+    "Pharmacy Council of Ghana — Registered Pharmacist (2020, current)"
+  ],
+  "preferred_roles": [
+    "Pharmacist",
+    "Superintendent Pharmacist",
+    "Hospital Pharmacist"
+  ],
+  "languages": [
+    "English",
+    "Twi",
+    "Fante"
+  ],
+  "education": "Doctor of Pharmacy (PharmD) in Pharmacy — Kwame Nkrumah University of Science and Technology (2019)\nWASSCE — Wesley Girls' High School, Cape Coast (2013)",
+  "education_history": [
+    {
+      "school": "Kwame Nkrumah University of Science and Technology",
+      "degree": "Doctor of Pharmacy (PharmD)",
+      "field": "Pharmacy",
+      "start_date": "",
+      "end_date": "2019",
+      "notes": ""
+    },
+    {
+      "school": "Wesley Girls' High School, Cape Coast",
+      "degree": "WASSCE",
+      "field": "",
+      "start_date": "",
+      "end_date": "2013",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "HealthPlus Pharmacy, Takoradi",
+      "title": "Pharmacist-in-Charge / Branch Manager",
+      "start_date": "2022",
+      "end_date": "present",
+      "summary": "Superintendent pharmacist for a branch serving 250+ customers daily\nSupervise 2 pharmacists, 4 pharmacy technicians and 3 counter assistants\nEnsure compliance with Pharmacy Council and FDA Ghana regulations\nManage stock of ~2,500 SKUs, expiry control and supplier orders\nPatient counselling, blood pressure and glucose screening services\nBranch revenue up 28% in 2024"
+    },
+    {
+      "company": "Effia-Nkwanta Regional Hospital, Sekondi-Takoradi",
+      "title": "Hospital Pharmacist",
+      "start_date": "2020",
+      "end_date": "2022",
+      "summary": "Ward rounds on medical and paediatric wards, medication reviews\nMember of the Drugs and Therapeutics Committee and antimicrobial stewardship team\nProcessed NHIS claims and managed the outpatient dispensary"
+    },
+    {
+      "company": "Komfo Anokye Teaching Hospital, Kumasi",
+      "title": "House Officer (Internship) Pharmacist",
+      "start_date": "2019",
+      "end_date": "2020",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Ghana"
+  ],
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

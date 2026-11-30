@@ -1,0 +1,70 @@
+{
+  "name": "AMÉLIE KOUASSI MENSAH",
+  "email": "amelie.m@example.com",
+  "emails": [
+    "amelie.m@example.com"
+  ],
+  "phone": "+233 59 000 3317",
+  "phones": [
+    "+233 59 000 3317"
+  ],
+  "location": "Accra, Ghana",
+  "current_title": "Customer Support Specialist (FR/EN)",
+  "bio": "Professionnelle du support client avec 5 ans d'expérience, dont 3 ans en télétravail pour des entreprises SaaS et e-commerce en Europe et en Afrique de l'Ouest. Née à Abidjan (Côte d'Ivoire) et installée à Accra, je travaille couramment en français et en anglais. Je recherche exclusivement des postes 100 % à distance : agent ou spécialiste support client, support technique niveau 1-2, ou customer success.\n\n(English) Bilingual French/English customer support specialist, 5 years' experience, 3 of them fully remote. Seeking remote-only roles in customer support, technical support (tier 1-2) or customer success.",
+  "seniority": "mid",
+  "years_experience": 5,
+  "primary_industry": "customer support (SaaS \u0026 e-commerce)",
+  "strong_skills": null,
+  "working_skills": null,
+  "tools_frameworks": null,
+  "certifications": null,
+  "preferred_roles": null,
+  "languages": null,
+  "education": "Licence en Langues Étrangères Appliquées (Anglais/Espagnol) — Université Félix Houphouët-Boigny (2019)\nCertificate in Customer Service Excellence (online) — 2022",
+  "education_history": [
+    {
+      "school": "Université Félix Houphouët-Boigny",
+      "degree": "Licence",
+      "field": "Langues Étrangères Appliquées (Anglais/Espagnol)",
+      "start_date": "",
+      "end_date": "2019",
+      "notes": "Abidjan"
+    },
+    {
+      "school": "Online",
+      "degree": "Certificate",
+      "field": "Customer Service Excellence",
+      "start_date": "",
+      "end_date": "2022",
+      "notes": "Certificate in Customer Service Excellence (online)"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Kalo Software SAS",
+      "title": "Customer Support Specialist (FR/EN)",
+      "start_date": "2023",
+      "end_date": "present",
+      "summary": "Paris (fully remote)\n- Tier 1 and tier 2 support for a B2B invoicing SaaS used by 8,000 SMEs in France, Belgium and Francophone Africa\n- Handle 60-80 tickets/day via Zendesk email and chat, plus scheduled video calls\n- CSAT 96%, average first response under 1 hour\n- Write and translate help-centre articles (32 articles published in FR and EN)\n- Reproduce bugs, write Jira tickets for engineering, test fixes on staging\n- Onboarding sessions for new customers"
+    },
+    {
+      "company": "Afrimart Online",
+      "title": "Customer Service Agent (Francophone desk)",
+      "start_date": "2021",
+      "end_date": "2023",
+      "summary": "Accra (hybrid, then remote)\n- Supported customers in Côte d'Ivoire, Senegal and Togo by phone, WhatsApp and email\n- Order tracking, refunds, delivery issues and payment disputes (mobile money)\n- Trained 5 new French-speaking agents"
+    },
+    {
+      "company": "Hôtel du Plateau",
+      "title": "Bilingual Receptionist",
+      "start_date": "2019",
+      "end_date": "2021",
+      "summary": "Abidjan"
+    }
+  ],
+  "preferred_locations": null,
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

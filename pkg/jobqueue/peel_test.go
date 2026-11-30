@@ -43,6 +43,21 @@ func TestPlanPeel(t *testing.T) {
 			want: peelPlan{Description: public, Mark: PeelOK}},
 		{name: "peeled, source edited: keep public, store raw, mark stale", mode: UnpeeledHold, prior: peeled, desc: edited, hash: "h2", wantOK: true,
 			want: peelPlan{Description: public, Raw: edited, Mark: PeelStale, ResetFailures: true}},
+		// The content hash moved for another field but the text is the one
+		// already peeled: no re-peel, in either mode.
+		{name: "peeled, hash moved but same text: peel result stands", mode: UnpeeledHold,
+			prior: withPeeledFrom(peeled, full), desc: full, hash: "h2", wantOK: true,
+			want: peelPlan{Description: public, Mark: PeelOK}},
+		{name: "peeled, hash moved but same text in publish mode: peel result stands", mode: UnpeeledPublish,
+			prior: withPeeledFrom(peeled, "  "+full+"\n"), desc: full, hash: "h2", wantOK: true,
+			want: peelPlan{Description: public, Mark: PeelOK}},
+		{name: "peeled, text really edited: re-peel despite a fingerprint", mode: UnpeeledHold,
+			prior: withPeeledFrom(peeled, full), desc: edited, hash: "h2", wantOK: true,
+			want: peelPlan{Description: public, Raw: edited, Mark: PeelStale, ResetFailures: true}},
+		{name: "stale, edit reverted to the peeled text: still waits for the re-peel", mode: UnpeeledHold,
+			prior: withPeeledFrom(peelPrior{Exists: true, Description: public, HowToApply: howText, Raw: edited, Mark: PeelStale, SourceHash: "h2", HasSource: true}, full),
+			desc:  full, hash: "h3", wantOK: true,
+			want: peelPlan{Description: public, Raw: full, Mark: PeelStale, ResetFailures: true}},
 		{name: "peeled none, source edited: re-peel", mode: UnpeeledHold,
 			prior: peelPrior{Exists: true, Description: full, Mark: PeelNone, SourceHash: "h1", HasSource: true}, desc: edited, hash: "h2", wantOK: true,
 			want: peelPlan{Description: full, Raw: edited, Mark: PeelStale, ResetFailures: true}},
@@ -167,5 +182,46 @@ func TestPeelSpaceCharsMatchesUnicodeSpace(t *testing.T) {
 	}
 	if got := PeelTextLen(" \n\t abc　\r\n"); got != 3 {
 		t.Fatalf("PeelTextLen = %d", got)
+	}
+}
+
+func withPeeledFrom(p peelPrior, text string) peelPrior {
+	p.PeeledFrom = PeelSourceFingerprint(text)
+	return p
+}
+
+func TestPeelSourceFingerprint(t *testing.T) {
+	if PeelSourceFingerprint(" a\n") != PeelSourceFingerprint("a") {
+		t.Fatal("fingerprint must ignore the whitespace TrimPeelText trims")
+	}
+	if PeelSourceFingerprint("a") == PeelSourceFingerprint("b") || len(PeelSourceFingerprint("a")) != len(PeelAlgoVersion)+1+32 {
+		t.Fatal("fingerprint must tell texts apart")
+	}
+}
+
+// A fingerprint made by another algorithm version never equals the current
+// one: a recrawl of text peeled by an older algorithm is queued for a
+// re-peel, while the current version's fingerprint still skips it.
+func TestPeelSourceFingerprint_CarriesAlgorithmVersion(t *testing.T) {
+	const text = "<p>Build and run the platform services for our customers every single day of the week.</p>"
+	fp := PeelSourceFingerprint(text)
+	if !strings.HasPrefix(fp, PeelAlgoVersion+":") {
+		t.Fatalf("fingerprint %q lacks version prefix %q", fp, PeelAlgoVersion)
+	}
+	prior := peelPrior{Exists: true, Description: "<p>public</p>", Mark: PeelNone, SourceHash: "h1", HasSource: true}
+	for name, tc := range map[string]struct {
+		peeledFrom string
+		wantMark   string
+	}{
+		"current version, other fields changed": {fp, PeelNone},
+		"previous version of the same text":     {strings.TrimPrefix(fp, PeelAlgoVersion+":"), PeelStale},
+		"older numbered version":                {"v1:" + strings.TrimPrefix(fp, PeelAlgoVersion+":"), PeelStale},
+	} {
+		p := prior
+		p.PeeledFrom = tc.peeledFrom
+		plan, ok := planPeel(UnpeeledHold, p, text, "", "h2")
+		if !ok || plan.Mark != tc.wantMark {
+			t.Errorf("%s: plan=%+v ok=%v, want mark %q", name, plan, ok, tc.wantMark)
+		}
 	}
 }
