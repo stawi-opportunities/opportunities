@@ -28,8 +28,14 @@ Every opportunity returned by discovery includes a non-empty `apply_url` when
 present in the serving row.
 
 `SEARCH_BACKEND=tsvector` (default; `lakebase_text` is its old name) matches
-`q` with `search_tsv @@ websearch_to_tsquery` on the GIN index. Ranking uses
-`lakebase_bm25` when the extension is present; otherwise `ts_rank`.
+`q` with `search_tsv @@ plainto_tsquery` on the GIN index. `q` is plain text:
+`-word`, quotes, parentheses and `or` carry no query meaning, so a pasted title
+such as `Solutions Architect (Pre-sales) - Kansai Region` matches that listing.
+`q` is capped at 256 characters (cut at a word boundary); a `q` with no letter
+or digit lists without a text match. Relevance order puts an exact title first,
+then titles containing `q` verbatim, then titles matching its words, then the
+rest; within each, `lakebase_bm25` when the extension is present, otherwise
+`ts_rank`.
 `SEARCH_BACKEND=plain` matches with ILIKE, a sequential scan of the live rows,
 and is only an escape hatch. `pg_search` is retired.
 

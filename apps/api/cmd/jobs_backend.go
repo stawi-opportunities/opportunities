@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -700,18 +701,13 @@ func (pl searchPlan) countSQL() string {
 
 // planSearch builds the SQL of r.
 func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchRequest) (searchPlan, error) {
-	q := strings.TrimSpace(r.Q)
+	q := normalizeSearchQuery(r.Q)
 	terms := []string{}
 	anyMode := false
 	if q == "" && len(r.AnyTerms) > 0 {
-		for _, t := range r.AnyTerms {
-			if t = strings.TrimSpace(t); t != "" {
-				terms = append(terms, t)
-			}
-		}
-		anyMode = len(terms) > 0
 		// websearch_to_tsquery reads a bare "or" between words as OR.
-		q = strings.Join(terms, " or ")
+		q, terms = anyTermsQuery(r.AnyTerms)
+		anyMode = len(terms) > 0
 	} else if q != "" {
 		terms = []string{q}
 	}
@@ -727,6 +723,12 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 
 	textSearch := q != "" && p.searchBackend != searchBackendPlain
 	var keys []sortKey
+	// The count shares the match but not the ranking, so its arguments are
+	// taken before the ranking-only ones.
+	countWhere, countArgs, counted := "", []any(nil), false
+	snapshotCount := func() {
+		countWhere, countArgs, counted = where, append([]any{}, args...), true
+	}
 	switch {
 	case q == "":
 		keys = browseKeys(r.Sort)
@@ -744,7 +746,14 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 	default:
 		args = append(args, q)
 		qIdx := len(args)
-		tsq := `websearch_to_tsquery('english', $` + intToStr(qIdx) + `)`
+		// User text goes through plainto_tsquery (no operators; see
+		// normalizeSearchQuery). The AnyTerms text is built from bare words
+		// joined by " or ", so only that path needs websearch syntax.
+		tsqFn := "plainto_tsquery"
+		if anyMode {
+			tsqFn = "websearch_to_tsquery"
+		}
+		tsq := tsqFn + `('english', $` + intToStr(qIdx) + `)`
 		where += ` AND search_tsv @@ ` + tsq
 		score, scoreDesc := `ts_rank(search_tsv, `+tsq+`)`, true
 		if p.lakebaseBM25Available(ctx, db) {
@@ -752,9 +761,21 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 			score = `search_tsv <@> to_bm25query(to_tsvector('english', $` + intToStr(qIdx) + `), 'opportunities_search_bm25')`
 			scoreDesc = false
 		}
-		keys = queryKeys(r.Sort, titleMatchExpr(qIdx), score, scoreDesc)
+		snapshotCount()
+		keys = queryKeys(r.Sort, titleMatchExpr(tsq), score, scoreDesc)
+		if !anyMode {
+			// Bound only when the order uses the title key: PostgreSQL
+			// rejects a parameter no expression references.
+			rank := titleRankExpr(len(args)+1, len(args)+2, tsq)
+			if ranked := queryKeys(r.Sort, rank, score, scoreDesc); usesExpr(ranked, rank) {
+				args = append(args, q, "%"+escapeLike(q)+"%")
+				keys = ranked
+			}
+		}
 	}
-	countWhere, countArgs := where, append([]any{}, args...)
+	if !counted {
+		snapshotCount()
+	}
 
 	sig := orderSignature(keys, q)
 	page := `LIMIT $` + intToStr(len(args)+1)
@@ -926,12 +947,33 @@ func searchSince(filter []map[string]any) time.Time {
 	return defaultSince()
 }
 
-// titleMatchExpr is true when the query matches the title itself. Relevance
-// ordering puts those rows first: someone searching "nurse" wants nursing
-// roles before listings that only mention nurses in the body, which BM25 or
-// ts_rank over the whole search_tsv cannot tell apart.
-func titleMatchExpr(qIdx int) string {
-	return `(to_tsvector('english', coalesce(title, '')) @@ websearch_to_tsquery('english', $` + intToStr(qIdx) + `))`
+// titleMatchExpr is true when the tsquery tsq matches the title itself.
+// Relevance ordering puts those rows first: someone searching "nurse" wants
+// nursing roles before listings that only mention nurses in the body, which
+// BM25 or ts_rank over the whole search_tsv cannot tell apart.
+func titleMatchExpr(tsq string) string {
+	return `(to_tsvector('english', coalesce(title, '')) @@ ` + tsq + `)`
+}
+
+// usesExpr reports whether any key's expression contains expr.
+func usesExpr(keys []sortKey, expr string) bool {
+	return slices.ContainsFunc(keys, func(k sortKey) bool { return strings.Contains(k.expr, expr) })
+}
+
+// titleRankExpr grades how closely the title matches the query text, for
+// the relevance order's first key:
+//
+//	3  the title is the query (a pasted title; case and spacing ignored)
+//	2  the title contains the query verbatim ("C++" over "C#", which
+//	   both lex to 'c')
+//	1  the title matches the tsquery tsq
+//	0  only the body, employer or location matches
+//
+// exactIdx binds the query, likeIdx its ILIKE '%…%' pattern.
+func titleRankExpr(exactIdx, likeIdx int, tsq string) string {
+	return `CASE WHEN lower(regexp_replace(btrim(title), '\s+', ' ', 'g')) = lower($` + intToStr(exactIdx) + `) THEN 3` +
+		` WHEN title ILIKE $` + intToStr(likeIdx) + ` ESCAPE '\' THEN 2` +
+		` WHEN ` + titleMatchExpr(tsq) + ` THEN 1 ELSE 0 END`
 }
 
 // lakebaseBM25Available reports whether lakebase_text ranking can be used.

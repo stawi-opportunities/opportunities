@@ -90,7 +90,7 @@ type apiConfig struct {
 	FlagRateLimitPerMinute int `env:"FLAG_RATE_LIMIT_PER_MINUTE" envDefault:"10"`
 
 	// SearchBackend selects how the q text matches:
-	//   tsvector — search_tsv @@ websearch_to_tsquery on the GIN index,
+	//   tsvector — search_tsv @@ plainto_tsquery on the GIN index,
 	//              ranked by lakebase_bm25 when installed, ts_rank otherwise
 	//              (default; "lakebase_text" is its old name)
 	//   plain    — ILIKE substrings: a sequential scan of the live rows

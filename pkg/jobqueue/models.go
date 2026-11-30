@@ -92,7 +92,7 @@ type OpportunityRecord struct {
 	// until then (ClaimStaleEmbeddings), so replicas never embed the same row.
 	EmbeddingLeaseUntil *time.Time
 	// SearchTSV is the generated full-text column the jobs API searches
-	// (search_tsv @@ websearch_to_tsquery), served by a GIN index; gorm only
+	// (search_tsv @@ plainto_tsquery), served by a GIN index; gorm only
 	// creates it.
 	SearchTSV *string `gorm:"column:search_tsv;index:opportunities_search_tsv_gin,type:gin;type:tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(issuing_entity, '') || ' ' || coalesce(city, '') || ' ' || coalesce(region, '') || ' ' || coalesce(country, '') || ' ' || coalesce(employment_type, '') || ' ' || coalesce(seniority, '') || ' ' || coalesce(slug, ''))) STORED;->:false;<-:false"`
 	// CompanyKey is the employer name folded for grouping (domain.EmployerKey:
