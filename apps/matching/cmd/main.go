@@ -481,8 +481,9 @@ func main() {
 	// Path A and Path C are independent flags so killing Path C does not stop live fan-out.
 	needMatchPipeline := cfg.MatchingCandidateChangeEnabled || cfg.MatchingFanOutEnabled
 	var (
-		refanOutRef string
-		refanOutKNN *matching.KNN
+		refanOutRef     string
+		refanOutKNN     *matching.KNN
+		refanOutRetirer *matching.Retirer
 	)
 	if needMatchPipeline {
 		gdb := dbFn(ctx, false)
@@ -580,6 +581,9 @@ func main() {
 				}
 				svc.Init(ctx, queueurl.RegisterPublisher(refanOutRef, refanOutURI))
 				refanOutKNN = matchKNN
+				refanOutRetirer = &matching.Retirer{
+					DB: sqlDBPipe, Facts: matchKNN, Seekers: candidatestore.SeekerStore{DB: sqlDBPipe}, Titles: fanOutTitles,
+				}
 				log.WithField("queue", foRef).WithField("uri", redact.URL(foURI)).
 					Info("matching: Path A fan-out LIVE ΓÇö new jobs ΓåÆ conversation-grounded candidate_matches (weekly+daily caps)")
 			}
@@ -1082,10 +1086,13 @@ func main() {
 	if refanOutKNN != nil {
 		mux.Handle("POST /_admin/matches/refanout",
 			httpmw.RequireAdmin(adminAuth, adminv1.RefanOutHandler(adminv1.RefanOutDeps{
-				Lister:     refanOutKNN,
-				Publisher:  adminv1.NewQueueFanOutPublisher(svc, refanOutRef),
-				MaxBatch:   cfg.MatchingRefanOutMaxBatch,
-				RatePerSec: cfg.MatchingRefanOutRatePerSec,
+				Lister:           refanOutKNN,
+				Publisher:        adminv1.NewQueueFanOutPublisher(svc, refanOutRef),
+				MaxBatch:         cfg.MatchingRefanOutMaxBatch,
+				RatePerSec:       cfg.MatchingRefanOutRatePerSec,
+				Retirer:          refanOutRetirer,
+				MaxRetireBatch:   cfg.MatchingRetireMaxBatch,
+				MaxRetirePerCall: cfg.MatchingRetireMaxPerCall,
 			})))
 	}
 

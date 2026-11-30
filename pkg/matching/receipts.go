@@ -28,7 +28,7 @@ SELECT m.match_id,
 FROM candidate_matches m
 JOIN opportunities o ON o.canonical_id = m.opportunity_id
 WHERE m.candidate_id = $1
-  AND m.status NOT IN ('overflow', 'dismissed')
+  AND m.status NOT IN ('overflow', 'dismissed', 'retired')
   AND NOT EXISTS (
     SELECT 1 FROM match_notification_receipts r
      WHERE r.candidate_id = m.candidate_id

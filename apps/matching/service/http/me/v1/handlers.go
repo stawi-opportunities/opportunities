@@ -178,7 +178,8 @@ func loadVisibleMatch(ctx context.Context, d *Deps, view freetier.View, candidat
 	if err != nil {
 		return nil, err
 	}
-	if !view.Allows(m.OpportunityID) {
+	// A retired match answers like a missing one.
+	if !view.Allows(m.OpportunityID) || m.Status == matching.StatusRetired {
 		return nil, matching.ErrNotFound
 	}
 	return m, nil

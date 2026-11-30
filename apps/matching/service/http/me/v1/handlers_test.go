@@ -466,3 +466,40 @@ func TestIterativeCycle_MatchMutateRulesRefreshRelist(t *testing.T) {
 	require.NoError(t, json.Unmarshal(wList2.Body.Bytes(), &list2))
 	require.GreaterOrEqual(t, len(list2.Items), n1, "prior matches must remain after iterative refresh")
 }
+
+// A retired match (an operator retire pass found it no longer fits) is gone
+// for the candidate: not listed, not readable by id even when asked for by
+// status, and cannot be viewed or dismissed.
+func TestRetiredMatchIsInvisibleToTheCandidate(t *testing.T) {
+	mux, db, ctx := setupExtensionEnv(t)
+	for _, oid := range []string{"r_keep", "r_gone"} {
+		_, err := db.ExecContext(ctx, `
+INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, hidden)
+VALUES ($1::varchar(20), $1::text, 'job', $1::text, 'https://example.test/'||$1::text, 'active', false)`, oid)
+		require.NoError(t, err)
+	}
+	_, err := db.ExecContext(ctx, `
+INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score, last_event_id) VALUES
+ ('m_keep', 'u_ret', 'r_keep', 'new', 0.8, ''),
+ ('m_gone', 'u_ret', 'r_gone', 'retired', 0.9, '')`)
+	require.NoError(t, err)
+
+	for _, q := range []string{"", "?status=retired", "?status=new,retired"} {
+		w := doMe(t, mux, "GET", "/api/me/matches"+q, nil, "u_ret", "")
+		require.Equal(t, http.StatusOK, w.Code, q)
+		var page struct {
+			Items []map[string]any `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+		for _, it := range page.Items {
+			require.NotEqual(t, "m_gone", it["match_id"], "query %q", q)
+		}
+	}
+	require.Equal(t, http.StatusNotFound, doMe(t, mux, "GET", "/api/me/matches/m_gone", nil, "u_ret", "").Code)
+	require.Equal(t, http.StatusNotFound, doMe(t, mux, "POST", "/api/me/matches/m_gone/view", nil, "u_ret", "").Code)
+	require.Equal(t, http.StatusNotFound, doMe(t, mux, "POST", "/api/me/matches/m_gone/dismiss", nil, "u_ret", "k-ret").Code)
+	var st string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT status FROM candidate_matches WHERE match_id='m_gone'`).Scan(&st))
+	require.Equal(t, "retired", st, "the candidate's calls cannot change a retired row")
+	require.Equal(t, http.StatusOK, doMe(t, mux, "GET", "/api/me/matches/m_keep", nil, "u_ret", "").Code)
+}

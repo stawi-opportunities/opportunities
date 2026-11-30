@@ -132,6 +132,10 @@ type CandidatesConfig struct {
 	// per second so the consumer is not flooded.
 	MatchingRefanOutMaxBatch   int     `env:"MATCHING_REFANOUT_MAX_BATCH"    envDefault:"500"`
 	MatchingRefanOutRatePerSec float64 `env:"MATCHING_REFANOUT_RATE_PER_SEC" envDefault:"50"`
+	// Retire pass (refanout?retire=true): listings evaluated per call and the
+	// safety breaker on matches retired per call.
+	MatchingRetireMaxBatch   int `env:"MATCHING_RETIRE_MAX_BATCH"    envDefault:"50"`
+	MatchingRetireMaxPerCall int `env:"MATCHING_RETIRE_MAX_PER_CALL" envDefault:"1000"`
 	// MatchingRefanOutPublishURI is the queue URI re-fan-out publishes to
 	// (default: OPPORTUNITY_FANOUT_QUEUE_URI). Set it when that is a pull
 	// subscription URI that cannot be used for publishing.

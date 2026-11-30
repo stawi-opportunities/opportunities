@@ -182,7 +182,8 @@ Embeddings are not recomputed.
   jobs. Newly-fitting pairs appear through normal fan-out, refresh or digest.
 - It never **retires** matches that no longer fit (the upsert is
   score-monotonic; dismissed/applied/viewed rows are untouched). Retiring
-  stale matches after a tightening rule change is a separate follow-up.
+  stale matches after a tightening rule change is a separate, explicit pass:
+  see "Retire matches that no longer fit" below.
 - It writes no per-match events, so it does not count toward the daily cap
   (which counts `generated` events), and it sends no alert and no
   `candidate.matches.ready` event. Candidates are never notified.
@@ -234,6 +235,87 @@ Between batches watch the `svc_opp_fanout` stream backlog (consumer
 `OPPORTUNITY_FANOUT_QUEUE_URI` is a subscription-only URI, set
 `MATCHING_REFANOUT_PUBLISH_URI` to a publishable URI for the same queue
 (default: the same value).
+
+## Retire matches that no longer fit
+
+After a tightening rule change a re-fan-out cannot remove matches the old rules
+let through. `POST /_admin/matches/refanout?retire=true` (same route, auth and
+cursor as above) hides them. Accuracy over volume: a candidate should see fewer,
+right matches.
+
+**What gets retired.** For each live listing in the page, every existing match
+with `status='new'` whose candidate now **fails** the current fit rules: the
+same `matching.Fit` path live fan-out uses (`seekerFitsForFanOut`: location,
+language, seniority, occupation blocks, semantic floor, and fit score below
+`max(candidate min_score, ShowFloor 0.70)`). Its status becomes **`retired`**.
+
+**What is never touched:**
+
+- anything but `status='new'`: `viewed`, `applying`, `applied`, `dismissed`,
+  `overflow` (and already `retired`) rows are left alone;
+- a `new` row with `viewed_at`, `applied_at` or `dismissed_at` set (the
+  candidate opened or acted on it), re-checked in the `UPDATE` itself so a
+  candidate acting mid-pass wins;
+- candidates **without a usable seeker profile** (fit rules cannot run), and
+  candidates with no embedded `candidate_match_indexes` row;
+- listings whose facts cannot be read (counted as `skipped`);
+- a below-floor *score* is acted on only when the title signal was computed
+  (or there is nothing to compare); if the embedder is down only hard rule
+  blocks retire, so an outage never retires on a degraded score.
+
+It **never inserts** a match, publishes **no** fan-out event, sends no alert or
+`candidate.matches.ready`, writes no match event and touches no daily/weekly
+budget. It is synchronous (the response carries the counts), so it does not use
+the fan-out queue.
+
+**`retired` semantics.** Hidden from every candidate-facing read, exactly like
+`dismissed`/`overflow`: the app `/me/matches` list (even `?status=retired`) and
+detail/view/dismiss (404), the unified opportunity feed, the free shortlist (no
+slot, not in the locked count), email digests (top and unseen), the ATS report,
+and the weekly cap count (`CountNonOverflowThisWeek`), so a retired match does
+not use up the candidate's weekly allowance. Live fan-out, gap-fill, replay and
+refresh never revive or overwrite it (their upserts touch `new` rows only, and
+the `(candidate, opportunity)` pair is unique, so it is not re-inserted either).
+Status is a plain text column: no schema change.
+
+**Audit.** `candidate_matches.metadata.retired` =
+`{at, rule, reason, fit_score, score_before, floor, semantic, title_sim,
+has_title, calibration{...}}`. `rule` is `matching.RetireRuleVersion`
+(`fit-2026-11`; bump it when fit rules change); `reason` is the blocking rule
+(`location`, `language`, `seniority`, `occupation`, `semantic`) or
+`below_floor`. Find them:
+`SELECT candidate_id, opportunity_id, metadata->'retired' FROM candidate_matches WHERE status='retired'`.
+
+**Reverse it (rule rollback or a bad pass).** `POST ...refanout?unretire=true`
+sets `retired` rows of the page's listings back to `new` (no alert), moves the
+record to `metadata.unretired = {at, was}` and drops `metadata.retired`. It
+takes the same `kind`, `posted_since`, `seen_since`, `after_id`, `limit` scope
+and `dry_run=true` (reports `would_unretire`). Like the retire pass it walks
+*live* listings; retired matches on expired/closed listings stay retired (they
+are invisible anyway). A plain re-run of the replay does **not** restore them.
+
+**Safety.** `dry_run=true` returns `would_retire` and `per_listing` totals and
+changes nothing. Always dry-run a page (or the whole catalogue) first. A
+breaker caps retirements per call: `MATCHING_RETIRE_MAX_PER_CALL` (default
+1000); when hit the response has `cap_hit:true`, `done:false` and the cursor
+stays before the unfinished listing, so the next call resumes it (a dry run
+honours the breaker too). Listings per call are limited by
+`MATCHING_RETIRE_MAX_BATCH` (default 50; each loads seeker profiles and may
+embed titles). Response fields: `retire`, `scanned`, `evaluated`, `retired` /
+`would_retire`, `skipped`, `cap_hit`, `per_listing`, `next_after_id`, `done`.
+
+```sh
+# Preview, then apply, walking the whole catalogue (retire only after the
+# replay above so rules and scores are current).
+after=""
+while :; do
+  r=$(curl -sf -XPOST -H "X-Admin-Token: $TOKEN" "$URL?retire=true&dry_run=true&after_id=$after") || break
+  echo "$r" | jq -c '{scanned,evaluated,would_retire,cap_hit,next_after_id,done}'
+  [ "$(echo "$r" | jq -r .done)" = true ] && break
+  after=$(echo "$r" | jq -r .next_after_id)
+done
+# Apply: same loop without dry_run=true. Undo: replace retire=true with unretire=true.
+```
 
 ## Reliability notes
 

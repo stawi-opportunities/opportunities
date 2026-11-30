@@ -28,6 +28,13 @@ type FanOutPublisher interface {
 	PublishFanOut(ctx context.Context, job eventsv1.OpportunityFanOutV1) error
 }
 
+// MatchRetirer retires (or restores) existing matches per listing
+// (*matching.Retirer).
+type MatchRetirer interface {
+	RetireListing(ctx context.Context, opportunityID string, opts matching.RetireOptions) (matching.RetireResult, error)
+	UnretireListings(ctx context.Context, opportunityIDs []string, dryRun bool) (int, error)
+}
+
 // RefanOutDeps wires the re-fan-out endpoint.
 type RefanOutDeps struct {
 	Lister    RefanOutLister
@@ -37,7 +44,21 @@ type RefanOutDeps struct {
 	// RatePerSec bounds publishes per second so the consumer is not flooded
 	// (default 50; <=0 uses the default).
 	RatePerSec float64
+	// Retirer enables retire=true / unretire=true; nil answers 501.
+	Retirer MatchRetirer
+	// MaxRetireBatch caps listings evaluated per retire call (default 50):
+	// each listing loads seeker profiles and may embed titles, which is far
+	// heavier than a publish.
+	MaxRetireBatch int
+	// MaxRetirePerCall is the safety breaker: at most this many matches are
+	// retired (or counted, in a dry run) per call (default 1000).
+	MaxRetirePerCall int
 }
+
+const (
+	defaultRetireBatch   = 50
+	defaultRetirePerCall = 1000
+)
 
 const (
 	defaultRefanOutBatch = 500
@@ -74,6 +95,31 @@ type refanOutResponse struct {
 	Done      bool   `json:"done"`
 	Cancelled bool   `json:"cancelled,omitempty"`
 	Error     string `json:"error,omitempty"`
+
+	// Retire mode (retire=true). Retired / WouldRetire (dry run) total the
+	// matches hidden; Evaluated the untouched 'new' matches considered.
+	Retire      bool `json:"retire,omitempty"`
+	Evaluated   int  `json:"evaluated,omitempty"`
+	Retired     int  `json:"retired,omitempty"`
+	WouldRetire int  `json:"would_retire,omitempty"`
+	// Skipped counts listings whose fit rules could not run (no facts).
+	Skipped int `json:"skipped,omitempty"`
+	// CapHit is true when the per-call retirement cap stopped the call; the
+	// cursor then points before the unfinished listing, so the next call
+	// resumes there (raise MATCHING_RETIRE_MAX_PER_CALL or just continue).
+	CapHit     bool                `json:"cap_hit,omitempty"`
+	PerListing []retireListingStat `json:"per_listing,omitempty"`
+	// Unretire mode (unretire=true).
+	Unretire      bool `json:"unretire,omitempty"`
+	Unretired     int  `json:"unretired,omitempty"`
+	WouldUnretire int  `json:"would_unretire,omitempty"`
+}
+
+type retireListingStat struct {
+	OpportunityID string `json:"opportunity_id"`
+	Evaluated     int    `json:"evaluated"`
+	Retired       int    `json:"retired,omitempty"`
+	WouldRetire   int    `json:"would_retire,omitempty"`
 }
 
 // RefanOutHandler serves POST /_admin/matches/refanout: it re-publishes the
@@ -117,6 +163,19 @@ func RefanOutHandler(deps RefanOutDeps) http.Handler {
 			return
 		}
 		dry := q.Get("dry_run") == "true"
+		retire, unretire := q.Get("retire") == "true", q.Get("unretire") == "true"
+		if retire && unretire {
+			writeRefanOut(w, http.StatusBadRequest, refanOutResponse{Error: "retire and unretire are mutually exclusive"})
+			return
+		}
+		if (retire || unretire) && deps.Retirer == nil {
+			writeRefanOut(w, http.StatusNotImplemented, refanOutResponse{Error: "retire is not configured"})
+			return
+		}
+		if retire || unretire {
+			// Retire passes are heavier per listing than a publish.
+			f.Limit = min(f.Limit, retireBatch(deps.MaxRetireBatch))
+		}
 
 		rows, err := deps.Lister.ListLiveForRefanOut(ctx, f)
 		if err != nil {
@@ -125,6 +184,14 @@ func RefanOutHandler(deps RefanOutDeps) http.Handler {
 			return
 		}
 		resp := refanOutResponse{OK: true, DryRun: dry, Scanned: len(rows), NextAfterID: f.AfterID}
+		switch {
+		case retire:
+			retireListings(ctx, w, deps, rows, f, dry, perSec, &resp)
+			return
+		case unretire:
+			unretireListings(ctx, w, deps, rows, f, dry, &resp)
+			return
+		}
 		limiter := rate.NewLimiter(rate.Limit(perSec), 1)
 		for _, row := range rows {
 			if dry {
@@ -153,6 +220,101 @@ func RefanOutHandler(deps RefanOutDeps) http.Handler {
 			Info("refanout: batch complete")
 		writeRefanOut(w, http.StatusOK, resp)
 	})
+}
+
+func retireBatch(n int) int {
+	if n <= 0 {
+		return defaultRetireBatch
+	}
+	return n
+}
+
+// retireListings is the retire=true pass: it evaluates each listing's
+// existing 'new' matches synchronously (so the response can report counts and
+// the cap) and publishes nothing, so nobody is alerted.
+func retireListings(ctx context.Context, w http.ResponseWriter, deps RefanOutDeps, rows []matching.RefanOutRow,
+	f matching.RefanOutFilter, dry bool, perSec float64, resp *refanOutResponse) {
+	resp.Retire = true
+	budget := deps.MaxRetirePerCall
+	if budget <= 0 {
+		budget = defaultRetirePerCall
+	}
+	limiter := rate.NewLimiter(rate.Limit(perSec), 1)
+	capped := false
+	for _, row := range rows {
+		if err := limiter.Wait(ctx); err != nil {
+			resp.Cancelled = true
+			break
+		}
+		left := budget - resp.Retired - resp.WouldRetire
+		if left <= 0 {
+			capped = true
+			break
+		}
+		res, err := deps.Retirer.RetireListing(ctx, row.OpportunityID, matching.RetireOptions{DryRun: dry, Max: left})
+		if err != nil {
+			util.Log(ctx).WithError(err).WithField("opportunity_id", row.OpportunityID).
+				Error("refanout: retire failed; stopping")
+			resp.OK = false
+			resp.Error = fmt.Sprintf("retire %s failed", row.OpportunityID)
+			writeRefanOut(w, http.StatusBadGateway, *resp)
+			return
+		}
+		resp.Evaluated += res.Evaluated
+		resp.Retired += res.Retired
+		resp.WouldRetire += res.WouldRetire
+		if res.Skipped != "" {
+			resp.Skipped++
+		}
+		if res.Retired+res.WouldRetire > 0 {
+			resp.PerListing = append(resp.PerListing, retireListingStat{
+				OpportunityID: row.OpportunityID, Evaluated: res.Evaluated,
+				Retired: res.Retired, WouldRetire: res.WouldRetire,
+			})
+		}
+		if res.CapHit {
+			// Unfinished: leave the cursor before this listing so it re-runs.
+			capped = true
+			break
+		}
+		resp.NextAfterID = row.OpportunityID
+	}
+	resp.CapHit = capped
+	resp.Done = !resp.Cancelled && !capped && len(rows) < f.Limit
+	util.Log(ctx).WithField("evaluated", resp.Evaluated).WithField("retired", resp.Retired).
+		WithField("would_retire", resp.WouldRetire).WithField("dry_run", dry).
+		WithField("cap_hit", capped).WithField("next_after_id", resp.NextAfterID).
+		Info("refanout: retire batch complete")
+	writeRefanOut(w, http.StatusOK, *resp)
+}
+
+// unretireListings restores retired matches of one page of listings.
+func unretireListings(ctx context.Context, w http.ResponseWriter, deps RefanOutDeps, rows []matching.RefanOutRow,
+	f matching.RefanOutFilter, dry bool, resp *refanOutResponse) {
+	resp.Unretire = true
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.OpportunityID
+	}
+	n, err := deps.Retirer.UnretireListings(ctx, ids, dry)
+	if err != nil {
+		util.Log(ctx).WithError(err).Error("refanout: unretire failed")
+		resp.OK = false
+		resp.Error = "unretire failed"
+		writeRefanOut(w, http.StatusBadGateway, *resp)
+		return
+	}
+	if dry {
+		resp.WouldUnretire = n
+	} else {
+		resp.Unretired = n
+	}
+	if len(ids) > 0 {
+		resp.NextAfterID = ids[len(ids)-1]
+	}
+	resp.Done = len(rows) < f.Limit
+	util.Log(ctx).WithField("unretired", n).WithField("dry_run", dry).Info("refanout: unretire batch complete")
+	writeRefanOut(w, http.StatusOK, *resp)
 }
 
 func fanOutEvent(r matching.RefanOutRow) eventsv1.OpportunityFanOutV1 {

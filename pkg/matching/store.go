@@ -286,9 +286,12 @@ func (s *Store) ListByCandidate(ctx context.Context, p ListByCandidateParams) (L
 	if len(statuses) == 0 {
 		statuses = []MatchStatus{StatusNew, StatusViewed, StatusApplying}
 	}
-	statusStrs := make([]string, len(statuses))
-	for i, st := range statuses {
-		statusStrs[i] = string(st)
+	// Retired matches are never candidate-visible, whatever was asked for.
+	statusStrs := make([]string, 0, len(statuses))
+	for _, st := range statuses {
+		if st != StatusRetired {
+			statusStrs = append(statusStrs, string(st))
+		}
 	}
 
 	args := []any{p.CandidateID, statusStrs}
@@ -384,7 +387,7 @@ SELECT m.opportunity_id,
 FROM candidate_matches m
 JOIN opportunities o ON o.canonical_id = m.opportunity_id
 WHERE m.candidate_id = $1
-  AND m.status NOT IN ('overflow', 'dismissed')
+  AND m.status NOT IN ('overflow', 'dismissed', 'retired')
 ORDER BY m.score DESC, m.created_at DESC
 LIMIT $2`
 	rows, err := s.db.QueryContext(ctx, q, candidateID, limit)
@@ -453,7 +456,7 @@ func (s *Store) CountNonOverflowThisWeek(ctx context.Context, candidateID string
 SELECT COUNT(*)
 FROM candidate_matches
 WHERE candidate_id = $1
-  AND status <> 'overflow'
+  AND status NOT IN ('overflow', 'retired')
   AND created_at > NOW() - INTERVAL '7 days'
 `
 	var n int
@@ -602,7 +605,7 @@ func (s *Store) ListOpportunitiesForCandidate(ctx context.Context, p ListOpportu
 	}
 
 	// Active matches exclude overflow (cap) and dismissed (user hide).
-	const matchActive = `status NOT IN ('overflow','dismissed')`
+	const matchActive = `status NOT IN ('overflow','dismissed','retired')`
 	// Effective fit score prefers cross-encoder rerank when present.
 	const effScore = `COALESCE(rerank_score, score)`
 

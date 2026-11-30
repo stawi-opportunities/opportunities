@@ -89,7 +89,7 @@ WITH ranked AS (
     AND (o.deadline IS NULL OR o.deadline > now())
   LEFT JOIN candidate_match_indexes ci ON ci.candidate_id = m.candidate_id
   WHERE m.candidate_id = $1
-    AND m.status <> 'overflow'
+    AND m.status NOT IN ('overflow', 'retired')
     AND COALESCE(m.rerank_score, m.score) >= $2
     AND (ci.embedded_at IS NULL OR m.last_matched_at >= ci.embedded_at)
 )

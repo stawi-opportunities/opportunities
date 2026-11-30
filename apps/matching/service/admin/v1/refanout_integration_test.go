@@ -226,3 +226,130 @@ func (c *cancelAfterFirst) PublishFanOut(ctx context.Context, j eventsv1.Opportu
 	c.cancel()
 	return err
 }
+
+type fixedSeekers map[string]*matching.SeekerProfile
+
+func (f fixedSeekers) SeekerProfiles(_ context.Context, ids []string) (map[string]*matching.SeekerProfile, error) {
+	out := map[string]*matching.SeekerProfile{}
+	for _, id := range ids {
+		if p, ok := f[id]; ok {
+			out[id] = p
+		}
+	}
+	return out, nil
+}
+
+// setupRetire seeds o1..o4 (listings in KE) and, on each, a 'new' match for a
+// Kenyan seeker (fits), one for a British seeker (no longer fits) and one for
+// a candidate with no seeker profile.
+func setupRetire(t *testing.T, perCall int) (http.Handler, *recordingPublisher, *sql.DB) {
+	t.Helper()
+	_, pub, db := setup(t)
+	ctx := context.Background()
+	vec := make([]float32, 1024)
+	vec[1023] = 1
+	idx := matching.NewIndexStore(db)
+	for _, c := range []string{"fit", "misfit", "noprofile"} {
+		require.NoError(t, idx.Upsert(ctx, matching.CandidateIndex{CandidateID: c, Embedding: vec, MinScore: 0.1,
+			DailyCap: 25, WeeklyCap: 100, Kinds: []string{"job"}, Enabled: true}))
+		for _, o := range []string{"o1", "o2", "o3", "o4"} {
+			_, err := db.ExecContext(ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
+				VALUES ($1, $2, $3, 'new', 0.9)`, c+"-"+o, c, o)
+			require.NoError(t, err)
+		}
+	}
+	retirer := &matching.Retirer{DB: db, Facts: matching.NewKNN(db), Seekers: fixedSeekers{
+		"fit":    {HomeCountry: "KE", Titles: []string{"Nurse"}},
+		"misfit": {HomeCountry: "GB", Titles: []string{"Nurse"}},
+	}}
+	h := httpmw.RequireAdmin(httpmw.AdminAuthConfig{SharedSecret: testAdminSecret},
+		RefanOutHandler(RefanOutDeps{Lister: matching.NewKNN(db), Publisher: pub, MaxBatch: 100, RatePerSec: 1000,
+			Retirer: retirer, MaxRetireBatch: 2, MaxRetirePerCall: perCall}))
+	return h, pub, db
+}
+
+func statusCount(t *testing.T, db *sql.DB, status string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM candidate_matches WHERE status=$1`, status).Scan(&n))
+	return n
+}
+
+func TestRefanOut_RetireDryRunThenApplyThenUnretire(t *testing.T) {
+	h, pub, db := setupRetire(t, 1000)
+
+	// Dry run: reports, changes nothing, publishes nothing.
+	code, r := call(t, h, "retire=true&dry_run=true", testAdminSecret)
+	require.Equal(t, http.StatusOK, code)
+	require.True(t, r.Retire)
+	require.Equal(t, 2, r.Scanned, "retire pages are clamped to MaxRetireBatch")
+	require.Equal(t, 6, r.Evaluated)
+	require.Equal(t, 2, r.WouldRetire, "one misfit per listing, two listings")
+	require.Zero(t, r.Retired)
+	require.Len(t, r.PerListing, 2)
+	require.Equal(t, 1, r.PerListing[0].WouldRetire)
+	require.Zero(t, statusCount(t, db, "retired"))
+
+	// Apply over the whole catalogue by following the cursor.
+	var total int
+	after := ""
+	for i := 0; i < 5; i++ {
+		_, r = call(t, h, "retire=true&after_id="+after, testAdminSecret)
+		total += r.Retired
+		if r.Done {
+			break
+		}
+		after = r.NextAfterID
+	}
+	require.Equal(t, 4, total)
+	require.Equal(t, 4, statusCount(t, db, "retired"))
+	require.Equal(t, 8, statusCount(t, db, "new"), "fit and no-profile matches stay")
+	require.Empty(t, pub.ids(), "retire publishes no fan-out event, so nobody is alerted")
+	var who string
+	require.NoError(t, db.QueryRow(`SELECT DISTINCT candidate_id FROM candidate_matches WHERE status='retired'`).Scan(&who))
+	require.Equal(t, "misfit", who)
+
+	// Unretire: dry then real, page by page.
+	_, r = call(t, h, "unretire=true&dry_run=true", testAdminSecret)
+	require.Equal(t, 2, r.WouldUnretire)
+	require.Equal(t, 4, statusCount(t, db, "retired"))
+	after = ""
+	total = 0
+	for i := 0; i < 5; i++ {
+		_, r = call(t, h, "unretire=true&after_id="+after, testAdminSecret)
+		total += r.Unretired
+		if r.Done {
+			break
+		}
+		after = r.NextAfterID
+	}
+	require.Equal(t, 4, total)
+	require.Zero(t, statusCount(t, db, "retired"))
+}
+
+func TestRefanOut_RetireCapStopsAndResumes(t *testing.T) {
+	h, _, db := setupRetire(t, 1)
+	_, r := call(t, h, "retire=true", testAdminSecret)
+	require.True(t, r.CapHit, "the breaker must be reported")
+	require.Equal(t, 1, r.Retired)
+	require.False(t, r.Done)
+	require.Equal(t, 1, statusCount(t, db, "retired"))
+	require.Equal(t, "o1", r.NextAfterID, "o1 finished within the cap; the next listing was not started")
+
+	// A dry run honours the same breaker.
+	_, d := call(t, h, "retire=true&dry_run=true&after_id="+r.NextAfterID, testAdminSecret)
+	require.True(t, d.CapHit)
+	require.Equal(t, 1, d.WouldRetire)
+}
+
+func TestRefanOut_RetireValidation(t *testing.T) {
+	h, _, _ := setupRetire(t, 10)
+	code, _ := call(t, h, "retire=true&unretire=true", testAdminSecret)
+	require.Equal(t, http.StatusBadRequest, code)
+
+	plain, _, _ := setup(t) // no Retirer wired
+	code, _ = call(t, plain, "retire=true", testAdminSecret)
+	require.Equal(t, http.StatusNotImplemented, code)
+	code, _ = call(t, plain, "unretire=true", testAdminSecret)
+	require.Equal(t, http.StatusNotImplemented, code)
+}
