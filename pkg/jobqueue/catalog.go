@@ -322,9 +322,22 @@ func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOu
 			(wouldHide >= int64(policy.MinRows) && float64(wouldHide) > policy.MaxFraction*float64(active))
 	}
 	apply := policy.Mode == ReconcileEnforce
-	active, wouldHide, applied, err := s.reconcileTx(ctx, cmd.SourceID, *cmd.CutoffAt, staleBefore, func(active, wouldHide int64) bool {
+	unobserved, tooMany, err := s.unobservedOf(ctx, cmd.RunID)
+	if err != nil {
+		return "", err
+	}
+	if tooMany {
+		return s.finishCommandNote(ctx, cmd, "superseded", CommandAborted,
+			fmt.Sprintf("aborted: the crawl could not store more than %d listings it saw", maxUnobservedPerRun))
+	}
+	active, wouldHide, applied, err := s.reconcileTx(ctx, cmd.SourceID, *cmd.CutoffAt, staleBefore, unobserved, func(active, wouldHide int64) bool {
 		return apply && !limit(active, wouldHide)
 	})
+	if errors.Is(err, errUnobservedAmbiguous) {
+		util.Log(ctx).WithError(err).WithField("source_id", cmd.SourceID).WithField("run_id", cmd.RunID).
+			Warn("catalog commands: source reconcile aborted; the crawl saw a listing it could not store or match")
+		return s.finishCommandNote(ctx, cmd, "superseded", CommandAborted, "aborted: "+err.Error())
+	}
 	if err != nil {
 		return "", err
 	}
@@ -401,13 +414,21 @@ func (s *Store) reconcileThreshold(ctx context.Context, cmd CatalogCommand, p Re
 // staleBefore, and no other active lineage carries the listing). When apply
 // returns true for those counts, the lineage is deactivated and the listings
 // hidden in the same transaction.
+//
+// Listings the crawl saw but could not store (unobserved) are matched to the
+// source's held lineage first, in the same transaction: a match counts as
+// observed, so it is not taken down; one that might be a held listing it
+// cannot match refuses the reconcile (errUnobservedAmbiguous).
 func (s *Store) reconcileTx(ctx context.Context, sourceID string, crawlStartedAt, staleBefore time.Time,
-	apply func(active, wouldHide int64) bool) (active, wouldHide int64, applied bool, err error) {
+	unobserved []UnobservedListing, apply func(active, wouldHide int64) bool) (active, wouldHide int64, applied bool, err error) {
 	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Wait for (rather than skip) a sweep of the same source in flight,
 		// so reconcile and retention expiry never interleave on one source.
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, expireLockKey(sourceID)).Error; err != nil {
 			return fmt.Errorf("take source sweep lock: %w", err)
+		}
+		if _, err := observeUnobserved(tx, sourceID, unobserved, crawlStartedAt, staleBefore); err != nil {
+			return err
 		}
 		var err error
 		if active, wouldHide, err = measureStaleLineage(tx, sourceID, staleBefore); err != nil {

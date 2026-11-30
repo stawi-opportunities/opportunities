@@ -345,6 +345,7 @@ col opportunity_sources.inactive_after timestamp with time zone
 col opportunity_sources.last_crawl_run_id character varying(20)
 col opportunity_sources.last_seen_at timestamp with time zone not null default now()
 col opportunity_sources.source_id character varying(20) not null
+col opportunity_sources.source_url text
 col placement_reembed_outbox.attempts bigint not null default 0
 col placement_reembed_outbox.candidate_id text not null
 col placement_reembed_outbox.claim_token character varying(40) not null default ''::character varying
@@ -500,6 +501,7 @@ idx opportunity_identities_canonical_idx CREATE INDEX opportunity_identities_can
 idx opportunity_identities_pkey CREATE UNIQUE INDEX opportunity_identities_pkey ON public.opportunity_identities USING btree (hard_key)
 idx opportunity_sources_pkey CREATE UNIQUE INDEX opportunity_sources_pkey ON public.opportunity_sources USING btree (canonical_id, source_id, external_id)
 idx opportunity_sources_source_idx CREATE INDEX opportunity_sources_source_idx ON public.opportunity_sources USING btree (source_id, last_seen_at DESC)
+idx opportunity_sources_source_url_idx CREATE INDEX opportunity_sources_source_url_idx ON public.opportunity_sources USING btree (source_id, source_url)
 idx placement_reembed_outbox_due_idx CREATE INDEX placement_reembed_outbox_due_idx ON public.placement_reembed_outbox USING btree (status, next_attempt_at)
 idx placement_reembed_outbox_pkey CREATE UNIQUE INDEX placement_reembed_outbox_pkey ON public.placement_reembed_outbox USING btree (id)
 idx uq_candidate_profiles_profile_id CREATE UNIQUE INDEX uq_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id) WHERE (((profile_id)::text <> ''::text) AND (deleted_at IS NULL))

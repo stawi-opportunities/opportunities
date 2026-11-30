@@ -98,14 +98,31 @@ complete only when it saw the whole board. In the sitemap connector a
 detail page that answers 404 or 410 is a takedown; any other unproductive
 detail page (401, 403, 429, 5xx, a transport error, robots.txt, or a 200
 without a usable JobPosting) truncates the pass (`detail_fetch`). Workday
-never vouches for a whole board. Recipes do the same: a detail page that
-answers 2xx but yields no usable listing (no title, unparseable, or the
-recipe cannot build from it) truncates the pass (`detail_unusable`) on
-sitemap and HTML listings; an empty page past the first ends an HTML
-`next_link` or API `cursor` crawl as `ambiguous_end`, as `page_param` does,
-and so does an API cursor that does not advance. Whatever the connector,
-a run in which the accept gate refused any listing is recorded as
-`items_rejected`: it neither reconciles nor moves the incremental cutoff.
+never vouches for a whole board. In recipes, an empty page past the first
+ends an HTML `next_link` or API `cursor` crawl as `ambiguous_end`, as
+`page_param` does, and so does an API cursor that does not advance.
+
+**Listings seen but not stored.** A listing the accept gate refuses, or a
+recipe detail page that answers 2xx but yields no usable listing (no title,
+unparseable, or the recipe cannot build from it), does not truncate the
+pass. The crawler records it (`unobserved_listings`: external id, apply URL,
+page URL) as each page is read, before the page's progress is saved, so a
+slice that crashes or loses its lease loses none. When the run's pass
+reconciles, the worker first matches each one to the source's held lineage
+by external id, apply URL or page URL (`opportunity_sources.source_url`,
+recorded on every sighting): a match counts as observed (its `last_seen_at`
+moves to the run's start) and is kept. One that matches nothing was never
+held and does not block the board, unless it could be a held listing under
+another identity: no identity at all, or only a page URL while some listing
+the reconcile would take down has no page URL recorded yet (rows from
+before the column). Then the reconcile is aborted and nothing is hidden. A
+run with more than 2,000 such listings is not reconciled. These listings
+never stop the incremental cutoff from moving. A recipe detail page whose
+URL is not a job-detail URL (a category or pagination page the link
+pattern picked up: `list.detail_pattern` when set, else the link pattern
+followed by more path and no query string) is skipped and not recorded.
+Without a recorder (tests, tools) a pass with such listings is recorded as
+`items_rejected` and not reconciled.
 
 **Sitemaps.** robots.txt that cannot be read closes the host; otherwise a
 host is closed only when every root sitemap is disallowed or forbidden. A

@@ -212,7 +212,7 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 		SourceID: in.SourceID, ExternalID: in.ExternalID, Title: in.Title,
 		Description: attrString(a, "description"), HowToApply: howToApply, IssuingEntity: in.IssuingEntity,
 		Country: in.AnchorCountry, Region: in.AnchorRegion, City: in.AnchorCity,
-		ApplyURL: n.ApplyURL, Currency: in.Currency,
+		ApplyURL: n.ApplyURL, SourceURL: in.SourceURL, Currency: in.Currency,
 		EmploymentType: attrString(a, "employment_type"), Seniority: attrString(a, "seniority"),
 		GeoScope: attrString(a, "geo_scope"), Remote: in.Remote || attrString(a, "remote_type") == "remote",
 		AmountMin: in.AmountMin, AmountMax: in.AmountMax, SeenAt: in.ScrapedAt, Attributes: a,

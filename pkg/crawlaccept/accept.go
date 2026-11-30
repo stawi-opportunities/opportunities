@@ -178,6 +178,7 @@ func Accept(in Input) Result {
 		Stage:         string(domain.StageRaw),
 		Title:         variant.Title,
 		ApplyURL:      variant.ApplyURL,
+		SourceURL:     variant.SourceURL,
 		HowToApply:    variant.HowToApply,
 		IssuingEntity: variant.Company,
 		AnchorCountry: variant.Country,

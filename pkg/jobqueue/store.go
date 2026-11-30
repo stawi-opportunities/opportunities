@@ -245,11 +245,13 @@ type Canonical struct {
 	Description, HowToApply, IssuingEntity                  string
 	Country, Region, City                                   string
 	ApplyURL, Currency, EmploymentType, Seniority, GeoScope string
-	Remote                                                  bool
-	AmountMin, AmountMax                                    float64
-	PostedAt, Deadline                                      *time.Time
-	SeenAt                                                  time.Time
-	Attributes                                              map[string]any
+	// SourceURL is the board page the listing was read from (lineage).
+	SourceURL            string
+	Remote               bool
+	AmountMin, AmountMax float64
+	PostedAt, Deadline   *time.Time
+	SeenAt               time.Time
+	Attributes           map[string]any
 	// BoardDefaultDeadline marks a source that stamps a crawl-day + 30
 	// deadline on listings stating none (domain.StampsBoardDefaultDeadline):
 	// when this observation carries no deadline, a stored one matching that
@@ -520,16 +522,17 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			}
 		}
 		if err := tx.Exec(`INSERT INTO opportunity_sources
-			(canonical_id, source_id, external_id, apply_url, content_hash, first_seen_at, last_seen_at, last_crawl_run_id, inactive_after, active)
-			VALUES (?, ?, ?, ?, NULLIF(?,''), ?, ?, NULLIF(?,''), NULL, true)
+			(canonical_id, source_id, external_id, apply_url, source_url, content_hash, first_seen_at, last_seen_at, last_crawl_run_id, inactive_after, active)
+			VALUES (?, ?, ?, ?, NULLIF(?,''), NULLIF(?,''), ?, ?, NULLIF(?,''), NULL, true)
 			ON CONFLICT (canonical_id,source_id,external_id) DO UPDATE SET
 			apply_url=EXCLUDED.apply_url,
+			source_url=COALESCE(EXCLUDED.source_url,opportunity_sources.source_url),
 			content_hash=COALESCE(EXCLUDED.content_hash,opportunity_sources.content_hash),
 			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunity_sources.last_seen_at),
 			last_crawl_run_id=CASE WHEN EXCLUDED.last_seen_at >= opportunity_sources.last_seen_at THEN EXCLUDED.last_crawl_run_id ELSE opportunity_sources.last_crawl_run_id END,
 			active=CASE WHEN EXCLUDED.last_seen_at >= COALESCE(opportunity_sources.inactive_after,'-infinity'::timestamptz) THEN true ELSE opportunity_sources.active END,
 			inactive_after=CASE WHEN EXCLUDED.last_seen_at >= COALESCE(opportunity_sources.inactive_after,'-infinity'::timestamptz) THEN NULL ELSE opportunity_sources.inactive_after END`,
-			canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, contentHash, c.SeenAt, c.SeenAt, item.CrawlRunID).Error; err != nil {
+			canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, strings.TrimSpace(c.SourceURL), contentHash, c.SeenAt, c.SeenAt, item.CrawlRunID).Error; err != nil {
 			return fmt.Errorf("upsert source lineage: %w", err)
 		}
 		// A smoke-test listing stays hidden whatever its lineage says, and a

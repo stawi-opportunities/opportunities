@@ -98,3 +98,21 @@ func Filtered(it CrawlIterator) bool {
 	r, ok := it.(IncrementalReporter)
 	return ok && r.Filtered()
 }
+
+// UnusableReporter is the optional extension a CrawlIterator implements to
+// name the detail pages of the page just returned that answered but gave
+// nothing usable (a challenge or interstitial page, a layout the recipe no
+// longer matches). The crawl records them so the reconcile of the pass can
+// keep a held listing they match instead of the pass being truncated.
+type UnusableReporter interface {
+	UnusablePages() []string
+}
+
+// UnusablePages returns the page's unusable detail pages (none when the
+// iterator does not report them).
+func UnusablePages(it CrawlIterator) []string {
+	if r, ok := it.(UnusableReporter); ok {
+		return r.UnusablePages()
+	}
+	return nil
+}

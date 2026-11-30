@@ -258,6 +258,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 		&jobqueue.IngestEventRecord{},
 		&jobqueue.CatalogCommandRecord{},
 		&jobqueue.ClosedSourceParkRecord{},
+		&jobqueue.UnobservedListingRecord{},
 		&domain.CandidateProfile{},
 		&domain.CandidateApplication{},
 		&domain.OpportunityFlag{},

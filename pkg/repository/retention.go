@@ -21,6 +21,7 @@ type RetentionPolicy struct {
 	CrawlRuns      time.Duration // crawl_runs completed / failed
 	Frontier       time.Duration // url_frontier done / failed, by completion (a URL re-discovered later is re-fetched)
 	DoneCommands   time.Duration // catalog_commands done / superseded (dead ones are kept: they drive an alert)
+	Unobserved     time.Duration // unobserved_listings (read by the run's reconcile)
 
 	BatchSize  int // rows per DELETE statement
 	MaxBatches int // per rule per sweep, so one sweep stays bounded
@@ -37,6 +38,7 @@ func DefaultRetentionPolicy() RetentionPolicy {
 		CrawlRuns:      90 * day,
 		Frontier:       90 * day,
 		DoneCommands:   30 * day,
+		Unobserved:     30 * day,
 		BatchSize:      5000,
 		MaxBatches:     200,
 	}
@@ -89,6 +91,7 @@ func SweepCrawlRetention(ctx context.Context, db func(context.Context, bool) *go
 		{table: "crawl_runs", where: "status IN ('completed','failed') AND completed_at < now() - make_interval(secs => ?)", keep: p.CrawlRuns},
 		{table: "url_frontier", idCol: "url_id", where: "state IN ('done','failed') AND COALESCE(completed_at, enqueued_at) < now() - make_interval(secs => ?)", keep: p.Frontier},
 		{table: "catalog_commands", idCol: "id", where: "status IN ('done','superseded') AND updated_at < now() - make_interval(secs => ?)", keep: p.DoneCommands},
+		{table: "unobserved_listings", idCol: "id", where: "created_at < now() - make_interval(secs => ?)", keep: p.Unobserved},
 	}
 	res := RetentionResult{}
 	var errs []error

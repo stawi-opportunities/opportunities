@@ -70,6 +70,13 @@ type SourceReconciler interface {
 	RequestSourceReconcile(ctx context.Context, req jobqueue.ReconcileRequest) error
 }
 
+// UnobservedRecorder records, on the crawl database, listings a run saw but
+// could not store (satisfied by *jobqueue.Store). The reconcile of the run
+// matches them to the source's held listings so it does not take those down.
+type UnobservedRecorder interface {
+	RecordUnobserved(ctx context.Context, runID, sourceID string, items []jobqueue.UnobservedListing) error
+}
+
 // CrawlRequestDeps bundles the handler's collaborators so construction
 // stays one-shot and tests can inject fakes without ceremony.
 type CrawlRequestDeps struct {
@@ -81,6 +88,9 @@ type CrawlRequestDeps struct {
 	// did not observe on the product database (the crawler holds no product
 	// tables). Nil skips reconciliation.
 	Reconciler SourceReconciler
+	// Unobserved records listings a run saw but could not store. Nil: a
+	// pass with any such listing is not reconciled.
+	Unobserved UnobservedRecorder
 	Sources    SourceGetter
 	// StatusSetter (optional) pauses a source the handler can't crawl — no
 	// connector and no recipe (e.g. an individual ATS board whose connector was
@@ -576,6 +586,9 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 	}
 
 	frontierRun := src.FrontierEnabled && h.deps.Frontier != nil
+	// unrecorded: a listing this slice saw but could not store, with no
+	// recorder to hand it to the reconcile; the pass is then not reconciled.
+	unrecorded := false
 pages:
 	for iter.Next(ctx) {
 		status = iter.HTTPStatus()
@@ -610,6 +623,12 @@ pages:
 		// schema.org JSON-LD). Incomplete items fail crawlaccept.Verify —
 		// there is no LLM stub enrichment path.
 
+		// Listings on this page the run saw but could not store: refused by
+		// the accept gate, or pages that answered with nothing usable.
+		var unobserved []jobqueue.UnobservedListing
+		for _, u := range connectors.UnusablePages(iter) {
+			unobserved = append(unobserved, jobqueue.UnobservedListing{SourceURL: u, Reason: jobqueue.UnobservedUnusable})
+		}
 		for i := range pageItems {
 			extJob := pageItems[i]
 			jobsFound++
@@ -626,6 +645,10 @@ pages:
 			})
 			if accepted.Rejected != nil {
 				jobsRejected++
+				unobserved = append(unobserved, jobqueue.UnobservedListing{
+					ExternalID: extJob.ExternalID, ApplyURL: extJob.ApplyURL, SourceURL: extJob.SourceURL,
+					Reason: jobqueue.UnobservedRejected,
+				})
 				kind := accepted.Rejected.Kind
 				telemetry.RecordVerifyRejection(kind, accepted.Rejected.Reason)
 				if rerr := h.publishAcceptReject(ctx, src.ID, extJob, accepted.Rejected, crawlJob.ID); rerr != nil {
@@ -668,6 +691,21 @@ pages:
 			}
 			jobsEmitted++
 			telemetry.RecordOpportunityReady(kind)
+		}
+
+		// Record them before the page's progress is persisted, so a slice
+		// that crashes or loses its lease after this point loses none: the
+		// run's reconcile reads them back (jobqueue.Store.RecordUnobserved).
+		if len(unobserved) > 0 {
+			switch {
+			case run != nil && h.deps.Unobserved != nil:
+				if rErr := h.deps.Unobserved.RecordUnobserved(ctx, run.ID, src.ID, unobserved); rErr != nil {
+					iterErr = fmt.Errorf("record unobserved listings: %w", rErr)
+					break pages
+				}
+			default:
+				unrecorded = true
+			}
 		}
 
 		// Capture the connector's cursor on every successful page; the
@@ -748,15 +786,15 @@ pages:
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
 			complete, reason := connectors.Completeness(iter)
-			// A listing the board shows but the accept gate refused (empty
-			// fields from a challenge page, a layout the recipe no longer
-			// matches) was not observed: a pass with any is not the whole
-			// board, so it neither reconciles nor moves the incremental
-			// cutoff. Frontier runs only discover URLs.
-			if (complete || reason == connectors.Incremental) && !frontierRun && run.JobsRejected+jobsRejected > 0 {
+			// The incremental cutoff follows the connector's pass: listings
+			// it saw but could not store are recorded for the reconcile,
+			// which keeps any held listing they match, and do not freeze
+			// the cutoff.
+			passEnded = complete || reason == connectors.Incremental
+			// Without a recorder they cannot be matched: no reconcile.
+			if complete && (unrecorded || (h.deps.Unobserved == nil && run.JobsRejected+jobsRejected > 0)) {
 				complete, reason = false, TruncatedItemsRejected
 			}
-			passEnded = complete || reason == connectors.Incremental
 			truncated := ""
 			if !complete {
 				if truncated = reason; truncated == "" {
@@ -1002,7 +1040,8 @@ func (h *CrawlRequestHandler) enqueueFrontier(
 
 // Error codes of a source that waits rather than fails.
 // TruncatedItemsRejected is the truncation recorded on a run whose pass
-// otherwise ended complete but whose listings the accept gate refused.
+// otherwise ended complete but saw listings it could neither store nor
+// record for the reconcile (no UnobservedRecorder).
 const TruncatedItemsRejected = "items_rejected"
 
 const (

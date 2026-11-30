@@ -101,6 +101,12 @@ func (it *ConnectorIterator) Completeness() (bool, string) {
 	return true, ""
 }
 
+// UnusablePages names the detail pages of the page just returned that
+// answered but gave nothing usable (recipe.Executor.UnusablePages).
+func (it *ConnectorIterator) UnusablePages() []string { return it.exec.UnusablePages() }
+
+var _ connectors.UnusableReporter = (*ConnectorIterator)(nil)
+
 func (it *ConnectorIterator) Items() []domain.ExternalOpportunity { return it.items }
 func (it *ConnectorIterator) RawPayload() []byte                  { return it.raw }
 func (it *ConnectorIterator) HTTPStatus() int                     { return it.status }

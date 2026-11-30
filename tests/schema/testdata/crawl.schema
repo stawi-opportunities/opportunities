@@ -173,6 +173,16 @@ col sources.updated_at timestamp with time zone not null default now()
 col sources.verification_report jsonb
 col sources.waiting_since timestamp with time zone
 col sources.waiting_state character varying(32) not null default ''::character varying
+col unobserved_listings.apply_url text not null default ''::text
+col unobserved_listings.created_at timestamp with time zone not null default now()
+col unobserved_listings.deleted_at timestamp with time zone
+col unobserved_listings.external_id text not null default ''::text
+col unobserved_listings.id character varying(20) not null
+col unobserved_listings.reason character varying(16) not null
+col unobserved_listings.run_id character varying(20) not null
+col unobserved_listings.source_id character varying(20) not null
+col unobserved_listings.source_url text not null default ''::text
+col unobserved_listings.updated_at timestamp with time zone not null default now()
 col url_frontier.attempts bigint not null default 0
 col url_frontier.canonical_url text not null
 col url_frontier.canonical_url_hash character(64) not null
@@ -202,6 +212,7 @@ con job_ingest_queue job_ingest_queue_status_valid CHECK (((status)::text = ANY 
 con seed_retirements seed_retirements_pkey PRIMARY KEY (id)
 con source_recipes source_recipes_pkey PRIMARY KEY (id)
 con sources sources_pkey PRIMARY KEY (id)
+con unobserved_listings unobserved_listings_pkey PRIMARY KEY (id)
 con url_frontier url_frontier_pkey PRIMARY KEY (url_id)
 fn app_tenancy_bound() 4a203355b4daddf1548361875bd633ac
 fn app_tenancy_matches(row_tenant_id text, row_partition_id text) 8c1bb6fe843548547f6c2c428de1a5be
@@ -243,6 +254,8 @@ idx idx_source_type_url CREATE UNIQUE INDEX idx_source_type_url ON public.source
 idx idx_sources_deleted_at CREATE INDEX idx_sources_deleted_at ON public.sources USING btree (deleted_at)
 idx idx_sources_language CREATE INDEX idx_sources_language ON public.sources USING btree (language)
 idx idx_sources_next_crawl_at CREATE INDEX idx_sources_next_crawl_at ON public.sources USING btree (next_crawl_at)
+idx idx_unobserved_listings_deleted_at CREATE INDEX idx_unobserved_listings_deleted_at ON public.unobserved_listings USING btree (deleted_at)
+idx idx_unobserved_listings_source_id CREATE INDEX idx_unobserved_listings_source_id ON public.unobserved_listings USING btree (source_id)
 idx idx_url_frontier_canonical_url_hash CREATE UNIQUE INDEX idx_url_frontier_canonical_url_hash ON public.url_frontier USING btree (canonical_url_hash)
 idx idx_url_frontier_dequeue CREATE INDEX idx_url_frontier_dequeue ON public.url_frontier USING btree (state, priority DESC, enqueued_at) WHERE (state = 'pending'::text)
 idx job_ingest_events_ingest_time_idx CREATE INDEX job_ingest_events_ingest_time_idx ON public.job_ingest_events USING btree (ingest_id, occurred_at DESC)
@@ -253,6 +266,8 @@ idx job_ingest_queue_pkey CREATE UNIQUE INDEX job_ingest_queue_pkey ON public.jo
 idx seed_retirements_pkey CREATE UNIQUE INDEX seed_retirements_pkey ON public.seed_retirements USING btree (id)
 idx source_recipes_pkey CREATE UNIQUE INDEX source_recipes_pkey ON public.source_recipes USING btree (id)
 idx sources_pkey CREATE UNIQUE INDEX sources_pkey ON public.sources USING btree (id)
+idx unobserved_listings_identity_idx CREATE UNIQUE INDEX unobserved_listings_identity_idx ON public.unobserved_listings USING btree (run_id, external_id, apply_url, source_url)
+idx unobserved_listings_pkey CREATE UNIQUE INDEX unobserved_listings_pkey ON public.unobserved_listings USING btree (id)
 idx url_frontier_pkey CREATE UNIQUE INDEX url_frontier_pkey ON public.url_frontier USING btree (url_id)
 mv crawl_signals b8d98559f4625b324490d8bf0840ec0a
 trg CREATE TRIGGER job_ingest_events_append_only BEFORE DELETE OR UPDATE ON public.job_ingest_events FOR EACH ROW EXECUTE FUNCTION ingest_events_guard()

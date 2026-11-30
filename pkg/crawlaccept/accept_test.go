@@ -280,3 +280,23 @@ func TestAccept_MapsBoardCategoriesIntoTheTaxonomy(t *testing.T) {
 	require.Equal(t, []string{"finance"}, accept("Senior Accountant", "ICT/Computer"))
 	require.Nil(t, accept("Farm Hand", "Agriculture"))
 }
+
+// The board page a listing was read from rides on the ingest payload, so
+// the source's lineage keeps it: a later pass can then match a page it
+// could not read to the listing instead of taking the listing down.
+func TestAccept_CarriesTheSourcePage(t *testing.T) {
+	t.Parallel()
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind: "job", Title: "Backend Engineer", IssuingEntity: "Acme",
+			Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+			ApplyURL:    "https://apply.example.com/abc", ExternalID: "abc-123",
+			SourceURL:      "https://board.example.com/job/abc-123",
+			AnchorLocation: &domain.Location{Country: "KE"},
+		},
+		Source: testSource(),
+		Kinds:  jobRegistry(t),
+	})
+	require.NotNil(t, res.Accepted)
+	require.Equal(t, "https://board.example.com/job/abc-123", res.Accepted.SourceURL)
+}

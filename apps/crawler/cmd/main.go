@@ -378,6 +378,7 @@ func main() {
 		Svc:                 svc,
 		IngestQueue:         ingestQueue,
 		Reconciler:          ingestQueue,
+		Unobserved:          ingestQueue,
 		Sources:             sourceRepo,
 		StatusSetter:        sourceRepo,
 		Registry:            registry,

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -142,6 +143,12 @@ type ListRule struct {
 	// classes (data-cy, tailwind), so this is preferred over
 	// ItemSelector+Link for HTML boards.
 	LinkPattern string `json:"link_pattern,omitempty"`
+	// DetailPattern (optional, a Go regular expression) matches the URL of
+	// a job-detail page. A page that gives no usable listing is reported
+	// to the crawl only when it matches; one that does not (a category or
+	// pagination page the link pattern also picked up) is skipped. Unset:
+	// the link pattern followed by more path, with no query string.
+	DetailPattern string `json:"detail_pattern,omitempty"`
 	// Tenants collapses a multi-tenant ATS platform (Greenhouse, Lever)
 	// into ONE source: list every board token here and put "{tenant}" in
 	// the api endpoint. The engine crawls each tenant in one pass
@@ -290,6 +297,11 @@ func (r *Recipe) Validate() error {
 	}
 	if !validListMode[r.List.Mode] {
 		errs = append(errs, fmt.Errorf("list.mode %q is invalid", r.List.Mode))
+	}
+	if r.List.DetailPattern != "" {
+		if _, err := regexp.Compile(r.List.DetailPattern); err != nil {
+			errs = append(errs, fmt.Errorf("list.detail_pattern: %w", err))
+		}
 	}
 	if !validPaginationMode[r.List.Pagination.Mode] {
 		errs = append(errs, fmt.Errorf("list.pagination.mode %q is invalid", r.List.Pagination.Mode))

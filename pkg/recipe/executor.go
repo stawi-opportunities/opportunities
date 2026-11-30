@@ -57,10 +57,10 @@ const (
 	// first, or on a repeat of the previous page; a block or challenge page
 	// looks the same, so the pass is not vouched for as complete.
 	TruncatedAmbiguousEnd = "ambiguous_end"
-	// TruncatedDetailUnusable: a detail page answered 2xx but yielded no
-	// usable listing (a challenge or interstitial page, markup the recipe
-	// no longer matches). The posting may well be live, so the pass does
-	// not vouch for the board.
+	// TruncatedDetailUnusable is no longer set by the executor: a detail
+	// page that answered 2xx but yielded no usable listing is reported by
+	// UnusablePages instead, and the crawl records it for the reconcile.
+	// Kept for crawl runs recorded with it.
 	TruncatedDetailUnusable = "detail_unusable"
 )
 
@@ -152,6 +152,62 @@ type Executor struct {
 	// board ("" while complete). Seeded from the resume state, so a skip in
 	// an earlier slice carries through to the run's end.
 	truncated string
+
+	// unusable lists the detail pages of the page just returned that
+	// answered 2xx but gave nothing usable (UnusablePages).
+	unusable []string
+	// detailRE is the compiled list.detail_pattern (nil: none set).
+	detailRE      *regexp.Regexp
+	detailREReady bool
+}
+
+// UnusablePages names the detail pages of the page Page just returned that
+// answered 2xx but gave nothing usable (a challenge page, a layout the
+// recipe no longer matches). They are not a reason to truncate the pass:
+// the crawl records them, and the reconcile keeps any held listing they
+// match. A page that does not look like a job page at all (a category or
+// pagination page the link pattern picked up) is not reported.
+func (e *Executor) UnusablePages() []string { return e.unusable }
+
+// noteUnusable reports a 2xx detail page that gave nothing usable, unless
+// its URL is not a job-detail URL (looksLikeDetail): such a page is skipped.
+func (e *Executor) noteUnusable(pageURL string) {
+	telemetry.RecordCrawlSilentLoss("detail_unusable")
+	if !e.looksLikeDetail(pageURL) {
+		return
+	}
+	e.unusable = append(e.unusable, pageURL)
+}
+
+// looksLikeDetail reports whether pageURL is shaped like a job-detail URL:
+// it matches list.detail_pattern when the recipe sets one; otherwise, for a
+// link_pattern recipe, the pattern is followed by more path and the URL has
+// no query (a listing, category or pagination page such as /jobs/ or
+// /jobs/?page=2 is not a detail page). Recipes without either cannot tell,
+// so every page counts.
+func (e *Executor) looksLikeDetail(pageURL string) bool {
+	if !e.detailREReady {
+		e.detailREReady = true
+		if p := e.recipe.List.DetailPattern; p != "" {
+			e.detailRE, _ = regexp.Compile(p) // Validate rejects a bad pattern
+		}
+	}
+	if e.detailRE != nil {
+		return e.detailRE.MatchString(pageURL)
+	}
+	pat := e.recipe.List.LinkPattern
+	if pat == "" {
+		return true
+	}
+	u, err := url.Parse(pageURL)
+	if err != nil || u.RawQuery != "" {
+		return false
+	}
+	i := strings.Index(u.Path, pat)
+	if i < 0 {
+		return false
+	}
+	return strings.Trim(u.Path[i+len(pat):], "/") != ""
 }
 
 // Truncation reports why the crawl so far did not observe the whole board,
@@ -329,7 +385,7 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 	if resumeFP != r.fp {
 		resumeAt = 0 // the listing changed: start it over
 	}
-	skipped, unusable, attempted, index := 0, 0, 0, 0
+	skipped, attempted, index := 0, 0, 0
 	for _, du := range detailURLs {
 		if !sameHost(src.BaseURL, du) {
 			continue
@@ -354,17 +410,10 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 		}
 		opp, ok := e.detailItem(src, du, body)
 		if !ok {
-			unusable++
-			telemetry.RecordCrawlSilentLoss("detail_unusable")
+			e.noteUnusable(du)
 			continue
 		}
 		r.items = append(r.items, opp)
-	}
-	if unusable > 0 {
-		e.markTruncated(TruncatedDetailUnusable)
-		util.Log(ctx).WithField("listing", listURL).WithField("unusable", unusable).
-			WithField("fetched", len(r.items)).
-			Warn("recipe: detail pages yielded no usable listing; pass truncated")
 	}
 	if skipped > 0 {
 		e.markTruncated(TruncatedDetailFetch)
@@ -496,6 +545,7 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 	if e.truncated == "" {
 		e.truncated = st.truncated
 	}
+	e.unusable = nil
 	switch {
 	case e.recipe.Acquisition == "api":
 		items, raw, status, next, done, err = e.apiPaged(ctx, src, st)
@@ -572,10 +622,8 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 		opp, ok := e.detailItem(src, u, body)
 		if !ok {
 			// A 2xx page with no usable listing (a challenge page, a
-			// changed layout): the posting may be live, so the pass
-			// cannot vouch for the board.
-			e.markTruncated(TruncatedDetailUnusable)
-			telemetry.RecordCrawlSilentLoss("detail_unusable")
+			// changed layout): reported for the reconcile to match.
+			e.noteUnusable(u)
 			continue
 		}
 		items = append(items, opp)

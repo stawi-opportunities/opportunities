@@ -142,10 +142,13 @@ type OpportunityDedupeKeyRecord struct {
 func (OpportunityDedupeKeyRecord) TableName() string { return "opportunity_dedupe_keys" }
 
 type OpportunitySourceRecord struct {
-	CanonicalID    string    `gorm:"primaryKey;type:varchar(20);not null;index"`
-	SourceID       string    `gorm:"primaryKey;type:varchar(20);not null;index;index:opportunity_sources_source_idx,priority:1"`
-	ExternalID     string    `gorm:"primaryKey;type:text;not null;default:''"`
-	ApplyURL       string    `gorm:"type:text;not null;check:opportunity_sources_apply_url_required,btrim(apply_url) <> ''"`
+	CanonicalID string `gorm:"primaryKey;type:varchar(20);not null;index"`
+	SourceID    string `gorm:"primaryKey;type:varchar(20);not null;index;index:opportunity_sources_source_idx,priority:1;index:opportunity_sources_source_url_idx,priority:1"`
+	ExternalID  string `gorm:"primaryKey;type:text;not null;default:''"`
+	ApplyURL    string `gorm:"type:text;not null;check:opportunity_sources_apply_url_required,btrim(apply_url) <> ''"`
+	// SourceURL is the board page the listing was last read from. Null on
+	// rows written before the column existed; set on their next sighting.
+	SourceURL      *string   `gorm:"type:text;index:opportunity_sources_source_url_idx,priority:2"`
 	ContentHash    *string   `gorm:"type:varchar(64)"`
 	FirstSeenAt    time.Time `gorm:"not null;default:now()"`
 	LastSeenAt     time.Time `gorm:"not null;default:now();index;index:opportunity_sources_source_idx,priority:2,sort:desc"`
@@ -228,3 +231,25 @@ type ClosedSourceParkRecord struct {
 }
 
 func (ClosedSourceParkRecord) TableName() string { return "closed_source_parks" }
+
+// UnobservedListingRecord is a listing a crawl run saw on the board but
+// could not store: the accept gate refused it, or its page answered but
+// yielded nothing usable (a challenge page). The run did not observe it,
+// yet it may be a listing the source already holds. When the run's pass
+// reconciles, the worker treats a held lineage matching it (external_id,
+// apply_url or source_url) as observed rather than taking it down, and
+// refuses the reconcile when it cannot rule out that it is one
+// (Store.RecordUnobserved, runReconcile). Rows are written as the run's
+// pages are read, so a slice that crashes or loses its lease loses none.
+type UnobservedListingRecord struct {
+	domain.BaseModel `gorm:"embedded"`
+	RunID            string `gorm:"type:varchar(20);not null;uniqueIndex:unobserved_listings_identity_idx,priority:1"`
+	SourceID         string `gorm:"type:varchar(20);not null;index"`
+	ExternalID       string `gorm:"type:text;not null;default:'';uniqueIndex:unobserved_listings_identity_idx,priority:2"`
+	ApplyURL         string `gorm:"type:text;not null;default:'';uniqueIndex:unobserved_listings_identity_idx,priority:3"`
+	SourceURL        string `gorm:"type:text;not null;default:'';uniqueIndex:unobserved_listings_identity_idx,priority:4"`
+	// Reason: rejected (the accept gate) or unusable (the page).
+	Reason string `gorm:"type:varchar(16);not null"`
+}
+
+func (UnobservedListingRecord) TableName() string { return "unobserved_listings" }
