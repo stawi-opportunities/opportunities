@@ -336,8 +336,8 @@ func setupWorkspacePartitions(ctx context.Context, cfg *atsconfig.Config) (busin
 		util.Log(ctx).Warn("ats: TENANCY_SERVICE_URI unset — dev workspaces get local partition ids")
 		return business.LocalPartitions{TenantID: cfg.WorkspaceTenantID}, nil
 	}
-	if cfg.WorkspaceTenantID == "" {
-		return nil, errors.New("ats: HIRE_WORKSPACE_TENANT_ID is required with TENANCY_SERVICE_URI")
+	if cfg.WorkspaceTenantID == "" || cfg.WorkspaceContainerPartitionID == "" {
+		return nil, errors.New("ats: HIRE_WORKSPACE_TENANT_ID and HIRE_WORKSPACE_CONTAINER_PARTITION_ID are required with TENANCY_SERVICE_URI")
 	}
 	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
 		Endpoint:              cfg.TenancyServiceURI,
@@ -348,7 +348,7 @@ func setupWorkspacePartitions(ctx context.Context, cfg *atsconfig.Config) (busin
 		return nil, fmt.Errorf("ats: tenancy client: %w", err)
 	}
 	return business.TenancyPartitions{
-		Client: cli, TenantID: cfg.WorkspaceTenantID,
+		Client: cli, TenantID: cfg.WorkspaceTenantID, ContainerID: cfg.WorkspaceContainerPartitionID,
 	}, nil
 }
 
@@ -383,5 +383,10 @@ func setupProfileEmails(ctx context.Context, cfg *atsconfig.Config) (business.Em
 	if err != nil {
 		return nil, fmt.Errorf("ats: profile client: %w", err)
 	}
-	return business.ProfileEmails{Client: cli}, nil
+	if cfg.WorkspaceTenantID == "" || cfg.WorkspaceRegistryPartitionID == "" {
+		return nil, errors.New("ats: HIRE_WORKSPACE_TENANT_ID and HIRE_WORKSPACE_REGISTRY_PARTITION_ID are required with PROFILE_SERVICE_URI")
+	}
+	return business.ProfileEmails{
+		Client: cli, TenantID: cfg.WorkspaceTenantID, PartitionID: cfg.WorkspaceRegistryPartitionID,
+	}, nil
 }

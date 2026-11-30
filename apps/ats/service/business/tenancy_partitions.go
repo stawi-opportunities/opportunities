@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
@@ -16,20 +17,33 @@ import (
 
 // TenancyPartitions creates workspace partitions with tenancy's
 // CreatePartition, as the ATS service account. Each workspace partition is
-// parentless in the Stawi CV tenant: a child of the Stawi CV partition
-// would inherit its tenancy_access membership (every Stawi CV user), so
-// Keto would count every user a member of every workspace. The tenant is
-// fixed by config, never taken from a request, and the created partition
-// is checked to be that tenant's and parentless. allow_auto_access is off:
-// nobody gains access to a workspace partition by signing in.
+// a child of the Stawi CV Hire container partition (ContainerID), never of
+// the Stawi CV partition: that one's tenancy_access membership (every
+// Stawi CV user) would make every user a member of every workspace. Tenant
+// and container are fixed by config, never taken from a request, and the
+// created partition is checked to be exactly that. allow_auto_access is
+// off: nobody gains access to a workspace partition by signing in.
 type TenancyPartitions struct {
 	Client   tenancyv1connect.TenancyServiceClient
 	TenantID string
+	// ContainerID is the "Stawi CV Hire" container partition of TenantID:
+	// itself parentless, with no members and auto access off. Workspaces are
+	// its children, so they inherit its empty membership (never the Stawi
+	// CV partition's), and service_ats's tenancy, calendar and notification
+	// grants are trees anchored on it.
+	ContainerID string
+}
+
+// asContainer makes the tenancy call act in the container partition:
+// tenancy checks service_ats's grant there (the partition interceptor
+// sends it as X-Tenant-Id / X-Partition-Id).
+func (t TenancyPartitions) asContainer(ctx context.Context) context.Context {
+	return util.SetTenancy(ctx, partitionTenancy{tenant: t.TenantID, partition: t.ContainerID})
 }
 
 func (t TenancyPartitions) CreateWorkspacePartition(ctx context.Context, workspaceID, name, ownerProfileID string) (string, string, error) {
-	if t.Client == nil || t.TenantID == "" {
-		return "", "", fmt.Errorf("%w: tenancy client and tenant required", models.ErrUnavailable)
+	if t.Client == nil || t.TenantID == "" || t.ContainerID == "" {
+		return "", "", fmt.Errorf("%w: tenancy client, tenant and container required", models.ErrUnavailable)
 	}
 	props, err := structpb.NewStruct(map[string]any{
 		"kind":              workspaceKind,
@@ -41,8 +55,9 @@ func (t TenancyPartitions) CreateWorkspacePartition(ctx context.Context, workspa
 	if err != nil {
 		return "", "", fmt.Errorf("ats: partition properties: %w", err)
 	}
-	resp, err := t.Client.CreatePartition(ctx, &tenancyv1.CreatePartitionRequest{
+	resp, err := t.Client.CreatePartition(t.asContainer(ctx), &tenancyv1.CreatePartitionRequest{
 		TenantId:    t.TenantID,
+		ParentId:    t.ContainerID,
 		Name:        partitionName(name),
 		Description: "Stawi CV Hire workspace: " + name,
 		Properties:  props,
@@ -61,8 +76,8 @@ func (t TenancyPartitions) CreateWorkspacePartition(ctx context.Context, workspa
 
 const workspaceKind = "hire_workspace"
 
-// checkWorkspacePartition accepts only a parentless partition of the
-// configured tenant tagged as a Hire workspace with auto access off.
+// checkWorkspacePartition accepts only a child of the container in the
+// configured tenant, tagged as a Hire workspace with auto access off.
 func (t TenancyPartitions) checkWorkspacePartition(p *tenancyv1.PartitionObject) error {
 	props := p.GetProperties().GetFields()
 	auto, autoSet := props["allow_auto_access"]
@@ -71,8 +86,8 @@ func (t TenancyPartitions) checkWorkspacePartition(p *tenancyv1.PartitionObject)
 		return fmt.Errorf("%w: tenancy returned no partition", models.ErrTenancy)
 	case p.GetTenantId() != t.TenantID:
 		return fmt.Errorf("%w: partition %q is in tenant %q, want %q", models.ErrTenancy, p.GetId(), p.GetTenantId(), t.TenantID)
-	case p.GetParentId() != "":
-		return fmt.Errorf("%w: partition %q has parent %q, want none", models.ErrTenancy, p.GetId(), p.GetParentId())
+	case p.GetParentId() != t.ContainerID:
+		return fmt.Errorf("%w: partition %q has parent %q, want the container %q", models.ErrTenancy, p.GetId(), p.GetParentId(), t.ContainerID)
 	case props["kind"].GetStringValue() != workspaceKind:
 		return fmt.Errorf("%w: partition %q is not tagged %s", models.ErrTenancy, p.GetId(), workspaceKind)
 	case !autoSet || auto.GetBoolValue():
@@ -86,11 +101,33 @@ func (t TenancyPartitions) RemoveWorkspacePartition(ctx context.Context, partiti
 	if t.Client == nil {
 		return fmt.Errorf("%w: tenancy client required", models.ErrUnavailable)
 	}
-	if _, err := t.Client.RemovePartition(ctx, &tenancyv1.RemovePartitionRequest{Id: partitionID}); err != nil {
-		return tenancyErr("remove partition", err)
+	// service_ats's grant reaches a new partition asynchronously (seconds):
+	// a refusal right after creating it is retried.
+	var err error
+	for attempt := range removeAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return tenancyErr("remove partition", ctx.Err())
+			case <-time.After(removeBackoff << (attempt - 1)):
+			}
+		}
+		_, err = t.Client.RemovePartition(t.asContainer(ctx), &tenancyv1.RemovePartitionRequest{Id: partitionID})
+		if err == nil {
+			return nil
+		}
+		if connect.CodeOf(err) != connect.CodePermissionDenied {
+			break
+		}
 	}
-	return nil
+	return tenancyErr("remove partition", err)
 }
+
+// Orphan removal retries: 0.5s, 1s, 2s, 4s.
+var (
+	removeAttempts = 5
+	removeBackoff  = 500 * time.Millisecond
+)
 
 // tenancyErr maps a tenancy failure: a refused request is an ATS
 // configuration or grant problem, never the caller's, so every failure is

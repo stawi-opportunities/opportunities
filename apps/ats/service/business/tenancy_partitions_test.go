@@ -10,6 +10,7 @@ import (
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/antinvestor/common/v3/interceptors"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -19,18 +20,36 @@ import (
 
 type fakeTenancy struct {
 	tenancyv1connect.UnimplementedTenancyServiceHandler
-	got     *tenancyv1.CreatePartitionRequest
-	resp    *tenancyv1.PartitionObject
-	err     error
-	removed []string
+	got       *tenancyv1.CreatePartitionRequest
+	resp      *tenancyv1.PartitionObject
+	err       error
+	removed   []string
+	removeErr []error // returned by successive RemovePartition calls
+	// partitions are the X-Partition-Id each call acted in.
+	partitions []string
 }
 
-func (f *fakeTenancy) RemovePartition(_ context.Context, req *tenancyv1.RemovePartitionRequest) (*tenancyv1.RemovePartitionResponse, error) {
+func (f *fakeTenancy) RemovePartition(ctx context.Context, req *tenancyv1.RemovePartitionRequest) (*tenancyv1.RemovePartitionResponse, error) {
+	f.record(ctx)
+	if len(f.removeErr) > 0 {
+		err := f.removeErr[0]
+		f.removeErr = f.removeErr[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
 	f.removed = append(f.removed, req.GetId())
 	return &tenancyv1.RemovePartitionResponse{}, nil
 }
 
-func (f *fakeTenancy) CreatePartition(_ context.Context, req *tenancyv1.CreatePartitionRequest) (*tenancyv1.CreatePartitionResponse, error) {
+func (f *fakeTenancy) record(ctx context.Context) {
+	if info, ok := connect.CallInfoForServerContext(ctx); ok {
+		f.partitions = append(f.partitions, info.RequestHeader().Get("X-Tenant-Id")+"/"+info.RequestHeader().Get("X-Partition-Id"))
+	}
+}
+
+func (f *fakeTenancy) CreatePartition(ctx context.Context, req *tenancyv1.CreatePartitionRequest) (*tenancyv1.CreatePartitionResponse, error) {
+	f.record(ctx)
 	f.got = req
 	if f.err != nil {
 		return nil, f.err
@@ -51,20 +70,34 @@ func tenancyClient(t *testing.T, f *fakeTenancy) tenancyv1connect.TenancyService
 	connecthttp.Mount(mux, server)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return tenancyv1connect.NewTenancyServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
+	// The production client's partition interceptor sends the context
+	// tenancy as X-Tenant-Id / X-Partition-Id.
+	return tenancyv1connect.NewTenancyServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL),
+		interceptors.NewPartitionInfoInterceptor("test")))
 }
 
-// Workspace partitions are parentless partitions of the configured Stawi
-// CV tenant (no inherited membership), not auto-accessible, and tagged.
-func TestTenancyPartitions_CreatesAParentlessTaggedPartition(t *testing.T) {
+const (
+	hireTenant    = "d7gi6lkpf2t67dlsqre0"
+	hireContainer = "dc6fbhjfukkp5dr673hg"
+)
+
+func provisioner(c tenancyv1connect.TenancyServiceClient) business.TenancyPartitions {
+	return business.TenancyPartitions{Client: c, TenantID: hireTenant, ContainerID: hireContainer}
+}
+
+// Workspace partitions are children of the Stawi CV Hire container (its
+// empty membership, never the Stawi CV partition's), not auto-accessible,
+// tagged, and created acting in the container (where the grant is).
+func TestTenancyPartitions_CreatesATaggedChildOfTheContainer(t *testing.T) {
 	f := &fakeTenancy{}
-	p := business.TenancyPartitions{Client: tenancyClient(t, f), TenantID: "d7gi6lkpf2t67dlsqre0"}
+	p := provisioner(tenancyClient(t, f))
 	tenant, part, err := p.CreateWorkspacePartition(context.Background(), "ws-1", "Acme Ltd", "owner-1")
 	require.NoError(t, err)
 	require.Equal(t, "d7gi6lkpf2t67dlsqre0", tenant)
 	require.Equal(t, "ws-part", part)
 	require.Equal(t, "d7gi6lkpf2t67dlsqre0", f.got.GetTenantId())
-	require.Empty(t, f.got.GetParentId(), "no parent: nothing inherited")
+	require.Equal(t, hireContainer, f.got.GetParentId(), "under the container, never the Stawi CV partition")
+	require.Equal(t, []string{hireTenant + "/" + hireContainer}, f.partitions, "acts in the container")
 	props := f.got.GetProperties().AsMap()
 	require.Equal(t, "hire_workspace", props["kind"])
 	require.Equal(t, false, props["allow_auto_access"])
@@ -85,15 +118,16 @@ func TestTenancyPartitions_RefusesAPartitionOutsideTheTenantOrWithAParent(t *tes
 	const tenant = "d7gi6lkpf2t67dlsqre0"
 	ok := tagged("hire_workspace", false)
 	for name, resp := range map[string]*tenancyv1.PartitionObject{
-		"another tenant":    {Id: "x", TenantId: "other-tenant", Properties: ok},
-		"with a parent":     {Id: "x", TenantId: tenant, ParentId: "d7gi6lkpf2t67dlsqreg", Properties: ok},
-		"no id":             {TenantId: tenant, Properties: ok},
-		"not tagged":        {Id: "x", TenantId: tenant, Properties: tagged("other", false)},
-		"auto access on":    {Id: "x", TenantId: tenant, Properties: tagged("hire_workspace", true)},
-		"auto access unset": {Id: "x", TenantId: tenant, Properties: tagged("hire_workspace", nil)},
+		"another tenant":    {Id: "x", TenantId: "other-tenant", ParentId: hireContainer, Properties: ok},
+		"another parent":    {Id: "x", TenantId: tenant, ParentId: "d7gi6lkpf2t67dlsqreg", Properties: ok},
+		"parentless":        {Id: "x", TenantId: tenant, Properties: ok},
+		"no id":             {TenantId: tenant, ParentId: hireContainer, Properties: ok},
+		"not tagged":        {Id: "x", TenantId: tenant, ParentId: hireContainer, Properties: tagged("other", false)},
+		"auto access on":    {Id: "x", TenantId: tenant, ParentId: hireContainer, Properties: tagged("hire_workspace", true)},
+		"auto access unset": {Id: "x", TenantId: tenant, ParentId: hireContainer, Properties: tagged("hire_workspace", nil)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := business.TenancyPartitions{Client: tenancyClient(t, &fakeTenancy{resp: resp}), TenantID: tenant}
+			p := provisioner(tenancyClient(t, &fakeTenancy{resp: resp}))
 			_, _, err := p.CreateWorkspacePartition(context.Background(), "ws", "Acme", "o")
 			require.ErrorIs(t, err, models.ErrTenancy)
 		})
@@ -106,11 +140,19 @@ func TestTenancyPartitions_RefusesAPartitionOutsideTheTenantOrWithAParent(t *tes
 // caller's fault; RemoveWorkspacePartition removes by id.
 func TestTenancyPartitions_TenancyErrorsAndRemove(t *testing.T) {
 	f := &fakeTenancy{err: connect.NewError(connect.CodePermissionDenied, "no partition_manage")}
-	p := business.TenancyPartitions{Client: tenancyClient(t, f), TenantID: "t"}
+	p := provisioner(tenancyClient(t, f))
 	_, _, err := p.CreateWorkspacePartition(context.Background(), "ws", "Acme", "o")
 	require.ErrorIs(t, err, models.ErrTenancy)
 	require.NotErrorIs(t, err, models.ErrForbidden)
 
+	// The grant reaches a new partition within seconds: a refusal right
+	// after creating it is retried; another failure is not.
+	denied := connect.NewError(connect.CodePermissionDenied, "grant not there yet")
+	f.removeErr = []error{denied, nil}
+	f.partitions = nil
 	require.NoError(t, p.RemoveWorkspacePartition(context.Background(), "orphan-1"))
 	require.Equal(t, []string{"orphan-1"}, f.removed)
+	require.Equal(t, []string{hireTenant + "/" + hireContainer, hireTenant + "/" + hireContainer}, f.partitions)
+	f.removeErr = []error{connect.NewError(connect.CodeNotFound, "gone")}
+	require.ErrorIs(t, p.RemoveWorkspacePartition(context.Background(), "orphan-2"), models.ErrTenancy)
 }

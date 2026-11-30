@@ -44,9 +44,14 @@ type Config struct {
 	// (the Stawi CV tenant), each a parentless partition; never chosen by a
 	// request.
 	WorkspaceTenantID string `env:"HIRE_WORKSPACE_TENANT_ID" envDefault:""`
+	// WorkspaceContainerPartitionID is the "Stawi CV Hire" container
+	// partition of the workspace tenant: every workspace partition is its
+	// child (and service_ats's grants are anchored on it). Required with
+	// TENANCY_SERVICE_URI.
+	WorkspaceContainerPartitionID string `env:"HIRE_WORKSPACE_CONTAINER_PARTITION_ID" envDefault:""`
 	// WorkspaceRegistryPartitionID is the partition of the Stawi CV tenant
 	// the workspace registry (workspaces, members, invites) lives in: the
-	// Stawi CV partition. Required with JWT.
+	// Stawi CV partition. Required with JWT. Profile lookups act in it too.
 	WorkspaceRegistryPartitionID string `env:"HIRE_WORKSPACE_REGISTRY_PARTITION_ID" envDefault:""`
 	// WorkspaceDailyCap caps new workspaces a day across all employers.
 	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`

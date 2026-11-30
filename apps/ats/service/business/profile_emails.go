@@ -9,6 +9,7 @@ import (
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"connectrpc.com/connect/v2"
+	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 )
@@ -17,6 +18,10 @@ import (
 // service-profile (GetById, as this service account).
 type ProfileEmails struct {
 	Client profilev1connect.ProfileServiceClient
+	// TenantID / PartitionID: the Stawi CV partition the call acts in
+	// (service_ats's profile_view grant is anchored there; users sign in
+	// to it).
+	TenantID, PartitionID string
 }
 
 // VerifiedEmails is the profile's verified email addresses, lower-cased.
@@ -25,6 +30,7 @@ func (p ProfileEmails) VerifiedEmails(ctx context.Context, profileID string) ([]
 	if p.Client == nil {
 		return nil, fmt.Errorf("%w: profile client required", models.ErrUnavailable)
 	}
+	ctx = util.SetTenancy(ctx, partitionTenancy{tenant: p.TenantID, partition: p.PartitionID})
 	resp, err := p.Client.GetById(ctx, &profilev1.GetByIdRequest{Id: profileID})
 	if err != nil {
 		var ce *connect.Error
