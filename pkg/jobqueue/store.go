@@ -463,7 +463,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			Scan(&hiddenAfter).Error; err != nil {
 			return fmt.Errorf("refresh opportunity visibility: %w", err)
 		}
-		return registerDedupeKey(tx, key, canonicalID, c.HardKey)
+		return registerDedupeKey(tx, key, legacyDedupeKey(c, key), canonicalID, c.HardKey)
 	}
 
 	ackCrawl := func(tx *gorm.DB) error {

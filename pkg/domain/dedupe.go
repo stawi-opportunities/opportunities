@@ -20,7 +20,12 @@ var genderMarker = regexp.MustCompile(`(?i)\(?\b(?:[mwfdxh]\s*/\s*){1,3}[mwfdxh]
 // confined to ASCII folding for locale independence, but a Go-side key can
 // also match "ÉCOLE" with "École" across boards.
 func DedupeCompany(company string) string {
-	return EmployerKey(strings.ToLower(company))
+	return EmployerKey(strings.Map(func(r rune) rune {
+		if r == '\u2122' || r == '\u2120' { // ™ ℠ fold like ®: a mark, not a letter
+			return ' '
+		}
+		return r
+	}, strings.ToLower(company)))
 }
 
 // vaguePlaces are places that cover many locations, so two listings naming
