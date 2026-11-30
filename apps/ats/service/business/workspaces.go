@@ -28,9 +28,16 @@ type PartitionProvisioner interface {
 	RemoveWorkspacePartition(ctx context.Context, partitionID string) error
 }
 
-// EmailVerifier reads a profile's verified email addresses.
+// EmailVerifier reads the caller's verified contacts.
 type EmailVerifier interface {
-	VerifiedEmails(ctx context.Context, profileID string) ([]string, error)
+	VerifiedContacts(ctx context.Context, profileID string) (VerifiedContacts, error)
+}
+
+// VerifiedContacts are a person's proven addresses: lower-cased emails and
+// phone numbers (the sign-in contact, or contacts reported verified).
+type VerifiedContacts struct {
+	Emails []string
+	Phones []string
 }
 
 // Workspace limits.
@@ -118,12 +125,14 @@ func (s *Service) CreateWorkspace(ctx context.Context, name string) (*models.Wor
 	if s.Emails == nil {
 		return nil, false, fmt.Errorf("%w: email check not configured", models.ErrUnavailable)
 	}
-	emails, err := s.Emails.VerifiedEmails(ctx, profileID)
+	verified, err := s.Emails.VerifiedContacts(ctx, profileID)
 	if err != nil {
 		return nil, false, err
 	}
-	if len(emails) == 0 {
-		return nil, false, fmt.Errorf("%w: verify your email address before creating a company workspace", models.ErrForbidden)
+	// A verified email or phone (a phone-code sign-in) both prove a real
+	// person; invites still need the invited email (AcceptInvite).
+	if len(verified.Emails) == 0 && len(verified.Phones) == 0 {
+		return nil, false, fmt.Errorf("%w: verify your email address or phone number before creating a company workspace", models.ErrForbidden)
 	}
 	capDay := s.WorkspaceDailyCap
 	if capDay <= 0 {
@@ -378,12 +387,14 @@ func (s *Service) AcceptInvite(ctx context.Context, token string) (*models.Works
 	if s.Emails == nil {
 		return nil, "", fmt.Errorf("%w: invite email check not configured", models.ErrUnavailable)
 	}
-	emails, err := s.Emails.VerifiedEmails(ctx, profileID)
+	verified, err := s.Emails.VerifiedContacts(ctx, profileID)
 	if err != nil {
 		return nil, "", err
 	}
-	if !containsFold(emails, inv.Email) {
-		return nil, "", errInviteInvalid
+	if !containsFold(verified.Emails, inv.Email) {
+		// The holder of a valid link signed in with another address (or a
+		// phone): say what to do, without naming the invited address.
+		return nil, "", fmt.Errorf("%w: sign in with the email the invite was sent to, then open the link again", models.ErrForbidden)
 	}
 	ws, err := s.Workspaces.AcceptInvite(ctx, hash, profileID, now)
 	if err != nil {

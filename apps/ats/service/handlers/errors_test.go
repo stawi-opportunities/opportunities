@@ -30,6 +30,9 @@ func TestMapConnectErr(t *testing.T) {
 		{"forbidden", models.ErrForbidden, connect.CodePermissionDenied, ""},
 		{"rate limited", models.ErrRateLimited, connect.CodeResourceExhausted, ""},
 		{"unavailable", models.ErrUnavailable, connect.CodeUnavailable, ""},
+		// A peer's reason (here service-profile's) is logged, not returned.
+		{"unavailable with a peer's reason", fmt.Errorf("%w: profile: %w", models.ErrUnavailable,
+			errors.New("pq: relation profiles_secret does not exist")), connect.CodeUnavailable, "profiles_secret"},
 		{"raw database error", rawSQL, connect.CodeInternal, "SELECT"},
 		{"canceled", context.Canceled, connect.CodeCanceled, ""},
 	}

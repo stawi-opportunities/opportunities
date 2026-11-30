@@ -34,22 +34,23 @@ type ProfileEmails struct {
 	Client profilev1connect.ProfileServiceClient
 }
 
-// VerifiedEmails is the caller's verified email addresses, lower-cased.
-// It answers only for the caller themself (profileID is their subject).
-func (p ProfileEmails) VerifiedEmails(ctx context.Context, profileID string) ([]string, error) {
+// VerifiedContacts is the caller's verified email addresses and phone
+// numbers. It answers only for the caller themself (profileID is their
+// subject).
+func (p ProfileEmails) VerifiedContacts(ctx context.Context, profileID string) (VerifiedContacts, error) {
 	if p.Client == nil {
-		return nil, fmt.Errorf("%w: profile client required", models.ErrUnavailable)
+		return VerifiedContacts{}, fmt.Errorf("%w: profile client required", models.ErrUnavailable)
 	}
 	claims := security.ClaimsFromContext(ctx)
 	if claims == nil {
-		return nil, fmt.Errorf("%w: missing claims", models.ErrForbidden)
+		return VerifiedContacts{}, fmt.Errorf("%w: missing claims", models.ErrForbidden)
 	}
 	if subject, _ := claims.GetSubject(); claims.GetProfileID() != profileID && subject != profileID {
-		return nil, fmt.Errorf("%w: only the caller's own emails can be read", models.ErrForbidden)
+		return VerifiedContacts{}, fmt.Errorf("%w: only the caller's own emails can be read", models.ErrForbidden)
 	}
 	token := security.JwtFromContext(ctx)
 	if token == "" {
-		return nil, fmt.Errorf("%w: no caller token to read the profile with", models.ErrUnavailable)
+		return VerifiedContacts{}, fmt.Errorf("%w: no caller token to read the profile with", models.ErrUnavailable)
 	}
 	callCtx, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set("Authorization", "Bearer "+token)
@@ -61,28 +62,38 @@ func (p ProfileEmails) VerifiedEmails(ctx context.Context, profileID string) ([]
 			// is wrong (the profile is gone, or the read was not treated as
 			// self-access): an error, never a silent "no verified email".
 			util.Log(ctx).WithField("profile_id", profileID).Error("ats: own profile not found in service-profile")
-			return nil, fmt.Errorf("%w: your profile could not be read; try again later", models.ErrUnavailable)
+			return VerifiedContacts{}, fmt.Errorf("%w: your profile could not be read; try again later", models.ErrUnavailable)
 		}
-		return nil, fmt.Errorf("%w: profile: %w", models.ErrUnavailable, err)
+		// The reason is service-profile's: logged with its cause by the
+		// handlers, never returned to the caller.
+		return VerifiedContacts{}, fmt.Errorf("%w: profile: %w", models.ErrUnavailable, err)
 	}
-	return verifiedEmails(resp.GetData().GetContacts(), claims.GetContactID()), nil
+	return verifiedContacts(resp.GetData().GetContacts(), claims.GetContactID()), nil
 }
 
-// verifiedEmails is the email contacts that are verified, or that are the
-// contact the person signed in with (signInContactID).
-func verifiedEmails(contacts []*profilev1.ContactObject, signInContactID string) []string {
+// verifiedContacts is the email and phone contacts that are verified, or
+// that are the contact the person signed in with (signInContactID).
+func verifiedContacts(contacts []*profilev1.ContactObject, signInContactID string) VerifiedContacts {
 	signInContactID = strings.TrimSpace(signInContactID)
 	seen := map[string]bool{}
-	var out []string
+	var out VerifiedContacts
 	for _, c := range contacts {
 		detail := strings.ToLower(strings.TrimSpace(c.GetDetail()))
-		if c.GetType() != profilev1.ContactType_EMAIL || detail == "" || seen[detail] {
+		if detail == "" || seen[detail] {
 			continue
 		}
-		if c.GetVerified() || (signInContactID != "" && c.GetId() == signInContactID) {
-			seen[detail] = true
-			out = append(out, detail)
+		if !c.GetVerified() && (signInContactID == "" || c.GetId() != signInContactID) {
+			continue
 		}
+		switch c.GetType() {
+		case profilev1.ContactType_EMAIL:
+			out.Emails = append(out.Emails, detail)
+		case profilev1.ContactType_MSISDN:
+			out.Phones = append(out.Phones, detail)
+		default:
+			continue
+		}
+		seen[detail] = true
 	}
 	return out
 }

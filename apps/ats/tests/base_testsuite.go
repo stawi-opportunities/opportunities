@@ -291,6 +291,7 @@ func (f *FakePartitions) RemoveWorkspacePartition(_ context.Context, partitionID
 type FakeEmails struct {
 	mu     sync.Mutex
 	emails map[string][]string
+	phones map[string][]string
 }
 
 // Verify records email as a verified address of profileID.
@@ -313,14 +314,31 @@ func (f *FakeEmails) Unverified(profileID string) {
 	f.emails[profileID] = []string{}
 }
 
-// VerifiedEmails is what Verify/Unverified set; a profile never mentioned
-// has one verified address of its own (<profile>@verified.test).
-func (f *FakeEmails) VerifiedEmails(_ context.Context, profileID string) ([]string, error) {
+// VerifiedContacts is what Verify/VerifyPhone/Unverified set; a profile
+// never mentioned has one verified email of its own (<profile>@verified.test).
+func (f *FakeEmails) VerifiedContacts(_ context.Context, profileID string) (business.VerifiedContacts, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	got, ok := f.emails[profileID]
-	if !ok {
-		return []string{profileID + "@verified.test"}, nil
+	phones := append([]string(nil), f.phones[profileID]...)
+	if !ok && len(phones) == 0 {
+		return business.VerifiedContacts{Emails: []string{profileID + "@verified.test"}}, nil
 	}
-	return append([]string(nil), got...), nil
+	return business.VerifiedContacts{Emails: append([]string(nil), got...), Phones: phones}, nil
+}
+
+// VerifyPhone records phone as a verified phone (and no email) of profileID.
+func (f *FakeEmails) VerifyPhone(profileID, phone string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.emails == nil {
+		f.emails = map[string][]string{}
+	}
+	if f.phones == nil {
+		f.phones = map[string][]string{}
+	}
+	if _, ok := f.emails[profileID]; !ok {
+		f.emails[profileID] = []string{}
+	}
+	f.phones[profileID] = append(f.phones[profileID], phone)
 }

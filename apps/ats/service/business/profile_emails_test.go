@@ -72,9 +72,9 @@ func signedIn(profileID, contactID, jwt string) context.Context {
 func TestProfileEmails_ReadsOwnProfileWithTheCallersToken(t *testing.T) {
 	f := &fakeProfile{}
 	p := business.ProfileEmails{Client: profileClient(t, f)}
-	got, err := p.VerifiedEmails(signedIn("dc6l7q6ej6bg009brum0", "c-login", "user-jwt"), "dc6l7q6ej6bg009brum0")
+	got, err := p.VerifiedContacts(signedIn("dc6l7q6ej6bg009brum0", "c-login", "user-jwt"), "dc6l7q6ej6bg009brum0")
 	require.NoError(t, err)
-	require.Equal(t, []string{"me@example.com"}, got, "the sign-in email only; an added one is not proven")
+	require.Equal(t, []string{"me@example.com"}, got.Emails, "the sign-in email only; an added one is not proven")
 	require.Equal(t, "Bearer user-jwt", f.auth, "the caller's own token")
 	require.Empty(t, f.tenantHdr, "no tenancy headers: service-profile lifts tenancy for the subject")
 	require.Empty(t, f.partitionHdr)
@@ -84,16 +84,17 @@ func TestProfileEmails_RefusesWhatItCannotProve(t *testing.T) {
 	f := &fakeProfile{}
 	p := business.ProfileEmails{Client: profileClient(t, f)}
 
-	_, err := p.VerifiedEmails(signedIn("me", "c-login", "user-jwt"), "someone-else")
+	_, err := p.VerifiedContacts(signedIn("me", "c-login", "user-jwt"), "someone-else")
 	require.ErrorIs(t, err, models.ErrForbidden, "only the caller's own emails")
 
-	_, err = p.VerifiedEmails(signedIn("me", "c-login", ""), "me")
+	_, err = p.VerifiedContacts(signedIn("me", "c-login", ""), "me")
 	require.ErrorIs(t, err, models.ErrUnavailable, "no caller token: say so, do not guess")
 
-	_, err = p.VerifiedEmails(signedIn("gone", "c-login", "user-jwt"), "gone")
+	_, err = p.VerifiedContacts(signedIn("gone", "c-login", "user-jwt"), "gone")
 	require.ErrorIs(t, err, models.ErrUnavailable, "NotFound on one's own profile is an error, not \"no emails\"")
 
-	got, err := p.VerifiedEmails(signedIn("me", "", "user-jwt"), "me")
+	got, err := p.VerifiedContacts(signedIn("me", "", "user-jwt"), "me")
 	require.NoError(t, err)
-	require.Empty(t, got, "no sign-in contact in the token: nothing proven")
+	require.Empty(t, got.Emails, "no sign-in contact in the token: nothing proven")
+	require.Empty(t, got.Phones)
 }

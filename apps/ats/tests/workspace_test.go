@@ -1,12 +1,9 @@
 package tests
 
 import (
-	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
-	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"context"
 	"errors"
 	"fmt"
-	"github.com/pitabwire/frame/v3/security"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
+	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/tenancy"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
@@ -171,7 +171,9 @@ func (s *WorkspaceSuite) TestWorkspace_RolesInviteAndAccept() {
 	// The link is bound to its addressee: someone else holding it (a
 	// forwarded email, a leaked link) gets the answer an unknown link gets.
 	_, err = srv.as(outsider, "").AcceptInvite(ctx, &atsv1.AcceptInviteRequest{Token: recToken})
-	require.Equal(t, connect.CodeNotFound, code(err), "only the invited address may accept")
+	require.Equal(t, connect.CodePermissionDenied, code(err), "only the invited address may accept")
+	require.Contains(t, err.Error(), "sign in with the email the invite was sent to")
+	require.NotContains(t, err.Error(), "recruiter@example.com", "the invited address is not disclosed")
 	acc, err := srv.as(recruiter, "").AcceptInvite(ctx, &atsv1.AcceptInviteRequest{Token: recToken})
 	require.NoError(t, err)
 	require.Equal(t, wsID, acc.GetWorkspace().GetId())
@@ -796,8 +798,12 @@ func (f *selfOnlyProfile) GetById(ctx context.Context, req *profilev1.GetByIdReq
 	if !ok || info.RequestHeader().Get("X-Partition-Id") != "" {
 		return nil, connect.NewError(connect.CodeNotFound, "profile not found")
 	}
+	typ := profilev1.ContactType_EMAIL
+	if strings.HasPrefix(who.email, "+") {
+		typ = profilev1.ContactType_MSISDN
+	}
 	return &profilev1.GetByIdResponse{Data: &profilev1.ProfileObject{Id: req.GetId(), Contacts: []*profilev1.ContactObject{
-		{Id: who.contactID, Type: profilev1.ContactType_EMAIL, Detail: who.email},
+		{Id: who.contactID, Type: typ, Detail: who.email},
 	}}}, nil
 }
 
@@ -811,6 +817,7 @@ func (s *WorkspaceSuite) TestOwnProfileEmails_CreateAndAccept() {
 		"owner-jwt": {"c-owner", "Owner@Example.com"},
 		"mate-jwt":  {"c-mate", "mate@example.com"},
 		"other-jwt": {"c-other", "other@example.com"},
+		"phone-jwt": {"c-phone", "+254700000000"},
 	}}
 	server := connect.NewServer()
 	profilev1connect.RegisterProfileServiceHandler(server, fake)
@@ -839,11 +846,25 @@ func (s *WorkspaceSuite) TestOwnProfileEmails_CreateAndAccept() {
 	token := u.Query().Get("token")
 
 	_, _, err = deps.Svc.AcceptInvite(as(other, "c-other", "other-jwt"), token)
-	require.ErrorIs(t, err, models.ErrNotFound, "another person's verified email does not match")
+	require.ErrorIs(t, err, models.ErrForbidden, "another person's verified email does not match")
 	got, role, err := deps.Svc.AcceptInvite(as(mate, "c-mate", "mate-jwt"), token)
 	require.NoError(t, err, "the invitee's sign-in email matches the invite")
 	require.Equal(t, ws.ID, got.ID)
 	require.Equal(t, models.RoleRecruiter, role)
+
+	// A phone-code sign-in proves a real person: it may create a workspace,
+	// but cannot accept an email invite.
+	phoneUser := "ph-" + util.IDString()
+	_, created, err = deps.Svc.CreateWorkspace(as(phoneUser, "c-phone", "phone-jwt"), "Phone Signed Ltd")
+	require.NoError(t, err, "a verified phone sign-in may create a workspace")
+	require.True(t, created)
+	res2, err := deps.Svc.InviteMember(bound, "phone-user@example.com", models.RoleInterviewer)
+	require.NoError(t, err)
+	u2, err := url.Parse(res2.URL)
+	require.NoError(t, err)
+	_, _, err = deps.Svc.AcceptInvite(as(phoneUser, "c-phone", "phone-jwt"), u2.Query().Get("token"))
+	require.ErrorIs(t, err, models.ErrForbidden, "an invite needs the invited email")
+	require.Contains(t, err.Error(), "sign in with the email the invite was sent to")
 
 	// No caller token: an error, never "no verified email".
 	_, _, err = deps.Svc.CreateWorkspace(ClaimsContext(ctx, "stawicv-tenant", "stawicv-partition", "x-"+util.IDString()), "Tokenless")

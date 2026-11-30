@@ -38,7 +38,10 @@ func mapConnectErr(ctx context.Context, err error) error {
 		util.Log(ctx).WithError(err).Error("ats: tenancy failed")
 		return connect.NewError(connect.CodeUnavailable, "ats: workspace setup is unavailable; try again later").WithCause(models.ErrTenancy)
 	case errors.Is(err, models.ErrUnavailable):
-		return connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
+		// A peer's reason (service-profile, calendar, notification) may name
+		// internals: log the whole error, return a generic message.
+		util.Log(ctx).WithError(err).Warn("ats: dependency unavailable")
+		return connect.NewError(connect.CodeUnavailable, "ats: a dependent service is unavailable; try again later").WithCause(models.ErrUnavailable)
 	case errors.Is(err, context.Canceled):
 		return connect.NewError(connect.CodeCanceled, "ats: request canceled").WithCause(err)
 	case errors.Is(err, context.DeadlineExceeded):
