@@ -172,3 +172,14 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(await blockingViolations(page)).toEqual([]);
   });
 }
+
+test('creating a workspace asks for a verified email first', async ({ browser, baseURL }) => {
+  const backend = hireBackend({ workspaces: [], unverified: ['prof_unverified'] });
+  const page = await open(browser, baseURL, backend, 'prof_unverified');
+  await page.goto('/ats/');
+  await page.getByRole('button', { name: 'Sign in to start hiring' }).click();
+  await page.getByLabel('Company name').fill('Shell Co');
+  await page.getByRole('button', { name: 'Create workspace' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Verify your email address in your Stawi CV account first, then try again.');
+  expect(backend.workspaces).toHaveLength(0);
+});

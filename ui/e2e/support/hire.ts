@@ -73,6 +73,8 @@ export function hireBackend(
     slots?: Record<string, { start: string; end: string }[]>;
     /** Company workspaces; DEFAULT_WORKSPACES when left out. */
     workspaces?: WS[];
+    /** Profiles without a verified email (they cannot create a workspace). */
+    unverified?: string[];
   } = {}
 ) {
   const jobs: Job[] = [...(seed.jobs ?? [])];
@@ -92,6 +94,7 @@ export function hireBackend(
   const handlers: Record<string, (b: Record<string, unknown>) => unknown> = {
     ListMyWorkspaces: () => ({ workspaces: workspaces.filter((w) => w.members.some((m) => m.profile_id === caller)).map(wsOut) }),
     CreateWorkspace: (b) => {
+      if (seed.unverified?.includes(caller)) throw new RpcError('permission_denied', 403, 'verify your email address before creating a company workspace');
       const name = String(b.name ?? '').trim();
       if (name.length < 2) throw new RpcError('invalid_argument', 400, 'name must be 2-100 characters');
       const w: WS = { id: `ws_${n++}`, name, members: [{ profile_id: caller, role: 'owner' }] };

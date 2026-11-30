@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { BRAND } from "@design/brand";
-import { api } from "../api";
+import { api, toRpcError } from "../api";
 import { errorText } from "../format";
 import { HireHeader } from "../components/Shell";
 import { useWorkspace } from "../workspace";
@@ -22,7 +22,12 @@ export function CreateWorkspaceForm({ onCreated, autoFocus = true }: { onCreated
       const { workspace } = await api.createWorkspace(name.trim());
       onCreated(workspace.id);
     } catch (err) {
-      setError(errorText(err));
+      // The server asks for a verified email before a workspace is made.
+      setError(
+        toRpcError(err).code === "permission_denied"
+          ? "Verify your email address in your Stawi CV account first, then try again."
+          : errorText(err),
+      );
       setBusy(false);
     }
   };
