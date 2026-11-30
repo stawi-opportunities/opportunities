@@ -67,7 +67,20 @@ type Def struct {
 	// Confirm marks a switch whose change can hide or expose listings in
 	// bulk: the API refuses it without an explicit confirmation.
 	Confirm bool `json:"confirm"`
+	// ConfirmWhen requires a confirmation for values that loosen a safety
+	// rule beyond its default: ConfirmBelowDefault, ConfirmAboveDefault or
+	// ConfirmZero (shown to the operator as a hint).
+	ConfirmWhen string `json:"confirm_when,omitempty"`
+	// AllowZero accepts 0 below Min (0 disables the rule).
+	AllowZero bool `json:"allow_zero,omitempty"`
 }
+
+// ConfirmWhen values.
+const (
+	ConfirmBelowDefault = "below the default"
+	ConfirmAboveDefault = "above the default"
+	ConfirmZero         = "0 (no limit)"
+)
 
 // Setting keys.
 const (
@@ -154,23 +167,23 @@ var defs = []Def{
 	{Key: KeyReconcileGrace, Group: "reconcile", Label: "Grace period",
 		Description: "A listing must be unseen since the crawl start minus this before it is deactivated.",
 		Type:        TypeDuration, Default: "48h", Min: "0s", Max: "720h", Env: "RECONCILE_GRACE",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmBelowDefault},
 	{Key: KeyReconcileMaxFraction, Group: "reconcile", Label: "Breaker: max share",
 		Description: "A reconcile that would hide more than this share of a source's active listings is parked (with at least the minimum rows).",
-		Type:        TypeFloat, Default: "0.3", Min: "0.01", Max: "1", Env: "RECONCILE_MAX_FRACTION",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Type:        TypeFloat, Default: "0.3", Min: "0.01", Max: "0.5", Env: "RECONCILE_MAX_FRACTION",
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmAboveDefault},
 	{Key: KeyReconcileMaxRows, Group: "reconcile", Label: "Breaker: max rows",
 		Description: "A reconcile that would hide more than this many listings is parked.",
 		Type:        TypeInt, Default: "500", Min: "1", Max: "100000", Env: "RECONCILE_MAX_ROWS",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmAboveDefault},
 	{Key: KeyReconcileMinRows, Group: "reconcile", Label: "Breaker: min rows",
 		Description: "The share rule only parks a reconcile that would hide at least this many listings.",
 		Type:        TypeInt, Default: "5", Min: "1", Max: "10000", Env: "RECONCILE_MIN_ROWS",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmAboveDefault},
 	{Key: KeyReconcileMissedPasses, Group: "reconcile", Label: "Missed passes",
 		Description: "Consecutive complete passes that must miss a listing before it is deactivated.",
 		Type:        TypeInt, Default: "2", Min: "1", Max: "20", Env: "RECONCILE_MISSED_PASSES",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmBelowDefault},
 
 	// Retention expiry.
 	{Key: KeyExpiryMode, Group: "expiry", Label: "Expiry mode",
@@ -180,35 +193,35 @@ var defs = []Def{
 	{Key: KeyExpiryInterval, Group: "expiry", Label: "Sweep interval",
 		Description: "Pause between expiry sweeps.",
 		Type:        TypeDuration, Default: "1h", Min: "1m", Max: "24h", Env: "RETENTION_EXPIRE_INTERVAL",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmBelowDefault},
 	{Key: KeyExpiryMinAge, Group: "expiry", Label: "Minimum unseen age",
 		Description: "A listing unseen for less than this is never expired.",
-		Type:        TypeDuration, Default: "168h", Min: "1h", Max: "8760h", Env: "RETENTION_EXPIRE_MIN_AGE",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Type:        TypeDuration, Default: "168h", Min: "72h", Max: "8760h", Env: "RETENTION_EXPIRE_MIN_AGE",
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmBelowDefault},
 	{Key: KeyExpiryMissedRuns, Group: "expiry", Label: "Missed runs",
 		Description: "Completed, untruncated crawls that must have missed a listing (besides the minimum age).",
 		Type:        TypeInt, Default: "2", Min: "1", Max: "20", Env: "RETENTION_EXPIRE_MISSED_RUNS",
 		Consumers: []string{consumerWorker}, Apply: ApplyLive},
 	{Key: KeyExpiryMaxAge, Group: "expiry", Label: "Maximum unseen age",
 		Description: "A listing of a healthy source unseen this long is expired whatever its crawl history. 0 disables the rule.",
-		Type:        TypeDuration, Default: "720h", Min: "0s", Max: "8760h", Env: "RETENTION_EXPIRE_MAX_AGE",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Type:        TypeDuration, Default: "720h", Min: "168h", Max: "8760h", Env: "RETENTION_EXPIRE_MAX_AGE",
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmBelowDefault, AllowZero: true},
 	{Key: KeyExpiryMaxFraction, Group: "expiry", Label: "Breaker: max share",
 		Description: "A sweep that would hide more than this share of a source's listings leaves the source alone (parked).",
-		Type:        TypeFloat, Default: "0.3", Min: "0.01", Max: "1", Env: "RETENTION_EXPIRE_MAX_FRACTION",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Type:        TypeFloat, Default: "0.3", Min: "0.01", Max: "0.5", Env: "RETENTION_EXPIRE_MAX_FRACTION",
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmAboveDefault},
 	{Key: KeyExpiryMaxRows, Group: "expiry", Label: "Breaker: max rows",
 		Description: "A sweep that would hide more than this many of a source's listings parks the source.",
 		Type:        TypeInt, Default: "500", Min: "1", Max: "100000", Env: "RETENTION_EXPIRE_MAX_ROWS",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmAboveDefault},
 	{Key: KeyExpiryMinRows, Group: "expiry", Label: "Breaker: min rows",
 		Description: "The share rule only parks a source that would lose at least this many listings.",
 		Type:        TypeInt, Default: "5", Min: "1", Max: "10000", Env: "RETENTION_EXPIRE_MIN_ROWS",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmAboveDefault},
 	{Key: KeyExpiryMaxTotal, Group: "expiry", Label: "Max hidden per sweep",
 		Description: "Listings one sweep may hide across all sources; the rest wait for the next sweep.",
 		Type:        TypeInt, Default: "1000", Min: "1", Max: "100000", Env: "RETENTION_EXPIRE_MAX_TOTAL",
-		Consumers: []string{consumerWorker}, Apply: ApplyLive},
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmAboveDefault},
 
 	// Crawler.
 	{Key: KeyCrawlSliceMaxPages, Group: "crawl", Label: "Pages per slice",
@@ -234,7 +247,7 @@ var defs = []Def{
 	{Key: KeyCrawlHostInterval, Group: "crawl", Label: "Per-host spacing",
 		Description: "Minimum gap between two requests to the same host, across all sources. A recipe's delay_ms can only lengthen it.",
 		Type:        TypeDuration, Default: "1s", Min: "250ms", Max: "60s", Env: "CRAWL_HOST_INTERVAL",
-		Consumers: []string{consumerCrawler}, Apply: ApplyRestart},
+		Consumers: []string{consumerCrawler}, Apply: ApplyRestart, ConfirmWhen: ConfirmBelowDefault},
 	{Key: KeyIngestMaxPending, Group: "crawl", Label: "Ingest backpressure: pending",
 		Description: "Crawls pause while this many ingest rows are pending.",
 		Type:        TypeInt, Default: "100000", Min: "1000", Max: "10000000", Env: "INGEST_MAX_PENDING",
@@ -266,7 +279,7 @@ var defs = []Def{
 	{Key: KeyInferenceMaxConcurrency, Group: "inference", Label: "Inference concurrency",
 		Description: "Simultaneous chat-model calls per process (extraction, peel, recipe generation). Shares the GPU with seeker chat. 0 removes the limit.",
 		Type:        TypeInt, Default: "2", Min: "0", Max: "64", Env: "INFERENCE_MAX_CONCURRENCY",
-		Consumers: []string{consumerCrawler, consumerFrontier}, Apply: ApplyRestart},
+		Consumers: []string{consumerCrawler, consumerFrontier}, Apply: ApplyRestart, ConfirmWhen: ConfirmZero},
 
 	// Frontier worker.
 	{Key: KeyFrontierDequeueBatch, Group: "frontier", Label: "Dequeue batch",
@@ -343,6 +356,9 @@ func (d Def) Normalize(raw string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%s: %q is not a whole number", d.Key, raw)
 		}
+		if n == 0 && d.AllowZero {
+			return "0", nil
+		}
 		if err := d.checkRange(float64(n), strconv.FormatInt(n, 10)); err != nil {
 			return "", err
 		}
@@ -361,6 +377,9 @@ func (d Def) Normalize(raw string) (string, error) {
 		dur, err := time.ParseDuration(v)
 		if err != nil {
 			return "", fmt.Errorf("%s: %q is not a duration (e.g. 90s, 15m, 48h)", d.Key, raw)
+		}
+		if dur == 0 && d.AllowZero {
+			return "0s", nil
 		}
 		if err := d.checkDurationRange(dur); err != nil {
 			return "", err
@@ -410,4 +429,46 @@ func formatDuration(d time.Duration) string {
 		s = strings.TrimSuffix(s, "0m")
 	}
 	return s
+}
+
+// NeedsConfirm reports whether setting norm (a Normalize result) needs an
+// explicit confirmation: a Confirm switch, or a value that loosens the
+// knob's safety rule beyond its default (ConfirmWhen).
+func (d Def) NeedsConfirm(norm string) bool {
+	if d.Confirm {
+		return true
+	}
+	if d.ConfirmWhen == "" {
+		return false
+	}
+	v, ok := d.number(norm)
+	def, okDef := d.number(d.Default)
+	if !ok || !okDef {
+		return false
+	}
+	switch d.ConfirmWhen {
+	case ConfirmBelowDefault:
+		if v == 0 && d.AllowZero {
+			return false // 0 disables the rule: stricter, not looser
+		}
+		return v < def
+	case ConfirmAboveDefault:
+		return v > def
+	case ConfirmZero:
+		return v == 0
+	}
+	return false
+}
+
+// number reads a canonical int, float or duration value as a float64.
+func (d Def) number(v string) (float64, bool) {
+	switch d.Type {
+	case TypeInt, TypeFloat:
+		f, err := strconv.ParseFloat(v, 64)
+		return f, err == nil
+	case TypeDuration:
+		dur, err := time.ParseDuration(v)
+		return float64(dur), err == nil
+	}
+	return 0, false
 }

@@ -37,6 +37,8 @@ func applyRestartSettings(cfg *crawlerconfig.CrawlerConfig, p *cs.Provider) {
 	cfg.RecipePassThreshold = p.Float(cs.KeyRecipePassThreshold)
 	cfg.RecipeSampleCount = p.Int(cs.KeyRecipeSampleCount)
 	cfg.InferenceMaxConcurrency = p.Int(cs.KeyInferenceMaxConcurrency)
+	// The values just applied are what this process runs until it restarts.
+	p.FreezeStartup()
 }
 
 // liveInt reads key on every use.

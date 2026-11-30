@@ -3,12 +3,10 @@ col admin_audit_log.actor_id character varying(64) not null
 col admin_audit_log.after jsonb
 col admin_audit_log.before jsonb
 col admin_audit_log.created_at timestamp with time zone not null default now()
-col admin_audit_log.deleted_at timestamp with time zone
 col admin_audit_log.id character varying(20) not null
 col admin_audit_log.reason text not null default ''::text
 col admin_audit_log.resource_id character varying(128) not null default ''::character varying
 col admin_audit_log.resource_type character varying(32) not null
-col admin_audit_log.updated_at timestamp with time zone not null default now()
 col catalog_commands.attempt bigint not null default 0
 col catalog_commands.available_at timestamp with time zone not null default now()
 col catalog_commands.claimed_by text
@@ -245,6 +243,7 @@ con source_recipes source_recipes_pkey PRIMARY KEY (id)
 con sources sources_pkey PRIMARY KEY (id)
 con unobserved_listings unobserved_listings_pkey PRIMARY KEY (id)
 con url_frontier url_frontier_pkey PRIMARY KEY (url_id)
+fn admin_audit_log_guard() 32742446218662d4d234ef18666a6c8d
 fn app_tenancy_bound() 4a203355b4daddf1548361875bd633ac
 fn app_tenancy_matches(row_tenant_id text, row_partition_id text) 8c1bb6fe843548547f6c2c428de1a5be
 fn ingest_events_guard() 678b2a5e9d7b02963190254a64229160
@@ -261,7 +260,7 @@ idx crawl_settings_pkey CREATE UNIQUE INDEX crawl_settings_pkey ON public.crawl_
 idx crawl_signals_source_id_idx CREATE UNIQUE INDEX crawl_signals_source_id_idx ON public.crawl_signals USING btree (source_id)
 idx host_state_pkey CREATE UNIQUE INDEX host_state_pkey ON public.host_state USING btree (host)
 idx idx_admin_audit_actor CREATE INDEX idx_admin_audit_actor ON public.admin_audit_log USING btree (actor_id)
-idx idx_admin_audit_log_deleted_at CREATE INDEX idx_admin_audit_log_deleted_at ON public.admin_audit_log USING btree (deleted_at)
+idx idx_admin_audit_created CREATE INDEX idx_admin_audit_created ON public.admin_audit_log USING btree (created_at)
 idx idx_admin_audit_resource CREATE INDEX idx_admin_audit_resource ON public.admin_audit_log USING btree (resource_type, resource_id)
 idx idx_catalog_commands_claimable CREATE INDEX idx_catalog_commands_claimable ON public.catalog_commands USING btree (status, available_at)
 idx idx_catalog_commands_source_id CREATE INDEX idx_catalog_commands_source_id ON public.catalog_commands USING btree (source_id)
@@ -311,5 +310,7 @@ idx unobserved_listings_identity_idx CREATE UNIQUE INDEX unobserved_listings_ide
 idx unobserved_listings_pkey CREATE UNIQUE INDEX unobserved_listings_pkey ON public.unobserved_listings USING btree (id)
 idx url_frontier_pkey CREATE UNIQUE INDEX url_frontier_pkey ON public.url_frontier USING btree (url_id)
 mv crawl_signals b8d98559f4625b324490d8bf0840ec0a
+trg CREATE TRIGGER admin_audit_log_append_only BEFORE DELETE OR UPDATE ON public.admin_audit_log FOR EACH ROW EXECUTE FUNCTION admin_audit_log_guard()
+trg CREATE TRIGGER admin_audit_log_no_truncate BEFORE TRUNCATE ON public.admin_audit_log FOR EACH STATEMENT EXECUTE FUNCTION admin_audit_log_guard()
 trg CREATE TRIGGER job_ingest_events_append_only BEFORE DELETE OR UPDATE ON public.job_ingest_events FOR EACH ROW EXECUTE FUNCTION ingest_events_guard()
 trg CREATE TRIGGER job_ingest_events_no_truncate BEFORE TRUNCATE ON public.job_ingest_events FOR EACH STATEMENT EXECUTE FUNCTION ingest_events_guard()

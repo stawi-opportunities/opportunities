@@ -1,21 +1,24 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
 	fconfig "github.com/pitabwire/frame/v3/config"
 	"github.com/pitabwire/frame/v3/security"
-	"github.com/pitabwire/frame/v3/security/authorizer"
 	"github.com/pitabwire/util"
 )
 
-// permissionChecker is the Keto check the admin gate runs
-// (*authorizer.FunctionChecker in production).
-type permissionChecker interface {
-	Check(ctx context.Context, permission string) error
+// operatorChecker is the Keto check the admin gate runs on the operator's
+// profile (ketoOperatorCheck in production).
+type operatorChecker interface {
+	Check(ctx context.Context, profileID string) error
 }
 
 // authorizationConfig is the part of Frame's config the gate checks.
@@ -24,115 +27,246 @@ type authorizationConfig interface {
 	AuthorizationServiceCanRead() bool
 }
 
-// adminAuthz is the admin gate's optional second factor: a Keto permission
-// check on the operator's own profile, after the JWT admin role. With it a
-// revoked admin loses the admin surface at once, instead of when their JWT
-// (which still carries the admin role) expires.
-type adminAuthz struct {
-	// authenticator verifies the operator's JWT (signature, issuer, expiry)
-	// and puts its claims on the request context. The edge gateway does not
-	// verify tokens, so without it every admin route answers 401.
-	authenticator security.Authenticator
-	checker       permissionChecker
-	permission    string
+// errOperatorDenied is a Keto denial (not an outage).
+var errOperatorDenied = errors.New("admin gate: operator permission denied")
+
+// ketoOperatorCheck asks Keto whether the profile holds permission on the
+// operator tenancy: a fixed object from config, never one derived from the
+// caller's claims.
+type ketoOperatorCheck struct {
+	authz      security.Authorizer
+	namespace  string
+	object     string
+	permission string
 }
 
-// adminGate is configured once in main, before any route is registered
-// (configureAdminGate). The zero value checks the JWT admin role only.
-var adminGate adminAuthz
-
-// configureAdminGate turns the Keto check on. A configured namespace with no
-// authorizer is a deployment error: the api refuses to start rather than
-// serve the admin surface without the check it was told to run.
-//
-// authzCfg is the service's authorization config: with a namespace set, Keto
-// must be in enforced mode with a read URI. (Frame always returns an
-// authorizer, and in disabled mode it allows every check, so the config is
-// what decides whether the check is real.)
-func configureAdminGate(ctx context.Context, sec security.Manager, authzCfg authorizationConfig, namespace, permission string) error {
-	if sec != nil {
-		adminGate.authenticator = sec.GetAuthenticator(ctx)
+func (k ketoOperatorCheck) Check(ctx context.Context, profileID string) error {
+	res, err := k.authz.Check(ctx, security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: k.namespace, ID: k.object},
+		Permission: k.permission,
+		Subject:    security.SubjectRef{Namespace: "profile_user", ID: profileID},
+	})
+	if err != nil {
+		return fmt.Errorf("admin gate: keto check: %w", err)
 	}
-	if adminGate.authenticator == nil {
-		util.Log(ctx).Error("admin gate: no OIDC authenticator configured; every admin route answers 401")
+	if !res.Allowed {
+		return errOperatorDenied
 	}
-	namespace = strings.TrimSpace(namespace)
-	if namespace == "" {
-		util.Log(ctx).Warn("admin gate: ADMIN_KETO_NAMESPACE unset; admin routes check the JWT admin role only")
-		return nil
-	}
-	if authzCfg == nil || authzCfg.GetAuthorizationMode() == fconfig.AuthorizationModeDisabled {
-		return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but AUTHORIZATION_MODE is disabled (every check would pass)")
-	}
-	if !authzCfg.AuthorizationServiceCanRead() {
-		return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but AUTHORIZATION_SERVICE_READ_URI is empty")
-	}
-	var authz security.Authorizer
-	if sec != nil {
-		authz = sec.GetAuthorizer(ctx)
-	}
-	if authz == nil {
-		return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but no Keto authorizer is configured (AUTHORIZATION_SERVICE_READ_URI)")
-	}
-	if strings.TrimSpace(permission) == "" {
-		return errors.New("admin gate: ADMIN_KETO_PERMISSION is empty")
-	}
-	adminGate.checker = authorizer.NewFunctionChecker(authz, namespace)
-	adminGate.permission = permission
-	util.Log(ctx).WithField("namespace", namespace).WithField("permission", permission).
-		Info("admin gate: Keto permission check enabled")
 	return nil
 }
 
-// authenticate verifies the Bearer token unless claims are already on the
-// context (tests, or a middleware that verified upstream). A token that does
-// not verify is refused: an unverified role is never trusted.
-func (g adminAuthz) authenticate(r *http.Request) (*http.Request, bool) {
-	if security.ClaimsFromContext(r.Context()) != nil {
-		return r, true
+// adminAuthz is the admin gate. A request passes only with a verified JWT
+// that carries the admin role and a profile, issued for the operator
+// tenancy (ADMIN_TENANT_ID / ADMIN_PARTITION_ID: the platform partition
+// whose admins operate Stawi CV, not any partition's admins, e.g. a Hire
+// workspace's), and, when configured, a Keto permission on that tenancy.
+type adminAuthz struct {
+	// authenticator verifies the operator's JWT (signature, issuer,
+	// audience, expiry). The edge gateway does not verify tokens.
+	authenticator security.Authenticator
+	tenantID      string
+	partitionID   string
+	checker       operatorChecker
+}
+
+// adminGate is configured once in main, before any route is registered
+// (configureAdminGate). Its zero value refuses every request.
+var adminGate adminAuthz
+
+// adminGateOptions configures the gate.
+type adminGateOptions struct {
+	// Enabled: the admin surface is served (SOURCE_ADMIN_ENABLED). Then the
+	// operator tenancy is mandatory and a bad config stops the api.
+	Enabled        bool
+	TenantID       string
+	PartitionID    string
+	KetoNamespace  string
+	KetoPermission string
+}
+
+// configureAdminGate sets up the gate. With the admin surface enabled, a
+// missing operator tenancy, or a Keto namespace without a real check
+// (authorization disabled or no read URI: Frame then allows everything or
+// has nothing to ask), is a deployment error and the api refuses to start.
+func configureAdminGate(ctx context.Context, sec security.Manager, authzCfg authorizationConfig, o adminGateOptions) error {
+	g := adminAuthz{tenantID: strings.TrimSpace(o.TenantID), partitionID: strings.TrimSpace(o.PartitionID)}
+	if sec != nil {
+		g.authenticator = sec.GetAuthenticator(ctx)
+	}
+	if !o.Enabled {
+		adminGate = g
+		return nil
 	}
 	if g.authenticator == nil {
-		return r, false
+		util.Log(ctx).Error("admin gate: no OIDC authenticator configured; every admin route answers 401")
+	}
+	if g.tenantID == "" || g.partitionID == "" {
+		return errors.New("admin gate: ADMIN_TENANT_ID and ADMIN_PARTITION_ID are required (the operator tenancy)")
+	}
+	if ns := strings.TrimSpace(o.KetoNamespace); ns != "" {
+		if authzCfg == nil || authzCfg.GetAuthorizationMode() == fconfig.AuthorizationModeDisabled {
+			return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but AUTHORIZATION_MODE is disabled (every check would pass)")
+		}
+		if !authzCfg.AuthorizationServiceCanRead() {
+			return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but AUTHORIZATION_SERVICE_READ_URI is empty")
+		}
+		var authz security.Authorizer
+		if sec != nil {
+			authz = sec.GetAuthorizer(ctx)
+		}
+		if authz == nil {
+			return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but no Keto authorizer is configured")
+		}
+		perm := strings.TrimSpace(o.KetoPermission)
+		if perm == "" {
+			return errors.New("admin gate: ADMIN_KETO_PERMISSION is empty")
+		}
+		g.checker = ketoOperatorCheck{authz: authz, namespace: ns, object: g.tenantID + "/" + g.partitionID, permission: perm}
+		util.Log(ctx).WithField("namespace", ns).WithField("permission", perm).
+			Info("admin gate: Keto permission check on the operator tenancy enabled")
+	} else {
+		util.Log(ctx).Warn("admin gate: ADMIN_KETO_NAMESPACE unset; admin routes check the verified role and operator tenancy only")
+	}
+	adminGate = g
+	return nil
+}
+
+// verifiedClaims returns the claims of the verified token, verifying the
+// Bearer token when no verified claims are on the context yet. Only
+// VerifiedTokenClaims count: claims rebuilt from headers or enriched by an
+// internal caller's X-Tenant-Id never decide admin access.
+func (g adminAuthz) verifiedClaims(r *http.Request) (*http.Request, *security.AuthenticationClaims) {
+	if c := security.VerifiedTokenClaimsFromContext(r.Context()); c != nil {
+		return r, c
+	}
+	if g.authenticator == nil {
+		return r, nil
 	}
 	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	if token == "" {
-		return r, false
+		return r, nil
 	}
 	ctx, err := g.authenticator.Authenticate(r.Context(), token)
 	if err != nil {
 		util.Log(r.Context()).WithError(err).Debug("admin gate: token did not verify")
+		return r, nil
+	}
+	return r.WithContext(ctx), security.VerifiedTokenClaimsFromContext(ctx)
+}
+
+// admit runs the whole gate. It writes the error response and returns false
+// when the caller may not proceed: 401 (no or unverifiable token), 403 (not
+// an admin of the operator tenancy, no profile, or Keto denies), 503 (Keto
+// unreachable: fail closed, never open). On success the request carries the
+// operator id and the change reason for the audit log.
+func (g adminAuthz) admit(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "missing Bearer token")
 		return r, false
 	}
-	return r.WithContext(ctx), security.ClaimsFromContext(ctx) != nil
+	r, claims := g.verifiedClaims(r)
+	if claims == nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid Bearer token")
+		return r, false
+	}
+	if !containsRole(claims.Roles, "admin") {
+		writeError(w, http.StatusForbidden, "forbidden", "admin role required")
+		return r, false
+	}
+	profileID := claims.GetProfileID()
+	if profileID == "" {
+		writeError(w, http.StatusForbidden, "forbidden", "token has no operator profile")
+		return r, false
+	}
+	if g.tenantID == "" || g.partitionID == "" ||
+		claims.TenantID != g.tenantID || claims.PartitionID != g.partitionID {
+		writeError(w, http.StatusForbidden, "forbidden", "admin of the operator tenancy required")
+		return r, false
+	}
+	if g.checker != nil {
+		switch err := g.checker.Check(r.Context(), profileID); {
+		case err == nil:
+		case errors.Is(err, errOperatorDenied):
+			writeError(w, http.StatusForbidden, "forbidden", "admin permission required")
+			return r, false
+		default:
+			util.Log(r.Context()).WithError(err).Error("admin gate: Keto check failed")
+			writeError(w, http.StatusServiceUnavailable, "authorization_unavailable", "authorization service unavailable; retry shortly")
+			return r, false
+		}
+	}
+	reason, err := changeReason(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_body", err.Error())
+		return r, false
+	}
+	ctx := context.WithValue(r.Context(), adminCtxKey{}, adminContext{actor: profileID, reason: reason})
+	return r.WithContext(ctx), true
 }
 
-// authorize runs the Keto check. It writes the error response and returns
-// false when the caller may not proceed. Keto being unreachable fails closed
-// (503), never open.
-func (g adminAuthz) authorize(w http.ResponseWriter, r *http.Request) bool {
-	if g.checker == nil {
-		return true
-	}
-	err := g.checker.Check(r.Context(), g.permission)
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, authorizer.ErrPermissionDenied),
-		errors.Is(err, authorizer.ErrInvalidSubject),
-		errors.Is(err, authorizer.ErrInvalidObject):
-		writeError(w, http.StatusForbidden, "forbidden", "admin permission required")
-	default:
-		util.Log(r.Context()).WithError(err).Error("admin gate: Keto check failed")
-		writeError(w, http.StatusServiceUnavailable, "authorization_unavailable", "authorization service unavailable; retry shortly")
-	}
-	return false
+type adminCtxKey struct{}
+
+// adminContext is what the gate established about the request.
+type adminContext struct {
+	actor  string
+	reason string
 }
 
-// adminActor is the operator's profile id from the verified JWT claims (the
-// audit log's "who"). Empty when there are no claims.
+// maxAdminBody bounds a body the gate reads to find the reason.
+const maxAdminBody = 4 << 20
+
+// changeReason reads the operator's reason for a change: a top-level
+// "reason" string in a JSON object body, else the reason query parameter
+// (DELETE). The reason is taken out of the body before the handler sees it,
+// so every handler's strict decoder accepts it; handlers read it with
+// adminReason.
+func changeReason(r *http.Request) (string, error) {
+	reason := r.URL.Query().Get("reason")
+	if r.Body == nil || r.Body == http.NoBody || r.Method == http.MethodGet {
+		return reason, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxAdminBody+1))
+	_ = r.Body.Close()
+	if err != nil {
+		return "", fmt.Errorf("read body: %w", err)
+	}
+	if len(raw) > maxAdminBody {
+		return "", errors.New("request body too large")
+	}
+	var obj map[string]json.RawMessage
+	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &obj) == nil {
+		if rawReason, ok := obj["reason"]; ok {
+			var s string
+			if err := json.Unmarshal(rawReason, &s); err != nil {
+				return "", errors.New("reason must be a string")
+			}
+			delete(obj, "reason")
+			if raw, err = json.Marshal(obj); err != nil {
+				return "", fmt.Errorf("re-encode body: %w", err)
+			}
+			if s != "" {
+				reason = s
+			}
+		}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	r.ContentLength = int64(len(raw))
+	return reason, nil
+}
+
+// adminActor is the operator's profile id from the verified JWT (the audit
+// log's "who"). Empty outside the gate.
 func adminActor(r *http.Request) string {
-	if c := security.ClaimsFromContext(r.Context()); c != nil {
-		return c.GetProfileID()
+	if a, ok := r.Context().Value(adminCtxKey{}).(adminContext); ok {
+		return a.actor
+	}
+	return ""
+}
+
+// adminReason is the operator's stated reason for the change ("" if none).
+func adminReason(r *http.Request) string {
+	if a, ok := r.Context().Value(adminCtxKey{}).(adminContext); ok {
+		return a.reason
 	}
 	return ""
 }

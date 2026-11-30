@@ -32,7 +32,6 @@ import (
 	"github.com/pitabwire/frame/v3"
 	fconfig "github.com/pitabwire/frame/v3/config"
 	"github.com/pitabwire/frame/v3/datastore"
-	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -713,20 +712,11 @@ func (a *sourcesAdmin) handleApprove(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "status": domain.SourceActive})
 }
 
-// rejectRequest accepts the rejection reason in the body. The reason
-// can also be supplied via ?reason= for shell-friendly invocations.
-type rejectRequest struct {
-	Reason string `json:"reason"`
-}
-
+// handleReject records the rejection reason: the body's "reason" (or
+// ?reason=), which the admin gate reads for the audit log too.
 func (a *sourcesAdmin) handleReject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	reason := r.URL.Query().Get("reason")
-	if reason == "" {
-		var req rejectRequest
-		_ = decodeJSON(r, &req) // best-effort; empty body is fine
-		reason = req.Reason
-	}
+	reason := adminReason(r)
 	if reason == "" {
 		reason = "no reason given"
 	}
@@ -961,40 +951,18 @@ func (a *sourcesAdmin) handleCrawl(w http.ResponseWriter, r *http.Request) {
 // Helpers
 // ─────────────────────────────────────────────────────────────────────
 
-// requireAdmin gates the handler: (a) a Bearer token that verifies with the
-// OIDC authenticator (adminGate.authenticate; nothing upstream verifies it),
-// (b) the 'admin' role and an operator profile in the verified claims,
-// (c) the optional Keto check (adminGate.authorize).
-//
-// 401: no token, or it does not verify. 403: not admin, no profile, or Keto
-// denies. 503: Keto unreachable (fail closed).
+// requireAdmin gates the handler with adminGate.admit: a verified JWT (the
+// api verifies it; nothing upstream does) with the admin role and a profile,
+// issued for the operator tenancy, and the optional Keto check on that
+// tenancy. See admin_gate.go for the status codes.
 //
 // The JS client (@stawi/auth-runtime) exposes getRoles() that parses
 // the same JWT shape, so the UI self-gates symmetrically — but this
 // middleware IS the security boundary.
 func requireAdmin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "missing Bearer token")
-			return
-		}
-		r, ok := adminGate.authenticate(r)
-		claims := security.ClaimsFromContext(r.Context())
-		if !ok || claims == nil {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid Bearer token")
-			return
-		}
-		if !containsRole(claims.GetRoles(), "admin") {
-			writeError(w, http.StatusForbidden, "forbidden", "admin role required")
-			return
-		}
-		// Every admin change is audited against the operator's profile: a
-		// token without one cannot act.
-		if claims.GetProfileID() == "" {
-			writeError(w, http.StatusForbidden, "forbidden", "token has no operator profile")
-			return
-		}
-		if !adminGate.authorize(w, r) {
+		r, ok := adminGate.admit(w, r)
+		if !ok {
 			return
 		}
 		h(w, r)

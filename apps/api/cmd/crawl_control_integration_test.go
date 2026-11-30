@@ -83,6 +83,13 @@ func TestSettingsAPI_ValidationConfirmAndAudit(t *testing.T) {
 		{"/admin/settings/reconcile.mode", `{"value":"dry_run","expected_version":0,"confirm":true,"reason":"first look"}`, http.StatusOK},
 		{"/admin/settings/reconcile.mode", `{"value":"enforce","expected_version":0,"confirm":true}`, http.StatusConflict},
 		{"/admin/settings/reconcile.mode", `{"value":"enforce","expected_version":1,"confirm":true}`, http.StatusOK},
+		{"/admin/settings/reconcile.mode", `{"value":"enforce","expected_version":-1,"confirm":true}`, http.StatusBadRequest},
+		// H2: loosening a breaker beyond its default needs a confirmation
+		// even though the knob is not a mode switch; tightening does not.
+		{"/admin/settings/expiry.max_rows", `{"value":"800","expected_version":0}`, http.StatusPreconditionRequired},
+		{"/admin/settings/expiry.max_fraction", `{"value":"0.6","expected_version":0,"confirm":true}`, http.StatusBadRequest},
+		{"/admin/settings/expiry.max_rows", `{"value":"200","expected_version":0}`, http.StatusOK},
+		{"/admin/settings/expiry.max_rows", `{"value":"800","expected_version":1,"confirm":true}`, http.StatusOK},
 	}
 	for _, c := range cases {
 		rr := do(t, mux, "PUT", c.path, c.body)
@@ -95,11 +102,18 @@ func TestSettingsAPI_ValidationConfirmAndAudit(t *testing.T) {
 		Entries []adminaudit.Entry `json:"entries"`
 	}
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &audit))
-	require.Len(t, audit.Entries, 2, "refused writes leave no audit row")
-	require.Equal(t, "p1", audit.Entries[0].ActorID)
-	require.JSONEq(t, `{"value":"dry_run","version":1}`, string(audit.Entries[0].Before))
-	require.JSONEq(t, `{"value":"enforce","version":2}`, string(audit.Entries[0].After))
-	require.Equal(t, "first look", audit.Entries[1].Reason)
+	require.Len(t, audit.Entries, 4, "refused writes leave no audit row")
+	var modeEntries []adminaudit.Entry
+	for _, e := range audit.Entries {
+		if e.ResourceID == "reconcile.mode" {
+			modeEntries = append(modeEntries, e)
+		}
+	}
+	require.Len(t, modeEntries, 2)
+	require.Equal(t, "p1", modeEntries[0].ActorID)
+	require.JSONEq(t, `{"value":"dry_run","version":1}`, string(modeEntries[0].Before))
+	require.JSONEq(t, `{"value":"enforce","version":2}`, string(modeEntries[0].After))
+	require.Equal(t, "first look", modeEntries[1].Reason, "the reason rides in the JSON body")
 
 	rr = do(t, mux, "DELETE", "/admin/settings/reconcile.mode?expected_version=2", "")
 	require.Equal(t, http.StatusPreconditionRequired, rr.Code)

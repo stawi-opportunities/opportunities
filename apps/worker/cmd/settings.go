@@ -12,7 +12,8 @@ import (
 
 // loadSettings reads the admin overrides once at start-up. A failure (the
 // table not migrated yet, the database briefly down) is logged and the
-// process starts on env and defaults; the provider loop retries.
+// process starts on env and defaults with reconcile and expiry in dry_run
+// (safeMode); the provider loop retries every refresh interval.
 func loadSettings(ctx context.Context, p *cs.Provider) {
 	if err := p.EnvError(); err != nil {
 		util.Log(ctx).WithError(err).Fatal("worker: invalid crawl setting in env")
@@ -29,6 +30,8 @@ func applyRestartSettings(cfg *workercfg.Config, p *cs.Provider) {
 	cfg.PostgresConcurrency = p.Int(cs.KeyWorkerConcurrency)
 	cfg.PostgresMaxAttempts = p.Int(cs.KeyWorkerMaxAttempts)
 	cfg.EmbeddingMaxConcurrency = p.Int(cs.KeyEmbeddingConcurrency)
+	// The values just applied are what this process runs until it restarts.
+	p.FreezeStartup()
 }
 
 // unpeeledModeFunc reads the unpeeled-listing policy on every ingest.
@@ -42,40 +45,54 @@ func unpeeledModeFunc(p *cs.Provider) func() jobqueue.UnpeeledMode {
 	}
 }
 
-// reconcilePolicyFunc reads the reconcile policy for every command.
+// safeMode is the mode a policy runs in: until the settings store has been
+// read once (database briefly unreachable at boot) the worker only measures
+// (dry_run) instead of hiding listings on a guessed policy.
+func safeMode(p *cs.Provider, configured jobqueue.ReconcileMode) jobqueue.ReconcileMode {
+	if !p.Loaded() && configured == jobqueue.ReconcileEnforce {
+		return jobqueue.ReconcileDryRun
+	}
+	return configured
+}
+
+// reconcilePolicyFunc reads the reconcile policy for every command, from one
+// snapshot of the settings.
 func reconcilePolicyFunc(p *cs.Provider) func() jobqueue.ReconcilePolicy {
 	return func() jobqueue.ReconcilePolicy {
-		mode, err := jobqueue.ParseReconcileMode(p.String(cs.KeyReconcileMode))
+		v := p.Snapshot()
+		mode, err := jobqueue.ParseReconcileMode(v.String(cs.KeyReconcileMode))
 		if err != nil {
 			mode = jobqueue.ReconcileEnforce
 		}
 		return jobqueue.ReconcilePolicy{
-			Mode:         mode,
-			Grace:        p.Duration(cs.KeyReconcileGrace),
-			MaxFraction:  p.Float(cs.KeyReconcileMaxFraction),
-			MaxRows:      p.Int(cs.KeyReconcileMaxRows),
-			MinRows:      p.Int(cs.KeyReconcileMinRows),
-			MissedPasses: p.Int(cs.KeyReconcileMissedPasses),
+			Mode:         safeMode(p, mode),
+			Grace:        v.Duration(cs.KeyReconcileGrace),
+			MaxFraction:  v.Float(cs.KeyReconcileMaxFraction),
+			MaxRows:      v.Int(cs.KeyReconcileMaxRows),
+			MinRows:      v.Int(cs.KeyReconcileMinRows),
+			MissedPasses: v.Int(cs.KeyReconcileMissedPasses),
 		}
 	}
 }
 
-// expiryPolicyFunc reads the retention expiry policy before every sweep.
+// expiryPolicyFunc reads the retention expiry policy before every sweep,
+// from one snapshot of the settings.
 func expiryPolicyFunc(p *cs.Provider) func() jobqueue.ExpiryPolicy {
 	return func() jobqueue.ExpiryPolicy {
-		mode, err := jobqueue.ParseReconcileMode(p.String(cs.KeyExpiryMode))
+		v := p.Snapshot()
+		mode, err := jobqueue.ParseReconcileMode(v.String(cs.KeyExpiryMode))
 		if err != nil {
 			mode = jobqueue.ReconcileEnforce
 		}
 		return jobqueue.ExpiryPolicy{
-			Mode:        mode,
-			MinAge:      p.Duration(cs.KeyExpiryMinAge),
-			MissedRuns:  p.Int(cs.KeyExpiryMissedRuns),
-			MaxAge:      p.Duration(cs.KeyExpiryMaxAge),
-			MaxFraction: p.Float(cs.KeyExpiryMaxFraction),
-			MaxRows:     p.Int(cs.KeyExpiryMaxRows),
-			MinRows:     p.Int(cs.KeyExpiryMinRows),
-			MaxTotal:    p.Int(cs.KeyExpiryMaxTotal),
+			Mode:        safeMode(p, mode),
+			MinAge:      v.Duration(cs.KeyExpiryMinAge),
+			MissedRuns:  v.Int(cs.KeyExpiryMissedRuns),
+			MaxAge:      v.Duration(cs.KeyExpiryMaxAge),
+			MaxFraction: v.Float(cs.KeyExpiryMaxFraction),
+			MaxRows:     v.Int(cs.KeyExpiryMaxRows),
+			MinRows:     v.Int(cs.KeyExpiryMinRows),
+			MaxTotal:    v.Int(cs.KeyExpiryMaxTotal),
 		}
 	}
 }

@@ -406,7 +406,6 @@ func (a *recipesAdmin) dryRunRecipe(ctx context.Context, src *domain.Source, rec
 
 type generateRecipeRequest struct {
 	SampleURLs []string `json:"sample_urls,omitempty"`
-	Reason     string   `json:"reason,omitempty"`
 }
 
 func (a *recipesAdmin) handleGenerate(w http.ResponseWriter, r *http.Request) {
@@ -421,7 +420,7 @@ func (a *recipesAdmin) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	var req generateRecipeRequest
 	_ = decodeJSON(r, &req)
-	reason := req.Reason
+	reason := adminReason(r) // the body's "reason", read by the admin gate
 	if reason == "" {
 		reason = "admin_manual"
 	}

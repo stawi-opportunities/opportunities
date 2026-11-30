@@ -21,9 +21,14 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
-// Entry is one audited admin change.
+// Entry is one audited admin change. The log is append-only, so the model
+// deliberately does not embed domain.BaseModel: no UpdatedAt, and no
+// DeletedAt (a soft delete would be a delete). A trigger on the table
+// refuses UPDATE, DELETE and TRUNCATE (crawler capability SQL
+// 20261201_0027_admin_audit_append_only.sql).
 type Entry struct {
-	domain.BaseModel
+	ID        string    `gorm:"type:varchar(20);primaryKey" json:"id"`
+	CreatedAt time.Time `gorm:"not null;default:now();index:idx_admin_audit_created" json:"created_at"`
 	// ActorID is the operator's profile id from the verified JWT.
 	ActorID string `gorm:"type:varchar(64);not null;index:idx_admin_audit_actor,priority:1" json:"actor_id"`
 	// Action is a verb such as "setting.update", "source.pause".
@@ -42,6 +47,14 @@ type Entry struct {
 
 // TableName is the audit log table.
 func (Entry) TableName() string { return "admin_audit_log" }
+
+// BeforeCreate assigns an id when the caller did not.
+func (e *Entry) BeforeCreate(_ *gorm.DB) error {
+	if e.ID == "" {
+		e.ID = domain.NewID()
+	}
+	return nil
+}
 
 // Change is what a caller records; Record turns it into an Entry.
 type Change struct {
@@ -76,14 +89,29 @@ func NewEntry(c Change) (*Entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("adminaudit: encode after: %w", err)
 	}
-	reason := strings.TrimSpace(c.Reason)
-	if len(reason) > maxReasonLen {
-		reason = reason[:maxReasonLen]
-	}
+	reason := truncateRunes(strings.TrimSpace(c.Reason), maxReasonLen)
 	return &Entry{
 		ActorID: c.ActorID, Action: c.Action, ResourceType: c.ResourceType,
 		ResourceID: c.ResourceID, Before: before, After: after, Reason: reason,
 	}, nil
+}
+
+// truncateRunes cuts s to at most n bytes without splitting a UTF-8 rune.
+func truncateRunes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := 0
+	for i := range s {
+		if i > n {
+			break
+		}
+		cut = i
+	}
+	if cut == 0 && len(s) > 0 {
+		return ""
+	}
+	return s[:cut]
 }
 
 func encode(v any) (json.RawMessage, error) {

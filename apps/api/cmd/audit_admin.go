@@ -12,6 +12,9 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
+// auditWriteTimeout bounds the audit insert after a committed change.
+const auditWriteTimeout = 10 * time.Second
+
 // adminAudit receives every admin change (set by registerSourcesAdmin once
 // the crawl database is open; nil logs only).
 var adminAudit adminaudit.Recorder
@@ -32,9 +35,17 @@ func recordAudit(r *http.Request, rec adminaudit.Recorder, action, resourceType,
 	if rec == nil {
 		return
 	}
-	if err := rec.Record(r.Context(), adminaudit.Change{
+	// The change has already committed; its record must not be lost because
+	// the operator's client went away mid-request. This is the one deliberate
+	// exception to honouring request cancellation: it covers only this
+	// insert, keeps the request's values (trace, logger) and is bounded by
+	// auditWriteTimeout. Settings changes need no exception: their audit row
+	// commits in the change's own transaction.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), auditWriteTimeout)
+	defer cancel()
+	if err := rec.Record(ctx, adminaudit.Change{
 		ActorID: adminActor(r), Action: action, ResourceType: resourceType, ResourceID: resourceID,
-		Before: before, After: after, Reason: r.Header.Get("X-Admin-Reason"),
+		Before: before, After: after, Reason: adminReason(r),
 	}); err != nil {
 		log.WithError(err).Error("admin audit: write failed; the change is applied but not in the audit log")
 	}

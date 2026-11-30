@@ -379,10 +379,7 @@ func (a *flagsAdmin) handleResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	operator := profileIDFromJWT(r)
-	if operator == "" {
-		operator = "anonymous"
-	}
+	operator := adminActor(r)
 
 	// Resolve this single flag first.
 	if err := a.repo.Resolve(r.Context(), id, operator, req.Action); err != nil {
@@ -442,6 +439,7 @@ func (a *flagsAdmin) handleResolve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	logFlagAction(r, "resolve:"+string(req.Action), id, flag.OpportunitySlug)
+	recordAudit(r, adminAudit, "flag.resolve", "flag", id, map[string]any{"opportunity": flag.OpportunitySlug}, resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 

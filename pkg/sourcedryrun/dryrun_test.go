@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -106,12 +107,13 @@ func kinds(t *testing.T) *opportunity.Registry {
 
 // loopbackRunner reaches the httptest board: the pre-flight treats every
 // address as public and the client is a plain one. Only for robots tests.
-func loopbackRunner(t *testing.T) *Runner {
+func loopbackRunner(t *testing.T, serverURL string) *Runner {
 	client := &http.Client{Timeout: 5 * time.Second}
 	return New(Config{
 		HTTP: client, Robots: sourceverify.NewRobotsHTTPChecker(client),
 		UserAgent: "opportunities-bot/2.0", Kinds: kinds(t),
 		IsPublic: func(netip.Addr) bool { return true },
+		Ports:    []string{port(t, serverURL)},
 	})
 }
 
@@ -124,7 +126,7 @@ func TestDryRunReportsSamplesAndCompleteness(t *testing.T) {
 	b := &board{robots: "User-agent: *\nDisallow: /private\n"}
 	srv := httptest.NewServer(b.handler())
 	defer srv.Close()
-	rep, err := loopbackRunner(t).Run(context.Background(), Request{Source: source(srv.URL), Recipe: apiRecipe(t, srv.URL), Pages: 3})
+	rep, err := loopbackRunner(t, srv.URL).Run(context.Background(), Request{Source: source(srv.URL), Recipe: apiRecipe(t, srv.URL), Pages: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +148,7 @@ func TestDryRunRefusesWhenRobotsDisallowsTheListing(t *testing.T) {
 	b := &board{robots: "User-agent: *\nDisallow: /\n"}
 	srv := httptest.NewServer(b.handler())
 	defer srv.Close()
-	rep, err := loopbackRunner(t).Run(context.Background(), Request{Source: source(srv.URL + "/careers"), Recipe: apiRecipe(t, srv.URL)})
+	rep, err := loopbackRunner(t, srv.URL).Run(context.Background(), Request{Source: source(srv.URL + "/careers"), Recipe: apiRecipe(t, srv.URL)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +165,7 @@ func TestDryRunNeverFetchesADisallowedPage(t *testing.T) {
 	b := &board{robots: "User-agent: *\nDisallow: /api/\n"}
 	srv := httptest.NewServer(b.handler())
 	defer srv.Close()
-	rep, err := loopbackRunner(t).Run(context.Background(), Request{Source: source(srv.URL + "/"), Recipe: apiRecipe(t, srv.URL), Pages: 2})
+	rep, err := loopbackRunner(t, srv.URL).Run(context.Background(), Request{Source: source(srv.URL + "/"), Recipe: apiRecipe(t, srv.URL), Pages: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +195,7 @@ func TestDryRunRefusesNonPublicTargets(t *testing.T) {
 		},
 	})
 	cases := map[string]string{
-		"http://127.0.0.1:8080/jobs":           RefusedNonPublic,
+		"http://127.0.0.1/jobs":                RefusedNonPublic,
 		"http://10.0.0.5/":                     RefusedNonPublic,
 		"http://169.254.169.254/latest/":       RefusedNonPublic,
 		"http://[::1]/":                        RefusedNonPublic,
@@ -226,7 +228,7 @@ func TestDryRunDialGuardCatchesRebinding(t *testing.T) {
 	defer srv.Close()
 	client := httpx.NewPublicClient(2 * time.Second)
 	r := New(Config{HTTP: client, Robots: sourceverify.NewRobotsHTTPChecker(client),
-		IsPublic: func(netip.Addr) bool { return true }, Kinds: kinds(t)})
+		IsPublic: func(netip.Addr) bool { return true }, Kinds: kinds(t), Ports: []string{port(t, srv.URL)}})
 	rep, err := r.Run(context.Background(), Request{Source: source(srv.URL), Recipe: apiRecipe(t, srv.URL)})
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +244,7 @@ func TestDryRunCapsPages(t *testing.T) {
 	b := &board{}
 	srv := httptest.NewServer(b.handler())
 	defer srv.Close()
-	rep, _ := loopbackRunner(t).Run(context.Background(), Request{Source: source(srv.URL), Recipe: apiRecipe(t, srv.URL), Pages: 50})
+	rep, _ := loopbackRunner(t, srv.URL).Run(context.Background(), Request{Source: source(srv.URL), Recipe: apiRecipe(t, srv.URL), Pages: 50})
 	if len(rep.Pages) > MaxPages {
 		t.Fatalf("pages %d > %d", len(rep.Pages), MaxPages)
 	}
@@ -262,7 +264,7 @@ func TestDryRunNeverFollowsARedirectIntoADisallowedPath(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	rep, err := loopbackRunner(t).Run(context.Background(), Request{Source: source(srv.URL + "/"), Recipe: apiRecipe(t, srv.URL)})
+	rep, err := loopbackRunner(t, srv.URL).Run(context.Background(), Request{Source: source(srv.URL + "/"), Recipe: apiRecipe(t, srv.URL)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,5 +273,29 @@ func TestDryRunNeverFollowsARedirectIntoADisallowedPath(t *testing.T) {
 	}
 	if !b.served("/api/jobs") || rep.Accepted != 0 {
 		t.Fatalf("hits %v report %+v", b.hits, rep)
+	}
+}
+
+func port(t *testing.T, raw string) string {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Port()
+}
+
+// Only the web's ports: a source on another port is refused before contact.
+func TestDryRunRefusesOtherPorts(t *testing.T) {
+	r := New(Config{HTTP: &http.Client{}, Robots: sourceverify.NewRobotsHTTPChecker(&http.Client{}),
+		Resolver: stubResolver{"jobs.example": {netip.MustParseAddr("93.184.216.34")}}})
+	for _, u := range []string{"http://jobs.example:8080/careers", "https://jobs.example:22/", "http://93.184.216.34:6379/"} {
+		rep, err := r.Run(context.Background(), Request{Source: source(u)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Refused != RefusedPort || len(rep.Robots) != 0 {
+			t.Errorf("%s: refused %q robots %v", u, rep.Refused, rep.Robots)
+		}
 	}
 }

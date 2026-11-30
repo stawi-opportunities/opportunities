@@ -46,7 +46,13 @@ func TestMigrate_FreshCrawlDatabaseViaLegacyFlag(t *testing.T) {
 	require.Zero(t, pending, "every crawl capability migration must apply")
 	var applied int64
 	require.NoError(t, db.Raw(`SELECT count(*) FROM migrations WHERE applied_at IS NOT NULL`).Scan(&applied).Error)
-	require.EqualValues(t, 1, applied, "the crawl capability SQL file must be recorded")
+	require.EqualValues(t, 2, applied, "both crawl capability SQL files must be recorded")
+
+	// admin_audit_log is append-only: rows go in, never change or go away.
+	require.NoError(t, db.Exec(`INSERT INTO admin_audit_log (id, actor_id, action, resource_type) VALUES ('a1', 'p1', 'x', 'setting')`).Error)
+	require.ErrorContains(t, db.Exec(`UPDATE admin_audit_log SET actor_id = 'p2' WHERE id = 'a1'`).Error, "append-only")
+	require.ErrorContains(t, db.Exec(`DELETE FROM admin_audit_log WHERE id = 'a1'`).Error, "append-only")
+	require.ErrorContains(t, db.Exec(`TRUNCATE admin_audit_log`).Error, "append-only")
 
 	// catalog_commands takes reconcile_source with its cutoff (F26).
 	require.NoError(t, db.Exec(`INSERT INTO catalog_commands (id, kind, source_id, cutoff_at)

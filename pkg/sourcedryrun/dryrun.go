@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -45,7 +46,11 @@ const (
 	RefusedNonPublic       = "non_public_address"
 	RefusedRobots          = "robots_disallowed"
 	RefusedRobotsUnchecked = "robots_unavailable"
+	RefusedPort            = "port_not_allowed"
 )
+
+// DefaultPorts are the only ports a dry run connects to (the web's).
+var DefaultPorts = []string{"80", "443"}
 
 // Limits of one dry run.
 const (
@@ -83,6 +88,9 @@ type Config struct {
 	// net.DefaultResolver and httpx.IsPublicAddr).
 	Resolver Resolver
 	IsPublic func(netip.Addr) bool
+	// Ports a request may connect to (default DefaultPorts). A URL without
+	// a port uses its scheme's (80 or 443).
+	Ports []string
 }
 
 // Runner runs dry crawls.
@@ -95,6 +103,9 @@ func New(cfg Config) *Runner {
 	}
 	if cfg.IsPublic == nil {
 		cfg.IsPublic = httpx.IsPublicAddr
+	}
+	if len(cfg.Ports) == 0 {
+		cfg.Ports = DefaultPorts
 	}
 	return &Runner{cfg: cfg}
 }
@@ -186,7 +197,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Report, error) {
 		rep.Refused, rep.Detail, rep.Verdict = code, detail, "refused"
 		return rep, nil
 	}
-	gate := &robotsGate{robots: r.cfg.Robots, ua: r.cfg.UserAgent, decisions: &rep.Robots}
+	gate := &robotsGate{robots: r.cfg.Robots, ua: r.cfg.UserAgent, decisions: &rep.Robots, ports: r.cfg.Ports}
 	gate.next = gate.followingRedirects(r.cfg.HTTP)
 	allowed, err := gate.check(ctx, listing)
 	switch {
@@ -242,6 +253,9 @@ func (r *Runner) preflight(ctx context.Context, raw string) (code, detail string
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return RefusedBadURL, "the URL must be an absolute http(s) URL"
+	}
+	if !portAllowed(u, r.cfg.Ports) {
+		return RefusedPort, "only ports " + strings.Join(r.cfg.Ports, ", ") + " are allowed"
 	}
 	if sourceverify.IsBlockedURL(raw) {
 		return RefusedBlockedHost, u.Hostname() + " is on the platform blocklist"
@@ -405,7 +419,27 @@ type robotsGate struct {
 	// seen caches each URL's answer (the HTTP client retries; a crawl
 	// revisits pages). The gate serves one dry run, sequentially.
 	seen map[string]bool
+	// ports every request and redirect hop must use.
+	ports []string
 }
+
+// portAllowed reports whether u connects to one of ports (its scheme's
+// default when it names none).
+func portAllowed(u *url.URL, ports []string) bool {
+	p := u.Port()
+	if p == "" {
+		switch u.Scheme {
+		case "http":
+			p = "80"
+		case "https":
+			p = "443"
+		}
+	}
+	return slices.Contains(ports, p)
+}
+
+// errPortNotAllowed refuses a request to a port outside the allowed ones.
+var errPortNotAllowed = errors.New("sourcedryrun: port not allowed")
 
 // check asks robots.txt once per URL; repeats (retries) reuse the answer.
 func (g *robotsGate) check(ctx context.Context, rawURL string) (bool, error) {
@@ -453,6 +487,9 @@ func (g *robotsGate) followingRedirects(doer httpx.HTTPDoer) httpx.HTTPDoer {
 		} else if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
+		if !portAllowed(req.URL, g.ports) {
+			return fmt.Errorf("%w: redirect to %s", errPortNotAllowed, req.URL.Redacted())
+		}
 		allowed, err := g.check(req.Context(), req.URL.String())
 		if err != nil {
 			return fmt.Errorf("robots.txt check for %s: %w", req.URL.Redacted(), err)
@@ -467,6 +504,9 @@ func (g *robotsGate) followingRedirects(doer httpx.HTTPDoer) httpx.HTTPDoer {
 
 // Do implements httpx.HTTPDoer.
 func (g *robotsGate) Do(req *http.Request) (*http.Response, error) {
+	if !portAllowed(req.URL, g.ports) {
+		return nil, fmt.Errorf("%w: %s", errPortNotAllowed, req.URL.Redacted())
+	}
 	ok, err := g.check(req.Context(), req.URL.String())
 	if err != nil {
 		return nil, fmt.Errorf("robots.txt check for %s: %w", req.URL.Redacted(), err)

@@ -32,6 +32,14 @@ func TestIsPublicAddr(t *testing.T) {
 		"fd00::1":         false,
 		"fe80::1":         false,
 		"::ffff:10.0.0.1": false, // IPv4-mapped private
+		"64:ff9b::7f00:1": false, // NAT64 of 127.0.0.1
+		"2002:7f00:1::1":  false, // 6to4 of 127.0.0.1
+		"2001:db8::1":     false, // documentation
+		"192.0.2.10":      false, // TEST-NET-1
+		"198.51.100.7":    false, // TEST-NET-2
+		"203.0.113.9":     false, // TEST-NET-3
+		"240.0.0.1":       false, // reserved class E
+		"192.0.0.8":       false, // IETF protocol assignments
 	}
 	for ip, want := range cases {
 		if got := isPublicAddr(netip.MustParseAddr(ip)); got != want {

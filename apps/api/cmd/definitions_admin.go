@@ -20,6 +20,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -209,6 +211,9 @@ func (a *definitionsAdmin) put(w http.ResponseWriter, r *http.Request) {
 		util.Log(ctx).WithError(err).Warn("definitions: invalidate after put failed")
 	}
 	a.broadcast(ctx, t, name, "upsert")
+	sum := sha256.Sum256(body)
+	recordAudit(r, adminAudit, "definition.put", "definition", string(t)+"/"+name, nil,
+		map[string]any{"bytes": len(body), "sha256": hex.EncodeToString(sum[:])})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -235,6 +240,7 @@ func (a *definitionsAdmin) delete(w http.ResponseWriter, r *http.Request) {
 		util.Log(ctx).WithError(err).Warn("definitions: invalidate after delete failed")
 	}
 	a.broadcast(ctx, t, name, "delete")
+	recordAudit(r, adminAudit, "definition.delete", "definition", string(t)+"/"+name, nil, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -244,6 +250,7 @@ func (a *definitionsAdmin) delete(w http.ResponseWriter, r *http.Request) {
 // operator wants to flush the cache without poking individual keys).
 func (a *definitionsAdmin) reload(w http.ResponseWriter, r *http.Request) {
 	a.broadcast(r.Context(), "*", "*", "reload")
+	recordAudit(r, adminAudit, "definition.reload", "definition", "*", nil, nil)
 	w.WriteHeader(http.StatusAccepted)
 }
 

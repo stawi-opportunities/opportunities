@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"github.com/pitabwire/frame/v3/security"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
@@ -289,18 +288,12 @@ extraction_prompt: ""
 	return a, repo, disp, mux
 }
 
-func authHeader() string {
-	return "Bearer fake.jwt.token"
-}
-
 // setAdminAuth attaches an admin Bearer header AND admin-role claims
 // to the request context, matching what Frame's security middleware
 // would do upstream in production. Required by requireAdmin, which
 // gates on both the header and the 'admin' role in claims.
 func setAdminAuth(req *http.Request) {
-	req.Header.Set("Authorization", authHeader())
-	claims := &security.AuthenticationClaims{Roles: []string{"admin"}, ProfileID: "op-test"}
-	*req = *req.WithContext(claims.ClaimsToContext(req.Context()))
+	*req = *asVerified(req, operatorClaims("admin"))
 }
 
 func TestSourcesAdmin_RequireAdmin(t *testing.T) {

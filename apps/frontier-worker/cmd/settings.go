@@ -26,4 +26,6 @@ func applySettings(ctx context.Context, cfg *frontiercfg.Config, p *cs.Provider)
 	cfg.InferenceMaxConcurrency = p.Int(cs.KeyInferenceMaxConcurrency)
 	cfg.IngestMaxPending = int64(p.Int(cs.KeyIngestMaxPending))
 	cfg.IngestMaxOldestAge = p.Duration(cs.KeyIngestMaxOldestAge)
+	// The values just applied are what this process runs until it restarts.
+	p.FreezeStartup()
 }

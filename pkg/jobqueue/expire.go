@@ -492,8 +492,7 @@ func (s *Store) expireSource(ctx context.Context, sourceID string, staleBefore t
 			return err
 		}
 		res.Active, res.WouldExpire = active, wouldHide
-		res.Parked = !force && (wouldHide > int64(p.MaxRows) ||
-			(wouldHide >= int64(p.MinRows) && float64(wouldHide) > p.MaxFraction*float64(active)))
+		res.Parked = !force && breakerParks(p, active, wouldHide)
 		if wouldHide == 0 || res.Parked || p.Mode != ReconcileEnforce {
 			return nil
 		}
@@ -585,4 +584,52 @@ func (s *Store) ReleaseExpiry(ctx context.Context, sourceID string, p ExpiryPoli
 			Warn("catalog expiry: operator released the breaker for one source")
 	}
 	return res, err
+}
+
+// breakerParks is the blast-radius breaker: a sweep that would hide more than
+// MaxRows of a source's listings, or at least MinRows and over MaxFraction of
+// them, leaves the source alone.
+func breakerParks(p ExpiryPolicy, active, wouldHide int64) bool {
+	return wouldHide > int64(p.MaxRows) ||
+		(wouldHide >= int64(p.MinRows) && float64(wouldHide) > p.MaxFraction*float64(active))
+}
+
+// PreviewExpiry measures what a sweep with p would do at now, per source,
+// without changing anything and without taking the per-source sweep locks:
+// a preview never makes the worker's sweep skip a source. Counts can drift
+// from a concurrent sweep's; it is a preview.
+func (s *Store) PreviewExpiry(ctx context.Context, p ExpiryPolicy, now time.Time) ([]SourceExpiry, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("jobqueue: database is not configured")
+	}
+	p = p.withDefaults()
+	now = now.UTC()
+	var sources []string
+	if err := s.product()(ctx, true).WithContext(ctx).Raw(`SELECT DISTINCT source_id FROM opportunity_sources
+		WHERE active AND last_seen_at < ? ORDER BY source_id`, now.Add(-p.MinAge)).Scan(&sources).Error; err != nil {
+		return nil, fmt.Errorf("list sources with stale listings: %w", err)
+	}
+	out := make([]SourceExpiry, 0, len(sources))
+	var errs []error
+	for _, sourceID := range sources {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		threshold, closed, err := s.expiryThreshold(ctx, sourceID, p, now)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if threshold.IsZero() {
+			continue
+		}
+		active, wouldHide, err := measureStaleLineage(s.product()(ctx, true).WithContext(ctx), sourceID, threshold)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("preview source %s: %w", sourceID, err))
+			continue
+		}
+		out = append(out, SourceExpiry{SourceID: sourceID, StaleBefore: threshold, Active: active,
+			WouldExpire: wouldHide, Parked: !closed && breakerParks(p, active, wouldHide), Closed: closed})
+	}
+	return out, errors.Join(errs...)
 }

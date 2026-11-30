@@ -70,9 +70,17 @@ type apiConfig struct {
 
 	// AdminKetoNamespace and AdminKetoPermission add a Keto check to every
 	// admin route, after the JWT admin role: the operator's profile must
-	// hold the permission on their tenancy in the namespace. Empty
+	// hold the permission on the operator tenancy (a fixed object) in the
+	// namespace. Empty
 	// namespace: role check only. With a namespace the api will not start
 	// without a Keto authorizer (AUTHORIZATION_SERVICE_READ_URI).
+	// AdminTenantID and AdminPartitionID are the operator tenancy: only a
+	// verified admin token issued for this tenancy may use the admin surface
+	// (an admin of any other partition, e.g. a Hire workspace, may not).
+	// Required when SOURCE_ADMIN_ENABLED=true.
+	AdminTenantID    string `env:"ADMIN_TENANT_ID" envDefault:""`
+	AdminPartitionID string `env:"ADMIN_PARTITION_ID" envDefault:""`
+
 	AdminKetoNamespace  string `env:"ADMIN_KETO_NAMESPACE" envDefault:""`
 	AdminKetoPermission string `env:"ADMIN_KETO_PERMISSION" envDefault:"partition_manage"`
 
@@ -262,7 +270,10 @@ func main() {
 	// the source-level verifier (reachability + robots + sample
 	// extraction) and own the pending → verified → active lifecycle.
 	// The flag-triage routes follow the same toggle (see below).
-	if err := configureAdminGate(ctx, svc.SecurityManager(), &cfg.ConfigurationDefault, cfg.AdminKetoNamespace, cfg.AdminKetoPermission); err != nil {
+	if err := configureAdminGate(ctx, svc.SecurityManager(), &cfg.ConfigurationDefault, adminGateOptions{
+		Enabled: cfg.SourceAdminEnabled, TenantID: cfg.AdminTenantID, PartitionID: cfg.AdminPartitionID,
+		KetoNamespace: cfg.AdminKetoNamespace, KetoPermission: cfg.AdminKetoPermission,
+	}); err != nil {
 		log.WithError(err).Fatal("api: admin gate")
 	}
 

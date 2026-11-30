@@ -5,7 +5,8 @@ columns, indexes (including partial indexes) and CHECK constraints. A fresh
 database sets itself up from them through AutoMigrate.
 
 This directory's SQL runs after AutoMigrate and holds only what gorm cannot
-express: the append-only guard on `job_ingest_events` and the `crawl_signals`
+express: the append-only guards on `job_ingest_events` and `admin_audit_log`
+(`20261201_0027_admin_audit_append_only.sql`), and the `crawl_signals`
 materialized view with its refresh function. `tests/schema` pins the
 resulting schema.
 

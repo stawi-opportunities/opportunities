@@ -129,7 +129,7 @@ func (s *Service) Set(ctx context.Context, req SetRequest) (*Setting, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidValue, err.Error())
 	}
-	if d.Confirm && !req.Confirmed {
+	if d.NeedsConfirm(norm) && !req.Confirmed {
 		return nil, fmt.Errorf("%w: %s", ErrConfirmRequired, d.Key)
 	}
 	return s.repo.apply(ctx, write{

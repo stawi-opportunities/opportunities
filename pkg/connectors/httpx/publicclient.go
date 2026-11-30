@@ -27,6 +27,22 @@ var (
 	cgnatPrefix    = netip.MustParsePrefix("100.64.0.0/10")
 	thisNetPrefix  = netip.MustParsePrefix("0.0.0.0/8")
 	benchmarkRange = netip.MustParsePrefix("198.18.0.0/15")
+	// nonPublicPrefixes are further ranges that are not the public
+	// internet, or that translate to an address the other checks would
+	// refuse: NAT64 (64:ff9b::/96 embeds an IPv4 address, e.g. 127.0.0.1),
+	// 6to4 (2002::/16 embeds one too), the documentation TEST-NETs, the
+	// reserved class E (240.0.0.0/4) and IETF protocol assignments.
+	nonPublicPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("64:ff9b::/96"),
+		netip.MustParsePrefix("64:ff9b:1::/48"),
+		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("2001:db8::/32"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("192.0.2.0/24"),
+		netip.MustParsePrefix("198.51.100.0/24"),
+		netip.MustParsePrefix("203.0.113.0/24"),
+		netip.MustParsePrefix("240.0.0.0/4"),
+	}
 )
 
 // isPublicAddr reports whether addr is safe for the crawler to connect to.
@@ -45,6 +61,11 @@ func isPublicAddr(addr netip.Addr) bool {
 		thisNetPrefix.Contains(addr),
 		benchmarkRange.Contains(addr):
 		return false
+	}
+	for _, p := range nonPublicPrefixes {
+		if p.Contains(addr) {
+			return false
+		}
 	}
 	return true
 }

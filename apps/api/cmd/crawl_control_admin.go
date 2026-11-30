@@ -89,7 +89,6 @@ type setSettingRequest struct {
 	Value           string `json:"value"`
 	ExpectedVersion *int   `json:"expected_version"`
 	Confirm         bool   `json:"confirm"`
-	Reason          string `json:"reason"`
 }
 
 func (a *crawlControlAdmin) handleSetSetting(w http.ResponseWriter, r *http.Request) {
@@ -98,13 +97,13 @@ func (a *crawlControlAdmin) handleSetSetting(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
-	if req.ExpectedVersion == nil {
-		writeError(w, http.StatusBadRequest, "missing_version", "expected_version is required (0 when the setting has no override)")
+	if req.ExpectedVersion == nil || *req.ExpectedVersion < 0 {
+		writeError(w, http.StatusBadRequest, "missing_version", "expected_version is required and not negative (0 when the setting was never set)")
 		return
 	}
 	row, err := a.d.Settings.Set(r.Context(), crawlsettings.SetRequest{
 		Key: r.PathValue("key"), Value: req.Value, ExpectedVersion: *req.ExpectedVersion,
-		Confirmed: req.Confirm, ActorID: adminActor(r), Reason: req.Reason,
+		Confirmed: req.Confirm, ActorID: adminActor(r), Reason: adminReason(r),
 	})
 	if err != nil {
 		writeSettingsError(w, r, err)
@@ -118,13 +117,13 @@ func (a *crawlControlAdmin) handleSetSetting(w http.ResponseWriter, r *http.Requ
 func (a *crawlControlAdmin) handleResetSetting(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	version, err := strconv.Atoi(q.Get("expected_version"))
-	if err != nil {
+	if err != nil || version < 0 {
 		writeError(w, http.StatusBadRequest, "missing_version", "expected_version query parameter is required")
 		return
 	}
 	if err := a.d.Settings.Reset(r.Context(), crawlsettings.ResetRequest{
 		Key: r.PathValue("key"), ExpectedVersion: version, Confirmed: q.Get("confirm") == "true",
-		ActorID: adminActor(r), Reason: q.Get("reason"),
+		ActorID: adminActor(r), Reason: adminReason(r),
 	}); err != nil {
 		writeSettingsError(w, r, err)
 		return
@@ -422,8 +421,7 @@ func (a *crawlControlAdmin) handleListCommands(w http.ResponseWriter, r *http.Re
 }
 
 type confirmRequest struct {
-	Confirm bool   `json:"confirm"`
-	Reason  string `json:"reason"`
+	Confirm bool `json:"confirm"`
 }
 
 // handleReleaseCommand re-queues a parked reconcile with the breaker
@@ -450,7 +448,7 @@ func (a *crawlControlAdmin) handleReleaseCommand(w http.ResponseWriter, r *http.
 		return
 	}
 	if err := st.ForceReconcile(r.Context(), id); err != nil {
-		if errors.Is(err, jobqueue.ErrNotParked) {
+		if errors.Is(err, jobqueue.ErrCommandNotParked) {
 			writeError(w, http.StatusConflict, "not_parked", "only a parked (dead) reconcile_source command can be released")
 			return
 		}
@@ -459,7 +457,6 @@ func (a *crawlControlAdmin) handleReleaseCommand(w http.ResponseWriter, r *http.
 		return
 	}
 	after, _ := st.CatalogCommandByID(r.Context(), id)
-	r.Header.Set("X-Admin-Reason", req.Reason)
 	recordAudit(r, adminAudit, "catalog_command.release", "catalog_command", id, before, after)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "command": after})
 }
@@ -497,9 +494,9 @@ func writeWorkerPolicyError(w http.ResponseWriter, r *http.Request, err error) {
 	writeError(w, http.StatusInternalServerError, "policy_unavailable", "could not read the worker's expiry policy")
 }
 
-// handleExpiryPreview runs the retention expiry sweep in dry-run mode with
-// the current policy: what the next sweep would hide per source, and which
-// sources the breaker parks. Nothing changes.
+// handleExpiryPreview measures, read-only and without the sweep locks, what
+// the next retention expiry sweep would hide per source under the worker's
+// policy, and which sources the breaker parks. Nothing changes.
 func (a *crawlControlAdmin) handleExpiryPreview(w http.ResponseWriter, r *http.Request) {
 	p, rep, err := a.expiryPolicy(r.Context())
 	if err != nil {
@@ -507,8 +504,7 @@ func (a *crawlControlAdmin) handleExpiryPreview(w http.ResponseWriter, r *http.R
 		return
 	}
 	mode := p.Mode
-	p.Mode = jobqueue.ReconcileDryRun
-	res, err := a.store().ExpireStale(r.Context(), p, time.Now())
+	res, err := a.store().PreviewExpiry(r.Context(), p, time.Now())
 	if err != nil && len(res) == 0 {
 		util.Log(r.Context()).WithError(err).Error("admin expiry preview failed")
 		writeError(w, http.StatusInternalServerError, "preview_failed", "could not compute the expiry preview")
@@ -565,7 +561,6 @@ func (a *crawlControlAdmin) handleExpiryRelease(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "release_failed", "could not release the source")
 		return
 	}
-	r.Header.Set("X-Admin-Reason", req.Reason)
 	recordAudit(r, adminAudit, "expiry.release", "source", sourceID,
 		map[string]any{"would_expire": res.WouldExpire, "active": res.Active},
 		map[string]any{"expired": res.Expired, "deferred": res.Deferred, "stale_before": res.StaleBefore})
@@ -596,9 +591,8 @@ func (a *crawlControlAdmin) handleHowToApply(w http.ResponseWriter, r *http.Requ
 }
 
 type retryGivenUpRequest struct {
-	Limit   int    `json:"limit"`
-	Confirm bool   `json:"confirm"`
-	Reason  string `json:"reason"`
+	Limit   int  `json:"limit"`
+	Confirm bool `json:"confirm"`
 }
 
 func (a *crawlControlAdmin) handleRetryGivenUp(w http.ResponseWriter, r *http.Request) {
@@ -626,7 +620,6 @@ func (a *crawlControlAdmin) handleRetryGivenUp(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "retry_failed", "could not re-queue the rows")
 		return
 	}
-	r.Header.Set("X-Admin-Reason", req.Reason)
 	recordAudit(r, adminAudit, "how_to_apply.retry_given_up", "how_to_apply", "", map[string]any{"limit": req.Limit}, map[string]any{"requeued": n})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "requeued": n})
 }

@@ -86,10 +86,18 @@ func (p *Provider) report(ctx context.Context) error {
 		return nil
 	}
 	values := map[string]string{}
+	startup := p.startup.Load()
 	for _, d := range defs {
-		if slices.Contains(d.Consumers, p.component) {
-			values[d.Key] = p.Raw(d.Key)
+		if !slices.Contains(d.Consumers, p.component) {
+			continue
 		}
+		if d.Apply == ApplyRestart && startup != nil {
+			if v, ok := (*startup)[d.Key]; ok {
+				values[d.Key] = v // what the process actually runs
+				continue
+			}
+		}
+		values[d.Key] = p.Raw(d.Key)
 	}
 	return p.reporter.Report(ctx, p.component, values, time.Now())
 }

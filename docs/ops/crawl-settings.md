@@ -20,6 +20,10 @@ Each consumer (crawler, worker, frontier-worker) writes the values it resolved, 
 
 A reset keeps the row as a tombstone (`cleared`), so versions only go up: an editor holding a version from before a reset gets a conflict, not a silent overwrite.
 
+Besides the three mode switches, a change that loosens a breaker or staleness rule beyond its default needs a confirmation too (`Def.ConfirmWhen`, 428 without `confirm=true`): expiry `min_age`, `max_age`, `interval` below the default; expiry `max_fraction`, `max_rows`, `min_rows`, `max_total` above it; reconcile `grace`, `missed_passes` below and `max_fraction`, `max_rows`, `min_rows` above; `crawl.host_interval` below the default; `inference.max_concurrency=0` (no limit). Some limits no confirmation can pass: `max_fraction` at most 0.5 (reconcile and expiry), expiry `min_age` at least 72h, expiry `max_age` 0 (rule off) or at least 168h.
+
+Restart knobs are reported with the value the process loaded at start-up (`Provider.FreezeStartup`), so "in force" means what runs, and the recipe test-run applies the crawler's actual pass threshold. Until a worker has read the store once (database unreachable at boot), its reconcile and expiry run in `dry_run`; reconcile and expiry policies are read from one snapshot.
+
 - **Admin (live)**: the consumer reads the value on each use. The provider refreshes the overrides every 30s (`DefaultRefreshInterval`), so a change takes effect within 30s and needs no restart.
 - **Admin (restart)**: the value sizes something built at start-up, such as a worker pool, a semaphore, the host limiter or the run lease. It is read when the process starts, so a change applies at the next pod restart or rollout. The crawler applies these in `apps/crawler/cmd/settings.go` (`applyRestartSettings`), the worker in `apps/worker/cmd/settings.go` and the frontier worker in `apps/frontier-worker/cmd/settings.go`.
 - **Deploy-only**: env var only, changed through the release manifest. These are safety boundaries, credentials, network targets, or wiring that has to match another system.
@@ -152,6 +156,7 @@ Note on `RECONCILE_MODE`: the worker manifest leaves it unset, and its comment s
 | `DATABASE_URL` | empty | Datastore | secret | Deploy-only: credentials |
 | `CRAWL_DATABASE_URL` | empty | The admin surface's crawl database (sources, recipes, runs, settings, audit, catalog commands); `DATABASE_URL` is then the catalog. Empty: one database | unset | Deploy-only: credentials |
 | `MATCHING_ADMIN_URL` | empty | In-cluster matching root for the re-fan/retire tool (operator JWT forwarded) | unset | Deploy-only: network target |
+| `ADMIN_TENANT_ID` / `ADMIN_PARTITION_ID` | empty | The operator tenancy: only admins issued for it pass the admin gate. Required when `SOURCE_ADMIN_ENABLED=true` (the api refuses to start without them) | unset | Deploy-only: the authorization boundary itself |
 | `ADMIN_KETO_NAMESPACE` / `ADMIN_KETO_PERMISSION` | empty / `partition_manage` | Keto check on every admin route after the JWT admin role. With a namespace set, the api refuses to start without an authorizer | unset | Deploy-only: the authorization policy itself |
 
 Search, cache, Valkey, R2 and analytics settings in `apiConfig` are not crawl knobs and are left out.
@@ -173,7 +178,7 @@ These are not in the registry: `pkg/crawlsettings` consumers are the crawler, wo
 
 | Area | Where | Why it is never admin-editable |
 |---|---|---|
-| robots.txt handling | `CRAWL_RESPECT_ROBOTS` (default true) in open PR #275 (`feat/crawler-fetch` worktree `opps-crawler-fetch`, crawler and frontier-worker config). Not on main. On main, robots.txt is checked when a source is verified (`pkg/sourceverify/robots.go`) | Editing it would let an operator crawl sites that forbid crawling. It is never added to the registry, even after #275 merges. The ReliefWeb exemption is pending with the owner; if granted, it should be a reviewed code or manifest change scoped to that host, not a switch |
+| robots.txt handling | `CRAWL_RESPECT_ROBOTS` (default true) in open PR #275 (`feat/crawler-fetch` worktree `opps-crawler-fetch`, crawler and frontier-worker config). Not on main. On main, robots.txt is checked when a source is verified (`pkg/sourceverify/robots.go`) | Editing it would let an operator crawl sites that forbid crawling. It is never added to the registry, even after #275 merges. Open: `RobotsHTTPChecker.Allowed` allows a fetch when robots.txt is unreachable (network error, 5xx); RFC 9309 2.3.1.4 says to disallow. The fix is not in this change (the robots policy needs the owner's sign-off, and #275 also touches `pkg/sourceverify`). The ReliefWeb exemption is pending with the owner; if granted, it should be a reviewed code or manifest change scoped to that host, not a switch |
 | SSRF guard | `pkg/connectors/httpx/publicclient.go` (`NewPublicClient`, `isPublicAddr`, `publicOnlyControl`) | A dialer that only connects to public addresses, checked after DNS resolution on the exact address dialled, so DNS rebinding and redirects to internal hosts are refused. It has no knob, and none should be added |
 | Host blocklist | `pkg/sourceverify/blocklist.go` (`BlockedHosts`, `IsBlockedHost`, `IsBlockedURL`) | Stops the platform crawling its own domains and large social, search and developer hosts. Code-reviewed list |
 | Terms-forbidden boards | `pkg/seeds/loader.go` (`termsForbiddenHosts`) | Owner decision (2026-11-30): these seeds always insert paused |
@@ -336,18 +341,25 @@ Recipes are edited through the recipe editor (`apps/api/cmd/recipes_admin.go`):
 
 ## 8. Operations in the admin UI
 
-Every route below is on the api under `/admin/*` (wired when `SOURCE_ADMIN_ENABLED=true`), behind the JWT admin role
-and, when `ADMIN_KETO_NAMESPACE` is set, a Keto check (`apps/api/cmd/admin_gate.go`). Every change is written to the
-audit log with the operator, the time, and the values before and after.
+Every route below is on the api under `/admin/*` (wired when `SOURCE_ADMIN_ENABLED=true`). The gate
+(`apps/api/cmd/admin_gate.go`) admits only a token the api verified itself (Frame's verified-token claims) that carries
+the admin role and a profile and was issued for the operator tenancy (`ADMIN_TENANT_ID` / `ADMIN_PARTITION_ID`,
+required): an admin of any other partition, such as a Hire workspace, is refused. With `ADMIN_KETO_NAMESPACE` set it
+also asks Keto whether the profile holds `ADMIN_KETO_PERMISSION` on that fixed operator tenancy (Keto down: 503).
+
+Every change is written to `admin_audit_log` with the operator, the time, the values before and after, and the
+operator's reason: a top-level `"reason"` in the JSON body (or `?reason=` on DELETE). The log is append-only (a
+trigger refuses UPDATE, DELETE and TRUNCATE); settings changes commit their row in the change's transaction, other
+changes write it even when the client disconnects.
 
 | Operation | Route | Notes |
 |---|---|---|
 | Runtime settings | `GET /admin/settings`, `PUT /admin/settings/{key}` (`value`, `expected_version`, `confirm`, `reason`), `DELETE /admin/settings/{key}?expected_version=` | Values are validated against the Def's bounds. `Confirm` switches answer 428 without `confirm=true`. A stale `expected_version` answers 409. The setting and its audit row commit in one transaction |
 | Source health | `GET /admin/sources/health?ids=` | The latest run's status and error code (`authorization_pending` and `robots_disallowed` included), the 7-day runs, failures and yield, and active listings from the catalog |
-| Dry-run verify | `POST /admin/sources/{id}/dry-run` (saved source), `POST /admin/sources/dry-run` (type and base URL, before create) | Up to 5 pages, server side (`pkg/sourcedryrun`). It refuses non-http(s), blocklisted and non-public targets before contacting them, and asks robots.txt before the listing and every request; a disallowed URL is never fetched. Returns sample listings, field completeness and reject reasons |
+| Dry-run verify | `POST /admin/sources/{id}/dry-run` (saved source), `POST /admin/sources/dry-run` (type and base URL, before create) | Up to 5 pages, server side (`pkg/sourcedryrun`). It refuses non-http(s), blocklisted, non-public (including NAT64, 6to4, TEST-NETs, 240/4) and non-80/443 targets before contacting them, and every request and redirect hop is held to the same ports, and asks robots.txt before the listing and every request; a disallowed URL is never fetched. Returns sample listings, field completeness and reject reasons |
 | Crawl limits | `PUT /admin/sources/{id}/crawl-limits` (`delay_ms`, `max_pages`) | Writes a new recipe version, so it can be rolled back |
 | Catalogue re-fan and retire | `POST /admin/ops/refanout?…` | Forwarded to matching `POST /_admin/matches/refanout` (`MATCHING_ADMIN_URL`) with the operator's own JWT. Run with `dry_run=true` first to see `would_retire`; applying needs `confirm=true` |
 | How-to-apply backlog | `GET /admin/ops/how-to-apply`, `POST /admin/ops/how-to-apply/retry-given-up` | Pending, stale, legacy and given-up counts. The retry returns up to 1000 of the newest given-up rows to the backlog. The rate is controlled by the `how_to_apply.*` settings |
 | Reconcile breaker | `GET /admin/ops/catalog-commands?status=dead&kind=reconcile_source`, `POST /admin/ops/catalog-commands/{id}/release` | A release calls `Store.ForceReconcile`, which re-queues the command with the breaker bypassed. The grace period and the missed-passes rule still apply |
-| Expiry breaker | `GET /admin/ops/expiry/preview`, `POST /admin/ops/expiry/{source_id}/release` | The preview runs the sweep in dry-run mode with the policy the worker reported it is running (refused, 409 `worker_policy_unknown`, without a report from the last 5 minutes). A release expires one source now with the breaker bypassed. The staleness rules still apply, `jobqueue.ReleaseCeiling` (10000) caps it, and expiry mode must be `enforce` |
+| Expiry breaker | `GET /admin/ops/expiry/preview`, `POST /admin/ops/expiry/{source_id}/release` | The preview measures read-only, without the sweep locks (it never makes the worker skip a source), with the policy the worker reported it is running (refused, 409 `worker_policy_unknown`, without a report from the last 5 minutes). A release expires one source now with the breaker bypassed. The staleness rules still apply, `jobqueue.ReleaseCeiling` (10000) caps it, and expiry mode must be `enforce` |
 | Audit log | `GET /admin/audit?resource_type=&resource_id=&actor=&action=&before=` | Newest first; `next_before` pages back |

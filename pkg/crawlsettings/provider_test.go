@@ -151,3 +151,25 @@ func TestProviderReportsEffectiveValues(t *testing.T) {
 		t.Fatal("ProviderFromReport must serve the reported values")
 	}
 }
+
+// M1: a restart knob is reported as the process loaded it at start-up, not
+// as the store says now; a live knob is reported as it is now.
+func TestReportCarriesStartupValuesForRestartKnobs(t *testing.T) {
+	repo := &fakeOverrides{rows: []Setting{{Key: KeyRecipePassThreshold, Value: "0.9"}}}
+	w := &fakeReports{}
+	p := NewProvider(repo, WithLookupEnv(env(nil)), WithReport(ComponentCrawler, w))
+	if err := p.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p.FreezeStartup()
+	repo.set([]Setting{{Key: KeyRecipePassThreshold, Value: "0.7"}, {Key: KeyCrawlSliceMaxPages, Value: "10"}}, nil)
+	if err := p.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.values[KeyRecipePassThreshold] != "0.9" {
+		t.Fatalf("restart knob: reported %q, the crawler runs 0.9", w.values[KeyRecipePassThreshold])
+	}
+	if w.values[KeyCrawlSliceMaxPages] != "10" {
+		t.Fatalf("live knob: reported %q", w.values[KeyCrawlSliceMaxPages])
+	}
+}

@@ -88,3 +88,63 @@ func TestDurationDefaultsAreCanonical(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// H2: a value that loosens a breaker or staleness rule beyond its default
+// needs a confirmation; tightening it, or returning to the default, does not.
+func TestNeedsConfirm(t *testing.T) {
+	cases := []struct {
+		key, value string
+		want       bool
+	}{
+		{KeyExpiryMinAge, "96h", true},
+		{KeyExpiryMinAge, "168h", false},
+		{KeyExpiryMinAge, "336h", false},
+		{KeyExpiryMaxAge, "240h", true},
+		{KeyExpiryMaxAge, "0s", false}, // disables the rule: stricter
+		{KeyExpiryMaxAge, "1440h", false},
+		{KeyExpiryMaxFraction, "0.4", true},
+		{KeyExpiryMaxFraction, "0.2", false},
+		{KeyExpiryMaxRows, "501", true},
+		{KeyExpiryMaxTotal, "2000", true},
+		{KeyExpiryInterval, "30m", true},
+		{KeyExpiryInterval, "2h", false},
+		{KeyExpiryMinRows, "10", true},
+		{KeyExpiryMinRows, "3", false},
+		{KeyReconcileGrace, "24h", true},
+		{KeyReconcileMissedPasses, "1", true},
+		{KeyReconcileMaxFraction, "0.5", true},
+		{KeyReconcileMaxRows, "400", false},
+		{KeyReconcileMinRows, "6", true},
+		{KeyCrawlHostInterval, "500ms", true},
+		{KeyCrawlHostInterval, "2s", false},
+		{KeyInferenceMaxConcurrency, "0", true},
+		{KeyInferenceMaxConcurrency, "4", false},
+		{KeyHowToApplyBackfillLimit, "200", false},
+		{KeyReconcileMode, "enforce", true},
+	}
+	for _, c := range cases {
+		d, _ := Lookup(c.key)
+		norm, err := d.Normalize(c.value)
+		if err != nil {
+			t.Fatalf("%s %q: %v", c.key, c.value, err)
+		}
+		if got := d.NeedsConfirm(norm); got != c.want {
+			t.Errorf("%s=%s: NeedsConfirm %v, want %v", c.key, c.value, got, c.want)
+		}
+	}
+}
+
+// H2: absolute bounds no confirmation can pass.
+func TestBreakerBounds(t *testing.T) {
+	for _, c := range []struct{ key, value string }{
+		{KeyExpiryMaxFraction, "0.6"},
+		{KeyReconcileMaxFraction, "0.51"},
+		{KeyExpiryMinAge, "48h"},
+		{KeyExpiryMaxAge, "72h"},
+	} {
+		d, _ := Lookup(c.key)
+		if _, err := d.Normalize(c.value); err == nil {
+			t.Errorf("%s=%s must be out of bounds", c.key, c.value)
+		}
+	}
+}

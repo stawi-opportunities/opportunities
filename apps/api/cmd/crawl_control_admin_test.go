@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/pitabwire/frame/v3/security"
-	"github.com/pitabwire/frame/v3/security/authorizer"
 
 	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -54,10 +53,13 @@ func crawlControlMux() (*http.ServeMux, *bool) {
 	return probe, &reached
 }
 
+// withClaims makes req a verified operator-tenancy request with roles. It
+// also sets what the gate would establish (operator, reason), for tests
+// that call a handler directly.
 func withClaims(req *http.Request, roles ...string) *http.Request {
-	req.Header.Set("Authorization", "Bearer x.y.z")
-	c := &security.AuthenticationClaims{Roles: roles, ProfileID: "p1", TenantID: "t1", PartitionID: "pt1"}
-	return req.WithContext(c.ClaimsToContext(req.Context()))
+	req = asVerified(req, operatorClaims(roles...))
+	ctx := context.WithValue(req.Context(), adminCtxKey{}, adminContext{actor: "p1"})
+	return req.WithContext(ctx)
 }
 
 func TestCrawlControlRoutes_NonAdminDenied(t *testing.T) {
@@ -83,53 +85,131 @@ func TestCrawlControlRoutes_NonAdminDenied(t *testing.T) {
 }
 
 type fakeChecker struct {
-	err   error
-	calls int
-	perm  string
+	err     error
+	calls   int
+	profile string
 }
 
-func (f *fakeChecker) Check(_ context.Context, permission string) error {
+func (f *fakeChecker) Check(_ context.Context, profileID string) error {
 	f.calls++
-	f.perm = permission
+	f.profile = profileID
 	return f.err
 }
 
 func TestAdminGate_KetoCheck(t *testing.T) {
-	t.Cleanup(func() { adminGate = adminAuthz{} })
+	t.Cleanup(func() { adminGate = testGate() })
 	cases := []struct {
 		name string
 		err  error
 		want int
 	}{
 		{"allowed", nil, http.StatusTeapot},
-		{"denied", &authorizer.PermissionDeniedError{}, http.StatusForbidden},
-		{"no tenancy", authorizer.ErrInvalidObject, http.StatusForbidden},
+		{"denied", errOperatorDenied, http.StatusForbidden},
 		{"keto down fails closed", errors.New("dial keto: connection refused"), http.StatusServiceUnavailable},
 	}
 	for _, c := range cases {
 		fc := &fakeChecker{err: c.err}
-		adminGate = adminAuthz{checker: fc, permission: "partition_manage"}
+		adminGate = testGate()
+		adminGate.checker = fc
 		mux, reached := crawlControlMux()
 		rr := httptest.NewRecorder()
-		mux.ServeHTTP(rr, withClaims(httptest.NewRequest("GET", "/admin/settings", nil), "admin"))
+		mux.ServeHTTP(rr, asVerified(httptest.NewRequest("GET", "/admin/settings", nil), operatorClaims("admin")))
 		if rr.Code != c.want {
 			t.Fatalf("%s: status %d want %d", c.name, rr.Code, c.want)
 		}
 		if *reached != (c.want == http.StatusTeapot) {
 			t.Fatalf("%s: reached=%v", c.name, *reached)
 		}
-		if fc.calls != 1 || fc.perm != "partition_manage" {
-			t.Fatalf("%s: checker calls %d perm %q", c.name, fc.calls, fc.perm)
+		if fc.calls != 1 || fc.profile != "p1" {
+			t.Fatalf("%s: checker calls %d profile %q", c.name, fc.calls, fc.profile)
 		}
 	}
 	// A non-admin role never reaches Keto.
 	fc := &fakeChecker{}
-	adminGate = adminAuthz{checker: fc, permission: "partition_manage"}
+	adminGate = testGate()
+	adminGate.checker = fc
 	mux, _ := crawlControlMux()
 	rr := httptest.NewRecorder()
-	mux.ServeHTTP(rr, withClaims(httptest.NewRequest("GET", "/admin/settings", nil), "candidate"))
+	mux.ServeHTTP(rr, asVerified(httptest.NewRequest("GET", "/admin/settings", nil), operatorClaims("candidate")))
 	if rr.Code != http.StatusForbidden || fc.calls != 0 {
 		t.Fatalf("status %d calls %d", rr.Code, fc.calls)
+	}
+}
+
+// The Keto object is the configured operator tenancy, never one taken from
+// the caller's claims.
+func TestKetoOperatorCheck_FixedObject(t *testing.T) {
+	az := &recordingAuthorizer{allow: true}
+	k := ketoOperatorCheck{authz: az, namespace: "service_tenancy", object: "t-op/p-op", permission: "partition_manage"}
+	if err := k.Check(context.Background(), "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if az.req.Object.ID != "t-op/p-op" || az.req.Object.Namespace != "service_tenancy" ||
+		az.req.Subject.ID != "p1" || az.req.Permission != "partition_manage" {
+		t.Fatalf("request %+v", az.req)
+	}
+	az.allow = false
+	if err := k.Check(context.Background(), "p1"); !errors.Is(err, errOperatorDenied) {
+		t.Fatalf("denial: %v", err)
+	}
+}
+
+type recordingAuthorizer struct {
+	security.Authorizer
+	allow bool
+	req   security.CheckRequest
+}
+
+func (r *recordingAuthorizer) Check(_ context.Context, req security.CheckRequest) (security.CheckResult, error) {
+	r.req = req
+	return security.CheckResult{Allowed: r.allow}, nil
+}
+
+// H1: only admins of the operator tenancy pass. An admin of any other
+// partition (a Hire workspace's admin, say) holds a verified admin token
+// too, and is refused.
+func TestAdminGate_PinsTheOperatorTenancy(t *testing.T) {
+	t.Cleanup(func() { adminGate = testGate() })
+	cases := []struct {
+		name              string
+		tenant, partition string
+		want              int
+	}{
+		{"operator", testOpTenant, testOpPartition, http.StatusTeapot},
+		{"hire workspace admin", "t-hire", "p-workspace", http.StatusForbidden},
+		{"operator tenant, other partition", testOpTenant, "p-other", http.StatusForbidden},
+		{"no tenancy in token", "", "", http.StatusForbidden},
+	}
+	for _, c := range cases {
+		mux, reached := crawlControlMux()
+		claims := operatorClaims("admin")
+		claims.TenantID, claims.PartitionID = c.tenant, c.partition
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, asVerified(httptest.NewRequest("GET", "/admin/settings", nil), claims))
+		if rr.Code != c.want || *reached != (c.want == http.StatusTeapot) {
+			t.Fatalf("%s: status %d reached %v", c.name, rr.Code, *reached)
+		}
+	}
+	// No operator tenancy configured: every request is refused.
+	adminGate = adminAuthz{}
+	mux, reached := crawlControlMux()
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, asVerified(httptest.NewRequest("GET", "/admin/settings", nil), operatorClaims("admin")))
+	if rr.Code != http.StatusForbidden || *reached {
+		t.Fatalf("unconfigured gate: %d", rr.Code)
+	}
+}
+
+// Claims that did not come from a verified token (e.g. rebuilt from
+// headers) never pass, whatever they say.
+func TestAdminGate_IgnoresUnverifiedClaims(t *testing.T) {
+	mux, reached := crawlControlMux()
+	req := httptest.NewRequest("GET", "/admin/settings", nil)
+	req.Header.Set("Authorization", "Bearer x.y.z")
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req.WithContext(operatorClaims("admin").ClaimsToContext(req.Context())))
+	if rr.Code != http.StatusUnauthorized || *reached {
+		t.Fatalf("status %d", rr.Code)
 	}
 }
 
@@ -141,25 +221,33 @@ type authzCfg struct {
 func (c authzCfg) GetAuthorizationMode() string      { return c.mode }
 func (c authzCfg) AuthorizationServiceCanRead() bool { return c.read }
 
-// With a Keto namespace configured the api refuses to start unless the check
-// would be real: Frame's authorizer allows everything in disabled mode, and
-// has nothing to ask without a read URI.
-func TestConfigureAdminGate_RefusesAChecklessKeto(t *testing.T) {
-	t.Cleanup(func() { adminGate = adminAuthz{} })
+// With the admin surface on, the api refuses to start without an operator
+// tenancy, or with a Keto namespace whose check would not be real (Frame's
+// authorizer allows everything in disabled mode; nothing to ask without a
+// read URI).
+func TestConfigureAdminGate_RefusesUnsafeConfig(t *testing.T) {
+	t.Cleanup(func() { adminGate = testGate() })
 	ctx := context.Background()
-	for name, c := range map[string]authzCfg{
-		"disabled mode": {mode: "disabled", read: true},
-		"no read uri":   {mode: "enforced", read: false},
+	ok := authzCfg{mode: "enforced", read: true}
+	base := adminGateOptions{Enabled: true, TenantID: "t", PartitionID: "p"}
+	for name, c := range map[string]struct {
+		cfg authorizationConfig
+		o   adminGateOptions
+	}{
+		"no tenancy":    {ok, adminGateOptions{Enabled: true}},
+		"disabled mode": {authzCfg{mode: "disabled", read: true}, adminGateOptions{Enabled: true, TenantID: "t", PartitionID: "p", KetoNamespace: "service_tenancy", KetoPermission: "x"}},
+		"no read uri":   {authzCfg{mode: "enforced"}, adminGateOptions{Enabled: true, TenantID: "t", PartitionID: "p", KetoNamespace: "service_tenancy", KetoPermission: "x"}},
+		"no authorizer": {ok, adminGateOptions{Enabled: true, TenantID: "t", PartitionID: "p", KetoNamespace: "service_tenancy", KetoPermission: "x"}},
 	} {
-		if err := configureAdminGate(ctx, nil, c, "service_tenancy", "partition_manage"); err == nil {
+		if err := configureAdminGate(ctx, nil, c.cfg, c.o); err == nil {
 			t.Fatalf("%s: must refuse to start", name)
 		}
 	}
-	if err := configureAdminGate(ctx, nil, authzCfg{mode: "enforced", read: true}, "service_tenancy", "partition_manage"); err == nil {
-		t.Fatal("no authorizer: must refuse to start")
+	if err := configureAdminGate(ctx, nil, ok, base); err != nil {
+		t.Fatalf("tenancy, no Keto: %v", err)
 	}
-	if err := configureAdminGate(ctx, nil, nil, "", ""); err != nil {
-		t.Fatalf("no namespace: role check only, got %v", err)
+	if err := configureAdminGate(ctx, nil, nil, adminGateOptions{}); err != nil {
+		t.Fatalf("admin surface off: %v", err)
 	}
 }
 
@@ -169,9 +257,10 @@ func TestAdminGate_RequiresOperatorProfile(t *testing.T) {
 	mux, reached := crawlControlMux()
 	req := httptest.NewRequest("GET", "/admin/settings", nil)
 	req.Header.Set("Authorization", "Bearer x.y.z")
-	c := &security.AuthenticationClaims{Roles: []string{"admin"}}
+	c := operatorClaims("admin")
+	c.ProfileID, c.Subject = "", ""
 	rr := httptest.NewRecorder()
-	mux.ServeHTTP(rr, req.WithContext(c.ClaimsToContext(req.Context())))
+	mux.ServeHTTP(rr, asVerified(req, c))
 	if rr.Code != http.StatusForbidden || *reached {
 		t.Fatalf("status %d reached %v", rr.Code, *reached)
 	}
@@ -200,16 +289,17 @@ func TestSourcesAdmin_AuditTrail(t *testing.T) {
 	repo.rows["s1"] = &domain.Source{BaseModel: domain.BaseModel{ID: "s1"}, Type: domain.SourceGenericHTML,
 		BaseURL: "https://jobs.example", Status: domain.SourceActive, Kinds: []string{"job"}}
 
-	req := withClaims(httptest.NewRequest("POST", "/admin/sources/s1/pause", nil), "admin")
-	req.Header.Set("X-Admin-Reason", "board is down")
+	req := asVerified(httptest.NewRequest("POST", "/admin/sources/s1/pause", strings.NewReader(`{"reason":"board is down"}`)), operatorClaims("admin"))
 	rr := httptest.NewRecorder()
 	mux.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("pause: %d %s", rr.Code, rr.Body)
 	}
-	body := `{"crawl_interval_sec": 7200, "country": "KE"}`
+	// The reason rides in the JSON body; the handler's strict decoder never
+	// sees it.
+	body := `{"crawl_interval_sec": 7200, "country": "KE", "reason": "new cadence"}`
 	rr = httptest.NewRecorder()
-	mux.ServeHTTP(rr, withClaims(httptest.NewRequest("PUT", "/admin/sources/s1", strings.NewReader(body)), "admin"))
+	mux.ServeHTTP(rr, asVerified(httptest.NewRequest("PUT", "/admin/sources/s1", strings.NewReader(body)), operatorClaims("admin")))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("update: %d %s", rr.Code, rr.Body)
 	}
@@ -231,6 +321,9 @@ func TestSourcesAdmin_AuditTrail(t *testing.T) {
 		t.Fatalf("pause before %v after %v", pause.Before, pause.After)
 	}
 	upd := rec.changes[1]
+	if upd.Reason != "new cadence" {
+		t.Fatalf("update reason %q", upd.Reason)
+	}
 	b, _ := json.Marshal(upd.Before)
 	a, _ := json.Marshal(upd.After)
 	if !strings.Contains(string(b), `"crawl_interval_sec":0`) || !strings.Contains(string(a), `"crawl_interval_sec":7200`) ||
@@ -300,16 +393,17 @@ func (f fakeAuthenticator) Authenticate(ctx context.Context, token string, _ ...
 	if token != "good.jwt.token" {
 		return ctx, errors.New("signature invalid")
 	}
-	c := &security.AuthenticationClaims{Roles: f.roles, ProfileID: "p9", TenantID: "t", PartitionID: "p"}
-	return c.ClaimsToContext(ctx), nil
+	c := &security.AuthenticationClaims{Roles: f.roles, ProfileID: "p9", TenantID: testOpTenant, PartitionID: testOpPartition}
+	return security.VerifiedTokenClaimsToContext(c.ClaimsToContext(ctx), c), nil
 }
 
 // The api verifies the JWT itself (the edge does not): a forged or
 // unverifiable token is 401 whatever roles it claims, a verified admin passes.
 func TestAdminGate_VerifiesTheJWT(t *testing.T) {
-	t.Cleanup(func() { adminGate = adminAuthz{} })
+	t.Cleanup(func() { adminGate = testGate() })
 	run := func(token string, roles ...string) int {
-		adminGate = adminAuthz{authenticator: fakeAuthenticator{roles: roles}}
+		adminGate = testGate()
+		adminGate.authenticator = fakeAuthenticator{roles: roles}
 		mux, _ := crawlControlMux()
 		req := httptest.NewRequest("GET", "/admin/settings", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -326,7 +420,7 @@ func TestAdminGate_VerifiesTheJWT(t *testing.T) {
 	if c := run("good.jwt.token", "admin"); c != http.StatusTeapot {
 		t.Fatalf("verified admin: %d", c)
 	}
-	adminGate = adminAuthz{}
+	adminGate = testGate()
 	mux, _ := crawlControlMux()
 	req := httptest.NewRequest("GET", "/admin/settings", nil)
 	req.Header.Set("Authorization", "Bearer good.jwt.token")
@@ -349,5 +443,15 @@ func TestRecipesAdmin_PassThresholdFromSettings(t *testing.T) {
 	}
 	if got := (&recipesAdmin{}).passThresh(context.Background()); got != defaultPassThreshold {
 		t.Fatalf("no settings: default, got %v", got)
+	}
+}
+
+// A non-string reason is refused before the handler runs.
+func TestAdminGate_ReasonMustBeAString(t *testing.T) {
+	mux, reached := crawlControlMux()
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, asVerified(httptest.NewRequest("PUT", "/admin/settings/reconcile.mode", strings.NewReader(`{"reason": 5}`)), operatorClaims("admin")))
+	if rr.Code != http.StatusBadRequest || *reached {
+		t.Fatalf("status %d", rr.Code)
 	}
 }

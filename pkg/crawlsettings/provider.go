@@ -38,6 +38,32 @@ type Provider struct {
 	// component and reporter publish the resolved values (WithReport).
 	component string
 	reporter  reportWriter
+	// startup holds the restart knobs' values as the process loaded them
+	// (FreezeStartup): what it runs until it restarts, whatever the store
+	// says now. Reports carry these for restart knobs.
+	startup atomic.Pointer[map[string]string]
+	// loaded is set by the first successful read of the store.
+	loaded atomic.Bool
+}
+
+// Loaded reports whether the store has been read successfully at least once.
+// Until then a consumer runs on env and defaults; callers that would act on
+// a guessed policy (the worker's reconcile and expiry) stay in dry_run.
+func (p *Provider) Loaded() bool { return p != nil && p.loaded.Load() }
+
+// FreezeStartup records the restart knobs' current values as the ones this
+// process runs with. Call it right after applying them at start-up.
+func (p *Provider) FreezeStartup() {
+	if p == nil {
+		return
+	}
+	m := map[string]string{}
+	for _, d := range defs {
+		if d.Apply == ApplyRestart {
+			m[d.Key] = p.Raw(d.Key)
+		}
+	}
+	p.startup.Store(&m)
 }
 
 // ProviderOption configures a Provider.
@@ -124,6 +150,7 @@ func (p *Provider) Refresh(ctx context.Context) error {
 		next[r.Key] = norm
 	}
 	prev := p.snap.Swap(&next)
+	p.loaded.Store(true)
 	logChanges(ctx, *prev, next)
 	if err := p.report(ctx); err != nil {
 		util.Log(ctx).WithError(err).Warn("crawl settings: effective values not reported")
@@ -161,46 +188,78 @@ func (p *Provider) Run(ctx context.Context) error {
 	}
 }
 
+// Values is one consistent view of every setting: read a policy made of
+// several knobs from one Values, so a refresh between two reads cannot mix
+// old and new values.
+type Values struct {
+	snap map[string]string
+	env  map[string]string
+}
+
+// Snapshot returns the current values.
+func (p *Provider) Snapshot() Values {
+	if p == nil {
+		return Values{}
+	}
+	return Values{snap: *p.snap.Load(), env: p.env}
+}
+
 // Raw returns the resolved canonical value of key ("" for an unknown key).
-func (p *Provider) Raw(key string) string {
+func (v Values) Raw(key string) string {
 	d, ok := Lookup(key)
 	if !ok {
 		return ""
 	}
-	if p != nil {
-		if v, ok := (*p.snap.Load())[key]; ok {
-			return v
-		}
-		if v, ok := p.env[key]; ok {
-			return v
-		}
+	if s, ok := v.snap[key]; ok {
+		return s
+	}
+	if s, ok := v.env[key]; ok {
+		return s
 	}
 	return d.Default
 }
+
+// String returns key's value.
+func (v Values) String(key string) string { return v.Raw(key) }
+
+// Int returns key's value as an int.
+func (v Values) Int(key string) int {
+	n, _ := strconv.Atoi(v.Raw(key))
+	return n
+}
+
+// Float returns key's value as a float64.
+func (v Values) Float(key string) float64 {
+	f, _ := strconv.ParseFloat(v.Raw(key), 64)
+	return f
+}
+
+// Duration returns key's value as a duration.
+func (v Values) Duration(key string) time.Duration {
+	d, _ := time.ParseDuration(v.Raw(key))
+	return d
+}
+
+// Bool returns key's value as a bool.
+func (v Values) Bool(key string) bool {
+	b, _ := strconv.ParseBool(v.Raw(key))
+	return b
+}
+
+// Raw returns the resolved canonical value of key ("" for an unknown key).
+func (p *Provider) Raw(key string) string { return p.Snapshot().Raw(key) }
 
 // String returns key's resolved value.
 func (p *Provider) String(key string) string { return p.Raw(key) }
 
 // Int returns key's resolved value as an int.
-func (p *Provider) Int(key string) int {
-	n, _ := strconv.Atoi(p.Raw(key))
-	return n
-}
+func (p *Provider) Int(key string) int { return p.Snapshot().Int(key) }
 
 // Float returns key's resolved value as a float64.
-func (p *Provider) Float(key string) float64 {
-	f, _ := strconv.ParseFloat(p.Raw(key), 64)
-	return f
-}
+func (p *Provider) Float(key string) float64 { return p.Snapshot().Float(key) }
 
 // Duration returns key's resolved value as a duration.
-func (p *Provider) Duration(key string) time.Duration {
-	d, _ := time.ParseDuration(p.Raw(key))
-	return d
-}
+func (p *Provider) Duration(key string) time.Duration { return p.Snapshot().Duration(key) }
 
 // Bool returns key's resolved value as a bool.
-func (p *Provider) Bool(key string) bool {
-	b, _ := strconv.ParseBool(p.Raw(key))
-	return b
-}
+func (p *Provider) Bool(key string) bool { return p.Snapshot().Bool(key) }
