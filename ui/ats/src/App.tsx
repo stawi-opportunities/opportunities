@@ -66,6 +66,17 @@ function Workspaced({ route, onSignedOut }: { route: ReturnType<typeof useRoute>
   if (route.invite) {
     return <InviteAccept token={route.inviteToken} />;
   }
+  if (route.section === "interviews") {
+    // The candidate's own page: no company workspace needed.
+    return (
+      <div className="min-h-dvh">
+        <HireHeader />
+        <main id="main-content" className="container-page max-w-2xl pb-16 pt-6">
+          <MyInterviews />
+        </main>
+      </div>
+    );
+  }
   if (state.status === "loading") {
     return (
       <div className="min-h-dvh">
@@ -93,7 +104,6 @@ function Workspaced({ route, onSignedOut }: { route: ReturnType<typeof useRoute>
       {route.section === "today" && <Today />}
       {route.section === "jobs" && <Jobs />}
       {route.section === "pipeline" && <Pipeline jobId={route.jobId} />}
-      {route.section === "interviews" && <MyInterviews />}
       {route.section === "settings" && <Settings onSignedOut={onSignedOut} />}
     </Shell>
   );

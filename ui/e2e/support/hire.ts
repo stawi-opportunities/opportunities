@@ -10,7 +10,16 @@ type Inv = { id: string; workspace_id: string; email: string; role: Role; status
 export const DEFAULT_WORKSPACES: WS[] = [{ id: 'ws_1', name: 'Acme Ltd', members: [{ profile_id: 'prof_e2e_recruiter', role: 'owner' }] }];
 
 /** Methods any signed-in person may call; every other one needs X-Workspace-Id. */
-const SELF_SERVICE = new Set(['CreateWorkspace', 'ListMyWorkspaces', 'AcceptInvite', 'ApplyToJob', 'ListMyApplications']);
+const SELF_SERVICE = new Set([
+  'CreateWorkspace',
+  'ListMyWorkspaces',
+  'AcceptInvite',
+  'ApplyToJob',
+  'ListMyApplications',
+  'ListMyInterviews',
+  'ListMyInterviewSlots',
+  'BookMyInterview',
+]);
 
 /** What each role may do (apps/ats proto role_bindings, coarsely). */
 const MANAGE = new Set(['InviteMember', 'ListInvites', 'RevokeInvite', 'ChangeMemberRole', 'RemoveMember']);
@@ -171,6 +180,17 @@ export function hireBackend(
     ListMyApplications: () => ({ applications: seed.myApps ?? [] }),
     ListInterviews: (b) => ({ interviews: seed.interviews?.[String(b.application_id)] ?? [] }),
     ListInterviewSlots: (b) => ({ slots: seed.slots?.[String(b.interview_id)] ?? [] }),
+    // Candidate side: only the caller's own application (as apps/ats).
+    ListMyInterviews: (b) => ({ interviews: ownApp(String(b.application_id)) ? (seed.interviews?.[String(b.application_id)] ?? []) : [] }),
+    ListMyInterviewSlots: (b) => {
+      ownInterview(String(b.application_id), String(b.interview_id));
+      return { slots: seed.slots?.[String(b.interview_id)] ?? [] };
+    },
+    BookMyInterview: (b) => {
+      const iv = ownInterview(String(b.application_id), String(b.interview_id));
+      Object.assign(iv, { status: 'scheduled', slot_start: String(b.start) });
+      return { interview: iv };
+    },
   };
 
   async function install(page: Page) {
@@ -194,6 +214,17 @@ export function hireBackend(
         return r.fulfill({ status: e.status, headers: cors(), json: { code: e.code, message: e.message } });
       }
     });
+  }
+
+  function ownApp(applicationId: string): boolean {
+    if (!(seed.myApps ?? []).some((a) => a.id === applicationId)) throw new RpcError('not_found', 404, 'application not found');
+    return true;
+  }
+  function ownInterview(applicationId: string, interviewId: string) {
+    ownApp(applicationId);
+    const iv = (seed.interviews?.[applicationId] ?? []).find((x) => x.id === interviewId);
+    if (!iv) throw new RpcError('not_found', 404, 'interview not found');
+    return iv;
   }
 
   /** As apps/ats WorkspaceInterceptor: name a workspace, be a member, hold the role. */

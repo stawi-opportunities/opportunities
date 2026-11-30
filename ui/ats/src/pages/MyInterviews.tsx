@@ -9,7 +9,9 @@ import { SlotDialog } from "./Pipeline";
 /** Candidate side: interviews employers have proposed to you. */
 export function MyInterviews() {
   const q = useAsync(() => api.listMyApplications().then((r) => r.applications), []);
-  const [booking, setBooking] = useState<{ id: string; slots: Slot[]; name: string } | null>(null);
+  const [booking, setBooking] = useState<{ id: string; slots: Slot[]; name: string; applicationId: string } | null>(
+    null,
+  );
   const toast = useToast();
   return (
     <>
@@ -34,7 +36,11 @@ export function MyInterviews() {
       {q.data && q.data.length > 0 && (
         <ul className="flex flex-col gap-3">
           {q.data.map((a) => (
-            <AppCard key={a.id} app={a} onPick={(id, slots) => setBooking({ id, slots, name: "the employer" })} />
+            <AppCard
+              key={a.id}
+              app={a}
+              onPick={(id, slots) => setBooking({ id, slots, name: "the employer", applicationId: a.id })}
+            />
           ))}
         </ul>
       )}
@@ -53,7 +59,7 @@ export function MyInterviews() {
 }
 
 function AppCard({ app, onPick }: { app: Application; onPick: (interviewId: string, slots: Slot[]) => void }) {
-  const ivQ = useAsync(() => api.listInterviews(app.id).then((r) => r.interviews).catch(() => []), [app.id]);
+  const ivQ = useAsync(() => api.listMyInterviews(app.id).then((r) => r.interviews).catch(() => []), [app.id]);
   const [error, setError] = useState("");
   const ivs = ivQ.data ?? [];
   const proposed = ivs.filter((iv) => iv.status === "proposed");
@@ -76,7 +82,7 @@ function AppCard({ app, onPick }: { app: Application; onPick: (interviewId: stri
           className="btn-primary btn-sm mt-3"
           onClick={() =>
             void api
-              .listSlots(iv.id)
+              .listMyInterviewSlots(app.id, iv.id)
               .then((r) => onPick(iv.id, r.slots || []))
               .catch((e) => setError(errorText(e)))
           }

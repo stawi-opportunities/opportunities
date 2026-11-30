@@ -218,7 +218,16 @@ export function toRpcError(e: unknown): RpcError {
 }
 
 /** Calls about the person themselves: no workspace. */
-const SELF_SERVICE = new Set(["CreateWorkspace", "ListMyWorkspaces", "AcceptInvite", "ApplyToJob", "ListMyApplications"]);
+const SELF_SERVICE = new Set([
+  "CreateWorkspace",
+  "ListMyWorkspaces",
+  "AcceptInvite",
+  "ApplyToJob",
+  "ListMyApplications",
+  "ListMyInterviews",
+  "ListMyInterviewSlots",
+  "BookMyInterview",
+]);
 
 async function rpc<TReq extends object, TRes>(
   method: string,
@@ -432,6 +441,29 @@ export const api = {
       { interview_id: interviewId, start, end },
       { idempotencyKey: newIdempotencyKey("book") },
     );
+    return toInterview(r.interview);
+  },
+  // Candidate side: interviews of the caller's own application (any employer).
+  listMyInterviews: async (applicationId: string) => {
+    const r = await rpc<{ application_id: string }, { interviews?: WireInterview[] }>("ListMyInterviews", {
+      application_id: applicationId,
+    });
+    return { interviews: (r.interviews ?? []).map(toInterview) };
+  },
+  listMyInterviewSlots: async (applicationId: string, interviewId: string) => {
+    const r = await rpc<{ application_id: string; interview_id: string }, { slots?: WireSlot[] }>(
+      "ListMyInterviewSlots",
+      { application_id: applicationId, interview_id: interviewId },
+    );
+    return { slots: (r.slots ?? []).map(toSlot) };
+  },
+  bookMyInterview: async (applicationId: string, interviewId: string, start: string, end: string) => {
+    const r = await rpc<object, { interview?: WireInterview }>("BookMyInterview", {
+      application_id: applicationId,
+      interview_id: interviewId,
+      start,
+      end,
+    });
     return toInterview(r.interview);
   },
   listMyApplications: async () => {
