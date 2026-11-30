@@ -38,6 +38,9 @@ var dateLayouts = []string{
 	time.UnixDate,
 }
 
+// titlePlaceRe reads the last " in <Place>" before the first "|".
+var titlePlaceRe = regexp.MustCompile(`^[^|]*\sin\s+([^|]+?)\s*\|`)
+
 var transformRegistry = map[string]transformFn{
 	"trim":  func(s string, _ transformCtx) (string, error) { return strings.TrimSpace(s), nil },
 	"lower": func(s string, _ transformCtx) (string, error) { return strings.ToLower(s), nil },
@@ -96,6 +99,21 @@ var transformRegistry = map[string]transformFn{
 			return cc, nil
 		}
 		return "", fmt.Errorf("african_country: no African place in %q", s)
+	},
+	// title_place keeps the place of a careers-site page title written
+	// "<job> in <Place> | <site>" (iCIMS: "Consultant in Kigali | Careers
+	// at Rwanda" → "Kigali"), so a later country transform reads the place
+	// and not the job title ("Manager, HR" is not Croatia). A value with
+	// no "|" (a code or name from structured data) passes through; a title
+	// that names no place is an error, so the field falls back.
+	"title_place": func(s string, _ transformCtx) (string, error) {
+		if m := titlePlaceRe.FindStringSubmatch(s); m != nil {
+			return strings.TrimSpace(m[1]), nil
+		}
+		if !strings.Contains(s, "|") {
+			return strings.TrimSpace(s), nil
+		}
+		return "", fmt.Errorf("title_place: no \" in <place> |\" in %q", s)
 	},
 	// infer_country maps a free-text location ("Lagos, Nigeria", "Remote,
 	// Kenya") onto an ISO 3166-1 alpha-2 code; an unknown place is an

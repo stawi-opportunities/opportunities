@@ -76,8 +76,23 @@ func IsAfrican(country string) bool { return market.IsAfrica(country) }
 // longer: three-letter codes such as "ken" or "mar" read as words in a URL
 // slug) and the African towns of the inference rules, folded, keyed by
 // their word count up to africanPlaceMaxWords.
+// africanContextPlaces are African towns whose names other places share
+// (Alexandria, Virginia; Monrovia, California; Tripoli, Lebanon). The
+// global inference rules leave them out, so a US or Lebanese listing on a
+// worldwide board is never read as African; they count only here, where
+// the text is already an African board's or slug's (link filters, duty
+// stations).
+var africanContextPlaces = map[string]string{
+	"alexandria": "EG",
+	"monrovia":   "LR",
+	"tripoli":    "LY",
+}
+
 var africanPlaces, africanPlaceMaxWords = func() (map[string]string, int) {
 	set := map[string]string{}
+	for name, code := range africanContextPlaces {
+		set[name] = code
+	}
 	for name, code := range countryByName {
 		if len(name) >= 4 && IsAfrican(code) {
 			set[name] = code

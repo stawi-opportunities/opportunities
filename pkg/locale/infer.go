@@ -201,7 +201,7 @@ var inferRules = []inferRule{
 	mustRule("BI", `burundi`, `bujumbura`, `gitega`, `ngozi`),
 	mustRule("CD", `democratic republic of the congo`, `congo, democratic republic of the`, `dr congo`, `drc`,
 		`kinshasa`, `lubumbashi`, `goma`, `bukavu`, `bunia`, `kongo central`),
-	mustRule("EG", `egypt`, `cairo`, `giza`, `alexandria`, `sharm el sheikh`, `sharm el-sheikh`, `hurghada`, `soma bay`,
+	mustRule("EG", `egypt`, `cairo`, `giza`, `sharm el sheikh`, `sharm el-sheikh`, `hurghada`, `soma bay`,
 		`luxor`, `aswan`, `el gouna`, `marsa alam`, `ras el hekma`, `sahl hasheesh`),
 	mustRule("MA", `morocco`, `casablanca`, `rabat`, `marrakech`, `marrakesh`, `tangier`),
 	mustRule("TN", `tunisia`, `tunis`, `sousse`),
@@ -215,11 +215,11 @@ var inferRules = []inferRule{
 	mustRule("BF", `burkina faso`, `ouagadougou`),
 	mustRule("GN", `conakry`),
 	mustRule("SL", `sierra leone`, `freetown`),
-	mustRule("LR", `liberia`, `monrovia`),
+	mustRule("LR", `liberia`),
 	mustRule("TG", `lomé`, `lome`),
 	mustRule("BJ", `cotonou`),
 	mustRule("AO", `angola`, `luanda`),
-	mustRule("LY", `libya`, `tripoli`, `benghazi`),
+	mustRule("LY", `libya`, `benghazi`),
 	mustRule("ER", `eritrea`, `asmara`),
 
 	// Middle East

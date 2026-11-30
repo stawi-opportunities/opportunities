@@ -104,3 +104,23 @@ func TestICIMSPlaceholderLocationFallsBackToTheTitle(t *testing.T) {
 	require.Len(t, items, 1)
 	assert.Equal(t, "RW", items[0].AnchorLocation.Country)
 }
+
+// The title fallback reads only the " in <Place> |" segment: a placeholder
+// location under a title such as "Manager, HR" (HR is also Croatia's
+// code) names no country, so the Africa filter drops the posting rather
+// than reading the job title as a place.
+func TestICIMSTitleFallbackReadsOnlyThePlace(t *testing.T) {
+	raw, err := os.ReadFile("testdata/icims-jhpiego-rw.html")
+	require.NoError(t, err)
+	title := "Consultancy to Develop a Malaria Epidemic Preparedness and Response Guidelines in Kigali | Careers at Rwanda"
+	require.Contains(t, string(raw), title)
+	page := strings.NewReplacer(`"addressCountry":"RW"`, `"addressCountry":"UNAVAILABLE"`,
+		`"addressLocality":"Kigali"`, `"addressLocality":"UNAVAILABLE"`,
+		title, "Programme Manager, HR | Careers at Jhpiego").Replace(string(raw))
+	file := filepath.Join(t.TempDir(), "hr.html")
+	require.NoError(t, os.WriteFile(file, []byte(page), 0o600))
+	srv := serveSite(t, map[string]string{"/jobs/9000/programme-manager-hr/job": file})
+	items, trunc := runSitemapRecipe(t, "icims-sitemap-africa", srv)
+	assert.Empty(t, trunc)
+	assert.Empty(t, items, "no country can be told, so the Africa filter drops it")
+}

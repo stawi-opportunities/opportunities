@@ -61,6 +61,7 @@
       "json_path": "$.jobLocation[0].address.addressCountry",
       "meta": "og:title",
       "transform": [
+        "title_place",
         "country_code"
       ]
     },

@@ -104,7 +104,12 @@ The crawler takes no shortcuts round a site's signals:
   bare city or a remote arrangement is read in full. A location field's
   trailing two-letter code that is also a US state or Canadian province
   code is read as the state, not a country (`locale.LocationCountry`:
-  "Boston, MA" is the US, "Rabat, MA" Morocco). Launch priority is East Africa (Kenya, Uganda, Tanzania, Rwanda,
+  "Boston, MA" is the US, "Rabat, MA" Morocco); with no known town and a
+  code that is both ("Zinder, NE", "Libreville, GA") no country is read.
+  Town names that other countries share (Alexandria, Monrovia, Tripoli)
+  are not in the global place rules, so a worldwide board's "Alexandria,
+  VA" or bare "Tripoli" is never African; they count only in African
+  context (URL link filters, ILO duty stations). Launch priority is East Africa (Kenya, Uganda, Tanzania, Rwanda,
   Ethiopia), then the rest of Africa: EA-heavy seeds are `hot` and the
   Greenhouse tenants are ordered East Africa first. A multi-tenant pass
   whose tenant list changes between slices is truncated
@@ -292,7 +297,8 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 - **iCIMS** (`icims-sitemap-africa`): the site sitemap and JSON-LD; the
   one-year `validThrough` iCIMS prints on every posting is a placeholder
   and is not read as a deadline; a location of "UNAVAILABLE" falls back to
-  the page title ("… in Kigali | Careers at Rwanda"). A source whose
+  the place in the page title ("… in Kigali | Careers at Rwanda", via
+  `title_place`; the job title itself is never read as a place). A source whose
   transform cannot read one source's value (a placeholder) tries the
   field's next source.
 - **WordPress job boards** (Jobweb Ghana, Job Search Malawi): the Yoast

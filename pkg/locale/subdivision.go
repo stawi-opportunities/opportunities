@@ -118,8 +118,10 @@ func ValidCountryCodes() []string {
 // KEN"), a country name ("Secunda, South Africa") or only a known place.
 // A bare two-letter part after a city that is also a US state or Canadian
 // province code ("Boston, MA", "Nashville, TN", "Dover, DE") is never read
-// as a country: the place rules decide those (Massachusetts, not Morocco),
-// and with no known town it is the state's country.
+// as a country: the place rules decide those (Massachusetts, not Morocco).
+// With no known town such a code tells nothing ("Omaha, NE" and "Zinder,
+// NE" read the same), so the field names no country; a code that is only
+// a state ("Plano, TX") is the state's country.
 // Empty when no country can be told.
 func LocationCountry(text string) string {
 	s := strings.TrimSpace(text)
@@ -130,14 +132,19 @@ func LocationCountry(text string) string {
 		return code
 	}
 	parts := strings.Split(s, ",")
-	subdivision := ""
+	subdivision, ambiguous := "", false
 	for i := len(parts) - 1; i >= 1; i-- {
 		p := foldCountry(parts[i])
 		switch {
-		case len(p) == 2 && usStateCodes[p]:
-			subdivision = "US" // a state, not a country
-		case len(p) == 2 && caProvinceCodes[p]:
-			subdivision = "CA"
+		case len(p) == 2 && (usStateCodes[p] || caProvinceCodes[p]):
+			if CountryCode(p) != "" {
+				ambiguous = true // "GA": Georgia or Gabon
+				continue
+			}
+			subdivision = "US"
+			if caProvinceCodes[p] {
+				subdivision = "CA"
+			}
 		case len(p) == 2 || len(p) == 3:
 			if code := CountryCode(p); code != "" {
 				return code
@@ -147,7 +154,12 @@ func LocationCountry(text string) string {
 	if code := InferCountry(s); code != "" {
 		return code
 	}
-	// "Omaha, NE": the city is unknown, and the code reads as the state
-	// unless a known town says otherwise ("Niamey, NE" is Niger).
+	// An unknown city with a code that is both a state or province and a
+	// country ("Omaha, NE", "Zinder, NE", "Libreville, GA") names no
+	// country we can tell; one that is only a state ("Plano, TX") is that
+	// state's country.
+	if ambiguous {
+		return ""
+	}
 	return subdivision
 }
