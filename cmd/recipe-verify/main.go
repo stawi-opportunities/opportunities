@@ -112,31 +112,9 @@ func main() {
 	}
 	src.ID = "recipe-verify"
 
-	// Match production's fetch path: direct browser-emulated fetch first, with
-	// a scrape.do unblocker fallback for WAF/anti-bot sites when SCRAPEDO_TOKEN
-	// is set. Without the token, falls back to a plain browser-emulated client
-	// (fine for sites that don't block).
-	var client *httpx.Client
+	// Production's fetch path: the public-only client, no unblocker.
 	httpDoer := outbound.NewClient(30 * time.Second)
-	ucfg := httpx.UnblockerConfig{
-		ScrapeDoToken:  os.Getenv("SCRAPEDO_TOKEN"),
-		ScrapeDoRender: os.Getenv("SCRAPEDO_RENDER") == "true",
-		ScrapeDoSuper:  os.Getenv("SCRAPEDO_SUPER") == "true",
-		ProxyURL:       os.Getenv("UNBLOCKER_PROXY_URL"), // e.g. brightdata-api://<token>@<zone>
-		Timeout:        60 * time.Second,
-	}
-	if ucfg.ScrapeDoToken != "" || ucfg.ProxyURL != "" {
-		unblocker, desc, _, uerr := httpx.NewUnblocker(ucfg, httpDoer)
-		if uerr != nil || unblocker == nil {
-			fmt.Fprintf(os.Stderr, "warn: unblocker disabled: %v\n", uerr)
-			client = httpx.NewClient(20*time.Second, *userAgent)
-		} else {
-			fmt.Fprintf(os.Stderr, "note: unblocker fallback enabled (%s)\n", desc)
-			client = httpx.NewClientFromDoer(httpx.NewFallbackDoer(httpDoer, unblocker), *userAgent)
-		}
-	} else {
-		client = httpx.NewClient(20*time.Second, *userAgent)
-	}
+	client := httpx.NewClientFromDoer(httpx.NewPublicClient(30*time.Second), *userAgent)
 	fetcher := recipe.NewHTTPFetcher(client)
 	robots := sourceverify.NewRobotsHTTPChecker(httpDoer, 10*time.Second)
 

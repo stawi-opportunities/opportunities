@@ -114,27 +114,8 @@ type CrawlerConfig struct {
 	// per tick (each emit is backpressure-gated).
 	CrawlRunWatchdogBatch int `env:"CRAWL_RUN_WATCHDOG_BATCH" envDefault:"50"`
 
-	// Unblocker fallback: when a direct fetch is blocked (403/429/451/503 or a
-	// transport error), the request is retried through this proxy — a Bright
-	// Data Web Unlocker / Oxylabs / similar endpoint, e.g.
-	// http://brd-customer-<id>-zone-<zone>:<pass>@brd.superproxy.io:33335
-	// Empty disables the fallback (direct-only, current behaviour). Pin the
-	// provider's CA via UnblockerCACert to verify the proxy's re-signed TLS;
-	// without it, verification on the proxy transport is skipped.
-	UnblockerProxyURL   string `env:"UNBLOCKER_PROXY_URL"`
-	UnblockerCACert     string `env:"UNBLOCKER_CA_CERT"`
-	UnblockerTimeoutSec int    `env:"UNBLOCKER_TIMEOUT_SEC" envDefault:"60"`
-
-	// scrape.do unblocker (API mode). Takes precedence over the generic
-	// proxy above. Render runs a headless browser (JS/Cloudflare
-	// challenges); Super uses the residential pool (harder IP blocks);
-	// both cost more credits, so default off — plain mode already
-	// unblocks Cloudflare boards like libyanjobs. GeoCode pins egress
-	// country (e.g. "us"). Empty token disables.
-	ScrapeDoToken   string `env:"SCRAPEDO_TOKEN"`
-	ScrapeDoRender  bool   `env:"SCRAPEDO_RENDER" envDefault:"false"`
-	ScrapeDoSuper   bool   `env:"SCRAPEDO_SUPER" envDefault:"false"`
-	ScrapeDoGeoCode string `env:"SCRAPEDO_GEOCODE"`
+	// There is no unblocker or proxy fallback: a site that blocks or
+	// challenges the crawler is not crawled (no challenge bypasses).
 
 	// Inference back-end (OpenAI-compatible). Used for recipe generation
 	// and for peeling how_to_apply from opportunity descriptions after

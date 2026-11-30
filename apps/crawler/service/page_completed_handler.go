@@ -129,6 +129,17 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 	}
 
 	switch {
+	case p.ErrorCode == CodeAuthorizationPending || p.ErrorCode == CodeRobotsDisallowed:
+		// Waiting on the provider or closed by robots.txt: not a fault of
+		// the source or its recipe. Health, failure count and needs_tuning
+		// stay as they are; the source is looked at again in
+		// SourceWaitRecheck rather than on its normal interval.
+		telemetry.RecordSourceHealthEvent(p.ErrorCode)
+		log.WithField("state", p.ErrorCode).Debug("page-completed: source waiting; recheck scheduled")
+		if err := h.repo.UpdateNextCrawl(ctx, src.ID, now.Add(SourceWaitRecheck), now, src.HealthScore); err != nil {
+			log.WithError(err).Warn("page-completed: UpdateNextCrawl failed (waiting source)")
+		}
+
 	case p.ErrorCode != "":
 		// Connection/iterator failure — circuit-breaker style decay.
 		telemetry.RecordSourceHealthEvent("failure")

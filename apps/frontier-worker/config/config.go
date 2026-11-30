@@ -26,16 +26,6 @@ type Config struct {
 	// HTTPTimeoutSec bounds the per-URL fetch. Default 20s.
 	HTTPTimeoutSec int `env:"HTTP_TIMEOUT_SEC" envDefault:"20"`
 
-	// Unblocker fallback — same contract as the crawler.
-	UnblockerProxyURL   string `env:"UNBLOCKER_PROXY_URL"`
-	UnblockerCACert     string `env:"UNBLOCKER_CA_CERT"`
-	UnblockerTimeoutSec int    `env:"UNBLOCKER_TIMEOUT_SEC" envDefault:"60"`
-
-	ScrapeDoToken   string `env:"SCRAPEDO_TOKEN"`
-	ScrapeDoRender  bool   `env:"SCRAPEDO_RENDER" envDefault:"false"`
-	ScrapeDoSuper   bool   `env:"SCRAPEDO_SUPER" envDefault:"false"`
-	ScrapeDoGeoCode string `env:"SCRAPEDO_GEOCODE"`
-
 	DequeueBatch       int           `env:"DEQUEUE_BATCH" envDefault:"5"`
 	MaxAttempts        int           `env:"MAX_ATTEMPTS" envDefault:"5"`
 	IdleTickSeconds    int           `env:"IDLE_TICK_SECONDS" envDefault:"5"`

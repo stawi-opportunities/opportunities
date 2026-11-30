@@ -2,12 +2,15 @@ package recipe
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 type httptestFetcher struct{ client *http.Client }
@@ -71,4 +74,39 @@ func TestExecutor_APIPage(t *testing.T) {
 	assert.Equal(t, "ACME", items[0].IssuingEntity)
 	assert.Equal(t, "KE", items[0].AnchorLocation.Country)
 	assert.Equal(t, "Py Eng", items[1].Title)
+}
+
+// An api page refused with 401/403 is "authorisation pending" (e.g. an
+// appname the provider has not approved yet), told apart from other errors.
+func TestAPIPageForbiddenIsAuthorizationPending(t *testing.T) {
+	for _, status := range []int{401, 403} {
+		rec := &Recipe{Acquisition: "api", Kind: KindRule{Mode: "fixed", Fixed: "job"},
+			List:   ListRule{Mode: "api", Endpoint: "https://api.example.org/v2/jobs", ItemsPath: "$.data", Pagination: Pagination{Mode: "none"}},
+			Detail: DetailRule{RecordSource: "record"}}
+		f := statusFetcher{status: status, body: `{"status":403,"error":{"message":"You are not using an approved appname."}}`}
+		ex := NewExecutor(rec, f)
+		_, _, got, _, _, err := ex.Page(context.Background(), domain.Source{BaseURL: "https://api.example.org"}, PageState{})
+		if !errors.Is(err, ErrAuthorizationPending) {
+			t.Fatalf("status %d: err = %v, want ErrAuthorizationPending", status, err)
+		}
+		if got != status {
+			t.Fatalf("status = %d", got)
+		}
+	}
+	f := statusFetcher{status: 500, body: "oops"}
+	rec := &Recipe{Acquisition: "api", Kind: KindRule{Mode: "fixed", Fixed: "job"},
+		List: ListRule{Mode: "api", Endpoint: "https://api.example.org/v2/jobs", Pagination: Pagination{Mode: "none"}}}
+	_, _, _, _, _, err := NewExecutor(rec, f).Page(context.Background(), domain.Source{BaseURL: "https://api.example.org"}, PageState{})
+	if err == nil || errors.Is(err, ErrAuthorizationPending) {
+		t.Fatalf("500: err = %v, want a plain failure", err)
+	}
+}
+
+type statusFetcher struct {
+	status int
+	body   string
+}
+
+func (f statusFetcher) Get(context.Context, string) ([]byte, int, error) {
+	return []byte(f.body), f.status, nil
 }

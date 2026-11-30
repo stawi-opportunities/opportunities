@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -54,6 +55,11 @@ const (
 // own retries: the slice ends with an error and the run is retried later from
 // this page, instead of the crawl ending as if the board were done.
 var ErrRateLimited = errors.New("recipe: rate limited")
+
+// ErrAuthorizationPending is an api page refused with 401 or 403: the key
+// or appname the recipe sends is not (yet) authorised. It is a state of
+// the source, not a fault of the recipe; the crawler rechecks later.
+var ErrAuthorizationPending = errors.New("recipe: api authorisation pending")
 
 // effectiveMaxPages applies the default and the safety ceiling to a
 // recipe's max_pages.
@@ -161,6 +167,9 @@ func (e *Executor) apiPage(ctx context.Context, src domain.Source, pageURL, tena
 	raw, status, err = e.fetch(ctx, pageURL)
 	if err != nil {
 		return nil, raw, status, nil, err
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return nil, raw, status, nil, fmt.Errorf("%w: api page %s returned status %d", ErrAuthorizationPending, pageURL, status)
 	}
 	if status < 200 || status >= 300 {
 		return nil, raw, status, nil, fmt.Errorf("api page %s returned status %d", pageURL, status)

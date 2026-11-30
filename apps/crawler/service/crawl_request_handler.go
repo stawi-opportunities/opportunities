@@ -27,6 +27,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -687,7 +688,18 @@ pages:
 
 	if e := iter.Err(); e != nil {
 		iterErr = e
-		log.WithError(e).Warn("crawl.request: iterator failed")
+	}
+	// A source that is waiting on its provider (an API key or appname not
+	// yet authorised) or that robots.txt closes to the crawler is not
+	// failing: the run ends cleanly, health is untouched and the source is
+	// rechecked later (page-completed handler).
+	waitCode := waitingCode(iterErr)
+	switch {
+	case waitCode != "":
+		log.WithField("state", waitCode).WithField("recheck_after", SourceWaitRecheck.String()).
+			Info("crawl.request: source waiting; rechecking later")
+	case iterErr != nil:
+		log.WithError(iterErr).Warn("crawl.request: iterator failed")
 	}
 
 	// Finalize the run. Three outcomes:
@@ -704,6 +716,12 @@ pages:
 		switch {
 		case leaseLost:
 			log.WithField("run_id", run.ID).Warn("crawl.request: run lease lost to another worker; abandoning this slice")
+		case waitCode != "":
+			// Nothing to resume and nothing to retry soon: complete the run
+			// so the watchdog does not re-drive it every lease cycle.
+			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
+				log.WithError(e).Warn("crawl.request: run Complete (waiting source) failed")
+			}
 		case iterErr != nil:
 			stuckMax := h.deps.RunStuckMaxAttempts
 			// run.Attempt was read at claim time; a persisted page has
@@ -756,15 +774,22 @@ pages:
 		JobsRejected: jobsRejected,
 		Cursor:       lastCursor,
 	}
-	if iterErr != nil {
+	switch {
+	case waitCode != "":
+		completed.ErrorCode = waitCode
+		completed.ErrorMessage = iterErr.Error()
+	case iterErr != nil:
 		completed.ErrorCode = "iterator_failed"
 		completed.ErrorMessage = iterErr.Error()
 	}
 	h.emitCompleted(ctx, completed)
 
-	if iterErr != nil {
+	switch {
+	case waitCode != "":
+		telemetry.RecordCrawlCompletion(waitCode)
+	case iterErr != nil:
 		telemetry.RecordCrawlCompletion("failure")
-	} else {
+	default:
 		telemetry.RecordCrawlCompletion("success")
 	}
 
@@ -775,6 +800,9 @@ pages:
 		if iterErr != nil {
 			finalStatus = domain.CrawlFailed
 			errorCode = "iterator_failed"
+			if waitCode != "" {
+				errorCode = waitCode
+			}
 			errorMessage = iterErr.Error()
 		}
 		if finErr := h.deps.CrawlRepo.Finish(
@@ -967,4 +995,29 @@ func honestFetch(t domain.SourceType, rec *recipe.Recipe, usedRecipe bool) bool 
 		return true
 	}
 	return false
+}
+
+// Error codes of a source that waits rather than fails.
+const (
+	// CodeAuthorizationPending: the provider refused the source's API key
+	// or appname (401/403), e.g. a ReliefWeb appname not approved yet.
+	CodeAuthorizationPending = "authorization_pending"
+	// CodeRobotsDisallowed: robots.txt closes the source to the crawler.
+	CodeRobotsDisallowed = "robots_disallowed"
+)
+
+// SourceWaitRecheck is how soon a waiting source is crawled again.
+const SourceWaitRecheck = 6 * time.Hour
+
+// waitingCode classifies a crawl error as a waiting state ("" otherwise).
+func waitingCode(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, recipe.ErrAuthorizationPending):
+		return CodeAuthorizationPending
+	case errors.Is(err, robots.ErrDisallowed):
+		return CodeRobotsDisallowed
+	}
+	return ""
 }

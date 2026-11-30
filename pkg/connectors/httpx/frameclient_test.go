@@ -79,26 +79,3 @@ func TestClientGet_RetriesOnlyThroughItsOwnPolicy(t *testing.T) {
 	require.Equal(t, "ok", string(body))
 	require.EqualValues(t, 3, hits.Load(), "two 502s then success: three requests, not 3x3")
 }
-
-func TestProxyDoer_GoesThroughTheProxyWithoutTraceHeaders(t *testing.T) {
-	ctx := tracedContext(t)
-	var gotURI, gotTrace atomic.Value
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotURI.Store(r.RequestURI)
-		gotTrace.Store(r.Header.Get("traceparent"))
-		_, _ = w.Write([]byte("via proxy"))
-	}))
-	t.Cleanup(proxy.Close)
-
-	d, insecure, err := NewProxyDoer(proxy.URL, "", 5*time.Second)
-	require.NoError(t, err)
-	require.True(t, insecure)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://board.example/jobs?page=2", nil)
-	require.NoError(t, err)
-	resp, err := d.Do(req)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.Equal(t, "http://board.example/jobs?page=2", gotURI.Load(), "request must be proxied with an absolute URI")
-	require.Empty(t, gotTrace.Load())
-}

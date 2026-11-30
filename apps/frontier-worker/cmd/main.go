@@ -103,31 +103,7 @@ func main() {
 	// Public-only: crawl URLs come from scraped/third-party data, so the
 	// client refuses loopback, private and metadata addresses (SSRF).
 	httpDoer := httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec) * time.Second)
-	// Unblocker fallback — identical wiring to apps/crawler: blocked
-	// requests retry through scrape.do / the proxy, direct successes
-	// never pay for it.
-	var doer httpx.HTTPDoer = httpDoer
-	unblocker, desc, insecure, uerr := httpx.NewUnblocker(httpx.UnblockerConfig{
-		ScrapeDoToken:   cfg.ScrapeDoToken,
-		ScrapeDoRender:  cfg.ScrapeDoRender,
-		ScrapeDoSuper:   cfg.ScrapeDoSuper,
-		ScrapeDoGeoCode: cfg.ScrapeDoGeoCode,
-		ProxyURL:        cfg.UnblockerProxyURL,
-		ProxyCACert:     cfg.UnblockerCACert,
-		Timeout:         time.Duration(cfg.UnblockerTimeoutSec) * time.Second,
-	}, httpDoer)
-	switch {
-	case uerr != nil:
-		log.WithError(uerr).Warn("unblocker fallback disabled: invalid configuration")
-	case unblocker != nil:
-		doer = httpx.NewFallbackDoer(httpDoer, unblocker)
-		if insecure {
-			log.WithField("via", desc).Warn("unblocker fallback enabled WITHOUT a pinned CA — proxy TLS is not verified")
-		} else {
-			log.WithField("via", desc).Info("unblocker fallback enabled for blocked requests")
-		}
-	}
-	httpClient := httpx.NewClientFromDoer(doer, cfg.UserAgent)
+	httpClient := httpx.NewClientFromDoer(httpDoer, cfg.UserAgent)
 	if cfg.RespectRobots {
 		// Every fetch checks the host's robots.txt (cached per host) for
 		// the crawler's User-Agent; a disallowed URL is never requested.

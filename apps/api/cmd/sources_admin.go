@@ -159,8 +159,10 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	// it refuses loopback, private, link-local (cloud metadata) and CGNAT
 	// addresses, which also covers redirects and DNS rebinding.
 	verifyClient := newSourceVerifyClient(cfg.HTTPTimeoutSec)
-	connClient := httpx.NewClientFromDoer(verifyClient, cfg.UserAgent)
-	connReg := buildAdminConnectorRegistry(connClient)
+	// Admin dry runs fetch real boards: obey robots.txt and pace each host
+	// as the crawler does.
+	connClient := httpx.NewClientFromDoer(verifyClient, cfg.UserAgent).RespectRobots()
+	connReg := buildAdminConnectorRegistry(connClient, httpx.NewHostLimiter(adminHostInterval))
 	verifier := sourceverify.NewVerifier(sourceverify.Config{
 		HTTP:       verifyClient,
 		Connectors: connReg,
@@ -255,13 +257,17 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	log.Info("source admin: endpoints registered under /admin/sources, /admin/trace, /admin/opportunities, /admin/definitions")
 }
 
+// adminHostInterval spaces admin dry-run requests to one host, matching
+// the crawler's default CRAWL_HOST_INTERVAL.
+const adminHostInterval = time.Second
+
 // buildAdminConnectorRegistry returns crawl engines for verification and
 // dry-run tests. Boards that need custom extract use recipes (recipe/test).
-func buildAdminConnectorRegistry(client *httpx.Client) *connectors.Registry {
+func buildAdminConnectorRegistry(client *httpx.Client, limiter *httpx.HostLimiter) *connectors.Registry {
 	reg := connectors.NewRegistry()
-	reg.Register(workday.New(client))
-	reg.Register(smartrecruiters.New(client))
-	reg.Register(sitemapcrawler.New(client))
+	reg.Register(workday.New(client, workday.WithHostLimiter(limiter)))
+	reg.Register(smartrecruiters.New(client, smartrecruiters.WithHostLimiter(limiter)))
+	reg.Register(sitemapcrawler.New(client, sitemapcrawler.WithHostLimiter(limiter)))
 	reg.Register(structured.NewHTMLJSONLD(client, domain.SourceSchemaOrg))
 	reg.Register(structured.NewHTMLJSONLD(client, domain.SourceGenericHTML))
 	return reg
