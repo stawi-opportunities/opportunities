@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "acquisition": "structured_data",
+  "kind": {
+    "mode": "source_default"
+  },
+  "list": {
+    "mode": "selector",
+    "endpoint": "/",
+    "link_pattern": "/jobs/",
+    "detail_pattern": "^https?://[^/]+/jobs/[^/?#]+/?$",
+    "window": true,
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 60000
+    }
+  },
+  "detail": {
+    "record_source": "json_ld",
+    "title": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.title",
+      "selector": "h1.title",
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.description",
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.hiringOrganization.name",
+      "transform": [
+        "trim"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "const"
+      ],
+      "const": "KE"
+    },
+    "location_text": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.jobLocation.address.addressLocality"
+    },
+    "posted_at": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.datePosted",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.validThrough",
+      "transform": [
+        "parse_date"
+      ]
+    }
+  }
+}

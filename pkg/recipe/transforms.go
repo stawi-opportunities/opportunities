@@ -35,11 +35,20 @@ var dateLayouts = []string{
 	"02/01/2006", "01/02/2006", "January 2, 2006", "Jan 2, 2006", "2 January 2006",
 }
 
+var labelPrefix = regexp.MustCompile(`^\s*\pL[\pL /&-]{0,40}:\s*`)
+
 var transformRegistry = map[string]transformFn{
 	"trim":  func(s string, _ transformCtx) (string, error) { return strings.TrimSpace(s), nil },
 	"lower": func(s string, _ transformCtx) (string, error) { return strings.ToLower(s), nil },
 	"collapse_ws": func(s string, _ transformCtx) (string, error) {
 		return strings.TrimSpace(wsRe.ReplaceAllString(s, " ")), nil
+	},
+	// after_label drops a leading "Label:" ("Employer: KCB Bank" → "KCB
+	// Bank"), for boards that print their fields as labelled lines. The
+	// label is words only, so a value that merely contains a colon (an
+	// ISO timestamp, "10:00") passes through.
+	"after_label": func(s string, _ transformCtx) (string, error) {
+		return strings.TrimSpace(labelPrefix.ReplaceAllString(s, "")), nil
 	},
 	"html_to_text": func(s string, _ transformCtx) (string, error) {
 		doc, err := goquery.NewDocumentFromReader(strings.NewReader(s))
@@ -73,6 +82,26 @@ var transformRegistry = map[string]transformFn{
 	// infer_country maps a free-text location ("Lagos, Nigeria", "Remote,
 	// Kenya") onto an ISO 3166-1 alpha-2 code; an unknown place is an
 	// error, so the field falls back to the source's country.
+	// country_code reads an ISO 3166-1 alpha-2 code from a location field
+	// that ends in a country code or name ("ZA", "National, ZA",
+	// "SOKOTO (SKT), NG, 34269", "Kenya"), trying the whole value and then
+	// each comma-separated part from the end, then the place inference
+	// rules. An unknown place is an error, so the field falls back.
+	"country_code": func(s string, _ transformCtx) (string, error) {
+		if cc := locale.CountryCode(s); cc != "" {
+			return cc, nil
+		}
+		parts := strings.Split(s, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			if cc := locale.CountryCode(parts[i]); cc != "" {
+				return cc, nil
+			}
+		}
+		if cc := locale.InferCountry(s); cc != "" {
+			return cc, nil
+		}
+		return "", fmt.Errorf("country_code: no country in %q", s)
+	},
 	"infer_country": func(s string, _ transformCtx) (string, error) {
 		if cc := locale.InferCountry(s); cc != "" {
 			return cc, nil

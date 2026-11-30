@@ -93,6 +93,11 @@ func TestStockRecipesWindowFeeds(t *testing.T) {
 		"jobicy":             "https://jobicy.com",
 		"reliefweb-api-jobs": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN",
 		"himalayas":          "https://himalayas.app",
+		// The newest pages of a board's own listing (an archive of 26k
+		// expired posts behind them), and Jobweb's homepage (its
+		// Crawl-delay of 60s rules out walking its sitemap).
+		"corporatestaffing-co-ke": "https://www.corporatestaffing.co.ke",
+		"jobwebkenya":             "https://jobwebkenya.com",
 	}
 	for _, name := range Names() {
 		rec := Get(name)
