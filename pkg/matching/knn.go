@@ -209,7 +209,7 @@ type OppHit struct {
 // Facts returns the listing fields fit rules read.
 func (h OppHit) Facts() JobFacts {
 	return JobFacts{Title: h.Title, Country: h.Country, LocationText: h.LocationText,
-		Remote: h.Remote, RemoteType: h.RemoteType, Language: h.Language, Description: h.Text}
+		Remote: h.Remote, RemoteType: h.RemoteType, Language: h.Language, Description: h.Text, Employer: h.IssuingEntity}
 }
 
 // reverseKNNSQL is semantic-first: ORDER BY embedding distance uses the
@@ -297,7 +297,8 @@ SELECT COALESCE(title,''), COALESCE(country,''), remote,
        COALESCE(attributes->>'remote_type',''),
        concat_ws(', ', NULLIF(attributes->>'location_text',''), NULLIF(city,''), NULLIF(region,'')),
        COALESCE(attributes->>'language',''),
-       left(COALESCE(attributes->>'description',''), 1500)
+       left(COALESCE(attributes->>'description',''), 1500),
+       COALESCE(issuing_entity,'')
 FROM opportunities
 WHERE canonical_id = $1
 `
@@ -307,7 +308,7 @@ WHERE canonical_id = $1
 func (k *KNN) OpportunityFacts(ctx context.Context, opportunityID string) (JobFacts, bool, error) {
 	var f JobFacts
 	err := k.db.QueryRowContext(ctx, opportunityFactsSQL, opportunityID).
-		Scan(&f.Title, &f.Country, &f.Remote, &f.RemoteType, &f.LocationText, &f.Language, &f.Description)
+		Scan(&f.Title, &f.Country, &f.Remote, &f.RemoteType, &f.LocationText, &f.Language, &f.Description, &f.Employer)
 	if errors.Is(err, sql.ErrNoRows) {
 		return JobFacts{}, false, nil
 	}

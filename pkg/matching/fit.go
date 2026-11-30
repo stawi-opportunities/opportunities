@@ -79,6 +79,9 @@ type JobFacts struct {
 	// Description (plain or HTML, may be truncated) is read for remote
 	// listings' residency limits ("must be based in the UK").
 	Description string
+	// Employer is the issuing entity ("Nairobi Transit Hotel"); with the
+	// description it confirms a title's field when the title is ambiguous.
+	Employer string
 }
 
 // Location outcomes.
@@ -575,6 +578,12 @@ func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
 		if in.SeekerTitle != "" && !sameOccupationField(in.SeekerTitle, in.Job.Title) {
 			return FitResult{Blocked: true, Reason: "occupation", Location: r.Location, Gap: r.Gap}
 		}
+		// "Guest Relations" or "Front Office" at a property consultancy, a
+		// bank or a dairy is not hotel work: a hospitality seeker's match on
+		// those words alone needs the listing to be about accommodation.
+		if in.SeekerTitle != "" && hospitalityUnconfirmed(in.SeekerTitle, in.Job) {
+			return FitResult{Blocked: true, Reason: "occupation", Location: r.Location, Gap: r.Gap}
+		}
 	}
 	sem := ramp(in.Semantic, cal.SemanticLo, cal.SemanticHi)
 	fit := sem
@@ -854,6 +863,39 @@ func computeDomains(title string) domainSet {
 		out |= domHealth
 	}
 	return out
+}
+
+var (
+	domHospitality = domainBit("hospitality")
+	// reHospitalityAmbiguous are hospitality title words other trades use
+	// too: guest relations (events, property), front office (banking),
+	// reservations (airlines, clinics), concierge (property).
+	reHospitalityAmbiguous = regexp.MustCompile(`(?i)\b(guests?|front office|reservations?|concierge)\b`)
+	// reHospitalityContext: the listing is about accommodation or food
+	// service. Not "guests" or "hospitality" alone: client-facing roles
+	// elsewhere use both ("hospitality arrangements for guests").
+	reHospitalityContext = regexp.MustCompile(`(?i)\b(hotels?|motels?|lodges?|resorts?|guest ?houses?|inns?|hostels?|camps?|safari|villas?|rooms|room (?:service|division|attendants?|bookings?|reservations?|rates?)|check-?ins?|check-?outs?|housekeeping|accommodation|food (?:and|&) beverage|f ?& ?b|restaurants?|occupancy|night audit|guests['’]? stay|in-house guests)\b`)
+)
+
+// hospitalityUnconfirmed reports whether the listing shares only the
+// hospitality field with the seeker, its title is hospitality only through
+// ambiguous words, and neither its description nor its employer is about
+// accommodation or food service. An empty description confirms nothing
+// either way (the listing keeps the benefit of the doubt).
+func hospitalityUnconfirmed(seekerTitle string, j JobFacts) bool {
+	shared := domainsOf(seekerTitle) & domainsOf(j.Title)
+	if shared != domHospitality {
+		return false
+	}
+	t := reHospitalityAmbiguous.ReplaceAllString(j.Title, " ")
+	if domainsOf(t)&domHospitality != 0 {
+		return false // the title names hotel work itself ("Hotel Receptionist")
+	}
+	desc := reTagStrip.ReplaceAllString(j.Description, " ")
+	if strings.TrimSpace(desc) == "" {
+		return false
+	}
+	return !reHospitalityContext.MatchString(desc) && !reHospitalityContext.MatchString(j.Employer)
 }
 
 var (

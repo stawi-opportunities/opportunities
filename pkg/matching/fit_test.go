@@ -456,6 +456,36 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 			}
 		})
 	}
+	// Ambiguous hospitality titles count as hospitality only when the
+	// listing is about accommodation or food service.
+	sup := ke("Front Office Supervisor", matching.BandMid, 7, false)
+	job := func(title, employer, desc string) matching.FitInput {
+		return matching.FitInput{Job: matching.JobFacts{Title: title, Country: "KE", Employer: employer, Description: desc},
+			Semantic: 0.6, Title: 0.9, HasTitle: true, SeekerTitle: "Front Office Supervisor"}
+	}
+	for _, hc := range []struct {
+		name    string
+		in      matching.FitInput
+		blocked bool
+	}{
+		{"guest relations at a property consultancy", job("Guest Relations Executive", "Accurex Leadership and Management Consultants",
+			"Serve as the first point of contact for visitors to company offices and show houses. Ensure all guests receive a positive experience. Support hospitality arrangements for guests and stakeholders."), true},
+		{"front office at a dairy", job("Front Office Executive", "Jamii Maziwa", "Answer calls, receive visitors and keep the visitor book."), true},
+		{"guest relations at a hotel", job("Guest Relations Executive", "Sarova", "Welcome in-house guests, handle check-in queries and coordinate with housekeeping."), false},
+		{"front office named by a hotel employer", job("Front Office Executive", "Nairobi Transit Hotel", "Join our hospitality team."), false},
+		{"reservations with rooms in the description", job("Reservations Agent", "", "Manage bookings for 120 rooms across two properties."), false},
+		{"no description: benefit of the doubt", job("Guest Relations Executive", "", ""), false},
+		{"title names the hotel", job("Hotel Front Office Executive", "", "Answer calls and receive visitors."), false},
+	} {
+		t.Run(hc.name, func(t *testing.T) {
+			r := matching.Fit(sup, hc.in, cal)
+			require.Equal(t, hc.blocked, r.Blocked, "reason=%s", r.Reason)
+			if hc.blocked {
+				require.Equal(t, "occupation", r.Reason)
+			}
+		})
+	}
+
 	require.Equal(t, matching.BandLead, matching.TitleBand("Senior HR Manager"))
 	require.Equal(t, matching.BandSenior, matching.TitleBand("Legal Counsel"))
 	require.Equal(t, matching.BandEntry, matching.TitleBand("Junior Legal Counsel"))
