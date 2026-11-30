@@ -119,11 +119,14 @@ identifies nothing, so one refused record cannot shield a page or tenant. A
 match counts as observed (its `last_seen_at` moves to the run's start, and
 only when the reconcile applies: a dry-run or parked reconcile writes
 nothing) and is kept. One that matches nothing was never held and does not
-block the board, unless it could be a held listing under another identity:
-no usable identity, identities naming different listings, or only its page
-URL as identity (a connector's fallback external id is the page URL) while
-some listing the reconcile would take down has no page URL recorded yet
-(rows from before the column). Then the reconcile is aborted and nothing is
+block the board only when none of its values matches any held lineage and
+it has an identity of its own beyond its page. Otherwise it could be a held
+listing under another identity: no usable identity, identities naming
+different listings, a value several held listings share (a generic careers
+page as apply link) with no unmatched page URL of its own, or only its page
+URL to go on (a connector's fallback external id is the page URL, or its
+other values are shared) while some listing the reconcile would take down
+has no page URL recorded yet (rows from before the column). Then the reconcile is aborted and nothing is
 hidden. A page that the recipe's explicit `list.detail_pattern` rules out
 (a category or pagination page the link pattern picked up) cannot be a
 listing and is ignored; without a pattern no URL shape is guessed.
@@ -137,7 +140,9 @@ recorder (tests, tools) a pass with such listings is recorded as
 The `(source_id, source_url)` index on `opportunity_sources` is built by the
 product setup Job with `CREATE INDEX CONCURRENTLY` after AutoMigrate (an
 invalid one from a failed build is dropped and rebuilt), and the column is
-added beforehand under a 5s lock timeout.
+added beforehand under a 5s lock timeout. For one release the worker
+checks at start whether the column exists and, if the setup Job has not
+added it yet, ingests without writing it rather than failing.
 
 **Sitemaps.** robots.txt that cannot be read closes the host; otherwise a
 host is closed only when every root sitemap is disallowed or forbidden. A

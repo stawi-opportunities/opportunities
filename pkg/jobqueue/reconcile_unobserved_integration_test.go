@@ -230,3 +230,78 @@ func TestReconcileSource_NotDetailPageIsIgnored(t *testing.T) {
 		Reason: jobqueue.UnobservedUnusable})
 	require.Equal(t, jobqueue.CommandApplied, out)
 }
+
+// The reviewer's case: a refused recipe listing with no external id of its
+// own falls back to its apply URL, a generic careers page several held
+// listings carry. It names none of them, so it is not "never held": with
+// held listings lacking a page URL it refuses the reconcile, and the live
+// legacy listing is not taken down. Once every listing has its page URL,
+// its unmatched page proves it is none of them.
+func TestReconcileSource_SharedApplyURLIsNotNeverHeld(t *testing.T) {
+	const careers = "https://acme.test/careers"
+	setup := func(t *testing.T, withPages bool) (*dualDB, time.Time) {
+		d := newDualDB(t)
+		d.addSource(t, "s1", domain.SourceActive)
+		d.enforce(jobqueue.ReconcilePolicy{Grace: 48 * time.Hour, MaxFraction: 1, MaxRows: 100})
+		long := time.Now().UTC().Add(-72 * time.Hour)
+		for _, id := range []string{"legacy-a", "legacy-b"} {
+			page := ""
+			if withPages {
+				page = "https://board.test/job/" + id
+			}
+			item := d.enqueueForRun(t, "r0", id, "hk-"+id)
+			_, err := d.store.Complete(d.ctx, item, jobqueue.Canonical{
+				CandidateID: "c-" + id, HardKey: "hk-" + id, Kind: "job", SourceID: "s1", ExternalID: id,
+				Title: "Engineer", ApplyURL: careers, SourceURL: page, SeenAt: long, Attributes: map[string]any{},
+			})
+			require.NoError(t, err)
+		}
+		d.previousPass(t, time.Now().UTC().Add(-60*time.Hour))
+		started := time.Now().UTC()
+		time.Sleep(10 * time.Millisecond)
+		d.ingestAt(t, "r1", "live", "c-live", "https://board.test/job/live", time.Now().UTC())
+		return d, started
+	}
+	refused := jobqueue.UnobservedListing{ExternalID: careers, ApplyURL: careers, SourceURL: "https://board.test/job/legacy-a",
+		Reason: jobqueue.UnobservedRejected}
+
+	t.Run("legacy lineage: aborted", func(t *testing.T) {
+		d, started := setup(t, false)
+		require.Equal(t, jobqueue.CommandAborted, d.reconcileWith(t, started, refused))
+		h, _ := d.hidden(t, "c-legacy-a")
+		require.False(t, h, "the live legacy listing is not taken down")
+	})
+	t.Run("no page URL to tell them apart: aborted", func(t *testing.T) {
+		d, started := setup(t, true)
+		noPage := refused
+		noPage.SourceURL = ""
+		require.Equal(t, jobqueue.CommandAborted, d.reconcileWith(t, started, noPage))
+	})
+	t.Run("page URL recorded: its own page decides", func(t *testing.T) {
+		d, started := setup(t, true)
+		require.Equal(t, jobqueue.CommandApplied, d.reconcileWith(t, started, refused))
+		h, _ := d.hidden(t, "c-legacy-a")
+		require.False(t, h, "its page URL names legacy-a, which is kept")
+		h, _ = d.hidden(t, "c-legacy-b")
+		require.True(t, h)
+	})
+}
+
+// A worker that starts before the setup Job has added
+// opportunity_sources.source_url keeps ingesting (the page URL is not
+// written) instead of dead-lettering every item.
+func TestCompleteIngest_ToleratesMissingSourceURLColumn(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	has, err := d.store.DetectLineageColumns(d.ctx)
+	require.NoError(t, err)
+	require.True(t, has)
+
+	require.NoError(t, d.product.Exec(`ALTER TABLE opportunity_sources DROP COLUMN source_url`).Error)
+	has, err = d.store.DetectLineageColumns(d.ctx)
+	require.NoError(t, err)
+	require.False(t, has)
+	d.ingestAt(t, "r1", "x", "c-x", "https://board.test/job/x", time.Now().UTC())
+	require.EqualValues(t, 1, d.count(t, `SELECT count(*) FROM opportunity_sources WHERE source_id = 's1' AND external_id = 'x'`),
+		"the listing is stored")
+}

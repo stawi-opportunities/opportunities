@@ -160,14 +160,20 @@ type heldLineage struct{ CanonicalID, ExternalID string }
 // listing under another identity, which refuses the reconcile
 // (errUnobservedAmbiguous):
 //   - it has no usable identity at all;
-//   - its only identity is its page URL (no external id or apply URL of
-//     its own; a connector's fallback external id is the page URL) and
-//     some lineage the reconcile would take down has no source_url to
-//     compare it with (rows from before the column).
+//   - a value of it is carried by several held listings (a generic careers
+//     page as its apply link) and it has no page URL of its own that
+//     matches nothing;
+//   - its only usable identity is its page URL (no external id or apply
+//     URL of its own, a connector's fallback external id being the page
+//     URL, or its other values shared) and some lineage the reconcile
+//     would take down has no source_url to compare it with (rows from
+//     before the column).
 //
-// Otherwise it was never held, and one persistently unreadable posting does
-// not block the board. A page the source's explicit detail pattern rules
-// out (NotDetail) cannot be a listing and is skipped.
+// Only a listing none of whose values matches any held lineage, with an
+// identity of its own beyond its page, was never held; one persistently
+// unreadable posting of that kind does not block the board. A page the
+// source's explicit detail pattern rules out (NotDetail) cannot be a
+// listing and is skipped.
 func observeUnobserved(tx *gorm.DB, sourceID string, items []UnobservedListing, seenAt, staleBefore time.Time) error {
 	var legacy *bool
 	for _, it := range items {
@@ -178,7 +184,7 @@ func observeUnobserved(tx *gorm.DB, sourceID string, items []UnobservedListing, 
 		if len(keys) == 0 {
 			return fmt.Errorf("%w: a listing with no identity", errUnobservedAmbiguous)
 		}
-		matched, shared, conflict, err := identify(tx, sourceID, keys)
+		matched, hits, conflict, err := identify(tx, sourceID, keys)
 		if err != nil {
 			return err
 		}
@@ -193,12 +199,25 @@ func observeUnobserved(tx *gorm.DB, sourceID string, items []UnobservedListing, 
 			}
 			continue
 		}
-		if shared == len(keys) {
+		shared := false
+		for _, n := range hits {
+			shared = shared || n > 0
+		}
+		page := strings.TrimSpace(it.SourceURL)
+		switch {
+		case !shared && !it.pageOnly():
+			// Every value matched nothing, and it has an identity of its
+			// own beyond its page: never held.
+			continue
+		case shared && (page == "" || hits[page] > 0):
+			// A value several held listings carry (a generic careers page as
+			// the apply link) and no page URL of its own to tell them apart:
+			// it may be any of them.
 			return fmt.Errorf("%w: a listing whose identity several held listings share", errUnobservedAmbiguous)
 		}
-		if !it.pageOnly() {
-			continue // its own identity matches nothing held: never held
-		}
+		// Only its page URL can tell whether it is a held listing (its other
+		// values are fallbacks to the page, or shared): decisive once every
+		// listing the reconcile would take down has its page URL recorded.
 		if legacy == nil {
 			var n int64
 			if err := tx.Raw(`SELECT count(*) FROM opportunity_sources
@@ -218,25 +237,28 @@ func observeUnobserved(tx *gorm.DB, sourceID string, items []UnobservedListing, 
 }
 
 // identify finds the one active lineage of the source a listing's keys
-// name. shared counts the keys several lineages carry (not per-listing);
-// conflict: two keys name different lineages.
-func identify(tx *gorm.DB, sourceID string, keys []string) (matched *heldLineage, shared int, conflict bool, err error) {
+// name: a key matching exactly one lineage names it. hits counts, per key,
+// the lineages beyond one it matches (0: none or exactly one; 1: two or
+// more, so not a per-listing value). conflict: two keys name different
+// lineages.
+func identify(tx *gorm.DB, sourceID string, keys []string) (matched *heldLineage, hits map[string]int, conflict bool, err error) {
+	hits = map[string]int{}
 	for _, k := range keys {
 		var rows []heldLineage
 		if err := tx.Raw(`SELECT canonical_id, external_id FROM opportunity_sources
 			WHERE source_id = ? AND active AND (external_id = ? OR apply_url = ? OR source_url = ?)
 			LIMIT 2`, sourceID, k, k, k).Scan(&rows).Error; err != nil {
-			return nil, 0, false, fmt.Errorf("match held lineage: %w", err)
+			return nil, nil, false, fmt.Errorf("match held lineage: %w", err)
 		}
 		switch {
 		case len(rows) > 1:
-			shared++
+			hits[k] = 1
 		case len(rows) == 1:
 			if matched != nil && *matched != rows[0] {
-				return nil, shared, true, nil
+				return nil, hits, true, nil
 			}
 			matched = &rows[0]
 		}
 	}
-	return matched, shared, false, nil
+	return matched, hits, false, nil
 }

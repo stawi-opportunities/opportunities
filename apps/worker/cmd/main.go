@@ -73,6 +73,12 @@ func main() {
 	if err != nil {
 		util.Log(ctx).WithError(err).Fatal("worker: invalid HOW_TO_APPLY_UNPEELED_MODE")
 	}
+	// Transitional: a worker that starts before the matching setup Job has
+	// added opportunity_sources.source_url must not dead-letter ingest.
+	if has, derr := store.DetectLineageColumns(ctx); derr != nil || !has {
+		util.Log(ctx).WithError(derr).
+			Warn("worker: opportunity_sources.source_url missing; listings' page URLs are not recorded until the next restart")
+	}
 	store = store.WithIngestLease(cfg.PostgresLease).WithUnpeeledMode(unpeeledMode)
 	util.Log(ctx).WithField("how_to_apply_unpeeled_mode", string(unpeeledMode)).Info("worker: unpeeled listing policy")
 	reconcileMode, rerr := jobqueue.ParseReconcileMode(cfg.ReconcileMode)

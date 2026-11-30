@@ -33,6 +33,59 @@ type Store struct {
 	// reconcile is the source-reconciliation policy (WithReconcilePolicy);
 	// nil uses DefaultReconcilePolicy (enforce).
 	reconcile *ReconcilePolicy
+	// lineageNoSourceURL: the product database has no
+	// opportunity_sources.source_url yet (DetectLineageColumns).
+	lineageNoSourceURL bool
+}
+
+// lineageUpsertSQL upserts one opportunity_sources row; %[1]s and %[2]s
+// carry the source_url column, value and update (empty when the column is
+// absent).
+const lineageUpsertSQL = `INSERT INTO opportunity_sources
+	(canonical_id, source_id, external_id, apply_url%[1]s, content_hash, first_seen_at, last_seen_at, last_crawl_run_id, inactive_after, active)
+	VALUES (?, ?, ?, ?%[2]s, NULLIF(?,''), ?, ?, NULLIF(?,''), NULL, true)
+	ON CONFLICT (canonical_id,source_id,external_id) DO UPDATE SET
+	apply_url=EXCLUDED.apply_url,%[3]s
+	content_hash=COALESCE(EXCLUDED.content_hash,opportunity_sources.content_hash),
+	last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunity_sources.last_seen_at),
+	last_crawl_run_id=CASE WHEN EXCLUDED.last_seen_at >= opportunity_sources.last_seen_at THEN EXCLUDED.last_crawl_run_id ELSE opportunity_sources.last_crawl_run_id END,
+	active=CASE WHEN EXCLUDED.last_seen_at >= COALESCE(opportunity_sources.inactive_after,'-infinity'::timestamptz) THEN true ELSE opportunity_sources.active END,
+	inactive_after=CASE WHEN EXCLUDED.last_seen_at >= COALESCE(opportunity_sources.inactive_after,'-infinity'::timestamptz) THEN NULL ELSE opportunity_sources.inactive_after END`
+
+var (
+	lineageWithSourceURL    = fmt.Sprintf(lineageUpsertSQL, ", source_url", ", NULLIF(?,'')", "\n\tsource_url=COALESCE(EXCLUDED.source_url,opportunity_sources.source_url),")
+	lineageWithoutSourceURL = fmt.Sprintf(lineageUpsertSQL, "", "", "")
+)
+
+// lineageUpsert is the lineage upsert and its arguments. While the product
+// database lacks opportunity_sources.source_url (a worker rolled out before
+// the matching setup Job added it; DetectLineageColumns), the page URL is
+// not written rather than every ingest failing.
+func (s *Store) lineageUpsert(canonicalID string, c Canonical, contentHash, runID string) (string, []any) {
+	if s.lineageNoSourceURL {
+		return lineageWithoutSourceURL, []any{canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, contentHash, c.SeenAt, c.SeenAt, runID}
+	}
+	return lineageWithSourceURL, []any{canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, strings.TrimSpace(c.SourceURL),
+		contentHash, c.SeenAt, c.SeenAt, runID}
+}
+
+// DetectLineageColumns checks, once at worker start, whether the product
+// database has opportunity_sources.source_url. Without it (the setup Job
+// that adds it has not finished) the lineage upsert leaves it out, so
+// ingest does not fail. Transitional: remove once every environment runs
+// the release that adds the column. A failed check is treated as absent.
+func (s *Store) DetectLineageColumns(ctx context.Context) (hasSourceURL bool, err error) {
+	if s == nil {
+		return false, errors.New("jobqueue: store is not configured")
+	}
+	var n int64
+	err = s.product()(ctx, true).WithContext(ctx).Raw(`SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'opportunity_sources' AND column_name = 'source_url'`).Scan(&n).Error
+	s.lineageNoSourceURL = err != nil || n == 0
+	if err != nil {
+		return false, fmt.Errorf("check opportunity_sources.source_url: %w", err)
+	}
+	return n > 0, nil
 }
 
 // WithUnpeeledMode sets what the public description shows for a listing
@@ -521,18 +574,8 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 				return err
 			}
 		}
-		if err := tx.Exec(`INSERT INTO opportunity_sources
-			(canonical_id, source_id, external_id, apply_url, source_url, content_hash, first_seen_at, last_seen_at, last_crawl_run_id, inactive_after, active)
-			VALUES (?, ?, ?, ?, NULLIF(?,''), NULLIF(?,''), ?, ?, NULLIF(?,''), NULL, true)
-			ON CONFLICT (canonical_id,source_id,external_id) DO UPDATE SET
-			apply_url=EXCLUDED.apply_url,
-			source_url=COALESCE(EXCLUDED.source_url,opportunity_sources.source_url),
-			content_hash=COALESCE(EXCLUDED.content_hash,opportunity_sources.content_hash),
-			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunity_sources.last_seen_at),
-			last_crawl_run_id=CASE WHEN EXCLUDED.last_seen_at >= opportunity_sources.last_seen_at THEN EXCLUDED.last_crawl_run_id ELSE opportunity_sources.last_crawl_run_id END,
-			active=CASE WHEN EXCLUDED.last_seen_at >= COALESCE(opportunity_sources.inactive_after,'-infinity'::timestamptz) THEN true ELSE opportunity_sources.active END,
-			inactive_after=CASE WHEN EXCLUDED.last_seen_at >= COALESCE(opportunity_sources.inactive_after,'-infinity'::timestamptz) THEN NULL ELSE opportunity_sources.inactive_after END`,
-			canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, strings.TrimSpace(c.SourceURL), contentHash, c.SeenAt, c.SeenAt, item.CrawlRunID).Error; err != nil {
+		lineageSQL, lineageArgs := s.lineageUpsert(canonicalID, c, contentHash, item.CrawlRunID)
+		if err := tx.Exec(lineageSQL, lineageArgs...).Error; err != nil {
 			return fmt.Errorf("upsert source lineage: %w", err)
 		}
 		// A smoke-test listing stays hidden whatever its lineage says, and a
