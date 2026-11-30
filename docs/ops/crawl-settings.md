@@ -359,8 +359,13 @@ their body is never touched). A change to the crawl database (sources, recipes, 
 settings) commits in one transaction with its audit row: no row, no change. A change applied elsewhere (catalog
 listings, R2 definitions, matching re-fan) first writes an `intent` row and is refused if it cannot, then writes an
 `outcome` row. The log is append-only: a trigger refuses UPDATE, DELETE and TRUNCATE, and the api's own crawl-database
-role (`opportunities_api_crawl`, capability SQL `20261201_0028`) may only insert and read it; the migration role owns
-the table.
+role (`opportunities_api_crawl`) may only insert and read it; the migration role owns the table.
+
+The api role's grants (`pkg/repository/api_role_grants.go`) are applied by every crawler setup run, after the
+migrations, and only when the role exists. A role the database operator creates after a setup run gets its grants at
+the next setup run, so recovery is "re-run the setup Job". The integration test
+`TestAdminStoreCallsRunAsTheAPIRole` runs every admin store call under `SET LOCAL ROLE opportunities_api_crawl`, so a
+store call that reaches a table without a grant fails CI.
 
 | Operation | Route | Notes |
 |---|---|---|

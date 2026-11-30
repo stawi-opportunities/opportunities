@@ -86,7 +86,7 @@ func registerRecipesAdmin(
 	mux.HandleFunc("GET /admin/sources/{id}/recipes", requireAdmin(a.handleHistory))
 	mux.HandleFunc("PUT /admin/sources/{id}/recipe", requireAdminTx(a.handlePut))
 	mux.HandleFunc("POST /admin/sources/{id}/recipe/test", requireAdmin(a.handleTestRecipe))
-	mux.HandleFunc("POST /admin/sources/{id}/recipe/generate", requireAdminTx(a.handleGenerate))
+	mux.HandleFunc("POST /admin/sources/{id}/recipe/generate", requireAdmin(a.handleGenerate))
 	mux.HandleFunc("POST /admin/sources/{id}/recipe/rollback", requireAdminTx(a.handleRollback))
 	mux.HandleFunc("POST /admin/sources/{id}/test", requireAdmin(a.handleTestSource))
 }
@@ -424,13 +424,18 @@ func (a *recipesAdmin) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = "admin_manual"
 	}
-	// Audit first: in the request's transaction, so a failed emit (500)
-	// rolls the entry back.
-	recordAudit(r, adminAudit, "recipe.generate", "recipe", src.ID, nil, map[string]any{"reason": reason, "sample_urls": req.SampleURLs})
+	// The request is an event to the crawler (another store): an intent row
+	// first (refused without it), then the outcome.
+	finish, ok := beginAudit(w, r, "recipe.generate", "recipe", src.ID, nil, map[string]any{"reason": reason, "sample_urls": req.SampleURLs})
+	if !ok {
+		return
+	}
 	if err := a.generate(r.Context(), src.ID, req.SampleURLs, reason); err != nil {
+		finish(map[string]any{"emitted": false})
 		writeError(w, http.StatusInternalServerError, "emit_failed", err.Error())
 		return
 	}
+	finish(map[string]any{"emitted": true})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok": true, "queued": true, "source_id": src.ID,
 		"message": "recipe.generate.v1 emitted; crawler will synthesize and activate if pass rate clears threshold",

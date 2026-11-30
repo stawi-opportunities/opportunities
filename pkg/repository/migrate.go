@@ -67,6 +67,7 @@ func migratePool(ctx context.Context, dbPool pool.Pool, migrationsDirPath string
 	if err := dbPool.Migrate(ctx, migrationsDirPath, Models()...); err != nil {
 		return fmt.Errorf("pool migrate: %w", err)
 	}
-
-	return nil
+	// Every setup run, not a one-shot migration file: a role created after
+	// an earlier run still gets its grants (ApplyAPIRoleGrants).
+	return ApplyAPIRoleGrants(ctx, dbPool)
 }

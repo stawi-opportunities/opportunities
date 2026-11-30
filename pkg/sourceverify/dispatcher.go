@@ -78,23 +78,37 @@ func NewDispatcherWithGoroutine(v *Verifier, store SourceStore) *Dispatcher {
 // want to disturb operational status should not invoke this on those
 // rows.
 func (d *Dispatcher) VerifyAndPersist(ctx context.Context, sourceID string) (*domain.VerificationReport, error) {
-	if d.verifier == nil || d.store == nil {
-		return nil, ErrNotConfigured
-	}
-
-	src, err := d.store.GetByID(ctx, sourceID)
+	src, report, err := d.Verify(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}
-	if src == nil {
-		return nil, errors.New("sourceverify: source not found")
-	}
+	return report, d.Persist(ctx, src, report)
+}
 
-	// Mark verifying so a concurrent admin GET sees the in-flight state.
-	// We don't bother persisting "verifying" when the source is already
-	// active/paused — the transition would be confusing and the report
-	// runs synchronously here anyway.
-	report := d.verifier.Run(ctx, src)
+// Verify runs the network checks for a source and returns its report
+// without writing anything (callers that persist in their own
+// transaction use Verify then Persist).
+func (d *Dispatcher) Verify(ctx context.Context, sourceID string) (*domain.Source, *domain.VerificationReport, error) {
+	if d.verifier == nil || d.store == nil {
+		return nil, nil, ErrNotConfigured
+	}
+	src, err := d.store.GetByID(ctx, sourceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if src == nil {
+		return nil, nil, errors.New("sourceverify: source not found")
+	}
+	return src, d.verifier.Run(ctx, src), nil
+}
+
+// Persist stores a Verify report: verified or rejected, and active when the
+// source is set to auto-approve and the report passed.
+func (d *Dispatcher) Persist(ctx context.Context, src *domain.Source, report *domain.VerificationReport) error {
+	if d.store == nil {
+		return ErrNotConfigured
+	}
+	sourceID := src.ID
 	finalStatus := domain.SourceVerified
 	if !report.OverallPass {
 		finalStatus = domain.SourceRejected
@@ -102,7 +116,7 @@ func (d *Dispatcher) VerifyAndPersist(ctx context.Context, sourceID string) (*do
 
 	at := time.Now().UTC()
 	if err := d.store.SaveVerificationReport(ctx, sourceID, report, finalStatus, at); err != nil {
-		return report, err
+		return err
 	}
 
 	// Auto-approve flips verified → active when the operator pre-decided
@@ -115,7 +129,7 @@ func (d *Dispatcher) VerifyAndPersist(ctx context.Context, sourceID string) (*do
 		}
 	}
 
-	return report, nil
+	return nil
 }
 
 // VerifyAsync schedules VerifyAndPersist on Frame's workerpool (or a

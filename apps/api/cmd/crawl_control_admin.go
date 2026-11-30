@@ -556,7 +556,11 @@ func (a *crawlControlAdmin) handleExpiryPreview(w http.ResponseWriter, r *http.R
 }
 
 // handleExpiryRelease expires one parked source now with the breaker
-// bypassed (jobqueue.Store.ReleaseExpiry).
+// bypassed (jobqueue.Store.ReleaseExpiry). It runs only while the workers'
+// expiry mode is enforce (409 otherwise): a release in dry_run or off would
+// hide listings the operator has told the sweep not to hide. The mode is read
+// from the workers' reports at request time; a mode change racing the release
+// is accepted (the release is an explicit, audited operator action).
 func (a *crawlControlAdmin) handleExpiryRelease(w http.ResponseWriter, r *http.Request) {
 	var req confirmRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -583,7 +587,6 @@ func (a *crawlControlAdmin) handleExpiryRelease(w http.ResponseWriter, r *http.R
 	}
 	switch {
 	case errors.Is(err, jobqueue.ErrReleaseClosedSource):
-		finish(map[string]any{"error": "closed source"})
 		writeError(w, http.StatusConflict, "closed_source", "this source is closed to the crawler; release it from the closed-source list")
 		return
 	case errors.Is(err, jobqueue.ErrReleaseNeedsEnforce):
@@ -663,6 +666,11 @@ func (a *crawlControlAdmin) handleClosedRelease(w http.ResponseWriter, r *http.R
 	policy, err := a.expiryPolicy(r.Context())
 	if err != nil {
 		writeWorkerPolicyError(w, r, err)
+		return
+	}
+	if policy.ClosedGrace == 0 {
+		writeError(w, http.StatusConflict, "closed_rule_off",
+			"the closed-source rule is off (expiry.closed_grace is 0): no source is parked as closed, so there is nothing to release")
 		return
 	}
 	sourceID := r.PathValue("source_id")

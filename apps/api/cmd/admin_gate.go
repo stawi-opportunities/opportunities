@@ -206,6 +206,12 @@ func (g adminAuthz) admit(w http.ResponseWriter, r *http.Request) (*http.Request
 			return r, false
 		}
 	}
+	// Without the audit log (the admin surface failed to set up: no crawl
+	// database), no admin route runs: nothing may happen unaudited.
+	if adminAudit == nil {
+		writeError(w, http.StatusServiceUnavailable, "admin_unavailable", "the admin surface is not available (audit log not configured)")
+		return r, false
+	}
 	reason, err := changeReason(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_body", err.Error())

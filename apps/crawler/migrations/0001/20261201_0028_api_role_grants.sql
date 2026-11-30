@@ -1,10 +1,10 @@
--- The opportunities api's own crawl-database role (opportunities_api_crawl,
--- provisioned by the deployment) gets exactly what the admin surface needs.
--- It owns nothing: the migration role owns every table, so the api can
--- neither drop the append-only trigger on admin_audit_log nor change or
--- delete its rows (INSERT and SELECT only there). Skipped where the role
--- does not exist (dev, tests). Idempotent. A table added later needs its
--- grant added here.
+-- First grants of the opportunities api's own crawl-database role
+-- (opportunities_api_crawl). Superseded: the full grant list lives in
+-- pkg/repository/api_role_grants.go and is applied on EVERY setup run
+-- (repository.Migrate), because a migration file runs once: a role created
+-- after this file was applied (IF EXISTS skipped it) would otherwise never get
+-- its grants. Kept, unchanged in effect, because applied files are recorded;
+-- add new grants in api_role_grants.go, not here.
 DO $grants$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'opportunities_api_crawl') THEN

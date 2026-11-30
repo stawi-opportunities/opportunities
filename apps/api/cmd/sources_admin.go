@@ -86,7 +86,10 @@ type sourceAdminRepo interface {
 // adminVerifier is the narrow slice of sourceverify.Dispatcher used by
 // handlers. Lifted to an interface so tests can stub the verifier.
 type adminVerifier interface {
-	VerifyAndPersist(ctx context.Context, sourceID string) (*domain.VerificationReport, error)
+	// Verify runs the network checks (no writes); Persist stores the
+	// report. The admin handler persists in its audit transaction.
+	Verify(ctx context.Context, sourceID string) (*domain.Source, *domain.VerificationReport, error)
+	Persist(ctx context.Context, src *domain.Source, report *domain.VerificationReport) error
 }
 
 // schedulingEmitFn emits sources.scheduling.changed.v1 for a source id.
@@ -232,7 +235,7 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	log.Info("source admin: recipe + test-crawl endpoints wired")
 
 	mux.HandleFunc("GET /admin/sources/discovered", requireAdmin(a.handleListDiscovered))
-	mux.HandleFunc("POST /admin/sources/{id}/verify", requireAdminTx(a.handleVerify))
+	mux.HandleFunc("POST /admin/sources/{id}/verify", requireAdmin(a.handleVerify))
 	mux.HandleFunc("POST /admin/sources/{id}/approve", requireAdminTx(a.handleApprove))
 	mux.HandleFunc("POST /admin/sources/{id}/reject", requireAdminTx(a.handleReject))
 	mux.HandleFunc("POST /admin/sources/{id}/pause", requireAdminTx(a.handlePause))
@@ -240,7 +243,7 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	mux.HandleFunc("POST /admin/sources/{id}/stop", requireAdminTx(a.handleStop))
 	mux.HandleFunc("POST /admin/sources/{id}/start", requireAdminTx(a.handleStart))
 	mux.HandleFunc("POST /admin/sources/{id}/rescore", requireAdminTx(a.handleRescore))
-	mux.HandleFunc("POST /admin/sources/{id}/crawl", requireAdminTx(a.handleCrawl))
+	mux.HandleFunc("POST /admin/sources/{id}/crawl", requireAdmin(a.handleCrawl))
 	mux.HandleFunc("GET /admin/sources/{id}", requireAdmin(a.handleGet))
 	mux.HandleFunc("PUT /admin/sources/{id}", requireAdminTx(a.handleUpdate))
 	mux.HandleFunc("DELETE /admin/sources/{id}", requireAdminTx(a.handleDelete))
@@ -666,28 +669,31 @@ func (a *sourcesAdmin) handleDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "hard": hard})
 }
 
+// handleVerify runs the network checks first, outside any transaction, then
+// stores the report and its audit row in one short transaction.
 func (a *sourcesAdmin) handleVerify(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	src, _ := a.repo.GetByID(r.Context(), id)
-	rep, err := a.dispatcher.VerifyAndPersist(r.Context(), id)
+	src, rep, err := a.dispatcher.Verify(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, sourceverify.ErrNotConfigured) {
 			writeError(w, http.StatusServiceUnavailable, "not_configured", err.Error())
 			return
 		}
-		if rep == nil {
-			writeError(w, http.StatusInternalServerError, "verify_failed", err.Error())
-			return
-		}
-		// Report exists but persistence failed — return both.
-		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"error":  map[string]any{"code": "persist_failed", "message": err.Error()},
-			"report": rep,
-		})
+		writeError(w, http.StatusInternalServerError, "verify_failed", err.Error())
 		return
 	}
-	a.logSource(r, "verify", id, src)
-	writeJSON(w, http.StatusOK, rep)
+	runInAuditTx(w, r, func(w http.ResponseWriter, r *http.Request) {
+		if err := a.dispatcher.Persist(r.Context(), src, rep); err != nil {
+			// Report exists but persistence failed: return both.
+			writeJSON(w, http.StatusInternalServerError, map[string]any{
+				"error":  map[string]any{"code": "persist_failed", "message": err.Error()},
+				"report": rep,
+			})
+			return
+		}
+		a.logSource(r, "verify", id, src)
+		writeJSON(w, http.StatusOK, rep)
+	})
 }
 
 func (a *sourcesAdmin) handleApprove(w http.ResponseWriter, r *http.Request) {
@@ -939,11 +945,15 @@ func (a *sourcesAdmin) handleCrawl(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// Audit first, in the request's transaction: a failed dispatch rolls it
-	// back.
-	a.logSource(r, "crawl", id, src)
+	// The dispatch is an event to the crawler (another store): an intent row
+	// first (refused without it), then the outcome.
+	finish, ok := beginAudit(w, r, "source.crawl", "source", id, nil, nil)
+	if !ok {
+		return
+	}
 	n, reason, err := a.dispatchCrawl(r.Context(), id)
 	if err != nil {
+		finish(map[string]any{"dispatched": 0, "reason": reason})
 		if reason == "backpressure" {
 			w.Header().Set("Retry-After", "30")
 			writeError(w, http.StatusTooManyRequests, "backpressure", err.Error())
@@ -952,6 +962,7 @@ func (a *sourcesAdmin) handleCrawl(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "dispatch_failed", err.Error())
 		return
 	}
+	finish(map[string]any{"dispatched": n, "reason": reason})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "dispatched": n, "reason": reason, "source_id": id,
 	})

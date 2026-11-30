@@ -220,7 +220,7 @@ type fakeDispatcher struct {
 	persistFail bool
 }
 
-func (f *fakeDispatcher) VerifyAndPersist(_ context.Context, id string) (*domain.VerificationReport, error) {
+func (f *fakeDispatcher) Verify(_ context.Context, id string) (*domain.Source, *domain.VerificationReport, error) {
 	f.calls = append(f.calls, id)
 	rep := f.report
 	if rep == nil {
@@ -236,10 +236,17 @@ func (f *fakeDispatcher) VerifyAndPersist(_ context.Context, id string) (*domain
 			OverallPass:    true,
 		}
 	}
-	if f.persistFail {
-		return rep, f.err
+	if f.err != nil && !f.persistFail {
+		return nil, nil, f.err
 	}
-	return rep, f.err
+	return &domain.Source{BaseModel: domain.BaseModel{ID: id}}, rep, nil
+}
+
+func (f *fakeDispatcher) Persist(_ context.Context, _ *domain.Source, _ *domain.VerificationReport) error {
+	if f.persistFail {
+		return f.err
+	}
+	return nil
 }
 
 // adminTestHarness builds a sourcesAdmin with fakes and registers the

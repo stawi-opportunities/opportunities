@@ -71,7 +71,16 @@ var (
 // (every change through these routes is audited). Use it for routes whose
 // change lives only in the crawl database.
 func requireAdminTx(h http.HandlerFunc) http.HandlerFunc {
-	return requireAdmin(func(w http.ResponseWriter, r *http.Request) {
+	return requireAdmin(func(w http.ResponseWriter, r *http.Request) { runInAuditTx(w, r, h) })
+}
+
+// runInAuditTx runs h (the write part of an admitted request) in one
+// crawl-database transaction with its audit row; see requireAdminTx. A
+// handler with slow network work (source verification) does that work
+// first and runs only its write here, so no transaction is held open
+// across the network.
+func runInAuditTx(w http.ResponseWriter, r *http.Request, h http.HandlerFunc) {
+	{
 		if adminTxDB == nil {
 			h(w, r)
 			return
@@ -103,7 +112,7 @@ func requireAdminTx(h http.HandlerFunc) http.HandlerFunc {
 			util.Log(r.Context()).WithError(err).Error("admin: change rolled back; its audit entry could not be written")
 			writeError(w, http.StatusServiceUnavailable, "audit_failed", "the change was not applied because its audit record could not be written; retry")
 		}
-	})
+	}
 }
 
 // noChange marks a transactional admin request that answered successfully
@@ -125,7 +134,7 @@ func recordAudit(r *http.Request, rec adminaudit.Recorder, action, resourceType,
 	st := auditTxFrom(r.Context())
 	if rec == nil {
 		if st != nil {
-			st.recorded = true
+			st.err = errors.New("admin audit: no audit log configured")
 		}
 		return
 	}
@@ -149,7 +158,11 @@ func recordAudit(r *http.Request, rec adminaudit.Recorder, action, resourceType,
 // The returned finish records the outcome, best effort.
 func beginAudit(w http.ResponseWriter, r *http.Request, action, resourceType, resourceID string, before, planned any) (finish func(after any), ok bool) {
 	actor, reason := adminActor(r), adminReason(r)
-	if adminAudit != nil {
+	if adminAudit == nil {
+		writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "the change was not attempted because there is no audit log")
+		return nil, false
+	}
+	{
 		if err := adminAudit.Record(r.Context(), adminaudit.Change{
 			ActorID: actor, Action: action, ResourceType: resourceType, ResourceID: resourceID,
 			Before: before, After: planned, Reason: reason, Phase: adminaudit.PhaseIntent,

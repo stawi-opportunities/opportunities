@@ -269,8 +269,11 @@ var pairs = map[string]struct {
 }
 
 // checkPairs refuses a value that breaks min_rows <= max_rows against the
-// counterpart's stored override, else its default. (The workers clamp at
-// run time too: jobqueue policies keep MinRows <= MaxRows.)
+// counterpart's stored override, else its default. It reads the counterpart
+// outside the write's lock, so two operators changing min_rows and max_rows
+// at the same moment can still cross them; that is accepted: the workers
+// clamp at run time (jobqueue policies keep MinRows <= MaxRows), so the
+// share cap holds either way and the next edit is refused until fixed.
 func (s *Service) checkPairs(ctx context.Context, d Def, norm string) error {
 	pair, ok := pairs[d.Key]
 	if !ok {

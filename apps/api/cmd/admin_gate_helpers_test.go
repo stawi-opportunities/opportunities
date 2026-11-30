@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/pitabwire/frame/v3/security"
+
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
 )
 
 // The operator tenancy every admin test request is issued for.
@@ -31,8 +33,15 @@ func (g grantOperator) Check(_ context.Context, profileID string) error {
 	return nil
 }
 
+// discardAudit accepts every audit entry (tests that inspect the log swap in
+// their own recorder).
+type discardAudit struct{}
+
+func (discardAudit) Record(context.Context, adminaudit.Change) error { return nil }
+
 func TestMain(m *testing.M) {
 	adminGate = testGate()
+	adminAudit = discardAudit{}
 	os.Exit(m.Run())
 }
 

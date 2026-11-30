@@ -49,7 +49,7 @@ func TestMigrate_FreshCrawlDatabaseViaLegacyFlag(t *testing.T) {
 	require.Zero(t, pending, "every crawl capability migration must apply")
 	var applied int64
 	require.NoError(t, db.Raw(`SELECT count(*) FROM migrations WHERE applied_at IS NOT NULL`).Scan(&applied).Error)
-	require.EqualValues(t, 3, applied, "every crawl capability SQL file must be recorded")
+	require.EqualValues(t, 4, applied, "every crawl capability SQL file must be recorded")
 
 	// M-D: the api's role may write the crawl plane, but only insert and read
 	// the audit log; it owns nothing (cannot drop the guard trigger).
@@ -90,4 +90,35 @@ func indexValidity(t *testing.T, db *gorm.DB, name string) []bool {
 	var v []bool
 	require.NoError(t, db.Raw(`SELECT i.indisvalid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid WHERE c.relname = ?`, name).Scan(&v).Error)
 	return v
+}
+
+// M1: the api role's grants are applied on every setup run, so a role the
+// deployment creates after a setup run is granted by the next one.
+func TestMigrate_GrantsARoleCreatedAfterSetup(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv(setupmode.LegacyMigrateEnv, "true")
+	var cfg fconfig.ConfigurationDefault
+	cfg.DatabasePrimaryURL = []string{testhelpers.PostgresDSN(t, ctx)}
+	cfg.DatabaseMigrationPath = filepath.Join("..", "..", "apps", "crawler", "migrations", "0001")
+	setupmode.PromoteLegacyMigrate(&cfg)
+	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawler-migrate-regrant"), frame.WithConfig(&cfg), frame.WithDatastore())
+	defer svc.Stop(ctx)
+	db := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(ctx, false)
+
+	require.NoError(t, repository.Migrate(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
+	require.NoError(t, db.Exec(`CREATE ROLE opportunities_api_crawl NOLOGIN`).Error)
+	var ok bool
+	require.NoError(t, db.Raw(`SELECT has_table_privilege('opportunities_api_crawl', 'closed_source_parks', 'SELECT')`).Scan(&ok).Error)
+	require.False(t, ok, "no grants before the next setup run")
+
+	require.NoError(t, repository.Migrate(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
+	for _, c := range []struct{ table, priv string }{
+		{"closed_source_parks", "SELECT"}, {"closed_source_parks", "UPDATE"},
+		{"sources", "UPDATE"}, {"admin_audit_log", "INSERT"},
+	} {
+		require.NoError(t, db.Raw(`SELECT has_table_privilege('opportunities_api_crawl', ?, ?)`, c.table, c.priv).Scan(&ok).Error)
+		require.True(t, ok, "%s %s after the next setup run", c.priv, c.table)
+	}
+	require.NoError(t, db.Raw(`SELECT has_table_privilege('opportunities_api_crawl', 'admin_audit_log', 'UPDATE')`).Scan(&ok).Error)
+	require.False(t, ok)
 }

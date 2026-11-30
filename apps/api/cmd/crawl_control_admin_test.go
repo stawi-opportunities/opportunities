@@ -519,3 +519,24 @@ func TestClosedReleaseRefusals(t *testing.T) {
 		t.Fatal("other errors are not refusals")
 	}
 }
+
+// Without the audit log (admin setup failed), no admin route runs, reads
+// included: nothing happens unaudited.
+func TestAdminGate_FailsClosedWithoutAuditLog(t *testing.T) {
+	prev := adminAudit
+	adminAudit = nil
+	t.Cleanup(func() { adminAudit = prev })
+	mux, reached := crawlControlMux()
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, asVerified(httptest.NewRequest("GET", "/admin/settings", nil), operatorClaims("admin")))
+	if rr.Code != http.StatusServiceUnavailable || *reached {
+		t.Fatalf("status %d reached %v", rr.Code, *reached)
+	}
+	called := false
+	h := requireAdmin(func(http.ResponseWriter, *http.Request) { called = true })
+	rr = httptest.NewRecorder()
+	h(rr, asVerified(httptest.NewRequest("POST", "/admin/flags/f1/resolve", strings.NewReader(`{"action":"hide"}`)), operatorClaims("admin")))
+	if rr.Code != http.StatusServiceUnavailable || called {
+		t.Fatalf("flag resolve without audit: %d %v", rr.Code, called)
+	}
+}
