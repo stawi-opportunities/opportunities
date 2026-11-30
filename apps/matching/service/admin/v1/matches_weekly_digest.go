@@ -342,15 +342,6 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 			resp.Failed++
 			return
 		}
-		// A gap-fill that put a match on their shortlist kept any
-		// empty-state promise: no first-match email is owed any more.
-		if res.MatchesWritten > 0 && deps.SeekerDB != nil {
-			if sErr := candidatestore.SettleFirstMatchPromise(ctx, deps.SeekerDB, deps.Store, key,
-				matching.ShortlistFloor(deps.DefaultMinScore)); sErr != nil {
-				log.WithError(sErr).WithField("candidate_id", m.ID).
-					Warn("matches-digest: could not settle the first-match promise")
-			}
-		}
 	}
 
 	var top []matching.DigestMatch
@@ -434,6 +425,16 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 			if rErr := unseen.InsertNotificationReceipts(ctx, key, "email", top); rErr != nil {
 				log.WithError(rErr).WithField("candidate_id", m.ID).
 					Warn("matches-digest: insert receipts failed")
+			}
+		}
+		// The digest went out: when their shortlist has a match, it kept
+		// any empty-state promise and no first-match email is owed. Only
+		// after a successful send, so a failed digest leaves the promise.
+		if deps.SeekerDB != nil && deps.Store != nil {
+			if sErr := candidatestore.SettleFirstMatchPromise(ctx, deps.SeekerDB, deps.Store, key,
+				matching.ShortlistFloor(deps.DefaultMinScore)); sErr != nil {
+				log.WithError(sErr).WithField("candidate_id", m.ID).
+					Warn("matches-digest: could not settle the first-match promise")
 			}
 		}
 	} else {

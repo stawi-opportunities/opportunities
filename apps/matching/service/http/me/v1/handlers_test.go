@@ -17,6 +17,7 @@ import (
 
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -337,6 +338,38 @@ func TestRefreshMatches_WithEmbeddingRecomputes(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &page))
 	require.NotEmpty(t, page.Items, "matches must appear after refresh")
+}
+
+// A refresh that puts a match on the shortlist keeps the empty state's
+// promise another way: the first-match email is no longer owed. A refresh
+// that finds nothing leaves the promise in place.
+func TestRefreshMatches_SettlesTheFirstMatchPromise(t *testing.T) {
+	mux, db, ctx := setupExtensionEnv(t)
+	owed := func(cand string) bool {
+		var at sql.NullTime
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT first_match_owed_at FROM candidate_profiles WHERE id=$1`, cand).Scan(&at))
+		return at.Valid
+	}
+	for _, tc := range []struct {
+		cand  string
+		axis  int
+		near  bool
+		owedA bool
+	}{
+		{"u_settle_found", 5, true, false},
+		{"u_settle_none", 9, false, true},
+	} {
+		seedProfile(t, db, ctx, tc.cand, "paid", "starter")
+		require.NoError(t, candidatestore.MarkFirstMatchOwed(ctx, db, tc.cand, 0))
+		require.True(t, owed(tc.cand))
+		seedIndex(t, db, ctx, tc.cand, unitVec1024(tc.axis), []string{"job"}, []string{"KE"}, 0.1)
+		if tc.near {
+			seedOpp(t, db, ctx, "opp_settle", unitVec1024(tc.axis), "job", "KE")
+		}
+		w := doMe(t, mux, "POST", "/api/me/matches/refresh", nil, tc.cand, "idem-"+tc.cand)
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		require.Equal(t, tc.owedA, owed(tc.cand), tc.cand)
+	}
 }
 
 func TestRefreshMatches_RateLimited(t *testing.T) {
