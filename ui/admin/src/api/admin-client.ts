@@ -1223,15 +1223,10 @@ export type ClosedPark = {
 
 export const listClosedParks = () => adminGet<{ parks: ClosedPark[] }>(`/admin/ops/expiry/closed`);
 
-/**
- * jobqueue.SourceExpiry. The api encodes it without json tags today, so the
- * fields may arrive as Go names (Expired) or snake_case (expired).
- */
+/** jobqueue.SourceExpiry, encoded in snake_case by the api. */
 export type ClosedReleaseResult = {
   expired?: number;
-  Expired?: number;
   stale_before?: string;
-  StaleBefore?: string;
   [k: string]: unknown;
 };
 
@@ -1243,7 +1238,7 @@ export const releaseClosedSource = (sourceID: string, reason: string) =>
   );
 
 /** How many listings a closed-source release hid. */
-export const closedReleaseHidden = (r: ClosedReleaseResult | undefined): number => Number(r?.expired ?? r?.Expired ?? 0);
+export const closedReleaseHidden = (r: ClosedReleaseResult | undefined): number => Number(r?.expired ?? 0);
 
 const CLOSED_RELEASE_REFUSALS: Record<string, string> = {
   release_busy: "An expiry sweep is running on this source; nothing was released. Retry in a minute.",

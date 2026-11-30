@@ -124,9 +124,9 @@ describe("closedReleaseMessage", () => {
 });
 
 describe("closedReleaseHidden", () => {
-  it("reads the hidden count in either field spelling", () => {
+  it("reads the snake_case hidden count", () => {
     expect(closedReleaseHidden({ expired: 7 })).toBe(7);
-    expect(closedReleaseHidden({ Expired: 4 })).toBe(4);
+    expect(closedReleaseHidden({})).toBe(0);
     expect(closedReleaseHidden(undefined)).toBe(0);
   });
 });
