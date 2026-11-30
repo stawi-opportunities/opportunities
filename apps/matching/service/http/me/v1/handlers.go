@@ -555,7 +555,7 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 					Warn("matches/refresh: ensure embedding failed")
 				if errors.Is(bErr, errNoMatchMaterial) {
 					httpmw.ProblemJSON(w, http.StatusConflict, "no_embedding",
-						"no CV embedding available — upload a CV under Dashboard → CV, then try again")
+						noMatchMaterialDetail)
 					return
 				}
 				httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "embedding_unavailable",
@@ -565,7 +565,7 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 		}
 		if idx == nil || len(idx.Embedding) == 0 {
 			httpmw.ProblemJSON(w, http.StatusConflict, "no_embedding",
-				"no CV embedding available — upload a CV under Dashboard → CV, then try again")
+				noMatchMaterialDetail)
 			return
 		}
 		// Prefer the index's stored candidate key for match writes.
@@ -706,6 +706,10 @@ func loadMatchIndex(ctx context.Context, store *matching.IndexStore, profileID, 
 
 // errNoMatchMaterial means the profile has no CV/role text to embed (user action).
 var errNoMatchMaterial = errors.New("no CV or target role to embed")
+
+// noMatchMaterialDetail is the 409 no_embedding detail: a job title alone is
+// enough to match on (ensureMatchEmbedding), so a CV is one way, not the way.
+const noMatchMaterialDetail = "tell us the job you want (for example Cook, Driver or Security Guard) under Dashboard → CV and preferences, or add a CV, then try again"
 
 // ReembedCandidate rebuilds a candidate's placement persona and match
 // vector from the seeker's own stored data, even when a vector exists. It

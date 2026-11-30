@@ -14,6 +14,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/roles"
 )
 
 // SeekerProfileFromFields builds the matcher's view of a candidate from the
@@ -51,6 +52,14 @@ func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
 		}
 		if t, ok := wh["title"].(string); ok {
 			add(t)
+		}
+	}
+	// An everyday occupation's other names (English, Swahili) are the same
+	// job: a seeker who wrote "Mpishi" also matches listings titled "Cook",
+	// and one who wrote "Watchman" those titled "Security Guard".
+	for _, t := range append([]string(nil), p.Titles...) {
+		for _, eq := range roles.Equivalents(t) {
+			add(eq)
 		}
 	}
 	if len(pf.Industries) > 0 {

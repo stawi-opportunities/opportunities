@@ -2,6 +2,7 @@ package matching
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -223,9 +224,14 @@ func avoidsAll(p *SeekerProfile, countries []string, accepts func(string) bool) 
 // works in. Unknown posting language passes.
 func LanguageFit(p *SeekerProfile, j JobFacts) bool {
 	speaks := func(lang string) bool {
-		// The CV is read in English, so English is always workable.
-		if lang == "en" || len(p.Languages) == 0 {
-			return lang == "en"
+		// The CV is read in English, so English is always workable; so is
+		// the common language of the seeker's home country (Swahili in
+		// Kenya, Tanzania and Uganda), which seekers rarely think to list.
+		if lang == "en" || slices.Contains(homeLanguages[p.HomeCountry], lang) {
+			return true
+		}
+		if len(p.Languages) == 0 {
+			return false
 		}
 		for _, l := range p.Languages {
 			if l == lang {
@@ -245,6 +251,13 @@ func LanguageFit(p *SeekerProfile, j JobFacts) bool {
 		}
 	}
 	return true
+}
+
+// homeLanguages are the languages nearly everyone in a country works in
+// beside English (ISO 3166-1 alpha-2 → ISO 639-1).
+var homeLanguages = map[string][]string{
+	"KE": {"sw"}, "TZ": {"sw"}, "UG": {"sw"}, "RW": {"rw", "fr", "sw"}, "BI": {"rn", "fr", "sw"},
+	"CD": {"fr", "sw"}, "ET": {"am"}, "SO": {"so"}, "DJ": {"fr", "so"},
 }
 
 var titleLanguages = map[string]string{

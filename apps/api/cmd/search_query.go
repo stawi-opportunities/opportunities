@@ -12,6 +12,10 @@ import (
 // cannot build a tsquery of thousands of terms.
 const maxSearchQueryRunes = 256
 
+// maxQueryVariants caps how many other names of an occupation a query is
+// widened with (roles.QueryVariants), so the tsquery stays small.
+const maxQueryVariants = 12
+
 // normalizeSearchQuery is the user's query as the search matches it:
 // invalid UTF-8 and control characters (NUL among them, which PostgreSQL
 // rejects in text) turned into spaces, whitespace collapsed, capped at
