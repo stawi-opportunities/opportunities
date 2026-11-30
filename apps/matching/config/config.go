@@ -175,6 +175,14 @@ type CandidatesConfig struct {
 	// product default is index-only gap-fill (skip of GapFill is a later task).
 	// Set MATCHING_CANDIDATE_CHANGE_ENABLED=false to disable in emergency.
 	MatchingCandidateChangeEnabled bool `env:"MATCHING_CANDIDATE_CHANGE_ENABLED" envDefault:"true"`
+	// Candidate re-embed loop: rebuilds seeker vectors from before the Qwen
+	// query instruction (candidate_match_indexes.embedding_version < 2),
+	// CANDIDATE_REEMBED_BATCH per CANDIDATE_REEMBED_INTERVAL. Off by default:
+	// turn it on once every matching pod runs this release
+	// (docs/ops/matching-pipeline.md).
+	CandidateReembedEnabled  bool          `env:"CANDIDATE_REEMBED_ENABLED" envDefault:"false"`
+	CandidateReembedBatch    int           `env:"CANDIDATE_REEMBED_BATCH" envDefault:"32"`
+	CandidateReembedInterval time.Duration `env:"CANDIDATE_REEMBED_INTERVAL" envDefault:"30s"`
 	// MatchingMinScore is the default cosine-combined score floor for new
 	// candidate_match_indexes rows (0–1). Default 0.70 quality floor.
 	// Only opportunities scoring at or above this threshold become matches.

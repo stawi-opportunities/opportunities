@@ -50,6 +50,14 @@ type WidenInput struct {
 	Embedding []float32
 	Kinds     []string
 	Since     time.Time
+	// Countries / HardCountries / Recall / MaxDistance mirror the MatchInvoke
+	// retrieval (zero values: package defaults).
+	Countries     []string
+	HardCountries bool
+	Recall        int
+	MaxDistance   float64
+	// Floor is the score a match must reach to be shown (0: cal.ShowFloor).
+	Floor float64
 }
 
 // SuggestWidenings ranks the seeker's semantic neighbourhood once under each
@@ -60,13 +68,21 @@ func SuggestWidenings(ctx context.Context, in WidenInput, knn reverseSearcher, t
 	if !p.Known() || len(in.Embedding) == 0 {
 		return nil, nil
 	}
+	maxDist := in.MaxDistance
+	switch {
+	case maxDist == 0:
+		maxDist = DefaultSemanticMaxDistance
+	case maxDist < 0:
+		maxDist = 0
+	}
 	hits, err := knn.ReverseKNN(ctx, ReverseKNNParams{
-		CandidateEmbedding: in.Embedding, Kinds: in.Kinds, Since: in.Since,
-		Limit: SeekerRecall, MaxDistance: DefaultSemanticMaxDistance,
+		CandidateEmbedding: in.Embedding, Kinds: in.Kinds, Countries: in.Countries, HardCountries: in.HardCountries,
+		Since: in.Since, Limit: max(in.Recall, SeekerRecall), MaxDistance: maxDist,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("matching: widen knn: %w", err)
 	}
+	floor := max(in.Floor, cal.ShowFloor)
 	// Every variant has the same seeker titles: score each listing title once.
 	if titles != nil {
 		titles = &memoTitles{inner: titles}
@@ -74,7 +90,7 @@ func SuggestWidenings(ctx context.Context, in WidenInput, knn reverseSearcher, t
 	shown := func(sp *SeekerProfile) map[string]bool {
 		ids := map[string]bool{}
 		for _, s := range rankForSeeker(ctx, sp, hits, titles, cal) {
-			if s.fit.Score >= cal.ShowFloor {
+			if s.fit.Score >= floor {
 				ids[s.hit.OpportunityID] = true
 			}
 		}

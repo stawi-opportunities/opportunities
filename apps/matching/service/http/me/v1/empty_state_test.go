@@ -4,6 +4,7 @@ package v1_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -51,6 +52,9 @@ func TestEmptyState_SuggestsWideningsThatAddMatchesAndAppliesThem(t *testing.T) 
 	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET current_title='Registered Nurse', seniority='Senior',
 		years_experience=8, preferred_locations='Nairobi, Kenya', remote_preference='onsite' WHERE id=$1`, cand)
 	require.NoError(t, err)
+	// A first-match email went out before; the shortlist is empty again.
+	_, err = db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_alerted_at = now() WHERE id=$1`, cand)
+	require.NoError(t, err)
 	emb := unitVec1024(0)
 	seedIndex(t, db, ctx, cand, emb, []string{"job"}, nil, 0.45)
 	seedOpp(t, db, ctx, "opp_kampala", emb, "job", "UG")
@@ -78,6 +82,9 @@ func TestEmptyState_SuggestsWideningsThatAddMatchesAndAppliesThem(t *testing.T) 
 	s := get()
 	require.True(t, s.Empty)
 	require.True(t, s.Alerts.Email, "digests are on by default, so the first match is emailed")
+	var alerted sql.NullTime
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT first_match_alerted_at FROM candidate_profiles WHERE id=$1`, cand).Scan(&alerted))
+	require.False(t, alerted.Valid, "an empty shortlist renews the promise, so fan-out will keep it")
 	require.Zero(t, s.Alerts.DelayHours, "paid: no alert delay")
 	offered := map[string]int{}
 	for _, w := range s.Suggestions {

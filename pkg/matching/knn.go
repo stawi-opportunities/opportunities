@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -15,8 +16,9 @@ import (
 type KNN struct {
 	db *sql.DB
 
-	iterOnce sync.Once
-	iter     bool
+	iterMu    sync.Mutex
+	iterKnown bool
+	iter      bool
 }
 
 func NewKNN(db *sql.DB) *KNN { return &KNN{db: db} }
@@ -84,18 +86,22 @@ func (k *KNN) knnTx(ctx context.Context, limit int) (*sql.Tx, error) {
 
 // iterativeScan reports whether pgvector supports hnsw.iterative_scan
 // (>= 0.8; older versions reject the setting once the extension is loaded).
-// Checked once per KNN.
+// The answer is cached once known; a failed probe is retried next call.
 func (k *KNN) iterativeScan(ctx context.Context) bool {
-	k.iterOnce.Do(func() {
-		var v string
-		if err := k.db.QueryRowContext(ctx, `SELECT extversion FROM pg_extension WHERE extname = 'vector'`).Scan(&v); err != nil {
-			return
-		}
-		var major, minor int
-		if _, err := fmt.Sscanf(v, "%d.%d", &major, &minor); err == nil {
-			k.iter = major > 0 || minor >= 8
-		}
-	})
+	k.iterMu.Lock()
+	defer k.iterMu.Unlock()
+	if k.iterKnown {
+		return k.iter
+	}
+	var v string
+	if err := k.db.QueryRowContext(ctx, `SELECT extversion FROM pg_extension WHERE extname = 'vector'`).Scan(&v); err != nil {
+		return false
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(v, "%d.%d", &major, &minor); err != nil {
+		return false
+	}
+	k.iter, k.iterKnown = major > 0 || minor >= 8, true
 	return k.iter
 }
 
@@ -139,7 +145,13 @@ func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit,
 		}
 		out = append(out, h)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("matching: knn rows: %w", err)
+	}
+	// Iterative scans in relaxed_order return near neighbours slightly out
+	// of distance order.
+	sort.SliceStable(out, func(a, b int) bool { return out[a].Distance < out[b].Distance })
+	return out, nil
 }
 
 // ReverseKNNParams configures semantic (pgvector) opportunity retrieval for a
@@ -260,7 +272,13 @@ func (k *KNN) ReverseKNN(ctx context.Context, p ReverseKNNParams) ([]OppHit, err
 		}
 		out = append(out, h)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("matching: knn rows: %w", err)
+	}
+	// Iterative scans in relaxed_order return near neighbours slightly out
+	// of distance order.
+	sort.SliceStable(out, func(a, b int) bool { return out[a].Distance < out[b].Distance })
+	return out, nil
 }
 
 const opportunityFactsSQL = `

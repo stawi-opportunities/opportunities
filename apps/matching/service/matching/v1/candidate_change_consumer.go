@@ -186,6 +186,8 @@ func (c *CandidateChangeConsumer) handleOnce(ctx context.Context, payload []byte
 				WeeklyCap:   ent.WeeklyCap,
 				Kinds:       []string{"job"},
 				Enabled:     true,
+				// CV-field and persona vectors carry the Qwen query instruction.
+				EmbeddingVersion: matching.CandidateEmbedVersion,
 			}
 			if existing != nil {
 				ci.Enabled = existing.Enabled

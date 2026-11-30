@@ -233,6 +233,9 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 				RemoteOnly:     filters.RemoteOnly,
 				RerankText:     doc.RerankText,
 				Enabled:        true,
+				// The persona and match-query texts both carry the Qwen query
+				// instruction now.
+				EmbeddingVersion: matching.CandidateEmbedVersion,
 			}
 			existing, gErr := s.Index.Get(ctx, candidateID)
 			if gErr != nil && !errors.Is(gErr, matching.ErrNotFound) {

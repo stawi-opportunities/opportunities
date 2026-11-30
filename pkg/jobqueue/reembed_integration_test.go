@@ -4,6 +4,7 @@ package jobqueue_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -22,14 +23,18 @@ func TestStaleEmbeddings_ReturnsLiveListingsBelowTheCurrentVersion(t *testing.T)
 		       ('hidden', 'hidden', 'job', 'Hidden', 'https://x/4', NULL, 0, NULL, NULL)`, vec, vec, extraction.DocumentEmbedVersion)
 	exec(`UPDATE opportunities SET hidden = true WHERE canonical_id = 'hidden'`)
 
-	rows, err := d.store.StaleEmbeddings(d.ctx, 10)
+	rows, err := d.store.ClaimStaleEmbeddings(d.ctx, 10, time.Minute)
 	require.NoError(t, err)
 	ids := []string{}
 	for _, r := range rows {
 		ids = append(ids, r.CanonicalID)
 	}
-	require.Equal(t, []string{"none", "old"}, ids, "oldest version first; current and hidden rows skipped")
-	require.Equal(t, "Aga Khan", rows[1].IssuingEntity)
+	require.ElementsMatch(t, []string{"none", "old"}, ids, "current and hidden rows skipped")
+	for _, r := range rows {
+		if r.CanonicalID == "old" {
+			require.Equal(t, "Aga Khan", r.IssuingEntity)
+		}
+	}
 
 	newVec := make([]float32, 1024)
 	newVec[1] = 1
@@ -45,7 +50,7 @@ func TestStaleEmbeddings_ReturnsLiveListingsBelowTheCurrentVersion(t *testing.T)
 
 	// The live embed path stamps the current version.
 	require.NoError(t, d.store.SetEmbedding(d.ctx, "none", newVec, ""))
-	rows, err = d.store.StaleEmbeddings(d.ctx, 10)
+	rows, err = d.store.ClaimStaleEmbeddings(d.ctx, 10, time.Minute)
 	require.NoError(t, err)
 	require.Empty(t, rows)
 }
@@ -65,21 +70,23 @@ func TestReembed_FailedRowsAreLeftAndOneReplicaRuns(t *testing.T) {
 	for i := 0; i < jobqueue.ReembedMaxAttempts; i++ {
 		require.NoError(t, d.store.FailEmbedding(d.ctx, "bad"))
 	}
-	rows, err := d.store.StaleEmbeddings(d.ctx, 10)
+	rows, err := d.store.ClaimStaleEmbeddings(d.ctx, 10, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, "good", rows[0].CanonicalID, "a row that kept failing no longer blocks the head")
 
-	inner := false
-	ran, err := d.store.WithReembedLock(d.ctx, func() error {
-		var innerErr error
-		inner, innerErr = d.store.WithReembedLock(d.ctx, func() error { return nil })
-		return innerErr
-	})
+	// A leased row is not handed to another replica until its lease lapses.
+	require.NoError(t, d.product.Exec(`INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url)
+		VALUES ('other', 'other', 'job', 'Other', 'https://x/o')`).Error)
+	again, err := d.store.ClaimStaleEmbeddings(d.ctx, 10, time.Minute)
 	require.NoError(t, err)
-	require.True(t, ran)
-	require.False(t, inner, "a second replica skips while the first holds the lock")
-	ran, err = d.store.WithReembedLock(d.ctx, func() error { return nil })
+	require.Len(t, again, 1)
+	require.Equal(t, "other", again[0].CanonicalID)
+	require.NoError(t, d.product.Exec(`UPDATE opportunities SET embedding_lease_until = now() - interval '1 second'`).Error)
+	expired, err := d.store.ClaimStaleEmbeddings(d.ctx, 10, time.Minute)
 	require.NoError(t, err)
-	require.True(t, ran, "the lock is released with its transaction")
+	require.Len(t, expired, 2, "lapsed leases are claimable again")
+	n, err := d.store.CountStaleEmbeddings(d.ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), n, "the given-up row is not counted")
 }

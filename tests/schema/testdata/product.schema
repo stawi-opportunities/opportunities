@@ -91,6 +91,7 @@ col candidate_match_indexes.countries text[] not null default '{}'::text[]
 col candidate_match_indexes.daily_cap bigint not null default 25
 col candidate_match_indexes.embedded_at timestamp with time zone
 col candidate_match_indexes.embedding vector(1024) not null
+col candidate_match_indexes.embedding_version bigint not null default 0
 col candidate_match_indexes.enabled boolean not null default true
 col candidate_match_indexes.kinds text[] not null default '{job}'::text[]
 col candidate_match_indexes.min_score numeric not null default 0.5
@@ -290,6 +291,7 @@ col opportunities.description_raw text
 col opportunities.embedded_content_hash text
 col opportunities.embedding vector(1024)
 col opportunities.embedding_attempts bigint not null default 0
+col opportunities.embedding_lease_until timestamp with time zone
 col opportunities.embedding_version bigint not null default 0
 col opportunities.employment_type text
 col opportunities.first_seen_at timestamp with time zone not null default now()

@@ -291,63 +291,62 @@ type StaleEmbedding struct {
 	Description   string
 }
 
-// StaleEmbeddings returns up to limit live listings whose stored vector was
-// built with an older document format (or is missing), oldest version first.
-func (s *Store) StaleEmbeddings(ctx context.Context, limit int) ([]StaleEmbedding, error) {
+// ClaimStaleEmbeddings leases up to limit live listings whose stored vector
+// was built with an older document format (or is missing), oldest version
+// first, for lease. One statement on the primary: concurrent replicas get
+// disjoint rows (SKIP LOCKED) and no transaction stays open while they embed.
+func (s *Store) ClaimStaleEmbeddings(ctx context.Context, limit int, lease time.Duration) ([]StaleEmbedding, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("jobqueue: database is not configured")
 	}
 	var rows []StaleEmbedding
-	err := s.product()(ctx, true).WithContext(ctx).Raw(
-		`SELECT canonical_id, title, COALESCE(issuing_entity, '') AS issuing_entity, COALESCE(description, '') AS description
-		   FROM opportunities
-		  WHERE hidden = false AND status = 'active' AND embedding_version < ? AND embedding_attempts < ?
-		  ORDER BY embedding_attempts, embedding_version, canonical_id
-		  LIMIT ?`, extraction.DocumentEmbedVersion, ReembedMaxAttempts, limit,
+	err := s.product()(ctx, false).WithContext(ctx).Raw(
+		`UPDATE opportunities o SET embedding_lease_until = now() + make_interval(secs => ?)
+		  WHERE o.canonical_id IN (
+		        SELECT canonical_id FROM opportunities
+		         WHERE hidden = false AND status = 'active' AND embedding_version < ? AND embedding_attempts < ?
+		           AND (embedding_lease_until IS NULL OR embedding_lease_until < now())
+		         ORDER BY embedding_attempts, embedding_version, canonical_id
+		         LIMIT ?
+		         FOR UPDATE SKIP LOCKED)
+		 RETURNING o.canonical_id, o.title, COALESCE(o.issuing_entity, '') AS issuing_entity,
+		           COALESCE(o.description, '') AS description`,
+		lease.Seconds(), extraction.DocumentEmbedVersion, ReembedMaxAttempts, limit,
 	).Scan(&rows).Error
 	if err != nil {
-		return nil, fmt.Errorf("jobqueue: stale embeddings: %w", err)
+		return nil, fmt.Errorf("jobqueue: claim stale embeddings: %w", err)
 	}
 	return rows, nil
+}
+
+// CountStaleEmbeddings is how many live listings still wait for the current
+// document format (rows given up on excluded).
+func (s *Store) CountStaleEmbeddings(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.product()(ctx, false).WithContext(ctx).Raw(
+		`SELECT count(*) FROM opportunities WHERE hidden = false AND status = 'active'
+		   AND embedding_version < ? AND embedding_attempts < ?`, extraction.DocumentEmbedVersion, ReembedMaxAttempts,
+	).Scan(&n).Error
+	if err != nil {
+		return 0, fmt.Errorf("jobqueue: count stale embeddings: %w", err)
+	}
+	return n, nil
 }
 
 // ReembedMaxAttempts is how many failed re-embeds a listing gets before the
 // loop leaves it (its old vector stays in place).
 const ReembedMaxAttempts = 5
 
-// FailEmbedding records a failed re-embed of one listing.
+// FailEmbedding records that the embedding service rejected one listing's
+// input (not an outage: those are never counted).
 func (s *Store) FailEmbedding(ctx context.Context, canonicalID string) error {
 	if s == nil || s.db == nil {
 		return errors.New("jobqueue: database is not configured")
 	}
 	return s.product()(ctx, false).WithContext(ctx).Exec(
-		`UPDATE opportunities SET embedding_attempts = embedding_attempts + 1 WHERE canonical_id = ?`, canonicalID,
+		`UPDATE opportunities SET embedding_attempts = embedding_attempts + 1, embedding_lease_until = NULL
+		 WHERE canonical_id = ?`, canonicalID,
 	).Error
-}
-
-// reembedLockKey is the advisory lock that keeps one worker replica
-// re-embedding at a time.
-const reembedLockKey = 0x5354_4157_5245_4d42 // "STAWREMB"
-
-// WithReembedLock runs fn only when no other replica holds the re-embed lock
-// (a transaction-scoped advisory lock, safe behind a transaction pooler);
-// ran=false when another replica has it.
-func (s *Store) WithReembedLock(ctx context.Context, fn func() error) (ran bool, err error) {
-	if s == nil || s.db == nil {
-		return false, errors.New("jobqueue: database is not configured")
-	}
-	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var got bool
-		if err := tx.Raw(`SELECT pg_try_advisory_xact_lock(?)`, int64(reembedLockKey)).Scan(&got).Error; err != nil {
-			return fmt.Errorf("jobqueue: re-embed lock: %w", err)
-		}
-		if !got {
-			return nil
-		}
-		ran = true
-		return fn()
-	})
-	return ran, err
 }
 
 // SetEmbeddingVersioned stores a re-embedded vector unless the row was
@@ -360,7 +359,7 @@ func (s *Store) SetEmbeddingVersioned(ctx context.Context, canonicalID string, v
 		return errors.New("jobqueue: invalid embedding write")
 	}
 	return s.product()(ctx, false).WithContext(ctx).Exec(
-		`UPDATE opportunities SET embedding = ?::vector, embedding_version = ?
+		`UPDATE opportunities SET embedding = ?::vector, embedding_version = ?, embedding_lease_until = NULL
 		 WHERE canonical_id = ? AND embedding_version < ?`,
 		vectorLiteral(vec), extraction.DocumentEmbedVersion, canonicalID, extraction.DocumentEmbedVersion,
 	).Error

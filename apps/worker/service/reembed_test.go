@@ -3,11 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
@@ -17,25 +20,15 @@ type fakeReembedStore struct {
 	stored map[string][]float32
 	failed []string
 	err    error
-	locked bool
 }
 
-func (f *fakeReembedStore) FailEmbedding(_ context.Context, id string) error {
-	f.failed = append(f.failed, id)
-	return nil
-}
-
-func (f *fakeReembedStore) WithReembedLock(_ context.Context, fn func() error) (bool, error) {
-	if f.locked {
-		return false, nil
-	}
-	return true, fn()
-}
-
-func (f *fakeReembedStore) StaleEmbeddings(_ context.Context, limit int) ([]jobqueue.StaleEmbedding, error) {
+func (f *fakeReembedStore) ClaimStaleEmbeddings(_ context.Context, limit int, _ time.Duration) ([]jobqueue.StaleEmbedding, error) {
 	f.limits = append(f.limits, limit)
-	n := min(limit, len(f.stale))
-	return f.stale[:n], f.err
+	return f.stale[:min(limit, len(f.stale))], f.err
+}
+
+func (f *fakeReembedStore) CountStaleEmbeddings(context.Context) (int64, error) {
+	return int64(len(f.stale) - len(f.stored)), nil
 }
 
 func (f *fakeReembedStore) SetEmbeddingVersioned(_ context.Context, id string, vec []float32) error {
@@ -46,11 +39,16 @@ func (f *fakeReembedStore) SetEmbeddingVersioned(_ context.Context, id string, v
 	return nil
 }
 
+func (f *fakeReembedStore) FailEmbedding(_ context.Context, id string) error {
+	f.failed = append(f.failed, id)
+	return nil
+}
+
 type fakeBatchEmbedder struct {
 	calls [][]string
 	err   error
 	short bool
-	// bad makes any request containing this text fail (one bad listing).
+	// bad makes any request containing this text rejected (4xx).
 	bad string
 }
 
@@ -61,7 +59,7 @@ func (f *fakeBatchEmbedder) EmbedBatch(_ context.Context, texts []string) ([][]f
 	}
 	for _, t := range texts {
 		if f.bad != "" && strings.Contains(t, f.bad) {
-			return nil, errors.New("400 input rejected")
+			return nil, &extraction.EmbedRejectedError{Status: 400, Body: "input rejected"}
 		}
 	}
 	n := len(texts)
@@ -84,7 +82,7 @@ func TestReembedder_StepEmbedsOneBoundedBatchAsDocuments(t *testing.T) {
 	n, err := NewReembedder(store, emb, 3, 0).Step(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 3, n)
-	require.Equal(t, []int{3}, store.limits, "one batch per step")
+	require.Equal(t, []int{3}, store.limits, "one leased batch per step")
 	require.Len(t, emb.calls, 1, "one embedding request per step")
 	require.Equal(t, "Nurse · Aga Khan · ICU", strings.TrimSpace(emb.calls[0][0]), "documents carry no prefix")
 	require.Len(t, store.stored, 3)
@@ -92,30 +90,35 @@ func TestReembedder_StepEmbedsOneBoundedBatchAsDocuments(t *testing.T) {
 
 func TestReembedder_StepFailures(t *testing.T) {
 	stale := []jobqueue.StaleEmbedding{{CanonicalID: "a", Title: "x"}, {CanonicalID: "b", Title: "y"}}
-	t.Run("embedder down: every row counted, nothing stored", func(t *testing.T) {
-		store := &fakeReembedStore{stale: stale}
-		n, err := NewReembedder(store, &fakeBatchEmbedder{err: errors.New("503")}, 64, 0).Step(context.Background())
-		require.NoError(t, err)
-		require.Zero(t, n)
-		require.Empty(t, store.stored)
-		require.Equal(t, []string{"a", "b"}, store.failed)
-	})
-	t.Run("one bad listing does not block the rest", func(t *testing.T) {
+	for name, outage := range map[string]error{
+		"embedder down (503)": errors.New("embed: failed after 4 attempts: embed: status 503"),
+		"transport error":     fmt.Errorf("embed: request: %w", errors.New("connection refused")),
+	} {
+		t.Run(name+": the tick aborts and nothing is counted", func(t *testing.T) {
+			store := &fakeReembedStore{stale: stale}
+			n, err := NewReembedder(store, &fakeBatchEmbedder{err: outage}, 64, 0).Step(context.Background())
+			require.Error(t, err)
+			require.Zero(t, n)
+			require.Empty(t, store.stored)
+			require.Empty(t, store.failed, "an outage never strands rows")
+		})
+	}
+	t.Run("one rejected listing does not block the rest", func(t *testing.T) {
 		store := &fakeReembedStore{stale: stale}
 		emb := &fakeBatchEmbedder{bad: "y"}
 		n, err := NewReembedder(store, emb, 64, 0).Step(context.Background())
 		require.NoError(t, err)
 		require.Equal(t, 1, n)
 		require.Contains(t, store.stored, "a")
-		require.Equal(t, []string{"b"}, store.failed)
+		require.Equal(t, []string{"b"}, store.failed, "only the rejected input is counted")
 		require.Len(t, emb.calls, 3, "the batch, then one request per listing")
 	})
-	t.Run("short reply falls back to one by one", func(t *testing.T) {
+	t.Run("short reply aborts without counting", func(t *testing.T) {
 		store := &fakeReembedStore{stale: stale}
 		n, err := NewReembedder(store, &fakeBatchEmbedder{short: true}, 64, 0).Step(context.Background())
-		require.NoError(t, err)
-		require.Zero(t, n, "a short reply to a single input is a failure too")
-		require.Len(t, store.failed, 2)
+		require.Error(t, err)
+		require.Zero(t, n)
+		require.Empty(t, store.failed)
 	})
 	t.Run("store read fails", func(t *testing.T) {
 		n, err := NewReembedder(&fakeReembedStore{err: errors.New("db")}, &fakeBatchEmbedder{}, 64, 0).Step(context.Background())

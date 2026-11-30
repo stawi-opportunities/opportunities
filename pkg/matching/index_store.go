@@ -32,6 +32,8 @@ type CandidateIndex struct {
 	RerankText string
 	Enabled    bool
 	UpdatedAt  time.Time
+	// EmbeddingVersion is how Embedding was built (CandidateEmbedVersion now).
+	EmbeddingVersion int
 }
 
 // IndexStore persists and retrieves CandidateIndex rows.
@@ -71,8 +73,8 @@ func (s *IndexStore) CandidatePlanAndSubscription(ctx context.Context, candidate
 const upsertIndexSQL = `
 INSERT INTO candidate_match_indexes
     (candidate_id, embedding, min_score, daily_cap, weekly_cap,
-     kinds, countries, salary_floor_usd, remote_only, rerank_text, enabled, updated_at)
-VALUES ($1, $2::vector, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
+     kinds, countries, salary_floor_usd, remote_only, rerank_text, enabled, embedding_version, updated_at)
+VALUES ($1, $2::vector, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
 ON CONFLICT (candidate_id) DO UPDATE
    SET embedded_at      = CASE
                             WHEN candidate_match_indexes.embedding IS DISTINCT FROM EXCLUDED.embedding
@@ -96,6 +98,7 @@ ON CONFLICT (candidate_id) DO UPDATE
                             ELSE candidate_match_indexes.rerank_text
                           END,
        enabled          = EXCLUDED.enabled,
+       embedding_version = EXCLUDED.embedding_version,
        updated_at       = now()
 `
 
@@ -112,10 +115,60 @@ func (s *IndexStore) Upsert(ctx context.Context, ci CandidateIndex) error {
 		ci.CandidateID, vectorLiteral(ci.Embedding),
 		ci.MinScore, ci.DailyCap, ci.WeeklyCap,
 		pq.Array(kindsOrDefault(ci.Kinds)), pq.Array(textArray(ci.Countries)),
-		floor, ci.RemoteOnly, ci.RerankText, ci.Enabled,
+		floor, ci.RemoteOnly, ci.RerankText, ci.Enabled, ci.EmbeddingVersion,
 	)
 	if err != nil {
 		return fmt.Errorf("matching: index upsert: %w", err)
+	}
+	return nil
+}
+
+// CandidateEmbedVersion is how seeker vectors are built now: the Qwen3
+// query instruction over the seeker's match query (SeekerQueryInstruction).
+// 0 is the E5 "query:" era.
+const CandidateEmbedVersion = 2
+
+// StaleCandidateVectors returns up to limit enabled candidates whose vector
+// predates CandidateEmbedVersion (rows marked unbuildable excluded).
+func (s *IndexStore) StaleCandidateVectors(ctx context.Context, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT candidate_id FROM candidate_match_indexes
+		WHERE enabled AND embedding_version >= 0 AND embedding_version < $1
+		ORDER BY candidate_id LIMIT $2`, CandidateEmbedVersion, limit)
+	if err != nil {
+		return nil, fmt.Errorf("matching: stale candidate vectors: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("matching: stale candidate vectors scan: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// SetCandidateVector replaces a stale candidate vector in the current format.
+// embedded_at is left alone: the profile did not change, only how it is
+// embedded, so the candidate's current matches stay current.
+func (s *IndexStore) SetCandidateVector(ctx context.Context, candidateID string, vec []float32) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE candidate_match_indexes
+		SET embedding = $2::vector, embedding_version = $3, updated_at = now()
+		WHERE candidate_id = $1 AND embedding_version < $3`, candidateID, vectorLiteral(vec), CandidateEmbedVersion)
+	if err != nil {
+		return fmt.Errorf("matching: set candidate vector %s: %w", candidateID, err)
+	}
+	return nil
+}
+
+// MarkCandidateVectorUnbuildable records that a stale vector has no seeker
+// profile to rebuild it from (the next refresh or CV upload rebuilds it).
+func (s *IndexStore) MarkCandidateVectorUnbuildable(ctx context.Context, candidateID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE candidate_match_indexes SET embedding_version = -1
+		WHERE candidate_id = $1 AND embedding_version >= 0 AND embedding_version < $2`, candidateID, CandidateEmbedVersion)
+	if err != nil {
+		return fmt.Errorf("matching: mark candidate vector %s: %w", candidateID, err)
 	}
 	return nil
 }

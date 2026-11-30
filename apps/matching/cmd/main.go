@@ -1291,13 +1291,20 @@ func main() {
 			return meV1.ReembedCandidate(ctx, reembedDeps, candidateID)
 		},
 	}
-	svc.Init(ctx, background.Option(append(backgroundLoops,
+	loops := append(backgroundLoops,
 		matchAlerts.Loop(time.Minute),
 		placementReembed.Loop(time.Minute),
 		// CV sectioning jobs whose queue retries ran out stay processing;
 		// fail them so the candidate is told and can upload again.
 		cvupload.Reaper(cvJobs, 5*time.Minute),
-	)...))
+	)
+	if cfg.CandidateReembedEnabled && extractor != nil && sqlDB != nil {
+		loops = append(loops, (&matchingv1.CandidateReembedder{
+			DB: sqlDB, Index: matching.NewIndexStore(sqlDB), Embedder: extractor,
+			Batch: cfg.CandidateReembedBatch, Interval: cfg.CandidateReembedInterval,
+		}).Loop())
+	}
+	svc.Init(ctx, background.Option(loops...))
 
 	if err := svc.Run(ctx, ""); err != nil {
 		log.WithError(err).Error("candidates: service run failed")

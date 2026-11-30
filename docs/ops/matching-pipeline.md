@@ -123,6 +123,8 @@ windows work across timezones (see `definitions/trustage/README.md`).
 `TemplateSave`. See `definitions/notification-templates/README.md`.
 | `MATCHING_FANOUT_ENABLED` | **`false`** | Path A consumer (invoke-only product default) |
 | `MATCHING_REFANOUT_MAX_BATCH` | `500` | Max listings per `/_admin/matches/refanout` call |
+| `CANDIDATE_REEMBED_ENABLED` | **`false`** | Rebuild pre-Qwen seeker vectors ([migration](#embedding-format-migration-qwen-documents-and-queries)) |
+| `CANDIDATE_REEMBED_BATCH` / `_INTERVAL` | `32` / `30s` | Seekers per tick / tick |
 | `MATCHING_REFANOUT_RATE_PER_SEC` | `50` | Re-fan publish rate limit |
 | `MATCHING_REFANOUT_PUBLISH_URI` | fan-out queue URI | Queue URI re-fan publishes to |
 | `OPPORTUNITY_FANOUT_QUEUE_URI` | mem://… | NATS workqueue for fan-out jobs |
@@ -149,6 +151,8 @@ windows work across timezones (see `definitions/trustage/README.md`).
 |-----|---------|
 | `WORKER_EMBED_QUEUE_URL` | Opportunity embed queue |
 | `MATCHING_FANOUT_QUEUE_URL` | Publish `OpportunityFanOutV1` after embed (only useful if Path A is on) |
+| `REEMBED_ENABLED` | Rebuild listing vectors older than the current format, **off by default** ([migration](#embedding-format-migration-qwen-documents-and-queries)) |
+| `REEMBED_BATCH` / `REEMBED_INTERVAL` | Listings per tick (64, one request, max 128) / tick (15s) |
 
 If `MATCHING_FANOUT_QUEUE_URL` is unset, embeds still work but Path A is not
 fed. Path A is **off by default** — production invoke-only setups do not need
@@ -334,6 +338,37 @@ while :; do
 done
 # Apply: same loop without dry_run=true. Undo: replace retire=true with unretire=true.
 ```
+
+## Embedding format migration (Qwen documents and queries)
+
+Listings are embedded without the old E5 `passage:` prefix
+(`opportunities.embedding_version` = 2) and seekers with the Qwen query
+instruction (`candidate_match_indexes.embedding_version` = 2). Older vectors
+are rebuilt by two bounded loops, **off by default** so no pod running an
+older release can write the old format over a rebuilt vector:
+
+1. Roll out the release (matching first: its setup Job adds the columns, then
+   the worker).
+2. Once **every** worker and matching pod runs it, set `REEMBED_ENABLED=true`
+   on the worker and `CANDIDATE_REEMBED_ENABLED=true` on matching.
+   - Worker: `REEMBED_BATCH` listings (default 64, one embedding request) per
+     `REEMBED_INTERVAL` (15s), leased per replica, about 25 minutes for 7k
+     listings. An embedder outage pauses the loop without counting against
+     listings; a listing whose input the embedder rejects (4xx) five times
+     keeps its old vector (`embedding_attempts`).
+   - Matching: `CANDIDATE_REEMBED_BATCH` seekers (32) per
+     `CANDIDATE_REEMBED_INTERVAL` (30s), rebuilt from the current profile;
+     `embedded_at` is not touched, so current matches stay current.
+     Candidates without a seeker profile are marked `-1` and rebuilt by their
+     next refresh or CV upload.
+3. When the worker logs `reembed: backfill drained`, or
+   `SELECT count(*) FROM opportunities WHERE hidden = false AND status = 'active'
+   AND embedding_version < 2 AND embedding_attempts < 5` returns 0, re-fan the
+   catalogue and retire what no longer fits: the replay of
+   [Re-fan the catalogue](#re-fan-the-catalogue-after-a-matching-rule-change),
+   then `refanout?retire=true` as in
+   [Retire matches](#retire-matches-that-no-longer-fit). Matches written while
+   the catalogue mixed both formats are then rescored on the new vectors.
 
 ## Reliability notes
 

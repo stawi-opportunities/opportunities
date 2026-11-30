@@ -748,6 +748,9 @@ func (e *Extractor) embedInputs(ctx context.Context, inputs []string) ([][]float
 		if resp.StatusCode != http.StatusOK {
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 			_ = resp.Body.Close()
+			if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+				return nil, &EmbedRejectedError{Status: resp.StatusCode, Body: string(b)}
+			}
 			return nil, fmt.Errorf("embed: status %d: %s", resp.StatusCode, string(b))
 		}
 		// OpenAI-compatible embedding responses: {data: [{embedding: [...]}]}
@@ -774,6 +777,25 @@ func (e *Extractor) embedInputs(ctx context.Context, inputs []string) ([][]float
 		return vecs, nil
 	}
 	return nil, fmt.Errorf("embed: failed after %d attempts: %w", maxAttempts, lastErr)
+}
+
+// EmbedRejectedError is the embedding service refusing the input itself
+// (a 4xx other than 429): retrying the same input cannot succeed. Anything
+// else (transport errors, 429, 5xx) is the service being unavailable.
+type EmbedRejectedError struct {
+	Status int
+	Body   string
+}
+
+func (e *EmbedRejectedError) Error() string {
+	return fmt.Sprintf("embed: status %d: %s", e.Status, e.Body)
+}
+
+// IsEmbedRejection reports whether err is the embedding service rejecting
+// the input (EmbedRejectedError), not an outage.
+func IsEmbedRejection(err error) bool {
+	var r *EmbedRejectedError
+	return errors.As(err, &r)
 }
 
 func (e *Extractor) waitForEmbeddingTurn(ctx context.Context) (func(), error) {
