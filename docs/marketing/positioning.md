@@ -1,0 +1,202 @@
+# Stawi CV: positioning and messaging
+
+Status: adopted for the public site (stawicv.com), 2026-11-29.
+Owner of the facts: this file. Each product claim below names the code that
+makes it true. If the code changes, change this file and the copy together.
+
+The product name comes from `ui/data/brand.json` (`name`: "Stawi CV", two
+words, CV in capitals). Content strings write `{brand}`; templates read the
+config. Never hard-code the name or the host.
+
+## 1. Who it is for
+
+Job seekers in Kenya, Nigeria, Ghana, Uganda, South Africa and the rest of
+Africa: mostly graduates and early- to mid-career people, searching on a
+phone, often on a data budget, applying to many adverts a week. Secondary:
+students looking for scholarships, and small firms and founders looking for
+tenders and funding.
+
+## 2. Their pains
+
+What the research and the market say (sources at the end):
+
+1. **Listings are scattered.** Jobs are spread across a dozen boards, company
+   sites, newspapers and hundreds of WhatsApp and Telegram groups. Adverts are
+   buried between messages and disappear before people can act on them.
+2. **Fake jobs and scams.** Fake adverts copying real employers (supermarkets,
+   hospitals, tax authorities) ask for "registration" or "processing" fees,
+   documents, or lure people abroad. Warnings from employers and fact-checkers
+   are constant.
+3. **Expired and duplicate listings.** The same advert is reposted for weeks
+   after it closed; people waste applications and data on dead jobs.
+4. **Not knowing which jobs fit.** Hundreds of adverts, no way to tell which
+   ones they have a real chance at.
+5. **No time to search every day.** Good jobs fill fast; checking every source
+   daily is a job in itself.
+6. **Missing deadlines.** Public-sector and NGO adverts close within one or
+   two weeks; people hear about them too late.
+7. **Unclear how to apply.** "Send your CV and cover letter to ... quoting
+   reference ..." is hidden in long descriptions; applications get rejected
+   for missing a step.
+8. **CVs rejected by ATS.** Banks, telcos, NGOs and multinationals screen CVs
+   by software; a CV in two columns or without the job's words is never read.
+
+## 3. What the product actually does (verified)
+
+| Capability | True today | Evidence |
+|---|---|---|
+| Collects listings from job boards and some employer sites, on a 12-hour cycle (adaptive) | Yes | `seeds/**` (BrighterMonday KE/UG, Jobberman NG/GH, MyJobMag, Careers24 ...), `pkg/freshness/scheduler.go` |
+| Does **not** read WhatsApp or Telegram | Correct, and a selling point | `pkg/sourceverify/blocklist.go` blocks social sources |
+| Merges duplicates | Yes | `pkg/normalize/normalize.go` hard key |
+| Takes down listings that close or vanish from their source | Yes (unseen 7 days, or past deadline) | `apps/crawler/service/retention_expire.go`; job pages 410 after the deadline (`functions/_lib/detail.ts`) |
+| Every listing names who offers it and links to the real application | Yes (title, description, issuer and apply URL required) | `pkg/opportunity/verify.go`, `pkg/crawlaccept/accept.go` |
+| Scam handling | Partial: user flags; 3 open flags hide a listing; admin triage. **No automatic scam classifier.** | `apps/api/cmd/flags_admin.go`, `pkg/domain/flag.go` |
+| Matches jobs to the CV, 70% fit floor | Yes, for everyone | `pkg/matching/free_shortlist.go`, `invoke.go` |
+| Free: top 3 matches in full, plus a count of the rest **capped at 6** | Yes, server-enforced | `ui/data/free_tier.json`, `pkg/freetier` |
+| Free: match alerts 48 h late, 10 saved jobs, no fit score, no apply URL on matches | Yes, server-enforced | `apps/matching/service/alerts/alerts.go`, `me_saved_jobs.go`, `me_opportunities.go` |
+| Paid: every match, fit score, how-to-apply text, instant alerts (opt-in), digests twice daily/daily/weekly, unlimited saves | Yes | `me_apply.go`, `alerts.go`, `pkg/matching/digest_schedule.go` |
+| Plans on sale | Starter only, a one-month pass with no automatic renewal (Managed retired from sale 2026-11-29) | `pkg/billing/catalog.go` `OfferedPlans` |
+| Dedicated agent, priority alerts, auto-apply, interview prep | **No** | `Priority` is never read; `MeAgent` never filled; auto-apply off |
+| $2 ATS report: score /100 on 5 parts, priority fixes with a reason, keyword fit vs matched jobs (shortlist only for an unpaid buyer), emailed | Yes | `apps/matching/service/http/v1/ats_report.go`, `pkg/cv/scorer.go`, `pkg/cv/fixes.go` |
+| ATS report rewrites (before/after) | **No** (`AttachRewrites` never called) | |
+| Free CV ATS score | **No.** The free tool is the job-fit check (paste a job advert) | `apps/matching/service/http/v1/tools.go` |
+| Payment | Card, Flutterwave hosted checkout, USD only. **No mobile money / M-Pesa.** | `pkg/billing/route.go`, `payment_gateway.go` |
+| Renewal | One payment = one month; **no auto-renewal**; cancel any time | `pkg/repository/candidate.go` |
+| Alert channels | **Email only** (WhatsApp/Telegram/SMS flags exist but nothing sends) | `pkg/notify` |
+| Localisation | English only, so no hreflang | `ui/app/src/i18n/strings.ts` |
+| Scholarships, tenders, funding, deals | Pages exist; only jobs and scholarships (DAAD) have seeded sources | `seeds/**`. Do not promise volume for tenders, funding, deals |
+| Apply links are public | Yes: anyone signed in can open the employer page from a public job page | `OpportunityDetail.tsx`; the paywall is the how-to-apply text and the matches, not the link |
+
+## 4. Pain → free → paid
+
+The rule: the pain the page names is the one the payment removes. Free proves
+the product solved it for *this* user (their CV, their matches); paying removes
+the limit.
+
+| Pain | Free shows it is solved (limited) | Paid gives the full relief |
+|---|---|---|
+| Not knowing which jobs fit | Your top 3 matches in full, scored against your CV, and "N more matches are waiting" | Starter: every match above 70%, each with a fit score |
+| No time to search daily | Match alerts, 48 hours after members; a regular new-jobs email | Instant alert for each new match (opt-in) and a digest twice daily, daily or weekly |
+| Missing deadlines | Closing date and days left on every listing; closed adverts removed | Alerts the day a match appears, not 2 days later, while the advert is still open |
+| Unclear how to apply | Apply button to the employer's page | How to apply: the email steps, contacts and portal notes pulled out of the advert |
+| CV rejected by ATS | Free job-fit check for one advert; free guide | US$2 ATS report: why the CV is filtered out and what to fix first |
+| Scattered listings | Free, always: one list, every country page, search | (not sold; acquisition) |
+| Scams, expired, duplicates | Free, always: named employer, real apply link, duplicates merged, closed adverts removed, flagging | (not sold; trust) |
+| Too many saved jobs to track | 10 saved jobs | Unlimited saved jobs |
+
+**The free count.** The brief asked for "X matches found for you, 3
+unlocked". The server sends the locked count capped at `lockedPreview` (6), so
+the true message is "3 unlocked, N more waiting (N ≤ 6)". Copy must not
+imply a total. Owner decision: raise `lockedPreview` or send the real total
+(`pkg/freetier`) if "X matches found" is wanted; the strongest paywall is the
+real number.
+
+**Managed.** Retired from sale (owner decision 2026-11-29): only Starter is
+offered until auto-apply is real and robust. Existing Managed holders still
+resolve in `pkg/billing`, but no public page, plan picker or JSON-LD lists it;
+`ui/data/plans.json` lists exactly `billing.OfferedPlans()`.
+
+## 5. Messages
+
+**Headline (home, H1):** Jobs that fit your CV, without the search.
+
+**Subhead:** Stawi CV gathers jobs from job boards and employers across
+Kenya, Nigeria, Ghana, Uganda, South Africa and beyond, removes the duplicates
+and closed adverts, and shows you the ones that fit.
+
+**Brand line (kept for OG image and footer):** Jobs across Africa, checked
+every morning. / Good work, close to home.
+
+**Value props (home "minus the worst parts"):**
+1. One list, not fifty groups.
+2. No closed adverts.
+3. A named employer, every time. You never pay us to apply.
+4. Know why your CV is rejected (US$2 ATS report).
+
+**Words to use:** fit, your CV, match, closing date, how to apply, named
+employer, US$, one month, does not renew.
+**Words to avoid:** AI (as a selling word), curated, verified, guaranteed,
+unlimited discovery, priority, agent, mobile money, rewrites, "every job in
+Africa".
+
+## 6. Objection handling
+
+| Objection | Answer (as on /pricing/ and /faq/) |
+|---|---|
+| Why pay when browsing is free? | Browsing shows everything. A plan saves the search: every job that fits your CV, a fit score, an alert the day it appears instead of two days later, and the exact steps to apply. |
+| Is it a scam itself? / Will I be charged again? | Card on a secure Flutterwave checkout. Each payment covers one month and does not renew on its own. Cancel from the dashboard any time. |
+| Are the jobs real? | From established job boards and employer sites, not forwarded chats; named employer and real apply link required; closed adverts removed; flag anything that asks for money. No check catches every fake (honest). |
+| Will anyone ask me to pay for a job? | Not through Stawi CV, and a real employer never will. |
+| Price | US$10 is one month of every match; US$2 for the ATS report, once, no plan. Prices in USD; the bank converts. |
+| Do you apply for me? | No; you apply on the employer's site, so you control every application. |
+
+## 7. Calls to action per page
+
+| Page | Primary CTA | Secondary |
+|---|---|---|
+| Home | Get my free matches | Search jobs (hero form) |
+| /jobs/, country, category, kind lists | Get my free matches (CTA band, signed out) | Filters |
+| Job page | Apply on {host} (sign in) | How to apply (members) |
+| Pricing | Choose Starter | Get my ATS report; Get my free matches |
+| Dashboard locked matches | See plans and upgrade | — |
+| How-to-apply lock | Subscribe | Sign in |
+| Guide: fake jobs | Browse open jobs | Get matched to your CV |
+| Guide: ATS CV | Get my ATS report | See plans |
+| FAQ | Email support | — |
+
+Recommended copy for the locked-matches prompt (component owned by the
+candidate-app redesign, #236): heading "{n} more jobs match your CV", body
+"Free shows your top matches. Starter unlocks every one, with a fit score and
+the steps to apply, and alerts you the day new matches appear instead of 2
+days later." (body already in `free.lockedBody`), button "Unlock all my
+matches".
+
+## 8. Email subject lines
+
+| Template | Subject |
+|---|---|
+| matches.ready (paid alert) | A new job matches your CV: {title} |
+| matches.free (free alert) | New jobs that match your CV / "N new jobs match your CV. See them all" |
+| matches.digest | N new jobs that fit your CV |
+| weekly_jobs.digest (free) | New jobs this week in {country}. See which fit your CV |
+| cv.stale_nudge | Is your CV up to date? An old CV gets weaker matches |
+| cv.ats_report | owned by the host/brand rename (PR A) |
+
+## 9. SEO
+
+Titles are `seoTitle` in front matter (≤ 60 characters with " · Stawi CV"),
+descriptions ≤ 155. Job pages build theirs in `functions/_lib/job-page.ts`
+(`seoTitle`: company dropped before the title is cut, brand always kept).
+
+| Page | Title |
+|---|---|
+| Home | Jobs in Africa matched to your CV · Stawi CV |
+| /jobs/ | Latest jobs in Africa, checked daily · Stawi CV |
+| /l/ke/ (and ng, gh, ug, za, tz, rw, et, eg, ma) | Jobs in Kenya matched to your CV · Stawi CV |
+| /l/us/ etc. (outside Africa) | Jobs in the United States · Stawi CV |
+| /categories/<slug>/ | e.g. Data and analytics jobs in Africa and remote · Stawi CV |
+| /scholarships/ | Scholarships for African students, open now · Stawi CV |
+| /tenders/ | Tenders and RFPs in Africa, open now · Stawi CV |
+| /funding/ | Grants and funding calls in Africa · Stawi CV |
+| /deals/ | Deals for job seekers and small businesses · Stawi CV |
+| Job page | {Title} at {Company} · Stawi CV |
+| /pricing/ | Pricing: see every job that fits your CV · Stawi CV |
+| /faq/ | FAQ: matches, plans, payment and safety · Stawi CV |
+| /about/ | About us: how we find and check jobs · Stawi CV |
+| /guides/fake-job-scams/ | How to spot a fake job offer in Africa · Stawi CV |
+| /guides/ats-friendly-cv/ | How to write a CV that passes ATS · Stawi CV |
+
+Indexing rules: canonical = the page on `baseURL` (https://stawicv.com/);
+search, filtered, paged and empty list pages are `noindex, follow`
+(`functions/_lib/build.ts`); closed listings are 410 + noindex without
+JobPosting; app, auth and shell pages are noindex and out of the sitemap.
+
+## Sources
+
+- Nation Africa, "How online scammers are targeting Kenyan job seekers".
+- AllAfrica, Quickmart, KURA and Huduma Kenya fake recruitment warnings, 2025.
+- Africa Check, fake Huduma Kenya and "KSh1,000 daily" job scam fact-checks.
+- K24, "KRA warns Kenyans over fake recruitment advertisements".
+- The Citizen (SA), "These WhatsApp groups are offering hope to SA job seekers" (≈850 groups).
+- The Guardian Nigeria, on aggregation platforms in a fragmented job market.
+- AFP fact-check, "Job seekers in Africa easy prey for online scammers" (2022).

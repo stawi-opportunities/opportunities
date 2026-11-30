@@ -1,60 +1,81 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 {{- $brand := hugo.Data.brand }}
-{{- $title := partial "brandify.html" .Title }}
-<title>{{ if .IsHome }}{{ $brand.name }}: {{ $brand.tagline }}{{ else }}{{ $title }} · {{ $brand.name }}{{ end }}</title>
-{{ with .Params.robots }}<meta name="robots" content="{{ . }}">{{ end }}
+{{- /* Title: front matter seoTitle (may use {brand}) when set, else
+       "<Title> · <brand>". Every indexable page sets a seoTitle of at most
+       about 60 characters; see docs/marketing/positioning.md. */}}
+{{- $title := "" }}
+{{- with .Params.seoTitle }}{{ $title = partial "brandify.html" . }}{{ else }}{{ $title = printf "%s · %s" (partial "brandify.html" $.Title) $brand.name }}{{ end }}
+{{- if eq .Kind "404" }}{{ $title = printf "Page not found · %s" $brand.name }}{{ end }}
 {{- $desc := partial "brandify.html" (.Description | default $brand.description) }}
+{{- $robots := .Params.robots | default "" }}
+{{- if eq .Kind "404" }}{{ $robots = "noindex" }}{{ end }}
+{{- $ogImage := $brand.ogImage | absURL }}
+<title>{{ $title }}</title>
+{{ with $robots }}<meta name="robots" content="{{ . }}">{{ end }}
 <meta name="description" content="{{ $desc }}">
 
 <!-- Open Graph -->
-<meta property="og:title" content="{{ if .IsHome }}{{ $brand.name }}{{ else }}{{ $title }} · {{ $brand.name }}{{ end }}">
+<meta property="og:title" content="{{ $title }}">
 <meta property="og:description" content="{{ $desc }}">
-<meta property="og:type" content="{{ if .IsHome }}website{{ else }}article{{ end }}">
+<meta property="og:type" content="{{ if in (slice "guides") .Section }}article{{ else }}website{{ end }}">
 <meta property="og:url" content="{{ .Permalink }}">
 <meta property="og:site_name" content="{{ $brand.name }}">
-{{ with $brand.ogImage }}{{ if fileExists (path.Join "static" .) }}<meta property="og:image" content="{{ . | absURL }}">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="{{ $ogImage }}">
 <meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">{{ end }}{{ end }}
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{{ $brand.name }}: {{ $brand.tagline }}">
 
 <!-- Twitter -->
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{{ $title }}">
 <meta name="twitter:description" content="{{ $desc }}">
+<meta name="twitter:image" content="{{ $ogImage }}">
 
-<!-- Canonical -->
-<link rel="canonical" href="{{ .Permalink }}">
+{{/* Canonical: the page's own URL on the canonical host (baseURL). Pages
+     that ask not to be indexed have none. Content is English only, so there
+     are no hreflang alternates. */}}
+{{ if not (in $robots "noindex") }}<link rel="canonical" href="{{ .Permalink }}">{{ end }}
 
-<!-- JSON-LD Structured Data -->
+{{/* Structured data. WebSite (with the sitelinks search box) and
+     Organization belong on the home page only; page-specific JSON-LD
+     (BreadcrumbList, FAQPage, Product, Article) comes from the page's own
+     template via partials/jsonld-*.html. */}}
+{{ if .IsHome }}
 <script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "WebSite",
-  "name": {{ $brand.name | jsonify }},
-  "url": "{{ .Site.BaseURL }}",
-  "description": {{ $brand.description | jsonify }},
-  "potentialAction": {
-    "@type": "SearchAction",
-    "target": {
-      "@type": "EntryPoint",
-      "urlTemplate": "{{ .Site.BaseURL }}search/?q={search_term_string}"
-    },
-    "query-input": "required name=search_term_string"
-  }
-}
+{{ dict
+  "@context" "https://schema.org"
+  "@type" "WebSite"
+  "@id" (printf "%s#website" site.BaseURL)
+  "name" $brand.name
+  "alternateName" (slice "StawiCV" "stawicv.com")
+  "url" site.BaseURL
+  "description" $brand.description
+  "inLanguage" "en"
+  "publisher" (dict "@id" (printf "%s#organization" site.BaseURL))
+  "potentialAction" (dict
+    "@type" "SearchAction"
+    "target" (dict "@type" "EntryPoint" "urlTemplate" (printf "%ssearch/?q={search_term_string}" site.BaseURL))
+    "query-input" "required name=search_term_string")
+  | jsonify | safeJS }}
 </script>
 <script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "Organization",
-  "name": {{ $brand.name | jsonify }},
-  "url": "{{ .Site.BaseURL }}",
-  "logo": "{{ $brand.markSvg | absURL }}",
-  "description": {{ $brand.description | jsonify }},
-  "parentOrganization": { "@type": "Organization", "name": {{ $brand.legalEntity | jsonify }}, "url": {{ $brand.parentUrl | jsonify }} },
-  "sameAs": [{{ $brand.parentUrl | jsonify }}]
-}
+{{ dict
+  "@context" "https://schema.org"
+  "@type" "Organization"
+  "@id" (printf "%s#organization" site.BaseURL)
+  "name" $brand.name
+  "url" site.BaseURL
+  "logo" ($brand.markSvg | absURL)
+  "image" $ogImage
+  "description" $brand.description
+  "email" $brand.supportEmail
+  "contactPoint" (dict "@type" "ContactPoint" "contactType" "customer support" "email" $brand.supportEmail "availableLanguage" "en")
+  "parentOrganization" (dict "@type" "Organization" "name" $brand.legalEntity "url" $brand.parentUrl)
+  | jsonify | safeJS }}
 </script>
+{{ end }}
 
 <!-- Self-hosted Plus Jakarta Sans (variable, latin). One preload, no
      third-party CSS on the critical path; latin-ext loads on demand. -->

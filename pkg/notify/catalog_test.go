@@ -76,23 +76,58 @@ func TestCatalog_FreeAlertRendersTeaser(t *testing.T) {
 		return b.String()
 	}
 	teaserOnly := map[string]any{
-		"matches": []any{}, "teaser": "You have 2 new matches. Upgrade to see them",
+		"matches": []any{}, "teaser": "2 new jobs match your CV. See them all",
 		"upgrade_url": "https://site.test/pricing/", "dashboard_url": "https://site.test/dashboard/#matches",
 	}
-	require.Equal(t, "You have 2 new matches. Upgrade to see them", render("subject", teaserOnly))
+	require.Equal(t, "2 new jobs match your CV. See them all", render("subject", teaserOnly))
 	html := render("html", teaserOnly)
-	require.Contains(t, html, "You have 2 new matches. Upgrade to see them")
+	require.Contains(t, html, "2 new jobs match your CV. See them all")
 	require.Contains(t, html, `href="https://site.test/pricing/"`)
 
 	mixed := map[string]any{
 		"matches":     []any{map[string]any{"title": "Go Engineer", "company": "Acme"}},
-		"teaser":      "You have 1 new match. Upgrade to see it",
+		"teaser":      "1 new job matches your CV. See it",
 		"upgrade_url": "https://site.test/pricing/", "dashboard_url": "https://site.test/dashboard/#matches",
 	}
-	require.Equal(t, "New matches for you", render("subject", mixed))
+	require.Equal(t, "New jobs that match your CV", render("subject", mixed))
 	text := render("text", mixed)
 	require.Contains(t, text, "Go Engineer @ Acme")
-	require.Contains(t, text, "You have 1 new match. Upgrade to see it: https://site.test/pricing/")
+	require.Contains(t, text, "1 new job matches your CV. See it: https://site.test/pricing/")
+}
+
+// Subject lines name the job seeker's outcome (jobs that fit their CV) and
+// render cleanly whether or not the optional fields are sent.
+func TestCatalog_SubjectLines(t *testing.T) {
+	defs := catalogByName(notify.Templates{})
+	subject := func(name string, vars map[string]any) string {
+		t.Helper()
+		def, ok := defs[name]
+		require.True(t, ok, name)
+		var b strings.Builder
+		tpl := template.Must(template.New(name).Option("missingkey=zero").Parse(def.Data["subject"]))
+		require.NoError(t, tpl.Execute(&b, vars))
+		return b.String()
+	}
+	cases := []struct {
+		name string
+		tpl  string
+		vars map[string]any
+		want string
+	}{
+		{"alert with title", notify.DefaultTemplateMatchesReady, map[string]any{"title": "Data Analyst"}, "A new job matches your CV: Data Analyst"},
+		{"alert without title", notify.DefaultTemplateMatchesReady, map[string]any{}, "A new job matches your CV"},
+		{"digest with count", notify.DefaultTemplateMatchesDigest, map[string]any{"count": float64(3)}, "3 new jobs that fit your CV"},
+		{"digest without count", notify.DefaultTemplateMatchesDigest, map[string]any{}, "New jobs that fit your CV"},
+		{"weekly jobs in a country", notify.DefaultTemplateWeeklyJobsDigest, map[string]any{"country": "Kenya"}, "New jobs this week in Kenya. See which fit your CV"},
+		{"weekly jobs", notify.DefaultTemplateWeeklyJobsDigest, map[string]any{}, "New jobs this week. See which fit your CV"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := subject(tc.tpl, tc.vars)
+			require.Equal(t, tc.want, got)
+			require.LessOrEqual(t, len(got), 70, "subject lines stay short enough for a phone inbox")
+		})
+	}
 }
 
 // The pass emails name the end date and link to the renew URL, and the

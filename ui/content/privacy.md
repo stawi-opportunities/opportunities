@@ -1,6 +1,7 @@
 ---
 title: "Privacy Policy"
-description: "How {brand} collects, uses, and protects your data."
+seoTitle: "Privacy policy · {brand}"
+description: "What {brand} collects, why, how long we keep it and how to delete your account and data."
 ---
 
 _Last updated: April 2026._

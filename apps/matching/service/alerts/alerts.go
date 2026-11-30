@@ -161,9 +161,9 @@ ON CONFLICT (dedupe_key) DO NOTHING`,
 // teaser is the free-tier line for n locked matches.
 func teaser(n int) string {
 	if n == 1 {
-		return "You have 1 new match. Upgrade to see it"
+		return "1 new job matches your CV. See it"
 	}
-	return fmt.Sprintf("You have %d new matches. Upgrade to see them", n)
+	return fmt.Sprintf("%d new jobs match your CV. See them all", n)
 }
 
 // deliver sends a with what the candidate may see now: for an unpaid one

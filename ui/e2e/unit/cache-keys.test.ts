@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { islandSearch, stylesheetPreload } from '../../../functions/_lib/build';
+import { isListVariant, islandSearch, stylesheetPreload } from '../../../functions/_lib/build';
 import { categorySlugFromPath } from '../../app/src/components/listing/listingState';
 
 describe('list page cache key params', () => {
@@ -63,5 +63,24 @@ describe('stylesheet preload header', () => {
   it('sends nothing without a same-origin stylesheet', () => {
     expect(stylesheetPreload('<head></head>')).toBe('');
     expect(stylesheetPreload('<link rel="stylesheet" href="https://cdn.example/x.css">')).toBe('');
+  });
+});
+
+describe('isListVariant', () => {
+  const v = (s: string) => isListVariant(new URL(`https://stawicv.com/jobs/${s}`));
+  it('the clean list URL, and tracking params, are not variants', () => {
+    expect(v('')).toBe(false);
+    expect(v('?utm_source=whatsapp&utm_medium=share&fbclid=x&gclid=y&ref=tg')).toBe(false);
+  });
+  it('search, filters, paging and kind are variants (noindex, follow)', () => {
+    for (const q of ['?q=nurse', '?page=2', '?cursor=abc', '?kind=tender', '?remote=1', '?utm_source=x&l=nairobi']) {
+      expect(v(q)).toBe(true);
+    }
+  });
+  it('a param that picks a distinct canonical list is not a variant on its own', () => {
+    const c = (s: string) => isListVariant(new URL(`https://stawicv.com/categories/nursing/${s}`), ['kind']);
+    expect(c('?kind=scholarship')).toBe(false);
+    expect(c('?kind=scholarship&page=2')).toBe(true);
+    expect(c('?q=nurse')).toBe(true);
   });
 });

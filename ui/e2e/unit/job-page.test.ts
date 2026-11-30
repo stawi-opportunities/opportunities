@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SITE_NAME,
   buildJobPosting,
   buildMeta,
   escapeHtml,
@@ -10,11 +11,10 @@ import {
   plainText,
   redistributionForbidden,
   renderArticle,
+  seoTitle,
   truncate,
   type JobSnapshot,
 } from '../../../functions/_lib/job-page';
-
-import brand from '../../data/brand.json';
 
 const NOW = Date.parse('2026-11-29T09:00:00Z');
 const URL_ = 'https://stawicv.com/jobs/data-analyst-1/';
@@ -58,7 +58,7 @@ describe('buildJobPosting', () => {
       datePosted: '2026-11-27T00:00:00Z',
       validThrough: '2026-12-27T23:59:59Z',
       url: URL_,
-      identifier: { '@type': 'PropertyValue', name: brand.name, value: 'canon-1' },
+      identifier: { '@type': 'PropertyValue', name: SITE_NAME, value: 'canon-1' },
       hiringOrganization: { '@type': 'Organization', name: 'Safaricom' },
       directApply: false,
       employmentType: 'FULL_TIME',
@@ -87,9 +87,13 @@ describe('buildJobPosting', () => {
     expect(timed.validThrough).toBe('2026-12-27T15:30:00Z');
   });
 
-  it('has no JobPosting without a location unless the job is remote', () => {
+  it('has no JobPosting without a location, remote or not (Google needs a place or an applicant country)', () => {
     expect(ld(snap({ anchor_location: {} }))).toBeNull();
-    expect(ld(snap({ anchor_location: {}, remote: true }))!.jobLocationType).toBe('TELECOMMUTE');
+    expect(ld(snap({ anchor_location: {}, remote: true }))).toBeNull();
+    expect(ld(snap({ anchor_location: { country: 'NG' }, remote: true }))).toMatchObject({
+      jobLocationType: 'TELECOMMUTE',
+      applicantLocationRequirements: { '@type': 'Country', name: 'Nigeria' },
+    });
   });
 
   it('omits employmentType values schema.org does not define', () => {
@@ -112,6 +116,11 @@ describe('buildJobPosting', () => {
       value: { '@type': 'QuantitativeValue', unitText: 'MONTH', minValue: 120000, maxValue: 180000 },
     });
     expect(ld(snap({ amount_min: 5, currency: '' }))).not.toHaveProperty('baseSalary');
+    // unitText is required: an unknown pay period means no baseSalary rather than a guess.
+    expect(ld(snap({ amount_min: 90000, currency: 'KES' }))).not.toHaveProperty('baseSalary');
+    expect(
+      ld(snap({ amount_min: 90000, currency: 'KES', attributes: { salary_period: 'fortnight' } }))
+    ).not.toHaveProperty('baseSalary');
   });
 
   it('is null when a required field is missing', () => {
@@ -130,23 +139,45 @@ describe('buildJobPosting', () => {
 describe('meta and head', () => {
   it('title, description and canonical describe the job', () => {
     const m = buildMeta(snap(), URL_);
-    expect(m.title).toBe(`Data Analyst at Safaricom · ${brand.name}`);
+    expect(m.title).toBe(`Data Analyst at Safaricom · ${SITE_NAME}`);
+    expect(m.image).toBe('https://stawicv.com/images/og-default.png');
     expect(m.description).toBe('Safaricom is hiring a Data Analyst in Nairobi, Kenya. Analyse data.');
     expect(m.canonical).toBe(URL_);
   });
 
   it('decodes entities in scraped titles and escapes everything it emits', () => {
     const m = buildMeta(snap({ title: 'IT &amp; Ops "<b>"' }), URL_);
-    expect(m.title).toBe(`IT & Ops "<b>" at Safaricom · ${brand.name}`);
+    expect(m.title).toBe(`IT & Ops "<b>" at Safaricom · ${SITE_NAME}`);
     const head = headTags(m, { noindex: true });
-    expect(head).toContain(`<title>IT &amp; Ops &quot;&lt;b&gt;&quot; at Safaricom · ${brand.name}</title>`);
+    expect(head).toContain(`<title>IT &amp; Ops &quot;&lt;b&gt;&quot; at Safaricom · ${SITE_NAME}</title>`);
     expect(head).toContain('<meta name="robots" content="noindex">');
-    expect(headTags(m, { noindex: false })).not.toContain('robots');
+    expect(head).not.toContain('rel="canonical"');
+    const open = headTags(m, { noindex: false });
+    expect(open).not.toContain('robots');
+    expect(open).toContain(`<link rel="canonical" href="${URL_}">`);
+    expect(open).toContain('<meta name="twitter:card" content="summary_large_image">');
+    expect(open).toContain('<meta property="og:image" content="https://stawicv.com/images/og-default.png">');
   });
 
-  it('keeps descriptions under 160 characters on a word boundary', () => {
+  it('titles stay within 60 characters and always end with the brand', () => {
+    const long = 'Senior Monitoring, Evaluation, Accountability and Learning Officer';
+    const t = buildMeta(snap({ title: long, issuing_entity: 'International Rescue Committee' }), URL_).title;
+    expect(t.length).toBeLessThanOrEqual(60);
+    expect(t.endsWith(` · ${SITE_NAME}`)).toBe(true);
+    expect(t).toContain('…');
+    // The company is dropped before the title is cut.
+    expect(seoTitle('Accountant', 'A Very Long Company Name Limited Of East Africa', 'job')).toBe(
+      `Accountant · ${SITE_NAME}`
+    );
+    // Other kinds never say "at".
+    expect(seoTitle('Mastercard Scholars Program', 'Uni', 'scholarship')).toBe(
+      `Mastercard Scholars Program · ${SITE_NAME}`
+    );
+  });
+
+  it('keeps descriptions within 155 characters on a word boundary', () => {
     const d = buildMeta(snap({ description: `<p>${'word '.repeat(80)}</p>` }), URL_).description;
-    expect(d.length).toBeLessThanOrEqual(160);
+    expect(d.length).toBeLessThanOrEqual(155);
     expect(d.endsWith('…')).toBe(true);
     expect(truncate('short', 160)).toBe('short');
   });
@@ -209,5 +240,84 @@ describe('sources that forbid redistribution', () => {
     expect(redistributionForbidden(snap({ apply_url: 'https://nothimalayas.app/x' }))).toBe(false);
     expect(redistributionForbidden(snap())).toBe(false);
     expect(ld(snap())).not.toBeNull();
+  });
+});
+
+/**
+ * Google's required JobPosting properties
+ * (developers.google.com/search/docs/appearance/structured-data/job-posting):
+ * title, description, datePosted, hiringOrganization.name, and jobLocation
+ * with an address, or, for a fully remote job (jobLocationType TELECOMMUTE),
+ * applicantLocationRequirements. Returns the violations.
+ */
+function googleJobPostingErrors(ld: Record<string, unknown>): string[] {
+  const errs: string[] = [];
+  const str = (v: unknown) => typeof v === 'string' && v.trim() !== '';
+  const iso = (v: unknown) => str(v) && !Number.isNaN(Date.parse(v as string)) && /^\d{4}-\d{2}-\d{2}T/.test(v as string);
+  if (ld['@context'] !== 'https://schema.org' || ld['@type'] !== 'JobPosting') errs.push('@context/@type');
+  if (!str(ld.title)) errs.push('title');
+  if (!str(ld.description)) errs.push('description');
+  if (!iso(ld.datePosted)) errs.push('datePosted');
+  const org = ld.hiringOrganization as Record<string, unknown> | undefined;
+  if (!org || org['@type'] !== 'Organization' || !str(org.name)) errs.push('hiringOrganization.name');
+  const place = ld.jobLocation as { '@type'?: string; address?: Record<string, unknown> } | undefined;
+  const hasPlace =
+    place?.['@type'] === 'Place' &&
+    place.address?.['@type'] === 'PostalAddress' &&
+    ['addressLocality', 'addressRegion', 'addressCountry'].some((k) => str(place.address?.[k]));
+  const remote = ld.jobLocationType === 'TELECOMMUTE';
+  const applicant = ld.applicantLocationRequirements as Record<string, unknown> | undefined;
+  if (!hasPlace && !(remote && applicant && str(applicant.name))) errs.push('jobLocation or applicantLocationRequirements');
+  if ('validThrough' in ld && (!iso(ld.validThrough) || Date.parse(ld.validThrough as string) <= Date.parse(ld.datePosted as string))) {
+    errs.push('validThrough');
+  }
+  if ('employmentType' in ld) {
+    const ok = ['FULL_TIME', 'PART_TIME', 'CONTRACTOR', 'TEMPORARY', 'INTERN', 'VOLUNTEER', 'PER_DIEM', 'OTHER'];
+    const v = ld.employmentType;
+    if (!(Array.isArray(v) ? v : [v]).every((x) => ok.includes(x as string))) errs.push('employmentType');
+  }
+  if ('baseSalary' in ld) {
+    const s = ld.baseSalary as { '@type'?: string; currency?: string; value?: Record<string, unknown> };
+    const v = s.value ?? {};
+    const units = ['HOUR', 'DAY', 'WEEK', 'MONTH', 'YEAR'];
+    if (s['@type'] !== 'MonetaryAmount' || !/^[A-Z]{3}$/.test(s.currency ?? '') || v['@type'] !== 'QuantitativeValue' ||
+      !units.includes(v.unitText as string) || !(typeof v.value === 'number' || (typeof v.minValue === 'number' && typeof v.maxValue === 'number'))) {
+      errs.push('baseSalary');
+    }
+  }
+  return errs;
+}
+
+describe('JobPosting passes Google’s required-field rules', () => {
+  const cases: Array<[string, Partial<JobSnapshot>]> = [
+    ['on-site with city, region and country', {}],
+    ['country only', { anchor_location: { country: 'NG' } }],
+    ['city only', { anchor_location: { city: 'Kampala' } }],
+    ['remote with an applicant country', { remote: true, anchor_location: { country: 'GH' } }],
+    ['remote with a city but no country', { remote: true, anchor_location: { city: 'Kigali' } }],
+    ['no deadline', { deadline: undefined }],
+    ['date-only deadline', { deadline: '2026-12-31' }],
+    ['salary range per month', { amount_min: 50000, amount_max: 90000, currency: 'kes', attributes: { employment_type: 'full_time', salary_period: 'monthly' } }],
+    ['single salary per year', { amount_min: 12000, currency: 'USD', attributes: { employment_type: 'contract', salary_period: 'annual' } }],
+    ['unknown employment type', { attributes: { employment_type: 'seasonal' } }],
+  ];
+  for (const [name, over] of cases) {
+    it(name, () => {
+      const out = ld(snap(over));
+      expect(out, 'a listing with every required input gets a JobPosting').not.toBeNull();
+      expect(googleJobPostingErrors(out!)).toEqual([]);
+    });
+  }
+
+  it('emits nothing rather than an invalid JobPosting', () => {
+    const invalid: Array<Partial<JobSnapshot>> = [
+      { title: '' },
+      { issuing_entity: '' },
+      { posted_at: undefined },
+      { posted_at: 'not a date' },
+      { anchor_location: {} },
+      { remote: true, anchor_location: {} },
+    ];
+    for (const over of invalid) expect(ld(snap(over)), JSON.stringify(over)).toBeNull();
   });
 });

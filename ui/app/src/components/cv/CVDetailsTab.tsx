@@ -546,10 +546,10 @@ export function CVDetailsTab() {
         <div className="lg:col-span-3">
           <Panel title="ATS report">
             <p className="text-sm text-secondary">
-              Get a comprehensive ATS score of your CV against the jobs we already matched to your
-              preferences. After a secure <strong>$2</strong> payment, we email the full report
-              (HTML attachment) to your account email — overall score, priority fixes, rewrites, and
-              per-job fit.
+              Find out why your CV gets filtered out. For a one-time <strong>$2</strong>, we email
+              you a report on how screening software reads your CV: a score out of 100 for
+              parseability, keywords, impact, role fit and clarity, the fixes to make first and why,
+              and keyword fit against the jobs you are matched to.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <Button

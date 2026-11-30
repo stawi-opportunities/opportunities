@@ -1,8 +1,9 @@
 {{/*
-  Pricing: one plan, Starter, sold as a one-month pass that never renews on
-  its own (owner decision: no other tier until auto-apply is real). Below it,
-  what stays free and the one-off CV report. Mirrors OFFERED_PLANS in
-  ui/app/src/utils/plans.ts; free-tier numbers come from data/free_tier.json.
+  Pricing: the plans on sale (data/plans.json, which pkg/billing tests
+  against billing.OfferedPlans(): Starter only today, a one-month pass that
+  never renews on its own), what stays free (data/free_tier.json) and the
+  one-time ATS report. The first plan is featured and centred. USD; the
+  /billing/plans fetch below refreshes the amounts from the server.
 */}}
 {{- $free := hugo.Data.free_tier -}}
 {{- define "partials/inline/plan-feature.html" -}}
@@ -12,39 +13,46 @@
 </li>
 {{- end -}}
 <div class="mx-auto flex max-w-3xl flex-col gap-5">
-  <article class="mx-auto flex w-full max-w-md flex-col rounded-xl border-2 border-brand bg-surface p-6 shadow-sm sm:p-8" data-plan="starter">
-    <h2 class="text-xl">Starter</h2>
+  {{ range $i, $p := hugo.Data.plans.plans }}
+  {{- $featured := eq $i 0 }}
+  <article class="mx-auto flex w-full max-w-md flex-col rounded-xl {{ if $featured }}border-2 border-brand shadow-sm{{ else }}border border-muted{{ end }} bg-surface p-6 sm:p-8" data-plan="{{ $p.id }}">
+    <h2 class="text-xl">{{ $p.name }}</h2>
     <p class="mt-3 flex flex-wrap items-baseline gap-x-1.5" data-role="price">
-      <span class="text-4xl font-bold text-main" data-role="amount">US$10</span>
-      <span class="text-sm text-secondary">one-month pass</span>
+      <span class="text-4xl font-bold text-main" data-role="amount">US${{ $p.price }}</span>
+      <span class="text-sm text-secondary">{{ if eq $p.interval "month" }}one-month pass{{ else }}/{{ $p.interval }}{{ end }}</span>
     </p>
     <p class="mt-1 hidden text-sm text-secondary" data-role="usd-note"></p>
-    <p class="mt-2 text-sm text-secondary">Every match, as soon as it lands. No automatic renewal.</p>
+    <p class="mt-2 text-sm text-secondary">{{ $p.summary }}{{ if eq $p.interval "month" }} No automatic renewal.{{ end }}</p>
     <ul class="mt-6 flex-1 space-y-2.5 border-t border-muted pt-6 text-[0.9375rem]" role="list">
-      {{ partial "inline/plan-feature.html" "Every match in full, with a reason for each" }}
-      {{ partial "inline/plan-feature.html" "Alerts the morning a match appears" }}
-      {{ partial "inline/plan-feature.html" "Apply links and fit scores" }}
-      {{ partial "inline/plan-feature.html" "Unlimited saved jobs" }}
-      {{ partial "inline/plan-feature.html" "Buy the next month only if you want it" }}
+      {{ range $p.features }}{{ partial "inline/plan-feature.html" . }}{{ end }}
     </ul>
-    <a href="/onboarding/?plan=starter" data-login-cta data-plan="starter" class="btn-primary btn-block mt-8">Choose Starter</a>
+    <a href="/onboarding/?plan={{ $p.id }}" data-login-cta data-plan="{{ $p.id }}" class="{{ if $featured }}btn-primary{{ else }}btn-secondary{{ end }} btn-block mt-8">Choose {{ $p.name }}</a>
   </article>
+  {{ end }}
 
   <div class="grid gap-4 sm:grid-cols-2">
     <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="free">
-      <h2 class="text-lg">Free, always</h2>
+      <h2 class="text-lg">Free, always <span class="font-normal text-secondary">· US$0</span></h2>
+      <p class="mt-1 text-sm text-secondary">See that it works for you.</p>
       <ul class="mt-3 flex-1 space-y-2 text-sm" role="list">
         {{ partial "inline/plan-feature.html" "Browse, search and apply to every listing" }}
-        {{ partial "inline/plan-feature.html" (printf "Your top %d matches in full" (int $free.visibleMatches)) }}
+        {{ partial "inline/plan-feature.html" (printf "Your top %d matches in full, and a count of the rest" (int $free.visibleMatches)) }}
+        {{ partial "inline/plan-feature.html" (printf "Match alerts %d hours after members get them" (int $free.alertDelayHours)) }}
         {{ partial "inline/plan-feature.html" (printf "Save up to %d jobs" (int $free.savedJobsLimit)) }}
+        {{ partial "inline/plan-feature.html" "Free job-fit check: paste any job advert" }}
       </ul>
-      <a href="/login/?next=/onboarding/" class="btn-secondary btn-block mt-5">Create a free profile</a>
+      <a href="/login/?next=/onboarding/" class="btn-secondary btn-block mt-5">Get my free matches</a>
     </article>
-    <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-product="cv-report">
-      <h2 class="text-lg">CV report <span class="font-normal text-secondary">· US$2, one-off</span></h2>
-      <p class="mt-3 flex-1 text-sm text-secondary">An ATS check of your CV against the jobs you match, emailed to you.</p>
-      <a href="/dashboard/#cv" data-login-cta class="btn-secondary btn-block mt-5">Get the report</a>
+    {{ with hugo.Data.plans.atsReport }}
+    <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="{{ .id }}" aria-labelledby="ats-report-h">
+      <h2 id="ats-report-h" class="text-lg">{{ .name }} <span class="font-normal text-secondary">· US${{ .price }} once</span></h2>
+      <p class="mt-1 text-sm text-secondary">{{ .summary }} Most large employers screen CVs by software before a person reads them.</p>
+      <ul class="mt-3 flex-1 space-y-2 text-sm" role="list">
+        {{ range .features }}{{ partial "inline/plan-feature.html" . }}{{ end }}
+      </ul>
+      <a href="/login/?next=%2Fdashboard%2F%23cv" class="btn-secondary btn-block mt-5">Get my ATS report</a>
     </article>
+    {{ end }}
   </div>
 </div>
 
@@ -60,7 +68,7 @@
   })();
   var hint = document.getElementById("pricing-provider-hint");
   if (hint) {
-    hint.textContent = "Pay securely by card or mobile money.";
+    hint.textContent = "Pay by card on a secure hosted checkout. Each payment covers one month and does not renew on its own.";
   }
   if (!base) return;
   var url = base.replace(/\/$/, "") + "/billing/plans";
@@ -99,6 +107,6 @@
         }
       });
     })
-    .catch(function () { /* keep the USD default $10 */ });
+    .catch(function () { /* keep the USD prices from data/plans.json */ });
 })();
 </script>

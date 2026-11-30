@@ -1,12 +1,59 @@
 {{ define "main" }}
+{{- $brand := hugo.Data.brand -}}
+{{- $plans := hugo.Data.plans -}}
+{{- $free := hugo.Data.free_tier -}}
+{{- /* Product + Offer JSON-LD for each paid product, from data/plans.json
+       (the same prices the cards show and pkg/billing charges). */ -}}
+{{- $products := slice -}}
+{{- range $plans.plans -}}
+  {{- $products = $products | append (dict
+    "@context" "https://schema.org"
+    "@type" "Product"
+    "name" (printf "%s %s plan" $brand.name .name)
+    "sku" .id
+    "description" (printf "%s %s." .summary (delimit .features ". "))
+    "brand" (dict "@type" "Brand" "name" $brand.name)
+    "image" ($brand.ogImage | absURL)
+    "offers" (dict
+      "@type" "Offer"
+      "price" (printf "%d.00" (int .price))
+      "priceCurrency" $plans.currency
+      "availability" "https://schema.org/InStock"
+      "url" $.Permalink
+      "priceSpecification" (dict
+        "@type" "UnitPriceSpecification"
+        "price" (printf "%d.00" (int .price))
+        "priceCurrency" $plans.currency
+        "referenceQuantity" (dict "@type" "QuantitativeValue" "value" 1 "unitCode" "MON")))) -}}
+{{- end -}}
+{{- with $plans.atsReport -}}
+  {{- $products = $products | append (dict
+    "@context" "https://schema.org"
+    "@type" "Product"
+    "name" (printf "%s %s" $brand.name .name)
+    "sku" .id
+    "description" (printf "%s %s." .summary (delimit .features ". "))
+    "brand" (dict "@type" "Brand" "name" $brand.name)
+    "image" ($brand.ogImage | absURL)
+    "offers" (dict
+      "@type" "Offer"
+      "price" (printf "%d.00" (int .price))
+      "priceCurrency" $plans.currency
+      "availability" "https://schema.org/InStock"
+      "url" $.Permalink)) -}}
+{{- end -}}
+{{ range $products }}<script type="application/ld+json">{{ . | jsonify | safeJS }}</script>
+{{ end }}
+{{ partial "jsonld-breadcrumbs.html" (slice (dict "label" "Pricing")) }}
 <section class="container-page py-10 sm:py-16">
   <header class="mx-auto max-w-3xl text-center">
-    <h1 class="text-4xl sm:text-5xl"><span class="tone-light">Free to browse.</span> Pay for the shortlist.</h1>
-    <p class="lead mt-3">Searching and applying are always free. A one-month pass gets you every match the morning it appears, and it never renews on its own.</p>
+    <h1 class="text-4xl sm:text-5xl"><span class="tone-light">Stop searching.</span> See every job that fits you.</h1>
+    <p class="lead mt-3">Free shows your top {{ $free.visibleMatches }} matches and how many more are waiting. A one-month pass unlocks all of them the day they appear, with the steps to apply, and never renews on its own. Browsing and applying stay free.</p>
   </header>
   <div class="mt-10">
     {{ partial "pricing-cards.html" . }}
   </div>
   <div id="mount-pricing-login"></div>
+  {{ partial "faq-block.html" (dict "category" "Plans and payment" "title" "Before you pay") }}
 </section>
 {{ end }}

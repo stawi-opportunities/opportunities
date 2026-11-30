@@ -1,21 +1,18 @@
-{{ with .Site.Data.faq.categories }}
-  {{ range $cat := . }}
-    {{ if eq $cat.category "Billing & Plans" }}
-      <section class="mt-20 border-t border-muted pt-12">
-        <h2 class="text-2xl font-bold text-main">Questions</h2>
-        <dl class="mt-8 grid gap-10 sm:grid-cols-2">
-          {{ range $cat.questions }}
-            <div>
-              <dt class="text-base font-semibold text-main">{{ .q }}</dt>
-              <dd class="mt-2 text-base leading-relaxed text-secondary">{{ .a }}</dd>
-            </div>
-          {{ end }}
-        </dl>
-        <p class="mt-8 text-sm text-secondary">
-          More questions? See the
-          <a href="/faq/" class="font-semibold text-brand-ink hover:text-brand-ink">full FAQ</a>.
-        </p>
-      </section>
+{{/* One FAQ category as a short Q&A list (pricing page objections).
+     dict: category (name in data/faq.yaml), title (h2). */}}
+{{- $want := .category -}}
+{{- $title := .title | default "Questions" -}}
+{{ range hugo.Data.faq.categories }}{{ if eq .category $want }}
+<section class="mt-16 border-t border-muted pt-12" aria-labelledby="faq-block-h">
+  <h2 id="faq-block-h" class="text-2xl">{{ $title }}</h2>
+  <dl class="mt-8 grid gap-8 sm:grid-cols-2 sm:gap-10">
+    {{ range .questions }}
+    <div>
+      <dt class="font-semibold text-main">{{ partial "brandify.html" .q }}</dt>
+      <dd class="mt-2 text-secondary">{{ partial "brandify.html" .a | markdownify }}</dd>
+    </div>
     {{ end }}
-  {{ end }}
-{{ end }}
+  </dl>
+  <p class="mt-8 text-sm text-secondary">More questions? Read the <a href="/faq/" class="link">full FAQ</a>.</p>
+</section>
+{{ end }}{{ end }}

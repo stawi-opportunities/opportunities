@@ -36,3 +36,27 @@ export function stylesheetPreload(shellHtml: string): string {
   const href = m?.[1];
   return href && href.startsWith('/') ? `<${href}>; rel=preload; as=style` : '';
 }
+
+/** Query params that only track a visit: they never make a page a variant. */
+const TRACKING = /^(utm_[a-z]+|fbclid|gclid|msclkid|ref)$/i;
+
+/**
+ * A filtered, searched or paginated copy of a list page (?q=, ?page=,
+ * ?cursor=, ?kind=, any filter). Its rows are a subset or a reshuffle of the
+ * clean URL, so it is served with noindex, follow: crawlers still follow its
+ * links to listings, but only the clean URL (its canonical) is indexed.
+ * `indexed` names params that select a distinct, canonical list instead
+ * (a category's ?kind=), so they alone do not make a variant.
+ */
+export function isListVariant(url: URL, indexed: readonly string[] = []): boolean {
+  for (const k of url.searchParams.keys()) {
+    if (!TRACKING.test(k) && !indexed.includes(k)) return true;
+  }
+  return false;
+}
+
+/** True when the first list response (/api/search) has no results. */
+export function isEmptyList(first: unknown): boolean {
+  const results = (first as { results?: unknown } | null)?.results;
+  return Array.isArray(results) && results.length === 0;
+}

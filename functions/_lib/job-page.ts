@@ -212,6 +212,26 @@ export interface PageMeta {
   description: string;
   canonical: string;
   ogTitle: string;
+  /** Absolute URL of the share image (brand.ogImage on the canonical origin). */
+  image: string;
+}
+
+/** Search results cut titles at about 60 characters; keep ours inside that. */
+export const TITLE_MAX = 60;
+/** And descriptions at about 155. */
+export const DESCRIPTION_MAX = 155;
+
+/**
+ * "<title> at <company> · <brand>" when it fits, else without the company,
+ * else the title shortened on a word boundary. Never cut the brand.
+ */
+export function seoTitle(title: string, company: string, kind: string): string {
+  const suffix = ` · ${SITE_NAME}`;
+  const full = (kind || 'job') === 'job' && company ? `${title} at ${company}` : title;
+  for (const head of [full, title]) {
+    if (head && head.length + suffix.length <= TITLE_MAX) return head + suffix;
+  }
+  return truncate(title, TITLE_MAX - suffix.length) + suffix;
 }
 
 export function buildMeta(snap: JobSnapshot, canonical: string): PageMeta {
@@ -232,11 +252,18 @@ export function buildMeta(snap: JobSnapshot, canonical: string): PageMeta {
           .filter(Boolean)
           .join(' ');
   const body = plainText(snap.description_html || snap.description || '');
+  let origin = '';
+  try {
+    origin = new URL(canonical).origin;
+  } catch {
+    /* relative canonical in tests: image stays root-relative */
+  }
   return {
-    title: `${heading} · ${SITE_NAME}`,
+    title: seoTitle(title, company, snap.kind),
     ogTitle: `${heading} · ${SITE_NAME}`,
-    description: truncate(body ? `${lead}. ${body}` : `${lead}.`, 160),
+    description: truncate(body ? `${lead}. ${body}` : `${lead}.`, DESCRIPTION_MAX),
     canonical,
+    image: `${origin}${brand.ogImage}`,
   };
 }
 
@@ -246,16 +273,21 @@ export function headTags(meta: PageMeta, opts: { noindex: boolean }): string {
   return [
     `<title>${e(meta.title)}</title>`,
     `<meta name="description" content="${e(meta.description)}">`,
-    `<link rel="canonical" href="${e(meta.canonical)}">`,
-    opts.noindex ? '<meta name="robots" content="noindex">' : '',
+    // A closed listing (410) is not canonical anywhere: noindex alone.
+    opts.noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${e(meta.canonical)}">`,
     `<meta property="og:type" content="website">`,
-    `<meta property="og:site_name" content="${SITE_NAME}">`,
+    `<meta property="og:site_name" content="${e(SITE_NAME)}">`,
     `<meta property="og:title" content="${e(meta.ogTitle)}">`,
     `<meta property="og:description" content="${e(meta.description)}">`,
     `<meta property="og:url" content="${e(meta.canonical)}">`,
-    `<meta name="twitter:card" content="summary">`,
+    `<meta property="og:image" content="${e(meta.image)}">`,
+    '<meta property="og:image:width" content="1200">',
+    '<meta property="og:image:height" content="630">',
+    `<meta property="og:image:alt" content="${e(`${SITE_NAME}: ${brand.tagline}`)}">`,
+    `<meta name="twitter:card" content="summary_large_image">`,
     `<meta name="twitter:title" content="${e(meta.ogTitle)}">`,
     `<meta name="twitter:description" content="${e(meta.description)}">`,
+    `<meta name="twitter:image" content="${e(meta.image)}">`,
   ]
     .filter(Boolean)
     .join('');
@@ -317,8 +349,9 @@ export function buildJobPosting(
   const posted = snap.posted_at ? isoInstant(snap.posted_at) : null;
   if (!title || !company || !posted || !opts.descriptionHtml.trim()) return null;
   const { city, region, country, countryName: cName } = locationParts(snap);
-  // Google requires jobLocation unless the job is fully remote.
-  if (!city && !region && !country && !snap.remote) return null;
+  // Google requires jobLocation, or for a fully remote job
+  // applicantLocationRequirements (a country). With neither, no JobPosting.
+  if (!city && !region && !country) return null;
 
   const ld: Record<string, unknown> = {
     '@context': 'https://schema.org',
@@ -361,8 +394,9 @@ export function buildJobPosting(
   const min = Number(snap.amount_min) || 0;
   const max = Number(snap.amount_max) || 0;
   const currency = (snap.currency || '').trim().toUpperCase();
-  if ((min > 0 || max > 0) && /^[A-Z]{3}$/.test(currency)) {
-    const unit = SALARY_UNIT[(attr(snap, 'salary_period') ?? 'year').toLowerCase()] ?? 'YEAR';
+  // unitText is required inside the value: no salary when the period is unknown.
+  const unit = SALARY_UNIT[(attr(snap, 'salary_period') ?? '').toLowerCase()];
+  if ((min > 0 || max > 0) && /^[A-Z]{3}$/.test(currency) && unit) {
     const value: Record<string, unknown> = { '@type': 'QuantitativeValue', unitText: unit };
     if (min > 0 && max > 0 && max !== min) {
       value.minValue = Math.min(min, max);

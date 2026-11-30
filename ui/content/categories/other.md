@@ -1,9 +1,9 @@
 ---
 title: "Other"
-description: "Operations, finance, HR, legal, and other roles from companies hiring worldwide."
+seoTitle: "Finance, admin, HR and operations jobs in Africa · {brand}"
+description: "Accounting, finance, administration, HR, procurement, logistics, legal and operations jobs in Africa, with closed adverts removed."
 params:
   slug: "other"
 ---
 
-Operations, finance, HR, legal, and roles that don't fit a single
-category. Filter by remote, seniority, or salary.
+Accounting and finance, administration, human resources, procurement, logistics, legal and operations roles, and jobs that do not fit one field.

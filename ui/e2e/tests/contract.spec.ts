@@ -242,7 +242,8 @@ test.describe('fixture-only status cases', () => {
     expect(res.status()).toBe(200);
     expect(canonicalOf(html)).toBe(`${SITE}/scholarships/${SCHOLARSHIP_SLUG}/`);
     expect(html).toMatch(/<h1[^>]*>DAAD Masters Scholarship 2027<\/h1>/);
-    expect(ldBlocks(html).map((b) => b['@type'])).toEqual(['WebSite', 'Organization', 'BreadcrumbList']);
+    // WebSite and Organization are on the home page only.
+    expect(ldBlocks(html).map((b) => b['@type'])).toEqual(['BreadcrumbList']);
   });
 
   test('scraped XSS in the description or title never reaches the page as markup', async ({ request }) => {

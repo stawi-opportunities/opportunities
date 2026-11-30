@@ -1,30 +1,43 @@
 ---
 title: "About {brand}"
-description: "How {brand} works, what we do, and who we're building it for."
+seoTitle: "About us: how we find and check jobs · {brand}"
+description: "{brand} collects jobs from across Africa, removes duplicates and closed adverts, and matches them to your CV. How it works and who it is for."
 ---
 
-## Our mission
+## Why we built it
 
-{{< brand >}} is a live, curated job board. We aggregate openings from companies
-hiring worldwide, run them through a quality gate, and surface the ones most
-relevant to you.
+Looking for work in Africa means checking a dozen job boards, scrolling
+WhatsApp and Telegram groups, and still finding adverts that closed last month,
+the same job posted five times, and offers that turn out to be scams. Then the
+CV you send is filtered out by software before anyone reads it.
 
-## How we're different
+{{< brand >}} does the searching for you.
 
-- **Curated quality** — every listing is checked for freshness, a legitimate
-  employer, and complete details before it appears.
-- **One profile, many matches** — set your target role, seniority, and regions
-  once. We filter thousands of jobs down to the ones worth your time.
-- **Weekly digests** — no noise. A single email with your best matches.
-- **Global by default** — remote, hybrid, or on-site. Any region, any
-  currency.
+## What it does
 
-## What we don't do (yet)
+- **Collects** open jobs, scholarships, tenders and funding calls from job
+  boards and employer sites, every day, for Kenya, Nigeria, Ghana, Uganda,
+  South Africa and more.
+- **Cleans** them: duplicates are merged, listings that close or disappear
+  from their source are taken down, and every listing must name who is
+  offering it and link to where you really apply.
+- **Matches** them to your CV: add your CV and preferences once, and
+  {{< brand >}} scores every open job against them and shows the ones that fit
+  (70% or better).
+- **Explains your CV**: the ATS report shows how screening software reads
+  your CV and what to fix first.
 
-We don't apply to jobs on your behalf. Every listing links straight to the
-employer's own application flow so you control what goes in and when.
+Browsing, searching and applying are free. A paid plan unlocks every match,
+instant alerts and how-to-apply details; see [pricing](/pricing/).
+
+## What we don't do
+
+We don't apply to jobs on your behalf, and we don't take applications for
+other employers. Every listing sends you to the employer's own site or the
+board that published it, so you control what you send and when. We never
+charge you to apply for a job.
 
 ## Contact
 
-For questions, partnerships, or employer enquiries, reach us at
-[hello@stawicv.com](mailto:hello@stawicv.com).
+Questions, partnerships or a listing that looks wrong: write to
+{{< support-email >}}.

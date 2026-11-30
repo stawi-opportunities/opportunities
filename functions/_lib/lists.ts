@@ -10,8 +10,8 @@
 // unchanged: the island then fetches client-side as before.
 
 import { apiGet, cacheNamespace, isPreviewHost, siteUrl, type Env } from './env';
-import { decodeEntities, jsonForScript } from './job-page';
-import { buildId, islandSearch, stylesheetPreload } from './build';
+import { decodeEntities, escapeHtml, jsonForScript } from './job-page';
+import { buildId, isEmptyList, isListVariant, islandSearch, stylesheetPreload } from './build';
 import type { IslandEnv, Need, Rendered } from '../../ui/app/src/ssr/entry';
 
 const CACHE = 'public, max-age=60, s-maxage=120, stale-while-revalidate=600';
@@ -23,6 +23,8 @@ export interface IslandSpec {
   mountId: string;
   needs: (env: IslandEnv) => Need[];
   render: (env: IslandEnv, data: unknown[]) => Rendered;
+  /** Query params that pick a distinct, indexable list (part of its canonical), not a variant. */
+  indexParams?: readonly string[];
   /**
    * Pages whose shell serves many URLs (the category shell): the page's own
    * canonical URL, and whether it has anything to show. Empty answers 404
@@ -61,7 +63,7 @@ export async function serveIsland(
   const shell = await loadShell();
   if (!shell.ok || !(shell.headers.get('content-type') ?? '').includes('text/html')) return shell;
   const text = await shell.text();
-  const fallback = () => preview(new Response(text, shell), url);
+  const fallback = () => preview(new Response(text, shell), url, spec.indexParams);
 
   // Keyed by build (cached HTML must never outlive the bundles it
   // references) and only by the query params the islands read, so utm_*
@@ -73,7 +75,7 @@ export async function serveIsland(
     { method: 'GET' }
   );
   const hit = await cache.match(key);
-  if (hit) return preview(hit, url);
+  if (hit) return preview(hit, url, spec.indexParams);
 
   const dataset = mountDataset(text, spec.mountId);
   if (!dataset) {
@@ -99,7 +101,9 @@ export async function serveIsland(
     rendered = spec.render(env, data);
     heading = listingHeading(env);
     shared = !!spec.page?.applies(env);
-    empty = shared ? spec.page!.empty(data) : false;
+    // Shared shell with nothing to show (unknown slug): a real 404. Any other
+    // empty list is a thin page: 200, but kept out of the index.
+    empty = shared ? spec.page!.empty(data) : isEmptyList(data[0]);
   } catch (err) {
     console.error('serveIsland: falling back to the static shell', err);
     return fallback();
@@ -108,9 +112,16 @@ export async function serveIsland(
   const shellTitle = text.match(/<title>([^<]*)<\/title>/)?.[1];
   const title = heading && shellTitle ? decodeEntities(shellTitle).replace(/^[^·]+/, `${heading.title} `) : '';
   const canonical = shared ? spec.page!.canonical(url, siteUrl(ctx.env)) : '';
+  // A noindex shell (the any-slug category template) carries no canonical of
+  // its own: the served page gets one for the URL it answers.
+  const shellHasCanonical = /<link\b[^>]*\brel="?canonical"?/.test(text);
   const page = new HTMLRewriter()
     // Shared shells (category): the page's own URL, not the shell's.
     .on('head > link[rel="canonical"]', { element: (el) => void (canonical && el.setAttribute('href', canonical)) })
+    .on('head', {
+      element: (el) =>
+        void (canonical && !shellHasCanonical && el.append(`<link rel="canonical" href="${escapeHtml(canonical)}">`, { html: true })),
+    })
     .on('head > meta[property="og:url"]', { element: (el) => void (canonical && el.setAttribute('content', canonical)) })
     .on('head > meta[name="robots"]', { element: (el) => void (empty && el.setAttribute('content', 'noindex, follow')) })
     // The rows are in the HTML: the "list needs JavaScript" note is wrong now.
@@ -139,16 +150,22 @@ export async function serveIsland(
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('Cache-Control', CACHE);
   headers.delete('Content-Length');
-  if (empty) headers.set('X-Robots-Tag', 'noindex');
-  const out = new Response(page.body, { status: empty ? 404 : 200, headers });
+  // An empty list is kept out of the index until it has listings (the cached
+  // copy carries the header, and expires with it). Only a shared shell's
+  // empty page (an unknown category slug) is a 404.
+  const notFound = empty && shared;
+  if (empty) headers.set('X-Robots-Tag', notFound ? 'noindex' : 'noindex, follow');
+  const out = new Response(page.body, { status: notFound ? 404 : 200, headers });
   if (request.method === 'GET') ctx.waitUntil(cache.put(key, out.clone()));
-  return preview(out, url);
+  return preview(out, url, spec.indexParams);
 }
 
-function preview(res: Response, url: URL): Response {
-  if (!isPreviewHost(url)) return res;
+/** Robots for the response: previews never indexed; list variants noindex, follow. */
+function preview(res: Response, url: URL, indexed?: readonly string[]): Response {
+  const robots = isPreviewHost(url) ? 'noindex' : isListVariant(url, indexed) ? 'noindex, follow' : '';
+  if (!robots) return res;
   const out = new Response(res.body, res);
-  out.headers.set('X-Robots-Tag', 'noindex');
+  out.headers.set('X-Robots-Tag', robots);
   return out;
 }
 
@@ -168,6 +185,8 @@ export const CATEGORY: IslandSpec = {
   mountId: 'mount-listing',
   needs: categoryNeeds,
   render: renderCategory,
+  // ?kind= is a different list with its own canonical (below), not a variant.
+  indexParams: ['kind'],
   page: {
     // The shell for any /categories/<slug>/; curated pages keep their own canonical.
     applies: (env) => !!env.dataset.categoryFromPath,

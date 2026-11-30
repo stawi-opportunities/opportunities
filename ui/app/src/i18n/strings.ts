@@ -653,7 +653,7 @@ const en: Strings = {
   'job.translatedNotice': 'Automatically translated from the original posting.',
   'job.howToApply': 'How to apply',
   'job.howToApplyLocked':
-    'Application instructions are available to members. Subscribe to unlock email steps, contacts, and portal notes for this listing.',
+    'This advert has its own steps to apply. Members see them here: the email steps, contacts and portal notes, so the application is not rejected for missing them.',
   'job.howToApplyEmpty': 'No extra application steps on file — use the Apply button above.',
   'howToApply.retry': 'Retry',
   'howToApply.fetchError': 'Failed to load application instructions.',
@@ -712,7 +712,7 @@ const en: Strings = {
   'free.lockedTitle': '{n} more matches are waiting',
   'free.lockedTitleOne': '1 more match is waiting',
   'free.lockedBody':
-    'Your free plan shows your top matches. Upgrade to see every match, get weekly digests and higher caps.',
+    'Free shows your top matches. Starter unlocks every one, with a fit score and the steps to apply, and alerts you the day new matches appear instead of 2 days later.',
   'free.upgrade': 'See plans and upgrade',
   'deadline.none': 'No deadline listed',
   'nav.searchShort': 'Search',
@@ -833,7 +833,7 @@ const en: Strings = {
     "Tell us what you're looking for so we can surface the most relevant roles.",
   'onboard.preferencesHint': "We'll filter out roles that don't match your location and timezone.",
   'onboard.choosePlanHint':
-    'You can upgrade or cancel any time. All plans include AI matches at 70%+ fit and email digests.',
+    'Each payment covers one month and does not renew on its own. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.targetJobTitle': 'Target job title',
   'onboard.targetJobTitlePlaceholder': 'e.g. Senior Software Engineer',
   'onboard.experienceLevel': 'Experience level',
@@ -878,7 +878,7 @@ const en: Strings = {
   'onboard.country': 'Country',
   'onboard.countryPlaceholder': 'e.g. Kenya',
   'onboard.planUpgradeHint':
-    'You can upgrade or cancel any time. All plans include AI matches at 70%+ fit and email digests.',
+    'Each payment covers one month and does not renew on its own. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.matchesPerWeek': 'Up to {count} matches per week',
   'onboard.agreeTermsLabel': 'I agree to the',
   'onboard.agreeTermsAnd': 'and',

@@ -1,9 +1,9 @@
 ---
 title: "Sales"
-description: "Inbound, outbound, AE, SDR, and revenue operations roles from companies hiring worldwide."
+seoTitle: "Sales and business development jobs in Africa · {brand}"
+description: "Sales, business development, account management and field sales jobs in Africa and remote, newest first, with closed adverts removed."
 params:
   slug: "sales"
 ---
 
-Inbound, outbound, AE, SDR, and revenue operations roles. Filter by
-remote, seniority, or salary.
+Sales representative, business development, account management and field sales roles. Employers look for targets you hit: state them as numbers.

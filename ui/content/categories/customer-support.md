@@ -1,9 +1,9 @@
 ---
 title: "Customer Support"
-description: "Customer success, support engineering, and CX roles from companies hiring worldwide."
+seoTitle: "Customer service jobs in Africa and remote · {brand}"
+description: "Customer service, call centre, customer success and support roles in Africa and remote, newest first, with duplicates and closed adverts removed."
 params:
   slug: "customer-support"
 ---
 
-Customer success, support engineering, and CX roles. Filter by remote,
-seniority, or salary.
+Customer service, call-centre, customer success and technical support roles. Many are open to remote applicants across Africa; check the location line on each listing before you apply.
