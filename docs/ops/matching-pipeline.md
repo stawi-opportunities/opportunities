@@ -239,8 +239,8 @@ Between batches watch the `svc_opp_fanout` stream backlog (consumer
 ## Retire matches that no longer fit
 
 After a tightening rule change a re-fan-out cannot remove matches the old rules
-let through. `POST /_admin/matches/refanout?retire=true` (same route, auth and
-cursor as above) hides them. Accuracy over volume: a candidate should see fewer,
+let through. `POST /_admin/matches/refanout?retire=true&kind=job` (same route, auth and
+cursor as above; **`kind` is required**, since fit rules are calibrated per kind) hides them. Accuracy over volume: a candidate should see fewer,
 right matches.
 
 **What gets retired.** For each live listing in the page, every existing match
@@ -259,9 +259,10 @@ language, seniority, occupation blocks, semantic floor, and fit score below
 - candidates **without a usable seeker profile** (fit rules cannot run), and
   candidates with no embedded `candidate_match_indexes` row;
 - listings whose facts cannot be read (counted as `skipped`);
-- a below-floor *score* is acted on only when the title signal was computed
-  (or there is nothing to compare); if the embedder is down only hard rule
-  blocks retire, so an outage never retires on a degraded score.
+- a below-floor *score* is acted on only when the title signal was actually
+  computed, or there are genuinely no titles to compare (seeker or listing has
+  none). With no title scorer configured, or the embedder down, only hard rule
+  blocks retire, so a semantic-only score never retires anything.
 
 It **never inserts** a match, publishes **no** fan-out event, sends no alert or
 `candidate.matches.ready`, writes no match event and touches no daily/weekly
@@ -273,9 +274,12 @@ the fan-out queue.
 detail/view/dismiss (404), the unified opportunity feed, the free shortlist (no
 slot, not in the locked count), email digests (top and unseen), the ATS report,
 and the weekly cap count (`CountNonOverflowThisWeek`), so a retired match does
-not use up the candidate's weekly allowance. Live fan-out, gap-fill, replay and
-refresh never revive or overwrite it (their upserts touch `new` rows only, and
-the `(candidate, opportunity)` pair is unique, so it is not re-inserted either).
+not use up the candidate's weekly allowance. Replay and refresh never revive or overwrite it, so a retire pass is not
+undone in the same sweep. **Live fan-out and gap-fill do revive it**: they write
+a match only when it passes the current fit rules and floor and the candidate's
+caps, so a candidate whose CV or preferences later changed sees the listing
+again (status back to `new`; `metadata.retired` is kept and
+`metadata.revived = {at, was_score}` added). An over-cap (`overflow`) write does not revive.
 Status is a plain text column: no schema change.
 
 **Audit.** `candidate_matches.metadata.retired` =
@@ -287,8 +291,17 @@ has_title, calibration{...}}`. `rule` is `matching.RetireRuleVersion`
 `SELECT candidate_id, opportunity_id, metadata->'retired' FROM candidate_matches WHERE status='retired'`.
 
 **Reverse it (rule rollback or a bad pass).** `POST ...refanout?unretire=true`
-sets `retired` rows of the page's listings back to `new` (no alert), moves the
-record to `metadata.unretired = {at, was}` and drops `metadata.retired`. It
+sets still-untouched `retired` rows (no viewed/applied/dismissed timestamp) of the
+page's listings back to `new` (no alert), moves the record to
+`metadata.unretired = {at, was, parked_overflow}` and drops `metadata.retired`.
+The weekly budget is re-checked on restore, counted like the live cap
+(non-overflow, non-retired rows of the last 7 days vs the candidate's
+`weekly_cap`): best scores are restored first and the excess is parked as
+`overflow` (`parked_overflow` in the response; `would_park_overflow` on a dry
+run). Rows older than a week are outside that window and always restored. No
+daily-cap check is needed (the daily cap counts `generated` events and a restore
+writes none). Restored `new` matches are ordinary matches again: the next digest
+may include them (they have no receipt) as it would any other unseen match. It
 takes the same `kind`, `posted_since`, `seen_since`, `after_id`, `limit` scope
 and `dry_run=true` (reports `would_unretire`). Like the retire pass it walks
 *live* listings; retired matches on expired/closed listings stay retired (they
@@ -301,15 +314,20 @@ breaker caps retirements per call: `MATCHING_RETIRE_MAX_PER_CALL` (default
 stays before the unfinished listing, so the next call resumes it (a dry run
 honours the breaker too). Listings per call are limited by
 `MATCHING_RETIRE_MAX_BATCH` (default 50; each loads seeker profiles and may
-embed titles). Response fields: `retire`, `scanned`, `evaluated`, `retired` /
-`would_retire`, `skipped`, `cap_hit`, `per_listing`, `next_after_id`, `done`.
+embed titles). `MATCHING_RETIRE_MAX_CALL_SECONDS` (default 20) is an in-process
+time budget: the call stops between listings once it is spent, returns
+`time_budget_hit:true`, `done:false` and the resume cursor (always at least one
+listing per call). A dry run that exceeds the breaker inside one listing moves
+the cursor past it and sets `truncated:true` (that listing's `would_retire` is a
+lower bound). Response fields: `retire`, `scanned`, `evaluated`, `retired` /
+`would_retire`, `skipped`, `cap_hit`, `truncated`, `time_budget_hit`, `per_listing`, `next_after_id`, `done`.
 
 ```sh
 # Preview, then apply, walking the whole catalogue (retire only after the
 # replay above so rules and scores are current).
 after=""
 while :; do
-  r=$(curl -sf -XPOST -H "X-Admin-Token: $TOKEN" "$URL?retire=true&dry_run=true&after_id=$after") || break
+  r=$(curl -sf -XPOST -H "X-Admin-Token: $TOKEN" "$URL?retire=true&kind=job&dry_run=true&after_id=$after") || break
   echo "$r" | jq -c '{scanned,evaluated,would_retire,cap_hit,next_after_id,done}'
   [ "$(echo "$r" | jq -r .done)" = true ] && break
   after=$(echo "$r" | jq -r .next_after_id)

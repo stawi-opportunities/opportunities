@@ -18,6 +18,8 @@ type RefanOutFilter struct {
 	SeenSince   *time.Time
 	// AfterID is the keyset cursor: only canonical_id > AfterID.
 	AfterID string
+	// SkipEmbedding leaves Embedding empty (the page is only used for ids).
+	SkipEmbedding bool
 	// Limit bounds the page (callers clamp it; <=0 means 100).
 	Limit int
 }
@@ -39,7 +41,8 @@ type RefanOutRow struct {
 // listings the public board shows and reverse KNN can recommend.
 const refanOutSQL = `
 SELECT canonical_id, COALESCE(title,''), COALESCE(issuing_entity,''), COALESCE(description,''),
-       kind, COALESCE(country,''), amount_max, posted_at, embedding::text
+       kind, COALESCE(country,''), amount_max, posted_at,
+       CASE WHEN $6::boolean THEN '[]' ELSE embedding::text END
 FROM opportunities
 WHERE status = 'active'
   AND hidden = false
@@ -59,7 +62,7 @@ func (k *KNN) ListLiveForRefanOut(ctx context.Context, f RefanOutFilter) ([]Refa
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := k.db.QueryContext(ctx, refanOutSQL, f.AfterID, f.Kind, f.PostedSince, f.SeenSince, limit)
+	rows, err := k.db.QueryContext(ctx, refanOutSQL, f.AfterID, f.Kind, f.PostedSince, f.SeenSince, limit, f.SkipEmbedding)
 	if err != nil {
 		return nil, fmt.Errorf("matching: list live for refanout: %w", err)
 	}

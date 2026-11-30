@@ -35,6 +35,17 @@ var ErrNotFound = errors.New("matching: not found")
 //
 // RETURNING (xmax = 0) AS inserted distinguishes a fresh INSERT (xmax=0)
 // from an UPDATE (xmax holds the old row's transaction ID).
+// Conflict-branch conditions of upsertOneSQL. A 'retired' row is revived to
+// 'new' only by a caller that passes $10 = true (live fan-out and gap-fill,
+// which write a match only when it passes the current fit rules and the show
+// floor) with an incoming 'new' match. Replay/refresh (RefreshMatches) never
+// revives, so a retire pass is not undone in the same sweep.
+const (
+	raises          = `(candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score)`
+	revives         = `(candidate_matches.status = 'retired' AND $10::boolean AND EXCLUDED.status = 'new')`
+	revivesOrRaises = `(` + raises + ` OR ` + revives + `)`
+)
+
 const upsertOneSQL = `
 INSERT INTO candidate_matches (
     match_id, candidate_id, opportunity_id, status,
@@ -43,20 +54,24 @@ INSERT INTO candidate_matches (
 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
 ON CONFLICT (candidate_id, opportunity_id) DO UPDATE
    SET last_matched_at = now(),
-       score         = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
-                            THEN EXCLUDED.score ELSE candidate_matches.score END,
-       rerank_score  = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
+       status        = CASE WHEN ` + revives + ` THEN 'new' ELSE candidate_matches.status END,
+       score         = CASE WHEN ` + revivesOrRaises + ` THEN EXCLUDED.score ELSE candidate_matches.score END,
+       rerank_score  = CASE WHEN ` + revives + ` THEN EXCLUDED.rerank_score
+                            WHEN ` + raises + `
                             THEN COALESCE(EXCLUDED.rerank_score, candidate_matches.rerank_score)
                             ELSE candidate_matches.rerank_score END,
-       reranker_used = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
+       reranker_used = CASE WHEN ` + revives + ` THEN EXCLUDED.reranker_used
+                            WHEN ` + raises + `
                             THEN candidate_matches.reranker_used OR EXCLUDED.reranker_used
                             ELSE candidate_matches.reranker_used END,
-       last_event_id = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
-                            THEN EXCLUDED.last_event_id ELSE candidate_matches.last_event_id END,
-       metadata      = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
+       last_event_id = CASE WHEN ` + revivesOrRaises + ` THEN EXCLUDED.last_event_id ELSE candidate_matches.last_event_id END,
+       metadata      = CASE WHEN ` + revives + `
+                            THEN candidate_matches.metadata || EXCLUDED.metadata || jsonb_build_object('revived',
+                                 jsonb_build_object('at', to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                                                    'was_score', candidate_matches.score))
+                            WHEN ` + raises + `
                             THEN candidate_matches.metadata || EXCLUDED.metadata ELSE candidate_matches.metadata END,
-       updated_at    = CASE WHEN candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score
-                            THEN now() ELSE candidate_matches.updated_at END
+       updated_at    = CASE WHEN ` + revivesOrRaises + ` THEN now() ELSE candidate_matches.updated_at END
 RETURNING (xmax = 0) AS inserted
 `
 
@@ -79,7 +94,7 @@ func (s *Store) UpsertMatch(ctx context.Context, m Match) (bool, error) {
 	err := s.db.QueryRowContext(ctx, upsertOneSQL,
 		m.MatchID, m.CandidateID, m.OpportunityID,
 		string(m.Status), m.Score, nullableF64(m.RerankScore),
-		m.RerankerUsed, m.LastEventID, mustEncodeJSON(md),
+		m.RerankerUsed, m.LastEventID, mustEncodeJSON(md), false,
 	).Scan(&inserted)
 	if err != nil {
 		return false, fmt.Errorf("matching: upsert: %w", err)
@@ -184,6 +199,19 @@ func scanMatch(scan func(...any) error) (*Match, error) {
 // array parameter, so we fall back to the tx-loop implementation which
 // reuses the well-tested upsertOneSQL and enforces the same invariants.
 func (s *Store) UpsertMatches(ctx context.Context, ms []Match) error {
+	return s.upsertMany(ctx, ms, false)
+}
+
+// UpsertMatchesReviving is UpsertMatches for callers whose matches have
+// already passed the current fit rules and show floor (live fan-out,
+// gap-fill): an incoming 'new' match also revives a 'retired' row to 'new'
+// (metadata.retired is kept, metadata.revived records when and the old score),
+// so a candidate whose CV or preferences changed sees the listing again.
+func (s *Store) UpsertMatchesReviving(ctx context.Context, ms []Match) error {
+	return s.upsertMany(ctx, ms, true)
+}
+
+func (s *Store) upsertMany(ctx context.Context, ms []Match, revive bool) error {
 	if len(ms) == 0 {
 		return nil
 	}
@@ -203,7 +231,7 @@ func (s *Store) UpsertMatches(ctx context.Context, ms []Match) error {
 		if _, err := tx.ExecContext(ctx, upsertOneSQL,
 			m.MatchID, m.CandidateID, m.OpportunityID,
 			string(m.Status), m.Score, nullableF64(m.RerankScore),
-			m.RerankerUsed, m.LastEventID, mustEncodeJSON(md),
+			m.RerankerUsed, m.LastEventID, mustEncodeJSON(md), revive,
 		); err != nil {
 			return fmt.Errorf("matching: bulk row %s: %w", m.MatchID, err)
 		}

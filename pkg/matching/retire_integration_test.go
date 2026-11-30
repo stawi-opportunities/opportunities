@@ -245,12 +245,12 @@ func TestRetirer_UnretireRestoresAndKeepsAudit(t *testing.T) {
 
 	n, err := f.r.UnretireListings(f.ctx, []string{retireOpp}, true)
 	require.NoError(t, err)
-	require.Equal(t, 2, n)
+	require.Equal(t, matching.UnretireResult{Restored: 2}, n)
 	require.Equal(t, "retired", f.status(t, "misfit_location"), "dry run restores nothing")
 
 	n, err = f.r.UnretireListings(f.ctx, []string{retireOpp, "other"}, false)
 	require.NoError(t, err)
-	require.Equal(t, 2, n)
+	require.Equal(t, matching.UnretireResult{Restored: 2}, n)
 	require.Equal(t, "new", f.status(t, "misfit_location"))
 	require.Equal(t, "dismissed", f.status(t, "misfit_dismissed"), "only retired rows are restored")
 	var has bool
@@ -261,9 +261,10 @@ func TestRetirer_UnretireRestoresAndKeepsAudit(t *testing.T) {
 	require.Equal(t, "location", was)
 }
 
-// Retired rows are never revived, overwritten or re-inserted by the live
-// write paths.
-func TestRetired_NotRevivedByUpsertOrRefresh(t *testing.T) {
+// Replay/refresh and non-fit-gated upserts never revive a retired row, so a
+// retire pass is not undone in the same sweep; the fit-gated live upsert does
+// (the candidate's CV or preferences changed), keeping the audit trail.
+func TestRetired_RevivalOnlyByFitGatedUpsert(t *testing.T) {
 	f := newRetireFixture(t)
 	_, err := f.r.RetireListing(f.ctx, retireOpp, matching.RetireOptions{Max: 100})
 	require.NoError(t, err)
@@ -276,6 +277,101 @@ func TestRetired_NotRevivedByUpsertOrRefresh(t *testing.T) {
 	var sc float64
 	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT score FROM candidate_matches WHERE candidate_id='misfit_location'`).Scan(&sc))
 	require.InDelta(t, 0.9, sc, 1e-9)
+
+	// An overflow (over-cap) write does not revive either.
+	over := m
+	over.Status = matching.StatusOverflow
+	require.NoError(t, s.UpsertMatchesReviving(f.ctx, []matching.Match{over}))
+	require.Equal(t, "retired", f.status(t, "misfit_location"))
+
+	require.NoError(t, s.UpsertMatchesReviving(f.ctx, []matching.Match{m}))
+	require.Equal(t, "new", f.status(t, "misfit_location"))
+	var retiredReason, revivedWas string
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT metadata->'retired'->>'reason', metadata->'revived'->>'was_score'
+		FROM candidate_matches WHERE candidate_id='misfit_location'`).Scan(&retiredReason, &revivedWas))
+	require.Equal(t, "location", retiredReason, "metadata.retired is kept")
+	require.Equal(t, "0.9", revivedWas)
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT score FROM candidate_matches WHERE candidate_id='misfit_location'`).Scan(&sc))
+	require.InDelta(t, 0.99, sc, 1e-9)
+
+	// Other statuses are not affected by the revive path.
+	d := matching.Match{MatchID: "x", CandidateID: "misfit_dismissed", OpportunityID: retireOpp, Status: matching.StatusNew, Score: 0.99}
+	require.NoError(t, s.UpsertMatchesReviving(f.ctx, []matching.Match{d}))
+	require.Equal(t, "dismissed", f.status(t, "misfit_dismissed"))
+}
+
+// With no title scorer the score is semantic-only and can undershoot: a
+// below-floor score alone must not retire (hard blocks still do).
+func TestRetirer_NilTitleScorerNeverRetiresOnScoreAlone(t *testing.T) {
+	f := newRetireFixture(t)
+	// A candidate whose embedding sits at cosine 0.5 to the listing: not
+	// blocked by the semantic floor (0.40) but fit ~0.45 < 0.70 on semantic alone.
+	half := make([]float32, 1024)
+	half[0], half[1] = 0.5, 0.8660254
+	require.NoError(t, matching.NewIndexStore(f.db).Upsert(f.ctx, matching.CandidateIndex{
+		CandidateID: "mid", Embedding: half, MinScore: 0.1, DailyCap: 25, WeeklyCap: 100, Kinds: []string{"job"}, Enabled: true}))
+	_, err := f.db.ExecContext(f.ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
+		VALUES ('m-mid', 'mid', $1, 'new', 0.9)`, retireOpp)
+	require.NoError(t, err)
+	f.r.Seekers.(staticProfiles)["mid"] = &matching.SeekerProfile{HomeCountry: "KE", Titles: []string{"Nurse"}}
+
+	f.r.Titles = nil
+	_, err = f.r.RetireListing(f.ctx, retireOpp, matching.RetireOptions{Max: 100})
+	require.NoError(t, err)
+	require.Equal(t, "new", f.status(t, "mid"), "no scorer: not judged on a semantic-only score")
+	require.Equal(t, "retired", f.status(t, "misfit_location"))
+}
+
+// A row the candidate touched after it was retired (race with the pass) is
+// never restored.
+func TestRetirer_UnretireSkipsTouchedRows(t *testing.T) {
+	f := newRetireFixture(t)
+	_, err := f.r.RetireListing(f.ctx, retireOpp, matching.RetireOptions{Max: 100})
+	require.NoError(t, err)
+	_, err = f.db.ExecContext(f.ctx, `UPDATE candidate_matches SET viewed_at = now() WHERE candidate_id='misfit_location'`)
+	require.NoError(t, err)
+	n, err := f.r.UnretireListings(f.ctx, []string{retireOpp}, false)
+	require.NoError(t, err)
+	require.Equal(t, 1, n.Restored)
+	require.Equal(t, "retired", f.status(t, "misfit_location"))
+}
+
+// A restore is re-checked against the weekly budget: matches beyond it are
+// parked as overflow, best scores restored first; old rows are outside the window.
+func TestRetirer_UnretireRespectsWeeklyBudget(t *testing.T) {
+	db, ctx := setupStoreDB(t)
+	idx := matching.NewIndexStore(db)
+	require.NoError(t, idx.Upsert(ctx, matching.CandidateIndex{CandidateID: "capc", Embedding: unitVec(1024, 0),
+		MinScore: 0.1, DailyCap: 25, WeeklyCap: 2, Kinds: []string{"job"}, Enabled: true}))
+	ins := func(id, opp, status string, score float64, age string) {
+		_, err := db.ExecContext(ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score, created_at, metadata)
+			VALUES ($1, 'capc', $2, $3, $4, now() - $5::interval, '{"retired":{"reason":"location"}}')`, id, opp, status, score, age)
+		require.NoError(t, err)
+	}
+	ins("used", "u1", "new", 0.8, "1 day") // 1 of the 2 weekly slots used
+	ins("r1", "L1", "retired", 0.9, "2 days")
+	ins("r2", "L2", "retired", 0.8, "2 days")
+	ins("r3", "L3", "retired", 0.7, "2 days")
+	ins("old", "L4", "retired", 0.6, "30 days") // outside the weekly window
+
+	r := &matching.Retirer{DB: db}
+	dry, err := r.UnretireListings(ctx, []string{"L1", "L2", "L3", "L4"}, true)
+	require.NoError(t, err)
+	require.Equal(t, matching.UnretireResult{Restored: 2, Parked: 2}, dry)
+
+	got, err := r.UnretireListings(ctx, []string{"L1", "L2", "L3", "L4"}, false)
+	require.NoError(t, err)
+	require.Equal(t, matching.UnretireResult{Restored: 2, Parked: 2}, got)
+	st := map[string]string{}
+	rows, err := db.QueryContext(ctx, `SELECT match_id, status FROM candidate_matches`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, s string
+		require.NoError(t, rows.Scan(&id, &s))
+		st[id] = s
+	}
+	require.Equal(t, map[string]string{"used": "new", "r1": "new", "r2": "overflow", "r3": "overflow", "old": "new"}, st)
 }
 
 // Every candidate-facing read treats 'retired' like it is not there.

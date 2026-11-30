@@ -320,7 +320,7 @@ func GapFill(ctx context.Context, in GapFillInput, deps GapFillDeps) (GapFillRes
 		})
 	}
 
-	if err := deps.Store.UpsertMatches(ctx, matches); err != nil {
+	if err := upsertFitMatches(ctx, deps.Store, matches); err != nil {
 		runEvt.Status = "error"
 		runEvt.LatencyMS = int(time.Since(startedAt).Milliseconds())
 		return GapFillResult{RunID: runID}, fmt.Errorf("matching: gapfill upsert: %w", err)

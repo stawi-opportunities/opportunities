@@ -1093,6 +1093,7 @@ func main() {
 				Retirer:          refanOutRetirer,
 				MaxRetireBatch:   cfg.MatchingRetireMaxBatch,
 				MaxRetirePerCall: cfg.MatchingRetireMaxPerCall,
+				MaxRetireCall:    time.Duration(cfg.MatchingRetireMaxCallSeconds) * time.Second,
 			})))
 	}
 

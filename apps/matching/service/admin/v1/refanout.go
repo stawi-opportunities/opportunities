@@ -32,7 +32,7 @@ type FanOutPublisher interface {
 // (*matching.Retirer).
 type MatchRetirer interface {
 	RetireListing(ctx context.Context, opportunityID string, opts matching.RetireOptions) (matching.RetireResult, error)
-	UnretireListings(ctx context.Context, opportunityIDs []string, dryRun bool) (int, error)
+	UnretireListings(ctx context.Context, opportunityIDs []string, dryRun bool) (matching.UnretireResult, error)
 }
 
 // RefanOutDeps wires the re-fan-out endpoint.
@@ -53,11 +53,16 @@ type RefanOutDeps struct {
 	// MaxRetirePerCall is the safety breaker: at most this many matches are
 	// retired (or counted, in a dry run) per call (default 1000).
 	MaxRetirePerCall int
+	// MaxRetireCall is an in-process time budget for one retire call: it stops
+	// between listings once exceeded and returns next_after_id (default 20 s,
+	// under Frame's 30 s HTTP write timeout). It is not a per-peer timeout.
+	MaxRetireCall time.Duration
 }
 
 const (
 	defaultRetireBatch   = 50
 	defaultRetirePerCall = 1000
+	defaultRetireCall    = 20 * time.Second
 )
 
 const (
@@ -107,12 +112,22 @@ type refanOutResponse struct {
 	// CapHit is true when the per-call retirement cap stopped the call; the
 	// cursor then points before the unfinished listing, so the next call
 	// resumes there (raise MATCHING_RETIRE_MAX_PER_CALL or just continue).
-	CapHit     bool                `json:"cap_hit,omitempty"`
-	PerListing []retireListingStat `json:"per_listing,omitempty"`
+	CapHit bool `json:"cap_hit,omitempty"`
+	// Truncated is set on a dry run whose breaker cut a listing short: that
+	// listing's would_retire is a lower bound and the cursor moved past it.
+	Truncated bool `json:"truncated,omitempty"`
+	// TimeBudgetHit is true when the call's time budget stopped it early;
+	// continue from next_after_id.
+	TimeBudgetHit bool                `json:"time_budget_hit,omitempty"`
+	PerListing    []retireListingStat `json:"per_listing,omitempty"`
 	// Unretire mode (unretire=true).
 	Unretire      bool `json:"unretire,omitempty"`
 	Unretired     int  `json:"unretired,omitempty"`
 	WouldUnretire int  `json:"would_unretire,omitempty"`
+	// Parked counts restored matches that exceeded the candidate's weekly
+	// budget and were set to overflow instead (would_park on a dry run).
+	Parked    int `json:"parked_overflow,omitempty"`
+	WouldPark int `json:"would_park_overflow,omitempty"`
 }
 
 type retireListingStat struct {
@@ -172,9 +187,15 @@ func RefanOutHandler(deps RefanOutDeps) http.Handler {
 			writeRefanOut(w, http.StatusNotImplemented, refanOutResponse{Error: "retire is not configured"})
 			return
 		}
+		if retire && f.Kind == "" {
+			// Fit rules are calibrated per kind; a retire pass must be explicit about it.
+			writeRefanOut(w, http.StatusBadRequest, refanOutResponse{Error: "retire requires an explicit kind (e.g. kind=job)"})
+			return
+		}
 		if retire || unretire {
 			// Retire passes are heavier per listing than a publish.
 			f.Limit = min(f.Limit, retireBatch(deps.MaxRetireBatch))
+			f.SkipEmbedding = true // not needed: nothing is published
 		}
 
 		rows, err := deps.Lister.ListLiveForRefanOut(ctx, f)
@@ -240,8 +261,18 @@ func retireListings(ctx context.Context, w http.ResponseWriter, deps RefanOutDep
 		budget = defaultRetirePerCall
 	}
 	limiter := rate.NewLimiter(rate.Limit(perSec), 1)
+	callBudget := deps.MaxRetireCall
+	if callBudget <= 0 {
+		callBudget = defaultRetireCall
+	}
+	started := time.Now()
 	capped := false
-	for _, row := range rows {
+	for i, row := range rows {
+		// In-process budget, checked between listings (always one listing of progress).
+		if i > 0 && time.Since(started) >= callBudget {
+			resp.TimeBudgetHit = true
+			break
+		}
 		if err := limiter.Wait(ctx); err != nil {
 			resp.Cancelled = true
 			break
@@ -273,14 +304,21 @@ func retireListings(ctx context.Context, w http.ResponseWriter, deps RefanOutDep
 			})
 		}
 		if res.CapHit {
-			// Unfinished: leave the cursor before this listing so it re-runs.
 			capped = true
+			if dry {
+				// A dry run retires nothing, so re-running the listing would
+				// loop forever: move past it and say its count is partial.
+				resp.Truncated = true
+				resp.NextAfterID = row.OpportunityID
+			}
+			// A real run made progress (it retired up to the cap); the cursor
+			// stays before the listing so the rest is retired next call.
 			break
 		}
 		resp.NextAfterID = row.OpportunityID
 	}
 	resp.CapHit = capped
-	resp.Done = !resp.Cancelled && !capped && len(rows) < f.Limit
+	resp.Done = !resp.Cancelled && !capped && !resp.TimeBudgetHit && len(rows) < f.Limit
 	util.Log(ctx).WithField("evaluated", resp.Evaluated).WithField("retired", resp.Retired).
 		WithField("would_retire", resp.WouldRetire).WithField("dry_run", dry).
 		WithField("cap_hit", capped).WithField("next_after_id", resp.NextAfterID).
@@ -296,7 +334,7 @@ func unretireListings(ctx context.Context, w http.ResponseWriter, deps RefanOutD
 	for i, r := range rows {
 		ids[i] = r.OpportunityID
 	}
-	n, err := deps.Retirer.UnretireListings(ctx, ids, dry)
+	res, err := deps.Retirer.UnretireListings(ctx, ids, dry)
 	if err != nil {
 		util.Log(ctx).WithError(err).Error("refanout: unretire failed")
 		resp.OK = false
@@ -305,15 +343,15 @@ func unretireListings(ctx context.Context, w http.ResponseWriter, deps RefanOutD
 		return
 	}
 	if dry {
-		resp.WouldUnretire = n
+		resp.WouldUnretire, resp.WouldPark = res.Restored, res.Parked
 	} else {
-		resp.Unretired = n
+		resp.Unretired, resp.Parked = res.Restored, res.Parked
 	}
 	if len(ids) > 0 {
 		resp.NextAfterID = ids[len(ids)-1]
 	}
 	resp.Done = len(rows) < f.Limit
-	util.Log(ctx).WithField("unretired", n).WithField("dry_run", dry).Info("refanout: unretire batch complete")
+	util.Log(ctx).WithField("unretired", res.Restored).WithField("parked", res.Parked).WithField("dry_run", dry).Info("refanout: unretire batch complete")
 	writeRefanOut(w, http.StatusOK, *resp)
 }
 

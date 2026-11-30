@@ -68,6 +68,22 @@ type fanOutSearcher interface {
 type matchUpserter interface {
 	UpsertMatches(ctx context.Context, ms []Match) error
 }
+
+// matchReviver is implemented by stores whose upsert can revive a retired
+// match (*Store); callers whose matches passed the fit rules use it.
+type matchReviver interface {
+	UpsertMatchesReviving(ctx context.Context, ms []Match) error
+}
+
+// upsertFitMatches writes matches that already passed the current fit rules
+// and floor, reviving retired rows where the store supports it.
+func upsertFitMatches(ctx context.Context, store matchUpserter, ms []Match) error {
+	if rv, ok := store.(matchReviver); ok {
+		return rv.UpsertMatchesReviving(ctx, ms)
+	}
+	return store.UpsertMatches(ctx, ms)
+}
+
 type matchEventWriter interface {
 	WriteMatchEvent(ctx context.Context, m MatchEvent) error
 	WriteMatchRunEvent(ctx context.Context, r MatchRunEvent) error
@@ -302,7 +318,7 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 		return FanOutResult{RunID: runID, CandidatesScanned: len(hits), MatchesWritten: len(matches),
 			RerankerStatus: runEvt.RerankerStatus, LatencyMS: runEvt.LatencyMS}, nil
 	}
-	if err := deps.Store.UpsertMatches(ctx, matches); err != nil {
+	if err := upsertFitMatches(ctx, deps.Store, matches); err != nil {
 		runEvt.Status = "error"
 		runEvt.LatencyMS = int(time.Since(startedAt).Milliseconds())
 		return FanOutResult{RunID: runID}, fmt.Errorf("matching: fanout upsert: %w", err)

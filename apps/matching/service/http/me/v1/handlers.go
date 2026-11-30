@@ -390,7 +390,7 @@ func viewMatch(d *Deps) http.HandlerFunc {
 		_, _ = d.DB.ExecContext(r.Context(),
 			`UPDATE candidate_matches
 			    SET viewed_at = COALESCE(viewed_at, now()), updated_at = now()
-			  WHERE match_id = $1 AND candidate_id = $2`, id, cand)
+			  WHERE match_id = $1 AND candidate_id = $2 AND status <> 'retired'`, id, cand)
 		// engagement_events beacon
 		evtID := d.newID()
 		_, _ = d.DB.ExecContext(r.Context(), `

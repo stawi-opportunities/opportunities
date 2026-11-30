@@ -172,7 +172,7 @@ func (r *Retirer) RetireListing(ctx context.Context, opportunityID string, opts 
 		switch {
 		case f.Blocked:
 			reason = f.Reason
-		case f.Score < floor && fitJudgedFully(f, profiles[t.hit.CandidateID], job, r.Titles):
+		case f.Score < floor && fitJudgedFully(f, profiles[t.hit.CandidateID], job):
 			reason = "below_floor"
 		}
 		if reason != "" {
@@ -264,42 +264,97 @@ func (r *Retirer) loadTargets(ctx context.Context, opportunityID string) ([]reti
 }
 
 // fitJudgedFully is true when a below-floor score may be trusted: the title
-// signal was computed, or there was nothing to compute it from. Without it
-// (embedder down) the score is only the semantic part and could undershoot,
-// so only the hard rule blocks may retire.
-func fitJudgedFully(f FitResult, p *SeekerProfile, job JobFacts, titles TitleSimilarity) bool {
-	return f.HasTitle || titles == nil || len(p.Titles) == 0 || strings.TrimSpace(job.Title) == ""
+// signal was actually computed, or there is genuinely nothing to compare
+// (the seeker has no titles, or the listing has none). Without a scorer
+// (nil Titles) or with the embedder down the score is only the semantic part
+// and could undershoot, so only the hard rule blocks may retire.
+func fitJudgedFully(f FitResult, p *SeekerProfile, job JobFacts) bool {
+	return f.HasTitle || len(p.Titles) == 0 || strings.TrimSpace(job.Title) == ""
 }
 
-const unretireSQL = `
-UPDATE candidate_matches
-   SET status = 'new',
-       metadata = (metadata - 'retired') || jsonb_build_object('unretired',
+// unretireRankedSQL ranks the retired, untouched matches of the listings per
+// candidate (best first) and decides which still fit the candidate's weekly
+// budget, counted like CountNonOverflowThisWeek: rows created in the last 7
+// days that are neither overflow nor retired. Rows older than a week are
+// outside that window and always restored. No daily-cap check is needed:
+// the daily cap counts 'generated' match events and a restore writes none.
+const unretireRankedSQL = `
+WITH r AS (
+  SELECT m.match_id, m.candidate_id,
+         (m.created_at > now() - interval '7 days') AS recent,
+         row_number() OVER (PARTITION BY m.candidate_id, (m.created_at > now() - interval '7 days')
+                            ORDER BY m.score DESC, m.created_at DESC, m.match_id) AS rn
+    FROM candidate_matches m
+   WHERE m.opportunity_id = ANY($1) AND m.status = 'retired'
+     AND m.viewed_at IS NULL AND m.applied_at IS NULL AND m.dismissed_at IS NULL
+), used AS (
+  SELECT c.candidate_id, count(*) AS n
+    FROM candidate_matches c
+   WHERE c.candidate_id IN (SELECT candidate_id FROM r)
+     AND c.status NOT IN ('overflow', 'retired')
+     AND c.created_at > now() - interval '7 days'
+   GROUP BY c.candidate_id
+), ranked AS (
+  SELECT r.match_id,
+         (NOT r.recent OR ci.weekly_cap IS NULL
+          OR r.rn <= GREATEST(ci.weekly_cap - COALESCE(used.n, 0), 0)) AS keep
+    FROM r
+    LEFT JOIN candidate_match_indexes ci ON ci.candidate_id = r.candidate_id
+    LEFT JOIN used ON used.candidate_id = r.candidate_id
+)`
+
+const unretireSQL = unretireRankedSQL + `
+UPDATE candidate_matches m
+   SET status = CASE WHEN ranked.keep THEN 'new' ELSE 'overflow' END,
+       metadata = (m.metadata - 'retired') || jsonb_build_object('unretired',
                    jsonb_build_object('at', to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-                                      'was', metadata->'retired')),
+                                      'was', m.metadata->'retired',
+                                      'parked_overflow', NOT ranked.keep)),
        updated_at = now()
- WHERE opportunity_id = ANY($1) AND status = 'retired'`
+  FROM ranked
+ WHERE m.match_id = ranked.match_id
+   AND m.status = 'retired'
+   AND m.viewed_at IS NULL AND m.applied_at IS NULL AND m.dismissed_at IS NULL
+RETURNING (m.status = 'new') AS restored`
 
-const countRetiredSQL = `SELECT count(*) FROM candidate_matches WHERE opportunity_id = ANY($1) AND status = 'retired'`
+const countRetiredSQL = unretireRankedSQL + `
+SELECT count(*) FILTER (WHERE keep), count(*) FILTER (WHERE NOT keep) FROM ranked`
 
-// UnretireListings restores the retired matches of the given listings to
-// 'new' (no alert; the retirement record moves to metadata.unretired). With
-// dryRun it only counts them.
-func (r *Retirer) UnretireListings(ctx context.Context, opportunityIDs []string, dryRun bool) (int, error) {
+// UnretireResult counts a restore: Restored matches are back to 'new';
+// Parked ones would exceed the candidate's weekly budget and were set to
+// 'overflow' instead (hidden, like any over-cap match).
+type UnretireResult struct{ Restored, Parked int }
+
+// UnretireListings restores the retired, still-untouched matches of the given
+// listings (no alert; the retirement record moves to metadata.unretired),
+// parking those beyond the candidate's weekly budget as overflow. With dryRun
+// it only counts.
+func (r *Retirer) UnretireListings(ctx context.Context, opportunityIDs []string, dryRun bool) (UnretireResult, error) {
+	var res UnretireResult
 	if len(opportunityIDs) == 0 {
-		return 0, nil
+		return res, nil
 	}
 	if dryRun {
-		var n int
-		if err := r.DB.QueryRowContext(ctx, countRetiredSQL, pq.StringArray(opportunityIDs)).Scan(&n); err != nil {
-			return 0, fmt.Errorf("matching: count retired: %w", err)
+		if err := r.DB.QueryRowContext(ctx, countRetiredSQL, pq.StringArray(opportunityIDs)).Scan(&res.Restored, &res.Parked); err != nil {
+			return res, fmt.Errorf("matching: count retired: %w", err)
 		}
-		return n, nil
+		return res, nil
 	}
-	out, err := r.DB.ExecContext(ctx, unretireSQL, pq.StringArray(opportunityIDs))
+	rows, err := r.DB.QueryContext(ctx, unretireSQL, pq.StringArray(opportunityIDs))
 	if err != nil {
-		return 0, fmt.Errorf("matching: unretire: %w", err)
+		return res, fmt.Errorf("matching: unretire: %w", err)
 	}
-	n, _ := out.RowsAffected()
-	return int(n), nil
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var restored bool
+		if err := rows.Scan(&restored); err != nil {
+			return res, fmt.Errorf("matching: unretire scan: %w", err)
+		}
+		if restored {
+			res.Restored++
+		} else {
+			res.Parked++
+		}
+	}
+	return res, rows.Err()
 }
