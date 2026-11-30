@@ -405,7 +405,7 @@ func readBaseSalary(v any, opp *domain.ExternalOpportunity) {
 				opp.AmountMax = v
 			}
 		}
-	case float64, json.Number, int, int64:
+	case float64, json.Number, int, int64, string:
 		if f, ok := toFloat(val); ok {
 			opp.AmountMin = f
 			opp.AmountMax = f
@@ -443,10 +443,8 @@ func toFloat(v any) (float64, bool) {
 			return f, true
 		}
 	case string:
-		var f float64
-		if _, err := fmt.Sscanf(x, "%f", &f); err == nil {
-			return f, true
-		}
+		// Boards write pay as text: "15,000" (Sscanf read 15), "KES 20,000".
+		return domain.ParseAmount(x)
 	}
 	return 0, false
 }

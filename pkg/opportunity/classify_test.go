@@ -46,7 +46,7 @@ func TestClassifyCategory(t *testing.T) {
 		{"job", []string{"Early Years Teacher"}, "education"},
 		{"job", []string{"Sales Manager"}, "sales"},
 		{"job", []string{"Lead Generation Specialist"}, ""},
-		{"job", []string{"Plain text", "Building Guide", "Luxury Retail Assistant"}, ""},
+		{"job", []string{"Plain text", "Building Guide", "Luxury Retail Assistant"}, "retail"},
 		{"job", []string{"Boiler Operator", "Manufacturing"}, ""},
 		{"job", []string{"ICT System Administrator"}, "devops"},
 		{"job", []string{"Database Administrator"}, "devops"},
@@ -75,7 +75,7 @@ func TestClassifyCategory(t *testing.T) {
 		{"job", []string{"Healthcare Data Scientist"}, "data"},
 		{"job", []string{"Education Sales Consultant"}, "sales"},
 		{"job", []string{"Software Developer, Finance Systems"}, "programming"},
-		{"job", []string{"Delivery Driver"}, "operations"},
+		{"job", []string{"Delivery Driver"}, "driving"},
 		{"job", []string{"Medical Officer"}, "healthcare"},
 		{"job", []string{"Digital Marketing Executive"}, "marketing"},
 		// Title-case acronyms lead a job title; the pronoun mid-title is not one.
@@ -87,7 +87,7 @@ func TestClassifyCategory(t *testing.T) {
 		{"job", []string{"AI Red-Teaming Specialist | $10/hr Remote"}, "data"},
 		{"job", []string{"AI Model Debugging Expert | $10/hr Remote"}, "data"},
 		{"job", []string{"Accounting Experts | $12/hr Remote"}, "finance"},
-		{"job", []string{"Restaurant Manager | $92/hr Remote"}, "management"},
+		{"job", []string{"Restaurant Manager | $92/hr Remote"}, "hospitality"},
 		{"job", []string{"Video Annotator | $10/hr Remote"}, ""},
 		{"job", []string{"Hr Manager"}, "hr"},
 		{"job", []string{"HR Business Partner"}, "hr"},
@@ -107,7 +107,7 @@ func TestClassifyCategory(t *testing.T) {
 		{"job", []string{"IT Officer – Software Development & Digital Transformation"}, "devops"},
 		{"job", []string{"Accountant"}, "finance"},
 		{"job", []string{"Junior Software Engineer (50k)"}, "programming"},
-		{"job", []string{"Security Guards(45),Supervisors(02)"}, "management"},
+		{"job", []string{"Security Guards(45),Supervisors(02)"}, "security"},
 		// Scholarships read the field of study first.
 		{"scholarship", []string{"Computer Science", "DAAD Masters Scholarship"}, "stem"},
 		{"scholarship", []string{"Masters in Public Health Scholarship"}, "medicine"},
@@ -235,7 +235,8 @@ func TestNormalizeCategory(t *testing.T) {
 		{"job", "ICT/Computer", ""},
 		{"job", "Software & Data", "programming"},
 		{"job", "Other", "other"},
-		{"job", "Farming", ""},
+		{"job", "Farming", "agriculture"},
+		{"job", "Hospitality", "hospitality"},
 		{"scholarship", "STEM", "stem"},
 		{"scholarship", "Engineering", "stem"},
 		{"tender", "IT", "it"},
@@ -243,6 +244,44 @@ func TestNormalizeCategory(t *testing.T) {
 	} {
 		if got := NormalizeCategory(c.kind, c.label); got != c.want {
 			t.Errorf("NormalizeCategory(%q, %q) = %q, want %q", c.kind, c.label, got, c.want)
+		}
+	}
+}
+
+// Informal and frontline jobs, as East African ads title them in English
+// and Swahili, get a category of their own instead of none (or an office
+// one: a security officer is not a security engineer).
+func TestClassifyCategory_InformalJobs(t *testing.T) {
+	for _, c := range []struct{ title, want string }{
+		{"Tunatafuta mpishi Nairobi, mshahara 15,000, piga 0712345678", "hospitality"},
+		{"Watchman needed, night shift, Kisumu", "security"},
+		{"Askari wanahitajika Mombasa", "security"},
+		{"Security Officer", "security"},
+		{"Cyber Security Officer", "devops"},
+		{"Food Security Officer", ""},
+		{"Food Security Analyst", ""},
+		{"Information Security Analyst", "devops"},
+		{"Cook", "hospitality"},
+		{"Chefs wanted", "hospitality"},
+		{"House help needed in Kileleshwa", "domestic-work"},
+		{"Housegirl / Nanny (live in)", "domestic-work"},
+		{"Mfanyakazi wa nyumbani anahitajika", "domestic-work"},
+		{"Shamba boy needed", "agriculture"},
+		{"Farm Manager", "agriculture"},
+		{"Farm hands for tea estate", "agriculture"},
+		{"Drivers wanted", "driving"},
+		{"Dereva wa lori", "driving"},
+		{"Boda boda rider", "driving"},
+		{"Mason", "construction"},
+		{"Construction workers (casuals)", "construction"},
+		{"Office Cleaner", "cleaning"},
+		{"Shop attendant", "retail"},
+		{"Electrician", "trades"},
+		{"Casual labourers needed urgently", "casual-labour"},
+		{"Vibarua wanahitajika", "casual-labour"},
+	} {
+		if got := ClassifyCategory("job", c.title); got != c.want {
+			t.Errorf("ClassifyCategory(%q) = %q, want %q", c.title, got, c.want)
 		}
 	}
 }

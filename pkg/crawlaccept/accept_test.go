@@ -279,7 +279,8 @@ func TestAccept_MapsBoardCategoriesIntoTheTaxonomy(t *testing.T) {
 	require.Equal(t, []string{"Accounting/Finance"}, res.Accepted.Attributes["source_categories"], "the board's own labels are kept")
 	require.Equal(t, []string{"customer-support", "sales"}, accept("Agent", "Customer Support", "Sales", "sales"))
 	require.Equal(t, []string{"finance"}, accept("Senior Accountant", "ICT/Computer"))
-	require.Nil(t, accept("Farm Hand", "Agriculture"))
+	require.Equal(t, []string{"agriculture"}, accept("Farm Hand", "Agriculture"))
+	require.Nil(t, accept("Boiler Operator", "Manufacturing"))
 }
 
 // The board page a listing was read from rides on the ingest payload, so

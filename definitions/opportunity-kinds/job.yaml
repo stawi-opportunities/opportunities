@@ -3,10 +3,10 @@ display_name: Job
 issuing_entity_label: Company
 amount_kind: salary
 url_prefix: jobs
-universal_required: [title, description, issuing_entity, apply_url]
+universal_required: [title, description, apply_url]
 kind_required: []
 kind_optional: [employment_type, remote_type, seniority, skills, benefits, geo_restrictions, ats_platform]
-categories: [Programming, DevOps, Data, Design, Product, Marketing, Sales, Customer-Support, Finance, HR, Legal, Healthcare, Education, Operations, Management, Other]
+categories: [Programming, DevOps, Data, Design, Product, Marketing, Sales, Customer-Support, Finance, HR, Legal, Healthcare, Education, Operations, Management, Agriculture, Domestic-Work, Security, Hospitality, Driving, Construction, Cleaning, Retail, Trades, Casual-Labour, Other]
 search_facets: [employment_type, remote_type, seniority]
 extraction_prompt: |
   Extract job posting details from the page. Output JSON with fields:

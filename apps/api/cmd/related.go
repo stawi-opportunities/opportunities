@@ -272,6 +272,10 @@ func rankRelated(src job, neighbours []relatedNeighbour, floor float64, limit in
 var categoryCluster = map[string]string{
 	"programming": "tech", "devops": "tech", "data": "tech", "product": "tech", "design": "tech",
 	"sales": "market", "marketing": "market",
+	// A house help, a cleaner and a cook do overlapping household work; a
+	// mason, an electrician and a casual on a site share the site.
+	"domestic-work": "household", "cleaning": "household",
+	"construction": "site", "trades": "site", "casual-labour": "site",
 }
 
 // genericCategories say little about the work itself ("management" covers

@@ -3,6 +3,7 @@ package opportunity
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
@@ -102,12 +103,23 @@ func inList(ss []string, s string) bool {
 	return false
 }
 
+// A description is present at minDescriptionRunes characters (a one-line
+// informal ad) or minDescriptionBytes bytes.
+const (
+	minDescriptionRunes = 25
+	minDescriptionBytes = 50
+)
+
 func universalFieldPresent(opp *domain.ExternalOpportunity, key string) bool {
 	switch key {
 	case "title":
 		return opp.Title != ""
 	case "description":
-		return len(opp.Description) >= 50
+		// A one-line ad ("Watchman needed, night shift, Kisumu") is a
+		// complete informal job; 50 bytes kept those out. Bytes still count
+		// so short texts in multi-byte scripts (Amharic) pass as before.
+		d := strings.TrimSpace(opp.Description)
+		return len(d) >= minDescriptionBytes || utf8.RuneCountInString(d) >= minDescriptionRunes
 	case "issuing_entity":
 		return opp.IssuingEntity != ""
 	case "apply_url":

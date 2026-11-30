@@ -289,7 +289,10 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 		if mapErr != nil || opp == nil {
 			continue
 		}
-		if strings.TrimSpace(opp.Title) == "" || strings.TrimSpace(opp.IssuingEntity) == "" {
+		// No employer is no reason to drop a posting here: informal ads
+		// (house help, watchman) often name none, and Accept decides what a
+		// complete record is (with an audit row when it is not).
+		if strings.TrimSpace(opp.Title) == "" {
 			continue
 		}
 		opp.Source = src.Type

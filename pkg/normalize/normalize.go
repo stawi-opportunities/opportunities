@@ -371,7 +371,7 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		location = strings.Join(parts, ", ")
 	}
 
-	currency := strings.ToUpper(ext.Currency)
+	currency := domain.NormalizeCurrency(ext.Currency)
 	remoteType := strings.ToLower(ext.AttrString("remote_type"))
 	if remoteType == "" && ext.Remote {
 		remoteType = "remote"

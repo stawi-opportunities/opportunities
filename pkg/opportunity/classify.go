@@ -47,7 +47,8 @@ var categoryRules = map[string][]categoryRule{
 		{"devops", []string{"sre", "site reliability", "devops engineer", "platform engineer", "cloud engineer",
 			"systems administrator", "system administrator", "network administrator", "database administrator", "dba", "sysadmin",
 			"IT admin", "IT support", "IT technician", "IT officer", "ict support", "ict technician", "ict officer",
-			"network engineer", "security engineer", "security analyst", "soc analyst"}},
+			"network engineer", "security engineer", "security analyst", "soc analyst",
+			"cyber security", "cybersecurity", "information security", "IT security", "network security"}},
 		{"sales", []string{"sales representative", "sales rep", "sales executive", "sales agent", "sales consultant", "sales manager",
 			"sales officer", "sales associate", "salesperson", "telesales", "account executive", "account manager",
 			"key accounts", "key account", "accounts manager", "business development"}},
@@ -68,9 +69,50 @@ var categoryRules = map[string][]categoryRule{
 		{"healthcare", []string{"nurse", "doctor", "physician", "clinician", "clinical officer", "medical officer", "pharmacist", "midwife",
 			"laboratory technologist", "lab technologist", "dentist", "nutritionist", "physiotherapist"}},
 		{"education", []string{"teacher", "tutor", "lecturer", "instructor", "trainer", "headteacher"}},
-		{"operations", []string{"driver", "operations manager", "operations officer", "operations analyst", "procurement officer",
+		{"operations", []string{"operations manager", "operations officer", "operations analyst", "procurement officer",
 			"procurement analyst", "supply chain analyst", "logistics officer", "logistics coordinator", "storekeeper", "warehouse",
 			"office administrator", "office manager", "administrative assistant", "admin assistant", "administrator"}},
+		// Informal and frontline work, in English and Swahili as East
+		// African ads write it ("Tunatafuta mpishi", "Askari wanahitajika").
+		// Plurals are listed: ads say "Drivers wanted".
+		{"agriculture", []string{"farm worker", "farm workers", "farm hand", "farm hands", "farmhand", "farmhands",
+			"farm labourer", "farm labourers", "farm laborer", "farm attendant", "farm manager", "farm assistant",
+			"shamba boy", "shamba", "gardener", "gardeners", "groundsman", "herdsman", "herdsmen", "herder", "milker",
+			"dairy worker", "poultry attendant", "poultry worker", "tea picker", "tea pickers", "fruit picker", "pickers",
+			"agronomist", "agricultural officer", "extension officer", "tractor driver", "tractor operator",
+			"mkulima", "wakulima", "kibarua wa shamba"}},
+		{"domestic-work", []string{"house help", "house helps", "househelp", "househelps", "house girl", "housegirl",
+			"house maid", "housemaid", "housemaids", "maid", "maids", "nanny", "nannies", "babysitter", "au pair",
+			"domestic worker", "domestic workers", "domestic staff", "domestic manager", "house manager", "housekeeper",
+			"live in", "mfanyakazi wa nyumbani", "wafanyakazi wa nyumbani", "msichana wa kazi", "dada wa kazi", "yaya"}},
+		{"security", []string{"security guard", "security guards", "security officer", "security officers",
+			"security personnel", "security supervisor", "guard", "guards", "night guard", "watchman", "watchmen",
+			"gateman", "gatemen", "bouncer", "bouncers", "askari", "mlinzi", "walinzi"}},
+		{"hospitality", []string{"cook", "cooks", "chef", "chefs", "sous chef", "commis chef", "kitchen staff",
+			"kitchen hand", "kitchen assistant", "kitchen porter", "waiter", "waiters", "waitress", "waitresses",
+			"waiting staff", "bartender", "bartenders", "barman", "barista", "baristas", "steward", "stewards",
+			"room attendant", "housekeeping", "caterer", "catering assistant", "baker", "bakers",
+			"mpishi", "wapishi", "mhudumu", "wahudumu"}},
+		{"driving", []string{"driver", "drivers", "dereva", "madereva", "chauffeur", "chauffeurs", "boda boda",
+			"boda", "rider", "riders", "motorcycle rider", "delivery rider", "turn boy", "conductor", "conductors",
+			"forklift operator"}},
+		{"construction", []string{"mason", "masons", "construction worker", "construction workers", "builder",
+			"builders", "carpenter", "carpenters", "painter", "painters", "tiler", "tilers", "steel fixer", "foreman",
+			"site foreman", "site supervisor", "quantity surveyor", "mjengo", "fundi wa mjengo"}},
+		{"cleaning", []string{"cleaner", "cleaners", "cleaning staff", "cleaning attendant", "office cleaner", "janitor",
+			"janitors", "sweeper", "sweepers", "laundry attendant", "dhobi", "garbage collector", "sanitation worker",
+			"msafishaji", "wasafishaji"}},
+		{"retail", []string{"shop attendant", "shop attendants", "shop assistant", "shop assistants", "shopkeeper",
+			"shop keeper", "sales attendant", "sales attendants", "sales lady", "saleslady", "sales girl", "salesgirl",
+			"merchandiser", "merchandisers", "store attendant", "supermarket attendant", "butchery attendant",
+			"butcher", "muuzaji", "wauzaji"}},
+		{"trades", []string{"electrician", "electricians", "plumber", "plumbers", "welder", "welders", "mechanic",
+			"mechanics", "tailor", "tailors", "hairdresser", "hairdressers", "barber", "barbers", "beautician",
+			"salonist", "fundi", "mafundi", "technician", "technicians", "machine operator"}},
+		{"casual-labour", []string{"casual worker", "casual workers", "casual labourer", "casual labourers",
+			"casual laborer", "casuals", "general worker", "general workers", "general labourer", "general labourers",
+			"general laborer", "labourer", "labourers", "laborer", "laborers", "loader", "loaders", "porter", "porters",
+			"packer", "packers", "handyman", "kibarua", "vibarua"}},
 	},
 	"scholarship": {
 		{"medicine", []string{"medicine", "medical", "health", "public health", "nursing", "pharmacy", "dentistry"}},
@@ -122,6 +164,20 @@ var jobDomainRules = []categoryRule{
 	{"healthcare", []string{"medical", "nursing", "pharmacy", "health", "healthcare", "clinical"}},
 	{"education", []string{"teaching", "early years", "education", "school"}},
 	{"operations", []string{"operations", "logistics", "supply chain", "procurement", "administration", "admin"}},
+	{"agriculture", []string{"agriculture", "agricultural", "farm", "farming", "agribusiness", "horticulture", "poultry", "livestock"}},
+	{"hospitality", []string{"hospitality", "hotel", "restaurant", "catering", "kitchen"}},
+	{"security", []string{"security"}},
+	{"driving", []string{"transport", "haulage"}},
+	{"construction", []string{"construction"}},
+	{"cleaning", []string{"cleaning", "janitorial"}},
+	{"retail", []string{"retail", "supermarket", "shop", "duka"}},
+}
+
+// jobRuleUnless are phrases that rule a job category out wherever they
+// appear: a food security officer runs a nutrition programme, not a gate.
+var jobRuleUnless = map[string][]string{
+	"security": {"food security", "nutrition security", "water security", "social security", "job security", "income security"},
+	"devops":   {"food security", "nutrition security", "water security"},
 }
 
 // jobFallbackRules apply when a job title has neither a role nor a domain
@@ -169,6 +225,9 @@ func ClassifyCategory(kind string, texts ...string) string {
 		for _, tier := range ruleTiers(kind) {
 			best, bestPos := "", len(words)
 			for _, rule := range tier {
+				if kind == "job" && m.first(jobRuleUnless[rule.slug]) >= 0 {
+					continue
+				}
 				if pos := m.first(rule.phrases); pos >= 0 && pos < bestPos {
 					best, bestPos = rule.slug, pos
 				}

@@ -131,6 +131,9 @@ func TestCategoryCompat(t *testing.T) {
 		{"management", "finance", true, false},
 		{"operations", "operations", true, false},
 		{"", "", true, false},
+		{"domestic-work", "cleaning", true, true},
+		{"construction", "trades", true, true},
+		{"security", "domestic-work", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.a+"/"+tc.b, func(t *testing.T) {

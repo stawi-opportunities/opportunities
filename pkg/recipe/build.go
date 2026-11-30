@@ -2,7 +2,6 @@ package recipe
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -123,8 +122,10 @@ func parseBool(s string) bool {
 	return false
 }
 
+// parseFloat reads an extracted pay figure as boards write it ("15,000",
+// "Ksh 15,000/=", "15k"); no figure is 0.
 func parseFloat(s string) float64 {
-	f, _ := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	f, _ := domain.ParseAmount(s)
 	return f
 }
 
