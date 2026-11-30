@@ -94,6 +94,15 @@ col job_ingest_queue.source_id character varying(20) not null
 col job_ingest_queue.status character varying(16) not null default 'pending'::character varying
 col job_ingest_queue.updated_at timestamp with time zone not null default now()
 col job_ingest_queue.variant_id character varying(20) not null
+col seed_retirements.applied_at timestamp with time zone not null
+col seed_retirements.base_url text not null
+col seed_retirements.created_at timestamp with time zone not null default now()
+col seed_retirements.deleted_at timestamp with time zone
+col seed_retirements.id character varying(20) not null
+col seed_retirements.paused boolean not null default false
+col seed_retirements.retirement_id character varying(64) not null
+col seed_retirements.source_type character varying(50) not null
+col seed_retirements.updated_at timestamp with time zone not null default now()
 col source_recipes.created_at timestamp with time zone not null default now()
 col source_recipes.deleted_at timestamp with time zone
 col source_recipes.id character varying(20) not null
@@ -170,6 +179,7 @@ con host_state host_state_pkey PRIMARY KEY (host)
 con job_ingest_events job_ingest_events_pkey PRIMARY KEY (event_id, occurred_at)
 con job_ingest_queue job_ingest_queue_pkey PRIMARY KEY (id)
 con job_ingest_queue job_ingest_queue_status_valid CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'processing'::character varying, 'retry'::character varying, 'processed'::character varying, 'rejected'::character varying, 'dead'::character varying])::text[])))
+con seed_retirements seed_retirements_pkey PRIMARY KEY (id)
 con source_recipes source_recipes_pkey PRIMARY KEY (id)
 con sources sources_pkey PRIMARY KEY (id)
 con url_frontier url_frontier_pkey PRIMARY KEY (url_id)
@@ -201,6 +211,8 @@ idx idx_job_ingest_queue_source_id CREATE INDEX idx_job_ingest_queue_source_id O
 idx idx_job_ingest_queue_source_run_open CREATE INDEX idx_job_ingest_queue_source_run_open ON public.job_ingest_queue USING btree (source_id, crawl_run_id) WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'retry'::character varying, 'processing'::character varying, 'dead'::character varying])::text[]))
 idx idx_job_ingest_queue_status CREATE INDEX idx_job_ingest_queue_status ON public.job_ingest_queue USING btree (status)
 idx idx_job_ingest_queue_variant_id CREATE UNIQUE INDEX idx_job_ingest_queue_variant_id ON public.job_ingest_queue USING btree (variant_id)
+idx idx_seed_retirements_deleted_at CREATE INDEX idx_seed_retirements_deleted_at ON public.seed_retirements USING btree (deleted_at)
+idx idx_seed_retirements_target CREATE UNIQUE INDEX idx_seed_retirements_target ON public.seed_retirements USING btree (retirement_id, source_type, base_url)
 idx idx_source_recipes_active CREATE UNIQUE INDEX idx_source_recipes_active ON public.source_recipes USING btree (source_id) WHERE ((status)::text = 'active'::text)
 idx idx_source_recipes_deleted_at CREATE INDEX idx_source_recipes_deleted_at ON public.source_recipes USING btree (deleted_at)
 idx idx_source_recipes_source CREATE INDEX idx_source_recipes_source ON public.source_recipes USING btree (source_id, version DESC)
@@ -215,6 +227,7 @@ idx job_ingest_events_pkey CREATE UNIQUE INDEX job_ingest_events_pkey ON public.
 idx job_ingest_queue_claim_idx CREATE INDEX job_ingest_queue_claim_idx ON public.job_ingest_queue USING btree (available_at, created_at) WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'retry'::character varying])::text[]))
 idx job_ingest_queue_lease_idx CREATE INDEX job_ingest_queue_lease_idx ON public.job_ingest_queue USING btree (lease_expires_at) WHERE ((status)::text = 'processing'::text)
 idx job_ingest_queue_pkey CREATE UNIQUE INDEX job_ingest_queue_pkey ON public.job_ingest_queue USING btree (id)
+idx seed_retirements_pkey CREATE UNIQUE INDEX seed_retirements_pkey ON public.seed_retirements USING btree (id)
 idx source_recipes_pkey CREATE UNIQUE INDEX source_recipes_pkey ON public.source_recipes USING btree (id)
 idx sources_pkey CREATE UNIQUE INDEX sources_pkey ON public.sources USING btree (id)
 idx url_frontier_pkey CREATE UNIQUE INDEX url_frontier_pkey ON public.url_frontier USING btree (url_id)

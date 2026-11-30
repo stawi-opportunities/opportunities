@@ -5,6 +5,7 @@ package seeds_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -25,7 +26,9 @@ func TestApplyRetirements_PausesReplacedSeedsOnce(t *testing.T) {
 	testhelpers.ApplyGreenfieldSchema(t, ctx, sqlDB)
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{})
 	require.NoError(t, err)
-	sources := repository.NewSourceRepository(func(context.Context, bool) *gorm.DB { return g })
+	db := func(context.Context, bool) *gorm.DB { return g }
+	sources := repository.NewSourceRepository(db)
+	retirements := repository.NewSeedRetirementRepository(db)
 
 	_, err = seeds.LoadAndInsert(ctx, "../../seeds", sources, nil)
 	require.NoError(t, err)
@@ -37,7 +40,7 @@ func TestApplyRetirements_PausesReplacedSeedsOnce(t *testing.T) {
 	require.NotNil(t, za)
 	require.NoError(t, sources.DisableSource(ctx, za.ID)) // an operator stop
 
-	n, err := seeds.ApplyRetirements(ctx, sources, list)
+	n, err := seeds.ApplyRetirements(ctx, retirements, list)
 	require.NoError(t, err)
 	require.Equal(t, 2, n, "KE and NG paused; the disabled ZA row left alone")
 
@@ -55,17 +58,34 @@ func TestApplyRetirements_PausesReplacedSeedsOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.SourceActive, sitemap.Status, "the replacement keeps crawling")
 
-	n, err = seeds.ApplyRetirements(ctx, sources, list)
+	n, err = seeds.ApplyRetirements(ctx, retirements, list)
 	require.NoError(t, err)
 	require.Zero(t, n, "idempotent")
 
 	ke, err := sources.GetByTypeAndURL(ctx, domain.SourceGenericHTML, "https://www.myjobmag.co.ke")
 	require.NoError(t, err)
 	require.NoError(t, sources.EnableSource(ctx, ke.ID)) // operator brings it back
-	n, err = seeds.ApplyRetirements(ctx, sources, list)
+	n, err = seeds.ApplyRetirements(ctx, retirements, list)
 	require.NoError(t, err)
 	require.Zero(t, n)
 	ke, err = sources.GetByTypeAndURL(ctx, domain.SourceGenericHTML, "https://www.myjobmag.co.ke")
 	require.NoError(t, err)
 	require.Equal(t, domain.SourceActive, ke.Status, "a re-activated row is not paused again")
+
+	// An operator Stop then Start of a retired row sticks too: the
+	// retirement is recorded per source, not inferred from its status.
+	ng, err := sources.GetByTypeAndURL(ctx, domain.SourceGenericHTML, "https://www.myjobmag.com")
+	require.NoError(t, err)
+	require.NoError(t, sources.StopSource(ctx, ng.ID, "operator@example.org", time.Now()))
+	require.NoError(t, sources.StartSource(ctx, ng.ID))
+	n, err = seeds.ApplyRetirements(ctx, retirements, list)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	ng, err = sources.GetByTypeAndURL(ctx, domain.SourceGenericHTML, "https://www.myjobmag.com")
+	require.NoError(t, err)
+	require.Equal(t, domain.SourceActive, ng.Status, "stop then start by an operator sticks")
+
+	var recorded int64
+	require.NoError(t, g.Model(&repository.SeedRetirement{}).Count(&recorded).Error)
+	require.EqualValues(t, 3, recorded, "one record per retired source, including the one left alone")
 }

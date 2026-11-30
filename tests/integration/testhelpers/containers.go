@@ -207,6 +207,7 @@ func ApplyGreenfieldSchema(t *testing.T, ctx context.Context, db *sql.DB) {
 		&domain.Source{},
 		&domain.CrawlJob{},
 		&repository.SourceRecipe{},
+		&repository.SeedRetirement{},
 		&domain.Company{},
 		&domain.CrawlRun{},
 		&jobqueue.QueueRecord{},

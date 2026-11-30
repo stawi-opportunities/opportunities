@@ -420,27 +420,6 @@ func (r *SourceRepository) StopSource(ctx context.Context, id, operator string, 
 		}).Error
 }
 
-// RetireOnce pauses the (type, base_url) source for a seed retirement
-// named marker, once: a source already paused, disabled or deleted is left
-// as it is, and so is one this retirement already paused (last_stopped_by
-// == marker) that an operator has since re-activated. It reports whether
-// the row was paused.
-func (r *SourceRepository) RetireOnce(ctx context.Context, t domain.SourceType, baseURL, marker string, at time.Time) (bool, error) {
-	res := r.db(ctx, false).Model(&domain.Source{}).
-		Where("type = ? AND base_url = ?", t, baseURL).
-		Where("status IN ?", []domain.SourceStatus{domain.SourceActive, domain.SourceDegraded, domain.SourcePending}).
-		Where("last_stopped_by IS DISTINCT FROM ?", marker).
-		Updates(map[string]any{
-			"status":          domain.SourcePaused,
-			"last_stopped_at": at,
-			"last_stopped_by": marker,
-		})
-	if res.Error != nil {
-		return false, fmt.Errorf("retire source %s %s: %w", t, baseURL, res.Error)
-	}
-	return res.RowsAffected == 1, nil
-}
-
 // StartSource reverses a stop — flips a SourceDisabled row back to
 // SourceActive and clears consecutive_failures so the scheduler picks
 // it up immediately. Caller must verify current status == SourceDisabled

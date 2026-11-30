@@ -157,7 +157,7 @@ func TestRetirementsNameSeededRowsWithReplacements(t *testing.T) {
 		byURL[s.BaseURL] = append(byURL[s.BaseURL], s.SourceType)
 	}
 	for _, r := range list {
-		require.LessOrEqual(t, len(r.Marker()), 64, r.ID)
+		require.LessOrEqual(t, len(r.ID), 52, r.ID)
 		require.NotEmpty(t, r.Reason)
 		for _, s := range r.Sources {
 			require.Truef(t, seeded[string(s.SourceType)+" "+s.BaseURL], "%s: %s %s is not a seed", r.ID, s.SourceType, s.BaseURL)

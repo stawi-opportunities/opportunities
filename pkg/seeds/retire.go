@@ -22,9 +22,9 @@ var retiredJSON []byte
 
 // Retirement pauses a set of earlier seed sources once.
 type Retirement struct {
-	// ID names the retirement; it is stamped as last_stopped_by
-	// ("seed-retire:<id>", at most 64 characters), so a re-activated row is
-	// not paused again.
+	// ID names the retirement (at most 52 characters): the key of its
+	// seed_retirements rows, and stamped as last_stopped_by
+	// ("seed-retire:<id>") on the sources it pauses.
 	ID      string `json:"id"`
 	Reason  string `json:"reason"`
 	Sources []struct {
@@ -45,19 +45,20 @@ func Retirements() ([]Retirement, error) {
 	return out, nil
 }
 
-// ApplyRetirements pauses every listed source that is still crawling and
-// that its retirement has not paused before. It is idempotent: a second run
-// changes nothing, and a row an operator re-activates stays active. It
-// returns how many rows it paused.
-func ApplyRetirements(ctx context.Context, repo *repository.SourceRepository, list []Retirement) (int, error) {
+// ApplyRetirements applies each listed retirement to each of its sources
+// once (recorded in seed_retirements): a source still crawling is paused,
+// one already paused or stopped is left alone, and after that the source is
+// never touched again, so an operator's Stop then Start or re-activation
+// sticks. It returns how many sources it paused.
+func ApplyRetirements(ctx context.Context, repo *repository.SeedRetirementRepository, list []Retirement) (int, error) {
 	now := time.Now().UTC()
 	paused := 0
 	for _, r := range list {
-		if r.ID == "" || len(r.Marker()) > 64 {
-			return paused, fmt.Errorf("retirement %q: id must be set and the marker at most 64 characters", r.ID)
+		if r.ID == "" || len(r.ID) > 52 {
+			return paused, fmt.Errorf("retirement %q: id must be set and at most 52 characters", r.ID)
 		}
 		for _, s := range r.Sources {
-			ok, err := repo.RetireOnce(ctx, s.SourceType, s.BaseURL, r.Marker(), now)
+			ok, err := repo.ApplyOnce(ctx, r.ID, s.SourceType, s.BaseURL, now)
 			if err != nil {
 				return paused, err
 			}
