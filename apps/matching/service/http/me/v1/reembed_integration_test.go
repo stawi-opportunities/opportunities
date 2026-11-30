@@ -87,7 +87,7 @@ func TestReembed_AfterChatfixKeepsTheNoCVPlaceholder(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, doc)
 	require.Equal(t, "## Qualifications\n(CV not yet provided)", doc.QualificationsText, "no persona or listing stored as the CV")
-	require.Contains(t, doc.Missing, "capabilities", "the seeker is still asked for a CV")
+	require.NotContains(t, doc.Missing, "capabilities", "a role title is enough to match on: no CV demanded")
 	require.NotContains(t, doc.SummaryText, "CPA, IFRS")
 	require.Contains(t, doc.SummaryText, "Target role: Analyst")
 	idx, err := matching.NewIndexStore(sqlDB).Get(ctx, "cand_title")

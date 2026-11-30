@@ -394,26 +394,22 @@ func (l *RepoUnpaidCandidateLister) ListUnpaid(ctx context.Context) ([]UnpaidCan
 // onboarding. Empty means "global" — the jobs lister applies no
 // country filter.
 func primaryCountry(r *domain.CandidateProfile) string {
-	if r.PreferredCountries == "" {
-		return ""
+	// SplitList reads both the comma-separated form and the JSON arrays
+	// older onboarding submits stored.
+	if parts := domain.SplitList(r.PreferredCountries); len(parts) > 0 {
+		return parts[0]
 	}
-	parts := strings.SplitN(r.PreferredCountries, ",", 2)
-	return strings.TrimSpace(parts[0])
+	return ""
 }
 
 // deriveLocale falls back to "en" when the profile carries no
 // language signal. service_notification uses this to pick the
 // template variant.
 func deriveLocale(r *domain.CandidateProfile) string {
-	if r.Languages == "" {
-		return "en"
+	if parts := domain.SplitList(r.Languages); len(parts) > 0 {
+		return parts[0]
 	}
-	parts := strings.SplitN(r.Languages, ",", 2)
-	loc := strings.TrimSpace(parts[0])
-	if loc == "" {
-		return "en"
-	}
-	return loc
+	return "en"
 }
 
 // inferKinds derives the candidate's opted-in opportunity kinds from
