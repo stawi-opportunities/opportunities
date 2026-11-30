@@ -44,8 +44,8 @@ type SeekerProfile struct {
 	RemoteOnly bool
 	// OnsiteOnly: they do not want remote roles (preference "onsite").
 	OnsiteOnly bool
-	// AcceptBelow / AcceptAbove widen the seniority rule by that many levels
-	// (the empty shortlist's "include roles one level below/above").
+	// AcceptBelow / AcceptAbove (> 0): a role one level below / above is a
+	// full fit (the empty shortlist's "include roles one level below/above").
 	AcceptBelow, AcceptAbove int
 	// Languages they work in, ISO 639-1 (empty = English).
 	Languages []string
@@ -259,15 +259,17 @@ func SeniorityGap(p *SeekerProfile, j JobFacts) int {
 	return widenGap(p, b-p.Band)
 }
 
-// widenGap applies the seeker's chosen seniority widening to a band gap.
+// widenGap applies the seeker's chosen seniority widening to a band gap:
+// "include roles one level below/above" makes a one-level gap a full fit.
+// Two levels stay blocked; the widening never reaches further than it says.
 func widenGap(p *SeekerProfile, gap int) int {
 	switch {
-	case gap < 0:
-		return min(0, gap+p.AcceptBelow)
-	case gap > 0:
-		return max(0, gap-p.AcceptAbove)
+	case gap == -1 && p.AcceptBelow > 0:
+		return 0
+	case gap == 1 && p.AcceptAbove > 0:
+		return 0
 	}
-	return 0
+	return gap
 }
 
 // reYearsRequired finds an experience requirement: "3+ years of experience",

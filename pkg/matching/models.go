@@ -29,6 +29,10 @@ type CandidateMatchIndexRecord struct {
 	// Embedding is the candidate's pgvector, written and read with raw SQL;
 	// gorm only creates it (no read or write permission).
 	Embedding *string `gorm:"type:vector(1024);not null;->:false;<-:false;index:candidate_match_indexes_embedding_hnsw,type:hnsw,expression:embedding vector_cosine_ops,where:enabled=true"`
+	// EmbeddingVersion is the CandidateEmbedVersion the vector was built with
+	// (0: before versioning, the E5 "query:" era; -1: no seeker profile to
+	// rebuild it from). The candidate re-embed loop brings 0/1 rows up.
+	EmbeddingVersion int `gorm:"not null;default:0"`
 }
 
 func (CandidateMatchIndexRecord) TableName() string { return "candidate_match_indexes" }

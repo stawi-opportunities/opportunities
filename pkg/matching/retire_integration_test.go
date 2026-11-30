@@ -157,7 +157,7 @@ func TestRetirer_RetiresOnlyUntouchedMisfitsAndRecordsWhy(t *testing.T) {
 
 func TestRetirer_BelowFloorWithTitleSignal(t *testing.T) {
 	f := newRetireFixture(t)
-	f.r.Titles = fixedTitles{sims: map[string]float64{"Nurse": 0.80}} // fits, but only 0.67
+	f.r.Titles = fixedTitles{sims: map[string]float64{"Nurse": 0.76}} // fits, but only 0.64
 	res, err := f.r.RetireListing(f.ctx, retireOpp, matching.RetireOptions{Max: 100})
 	require.NoError(t, err)
 	require.Equal(t, "retired", f.status(t, "fit"))

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pitabwire/util"
@@ -82,10 +83,63 @@ func suggestWidenings(ctx context.Context, d *Deps, ms *matchSeeker) ([]matching
 	if ms.index == nil || !ms.seeker.Known() {
 		return nil, nil
 	}
+	// Count exactly what a refresh would show: the same retrieval filters as
+	// MatchInvoke and the higher of the write floor (index min score, show
+	// floor) and the shortlist floor. Refresh runs no reranker (it passes no
+	// query text), so the effective score is the fit score.
+	cal := matching.DefaultFitCalibration()
+	floor := max(cal.ShowFloor, effectiveMinScore(ms.index.MinScore, d.DefaultMinScore), d.shortlistFloor())
 	return matching.SuggestWidenings(ctx, matching.WidenInput{
 		Seeker: ms.seeker, Embedding: ms.embedding, Kinds: ms.index.Kinds,
-		Since: time.Now().UTC().Add(-90 * 24 * time.Hour),
-	}, d.KNN, d.Titles, matching.DefaultFitCalibration())
+		Countries: ms.index.Countries, HardCountries: d.HardCountries,
+		Since:  time.Now().UTC().Add(-90 * 24 * time.Hour),
+		Recall: d.SemanticRecall, MaxDistance: d.MaxDistance, Floor: floor,
+	}, d.KNN, d.Titles, cal)
+}
+
+// emptyStateTTL bounds how often one seeker's empty state is recomputed
+// (a retrieval plus a few title-embedding batches).
+const emptyStateTTL = 2 * time.Minute
+
+type emptyStateEntry struct {
+	resp emptyStateResp
+	at   time.Time
+}
+
+// emptyStateCache keeps each seeker's last empty state for emptyStateTTL;
+// a widening drops the entry.
+var emptyStateCache = struct {
+	sync.Mutex
+	m map[string]emptyStateEntry
+}{m: map[string]emptyStateEntry{}}
+
+func cachedEmptyState(key string) (emptyStateResp, bool) {
+	emptyStateCache.Lock()
+	defer emptyStateCache.Unlock()
+	e, ok := emptyStateCache.m[key]
+	if !ok || time.Since(e.at) > emptyStateTTL {
+		return emptyStateResp{}, false
+	}
+	return e.resp, true
+}
+
+func storeEmptyState(key string, resp emptyStateResp) {
+	emptyStateCache.Lock()
+	defer emptyStateCache.Unlock()
+	if len(emptyStateCache.m) > 10000 {
+		for k, e := range emptyStateCache.m {
+			if time.Since(e.at) > emptyStateTTL {
+				delete(emptyStateCache.m, k)
+			}
+		}
+	}
+	emptyStateCache.m[key] = emptyStateEntry{resp: resp, at: time.Now()}
+}
+
+func dropEmptyState(key string) {
+	emptyStateCache.Lock()
+	defer emptyStateCache.Unlock()
+	delete(emptyStateCache.m, key)
 }
 
 // EmptyStateHandler serves GET /me/matches/empty-state.
@@ -102,9 +156,26 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, err)
 			return
 		}
-		resp := emptyStateResp{Empty: len(sl.Rows) == 0, Suggestions: []matching.Widening{}}
-		if resp.Empty {
-			email, err := candidatestore.AcceptsEmail(ctx, d.DB, ms.matchKey)
+		if len(sl.Rows) > 0 {
+			dropEmptyState(ms.matchKey)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(emptyStateResp{Suggestions: []matching.Widening{}})
+			return
+		}
+		if cached, ok := cachedEmptyState(ms.matchKey); ok {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(cached)
+			return
+		}
+		resp := emptyStateResp{Empty: true, Suggestions: []matching.Widening{}}
+		{
+			// The shortlist is empty again: the first-match email is owed
+			// anew, so the promise below is one fan-out will keep.
+			if err := candidatestore.ReleaseFirstMatchAlert(ctx, d.DB, ms.matchKey); err != nil {
+				ProblemFromError(w, err)
+				return
+			}
+			email, err := candidatestore.FirstMatchAlertOwed(ctx, d.DB, ms.matchKey)
 			if err != nil {
 				ProblemFromError(w, err)
 				return
@@ -131,6 +202,7 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 				resp.Suggestions = sugg
 			}
 		}
+		storeEmptyState(ms.matchKey, resp)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}
@@ -176,6 +248,7 @@ func WidenHandler(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, err)
 			return
 		}
+		dropEmptyState(ms.matchKey)
 		// Re-rank with the widened profile. Not counted against the daily
 		// refresh budget: the option was offered because it adds matches.
 		seeker, embedding := seekerForRefresh(ctx, d, ms.index.Embedding, ms.profileID, ms.matchKey)
@@ -216,7 +289,7 @@ func applyWidening(ctx context.Context, d *Deps, ms *matchSeeker, w matching.Wid
 		}
 		// The fan-out SQL filters candidates by the index countries when set.
 		if len(ms.index.Countries) > 0 {
-			countries := append(append([]string{}, ms.index.Countries...), w.Countries...)
+			countries := uniqueNonEmpty(append(append([]string{}, ms.index.Countries...), w.Countries...)...)
 			return d.IndexStore.UpsertFilters(ctx, ms.index.CandidateID, matching.IndexFilters{
 				Countries: countries, Kinds: ms.index.Kinds, SalaryFloorUSD: ms.index.SalaryFloorUSD, RemoteOnly: ms.index.RemoteOnly,
 			})

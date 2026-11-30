@@ -86,6 +86,9 @@ type OpportunityRecord struct {
 	// EmbeddingAttempts counts failed re-embeds of this row; the loop skips a
 	// row after reembedMaxAttempts so one bad listing never stalls the rest.
 	EmbeddingAttempts int `gorm:"not null;default:0"`
+	// EmbeddingLeaseUntil: a worker replica re-embedding this row holds it
+	// until then (ClaimStaleEmbeddings), so replicas never embed the same row.
+	EmbeddingLeaseUntil *time.Time
 	// SearchTSV is the generated full-text column the jobs API searches
 	// (search_tsv @@ websearch_to_tsquery), served by a GIN index; gorm only
 	// creates it.

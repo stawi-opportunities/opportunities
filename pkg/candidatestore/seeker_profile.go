@@ -369,33 +369,46 @@ func SetRemotePreference(ctx context.Context, db *sql.DB, key, pref string) erro
 }
 
 // AddPreferredCountries appends ISO-2 countries to the candidate's
-// preferred countries (kept as written; duplicates skipped).
+// preferred countries (kept as written; duplicates skipped). The row is
+// locked for the read-modify-write, so concurrent widenings both land.
 func AddPreferredCountries(ctx context.Context, db *sql.DB, key string, add []string) error {
-	pf, _, err := GetProfileFields(ctx, db, key)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("preferred countries %s: %w", key, err)
 	}
-	have := map[string]bool{}
-	for _, c := range pf.Countries {
-		have[strings.ToUpper(strings.TrimSpace(c))] = true
-		if cc := matching.CountryCode(c); cc != "" {
-			have[cc] = true
-		}
-	}
-	merged := append([]string{}, pf.Countries...)
-	for _, cc := range add {
-		if !have[cc] {
-			have[cc] = true
-			merged = append(merged, cc)
-		}
-	}
-	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET preferred_countries = $2, updated_at = now()
-		WHERE id = (`+oneProfileID+`)`, key, joinCSV(merged))
-	if err != nil {
-		return fmt.Errorf("preferred countries %s: %w", key, err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer func() { _ = tx.Rollback() }()
+	var id, current string
+	err = tx.QueryRowContext(ctx, `SELECT id, COALESCE(preferred_countries, '') FROM candidate_profiles
+		WHERE id = (`+oneProfileID+`) FOR UPDATE`, key).Scan(&id, &current)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrProfileNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("preferred countries %s: %w", key, err)
+	}
+	var merged []string
+	have := map[string]bool{}
+	for _, c := range append(strings.Split(current, ","), add...) {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		k := strings.ToUpper(c)
+		if cc := matching.CountryCode(c); cc != "" {
+			k = cc
+		}
+		if have[k] {
+			continue
+		}
+		have[k] = true
+		merged = append(merged, c)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE candidate_profiles SET preferred_countries = $2, updated_at = now() WHERE id = $1`,
+		id, joinCSV(merged)); err != nil {
+		return fmt.Errorf("preferred countries %s: %w", key, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("preferred countries %s: %w", key, err)
 	}
 	return nil
 }
@@ -414,4 +427,31 @@ func ClaimFirstMatchAlert(ctx context.Context, db *sql.DB, key string) (bool, er
 	}
 	n, _ := res.RowsAffected()
 	return n == 1, nil
+}
+
+// FirstMatchAlertOwed reports whether the candidate accepts email and has not
+// been sent the empty shortlist's first-match alert since it last emptied.
+func FirstMatchAlertOwed(ctx context.Context, db *sql.DB, key string) (bool, error) {
+	var owed bool
+	err := db.QueryRowContext(ctx, `SELECT first_match_alerted_at IS NULL
+		AND COALESCE(email_digest, 'weekly') <> 'off' AND COALESCE(comm_email, true)
+		FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, key).Scan(&owed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("first match owed %s: %w", key, err)
+	}
+	return owed, nil
+}
+
+// ReleaseFirstMatchAlert clears the first-match claim: after a send that
+// failed, or when the shortlist is empty again (the promise is renewed).
+func ReleaseFirstMatchAlert(ctx context.Context, db *sql.DB, key string) error {
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_alerted_at = NULL
+		WHERE id = (`+oneProfileID+`) AND first_match_alerted_at IS NOT NULL`, key)
+	if err != nil {
+		return fmt.Errorf("first match release %s: %w", key, err)
+	}
+	return nil
 }

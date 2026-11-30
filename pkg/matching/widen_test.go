@@ -15,7 +15,7 @@ func widenHits() []matching.OppHit {
 	return []matching.OppHit{
 		{OpportunityID: "kampala", Title: "Registered Nurse", IssuingEntity: "Mengo", LocationText: "Kampala, Uganda", Distance: 0.3, FirstSeenAt: now},
 		{OpportunityID: "remote", Title: "Registered Nurse", IssuingEntity: "Tele", Remote: true, Distance: 0.3, FirstSeenAt: now},
-		{OpportunityID: "below", Title: "Junior Nurse", IssuingEntity: "Aga Khan", LocationText: "Nairobi", Distance: 0.3, FirstSeenAt: now},
+		{OpportunityID: "below", Title: "Junior Nurse", IssuingEntity: "Aga Khan", LocationText: "Nairobi", Distance: 0.42, FirstSeenAt: now},
 		{OpportunityID: "london", Title: "Registered Nurse", IssuingEntity: "NHS", LocationText: "London", Distance: 0.3, FirstSeenAt: now},
 	}
 }
@@ -31,7 +31,7 @@ func kinds(ws []matching.Widening) map[string]matching.Widening {
 }
 
 func TestSuggestWidenings_OffersOnlyWhatAddsMatchesAboveTheFloor(t *testing.T) {
-	p := &matching.SeekerProfile{Titles: []string{"Registered Nurse"}, Band: matching.BandSenior, Years: 7,
+	p := &matching.SeekerProfile{Titles: []string{"Registered Nurse"}, Band: matching.BandMid, Years: 4,
 		HomeCountry: "KE", AcceptCountries: []string{"KE"}, OnsiteOnly: true}
 	got, err := matching.SuggestWidenings(context.Background(), matching.WidenInput{Seeker: p, Embedding: unitVec(1024, 0)},
 		&fakeRevKNN{hits: widenHits()}, nurseTitles, matching.DefaultFitCalibration())
@@ -42,7 +42,7 @@ func TestSuggestWidenings_OffersOnlyWhatAddsMatchesAboveTheFloor(t *testing.T) {
 	require.Equal(t, 1, k[matching.WidenNearby].Count, "the Kampala role")
 	require.Equal(t, []string{"UG", "TZ", "RW"}, k[matching.WidenNearby].Countries)
 	require.Equal(t, "Include roles in Uganda, Tanzania and Rwanda", k[matching.WidenNearby].Label)
-	require.Equal(t, 1, k[matching.WidenLevelBelow].Count, "the junior role, two levels below a senior")
+	require.Equal(t, 1, k[matching.WidenLevelBelow].Count, "the junior role, one level below, lifted over the floor")
 	_, above := k[matching.WidenLevelAbove]
 	require.False(t, above, "nothing one level above exists, so it is not offered")
 	_, onsite := k[matching.WidenOnsite]
@@ -69,15 +69,19 @@ func TestSuggestWidenings_RemoteOnlySeekerAndNoProfile(t *testing.T) {
 	require.Empty(t, none)
 }
 
-func TestSeniorityWidening_AcceptsOneLevel(t *testing.T) {
+func TestSeniorityWidening_OneLevelExactly(t *testing.T) {
 	cal := matching.DefaultFitCalibration()
-	p := &matching.SeekerProfile{Titles: []string{"Nurse"}, Band: matching.BandSenior, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
-	in := matching.FitInput{Job: matching.JobFacts{Title: "Junior Nurse", Country: "KE"}, Semantic: 0.6, Title: 0.9, HasTitle: true}
-	require.True(t, matching.Fit(p, in, cal).Blocked, "two levels below")
+	p := &matching.SeekerProfile{Titles: []string{"Nurse"}, Band: matching.BandMid, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	oneBelow := matching.FitInput{Job: matching.JobFacts{Title: "Junior Nurse", Country: "KE"}, Semantic: 0.55, Title: 0.85, HasTitle: true}
+	before := matching.Fit(p, oneBelow, cal)
+	require.Equal(t, -1, before.Gap)
 	p.AcceptBelow = 1
-	r := matching.Fit(p, in, cal)
-	require.False(t, r.Blocked)
-	require.Equal(t, -1, r.Gap, "still one level off, so it ranks below exact fits")
+	after := matching.Fit(p, oneBelow, cal)
+	require.Zero(t, after.Gap, "one level below is a full fit once widened")
+	require.Greater(t, after.Score, before.Score)
+
+	senior := &matching.SeekerProfile{Titles: []string{"Nurse"}, Band: matching.BandSenior, AcceptBelow: 1, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	require.True(t, matching.Fit(senior, oneBelow, cal).Blocked, "two levels below stays blocked")
 
 	onsite := &matching.SeekerProfile{Titles: []string{"Nurse"}, HomeCountry: "KE", OnsiteOnly: true}
 	require.Equal(t, matching.LocationBlocked, matching.LocationFit(onsite, matching.JobFacts{Remote: true}))
