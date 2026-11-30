@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/sourceverify"
 )
 
 // fakeSourceRepo is an in-memory sourceAdminRepo for handler tests.
@@ -421,6 +425,31 @@ func TestSourcesAdmin_Verify(t *testing.T) {
 	}
 	if len(disp.calls) != 1 {
 		t.Errorf("dispatcher not invoked: %v", disp.calls)
+	}
+}
+
+func TestSourcesAdmin_VerifyErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+		want string
+	}{
+		{"missing source", fmt.Errorf("load: %w", sourceverify.ErrSourceNotFound), http.StatusNotFound, "not_found"},
+		{"not configured", sourceverify.ErrNotConfigured, http.StatusServiceUnavailable, "not_configured"},
+		{"other failure", errors.New("db down"), http.StatusInternalServerError, "verify_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, disp, mux := adminTestHarness(t)
+			disp.err = tc.err
+			req := httptest.NewRequest("POST", "/admin/sources/nope/verify", nil)
+			setAdminAuth(req)
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, req)
+			if rr.Code != tc.code || !strings.Contains(rr.Body.String(), `"`+tc.want+`"`) {
+				t.Fatalf("got %d %s, want %d %s", rr.Code, rr.Body.String(), tc.code, tc.want)
+			}
+		})
 	}
 }
 

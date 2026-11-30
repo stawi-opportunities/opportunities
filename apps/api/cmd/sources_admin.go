@@ -250,8 +250,9 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	mux.HandleFunc("GET /admin/sources", requireAdmin(a.handleList))
 	mux.HandleFunc("POST /admin/sources", requireAdminTx(a.handleCreate))
 
-	// /admin/trace/* reads the same authoritative PostgreSQL database.
-	traceRepo := repository.NewTraceRepository(crawlDB)
+	// /admin/trace/* reads the crawl chain from the crawl pool and the
+	// canonicals (opportunities, identities) from the product pool.
+	traceRepo := repository.NewTraceRepository(crawlDB).WithProductDB(pool.DB)
 	registerTraceAdmin(mux, traceRepo, repo)
 	registerDigestAdmin(mux, traceRepo)
 
@@ -677,6 +678,10 @@ func (a *sourcesAdmin) handleVerify(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, sourceverify.ErrNotConfigured) {
 			writeError(w, http.StatusServiceUnavailable, "not_configured", err.Error())
+			return
+		}
+		if errors.Is(err, sourceverify.ErrSourceNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "source not found")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "verify_failed", err.Error())

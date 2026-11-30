@@ -2,7 +2,6 @@ package sourceverify
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/pitabwire/frame/v3/workerpool"
@@ -97,7 +96,7 @@ func (d *Dispatcher) Verify(ctx context.Context, sourceID string) (*domain.Sourc
 		return nil, nil, err
 	}
 	if src == nil {
-		return nil, nil, errors.New("sourceverify: source not found")
+		return nil, nil, ErrSourceNotFound
 	}
 	return src, d.verifier.Run(ctx, src), nil
 }

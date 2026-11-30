@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -174,9 +175,70 @@ func TestAdminStoreCallsRunAsTheAPIRole(t *testing.T) {
 		if err := recipes.Activate(c, "closed", stock.Get("arbeitnow"), 1, "op", nil); err != nil {
 			return err
 		}
-		_, err := recipes.History(c, "closed")
-		return err
+		if _, err := recipes.History(c, "closed"); err != nil {
+			return err
+		}
+		// Create and delete (the admin's POST and DELETE /admin/sources).
+		if err := sources.Create(c, &domain.Source{BaseModel: domain.BaseModel{ID: "op-new"}, Type: domain.SourceGenericHTML,
+			BaseURL: "https://new.example.com", Status: domain.SourcePending}); err != nil {
+			return err
+		}
+		if err := sources.SaveVerificationReport(c, "op-new", &domain.VerificationReport{StartedAt: now}, domain.SourceVerified, now); err != nil {
+			return err
+		}
+		return sources.HardDelete(c, "op-new")
 	})
+
+	// Every privilege kind the role is granted is usable, and every kind it
+	// is not granted is refused (42501), on each table of the list. The
+	// statements plan the privilege check without touching rows.
+	stmt := func(table, priv string) string {
+		switch priv {
+		case "SELECT":
+			return `SELECT * FROM ` + table + ` LIMIT 0`
+		case "INSERT":
+			return `INSERT INTO ` + table + ` SELECT * FROM ` + table + ` WHERE false`
+		case "UPDATE":
+			var col string
+			require.NoError(t, owner.Raw(`SELECT quote_ident(column_name) FROM information_schema.columns
+				WHERE table_schema = 'public' AND table_name = ? ORDER BY ordinal_position LIMIT 1`, table).Scan(&col).Error)
+			return `UPDATE ` + table + ` SET ` + col + ` = ` + col + ` WHERE false`
+		case "DELETE":
+			return `DELETE FROM ` + table + ` WHERE false`
+		default: // TRUNCATE
+			return `TRUNCATE ` + table
+		}
+	}
+	kinds := []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"}
+	for table, granted := range repository.APIRoleGrants() {
+		var relkind string
+		require.NoError(t, owner.Raw(`SELECT relkind::text FROM pg_class WHERE oid = to_regclass(?)`, "public."+table).Scan(&relkind).Error)
+		require.NotEmpty(t, relkind, "%s exists", table)
+		for _, priv := range kinds {
+			if relkind == "m" && priv != "SELECT" {
+				continue // a materialized view is never writable, granted or not
+			}
+			allowed := slices.Contains(granted, priv)
+			if !allowed && priv == "INSERT" && !slices.Contains(granted, "SELECT") {
+				continue // the INSERT probe also reads the table
+			}
+			q := stmt(table, priv)
+			err := owner.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Exec(`SET LOCAL ROLE opportunities_api_crawl`).Error; err != nil {
+					return err
+				}
+				if err := tx.Exec(q).Error; err != nil {
+					return err
+				}
+				return errRollback
+			})
+			if allowed {
+				require.ErrorIs(t, err, errRollback, "%s granted: %s", priv, q)
+			} else {
+				require.ErrorContains(t, err, "42501", "%s not granted: %s", priv, q)
+			}
+		}
+	}
 	asAPI(t, "runs, health, frontier", func(c context.Context) error {
 		if _, err := repository.NewCrawlRunRepository(apiDB).ListRuns(c, "closed", 5); err != nil {
 			return err

@@ -5,6 +5,7 @@ package repository_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/pitabwire/frame/v3"
@@ -121,4 +122,86 @@ func TestMigrate_GrantsARoleCreatedAfterSetup(t *testing.T) {
 	}
 	require.NoError(t, db.Raw(`SELECT has_table_privilege('opportunities_api_crawl', 'admin_audit_log', 'UPDATE')`).Scan(&ok).Error)
 	require.False(t, ok)
+}
+
+// ApplyAPIRoleGrants owns the role's privileges: a privilege granted by hand
+// outside its list is revoked at the next setup run, and the role ends with
+// exactly APIRoleGrants on every relation of the crawl schema.
+func TestMigrate_APIRoleHoldsExactlyItsGrants(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv(setupmode.LegacyMigrateEnv, "true")
+	var cfg fconfig.ConfigurationDefault
+	cfg.DatabasePrimaryURL = []string{testhelpers.PostgresDSN(t, ctx)}
+	cfg.DatabaseMigrationPath = filepath.Join("..", "..", "apps", "crawler", "migrations", "0001")
+	setupmode.PromoteLegacyMigrate(&cfg)
+	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawler-migrate-exact"), frame.WithConfig(&cfg), frame.WithDatastore())
+	defer svc.Stop(ctx)
+	db := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(ctx, false)
+
+	require.NoError(t, db.Exec(`CREATE ROLE opportunities_api_crawl NOLOGIN`).Error)
+	require.NoError(t, repository.Migrate(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
+
+	// Drift: privileges outside the list, granted by hand.
+	require.NoError(t, db.Exec(`CREATE SEQUENCE drift_seq`).Error)
+	require.NoError(t, db.Exec(`CREATE FUNCTION drift_fn() RETURNS int LANGUAGE sql AS 'SELECT 1'`).Error)
+	for _, q := range []string{
+		`GRANT TRUNCATE, REFERENCES, TRIGGER ON sources TO opportunities_api_crawl`,
+		`GRANT UPDATE, DELETE ON crawl_jobs TO opportunities_api_crawl`,
+		`GRANT UPDATE, DELETE, TRUNCATE ON admin_audit_log TO opportunities_api_crawl`,
+		`GRANT SELECT ON seed_retirements TO opportunities_api_crawl`,
+		`GRANT SELECT (id) ON migrations TO opportunities_api_crawl`,
+		`GRANT USAGE, SELECT ON SEQUENCE drift_seq TO opportunities_api_crawl`,
+		`GRANT EXECUTE ON FUNCTION drift_fn() TO opportunities_api_crawl`,
+		`GRANT CREATE ON SCHEMA public TO opportunities_api_crawl`,
+		`GRANT CREATE ON DATABASE ` + currentDatabase(t, db) + ` TO opportunities_api_crawl`,
+	} {
+		require.NoError(t, db.Exec(q).Error, q)
+	}
+
+	require.NoError(t, repository.Migrate(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
+
+	var got []struct {
+		Rel  string
+		Priv string
+	}
+	require.NoError(t, db.Raw(`
+		SELECT c.relname AS rel, p AS priv
+		  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
+		       unnest(array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+		 WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f')
+		   AND has_table_privilege('opportunities_api_crawl', c.oid, p)
+		 ORDER BY 1, 2`).Scan(&got).Error)
+	gotMap := map[string][]string{}
+	for _, g := range got {
+		gotMap[g.Rel] = append(gotMap[g.Rel], g.Priv)
+	}
+	want := repository.APIRoleGrants()
+	for t2 := range want {
+		slices.Sort(want[t2])
+	}
+	require.Equal(t, want, gotMap, "the role holds exactly its grants")
+
+	var colPrivs int64
+	require.NoError(t, db.Raw(`SELECT count(*) FROM information_schema.column_privileges WHERE grantee = 'opportunities_api_crawl' AND table_name = 'migrations'`).Scan(&colPrivs).Error)
+	require.Zero(t, colPrivs, "column privileges outside the list are revoked")
+	for _, c := range []struct{ q, what string }{
+		{`SELECT has_sequence_privilege('opportunities_api_crawl', 'drift_seq', 'USAGE')`, "sequence USAGE"},
+		{`SELECT coalesce(array_to_string(proacl, ','), '') LIKE '%opportunities_api_crawl=%' FROM pg_proc WHERE proname = 'drift_fn'`, "function EXECUTE"},
+		{`SELECT has_schema_privilege('opportunities_api_crawl', 'public', 'CREATE')`, "schema CREATE"},
+		{`SELECT has_database_privilege('opportunities_api_crawl', current_database(), 'CREATE')`, "database CREATE"},
+	} {
+		var held bool
+		require.NoError(t, db.Raw(c.q).Scan(&held).Error)
+		require.False(t, held, c.what+" outside the list is revoked")
+	}
+	var usage bool
+	require.NoError(t, db.Raw(`SELECT has_schema_privilege('opportunities_api_crawl', 'public', 'USAGE')`).Scan(&usage).Error)
+	require.True(t, usage)
+}
+
+func currentDatabase(t *testing.T, db *gorm.DB) string {
+	t.Helper()
+	var name string
+	require.NoError(t, db.Raw(`SELECT quote_ident(current_database())`).Scan(&name).Error)
+	return name
 }

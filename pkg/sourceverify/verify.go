@@ -277,3 +277,6 @@ func (v *Verifier) finalize(rep *domain.VerificationReport) {
 // ErrNotConfigured is returned when the verifier is asked to run but
 // required dependencies (connectors, registry) are missing.
 var ErrNotConfigured = errors.New("sourceverify: dependencies not configured")
+
+// ErrSourceNotFound is returned when the source to verify does not exist.
+var ErrSourceNotFound = errors.New("sourceverify: source not found")

@@ -362,10 +362,13 @@ listings, R2 definitions, matching re-fan) first writes an `intent` row and is r
 role (`opportunities_api_crawl`) may only insert and read it; the migration role owns the table.
 
 The api role's grants (`pkg/repository/api_role_grants.go`) are applied by every crawler setup run, after the
-migrations, and only when the role exists. A role the database operator creates after a setup run gets its grants at
-the next setup run, so recovery is "re-run the setup Job". The integration test
-`TestAdminStoreCallsRunAsTheAPIRole` runs every admin store call under `SET LOCAL ROLE opportunities_api_crawl`, so a
-store call that reaches a table without a grant fails CI.
+migrations, and only when the role exists. The setup owns the role's privileges exactly: in one transaction it revokes
+everything the role holds on the crawl schema's tables, views, sequences and functions (those the setup role owns), the
+schema's CREATE and the database's CREATE and TEMPORARY, then grants the list. A privilege granted by hand is gone after
+the next setup run. A role the database operator creates after a setup run gets its grants at the next setup run, so
+recovery is "re-run the setup Job". The integration test `TestAdminStoreCallsRunAsTheAPIRole` runs every admin store
+call under `SET LOCAL ROLE opportunities_api_crawl` and probes every privilege kind on every listed table (granted:
+usable; not granted: refused), so a store call that reaches a table without a grant fails CI.
 
 | Operation | Route | Notes |
 |---|---|---|
