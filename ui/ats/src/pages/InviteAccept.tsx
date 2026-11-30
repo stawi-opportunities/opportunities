@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BRAND } from "@design/brand";
 import { api, toRpcError } from "../api";
 import { errorText } from "../format";
@@ -7,8 +7,21 @@ import { HireHeader } from "../components/Shell";
 import { useWorkspace } from "../workspace";
 
 /** /ats/invite?token=…: join a company workspace (the person is signed in). */
-export function InviteAccept({ token }: { token: string }) {
+export function InviteAccept({ token: fromUrl }: { token: string }) {
   const { reload } = useWorkspace();
+  // The token is a credential: keep it in memory, take it out of the
+  // address bar and history at once, and never send it on as a Referer.
+  const [token] = useState(fromUrl);
+  useEffect(() => {
+    if (window.location.search.includes("token=")) {
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }
+    const meta = document.createElement("meta");
+    meta.name = "referrer";
+    meta.content = "no-referrer";
+    document.head.appendChild(meta);
+    return () => meta.remove();
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(token ? "" : "This invite link is incomplete. Ask for a new invite.");
 

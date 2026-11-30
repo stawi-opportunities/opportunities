@@ -231,10 +231,10 @@ test.describe('Hire: candidate side', () => {
     interviews: { app_9: [{ id: 'iv_1', status: 'proposed' }] },
   };
 
-  async function openAsCandidate(page: Page, slots: Record<string, { start: string; end: string }[]>) {
+  async function openAsCandidate(page: Page, slots: Record<string, { start: string; end: string }[]>, failMyInterviews = false) {
     await mockBackends(page);
     await mockIdp(page);
-    const backend = hireBackend(structuredClone({ ...candidate, slots }));
+    const backend = hireBackend(structuredClone({ ...candidate, slots, failMyInterviews }));
     await backend.install(page);
     await page.goto('/ats/interviews/');
     await page.getByRole('button', { name: 'Sign in to start hiring' }).click();
@@ -261,5 +261,12 @@ test.describe('Hire: candidate side', () => {
     expect(backend.calls.filter((c) => ['ListInterviews', 'ListInterviewSlots', 'BookInterview'].includes(c.method))).toEqual([]);
     // No company workspace was asked for.
     await expect(page.getByRole('heading', { name: 'Create your company workspace' })).toHaveCount(0);
+  });
+
+  test('when the interviews cannot be loaded, the candidate sees an error with a retry, not "none"', async ({ page }) => {
+    await openAsCandidate(page, {}, true);
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByRole('button', { name: /try again|retry/i })).toBeVisible();
+    await expect(page.getByText('No interview requested yet.')).toHaveCount(0);
   });
 });

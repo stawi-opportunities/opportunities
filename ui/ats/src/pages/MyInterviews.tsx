@@ -8,7 +8,12 @@ import { SlotDialog } from "./Pipeline";
 
 /** Candidate side: interviews employers have proposed to you. */
 export function MyInterviews() {
-  const q = useAsync(() => api.listMyApplications().then((r) => r.applications), []);
+  // Only open applications can have interviews to book: closed ones
+  // (rejected, hired, withdrawn) are not asked about, one request fewer each.
+  const q = useAsync(
+    () => api.listMyApplications().then((r) => r.applications.filter((a) => a.status === "active")),
+    [],
+  );
   const [booking, setBooking] = useState<{ id: string; slots: Slot[]; name: string; applicationId: string } | null>(
     null,
   );
@@ -59,7 +64,7 @@ export function MyInterviews() {
 }
 
 function AppCard({ app, onPick }: { app: Application; onPick: (interviewId: string, slots: Slot[]) => void }) {
-  const ivQ = useAsync(() => api.listMyInterviews(app.id).then((r) => r.interviews).catch(() => []), [app.id]);
+  const ivQ = useAsync(() => api.listMyInterviews(app.id).then((r) => r.interviews), [app.id]);
   const [error, setError] = useState("");
   const ivs = ivQ.data ?? [];
   const proposed = ivs.filter((iv) => iv.status === "proposed");
@@ -90,6 +95,8 @@ function AppCard({ app, onPick }: { app: Application; onPick: (interviewId: stri
           Choose an interview time
         </button>
       ))}
+      {ivQ.error && <ErrorState message={ivQ.error} onRetry={() => void ivQ.reload()} />}
+      {ivQ.loading && !ivQ.data && <p className="mt-2 text-secondary">Checking for interview requests…</p>}
       {ivQ.data && proposed.length === 0 && scheduled.length === 0 && (
         <p className="mt-2 text-secondary">No interview requested yet.</p>
       )}

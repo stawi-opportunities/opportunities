@@ -19,7 +19,9 @@ const ROLE_HELP: Record<Role, string> = {
   interviewer: "Sees jobs and candidates, books and runs interviews.",
 };
 
+/** Roles a member can be given; an invite never makes an owner. */
 const ROLES: Role[] = ["recruiter", "interviewer", "owner"];
+const INVITE_ROLES: Role[] = ["recruiter", "interviewer"];
 
 /** Members & invites of the current workspace. Owners manage; others see the team. */
 export function Team() {
@@ -149,6 +151,7 @@ function InviteForm({ onInvited }: { onInvited: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [link, setLink] = useState("");
+  const [invitedEmail, setInvitedEmail] = useState("");
   const toast = useToast();
 
   const submit = async (e: FormEvent) => {
@@ -163,6 +166,7 @@ function InviteForm({ onInvited }: { onInvited: () => void }) {
     try {
       const r = await api.inviteMember(email.trim(), role);
       setLink(r.url);
+      setInvitedEmail(r.invite.email);
       setEmail("");
       toast(`Invite sent to ${r.invite.email}.`);
       onInvited();
@@ -198,7 +202,7 @@ function InviteForm({ onInvited }: { onInvited: () => void }) {
             Role
           </label>
           <select id="inv-role" className="input-field" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-            {ROLES.map((r) => (
+            {INVITE_ROLES.map((r) => (
               <option key={r} value={r}>
                 {ROLE_LABEL[r]}
               </option>
@@ -217,7 +221,10 @@ function InviteForm({ onInvited }: { onInvited: () => void }) {
       </button>
       {link && (
         <div className="well mt-4">
-          <p className="font-semibold">We emailed the invite. You can also share this link (it works once, for 7 days):</p>
+          <p className="font-semibold">
+            We emailed the invite. Only {invitedEmail || "the invited person"}, signed in with that verified email address, can
+            accept it (once, within 7 days). You can also send them this link:
+          </p>
           <p className="mt-2 break-all text-sm">
             <a href={link} className="link">
               {link}

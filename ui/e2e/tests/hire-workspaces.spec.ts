@@ -56,9 +56,12 @@ test('sign up, create the workspace, invite, accept, first job published', async
   await expect(typo.getByRole('button', { name: 'Revoke' })).toHaveCount(0);
 
   await team.getByLabel('Email', { exact: true }).fill('wanjiku@example.com');
+  // An invite never makes an owner.
+  await expect(team.getByLabel('Role', { exact: true }).getByRole('option')).toHaveText(['Recruiter', 'Interviewer']);
   await team.getByLabel('Role', { exact: true }).selectOption('recruiter');
   await team.getByRole('button', { name: 'Send invite' }).click();
   await expect(owner.getByText('Invite sent to wanjiku@example.com.')).toBeVisible();
+  await expect(team).toContainText('Only wanjiku@example.com, signed in with that verified email address, can accept it');
   const link = team.getByRole('link', { name: /\/ats\/invite\?token=/ });
   const href = (await link.getAttribute('href'))!;
   expect(backend.calls.filter((c) => c.method === 'InviteMember').pop()).toMatchObject({
@@ -73,7 +76,8 @@ test('sign up, create the workspace, invite, accept, first job published', async
   await mate.goto(invitePath);
   await mate.getByRole('button', { name: 'Sign in to accept the invite' }).click();
   await expect(mate.getByRole('heading', { name: /Join your team/, level: 1 })).toBeVisible();
-  await expect(mate).toHaveURL(/\/ats\/invite\?token=/);
+  // The token is read, then taken out of the address bar and history.
+  await expect(mate).toHaveURL(/\/ats\/invite$/);
   await mate.getByRole('button', { name: 'Accept invitation' }).click();
   await expect(mate.getByRole('heading', { name: 'Today', level: 1 })).toBeVisible();
   await expect(mate.getByLabel('Company workspace')).toHaveValue(wsId);
@@ -182,4 +186,9 @@ test('creating a workspace asks for a verified email first', async ({ browser, b
   await page.getByRole('button', { name: 'Create workspace' }).click();
   await expect(page.getByRole('alert')).toHaveText('Verify your email address in your Stawi CV account first, then try again.');
   expect(backend.workspaces).toHaveLength(0);
+});
+
+test('the invite page sends no Referer', async ({ request }) => {
+  const res = await request.get('/ats/invite?token=abc');
+  expect(res.headers()['referrer-policy']).toBe('no-referrer');
 });

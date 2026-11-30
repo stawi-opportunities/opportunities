@@ -75,6 +75,8 @@ export function hireBackend(
     workspaces?: WS[];
     /** Profiles without a verified email (they cannot create a workspace). */
     unverified?: string[];
+    /** ListMyInterviews fails (a candidate sees an error, not "none"). */
+    failMyInterviews?: boolean;
   } = {}
 ) {
   const jobs: Job[] = [...(seed.jobs ?? [])];
@@ -90,6 +92,8 @@ export function hireBackend(
 
   const wsOut = (w: WS) => ({ id: w.id, name: w.name, partition_id: `part_${w.id}`, role: w.members.find((m) => m.profile_id === caller)?.role });
   const invOut = (i: Inv) => ({ id: i.id, email: i.email, role: i.role, status: i.status, accepted_by: i.accepted_by });
+
+  const listMine = (b: Record<string, unknown>) => ({ interviews: ownApp(String(b.application_id)) ? (seed.interviews?.[String(b.application_id)] ?? []) : [] });
 
   const handlers: Record<string, (b: Record<string, unknown>) => unknown> = {
     ListMyWorkspaces: () => ({ workspaces: workspaces.filter((w) => w.members.some((m) => m.profile_id === caller)).map(wsOut) }),
@@ -184,7 +188,10 @@ export function hireBackend(
     ListInterviews: (b) => ({ interviews: seed.interviews?.[String(b.application_id)] ?? [] }),
     ListInterviewSlots: (b) => ({ slots: seed.slots?.[String(b.interview_id)] ?? [] }),
     // Candidate side: only the caller's own application (as apps/ats).
-    ListMyInterviews: (b) => ({ interviews: ownApp(String(b.application_id)) ? (seed.interviews?.[String(b.application_id)] ?? []) : [] }),
+    ListMyInterviews: (b) => {
+      if (seed.failMyInterviews) throw new RpcError('unavailable', 503, 'calendar down');
+      return listMine(b);
+    },
     ListMyInterviewSlots: (b) => {
       ownInterview(String(b.application_id), String(b.interview_id));
       return { slots: seed.slots?.[String(b.interview_id)] ?? [] };
