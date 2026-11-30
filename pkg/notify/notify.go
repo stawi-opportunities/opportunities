@@ -44,6 +44,13 @@ const (
 	// one-month pass reminder and expiry emails.
 	DefaultTemplatePassEndingSoon = "template.opportunities.pass.ending_soon"
 	DefaultTemplatePassEnded      = "template.opportunities.pass.ended"
+	// DefaultTemplateATSInterviewProposed asks a candidate to pick a time
+	// for an interview an employer proposed
+	// (apps/ats MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED).
+	DefaultTemplateATSInterviewProposed = "template.opportunities.ats.interview.proposed"
+	// DefaultTemplateATSWorkspaceInvite is the Hire workspace invitation
+	// (apps/ats MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE).
+	DefaultTemplateATSWorkspaceInvite = "template.opportunities.ats.workspace.invite"
 	// DefaultTemplateATSApplicationUpdated is sent by the ATS to a candidate
 	// when an application is received, rejected or hired
 	// (apps/ats MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED).
@@ -60,7 +67,11 @@ type Message struct {
 	ID string
 	// Template is the service-notification template name/id.
 	Template string
-	// ProfileID is the recipient profile (ContactLink.ProfileId). Required.
+	// Email addresses a recipient who may have no profile yet (an invite):
+	// ContactLink.Detail. Used when ProfileID is empty.
+	Email string
+	// ProfileID is the recipient profile (ContactLink.ProfileId). Required
+	// unless Email is set.
 	// Notify resolves delivery via the person profile's attached contacts only
 	// — not CV-derived standalone contact_ids.
 	ProfileID string
@@ -89,8 +100,8 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 	if msg.Template == "" {
 		return fmt.Errorf("notify: template required")
 	}
-	if msg.ProfileID == "" {
-		return fmt.Errorf("notify: profile_id required")
+	if msg.ProfileID == "" && msg.Email == "" {
+		return fmt.Errorf("notify: profile_id or email required")
 	}
 
 	vars := msg.Variables
@@ -112,6 +123,10 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		ProfileType: "Profile",
 		ProfileId:   msg.ProfileID,
 		ContactId:   msg.ContactID,
+	}
+	if msg.ProfileID == "" {
+		// service-notification delivers to a ContactLink's Detail as is.
+		recipient = &commonv1.ContactLink{Detail: msg.Email}
 	}
 
 	n := &notificationv1.Notification{

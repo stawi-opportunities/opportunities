@@ -221,6 +221,10 @@ const (
 	OutboxKindListing = "listing.sync"
 	// OutboxKindApplicationUpdated is a candidate's application-status email.
 	OutboxKindApplicationUpdated = "application.updated"
+	// OutboxKindWorkspaceInvite is a workspace invitation email.
+	OutboxKindWorkspaceInvite = "workspace.invite"
+	// OutboxKindInterviewProposed asks a candidate to pick an interview time.
+	OutboxKindInterviewProposed = "interview.proposed"
 
 	// Why a job left the public board (EmployerListingV1.Reason).
 	ListingReasonUnpublished = "unpublished"
@@ -239,5 +243,8 @@ func Schema() []any {
 		&HireOutcome{},
 		&AiRun{},
 		&IdempotencyRecord{},
+		&Workspace{},
+		&WorkspaceMember{},
+		&WorkspaceInvite{},
 	}
 }

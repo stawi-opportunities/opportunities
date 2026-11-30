@@ -115,3 +115,20 @@ func TestParseOrigins_Validation(t *testing.T) {
 		require.ErrorContains(t, err, "CORS_ALLOWED_ORIGINS")
 	}
 }
+
+// Hire sends the workspace on every employer call: a preflight must allow it.
+func TestCORS_PreflightAllowsWorkspaceHeader(t *testing.T) {
+	t.Parallel()
+	allowed, err := httpmw.ParseOrigins("https://stawicv.com")
+	require.NoError(t, err)
+	h := httpmw.CORS(allowed, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	req := httptest.NewRequest(http.MethodOptions, "/ats.v1.AtsService/ListJobs", nil)
+	req.Header.Set("Origin", "https://stawicv.com")
+	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	req.Header.Set("Access-Control-Request-Headers", "x-workspace-id, idempotency-key")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	require.Contains(t, rec.Header().Get("Access-Control-Allow-Headers"), "X-Workspace-Id")
+	require.Contains(t, rec.Header().Get("Access-Control-Allow-Headers"), "Idempotency-Key")
+}

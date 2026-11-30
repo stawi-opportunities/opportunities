@@ -32,6 +32,38 @@ type Config struct {
 	// MessageTemplateApplicationUpdated is the application-status template
 	// (received, rejected, hired).
 	MessageTemplateApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`
+	// MessageTemplateInterviewProposed asks the candidate to pick a time.
+	MessageTemplateInterviewProposed string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED" envDefault:"template.opportunities.ats.interview.proposed"`
+	// MessageTemplateWorkspaceInvite is the workspace invitation template.
+	MessageTemplateWorkspaceInvite string `env:"MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE" envDefault:"template.opportunities.ats.workspace.invite"`
+
+	// TenancyServiceURI dials service-tenancy to create workspace partitions
+	// (CreatePartition as this service account). Required with JWT.
+	TenancyServiceURI string `env:"TENANCY_SERVICE_URI" envDefault:""`
+	// TenancyServiceWorkloadAPITargetPath optional SPIFFE path.
+	TenancyServiceWorkloadAPITargetPath string `env:"TENANCY_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:""`
+	// WorkspaceTenantID is the tenant employer workspaces are created in
+	// (the Stawi CV tenant), each a child of the Stawi CV Hire container
+	// partition; never chosen by a request.
+	WorkspaceTenantID string `env:"HIRE_WORKSPACE_TENANT_ID" envDefault:""`
+	// WorkspaceContainerPartitionID is the "Stawi CV Hire" container
+	// partition of the workspace tenant: every workspace partition is its
+	// child (and service_ats's grants are anchored on it). Required with
+	// TENANCY_SERVICE_URI.
+	WorkspaceContainerPartitionID string `env:"HIRE_WORKSPACE_CONTAINER_PARTITION_ID" envDefault:""`
+	// WorkspaceRegistryPartitionID is the partition of the Stawi CV tenant
+	// the workspace registry (workspaces, members, invites) lives in: the
+	// Stawi CV partition. Required with JWT. Profile lookups act in it too.
+	WorkspaceRegistryPartitionID string `env:"HIRE_WORKSPACE_REGISTRY_PARTITION_ID" envDefault:""`
+	// WorkspaceDailyCap caps new workspaces a day across all employers.
+	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
+
+	// ProfileServiceURI dials service-profile to read an invitee's verified
+	// email addresses (an invite is accepted only by its addressee).
+	// Required with JWT.
+	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
+	// ProfileServiceWorkloadAPITargetPath optional SPIFFE path.
+	ProfileServiceWorkloadAPITargetPath string `env:"PROFILE_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:""`
 
 	// CORSAllowedOrigins is the comma-separated list of browser origins
 	// allowed to call this API with credentials: exact origins

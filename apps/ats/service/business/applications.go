@@ -253,6 +253,11 @@ func (s *Service) Advance(ctx context.Context, applicationID, toStage, note stri
 	if err := s.Applications.Transition(ctx, a, fields, ev, hire); err != nil {
 		return nil, err
 	}
+	if a.Status != models.AppStatusActive {
+		// Rejected, withdrawn or hired: the candidate can no longer book
+		// the interviews still proposed (BookMyInterview also refuses).
+		s.cancelProposedInterviews(ctx, sc, a.ID, "")
+	}
 	switch toStage {
 	case models.StageRejected:
 		s.notifyApplication(ctx, a, s.jobOf(ctx, sc, a.JobID), ApplicationRejected)
@@ -260,6 +265,16 @@ func (s *Service) Advance(ctx context.Context, applicationID, toStage, note stri
 		s.notifyApplication(ctx, a, s.jobOf(ctx, sc, a.JobID), ApplicationHired)
 	}
 	return a, nil
+}
+
+// cancelProposedInterviews cancels the proposed interviews of an
+// application or a job; a failure is logged (booking is refused anyway
+// once the application or job is no longer open).
+func (s *Service) cancelProposedInterviews(ctx context.Context, sc Scope, applicationID, jobID string) {
+	if _, err := s.Interviews.CancelProposed(ctx, sc.TenantID, sc.PartitionID, applicationID, jobID); err != nil {
+		util.Log(ctx).WithError(err).WithField("application_id", applicationID).WithField("job_id", jobID).
+			Error("ats: proposed interviews not canceled")
+	}
 }
 
 // Hire marks an application hired (from interview it passes offer first).

@@ -161,6 +161,9 @@ func (s *Service) UpdateJob(ctx context.Context, id string, in UpdateJobInput) (
 	if err := s.saveJob(ctx, j, fields, reason); err != nil {
 		return nil, err
 	}
+	if j.Status == models.JobStatusClosed {
+		s.cancelProposedInterviews(ctx, Scope{TenantID: j.TenantID, PartitionID: j.PartitionID}, "", j.ID)
+	}
 	return j, nil
 }
 

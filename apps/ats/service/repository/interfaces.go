@@ -64,6 +64,9 @@ type ApplicationRepository interface {
 	// ListByProfileAllTenants lists a candidate's applications across every
 	// employer they applied or consented to, newest first.
 	ListByProfileAllTenants(ctx context.Context, profileID string, page Page) ([]*models.Application, error)
+	// GetForCandidate is application id if it is profileID's own (one they
+	// made or consented to), in any employer partition; nil otherwise.
+	GetForCandidate(ctx context.Context, id, profileID string) (*models.Application, error)
 	// CountByProfileSince counts applications a candidate created since t
 	// across every employer (apply rate limit).
 	CountByProfileSince(ctx context.Context, profileID string, since time.Time) (int64, error)
@@ -92,6 +95,10 @@ type InterviewRepository interface {
 	ListUpcoming(ctx context.Context, tenantID, partitionID string, from, to time.Time, limit int) ([]*models.Interview, error)
 	ListScheduledBusy(ctx context.Context, tenantID, partitionID string, from, to time.Time) ([]*models.Interview, error)
 	CountInRange(ctx context.Context, tenantID, partitionID string, from, to time.Time) (int64, error)
+	// CancelProposed cancels the still-proposed interviews of the
+	// application (applicationID) or of every application of the job
+	// (jobID): their candidates can no longer book them.
+	CancelProposed(ctx context.Context, tenantID, partitionID, applicationID, jobID string) (int64, error)
 }
 
 // HireOutcomeRepository stores results-billing rows.

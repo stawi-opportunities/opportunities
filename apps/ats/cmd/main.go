@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
+	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
+	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	apis "github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/servicecatalog"
@@ -172,23 +174,40 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	interviewCal := &business.RemoteInterviewCalendar{Client: calCli}
 	log.Info("ats: service_calendar required and wired for all interview scheduling")
 
+	partitions, err := setupWorkspacePartitions(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	emails, err := setupProfileEmails(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := workspaceRegistry(cfg)
+	if err != nil {
+		return nil, err
+	}
 	biz := business.NewService(business.Deps{
-		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
-		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
-		StageEvents:  repository.NewStageEventRepository(ctx, dbPool, workMan),
-		Availability: repository.NewAvailabilityRepository(ctx, dbPool, workMan),
-		Interviews:   repository.NewInterviewRepository(ctx, dbPool, workMan),
-		Hires:        repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
-		Outbox:       outbox,
-		AiRuns:       repository.NewAiRunRepository(ctx, dbPool, workMan),
-		Idempotency:  idem,
-		Matching:     matching,
-		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
+		Workspaces:        repository.NewWorkspaceRepository(dbPool, registry),
+		Partitions:        partitions,
+		Emails:            emails,
+		WorkspaceDailyCap: cfg.WorkspaceDailyCap,
+		Jobs:              repository.NewJobRepository(ctx, dbPool, workMan),
+		Applications:      repository.NewApplicationRepository(ctx, dbPool, workMan),
+		StageEvents:       repository.NewStageEventRepository(ctx, dbPool, workMan),
+		Availability:      repository.NewAvailabilityRepository(ctx, dbPool, workMan),
+		Interviews:        repository.NewInterviewRepository(ctx, dbPool, workMan),
+		Hires:             repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
+		Outbox:            outbox,
+		AiRuns:            repository.NewAiRunRepository(ctx, dbPool, workMan),
+		Idempotency:       idem,
+		Matching:          matching,
+		Billing:           business.LedgerBillingEmitter{Prefix: "result_hire"},
 		Notify: business.NotificationNotifier{
 			Outbox:              outbox,
 			Notify:              notifyClient,
 			Template:            cfg.MessageTemplateInterviewScheduled,
 			ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
+			InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
 			SiteBaseURL:         cfg.PublicSiteURL,
 		},
 		Calendar:    interviewCal,
@@ -205,6 +224,8 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		Notify:              notifyClient,
 		Template:            cfg.MessageTemplateInterviewScheduled,
 		ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
+		InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
+		ProposedTemplate:    cfg.MessageTemplateInterviewProposed,
 		Listings:            listings,
 		Interval:            poll,
 	}
@@ -213,38 +234,46 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		worker.Run(bgCtx)
 		return nil
 	}}
+	// Abandoned workspace creates: remove the partition they left, then the
+	// reservation (every few minutes; each replica may sweep, which is
+	// idempotent: tenancy's NotFound counts as removed).
+	sweepLoop := background.Loop{Name: "workspace-sweeper", Run: func(bgCtx context.Context) error {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return nil
+			case <-t.C:
+				if n, err := biz.SweepAbandonedWorkspaces(bgCtx); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: workspace sweep failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("cleared", n).Info("ats: abandoned workspace creates cleared")
+				}
+			}
+		}
+	}}
 
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
-	var authz security.Authorizer
-	enforcePerms := false
-
 	if cfg.AuthRequireJWT {
 		sec := svc.SecurityManager()
 		if sec == nil || sec.GetAuthenticator(ctx) == nil {
 			return nil, errors.New("ats: OIDC authenticator required when AUTH_REQUIRE_JWT=true")
 		}
 		authenticator = sec.GetAuthenticator(ctx)
-		authz = sec.GetAuthorizer(ctx)
-		enforcePerms = os.Getenv("ATS_ENFORCE_PERMISSIONS") != "false" &&
-			os.Getenv("ATS_ENFORCE_PERMISSIONS") != "0"
-		if enforcePerms && authz == nil {
-			// Never serve with Keto silently off: a missing authorizer is a
-			// configuration fault, not a reason to allow every call.
-			return nil, errors.New("ats: Keto authorizer required when AUTH_REQUIRE_JWT=true " +
-				"(set ATS_ENFORCE_PERMISSIONS=false only for a deliberate, temporary opt-out)")
-		}
-		if !enforcePerms {
-			log.Warn("ats: ATS_ENFORCE_PERMISSIONS=false — function permissions are NOT enforced")
-		}
+	}
+	// Authorization: workspace membership and role (handlers.WorkspaceInterceptor),
+	// not Keto: a Hire user's token is for the Stawi CV partition, where they
+	// hold no employer role; their role lives with the workspace.
+	if v := os.Getenv("ATS_ENFORCE_PERMISSIONS"); v != "" {
+		log.Warn("ats: ATS_ENFORCE_PERMISSIONS is ignored; workspace roles authorise employer RPCs")
 	}
 
 	mux, err := handlers.NewConnectMux(ctx, biz, handlers.ConnectOptions{
-		Authenticator:      authenticator,
-		Authorizer:         authz,
-		AllowDevHeaders:    allowDev,
-		EnforcePermissions: enforcePerms,
-		Idempotency:        idem,
+		Authenticator:   authenticator,
+		AllowDevHeaders: allowDev,
+		Idempotency:     idem,
 	})
 	if err != nil {
 		return nil, err
@@ -256,7 +285,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	}
 	return append(queueOpts,
 		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
-		background.Option(outboxLoop),
+		background.Option(outboxLoop, sweepLoop),
 	), nil
 }
 
@@ -313,4 +342,71 @@ func setupNotificationClient(
 		return nil, err
 	}
 	return notify.FromPartition(cli, sender)
+}
+
+// setupWorkspacePartitions dials tenancy to create workspace partitions:
+// children of the Stawi CV Hire container partition of HIRE_WORKSPACE_TENANT_ID (fixed by config,
+// never chosen by a request). Required with JWT; local/dev without tenancy
+// gets in-process partition ids.
+func setupWorkspacePartitions(ctx context.Context, cfg *atsconfig.Config) (business.PartitionProvisioner, error) {
+	if cfg.TenancyServiceURI == "" {
+		if cfg.AuthRequireJWT {
+			return nil, errors.New("ats: TENANCY_SERVICE_URI is required (employer workspaces are tenancy partitions)")
+		}
+		util.Log(ctx).Warn("ats: TENANCY_SERVICE_URI unset — dev workspaces get local partition ids")
+		return business.LocalPartitions{TenantID: cfg.WorkspaceTenantID}, nil
+	}
+	if cfg.WorkspaceTenantID == "" || cfg.WorkspaceContainerPartitionID == "" {
+		return nil, errors.New("ats: HIRE_WORKSPACE_TENANT_ID and HIRE_WORKSPACE_CONTAINER_PARTITION_ID are required with TENANCY_SERVICE_URI")
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+		Endpoint:              cfg.TenancyServiceURI,
+		WorkloadAPITargetPath: cfg.TenancyServiceWorkloadAPITargetPath,
+		ServiceID:             servicecatalog.ServiceTenancy,
+	}, tenancyv1connect.NewTenancyServiceClient)
+	if err != nil {
+		return nil, fmt.Errorf("ats: tenancy client: %w", err)
+	}
+	return business.TenancyPartitions{
+		Client: cli, TenantID: cfg.WorkspaceTenantID, ContainerID: cfg.WorkspaceContainerPartitionID,
+	}, nil
+}
+
+// workspaceRegistry is the partition the workspace registry lives in (the
+// Stawi CV partition of the workspace tenant).
+func workspaceRegistry(cfg *atsconfig.Config) (repository.Registry, error) {
+	reg := repository.Registry{TenantID: cfg.WorkspaceTenantID, PartitionID: cfg.WorkspaceRegistryPartitionID}
+	if reg.TenantID == "" || reg.PartitionID == "" {
+		if cfg.AuthRequireJWT {
+			return reg, errors.New("ats: HIRE_WORKSPACE_TENANT_ID and HIRE_WORKSPACE_REGISTRY_PARTITION_ID are required")
+		}
+		return repository.Registry{TenantID: "dev-tenant", PartitionID: "dev-registry"}, nil
+	}
+	return reg, nil
+}
+
+// setupProfileEmails dials service-profile for an invitee's verified
+// emails. Required with JWT; without it (dev) invites cannot be accepted.
+func setupProfileEmails(ctx context.Context, cfg *atsconfig.Config) (business.EmailVerifier, error) {
+	if cfg.ProfileServiceURI == "" {
+		if cfg.AuthRequireJWT {
+			return nil, errors.New("ats: PROFILE_SERVICE_URI is required (an invite is accepted only by its addressee)")
+		}
+		util.Log(ctx).Warn("ats: PROFILE_SERVICE_URI unset — invites cannot be accepted")
+		return nil, nil
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+		Endpoint:              cfg.ProfileServiceURI,
+		WorkloadAPITargetPath: cfg.ProfileServiceWorkloadAPITargetPath,
+		ServiceID:             servicecatalog.ServiceProfile,
+	}, profilev1connect.NewProfileServiceClient)
+	if err != nil {
+		return nil, fmt.Errorf("ats: profile client: %w", err)
+	}
+	if cfg.WorkspaceTenantID == "" || cfg.WorkspaceRegistryPartitionID == "" {
+		return nil, errors.New("ats: HIRE_WORKSPACE_TENANT_ID and HIRE_WORKSPACE_REGISTRY_PARTITION_ID are required with PROFILE_SERVICE_URI")
+	}
+	return business.ProfileEmails{
+		Client: cli, TenantID: cfg.WorkspaceTenantID, PartitionID: cfg.WorkspaceRegistryPartitionID,
+	}, nil
 }

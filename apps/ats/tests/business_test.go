@@ -112,8 +112,13 @@ func (s *BusinessSuite) TestInterviewSlotsBookAndOutbox() {
 	// Notification intent must land in outbox (no notification client in tests).
 	pending, err := deps.Outbox.ListPending(t.Context(), 10)
 	require.NoError(t, err)
-	require.NotEmpty(t, pending)
-	require.Equal(t, models.OutboxKindInterviewScheduled, pending[0].Kind)
+	kinds := map[string]int{}
+	for _, row := range pending {
+		kinds[row.Kind]++
+	}
+	// The candidate is asked to pick a time, then told it is booked.
+	require.Positive(t, kinds[models.OutboxKindInterviewProposed])
+	require.Positive(t, kinds[models.OutboxKindInterviewScheduled])
 }
 
 // listingRows returns the job's listing outbox rows, oldest first.

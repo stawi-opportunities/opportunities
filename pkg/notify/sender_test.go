@@ -213,3 +213,34 @@ func TestProbeSender(t *testing.T) {
 		})
 	}
 }
+
+// A recipient without a profile (an invite) is addressed by email.
+func TestSend_EmailRecipient(t *testing.T) {
+	capture := &recipientCapture{}
+	server := connect.NewServer()
+	notificationv1connect.RegisterNotificationServiceHandler(server, capture)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, server)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
+	if err := Send(context.Background(), cli, Message{Template: DefaultTemplateATSWorkspaceInvite, Email: "new@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if capture.got.GetDetail() != "new@example.com" || capture.got.GetProfileId() != "" {
+		t.Fatalf("recipient = %+v, want the email detail", capture.got)
+	}
+	if err := Send(context.Background(), cli, Message{Template: "x"}); err == nil {
+		t.Fatal("a message with no recipient must be refused")
+	}
+}
+
+type recipientCapture struct {
+	notificationv1connect.UnimplementedNotificationServiceHandler
+	got *commonv1.ContactLink
+}
+
+func (r *recipientCapture) Send(_ context.Context, req *notificationv1.SendRequest, _ notificationv1connect.NotificationServiceSendServerStream) error {
+	r.got = req.GetData()[0].GetRecipient()
+	return nil
+}

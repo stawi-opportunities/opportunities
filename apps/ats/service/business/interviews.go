@@ -40,7 +40,8 @@ func (s *Service) ProposeInterview(ctx context.Context, in ProposeInterviewInput
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.GetApplication(ctx, in.ApplicationID); err != nil {
+	app, err := s.GetApplication(ctx, in.ApplicationID)
+	if err != nil {
 		return nil, err
 	}
 	if err := validateInterviewText(in); err != nil {
@@ -76,6 +77,11 @@ func (s *Service) ProposeInterview(ctx context.Context, in ProposeInterviewInput
 	}
 	if err := s.Interviews.Create(ctx, iv); err != nil {
 		return nil, fmt.Errorf("ats: create interview: %w", err)
+	}
+	// The candidate is asked to pick a time (the interview is proposed
+	// either way; a failed enqueue is logged, as for the booked email).
+	if err := s.Notify.EnqueueInterviewProposed(ctx, iv, app, s.jobOf(ctx, sc, app.JobID)); err != nil {
+		util.Log(ctx).WithError(err).WithField("interview_id", iv.ID).Error("ats: interview proposal email not recorded")
 	}
 	return iv, nil
 }
@@ -172,6 +178,9 @@ func panelOf(iv *models.Interview, fallback string) ([]string, error) {
 		}
 	}
 	if len(panel) == 0 {
+		if fallback == "" {
+			return nil, fmt.Errorf("%w: interview %s has no panel", models.ErrInvalid, iv.ID)
+		}
 		panel = []string{fallback}
 	}
 	return panel, nil
@@ -189,11 +198,13 @@ func (s *Service) ListSlots(ctx context.Context, interviewID string) ([]models.S
 	if err != nil {
 		return nil, err
 	}
-	return s.slotsFor(ctx, sc, iv)
+	return s.slotsFor(ctx, sc, iv, sc.ProfileID)
 }
 
-func (s *Service) slotsFor(ctx context.Context, sc Scope, iv *models.Interview) ([]models.Slot, error) {
-	panel, err := panelOf(iv, sc.ProfileID)
+// slotsFor is the interview's open times; panelFallback stands in for an
+// empty panel ("" when the caller is the candidate: then a panel is needed).
+func (s *Service) slotsFor(ctx context.Context, sc Scope, iv *models.Interview, panelFallback string) ([]models.Slot, error) {
+	panel, err := panelOf(iv, panelFallback)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +237,13 @@ func (s *Service) BookInterview(ctx context.Context, in BookInterviewInput) (*mo
 	if err != nil {
 		return nil, err
 	}
+	return s.book(ctx, sc, iv, in.Start, sc.ProfileID)
+}
+
+// book reserves the slot starting at start for iv's panel, in the
+// partition ctx is bound to (sc), and emails the candidate.
+func (s *Service) book(ctx context.Context, sc Scope, iv *models.Interview, start time.Time, panelFallback string) (*models.Interview, error) {
+	in := BookInterviewInput{InterviewID: iv.ID, Start: start}
 	if iv.Status == models.InterviewScheduled {
 		if iv.SlotStart != nil && iv.SlotStart.Equal(in.Start) {
 			return iv, nil
@@ -235,7 +253,7 @@ func (s *Service) BookInterview(ctx context.Context, in BookInterviewInput) (*mo
 	if iv.Status != models.InterviewProposed {
 		return nil, fmt.Errorf("%w: interview not bookable", models.ErrInvalid)
 	}
-	slots, err := s.slotsFor(ctx, sc, iv)
+	slots, err := s.slotsFor(ctx, sc, iv, panelFallback)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +267,7 @@ func (s *Service) BookInterview(ctx context.Context, in BookInterviewInput) (*mo
 	if slot == nil {
 		return nil, fmt.Errorf("%w: slot not available", models.ErrConflict)
 	}
-	panel, err := panelOf(iv, sc.ProfileID)
+	panel, err := panelOf(iv, panelFallback)
 	if err != nil {
 		return nil, err
 	}

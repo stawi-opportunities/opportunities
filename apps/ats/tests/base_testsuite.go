@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/pitabwire/frame/v3/frametests/rlstest"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/tenancy"
+	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
@@ -49,6 +51,8 @@ type Deps struct {
 	Outbox      repository.OutboxRepository
 	Idempotency repository.IdempotencyRepository
 	Talent      *FakeTalent
+	Partitions  *FakePartitions
+	Emails      *FakeEmails
 	// cfg is the service config, reused by OwnerDatastore.
 	cfg atsconfig.Config
 }
@@ -160,7 +164,12 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	idem := repository.NewIdempotencyRepository(ctx, dbPool, workMan)
 
 	talent := NewFakeTalent()
+	partitions := &FakePartitions{TenantID: "stawicv-tenant"}
+	emails := &FakeEmails{}
 	biz := business.NewService(business.Deps{
+		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
+		Partitions:   partitions,
+		Emails:       emails,
 		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
 		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
 		StageEvents:  repository.NewStageEventRepository(ctx, dbPool, workMan),
@@ -186,9 +195,14 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		Outbox:      outbox,
 		Idempotency: idem,
 		Talent:      talent,
+		Partitions:  partitions,
+		Emails:      emails,
 		cfg:         cfg,
 	}
 }
+
+// TestRegistry is the workspace registry partition in tests.
+var TestRegistry = repository.Registry{TenantID: "stawicv-tenant", PartitionID: "stawicv-registry"}
 
 // calendarOr is cal, or the in-process fake of service_calendar's port.
 func calendarOr(cal business.InterviewCalendar) business.InterviewCalendar {
@@ -235,3 +249,78 @@ func ClaimsContext(ctx context.Context, tenant, partition, profile string) conte
 
 // Ensure suite embedding works with testify.
 var _ suite.SetupAllSuite = (*ATSBaseTestSuite)(nil)
+
+// FakePartitions stands in for tenancy CreatePartition (an external
+// platform service): each call returns a fresh child partition id and is
+// recorded.
+type FakePartitions struct {
+	TenantID string
+	mu       sync.Mutex
+	Created  []string
+	Live     []string
+	Removed  []string
+	Fail     error
+	// OnCreate runs after the partition is created, before it is returned.
+	OnCreate func()
+}
+
+func (f *FakePartitions) CreateWorkspacePartition(_ context.Context, _, name, _ string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return "", "", f.Fail
+	}
+	id := util.IDString()
+	f.Created = append(f.Created, name)
+	f.Live = append(f.Live, id)
+	if f.OnCreate != nil {
+		f.OnCreate()
+	}
+	return f.TenantID, id, nil
+}
+
+// RemoveWorkspacePartition records an orphan removal.
+func (f *FakePartitions) RemoveWorkspacePartition(_ context.Context, partitionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Removed = append(f.Removed, partitionID)
+	return nil
+}
+
+// FakeEmails is the verified emails of each profile (service-profile).
+type FakeEmails struct {
+	mu     sync.Mutex
+	emails map[string][]string
+}
+
+// Verify records email as a verified address of profileID.
+func (f *FakeEmails) Verify(profileID, email string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.emails == nil {
+		f.emails = map[string][]string{}
+	}
+	f.emails[profileID] = append(f.emails[profileID], email)
+}
+
+// Unverified makes profileID one with no verified email.
+func (f *FakeEmails) Unverified(profileID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.emails == nil {
+		f.emails = map[string][]string{}
+	}
+	f.emails[profileID] = []string{}
+}
+
+// VerifiedEmails is what Verify/Unverified set; a profile never mentioned
+// has one verified address of its own (<profile>@verified.test).
+func (f *FakeEmails) VerifiedEmails(_ context.Context, profileID string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	got, ok := f.emails[profileID]
+	if !ok {
+		return []string{profileID + "@verified.test"}, nil
+	}
+	return append([]string(nil), got...), nil
+}

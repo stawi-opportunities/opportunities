@@ -93,9 +93,11 @@ func (r *RemoteInterviewCalendar) EnsurePanelResources(ctx context.Context, prof
 		if pid == "" {
 			continue
 		}
-		resp, err := cli.EnsureResource(ctx, &calendarv1.EnsureResourceRequest{
-			Type: "person", SubjectKind: "profile", SubjectId: pid,
-			DisplayName: pid, Timezone: "UTC", Capacity: 1,
+		resp, err := freshRetry(ctx, func() (*calendarv1.EnsureResourceResponse, error) {
+			return cli.EnsureResource(ctx, &calendarv1.EnsureResourceRequest{
+				Type: "person", SubjectKind: "profile", SubjectId: pid,
+				DisplayName: pid, Timezone: "UTC", Capacity: 1,
+			})
 		})
 		if err != nil {
 			return nil, calendarErr("ensure resource "+pid, err)
@@ -139,8 +141,10 @@ func (r *RemoteInterviewCalendar) SyncProfileAvailability(
 	if timezone == "" {
 		timezone = "UTC"
 	}
-	_, err = cli.SetAvailability(ctx, &calendarv1.SetAvailabilityRequest{
-		ResourceId: ids[0], Timezone: timezone, Rules: prules, Exceptions: pex,
+	_, err = freshRetry(ctx, func() (*calendarv1.SetAvailabilityResponse, error) {
+		return cli.SetAvailability(ctx, &calendarv1.SetAvailabilityRequest{
+			ResourceId: ids[0], Timezone: timezone, Rules: prules, Exceptions: pex,
+		})
 	})
 	if err != nil {
 		return calendarErr("set availability", err)
@@ -161,8 +165,10 @@ func (r *RemoteInterviewCalendar) GetProfileAvailability(ctx context.Context, pr
 	if err != nil {
 		return "", nil, nil, err
 	}
-	resp, err := cli.GetAvailability(ctx, &calendarv1.GetAvailabilityRequest{
-		ResourceId: ids[0],
+	resp, err := freshRetry(ctx, func() (*calendarv1.GetAvailabilityResponse, error) {
+		return cli.GetAvailability(ctx, &calendarv1.GetAvailabilityRequest{
+			ResourceId: ids[0],
+		})
 	})
 	if err != nil {
 		return "", nil, nil, calendarErr("get availability", err)
@@ -212,7 +218,9 @@ func (r *RemoteInterviewCalendar) ListPanelSlots(
 	if !windowEnd.IsZero() {
 		req.WindowEnd = windowEnd.UTC().Format(time.RFC3339)
 	}
-	resp, err := cli.ListSlots(ctx, req)
+	resp, err := freshRetry(ctx, func() (*calendarv1.ListSlotsResponse, error) {
+		return cli.ListSlots(ctx, req)
+	})
 	if err != nil {
 		return nil, calendarErr("list slots", err)
 	}
@@ -249,14 +257,16 @@ func (r *RemoteInterviewCalendar) BookPanel(
 	if title == "" {
 		title = "Interview"
 	}
-	resp, err := cli.CreateBooking(ctx, &calendarv1.CreateBookingRequest{
-		Lines:  lines,
-		Start:  start.UTC().Format(time.RFC3339),
-		End:    end.UTC().Format(time.RFC3339),
-		Status: "confirmed",
-		Source: "ats", SourceRef: "interview:" + interviewID,
-		Title:          title,
-		IdempotencyKey: "ats_interview_" + interviewID,
+	resp, err := freshRetry(ctx, func() (*calendarv1.CreateBookingResponse, error) {
+		return cli.CreateBooking(ctx, &calendarv1.CreateBookingRequest{
+			Lines:  lines,
+			Start:  start.UTC().Format(time.RFC3339),
+			End:    end.UTC().Format(time.RFC3339),
+			Status: "confirmed",
+			Source: "ats", SourceRef: "interview:" + interviewID,
+			Title:          title,
+			IdempotencyKey: "ats_interview_" + interviewID,
+		})
 	})
 	if err != nil {
 		return "", calendarErr("create booking", err)
@@ -276,8 +286,10 @@ func (r *RemoteInterviewCalendar) CancelInterviewBooking(ctx context.Context, bo
 	if err != nil {
 		return err
 	}
-	_, err = cli.CancelBooking(ctx, &calendarv1.CancelBookingRequest{
-		Id: bookingID, Reason: "ats cancel/reschedule",
+	_, err = freshRetry(ctx, func() (*calendarv1.CancelBookingResponse, error) {
+		return cli.CancelBooking(ctx, &calendarv1.CancelBookingRequest{
+			Id: bookingID, Reason: "ats cancel/reschedule",
+		})
 	})
 	if err != nil {
 		return calendarErr("cancel booking", err)
@@ -291,4 +303,30 @@ func marshalRules(rules []models.WeekRule, ex []models.ExceptionDay) (string, st
 	rj, _ := json.Marshal(rules)
 	ej, _ := json.Marshal(ex)
 	return string(rj), string(ej)
+}
+
+// A workspace's calendar grant reaches its new partition asynchronously
+// (seconds after it is created). In that window a refused calendar call is
+// retried a few times; for an older workspace a refusal is final.
+var (
+	freshWorkspaceWindow = 60 * time.Second
+	freshRetryDelays     = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second}
+)
+
+func freshRetry[T any](ctx context.Context, call func() (T, error)) (T, error) {
+	v, err := call()
+	created := WorkspaceCreatedAtFromContext(ctx)
+	for _, d := range freshRetryDelays {
+		if err == nil || connect.CodeOf(err) != connect.CodePermissionDenied ||
+			created.IsZero() || time.Since(created) > freshWorkspaceWindow {
+			return v, err
+		}
+		select {
+		case <-ctx.Done():
+			return v, err
+		case <-time.After(d):
+		}
+		v, err = call()
+	}
+	return v, err
 }

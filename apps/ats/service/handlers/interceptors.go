@@ -8,10 +8,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/antinvestor/common/v3/permissions"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/pitabwire/frame/v3/security"
-	"github.com/pitabwire/frame/v3/security/authorizer"
 	connectInterceptors "github.com/pitabwire/frame/v3/security/interceptors/connect"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -63,14 +61,10 @@ func injectDevClaims(ctx context.Context, h *connect.Header) context.Context {
 	return c.ClaimsToContext(ctx)
 }
 
-// ConnectOptions configures auth + ReBAC interceptors.
+// ConnectOptions configures the authentication and workspace interceptors.
 type ConnectOptions struct {
 	Authenticator   security.Authenticator
-	Authorizer      security.Authorizer
 	AllowDevHeaders bool
-	// EnforcePermissions enables FunctionAccessInterceptor (production).
-	// Disabled for local dev so tenancy headers work without Keto grants.
-	EnforcePermissions bool
 	// Idempotency optional store for Idempotency-Key on side-effecting RPCs.
 	Idempotency repository.IdempotencyRepository
 }
@@ -82,7 +76,7 @@ func NewConnectMux(
 	opts ConnectOptions,
 ) (http.Handler, error) {
 	impl := NewConnectServer(biz)
-	interceptors, err := buildInterceptors(ctx, opts)
+	interceptors, err := buildInterceptors(ctx, biz, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -95,58 +89,38 @@ func NewConnectMux(
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":              "ok",
-			"service":             "ats",
-			"api":                 "connect",
-			"path":                path,
-			"permissions_enforce": opts.EnforcePermissions,
-			"namespace":           "service_ats",
+			"status":        "ok",
+			"service":       "ats",
+			"api":           "connect",
+			"path":          path,
+			"authorization": "workspace roles",
+			"namespace":     "service_ats",
 		})
 	})
 	return mux, nil
 }
 
-func buildInterceptors(ctx context.Context, opts ConnectOptions) ([]connect.ServerInterceptor, error) {
+// buildInterceptors: authenticate (JWT, or dev headers locally), bind and
+// authorize the workspace (WorkspaceInterceptor: membership and role are
+// the authority for employer RPCs), then idempotency, so an unauthorised
+// call never claims a key.
+func buildInterceptors(ctx context.Context, biz *business.Service, opts ConnectOptions) ([]connect.ServerInterceptor, error) {
 	log := util.Log(ctx)
-	var chain []connect.ServerInterceptor
+	more := []connect.ServerInterceptor{WorkspaceInterceptor{Service: biz}.Interceptor()}
+	if opts.Idempotency != nil {
+		more = append(more, IdempotencyInterceptor{Store: opts.Idempotency}.Interceptor())
+	}
 	if opts.AllowDevHeaders {
-		log.Warn("ats: Connect using dev tenancy headers; function permissions not enforced")
-		chain = append(chain, DevHeaderClaimsInterceptor())
-		if opts.Idempotency != nil {
-			chain = append(chain, IdempotencyInterceptor{Store: opts.Idempotency}.Interceptor())
-		}
-		return chain, nil
+		log.Warn("ats: Connect using dev identity headers (AUTH_REQUIRE_JWT=false)")
+		return append([]connect.ServerInterceptor{DevHeaderClaimsInterceptor()}, more...), nil
 	}
 	if opts.Authenticator == nil {
 		return nil, errors.New("ats: authenticator required when AUTH_REQUIRE_JWT=true")
 	}
-
-	// Order: authenticate (DefaultList), check the function permission,
-	// then idempotency, so an unauthorised call never claims a key.
-	var more []connect.ServerInterceptor
-	if opts.EnforcePermissions {
-		if opts.Authorizer == nil {
-			return nil, errors.New("ats: authorizer required when EnforcePermissions=true")
-		}
-		sd := ServiceDescriptor()
-		ns := permissions.ForService(sd).Namespace
-		if ns == "" {
-			ns = "service_ats"
-		}
-		functionChecker := authorizer.NewFunctionChecker(opts.Authorizer, ns)
-		procMap := permissions.BuildProcedureMap(sd)
-		more = append(more, connectInterceptors.NewFunctionAccessInterceptor(functionChecker, procMap))
-		log.WithField("namespace", ns).WithField("procedures", len(procMap)).
-			Info("ats: Connect function-access interceptor enabled")
-	}
-	if opts.Idempotency != nil {
-		more = append(more, IdempotencyInterceptor{Store: opts.Idempotency}.Interceptor())
-	}
-
 	list, err := connectInterceptors.DefaultList(ctx, opts.Authenticator, more...)
 	if err != nil {
 		return nil, err
 	}
-	log.Info("ats: Connect using JWT + default Frame interceptors")
+	log.Info("ats: Connect using JWT + default Frame interceptors + workspace roles")
 	return list, nil
 }

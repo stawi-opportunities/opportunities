@@ -175,12 +175,21 @@ func (s *EmployerJourneySuite) TestEmployerJourney() {
 	go worker.Run(drainCtx)
 
 	word := "zzjourney" + strings.ToLower(util.IDString())
-	employer := ClaimsContext(ctx, "acme-"+util.IDString(), "acme-hiring", "recruiter-"+util.IDString())
+	// 0. A signed-in Stawi CV user (their token is for the Stawi CV
+	// partition) creates the company workspace; employer calls then run in
+	// its partition, as the workspace interceptor binds them.
+	recruiterID := "recruiter-" + util.IDString()
+	ws, created, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, recruiterID), "Acme Ltd")
+	require.NoError(t, err)
+	require.True(t, created)
+	require.NotEqual(t, productPartition, ws.DataPartitionID)
+	require.Equal(t, TestRegistry.PartitionID, ws.PartitionID, "the workspace row is in the registry")
+	employer := ClaimsContext(ctx, ws.DataTenantID, ws.DataPartitionID, recruiterID)
 	seeker := "seeker-" + util.IDString()
 	candidate := CandidateContext(ctx, seeker)
 
 	// 1. The employer sets interview availability and creates a job.
-	_, err := deps.Svc.SetAvailability(employer, business.SetAvailabilityInput{Timezone: "UTC", Rules: everyDay()})
+	_, err = deps.Svc.SetAvailability(employer, business.SetAvailabilityInput{Timezone: "UTC", Rules: everyDay()})
 	require.NoError(t, err)
 	job, err := deps.Svc.CreateJob(employer, business.CreateJobInput{
 		Title: "Senior Go Engineer " + word, Description: "Build **payments** in Go.", Location: "Nairobi or remote",
@@ -238,11 +247,30 @@ func (s *EmployerJourneySuite) TestEmployerJourney() {
 		ApplicationID: app.ID, DurationMin: 45, VideoURL: "https://meet.example.com/acme",
 	})
 	require.NoError(t, err)
-	slots, err := deps.Svc.ListSlots(employer, iv.ID)
+	// The candidate (not a workspace member, their own tenancy) sees the
+	// proposal and books it: slots and booking run against the real
+	// calendar in the new workspace's own partition.
+	myIVs, err := deps.Svc.MyInterviews(candidate, app.ID)
+	require.NoError(t, err)
+	require.Len(t, myIVs, 1)
+	require.Equal(t, "[]", myIVs[0].PanelJSON, "the panel is not shown to the candidate")
+	slots, err := deps.Svc.MyInterviewSlots(candidate, app.ID, iv.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, slots)
-	iv, err = deps.Svc.BookInterview(employer, business.BookInterviewInput{InterviewID: iv.ID, Start: slots[0].Start})
+	// Another person cannot see or book it, not even with both ids.
+	other := CandidateContext(ctx, "other-"+util.IDString())
+	_, err = deps.Svc.MyInterviews(other, app.ID)
+	require.ErrorIs(t, err, models.ErrNotFound)
+	_, err = deps.Svc.BookMyInterview(other, app.ID, business.BookInterviewInput{InterviewID: iv.ID, Start: slots[0].Start})
+	require.ErrorIs(t, err, models.ErrNotFound)
+	iv, err = deps.Svc.BookMyInterview(candidate, app.ID, business.BookInterviewInput{InterviewID: iv.ID, Start: slots[0].Start})
 	require.NoError(t, err)
+	require.Equal(t, models.InterviewScheduled, iv.Status)
+	require.Empty(t, iv.CalendarBookingID, "the booking id stays with the employer")
+	employerIVs, err := deps.Svc.ListInterviews(employer, app.ID)
+	require.NoError(t, err)
+	require.Len(t, employerIVs, 1)
+	iv = employerIVs[0]
 	require.Equal(t, models.InterviewScheduled, iv.Status)
 	_, lines, err := peer.Service.GetBooking(ClaimsContext(ctx, job.TenantID, job.PartitionID, "check"), iv.CalendarBookingID)
 	require.NoError(t, err, "the booking exists in the employer's calendar")
@@ -260,11 +288,15 @@ func (s *EmployerJourneySuite) TestEmployerJourney() {
 	require.Eventually(t, func() bool {
 		return len(box.to(seeker, notify.DefaultTemplateATSApplicationUpdated)) == 2 &&
 			len(box.to(seeker, notify.DefaultTemplateATSInterviewScheduled)) == 1 &&
+			len(box.to(seeker, notify.DefaultTemplateATSInterviewProposed)) == 1 &&
 			len(box.to("talent-"+word, notify.DefaultTemplateATSApplicationUpdated)) == 1
 	}, 10*time.Second, 50*time.Millisecond, "received + hired + interview to the applicant, rejected to the talent")
+	proposed := box.to(seeker, notify.DefaultTemplateATSInterviewProposed)[0]
+	require.Equal(t, "https://stawicv.test/ats/interviews/", proposed.vars["book_url"], "the candidate is asked to pick a time")
+	require.Equal(t, "Acme Ltd", proposed.vars["employer_name"])
 	interview := box.to(seeker, notify.DefaultTemplateATSInterviewScheduled)[0]
 	require.Contains(t, interview.vars["ics"], "BEGIN:VCALENDAR")
-	require.Equal(t, "https://stawicv.test/dashboard/#applications", interview.vars["book_url"])
+	require.Equal(t, "https://stawicv.test/ats/interviews/", interview.vars["book_url"], "the email links to the candidate's booking page")
 	require.Equal(t, "https://meet.example.com/acme", interview.vars["video_url"])
 	statuses := map[string]bool{}
 	for _, m := range append(box.to(seeker, notify.DefaultTemplateATSApplicationUpdated), box.to("talent-"+word, notify.DefaultTemplateATSApplicationUpdated)...) {

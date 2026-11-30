@@ -206,10 +206,14 @@ WHERE `+domain.CandidateKeyWhere,
 	// attachment body + summary fields. If the template only supports body
 	// vars, operators map report_html / report_attachment_html accordingly.
 	vars := map[string]any{
-		"overall_score":          overall.OverallScore,
-		"jobs_scored":            report.JobsScored,
-		"target_role":            overall.TargetRole,
-		"report_html":            htmlDoc,
+		"overall_score": overall.OverallScore,
+		"jobs_scored":   report.JobsScored,
+		"target_role":   overall.TargetRole,
+		// A trusted (_html) variable: rendered as markup, so sanitised here
+		// (the report is built from CV and AI output). The email variant
+		// carries inline styles the sanitiser keeps; the attachment is the
+		// full document.
+		"report_html":            notify.SanitizeHTML(cv.RenderMatchAwareEmailHTML(report)),
 		"report_attachment_html": htmlDoc,
 		"attachment_filename":    "stawicv-ats-report.html",
 		"prompt_id":              promptID,

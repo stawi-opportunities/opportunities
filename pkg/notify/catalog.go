@@ -1,6 +1,11 @@
 package notify
 
-import "github.com/stawi-opportunities/opportunities/pkg/brand"
+import (
+	"regexp"
+	"strings"
+
+	"github.com/stawi-opportunities/opportunities/pkg/brand"
+)
 
 // Definition is one service-notification template the opportunities product owns.
 // Name is the template id used in Notification.Template (and MESSAGE_TEMPLATE_* env).
@@ -21,6 +26,36 @@ type Definition struct {
 // Catalog returns every opportunities template that must exist in service-notification.
 // Names come from cfg (resolved via Templates helpers) so env overrides stay consistent.
 func Catalog(cfg Templates) []Definition {
+	defs := catalog(cfg)
+	for i := range defs {
+		if h, ok := defs[i].Data["html"]; ok {
+			defs[i].Data["html"] = escapeHTMLVars(h)
+		}
+	}
+	return defs
+}
+
+// htmlVar is a bare variable output in a template: {{.name}} or {{.a.b}}.
+var htmlVar = regexp.MustCompile(`\{\{\s*(\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\s*\}\}`)
+
+// escapeHTMLVars HTML-escapes every variable an html body outputs
+// ({{.x}} becomes {{html .x}}): payload values (company names, titles)
+// are text, never markup, whichever template engine service-notification
+// runs (text/template's html function; html/template treats it as its own
+// escaper and does not escape twice). Conditions ({{if .x}}) are untouched.
+// A trusted variable (name ending in TrustedHTMLSuffix, sanitised by the
+// sender with SanitizeHTML) is output as markup.
+func escapeHTMLVars(body string) string {
+	return htmlVar.ReplaceAllStringFunc(body, func(m string) string {
+		path := htmlVar.FindStringSubmatch(m)[1]
+		if strings.HasSuffix(path, TrustedHTMLSuffix) {
+			return m
+		}
+		return "{{html " + path + "}}"
+	})
+}
+
+func catalog(cfg Templates) []Definition {
 	return []Definition{
 		{
 			Name:         cfg.Ready(),
@@ -164,6 +199,22 @@ func Catalog(cfg Templates) []Definition {
 			},
 		},
 		{
+			Name:         cfg.ATSInterviewProposedTemplate(),
+			LanguageCode: "en",
+			Description:  "ATS: an employer proposed an interview; the candidate picks a time (variables job_title, employer_name, duration_min, book_url).",
+			Data: map[string]string{
+				"subject": "Pick a time for your interview{{if .job_title}}: {{.job_title}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>{{if .employer_name}}{{.employer_name}}{{else}}An employer{{end}} would like to interview you{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}.</p>
+  <p>Choose a time that suits you{{if .duration_min}} (about {{.duration_min}} minutes){{end}}. You get a calendar invite once it is booked.</p>
+  {{if .book_url}}<p><a href="{{.book_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Choose a time</a></p>{{end}}
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
+</body></html>`,
+				"text": "{{if .employer_name}}{{.employer_name}}{{else}}An employer{{end}} would like to interview you{{if .job_title}} for {{.job_title}}{{end}}.\nChoose a time{{if .duration_min}} (about {{.duration_min}} minutes){{end}}: {{.book_url}}\n",
+			},
+		},
+		{
 			Name:         cfg.PassEndingSoonTemplate(),
 			LanguageCode: "en",
 			Description:  "Paid pass ends in 3 days (passes do not renew automatically); variables plan_name, access_until, renew_url, dashboard_url.",
@@ -210,6 +261,21 @@ func Catalog(cfg Templates) []Definition {
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
 </body></html>`,
 				"text": "{{if eq .status \"received\"}}Your application{{if .job_title}} for {{.job_title}}{{end}} was received.{{else if eq .status \"hired\"}}Congratulations, you were hired{{if .job_title}} for {{.job_title}}{{end}}.{{else}}The employer has decided not to move forward with your application{{if .job_title}} for {{.job_title}}{{end}}.{{end}}\n{{if .applications_url}}Your applications: {{.applications_url}}\n{{end}}",
+			},
+		},
+		{
+			Name:         cfg.ATSWorkspaceInviteTemplate(),
+			LanguageCode: "en",
+			Description:  "ATS: invitation to a company workspace in Stawi CV Hire (variables workspace_name, role, invite_url, expires_at).",
+			Data: map[string]string{
+				"subject": "You're invited to {{if .workspace_name}}{{.workspace_name}} on {{end}}Stawi CV Hire",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>You have been invited to join {{if .workspace_name}}<strong>{{.workspace_name}}</strong>{{else}}a company workspace{{end}} on Stawi CV Hire{{if .role}} as {{.role}}{{end}}.</p>
+  <p><a href="{{.invite_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Accept the invitation</a></p>
+  <p style="font-size:12px;color:#94a3b8">The link works once{{if .expires_at}} and expires on {{.expires_at}}{{end}}. If you did not expect it, ignore this email. ` + brand.Name + `</p>
+</body></html>`,
+				"text": "You have been invited to join {{if .workspace_name}}{{.workspace_name}}{{else}}a company workspace{{end}} on Stawi CV Hire{{if .role}} as {{.role}}{{end}}.\nAccept: {{.invite_url}}\nThe link works once{{if .expires_at}} and expires on {{.expires_at}}{{end}}.\n",
 			},
 		},
 	}

@@ -88,6 +88,19 @@ func (r *applicationRepository) ListByProfileAllTenants(ctx context.Context, pro
 	return out, nil
 }
 
+func (r *applicationRepository) GetForCandidate(ctx context.Context, id, profileID string) (*models.Application, error) {
+	var a models.Application
+	err := r.Pool().DB(SystemScope(ctx, "candidate: own application"), true).
+		Where("id = ? AND profile_id = ? AND consent_at IS NOT NULL", id, profileID).First(&a).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("ats: get own application: %w", err)
+	}
+	return &a, nil
+}
+
 func (r *applicationRepository) CountByProfileSince(ctx context.Context, profileID string, since time.Time) (int64, error) {
 	var n int64
 	err := r.Pool().DB(SystemScope(ctx, "candidate apply: rate limit"), true).Model(&models.Application{}).
