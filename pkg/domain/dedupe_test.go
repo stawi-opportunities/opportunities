@@ -192,7 +192,7 @@ func TestDedupeCompany_SymbolsAndSingleCharacters(t *testing.T) {
 	require.Equal(t, DedupeCompany("Acme"), DedupeCompany("Acme™"))
 	require.Equal(t, DedupeCompany("Acme"), DedupeCompany("Acme® Ltd"))
 	for _, n := range []string{"C++", "C#", "F#", "X"} {
-		require.True(t, PlaceholderEmployer(EmployerKey(n)), "%q", n)
+		require.NotEmpty(t, EmployerKey(n), "%q", n)
 		require.Empty(t, BuildDedupeKey("job", n, "Engineer", "nairobi", "KE"), "%q", n)
 	}
 }

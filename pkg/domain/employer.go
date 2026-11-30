@@ -2,7 +2,6 @@ package domain
 
 import (
 	"strings"
-	"unicode/utf8"
 )
 
 // EmployerKey is the employer name as listings are grouped by it: entities
@@ -96,8 +95,7 @@ var placeholderSet = func() map[string]bool {
 // PlaceholderEmployer reports whether an employer key (see EmployerKey)
 // names nobody in particular. A blank key is a placeholder too.
 func PlaceholderEmployer(key string) bool {
-	// A single character names nobody: "C++" and "F#" fold to "c" and "f".
-	if utf8.RuneCountInString(key) <= 1 || placeholderSet[key] {
+	if key == "" || placeholderSet[key] {
 		return true
 	}
 	for _, s := range PlaceholderEmployerSubstrings {

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
@@ -93,7 +94,10 @@ func buildDedupeKey(kind, company, title, place, country string) string {
 	if kind == "" || company == "" || title == "" || place == "" {
 		return ""
 	}
-	if PlaceholderEmployer(company) || vaguePlace(NormalizeToken(place)) || (place == "remote" && country == "") {
+	// One character is no employer for a cross-source merge: "C++" and "F#"
+	// fold to "c" and "f". (PlaceholderEmployer, used for "more from this
+	// company", deliberately keeps them: "X Corp" is key "x".)
+	if utf8.RuneCountInString(company) <= 1 || PlaceholderEmployer(company) || vaguePlace(NormalizeToken(place)) || (place == "remote" && country == "") {
 		return ""
 	}
 	h := sha256.Sum256([]byte(strings.Join([]string{"v1", kind, company, title, place, country}, "|")))

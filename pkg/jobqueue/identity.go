@@ -161,9 +161,11 @@ func registerDedupeKey(tx *gorm.DB, key, legacy, canonicalID, hardKey string) er
 		canonicalID, hardKey, key).Error; err != nil {
 		return fmt.Errorf("retire stale dedupe keys: %w", err)
 	}
-	// The legacy key (see domain.LegacyDedupeKey) of a canonical that now
-	// holds the current key goes too, including rows with no hard key, which
-	// the retirement above can never match.
+	// Runs only when this posting registers a current key that differs from
+	// its legacy key: the canonical's legacy row (see domain.LegacyDedupeKey)
+	// goes too, including rows with no hard key, which the hard-key
+	// retirement above can never match. A posting whose key is empty keeps
+	// its legacy rows until it registers one.
 	if key != "" && legacy != "" && legacy != key {
 		if err := tx.Exec(`DELETE FROM opportunity_dedupe_keys WHERE canonical_id = ? AND dedupe_key = ? AND hard_key IS NULL`,
 			canonicalID, legacy).Error; err != nil {

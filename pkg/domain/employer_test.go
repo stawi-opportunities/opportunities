@@ -58,3 +58,10 @@ func TestPlaceholderEmployer(t *testing.T) {
 		})
 	}
 }
+
+// The one-character rule belongs to the cross-source dedupe key only: the
+// "more from this company" block still groups "X Corp" (key "x").
+func TestPlaceholderEmployer_KeepsSingleCharacterKeys(t *testing.T) {
+	require.False(t, PlaceholderEmployer(EmployerKey("X Corp")))
+	require.False(t, PlaceholderEmployer(EmployerKey("C++")))
+}
