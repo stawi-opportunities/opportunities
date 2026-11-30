@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BRAND } from "@design/brand";
 import { HireHeader } from "../components/Shell";
 import { login } from "../auth";
-import { captureInviteToken } from "../invite-token";
+import { captureInviteToken, clearInviteToken } from "../invite-token";
 
 const POINTS = [
   ["Post a job in two minutes", `Title, place and what the work is. Share it on ${BRAND.name} job search with one tap.`],
@@ -22,7 +22,14 @@ export function Landing({
 }) {
   // Signed out on an invite link: move the token off the URL before
   // anything else (sign-in returns to the token-free /ats/invite).
-  useState(() => (invite ? captureInviteToken(inviteToken) : ""));
+  // Leaving the signed-out page drops the stored token. A sign-in
+  // redirect unloads the page without unmounting, so the token survives
+  // the round trip; an in-page sign-in hands it on through the route.
+  // (Stored in the effect, so a remount stores it again.)
+  useEffect(() => {
+    if (invite) captureInviteToken(inviteToken);
+    return () => clearInviteToken();
+  }, [invite, inviteToken]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const signIn = async () => {

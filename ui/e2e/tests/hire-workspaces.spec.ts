@@ -107,7 +107,7 @@ test('sign up, create the workspace, invite, accept, first job published', async
   await expect(members.getByRole('listitem').filter({ hasText: 'wanjiku@example.com' }).getByLabel('Role of wanjiku@example.com')).toHaveValue('recruiter');
   await mate.goto(invitePath);
   await mate.getByRole('button', { name: 'Accept invitation' }).click();
-  await expect(mate.getByRole('alert')).toContainText('no longer valid');
+  await expect(mate.getByRole('alert')).toContainText('Check that you are signed in with the email address the invite was sent to');
 });
 
 test('no employer call goes out without the workspace', async ({ browser, baseURL }) => {
