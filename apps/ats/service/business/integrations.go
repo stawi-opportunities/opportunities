@@ -130,7 +130,7 @@ func (n NotificationNotifier) EnqueueInterviewScheduled(
 	if n.SiteBaseURL != "" {
 		// The candidate's applications on their dashboard (the interview
 		// details and the invite are in the email itself).
-		payload["book_url"] = ApplicationsURL(n.SiteBaseURL)
+		payload["book_url"] = InterviewsURL(n.SiteBaseURL)
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -201,6 +201,12 @@ func (n NotificationNotifier) EnqueueInterviewScheduled(
 		log.WithError(err).Warn("ats: interview notification sent but outbox row not closed")
 	}
 	return nil
+}
+
+// InterviewsURL is the candidate's interviews page in Hire, where they see
+// and book the times an employer offers (no company workspace needed).
+func InterviewsURL(siteBaseURL string) string {
+	return strings.TrimRight(siteBaseURL, "/") + "/ats/interviews/"
 }
 
 // ApplicationsURL is the candidate's applications page on the site.

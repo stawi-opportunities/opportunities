@@ -292,7 +292,7 @@ func (s *EmployerJourneySuite) TestEmployerJourney() {
 	}, 10*time.Second, 50*time.Millisecond, "received + hired + interview to the applicant, rejected to the talent")
 	interview := box.to(seeker, notify.DefaultTemplateATSInterviewScheduled)[0]
 	require.Contains(t, interview.vars["ics"], "BEGIN:VCALENDAR")
-	require.Equal(t, "https://stawicv.test/dashboard/#applications", interview.vars["book_url"])
+	require.Equal(t, "https://stawicv.test/ats/interviews/", interview.vars["book_url"], "the email links to the candidate's booking page")
 	require.Equal(t, "https://meet.example.com/acme", interview.vars["video_url"])
 	statuses := map[string]bool{}
 	for _, m := range append(box.to(seeker, notify.DefaultTemplateATSApplicationUpdated), box.to("talent-"+word, notify.DefaultTemplateATSApplicationUpdated)...) {
