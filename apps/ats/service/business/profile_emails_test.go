@@ -10,49 +10,90 @@ import (
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/antinvestor/common/v3/interceptors"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
+	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 )
 
+// fakeProfile behaves like service-profile: a profile is visible to the
+// subject reading itself (any partition), and to a service account only in
+// the partition it lives in, which for a first sign-in is the platform root.
 type fakeProfile struct {
 	profilev1connect.UnimplementedProfileServiceHandler
-	partition string
+	auth, tenantHdr, partitionHdr string
 }
 
 func (f *fakeProfile) GetById(ctx context.Context, req *profilev1.GetByIdRequest) (*profilev1.GetByIdResponse, error) {
 	if info, ok := connect.CallInfoForServerContext(ctx); ok {
-		f.partition = info.RequestHeader().Get("X-Tenant-Id") + "/" + info.RequestHeader().Get("X-Partition-Id")
+		f.auth = info.RequestHeader().Get("Authorization")
+		f.tenantHdr = info.RequestHeader().Get("X-Tenant-Id")
+		f.partitionHdr = info.RequestHeader().Get("X-Partition-Id")
 	}
-	if req.GetId() == "nobody" {
-		return nil, connect.NewError(connect.CodeNotFound, "no profile")
+	if f.auth != "Bearer user-jwt" {
+		// Anyone but the subject, from the Stawi CV partition: hidden.
+		return nil, connect.NewError(connect.CodeNotFound, "profile not found")
 	}
+	if req.GetId() == "gone" {
+		return nil, connect.NewError(connect.CodeNotFound, "profile not found")
+	}
+	// As deployed: contacts come back with verification hidden.
 	return &profilev1.GetByIdResponse{Data: &profilev1.ProfileObject{Id: req.GetId(), Contacts: []*profilev1.ContactObject{
-		{Type: profilev1.ContactType_EMAIL, Detail: "Me@Example.com", Verified: true},
+		{Id: "c-login", Type: profilev1.ContactType_EMAIL, Detail: "Me@Example.com"},
+		{Id: "c-other", Type: profilev1.ContactType_EMAIL, Detail: "added@example.com"},
 	}}}, nil
 }
 
-// The lookup acts in the Stawi CV partition (where service_ats's
-// profile_view grant is), not the caller's or a workspace's.
-func TestProfileEmails_ActsInTheStawiCVPartition(t *testing.T) {
-	f := &fakeProfile{}
+func profileClient(t *testing.T, f *fakeProfile) profilev1connect.ProfileServiceClient {
 	server := connect.NewServer()
 	profilev1connect.RegisterProfileServiceHandler(server, f)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	cli := profilev1connect.NewProfileServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL),
-		interceptors.NewPartitionInfoInterceptor("test")))
+	return profilev1connect.NewProfileServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
+}
 
-	p := business.ProfileEmails{Client: cli, TenantID: "d7gi6lkpf2t67dlsqre0", PartitionID: "d7gi6lkpf2t67dlsqreg"}
-	got, err := p.VerifiedEmails(context.Background(), "me")
+func signedIn(profileID, contactID, jwt string) context.Context {
+	c := &security.AuthenticationClaims{TenantID: "d7gi6lkpf2t67dlsqre0", PartitionID: "d7gi6lkpf2t67dlsqreg", ContactID: contactID}
+	c.Subject = profileID
+	ctx := c.ClaimsToContext(context.Background())
+	if jwt != "" {
+		ctx = security.JwtToContext(ctx, jwt)
+	}
+	return ctx
+}
+
+// Production regression: the employer's profile lives in the platform root
+// (authentication created it there at first sign-in). Read with the
+// employer's own token it is found, and the sign-in email counts as
+// verified though service-profile hides contact verification.
+func TestProfileEmails_ReadsOwnProfileWithTheCallersToken(t *testing.T) {
+	f := &fakeProfile{}
+	p := business.ProfileEmails{Client: profileClient(t, f)}
+	got, err := p.VerifiedEmails(signedIn("dc6l7q6ej6bg009brum0", "c-login", "user-jwt"), "dc6l7q6ej6bg009brum0")
 	require.NoError(t, err)
-	require.Equal(t, []string{"me@example.com"}, got)
-	require.Equal(t, "d7gi6lkpf2t67dlsqre0/d7gi6lkpf2t67dlsqreg", f.partition)
+	require.Equal(t, []string{"me@example.com"}, got, "the sign-in email only; an added one is not proven")
+	require.Equal(t, "Bearer user-jwt", f.auth, "the caller's own token")
+	require.Empty(t, f.tenantHdr, "no tenancy headers: service-profile lifts tenancy for the subject")
+	require.Empty(t, f.partitionHdr)
+}
 
-	none, err := p.VerifiedEmails(context.Background(), "nobody")
-	require.NoError(t, err, "no profile: no verified emails")
-	require.Empty(t, none)
+func TestProfileEmails_RefusesWhatItCannotProve(t *testing.T) {
+	f := &fakeProfile{}
+	p := business.ProfileEmails{Client: profileClient(t, f)}
+
+	_, err := p.VerifiedEmails(signedIn("me", "c-login", "user-jwt"), "someone-else")
+	require.ErrorIs(t, err, models.ErrForbidden, "only the caller's own emails")
+
+	_, err = p.VerifiedEmails(signedIn("me", "c-login", ""), "me")
+	require.ErrorIs(t, err, models.ErrUnavailable, "no caller token: say so, do not guess")
+
+	_, err = p.VerifiedEmails(signedIn("gone", "c-login", "user-jwt"), "gone")
+	require.ErrorIs(t, err, models.ErrUnavailable, "NotFound on one's own profile is an error, not \"no emails\"")
+
+	got, err := p.VerifiedEmails(signedIn("me", "", "user-jwt"), "me")
+	require.NoError(t, err)
+	require.Empty(t, got, "no sign-in contact in the token: nothing proven")
 }

@@ -1,9 +1,12 @@
 package tests
 
 import (
+	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
+	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"context"
 	"errors"
 	"fmt"
+	"github.com/pitabwire/frame/v3/security"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -776,4 +779,73 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedWhenDeliveryFailsForGood() {
 		}
 	}
 	require.Contains(t, read(c.ID).PayloadJSON, "invite_url")
+}
+
+// selfOnlyProfile is service-profile as deployed: every profile is homed in
+// the platform root, visible only to its own subject (by their token); a
+// service account asking from the Stawi CV partition gets NotFound; and
+// contacts come back with verification hidden.
+type selfOnlyProfile struct {
+	profilev1connect.UnimplementedProfileServiceHandler
+	emails map[string]struct{ contactID, email string } // by bearer token
+}
+
+func (f *selfOnlyProfile) GetById(ctx context.Context, req *profilev1.GetByIdRequest) (*profilev1.GetByIdResponse, error) {
+	info, _ := connect.CallInfoForServerContext(ctx)
+	who, ok := f.emails[strings.TrimPrefix(info.RequestHeader().Get("Authorization"), "Bearer ")]
+	if !ok || info.RequestHeader().Get("X-Partition-Id") != "" {
+		return nil, connect.NewError(connect.CodeNotFound, "profile not found")
+	}
+	return &profilev1.GetByIdResponse{Data: &profilev1.ProfileObject{Id: req.GetId(), Contacts: []*profilev1.ContactObject{
+		{Id: who.contactID, Type: profilev1.ContactType_EMAIL, Detail: who.email},
+	}}}, nil
+}
+
+// Production regression: a new employer signed in by email OTP (profile
+// homed in the platform root) can create a workspace, and an invitee can
+// accept, with the verified-email check reading their own profile.
+func (s *WorkspaceSuite) TestOwnProfileEmails_CreateAndAccept() {
+	t := s.T()
+	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
+	fake := &selfOnlyProfile{emails: map[string]struct{ contactID, email string }{
+		"owner-jwt": {"c-owner", "Owner@Example.com"},
+		"mate-jwt":  {"c-mate", "mate@example.com"},
+		"other-jwt": {"c-other", "other@example.com"},
+	}}
+	server := connect.NewServer()
+	profilev1connect.RegisterProfileServiceHandler(server, fake)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, server)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	deps.Svc.Emails = business.ProfileEmails{Client: profilev1connect.NewProfileServiceClient(
+		connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))}
+
+	as := func(profile, contactID, jwt string) context.Context {
+		c := &security.AuthenticationClaims{TenantID: "stawicv-tenant", PartitionID: "stawicv-partition", ContactID: contactID}
+		c.Subject = profile
+		return security.JwtToContext(c.ClaimsToContext(ctx), jwt)
+	}
+	owner, mate, other := "own-"+util.IDString(), "mate-"+util.IDString(), "oth-"+util.IDString()
+	ws, created, err := deps.Svc.CreateWorkspace(as(owner, "c-owner", "owner-jwt"), "Root Homed Ltd")
+	require.NoError(t, err, "the sign-in email is verified: the workspace is created")
+	require.True(t, created)
+
+	bound := business.WithWorkspace(ClaimsContext(ctx, ws.DataTenantID, ws.DataPartitionID, owner), ws, models.RoleOwner)
+	res, err := deps.Svc.InviteMember(bound, "mate@example.com", models.RoleRecruiter)
+	require.NoError(t, err)
+	u, err := url.Parse(res.URL)
+	require.NoError(t, err)
+	token := u.Query().Get("token")
+
+	_, _, err = deps.Svc.AcceptInvite(as(other, "c-other", "other-jwt"), token)
+	require.ErrorIs(t, err, models.ErrNotFound, "another person's verified email does not match")
+	got, role, err := deps.Svc.AcceptInvite(as(mate, "c-mate", "mate-jwt"), token)
+	require.NoError(t, err, "the invitee's sign-in email matches the invite")
+	require.Equal(t, ws.ID, got.ID)
+	require.Equal(t, models.RoleRecruiter, role)
+
+	// No caller token: an error, never "no verified email".
+	_, _, err = deps.Svc.CreateWorkspace(ClaimsContext(ctx, "stawicv-tenant", "stawicv-partition", "x-"+util.IDString()), "Tokenless")
+	require.ErrorIs(t, err, models.ErrUnavailable)
 }

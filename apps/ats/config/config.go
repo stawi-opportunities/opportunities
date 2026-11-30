@@ -58,12 +58,10 @@ type Config struct {
 	// WorkspaceDailyCap caps new workspaces a day across all employers.
 	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
 
-	// ProfileServiceURI dials service-profile to read an invitee's verified
-	// email addresses (an invite is accepted only by its addressee).
-	// Required with JWT.
+	// ProfileServiceURI is service-profile, called with the caller's own
+	// token to read the caller's verified email addresses (creating a
+	// workspace, accepting an invite). Required with JWT.
 	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
-	// ProfileServiceWorkloadAPITargetPath optional SPIFFE path.
-	ProfileServiceWorkloadAPITargetPath string `env:"PROFILE_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:""`
 
 	// CORSAllowedOrigins is the comma-separated list of browser origins
 	// allowed to call this API with credentials: exact origins

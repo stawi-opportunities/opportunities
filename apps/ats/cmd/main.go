@@ -8,6 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	frameclient "github.com/pitabwire/frame/v3/client"
+
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
@@ -395,18 +399,10 @@ func setupProfileEmails(ctx context.Context, cfg *atsconfig.Config) (business.Em
 		util.Log(ctx).Warn("ats: PROFILE_SERVICE_URI unset — invites cannot be accepted")
 		return nil, nil
 	}
-	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
-		Endpoint:              cfg.ProfileServiceURI,
-		WorkloadAPITargetPath: cfg.ProfileServiceWorkloadAPITargetPath,
-		ServiceID:             servicecatalog.ServiceProfile,
-	}, profilev1connect.NewProfileServiceClient)
-	if err != nil {
-		return nil, fmt.Errorf("ats: profile client: %w", err)
-	}
-	if cfg.WorkspaceTenantID == "" || cfg.WorkspaceRegistryPartitionID == "" {
-		return nil, errors.New("ats: HIRE_WORKSPACE_TENANT_ID and HIRE_WORKSPACE_REGISTRY_PARTITION_ID are required with PROFILE_SERVICE_URI")
-	}
-	return business.ProfileEmails{
-		Client: cli, TenantID: cfg.WorkspaceTenantID, PartitionID: cfg.WorkspaceRegistryPartitionID,
-	}, nil
+	// The caller's own token reads the caller's own profile (see
+	// business.ProfileEmails): no service-account credentials, no tenancy
+	// headers on this client.
+	httpClient := frameclient.NewHTTPClient(ctx, frameclient.WithHTTPTimeout(15*time.Second), frameclient.WithHTTPNoAuth())
+	cli := profilev1connect.NewProfileServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, cfg.ProfileServiceURI)))
+	return business.ProfileEmails{Client: cli}, nil
 }
