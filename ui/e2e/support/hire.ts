@@ -75,6 +75,8 @@ export function hireBackend(
     workspaces?: WS[];
     /** Profiles without a verified email (they cannot create a workspace). */
     unverified?: string[];
+    /** Each profile's verified email; a profile not listed may accept any invite. */
+    emailOf?: Record<string, string>;
     /** ListMyInterviews fails (a candidate sees an error, not "none"). */
     failMyInterviews?: boolean;
   } = {}
@@ -108,6 +110,11 @@ export function hireBackend(
     AcceptInvite: (b) => {
       const inv = invites.find((i) => i.token === b.token && i.status === 'pending');
       if (!inv) throw new RpcError('not_found', 404, 'invite not found');
+      // As apps/ats: only the invited address (a verified email of the caller).
+      const mine = seed.emailOf?.[caller];
+      if (mine !== undefined && mine.toLowerCase() !== inv.email.toLowerCase()) {
+        throw new RpcError('permission_denied', 403, 'ats: forbidden: sign in with the email the invite was sent to, then open the link again');
+      }
       const w = workspaces.find((x) => x.id === inv.workspace_id)!;
       inv.status = 'accepted';
       inv.accepted_by = caller;
