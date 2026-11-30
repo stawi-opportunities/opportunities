@@ -11,6 +11,7 @@ func TestBuildSlug_PerKind(t *testing.T) {
 		{"tender", "School Construction", "Min of Education", "ab12cd34", "school-construction-from-min-of-education-ab12cd34"},
 		{"deal", "20% off Notion", "Notion Labs", "ab12cd34", "20-off-notion-at-notion-labs-ab12cd34"},
 		{"funding", "Climate Tech Grant", "Bezos Earth Fund", "ab12cd34", "climate-tech-grant-from-bezos-earth-fund-ab12cd34"},
+		{"job", "Watchman", "", "ab12cd34", "watchman-ab12cd34"},
 	}
 	for _, c := range cases {
 		got := BuildSlug(c.kind, c.title, c.issuer, c.hash)

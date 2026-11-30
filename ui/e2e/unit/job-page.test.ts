@@ -230,6 +230,14 @@ describe('article and status inputs', () => {
     expect(html).toMatch(/Apply on [a-z0-9.-]+\./);
     expect(html).toContain('lg:hidden');
   });
+
+  it('shows no employer tile or name for an informal ad without an employer', () => {
+    const html = renderArticle(snap({ title: 'Watchman', issuing_entity: '' }), '<p>Watchman needed, night shift, Kisumu</p>', NOW);
+    expect(html).toContain('>Watchman</h1>');
+    expect(html).not.toContain('>?</span>');
+    expect(html).not.toContain('<span class="min-w-0 break-words"></span>');
+    expect(renderArticle(snap(), '<p>d</p>', NOW)).toContain('>Safaricom</span>');
+  });
 });
 
 describe('sources that forbid redistribution', () => {

@@ -27,6 +27,12 @@ func TestParseAmount_LocalPayTexts(t *testing.T) {
 		{"80000", 80000, true},
 		{"15000 3 months contract", 15000, true},
 		{"15 months", 15, true},
+		{"$80-120k", 80000, true},
+		{"KES 50 - 70K", 50000, true},
+		{"50k-60k", 50000, true},
+		{"KES 2 million", 2_000_000, true},
+		{"$1.5 million", 1_500_000, true},
+		{"200-100k", 200, true},
 		{"", 0, false},
 		{"negotiable", 0, false},
 	}
@@ -43,7 +49,7 @@ func TestNormalizeCurrency_EastAfricanNames(t *testing.T) {
 	tests := map[string]string{
 		"Ksh": "KES", "KShs.": "KES", "kes": "KES", "Tsh": "TZS", "TShs": "TZS", "USh": "UGX", "UShs": "UGX",
 		"Frw": "RWF", "RWF": "RWF", "Birr": "ETB", "ETB": "ETB", "$": "USD", "US$": "USD", "usd": "USD",
-		"": "", "shillings": "", "K$X": "",
+		"": "", "shillings": "", "K$X": "", "Shs": "", "TBD": "",
 	}
 	for in, want := range tests {
 		require.Equal(t, want, NormalizeCurrency(in), "currency %q", in)

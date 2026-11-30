@@ -46,7 +46,7 @@ func Verify(opp *domain.ExternalOpportunity, src *domain.Source, reg *Registry) 
 		if k == "apply_url" {
 			applyURLChecked = true
 		}
-		if !universalFieldPresent(opp, k) {
+		if !universalFieldPresent(opp, k, spec.Kind) {
 			res.OK = false
 			res.Missing = append(res.Missing, k)
 		}
@@ -54,7 +54,7 @@ func Verify(opp *domain.ExternalOpportunity, src *domain.Source, reg *Registry) 
 	// Every accepted opportunity must carry an explicit application URL.
 	// Kind definitions may add stricter fields, but they cannot opt out of the
 	// URL needed by serving and auto-application clients.
-	if !applyURLChecked && !universalFieldPresent(opp, "apply_url") {
+	if !applyURLChecked && !universalFieldPresent(opp, "apply_url", spec.Kind) {
 		res.OK = false
 		res.Missing = append(res.Missing, "apply_url")
 	}
@@ -103,23 +103,25 @@ func inList(ss []string, s string) bool {
 	return false
 }
 
-// A description is present at minDescriptionRunes characters (a one-line
-// informal ad) or minDescriptionBytes bytes.
+// A description is present at minDescriptionBytes bytes, or for a job at
+// minJobDescriptionRunes characters (a one-line informal ad).
 const (
-	minDescriptionRunes = 25
-	minDescriptionBytes = 50
+	minJobDescriptionRunes = 25
+	minDescriptionBytes    = 50
 )
 
-func universalFieldPresent(opp *domain.ExternalOpportunity, key string) bool {
+func universalFieldPresent(opp *domain.ExternalOpportunity, key, kind string) bool {
 	switch key {
 	case "title":
 		return opp.Title != ""
 	case "description":
-		// A one-line ad ("Watchman needed, night shift, Kisumu") is a
-		// complete informal job; 50 bytes kept those out. Bytes still count
-		// so short texts in multi-byte scripts (Amharic) pass as before.
-		d := strings.TrimSpace(opp.Description)
-		return len(d) >= minDescriptionBytes || utf8.RuneCountInString(d) >= minDescriptionRunes
+		// A one-line job ad ("Watchman needed, night shift, Kisumu") is a
+		// complete informal job; 50 bytes kept those out. Other kinds keep
+		// the byte floor, which short Amharic texts also pass.
+		if len(opp.Description) >= minDescriptionBytes {
+			return true
+		}
+		return kind == "job" && utf8.RuneCountInString(strings.TrimSpace(opp.Description)) >= minJobDescriptionRunes
 	case "issuing_entity":
 		return opp.IssuingEntity != ""
 	case "apply_url":

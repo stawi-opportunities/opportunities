@@ -254,7 +254,9 @@ var validPaginationMode = map[string]bool{"none": true, "page_param": true, "cur
 var validKindMode = map[string]bool{"source_default": true, "fixed": true, "by_path": true}
 
 // requiredEnvelopeFields are the fields EVERY opportunity kind requires
-// (job.yaml universal_required = title/description/issuing_entity/apply_url).
+// (title/description/apply_url). issuing_entity is not among them: jobs
+// may name no employer (a classifieds board's house-help ads), and the
+// kinds that do require one fail the per-sample Verify in ValidateRecipe.
 // anchor_country is NOT here: the job kind does not require it, and many
 // structured feeds (Greenhouse, Lever) carry free-text location that the
 // downstream normalizer geocodes into a country — so demanding a
@@ -262,10 +264,9 @@ var validKindMode = map[string]bool{"source_default": true, "fixed": true, "by_p
 // anchor_country is still validated when present (the optional check list).
 func (d DetailRule) requiredEnvelopeFields() map[string]FieldExtractor {
 	return map[string]FieldExtractor{
-		"title":          d.Title,
-		"description":    d.Description,
-		"issuing_entity": d.IssuingEntity,
-		"apply_url":      d.ApplyURL,
+		"title":       d.Title,
+		"description": d.Description,
+		"apply_url":   d.ApplyURL,
 	}
 }
 

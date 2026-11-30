@@ -207,12 +207,15 @@ export default function OpportunityDetail() {
           )}
 
           <header className="mt-6">
-            <div className="flex items-center gap-3 text-lg font-semibold text-main">
-              <IssuingEntityAvatar snap={snap} />
-              <span className="min-w-0 break-words">
-                {decodeEntities(snap.issuing_entity ?? '')}
-              </span>
-            </div>
+            {/* An informal ad may name no employer: no "?" tile, no empty name. */}
+            {decodeEntities(snap.issuing_entity ?? '').trim() && (
+              <div className="flex items-center gap-3 text-lg font-semibold text-main">
+                <IssuingEntityAvatar snap={snap} />
+                <span className="min-w-0 break-words">
+                  {decodeEntities(snap.issuing_entity ?? '')}
+                </span>
+              </div>
+            )}
             <h1 className="mt-4 break-words text-4xl [overflow-wrap:anywhere] sm:text-5xl">
               {displayTitle(snap.title)}
             </h1>

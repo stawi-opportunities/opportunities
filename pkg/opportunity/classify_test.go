@@ -265,6 +265,7 @@ func TestClassifyCategory_InformalJobs(t *testing.T) {
 		{"Chefs wanted", "hospitality"},
 		{"House help needed in Kileleshwa", "domestic-work"},
 		{"Housegirl / Nanny (live in)", "domestic-work"},
+		{"Live in house manager", "domestic-work"},
 		{"Mfanyakazi wa nyumbani anahitajika", "domestic-work"},
 		{"Shamba boy needed", "agriculture"},
 		{"Farm Manager", "agriculture"},
@@ -277,6 +278,14 @@ func TestClassifyCategory_InformalJobs(t *testing.T) {
 		{"Office Cleaner", "cleaning"},
 		{"Shop attendant", "retail"},
 		{"Electrician", "trades"},
+		// Words other trades share do not pull a title into these.
+		{"Pharmacy Technician", "healthcare"},
+		{"Shop Steward", ""},
+		{"Website Builder", ""},
+		{"Transport Manager", "management"},
+		{"Data Loader Developer", "programming"},
+		{"Shop Floor Manager", "management"},
+		{"Live in Kenya: Customer Support", "customer-support"},
 		{"Casual labourers needed urgently", "casual-labour"},
 		{"Vibarua wanahitajika", "casual-labour"},
 	} {

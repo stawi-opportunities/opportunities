@@ -42,7 +42,7 @@ Rules (prefer REUSABLE, standards-based extraction over brittle per-site classes
 - LINK DISCOVERY: prefer list.link_pattern — the URL substring every job-detail page shares (e.g. "/listings/", "/job/", "/vacancy/"). The engine harvests every same-host link containing it. This is FAR more robust than item_selector+link CSS, which break on markup changes. Use item_selector+link only when no clean URL pattern exists.
 - DETAIL: PREFER schema.org JSON-LD JobPosting (Google-for-Jobs makes it near-universal). Map the STANDARD property paths — $.title, $.description, $.hiringOrganization.name, $.datePosted, $.validThrough, $.jobLocation.address.addressCountry, $.jobLocation.address.addressLocality, $.baseSalary.value.minValue/maxValue, $.baseSalary.currency. These are identical across boards (reusable). hiringOrganization may be an @id reference — the engine resolves it, so $.hiringOrganization.name still works.
 - FALLBACKS, in order: json_ld → meta (og:title/og:description) → microdata → css selector → xpath. Always give title/description a meta or selector fallback, since some postings omit JSON-LD.
-- title, description, issuing_entity, apply_url, anchor_country are REQUIRED.
+- title, description, apply_url, anchor_country are REQUIRED. issuing_entity is required when the page names an employer; classified ads that name none (house help, watchman) may leave it out.
 - apply_url: when no explicit apply link exists, use {"from":["page_url"]} (last fallback).
 - Dates: "parse_date". Money: "parse_money". Relative links: "absolute_url".
 - Output VALID JSON that parses into the schema above.`

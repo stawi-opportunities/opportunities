@@ -431,6 +431,11 @@ func BuildSlug(kind, title, issuer, hash string) string {
 		connector = "from"
 	}
 	slug := Slugify(title) + "-" + connector + "-" + Slugify(issuer) + "-" + hash
+	if Slugify(issuer) == "" {
+		// A job with no employer (an informal ad): "cook-<hash>", not
+		// "cook-at--<hash>".
+		slug = Slugify(title) + "-" + hash
+	}
 	if len(slug) > 250 {
 		slug = slug[:250]
 	}

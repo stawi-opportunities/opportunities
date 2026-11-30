@@ -540,12 +540,17 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     `<nav aria-label="Breadcrumb" class="text-sm text-secondary"><ol class="flex flex-wrap items-center gap-1.5"><li class="flex items-center gap-1.5"><a href="/${route.prefix}/" class="rounded underline-offset-[3px] hover:text-main hover:underline">${e(route.plural)}</a></li></ol></nav>`,
     expired ? `<p class="callout-warn mt-5" role="status">${e(EXPIRED_TEXT[route.kind] ?? EXPIRED_TEXT.job!)}</p>` : '',
     '<header class="mt-6">',
-    '<div class="flex items-center gap-3 text-lg font-semibold text-main">',
-    logo && /^https:\/\//.test(logo)
-      ? `<img src="${e(logo)}" alt="" width="48" height="48" class="h-12 w-12 shrink-0 rounded-leaf-sm border border-muted bg-surface object-contain">`
-      : `<span class="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink" aria-hidden="true">${e(monogram(company))}</span>`,
-    `<span class="min-w-0 break-words">${e(company)}</span>`,
-    '</div>',
+    // An informal ad may name no employer: no "?" tile, no empty name.
+    company
+      ? [
+          '<div class="flex items-center gap-3 text-lg font-semibold text-main">',
+          logo && /^https:\/\//.test(logo)
+            ? `<img src="${e(logo)}" alt="" width="48" height="48" class="h-12 w-12 shrink-0 rounded-leaf-sm border border-muted bg-surface object-contain">`
+            : `<span class="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink" aria-hidden="true">${e(monogram(company))}</span>`,
+          `<span class="min-w-0 break-words">${e(company)}</span>`,
+          '</div>',
+        ].join('')
+      : '',
     `<h1 class="mt-4 break-words text-4xl [overflow-wrap:anywhere] sm:text-5xl">${e(title)}</h1>`,
     facts.length
       ? `<dl class="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 sm:flex sm:flex-wrap sm:gap-x-10" data-testid="job-facts">${facts

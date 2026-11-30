@@ -126,3 +126,25 @@ func contains(ss []string, s string) bool {
 	}
 	return false
 }
+
+// A one-line job ad is a description; the same length for another kind
+// (a tender, a deal) is not, and no kind takes a few words.
+func TestVerify_DescriptionLengthByKind(t *testing.T) {
+	reg := newRegistry(t)
+	line := "Watchman needed, night shift, Kisumu"
+	deadline := time.Now().Add(72 * time.Hour)
+	job := &domain.ExternalOpportunity{Kind: "job", Title: "Watchman", Description: line, ApplyURL: "https://x.test/1"}
+	if r := Verify(job, &domain.Source{Kinds: []string{"job"}}, reg); !r.OK {
+		t.Fatalf("one-line job ad rejected: %+v", r)
+	}
+	short := *job
+	short.Description = "Watchman needed"
+	if r := Verify(&short, &domain.Source{Kinds: []string{"job"}}, reg); r.OK || !contains(r.Missing, "description") {
+		t.Fatalf("two words accepted as a description: %+v", r)
+	}
+	deal := &domain.ExternalOpportunity{Kind: "deal", Title: "50% off", Description: line, IssuingEntity: "Acme",
+		ApplyURL: "https://x.test/2", Deadline: &deadline}
+	if r := Verify(deal, &domain.Source{Kinds: []string{"deal"}}, reg); r.OK || !contains(r.Missing, "description") {
+		t.Fatalf("one-line deal accepted: %+v", r)
+	}
+}

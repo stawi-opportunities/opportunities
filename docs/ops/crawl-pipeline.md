@@ -26,8 +26,8 @@ Optional branch: source with `frontier_enabled` enqueues detail URLs; **apps/fro
 | Field | Rule |
 |-------|------|
 | title | non-empty |
-| description | ≥ 50 characters |
-| issuing_entity | non-empty |
+| description | ≥ 50 bytes, or ≥ 25 characters for a job (one-line informal ads) |
+| issuing_entity | optional for jobs (informal ads often name no employer); required by the other kinds |
 | apply_url | non-empty (never invent source base URL) |
 
 Rejections are written to the append-only ingest events ledger; they do not enter the queue.
