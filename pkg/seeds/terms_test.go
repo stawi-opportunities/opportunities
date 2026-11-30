@@ -58,5 +58,5 @@ func TestRepoSeeds_TermsForbiddenBoardsArePaused(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	assert.Len(t, seen, 4, "all four boards are still in the seeds: %v", seen)
+	assert.Len(t, seen, 6, "all six boards (Jobberman, BrighterMonday, LinkedIn, Indeed) are still in the seeds: %v", seen)
 }

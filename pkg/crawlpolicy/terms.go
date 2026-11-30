@@ -14,8 +14,9 @@ var ErrTermsForbidden = errors.New("site terms forbid automated collection")
 
 // termsForbiddenBrands are boards whose terms forbid robots and scraping
 // without written consent (Jobberman terms clause 22, BrighterMonday
-// terms): every domain of the brand, in every country.
-var termsForbiddenBrands = []string{"jobberman", "brightermonday"}
+// terms, the LinkedIn User Agreement, Indeed's terms of service): every
+// domain of the brand, in every country.
+var termsForbiddenBrands = []string{"jobberman", "brightermonday", "linkedin", "indeed"}
 
 // TermsForbidden reports whether rawURL (or a bare host) belongs to a board
 // whose terms forbid crawling: a host whose registrable name is one of the

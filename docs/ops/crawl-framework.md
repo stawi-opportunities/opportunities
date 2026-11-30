@@ -32,8 +32,9 @@ The crawler takes no shortcuts round a site's signals:
   path plus query), cached per host for 24h (`CRAWL_RESPECT_ROBOTS`,
   default on). robots.txt itself is fetched paced on the host limiter.
 - **Terms.** Boards whose terms forbid automated collection are refused at
-  the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman and
-  BrighterMonday, every domain), and their seeds insert paused.
+  the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
+  BrighterMonday, LinkedIn and Indeed, every domain), and their seeds
+  insert paused.
 - **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
   per recipe with `delay_ms` (ReliefWeb 2s).
 - **robots.txt exemptions.** None. A narrow exemption for ReliefWeb's API
