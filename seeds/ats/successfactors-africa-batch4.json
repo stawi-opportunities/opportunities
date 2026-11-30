@@ -1,0 +1,32 @@
+[
+  {
+    "source_type": "sitemap",
+    "base_url": "https://careers.capitecbank.co.za",
+    "name": "Capitec Bank careers",
+    "country": "ZA",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "successfactors-sitemap",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://careers.sappi.com",
+    "name": "Sappi careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "successfactors-sitemap-africa",
+    "status": "active"
+  }
+]

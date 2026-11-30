@@ -1,0 +1,100 @@
+[
+  {
+    "source_type": "workday",
+    "base_url": "https://diageo.wd3.myworkdayjobs.com/Diageo_Careers",
+    "name": "Diageo and EABL careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://astrazeneca.wd3.myworkdayjobs.com/Emerging-Talent",
+    "name": "AstraZeneca emerging talent (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://astrazeneca.wd3.myworkdayjobs.com/Careers",
+    "name": "AstraZeneca careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://pwc.wd3.myworkdayjobs.com/Global_Experienced_Careers",
+    "name": "PwC experienced careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://pwc.wd3.myworkdayjobs.com/Global_Campus_Careers",
+    "name": "PwC campus careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://unilever.wd3.myworkdayjobs.com/Unilever_Experienced_Professionals",
+    "name": "Unilever careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://mastercard.wd1.myworkdayjobs.com/CorporateCareers",
+    "name": "Mastercard careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  }
+]

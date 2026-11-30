@@ -14,7 +14,10 @@
     },
     "items_path": "$.jobs",
     "tenants": [
-      "m-kopa"
+      "m-kopa",
+      "talentsafari",
+      "thndr",
+      "taptapsend"
     ],
     "location_filter": "africa",
     "location_keep_unknown": [
