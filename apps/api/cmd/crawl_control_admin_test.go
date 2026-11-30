@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -501,5 +503,19 @@ func TestRefanoutProxy_RefusedWhenIntentNotRecorded(t *testing.T) {
 	a.handleRefanout(rr, withClaims(httptest.NewRequest("POST", "/admin/ops/refanout?retire=true&confirm=true", nil), "admin"))
 	if rr.Code != http.StatusServiceUnavailable || called {
 		t.Fatalf("status %d, matching called %v", rr.Code, called)
+	}
+}
+
+func TestClosedReleaseRefusals(t *testing.T) {
+	for err, code := range map[error]string{
+		jobqueue.ErrNotParked: "not_parked", jobqueue.ErrParkStale: "park_stale",
+		jobqueue.ErrReleaseBusy: "release_busy", jobqueue.ErrReleaseTooLarge: "release_too_large",
+	} {
+		if got := closedReleaseRefusal(fmt.Errorf("wrapped: %w", err)); got != code || closedReleaseMessages[got] == "" {
+			t.Fatalf("%v: %q", err, got)
+		}
+	}
+	if closedReleaseRefusal(errors.New("db down")) != "" {
+		t.Fatal("other errors are not refusals")
 	}
 }

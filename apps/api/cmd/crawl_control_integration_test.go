@@ -215,6 +215,7 @@ func TestOpsAPI_ReleaseParkedReconcileAndBacklog(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	require.Contains(t, rr.Body.String(), `"parks":`)
 	rr = do(t, mux, "POST", "/admin/ops/expiry/closed/s-none/release", `{"confirm":true}`)
+	require.Contains(t, rr.Body.String(), `"not_parked"`)
 	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
 
 	// The settings list shows what the worker reported.

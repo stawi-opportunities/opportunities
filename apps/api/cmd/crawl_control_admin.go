@@ -609,7 +609,43 @@ func (a *crawlControlAdmin) handleClosedParks(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusInternalServerError, "list_failed", "could not read the closed-source parks")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"parks": parks})
+	type parkView struct {
+		SourceID     string    `json:"source_id"`
+		WaitingState string    `json:"waiting_state"` // why it is closed, e.g. robots_disallowed
+		WaitingSince time.Time `json:"waiting_since"`
+		Active       int64     `json:"active"`
+		WouldHide    int64     `json:"would_hide"`
+		ParkedAt     time.Time `json:"parked_at"`
+	}
+	out := make([]parkView, 0, len(parks))
+	for _, p := range parks {
+		out = append(out, parkView{SourceID: p.SourceID, WaitingState: p.WaitingState, WaitingSince: p.WaitingSince,
+			Active: p.Active, WouldHide: p.WouldHide, ParkedAt: p.ParkedAt})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"parks": out})
+}
+
+// closedReleaseMessages explain why a closed-source release did nothing.
+var closedReleaseMessages = map[string]string{
+	"not_parked":        "this source is not parked (it may have been released already)",
+	"park_stale":        "the source's latest crawl is no longer closed; the park is stale and nothing was released",
+	"release_busy":      "an expiry sweep is running on this source right now; nothing was released, retry in a minute",
+	"release_too_large": "this source has more stale listings than one release may hide (10000); nothing was released",
+}
+
+// closedReleaseRefusal maps a refused closed-source release to its code.
+func closedReleaseRefusal(err error) string {
+	switch {
+	case errors.Is(err, jobqueue.ErrNotParked):
+		return "not_parked"
+	case errors.Is(err, jobqueue.ErrParkStale):
+		return "park_stale"
+	case errors.Is(err, jobqueue.ErrReleaseBusy):
+		return "release_busy"
+	case errors.Is(err, jobqueue.ErrReleaseTooLarge):
+		return "release_too_large"
+	}
+	return ""
 }
 
 // handleClosedRelease takes down a parked closed source's listings
@@ -636,9 +672,10 @@ func (a *crawlControlAdmin) handleClosedRelease(w http.ResponseWriter, r *http.R
 	}
 	res, err := a.store().ReleaseClosedSource(r.Context(), sourceID, adminActor(r), policy, time.Now())
 	switch {
-	case errors.Is(err, jobqueue.ErrNotParked), errors.Is(err, jobqueue.ErrParkStale), errors.Is(err, jobqueue.ErrReleaseBusy):
-		finish(map[string]any{"error": err.Error()})
-		writeError(w, http.StatusConflict, "not_released", err.Error())
+	case err != nil && closedReleaseRefusal(err) != "":
+		code := closedReleaseRefusal(err)
+		finish(map[string]any{"error": code})
+		writeError(w, http.StatusConflict, code, closedReleaseMessages[code])
 		return
 	case err != nil:
 		finish(map[string]any{"error": "release failed"})
