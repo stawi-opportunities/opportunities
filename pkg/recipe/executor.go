@@ -22,6 +22,7 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -155,7 +156,7 @@ type Executor struct {
 
 	// unusable lists the detail pages of the page just returned that
 	// answered 2xx but gave nothing usable (UnusablePages).
-	unusable []string
+	unusable []connectors.UnusablePage
 	// detailRE is the compiled list.detail_pattern (nil: none set).
 	detailRE      *regexp.Regexp
 	detailREReady bool
@@ -164,50 +165,29 @@ type Executor struct {
 // UnusablePages names the detail pages of the page Page just returned that
 // answered 2xx but gave nothing usable (a challenge page, a layout the
 // recipe no longer matches). They are not a reason to truncate the pass:
-// the crawl records them, and the reconcile keeps any held listing they
-// match. A page that does not look like a job page at all (a category or
-// pagination page the link pattern picked up) is not reported.
-func (e *Executor) UnusablePages() []string { return e.unusable }
+// the crawl records every one, and the reconcile keeps a held listing it
+// matches. A page is marked NotDetail only when the recipe sets
+// list.detail_pattern and the URL does not match it.
+func (e *Executor) UnusablePages() []connectors.UnusablePage { return e.unusable }
 
-// noteUnusable reports a 2xx detail page that gave nothing usable, unless
-// its URL is not a job-detail URL (looksLikeDetail): such a page is skipped.
+// noteUnusable reports a 2xx detail page that gave nothing usable.
 func (e *Executor) noteUnusable(pageURL string) {
 	telemetry.RecordCrawlSilentLoss("detail_unusable")
-	if !e.looksLikeDetail(pageURL) {
-		return
-	}
-	e.unusable = append(e.unusable, pageURL)
+	e.unusable = append(e.unusable, connectors.UnusablePage{URL: pageURL, NotDetail: e.notDetail(pageURL)})
 }
 
-// looksLikeDetail reports whether pageURL is shaped like a job-detail URL:
-// it matches list.detail_pattern when the recipe sets one; otherwise, for a
-// link_pattern recipe, the pattern is followed by more path and the URL has
-// no query (a listing, category or pagination page such as /jobs/ or
-// /jobs/?page=2 is not a detail page). Recipes without either cannot tell,
-// so every page counts.
-func (e *Executor) looksLikeDetail(pageURL string) bool {
+// notDetail reports whether the recipe's explicit list.detail_pattern
+// rules pageURL out as a job-detail page. Without a pattern nothing is
+// ruled out: a detail URL may carry a query (/jobs?id=123) or tracking
+// parameters, so no shape is guessed.
+func (e *Executor) notDetail(pageURL string) bool {
 	if !e.detailREReady {
 		e.detailREReady = true
 		if p := e.recipe.List.DetailPattern; p != "" {
 			e.detailRE, _ = regexp.Compile(p) // Validate rejects a bad pattern
 		}
 	}
-	if e.detailRE != nil {
-		return e.detailRE.MatchString(pageURL)
-	}
-	pat := e.recipe.List.LinkPattern
-	if pat == "" {
-		return true
-	}
-	u, err := url.Parse(pageURL)
-	if err != nil || u.RawQuery != "" {
-		return false
-	}
-	i := strings.Index(u.Path, pat)
-	if i < 0 {
-		return false
-	}
-	return strings.Trim(u.Path[i+len(pat):], "/") != ""
+	return e.detailRE != nil && !e.detailRE.MatchString(pageURL)
 }
 
 // Truncation reports why the crawl so far did not observe the whole board,

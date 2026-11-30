@@ -179,3 +179,49 @@ func (s *MigrateSuite) TestRun_UpgradeAllowsSeveralHardKeysPerCanonical() {
 	s.Require().NoError(db.Raw(`SELECT indexname FROM pg_indexes WHERE tablename = 'opportunities' AND indexname LIKE 'opportunities_peel_backlog%' ORDER BY 1`).Scan(&peelIdx).Error)
 	s.Equal([]string{"opportunities_peel_backlog_v2_idx"}, peelIdx, "the superseded backlog index is dropped")
 }
+
+// opportunity_sources.source_url is added to an existing table under a lock
+// timeout before AutoMigrate, and its (source_id, source_url) index is
+// built CONCURRENTLY after it (gorm cannot); a build that failed half-way
+// (an INVALID index) is dropped and rebuilt on the next run.
+func (s *MigrateSuite) TestRun_SourceURLColumnAndConcurrentIndex() {
+	t := s.T()
+	ctx := context.Background()
+
+	var cfg candidatesconfig.CandidatesConfig
+	cfg.DatabasePrimaryURL = []string{testhelpers.PostgresDSN(t, ctx)}
+	cfg.DatabaseMigrationPath = migrationsDir(t)
+	cfg.DoSetup = true
+	ctx, svc := frame.NewServiceWithContext(ctx,
+		frame.WithName("matching-migrate-source-url-test"),
+		frame.WithConfig(&cfg),
+		frame.WithSystemPrincipalAllowGlobal(migrate.SystemPrincipalService),
+		frame.WithDatastore(),
+	)
+	defer svc.Stop(ctx)
+	db := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(migrate.SystemScope(ctx, "test"), false)
+
+	valid := func() []bool {
+		var v []bool
+		s.Require().NoError(db.Raw(`SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+			WHERE c.relname = ?`, migrate.OpportunitySourcesSourceURLIndex).Scan(&v).Error)
+		return v
+	}
+
+	// The table as the previous release left it: no source_url, no index.
+	s.Require().NoError(db.Exec(`CREATE TABLE opportunities (canonical_id varchar(20) PRIMARY KEY)`).Error)
+	s.Require().NoError(db.Exec(`CREATE TABLE opportunity_sources (canonical_id varchar(20) NOT NULL,
+		source_id varchar(20) NOT NULL, external_id text NOT NULL DEFAULT '', apply_url text NOT NULL,
+		PRIMARY KEY (canonical_id, source_id, external_id))`).Error)
+
+	s.Require().NoError(migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
+	s.True(db.Migrator().HasColumn("opportunity_sources", "source_url"))
+	s.Equal([]bool{true}, valid(), "the index is built and valid")
+
+	// A concurrent build that failed leaves the index INVALID.
+	s.Require().NoError(db.Exec(`UPDATE pg_index SET indisvalid = false WHERE indexrelid = ?::regclass`,
+		migrate.OpportunitySourcesSourceURLIndex).Error)
+	s.Equal([]bool{false}, valid())
+	s.Require().NoError(migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
+	s.Equal([]bool{true}, valid(), "the invalid index is rebuilt")
+}

@@ -322,6 +322,12 @@ func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOu
 			(wouldHide >= int64(policy.MinRows) && float64(wouldHide) > policy.MaxFraction*float64(active))
 	}
 	apply := policy.Mode == ReconcileEnforce
+	// The run's unobserved listings are kept for 30 days (retention); a
+	// reconcile of an older run would apply without them.
+	if cmd.RunID != "" && time.Since(*cmd.CutoffAt) > MaxUnobservedRunAge {
+		return s.finishCommandNote(ctx, cmd, "superseded", CommandAborted,
+			fmt.Sprintf("aborted: the crawl started more than %s ago; what it saw but could not store may be gone", MaxUnobservedRunAge))
+	}
 	unobserved, tooMany, err := s.unobservedOf(ctx, cmd.RunID)
 	if err != nil {
 		return "", err
@@ -427,7 +433,7 @@ func (s *Store) reconcileTx(ctx context.Context, sourceID string, crawlStartedAt
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, expireLockKey(sourceID)).Error; err != nil {
 			return fmt.Errorf("take source sweep lock: %w", err)
 		}
-		if _, err := observeUnobserved(tx, sourceID, unobserved, crawlStartedAt, staleBefore); err != nil {
+		if err := observeUnobserved(tx, sourceID, unobserved, crawlStartedAt, staleBefore); err != nil {
 			return err
 		}
 		var err error
@@ -435,16 +441,25 @@ func (s *Store) reconcileTx(ctx context.Context, sourceID string, crawlStartedAt
 			return fmt.Errorf("measure reconcile impact: %w", err)
 		}
 		if !apply(active, wouldHide) {
-			return nil
+			// Dry-run or parked: roll back, so the listings observed
+			// above are counted as seen without being written.
+			return errReconcileNotApplied
 		}
 		applied = true
 		return reconcileWrites(tx, sourceID, crawlStartedAt, staleBefore)
 	})
+	if errors.Is(err, errReconcileNotApplied) {
+		return active, wouldHide, false, nil
+	}
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("reconcile source %s: %w", sourceID, err)
 	}
 	return active, wouldHide, applied, nil
 }
+
+// errReconcileNotApplied rolls back a reconcile transaction that only
+// measured (dry-run, or parked by the breaker): it must change nothing.
+var errReconcileNotApplied = errors.New("reconcile measured, not applied")
 
 // ForceReconcile re-queues a parked reconcile_source with the blast-radius
 // breaker bypassed (the operator reviewed the crawl, e.g. the initial

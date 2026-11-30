@@ -160,10 +160,10 @@ func (r *recordingUnobserved) RecordUnobserved(_ context.Context, runID, _ strin
 // unusableIterator also reports unusable detail pages.
 type unusableIterator struct {
 	itemIterator
-	unusable []string
+	unusable []connectors.UnusablePage
 }
 
-func (it *unusableIterator) UnusablePages() []string { return it.unusable }
+func (it *unusableIterator) UnusablePages() []connectors.UnusablePage { return it.unusable }
 
 // A listing the board shows but the run could not store (the accept gate
 // refused it, or its page gave nothing usable) is recorded for the run's
@@ -179,7 +179,7 @@ func TestCrawlRequest_UnobservedListings(t *testing.T) {
 	cases := []struct {
 		name          string
 		items         []domain.ExternalOpportunity
-		unusable      []string
+		unusable      []connectors.UnusablePage
 		reason        string // connector completeness reason ("" = complete)
 		startRejected int
 		noRecorder    bool
@@ -197,8 +197,12 @@ func TestCrawlRequest_UnobservedListings(t *testing.T) {
 			wantReconcile: true,
 		},
 		{
-			name: "unusable page recorded; the pass reconciles", unusable: []string{"https://jobs.example.test/job/2"},
-			wantRecorded:  []jobqueue.UnobservedListing{{SourceURL: "https://jobs.example.test/job/2", Reason: jobqueue.UnobservedUnusable}},
+			name:     "unusable pages recorded; the pass reconciles",
+			unusable: []connectors.UnusablePage{{URL: "https://jobs.example.test/job/2"}, {URL: "https://jobs.example.test/jobs/?page=2", NotDetail: true}},
+			wantRecorded: []jobqueue.UnobservedListing{
+				{SourceURL: "https://jobs.example.test/job/2", Reason: jobqueue.UnobservedUnusable},
+				{SourceURL: "https://jobs.example.test/jobs/?page=2", NotDetail: true, Reason: jobqueue.UnobservedUnusable},
+			},
 			wantReconcile: true,
 		},
 		{

@@ -33,7 +33,6 @@ func buildOpportunity(pc *PageContext, src domain.Source, r *Recipe) (domain.Ext
 		Kind:          kind,
 		SourceID:      src.ID,
 		Source:        src.Type,
-		SourceURL:     pc.URL,
 		Title:         val(d.Title),
 		Description:   val(d.Description),
 		IssuingEntity: val(d.IssuingEntity),
@@ -45,6 +44,12 @@ func buildOpportunity(pc *PageContext, src domain.Source, r *Recipe) (domain.Ext
 		AmountMin:     parseFloat(val(d.AmountMin)),
 		AmountMax:     parseFloat(val(d.AmountMax)),
 		Currency:      val(d.Currency),
+	}
+	// SourceURL is the listing's own page. In api mode pc.URL is the API
+	// page every record of the response shares, so it identifies no
+	// listing (a reconcile matches unobserved listings by it).
+	if r.List.Mode != "api" {
+		opp.SourceURL = pc.URL
 	}
 	// A detail page is itself an actionable destination when the source does
 	// not expose a separate application link. Keep this first-class so every

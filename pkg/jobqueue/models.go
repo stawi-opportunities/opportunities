@@ -143,12 +143,16 @@ func (OpportunityDedupeKeyRecord) TableName() string { return "opportunity_dedup
 
 type OpportunitySourceRecord struct {
 	CanonicalID string `gorm:"primaryKey;type:varchar(20);not null;index"`
-	SourceID    string `gorm:"primaryKey;type:varchar(20);not null;index;index:opportunity_sources_source_idx,priority:1;index:opportunity_sources_source_url_idx,priority:1"`
+	SourceID    string `gorm:"primaryKey;type:varchar(20);not null;index;index:opportunity_sources_source_idx,priority:1"`
 	ExternalID  string `gorm:"primaryKey;type:text;not null;default:''"`
 	ApplyURL    string `gorm:"type:text;not null;check:opportunity_sources_apply_url_required,btrim(apply_url) <> ''"`
 	// SourceURL is the board page the listing was last read from. Null on
 	// rows written before the column existed; set on their next sighting.
-	SourceURL      *string   `gorm:"type:text;index:opportunity_sources_source_url_idx,priority:2"`
+	// Its (source_id, source_url) index is deliberately not declared here:
+	// AutoMigrate would build it with a plain CREATE INDEX, blocking writes
+	// on a large table. The product setup step builds it CONCURRENTLY
+	// (apps/matching/service/migrate: OpportunitySourcesSourceURLIndex).
+	SourceURL      *string   `gorm:"type:text"`
 	ContentHash    *string   `gorm:"type:varchar(64)"`
 	FirstSeenAt    time.Time `gorm:"not null;default:now()"`
 	LastSeenAt     time.Time `gorm:"not null;default:now();index;index:opportunity_sources_source_idx,priority:2,sort:desc"`
@@ -250,6 +254,9 @@ type UnobservedListingRecord struct {
 	SourceURL        string `gorm:"type:text;not null;default:'';uniqueIndex:unobserved_listings_identity_idx,priority:4"`
 	// Reason: rejected (the accept gate) or unusable (the page).
 	Reason string `gorm:"type:varchar(16);not null"`
+	// NotDetail: the source's explicit detail-URL pattern rules the page
+	// out as a job-detail page, so it cannot be a held listing.
+	NotDetail bool `gorm:"not null;default:false"`
 }
 
 func (UnobservedListingRecord) TableName() string { return "unobserved_listings" }

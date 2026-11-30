@@ -145,3 +145,88 @@ func TestReconcileSource_LegacyLineageMatchesByApplyURL(t *testing.T) {
 	h, _ = d.hidden(t, "c-gone")
 	require.True(t, h)
 }
+
+// The reviewer's case: five records of one API page share its URL. One
+// refused record identifies its own listing by external id and keeps it;
+// the shared page URL identifies no listing, so the other four, gone from
+// the board, still come down.
+func TestReconcileSource_SharedPageURLShieldsNothing(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.enforce(jobqueue.ReconcilePolicy{Grace: 48 * time.Hour, MaxFraction: 1, MaxRows: 100})
+	long := time.Now().UTC().Add(-72 * time.Hour)
+	const page = "https://api.test/jobs?page=1"
+	for _, id := range []string{"api-a", "api-b", "api-c", "api-d", "api-e"} {
+		d.ingestAt(t, "r0", id, "c-"+id, page, long)
+	}
+	d.previousPass(t, time.Now().UTC().Add(-60*time.Hour))
+	started := time.Now().UTC()
+	time.Sleep(10 * time.Millisecond)
+	d.ingestAt(t, "r1", "live", "c-live", "", time.Now().UTC())
+
+	out := d.reconcileWith(t, started, jobqueue.UnobservedListing{ExternalID: "api-a", SourceURL: page, Reason: jobqueue.UnobservedRejected})
+	require.Equal(t, jobqueue.CommandApplied, out)
+	h, _ := d.hidden(t, "c-api-a")
+	require.False(t, h, "the refused record's own listing is kept")
+	for _, id := range []string{"api-b", "api-c", "api-d", "api-e"} {
+		h, _ := d.hidden(t, "c-"+id)
+		require.True(t, h, "%s: the shared page URL does not shield it", id)
+	}
+}
+
+// A dry-run (or parked) reconcile changes nothing: the matched lineage is
+// counted as seen in the measurement but its last_seen_at is not written.
+func TestReconcileSource_DryRunObservesWithoutWriting(t *testing.T) {
+	d := newDualDB(t)
+	started := d.setupUnobserved(t, true)
+	before := d.lastSeen(t, "held-ext")
+	d.store.WithReconcilePolicy(jobqueue.ReconcilePolicy{Mode: jobqueue.ReconcileDryRun, Grace: 48 * time.Hour, MaxFraction: 1, MaxRows: 100})
+	out := d.reconcileWith(t, started, jobqueue.UnobservedListing{ExternalID: "held-ext", Reason: jobqueue.UnobservedRejected})
+	require.Equal(t, jobqueue.CommandDryRun, out)
+	require.True(t, d.lastSeen(t, "held-ext").Equal(before), "a dry-run writes nothing")
+	var note string
+	require.NoError(t, d.crawl.Raw(`SELECT last_error FROM catalog_commands WHERE outcome = 'dry_run' AND run_id = 'r1'`).Row().Scan(&note))
+	require.Contains(t, note, "would deactivate 2 of", "held-page and gone; held-ext counts as seen")
+}
+
+// A reconcile of a run older than the unobserved listings' retention
+// window is aborted rather than applied without them.
+func TestReconcileSource_OldRunAborts(t *testing.T) {
+	d := newDualDB(t)
+	d.setupUnobserved(t, true)
+	out := d.reconcileWith(t, time.Now().UTC().Add(-jobqueue.MaxUnobservedRunAge-time.Hour))
+	require.Equal(t, jobqueue.CommandAborted, out)
+	h, _ := d.hidden(t, "c-gone")
+	require.False(t, h)
+}
+
+// A refused listing whose external id is the connector's fallback (its page
+// URL, as the sitemap connector sets) has only its page as identity: while
+// some listing the reconcile would take down has no page URL recorded, it
+// refuses the reconcile; once they all do, it does not block.
+func TestReconcileSource_FallbackExternalIDGoesThroughTheLegacyGuard(t *testing.T) {
+	item := jobqueue.UnobservedListing{ExternalID: "https://board.test/job/x", SourceURL: "https://board.test/job/x",
+		Reason: jobqueue.UnobservedRejected}
+	t.Run("legacy lineage: aborted", func(t *testing.T) {
+		d := newDualDB(t)
+		started := d.setupUnobserved(t, false)
+		require.Equal(t, jobqueue.CommandAborted, d.reconcileWith(t, started, item))
+	})
+	t.Run("page URLs recorded: applied", func(t *testing.T) {
+		d := newDualDB(t)
+		started := d.setupUnobserved(t, true)
+		require.Equal(t, jobqueue.CommandApplied, d.reconcileWith(t, started, item))
+		h, _ := d.hidden(t, "c-gone")
+		require.True(t, h)
+	})
+}
+
+// A page the source's explicit detail pattern rules out cannot be a
+// listing: it does not trip the legacy guard.
+func TestReconcileSource_NotDetailPageIsIgnored(t *testing.T) {
+	d := newDualDB(t)
+	started := d.setupUnobserved(t, false)
+	out := d.reconcileWith(t, started, jobqueue.UnobservedListing{SourceURL: "https://board.test/jobs/?page=2", NotDetail: true,
+		Reason: jobqueue.UnobservedUnusable})
+	require.Equal(t, jobqueue.CommandApplied, out)
+}

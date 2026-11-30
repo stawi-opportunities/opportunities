@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,17 +24,41 @@ const (
 type UnobservedListing struct {
 	ExternalID, ApplyURL, SourceURL string
 	Reason                          string
+	// NotDetail: the source's explicit detail-URL pattern rules the page
+	// out as a job-detail page (connectors.UnusablePage.NotDetail).
+	NotDetail bool
 }
 
+// keys are the listing's identity values: its external id, apply URL and
+// page URL, trimmed, empty ones dropped, each once.
 func (u UnobservedListing) keys() []string {
 	var out []string
 	for _, k := range []string{u.ExternalID, u.ApplyURL, u.SourceURL} {
-		if k = strings.TrimSpace(k); k != "" {
+		if k = strings.TrimSpace(k); k != "" && !slices.Contains(out, k) {
 			out = append(out, k)
 		}
 	}
 	return out
 }
+
+// pageOnly reports whether the listing's only identity is its page URL: no
+// external id or apply URL of its own beyond the page (a connector falls
+// back to the page URL for both, e.g. the sitemap connector's external id).
+func (u UnobservedListing) pageOnly() bool {
+	page := strings.TrimSpace(u.SourceURL)
+	for _, k := range []string{u.ExternalID, u.ApplyURL} {
+		if k = strings.TrimSpace(k); k != "" && k != page {
+			return false
+		}
+	}
+	return true
+}
+
+// MaxUnobservedRunAge is the oldest run whose reconcile still reads its
+// unobserved listings. Retention keeps them 30 days
+// (repository.RetentionPolicy.Unobserved); an older run's reconcile is
+// aborted rather than applied without them.
+const MaxUnobservedRunAge = 25 * 24 * time.Hour
 
 // maxUnobservedPerRun bounds what one reconcile checks; a run with more
 // unobserved listings than this is not reconciled.
@@ -56,14 +82,14 @@ func (s *Store) RecordUnobserved(ctx context.Context, runID, sourceID string, it
 		rows = append(rows, UnobservedListingRecord{
 			RunID: runID, SourceID: sourceID, Reason: it.Reason,
 			ExternalID: strings.TrimSpace(it.ExternalID), ApplyURL: strings.TrimSpace(it.ApplyURL),
-			SourceURL: strings.TrimSpace(it.SourceURL),
+			SourceURL: strings.TrimSpace(it.SourceURL), NotDetail: it.NotDetail,
 		})
 	}
 	if err := s.db(ctx, false).WithContext(ctx).Exec(`INSERT INTO unobserved_listings
-		(id, run_id, source_id, external_id, apply_url, source_url, reason, created_at, updated_at)
-		SELECT u.id, u.run_id, u.source_id, u.external_id, u.apply_url, u.source_url, u.reason, now(), now()
-		FROM unnest(?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[])
-			AS u(id, run_id, source_id, external_id, apply_url, source_url, reason)
+		(id, run_id, source_id, external_id, apply_url, source_url, reason, not_detail, created_at, updated_at)
+		SELECT u.id, u.run_id, u.source_id, u.external_id, u.apply_url, u.source_url, u.reason, u.not_detail::boolean, now(), now()
+		FROM unnest(?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[])
+			AS u(id, run_id, source_id, external_id, apply_url, source_url, reason, not_detail)
 		ON CONFLICT (run_id, external_id, apply_url, source_url) DO NOTHING`,
 		column(rows, func(UnobservedListingRecord) string { return util.IDString() }),
 		column(rows, func(r UnobservedListingRecord) string { return r.RunID }),
@@ -72,6 +98,7 @@ func (s *Store) RecordUnobserved(ctx context.Context, runID, sourceID string, it
 		column(rows, func(r UnobservedListingRecord) string { return r.ApplyURL }),
 		column(rows, func(r UnobservedListingRecord) string { return r.SourceURL }),
 		column(rows, func(r UnobservedListingRecord) string { return r.Reason }),
+		column(rows, func(r UnobservedListingRecord) string { return strconv.FormatBool(r.NotDetail) }),
 	).Error; err != nil {
 		return fmt.Errorf("record unobserved listings of run %s: %w", runID, err)
 	}
@@ -101,7 +128,8 @@ func (s *Store) unobservedOf(ctx context.Context, runID string) (items []Unobser
 		return nil, true, nil
 	}
 	for _, r := range rows {
-		items = append(items, UnobservedListing{ExternalID: r.ExternalID, ApplyURL: r.ApplyURL, SourceURL: r.SourceURL, Reason: r.Reason})
+		items = append(items, UnobservedListing{ExternalID: r.ExternalID, ApplyURL: r.ApplyURL, SourceURL: r.SourceURL,
+			Reason: r.Reason, NotDetail: r.NotDetail})
 	}
 	return items, false, nil
 }
@@ -111,49 +139,104 @@ func (s *Store) unobservedOf(ctx context.Context, runID string) (items []Unobser
 // reconcile would take down.
 var errUnobservedAmbiguous = errors.New("an unobserved listing may be a held listing")
 
-// observeUnobserved runs inside the reconcile transaction. Every held
-// lineage of the source matching an unobserved listing (by external_id,
-// apply_url or source_url) is marked observed by the run (last_seen_at moves
-// to at least seenAt), so the reconcile keeps it. An unobserved listing that
-// matches none is only a risk when it could be a held listing under another
-// identity: when it has no identity at all, or when it carries no
-// external_id (only a page URL) and some lineage the reconcile would take
-// down has no source_url to compare it with (rows from before the column).
-// That refuses the reconcile (errUnobservedAmbiguous); otherwise the
-// listing was never held, and one persistently unreadable posting does not
-// block the board.
-func observeUnobserved(tx *gorm.DB, sourceID string, items []UnobservedListing, seenAt, staleBefore time.Time) (observed int64, err error) {
+// heldLineage is one opportunity_sources row of a source.
+type heldLineage struct{ CanonicalID, ExternalID string }
+
+// observeUnobserved runs inside the reconcile transaction, before the
+// impact is measured. Every held lineage of the source that an unobserved
+// listing identifies is marked observed by the run (last_seen_at moves to
+// at least seenAt), so the measurement and the reconcile keep it; the
+// caller rolls the transaction back unless the reconcile applies, so a
+// dry-run or parked reconcile writes nothing.
+//
+// A listing identifies a lineage by a per-listing value only: its external
+// id, apply URL or page URL matching exactly one active lineage of the
+// source (external_id, apply_url or source_url). A value several lineages
+// share (an API page URL, a fallback apply link) says nothing about which
+// listing it is and is ignored, so one refused record cannot shield a
+// whole page or tenant.
+//
+// A listing that identifies none is only a risk when it could be a held
+// listing under another identity, which refuses the reconcile
+// (errUnobservedAmbiguous):
+//   - it has no usable identity at all;
+//   - its only identity is its page URL (no external id or apply URL of
+//     its own; a connector's fallback external id is the page URL) and
+//     some lineage the reconcile would take down has no source_url to
+//     compare it with (rows from before the column).
+//
+// Otherwise it was never held, and one persistently unreadable posting does
+// not block the board. A page the source's explicit detail pattern rules
+// out (NotDetail) cannot be a listing and is skipped.
+func observeUnobserved(tx *gorm.DB, sourceID string, items []UnobservedListing, seenAt, staleBefore time.Time) error {
 	var legacy *bool
 	for _, it := range items {
+		if it.NotDetail {
+			continue
+		}
 		keys := it.keys()
 		if len(keys) == 0 {
-			return observed, fmt.Errorf("%w: a listing with no identity", errUnobservedAmbiguous)
+			return fmt.Errorf("%w: a listing with no identity", errUnobservedAmbiguous)
 		}
-		res := tx.Exec(`UPDATE opportunity_sources SET last_seen_at = GREATEST(last_seen_at, ?)
-			WHERE source_id = ? AND active
-			  AND (external_id = ANY(?) OR apply_url = ANY(?) OR source_url = ANY(?))`,
-			seenAt, sourceID, pq.Array(keys), pq.Array(keys), pq.Array(keys))
-		if res.Error != nil {
-			return observed, fmt.Errorf("observe held lineage: %w", res.Error)
+		matched, shared, conflict, err := identify(tx, sourceID, keys)
+		if err != nil {
+			return err
 		}
-		observed += res.RowsAffected
-		if res.RowsAffected > 0 || strings.TrimSpace(it.ExternalID) != "" {
+		if conflict {
+			return fmt.Errorf("%w: a listing whose identities name different held listings", errUnobservedAmbiguous)
+		}
+		if matched != nil {
+			if err := tx.Exec(`UPDATE opportunity_sources SET last_seen_at = GREATEST(last_seen_at, ?)
+				WHERE source_id = ? AND canonical_id = ? AND external_id = ?`,
+				seenAt, sourceID, matched.CanonicalID, matched.ExternalID).Error; err != nil {
+				return fmt.Errorf("observe held lineage: %w", err)
+			}
 			continue
+		}
+		if shared == len(keys) {
+			return fmt.Errorf("%w: a listing whose identity several held listings share", errUnobservedAmbiguous)
+		}
+		if !it.pageOnly() {
+			continue // its own identity matches nothing held: never held
 		}
 		if legacy == nil {
 			var n int64
 			if err := tx.Raw(`SELECT count(*) FROM opportunity_sources
 				WHERE source_id = ? AND active AND last_seen_at < ? AND source_url IS NULL`,
 				sourceID, staleBefore).Scan(&n).Error; err != nil {
-				return observed, fmt.Errorf("count lineage without source_url: %w", err)
+				return fmt.Errorf("count lineage without source_url: %w", err)
 			}
 			v := n > 0
 			legacy = &v
 		}
 		if *legacy {
-			return observed, fmt.Errorf("%w: page %s matches no held listing, and some listings it could be have no page URL recorded yet",
+			return fmt.Errorf("%w: page %s matches no held listing, and some listings it could be have no page URL recorded yet",
 				errUnobservedAmbiguous, it.SourceURL)
 		}
 	}
-	return observed, nil
+	return nil
+}
+
+// identify finds the one active lineage of the source a listing's keys
+// name. shared counts the keys several lineages carry (not per-listing);
+// conflict: two keys name different lineages.
+func identify(tx *gorm.DB, sourceID string, keys []string) (matched *heldLineage, shared int, conflict bool, err error) {
+	for _, k := range keys {
+		var rows []heldLineage
+		if err := tx.Raw(`SELECT canonical_id, external_id FROM opportunity_sources
+			WHERE source_id = ? AND active AND (external_id = ? OR apply_url = ? OR source_url = ?)
+			LIMIT 2`, sourceID, k, k, k).Scan(&rows).Error; err != nil {
+			return nil, 0, false, fmt.Errorf("match held lineage: %w", err)
+		}
+		switch {
+		case len(rows) > 1:
+			shared++
+		case len(rows) == 1:
+			if matched != nil && *matched != rows[0] {
+				return nil, shared, true, nil
+			}
+			matched = &rows[0]
+		}
+	}
+	return matched, shared, false, nil
 }

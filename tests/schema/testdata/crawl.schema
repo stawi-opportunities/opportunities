@@ -178,6 +178,7 @@ col unobserved_listings.created_at timestamp with time zone not null default now
 col unobserved_listings.deleted_at timestamp with time zone
 col unobserved_listings.external_id text not null default ''::text
 col unobserved_listings.id character varying(20) not null
+col unobserved_listings.not_detail boolean not null default false
 col unobserved_listings.reason character varying(16) not null
 col unobserved_listings.run_id character varying(20) not null
 col unobserved_listings.source_id character varying(20) not null

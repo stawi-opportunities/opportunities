@@ -105,24 +105,39 @@ ends an HTML `next_link` or API `cursor` crawl as `ambiguous_end`, as
 **Listings seen but not stored.** A listing the accept gate refuses, or a
 recipe detail page that answers 2xx but yields no usable listing (no title,
 unparseable, or the recipe cannot build from it), does not truncate the
-pass. The crawler records it (`unobserved_listings`: external id, apply URL,
-page URL) as each page is read, before the page's progress is saved, so a
-slice that crashes or loses its lease loses none. When the run's pass
-reconciles, the worker first matches each one to the source's held lineage
-by external id, apply URL or page URL (`opportunity_sources.source_url`,
-recorded on every sighting): a match counts as observed (its `last_seen_at`
-moves to the run's start) and is kept. One that matches nothing was never
-held and does not block the board, unless it could be a held listing under
-another identity: no identity at all, or only a page URL while some listing
-the reconcile would take down has no page URL recorded yet (rows from
-before the column). Then the reconcile is aborted and nothing is hidden. A
-run with more than 2,000 such listings is not reconciled. These listings
-never stop the incremental cutoff from moving. A recipe detail page whose
-URL is not a job-detail URL (a category or pagination page the link
-pattern picked up: `list.detail_pattern` when set, else the link pattern
-followed by more path and no query string) is skipped and not recorded.
-Without a recorder (tests, tools) a pass with such listings is recorded as
+pass. The crawler records every one (`unobserved_listings`: external id,
+apply URL, page URL) as each page is read, before the page's progress is
+saved, so a slice that crashes or loses its lease loses none. A listing's
+page URL is its own detail page; api-mode records carry none (the API page
+is shared by every record).
+
+When the run's pass reconciles, the worker matches each one to the source's
+held lineage by a per-listing value only: its external id, apply URL or
+page URL equal to exactly one active lineage's `external_id`, `apply_url` or
+`source_url` (recorded on every sighting). A value several lineages share
+identifies nothing, so one refused record cannot shield a page or tenant. A
+match counts as observed (its `last_seen_at` moves to the run's start, and
+only when the reconcile applies: a dry-run or parked reconcile writes
+nothing) and is kept. One that matches nothing was never held and does not
+block the board, unless it could be a held listing under another identity:
+no usable identity, identities naming different listings, or only its page
+URL as identity (a connector's fallback external id is the page URL) while
+some listing the reconcile would take down has no page URL recorded yet
+(rows from before the column). Then the reconcile is aborted and nothing is
+hidden. A page that the recipe's explicit `list.detail_pattern` rules out
+(a category or pagination page the link pattern picked up) cannot be a
+listing and is ignored; without a pattern no URL shape is guessed.
+
+A run with more than 2,000 such listings, or one that started more than 25
+days before its reconcile runs (they are kept 30 days), is not reconciled.
+These listings never stop the incremental cutoff from moving. Without a
+recorder (tests, tools) a pass with such listings is recorded as
 `items_rejected` and not reconciled.
+
+The `(source_id, source_url)` index on `opportunity_sources` is built by the
+product setup Job with `CREATE INDEX CONCURRENTLY` after AutoMigrate (an
+invalid one from a failed build is dropped and rebuilt), and the column is
+added beforehand under a 5s lock timeout.
 
 **Sitemaps.** robots.txt that cannot be read closes the host; otherwise a
 host is closed only when every root sitemap is disallowed or forbidden. A

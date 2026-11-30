@@ -627,7 +627,7 @@ pages:
 		// the accept gate, or pages that answered with nothing usable.
 		var unobserved []jobqueue.UnobservedListing
 		for _, u := range connectors.UnusablePages(iter) {
-			unobserved = append(unobserved, jobqueue.UnobservedListing{SourceURL: u, Reason: jobqueue.UnobservedUnusable})
+			unobserved = append(unobserved, jobqueue.UnobservedListing{SourceURL: u.URL, NotDetail: u.NotDetail, Reason: jobqueue.UnobservedUnusable})
 		}
 		for i := range pageItems {
 			extJob := pageItems[i]

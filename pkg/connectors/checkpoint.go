@@ -105,12 +105,21 @@ func Filtered(it CrawlIterator) bool {
 // longer matches). The crawl records them so the reconcile of the pass can
 // keep a held listing they match instead of the pass being truncated.
 type UnusableReporter interface {
-	UnusablePages() []string
+	UnusablePages() []UnusablePage
+}
+
+// UnusablePage is a detail page that answered but gave nothing usable.
+// NotDetail: the source declares which URLs are job-detail pages
+// (recipe list.detail_pattern) and this one is not (a category or
+// pagination page the link pattern picked up), so it cannot be a listing.
+type UnusablePage struct {
+	URL       string
+	NotDetail bool
 }
 
 // UnusablePages returns the page's unusable detail pages (none when the
 // iterator does not report them).
-func UnusablePages(it CrawlIterator) []string {
+func UnusablePages(it CrawlIterator) []UnusablePage {
 	if r, ok := it.(UnusableReporter); ok {
 		return r.UnusablePages()
 	}

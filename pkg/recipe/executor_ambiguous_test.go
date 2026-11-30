@@ -6,11 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
@@ -20,10 +23,10 @@ const challengePage = `<html><head><title></title></head><body>Just a moment...<
 
 // drainUnusable runs the crawl to its end and collects the items and the
 // unusable detail pages each page reported.
-func drainUnusable(t *testing.T, e *Executor, src domain.Source) ([]domain.ExternalOpportunity, []string) {
+func drainUnusable(t *testing.T, e *Executor, src domain.Source) ([]domain.ExternalOpportunity, []connectors.UnusablePage) {
 	t.Helper()
 	var all []domain.ExternalOpportunity
-	var unusable []string
+	var unusable []connectors.UnusablePage
 	st := PageState{}
 	for range 50 {
 		items, _, _, next, done, err := e.Page(context.Background(), src, st)
@@ -67,7 +70,7 @@ func TestUnusable_SitemapChallengeDetailIsReported(t *testing.T) {
 	e := NewExecutor(sitemapRecipe(0), httptestFetcher{client: srv.Client()})
 	all, unusable := drainUnusable(t, e, domain.Source{BaseURL: base, Kinds: []string{"job"}})
 	assert.Len(t, all, 4, "the challenge page yields nothing")
-	assert.Equal(t, []string{base + "/job/3"}, unusable)
+	assert.Equal(t, []connectors.UnusablePage{{URL: base + "/job/3"}}, unusable)
 	assert.Empty(t, e.Truncation(), "one unreadable page does not truncate the pass")
 }
 
@@ -86,42 +89,48 @@ func TestUnusable_HTMLChallengeDetailIsReported(t *testing.T) {
 	e := NewExecutor(htmlRecipe(Pagination{Mode: "next_link", Next: nextLink}), httptestFetcher{client: srv.Client()})
 	all, unusable := drainUnusable(t, e, src)
 	assert.Len(t, all, 1)
-	assert.Equal(t, []string{srv.URL + "/d/wall"}, unusable)
+	assert.Equal(t, []connectors.UnusablePage{{URL: srv.URL + "/d/wall"}}, unusable)
 	assert.Empty(t, e.Truncation())
 }
 
-// A link_pattern recipe also picks up category and pagination pages under
-// the pattern. Those give no listing on every pass; they are skipped, not
-// reported. A detail-shaped URL is reported; detail_pattern, when set,
-// decides instead of the default shape.
-func TestUnusable_NonDetailPagesAreSkipped(t *testing.T) {
+// Every unusable 2xx page is reported, whatever its URL shape: detail URLs
+// may carry a query (/jobs?id=123) or tracking parameters, so no shape is
+// guessed. Only an explicit list.detail_pattern marks the pages it rules
+// out (category and pagination pages the link pattern picked up) as
+// NotDetail.
+func TestUnusable_EveryPageIsReported(t *testing.T) {
 	cases := []struct {
 		name          string
 		detailPattern string
-		reported      []string
+		want          map[string]bool // path -> NotDetail
 	}{
-		{name: "default shape", reported: []string{"/jobs/wall-role"}},
-		{name: "detail_pattern", detailPattern: `/jobs/[a-z]+-\d+$`, reported: nil},
+		{name: "no detail_pattern: every page, none ruled out", want: map[string]bool{
+			"/jobs?id=123": false, "/jobs/wall-role?utm_source=feed&utm_medium=x": false, "/jobs/": false, "/jobs/?page=2": false}},
+		{name: "detail_pattern rules out the listing pages", detailPattern: `/jobs(\?id=\d+|/[a-z-]+(\?utm_[^/]*)?)$`, want: map[string]bool{
+			"/jobs?id=123": false, "/jobs/wall-role?utm_source=feed&utm_medium=x": false, "/jobs/": true, "/jobs/?page=2": true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
 			mux.HandleFunc("/board", func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = fmt.Fprint(w, `<html><body>
-					<a href="/jobs/dev-1">a</a> <a href="/jobs/wall-role">b</a>
+					<a href="/jobs/dev-1">a</a> <a href="/jobs?id=123">b</a>
+					<a href="/jobs/wall-role?utm_source=feed&amp;utm_medium=x">c</a>
 					<a href="/jobs/">all jobs</a> <a href="/jobs/?page=2">page 2</a></body></html>`)
 			})
-			mux.HandleFunc("/jobs/", func(w http.ResponseWriter, req *http.Request) {
+			serveJobs := func(w http.ResponseWriter, req *http.Request) {
 				if req.URL.Path == "/jobs/dev-1" {
 					_, _ = fmt.Fprint(w, ldDetail)
 					return
 				}
-				_, _ = fmt.Fprint(w, challengePage) // the wall, the index, page 2
-			})
+				_, _ = fmt.Fprint(w, challengePage)
+			}
+			mux.HandleFunc("/jobs", serveJobs)
+			mux.HandleFunc("/jobs/", serveJobs)
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
 			r := htmlRecipe(Pagination{Mode: "next_link", Next: nextLink})
-			r.List = ListRule{Mode: "selector", LinkPattern: "/jobs/", DetailPattern: tc.detailPattern,
+			r.List = ListRule{Mode: "selector", LinkPattern: "/jobs", DetailPattern: tc.detailPattern,
 				Pagination: Pagination{Mode: "next_link", Next: nextLink}}
 			require.NoError(t, r.Validate())
 			src := jobSource()
@@ -129,11 +138,11 @@ func TestUnusable_NonDetailPagesAreSkipped(t *testing.T) {
 			e := NewExecutor(r, httptestFetcher{client: srv.Client()})
 			all, unusable := drainUnusable(t, e, src)
 			assert.Len(t, all, 1)
-			var want []string
-			for _, p := range tc.reported {
-				want = append(want, srv.URL+p)
+			got := map[string]bool{}
+			for _, u := range unusable {
+				got[strings.TrimPrefix(u.URL, srv.URL)] = u.NotDetail
 			}
-			assert.Equal(t, want, unusable)
+			assert.Equal(t, tc.want, got)
 			assert.Empty(t, e.Truncation())
 		})
 	}
@@ -211,4 +220,26 @@ func TestCompleteness_APICursorEnds(t *testing.T) {
 			assert.Equal(t, tc.want, e.Truncation())
 		})
 	}
+}
+
+// In api mode every record of a response shares the API page URL, which
+// identifies no listing: it is not given as the listing's SourceURL (a
+// reconcile would otherwise let one refused record shield the whole page).
+// A detail page's URL is its listing's own.
+func TestSourceURLIsTheListingsOwnPage(t *testing.T) {
+	var calls atomic.Int32
+	srv := pagedAPI(t, 2, &calls)
+	all, _, err := runAPI(t, srv, Pagination{Mode: "page_param", Param: "page"})
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	for _, o := range all {
+		assert.Empty(t, o.SourceURL, "api record")
+	}
+
+	html, base := sitemapServer(t, 2, nil)
+	e := NewExecutor(sitemapRecipe(0), httptestFetcher{client: html.Client()})
+	items, err := drain(t, e, domain.Source{BaseURL: base, Kinds: []string{"job"}})
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	assert.Equal(t, base+"/job/1", items[0].SourceURL)
 }
