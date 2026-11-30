@@ -105,3 +105,24 @@ func (d *dualDB) countCrawl(t *testing.T, q string) int64 {
 	require.NoError(t, d.crawl.Raw(q).Scan(&n).Error)
 	return n
 }
+
+// A source a seed retirement paused is not coming back: its listings stay
+// up until they age out by MaxAge. A source an operator paused keeps its
+// listings (its staleness is the source's state, not the listings').
+func TestExpireStale_RetiredSourcesAgeOut(t *testing.T) {
+	d := newDualDB(t)
+	now := time.Now().UTC()
+	for _, tc := range []struct{ id, stoppedBy string }{{"retired", "seed-retire:remote-feeds-2026-12"}, {"operator", "op@example.org"}} {
+		d.addSource(t, tc.id, domain.SourceActive)
+		d.observe(t, tc.id, "old-"+tc.id, "c-old-"+tc.id, now.Add(-40*day))
+		d.observe(t, tc.id, "new-"+tc.id, "c-new-"+tc.id, now.Add(-2*day))
+		require.NoError(t, d.crawl.Exec(`UPDATE sources SET status = 'paused', last_stopped_by = ? WHERE id = ?`, tc.stoppedBy, tc.id).Error)
+	}
+	d.expire(t, jobqueue.ExpiryPolicy{MaxAge: 30 * day})
+	h, _ := d.hidden(t, "c-old-retired")
+	require.True(t, h, "a retired source's listing ages out")
+	h, _ = d.hidden(t, "c-new-retired")
+	require.False(t, h, "until then it stays up")
+	h, _ = d.hidden(t, "c-old-operator")
+	require.False(t, h, "an operator's pause keeps the listings")
+}

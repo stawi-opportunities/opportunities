@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/pitabwire/util"
@@ -48,7 +49,8 @@ type ExpiryPolicy struct {
 	// paused, blocked or degraded source's listings are not aged out
 	// (their staleness is the source's fault, not the listings'), and it
 	// would otherwise bleed a slice per sweep without tripping the
-	// breaker. Zero disables the rule.
+	// breaker; a source a seed retirement paused is the exception (it is
+	// not coming back, so its listings age out). Zero disables the rule.
 	MaxAge time.Duration
 	// ClosedGrace: a source robots.txt or its terms have closed to the
 	// crawler (sources.waiting_state robots_disallowed or terms_forbidden)
@@ -236,9 +238,10 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 		ConsecutiveFailures int
 		WaitingSince        *time.Time
 		WaitingState        string
+		LastStoppedBy       string
 	}
 	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT frontier_enabled, status, needs_tuning, consecutive_failures,
-		waiting_since, waiting_state FROM sources WHERE id = ?`, sourceID).Scan(&src).Error; err != nil {
+		waiting_since, waiting_state, COALESCE(last_stopped_by, '') AS last_stopped_by FROM sources WHERE id = ?`, sourceID).Scan(&src).Error; err != nil {
 		return time.Time{}, false, fmt.Errorf("read source %s: %w", sourceID, err)
 	}
 	// A source closed to the crawler (robots.txt, terms) past the grace
@@ -265,8 +268,12 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 	// Nor does a source the crawler is waiting on (any waiting_state: a
 	// closed source still in its grace period, or authorization_pending):
 	// its crawls observe nothing, so every listing would age out.
+	// A source a seed retirement paused (given up, or replaced by another
+	// seed) is not coming back: its listings stay up until they age out by
+	// MaxAge, rather than for ever.
 	if p.MaxAge > 0 && len(src) == 1 && src[0].WaitingState == "" &&
-		sourceHealthy(src[0].Status, src[0].NeedsTuning, src[0].ConsecutiveFailures) {
+		(sourceHealthy(src[0].Status, src[0].NeedsTuning, src[0].ConsecutiveFailures) ||
+			retiredBySeed(src[0].Status, src[0].LastStoppedBy)) {
 		incremental, err := s.recentRunFiltered(ctx, sourceID, now.Add(-p.MaxAge))
 		if err != nil {
 			return time.Time{}, false, err
@@ -471,6 +478,12 @@ var (
 	// release takes down; nothing was hidden and the park stays open.
 	ErrReleaseTooLarge = errors.New("jobqueue: closed source is over the release ceiling; nothing was released")
 )
+
+// retiredBySeed: a source paused by a seed retirement
+// (pkg/seeds.Retirement.Marker), which stays paused.
+func retiredBySeed(status, lastStoppedBy string) bool {
+	return status == string(domain.SourcePaused) && strings.HasPrefix(lastStoppedBy, "seed-retire:")
+}
 
 // sourceHealthy: a source whose crawls can be trusted to refresh its listings.
 func sourceHealthy(status string, needsTuning bool, consecutiveFailures int) bool {
