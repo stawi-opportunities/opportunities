@@ -50,14 +50,17 @@ var (
 	// siteTokenRe is a well-formed site number. A token with anything else
 	// in it (trailing junk, an embedded quote) is refused rather than read.
 	siteTokenRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
-	// recruitingRe is a Candidate Experience REST resource (its name).
-	recruitingRe = regexp.MustCompile(`(?i)^/hcmRestApi/resources/[^/]+/(recruitingCE[A-Za-z]*)`)
+	// recruitingRe is a Candidate Experience REST resource: its name, then
+	// any child path below it.
+	recruitingRe = regexp.MustCompile(`(?i)^/hcmRestApi/resources/[^/]+/(recruitingCE[^/]*)(/.*)?$`)
 	escapeRe     = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 )
 
-// siteFreeResources are Candidate Experience resources that carry no job
-// content and name no site (the pod's list of sites).
-var siteFreeResources = map[string]bool{"recruitingcesites": true}
+// siteFreeCollection is the one Candidate Experience resource that carries
+// no job content and names no site: the pod's list of sites, as the
+// collection itself. Its children, and every other resource, must name a
+// site.
+const siteFreeCollection = "recruitingcesites"
 
 // decodeLoose percent-decodes every valid escape, twice (a double-encoded
 // URL), and leaves invalid ones as they are, so one malformed escape cannot
@@ -81,6 +84,9 @@ type siteRef struct {
 	malformed bool
 	// needsSite: a job-content REST resource, which must name its site.
 	needsSite bool
+	// unsitedFinder: a finder parameter that names no site. On a resource
+	// that needs one, every finder must name an allowed site.
+	unsitedFinder bool
 }
 
 // readSiteRef reads the sites a URL names. The path is decoded and cleaned
@@ -92,7 +98,7 @@ func readSiteRef(u *url.URL) siteRef {
 	p := decodeLoose(u.EscapedPath())
 	p = path.Clean("/" + p) // Clean also collapses repeated slashes
 	if m := recruitingRe.FindStringSubmatch(p); m != nil {
-		ref.needsSite = !siteFreeResources[strings.ToLower(m[1])]
+		ref.needsSite = !strings.EqualFold(m[1], siteFreeCollection) || m[2] != ""
 		for _, part := range strings.Split(u.RawQuery, "&") {
 			k, v, _ := strings.Cut(part, "=")
 			if !strings.EqualFold(strings.TrimSpace(decodeLoose(k)), "finder") {
@@ -114,15 +120,18 @@ func readSiteRef(u *url.URL) siteRef {
 
 // addFinder reads siteNumber from a finder ("findReqs;siteNumber=CX_1,limit=5").
 func (r *siteRef) addFinder(finder string) {
-	_, params, ok := strings.Cut(finder, ";")
-	if !ok {
-		return
-	}
-	for _, kv := range strings.Split(params, ",") {
-		k, v, _ := strings.Cut(kv, "=")
-		if strings.EqualFold(strings.TrimSpace(k), "siteNumber") {
-			r.add(strings.Trim(strings.TrimSpace(v), `"'`))
+	named := false
+	if _, params, ok := strings.Cut(finder, ";"); ok {
+		for _, kv := range strings.Split(params, ",") {
+			k, v, _ := strings.Cut(kv, "=")
+			if strings.EqualFold(strings.TrimSpace(k), "siteNumber") {
+				named = true
+				r.add(strings.Trim(strings.TrimSpace(v), `"'`))
+			}
 		}
+	}
+	if !named {
+		r.unsitedFinder = true
 	}
 }
 
@@ -139,7 +148,8 @@ func (r *siteRef) add(tok string) {
 // scheme) matches only a whole-host entry, since it names no site. On a host
 // denied by site, a URL is matched too when it names a malformed site (a
 // variant of a denied one could hide behind it), or is a job-content REST
-// call that names no site (it could read any site on the host).
+// call that names no site or has a finder naming none (it could read any
+// site on the host).
 func (s OracleSite) Matches(rawURL string) bool {
 	host := rawURL
 	var u *url.URL
@@ -160,7 +170,7 @@ func (s OracleSite) Matches(rawURL string) bool {
 		return false
 	}
 	ref := readSiteRef(u)
-	if ref.malformed || (ref.needsSite && len(ref.sites) == 0) {
+	if ref.malformed || (ref.needsSite && (len(ref.sites) == 0 || ref.unsitedFinder)) {
 		return true
 	}
 	for _, site := range ref.sites {

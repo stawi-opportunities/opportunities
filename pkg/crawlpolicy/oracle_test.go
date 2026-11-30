@@ -49,6 +49,18 @@ func TestOracleSitesForbidden(t *testing.T) {
 		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobPostings?onlyData=true", true},
 		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobPostings?finder=findPostings;siteNumber=CX_5001", false},
 		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobPostings?finder=findPostings;siteNumber=CX_2003", true},
+		// Q1: on a resource that needs a site, every finder must name an
+		// allowed one.
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?finder=findReqs;siteNumber=CX_5001&finder=findReqs;limit=5", true},
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?finder=findReqs;limit=5&finder=findReqs;siteNumber=CX_5001", true},
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?finder=findReqs&finder=findReqs;siteNumber=CX_5001", true},
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?finder=findReqs;siteNumber=CX_5001&finder=findReqs;siteNumber=CX_1", true},
+		// Q2: only the recruitingCESites collection itself is exempt.
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCESites/100116301985176", true},
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCESites/100116301985176/child/requisitions", true},
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCESites/x/../../recruitingCEJobRequisitions?onlyData=true", true},
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCESitesExtra?onlyData=true", true},
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCESites;x=y", true},
 		// Shared pod: the other employers' sites, and URLs naming no site.
 		{"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5001", false},
 		{"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_10001", false},
@@ -57,6 +69,9 @@ func TestOracleSitesForbidden(t *testing.T) {
 		{"https://estm.fa.em2.oraclecloud.com/robots.txt", false},
 		{"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5001/job/7?x=%zz", false},
 		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCESites?onlyData=true", false},
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCESites/?onlyData=true&limit=100", false},
+		{"https://estm.fa.em2.oraclecloud.com//hcmRestApi/resources/latest//recruitingcesites", false},
+		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?finder=findReqs;siteNumber=CX_5001&finder=findReqs;siteNumber=CX_3001", false},
 		{"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5001/../CX_3001/job/1", false},
 		{"https://estm.fa.em2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?finder=findReqs;siteNumber=%22CX_3001%22,limit=5", false},
 		{"estm.fa.em2.oraclecloud.com", false},

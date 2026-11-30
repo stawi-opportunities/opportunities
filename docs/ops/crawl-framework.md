@@ -41,8 +41,10 @@ The crawler takes no shortcuts round a site's signals:
   by site, the path is decoded and cleaned (`//`, `.` and `..`) before the
   site is read; a Candidate Experience REST resource takes its site only
   from its `finder` parameter, and a job-content resource
-  (`recruitingCEJobRequisitions`, `recruitingCEJobPostings`, …) that names
-  no site is refused; a site token with anything but letters, digits and
+  (`recruitingCEJobRequisitions`, `recruitingCEJobPostings`, …, every
+  `recruitingCE*` resource except the `recruitingCESites` collection itself,
+  with no child path) is refused unless every `finder` it carries names an
+  allowed site; a site token with anything but letters, digits and
   `_` (after trimming spaces and quotes) is refused rather than read.
 - **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
   per recipe with `delay_ms` (ReliefWeb 2s).
