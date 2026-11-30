@@ -31,6 +31,22 @@ The crawler takes no shortcuts round a site's signals:
   host's robots.txt first (`pkg/robots`: RFC 9309 groups, `*` and `$`,
   path plus query), cached per host for 24h (`CRAWL_RESPECT_ROBOTS`,
   default on). robots.txt itself is fetched paced on the host limiter.
+- **Which sources are crawled** (owner's rule, 2026-11-30, superseding
+  the earlier "seed only when the terms are read and permit it"). A source
+  is crawled unless its terms **clearly forbid** crawling, scraping,
+  automated collection, or reusing or redistributing its content. A missing
+  terms page, one that cannot be read (403, reset, timeout, challenge) and
+  terms with no clause on crawling or reuse all mean crawl, provided
+  robots.txt allows `opportunities-bot` for the URLs used. Technical
+  signals are never bypassed: a Cloudflare, Incapsula or other challenge, a
+  robots.txt disallow, a robots.txt that does not answer (treated as
+  disallowed), a rate limit (429) and Crawl-delay are all obeyed. A general
+  copyright or database-rights notice that does not forbid extraction or
+  reuse is not a prohibition. Sources whose terms clearly forbid stay
+  excluded (Jobberman, BrighterMonday, LinkedIn, Indeed, Fuzu, ZoomTanzania,
+  Great Uganda Jobs, Job in Rwanda, Ethiojobs, GeezJobs, One Acre Fund and
+  the employers listed under the boards below). Each seed's commit records
+  the robots.txt and terms check it was added on.
 - **Terms.** Boards whose terms forbid automated collection are refused at
   the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
   BrighterMonday, LinkedIn and Indeed, every domain; and the Oracle
@@ -48,7 +64,13 @@ The crawler takes no shortcuts round a site's signals:
   `_` (after trimming spaces and quotes) is refused rather than read.
 - **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
   per recipe with `delay_ms` (ReliefWeb 2s), and to the host's robots.txt
-  `Crawl-delay` (capped at 60s) from the request after the robots.txt read.
+  `Crawl-delay` (applied up to 120s, `robots.MaxCrawlDelay`) from the
+  request after the robots.txt read. A seed whose host asks for a
+  Crawl-delay sets `delay_ms` to it, so even the first request is paced
+  (Jobweb Kenya 60s, Opportunities for Young Kenyans 120s); a host asking
+  for more than 120s is seeded only with a `delay_ms` covering it. The run
+  lease keeps 60s plus that 120s of slack over a slice, so a page waiting
+  out a Crawl-delay never loses its lease.
 - **Rate limits.** A host answering 429 (robots.txt or a page, after the
   client's retries with back-off and Retry-After; Workday answers bursts
   this way) is asking the crawler to slow down: the run is released with a
@@ -329,7 +351,7 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 - **Taleo** is not supported. The engine would be built only for two or
   more permitted tenants; on 2026-11-30 there were none (Britam and Aga
   Khan University forbid reuse, WHO and FAO allow only non-commercial use,
-  Equity Bank's terms could not be read).
+  and Equity Bank's board answers the bot with an Incapsula challenge).
 - PDF adverts (county boards, DPSA circulars) are not crawled yet: see
   [pdf-adverts-design.md](./pdf-adverts-design.md).
 
@@ -409,7 +431,8 @@ lists only that location, server side). The host must be on
   every detail, ends the run in the `robots_disallowed` wait.
 - **Frontier.** Leave `frontier_enabled` off: the frontier would fetch the
   career-site page, a script-only page with no structured data.
-- **Terms.** Seed only employers whose terms permit it. IOM, Save the
+- **Terms.** Seed every employer whose terms do not clearly forbid it
+  (the rule under Politeness and honesty). IOM, Save the
   Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank forbid commercial
   reuse or robots (read 2026-11-30): they are on the `crawlpolicy` deny list
   (`ForbiddenOracleSites`), so the shared client refuses them at fetch time

@@ -15,9 +15,15 @@ var ErrTermsForbidden = errors.New("site terms forbid automated collection")
 // termsForbiddenBrands are boards whose terms forbid robots and scraping
 // without written consent (Jobberman terms clause 22, BrighterMonday
 // terms, the LinkedIn User Agreement, Indeed's terms of service), or
-// copying and republishing of their content (One Acre Fund's terms of use):
-// every domain of the brand, in every country.
-var termsForbiddenBrands = []string{"jobberman", "brightermonday", "linkedin", "indeed", "oneacrefund"}
+// copying and republishing of their content (One Acre Fund's terms of use),
+// and the East African boards whose terms clearly forbid crawling or reusing
+// their listings (Fuzu, ZoomTanzania, Great Uganda Jobs, Job in Rwanda,
+// Ethiojobs, GeezJobs; owner's list, 2026-11-30): every domain of the
+// brand, in every country.
+var termsForbiddenBrands = []string{
+	"jobberman", "brightermonday", "linkedin", "indeed", "oneacrefund",
+	"fuzu", "zoomtanzania", "greatugandajobs", "jobinrwanda", "ethiojobs", "geezjobs",
+}
 
 // TermsForbidden reports whether rawURL (or a bare host) belongs to a board
 // whose terms forbid crawling: a host whose registrable name is one of the

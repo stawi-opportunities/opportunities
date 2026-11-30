@@ -33,6 +33,13 @@ func TestTermsForbidden(t *testing.T) {
 		{"https://www.oneacrefund.org", true},
 		{"https://notoneacrefund.org", false},
 		{"https://oneacrefund.org.evil.test", false},
+		{"https://www.fuzu.com/kenya/jobs", true},
+		{"https://www.zoomtanzania.net/jobs", true},
+		{"https://www.greatugandajobs.com", true},
+		{"https://www.jobinrwanda.com/jobs/all", true},
+		{"https://ethiojobs.net", true},
+		{"https://www.geezjobs.com", true},
+		{"https://fuzu.example.org", false},
 	}
 	for _, tc := range cases {
 		if got := TermsForbidden(tc.in); got != tc.want {

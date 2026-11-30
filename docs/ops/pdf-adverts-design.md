@@ -76,9 +76,11 @@ recipe-like block:
 - Same honest client: `opportunities-bot` UA, robots.txt, Crawl-delay,
   host pacing. PDFs are large, so a source's pass reads at most
   `max_documents` per run and paces at least 5 s per document.
-- Terms are read per publisher before a seed is added. Government sites
-  usually have no reuse restriction, but each one is checked; a site whose
-  terms cannot be read is not seeded.
+- Terms are read per publisher before a seed is added, under the crawl
+  rule in [crawl-framework.md](./crawl-framework.md#politeness-and-honesty):
+  a publisher is seeded unless its terms clearly forbid crawling or reuse
+  (missing or unreadable terms do not block it), and only where robots.txt
+  allows the bot.
 
 ## Risks
 

@@ -4,6 +4,8 @@ import (
 	"time"
 
 	fconfig "github.com/pitabwire/frame/v3/config"
+
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // CrawlerConfig embeds Frame's ConfigurationDefault to get database, logging,
@@ -306,8 +308,10 @@ type CrawlerConfig struct {
 }
 
 // leaseSliceMarginSec is the slack the run lease keeps over a slice: a slice
-// can overrun its budget by the fetch in flight when the deadline passes.
-const leaseSliceMarginSec = 60
+// can overrun its budget by the fetch in flight when the deadline passes,
+// and that fetch may first wait out the host's Crawl-delay (up to
+// robots.MaxCrawlDelay).
+const leaseSliceMarginSec = 60 + int(robots.MaxCrawlDelay/time.Second)
 
 // EffectiveRunLeaseTTLSec is CrawlRunLeaseTTLSec, raised to at least
 // CrawlSliceMaxSeconds plus a margin: a shorter lease lets the watchdog take
