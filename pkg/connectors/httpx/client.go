@@ -135,6 +135,24 @@ func (c *Client) checkRobots(ctx context.Context, url string) error {
 	return nil
 }
 
+// CheckPolicy applies the crawl policy to url without requesting it: the
+// terms deny list (crawlpolicy.ErrTermsForbidden), then, with
+// RespectRobots, the host's robots.txt (robots.ErrDisallowed,
+// robots.ErrUnreachable, robots.ErrRateLimited) and its Crawl-delay, which
+// slows the limiter ctx carries (WithHostLimit). Callers that issue their
+// own requests, such as a redirect walker checking every hop, use it
+// before each request.
+func (c *Client) CheckPolicy(ctx context.Context, url string) error {
+	if err := checkTerms(url); err != nil {
+		return err
+	}
+	return c.checkRobots(ctx, url)
+}
+
+// ParseRetryAfter reads a Retry-After header value (delay-seconds or an
+// HTTP-date) relative to now; missing, malformed or past values are 0.
+func ParseRetryAfter(v string, now time.Time) time.Duration { return parseRetryAfter(v, now) }
+
 // checkTerms refuses, for every client and every caller (crawler, frontier,
 // admin tests, dry runs), a URL on a board whose terms forbid automated
 // collection.

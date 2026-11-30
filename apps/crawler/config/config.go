@@ -97,6 +97,43 @@ type CrawlerConfig struct {
 	// A recipe's pagination.delay_ms can only slow a host further.
 	CrawlHostInterval time.Duration `env:"CRAWL_HOST_INTERVAL" envDefault:"1s"`
 
+	// Destination enrichment (pkg/destination): read each live job listing's
+	// final destination (the employer's page or ATS posting its board links
+	// to) and prefer its description, deadline, location, salary and apply
+	// URL. Runs inside the crawler on the product database
+	// (PRODUCT_DATABASE_URL), with the crawler's user agent, the shared
+	// per-host limiter and robots.txt. DESTINATION_ENRICH_INTERVAL=0 turns
+	// it off.
+	DestinationEnrichInterval time.Duration `env:"DESTINATION_ENRICH_INTERVAL" envDefault:"1m"`
+	// DestinationEnrichBatch listings are claimed per tick, enriched
+	// DestinationEnrichConcurrency at a time.
+	DestinationEnrichBatch       int `env:"DESTINATION_ENRICH_BATCH" envDefault:"20"`
+	DestinationEnrichConcurrency int `env:"DESTINATION_ENRICH_CONCURRENCY" envDefault:"4"`
+	// DestinationBackfillPerTick bounds how many never-enriched listings
+	// (new ones first, then the existing catalogue) join the queue per tick.
+	DestinationBackfillPerTick int `env:"DESTINATION_BACKFILL_PER_TICK" envDefault:"20"`
+	// DestinationRequeuePerTick bounds re-queues of listings whose boards
+	// changed them since they were read.
+	DestinationRequeuePerTick int `env:"DESTINATION_REQUEUE_PER_TICK" envDefault:"100"`
+	// DestinationRecheck re-reads a merged destination (expiry, edits).
+	DestinationRecheck time.Duration `env:"DESTINATION_RECHECK" envDefault:"72h"`
+	// DestinationHTTPTimeoutSec bounds each hop (one request).
+	DestinationHTTPTimeoutSec int `env:"DESTINATION_HTTP_TIMEOUT_SEC" envDefault:"15"`
+	// DestinationMaxHops caps redirects (HTTP and meta refresh) per fetch;
+	// DestinationMaxShorteners caps URL shorteners in one chain.
+	DestinationMaxHops       int `env:"DESTINATION_MAX_HOPS" envDefault:"5"`
+	DestinationMaxShorteners int `env:"DESTINATION_MAX_SHORTENERS" envDefault:"2"`
+	// DestinationHostInterval is the minimum spacing between two requests to
+	// one destination host (0: CRAWL_HOST_INTERVAL). robots.txt Crawl-delay
+	// can only lengthen it.
+	DestinationHostInterval time.Duration `env:"DESTINATION_HOST_INTERVAL" envDefault:"0s"`
+	// DestinationLLMMaxPerTick caps LLM extractions per tick for pages with
+	// no structured data and no readable main content (0 disables them).
+	DestinationLLMMaxPerTick int `env:"DESTINATION_LLM_MAX_PER_TICK" envDefault:"2"`
+	// DestinationRewriteApplyURL makes the clean destination URL the public
+	// apply URL, so users land on the employer's page.
+	DestinationRewriteApplyURL bool `env:"DESTINATION_REWRITE_APPLY_URL" envDefault:"true"`
+
 	// CrawlRunLeaseTTLSec is the per-source run lease. Renewed every page so a
 	// slow page never expires a live slice; a crashed owner's lease lapses
 	// within one TTL and the watchdog reclaims the run. Keep ≥

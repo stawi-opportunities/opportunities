@@ -335,6 +335,30 @@ col opportunity_dedupe_keys.created_at timestamp with time zone not null default
 col opportunity_dedupe_keys.dedupe_key character varying(64) not null
 col opportunity_dedupe_keys.hard_key text
 col opportunity_dedupe_keys.updated_at timestamp with time zone not null default now()
+col opportunity_destinations.apply_url text not null default ''::text
+col opportunity_destinations.attempts bigint not null default 0
+col opportunity_destinations.canonical_id character varying(20) not null
+col opportunity_destinations.closed_at timestamp with time zone
+col opportunity_destinations.closed_sightings bigint not null default 0
+col opportunity_destinations.created_at timestamp with time zone not null default now()
+col opportunity_destinations.description_hash character varying(64) not null default ''::character varying
+col opportunity_destinations.destination_chars bigint not null default 0
+col opportunity_destinations.destination_domain text not null default ''::text
+col opportunity_destinations.destination_fetched_at timestamp with time zone
+col opportunity_destinations.destination_url text not null default ''::text
+col opportunity_destinations.field_sources jsonb not null default '{}'::jsonb
+col opportunity_destinations.last_error text
+col opportunity_destinations.lease_expires_at timestamp with time zone
+col opportunity_destinations.lease_owner character varying(32)
+col opportunity_destinations.listing_chars bigint not null default 0
+col opportunity_destinations.listing_key character varying(32) not null default ''::character varying
+col opportunity_destinations.listing_url text not null default ''::text
+col opportunity_destinations.merged_at timestamp with time zone
+col opportunity_destinations.method character varying(32) not null default ''::character varying
+col opportunity_destinations.next_check_at timestamp with time zone not null default now()
+col opportunity_destinations.reason text not null default ''::text
+col opportunity_destinations.status character varying(24) not null default 'pending'::character varying
+col opportunity_destinations.updated_at timestamp with time zone not null default now()
 col opportunity_flags.created_at timestamp with time zone not null default now()
 col opportunity_flags.deleted_at timestamp with time zone
 col opportunity_flags.description text
@@ -405,6 +429,7 @@ con opportunities opportunities_apply_url_required CHECK ((btrim(apply_url) <> '
 con opportunities opportunities_pkey PRIMARY KEY (canonical_id)
 con opportunities opportunities_smoke_source_hidden CHECK ((((source_id)::text IS DISTINCT FROM 'zz-smoke-test'::text) OR hidden))
 con opportunity_dedupe_keys opportunity_dedupe_keys_pkey PRIMARY KEY (dedupe_key)
+con opportunity_destinations opportunity_destinations_pkey PRIMARY KEY (canonical_id)
 con opportunity_flags opportunity_flags_pkey PRIMARY KEY (id)
 con opportunity_identities opportunity_identities_pkey PRIMARY KEY (hard_key)
 con opportunity_sources fk_opportunities_sources FOREIGN KEY (canonical_id) REFERENCES opportunities(canonical_id) ON DELETE CASCADE
@@ -487,6 +512,8 @@ idx idx_opportunities_source_id CREATE INDEX idx_opportunities_source_id ON publ
 idx idx_opportunities_status CREATE INDEX idx_opportunities_status ON public.opportunities USING btree (status)
 idx idx_opportunity_dedupe_keys_canonical_id CREATE INDEX idx_opportunity_dedupe_keys_canonical_id ON public.opportunity_dedupe_keys USING btree (canonical_id)
 idx idx_opportunity_dedupe_keys_hard_key CREATE INDEX idx_opportunity_dedupe_keys_hard_key ON public.opportunity_dedupe_keys USING btree (hard_key)
+idx idx_opportunity_destinations_destination_domain CREATE INDEX idx_opportunity_destinations_destination_domain ON public.opportunity_destinations USING btree (destination_domain)
+idx idx_opportunity_destinations_status CREATE INDEX idx_opportunity_destinations_status ON public.opportunity_destinations USING btree (status)
 idx idx_opportunity_flags_deleted_at CREATE INDEX idx_opportunity_flags_deleted_at ON public.opportunity_flags USING btree (deleted_at)
 idx idx_opportunity_flags_opportunity_slug CREATE INDEX idx_opportunity_flags_opportunity_slug ON public.opportunity_flags USING btree (opportunity_slug)
 idx idx_opportunity_flags_reason CREATE INDEX idx_opportunity_flags_reason ON public.opportunity_flags USING btree (reason)
@@ -518,6 +545,8 @@ idx opportunities_search_tsv_gin CREATE INDEX opportunities_search_tsv_gin ON pu
 idx opportunities_seniority_idx CREATE INDEX opportunities_seniority_idx ON public.opportunities USING btree (seniority) WHERE ((hidden = false) AND (status = 'active'::text) AND (seniority IS NOT NULL))
 idx opportunities_sitemap_idx CREATE INDEX opportunities_sitemap_idx ON public.opportunities USING btree (canonical_id, slug, kind, posted_at, first_seen_at, deadline) WHERE ((hidden = false) AND (status = 'active'::text))
 idx opportunity_dedupe_keys_pkey CREATE UNIQUE INDEX opportunity_dedupe_keys_pkey ON public.opportunity_dedupe_keys USING btree (dedupe_key)
+idx opportunity_destinations_due_idx CREATE INDEX opportunity_destinations_due_idx ON public.opportunity_destinations USING btree (next_check_at)
+idx opportunity_destinations_pkey CREATE UNIQUE INDEX opportunity_destinations_pkey ON public.opportunity_destinations USING btree (canonical_id)
 idx opportunity_flags_pkey CREATE UNIQUE INDEX opportunity_flags_pkey ON public.opportunity_flags USING btree (id)
 idx opportunity_identities_canonical_idx CREATE INDEX opportunity_identities_canonical_idx ON public.opportunity_identities USING btree (canonical_id)
 idx opportunity_identities_pkey CREATE UNIQUE INDEX opportunity_identities_pkey ON public.opportunity_identities USING btree (hard_key)
