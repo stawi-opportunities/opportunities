@@ -14,17 +14,17 @@
     },
     "items_path": "$.jobs",
     "tenants": [
-      "moniepoint",
-      "branch",
-      "jumia",
-      "oneacrefund",
       "oafkenya",
       "givedirectly",
-      "alxafrica",
       "acumen",
+      "alxafrica",
+      "oneacrefund",
+      "flyzipline",
+      "jumia",
+      "moniepoint",
       "ozow",
       "luno",
-      "flyzipline"
+      "branch"
     ],
     "location_filter": "africa",
     "pagination": {

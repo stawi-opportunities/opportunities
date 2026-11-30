@@ -4,6 +4,7 @@
   "kind": { "mode": "fixed", "fixed": "job" },
   "list": {
     "window": true,
+    "location_filter": "africa",
     "mode": "api",
     "endpoint": "https://jobicy.com/api/v2/remote-jobs",
     "method": "GET",

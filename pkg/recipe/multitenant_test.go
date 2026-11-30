@@ -62,3 +62,65 @@ func TestMultiTenantAPI(t *testing.T) {
 		t.Fatalf("expected Airbnb + Stripe across tenants, got %v", companies)
 	}
 }
+
+// A multi-tenant pass whose tenant list changes between slices (a stock
+// recipe refreshed mid-run adds or reorders tenants) may skip a board, so it
+// is truncated, not complete; an unchanged list resumes complete.
+func TestMultiTenantListChangedMidRunIsTruncated(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/boards/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"jobs":[{"title":"Engineer","content":"We build great distributed systems here for the whole team daily.","company_name":%q,"absolute_url":"https://x/job/%s"}]}`, r.URL.Path, r.URL.Path)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	mk := func(tenants ...string) *Recipe {
+		return &Recipe{
+			Acquisition: "api",
+			Kind:        KindRule{Mode: "fixed", Fixed: "job"},
+			List: ListRule{Mode: "api", Endpoint: srv.URL + "/boards/{tenant}/jobs", Tenants: tenants,
+				ItemsPath: "$.jobs", Pagination: Pagination{Mode: "none"}},
+			Detail: DetailRule{
+				Title:         FieldExtractor{From: []string{"record"}, JSONPath: "$.title"},
+				Description:   FieldExtractor{From: []string{"record"}, JSONPath: "$.content"},
+				IssuingEntity: FieldExtractor{From: []string{"record"}, JSONPath: "$.company_name"},
+				ApplyURL:      FieldExtractor{From: []string{"record"}, JSONPath: "$.absolute_url"},
+			},
+		}
+	}
+	src := domain.Source{BaseURL: srv.URL, Kinds: []string{"job"}}
+	run := func(second *Recipe) string {
+		first := NewExecutor(mk("a", "b", "c"), httptestFetcher{client: srv.Client()})
+		_, _, _, st, done, err := first.Page(context.Background(), src, PageState{})
+		if err != nil || done {
+			t.Fatalf("first slice: done=%v err=%v", done, err)
+		}
+		// The next slice resumes from the marshalled state, as the crawl does.
+		raw, err := MarshalState(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err = UnmarshalState(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ex := NewExecutor(second, httptestFetcher{client: srv.Client()})
+		for range 10 {
+			_, _, _, next, done, err := ex.Page(context.Background(), src, st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if done {
+				return ex.Truncation()
+			}
+			st = next
+		}
+		t.Fatal("did not end")
+		return ""
+	}
+	if got := run(mk("a", "b", "c")); got != "" {
+		t.Fatalf("unchanged list: truncation %q, want complete", got)
+	}
+	if got := run(mk("new", "a", "b", "c")); got != TruncatedTenantsChanged {
+		t.Fatalf("changed list: truncation %q, want %q", got, TruncatedTenantsChanged)
+	}
+}

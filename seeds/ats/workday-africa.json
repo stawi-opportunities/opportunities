@@ -161,7 +161,7 @@
     "language": "en",
     "region": "africa",
     "crawl_interval_sec": 43200,
-    "priority": "normal",
+    "priority": "hot",
     "kinds": [
       "job"
     ],
@@ -175,7 +175,7 @@
     "language": "en",
     "region": "africa",
     "crawl_interval_sec": 43200,
-    "priority": "normal",
+    "priority": "hot",
     "kinds": [
       "job"
     ],

@@ -71,10 +71,15 @@ The crawler takes no shortcuts round a site's signals:
   `apps/api/cmd/sitemap.go`, `NO_REDISTRIBUTION_HOSTS` in
   `functions/_lib/job-page.ts`).
 - **Market filter.** Workday tenants, and recipes with
-  `list.location_filter: "africa"` (Greenhouse, Ashby, Himalayas), keep
+  `list.location_filter: "africa"` (Greenhouse, Ashby, Himalayas, RemoteOK,
+  Jobicy), keep
   only postings located in an African country or remote roles open to
   Africa (`locale.AfricaEligible`); "Remote, US" and "Remote - Europe" are
-  dropped.
+  dropped. Launch priority is East Africa (Kenya, Uganda, Tanzania, Rwanda,
+  Ethiopia), then the rest of Africa: EA-heavy seeds are `hot` and the
+  Greenhouse tenants are ordered East Africa first. A multi-tenant pass
+  whose tenant list changes between slices is truncated
+  (`tenants_changed`).
 
 ### Waiting and failing sources
 

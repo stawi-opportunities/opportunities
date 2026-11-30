@@ -7,7 +7,7 @@
     "language": "en",
     "region": "africa",
     "crawl_interval_sec": 43200,
-    "priority": "normal",
+    "priority": "hot",
     "kinds": ["job"],
     "recipe": "ashby-africa",
     "status": "active"

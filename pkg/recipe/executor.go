@@ -41,13 +41,16 @@ const (
 // Truncation reasons: why a crawl did not observe the whole board. The empty
 // reason means complete (pagination ended naturally, nothing was skipped).
 const (
-	TruncatedMaxPages      = "max_pages"
-	TruncatedTenantFailed  = "tenant_failed"
-	TruncatedDetailFetch   = "detail_fetch_failed"
-	TruncatedCrossHostNext = "cross_host_next"
-	TruncatedNextURL       = "next_url_invalid"
-	TruncatedUnpaginated   = "unpaginated_listing"
-	TruncatedSitemapFetch  = "sitemap_fetch_failed"
+	TruncatedMaxPages     = "max_pages"
+	TruncatedTenantFailed = "tenant_failed"
+	// TruncatedTenantsChanged: the tenant list changed between slices of a
+	// multi-tenant crawl.
+	TruncatedTenantsChanged = "tenants_changed"
+	TruncatedDetailFetch    = "detail_fetch_failed"
+	TruncatedCrossHostNext  = "cross_host_next"
+	TruncatedNextURL        = "next_url_invalid"
+	TruncatedUnpaginated    = "unpaginated_listing"
+	TruncatedSitemapFetch   = "sitemap_fetch_failed"
 	// TruncatedPageClosed: a page after the first is closed to the crawler
 	// by robots.txt or the site's terms; the pass stops there.
 	TruncatedPageClosed = "page_closed"
@@ -120,6 +123,11 @@ func effectiveMaxPages(p Pagination) int {
 
 // pageFingerprint identifies a page by the records (or detail URLs) on it, so
 // an endpoint that ignores the page parameter is detected on its first repeat.
+// tenantsFingerprint identifies a multi-tenant recipe's tenant list.
+func tenantsFingerprint(tenants []string) string {
+	return pageFingerprint(append([]string{"tenants"}, tenants...))
+}
+
 func pageFingerprint(keys []string) string {
 	if len(keys) == 0 {
 		return ""
@@ -961,6 +969,15 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 	// turn, skipping dead ones (a 404 board doesn't fail the whole
 	// platform source), until the tenant list is exhausted.
 	if tenants := e.recipe.List.Tenants; len(tenants) > 0 {
+		// The state names the tenant by its index: a list changed between
+		// slices (a stock recipe refreshed mid-run, tenants added or
+		// reordered) may skip or repeat tenants, so the pass cannot vouch
+		// for every board. A resumed state from before the fingerprint
+		// existed cannot tell either.
+		tfp := tenantsFingerprint(tenants)
+		if st.page > 1 && st.fp != tfp {
+			e.markTruncated(TruncatedTenantsChanged)
+		}
 		if pg > len(tenants) {
 			return nil, nil, 200, PageState{}, true, nil
 		}
@@ -975,9 +992,9 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 			util.Log(ctx).WithError(perr).WithField("tenant", tenant).
 				Warn("recipe.api: tenant failed; skipping")
 			e.markTruncated(TruncatedTenantFailed)
-			return nil, raw, status, PageState{page: pg + 1}, done, nil
+			return nil, raw, status, PageState{page: pg + 1, fp: tfp}, done, nil
 		}
-		return items, raw, status, PageState{page: pg + 1}, done, nil
+		return items, raw, status, PageState{page: pg + 1, fp: tfp}, done, nil
 	}
 
 	// Politeness: every fetch waits on the per-host limiter (delay_ms is
