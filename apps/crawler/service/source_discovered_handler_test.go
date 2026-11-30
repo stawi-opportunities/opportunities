@@ -255,3 +255,33 @@ func TestSourceDiscoveredKeepsExistingSource(t *testing.T) {
 		t.Fatalf("existing source changed: %+v", got)
 	}
 }
+
+// A discovered link to a career site whose employer's terms forbid crawling
+// mints no source, even on a host other employers share; another employer's
+// site on that host still does.
+func TestSourceDiscoveredSkipsTermsForbiddenOracleSite(t *testing.T) {
+	for u, want := range map[string]int{
+		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/38332": 0,
+		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5001/job/12": 1,
+	} {
+		repo := newFakeUpserter()
+		repo.rows["s-origin"] = &domain.Source{
+			BaseModel: domain.BaseModel{ID: "s-origin"},
+			BaseURL:   "https://example.com",
+			Status:    domain.SourceActive,
+		}
+		h := NewSourceDiscoveredHandler(repo, nil)
+		env := eventsv1.NewEnvelope(eventsv1.TopicSourcesDiscovered, eventsv1.SourceDiscoveredV1{
+			DiscoveredURL: u,
+			SourceID:      "s-origin",
+		})
+		raw, _ := json.Marshal(env)
+		rm := json.RawMessage(raw)
+		if err := h.Execute(context.Background(), &rm); err != nil {
+			t.Fatalf("%s: %v", u, err)
+		}
+		if len(repo.upserts) != want {
+			t.Errorf("%s: upserts=%v, want %d", u, repo.upserts, want)
+		}
+	}
+}

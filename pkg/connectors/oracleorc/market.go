@@ -23,12 +23,6 @@ func countryOf(code, name string) string {
 	return locale.InferCountry(name)
 }
 
-// inMarket reports whether a requisition belongs to the market.
-func inMarket(r summary) bool {
-	in, _ := marketStatus(r)
-	return in
-}
-
 // marketStatus reports whether a requisition is located in a market
 // country (pkg/market), or is remote and open to Africa. known is false
 // when the row gives no country for any location and is not remote: whether
@@ -51,10 +45,15 @@ func marketStatus(r summary) (in, known bool) {
 		}
 	}
 	names := r.locationNames()
-	if remote(r.WorkplaceTypeCode, r.Title, names, located) {
-		return market.NamedInText(r.Title + " " + strings.Join(names, " ")), true
+	if !remote(r.WorkplaceTypeCode, r.Title, names, located) {
+		return false, located
 	}
-	return false, located
+	if market.NamedInText(r.Title + " " + strings.Join(names, " ")) {
+		return true, true
+	}
+	// Remote only by its title, with no location at all ("Remote Sensing
+	// Officer"): it may be an on-site role whose location is missing.
+	return false, located || remote(r.WorkplaceTypeCode, "", names, true)
 }
 
 // remote reports a remote or home-based role: the workplace type or a

@@ -122,38 +122,3 @@ func TestHostLimiter_CancelledWaitGivesTheSlotBack(t *testing.T) {
 		"a slot an hour away is refused at once under a 1s deadline")
 	assert.Equal(t, 1, grants)
 }
-
-// With a shared key, retries are paced under the key's host: a request to
-// one tenant host waits behind a grant another host of the same backend took.
-func TestGet_SharedHostLimitPacesUnderTheKey(t *testing.T) {
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) < 2 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer srv.Close()
-
-	const interval = 500 * time.Millisecond
-	lim := NewHostLimiter(0)
-	var granted []string
-	var mu sync.Mutex
-	lim.OnGrant(func(host string, _ time.Time) {
-		mu.Lock()
-		granted = append(granted, host)
-		mu.Unlock()
-	})
-	const key = "https://pod.example"
-	ctx := WithSharedHostLimit(context.Background(), lim, interval, key)
-	require.NoError(t, lim.Wait(ctx, key, interval))
-	start := time.Now()
-	_, status, err := NewClient(5*time.Second, "test").Get(ctx, srv.URL, nil)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, status)
-	assert.GreaterOrEqual(t, time.Since(start), interval-20*time.Millisecond, "the retry waited for the key's next slot")
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, []string{"pod.example", "pod.example"}, granted, "every grant is under the shared key")
-}

@@ -46,22 +46,44 @@ func ForbiddenOracleSites() []OracleSite {
 }
 
 var (
-	// sitePathRe reads the site from a career-site page path.
-	sitePathRe = regexp.MustCompile(`(?i)/sites/([A-Za-z0-9_]+)(?:/|$)`)
-	// siteNumberRe reads the site from a REST finder (siteNumber=CX_1).
-	siteNumberRe = regexp.MustCompile(`(?i)\bsiteNumber=([A-Za-z0-9_]+)`)
+	// sitePathRe reads the site from a career-site page path; a path
+	// parameter (";x=y") may follow it.
+	sitePathRe = regexp.MustCompile(`(?i)/sites/([A-Za-z0-9_]+)(?:[/;?#]|$)`)
+	// siteNumberRe reads the site from a REST finder (siteNumber=CX_1, the
+	// value optionally quoted).
+	siteNumberRe = regexp.MustCompile(`(?i)\bsiteNumber=["']?([A-Za-z0-9_]+)`)
+	// recruitingRe is a requisition REST resource, which names its site.
+	recruitingRe = regexp.MustCompile(`(?i)/hcmRestApi/resources/[^/]+/recruitingCEJobRequisition`)
+	escapeRe     = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 )
 
+// decodeLoose percent-decodes every valid escape, twice (a double-encoded
+// URL), and leaves invalid ones as they are, so one malformed escape cannot
+// hide the rest of the URL from the matcher.
+func decodeLoose(s string) string {
+	for range 2 {
+		s = escapeRe.ReplaceAllStringFunc(s, func(e string) string {
+			if d, err := url.PathUnescape(e); err == nil {
+				return d
+			}
+			return e
+		})
+	}
+	return s
+}
+
 // Matches reports whether rawURL is on this career site. A bare host (no
-// scheme) matches only a whole-host entry, since it names no site.
+// scheme) matches only a whole-host entry, since it names no site. On a host
+// denied by site, a requisition REST call that names no site is matched too:
+// it could read any site on the host.
 func (s OracleSite) Matches(rawURL string) bool {
-	host, path, query := rawURL, "", ""
+	host, rest := rawURL, ""
 	if strings.Contains(rawURL, "://") {
 		u, err := url.Parse(strings.TrimSpace(rawURL))
 		if err != nil {
 			return false
 		}
-		host, path, query = u.Hostname(), u.EscapedPath(), u.RawQuery
+		host, rest = u.Hostname(), u.EscapedPath()+"?"+u.RawQuery
 	}
 	if !strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(host), "."), s.Host) {
 		return false
@@ -69,23 +91,17 @@ func (s OracleSite) Matches(rawURL string) bool {
 	if s.Site == "" {
 		return true
 	}
-	if p, err := url.PathUnescape(path); err == nil {
-		path = p
-	}
-	if q, err := url.QueryUnescape(query); err == nil {
-		query = q
-	}
-	for _, m := range sitePathRe.FindAllStringSubmatch(path, -1) {
-		if strings.EqualFold(m[1], s.Site) {
-			return true
+	rest = decodeLoose(rest)
+	named := false
+	for _, re := range []*regexp.Regexp{sitePathRe, siteNumberRe} {
+		for _, m := range re.FindAllStringSubmatch(rest, -1) {
+			named = true
+			if strings.EqualFold(m[1], s.Site) {
+				return true
+			}
 		}
 	}
-	for _, m := range siteNumberRe.FindAllStringSubmatch(query, -1) {
-		if strings.EqualFold(m[1], s.Site) {
-			return true
-		}
-	}
-	return false
+	return !named && recruitingRe.MatchString(rest)
 }
 
 // oracleSiteForbidden reports whether rawURL is on a denied career site.

@@ -118,7 +118,9 @@ func (h *SourceDiscoveredHandler) Execute(ctx context.Context, payload any) erro
 		return nil
 	}
 
-	if isBlockedHost(host) {
+	// The full URL too: some terms-forbidden boards share a host with others
+	// (an Oracle pod serving several employers' career sites).
+	if isBlockedHost(host) || sourceverify.IsBlockedURL(p.DiscoveredURL) {
 		return nil
 	}
 

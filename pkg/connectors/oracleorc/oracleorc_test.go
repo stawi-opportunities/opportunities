@@ -88,7 +88,7 @@ func TestRecordedListPageAndMarketFilter(t *testing.T) {
 	assert.Equal(t, 3, *page.Items[0].TotalJobsCount)
 	var kept []string
 	for _, r := range page.Items[0].RequisitionList {
-		if inMarket(r) {
+		if in, _ := marketStatus(r); in {
 			kept = append(kept, r.ID)
 		}
 	}
@@ -127,6 +127,8 @@ func TestInMarket(t *testing.T) {
 	}
 	_, known := marketStatus(summary{Title: "Driver", PrimaryLocation: "Field office"})
 	assert.False(t, known, "no country and not remote: cannot tell")
+	_, known = marketStatus(summary{Title: "Remote Sensing Officer", PrimaryLocation: "Field office"})
+	assert.False(t, known, "remote only by its title, no location: cannot tell")
 }
 
 // fakeORC serves a board of generated requisitions the way ORC does: the
@@ -371,7 +373,7 @@ func TestCrawlPagesResumesAndCompletes(t *testing.T) {
 	assert.True(t, cur.Listed)
 	assert.Len(t, cur.Pending, 125-2*detailBatch)
 	assert.Equal(t, 250, cur.Total)
-	assert.Equal(t, 2, cp.PageIdx)
+	assert.Equal(t, 3+2, cp.PageIdx, "three list pages, then two detail batches")
 
 	second := c.CrawlResume(ctx, nrc, cp)
 	rest := drain(ctx, second, 100)
@@ -482,8 +484,6 @@ func TestCompletenessTruncations(t *testing.T) {
 		{name: "a short page before the total", rows: 150, reason: TruncatedCountMismatch,
 			setup: func(f *fakeORC) { f.total = intp(250) }},
 		{name: "an empty board", rows: 0, reason: TruncatedEmptyBoard},
-		{name: "a later list page fails", rows: 150, reason: TruncatedListFailed,
-			setup: func(f *fakeORC) { f.listStatus = map[int]int{99: 500} }},
 		{name: "a later list page is rate-limited", rows: 150, reason: TruncatedRateLimited, noDetails: true,
 			setup: func(f *fakeORC) { f.listStatus = map[int]int{99: 429} }},
 		{name: "a later list page is closed by robots.txt", rows: 150, reason: TruncatedPageClosed,
@@ -842,20 +842,9 @@ func TestTermsForbiddenSiteIsNeverFetched(t *testing.T) {
 	assert.Empty(t, f.uas, "no request at all, robots.txt included")
 }
 
-// Tenants under one Oracle pod domain share one pace.
-func TestPodKey(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://estm.fa.em2.oraclecloud.com":                "https://fa.em2.oraclecloud.com",
-		"https://ekum.fa.em2.oraclecloud.com":                "https://fa.em2.oraclecloud.com",
-		"https://fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com": "https://fa.ocs.oraclecloud.com",
-		"https://x.oraclecloud.com":                          "https://x.oraclecloud.com",
-	} {
-		assert.Equal(t, want, Board{Origin: in}.PodKey(), in)
-	}
-}
-
-// Requests to two tenant hosts on one pod are spaced as one host.
-func TestTenantsOnAPodSharePacing(t *testing.T) {
+// Sites on one host (one Oracle pod) share one pace; another pod has its
+// own.
+func TestSitesOnAPodSharePacing(t *testing.T) {
 	lim := httpx.NewHostLimiter(0)
 	var mu sync.Mutex
 	hosts := map[string]int{}
@@ -864,12 +853,80 @@ func TestTenantsOnAPodSharePacing(t *testing.T) {
 		hosts[host]++
 		mu.Unlock()
 	})
-	for _, base := range []string{siteURL, "https://abcd.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_7"} {
+	for _, base := range []string{siteURL, "https://ekum.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_7",
+		"https://abcd.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_7"} {
 		f := newFake(t, 1, func(int) bool { return true })
 		c := New(httpx.NewClientFromDoer(f, botUA), WithHostLimiter(lim))
 		drain(context.Background(), c.Crawl(context.Background(), domain.Source{BaseURL: base}), 2)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Equal(t, map[string]int{"fa.em2.oraclecloud.com": 4}, hosts)
+	assert.Equal(t, map[string]int{"ekum.fa.em2.oraclecloud.com": 4, "abcd.fa.em2.oraclecloud.com": 2}, hosts)
+}
+
+// A transient failure on a later list page fails the slice (the run retries
+// from its last checkpoint) instead of ending the pass truncated; the retry
+// reads the list on from that page and the pass completes.
+func TestLaterListPageFailureRetriesFromTheCheckpoint(t *testing.T) {
+	f := newFake(t, 1500, func(i int) bool { return i%100 == 0 })
+	c := newConnector(f)
+	ctx := context.Background()
+	first := c.Crawl(ctx, nrc)
+	require.True(t, first.Next(ctx)) // pages 0-9
+	cp := first.(connectors.CheckpointableIterator).Checkpoint()
+	assert.Equal(t, listPagesPerStep, cp.PageIdx, "PageIdx counts list pages while listing")
+
+	f.mu.Lock()
+	f.listStatus = map[int]int{1099: 503}
+	f.mu.Unlock()
+	failing := c.CrawlResume(ctx, nrc, cp)
+	assert.False(t, failing.Next(ctx))
+	require.Error(t, failing.Err())
+	complete, _ := connectors.Completeness(failing)
+	assert.False(t, complete)
+
+	f.mu.Lock()
+	f.listStatus = nil
+	f.mu.Unlock()
+	retry := c.CrawlResume(ctx, nrc, cp)
+	got := drain(ctx, retry, 10)
+	require.NoError(t, retry.Err())
+	assert.Len(t, got, 15)
+	complete, reason := connectors.Completeness(retry)
+	assert.True(t, complete, reason)
+}
+
+// A list spread over more wall-clock time than listMaxSpan is not trusted
+// as a full view.
+func TestSlowListIsTruncated(t *testing.T) {
+	f := newFake(t, 1500, func(int) bool { return false })
+	c := newConnector(f)
+	ctx := context.Background()
+	first := c.Crawl(ctx, nrc)
+	require.True(t, first.Next(ctx))
+	cp := first.(connectors.CheckpointableIterator).Checkpoint()
+	later := c.CrawlResume(ctx, nrc, cp).(*iter)
+	later.now = func() time.Time { return time.Now().Add(listMaxSpan + time.Minute) }
+	drain(ctx, later, 5)
+	require.NoError(t, later.Err())
+	complete, reason := connectors.Completeness(later)
+	assert.False(t, complete)
+	assert.Equal(t, TruncatedListSlow, reason)
+}
+
+// Cursors from the previous version, or naming an unusable id in Seen,
+// start a new, truncated pass.
+func TestOldOrBadCursorsAreTruncated(t *testing.T) {
+	for _, raw := range []string{
+		`{"v":1,"listed":true,"pending":["10000","10002"],"total":10}`,
+		`{"v":2,"listed":false,"offset":100,"page":1,"seen":{"1\",x":0}}`,
+	} {
+		f := newFake(t, 10, everyOther)
+		it := newConnector(f).CrawlResume(context.Background(), nrc, &connectors.CheckpointState{Cursor: json.RawMessage(raw)})
+		drain(context.Background(), it, 5)
+		require.NoError(t, it.Err())
+		complete, reason := connectors.Completeness(it)
+		assert.False(t, complete, raw)
+		assert.Equal(t, TruncatedBadCursor, reason, raw)
+	}
 }

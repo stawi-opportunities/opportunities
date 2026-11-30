@@ -45,11 +45,22 @@ const (
 	maxRequisitions = 3000
 	// detailBatch is how many requisition details one page fetches.
 	detailBatch = 10
-	// hostInterval is the minimum spacing of requests to one Oracle pod
-	// (Board.PodKey: every tenant host under one pod domain shares it).
-	// robots.txt is 404 on every ORC host seen, so there is no Crawl-delay
-	// to honour; this is our own pace.
+	// hostInterval is the minimum spacing of requests to one Oracle pod.
+	// The pod is the whole host ({pod}.fa.{region}.oraclecloud.com, or a
+	// newer {pod}.fa.ocs.oraclecloud.com): one pod can serve several
+	// employers' sites (estm serves UNDP, UN Women, UNFPA, WMO, IARC and
+	// ICAO), which therefore share this pace, while "fa.em2" or "fa.ocs" is
+	// a region or the whole service, not one backend. robots.txt is 404 on
+	// every ORC host seen, so there is no Crawl-delay to honour; this is
+	// our own pace.
 	hostInterval = 2 * time.Second
+	// listMaxSpan bounds the list phase in wall-clock time. The overlap and
+	// count checks catch any one change to the list between two requests,
+	// but several offsetting changes (a row closing above a page boundary,
+	// another moving above it, a third opening below it) can slip past;
+	// the longer the list is spread over slices, the likelier that is, so a
+	// list that took longer than this is not trusted as a full view.
+	listMaxSpan = 10 * time.Minute
 	// listPagesPerStep and listStepBudget bound one Next of the list phase:
 	// a large board is listed over several pages of the run (each one
 	// checkpointed, so the handler can yield between them) instead of in
@@ -79,6 +90,8 @@ const (
 	// TruncatedLocationsMissing: a list row came without its
 	// secondaryLocations, so a market location could be missed.
 	TruncatedLocationsMissing = "locations_missing"
+	// TruncatedListSlow: the list phase spanned more than listMaxSpan.
+	TruncatedListSlow = "list_slow"
 )
 
 // Connector crawls Oracle Recruiting Cloud career sites.
@@ -126,8 +139,10 @@ type cursor struct {
 	LastID   string         `json:"last_id,omitempty"`
 	Page     int            `json:"page,omitempty"`
 	Seen     map[string]int `json:"seen,omitempty"`
-	Total    int            `json:"total"`
-	InScope  int            `json:"in_scope"`
+	// ListStarted is when the first list page was requested (Unix seconds).
+	ListStarted int64 `json:"list_started,omitempty"`
+	Total       int   `json:"total"`
+	InScope     int   `json:"in_scope"`
 	// Truncated names the first reason the pass is not a full view.
 	Truncated string `json:"truncated,omitempty"`
 	// Tried / Disallowed count detail fetches attempted and refused by
@@ -256,11 +271,10 @@ func (it *iter) truncate(reason string) {
 }
 
 func (it *iter) get(ctx context.Context, u string) ([]byte, int, error) {
-	key := it.board.PodKey()
-	if err := it.limiter.Wait(ctx, key, hostInterval); err != nil {
+	if err := it.limiter.Wait(ctx, u, hostInterval); err != nil {
 		return nil, 0, err
 	}
-	ctx = httpx.WithSharedHostLimit(ctx, it.limiter, hostInterval, key)
+	ctx = httpx.WithHostLimit(ctx, it.limiter, hostInterval)
 	return it.client.Get(ctx, u, map[string]string{"Accept": "application/json"})
 }
 
@@ -324,6 +338,9 @@ func (it *iter) listStep(ctx context.Context) bool {
 	if c.Seen == nil {
 		c.Seen = map[string]int{}
 	}
+	if c.ListStarted == 0 {
+		c.ListStarted = it.now().Unix()
+	}
 	deadline := it.now().Add(listStepBudget)
 	for n := 0; n < listPagesPerStep && (n == 0 || it.now().Before(deadline)); n++ {
 		if c.Offset >= maxRequisitions {
@@ -354,13 +371,18 @@ func (it *iter) listStep(ctx context.Context) bool {
 			case closed(err):
 				it.truncate(TruncatedPageClosed)
 			case status == http.StatusTooManyRequests:
-				// The host asked us to slow down: no detail requests either.
+				// The host asked us to slow down: end the pass with no
+				// detail request.
 				it.truncate(TruncatedRateLimited)
 				c.Pending = nil
-				c.Listed, c.Seen = true, nil
-				return true
 			default:
-				it.truncate(TruncatedListFailed)
+				// A transient failure: the run retries from the last
+				// checkpoint (this page again) rather than losing the pass.
+				if err == nil {
+					err = fmt.Errorf("status %d", status)
+				}
+				it.err = fmt.Errorf("oracle_orc list %s: %w", u, err)
+				return false
 			}
 			it.finishList(ctx)
 			return true
@@ -463,6 +485,9 @@ func (it *iter) finishList(ctx context.Context) {
 		it.truncate(TruncatedEmptyBoard)
 	case len(c.Seen) != total:
 		it.truncate(TruncatedCountMismatch)
+	}
+	if span := it.now().Sub(time.Unix(c.ListStarted, 0)); span > listMaxSpan {
+		it.truncate(TruncatedListSlow)
 	}
 	c.Listed = true
 	c.Total = max(total, 0)
@@ -639,9 +664,19 @@ func (it *iter) Cursor() json.RawMessage {
 func (it *iter) Checkpoint() *connectors.CheckpointState {
 	return &connectors.CheckpointState{
 		Cursor:  it.Cursor(),
-		PageIdx: (it.cur.InScope - len(it.cur.Pending) + detailBatch - 1) / detailBatch,
+		PageIdx: it.pageIdx(),
 		LastURL: it.board.ListURL(0, listPageSize),
 	}
+}
+
+// pageIdx is the run's page count so far: list pages read, then detail
+// batches done.
+func (it *iter) pageIdx() int {
+	if !it.cur.Listed {
+		return it.cur.Page
+	}
+	done := max(it.cur.InScope-len(it.cur.Pending), 0)
+	return it.cur.Page + (done+detailBatch-1)/detailBatch
 }
 
 // Exhausted reports that the page just returned was the pass's last.
