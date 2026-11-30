@@ -147,6 +147,24 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 	camel(mine, "jobTitle", "employerName")
 	require.Equal(t, "Acme Dairies", mine["employerName"])
 
+	// The candidate sees the interview proposed on their own application and
+	// books it themselves (no workspace). (Before the hand-added profile, so the
+	// recorded AdvanceApplication is that one, with its summary.)
+	appliedID, _ := applied["id"].(string)
+	call(rec, "AdvanceApplication", map[string]any{"id": appliedID, "to_stage": "screen"}, http.StatusOK)
+	candIV := obj(call(rec, "ProposeInterview", map[string]any{
+		"application_id": appliedID, "duration_min": 30, "type": "screen",
+	}, http.StatusOK), "interview")
+	candIVID, _ := candIV["id"].(string)
+	myIV := first(call(cand, "ListMyInterviews", map[string]any{"application_id": appliedID}, http.StatusOK), "interviews")
+	require.NotContains(t, myIV, "panel", "the panel is the employer's")
+	mySlot := first(call(cand, "ListMyInterviewSlots", map[string]any{
+		"application_id": appliedID, "interview_id": candIVID,
+	}, http.StatusOK), "slots")
+	camel(obj(call(cand, "BookMyInterview", map[string]any{
+		"application_id": appliedID, "interview_id": candIVID, "start": mySlot["start"], "end": mySlot["end"],
+	}, http.StatusOK), "interview"), "slotStart", "slotEnd")
+
 	// The employer adds another profile by hand.
 	app := obj(call(rec, "CreateApplication", map[string]any{
 		"job_id": jobID, "profile_id": "prof_jane_doe", "summary": "Strong fit",
@@ -181,23 +199,6 @@ func (s *ConnectSuite) TestBrowserWireShapes() {
 	}, http.StatusOK), "interview")
 	camel(booked, "slotStart", "slotEnd")
 	call(rec, "GetInterviewICS", map[string]any{"interview_id": ivID}, http.StatusOK)
-
-	// The candidate sees the interview proposed on their own application and
-	// books it themselves (no workspace).
-	appliedID, _ := applied["id"].(string)
-	call(rec, "AdvanceApplication", map[string]any{"id": appliedID, "to_stage": "screen"}, http.StatusOK)
-	candIV := obj(call(rec, "ProposeInterview", map[string]any{
-		"application_id": appliedID, "duration_min": 30, "type": "screen",
-	}, http.StatusOK), "interview")
-	candIVID, _ := candIV["id"].(string)
-	myIV := first(call(cand, "ListMyInterviews", map[string]any{"application_id": appliedID}, http.StatusOK), "interviews")
-	require.NotContains(t, myIV, "panel", "the panel is the employer's")
-	mySlot := first(call(cand, "ListMyInterviewSlots", map[string]any{
-		"application_id": appliedID, "interview_id": candIVID,
-	}, http.StatusOK), "slots")
-	camel(obj(call(cand, "BookMyInterview", map[string]any{
-		"application_id": appliedID, "interview_id": candIVID, "start": mySlot["start"], "end": mySlot["end"],
-	}, http.StatusOK), "interview"), "slotStart", "slotEnd")
 
 	call(rec, "UnpublishJob", map[string]any{"id": jobID}, http.StatusOK)
 	call(rec, "CloseJob", map[string]any{"id": jobID}, http.StatusOK)
