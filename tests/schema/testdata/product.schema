@@ -95,6 +95,7 @@ col candidate_match_indexes.embedding_version bigint not null default 0
 col candidate_match_indexes.enabled boolean not null default true
 col candidate_match_indexes.kinds text[] not null default '{job}'::text[]
 col candidate_match_indexes.min_score numeric not null default 0.5
+col candidate_match_indexes.reembed_leased_until timestamp with time zone
 col candidate_match_indexes.remote_only boolean not null default false
 col candidate_match_indexes.rerank_text text not null default ''::text
 col candidate_match_indexes.salary_floor_usd bigint
@@ -155,6 +156,7 @@ col candidate_profiles.employer_discoverable boolean not null default false
 col candidate_profiles.employer_discoverable_at timestamp with time zone
 col candidate_profiles.experience_level character varying(30)
 col candidate_profiles.first_match_alerted_at timestamp with time zone
+col candidate_profiles.first_match_owed_at timestamp with time zone
 col candidate_profiles.id character varying(20) not null
 col candidate_profiles.industries text
 col candidate_profiles.job_search_status character varying(30)

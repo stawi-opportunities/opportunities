@@ -151,8 +151,13 @@ type CandidateProfile struct {
 	// below/above" choice from the empty shortlist: "", "below", "above" or
 	// "both" (matching.SeekerProfile.AcceptBelow/AcceptAbove).
 	MatchSeniorityWiden string `gorm:"type:varchar(10);not null;default:''" json:"match_seniority_widen,omitempty"`
-	// FirstMatchAlertedAt is when the empty shortlist's promised email (the
-	// first match) was queued; set once.
+	// FirstMatchOwedAt is set when the seeker saw the empty shortlist and was
+	// promised an email for their first match; fan-out clears it when it
+	// sends that email. NULL (the default, and every pre-existing row) means
+	// no first-match email is owed.
+	FirstMatchOwedAt *time.Time `json:"first_match_owed_at,omitempty"`
+	// FirstMatchAlertedAt is when fan-out last claimed a promised
+	// first-match email for sending (audit only; FirstMatchOwedAt decides).
 	FirstMatchAlertedAt *time.Time `json:"first_match_alerted_at,omitempty"`
 
 	// Matching metadata

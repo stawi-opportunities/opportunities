@@ -417,23 +417,26 @@ func AddPreferredCountries(ctx context.Context, db *sql.DB, key string, add []st
 // the same row reads pick (profile_id first, then a legacy id).
 const oneProfileID = `SELECT id FROM candidate_profiles WHERE ` + domain.CandidateKeyWhere + ` ` + domain.CandidateKeyPick
 
-// ClaimFirstMatchAlert records that the candidate's first-match alert is
-// being sent; false when one was sent before (or by a concurrent fan-out).
-func ClaimFirstMatchAlert(ctx context.Context, db *sql.DB, key string) (bool, error) {
-	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_alerted_at = now()
-		WHERE id = (`+oneProfileID+`) AND first_match_alerted_at IS NULL`, key)
+// MarkFirstMatchOwed records that the empty shortlist promised this
+// candidate an email when their first match fits. Only a candidate who has
+// seen the empty state is owed one: rows default to not owed, so existing
+// candidates (and new ones whose shortlist was never empty) get no one-off
+// first-match email. Idempotent: an existing promise keeps its timestamp.
+func MarkFirstMatchOwed(ctx context.Context, db *sql.DB, key string) error {
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_owed_at = now()
+		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NULL`, key)
 	if err != nil {
-		return false, fmt.Errorf("first match alert %s: %w", key, err)
+		return fmt.Errorf("first match owed %s: %w", key, err)
 	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
+	return nil
 }
 
-// FirstMatchAlertOwed reports whether the candidate accepts email and has not
-// been sent the empty shortlist's first-match alert since it last emptied.
+// FirstMatchAlertOwed reports whether the candidate was promised a
+// first-match email by the empty state (and has not been sent it since) and
+// still accepts email (digests not off, email channel on).
 func FirstMatchAlertOwed(ctx context.Context, db *sql.DB, key string) (bool, error) {
 	var owed bool
-	err := db.QueryRowContext(ctx, `SELECT first_match_alerted_at IS NULL
+	err := db.QueryRowContext(ctx, `SELECT first_match_owed_at IS NOT NULL
 		AND COALESCE(email_digest, 'weekly') <> 'off' AND COALESCE(comm_email, true)
 		FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, key).Scan(&owed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -445,13 +448,42 @@ func FirstMatchAlertOwed(ctx context.Context, db *sql.DB, key string) (bool, err
 	return owed, nil
 }
 
-// ReleaseFirstMatchAlert clears the first-match claim: after a send that
-// failed, or when the shortlist is empty again (the promise is renewed).
-func ReleaseFirstMatchAlert(ctx context.Context, db *sql.DB, key string) error {
-	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_alerted_at = NULL
-		WHERE id = (`+oneProfileID+`) AND first_match_alerted_at IS NOT NULL`, key)
+// ClaimFirstMatchAlert takes the candidate's first-match promise right
+// before the send: it clears the owed marker and stamps
+// first_match_alerted_at. False when nothing is owed, or a concurrent
+// fan-out claimed it first, so the email goes out once.
+func ClaimFirstMatchAlert(ctx context.Context, db *sql.DB, key string) (bool, error) {
+	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_owed_at = NULL, first_match_alerted_at = now()
+		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NOT NULL`, key)
 	if err != nil {
-		return fmt.Errorf("first match release %s: %w", key, err)
+		return false, fmt.Errorf("first match alert %s: %w", key, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("first match alert %s: %w", key, err)
+	}
+	return n == 1, nil
+}
+
+// RestoreFirstMatchAlert puts a claimed promise back after a send that
+// failed (not sent, not queued), so the next match keeps it.
+func RestoreFirstMatchAlert(ctx context.Context, db *sql.DB, key string) error {
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_owed_at = now()
+		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NULL`, key)
+	if err != nil {
+		return fmt.Errorf("first match restore %s: %w", key, err)
+	}
+	return nil
+}
+
+// ClearFirstMatchOwed drops an outstanding first-match promise without
+// sending it: the candidate already has a match on their shortlist (a
+// widening, or an every-match alert, kept the promise another way).
+func ClearFirstMatchOwed(ctx context.Context, db *sql.DB, key string) error {
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_owed_at = NULL
+		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NOT NULL`, key)
+	if err != nil {
+		return fmt.Errorf("first match clear %s: %w", key, err)
 	}
 	return nil
 }

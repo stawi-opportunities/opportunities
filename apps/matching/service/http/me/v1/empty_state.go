@@ -8,9 +8,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/pitabwire/frame/v3/cache"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
@@ -101,45 +101,59 @@ func suggestWidenings(ctx context.Context, d *Deps, ms *matchSeeker) ([]matching
 // (a retrieval plus a few title-embedding batches).
 const emptyStateTTL = 2 * time.Minute
 
-type emptyStateEntry struct {
-	resp emptyStateResp
-	at   time.Time
+// EmptyStateCacheName is the Frame cache (frame.WithCache) holding each
+// seeker's last empty state for emptyStateTTL; a widening drops the entry.
+const EmptyStateCacheName = "matching-empty-state"
+
+// EmptyStateCache keeps computed empty states in a Frame cache: Valkey when
+// configured (shared by every replica, so a widening on one drops it for
+// all), else Frame's bounded in-memory cache. A nil cache, or a cache
+// error, only means the empty state is recomputed.
+type EmptyStateCache struct {
+	c cache.Cache[string, emptyStateResp]
 }
 
-// emptyStateCache keeps each seeker's last empty state for emptyStateTTL;
-// a widening drops the entry.
-var emptyStateCache = struct {
-	sync.Mutex
-	m map[string]emptyStateEntry
-}{m: map[string]emptyStateEntry{}}
+// NewEmptyStateCache reads the named cache from the service's cache manager;
+// nil when it is not registered.
+func NewEmptyStateCache(m cache.Manager, name string) *EmptyStateCache {
+	if m == nil {
+		return nil
+	}
+	c, ok := cache.GetCache[string, emptyStateResp](m, name, func(k string) string { return "matching:empty-state:" + k })
+	if !ok {
+		return nil
+	}
+	return &EmptyStateCache{c: c}
+}
 
-func cachedEmptyState(key string) (emptyStateResp, bool) {
-	emptyStateCache.Lock()
-	defer emptyStateCache.Unlock()
-	e, ok := emptyStateCache.m[key]
-	if !ok || time.Since(e.at) > emptyStateTTL {
+func (e *EmptyStateCache) get(ctx context.Context, key string) (emptyStateResp, bool) {
+	if e == nil {
 		return emptyStateResp{}, false
 	}
-	return e.resp, true
-}
-
-func storeEmptyState(key string, resp emptyStateResp) {
-	emptyStateCache.Lock()
-	defer emptyStateCache.Unlock()
-	if len(emptyStateCache.m) > 10000 {
-		for k, e := range emptyStateCache.m {
-			if time.Since(e.at) > emptyStateTTL {
-				delete(emptyStateCache.m, k)
-			}
-		}
+	v, ok, err := e.c.Get(ctx, key)
+	if err != nil {
+		util.Log(ctx).WithError(err).Debug("matches/empty-state: cache read failed")
+		return emptyStateResp{}, false
 	}
-	emptyStateCache.m[key] = emptyStateEntry{resp: resp, at: time.Now()}
+	return v, ok
 }
 
-func dropEmptyState(key string) {
-	emptyStateCache.Lock()
-	defer emptyStateCache.Unlock()
-	delete(emptyStateCache.m, key)
+func (e *EmptyStateCache) put(ctx context.Context, key string, resp emptyStateResp) {
+	if e == nil {
+		return
+	}
+	if err := e.c.Set(ctx, key, resp, emptyStateTTL); err != nil {
+		util.Log(ctx).WithError(err).Debug("matches/empty-state: cache write failed")
+	}
+}
+
+func (e *EmptyStateCache) drop(ctx context.Context, key string) {
+	if e == nil {
+		return
+	}
+	if err := e.c.Delete(ctx, key); err != nil {
+		util.Log(ctx).WithError(err).Warn("matches/empty-state: cache drop failed")
+	}
 }
 
 // EmptyStateHandler serves GET /me/matches/empty-state.
@@ -157,24 +171,28 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 			return
 		}
 		if len(sl.Rows) > 0 {
-			dropEmptyState(ms.matchKey)
+			d.EmptyStates.drop(ctx, ms.matchKey)
+			// They have a match: an earlier empty-state promise is moot.
+			if err := candidatestore.ClearFirstMatchOwed(ctx, d.DB, ms.matchKey); err != nil {
+				util.Log(ctx).WithError(err).Warn("matches/empty-state: could not clear the first-match promise")
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(emptyStateResp{Suggestions: []matching.Widening{}})
 			return
 		}
-		if cached, ok := cachedEmptyState(ms.matchKey); ok {
+		// The shortlist is empty: we owe them an email for their first
+		// match. Only seekers who see this promise are owed one.
+		if err := candidatestore.MarkFirstMatchOwed(ctx, d.DB, ms.matchKey); err != nil {
+			ProblemFromError(w, err)
+			return
+		}
+		if cached, ok := d.EmptyStates.get(ctx, ms.matchKey); ok {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(cached)
 			return
 		}
 		resp := emptyStateResp{Empty: true, Suggestions: []matching.Widening{}}
 		{
-			// The shortlist is empty again: the first-match email is owed
-			// anew, so the promise below is one fan-out will keep.
-			if err := candidatestore.ReleaseFirstMatchAlert(ctx, d.DB, ms.matchKey); err != nil {
-				ProblemFromError(w, err)
-				return
-			}
 			email, err := candidatestore.FirstMatchAlertOwed(ctx, d.DB, ms.matchKey)
 			if err != nil {
 				ProblemFromError(w, err)
@@ -202,7 +220,7 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 				resp.Suggestions = sugg
 			}
 		}
-		storeEmptyState(ms.matchKey, resp)
+		d.EmptyStates.put(ctx, ms.matchKey, resp)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}
@@ -248,7 +266,7 @@ func WidenHandler(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, err)
 			return
 		}
-		dropEmptyState(ms.matchKey)
+		d.EmptyStates.drop(ctx, ms.matchKey)
 		// Re-rank with the widened profile. Not counted against the daily
 		// refresh budget: the option was offered because it adds matches.
 		seeker, embedding := seekerForRefresh(ctx, d, ms.index.Embedding, ms.profileID, ms.matchKey)

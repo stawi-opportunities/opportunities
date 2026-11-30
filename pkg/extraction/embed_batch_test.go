@@ -51,3 +51,37 @@ func TestEmbedBatch_RejectsMismatchedReplyAndOversizeBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, vecs, "unconfigured embeddings return nothing, like Embed")
 }
+
+// Only statuses that blame the input are rejections (the caller marks that
+// input failed); auth, routing and unknown statuses are faults the caller
+// must treat as an outage and retry later, without burning the input.
+func TestEmbedBatch_OnlyInputStatusesAreRejections(t *testing.T) {
+	for _, tc := range []struct {
+		status   int
+		rejected bool
+	}{
+		{http.StatusBadRequest, true},
+		{http.StatusRequestEntityTooLarge, true},
+		{http.StatusUnprocessableEntity, true},
+		{http.StatusUnauthorized, false},
+		{http.StatusForbidden, false},
+		{http.StatusNotFound, false},
+		{http.StatusMethodNotAllowed, false},
+		{http.StatusConflict, false},
+		{http.StatusFound, false},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			var calls int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+			e := New(Config{EmbeddingBaseURL: srv.URL, EmbeddingModel: "stawi-embed"})
+			_, err := e.EmbedBatch(context.Background(), []string{"a"})
+			require.Error(t, err)
+			require.Equal(t, tc.rejected, IsEmbedRejection(err), "status %d: %v", tc.status, err)
+			require.Equal(t, 1, calls, "neither a rejection nor a config fault is retried in-call")
+		})
+	}
+}

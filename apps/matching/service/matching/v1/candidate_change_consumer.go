@@ -186,8 +186,11 @@ func (c *CandidateChangeConsumer) handleOnce(ctx context.Context, payload []byte
 				WeeklyCap:   ent.WeeklyCap,
 				Kinds:       []string{"job"},
 				Enabled:     true,
-				// CV-field and persona vectors carry the Qwen query instruction.
-				EmbeddingVersion: matching.CandidateEmbedVersion,
+				// Only a vector its producer built the current way is
+				// current; an older event (no version, or an earlier one)
+				// is stored as stale so the candidate re-embed loop
+				// rebuilds it.
+				EmbeddingVersion: currentEmbedVersion(embEnv.Payload.EmbedVersion),
 			}
 			if existing != nil {
 				ci.Enabled = existing.Enabled
@@ -262,4 +265,14 @@ func decodeCandidateChange(topic string, payload []byte) (candidateID, triggered
 		return env.Payload.CandidateID, "cv_changed", env.Payload.Vector, nil
 	}
 	return "", "", nil, fmt.Errorf("matching: candidate change unknown topic %q", topic)
+}
+
+// currentEmbedVersion is the embedding_version to store for an incoming
+// vector built at version v: CandidateEmbedVersion when v is it, else 0
+// (stale: the candidate re-embed loop rebuilds it).
+func currentEmbedVersion(v int) int {
+	if v == matching.CandidateEmbedVersion {
+		return v
+	}
+	return 0
 }

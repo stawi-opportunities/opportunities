@@ -246,12 +246,20 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 			util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).
 				Warn("opportunity_fanout: match alert failed")
 			if first {
-				// Not sent and not queued: release the claim so the next
-				// match can keep the promise.
-				if uErr := candidatestore.ReleaseFirstMatchAlert(ctx, c.deps.DB, m.CandidateID); uErr != nil {
+				// Not sent and not queued: restore the promise so the next
+				// match can keep it.
+				if uErr := candidatestore.RestoreFirstMatchAlert(ctx, c.deps.DB, m.CandidateID); uErr != nil {
 					util.Log(ctx).WithError(uErr).WithField("candidate_id", m.CandidateID).
-						Error("fanout: first-match claim not released after a failed send")
+						Error("fanout: first-match promise not restored after a failed send")
 				}
+			}
+			continue
+		}
+		if !first {
+			// An every-match alert kept any empty-state promise.
+			if uErr := candidatestore.ClearFirstMatchOwed(ctx, c.deps.DB, m.CandidateID); uErr != nil {
+				util.Log(ctx).WithError(uErr).WithField("candidate_id", m.CandidateID).
+					Warn("fanout: first-match promise not cleared after a match alert")
 			}
 		}
 	}
@@ -276,7 +284,8 @@ func candidateWantsMatchAlerts(ctx context.Context, db *sql.DB, candidateID stri
 }
 
 // firstMatch reports whether the candidate is owed the empty shortlist's
-// promised email for opportunityID: no first-match alert sent yet, they still
+// promised email for opportunityID: the empty state marked it owed and no
+// fan-out has claimed it since, they still
 // accept email (digests not off, email channel on), and the match is on the
 // shortlist they see at the deployed floor (never a below-floor match).
 // Other matches found in the same run do not cancel it. The caller claims it.

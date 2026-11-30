@@ -138,6 +138,10 @@ type CandidateEmbeddingV1 struct {
 	CVVersion    int       `json:"cv_version"  `
 	Vector       []float32 `json:"vector"      `
 	ModelVersion string    `json:"model_version,omitempty"`
+	// EmbedVersion is how Vector was built (matching.CandidateEmbedVersion
+	// at the producer); 0 on events from before it was set, whose vectors
+	// the candidate re-embed loop rebuilds.
+	EmbedVersion int `json:"embed_version,omitempty"`
 	// Source is "persona" | "cv_fields" | empty (legacy).
 	Source string `json:"source,omitempty"`
 

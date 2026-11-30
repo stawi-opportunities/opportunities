@@ -115,3 +115,40 @@ func TestCandidateChange_UpsertPreservesExistingPreferences(t *testing.T) {
 		})
 	}
 }
+
+// Only a vector its producer built the current way is stamped current: an
+// event from before embed_version existed (or from an older version) is
+// stored stale, so the candidate re-embed loop rebuilds it instead of the
+// old-format vector passing for a current one.
+func TestCandidateChange_StampsCurrentVersionOnlyForCurrentVectors(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version int
+		want    int
+	}{
+		{"current producer", matching.CandidateEmbedVersion, matching.CandidateEmbedVersion},
+		{"pre-version event", 0, 0},
+		{"older version", matching.CandidateEmbedVersion - 1, 0},
+		{"unknown newer version", matching.CandidateEmbedVersion + 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeIndexStore{}
+			c := NewCandidateChangeConsumer(CandidateChangeConsumerDeps{IndexStore: store, Topic: eventsv1.TopicCandidateEmbedding})
+			b, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCandidateEmbedding, eventsv1.CandidateEmbeddingV1{
+				CandidateID: "cand-v", Vector: []float32{1, 0, 0}, EmbedVersion: tc.version,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.handleOnce(context.Background(), b); err != nil {
+				t.Fatalf("handleOnce: %v", err)
+			}
+			if len(store.upserts) != 1 {
+				t.Fatalf("upserts = %d, want 1", len(store.upserts))
+			}
+			if got := store.upserts[0].EmbeddingVersion; got != tc.want {
+				t.Fatalf("embedding_version = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

@@ -17,11 +17,13 @@ import (
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -108,14 +110,7 @@ func (e *firstMatchEnv) fanOut(t *testing.T) string {
 	t.Helper()
 	e.listing++
 	id := fmt.Sprintf("new%d", e.listing)
-	_, err := e.db.ExecContext(e.ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, embedding)
-		VALUES ($1::varchar(20), $1::text, 'job', 'Registered Nurse', 'https://x.test/' || $1::text, 'active', $2::vector)`, id, vecLit(axis(0)))
-	require.NoError(t, err)
-	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.SubjectOpportunityFanOut, eventsv1.OpportunityFanOutV1{
-		OpportunityID: id, Title: "Registered Nurse", Kind: "job", Embedding: axis(0),
-	}))
-	require.NoError(t, err)
-	require.NoError(t, e.consumer.Handle(e.ctx, nil, body))
+	require.NoError(t, e.consumer.Handle(e.ctx, nil, e.publish(t, id)))
 	return id
 }
 
@@ -133,61 +128,133 @@ func (e *firstMatchEnv) queued(t *testing.T) map[string]string {
 	return got
 }
 
-func (e *firstMatchEnv) claimed(t *testing.T, cand string) bool {
+// owe marks the candidate as having seen the empty shortlist's promise.
+func (e *firstMatchEnv) owe(t *testing.T, cand string) {
+	t.Helper()
+	require.NoError(t, candidatestore.MarkFirstMatchOwed(e.ctx, e.db, cand))
+}
+
+// owed reports whether the first-match promise is still outstanding.
+func (e *firstMatchEnv) owed(t *testing.T, cand string) bool {
 	t.Helper()
 	var at sql.NullTime
-	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT first_match_alerted_at FROM candidate_profiles WHERE id = $1`, cand).Scan(&at))
+	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT first_match_owed_at FROM candidate_profiles WHERE id = $1`, cand).Scan(&at))
 	return at.Valid
 }
 
+// publish inserts one new listing near axis 0 and returns its fan-out body.
+func (e *firstMatchEnv) publish(t *testing.T, id string) []byte {
+	t.Helper()
+	_, err := e.db.ExecContext(e.ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, embedding)
+		VALUES ($1::varchar(20), $1::text, 'job', 'Registered Nurse', 'https://x.test/' || $1::text, 'active', $2::vector)`, id, vecLit(axis(0)))
+	require.NoError(t, err)
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.SubjectOpportunityFanOut, eventsv1.OpportunityFanOutV1{
+		OpportunityID: id, Title: "Registered Nurse", Kind: "job", Embedding: axis(0),
+	}))
+	require.NoError(t, err)
+	return body
+}
+
+func (e *firstMatchEnv) outboxCount(t *testing.T, cand string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT count(*) FROM match_alert_outbox WHERE candidate_id = $1`, cand).Scan(&n))
+	return n
+}
+
 // The empty shortlist promises "we'll email you when one fits": a new
-// listing on the shortlist of a candidate without every-match alerts is
-// queued as a first-match alert (unpaid: the free-tier delay), once.
-func TestFanOut_FirstMatchIsEmailedOnceAndOnlyWhenShown(t *testing.T) {
+// listing on the shortlist of a candidate who saw that promise (and has no
+// every-match alerts) is queued as a first-match alert (unpaid: the
+// free-tier delay), once. Nobody who never saw the promise gets one.
+func TestFanOut_FirstMatchIsEmailedOnceAndOnlyWhenPromised(t *testing.T) {
 	e := newFirstMatchEnv(t)
 	e.seed(t, "empty", "free", "weekly", axis(0))
+	e.owe(t, "empty")
 	e.seed(t, "noemail", "free", "off", axis(0))
+	e.owe(t, "noemail")
 	// Matched below the shortlist floor (written at 0.59, shown at >= 0.70).
 	e.seed(t, "belowfloor", "free", "weekly", axis(1))
+	e.owe(t, "belowfloor")
 	// A match from a concurrent run is already on the shortlist: the alert
 	// is still owed (none sent yet).
 	e.seed(t, "racer", "free", "weekly", axis(0))
+	e.owe(t, "racer")
 	_, err := e.db.ExecContext(e.ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status)
 		VALUES ('other', 'other', 'job', 'Nurse', 'https://x.test/other', 'active')`)
 	require.NoError(t, err)
 	_, err = e.db.ExecContext(e.ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
 		VALUES ('m-racer', 'racer', 'other', 'new', 0.95)`)
 	require.NoError(t, err)
-	e.seed(t, "alerted", "free", "weekly", axis(0))
-	_, err = e.db.ExecContext(e.ctx, `UPDATE candidate_profiles SET first_match_alerted_at = now() WHERE id = 'alerted'`)
-	require.NoError(t, err)
+	// Existing users at rollout: never saw the empty state (rows default to
+	// not owed), with or without matches, with match_alerts off.
+	e.seed(t, "existing", "free", "weekly", axis(0))
+	e.seed(t, "existingfull", "paid", "weekly", axis(0))
+	for i := 0; i < 3; i++ {
+		_, err = e.db.ExecContext(e.ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
+			VALUES ($1, 'existingfull', 'other', 'new', 0.95) ON CONFLICT DO NOTHING`, fmt.Sprintf("m-full-%d", i))
+		require.NoError(t, err)
+	}
 
 	e.fanOut(t)
 	require.Equal(t, map[string]string{"empty": "true", "racer": "true"}, e.queued(t))
-	require.True(t, e.claimed(t, "empty"))
-	require.False(t, e.claimed(t, "belowfloor"))
+	require.Empty(t, e.notify.got, "the paid existing user is not emailed either")
+	require.False(t, e.owed(t, "empty"), "the promise is kept")
+	require.True(t, e.owed(t, "belowfloor"), "a below-floor match does not keep it")
+	require.False(t, e.owed(t, "existing"))
 
 	// The next listing (or a redelivery) does not email them again.
 	e.fanOut(t)
-	var n int
-	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT count(*) FROM match_alert_outbox WHERE candidate_id = 'empty'`).Scan(&n))
-	require.Equal(t, 1, n)
+	require.Equal(t, 1, e.outboxCount(t, "empty"))
+	require.Zero(t, e.outboxCount(t, "existing"))
 }
 
 // A paid candidate's first-match alert goes out at once; when the send
-// fails the claim is released, so the next match keeps the promise.
-func TestFanOut_FirstMatchPaidImmediateAndFailedSendReleasesTheClaim(t *testing.T) {
+// fails the promise is restored, so the next match keeps it.
+func TestFanOut_FirstMatchPaidImmediateAndFailedSendRestoresThePromise(t *testing.T) {
 	e := newFirstMatchEnv(t)
 	e.seed(t, "paid1", "paid", "weekly", axis(0))
+	e.owe(t, "paid1")
 
 	e.notify.fail = true
 	e.fanOut(t)
 	require.Empty(t, e.notify.got)
-	require.False(t, e.claimed(t, "paid1"), "a failed send releases the claim")
+	require.True(t, e.owed(t, "paid1"), "a failed send restores the promise")
 	require.Empty(t, e.queued(t), "paid alerts are not queued")
 
 	e.notify.fail = false
 	e.fanOut(t)
 	require.Len(t, e.notify.got, 1, "the next match sends it at once")
-	require.True(t, e.claimed(t, "paid1"))
+	require.False(t, e.owed(t, "paid1"))
+
+	e.fanOut(t)
+	require.Len(t, e.notify.got, 1, "and only once")
+}
+
+// Concurrent fan-outs of several new listings all landing on one owed
+// candidate's shortlist send the first-match email once.
+func TestFanOut_ConcurrentFirstMatchesSendOnce(t *testing.T) {
+	e := newFirstMatchEnv(t)
+	e.seed(t, "paid2", "paid", "weekly", axis(0))
+	e.owe(t, "paid2")
+	e.seed(t, "free2", "free", "weekly", axis(0))
+	e.owe(t, "free2")
+
+	bodies := make([][]byte, 6)
+	for i := range bodies {
+		bodies[i] = e.publish(t, fmt.Sprintf("conc%d", i))
+	}
+	var wg sync.WaitGroup
+	for _, b := range bodies {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			assert.NoError(t, e.consumer.Handle(e.ctx, nil, b))
+		}()
+	}
+	wg.Wait()
+	e.notify.mu.Lock()
+	sent := len(e.notify.got)
+	e.notify.mu.Unlock()
+	require.Equal(t, 1, sent, "the paid candidate gets one first-match email")
+	require.Equal(t, 1, e.outboxCount(t, "free2"), "the free candidate gets one queued")
 }

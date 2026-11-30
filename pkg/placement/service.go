@@ -280,6 +280,7 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 				CVVersion:    version,
 				Vector:       vec,
 				ModelVersion: s.ModelVersion,
+				EmbedVersion: matching.CandidateEmbedVersion,
 				Source:       eventsv1.EmbeddingSourcePersona,
 			}
 			env := eventsv1.NewEnvelope(eventsv1.TopicCandidateEmbedding, out)

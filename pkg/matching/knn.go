@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lib/pq"
@@ -16,9 +16,9 @@ import (
 type KNN struct {
 	db *sql.DB
 
-	iterMu    sync.Mutex
-	iterKnown bool
-	iter      bool
+	// iterState caches the pgvector iterative-scan probe: 0 unknown,
+	// 1 unsupported, 2 supported.
+	iterState atomic.Int32
 }
 
 func NewKNN(db *sql.DB) *KNN { return &KNN{db: db} }
@@ -68,13 +68,16 @@ const maxEFSearch = 1000
 // until the filtered LIMIT is met. set_config with is_local=true scopes both
 // to this transaction (safe behind a transaction-mode pooler).
 func (k *KNN) knnTx(ctx context.Context, limit int) (*sql.Tx, error) {
+	// Probe before taking the transaction's connection: the probe needs a
+	// connection of its own.
+	iterative := k.iterativeScan(ctx)
 	tx, err := k.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("begin: %w", err)
 	}
 	ef := min(max(limit, 40), maxEFSearch)
 	q := `SELECT set_config('hnsw.ef_search', $1, true)`
-	if k.iterativeScan(ctx) {
+	if iterative {
 		q += `, set_config('hnsw.iterative_scan', 'relaxed_order', true)`
 	}
 	if _, err := tx.ExecContext(ctx, q, strconv.Itoa(ef)); err != nil {
@@ -87,11 +90,14 @@ func (k *KNN) knnTx(ctx context.Context, limit int) (*sql.Tx, error) {
 // iterativeScan reports whether pgvector supports hnsw.iterative_scan
 // (>= 0.8; older versions reject the setting once the extension is loaded).
 // The answer is cached once known; a failed probe is retried next call.
+// No lock is held across the probe: concurrent first callers may each
+// probe once, and agree.
 func (k *KNN) iterativeScan(ctx context.Context) bool {
-	k.iterMu.Lock()
-	defer k.iterMu.Unlock()
-	if k.iterKnown {
-		return k.iter
+	switch k.iterState.Load() {
+	case 1:
+		return false
+	case 2:
+		return true
 	}
 	var v string
 	if err := k.db.QueryRowContext(ctx, `SELECT extversion FROM pg_extension WHERE extname = 'vector'`).Scan(&v); err != nil {
@@ -101,8 +107,13 @@ func (k *KNN) iterativeScan(ctx context.Context) bool {
 	if _, err := fmt.Sscanf(v, "%d.%d", &major, &minor); err != nil {
 		return false
 	}
-	k.iter, k.iterKnown = major > 0 || minor >= 8, true
-	return k.iter
+	ok := major > 0 || minor >= 8
+	state := int32(1)
+	if ok {
+		state = 2
+	}
+	k.iterState.Store(state)
+	return ok
 }
 
 func (k *KNN) FanOutKNN(ctx context.Context, p FanOutKNNParams) ([]CandidateHit, error) {

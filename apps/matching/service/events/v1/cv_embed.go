@@ -82,6 +82,7 @@ func (h *CVEmbedHandler) Handle(ctx context.Context, _ map[string]string, payloa
 		CVVersion:    in.CVVersion,
 		Vector:       vec,
 		ModelVersion: h.deps.ModelVersion,
+		EmbedVersion: matching.CandidateEmbedVersion,
 		Source:       eventsv1.EmbeddingSourceCVFields,
 	}
 	envOut := eventsv1.NewEnvelope(eventsv1.TopicCandidateEmbedding, out)

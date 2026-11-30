@@ -64,6 +64,9 @@ type Deps struct {
 	// FreeTier limits what an unpaid candidate sees of their matches (nil
 	// fails closed: everyone gets the free tier).
 	FreeTier *freetier.Gate
+	// EmptyStates caches computed empty states (NewEmptyStateCache); nil
+	// recomputes every time.
+	EmptyStates *EmptyStateCache
 
 	Now   func() time.Time
 	NewID func() string

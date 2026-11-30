@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pitabwire/frame/v3/cache"
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
@@ -45,15 +46,13 @@ func TestEmptyState_SuggestsWideningsThatAddMatchesAndAppliesThem(t *testing.T) 
 		Weights: matching.DefaultWeights(), Debouncer: matching.NewMemoryDebouncer(),
 		IdempotencyStore: applications.NewIdempotencyStore(db, time.Hour),
 		FreeTier:         freetier.AllPaid(), Titles: nurseTitleSim{}, DefaultMinScore: 0.70,
+		EmptyStates: v1.NewEmptyStateCache(emptyStateCaches(), v1.EmptyStateCacheName),
 	}, httpmw.NewCandidateAuth(nil))
 
 	const cand = "u_empty"
 	seedProfile(t, db, ctx, cand, "paid", "starter")
 	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET current_title='Registered Nurse', seniority='Senior',
 		years_experience=8, preferred_locations='Nairobi, Kenya', remote_preference='onsite' WHERE id=$1`, cand)
-	require.NoError(t, err)
-	// A first-match email went out before; the shortlist is empty again.
-	_, err = db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_alerted_at = now() WHERE id=$1`, cand)
 	require.NoError(t, err)
 	emb := unitVec1024(0)
 	seedIndex(t, db, ctx, cand, emb, []string{"job"}, nil, 0.45)
@@ -82,9 +81,12 @@ func TestEmptyState_SuggestsWideningsThatAddMatchesAndAppliesThem(t *testing.T) 
 	s := get()
 	require.True(t, s.Empty)
 	require.True(t, s.Alerts.Email, "digests are on by default, so the first match is emailed")
-	var alerted sql.NullTime
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT first_match_alerted_at FROM candidate_profiles WHERE id=$1`, cand).Scan(&alerted))
-	require.False(t, alerted.Valid, "an empty shortlist renews the promise, so fan-out will keep it")
+	owed := func() bool {
+		var at sql.NullTime
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT first_match_owed_at FROM candidate_profiles WHERE id=$1`, cand).Scan(&at))
+		return at.Valid
+	}
+	require.True(t, owed(), "seeing the empty state is what makes the first-match email owed")
 	require.Zero(t, s.Alerts.DelayHours, "paid: no alert delay")
 	offered := map[string]int{}
 	for _, w := range s.Suggestions {
@@ -107,6 +109,49 @@ func TestEmptyState_SuggestsWideningsThatAddMatchesAndAppliesThem(t *testing.T) 
 	require.Contains(t, w.Body.String(), "opp_kampala")
 	require.NotContains(t, w.Body.String(), "opp_london")
 	require.False(t, get().Empty)
+	require.False(t, owed(), "a shortlist with a match makes the promise moot")
+}
+
+// A seeker who turned email off is told no email is coming, and the
+// promise only takes effect if they turn it back on.
+func TestEmptyState_EmailOffIsNotPromised(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainerNoMigrate(t, ctx)
+	testhelpers.ApplyGreenfieldSchema(t, ctx, db)
+	mux := http.NewServeMux()
+	v1.Mount(mux, &v1.Deps{
+		DB: db, Matches: matching.NewStore(db), MatchEvents: matching.NewEventLog(db), Rules: matching.NewRulesStore(db),
+		IndexStore: matching.NewIndexStore(db), KNN: matching.NewKNN(db), Reranker: matching.NoopReranker{},
+		Weights: matching.DefaultWeights(), Debouncer: matching.NewMemoryDebouncer(),
+		IdempotencyStore: applications.NewIdempotencyStore(db, time.Hour),
+		FreeTier:         freetier.AllPaid(), Titles: nurseTitleSim{}, DefaultMinScore: 0.70,
+		EmptyStates: v1.NewEmptyStateCache(emptyStateCaches(), v1.EmptyStateCacheName),
+	}, httpmw.NewCandidateAuth(nil))
+	const cand = "u_email_off"
+	seedProfile(t, db, ctx, cand, "paid", "starter")
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET current_title='Registered Nurse', email_digest='off' WHERE id=$1`, cand)
+	require.NoError(t, err)
+	seedIndex(t, db, ctx, cand, unitVec1024(0), []string{"job"}, nil, 0.45)
+
+	for range 2 { // the second read is served from the cache
+		w := doMe(t, mux, "GET", "/api/me/matches/empty-state", nil, cand, "")
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		var s struct {
+			Empty  bool `json:"empty"`
+			Alerts struct {
+				Email bool `json:"email"`
+			} `json:"alerts"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &s))
+		require.True(t, s.Empty)
+		require.False(t, s.Alerts.Email)
+	}
+}
+
+func emptyStateCaches() cache.Manager {
+	m := cache.NewManager()
+	m.AddCache(v1.EmptyStateCacheName, cache.NewInMemoryCache())
+	return m
 }
 
 // The free tier learns no more than it could see: suggestion counts stop at

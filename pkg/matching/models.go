@@ -33,6 +33,9 @@ type CandidateMatchIndexRecord struct {
 	// (0: before versioning, the E5 "query:" era; -1: no seeker profile to
 	// rebuild it from). The candidate re-embed loop brings 0/1 rows up.
 	EmbeddingVersion int `gorm:"not null;default:0"`
+	// ReembedLeasedUntil reserves a stale vector for one replica's re-embed
+	// batch (IndexStore.ClaimStaleCandidateVectors); NULL or past: free.
+	ReembedLeasedUntil *time.Time
 }
 
 func (CandidateMatchIndexRecord) TableName() string { return "candidate_match_indexes" }

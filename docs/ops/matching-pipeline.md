@@ -353,14 +353,19 @@ older release can write the old format over a rebuilt vector:
    on the worker and `CANDIDATE_REEMBED_ENABLED=true` on matching.
    - Worker: `REEMBED_BATCH` listings (default 64, one embedding request) per
      `REEMBED_INTERVAL` (15s), leased per replica, about 25 minutes for 7k
-     listings. An embedder outage pauses the loop without counting against
-     listings; a listing whose input the embedder rejects (4xx) five times
-     keeps its old vector (`embedding_attempts`).
+     listings. An embedder outage (transport error, 401/403/404, 429, 5xx)
+     pauses the loop without counting against listings; a listing whose
+     input the embedder rejects (400/413/422) five times keeps its old vector
+     (`embedding_attempts`).
    - Matching: `CANDIDATE_REEMBED_BATCH` seekers (32) per
-     `CANDIDATE_REEMBED_INTERVAL` (30s), rebuilt from the current profile;
+     `CANDIDATE_REEMBED_INTERVAL` (30s), leased per replica
+     (`reembed_leased_until`), rebuilt from the current profile;
      `embedded_at` is not touched, so current matches stay current.
-     Candidates without a seeker profile are marked `-1` and rebuilt by their
-     next refresh or CV upload.
+     Persona-owned vectors (`rerank_text` set) are queued to the placement
+     re-embed outbox instead and rebuilt from the persona (marked `-2` while
+     queued). Candidates without a seeker profile, or whose own input the
+     embedder rejects (a rejected batch is retried one seeker at a time),
+     are marked `-1` and rebuilt by their next refresh or CV upload.
 3. When the worker logs `reembed: backfill drained`, or
    `SELECT count(*) FROM opportunities WHERE hidden = false AND status = 'active'
    AND embedding_version < 2 AND embedding_attempts < 5` returns 0, re-fan the
