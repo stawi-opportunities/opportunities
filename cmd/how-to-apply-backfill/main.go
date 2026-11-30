@@ -21,7 +21,6 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"sync"
@@ -33,6 +32,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/howtoapply"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 func main() {
@@ -82,7 +82,7 @@ func main() {
 		BaseURL:    infURL,
 		APIKey:     infKey,
 		Model:      infModel,
-		HTTPClient: &http.Client{Timeout: timeout},
+		HTTPClient: outbound.NewClient(timeout),
 	})
 	fmt.Printf("how-to-apply-backfill: nvidia_build url=%s model=%s force=%v dry_run=%v concurrency=%d\n",
 		infURL, infModel, *force, *dryRun, *concurrency)

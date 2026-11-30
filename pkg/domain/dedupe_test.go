@@ -1,6 +1,10 @@
 package domain
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
 
 func TestBuildDedupeKey_SameListingOnTwoBoards(t *testing.T) {
 	cases := []struct {
@@ -129,5 +133,57 @@ func TestDedupePlace_VagueTextIsNoPlace(t *testing.T) {
 		if got := DedupePlace("", loc, "", false); got != "" {
 			t.Errorf("DedupePlace(%q) = %q, want none", loc, got)
 		}
+	}
+}
+
+// One normaliser: the dedupe path and the grouping key agree on every
+// ASCII-cased name (the SQL column covers exactly those), and the dedupe path
+// only goes further by folding the case of other scripts.
+func TestDedupeCompany_AgreesWithEmployerKey(t *testing.T) {
+	names := []string{
+		"Safaricom PLC", "  SAFARICOM  plc. ", "The Coca-Cola Company", "Acme, Inc.", "Smith &amp; Sons LLC",
+		"Müller GmbH", "Nestlé S.A.", "Acme – Kenya", "Ltd", "the", "", " - ", "Confidential - Banking",
+	}
+	for _, n := range names {
+		require.Equal(t, EmployerKey(n), DedupeCompany(n), "%q", n)
+	}
+	require.Equal(t, DedupeCompany("École Polytechnique"), DedupeCompany("ÉCOLE POLYTECHNIQUE"),
+		"dedupe folds non-ASCII case")
+}
+
+func TestBuildDedupeKey_UnifiedPlaceholders(t *testing.T) {
+	for _, k := range PlaceholderEmployerKeys {
+		require.Empty(t, BuildDedupeKey("job", k, "Engineer", "nairobi", "KE"), "%q is a placeholder employer", k)
+	}
+	require.NotEmpty(t, BuildDedupeKey("job", "Safaricom", "Engineer", "nairobi", "KE"))
+}
+
+// What changed against the old normaliser, and that LegacyDedupeKey still
+// reproduces the old key so rows registered under it can be found.
+func TestLegacyDedupeKey(t *testing.T) {
+	cases := []struct {
+		name, company string
+		differs       bool
+	}{
+		{"plain name is unchanged", "Safaricom PLC", false},
+		{"case, suffix, the, ampersand unchanged", "The Smith & Sons Ltd", false},
+		{"dots and hyphens unchanged", "Coca-Cola Co.", false},
+		{"apostrophe now splits", "St. Mary's Hospital", true},
+		{"colon now splits", "Acme: Kenya", true},
+		{"parenthesis now splits", "Acme(Kenya)", true},
+		{"non-ASCII upper case still folds", "ÉCOLE Ltd", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cur := BuildDedupeKey("job", tc.company, "Engineer", "nairobi", "KE")
+			legacy := LegacyDedupeKey("job", tc.company, "Engineer", "nairobi", "KE")
+			require.NotEmpty(t, cur)
+			if tc.differs {
+				require.NotEmpty(t, legacy)
+				require.NotEqual(t, cur, legacy)
+			} else {
+				require.Empty(t, legacy, "identical keys need no legacy lookup")
+			}
+		})
 	}
 }

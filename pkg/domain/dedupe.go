@@ -14,40 +14,13 @@ import (
 // "(all genders)", "m/w/d".
 var genderMarker = regexp.MustCompile(`(?i)\(?\b(?:[mwfdxh]\s*/\s*){1,3}[mwfdxh]\b\)?|\((?:all genders|alle geschlechter|gn\*?)\)`)
 
-// legalSuffixes are trailing company-name tokens one board writes and
-// another drops ("Safaricom PLC", "Safaricom").
-var legalSuffixes = map[string]bool{
-	"ltd": true, "limited": true, "plc": true, "inc": true, "incorporated": true, "llc": true,
-	"gmbh": true, "ag": true, "pty": true, "corp": true, "corporation": true, "co": true,
-	"sa": true, "sas": true, "bv": true, "nv": true, "llp": true, "kg": true, "se": true,
-}
-
-// DedupeCompany is the employer as the cross-source key compares it:
-// lower-cased, punctuation-folded, without a leading "the" or trailing
-// legal-form tokens.
+// DedupeCompany is the employer as the cross-source key compares it. It is
+// EmployerKey, the one canonical employer normaliser (the SQL company_key
+// column mirrors it), applied after a Unicode-aware lower-casing: SQL is
+// confined to ASCII folding for locale independence, but a Go-side key can
+// also match "ÉCOLE" with "École" across boards.
 func DedupeCompany(company string) string {
-	tokens := strings.Fields(NormalizeToken(strings.ReplaceAll(DecodeEntities(company), "&", " and ")))
-	if len(tokens) > 1 && tokens[0] == "the" {
-		tokens = tokens[1:]
-	}
-	for len(tokens) > 1 && legalSuffixes[tokens[len(tokens)-1]] {
-		tokens = tokens[:len(tokens)-1]
-	}
-	return strings.Join(tokens, " ")
-}
-
-// placeholderEmployers are employer names that name nobody: boards and
-// recruiters hide the real one, so two unrelated openings share the name.
-var placeholderEmployers = map[string]bool{
-	"confidential": true, "confidential company": true, "company confidential": true,
-	"confidential employer": true, "confidential client": true, "our client": true, "my client": true,
-	"client": true, "a client": true, "hiring company": true, "hiring organization": true,
-	"hiring organisation": true, "hiring manager": true, "recruitment agency": true, "recruiting agency": true,
-	"recruitment company": true, "recruitment firm": true, "staffing agency": true, "employer": true,
-	"undisclosed": true, "undisclosed employer": true, "undisclosed company": true, "undisclosed client": true,
-	"anonymous": true, "anonymous employer": true, "private employer": true, "private company": true,
-	"not disclosed": true, "not specified": true, "unknown": true, "n a": true, "na": true, "tbd": true,
-	"stealth startup": true, "stealth company": true, "a leading company": true, "leading company": true,
+	return EmployerKey(strings.ToLower(company))
 }
 
 // vaguePlaces are places that cover many locations, so two listings naming
@@ -59,11 +32,6 @@ var vaguePlaces = map[string]bool{
 	"apac": true, "latam": true, "asia": true, "north america": true, "middle east": true,
 	"home based": true, "home office": true, "wfh": true, "all locations": true, "any location": true,
 	"several locations": true, "multiple cities": true, "countrywide": true, "country wide": true,
-}
-
-func placeholderEmployer(company string) bool {
-	return placeholderEmployers[company] || strings.Contains(company, "confidential") ||
-		strings.Contains(company, "undisclosed")
 }
 
 func vaguePlace(place string) bool {
@@ -110,13 +78,17 @@ func DedupePlace(city, locationText, country string, remote bool) string {
 // particular, and a remote listing with no country could be anywhere: none
 // of these gets a key.
 func BuildDedupeKey(kind, company, title, place, country string) string {
+	return buildDedupeKey(kind, DedupeCompany(company), title, place, country)
+}
+
+func buildDedupeKey(kind, company, title, place, country string) string {
 	kind = strings.ToLower(strings.TrimSpace(kind))
-	company, title = DedupeCompany(company), DedupeTitle(title)
+	title = DedupeTitle(title)
 	country = strings.ToUpper(strings.TrimSpace(country))
 	if kind == "" || company == "" || title == "" || place == "" {
 		return ""
 	}
-	if placeholderEmployer(company) || vaguePlace(NormalizeToken(place)) || (place == "remote" && country == "") {
+	if PlaceholderEmployer(company) || vaguePlace(NormalizeToken(place)) || (place == "remote" && country == "") {
 		return ""
 	}
 	h := sha256.Sum256([]byte(strings.Join([]string{"v1", kind, company, title, place, country}, "|")))

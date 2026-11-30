@@ -20,6 +20,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 func main() {
@@ -92,8 +93,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *calconfig.Config)
 	}
 	workMan := svc.WorkManager()
 
-	// Frame's timed HTTP client for external calendar APIs.
-	httpClient := svc.HTTPClientManager().Client(ctx)
+	// Frame's timed HTTP client for external calendar APIs. They are third
+	// parties authenticated by each connection's own token, so the client
+	// takes no service OAuth bearer.
+	httpClient := svc.HTTPClientManager().Client(ctx, outbound.Options(business.ProviderHTTPTimeout)...)
 	if httpClient == nil {
 		return nil, errors.New("calendar: Frame HTTP client unavailable")
 	}

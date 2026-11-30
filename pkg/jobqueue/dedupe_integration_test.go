@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
@@ -269,4 +270,26 @@ func TestDedupe_JoiningBoardDoesNotFlipFlopTheRow(t *testing.T) {
 	require.Equal(t, id, d.observeListing(t, "boarda", "hk-a", edited))
 	gotTitle, _ = d.rowOf(t, id)
 	require.Equal(t, "Backend  Engineer", gotTitle, "the creating board's edits still apply")
+}
+
+// A canonical registered under the pre-merge dedupe key (the old normaliser
+// kept apostrophes) is still joined by another board after the change, and
+// its next sighting swaps the old key for the new one.
+func TestDedupe_CanonicalUnderLegacyKeyStillMerges(t *testing.T) {
+	d := newDualDB(t)
+	l := nairobiEngineer
+	l.company = "St. Mary's Hospital"
+	first := d.observeListing(t, "boarda", "hk-a", l)
+
+	legacy := domain.LegacyDedupeKey("job", l.company, l.title, "nairobi", "KE")
+	require.NotEmpty(t, legacy, "fixture must differ between normalisers")
+	require.NoError(t, d.product.Exec(`UPDATE opportunity_dedupe_keys SET dedupe_key = ? WHERE canonical_id = ?`, legacy, first).Error)
+
+	require.Equal(t, first, d.observeListing(t, "boardb", "hk-b", l), "board B joins through the legacy key")
+	require.EqualValues(t, 1, d.count(t, `SELECT count(*) FROM opportunities`))
+
+	require.Equal(t, first, d.observeListing(t, "boarda", "hk-a", l))
+	require.EqualValues(t, 0, d.count(t, `SELECT count(*) FROM opportunity_dedupe_keys WHERE dedupe_key = ?`, legacy),
+		"the posting's re-sighting retires the legacy key")
+	require.EqualValues(t, 1, d.count(t, `SELECT count(*) FROM opportunity_dedupe_keys WHERE canonical_id = ?`, first))
 }

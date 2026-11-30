@@ -41,6 +41,22 @@ func dedupeKey(c Canonical) string {
 	return domain.BuildDedupeKey(c.Kind, c.IssuingEntity, c.Title, place, c.Country)
 }
 
+// legacyDedupeKey is the key the listing had before the employer normalisers
+// were merged (domain.LegacyDedupeKey), or the current key when there is no
+// difference, so the identity lookup finds canonicals still registered under
+// the old key until their postings next re-register (which retires it).
+func legacyDedupeKey(c Canonical, key string) string {
+	if key == "" {
+		return ""
+	}
+	loc, _ := c.Attributes["location_text"].(string)
+	place := domain.DedupePlace(c.City, loc, c.Country, c.Remote)
+	if l := domain.LegacyDedupeKey(c.Kind, c.IssuingEntity, c.Title, place, c.Country); l != "" {
+		return l
+	}
+	return key
+}
+
 // resolveIdentity returns the canonical a posting belongs to.
 //
 // The hard key (one board posting) decides first. A posting never seen
@@ -52,6 +68,7 @@ func dedupeKey(c Canonical) string {
 // key serialises two boards' first sightings of one listing, so they cannot
 // both create a canonical.
 func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
+	legacy := legacyDedupeKey(c, key)
 	// The lock comes first, even for a posting already known by its hard
 	// key: such a posting re-registers its key afterwards, and must not
 	// interleave with another board's first sighting of the same listing.
@@ -73,10 +90,10 @@ func resolveIdentity(tx *gorm.DB, c Canonical, key string) (string, error) {
 		var owners []string
 		if err := tx.Raw(`SELECT dk.canonical_id FROM opportunity_dedupe_keys dk
 			JOIN opportunities o ON o.canonical_id = dk.canonical_id
-			WHERE dk.dedupe_key = ? AND o.status = 'active' AND o.hidden = false AND o.kind = ?
+			WHERE dk.dedupe_key IN (?, ?) AND o.status = 'active' AND o.hidden = false AND o.kind = ?
 			  AND NOT EXISTS (SELECT 1 FROM opportunity_sources os
 				WHERE os.canonical_id = dk.canonical_id AND os.source_id = ?)`,
-			key, c.Kind, c.SourceID).Scan(&owners).Error; err != nil {
+			key, legacy, c.Kind, c.SourceID).Scan(&owners).Error; err != nil {
 			return "", fmt.Errorf("resolve dedupe key: %w", err)
 		}
 		if len(owners) == 1 {

@@ -17,8 +17,8 @@ import (
 // treat the same code points as letters, so they agree whatever locale the
 // database runs in (production is C).
 //
-// The cross-source dedupe key (fix/country-dedupe, DedupeCompany) applies the
-// same token rules: both should call this once they share a package.
+// The cross-source dedupe key (DedupeCompany) is this function after a
+// Unicode lower-casing, so both share one set of token and placeholder rules.
 func EmployerKey(name string) string {
 	name = strings.ReplaceAll(asciiLower(DecodeEntities(name)), "&", " and ")
 	tokens := strings.FieldsFunc(name, func(r rune) bool { return !employerRune(r) })
