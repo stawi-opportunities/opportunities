@@ -75,6 +75,10 @@ var FeedbackReasons = []string{ReasonWrongLevel, ReasonWrongField, ReasonWrongLo
 // ErrFeedbackInvalid is returned for a vote, reason or text that is not allowed.
 var ErrFeedbackInvalid = errors.New("matching: invalid feedback")
 
+// ErrFeedbackLookup marks a failure to read the candidate's votes (as
+// opposed to the rest of a query), for the lookup_failed metric.
+var ErrFeedbackLookup = errors.New("matching: feedback lookup failed")
+
 // ErrListingNotFound is returned when feedback names a listing that does not exist.
 var ErrListingNotFound = errors.New("matching: listing not found")
 

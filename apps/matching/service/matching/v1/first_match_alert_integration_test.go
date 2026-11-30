@@ -306,3 +306,28 @@ func TestFanOut_NotForMeIsCheckedOnlyForAlertsAndBeforeTheFirstMatchClaim(t *tes
 	require.Len(t, e.notify.got, 2, "the next listing alerts both, keeping the promise")
 	require.False(t, e.owed(t, "owed"))
 }
+
+// A paid seeker sees their whole shortlist: rejecting more higher-ranked
+// matches than the free tier's visible count must not push a new match out
+// of the window that decides whether it keeps the first-match promise.
+func TestFanOut_PaidFirstMatchIsSentPastRejectedHigherMatches(t *testing.T) {
+	e := newFirstMatchEnv(t)
+	e.seed(t, "paidrej", "paid", "weekly", axis(0))
+	e.owe(t, "paidrej")
+	visible := max(freetier.Default().VisibleMatches, 1)
+	fs := matching.NewFeedbackStore(e.db)
+	for i := 0; i < visible+1; i++ {
+		id := fmt.Sprintf("top%d", i)
+		_, err := e.db.ExecContext(e.ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status)
+			VALUES ($1::varchar(20), $1::text, 'job', 'Nurse', 'https://x.test/' || $1::text, 'active')`, id)
+		require.NoError(t, err)
+		_, err = e.db.ExecContext(e.ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
+			VALUES ('m-'||$1::text, 'paidrej', $1::text, 'new', 0.999)`, id)
+		require.NoError(t, err)
+		_, err = fs.Put(e.ctx, matching.FeedbackInput{CandidateID: "paidrej", OpportunityID: id, Vote: matching.VoteNotForMe})
+		require.NoError(t, err)
+	}
+	e.fanOut(t)
+	require.Len(t, e.notify.got, 1, "the promised first-match email goes out")
+	require.False(t, e.owed(t, "paidrej"))
+}

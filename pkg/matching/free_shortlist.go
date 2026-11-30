@@ -73,9 +73,11 @@ func (f FreeShortlist) Allows(opportunityID string) bool {
 // locked one up (no paywall leak), and undoing a vote restores exactly the
 // same set. Hidden ones are simply not in Rows; when every unlocked match is
 // hidden, Rows is empty and the shortlist reads as empty. Overflow rows take
-// no slot. The locked count is the remaining current matches that are
-// neither dismissed nor marked "not for me", capped at lockedPreview, at the
-// same floor.
+// no slot. The locked count is the remaining non-dismissed current matches,
+// capped at lockedPreview, at the same floor. Rejected locked matches are
+// counted too: a count that dropped when a listing was rejected would tell
+// the seeker that the listing they rejected (on its own page) is among
+// their locked matches.
 func (s *Store) FreeShortlist(ctx context.Context, candidateID string, visible, lockedPreview int, minScore float64) (FreeShortlist, error) {
 	if visible < 0 {
 		visible = 0
@@ -106,7 +108,7 @@ WITH ranked AS (
     AND (ci.embedded_at IS NULL OR m.last_matched_at >= ci.embedded_at)
 )
 SELECT opportunity_id, status, eff, slug, title, company, apply_url, rn, nfm,
-       (SELECT count(*) FROM ranked l WHERE l.rn > $3 AND l.status <> 'dismissed' AND NOT l.nfm) AS locked
+       (SELECT count(*) FROM ranked l WHERE l.rn > $3 AND l.status <> 'dismissed') AS locked
 FROM ranked
 WHERE rn <= GREATEST($3, 1)
 ORDER BY rn`
@@ -186,4 +188,36 @@ func (s *Store) HasShownMatch(ctx context.Context, candidateID string, window in
 		return false, fmt.Errorf("matching: shown match: %w", err)
 	}
 	return shown, nil
+}
+
+// OnShortlist reports whether the match on opportunityID is on the
+// candidate's shortlist at the floor: among the top `window` by rank (the
+// free tier's visible count; rejected matches keep their slots), or anywhere
+// on the current shortlist when window <= 0 (paid). Whether the candidate
+// rejected this very listing is for the caller to check.
+func (s *Store) OnShortlist(ctx context.Context, candidateID, opportunityID string, window int, minScore float64) (bool, error) {
+	if window > 0 {
+		sl, err := s.FreeShortlist(ctx, candidateID, window, 0, minScore)
+		if err != nil {
+			return false, err
+		}
+		return sl.Allows(opportunityID), nil
+	}
+	var on bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+  SELECT 1 FROM candidate_matches m
+  JOIN opportunities o ON o.canonical_id = m.opportunity_id
+    AND COALESCE(o.status, 'active') = 'active'
+    AND COALESCE(o.hidden, false) = false
+    AND (o.deadline IS NULL OR o.deadline > now())
+  LEFT JOIN candidate_match_indexes ci ON ci.candidate_id = m.candidate_id
+  WHERE m.candidate_id = $1 AND m.opportunity_id = $2
+    AND m.status NOT IN ('overflow', 'retired')
+    AND COALESCE(m.rerank_score, m.score) >= $3
+    AND (ci.embedded_at IS NULL OR m.last_matched_at >= ci.embedded_at))`,
+		candidateID, opportunityID, ShortlistFloor(minScore)).Scan(&on)
+	if err != nil {
+		return false, fmt.Errorf("matching: on shortlist: %w", err)
+	}
+	return on, nil
 }

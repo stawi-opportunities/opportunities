@@ -17,6 +17,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
@@ -327,13 +328,28 @@ func (c *OpportunityFanOutConsumer) firstMatch(ctx context.Context, candidateID,
 	if err != nil || !owed || c.deps.Store == nil {
 		return false, err
 	}
-	visible := 3
-	if c.deps.Alerts != nil && c.deps.Alerts.FreeTier != nil {
-		visible = max(c.deps.Alerts.FreeTier.Lim().VisibleMatches, 1)
+	// The same window the empty state uses (Store.HasShownMatch): the free
+	// tier's visible count for an unpaid seeker, the whole shortlist for a
+	// paid one (whose rejected higher-ranked matches must not push a new
+	// match out of reach).
+	window := 3
+	var gate *freetier.Gate
+	if c.deps.Alerts != nil {
+		gate = c.deps.Alerts.FreeTier
 	}
-	sl, err := c.deps.Store.FreeShortlist(ctx, candidateID, visible, 0, c.deps.DefaultMinScore)
+	if gate != nil {
+		window = max(gate.Lim().VisibleMatches, 1)
+		paid, err := gate.Paid(ctx, candidateID)
+		if err != nil {
+			return false, fmt.Errorf("first match plan for %s: %w", candidateID, err)
+		}
+		if paid {
+			window = 0
+		}
+	}
+	on, err := c.deps.Store.OnShortlist(ctx, candidateID, opportunityID, window, c.deps.DefaultMinScore)
 	if err != nil {
 		return false, fmt.Errorf("first match shortlist for %s: %w", candidateID, err)
 	}
-	return sl.Allows(opportunityID), nil
+	return on, nil
 }

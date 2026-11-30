@@ -21,7 +21,7 @@ import (
 
 // No paywall leak: on the free plan, marking unlocked matches "not for me"
 // and undoing it never puts a locked match's title, company or apply link
-// in front of the seeker; the locked count leaves rejected listings out.
+// in front of the seeker, and the locked count stays as it was.
 // Runs as the RLS-bound runtime role, through the real feed handler.
 func TestFreeFeed_NotForMeNeverRevealsALockedMatch(t *testing.T) {
 	ctx := context.Background()
@@ -95,7 +95,7 @@ func TestFreeFeed_NotForMeNeverRevealsALockedMatch(t *testing.T) {
 		noLeak(body)
 		if f == "matches" {
 			require.Empty(t, p.Items, "nothing moves up into the free slots")
-			require.Equal(t, min(2, limits.LockedPreview), *p.LockedCount, "the rejected locked match is not counted")
+			require.Equal(t, *before.LockedCount, *p.LockedCount, "the locked count does not change: it reveals nothing about which listings are locked")
 		}
 	}
 

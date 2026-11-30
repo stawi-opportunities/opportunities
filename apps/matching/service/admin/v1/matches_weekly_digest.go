@@ -86,6 +86,10 @@ type DigestMatchSource interface {
 	InsertNotificationReceipts(ctx context.Context, candidateID, channel string, items []matching.DigestMatch) error
 }
 
+// recordFeedbackLookupFailed counts a failed vote lookup (a variable so
+// tests can observe it without the global meter provider).
+var recordFeedbackLookupFailed = telemetry.RecordFeedbackLookupFailed
+
 // MatchesWeeklyDigestDeps bundles the collaborators for the match-digest
 // sweep. KNN / Store / EventLog / Reranker / Weights are the same
 // pkg/matching machinery Path C uses so digests produce identical matches.
@@ -350,10 +354,11 @@ func (deps MatchesWeeklyDigestDeps) sendOne(
 		var lErr error
 		top, lErr = unseen.ListTopUnseenMatchesForDigest(ctx, key, "email", 3)
 		if lErr != nil {
-			// The list reads the seeker's votes in the same query: a failure
-			// holds the digest back (fail closed) and is counted with the
-			// other feedback lookups.
-			telemetry.RecordFeedbackLookupFailed(telemetry.FeedbackPathMatchesDigest)
+			// Any failure holds the digest back; only a failed vote lookup
+			// (fail closed) is counted with the other feedback lookups.
+			if errors.Is(lErr, matching.ErrFeedbackLookup) {
+				recordFeedbackLookupFailed(telemetry.FeedbackPathMatchesDigest)
+			}
 			log.WithError(lErr).WithField("candidate_id", m.ID).
 				Warn("matches-digest: list unseen matches failed")
 			resp.Failed++

@@ -2,9 +2,10 @@ package matching
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 // ListTopUnseenMatchesForDigest returns the highest-scoring non-overflow,
@@ -18,7 +19,18 @@ func (s *Store) ListTopUnseenMatchesForDigest(ctx context.Context, candidateID, 
 	if channel == "" {
 		channel = "email"
 	}
-	q := `
+	// Listings the candidate marked "not for me" are left out. The votes are
+	// read first, on their own, so a failure there is reported as
+	// ErrFeedbackLookup (the digest is held back: fail closed).
+	hidden, err := NewFeedbackStore(s.db).HiddenOpportunityIDs(ctx, candidateID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrFeedbackLookup, err)
+	}
+	skip := make([]string, 0, len(hidden))
+	for id := range hidden {
+		skip = append(skip, id)
+	}
+	const q = `
 SELECT m.match_id,
        m.opportunity_id,
        COALESCE(o.apply_url, ''),
@@ -35,28 +47,25 @@ WHERE m.candidate_id = $1
      WHERE r.candidate_id = m.candidate_id
        AND r.match_id = m.match_id
        AND r.channel = $2
-  )` + notForMeFilter("$1", "m.opportunity_id") + `
+  )
+  AND m.opportunity_id <> ALL($4)
 ORDER BY m.score DESC, m.created_at DESC
 LIMIT $3`
-	out := make([]DigestMatch, 0, limit)
-	// The not-for-me filter needs the candidate bound (feedback RLS).
-	err := inCandidateTx(ctx, s.db, candidateID, true, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, q, candidateID, channel, limit)
-		if err != nil {
-			return fmt.Errorf("matching: list unseen digest matches: %w", err)
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var d DigestMatch
-			if err := rows.Scan(&d.MatchID, &d.OpportunityID, &d.ApplyURL, &d.Score, &d.Title, &d.Company, &d.Slug); err != nil {
-				return fmt.Errorf("matching: scan unseen digest match: %w", err)
-			}
-			out = append(out, d)
-		}
-		return rows.Err()
-	})
+	rows, err := s.db.QueryContext(ctx, q, candidateID, channel, limit, pq.StringArray(skip))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("matching: list unseen digest matches: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]DigestMatch, 0, limit)
+	for rows.Next() {
+		var d DigestMatch
+		if err := rows.Scan(&d.MatchID, &d.OpportunityID, &d.ApplyURL, &d.Score, &d.Title, &d.Company, &d.Slug); err != nil {
+			return nil, fmt.Errorf("matching: scan unseen digest match: %w", err)
+		}
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("matching: list unseen digest matches: %w", err)
 	}
 	return out, nil
 }

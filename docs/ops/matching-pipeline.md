@@ -139,10 +139,14 @@ as a non-superuser role.
   by rank with rejected (and dismissed) ones included: a rejected match
   keeps its slot and is simply not shown, so a locked match never moves up
   into view, and undo restores exactly the same set. The locked "N more
-  matches" count leaves rejected listings out. When every visible match is
-  rejected the shortlist reads as empty (`Store.HasShownMatch` with the
-  visible window; paid seekers count their whole shortlist), and the empty
-  state and its first-match promise work as before.
+  matches" count still counts rejected locked listings, so it never changes
+  when one is rejected and gives no hint which listings are locked. When
+  every visible match is rejected the shortlist reads as empty
+  (`Store.HasShownMatch` with the visible window; paid seekers count their
+  whole shortlist), and the empty state and its first-match promise work as
+  before. Fan-out decides whether a new match keeps that promise over the
+  same window (`Store.OnShortlist`): a paid seeker who rejected many
+  higher-ranked matches still gets the promised email.
 - **Location nudge (conservative).** `wrong_location` on on-site listings in
   one country, twice (different listings, within 180 days), adds that
   country to `candidate_profiles.match_avoid_countries` (at most 5). The
@@ -185,7 +189,8 @@ as a non-superuser role.
   digests and every alert.
 - **Fail behaviour, one rule:** when the vote lookup fails, nothing is sent
   now (fail closed), and `matching.feedback.lookup_failed{path}` (alerts,
-  fanout, weekly_jobs_digest, matches_digest) counts it; an OpenObserve
+  fanout, weekly_jobs_digest, matches_digest — the digest reads the votes on
+  their own first, so only a vote-lookup failure is counted) counts it; an OpenObserve
   alert on it lives in the deploy repo. A rejected listing reaching the seeker breaks a promise
   they can see; a held-back notification loses nothing for good — a queued
   alert is retried with backoff, an immediate one is covered by the digest,

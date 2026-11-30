@@ -484,8 +484,8 @@ func TestFeedback_LocationNudgeIsRaceFreeAndExpires(t *testing.T) {
 
 // Not-for-me listings leave /api/me/matches. On the free shortlist they
 // keep their slot (the visible set is the top N with them included), so no
-// locked match moves up; they are not shown and not counted as locked, and
-// undo restores exactly the same set.
+// locked match moves up; they are not shown, the locked count is unchanged,
+// and undo restores exactly the same set.
 func TestFeedback_NotForMeLeavesListByCandidateAndKeepsFreeSlots(t *testing.T) {
 	owner, app, ctx := feedbackDBs(t)
 	insertListings(t, ctx, owner, listing{id: "o1", country: "KE"}, listing{id: "o2", country: "KE"},
@@ -521,7 +521,7 @@ func TestFeedback_NotForMeLeavesListByCandidateAndKeepsFreeSlots(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"o1", "o2"}, sl.Unlocked, "the rejected match keeps its slot: o3 does not move up")
 	require.Equal(t, []string{"o2"}, shown(sl))
-	require.Equal(t, 2, sl.LockedCount, "the rejected locked match (o4) is not counted")
+	require.Equal(t, 3, sl.LockedCount, "a rejected locked match (o4) still counts: the count is no oracle for which listings are locked")
 
 	has, err := store.HasShownMatch(ctx, "c1", 2, 0.5)
 	require.NoError(t, err)
