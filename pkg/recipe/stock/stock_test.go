@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 )
@@ -129,4 +130,20 @@ func TestHimalayasAfricaFilterOnARealPage(t *testing.T) {
 	arab := "Algeria; Bahrain; Comoros; Djibouti; Egypt; Iraq; Jordan; Kuwait; Lebanon; Libya; Mauritania; Morocco; Oman; Qatar; Saudi Arabia; Somalia; Sudan; Syrian Arab Republic; Tunisia; United Arab Emirates; Yemen"
 	require.ElementsMatch(t, []string{"Kenya", arab, "", "", "", ""}, kept,
 		"Kenya, an Arab-world list naming African countries and the four worldwide roles; 14 restricted elsewhere are dropped")
+}
+
+// No bundled recipe lists a board whose terms forbid collection (One Acre
+// Fund's Greenhouse boards were dropped for that), so a seed never installs
+// one again. The crawler would refuse the fetch anyway; this keeps the list
+// honest.
+func TestRepoStockRecipesListNoTermsForbiddenBoard(t *testing.T) {
+	require.NoError(t, LoadDir(repoDir))
+	for _, name := range Names() {
+		rec := Get(name)
+		require.Falsef(t, crawlpolicy.TermsForbidden(rec.List.Endpoint), "%s: endpoint %s", name, rec.List.Endpoint)
+		for _, tenant := range rec.List.Tenants {
+			u := strings.ReplaceAll(rec.List.Endpoint, "{tenant}", tenant)
+			require.Falsef(t, crawlpolicy.TermsForbidden(u), "%s: tenant %q (%s): its terms forbid collection", name, tenant, u)
+		}
+	}
 }

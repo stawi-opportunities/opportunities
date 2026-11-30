@@ -29,6 +29,10 @@ func TestTermsForbidden(t *testing.T) {
 		{"https://notlinkedin.com", false},
 		{"https://indeed.com.evil.test", false},
 		{"https://www.indeedjobs.example.org", false},
+		{"https://oneacrefund.org/careers", true},
+		{"https://www.oneacrefund.org", true},
+		{"https://notoneacrefund.org", false},
+		{"https://oneacrefund.org.evil.test", false},
 	}
 	for _, tc := range cases {
 		if got := TermsForbidden(tc.in); got != tc.want {

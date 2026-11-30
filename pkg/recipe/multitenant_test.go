@@ -2,11 +2,13 @@ package recipe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
@@ -122,5 +124,113 @@ func TestMultiTenantListChangedMidRunIsTruncated(t *testing.T) {
 	}
 	if got := run(mk("new", "a", "b", "c")); got != TruncatedTenantsChanged {
 		t.Fatalf("changed list: truncation %q, want %q", got, TruncatedTenantsChanged)
+	}
+}
+
+// recordingFetcher answers every URL with one Greenhouse job naming the
+// requested path, and records what was asked for.
+type recordingFetcher struct{ urls []string }
+
+func (f *recordingFetcher) Get(_ context.Context, url string) ([]byte, int, error) {
+	f.urls = append(f.urls, url)
+	return fmt.Appendf(nil, `{"jobs":[{"title":"Engineer","content":"We build great distributed systems here for the whole team daily.","company_name":%q,"absolute_url":%q}]}`, url, url+"/1"), 200, nil
+}
+
+// A tenant whose employer's terms forbid collection (One Acre Fund on
+// Greenhouse) is never fetched, wherever it sits in the list, and leaving it
+// out does not truncate the pass: the other boards are still vouched for, so
+// listings taken from the denied board earlier age out.
+func TestMultiTenantSkipsTermsForbiddenTenant(t *testing.T) {
+	cases := []struct {
+		name    string
+		tenants []string
+		want    []string
+	}{
+		{"first", []string{"oafkenya", "jumia", "branch"}, []string{"jumia", "branch"}},
+		{"middle", []string{"jumia", "oneacrefund", "branch"}, []string{"jumia", "branch"}},
+		{"last", []string{"jumia", "branch", "OneAcreFund"}, []string{"jumia", "branch"}},
+		{"only", []string{"oneacrefund", "oafkenya"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &Recipe{
+				Acquisition: "api",
+				Kind:        KindRule{Mode: "fixed", Fixed: "job"},
+				List: ListRule{Mode: "api", Endpoint: "https://boards-api.greenhouse.io/v1/boards/{tenant}/jobs?content=true",
+					Tenants: tc.tenants, ItemsPath: "$.jobs", Pagination: Pagination{Mode: "none"}},
+				Detail: DetailRule{
+					Title:         FieldExtractor{From: []string{"record"}, JSONPath: "$.title"},
+					Description:   FieldExtractor{From: []string{"record"}, JSONPath: "$.content"},
+					IssuingEntity: FieldExtractor{From: []string{"record"}, JSONPath: "$.company_name"},
+					ApplyURL:      FieldExtractor{From: []string{"record"}, JSONPath: "$.absolute_url"},
+				},
+			}
+			f := &recordingFetcher{}
+			ex := NewExecutor(rec, f)
+			src := domain.Source{BaseURL: "https://boards-api.greenhouse.io", Kinds: []string{"job"}}
+			var items int
+			st := PageState{}
+			done := false
+			for range len(tc.tenants) + 1 {
+				var got []domain.ExternalOpportunity
+				var err error
+				got, _, _, st, done, err = ex.Page(context.Background(), src, st)
+				if err != nil {
+					t.Fatal(err)
+				}
+				items += len(got)
+				if done {
+					break
+				}
+			}
+			if !done {
+				t.Fatal("pass did not end")
+			}
+			var want []string
+			for _, b := range tc.want {
+				want = append(want, "https://boards-api.greenhouse.io/v1/boards/"+b+"/jobs?content=true")
+			}
+			if fmt.Sprint(f.urls) != fmt.Sprint(want) {
+				t.Fatalf("fetched %v, want %v", f.urls, want)
+			}
+			if items != len(tc.want) {
+				t.Fatalf("items %d, want %d", items, len(tc.want))
+			}
+			if got := ex.Truncation(); got != "" {
+				t.Fatalf("truncation %q, want a complete pass", got)
+			}
+		})
+	}
+}
+
+// The activation probe reads the first tenant the crawl may read, never a
+// terms-forbidden one, and refuses a list with none.
+func TestListProbeSkipsTermsForbiddenTenant(t *testing.T) {
+	mk := func(tenants ...string) *Recipe {
+		return &Recipe{
+			Acquisition: "api",
+			Kind:        KindRule{Mode: "fixed", Fixed: "job"},
+			List: ListRule{Mode: "api", Endpoint: "https://boards-api.greenhouse.io/v1/boards/{tenant}/jobs",
+				Tenants: tenants, ItemsPath: "$.jobs", Pagination: Pagination{Mode: "none"}},
+		}
+	}
+	src := domain.Source{BaseURL: "https://boards-api.greenhouse.io", Kinds: []string{"job"}}
+
+	f := &recordingFetcher{}
+	n, err := NewExecutor(mk("oafkenya", "oneacrefund", "jumia"), f).ListProbe(context.Background(), src)
+	if err != nil || n != 1 {
+		t.Fatalf("probe = %d, %v; want 1, nil", n, err)
+	}
+	if want := "[https://boards-api.greenhouse.io/v1/boards/jumia/jobs]"; fmt.Sprint(f.urls) != want {
+		t.Fatalf("probed %v, want %s", f.urls, want)
+	}
+
+	f = &recordingFetcher{}
+	_, err = NewExecutor(mk("oafkenya", "oneacrefund"), f).ListProbe(context.Background(), src)
+	if !errors.Is(err, crawlpolicy.ErrTermsForbidden) {
+		t.Fatalf("probe err = %v, want ErrTermsForbidden", err)
+	}
+	if len(f.urls) != 0 {
+		t.Fatalf("probed %v, want nothing fetched", f.urls)
 	}
 }

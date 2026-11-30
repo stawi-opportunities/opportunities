@@ -32,5 +32,18 @@
       { "source_type": "api", "base_url": "https://remoteok.com" },
       { "source_type": "api", "base_url": "https://jobicy.com" }
     ]
+  },
+  {
+    "id": "oneacrefund-terms-2026-11",
+    "dropped": true,
+    "reason": "One Acre Fund's terms of use forbid copying, republishing or commercially exploiting its content; its Greenhouse boards (oneacrefund, oafkenya) leave the greenhouse-africa tenant list and are on the crawlpolicy deny list. These rows are standalone sources an earlier release may have minted for its boards or site; their listings age out",
+    "sources": [
+      { "source_type": "generic_html", "base_url": "https://boards.greenhouse.io/oneacrefund" },
+      { "source_type": "generic_html", "base_url": "https://boards.greenhouse.io/oafkenya" },
+      { "source_type": "generic_html", "base_url": "https://job-boards.greenhouse.io/oneacrefund" },
+      { "source_type": "generic_html", "base_url": "https://job-boards.greenhouse.io/oafkenya" },
+      { "source_type": "generic_html", "base_url": "https://oneacrefund.org" },
+      { "source_type": "generic_html", "base_url": "https://www.oneacrefund.org" }
+    ]
   }
 ]

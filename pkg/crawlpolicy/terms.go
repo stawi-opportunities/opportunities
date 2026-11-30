@@ -14,18 +14,19 @@ var ErrTermsForbidden = errors.New("site terms forbid automated collection")
 
 // termsForbiddenBrands are boards whose terms forbid robots and scraping
 // without written consent (Jobberman terms clause 22, BrighterMonday
-// terms, the LinkedIn User Agreement, Indeed's terms of service): every
-// domain of the brand, in every country.
-var termsForbiddenBrands = []string{"jobberman", "brightermonday", "linkedin", "indeed"}
+// terms, the LinkedIn User Agreement, Indeed's terms of service), or
+// copying and republishing of their content (One Acre Fund's terms of use):
+// every domain of the brand, in every country.
+var termsForbiddenBrands = []string{"jobberman", "brightermonday", "linkedin", "indeed", "oneacrefund"}
 
 // TermsForbidden reports whether rawURL (or a bare host) belongs to a board
 // whose terms forbid crawling: a host whose registrable name is one of the
 // brands (jobberman.com, www.jobberman.com.gh, careers.brightermonday.co.ke,
-// brightermonday.co.tz), whatever the country suffix, or an Oracle
-// Recruiting Cloud career site on the deny list (oracle.go), by host or by
-// host and site.
+// brightermonday.co.tz), whatever the country suffix, an Oracle Recruiting
+// Cloud career site on the deny list (oracle.go), by host or by host and
+// site, or a Greenhouse board on the deny list (greenhouse.go).
 func TermsForbidden(rawURL string) bool {
-	if oracleSiteForbidden(rawURL) {
+	if oracleSiteForbidden(rawURL) || greenhouseBoardForbidden(rawURL) {
 		return true
 	}
 	host := rawURL

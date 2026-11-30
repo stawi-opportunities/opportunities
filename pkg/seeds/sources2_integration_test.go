@@ -60,7 +60,8 @@ func TestSeedLoad_RefreshesUnmodifiedStockRecipes(t *testing.T) {
 
 	got, err := recipes.Active(ctx, gh.ID)
 	require.NoError(t, err)
-	require.Contains(t, got.List.Tenants, "oafkenya", "the stock recipe's new tenants")
+	require.Contains(t, got.List.Tenants, "givedirectly", "the stock recipe's new tenants")
+	require.NotContains(t, got.List.Tenants, "oafkenya", "a board dropped from the stock recipe leaves the refreshed one")
 	require.Equal(t, "africa", got.List.LocationFilter)
 	got, err = recipes.Active(ctx, hi.ID)
 	require.NoError(t, err)
@@ -99,6 +100,60 @@ func TestApplyRetirements_EngineType(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, domain.SourcePaused, row.Status, u)
 	}
+	n, err = seeds.ApplyRetirements(ctx, retirements, list)
+	require.NoError(t, err)
+	require.Zero(t, n, "once")
+}
+
+// One Acre Fund's terms forbid republishing its content: a standalone row an
+// earlier release minted for one of its Greenhouse boards is paused once with
+// the retirement's marker (so its listings drain by MaxAge), while the
+// shared Greenhouse aggregate keeps crawling its other employers and its
+// stock recipe no longer lists the boards.
+func TestApplyRetirements_OneAcreFundTerms(t *testing.T) {
+	ctx := context.Background()
+	db, _ := seedDB(t, ctx)
+	sources := repository.NewSourceRepository(db)
+	recipes := repository.NewRecipeRepository(db)
+	require.NoError(t, stock.LoadDir("../../definitions/stock-recipes"))
+	_, err := seeds.LoadAndInsertWithRecipes(ctx, "../../seeds", sources, nil, recipes)
+	require.NoError(t, err)
+
+	const legacy = "https://boards.greenhouse.io/oafkenya"
+	inserted, err := sources.InsertIfAbsent(ctx, &domain.Source{Type: domain.SourceGenericHTML, BaseURL: legacy,
+		Status: domain.SourceActive, Kinds: pq.StringArray{"job"}})
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	all, err := seeds.Retirements()
+	require.NoError(t, err)
+	var list []seeds.Retirement
+	for _, r := range all {
+		if r.ID == "oneacrefund-terms-2026-11" {
+			list = append(list, r)
+		}
+	}
+	require.Len(t, list, 1)
+	require.True(t, list[0].Dropped)
+	retirements := repository.NewSeedRetirementRepository(db)
+	n, err := seeds.ApplyRetirements(ctx, retirements, list)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "only the legacy One Acre Fund row exists to pause")
+
+	row, err := sources.GetByTypeAndURL(ctx, domain.SourceGenericHTML, legacy)
+	require.NoError(t, err)
+	require.Equal(t, domain.SourcePaused, row.Status)
+	require.Equal(t, "seed-retire:oneacrefund-terms-2026-11", row.LastStoppedBy)
+
+	gh, err := sources.GetByTypeAndURL(ctx, domain.SourceAPI, "https://boards-api.greenhouse.io")
+	require.NoError(t, err)
+	require.Equal(t, domain.SourceActive, gh.Status, "the aggregate keeps crawling")
+	active, err := recipes.Active(ctx, gh.ID)
+	require.NoError(t, err)
+	require.NotContains(t, active.List.Tenants, "oneacrefund")
+	require.NotContains(t, active.List.Tenants, "oafkenya")
+	require.Contains(t, active.List.Tenants, "givedirectly")
+
 	n, err = seeds.ApplyRetirements(ctx, retirements, list)
 	require.NoError(t, err)
 	require.Zero(t, n, "once")

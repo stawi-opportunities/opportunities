@@ -71,13 +71,13 @@ func TestAfricaLocationFilterEastAfricanPlaces(t *testing.T) {
 // in location_keep_unknown, and dropped for the others; a listing placed
 // elsewhere is dropped for every tenant.
 func TestAfricaLocationFilterKeepUnknown(t *testing.T) {
-	r := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica, LocationKeepUnknown: []string{"oafkenya"}}}
+	r := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica, LocationKeepUnknown: []string{"givedirectly"}}}
 	for _, loc := range []string{"Rukanga", "Countries of Operations", ""} {
-		assert.True(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, "oafkenya"), loc)
+		assert.True(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, "givedirectly"), loc)
 		assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, "branch"), loc)
 	}
-	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "Remote, US"}, "oafkenya"))
-	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "London"}, "oafkenya"))
+	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "Remote, US"}, "givedirectly"))
+	assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: "London"}, "givedirectly"))
 	all := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica, LocationKeepUnknown: []string{"*"}}}
 	assert.True(t, all.keepForMarket(domain.ExternalOpportunity{LocationText: "Ondo State"}, "m-kopa"))
 }

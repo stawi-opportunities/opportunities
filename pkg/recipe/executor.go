@@ -913,13 +913,22 @@ func isSitemapURL(u string) bool {
 // recipes shipped that way and would have zero-yielded their boards).
 func (e *Executor) ListProbe(ctx context.Context, src domain.Source) (int, error) {
 	if e.recipe.Acquisition == "api" {
-		// Probe the first tenant for a multi-tenant source, else the single endpoint.
+		// Probe the first tenant the crawl may read for a multi-tenant
+		// source, else the single endpoint.
 		pageURL, tenant := "", ""
 		if t := e.recipe.List.Tenants; len(t) > 0 {
-			tenant = t[0]
-			pageURL = strings.ReplaceAll(e.recipe.List.Endpoint, "{tenant}", tenant)
-			if u, uerr := resolveURL(src.BaseURL, pageURL); uerr == nil {
-				pageURL = u.String()
+			for _, cand := range t {
+				u := strings.ReplaceAll(e.recipe.List.Endpoint, "{tenant}", cand)
+				if r, uerr := resolveURL(src.BaseURL, u); uerr == nil {
+					u = r.String()
+				}
+				if !crawlpolicy.TermsForbidden(u) {
+					pageURL, tenant = u, cand
+					break
+				}
+			}
+			if pageURL == "" {
+				return 0, fmt.Errorf("recipe: every tenant: %w", crawlpolicy.ErrTermsForbidden)
 			}
 		} else {
 			var err error
@@ -1004,8 +1013,17 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		if u, uerr := resolveURL(src.BaseURL, pageURL); uerr == nil {
 			pageURL = u.String()
 		}
-		items, raw, status, _, perr := e.apiPage(ctx, src, pageURL, tenant)
 		done := pg >= len(tenants)
+		if crawlpolicy.TermsForbidden(pageURL) {
+			// A board whose employer's terms forbid collection is left
+			// out by policy, not failed: the pass still covers every
+			// board it may crawl, so it is not truncated, and listings
+			// earlier crawls took from that board age out.
+			util.Log(ctx).WithField("tenant", tenant).
+				Info("recipe.api: tenant terms forbid collection; skipping")
+			return nil, nil, 0, PageState{page: pg + 1, fp: tfp}, done, nil
+		}
+		items, raw, status, _, perr := e.apiPage(ctx, src, pageURL, tenant)
 		if perr != nil {
 			util.Log(ctx).WithError(perr).WithField("tenant", tenant).
 				Warn("recipe.api: tenant failed; skipping")

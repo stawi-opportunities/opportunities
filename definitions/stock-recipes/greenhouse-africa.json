@@ -14,11 +14,9 @@
     },
     "items_path": "$.jobs",
     "tenants": [
-      "oafkenya",
       "givedirectly",
       "acumen",
       "alxafrica",
-      "oneacrefund",
       "flyzipline",
       "jumia",
       "moniepoint",
@@ -28,10 +26,8 @@
     ],
     "location_filter": "africa",
     "location_keep_unknown": [
-      "oafkenya",
       "givedirectly",
       "alxafrica",
-      "oneacrefund",
       "jumia",
       "moniepoint",
       "ozow"
