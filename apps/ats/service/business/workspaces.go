@@ -20,8 +20,8 @@ import (
 
 // PartitionProvisioner creates and removes workspace tenancy partitions.
 type PartitionProvisioner interface {
-	// CreateWorkspacePartition creates the workspace's own parentless
-	// partition of the Stawi CV tenant and returns (tenantID, partitionID).
+	// CreateWorkspacePartition creates the workspace's own partition, a
+	// child of the Stawi CV Hire container, and returns (tenantID, partitionID).
 	CreateWorkspacePartition(ctx context.Context, workspaceID, name, ownerProfileID string) (tenantID, partitionID string, err error)
 	// RemoveWorkspacePartition removes a workspace partition this service
 	// created that never became a workspace (an orphan).
@@ -111,6 +111,19 @@ func (s *Service) CreateWorkspace(ctx context.Context, name string) (*models.Wor
 	if existing, err := s.Workspaces.GetByOwnerName(ctx, profileID, key); err != nil || existing != nil {
 		return existing, false, err
 	}
+	// A workspace is a tenancy partition: only a person with a verified
+	// email may create one, so throwaway accounts cannot use up the daily
+	// cap.
+	if s.Emails == nil {
+		return nil, false, fmt.Errorf("%w: email check not configured", models.ErrUnavailable)
+	}
+	emails, err := s.Emails.VerifiedEmails(ctx, profileID)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(emails) == 0 {
+		return nil, false, fmt.Errorf("%w: verify your email address before creating a company workspace", models.ErrForbidden)
+	}
 	capDay := s.WorkspaceDailyCap
 	if capDay <= 0 {
 		capDay = DefaultWorkspaceDailyCap
@@ -132,6 +145,11 @@ func (s *Service) CreateWorkspace(ctx context.Context, name string) (*models.Wor
 		return nil, false, err
 	}
 	ws.DataTenantID, ws.DataPartitionID = tenantID, partitionID
+	// Recorded at once: if this process dies before activation, the
+	// sweeper finds the partition and removes it.
+	if err := s.Workspaces.RecordPartition(ctx, ws); err != nil {
+		util.Log(ctx).WithError(err).WithField("workspace_id", ws.ID).Warn("ats: reservation partition not recorded")
+	}
 	owner := &models.WorkspaceMember{ProfileID: profileID, Role: models.RoleOwner}
 	if err := s.Workspaces.ActivateWorkspace(ctx, ws, owner); err != nil {
 		if rerr := s.Partitions.RemoveWorkspacePartition(ctx, partitionID); rerr != nil {
@@ -142,6 +160,32 @@ func (s *Service) CreateWorkspace(ctx context.Context, name string) (*models.Wor
 		return nil, false, err
 	}
 	return ws, true, nil
+}
+
+// SweepAbandonedWorkspaces removes what an abandoned create left behind (a
+// create whose process died between the reservation and its activation):
+// the workspace partition, when it was recorded, then the reservation.
+// It returns how many reservations it cleared.
+func (s *Service) SweepAbandonedWorkspaces(ctx context.Context) (int, error) {
+	stale, err := s.Workspaces.StaleReservations(ctx, time.Now().UTC().Add(-workspaceReservationTTL), 50)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, ws := range stale {
+		if ws.DataPartitionID != "" && s.Partitions != nil {
+			if err := s.Partitions.RemoveWorkspacePartition(ctx, ws.DataPartitionID); err != nil {
+				util.Log(ctx).WithError(err).WithField("workspace_id", ws.ID).WithField("partition_id", ws.DataPartitionID).
+					Warn("ats: abandoned workspace partition not removed; retried next sweep")
+				continue
+			}
+		}
+		if err := s.Workspaces.DropReservation(ctx, ws.ID); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 func (s *Service) dropReservation(ctx context.Context, workspaceID string) {

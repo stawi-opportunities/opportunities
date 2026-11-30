@@ -113,8 +113,8 @@ func (t TenancyPartitions) RemoveWorkspacePartition(ctx context.Context, partiti
 			}
 		}
 		_, err = t.Client.RemovePartition(t.asContainer(ctx), &tenancyv1.RemovePartitionRequest{Id: partitionID})
-		if err == nil {
-			return nil
+		if err == nil || connect.CodeOf(err) == connect.CodeNotFound {
+			return nil // removed (now or before)
 		}
 		if connect.CodeOf(err) != connect.CodePermissionDenied {
 			break

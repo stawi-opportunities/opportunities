@@ -106,6 +106,26 @@ func (r *interviewRepository) GetInPartition(ctx context.Context, tenantID, part
 	return &iv, nil
 }
 
+func (r *interviewRepository) CancelProposed(ctx context.Context, tenantID, partitionID, applicationID, jobID string) (int64, error) {
+	db := r.Pool().DB(ctx, false)
+	q := db.Table(models.Interview{}.TableName()).
+		Where("tenant_id = ? AND partition_id = ? AND status = ? AND deleted_at IS NULL", tenantID, partitionID, models.InterviewProposed)
+	switch {
+	case applicationID != "":
+		q = q.Where("application_id = ?", applicationID)
+	case jobID != "":
+		q = q.Where("application_id IN (?)", db.Table(models.Application{}.TableName()).Select("id").
+			Where("tenant_id = ? AND partition_id = ? AND job_id = ?", tenantID, partitionID, jobID))
+	default:
+		return 0, fmt.Errorf("%w: application or job required", models.ErrInvalid)
+	}
+	res := q.Updates(map[string]any{"status": models.InterviewCanceled, "modified_at": time.Now().UTC()})
+	if res.Error != nil {
+		return 0, fmt.Errorf("ats: cancel proposed interviews: %w", res.Error)
+	}
+	return res.RowsAffected, nil
+}
+
 func (r *interviewRepository) ListByApplication(ctx context.Context, tenantID, partitionID, applicationID string, limit int) ([]*models.Interview, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100

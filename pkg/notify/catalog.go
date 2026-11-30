@@ -2,6 +2,7 @@ package notify
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/stawi-opportunities/opportunities/pkg/brand"
 )
@@ -42,8 +43,16 @@ var htmlVar = regexp.MustCompile(`\{\{\s*(\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\s
 // are text, never markup, whichever template engine service-notification
 // runs (text/template's html function; html/template treats it as its own
 // escaper and does not escape twice). Conditions ({{if .x}}) are untouched.
+// A trusted variable (name ending in TrustedHTMLSuffix, sanitised by the
+// sender with SanitizeHTML) is output as markup.
 func escapeHTMLVars(body string) string {
-	return htmlVar.ReplaceAllString(body, "{{html $1}}")
+	return htmlVar.ReplaceAllStringFunc(body, func(m string) string {
+		path := htmlVar.FindStringSubmatch(m)[1]
+		if strings.HasSuffix(path, TrustedHTMLSuffix) {
+			return m
+		}
+		return "{{html " + path + "}}"
+	})
 }
 
 func catalog(cfg Templates) []Definition {

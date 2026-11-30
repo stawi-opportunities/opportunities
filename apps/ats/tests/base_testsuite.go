@@ -303,8 +303,24 @@ func (f *FakeEmails) Verify(profileID, email string) {
 	f.emails[profileID] = append(f.emails[profileID], email)
 }
 
+// Unverified makes profileID one with no verified email.
+func (f *FakeEmails) Unverified(profileID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.emails == nil {
+		f.emails = map[string][]string{}
+	}
+	f.emails[profileID] = []string{}
+}
+
+// VerifiedEmails is what Verify/Unverified set; a profile never mentioned
+// has one verified address of its own (<profile>@verified.test).
 func (f *FakeEmails) VerifiedEmails(_ context.Context, profileID string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.emails[profileID]...), nil
+	got, ok := f.emails[profileID]
+	if !ok {
+		return []string{profileID + "@verified.test"}, nil
+	}
+	return append([]string(nil), got...), nil
 }

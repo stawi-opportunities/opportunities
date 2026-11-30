@@ -234,6 +234,25 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		worker.Run(bgCtx)
 		return nil
 	}}
+	// Abandoned workspace creates: remove the partition they left, then the
+	// reservation (every few minutes; each replica may sweep, which is
+	// idempotent: tenancy's NotFound counts as removed).
+	sweepLoop := background.Loop{Name: "workspace-sweeper", Run: func(bgCtx context.Context) error {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return nil
+			case <-t.C:
+				if n, err := biz.SweepAbandonedWorkspaces(bgCtx); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: workspace sweep failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("cleared", n).Info("ats: abandoned workspace creates cleared")
+				}
+			}
+		}
+	}}
 
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
@@ -266,7 +285,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	}
 	return append(queueOpts,
 		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
-		background.Option(outboxLoop),
+		background.Option(outboxLoop, sweepLoop),
 	), nil
 }
 
@@ -326,7 +345,7 @@ func setupNotificationClient(
 }
 
 // setupWorkspacePartitions dials tenancy to create workspace partitions:
-// parentless partitions of HIRE_WORKSPACE_TENANT_ID (fixed by config,
+// children of the Stawi CV Hire container partition of HIRE_WORKSPACE_TENANT_ID (fixed by config,
 // never chosen by a request). Required with JWT; local/dev without tenancy
 // gets in-process partition ids.
 func setupWorkspacePartitions(ctx context.Context, cfg *atsconfig.Config) (business.PartitionProvisioner, error) {

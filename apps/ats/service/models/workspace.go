@@ -7,8 +7,9 @@ import (
 )
 
 // Workspace is an employer's company workspace. Its data (jobs,
-// applications, interviews) lives in its own parentless tenancy partition
-// of the Stawi CV tenant (DataTenantID/DataPartitionID). The workspace,
+// applications, interviews) lives in its own tenancy partition, a child of
+// the Stawi CV Hire container in the Stawi CV tenant
+// (DataTenantID/DataPartitionID). The workspace,
 // member and invite rows themselves are the registry: they live in the
 // Stawi CV registry partition (BaseModel tenancy), where membership is
 // decided before a request is bound to a workspace.

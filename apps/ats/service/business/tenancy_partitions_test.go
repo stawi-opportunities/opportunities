@@ -153,6 +153,9 @@ func TestTenancyPartitions_TenancyErrorsAndRemove(t *testing.T) {
 	require.NoError(t, p.RemoveWorkspacePartition(context.Background(), "orphan-1"))
 	require.Equal(t, []string{"orphan-1"}, f.removed)
 	require.Equal(t, []string{hireTenant + "/" + hireContainer, hireTenant + "/" + hireContainer}, f.partitions)
+	// Already gone counts as removed; another failure is not retried.
 	f.removeErr = []error{connect.NewError(connect.CodeNotFound, "gone")}
-	require.ErrorIs(t, p.RemoveWorkspacePartition(context.Background(), "orphan-2"), models.ErrTenancy)
+	require.NoError(t, p.RemoveWorkspacePartition(context.Background(), "orphan-2"))
+	f.removeErr = []error{connect.NewError(connect.CodeInternal, "boom")}
+	require.ErrorIs(t, p.RemoveWorkspacePartition(context.Background(), "orphan-3"), models.ErrTenancy)
 }

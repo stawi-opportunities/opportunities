@@ -95,6 +95,10 @@ type InterviewRepository interface {
 	ListUpcoming(ctx context.Context, tenantID, partitionID string, from, to time.Time, limit int) ([]*models.Interview, error)
 	ListScheduledBusy(ctx context.Context, tenantID, partitionID string, from, to time.Time) ([]*models.Interview, error)
 	CountInRange(ctx context.Context, tenantID, partitionID string, from, to time.Time) (int64, error)
+	// CancelProposed cancels the still-proposed interviews of the
+	// application (applicationID) or of every application of the job
+	// (jobID): their candidates can no longer book them.
+	CancelProposed(ctx context.Context, tenantID, partitionID, applicationID, jobID string) (int64, error)
 }
 
 // HireOutcomeRepository stores results-billing rows.

@@ -474,3 +474,133 @@ func (s *WorkspaceSuite) TestCandidateInterviews_OwnOnlyAcrossWorkspaces() {
 	require.NoError(t, err)
 	require.Equal(t, models.InterviewProposed, other.GetInterviews()[0].GetStatus())
 }
+
+// A rejected, hired or closed-job candidate cannot book: rejecting, hiring
+// and closing the job cancel the proposed interviews, and the candidate
+// calls refuse a closed application or job even if one were still
+// proposed (probed by forcing it back).
+func (s *WorkspaceSuite) TestCandidateInterviews_ClosedApplicationsCannotBook() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	owner := "emp-" + util.IDString()
+	ws, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, owner), "Closing Co")
+	require.NoError(t, err)
+	emp := ClaimsContext(ctx, ws.DataTenantID, ws.DataPartitionID, owner)
+	_, err = deps.Svc.SetAvailability(emp, business.SetAvailabilityInput{Timezone: "UTC", Rules: everyDay()})
+	require.NoError(t, err)
+	j, err := deps.Svc.CreateJob(emp, business.CreateJobInput{Title: "Closing role"})
+	require.NoError(t, err)
+	_, err = deps.Svc.PublishJob(emp, j.ID)
+	require.NoError(t, err)
+	propose := func(seeker string) (appID, ivID string) {
+		a, _, err := deps.Svc.ApplyToJob(CandidateContext(ctx, seeker), business.ApplyInput{JobID: j.ID, Consent: true})
+		require.NoError(t, err)
+		for _, st := range []string{models.StageScreen, models.StageInterview} {
+			_, err = deps.Svc.Advance(emp, a.ID, st, "")
+			require.NoError(t, err)
+		}
+		iv, err := deps.Svc.ProposeInterview(emp, business.ProposeInterviewInput{ApplicationID: a.ID, DurationMin: 30})
+		require.NoError(t, err)
+		return a.ID, iv.ID
+	}
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	status := func(ivID string) string {
+		var iv models.Interview
+		require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).Where("id = ?", ivID).First(&iv).Error)
+		return iv.Status
+	}
+	reopen := func(ivID string) {
+		require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), false).Table(models.Interview{}.TableName()).
+			Where("id = ?", ivID).Update("status", models.InterviewProposed).Error)
+	}
+	book := func(seeker, appID, ivID string) error {
+		me := srv.as(seeker, "")
+		slots, err := me.ListMyInterviewSlots(ctx, &atsv1.ListMyInterviewSlotsRequest{ApplicationId: appID, InterviewId: ivID})
+		if err != nil {
+			return err
+		}
+		start, end := time.Now().Add(time.Hour).UTC().Format(time.RFC3339), time.Now().Add(90*time.Minute).UTC().Format(time.RFC3339)
+		if len(slots.GetSlots()) > 0 {
+			start, end = slots.GetSlots()[0].GetStart(), slots.GetSlots()[0].GetEnd()
+		}
+		_, err = me.BookMyInterview(ctx, &atsv1.BookMyInterviewRequest{ApplicationId: appID, InterviewId: ivID, Start: start, End: end})
+		return err
+	}
+
+	rejected, hired, open := "rej-"+util.IDString(), "hire-"+util.IDString(), "open-"+util.IDString()
+	rApp, rIV := propose(rejected)
+	hApp, hIV := propose(hired)
+	oApp, oIV := propose(open)
+
+	_, err = deps.Svc.Advance(emp, rApp, models.StageRejected, "")
+	require.NoError(t, err)
+	require.Equal(t, models.InterviewCanceled, status(rIV), "rejecting cancels the proposal")
+	_, _, err = deps.Svc.Hire(emp, hApp)
+	require.NoError(t, err)
+	require.Equal(t, models.InterviewCanceled, status(hIV), "hiring cancels the proposal")
+	require.Equal(t, models.InterviewProposed, status(oIV), "another candidate's proposal stays")
+
+	// Even forced back to proposed, a closed application cannot book.
+	for seeker, ids := range map[string][2]string{rejected: {rApp, rIV}, hired: {hApp, hIV}} {
+		reopen(ids[1])
+		require.Equal(t, connect.CodeInvalidArgument, code(book(seeker, ids[0], ids[1])), seeker)
+	}
+
+	_, err = deps.Svc.CloseJob(emp, j.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.InterviewCanceled, status(oIV), "closing the job cancels its proposals")
+	reopen(oIV)
+	require.Equal(t, connect.CodeInvalidArgument, code(book(open, oApp, oIV)), "a closed job cannot be booked")
+}
+
+// Only a person with a verified email may create a workspace.
+func (s *WorkspaceSuite) TestCreateWorkspace_NeedsAVerifiedEmail() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	who := "unverified-" + util.IDString()
+	deps.Emails.Unverified(who)
+	_, err := srv.as(who, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Shell Co"})
+	require.Equal(t, connect.CodePermissionDenied, code(err))
+	require.Empty(t, deps.Partitions.Live, "no partition for an unverified person")
+	deps.Emails.Verify(who, "me@example.com")
+	_, err = srv.as(who, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Shell Co"})
+	require.NoError(t, err)
+}
+
+// A create abandoned after tenancy made its partition (the process died
+// before activation) is swept: the partition is removed, then the
+// reservation; one that never got a partition is just dropped.
+func (s *WorkspaceSuite) TestSweepAbandonedWorkspaces() {
+	t := s.T()
+	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
+	repo := repository.NewWorkspaceRepository(deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName), TestRegistry)
+	limits := repository.CreateLimits{PerOwnerPerDay: 10, OwnedMax: 10, GlobalPerDay: 1000, StaleAfter: time.Hour}
+	withPart := &models.Workspace{Name: "Ghost A", NameKey: "ghost a", OwnerProfileID: "ghost-" + util.IDString()}
+	_, err := repo.ReserveWorkspace(ctx, withPart, limits, time.Now())
+	require.NoError(t, err)
+	withPart.DataTenantID, withPart.DataPartitionID = "stawicv-tenant", "leaked-"+util.IDString()
+	require.NoError(t, repo.RecordPartition(ctx, withPart))
+	noPart := &models.Workspace{Name: "Ghost B", NameKey: "ghost b", OwnerProfileID: "ghost-" + util.IDString()}
+	_, err = repo.ReserveWorkspace(ctx, noPart, limits, time.Now())
+	require.NoError(t, err)
+	fresh := &models.Workspace{Name: "Busy C", NameKey: "busy c", OwnerProfileID: "busy-" + util.IDString()}
+	_, err = repo.ReserveWorkspace(ctx, fresh, limits, time.Now())
+	require.NoError(t, err)
+
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), false).Table(models.Workspace{}.TableName()).
+		Where("id IN ?", []string{withPart.ID, noPart.ID}).Update("created_at", time.Now().Add(-time.Hour)).Error)
+
+	n, err := deps.Svc.SweepAbandonedWorkspaces(ctx)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, n, 2)
+	require.Contains(t, deps.Partitions.Removed, withPart.DataPartitionID, "the leaked partition is removed")
+	stale, err := repo.StaleReservations(ctx, time.Now().Add(-time.Minute), 100)
+	require.NoError(t, err)
+	for _, w := range stale {
+		require.NotContains(t, []string{withPart.ID, noPart.ID}, w.ID)
+	}
+	var left int64
+	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).Model(&models.Workspace{}).Where("id = ?", fresh.ID).Count(&left).Error)
+	require.EqualValues(t, 1, left, "a create still in progress is left alone")
+}

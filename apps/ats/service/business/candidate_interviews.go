@@ -47,6 +47,17 @@ func (s *Service) candidateInterview(ctx context.Context, applicationID, intervi
 	if iv == nil || iv.ApplicationID != a.ID {
 		return ctx, sc, nil, fmt.Errorf("%w: interview", models.ErrNotFound)
 	}
+	// Only an open application to an open job can still be scheduled.
+	if a.Status != models.AppStatusActive {
+		return ctx, sc, nil, fmt.Errorf("%w: this application is no longer open", models.ErrInvalid)
+	}
+	j, err := s.Jobs.GetInPartition(bound, sc.TenantID, sc.PartitionID, a.JobID)
+	if err != nil {
+		return ctx, sc, nil, err
+	}
+	if j == nil || j.Status == models.JobStatusClosed {
+		return ctx, sc, nil, fmt.Errorf("%w: this job is closed", models.ErrInvalid)
+	}
 	return bound, sc, iv, nil
 }
 

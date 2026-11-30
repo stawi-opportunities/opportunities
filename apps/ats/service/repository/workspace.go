@@ -38,6 +38,12 @@ type WorkspaceRepository interface {
 	// ActivateWorkspace records the workspace's partition and its owner
 	// membership, and marks it active.
 	ActivateWorkspace(ctx context.Context, ws *models.Workspace, owner *models.WorkspaceMember) error
+	// RecordPartition notes a provisioning workspace's partition as soon as
+	// tenancy created it (for the sweeper, should activation never come).
+	RecordPartition(ctx context.Context, ws *models.Workspace) error
+	// StaleReservations are workspaces still provisioning since before
+	// olderThan: their create was abandoned.
+	StaleReservations(ctx context.Context, olderThan time.Time, limit int) ([]*models.Workspace, error)
 	// DropReservation removes a provisioning workspace whose partition was
 	// not created (or was removed again).
 	DropReservation(ctx context.Context, workspaceID string) error
@@ -119,8 +125,10 @@ func (r *workspaceRepository) ReserveWorkspace(ctx context.Context, ws *models.W
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", wsCreateLock).Error; err != nil {
 			return fmt.Errorf("ats: workspace create lock: %w", err)
 		}
-		// Abandoned reservations free their name and stop counting.
-		if err := tx.Where("status = ? AND created_at < ?", models.WorkspaceProvisioning, now.Add(-limits.StaleAfter)).
+		// Abandoned reservations that never got a partition free their name
+		// and stop counting; one with a partition waits for the sweeper,
+		// which removes the partition first.
+		if err := tx.Where("status = ? AND created_at < ? AND data_partition_id = ''", models.WorkspaceProvisioning, now.Add(-limits.StaleAfter)).
 			Delete(&models.Workspace{}).Error; err != nil {
 			return fmt.Errorf("ats: drop stale reservations: %w", err)
 		}
@@ -191,6 +199,24 @@ func (r *workspaceRepository) ActivateWorkspace(ctx context.Context, ws *models.
 		ws.Status = models.WorkspaceActive
 		return nil
 	})
+}
+
+func (r *workspaceRepository) RecordPartition(ctx context.Context, ws *models.Workspace) error {
+	if err := r.db(ctx, false).Table(models.Workspace{}.TableName()).
+		Where("id = ? AND status = ? AND deleted_at IS NULL", ws.ID, models.WorkspaceProvisioning).
+		Updates(map[string]any{"data_tenant_id": ws.DataTenantID, "data_partition_id": ws.DataPartitionID, "modified_at": time.Now().UTC()}).Error; err != nil {
+		return fmt.Errorf("ats: record workspace partition: %w", err)
+	}
+	return nil
+}
+
+func (r *workspaceRepository) StaleReservations(ctx context.Context, olderThan time.Time, limit int) ([]*models.Workspace, error) {
+	var out []*models.Workspace
+	if err := r.db(ctx, true).Where("status = ? AND created_at < ?", models.WorkspaceProvisioning, olderThan).
+		Order("created_at").Limit(limit).Find(&out).Error; err != nil {
+		return nil, fmt.Errorf("ats: stale reservations: %w", err)
+	}
+	return out, nil
 }
 
 func (r *workspaceRepository) DropReservation(ctx context.Context, workspaceID string) error {

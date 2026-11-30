@@ -43,8 +43,8 @@ type Config struct {
 	// TenancyServiceWorkloadAPITargetPath optional SPIFFE path.
 	TenancyServiceWorkloadAPITargetPath string `env:"TENANCY_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:""`
 	// WorkspaceTenantID is the tenant employer workspaces are created in
-	// (the Stawi CV tenant), each a parentless partition; never chosen by a
-	// request.
+	// (the Stawi CV tenant), each a child of the Stawi CV Hire container
+	// partition; never chosen by a request.
 	WorkspaceTenantID string `env:"HIRE_WORKSPACE_TENANT_ID" envDefault:""`
 	// WorkspaceContainerPartitionID is the "Stawi CV Hire" container
 	// partition of the workspace tenant: every workspace partition is its
