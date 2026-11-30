@@ -191,3 +191,22 @@ func TestTermsForbiddenHostsAreNeverFetched(t *testing.T) {
 	}
 	assert.Zero(t, d.calls)
 }
+
+// A caller cannot change the crawler's identity: User-Agent and Sec-*
+// headers it passes are dropped.
+func TestCallerCannotOverrideIdentity(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+	}))
+	defer srv.Close()
+	_, _, err := NewClient(5*time.Second, botUA).Get(context.Background(), srv.URL, map[string]string{
+		"User-Agent": "Mozilla/5.0 Chrome/131", "user-agent": "x", "Sec-Ch-Ua": `"Chrome"`, "Sec-Fetch-Mode": "navigate",
+		"X-Api-Key": "k",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, botUA, got.Get("User-Agent"))
+	assert.Empty(t, got.Get("Sec-Ch-Ua"))
+	assert.Empty(t, got.Get("Sec-Fetch-Mode"))
+	assert.Equal(t, "k", got.Get("X-Api-Key"), "other headers pass through")
+}

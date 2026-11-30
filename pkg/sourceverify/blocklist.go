@@ -15,6 +15,8 @@ package sourceverify
 import (
 	"net/url"
 	"strings"
+
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 // BlockedHosts is the canonical list of hostnames the platform refuses to
@@ -49,7 +51,13 @@ var BlockedHosts = map[string]bool{
 // suffix) is on the blocklist. host should already be lowercase and
 // stripped of any "www." prefix; the helper is conservative and
 // re-applies the lower/trim to be safe.
+//
+// Boards whose terms forbid automated collection (crawlpolicy) are blocked
+// too, so they can be neither registered nor verified.
 func IsBlockedHost(host string) bool {
+	if crawlpolicy.TermsForbidden(host) {
+		return true
+	}
 	host = strings.ToLower(strings.TrimPrefix(host, "www."))
 	if BlockedHosts[host] {
 		return true

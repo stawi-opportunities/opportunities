@@ -20,8 +20,10 @@ type fakeSourceHealthRepo struct {
 	statuses map[string]domain.SourceStatus
 	// lastSeen records UpdateNextCrawl (which moves last_seen_at);
 	// ScheduleNextCrawl only sets nextSeen.
-	lastSeen map[string]time.Time
-	waiting  map[string]*time.Time
+	lastSeen     map[string]time.Time
+	waiting      map[string]*time.Time
+	waitState    map[string]string
+	unproductive map[string]int
 
 	// src, when set, is returned by GetByID (with the requested ID
 	// stamped) so tests can shape status / failure counters.
@@ -30,11 +32,13 @@ type fakeSourceHealthRepo struct {
 
 func newFakeHealthRepo() *fakeSourceHealthRepo {
 	return &fakeSourceHealthRepo{
-		tuning:   map[string]bool{},
-		nextSeen: map[string]time.Time{},
-		statuses: map[string]domain.SourceStatus{},
-		lastSeen: map[string]time.Time{},
-		waiting:  map[string]*time.Time{},
+		tuning:       map[string]bool{},
+		nextSeen:     map[string]time.Time{},
+		statuses:     map[string]domain.SourceStatus{},
+		lastSeen:     map[string]time.Time{},
+		waiting:      map[string]*time.Time{},
+		waitState:    map[string]string{},
+		unproductive: map[string]int{},
 	}
 }
 
@@ -86,8 +90,13 @@ func (r *fakeSourceHealthRepo) ScheduleNextCrawl(_ context.Context, id string, n
 	r.nextSeen[id] = next
 	return nil
 }
-func (r *fakeSourceHealthRepo) SetWaitingSince(_ context.Context, id string, at *time.Time) error {
+func (r *fakeSourceHealthRepo) SetWaiting(_ context.Context, id string, at *time.Time, state string) error {
 	r.waiting[id] = at
+	r.waitState[id] = state
+	return nil
+}
+func (r *fakeSourceHealthRepo) BumpUnproductive(_ context.Context, id string) error {
+	r.unproductive[id]++
 	return nil
 }
 

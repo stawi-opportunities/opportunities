@@ -102,9 +102,16 @@ func NewTyped(client *httpx.Client, st domain.SourceType, opts ...Option) *Conne
 func (c *Connector) Type() domain.SourceType { return c.sourceType }
 
 // Crawl begins a sitemap-based crawl of the given source.
-// Uses source.LastSeenAt to skip sitemap entries that haven't changed since last crawl.
-// Each discovered URL is fetched and mapped via schema.org JobPosting JSON-LD
-// — URL-only stubs are never emitted.
+//
+// The board is read leaf sitemap by leaf sitemap: the index files are
+// listed first (robots.txt Sitemap: lines, sitemap indexes), then each
+// Next reads at most one leaf urlset and fetches one batch of its job
+// pages. Every slice therefore does bounded work and checkpoints often, and
+// a later slice resumes at the leaf and position it stopped at, so the tail
+// of a large index is reached over successive slices.
+//
+// Entries whose lastmod is before source.LastSeenAt are skipped
+// (incremental refresh); such a pass is not complete for reconcile.
 func (c *Connector) Crawl(_ context.Context, source domain.Source) connectors.CrawlIterator {
 	return &iterator{
 		client:     c.client,
@@ -116,35 +123,48 @@ func (c *Connector) Crawl(_ context.Context, source domain.Source) connectors.Cr
 	}
 }
 
-// cursor is the resume state persisted between crawl slices: how far into
-// the discovered URL list the run got, and the last URL it finished (the
-// list is re-read each slice and may have shifted).
+// cursor is the resume state persisted between crawl slices.
 type cursor struct {
+	// Leaf is the index of the leaf sitemap being read; Pos the position
+	// in its (filtered) URL list, Last the last URL finished there (the
+	// list is re-read each slice and may have shifted).
+	Leaf int    `json:"leaf,omitempty"`
 	Pos  int    `json:"pos"`
 	Last string `json:"last,omitempty"`
 	// Since is the lastmod cutoff the run started with: every slice of the
-	// run filters the sitemap the same way, so Pos and Last keep pointing
-	// into the same list.
+	// run filters the sitemap the same way.
 	Since *time.Time `json:"since,omitempty"`
+	// Trunc carries why an earlier slice of the run did not observe the
+	// whole board; Filtered that the lastmod cutoff skipped entries.
+	Trunc    string `json:"trunc,omitempty"`
+	Filtered bool   `json:"filtered,omitempty"`
+	// Seen counts job URLs the run read so far; Failed that a leaf failed.
+	Seen   int  `json:"seen,omitempty"`
+	Failed bool `json:"failed,omitempty"`
 }
 
-// CrawlResume continues a run from the checkpoint of an earlier slice, so a
-// sitemap larger than one slice is read to the end over several slices
-// instead of re-reading its first pages every time. A nil or unreadable
-// checkpoint starts from the top, as Crawl does.
+// Truncation reasons (connectors.Completeness).
+const (
+	TruncatedSitemapFetch = "sitemap_fetch"
+	TruncatedDetailFetch  = "detail_fetch"
+	TruncatedSitemapCap   = "sitemap_cap"
+)
+
+// CrawlResume continues a run from the checkpoint of an earlier slice. A
+// nil or unreadable checkpoint starts from the top, as Crawl does.
 func (c *Connector) CrawlResume(ctx context.Context, source domain.Source, cp *connectors.CheckpointState) connectors.CrawlIterator {
 	it, _ := c.Crawl(ctx, source).(*iterator)
 	if cp == nil || len(cp.Cursor) == 0 {
 		return it
 	}
 	var cur cursor
-	if err := json.Unmarshal(cp.Cursor, &cur); err != nil || cur.Pos < 0 {
+	if err := json.Unmarshal(cp.Cursor, &cur); err != nil || cur.Pos < 0 || cur.Leaf < 0 {
 		return it
 	}
 	it.resume = &cur
-	// The run's own cutoff, not the source's current LastSeenAt (which a
-	// finished slice may have moved): entries the first slice kept must not
-	// be dropped as unchanged, nor unchanged ones fetched.
+	it.leaf = cur.Leaf
+	it.trunc, it.filtered, it.seen, it.leafFailed = cur.Trunc, cur.Filtered, cur.Seen, cur.Failed
+	// The run's own cutoff, not the source's current LastSeenAt.
 	it.lastSeenAt = cur.Since
 	return it
 }
@@ -154,111 +174,289 @@ func (c *Connector) CrawlResume(ctx context.Context, source domain.Source, cp *c
 // --------------------------------------------------------------------------
 
 type iterator struct {
-	client   *httpx.Client
-	limiter  *httpx.HostLimiter
-	resume   *cursor // set by CrawlResume
-	lastDone string  // last URL of the most recent batch
-	// deadline is the slice deadline (SetDeadline); discovery stops there.
-	deadline        time.Time
-	fetchedSitemaps int
-	// truncated: discovery stopped at a cap or the deadline.
-	truncated bool
+	client     *httpx.Client
+	limiter    *httpx.HostLimiter
+	sourceType domain.SourceType
+	baseURL    string
+	batchSize  int
+	lastSeenAt *time.Time // skip sitemap entries older than this
+	resume     *cursor    // set by CrawlResume
+
+	leaves  []string // leaf sitemap URLs, listed once per slice
+	listed  bool
+	leaf    int      // current leaf
+	urls    []string // job URLs of the current leaf (nil: not read yet)
+	pos     int      // position in urls
+	last    string   // last URL finished
+	fetches int      // sitemap files fetched this slice
+	// leafCache holds a root urlset already fetched while listing.
+	leafCache map[string][]byte
+
+	trunc      string // first truncation reason of the run
+	filtered   bool   // the lastmod cutoff skipped entries
+	seen       int    // job URLs read by the run
+	leafFailed bool   // a leaf sitemap could not be read
+
 	// detailFetches / detailDisallowed count this slice's job-page fetches
 	// and how many robots.txt refused.
 	detailFetches, detailDisallowed int
-	sourceType                      domain.SourceType
-	baseURL                         string
-	lastSeenAt                      *time.Time // skip sitemap entries older than this
-	jobURLs                         []string   // all discovered job URLs
-	pos                             int        // current position in jobURLs
-	batchSize                       int
-	raw                             []byte
-	status                          int
-	err                             error
-	done                            bool
-	jobs                            []domain.ExternalOpportunity
+
+	raw    []byte
+	status int
+	err    error
+	done   bool
+	jobs   []domain.ExternalOpportunity
 }
 
+const (
+	// maxSitemapFetches caps the index files one listing reads.
+	maxSitemapFetches = 500
+	// maxLeaves caps the leaf sitemaps one pass reads.
+	maxLeaves = 2000
+)
+
+func (it *iterator) markTruncated(reason string) {
+	if it.trunc == "" {
+		it.trunc = reason
+	}
+}
+
+// Next reads (at most) one leaf sitemap and fetches one batch of its job
+// pages. An empty batch is still returned as a page so the crawl handler
+// checkpoints, renews its lease and honours the slice budget.
 func (it *iterator) Next(ctx context.Context) bool {
 	if it.err != nil || it.done {
+		it.jobs = nil
 		return false
 	}
-
-	// First call: discover all job URLs from sitemaps.
-	if it.jobURLs == nil {
-		if err := it.discover(ctx); err != nil {
+	if !it.listed {
+		if err := it.listLeaves(ctx); err != nil {
 			it.err = err
 			return false
 		}
-		util.Log(ctx).
-			WithField("url", it.baseURL).
-			WithField("count", len(it.jobURLs)).
-			Info("sitemapcrawler: discovered job URLs")
-		if len(it.jobURLs) == 0 {
-			it.done = true
-			return false
-		}
-		it.pos = it.resumePos()
+		it.listed = true
 	}
-
-	// Advance until we fill a non-empty structured batch or run out of URLs.
-	// Pages without JobPosting JSON-LD are skipped (no AI stubs).
-	for it.pos < len(it.jobURLs) {
-		end := it.pos + it.batchSize
-		if end > len(it.jobURLs) {
-			end = len(it.jobURLs)
+	for it.urls == nil || it.pos >= len(it.urls) {
+		if it.urls != nil { // current leaf finished
+			it.leaf++
+			it.urls, it.pos = nil, 0
 		}
-		batch := it.jobURLs[it.pos:end]
-		it.pos = end
-		it.lastDone = batch[len(batch)-1]
-
-		jobs := make([]domain.ExternalOpportunity, 0, len(batch))
-		var lastStatus int
-		var lastBody []byte
-		structured, skipped, disallowed := 0, 0, 0
-		for _, u := range batch {
-			if err := it.limiter.Wait(ctx, u, 0); err != nil {
-				it.err = err
+		if it.leaf >= len(it.leaves) {
+			return it.finish()
+		}
+		urls, err := it.readLeaf(ctx, it.leaves[it.leaf])
+		if err != nil {
+			if blocking(err) {
+				it.err = fmt.Errorf("sitemapcrawler: %s: %w", it.leaves[it.leaf], err)
 				return false
 			}
-			opp, body, status, ok, ferr := fetchStructuredJob(httpx.WithHostLimit(ctx, it.limiter, 0), it.client, u, it.sourceType)
-			lastStatus, lastBody = status, body
-			it.detailFetches++
-			if errors.Is(ferr, robots.ErrDisallowed) {
-				disallowed++
-				it.detailDisallowed++
-			}
-			if !ok || opp == nil {
-				skipped++
-				continue
-			}
-			jobs = append(jobs, *opp)
-			structured++
+			it.leafFailed = true
+			it.markTruncated(TruncatedSitemapFetch)
+			util.Log(ctx).WithError(err).WithField("url", it.leaves[it.leaf]).Warn("sitemapcrawler: leaf sitemap failed")
+			urls = []string{}
 		}
-		it.raw = lastBody
-		it.status = lastStatus
-		if disallowed > 0 {
-			util.Log(ctx).WithField("url", it.baseURL).WithField("disallowed", disallowed).
-				Warn("sitemapcrawler: robots.txt disallows job pages; skipped")
-		}
-		if structured > 0 || skipped > 0 {
-			util.Log(ctx).
-				WithField("structured", structured).
-				WithField("skipped_no_jsonld", skipped).
-				Debug("sitemapcrawler: structured detail batch")
-		}
-		// An empty batch is still a page: returning it lets the crawl
-		// handler checkpoint, renew its lease and honour the slice budget
-		// instead of this call fetching batch after batch on its own.
-		it.jobs = jobs
-		return true
+		it.urls = urls
+		it.pos = it.resumePos(urls)
+		it.seen += len(urls) - it.pos
 	}
 
+	end := min(it.pos+it.batchSize, len(it.urls))
+	batch := it.urls[it.pos:end]
+	it.pos = end
+	it.last = batch[len(batch)-1]
+
+	jobs := make([]domain.ExternalOpportunity, 0, len(batch))
+	disallowed := 0
+	for _, u := range batch {
+		if err := it.limiter.Wait(ctx, u, 0); err != nil {
+			it.err = err
+			return false
+		}
+		opp, body, status, ok, ferr := fetchStructuredJob(httpx.WithHostLimit(ctx, it.limiter, 0), it.client, u, it.sourceType)
+		it.raw, it.status = body, status
+		it.detailFetches++
+		switch {
+		case errors.Is(ferr, robots.ErrDisallowed):
+			disallowed++
+			it.detailDisallowed++
+			it.markTruncated(TruncatedDetailFetch)
+		case ferr != nil:
+			it.markTruncated(TruncatedDetailFetch)
+		}
+		if ok && opp != nil {
+			jobs = append(jobs, *opp)
+		}
+	}
+	if disallowed > 0 {
+		util.Log(ctx).WithField("url", it.baseURL).WithField("disallowed", disallowed).
+			Warn("sitemapcrawler: robots.txt disallows job pages; skipped")
+	}
+	it.jobs = jobs
+	if it.leaf >= len(it.leaves)-1 && it.pos >= len(it.urls) {
+		// The pass's last batch: settle the outcome now, since the crawl
+		// handler completes the run without another Next.
+		it.end()
+	}
+	return true
+}
+
+// finish ends the pass with no batch to return.
+func (it *iterator) finish() bool {
+	it.end()
+	it.jobs = nil
+	return false
+}
+
+// end marks the pass over and reports an unread board as an error rather
+// than an empty, apparently complete pass.
+func (it *iterator) end() {
 	it.done = true
-	// Every job page the run tried was closed by robots.txt: report it as
-	// such (a waiting source), not as an empty but complete pass.
-	if it.detailFetches > 0 && it.detailDisallowed == it.detailFetches {
+	switch {
+	case it.detailFetches > 0 && it.detailDisallowed == it.detailFetches:
+		// Every job page tried was closed by robots.txt: a waiting source.
 		it.err = fmt.Errorf("sitemapcrawler: %s: every job page: %w", it.baseURL, robots.ErrDisallowed)
+	case it.seen == 0 && it.leafFailed:
+		it.err = fmt.Errorf("sitemapcrawler: %s: no job URLs read: a sitemap could not be fetched", it.baseURL)
+	}
+}
+
+// resumePos is where a resumed run continues in a leaf it was reading:
+// after the last URL it finished when still listed, else at the saved
+// position (clamped). Only the leaf the cursor names resumes mid-way.
+func (it *iterator) resumePos(urls []string) int {
+	r := it.resume
+	if r == nil || r.Leaf != it.leaf {
+		return 0
+	}
+	it.resume = nil
+	if r.Last != "" {
+		for i, u := range urls {
+			if u == r.Last {
+				return i + 1
+			}
+		}
+	}
+	return min(r.Pos, len(urls))
+}
+
+// listLeaves reads robots.txt and the sitemap indexes (not the leaves) to
+// list the leaf sitemaps, in order.
+func (it *iterator) listLeaves(ctx context.Context) error {
+	roots, err := it.findSitemapURLs(ctx)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	var walk func(u string, depth int) error
+	walk = func(u string, depth int) error {
+		if seen[u] || len(it.leaves) >= maxLeaves {
+			if len(it.leaves) >= maxLeaves {
+				it.markTruncated(TruncatedSitemapCap)
+			}
+			return nil
+		}
+		seen[u] = true
+		if depth > 3 {
+			return nil
+		}
+		raw, err := it.fetchSitemap(ctx, u)
+		if err != nil {
+			if blocking(err) {
+				return err
+			}
+			// The file may be a leaf that failed: keep it, readLeaf will
+			// report it; an index that failed loses its children.
+			it.leaves = append(it.leaves, u)
+			return nil
+		}
+		var idx sitemapIndex
+		if xml.Unmarshal(raw, &idx) == nil && len(idx.Sitemaps) > 0 {
+			for _, sm := range idx.Sitemaps {
+				if it.fetches >= maxSitemapFetches {
+					it.markTruncated(TruncatedSitemapCap)
+					return nil
+				}
+				if err := walk(strings.TrimSpace(sm.Loc), depth+1); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		it.leaves = append(it.leaves, u)
+		it.leafCache = map[string][]byte{u: raw}
+		return nil
+	}
+	for _, r := range roots {
+		if err := walk(r, 0); err != nil {
+			return fmt.Errorf("sitemapcrawler: %w", err)
+		}
+	}
+	return nil
+}
+
+// fetchSitemap GETs one sitemap file, paced, gunzipping .xml.gz bodies.
+func (it *iterator) fetchSitemap(ctx context.Context, u string) ([]byte, error) {
+	it.fetches++
+	if err := it.limiter.Wait(ctx, u, 0); err != nil {
+		return nil, fmt.Errorf("wait for %s: %w", u, err)
+	}
+	raw, status, err := it.client.Get(httpx.WithHostLimit(ctx, it.limiter, 0), u, nil)
+	it.raw, it.status = raw, status
+	if err != nil {
+		return nil, fmt.Errorf("fetch sitemap %s: %w", u, err)
+	}
+	if status != 200 {
+		return nil, fmt.Errorf("sitemap %s returned status %d", u, status)
+	}
+	if raw, err = gunzipSitemap(raw); err != nil {
+		return nil, fmt.Errorf("gunzip sitemap %s: %w", u, err)
+	}
+	return raw, nil
+}
+
+// readLeaf returns the job URLs of one leaf urlset, after the lastmod
+// cutoff.
+func (it *iterator) readLeaf(ctx context.Context, u string) ([]string, error) {
+	raw, ok := it.leafCache[u]
+	if !ok {
+		var err error
+		if raw, err = it.fetchSitemap(ctx, u); err != nil {
+			return nil, err
+		}
+	}
+	var us urlSet
+	if err := xml.Unmarshal(raw, &us); err != nil {
+		return nil, fmt.Errorf("unmarshal urlset from %s: %w", u, err)
+	}
+	out := make([]string, 0, len(us.URLs))
+	dup := map[string]bool{}
+	for _, e := range us.URLs {
+		loc := strings.TrimSpace(e.Loc)
+		if loc == "" || dup[loc] || !isJobURL(loc) {
+			continue
+		}
+		if it.unchanged(e.LastMod) {
+			it.filtered = true
+			continue
+		}
+		dup[loc] = true
+		out = append(out, loc)
+	}
+	return out, nil
+}
+
+// unchanged reports whether a lastmod is before the run's cutoff. A
+// date-only lastmod (2026-04-16) means "some time that day": it compares
+// with the start of the cutoff's day.
+func (it *iterator) unchanged(lastMod string) bool {
+	if it.lastSeenAt == nil || lastMod == "" {
+		return false
+	}
+	if t, err := time.Parse(time.RFC3339, lastMod); err == nil {
+		return t.Before(*it.lastSeenAt)
+	}
+	if t, err := time.Parse("2006-01-02", lastMod); err == nil {
+		return t.Before(startOfDay(*it.lastSeenAt))
 	}
 	return false
 }
@@ -312,13 +510,19 @@ func (it *iterator) RawPayload() []byte                  { return it.raw }
 func (it *iterator) HTTPStatus() int                     { return it.status }
 func (it *iterator) Err() error                          { return it.err }
 
+// Content returns nil — JobPosting fields are on each item.
+func (it *iterator) Content() *content.Extracted { return nil }
+
 // Cursor is the resume point after the most recent batch (nil before the
-// sitemap was read).
+// sitemaps were listed).
 func (it *iterator) Cursor() json.RawMessage {
-	if it.jobURLs == nil {
+	if !it.listed {
 		return nil
 	}
-	b, err := json.Marshal(cursor{Pos: it.pos, Last: it.lastDone, Since: it.lastSeenAt})
+	b, err := json.Marshal(cursor{
+		Leaf: it.leaf, Pos: it.pos, Last: it.last, Since: it.lastSeenAt,
+		Trunc: it.trunc, Filtered: it.filtered, Seen: it.seen, Failed: it.leafFailed,
+	})
 	if err != nil {
 		return nil
 	}
@@ -326,139 +530,43 @@ func (it *iterator) Cursor() json.RawMessage {
 }
 
 // Checkpoint is the resume state the crawl handler persists after each
-// batch; nil until the sitemap was read.
+// batch; nil until the sitemaps were listed.
 func (it *iterator) Checkpoint() *connectors.CheckpointState {
 	cur := it.Cursor()
 	if cur == nil {
 		return nil
 	}
-	return &connectors.CheckpointState{Cursor: cur, PageIdx: it.pos / max(it.batchSize, 1), LastURL: it.lastDone}
+	return &connectors.CheckpointState{Cursor: cur, PageIdx: it.leaf, LastURL: it.last}
+}
+
+// Exhausted reports that the batch just returned was the pass's last.
+func (it *iterator) Exhausted() bool {
+	return it.done && it.err == nil
+}
+
+// Completeness reports whether the run observed the whole board: it
+// reached the end with no truncation and no lastmod filtering (an
+// incremental pass did not look at unchanged listings, so it must not
+// drive takedowns). connectors.Incremental names a pass whose only gap is
+// the lastmod cutoff.
+func (it *iterator) Completeness() (bool, string) {
+	switch {
+	case !it.done || it.err != nil:
+		return false, connectors.NotReported
+	case it.trunc != "":
+		return false, it.trunc
+	case it.filtered:
+		return false, connectors.Incremental
+	}
+	return true, ""
 }
 
 var (
 	_ connectors.ResumableConnector     = (*Connector)(nil)
 	_ connectors.CheckpointableIterator = (*iterator)(nil)
 	_ connectors.ExhaustibleIterator    = (*iterator)(nil)
+	_ connectors.CompletenessReporter   = (*iterator)(nil)
 )
-
-// Exhausted reports that the batch just returned was the sitemap's last.
-func (it *iterator) Exhausted() bool {
-	return it.jobURLs != nil && it.pos >= len(it.jobURLs)
-}
-
-// resumePos is where a resumed run continues in the freshly read URL
-// list: after the last URL it finished when that URL is still listed,
-// else at the saved position (clamped to the list).
-func (it *iterator) resumePos() int {
-	if it.resume == nil {
-		return 0
-	}
-	if it.resume.Last != "" {
-		for i, u := range it.jobURLs {
-			if u == it.resume.Last {
-				return i + 1
-			}
-		}
-	}
-	return min(it.resume.Pos, len(it.jobURLs))
-}
-
-// Content returns nil — JobPosting fields are on each item.
-func (it *iterator) Content() *content.Extracted { return nil }
-
-// --------------------------------------------------------------------------
-// Discovery logic
-// --------------------------------------------------------------------------
-
-// discover fetches robots.txt, extracts sitemap URLs, parses all sitemaps
-// (including sitemap indexes), and collects job URLs.
-func (it *iterator) discover(ctx context.Context) error {
-	sitemapURLs, err := it.findSitemapURLs(ctx)
-	if err != nil {
-		return err
-	}
-	if len(sitemapURLs) == 0 {
-		return nil
-	}
-
-	seen := make(map[string]struct{})
-	var firstErr error
-	it.fetchedSitemaps = 0
-	for _, sURL := range sitemapURLs {
-		if it.discoveryCut() {
-			break
-		}
-		urls, err := it.parseSitemap(ctx, sURL, 0)
-		if err != nil {
-			if blocking(err) {
-				return fmt.Errorf("sitemapcrawler: %s: %w", sURL, err)
-			}
-			if firstErr == nil {
-				firstErr = err
-			}
-			util.Log(ctx).WithError(err).WithField("url", sURL).Warn("sitemapcrawler: parse sitemap failed")
-			continue
-		}
-		for _, u := range urls {
-			if _, ok := seen[u]; ok {
-				continue
-			}
-			if isJobURL(u) {
-				seen[u] = struct{}{}
-				it.jobURLs = append(it.jobURLs, u)
-				if len(it.jobURLs) >= maxJobURLs {
-					it.truncated = true
-					return nil
-				}
-			}
-		}
-	}
-	// No URL at all and a sitemap failed: the board was not read, which
-	// is an error (a silent empty pass would look like a complete crawl
-	// and move the source's last_seen_at).
-	if len(it.jobURLs) == 0 && firstErr != nil {
-		return fmt.Errorf("sitemapcrawler: no job URLs read: %w", firstErr)
-	}
-	return nil
-}
-
-// blocking reports whether err closes the whole host (robots.txt, terms):
-// discovery stops and the crawl reports it instead of an empty pass.
-func blocking(err error) bool {
-	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, robots.ErrUnreachable) ||
-		errors.Is(err, crawlpolicy.ErrTermsForbidden)
-}
-
-const (
-	// maxJobURLs caps one pass's URL list; a pass is resumed by the cursor
-	// across slices, and the rest is read on the next pass.
-	maxJobURLs = 50000
-	// maxSitemapFetches caps the sitemap files one discovery reads.
-	maxSitemapFetches = 500
-)
-
-// discoveryCut reports whether discovery must stop: the slice deadline
-// passed (with some URLs already found, so the slice still makes
-// progress) or the sitemap-file cap was reached.
-func (it *iterator) discoveryCut() bool {
-	if it.fetchedSitemaps >= maxSitemapFetches {
-		it.truncated = true
-		return true
-	}
-	if it.pastDeadline() && len(it.jobURLs) > 0 {
-		it.truncated = true
-		return true
-	}
-	return false
-}
-
-func (it *iterator) pastDeadline() bool {
-	return !it.deadline.IsZero() && time.Now().After(it.deadline)
-}
-
-// SetDeadline is the crawl slice's deadline (connectors.DeadlineAware):
-// discovery of a huge sitemap index stops there with what it found.
-func (it *iterator) SetDeadline(t time.Time) { it.deadline = t }
 
 // findSitemapURLs returns sitemap URLs from robots.txt, falling back to
 // the conventional /sitemap.xml location.
@@ -472,14 +580,18 @@ func (it *iterator) findSitemapURLs(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("sitemapcrawler: %w", err)
 	}
 	if err == nil && status == 200 {
-		urls := parseSitemapDirectives(string(raw))
-		if len(urls) > 0 {
+		if urls := parseSitemapDirectives(string(raw)); len(urls) > 0 {
 			return urls, nil
 		}
 	}
-
-	// Fallback: try the conventional sitemap location.
 	return []string{it.baseURL + "/sitemap.xml"}, nil
+}
+
+// blocking reports whether err closes the whole host (robots.txt, terms):
+// the crawl reports it instead of an empty pass.
+func blocking(err error) bool {
+	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, robots.ErrUnreachable) ||
+		errors.Is(err, crawlpolicy.ErrTermsForbidden)
 }
 
 // parseSitemapDirectives extracts Sitemap: URLs from a robots.txt body.
@@ -497,83 +609,6 @@ func parseSitemapDirectives(body string) []string {
 		}
 	}
 	return urls
-}
-
-// parseSitemap fetches a sitemap URL and returns all <loc> entries.
-// If the response is a sitemapindex, it recursively fetches each sub-sitemap.
-func (it *iterator) parseSitemap(ctx context.Context, sitemapURL string, depth int) ([]string, error) {
-	if depth > 3 || it.discoveryCut() {
-		return nil, nil
-	}
-	it.fetchedSitemaps++
-	if err := it.limiter.Wait(ctx, sitemapURL, 0); err != nil {
-		return nil, fmt.Errorf("wait for %s: %w", sitemapURL, err)
-	}
-	raw, status, err := it.client.Get(httpx.WithHostLimit(ctx, it.limiter, 0), sitemapURL, nil)
-	it.raw = raw
-	it.status = status
-	if err != nil {
-		return nil, fmt.Errorf("fetch sitemap %s: %w", sitemapURL, err)
-	}
-	if status != 200 {
-		return nil, fmt.Errorf("sitemap %s returned status %d", sitemapURL, status)
-	}
-	if raw, err = gunzipSitemap(raw); err != nil {
-		return nil, fmt.Errorf("gunzip sitemap %s: %w", sitemapURL, err)
-	}
-
-	// Try to parse as sitemapindex first.
-	var idx sitemapIndex
-	if err := xml.Unmarshal(raw, &idx); err == nil && len(idx.Sitemaps) > 0 {
-		var allURLs []string
-		for _, sm := range idx.Sitemaps {
-			if len(allURLs) > 0 && it.pastDeadline() {
-				it.truncated = true
-				break
-			}
-			sub, err := it.parseSitemap(ctx, sm.Loc, depth+1)
-			if err != nil {
-				if blocking(err) {
-					return allURLs, err
-				}
-				util.Log(ctx).WithError(err).WithField("url", sm.Loc).Warn("sitemapcrawler: sub-sitemap failed")
-				continue
-			}
-			allURLs = append(allURLs, sub...)
-		}
-		return allURLs, nil
-	}
-
-	// Parse as a regular urlset.
-	var us urlSet
-	if err := xml.Unmarshal(raw, &us); err != nil {
-		return nil, fmt.Errorf("unmarshal urlset from %s: %w", sitemapURL, err)
-	}
-
-	urls := make([]string, 0, len(us.URLs))
-	for _, u := range us.URLs {
-		if u.Loc == "" {
-			continue
-		}
-		// Skip entries older than our last crawl (incremental refresh)
-		if it.lastSeenAt != nil && u.LastMod != "" {
-			if lastMod, err := time.Parse(time.RFC3339, u.LastMod); err == nil {
-				if lastMod.Before(*it.lastSeenAt) {
-					continue // unchanged since last crawl
-				}
-			}
-			// A date-only lastmod (2026-04-16) means "some time that day":
-			// compare it with the start of the last crawl's day, or an entry
-			// changed later the same day would be skipped as unchanged.
-			if lastMod, err := time.Parse("2006-01-02", u.LastMod); err == nil {
-				if lastMod.Before(startOfDay(*it.lastSeenAt)) {
-					continue
-				}
-			}
-		}
-		urls = append(urls, u.Loc)
-	}
-	return urls, nil
 }
 
 // isJobURL reports whether u looks like a job detail page URL.

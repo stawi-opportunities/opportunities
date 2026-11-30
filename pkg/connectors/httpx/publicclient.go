@@ -12,6 +12,7 @@ import (
 
 	"github.com/pitabwire/frame/v3/client"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
@@ -97,6 +98,11 @@ func publicRedirectPolicy(req *http.Request, via []*http.Request) error {
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 		return fmt.Errorf("httpx: refusing redirect to scheme %q", req.URL.Scheme)
+	}
+	// A redirect cannot carry the crawler onto a board whose terms forbid
+	// automated collection.
+	if crawlpolicy.TermsForbidden(req.URL.String()) {
+		return fmt.Errorf("httpx: redirect to %s: %w", req.URL.Host, crawlpolicy.ErrTermsForbidden)
 	}
 	return nil
 }

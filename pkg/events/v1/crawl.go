@@ -91,6 +91,12 @@ type CrawlPageCompletedV1 struct {
 	// means "this source has no more pages to crawl this cycle."
 	Cursor string `json:"cursor,omitempty"`
 
+	// PassEnded is true when this slice finished the run's pass over the
+	// board with nothing skipped except entries unchanged since the last
+	// crawl (connectors.Incremental). Only then may the source's
+	// last_seen_at, the next incremental crawl's cutoff, move.
+	PassEnded bool `json:"pass_ended,omitempty"`
+
 	// ErrorCode is populated when the crawl failed entirely (reachability
 	// probe failed, connector raised an error, or the listing returned
 	// a 5xx). Empty on success. ErrorMessage carries the human-readable

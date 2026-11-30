@@ -124,11 +124,25 @@ func NewClientFromDoer(doer HTTPDoer, userAgent string) *Client {
 // applyHeaders sets the outgoing request headers: the crawler's own
 // User-Agent (it always identifies as the bot it is; there is no browser
 // emulation), then the caller's per-request headers.
+//
+// Callers (recipes, connectors) cannot change the crawler's identity: a
+// User-Agent or Sec-* (browser client hint / fetch metadata) header they
+// pass is dropped.
 func (c *Client) applyHeaders(req *http.Request, headers map[string]string) {
-	req.Header.Set("User-Agent", c.userAgent)
 	for k, v := range headers {
+		if IdentityHeader(k) {
+			continue
+		}
 		req.Header.Set(k, v)
 	}
+	req.Header.Set("User-Agent", c.userAgent)
+}
+
+// IdentityHeader reports whether a header names the client's identity
+// (User-Agent, Sec-*), which only the crawler itself sets.
+func IdentityHeader(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	return n == "user-agent" || strings.HasPrefix(n, "sec-")
 }
 
 // Get performs a GET request to url, attaching any extra headers supplied.

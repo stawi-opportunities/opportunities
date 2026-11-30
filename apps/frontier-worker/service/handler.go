@@ -8,6 +8,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/spec/schemaorgjsonld"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
@@ -28,6 +30,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // Deps bundles the collaborators the frontier-worker needs.
@@ -188,25 +191,10 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 		WithField("source_id", u.SourceID).
 		WithField("host", u.Host)
 
-	body, status, err := h.deps.Fetcher.Get(ctx, u.CanonicalURL, nil)
-	if err != nil {
-		log.WithError(err).Warn("frontier-worker: fetch failed")
-		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, err, h.deps.MaxAttempts); failErr != nil {
-			log.WithError(failErr).Warn("frontier-worker: Fail failed")
-		}
-		return
-	}
-	if status < 200 || status >= 300 {
-		statusErr := fmt.Errorf("HTTP %d", status)
-		log.WithField("status", status).Warn("frontier-worker: non-2xx")
-		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, statusErr, h.deps.MaxAttempts); failErr != nil {
-			log.WithError(failErr).Warn("frontier-worker: Fail failed")
-		}
-		return
-	}
-
-	// Load the source so we can stamp source-derived fields
-	// (Country, Kinds, etc.) on the emitted variant.
+	// Load the source first: a paused, stopped or otherwise non-crawling
+	// source's URLs are not fetched at all (an operator pause, or a board
+	// paused because its terms forbid crawling, also stops the frontier),
+	// and its fields (Country, Kinds) stamp the emitted variant.
 	src, err := h.deps.Sources.GetByID(ctx, u.SourceID)
 	if err != nil {
 		log.WithError(err).Warn("frontier-worker: source lookup failed")
@@ -222,6 +210,39 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 		notFoundErr := fmt.Errorf("source %s not found (possible replica lag)", u.SourceID)
 		log.Warn("frontier-worker: source not found; retrying")
 		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, notFoundErr, h.deps.MaxAttempts); failErr != nil {
+			log.WithError(failErr).Warn("frontier-worker: Fail failed")
+		}
+		return
+	}
+
+	if src.Status != domain.SourceActive && src.Status != domain.SourceDegraded {
+		log.WithField("status", src.Status).Debug("frontier-worker: source not crawling; URL dropped without fetching")
+		if err := h.deps.Frontier.Complete(ctx, u.URLID); err != nil {
+			log.WithError(err).Warn("frontier-worker: complete failed")
+		}
+		return
+	}
+
+	body, status, err := h.deps.Fetcher.Get(ctx, u.CanonicalURL, nil)
+	if errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden) {
+		// The site closes this URL to the crawler: retrying cannot help.
+		log.WithError(err).Info("frontier-worker: URL closed by robots.txt or terms; dropped")
+		if cerr := h.deps.Frontier.Complete(ctx, u.URLID); cerr != nil {
+			log.WithError(cerr).Warn("frontier-worker: complete failed")
+		}
+		return
+	}
+	if err != nil {
+		log.WithError(err).Warn("frontier-worker: fetch failed")
+		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, err, h.deps.MaxAttempts); failErr != nil {
+			log.WithError(failErr).Warn("frontier-worker: Fail failed")
+		}
+		return
+	}
+	if status < 200 || status >= 300 {
+		statusErr := fmt.Errorf("HTTP %d", status)
+		log.WithField("status", status).Warn("frontier-worker: non-2xx")
+		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, statusErr, h.deps.MaxAttempts); failErr != nil {
 			log.WithError(failErr).Warn("frontier-worker: Fail failed")
 		}
 		return

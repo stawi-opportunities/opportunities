@@ -50,6 +50,16 @@ type ExpiryPolicy struct {
 	// would otherwise bleed a slice per sweep without tripping the
 	// breaker. Zero disables the rule.
 	MaxAge time.Duration
+	// ClosedGrace: a source the crawler can no longer read because robots.txt
+	// or the site's terms close it (sources.waiting_state robots_disallowed
+	// or terms_forbidden) keeps its listings for this long after it started
+	// waiting; then the listings last seen before the wait began are
+	// expired, MaxRows per sweep (the fraction breaker does not apply: the
+	// whole board is expected to go). Only an active or degraded source is
+	// affected: a paused or disabled source is an operator's decision (the
+	// four terms-forbidden boards paused to keep their listings until their
+	// deadlines). Zero disables the rule.
+	ClosedGrace time.Duration
 	// MaxTotal caps the listings hidden by one sweep across all sources
 	// (on top of the per-source limits). When the next source would
 	// exceed it the sweep stops, logs an error and leaves the rest to the
@@ -70,6 +80,7 @@ type ExpiryPolicy struct {
 func DefaultExpiryPolicy() ExpiryPolicy {
 	return ExpiryPolicy{
 		Mode: ReconcileEnforce, MinAge: 7 * 24 * time.Hour, MissedRuns: 2, MaxAge: 30 * 24 * time.Hour,
+		ClosedGrace: 14 * 24 * time.Hour,
 		MaxFraction: 0.3, MaxRows: 500, MinRows: 5, MaxTotal: 1000,
 	}
 }
@@ -90,6 +101,9 @@ func (p ExpiryPolicy) withDefaults() ExpiryPolicy {
 	}
 	if p.MaxAge > 0 && p.MaxAge < p.MinAge {
 		p.MaxAge = p.MinAge
+	}
+	if p.ClosedGrace < 0 {
+		p.ClosedGrace = 0
 	}
 	if p.MaxFraction <= 0 {
 		p.MaxFraction = d.MaxFraction
@@ -163,7 +177,7 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		threshold, err := s.expiryThreshold(ctx, sourceID, p, now)
+		threshold, closed, err := s.expiryThreshold(ctx, sourceID, p, now)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -171,7 +185,17 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 		if threshold.IsZero() {
 			continue
 		}
-		res, err := s.expireSource(ctx, sourceID, threshold, p, int64(p.MaxTotal)-total)
+		sp := p
+		if closed {
+			// The whole board is expected to go: no fraction breaker, and
+			// at most MaxRows of the oldest listings per sweep.
+			if threshold, err = s.closedChunk(ctx, sourceID, threshold, p.MaxRows); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			sp.MaxFraction = 1
+		}
+		res, err := s.expireSource(ctx, sourceID, threshold, sp, int64(p.MaxTotal)-total)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -192,16 +216,24 @@ func (s *Store) ExpireStale(ctx context.Context, p ExpiryPolicy, now time.Time) 
 // gone: the later of the crawl-history rule (unseen for MinAge and since the
 // start of the MissedRuns-th latest completed run that observed listings)
 // and the MaxAge rule. Zero means nothing of the source qualifies.
-func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPolicy, now time.Time) (time.Time, error) {
+func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPolicy, now time.Time) (time.Time, bool, error) {
 	var src []struct {
 		FrontierEnabled     bool
 		Status              string
 		NeedsTuning         bool
 		ConsecutiveFailures int
+		WaitingSince        *time.Time
+		WaitingState        string
 	}
-	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT frontier_enabled, status, needs_tuning, consecutive_failures
-		FROM sources WHERE id = ?`, sourceID).Scan(&src).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read source %s: %w", sourceID, err)
+	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT frontier_enabled, status, needs_tuning, consecutive_failures,
+		waiting_since, waiting_state FROM sources WHERE id = ?`, sourceID).Scan(&src).Error; err != nil {
+		return time.Time{}, false, fmt.Errorf("read source %s: %w", sourceID, err)
+	}
+	// A source closed to the crawler (robots.txt, terms) past the grace
+	// period: its listings can no longer be refreshed, so the ones last
+	// seen before the wait began go.
+	if len(src) == 1 && closedPastGrace(src[0].Status, src[0].WaitingState, src[0].WaitingSince, p.ClosedGrace, now) {
+		return *src[0].WaitingSince, true, nil
 	}
 	var hard time.Time
 	// MaxAge is a rolling window: only a healthy source ages out by it (see
@@ -213,25 +245,57 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 	// last_seen_at says nothing about the board; an unknown source has no
 	// crawl history to go on. Only the MaxAge rule applies to either.
 	if len(src) == 0 || src[0].FrontierEnabled {
-		return hard, nil
+		return hard, false, nil
 	}
 	var starts []time.Time
 	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT started_at FROM crawl_runs
 		WHERE source_id = ? AND status = 'completed' AND jobs_found > 0 AND truncated = ''
 		ORDER BY started_at DESC OFFSET ? LIMIT 1`, sourceID, p.MissedRuns-1).Scan(&starts).Error; err != nil {
-		return time.Time{}, fmt.Errorf("read crawl history of source %s: %w", sourceID, err)
+		return time.Time{}, false, fmt.Errorf("read crawl history of source %s: %w", sourceID, err)
 	}
 	if len(starts) == 0 {
-		return hard, nil
+		return hard, false, nil
 	}
 	soft := now.Add(-p.MinAge)
 	if starts[0].Before(soft) {
 		soft = starts[0]
 	}
 	if soft.After(hard) {
-		return soft, nil
+		return soft, false, nil
 	}
-	return hard, nil
+	return hard, false, nil
+}
+
+// closedPastGrace: an active or degraded source that robots.txt or its
+// terms have closed to the crawler for at least grace (see
+// ExpiryPolicy.ClosedGrace).
+func closedPastGrace(status, state string, since *time.Time, grace time.Duration, now time.Time) bool {
+	if grace <= 0 || since == nil {
+		return false
+	}
+	if status != string(domain.SourceActive) && status != string(domain.SourceDegraded) {
+		return false
+	}
+	if state != "robots_disallowed" && state != "terms_forbidden" {
+		return false
+	}
+	return now.Sub(*since) >= grace
+}
+
+// closedChunk narrows a closed source's threshold so one sweep hides at
+// most limit of its oldest listings: the last_seen_at of the limit-th
+// oldest active lineage row, when there are more than limit.
+func (s *Store) closedChunk(ctx context.Context, sourceID string, threshold time.Time, limit int) (time.Time, error) {
+	var at []time.Time
+	if err := s.product()(ctx, true).WithContext(ctx).Raw(`SELECT last_seen_at FROM opportunity_sources
+		WHERE source_id = ? AND active AND last_seen_at < ? ORDER BY last_seen_at ASC OFFSET ? LIMIT 1`,
+		sourceID, threshold, limit).Scan(&at).Error; err != nil {
+		return time.Time{}, fmt.Errorf("chunk closed source %s: %w", sourceID, err)
+	}
+	if len(at) == 1 && at[0].Before(threshold) {
+		return at[0], nil
+	}
+	return threshold, nil
 }
 
 // sourceHealthy: a source whose crawls can be trusted to refresh its listings.

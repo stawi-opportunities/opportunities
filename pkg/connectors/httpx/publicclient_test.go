@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/pitabwire/frame/v3/client"
+
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 func TestIsPublicAddr(t *testing.T) {
@@ -131,5 +133,23 @@ func TestPublicRedirectPolicy_CapsRedirectChain(t *testing.T) {
 	}
 	if hops > maxPublicRedirects+1 {
 		t.Fatalf("followed %d hops, limit is %d", hops, maxPublicRedirects)
+	}
+}
+
+// Every redirect hop is checked against the terms deny list.
+func TestPublicRedirectPolicyRefusesTermsForbiddenHops(t *testing.T) {
+	for target, wantErr := range map[string]bool{
+		"https://www.jobberman.com/jobs":           true,
+		"https://www.brightermonday.co.ug/listing": true,
+		"https://www.myjobmag.co.ke/job/x":         false,
+	} {
+		req, err := http.NewRequest(http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = publicRedirectPolicy(req, nil)
+		if wantErr != errors.Is(err, crawlpolicy.ErrTermsForbidden) {
+			t.Errorf("%s: err = %v", target, err)
+		}
 	}
 }

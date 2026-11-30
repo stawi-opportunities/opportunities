@@ -239,10 +239,15 @@ type Source struct {
 
 	// WaitingSince is when the source entered a waiting state (API
 	// authorisation pending, robots.txt or terms closing it to the crawler)
-	// without a successful crawl since; nil when it is not waiting. A source
-	// waiting longer than a week is escalated to degraded so it shows in
-	// health reporting.
+	// without a successful crawl since, and WaitingState which one; nil and
+	// "" when it is not waiting. A failure in between does not reset them;
+	// only a successful crawl does.
 	WaitingSince *time.Time `gorm:"column:waiting_since" json:"waiting_since,omitempty"`
+	WaitingState string     `gorm:"column:waiting_state;type:varchar(32);not null;default:''" json:"waiting_state,omitempty"`
+	// UnproductiveRuns counts consecutive crawls that were not a success
+	// (waiting or failed); a success resets it. A waiting source is demoted
+	// to degraded after about a week of them.
+	UnproductiveRuns int `gorm:"column:unproductive_runs;not null;default:0" json:"unproductive_runs"`
 }
 
 func (Source) TableName() string { return "sources" }

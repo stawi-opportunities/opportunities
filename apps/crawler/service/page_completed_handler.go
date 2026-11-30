@@ -25,8 +25,11 @@ type SourceHealthRepo interface {
 	UpdateNextCrawl(ctx context.Context, id string, next, verified time.Time, health float64) error
 	// ScheduleNextCrawl sets next_crawl_at without moving last_seen_at.
 	ScheduleNextCrawl(ctx context.Context, id string, next time.Time, health float64) error
-	// SetWaitingSince records (nil clears) when the source started waiting.
-	SetWaitingSince(ctx context.Context, id string, at *time.Time) error
+	// SetWaiting records when, and in which state, the source started
+	// waiting (RecordSuccess clears it).
+	SetWaiting(ctx context.Context, id string, since *time.Time, state string) error
+	// BumpUnproductive counts a crawl that was not a success.
+	BumpUnproductive(ctx context.Context, id string) error
 	// TransitionStatus is compare-and-set: it only moves a source whose
 	// current status is in from, so it never overwrites an operator stop.
 	TransitionStatus(ctx context.Context, id string, from []domain.SourceStatus, to domain.SourceStatus) (bool, error)
@@ -41,11 +44,11 @@ type SourceHealthRepo interface {
 // promotes the source back to active.
 const DegradeAfterFailures = 5
 
-// WaitEscalateAfter is how long a source may wait (authorisation pending,
-// robots.txt or terms closing it) before it is demoted to degraded, so a
-// wait that is not resolving shows in health reporting (about 28 rechecks
-// at SourceWaitRecheck).
-const WaitEscalateAfter = 7 * 24 * time.Hour
+// WaitEscalateRuns is how many consecutive unproductive crawls (waiting or
+// failed) a waiting source may have before it is demoted to degraded, so a
+// wait that is not resolving shows in health reporting: about a week at
+// SourceWaitRecheck.
+const WaitEscalateRuns = 28
 
 // PageCompletedHandler consumes crawl.page.completed.v1 and updates
 // the sources row's health_score / consecutive_failures / needs_tuning
@@ -138,9 +141,11 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 		return nil
 	}
 
-	if src.WaitingSince != nil && !isWaitingCode(p.ErrorCode) {
-		if err := h.repo.SetWaitingSince(ctx, src.ID, nil); err != nil {
-			log.WithError(err).Warn("page-completed: clear waiting_since failed")
+	// Any crawl that is not a success counts toward escalation; a success
+	// resets the count and the waiting state (RecordSuccess).
+	if p.ErrorCode != "" {
+		if err := h.repo.BumpUnproductive(ctx, src.ID); err != nil {
+			log.WithError(err).Warn("page-completed: BumpUnproductive failed")
 		}
 	}
 
@@ -150,23 +155,27 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 		// fault of the source or its recipe. Health, failure count and
 		// needs_tuning stay as they are, last_seen_at does not move (the
 		// run observed nothing), and the source is looked at again in
-		// SourceWaitRecheck. A wait longer than WaitEscalateAfter demotes
-		// the source to degraded so it shows in health reporting.
+		// SourceWaitRecheck. After WaitEscalateRuns unproductive crawls the
+		// source is demoted to degraded so it shows in health reporting.
 		telemetry.RecordSourceHealthEvent(p.ErrorCode)
-		switch {
-		case src.WaitingSince == nil:
-			if err := h.repo.SetWaitingSince(ctx, src.ID, &now); err != nil {
-				log.WithError(err).Warn("page-completed: SetWaitingSince failed")
+		if src.WaitingSince == nil || src.WaitingState != p.ErrorCode {
+			since := now
+			if src.WaitingSince != nil {
+				since = *src.WaitingSince // the wait goes on, in another state
 			}
-		case now.Sub(*src.WaitingSince) >= WaitEscalateAfter && src.Status == domain.SourceActive:
+			if err := h.repo.SetWaiting(ctx, src.ID, &since, p.ErrorCode); err != nil {
+				log.WithError(err).Warn("page-completed: SetWaiting failed")
+			}
+		}
+		if src.UnproductiveRuns+1 >= WaitEscalateRuns && src.Status == domain.SourceActive {
 			moved, err := h.repo.TransitionStatus(ctx, src.ID,
 				[]domain.SourceStatus{domain.SourceActive}, domain.SourceDegraded)
 			if err != nil {
 				log.WithError(err).Warn("page-completed: degrade transition failed (waiting source)")
 			} else if moved {
 				telemetry.RecordSourceHealthEvent("waiting_escalated")
-				log.WithField("state", p.ErrorCode).WithField("waiting_since", src.WaitingSince.Format(time.RFC3339)).
-					Warn("page-completed: source waiting for over a week; demoted to degraded")
+				log.WithField("state", p.ErrorCode).WithField("unproductive_runs", src.UnproductiveRuns+1).
+					Warn("page-completed: source waiting for about a week; demoted to degraded")
 			}
 		}
 		if err := h.repo.ScheduleNextCrawl(ctx, src.ID, now.Add(SourceWaitRecheck), src.HealthScore); err != nil {
@@ -238,10 +247,11 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 				log.WithError(err).Warn("page-completed: recover transition failed")
 			}
 		}
-		// Only a run that saw listings moves last_seen_at: a pass with zero
-		// coverage (an empty or unreadable board) must not make the next
-		// incremental crawl skip what it never read.
-		if p.JobsFound > 0 {
+		// Only a finished, untruncated pass moves last_seen_at (the next
+		// incremental crawl's lastmod cutoff): a slice in the middle of a
+		// run, a truncated pass or one that saw nothing must not make the
+		// next crawl skip what it never read.
+		if p.PassEnded && p.JobsFound > 0 {
 			if err := h.repo.UpdateNextCrawl(ctx, src.ID, next, now, newHealth); err != nil {
 				log.WithError(err).Warn("page-completed: UpdateNextCrawl failed (success path)")
 			}

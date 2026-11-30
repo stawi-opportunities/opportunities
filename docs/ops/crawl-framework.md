@@ -52,9 +52,28 @@ The crawler takes no shortcuts round a site's signals:
 | `terms_forbidden` | the board's terms forbid crawling | same as above |
 | `robots_unreachable` | robots.txt answers 5xx/429 or does not answer | a failure: health decays, degrade after 5 |
 
-A source waiting for more than 7 days is demoted to `degraded` so it shows
-in health reporting (`waiting_since` on the source). `last_seen_at` (the
-sitemap lastmod cutoff) only moves after a run that saw listings.
+Every crawl that is not a success (a wait or a failure) adds to the
+source's `unproductive_runs`; a success resets it and the wait
+(`waiting_since`, `waiting_state`). A failure between waits does not reset
+the wait. After 28 unproductive runs (about a week at the 6h recheck) a
+waiting source is demoted to `degraded` so it shows in health reporting.
+
+`last_seen_at` (the sitemap lastmod cutoff) only moves after a finished,
+untruncated pass that saw listings (`pass_ended` on the page-completed
+event), never mid-run, after a failure or after an empty pass.
+
+**Takedown of closed sources.** An active or degraded source that robots.txt
+or its terms have closed (`robots_disallowed`, `terms_forbidden`) for
+`RETENTION_EXPIRE_CLOSED_GRACE` (default 14 days) has the listings last
+seen before its wait began taken down by the worker's expiry sweep, up to
+`RETENTION_EXPIRE_MAX_ROWS` of the oldest per sweep (no fraction breaker:
+the whole board is expected to go). Paused and disabled sources are never
+affected: the four terms-forbidden boards (Jobberman, BrighterMonday) are
+paused so their listings stay until their deadlines, per the owner.
+
+**Redirects and identity.** Every redirect hop is checked against the terms
+deny list, and callers (recipes, connectors) cannot set `User-Agent` or
+`Sec-*` headers: the client drops them and `Recipe.Validate` rejects them.
 
 ## Engines only (code)
 

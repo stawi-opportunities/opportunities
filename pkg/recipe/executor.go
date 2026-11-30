@@ -23,7 +23,9 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -559,16 +561,34 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	// One level of sitemap-index recursion: a <loc> that is itself a
 	// sitemap (.xml/.xml.gz, or contains "sitemap") is fetched and its
 	// <loc>s collected; everything else is a candidate job URL.
+	var firstErr error
+	failed := func(err error) error {
+		e.markTruncated(TruncatedSitemapFetch)
+		if firstErr == nil {
+			firstErr = err
+		}
+		// A host closed by robots.txt or its terms (or whose robots.txt
+		// cannot be read) is reported as such, so the crawl waits or
+		// fails with the right code instead of reading as an empty board.
+		if hostClosed(err) {
+			return err
+		}
+		return nil
+	}
 	for _, root := range roots {
-		locs, ok := e.fetchLocs(ctx, root)
-		if !ok {
-			e.markTruncated(TruncatedSitemapFetch)
+		locs, err := e.fetchLocs(ctx, root)
+		if err != nil {
+			if herr := failed(err); herr != nil {
+				return nil, herr
+			}
 		}
 		for _, loc := range locs {
 			if isSitemapURL(loc) {
-				subs, subOK := e.fetchLocs(ctx, loc)
-				if !subOK {
-					e.markTruncated(TruncatedSitemapFetch)
+				subs, err := e.fetchLocs(ctx, loc)
+				if err != nil {
+					if herr := failed(err); herr != nil {
+						return nil, herr
+					}
 				}
 				for _, sub := range subs {
 					add(sub)
@@ -579,9 +599,19 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 		}
 	}
 	if len(out) == 0 {
+		if firstErr != nil {
+			return nil, fmt.Errorf("sitemap: no job URLs matching %q under %v: %w", pat, roots, firstErr)
+		}
 		return nil, fmt.Errorf("sitemap: no job URLs matching %q under %v", pat, roots)
 	}
 	return out, nil
+}
+
+// hostClosed reports whether err closes the whole host to the crawler:
+// robots.txt disallows or cannot be read, or the site's terms forbid it.
+func hostClosed(err error) bool {
+	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, robots.ErrUnreachable) ||
+		errors.Is(err, crawlpolicy.ErrTermsForbidden)
 }
 
 func (e *Executor) sitemapRoots(ctx context.Context, src domain.Source) []string {
@@ -609,12 +639,15 @@ func (e *Executor) sitemapRoots(ctx context.Context, src domain.Source) []string
 	return roots
 }
 
-// fetchLocs fetches a sitemap (gunzipping .gz) and returns its <loc> values;
-// ok is false when the sitemap could not be fetched.
-func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) (locs []string, ok bool) {
+// fetchLocs fetches a sitemap (gunzipping .gz) and returns its <loc>
+// values, or why it could not be fetched.
+func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) ([]string, error) {
 	body, status, err := e.fetch(ctx, sitemapURL)
-	if err != nil || status != 200 || len(body) == 0 {
-		return nil, false
+	if err != nil {
+		return nil, fmt.Errorf("sitemap %s: %w", sitemapURL, err)
+	}
+	if status != 200 || len(body) == 0 {
+		return nil, fmt.Errorf("sitemap %s: status %d", sitemapURL, status)
 	}
 	if strings.HasSuffix(sitemapURL, ".gz") {
 		if zr, zerr := gzip.NewReader(bytes.NewReader(body)); zerr == nil {
@@ -628,7 +661,7 @@ func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) (locs []str
 	for _, m := range locRe.FindAllStringSubmatch(string(body), -1) {
 		out = append(out, strings.TrimSpace(html.UnescapeString(m[1])))
 	}
-	return out, true
+	return out, nil
 }
 
 var locRe = regexp.MustCompile(`(?s)<loc>\s*(.*?)\s*</loc>`)

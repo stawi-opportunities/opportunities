@@ -2,6 +2,7 @@ package recipe
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -153,5 +154,34 @@ func TestNormalizeCoercesFromAliases(t *testing.T) {
 	}
 	if err := r.Validate(); err != nil {
 		t.Fatalf("normalized recipe must validate: %v", err)
+	}
+}
+
+// A recipe cannot set the crawler's identity headers.
+func TestValidateRejectsIdentityHeaders(t *testing.T) {
+	for _, h := range []string{"User-Agent", "user-agent", "Sec-Ch-Ua", "sec-fetch-mode"} {
+		r := validRecipeForHeaders()
+		r.List.Headers = map[string]string{h: "x"}
+		if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "may not be set") {
+			t.Errorf("header %q: Validate() = %v, want a rejection", h, err)
+		}
+	}
+	r := validRecipeForHeaders()
+	r.List.Headers = map[string]string{"Accept": "application/json", "x-custom-header": "token"}
+	if err := r.Validate(); err != nil {
+		t.Errorf("ordinary headers: %v", err)
+	}
+}
+
+func validRecipeForHeaders() Recipe {
+	return Recipe{
+		Acquisition: "api", Kind: KindRule{Mode: "fixed", Fixed: "job"},
+		List: ListRule{Mode: "api", Endpoint: "https://api.example.org/jobs", Pagination: Pagination{Mode: "none"}},
+		Detail: DetailRule{
+			Title:         FieldExtractor{From: []string{"record"}, JSONPath: "$.t"},
+			Description:   FieldExtractor{From: []string{"record"}, JSONPath: "$.d"},
+			IssuingEntity: FieldExtractor{From: []string{"record"}, JSONPath: "$.e"},
+			ApplyURL:      FieldExtractor{From: []string{"record"}, JSONPath: "$.u"},
+		},
 	}
 }

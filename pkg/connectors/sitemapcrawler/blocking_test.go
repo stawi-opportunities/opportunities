@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
@@ -123,10 +124,53 @@ func TestDateOnlyLastmodComparesWithTheDay(t *testing.T) {
 	assert.Empty(t, titles, "an earlier day is unchanged")
 }
 
-// Discovery of a large index stops at the slice deadline with what it has.
-func TestDiscoveryStopsAtTheSliceDeadline(t *testing.T) {
-	titles, err := crawlAll(t, site{robotsBody: "User-agent: *\nAllow: /", sitemaps: 5, perSitemap: 2}, plain,
-		func(it *iterator) { it.SetDeadline(time.Now().Add(-time.Second)) })
+// Each Next reads at most one leaf sitemap, so a slice's work is bounded
+// and a later slice resumes at the leaf it stopped at: the tail of a large
+// index is reached over successive slices.
+func TestLargeIndexIsReadLeafByLeafAcrossSlices(t *testing.T) {
+	srv := site{robotsBody: "User-agent: *\nAllow: /", sitemaps: 5, perSitemap: 2}.serve(t)
+	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0").RespectRobots())
+	ctx := context.Background()
+
+	first := c.Crawl(ctx, plain(srv.URL))
+	require.True(t, first.Next(ctx))
+	assert.Len(t, first.Items(), 2, "one leaf's batch")
+	require.True(t, first.Next(ctx))
+	cp := first.(*iterator).Checkpoint()
+	require.NotNil(t, cp)
+
+	var titles []string
+	second := c.CrawlResume(ctx, plain(srv.URL), cp)
+	for second.Next(ctx) {
+		for _, o := range second.Items() {
+			titles = append(titles, o.Title)
+		}
+	}
+	require.NoError(t, second.Err())
+	assert.Equal(t, []string{"/job/s2-0", "/job/s2-1", "/job/s3-0", "/job/s3-1", "/job/s4-0", "/job/s4-1"}, titles,
+		"the second slice continues at the third leaf")
+	complete, reason := second.(*iterator).Completeness()
+	assert.True(t, complete, reason)
+}
+
+// A pass that skipped unchanged entries (lastmod cutoff) is incremental:
+// not complete for takedowns, but it did reach the end.
+func TestIncrementalPassIsNotComplete(t *testing.T) {
+	seen := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
+	srv := site{robotsBody: "User-agent: *\nAllow: /", sitemaps: 2, perSitemap: 2, lastmod: "2026-11-01"}.serve(t)
+	c := New(httpx.NewClient(5*time.Second, "opportunities-bot/2.0"))
+	it := c.Crawl(context.Background(), domain.Source{BaseURL: srv.URL, LastSeenAt: &seen})
+	for it.Next(context.Background()) {
+	}
+	require.NoError(t, it.Err())
+	complete, reason := it.(*iterator).Completeness()
+	assert.False(t, complete)
+	assert.Equal(t, connectors.Incremental, reason)
+}
+
+// A job page that could not be fetched makes the pass truncated.
+func TestDetailFetchFailureTruncatesThePass(t *testing.T) {
+	titles, err := crawlAll(t, site{robotsBody: "User-agent: *\nDisallow: /job/s0-1", perSitemap: 2}, plain, nil)
 	require.NoError(t, err)
-	assert.Len(t, titles, 2, "only the first sub-sitemap was read before the deadline")
+	assert.Len(t, titles, 1)
 }

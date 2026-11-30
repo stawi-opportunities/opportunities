@@ -333,6 +333,13 @@ func (r *Recipe) Validate() error {
 		}
 	}
 
+	for h := range r.List.Headers {
+		// The crawler identifies itself; a recipe cannot disguise it.
+		if n := strings.ToLower(strings.TrimSpace(h)); n == "user-agent" || strings.HasPrefix(n, "sec-") {
+			errs = append(errs, fmt.Errorf("list.headers: %q may not be set by a recipe (the crawler's identity is fixed)", h))
+		}
+	}
+
 	check("list.link", r.List.Link)
 	check("list.pagination.cursor", r.List.Pagination.Cursor)
 	check("list.pagination.next", r.List.Pagination.Next)

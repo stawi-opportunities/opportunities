@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
 )
@@ -71,11 +72,24 @@ func (r *SourceRepository) HardDelete(ctx context.Context, id string) error {
 // SaveVerificationReport persists the report and stamps LastVerifiedAt.
 // Status transitions (Verifying → Verified/Rejected) are caller-driven so
 // the verifier can compose the persisted state with auto-approve logic.
+//
+// A verification never changes a paused or disabled source's status (an
+// operator stop, or a board paused because its terms forbid crawling, is
+// not undone by a check), and a source on a terms-forbidden board is not
+// touched at all.
 func (r *SourceRepository) SaveVerificationReport(ctx context.Context, id string, report *domain.VerificationReport, status domain.SourceStatus, at time.Time) error {
+	src, err := r.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if src == nil || crawlpolicy.TermsForbidden(src.BaseURL) {
+		return nil
+	}
 	updates := map[string]any{
 		"verification_report": report,
 		"last_verified_at":    at,
-		"status":              gorm.Expr("CASE WHEN status = ? THEN status ELSE ? END", domain.SourceDisabled, status),
+		"status": gorm.Expr("CASE WHEN status IN (?, ?) THEN status ELSE ? END",
+			domain.SourceDisabled, domain.SourcePaused, status),
 	}
 	return r.updateColumns(ctx, id, updates)
 }
@@ -268,11 +282,17 @@ func (r *SourceRepository) ScheduleNextCrawl(ctx context.Context, id string, nex
 		Updates(map[string]any{"next_crawl_at": nextCrawlAt, "health_score": healthScore}).Error
 }
 
-// SetWaitingSince records (or, with nil, clears) when the source started
-// waiting.
-func (r *SourceRepository) SetWaitingSince(ctx context.Context, id string, at *time.Time) error {
+// SetWaiting records (since nil and state "" clear) when the source started
+// waiting and in which state.
+func (r *SourceRepository) SetWaiting(ctx context.Context, id string, since *time.Time, state string) error {
 	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
-		Update("waiting_since", at).Error
+		Updates(map[string]any{"waiting_since": since, "waiting_state": state}).Error
+}
+
+// BumpUnproductive counts one more consecutive crawl that was not a success.
+func (r *SourceRepository) BumpUnproductive(ctx context.Context, id string) error {
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		UpdateColumn("unproductive_runs", gorm.Expr("unproductive_runs + 1")).Error
 }
 
 // UpdateCrawlCursor stores an opaque cursor string used by paginated crawlers.
@@ -323,8 +343,13 @@ func (r *SourceRepository) RecordSuccess(ctx context.Context, id string, healthS
 		Updates(map[string]any{
 			"health_score":         healthScore,
 			"consecutive_failures": 0,
+			"unproductive_runs":    0,
+			"waiting_since":        nil,
+			"waiting_state":        "",
 			"status":               statusExpr,
-			"last_seen_at":         time.Now(),
+			// last_seen_at is not touched here: it is the incremental
+			// crawl cutoff and moves only after a finished pass
+			// (UpdateNextCrawl from the page-completed handler).
 		}).Error
 }
 

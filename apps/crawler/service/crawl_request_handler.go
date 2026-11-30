@@ -512,10 +512,6 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		iter = conn.Crawl(ctx, *src)
 	}
 
-	if da, ok := iter.(connectors.DeadlineAware); ok {
-		da.SetDeadline(sliceDeadline)
-	}
-
 	var (
 		jobsFound    int
 		jobsEmitted  int
@@ -713,6 +709,7 @@ pages:
 	//   - exhausted: the iterator reached the end — complete the run, freeing
 	//     the source for a fresh pass on its next scheduled tick.
 	//   - lease lost: another worker owns the run now; leave it alone.
+	passEnded := false
 	if run != nil && h.deps.RunRepo != nil {
 		owner := sliceOwner
 		switch {
@@ -747,6 +744,7 @@ pages:
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
 			complete, reason := connectors.Completeness(iter)
+			passEnded = complete || reason == connectors.Incremental
 			truncated := ""
 			if !complete {
 				if truncated = reason; truncated == "" {
@@ -775,6 +773,7 @@ pages:
 		JobsEmitted:  jobsEmitted,
 		JobsRejected: jobsRejected,
 		Cursor:       lastCursor,
+		PassEnded:    passEnded,
 	}
 	switch {
 	case waitCode != "":

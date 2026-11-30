@@ -74,21 +74,20 @@ func TestPageCompletedWaitingSourceIsNotAFailure(t *testing.T) {
 	}
 }
 
-// A wait longer than a week demotes the source to degraded (visible in
-// health reporting); a shorter one does not.
+// After about a week of unproductive crawls a waiting source is demoted to
+// degraded (visible in health reporting); before that it is not.
 func TestPageCompletedLongWaitEscalates(t *testing.T) {
 	for _, tc := range []struct {
-		age  time.Duration
+		runs int
 		want bool
-	}{{6 * 24 * time.Hour, false}, {WaitEscalateAfter + time.Hour, true}} {
-		since := time.Now().Add(-tc.age)
+	}{{WaitEscalateRuns - 2, false}, {WaitEscalateRuns - 1, true}} {
+		since := time.Now().Add(-48 * time.Hour)
 		repo := newFakeHealthRepo()
-		repo.src = &domain.Source{Status: domain.SourceActive, CrawlIntervalSec: 43200, HealthScore: 1, WaitingSince: &since}
-		h := NewPageCompletedHandler(repo)
-		runPageCompleted(t, h, eventsv1.CrawlPageCompletedV1{SourceID: "rw", ErrorCode: CodeAuthorizationPending})
-		got := repo.statuses["rw"] == domain.SourceDegraded
-		if got != tc.want {
-			t.Fatalf("waiting %s: degraded=%v, want %v", tc.age, got, tc.want)
+		repo.src = &domain.Source{Status: domain.SourceActive, CrawlIntervalSec: 43200, HealthScore: 1,
+			WaitingSince: &since, WaitingState: CodeAuthorizationPending, UnproductiveRuns: tc.runs}
+		runPageCompleted(t, NewPageCompletedHandler(repo), eventsv1.CrawlPageCompletedV1{SourceID: "rw", ErrorCode: CodeAuthorizationPending})
+		if got := repo.statuses["rw"] == domain.SourceDegraded; got != tc.want {
+			t.Fatalf("after %d earlier runs: degraded=%v, want %v", tc.runs, got, tc.want)
 		}
 		if _, set := repo.tuning["rw"]; set {
 			t.Fatal("needs_tuning touched")
@@ -96,26 +95,42 @@ func TestPageCompletedLongWaitEscalates(t *testing.T) {
 	}
 }
 
-// A completion that is not a wait clears waiting_since.
-func TestPageCompletedClearsWaitingOnRecovery(t *testing.T) {
-	since := time.Now().Add(-time.Hour)
+// A failure between waits (robots.txt unreachable, then disallowed again)
+// neither resets the wait nor the count: it is one more unproductive run.
+func TestPageCompletedFailureKeepsTheWait(t *testing.T) {
+	since := time.Now().Add(-72 * time.Hour)
 	repo := newFakeHealthRepo()
-	repo.src = &domain.Source{Status: domain.SourceActive, CrawlIntervalSec: 43200, HealthScore: 1, WaitingSince: &since}
-	runPageCompleted(t, NewPageCompletedHandler(repo), eventsv1.CrawlPageCompletedV1{SourceID: "rw", JobsFound: 3, JobsEmitted: 3})
-	if w, ok := repo.waiting["rw"]; !ok || w != nil {
-		t.Fatalf("waiting_since not cleared: %v %v", ok, w)
+	repo.src = &domain.Source{Status: domain.SourceActive, CrawlIntervalSec: 43200, HealthScore: 1,
+		WaitingSince: &since, WaitingState: CodeRobotsDisallowed, UnproductiveRuns: 5}
+	h := NewPageCompletedHandler(repo)
+	runPageCompleted(t, h, eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeRobotsUnreachable})
+	if _, touched := repo.waiting["s"]; touched {
+		t.Fatal("a failure must not reset the wait")
+	}
+	if repo.unproductive["s"] != 1 {
+		t.Fatalf("unproductive runs bumped %d times, want 1", repo.unproductive["s"])
+	}
+	runPageCompleted(t, h, eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeRobotsDisallowed})
+	if _, touched := repo.waiting["s"]; touched {
+		t.Fatal("same waiting state: nothing to record")
+	}
+	runPageCompleted(t, h, eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeTermsForbidden})
+	if w := repo.waiting["s"]; w == nil || !w.Equal(since) || repo.waitState["s"] != CodeTermsForbidden {
+		t.Fatalf("waiting = %v %q, want since kept and state updated", w, repo.waitState["s"])
 	}
 }
 
 // last_seen_at feeds the sitemap lastmod cutoff, so it only moves after a
-// run that saw listings: not after a failure, and not after an empty pass.
+// finished, untruncated pass that saw listings: not mid-run, not after a
+// failure, and not after an empty pass.
 func TestPageCompletedLastSeenOnlyAfterCoverage(t *testing.T) {
 	cases := []struct {
 		name string
 		ev   eventsv1.CrawlPageCompletedV1
 		want bool
 	}{
-		{"listings seen", eventsv1.CrawlPageCompletedV1{SourceID: "s", JobsFound: 5, JobsEmitted: 5}, true},
+		{"finished pass", eventsv1.CrawlPageCompletedV1{SourceID: "s", JobsFound: 5, JobsEmitted: 5, PassEnded: true}, true},
+		{"slice in the middle of a run", eventsv1.CrawlPageCompletedV1{SourceID: "s", JobsFound: 5, JobsEmitted: 5}, false},
 		{"empty pass", eventsv1.CrawlPageCompletedV1{SourceID: "s"}, false},
 		{"failure", eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: "iterator_failed"}, false},
 		{"robots unreachable", eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeRobotsUnreachable}, false},

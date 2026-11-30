@@ -2,12 +2,16 @@ package recipe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // TestSitemapMode_EnumeratesAndExtracts: a sitemap-index → job-sitemap →
@@ -133,5 +137,32 @@ func TestSitemapMode_ResumesByLastURL(t *testing.T) {
 	}
 	if fetched["/job/new1"] != 0 {
 		t.Fatal("the new URLs above the anchor are left for the next pass")
+	}
+}
+
+type errFetcher struct{ err error }
+
+func (f errFetcher) Get(context.Context, string) ([]byte, int, error) { return nil, 0, f.err }
+
+// A sitemap the host closes (robots.txt, terms) or whose robots.txt cannot
+// be read is reported with that cause, so the crawl waits or fails with
+// the right code instead of reading as an empty board.
+func TestSitemapMode_ClosedHostIsReportedWithItsCause(t *testing.T) {
+	rec := &Recipe{
+		Acquisition: "structured_data", Kind: KindRule{Mode: "fixed", Fixed: "job"},
+		List: ListRule{Mode: "sitemap", Endpoint: "https://board.example/sitemap.xml", LinkPattern: "/job/"},
+	}
+	for _, cause := range []error{robots.ErrDisallowed, robots.ErrUnreachable, crawlpolicy.ErrTermsForbidden} {
+		ex := NewExecutor(rec, errFetcher{err: fmt.Errorf("get: %w", cause)})
+		_, _, _, _, _, err := ex.Page(context.Background(), domain.Source{BaseURL: "https://board.example"}, PageState{})
+		if !errors.Is(err, cause) {
+			t.Errorf("err = %v, want %v", err, cause)
+		}
+	}
+	// An ordinary failure still ends as "no job URLs", wrapping its cause.
+	ex := NewExecutor(rec, errFetcher{err: errors.New("connection reset")})
+	_, _, _, _, _, err := ex.Page(context.Background(), domain.Source{BaseURL: "https://board.example"}, PageState{})
+	if err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Errorf("err = %v", err)
 	}
 }
