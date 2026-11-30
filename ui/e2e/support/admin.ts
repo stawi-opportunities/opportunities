@@ -18,7 +18,8 @@ const OVERVIEW = {
 type Setting = {
   key: string; group: string; label: string; description: string; type: string; default: string; env: string;
   enum?: string[]; min?: string; max?: string; consumers: string[]; apply: 'live' | 'restart'; confirm: boolean;
-  override: string | null; version: number; updated_by?: string; updated_at?: string;
+  override: string | null; version: number; updated_by?: string; updated_at?: string; confirm_when?: string;
+  effective?: Record<string, { value: string; reported_at: string; stale: boolean }>;
 };
 
 function settings(): Setting[] {
@@ -45,7 +46,16 @@ function settings(): Setting[] {
       key: 'crawl.host_interval', group: 'crawl', label: 'Per-host spacing',
       description: 'Minimum time between two requests to one host.', type: 'duration', default: '1s',
       min: '250ms', max: '60s', env: 'CRAWL_HOST_INTERVAL', consumers: ['crawler'], apply: 'restart', confirm: false,
-      override: null, version: 0,
+      override: '2s', version: 1, updated_by: 'prof_other', updated_at: '2026-11-29T10:00:00Z',
+      // The crawler started before the override: it still runs with what it loaded then.
+      effective: { crawler: { value: '1s', reported_at: '2026-11-30T08:59:30Z', stale: false } },
+    },
+    {
+      key: 'reconcile.max_fraction', group: 'reconcile', label: 'Breaker: largest share hidden',
+      description: 'Reconcile parks instead of hiding more than this share of a source.', type: 'float', default: '0.3',
+      min: '0', max: '1', env: 'RECONCILE_MAX_FRACTION', consumers: ['worker'], apply: 'live', confirm: false,
+      confirm_when: 'above default', override: null, version: 0,
+      effective: { worker: { value: '0.3', reported_at: '2026-11-30T08:59:30Z', stale: false } },
     },
   ];
 }
@@ -106,7 +116,8 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
   await page.route(`${API}/admin/**`, async (r: Route) => {
     const headers = {
       'access-control-allow-origin': '*',
-      'access-control-allow-headers': 'Authorization, Content-Type, X-Admin-Reason, *',
+      // No custom headers: an audit reason travels in the body or the query.
+      'access-control-allow-headers': 'Authorization, Content-Type',
       'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     };
     const req = r.request();
@@ -138,6 +149,10 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
         }
       }
       if (s.confirm && !confirmed) return err(428, 'confirm_required', 'this switch can hide or expose listings in bulk; resend with confirm=true');
+      // The server, not the page, decides when loosening a breaker needs confirming.
+      if (method === 'PUT' && s.confirm_when === 'above default' && Number(body.value) > Number(s.default) && !confirmed) {
+        return err(428, 'confirm_required', `raising ${key} above its default ${s.default} loosens the breaker; resend with confirm=true`);
+      }
       if (expected !== s.version) return err(409, 'version_conflict', 'crawlsettings: setting changed since it was read; reload and retry');
       const before = s.override === null ? null : { value: s.override, version: s.version };
       if (method === 'PUT') {
@@ -222,9 +237,25 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
       }
       if (action === 'approve' && method === 'POST') {
         if (src.status !== 'verified') return err(409, 'invalid_transition', `source must be in "verified" to approve (current: "${src.status}")`);
-        audit('source.approve', 'source', lm[1], { status: 'verified' }, { status: 'active' }, req.headers()['x-admin-reason'] ?? '');
+        audit('source.approve', 'source', lm[1], { status: 'verified' }, { status: 'active' }, body?.reason ?? '');
         src.status = 'active';
         return json(200, { ok: true, id: lm[1], status: 'active' });
+      }
+      if (action === 'stop' && method === 'POST') {
+        audit('source.stop', 'source', lm[1], { status: src.status }, { status: 'disabled' }, body?.reason ?? '');
+        src.status = 'disabled';
+        return json(200, { ok: true, id: lm[1], status: 'disabled' });
+      }
+      if (!action && method === 'PUT') {
+        const { reason = '', ...patch } = body ?? {};
+        Object.assign(src, patch);
+        audit('source.update', 'source', lm[1], null, patch, reason);
+        return json(200, src);
+      }
+      if (!action && method === 'DELETE') {
+        audit('source.delete', 'source', lm[1], { status: src.status }, null, url.searchParams.get('reason') ?? '');
+        state.sources.delete(lm[1]);
+        return json(200, { ok: true, id: lm[1], hard: false });
       }
       if (action === 'dry-run' && method === 'POST') return json(200, DRY_RUN_REPORT);
       if (action === 'recipe' && method === 'GET') return json(200, { source_id: lm[1], has_recipe: false, recipe: null });

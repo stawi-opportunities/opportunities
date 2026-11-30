@@ -159,7 +159,7 @@ export function SourceTrace() {
   };
 
   const saveSettings = useMutation({
-    mutationFn: (body: UpdateSourceRequest) => updateSource(id!, body),
+    mutationFn: (v: { body: UpdateSourceRequest; reason: string }) => updateSource(id!, v.body, v.reason),
     onSuccess: () => {
       toast("Settings saved", { type: "success" });
       invalidate();
@@ -549,7 +549,7 @@ export function SourceTrace() {
               key={s.id}
               source={s}
               busy={saveSettings.isPending}
-              onSave={(body) => saveSettings.mutate(body)}
+              onSave={(body, reason) => saveSettings.mutate({ body, reason })}
             />
           </Card>
           <CrawlLimitsCard
@@ -883,8 +883,9 @@ function SettingsForm({
     priority?: number;
   };
   busy: boolean;
-  onSave: (body: UpdateSourceRequest) => void;
+  onSave: (body: UpdateSourceRequest, reason: string) => void;
 }) {
+  const [reason, setReason] = useState("");
   const [name, setName] = useState(source.name ?? "");
   const [country, setCountry] = useState(source.country ?? "");
   const [language, setLanguage] = useState(source.language ?? "en");
@@ -916,7 +917,7 @@ function SettingsForm({
           auto_approve: autoApprove,
           frontier_enabled: frontier,
           extraction_prompt_extension: promptExt,
-        });
+        }, reason);
       }}
     >
       <div
@@ -1028,6 +1029,17 @@ function SettingsForm({
           Frontier enabled
         </label>
       </div>
+      <label className="sr-only" htmlFor="src-settings-reason">
+        Reason
+      </label>
+      <input
+        id="src-settings-reason"
+        className="input-field mb-3 !min-h-[40px] text-sm"
+        placeholder="Reason (optional, audit log)"
+        value={reason}
+        maxLength={500}
+        onChange={(e) => setReason(e.target.value)}
+      />
       <Button type="submit" disabled={busy}>
         {busy ? "Saving…" : "Save settings"}
       </Button>

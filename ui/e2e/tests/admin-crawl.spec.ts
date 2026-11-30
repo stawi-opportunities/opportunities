@@ -69,6 +69,33 @@ test('add a source: dry-run verify, create, verify and approve', async ({ page }
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page.locator('header').getByText('active', { exact: true })).toBeVisible();
   expect(mock.calls.some((c) => c.path === '/admin/sources/src_e2e_new/approve')).toBe(true);
+
+  // An edit's reason travels in the PUT body.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Reason').fill('renamed by the board');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Settings saved')).toBeVisible();
+  const edit = mock.calls.find((c) => c.method === 'PUT' && c.path === '/admin/sources/src_e2e_new');
+  expect(edit?.body).toMatchObject({ reason: 'renamed by the board', country: 'KE' });
+
+  // A reason typed in the dialog travels in the POST body.
+  await page.getByRole('button', { name: 'Stop' }).click();
+  await page.getByRole('dialog').getByLabel(/^Reason/).fill('board moved to a new domain');
+  await page.getByRole('dialog').getByRole('button', { name: 'Stop' }).click();
+  await expect(page.locator('header').getByText('disabled', { exact: true })).toBeVisible();
+  expect(mock.calls.find((c) => c.path === '/admin/sources/src_e2e_new/stop')?.body).toEqual({ reason: 'board moved to a new domain' });
+
+  // A DELETE carries it in the query.
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('dialog').getByLabel(/^Reason/).fill('duplicate of src_other');
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(page).toHaveURL(/\/admin\/sources$/);
+  const del = mock.calls.find((c) => c.method === 'DELETE' && c.path === '/admin/sources/src_e2e_new');
+  expect(del?.query.get('reason')).toBe('duplicate of src_other');
+  expect(del?.body).toBeUndefined();
+
+  // The reason never rides in a header.
+  expect(mock.calls.filter((c) => 'x-admin-reason' in c.headers)).toEqual([]);
 });
 
 test('crawl settings: confirm gate, validation, conflict, and the audit log', async ({ page }) => {
@@ -147,6 +174,49 @@ test('crawl settings: confirm gate, validation, conflict, and the audit log', as
   await page.getByRole('button', { name: 'Filter' }).click();
   await expect(page).toHaveURL(/resource_id=reconcile.grace/);
   await expect(page.getByTestId('audit-entry')).toHaveCount(1);
+});
+
+test('crawl settings: restart knobs, server-asked confirmation and reset wording', async ({ page }) => {
+  const mock = await signInAdmin(page);
+  await page.goto('/admin/settings');
+  await expect(page.getByRole('heading', { level: 1, name: 'Crawl settings' })).toBeVisible();
+
+  // A restart knob shows what the process loaded at start-up and the override still waiting for a restart.
+  const spacing = page.locator('form[data-setting="crawl.host_interval"]');
+  await expect(spacing.getByTestId('in-force')).toHaveText('In force: crawler 1s (since start-up) · override 2s applies after restart');
+  // A live knob keeps the plain wording.
+  const fraction = page.locator('form[data-setting="reconcile.max_fraction"]');
+  await expect(fraction.getByTestId('in-force')).toHaveText('In force: worker 0.3');
+
+  // A knob that is not a bulk switch: the server still asks to confirm loosening it.
+  await expect(fraction.getByTestId('confirm-when')).toHaveText('Asks for confirmation when set above default.');
+  await fraction.getByLabel('Breaker: largest share hidden', { exact: true }).fill('0.6');
+  await fraction.getByLabel(/^Reason for/).fill('board relaunch expected');
+  await fraction.getByRole('button', { name: 'Save' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Raising reconcile.max_fraction above its default 0.3 loosens the breaker.');
+  await expect(dialog).not.toContainText('resend with confirm');
+  await dialog.getByRole('button', { name: 'Change it' }).click();
+  await expect(fraction.getByTestId('effective')).toContainText('Override: 0.6 by prof_e2e_recruiter');
+  const puts = mock.calls.filter((c) => c.method === 'PUT' && c.path === '/admin/settings/reconcile.max_fraction');
+  expect(puts.map((c) => c.body)).toEqual([
+    { value: '0.6', expected_version: 0, reason: 'board relaunch expected' },
+    { value: '0.6', expected_version: 0, confirm: true, reason: 'board relaunch expected' },
+  ]);
+
+  // Reset names both the deploy env var and the default.
+  const limit = page.locator('form[data-setting="how_to_apply.backfill_limit"]');
+  await limit.getByRole('button', { name: 'Reset' }).click();
+  await expect(dialog).toContainText(
+    'After the reset the value set in the deploy environment variable HOW_TO_APPLY_BACKFILL_LIMIT applies, or the default 25 when HOW_TO_APPLY_BACKFILL_LIMIT is not set.'
+  );
+  await dialog.getByLabel(/^Reason/).fill('back to deploy value');
+  await dialog.getByRole('button', { name: 'Reset' }).click();
+  await expect(limit.getByTestId('effective')).toContainText('Uses the deploy value of HOW_TO_APPLY_BACKFILL_LIMIT');
+  const del = mock.calls.find((c) => c.method === 'DELETE' && c.path === '/admin/settings/how_to_apply.backfill_limit');
+  expect(del?.query.get('reason')).toBe('back to deploy value');
+  expect(mock.calls.filter((c) => 'x-admin-reason' in c.headers)).toEqual([]);
+  await noSideScroll(page);
 });
 
 test('navigation reaches settings, operations and audit', async ({ page, viewport }) => {

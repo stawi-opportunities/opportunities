@@ -175,3 +175,58 @@ export function confirmExplanation(def: SettingDef, next: string): string {
       return "This switch can hide or expose listings in bulk.";
   }
 }
+
+/**
+ * sameSettingValue compares two values of one setting the way the server
+ * parses them, so "48h" equals "48h0m0s", "4" equals "4.0" and "TRUE" equals
+ * "true".
+ */
+export function sameSettingValue(def: Pick<SettingDef, "type">, a: string, b: string): boolean {
+  const x = a.trim();
+  const y = b.trim();
+  if (x === y) return true;
+  switch (def.type) {
+    case "duration": {
+      const nx = parseGoDuration(x);
+      return nx !== null && nx === parseGoDuration(y);
+    }
+    case "int":
+    case "float":
+      return x !== "" && y !== "" && Number(x) === Number(y);
+    case "bool": {
+      const t = (v: string) => /^(1|t|true)$/i.test(v);
+      const f = (v: string) => /^(0|f|false)$/i.test(v);
+      return (t(x) && t(y)) || (f(x) && f(y));
+    }
+    default:
+      return x.toLowerCase() === y.toLowerCase();
+  }
+}
+
+/**
+ * pendingRestart is the override a restart-applied setting has not picked up
+ * yet: set when some consumer still reports, from its start-up, a value other
+ * than the override. Null for live settings, without an override, or when
+ * every consumer already runs with it.
+ */
+export function pendingRestart(s: SettingView): string | null {
+  if (s.apply !== "restart" || s.override === null || !s.effective) return null;
+  const reported = Object.values(s.effective);
+  if (reported.length === 0) return null;
+  return reported.some((e) => !sameSettingValue(s, e.value, s.override!)) ? s.override : null;
+}
+
+/** What applies once the override is removed: the deploy env var, else the default. */
+export function resetExplanation(s: SettingView): string {
+  return `The override (${s.override}) is removed. After the reset the value set in the deploy environment variable ${s.env} applies, or the default ${s.default} when ${s.env} is not set.`;
+}
+
+/**
+ * serverConfirmMessage turns a 428 confirm_required message into dialog text:
+ * the "resend with confirm=true" instruction is for API clients, not people.
+ */
+export function serverConfirmMessage(raw: string): string {
+  const m = raw.replace(/[;,.]?\s*resend with confirm=true\.?\s*$/i, "").trim();
+  if (!m) return "The server asks you to confirm this change.";
+  return `${m.charAt(0).toUpperCase()}${m.slice(1)}${/[.!?]$/.test(m) ? "" : "."}`;
+}

@@ -11,7 +11,7 @@ describe("opportunities admin auth runtime scopes", () => {
   });
 });
 
-import { parseAdminError, refanoutQuery } from "./admin-client";
+import { parseAdminError, refanoutQuery, withReason } from "./admin-client";
 
 describe("parseAdminError", () => {
   it("reads the api's error envelope", () => {
@@ -55,4 +55,35 @@ describe("refanoutQuery", () => {
     expect(q.get("after_id")).toBe("abc");
     expect(q.has("retire")).toBe(false);
   });
+});
+
+describe("withReason", () => {
+  it("puts the reason in a POST body that had none", () =>
+    expect(withReason("/admin/sources/s1/stop", "POST", undefined, " board gone ")).toEqual({
+      path: "/admin/sources/s1/stop",
+      body: { reason: "board gone" },
+    }));
+
+  it("adds the reason next to the body's fields", () =>
+    expect(withReason("/admin/sources/s1/crawl-limits", "PUT", { delay_ms: 500 }, "slow host")).toEqual({
+      path: "/admin/sources/s1/crawl-limits",
+      body: { delay_ms: 500, reason: "slow host" },
+    }));
+
+  it("keeps a reason the body already carries", () =>
+    expect(withReason("/x", "POST", { reason: "spam board" }, "other").body).toEqual({ reason: "spam board" }));
+
+  it("puts a DELETE's reason in the query, encoded", () =>
+    expect(withReason("/admin/sources/s1", "DELETE", undefined, "dup of s2 & s3")).toEqual({
+      path: "/admin/sources/s1?reason=dup%20of%20s2%20%26%20s3",
+      body: undefined,
+    }));
+
+  it("appends to an existing query", () =>
+    expect(withReason("/admin/settings/k?expected_version=2", "DELETE", undefined, "r").path).toBe(
+      "/admin/settings/k?expected_version=2&reason=r",
+    ));
+
+  it("leaves the request alone without a reason", () =>
+    expect(withReason("/admin/sources/s1/pause", "POST", undefined, "  ")).toEqual({ path: "/admin/sources/s1/pause", body: undefined }));
 });

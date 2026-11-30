@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { SettingDef, SettingView } from "@/api/admin-client";
-import { formatNanos, groupSettings, isDirty, parseGoDuration, validateSetting } from "./settings";
+import {
+  formatNanos,
+  groupSettings,
+  isDirty,
+  parseGoDuration,
+  pendingRestart,
+  resetExplanation,
+  sameSettingValue,
+  serverConfirmMessage,
+  validateSetting,
+} from "./settings";
 
 const def = (over: Partial<SettingDef>): SettingDef => ({
   key: "k",
@@ -102,4 +112,64 @@ describe("groupSettings and isDirty", () => {
     expect(isDirty(view("a", "crawl"), "2")).toBe(true);
     expect(isDirty(view("a", "crawl", { override: "5", version: 1 }), "5")).toBe(false);
   });
+});
+
+describe("sameSettingValue", () => {
+  it.each([
+    ["duration", "48h", "48h0m0s", true],
+    ["duration", "90s", "1m30s", true],
+    ["duration", "1s", "2s", false],
+    ["int", "4", "04", true],
+    ["int", "2", "4", false],
+    ["float", "0.3", "0.30", true],
+    ["bool", "TRUE", "t", true],
+    ["bool", "true", "false", false],
+    ["enum", "Hold", "hold", true],
+  ] as const)("%s %s vs %s", (type, a, b, want) => expect(sameSettingValue({ type }, a, b)).toBe(want));
+});
+
+describe("pendingRestart", () => {
+  const view = (over: Partial<SettingView>): SettingView => ({
+    ...def({ apply: "restart", default: "2" }),
+    override: "4",
+    version: 1,
+    effective: { crawler: { value: "2", reported_at: "2026-11-30T09:00:00Z", stale: false } },
+    ...over,
+  });
+
+  it("names the override a restart has not picked up", () => expect(pendingRestart(view({}))).toBe("4"));
+  it("is null once every consumer runs with it", () =>
+    expect(pendingRestart(view({ effective: { crawler: { value: "4", reported_at: "", stale: false } } }))).toBeNull());
+  it("is null for a live setting", () => expect(pendingRestart(view({ apply: "live" }))).toBeNull());
+  it("is null without an override", () => expect(pendingRestart(view({ override: null }))).toBeNull());
+  it("is null with nothing reported", () => expect(pendingRestart(view({ effective: {} }))).toBeNull());
+  it("flags a consumer still on the old value", () =>
+    expect(
+      pendingRestart(
+        view({
+          effective: {
+            crawler: { value: "4", reported_at: "", stale: false },
+            worker: { value: "2", reported_at: "", stale: false },
+          },
+        }),
+      ),
+    ).toBe("4"));
+});
+
+describe("resetExplanation", () => {
+  it("names the env var and the default", () => {
+    const s: SettingView = { ...def({ env: "CRAWL_X", default: "25" }), override: "40", version: 2 };
+    expect(resetExplanation(s)).toBe(
+      "The override (40) is removed. After the reset the value set in the deploy environment variable CRAWL_X applies, or the default 25 when CRAWL_X is not set.",
+    );
+  });
+});
+
+describe("serverConfirmMessage", () => {
+  it("drops the API instruction", () =>
+    expect(serverConfirmMessage("raising the breaker above its default loosens it; resend with confirm=true")).toBe(
+      "Raising the breaker above its default loosens it.",
+    ));
+  it("falls back when nothing is left", () =>
+    expect(serverConfirmMessage("resend with confirm=true")).toBe("The server asks you to confirm this change."));
 });

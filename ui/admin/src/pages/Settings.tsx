@@ -15,6 +15,9 @@ import {
   groupSettings,
   initialValue,
   isDirty,
+  pendingRestart,
+  resetExplanation,
+  serverConfirmMessage,
   validateSetting,
 } from "@/utils/settings";
 
@@ -108,6 +111,8 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
   const [reason, setReason] = useState("");
   const [serverError, setServerError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<"save" | "reset" | null>(null);
+  // The server's reason for a 428 on a setting that is not a bulk switch.
+  const [serverConfirm, setServerConfirm] = useState<string | null>(null);
 
   // A new version (ours or someone else's) resets the field.
   useEffect(() => {
@@ -117,8 +122,9 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
 
   const clientError = validateSetting(s, value);
   const dirty = isDirty(s, value);
+  const pending = pendingRestart(s);
 
-  const onFail = (e: unknown) => {
+  const onFail = (e: unknown, action: "save" | "reset") => {
     const err = parseAdminError(e);
     if (err.status === 409) {
       toast(`${s.label} was changed by someone else. The latest value is loaded; check it and try again.`, {
@@ -129,7 +135,10 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
       return;
     }
     if (err.status === 428) {
-      setConfirming("save");
+      // The server decides when a write needs confirming (a bulk switch, or a
+      // breaker loosened beyond its default): ask, then resend with confirm.
+      setServerConfirm(serverConfirmMessage(err.message));
+      setConfirming(action);
       return;
     }
     setServerError(err.message);
@@ -142,24 +151,27 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
       toast(`${s.label} saved`, { type: "success" });
       setReason("");
       setConfirming(null);
+      setServerConfirm(null);
       qc.invalidateQueries({ queryKey: QK });
     },
     onError: (e) => {
       setConfirming(null);
-      onFail(e);
+      onFail(e, "save");
     },
   });
 
   const reset = useMutation({
-    mutationFn: (r: string) => resetSetting(s.key, { expected_version: s.version, confirm: s.confirm, reason: r }),
+    mutationFn: (opts: { confirm: boolean; reason: string }) =>
+      resetSetting(s.key, { expected_version: s.version, confirm: opts.confirm, reason: opts.reason }),
     onSuccess: () => {
       toast(`${s.label} reset to the deploy value`, { type: "success" });
       setConfirming(null);
+      setServerConfirm(null);
       qc.invalidateQueries({ queryKey: QK });
     },
     onError: (e) => {
       setConfirming(null);
-      onFail(e);
+      onFail(e, "reset");
     },
   });
 
@@ -167,6 +179,7 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
     e.preventDefault();
     setServerError(null);
     if (clientError || !dirty) return;
+    setServerConfirm(null);
     if (s.confirm) setConfirming("save");
     else save.mutate({ confirm: false, reason: reason.trim() });
   };
@@ -223,9 +236,16 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
               <span key={component}>
                 {i > 0 ? " · " : ""}
                 {component} <span className="font-semibold text-main">{e.value}</span>
+                {s.apply === "restart" ? " (since start-up)" : ""}
                 {e.stale ? " (not reported recently)" : ""}
               </span>
             ))}
+            {pending !== null && (
+              <span className="text-warning-ink">
+                {" "}
+                · override <span className="font-semibold">{pending}</span> applies after restart
+              </span>
+            )}
           </p>
         )}
       </div>
@@ -266,6 +286,11 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
           />
         )}
         {hint && !errorText && <p className="field-hint !text-xs">{hint}</p>}
+        {s.confirm_when && !s.confirm && (
+          <p className="field-hint !text-xs" data-testid="confirm-when">
+            Asks for confirmation when set {s.confirm_when}.
+          </p>
+        )}
         {errorText && (
           <p id={errId} className="field-error" role="alert">
             {errorText}
@@ -312,25 +337,33 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
       <ReasonDialog
         open={confirming === "save"}
         title={`Change ${s.label} to “${value.trim()}”?`}
-        message={confirmExplanation(s, value.trim().toLowerCase())}
+        message={s.confirm ? confirmExplanation(s, value.trim().toLowerCase()) : (serverConfirm ?? "")}
         confirmLabel="Change it"
         busy={save.isPending}
-        onConfirm={(r) => save.mutate({ confirm: true, reason: r })}
-        onCancel={() => setConfirming(null)}
+        onConfirm={(r) => save.mutate({ confirm: true, reason: r || reason.trim() })}
+        onCancel={() => {
+          setConfirming(null);
+          setServerConfirm(null);
+        }}
       />
       <ReasonDialog
         open={confirming === "reset"}
         title={`Reset ${s.label}?`}
-        message={
-          s.confirm
-            ? `The override (${s.override}) is removed and the deploy value of ${s.env} (default ${s.default}) applies. ${confirmExplanation(s, s.default)}`
-            : `The override (${s.override}) is removed and the deploy value of ${s.env} (default ${s.default}) applies.`
-        }
+        message={[
+          resetExplanation(s),
+          s.confirm ? confirmExplanation(s, s.default) : "",
+          !s.confirm && serverConfirm ? serverConfirm : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         confirmLabel="Reset"
-        variant={s.confirm ? "danger" : "primary"}
+        variant={s.confirm || serverConfirm ? "danger" : "primary"}
         busy={reset.isPending}
-        onConfirm={(r) => reset.mutate(r)}
-        onCancel={() => setConfirming(null)}
+        onConfirm={(r) => reset.mutate({ confirm: s.confirm || serverConfirm !== null, reason: r })}
+        onCancel={() => {
+          setConfirming(null);
+          setServerConfirm(null);
+        }}
       />
     </form>
   );

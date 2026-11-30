@@ -393,12 +393,9 @@ export type UpdateSourceRequest = {
 export const updateSource = (
   id: string,
   body: UpdateSourceRequest,
+  reason?: string,
 ): Promise<AdminSource> =>
-  authRuntime().fetch<AdminSource>(`/admin/sources/${encodeURIComponent(id)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  adminSend<AdminSource>(`/admin/sources/${encodeURIComponent(id)}`, "PUT", body, { reason });
 
 export const deleteSource = (
   id: string,
@@ -859,17 +856,41 @@ export function parseAdminError(e: unknown): AdminApiError {
   return new AdminApiError(status, code, text);
 }
 
-/** Sends a mutating admin call; the optional reason lands in the audit log. */
-async function adminSend<T>(
+/**
+ * withReason places the optional audit reason where the api reads it: a
+ * DELETE carries it as `?reason=`, every other method as a top-level
+ * `reason` field of the JSON body. A reason already in the body wins.
+ */
+export function withReason(
   path: string,
   method: string,
-  body?: unknown,
+  body: unknown,
+  reason?: string,
+): { path: string; body: unknown } {
+  const r = reason?.trim();
+  if (!r) return { path, body };
+  if (method.toUpperCase() === "DELETE") {
+    const sep = path.includes("?") ? "&" : "?";
+    return { path: `${path}${sep}reason=${encodeURIComponent(r)}`, body };
+  }
+  if (body === undefined || body === null) return { path, body: { reason: r } };
+  if (typeof body === "object" && !Array.isArray(body)) {
+    const b = body as Record<string, unknown>;
+    return { path, body: typeof b.reason === "string" && b.reason.trim() ? b : { ...b, reason: r } };
+  }
+  return { path, body };
+}
+
+/** Sends a mutating admin call; the optional reason lands in the audit log. */
+async function adminSend<T>(
+  rawPath: string,
+  method: string,
+  rawBody?: unknown,
   opts: { reason?: string; timeoutMs?: number } = {},
 ): Promise<T> {
+  const { path, body } = withReason(rawPath, method, rawBody, opts.reason);
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const reason = opts.reason?.trim();
-  if (reason) headers["X-Admin-Reason"] = reason;
   try {
     return await authRuntime().fetch<T>(path, {
       method,
@@ -917,8 +938,18 @@ export type SettingView = SettingDef & {
   version: number;
   updated_by?: string;
   updated_at?: string;
-  /** What each consumer last reported it resolved (override, its env, or the default). */
+  /**
+   * What each consumer last reported it runs with. For a live setting that is
+   * what it resolved on its last refresh (override, its env, or the default);
+   * for a restart setting it is the value the process loaded at start-up.
+   */
   effective?: Record<string, { value: string; reported_at: string; stale: boolean }>;
+  /**
+   * When a write needs confirm=true even though the setting is not a bulk
+   * switch, e.g. "below default" for a breaker the server will not let be
+   * loosened silently. The server decides; this is only a hint.
+   */
+  confirm_when?: string;
 };
 
 export type SettingsResponse = { settings: SettingView[]; refresh_interval: string };
@@ -1070,8 +1101,8 @@ export const sourceLifecycle = (id: string, action: SourceLifecycleAction, reaso
 
 export const rejectSourceWithReason = (id: string, reason: string) =>
   adminSend<SourceActionResponse>(`/admin/sources/${encodeURIComponent(id)}/reject`, "POST", {
-    reason: reason || "rejected via admin",
-  }, { reason });
+    reason: reason.trim() || "rejected via admin",
+  });
 
 /** Soft delete only: the admin UI never offers a hard delete. */
 export const softDeleteSource = (id: string, reason?: string) =>
