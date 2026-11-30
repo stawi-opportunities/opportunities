@@ -1,0 +1,17 @@
+[
+  {
+    "retirement_id": "remote-feeds-2026-12",
+    "reason": "owner 2026-11-30: African jobs first, not only; keep the global boards already live (RemoteOK, Jobicy) crawling and their listings up",
+    "sources": [
+      { "source_type": "api", "base_url": "https://remoteok.com" },
+      { "source_type": "api", "base_url": "https://jobicy.com" }
+    ]
+  },
+  {
+    "retirement_id": "themuse-arbeitnow-2026-11",
+    "reason": "owner 2026-11-30: African jobs first, not only; keep Arbeitnow crawling and its listings up (The Muse stays retired: its API is gone)",
+    "sources": [
+      { "source_type": "api", "base_url": "https://arbeitnow.com" }
+    ]
+  }
+]

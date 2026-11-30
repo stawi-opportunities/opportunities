@@ -73,6 +73,15 @@ type fakeWorkday struct {
 	rateLimitDetail bool
 	// locations names posting i's list location (default Johannesburg).
 	locations func(i int) string
+	// board is the tenant/site served ("absa/ABSAcareersite" when empty).
+	board string
+}
+
+func (f *fakeWorkday) api() string {
+	if f.board == "" {
+		return "/wday/cxs/absa/ABSAcareersite"
+	}
+	return "/wday/cxs/" + f.board
 }
 
 func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
@@ -84,7 +93,7 @@ func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
 	switch {
 	case req.URL.Path == "/robots.txt" && f.robots != "":
 		return ok([]byte(f.robots))
-	case req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/wday/cxs/absa/ABSAcareersite/jobs"):
+	case req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, f.api()+"/jobs"):
 		b, _ := io.ReadAll(req.Body)
 		f.posts = append(f.posts, string(b))
 		var q struct{ Limit, Offset int }
@@ -111,8 +120,8 @@ func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
 		}
 		out, _ := json.Marshal(page)
 		return ok(out)
-	case req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/wday/cxs/absa/ABSAcareersite/job/"):
-		path := strings.TrimPrefix(req.URL.Path, "/wday/cxs/absa/ABSAcareersite")
+	case req.Method == http.MethodGet && strings.Contains(req.URL.Path, f.api()+"/job/"):
+		path := strings.TrimPrefix(req.URL.Path, f.api())
 		f.gets = append(f.gets, path)
 		if f.rateLimitDetail {
 			return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
@@ -357,32 +366,87 @@ func TestDetailRateLimitEndsTheSliceWithoutAdvancing(t *testing.T) {
 	assert.Zero(t, it.offset, "the page is read again when the run resumes")
 }
 
-// Global boards (IRC, FHI 360, UNHCR) post mostly outside Africa: only
-// postings someone in Africa can take are kept.
-func TestCrawlKeepsAfricaEligiblePostings(t *testing.T) {
+// irc is a global board added for its African postings (africaFilteredBoards).
+var irc = domain.Source{BaseURL: "https://theirc.wd1.myworkdayjobs.com/External_Careers", Name: "International Rescue Committee"}
+
+// inNewYork rewrites the recorded posting to a place outside Africa.
+var inNewYork = strings.NewReplacer(`"South Africa"`, `"United States of America"`, `"ZA"`, `"US"`, `"Johannesburg"`, `"New York"`)
+
+// A global board added for Africa (IRC, FHI 360) posts mostly elsewhere:
+// only postings someone in Africa can take are kept.
+func TestCrawlKeepsAfricaEligiblePostingsOfABoardAddedForAfrica(t *testing.T) {
 	f := newFake(t, 3)
-	elsewhere := strings.NewReplacer(`"South Africa"`, `"United States of America"`, `"ZA"`, `"US"`, `"Johannesburg"`, `"New York"`)
-	f.detail = []byte(elsewhere.Replace(string(f.detail)))
-	c := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0"))
-	it := c.Crawl(context.Background(), domain.Source{BaseURL: "https://absa.wd3.myworkdayjobs.com/ABSAcareersite", Name: "Global NGO"})
+	f.board = "theirc/External_Careers"
+	f.detail = []byte(inNewYork.Replace(string(f.detail)))
+	it := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(), irc)
 	got := drain(context.Background(), it, 2)
 	require.NoError(t, it.Err())
 	assert.Empty(t, got, "postings in New York are dropped")
 
 	f = newFake(t, 3)
-	it = New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(), absa)
+	f.board = "theirc/External_Careers"
+	it = New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(), irc)
 	assert.Len(t, drain(context.Background(), it, 2), 3, "postings in Johannesburg are kept")
 }
 
-// A posting whose primary place is elsewhere but which also lists an
-// African location (additionalLocations) is kept.
+// Africa first, not only: a board crawled before the Africa filter (Absa,
+// World Vision, WFP, PATH, UNHCR) keeps every posting, so its listings
+// elsewhere, already live, keep being sighted and are not aged out.
+func TestCrawlKeepsEveryPostingOfABoardCrawledBefore(t *testing.T) {
+	cases := []struct {
+		name, board, base string
+	}{
+		{"absa", "absa/ABSAcareersite", "https://absa.wd3.myworkdayjobs.com/ABSAcareersite"},
+		{"world vision", "worldvision/WorldVisionInternational", "https://worldvision.wd1.myworkdayjobs.com/WorldVisionInternational"},
+		{"wfp", "wfp/job_openings", "https://wd3.myworkdaysite.com/recruiting/wfp/job_openings"},
+		{"path", "path/External", "https://path.wd1.myworkdayjobs.com/External"},
+		{"unhcr", "unhcr/External", "https://unhcr.wd3.myworkdayjobs.com/External"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t, 3)
+			f.board = tc.board
+			f.detail = []byte(inNewYork.Replace(string(f.detail)))
+			it := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(), domain.Source{BaseURL: tc.base})
+			got := drain(context.Background(), it, 2)
+			require.NoError(t, it.Err())
+			require.Len(t, got, 3, "postings in New York are kept")
+			assert.Equal(t, "US", got[0].AnchorLocation.Country)
+		})
+	}
+}
+
+// Only the boards added for Africa are filtered, matched by tenant and site
+// whatever the case or base-URL form.
+func TestAfricaFilteredBoards(t *testing.T) {
+	cases := map[string]bool{
+		"https://theirc.wd1.myworkdayjobs.com/External_Careers":              true,
+		"https://theirc.wd1.myworkdayjobs.com/en-US/External_Careers":        true,
+		"https://fhi.wd1.myworkdayjobs.com/FHI_360_External_Career_Portal":   true,
+		"https://absa.wd3.myworkdayjobs.com/ABSAcareersite":                  false,
+		"https://worldvision.wd1.myworkdayjobs.com/WorldVisionInternational": false,
+		"https://wd3.myworkdaysite.com/recruiting/wfp/job_openings":          false,
+		"https://unhcr.wd3.myworkdayjobs.com/External":                       false,
+		"https://microsoft.wd5.myworkdayjobs.com/en-US/microsoft_careers":    false,
+		"https://maersk.wd3.myworkdayjobs.com/Maersk_Careers":                true,
+		"https://msd.wd5.myworkdayjobs.com/SearchJobs":                       true,
+		"https://theirc.wd1.myworkdayjobs.com/Other_Site":                    false,
+	}
+	for base, want := range cases {
+		b, err := ParseBoard(base)
+		require.NoError(t, err, base)
+		assert.Equal(t, want, b.AfricaFiltered(), base)
+	}
+}
+
+// On a board added for Africa, a posting whose primary place is elsewhere
+// but which also lists an African location (additionalLocations) is kept.
 func TestCrawlKeepsPostingsWithAnAdditionalAfricanLocation(t *testing.T) {
 	f := newFake(t, 2)
-	elsewhere := strings.NewReplacer(`"South Africa"`, `"United States of America"`, `"ZA"`, `"US"`, `"Johannesburg"`, `"New York"`)
-	f.detail = []byte(strings.Replace(elsewhere.Replace(string(f.detail)), `"jobPostingInfo": {`, `"jobPostingInfo": {"additionalLocations": ["Geneva, Switzerland", "Nairobi, Kenya"],`, 1))
+	f.board = "theirc/External_Careers"
+	f.detail = []byte(strings.Replace(inNewYork.Replace(string(f.detail)), `"jobPostingInfo": {`, `"jobPostingInfo": {"additionalLocations": ["Geneva, Switzerland", "Nairobi, Kenya"],`, 1))
 	require.Contains(t, string(f.detail), "additionalLocations")
-	it := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(),
-		domain.Source{BaseURL: "https://absa.wd3.myworkdayjobs.com/ABSAcareersite", Name: "Global NGO"})
+	it := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(), irc)
 	got := drain(context.Background(), it, 2)
 	require.NoError(t, it.Err())
 	require.Len(t, got, 2)
@@ -396,14 +460,47 @@ func TestCrawlSkipsTheDetailOfAPostingListedOutsideAfrica(t *testing.T) {
 	locs := []string{"London, United Kingdom", "Antalya, Turkey", "2 Locations", "Nairobi, Kenya",
 		"Remote, United Kingdom", "Espírito Santo", "Johannesburg"}
 	f := newFake(t, len(locs))
+	f.board = "maersk/Maersk_Careers"
 	f.locations = func(i int) string { return locs[i] }
-	it := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(), absa)
+	it := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(),
+		domain.Source{BaseURL: "https://maersk.wd3.myworkdayjobs.com/Maersk_Careers"})
 	got := drain(context.Background(), it, 2)
 	require.NoError(t, it.Err())
 	assert.Len(t, got, 5, "every posting read is the recorded Johannesburg one")
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	assert.Len(t, f.gets, 5, "the London and Antalya rows cost no detail request")
+}
+
+// Africa first, not only: a board crawled before the Africa filter reads
+// and keeps a row listed outside Africa ("Berlin, Germany"); a board added
+// for Africa skips it without a detail request.
+func TestBerlinRowKeptOnlyOnABoardCrawledBefore(t *testing.T) {
+	berlin := strings.NewReplacer(`"South Africa"`, `"Germany"`, `"ZA"`, `"DE"`, `"Johannesburg"`, `"Berlin"`)
+	cases := []struct {
+		name, board, base string
+		kept              int
+	}{
+		{"existing seed (Absa)", "absa/ABSAcareersite", "https://absa.wd3.myworkdayjobs.com/ABSAcareersite", 2},
+		{"existing seed (World Vision)", "worldvision/WorldVisionInternational", "https://worldvision.wd1.myworkdayjobs.com/WorldVisionInternational", 2},
+		{"Africa-only seed (Maersk)", "maersk/Maersk_Careers", "https://maersk.wd3.myworkdayjobs.com/Maersk_Careers", 0},
+		{"Africa-only seed (MSD)", "msd/SearchJobs", "https://msd.wd5.myworkdayjobs.com/SearchJobs", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t, 2)
+			f.board = tc.board
+			f.locations = func(int) string { return "Berlin, Germany" }
+			f.detail = []byte(berlin.Replace(string(f.detail)))
+			it := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(), domain.Source{BaseURL: tc.base})
+			got := drain(context.Background(), it, 2)
+			require.NoError(t, it.Err())
+			require.Len(t, got, tc.kept)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			assert.Len(t, f.gets, tc.kept, "detail requests")
+		})
+	}
 }
 
 func TestListedOutsideAfrica(t *testing.T) {

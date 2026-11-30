@@ -75,9 +75,29 @@ The crawler takes no shortcuts round a site's signals:
   chunks and the API's sitemap feed) and carry no JobPosting JSON-LD (by
   apply-URL host: `NO_REDISTRIBUTION_HOSTS` in `functions/_lib/job-page.ts`,
   `noRedistributionHosts` in `apps/api/cmd/sitemap.go`).
-- **Market filter.** Workday tenants, and recipes with
-  `list.location_filter: "africa"` (Greenhouse, Ashby, Himalayas, RemoteOK,
-  Jobicy), keep
+- **Africa first, not only** (owner, 2026-11-30: "keep the others for now
+  but heavily focus on getting African opportunities"). The market filter
+  bounds what boards added for Africa bring in; it never applies to a board
+  crawled before it, whose listings elsewhere are live and would stop being
+  sighted (and age out). Global boards already live (RemoteOK, Jobicy,
+  Arbeitnow, Himalayas) carry no filter; the Greenhouse tenants crawled
+  before it (`jumia`, `moniepoint`, `branch`) are on
+  `list.location_filter_skip`; the Workday boards crawled before it (Absa,
+  Old Mutual, FirstRand, AB InBev, WFP, PATH, World Vision, UNHCR,
+  Microsoft) keep every posting. Africa focus comes from what is added
+  (African boards and Africa-filtered multinational boards), their seed
+  priority, and matching: `matching.LocationFit` blocks a listing the
+  seeker cannot take where they live (an on-site role in another country,
+  a remote role for residents elsewhere) and ranks an unknown location
+  lower. Source `priority` is a label (the scheduler runs each source on
+  its own `crawl_interval_sec`), and public search orders by date, not by
+  the viewer's country.
+- **Market filter.** The Workday boards added for their African postings
+  (`workday.africaFilteredBoards`: IRC, FHI 360, Maersk, MSD; a test fails
+  for a new Workday seed not listed there), and recipes with
+  `list.location_filter: "africa"` (Greenhouse tenants not on
+  `location_filter_skip`, Ashby, the new SuccessFactors and iCIMS
+  recipes), keep
   only postings located in an African country or remote roles open to
   Africa (`locale.AfricaEligible`, with the African countries from
   `market.AfricaCountries`: East African secondary towns and camps and
@@ -97,7 +117,7 @@ The crawler takes no shortcuts round a site's signals:
   jobs the filter all leaves out is an empty pass, not a failure; it
   observes nothing, so it never reconciles (`ErrNothingObserved`), and a
   sitemap that cannot be read or lists no job is still an error. Workday
-  skips the detail request of a list row whose single location names a
+  (on an Africa-filtered board only) skips the detail request of a list row whose single location names a
   non-African country outright ("London, United Kingdom", "USA - Kansas -
   Lenexa", "BEL - Brussels"; a two-letter part never counts, since "MA"
   is also Massachusetts); a row with several places ("2 Locations"), a
@@ -423,7 +443,7 @@ Never invent apply URLs from the board homepage. Never emit title-empty URL stub
 
 ## Seeds
 
-`seeds/**/*.json` load in the crawler setup Job (`bootstrap` step) into `sources`, insert-only: a seed whose `(source_type, base_url)` already exists (deleted rows included) changes nothing, so operator edits survive every release. `source_type` must be an engine (`api`, `schema_org`, `sitemap`, `generic_html`, `workday`, `smartrecruiters_api`). Optional `"recipe": "remoteok"` installs a stock recipe on a source that has never had a recipe; a source still running a stock recipe as a setup Job installed it (nobody replaced it since) follows that stock recipe's new versions. That includes a stock recipe an operator applied through the admin (recorded the same way, `stock:<name>`): replace it with an edited recipe to pin it. Seeds that replace or drop boards are paused once through `pkg/seeds/retired.json` (`seed_retirements`); an entry can name sources or a whole engine type (`smartrecruiters_api`, closed by its robots.txt), and a `dropped` entry gives a board up rather than replacing it. The listings of a source a retirement paused, and that has stayed paused since (recorded in `seed_retirements`; any later status change, an operator's enable or pause or a health transition, ends the retirement), stay up until they age out by MaxAge (30 days), draining at most `RETENTION_EXPIRE_MAX_ROWS` per sweep, oldest first, past the fraction breaker (they all age out together; ties broken by id), as the admin expiry preview also shows; an operator's pause keeps them. A seed error fails the setup Job.
+`seeds/**/*.json` load in the crawler setup Job (`bootstrap` step) into `sources`, insert-only: a seed whose `(source_type, base_url)` already exists (deleted rows included) changes nothing, so operator edits survive every release. `source_type` must be an engine (`api`, `schema_org`, `sitemap`, `generic_html`, `workday`, `smartrecruiters_api`). Optional `"recipe": "remoteok"` installs a stock recipe on a source that has never had a recipe; a source still running a stock recipe as a setup Job installed it (nobody replaced it since) follows that stock recipe's new versions. That includes a stock recipe an operator applied through the admin (recorded the same way, `stock:<name>`): replace it with an edited recipe to pin it. Seeds that replace or drop boards are paused once through `pkg/seeds/retired.json` (`seed_retirements`); an entry can name sources or a whole engine type (`smartrecruiters_api`, closed by its robots.txt), and a `dropped` entry gives a board up rather than replacing it. A retirement taken back is listed in `pkg/seeds/unretired.json` (and removed from `retired.json`): setup resumes each listed source only while that retirement still holds it (status `paused`, `last_stopped_by` `seed-retire:<id>`), as an operator's Start would; a source paused or stopped for any other reason (failures, an operator, a takedown, another retirement) or changed since is left alone. The RemoteOK and Jobicy retirement (`remote-feeds-2026-12`) and Arbeitnow's part of `themuse-arbeitnow-2026-11` are taken back so; The Muse stays retired. The listings of a source a retirement paused, and that has stayed paused since (recorded in `seed_retirements`; any later status change, an operator's enable or pause or a health transition, ends the retirement), stay up until they age out by MaxAge (30 days), draining at most `RETENTION_EXPIRE_MAX_ROWS` per sweep, oldest first, past the fraction breaker (they all age out together; ties broken by id), as the admin expiry preview also shows; an operator's pause keeps them. A seed error fails the setup Job.
 
 **Editing a seed never changes an existing source.** That includes a seed that sets `"status": "paused"` to stop a hostile board: it only stops sources inserted from now on. To pause, retune (kinds, priority, interval, name) or delete a source that already exists, use the admin API (the sources endpoints in `apps/api/cmd/sources_admin.go`; crawler `/admin/*` calls take `ADMIN_TOKEN`), then change the seed too so a fresh environment matches. Seeds are the starting state of a new environment, not desired state.
 

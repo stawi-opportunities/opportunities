@@ -189,6 +189,11 @@ type ListRule struct {
 	// location is not recognised at all (a small town, "Countries of
 	// Operations", none): such an employer hires where it operates.
 	LocationKeepUnknown []string `json:"location_keep_unknown,omitempty"`
+	// LocationFilterSkip lists tenants the location filter does not apply
+	// to: boards crawled before the filter was added, whose listings
+	// elsewhere are already live and stay crawled (Africa first, not
+	// only). The filter bounds what boards added for Africa bring in.
+	LocationFilterSkip []string `json:"location_filter_skip,omitempty"`
 	// DetailPattern (optional, a Go regular expression) matches the URL of
 	// a job-detail page. A page that gives no usable listing is reported
 	// to the crawl only when it matches; one that does not (a category or

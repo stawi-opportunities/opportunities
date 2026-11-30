@@ -11,10 +11,9 @@
   {
     "id": "themuse-arbeitnow-2026-11",
     "dropped": true,
-    "reason": "The Muse's public API is gone (404); Arbeitnow's terms ask a commercial fee and it lists few African jobs",
+    "reason": "The Muse's public API is gone (404). Arbeitnow was listed here too and is taken back (unretired.json)",
     "sources": [
-      { "source_type": "api", "base_url": "https://www.themuse.com" },
-      { "source_type": "api", "base_url": "https://arbeitnow.com" }
+      { "source_type": "api", "base_url": "https://www.themuse.com" }
     ]
   },
   {
@@ -24,15 +23,6 @@
     "sources": [],
     "source_types": ["smartrecruiters_api"]
     },
-  {
-    "id": "remote-feeds-2026-12",
-    "dropped": true,
-    "reason": "owner: African jobs first; RemoteOK and Jobicy are windows of mostly US/UK-only remote roles (about 2 of 150 open to Africa); their listings age out",
-    "sources": [
-      { "source_type": "api", "base_url": "https://remoteok.com" },
-      { "source_type": "api", "base_url": "https://jobicy.com" }
-    ]
-  },
   {
     "id": "oneacrefund-terms-2026-11",
     "dropped": true,

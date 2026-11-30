@@ -270,7 +270,7 @@ func (it *iter) Next(ctx context.Context) bool {
 
 	it.jobs = it.jobs[:0]
 	for _, p := range page.JobPostings {
-		if listedOutsideAfrica(p.LocationsText) {
+		if it.board.AfricaFiltered() && listedOutsideAfrica(p.LocationsText) {
 			// Its detail would be dropped by africaEligible: a global
 			// board (Diageo, Maersk) would otherwise cost one detail
 			// request per posting to keep a handful.
@@ -300,8 +300,8 @@ func (it *iter) Next(ctx context.Context) bool {
 			util.Log(ctx).WithError(derr).WithField("path", p.ExternalPath).Warn("workday: posting skipped")
 			continue
 		}
-		if !africaEligible(opp) {
-			continue // a global board's posting elsewhere (Stawi CV serves African job seekers)
+		if it.board.AfricaFiltered() && !africaEligible(opp) {
+			continue // a global board added for Africa: its postings elsewhere are not crawled
 		}
 		it.jobs = append(it.jobs, opp)
 	}
@@ -513,11 +513,31 @@ func listCountry(text string) string {
 
 var remoteText = regexp.MustCompile(`(?i)\b(remote|anywhere|worldwide|home[- ]?based|virtual)\b`)
 
+// africaFilteredBoards are the global Workday boards added for their
+// African postings (tenant/site, lower case). Only their postings outside
+// Africa are left out: the bulk of each board is elsewhere and was never
+// crawled. Every other board, including the global boards crawled before
+// this filter (World Vision, WFP, PATH, UNHCR, Absa), keeps all its
+// postings, so listings already live keep being sighted (Africa first, not
+// only).
+var africaFilteredBoards = map[string]bool{
+	"theirc/external_careers":            true, // International Rescue Committee
+	"fhi/fhi_360_external_career_portal": true, // FHI 360
+	"maersk/maersk_careers":              true, // Maersk
+	"msd/searchjobs":                     true, // MSD
+}
+
+// AfricaFiltered reports whether the board keeps only postings someone in
+// Africa can take (africaFilteredBoards).
+func (b Board) AfricaFiltered() bool {
+	return africaFilteredBoards[strings.ToLower(b.Tenant+"/"+b.Site)]
+}
+
 // africaEligible keeps the postings someone in Africa can take: located in
 // an African country, or remote and open to Africa (locale.AfricaEligible),
 // by the primary place or any additional one. The Workday tenants crawled
-// include global boards (IRC, FHI 360, UNHCR, WFP) whose postings are mostly
-// elsewhere.
+// include global boards (IRC, FHI 360) whose postings are mostly elsewhere;
+// it applies to the boards in africaFilteredBoards only.
 func africaEligible(opp domain.ExternalOpportunity) bool {
 	country := ""
 	if opp.AnchorLocation != nil {

@@ -10,7 +10,6 @@
     "headers": { "Accept": "application/json" },
     "params": { "limit": "20" },
     "items_path": "$.jobs",
-    "location_filter": "africa",
     "pagination": {
       "mode": "cursor",
       "param": "cursor",

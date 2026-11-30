@@ -89,3 +89,25 @@ func (r *SeedRetirementRepository) ApplyOnce(ctx context.Context, id string, t d
 	}
 	return paused, nil
 }
+
+// ResumeRetired takes back retirement id for the (type, base_url) source: it
+// resumes the source only while the retirement still holds it (status
+// paused with last_stopped_by "seed-retire:<id>"), as an operator's Start
+// would. A source paused or stopped for another reason, or changed since
+// (any status change clears the marker), is left alone. The
+// seed_retirements record stays, so the retirement is never applied again.
+// It reports whether the source was resumed.
+func (r *SeedRetirementRepository) ResumeRetired(ctx context.Context, id string, t domain.SourceType, baseURL string, at time.Time) (bool, error) {
+	res := r.db(ctx, false).Model(&domain.Source{}).
+		Where("type = ? AND base_url = ? AND status = ? AND last_stopped_by = ?", t, baseURL, domain.SourcePaused, "seed-retire:"+id).
+		Updates(withWaitCleared(map[string]any{
+			"status":               domain.SourceActive,
+			"consecutive_failures": 0,
+			"last_stopped_by":      "",
+			"next_crawl_at":        at,
+		}))
+	if res.Error != nil {
+		return false, fmt.Errorf("resume retired source %s %s (%s): %w", t, baseURL, id, res.Error)
+	}
+	return res.RowsAffected == 1, nil
+}

@@ -4,7 +4,6 @@
   "kind": { "mode": "fixed", "fixed": "job" },
   "list": {
     "window": true,
-    "location_filter": "africa",
     "mode": "api",
     "endpoint": "https://remoteok.com/api",
     "method": "GET",

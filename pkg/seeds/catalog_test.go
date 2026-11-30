@@ -194,6 +194,86 @@ func TestRetirementsNameSeededRowsWithReplacements(t *testing.T) {
 	}
 }
 
+// A retirement taken back (unretired.json) no longer lists the source it
+// resumes, so the two never fight, and the resumed source is still seeded
+// (a fresh environment crawls it too).
+func TestUnretirementsResumeSeededSourcesNoLongerRetired(t *testing.T) {
+	list, err := Unretirements()
+	require.NoError(t, err)
+	require.NotEmpty(t, list)
+	retired, err := Retirements()
+	require.NoError(t, err)
+	stillRetired := map[string]bool{}
+	for _, r := range retired {
+		for _, s := range r.Sources {
+			stillRetired[r.ID+" "+string(s.SourceType)+" "+s.BaseURL] = true
+		}
+	}
+	seeded := map[string]bool{}
+	for _, s := range loadRepoSeeds(t) {
+		seeded[string(s.SourceType)+" "+s.BaseURL] = true
+	}
+	for _, u := range list {
+		require.NotEmpty(t, u.RetirementID)
+		require.NotEmpty(t, u.Reason)
+		require.NotEmpty(t, u.Sources, u.RetirementID)
+		for _, s := range u.Sources {
+			key := string(s.SourceType) + " " + s.BaseURL
+			require.Falsef(t, stillRetired[u.RetirementID+" "+key], "%s still retires %s", u.RetirementID, key)
+			require.Truef(t, seeded[key], "%s: un-retired %s is not seeded", u.RetirementID, key)
+		}
+	}
+}
+
+// Africa first, not only (owner, 2026-11-30): the global boards already
+// live (RemoteOK, Jobicy, Arbeitnow) are seeded and not retired; their
+// listings keep being sighted.
+func TestGlobalBoardsAlreadyLiveAreKept(t *testing.T) {
+	retired, err := Retirements()
+	require.NoError(t, err)
+	seeded := map[string]bool{}
+	for _, s := range loadRepoSeeds(t) {
+		seeded[string(s.SourceType)+" "+s.BaseURL] = true
+	}
+	for _, base := range []string{"https://remoteok.com", "https://jobicy.com", "https://arbeitnow.com"} {
+		require.Truef(t, seeded[string(domain.SourceAPI)+" "+base], "%s is seeded", base)
+		for _, r := range retired {
+			for _, s := range r.Sources {
+				require.NotEqualf(t, base, s.BaseURL, "%s retires %s", r.ID, base)
+			}
+		}
+	}
+}
+
+// Africa first, not only: the Workday boards crawled before the Africa
+// filter keep every posting; every board seeded since (global employers
+// added for their African postings) is Africa-filtered, so its postings
+// elsewhere, never crawled, stay out.
+func TestWorkdayAfricaFilterOnlyOnBoardsAddedForAfrica(t *testing.T) {
+	before := map[string]bool{
+		"https://absa.wd3.myworkdayjobs.com/ABSAcareersite":                  true,
+		"https://oldmutual.wd3.myworkdayjobs.com/Old_Mutual_Careers":         true,
+		"https://oldmutual.wd3.myworkdayjobs.com/Old_Mutual_Early_Careers":   true,
+		"https://firstrand.wd3.myworkdayjobs.com/FRB":                        true,
+		"https://wd1.myworkdaysite.com/recruiting/abinbev/SAB":               true,
+		"https://wd1.myworkdaysite.com/recruiting/abinbev/NGA":               true,
+		"https://wd1.myworkdaysite.com/recruiting/abinbev/UGA":               true,
+		"https://wd3.myworkdaysite.com/recruiting/wfp/job_openings":          true,
+		"https://path.wd1.myworkdayjobs.com/External":                        true,
+		"https://worldvision.wd1.myworkdayjobs.com/WorldVisionInternational": true,
+		"https://unhcr.wd3.myworkdayjobs.com/External":                       true,
+		"https://microsoft.wd5.myworkdayjobs.com/en-US/microsoft_careers":    true,
+	}
+	for _, s := range loadRepoSeeds(t) {
+		if s.SourceType != domain.SourceWorkday {
+			continue
+		}
+		b, err := workday.ParseBoard(s.BaseURL)
+		require.NoError(t, err)
+		require.Equalf(t, !before[s.BaseURL], b.AfricaFiltered(), "%s: Africa filter", s.BaseURL)
+	}
+}
+
 // Workday seeds name one career site each, in a form the connector reads.
 func TestWorkdaySeedsNameACareerSite(t *testing.T) {
 	for _, s := range loadRepoSeeds(t) {

@@ -112,12 +112,11 @@ func TestStockRecipesWindowFeeds(t *testing.T) {
 	}
 }
 
-// The reviewer's case, on a real Himalayas page (2026-11-30, excerpts
-// trimmed): locationRestrictions is a list of countries. A listing
-// restricted to countries outside Africa (US, Brazil, Netherlands, Latin
-// America) is dropped; one open to an African country (alone or in a
-// list) or unrestricted (worldwide) is kept.
-func TestHimalayasAfricaFilterOnARealPage(t *testing.T) {
+// A real Himalayas page (2026-11-30, excerpts trimmed): Himalayas was
+// crawled before the Africa filter, so every listing is kept (Africa first,
+// not only), and locationRestrictions, a list of countries, reads as one
+// "; "-joined location.
+func TestHimalayasKeepsEveryListingOnARealPage(t *testing.T) {
 	require.NoError(t, LoadDir(repoDir))
 	page, err := os.ReadFile("testdata/himalayas-page.json")
 	require.NoError(t, err)
@@ -132,9 +131,36 @@ func TestHimalayasAfricaFilterOnARealPage(t *testing.T) {
 	for _, it := range items {
 		kept = append(kept, it.LocationText)
 	}
+	require.Len(t, kept, 20, "the listings restricted to countries outside Africa are kept too")
 	arab := "Algeria; Bahrain; Comoros; Djibouti; Egypt; Iraq; Jordan; Kuwait; Lebanon; Libya; Mauritania; Morocco; Oman; Qatar; Saudi Arabia; Somalia; Sudan; Syrian Arab Republic; Tunisia; United Arab Emirates; Yemen"
-	require.ElementsMatch(t, []string{"Kenya", arab, "", "", "", ""}, kept,
-		"Kenya, an Arab-world list naming African countries and the four worldwide roles; 14 restricted elsewhere are dropped")
+	require.Contains(t, kept, "Kenya")
+	require.Contains(t, kept, arab)
+}
+
+// Africa first, not only: a location filter must not drop the listings of a
+// board crawled before the filter existed (they are live and would stop
+// being sighted). RemoteOK, Jobicy and Himalayas carry no filter; the
+// Greenhouse tenants crawled before it (jumia, moniepoint, branch) skip
+// it, while the tenants added for Africa stay filtered.
+func TestStockRecipesKeepListingsOfBoardsCrawledBeforeTheAfricaFilter(t *testing.T) {
+	require.NoError(t, LoadDir(repoDir))
+	for _, name := range []string{"remoteok", "jobicy", "himalayas", "arbeitnow"} {
+		rec := Get(name)
+		require.NotNil(t, rec, name)
+		require.Emptyf(t, rec.List.LocationFilter, "%s: list.location_filter", name)
+	}
+	gh := Get("greenhouse-africa")
+	require.NotNil(t, gh)
+	require.Equal(t, recipe.LocationFilterAfrica, gh.List.LocationFilter)
+	for _, tenant := range []string{"jumia", "moniepoint", "branch"} {
+		require.Containsf(t, gh.List.LocationFilterSkip, tenant, "greenhouse tenant %s was crawled before the filter", tenant)
+	}
+	for _, tenant := range gh.List.LocationFilterSkip {
+		require.Containsf(t, gh.List.Tenants, tenant, "skipped tenant %s is not crawled", tenant)
+	}
+	for _, tenant := range []string{"givedirectly", "acumen", "alxafrica", "flyzipline", "ozow", "luno"} {
+		require.NotContainsf(t, gh.List.LocationFilterSkip, tenant, "tenant %s was added for Africa and stays filtered", tenant)
+	}
 }
 
 // No bundled recipe lists a board whose terms forbid collection (One Acre

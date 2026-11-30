@@ -15,7 +15,7 @@ const LocationFilterAfrica = "africa"
 // keepForMarket applies the recipe's location filter to a listing built
 // from tenant's board ("" outside multi-tenant recipes).
 func (r *Recipe) keepForMarket(opp domain.ExternalOpportunity, tenant string) bool {
-	if r.List.LocationFilter != LocationFilterAfrica {
+	if r.List.LocationFilter != LocationFilterAfrica || r.skipsFilter(tenant) {
 		return true
 	}
 	country := ""
@@ -65,4 +65,18 @@ func (r *Recipe) linkKept(raw string) bool {
 		return false
 	}
 	return true
+}
+
+// skipsFilter reports whether tenant's board is exempt from the location
+// filter (ListRule.LocationFilterSkip).
+func (r *Recipe) skipsFilter(tenant string) bool {
+	if tenant == "" {
+		return false
+	}
+	for _, t := range r.List.LocationFilterSkip {
+		if strings.EqualFold(t, tenant) {
+			return true
+		}
+	}
+	return false
 }

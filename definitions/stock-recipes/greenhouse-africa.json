@@ -25,6 +25,11 @@
       "branch"
     ],
     "location_filter": "africa",
+    "location_filter_skip": [
+      "jumia",
+      "moniepoint",
+      "branch"
+    ],
     "location_keep_unknown": [
       "givedirectly",
       "alxafrica",

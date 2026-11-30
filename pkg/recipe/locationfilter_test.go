@@ -81,3 +81,27 @@ func TestAfricaLocationFilterKeepUnknown(t *testing.T) {
 	all := &Recipe{List: ListRule{LocationFilter: LocationFilterAfrica, LocationKeepUnknown: []string{"*"}}}
 	assert.True(t, all.keepForMarket(domain.ExternalOpportunity{LocationText: "Ondo State"}, "m-kopa"))
 }
+
+// A tenant on location_filter_skip (a board crawled before the filter was
+// added) keeps its listings elsewhere; the other tenants are filtered.
+func TestAfricaLocationFilterSkipsTenantsCrawledBefore(t *testing.T) {
+	r := &Recipe{List: ListRule{
+		LocationFilter:     LocationFilterAfrica,
+		Tenants:            []string{"branch", "luno"},
+		LocationFilterSkip: []string{"Branch"},
+	}}
+	cases := []struct {
+		tenant, loc string
+		want        bool
+	}{
+		{"branch", "San Francisco, CA", true},
+		{"branch", "Remote, US", true},
+		{"branch", "Nairobi, Kenya", true},
+		{"luno", "London, United Kingdom", false},
+		{"luno", "Cape Town, South Africa", true},
+		{"", "San Francisco, CA", false}, // a single-board recipe has no tenant to skip
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, r.keepForMarket(domain.ExternalOpportunity{LocationText: tc.loc}, tc.tenant), tc.tenant+" "+tc.loc)
+	}
+}
