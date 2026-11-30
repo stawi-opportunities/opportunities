@@ -122,7 +122,7 @@ How data is stored, why each shape exists, and whether it is fit for production.
 | **`match_run_events`** | Append-only | Run telemetry | Trigger-guarded; no automatic retention | Ops only |
 | **`engagement_events`** | Append-only | Beacons | Trigger-guarded; no automatic retention | Good |
 | **`candidate_saved_jobs`** | OLTP | Stars | Composite PK | Fine |
-| **`candidate_match_feedback`** | OLTP | Good / not-for-me votes (last wins) | Composite PK; **forced RLS** per candidate ([matching pipeline](matching-pipeline.md#match-feedback)) | Small; `updated_at` index for metrics/export windows |
+| **`candidate_match_feedback`** | OLTP | Good / not-for-me votes (last wins) | Composite PK; **forced RLS** per candidate ([matching pipeline](matching-pipeline.md#match-feedback)); `reason_text` cleared after 12 months (hourly sweep) | Small; `updated_at` index for metrics/export windows |
 
 **Valkey debounce** (`matching:debounce:{id}`): multi-pod; SETNX preferred over Exists+Set when tightening races.
 
@@ -221,3 +221,27 @@ The capability SQL is idempotent (`CREATE OR REPLACE`, `IF NOT EXISTS`).
 7. **Money** — checkouts + profile subscription fields  
 
 Each level uses the right durability class. The main efficiency wins left are **ANN on jobs** (done in migration), **event-table retention** (janitor or pg_partman when volume warrants), and **janitors** for legacy tables / blobs / counters.
+
+---
+
+## Candidate erasure scope
+
+Deleting a job seeker's data (account erasure) must cover every row keyed
+by their match key (platform profile id) or candidate id:
+
+| Store | Key | How |
+|-------|-----|-----|
+| `candidate_profiles` | `id` / `profile_id` | Delete the row (CV file in the files service and contacts in ProfileService go with it) |
+| `candidate_match_indexes`, `candidate_preferences`, `match_rules`, `candidate_placement_profiles` | `candidate_id` | Delete |
+| `candidate_matches`, `match_notification_receipts`, `match_alert_outbox` | `candidate_id` | Delete |
+| `candidate_saved_jobs` | `candidate_id` | Delete |
+| **`candidate_match_feedback`** | `candidate_id` | `matching.FeedbackStore.EraseCandidate` — it binds the candidate (forced RLS: the read-only service scope cannot delete, and an unbound DELETE removes nothing) |
+| `applications`, `application_events` | `candidate_id` | Delete the applications; the append-only audit is kept only as long as the legal hold requires |
+| `candidate_match_events`, `engagement_events` | `candidate_id` | Append-only ledgers: no automatic retention today; erasure needs a guarded delete like the crawl retention sweep's |
+
+**Feedback retention.** A vote and its reason are kept while the account
+exists (they drive the shortlist, the location nudge and the eval set). The
+seeker's own words (`reason_text`, "Other", ≤140 chars) are cleared 12
+months after the vote last changed (`matching.ReasonTextRetention`, by the
+hourly `POST /_admin/matches/feedback/sweep`); the eval export never reads
+them.

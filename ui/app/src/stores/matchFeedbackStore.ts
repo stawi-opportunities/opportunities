@@ -22,6 +22,14 @@ interface MatchFeedbackState {
   votes: Record<string, MatchFeedback | undefined>;
   /** Listings with a vote being saved: one change at a time per listing. */
   saving: Record<string, boolean>;
+  /**
+   * The vote each listing had before its last change of vote (what Undo
+   * puts back). Refining a not-for-me with a reason keeps the original.
+   */
+  undoTo: Record<string, MatchFeedback | null>;
+  /** The location nudge as the last vote or lookup reported it (null: unknown). */
+  avoidCountries: string[] | null;
+  setAvoidCountries: (c: string[] | null) => void;
   load: (ids: string[]) => Promise<void>;
   /** Records a vote; resolves with the server's answer and the vote it replaced. */
   vote: (
@@ -45,6 +53,9 @@ export const useMatchFeedbackStore = create<MatchFeedbackState>((set, get) => ({
   available: null,
   votes: {},
   saving: {},
+  undoTo: {},
+  avoidCountries: null,
+  setAvoidCountries: (c) => set({ avoidCountries: c }),
   load: async (ids) => {
     const st = get();
     if (st.available === false) return;
@@ -67,7 +78,12 @@ export const useMatchFeedbackStore = create<MatchFeedbackState>((set, get) => ({
   },
   vote: async (id, vote, opts) => {
     const previous = get().votes[id];
-    set((s) => ({ saving: { ...s.saving, [id]: true } }));
+    const priorUndo = get().undoTo[id];
+    set((s) => ({
+      saving: { ...s.saving, [id]: true },
+      // A new kind of vote is undone back to what was there before it.
+      undoTo: previous?.vote === vote ? s.undoTo : { ...s.undoTo, [id]: previous ?? null },
+    }));
     const optimistic: MatchFeedback = {
       opportunity_id: id,
       vote,
@@ -87,9 +103,16 @@ export const useMatchFeedbackStore = create<MatchFeedbackState>((set, get) => ({
       if (result.feedback) {
         set((s) => ({ votes: { ...s.votes, [id]: result.feedback ?? undefined } }));
       }
+      if (result?.avoid_changed) set({ avoidCountries: result.avoid_countries });
       return { result, previous };
     } catch (err) {
-      set((s) => ({ votes: { ...s.votes, [id]: previous } }));
+      set((s) => ({
+        votes: { ...s.votes, [id]: previous },
+        undoTo:
+          priorUndo === undefined
+            ? Object.fromEntries(Object.entries(s.undoTo).filter(([k]) => k !== id))
+            : { ...s.undoTo, [id]: priorUndo },
+      }));
       throw err;
     } finally {
       set((s) => ({ saving: { ...s.saving, [id]: false } }));
@@ -100,9 +123,10 @@ export const useMatchFeedbackStore = create<MatchFeedbackState>((set, get) => ({
     set((s) => ({ votes: { ...s.votes, [id]: previous }, saving: { ...s.saving, [id]: true } }));
     try {
       if (!previous) {
-        await clearMatchFeedback(id);
+        const res = await clearMatchFeedback(id);
+        if (res?.avoid_changed) set({ avoidCountries: res.avoid_countries });
       } else {
-        await putMatchFeedback(id, {
+        const res = await putMatchFeedback(id, {
           vote: previous.vote,
           source: source.source,
           ...(previous.vote === 'not_for_me' && previous.reason
@@ -112,7 +136,11 @@ export const useMatchFeedbackStore = create<MatchFeedbackState>((set, get) => ({
             ? { reason_text: previous.reason_text }
             : {}),
         });
+        if (res?.avoid_changed) set({ avoidCountries: res.avoid_countries });
       }
+      set((s) => ({
+        undoTo: Object.fromEntries(Object.entries(s.undoTo).filter(([k]) => k !== id)),
+      }));
     } catch (err) {
       set((s) => ({ votes: { ...s.votes, [id]: current } }));
       throw err;
@@ -125,5 +153,11 @@ export const useMatchFeedbackStore = create<MatchFeedbackState>((set, get) => ({
 /** Test helper: forget every vote and the endpoint's availability. */
 export function resetMatchFeedbackStore() {
   inFlight.clear();
-  useMatchFeedbackStore.setState({ available: null, votes: {}, saving: {} });
+  useMatchFeedbackStore.setState({
+    available: null,
+    votes: {},
+    saving: {},
+    undoTo: {},
+    avoidCountries: null,
+  });
 }

@@ -34,6 +34,16 @@ import (
 // Every query here also filters by candidate_id itself: the policy is the
 // second line of defence, not the only one.
 
+// Fail behaviour (one rule for every reader of the votes) — when the lookup
+// fails (alerts, fan-out, digests): send nothing
+// now. A not-for-me vote is an explicit "don't show me this"; sending the
+// listing anyway breaks a promise the seeker can see, while holding a
+// notification back loses nothing for good: a queued alert is retried with
+// backoff, the next digest run covers a skipped digest, the shortlist shows
+// every match, and a first-match promise is only claimed after the lookup
+// succeeds. Readers that render the shortlist itself fail the request
+// instead (the query reads the votes in the same transaction).
+
 // Feedback votes.
 const (
 	VoteGood     = "good"
@@ -390,6 +400,16 @@ SELECT opportunity_id FROM candidate_match_feedback WHERE candidate_id = $1 AND 
 	return out, nil
 }
 
+// InCandidateFeedbackScope runs fn in a transaction bound to candidateID,
+// for callers outside this package whose query uses NotForMeFilter.
+func InCandidateFeedbackScope(ctx context.Context, db *sql.DB, candidateID string, fn func(*sql.Tx) error) error {
+	return inCandidateTx(ctx, db, candidateID, true, fn)
+}
+
+// NotForMeFilter is notForMeFilter for callers outside this package (run
+// the query through InCandidateFeedbackScope).
+func NotForMeFilter(cand, col string) string { return notForMeFilter(cand, col) }
+
 // notForMeFilter is the predicate that leaves out listings the bound
 // candidate marked not for them. col is the opportunity id column, cand the
 // candidate placeholder. The surrounding query must run in a transaction
@@ -427,7 +447,7 @@ const (
 )
 
 // FeedbackAvoidCountries computes the avoid list from the candidate's votes
-// and when it stops holding: the earliest time a listed country falls below
+// (only those cast after the seeker last reset it) and when it stops holding: the earliest time a listed country falls below
 // avoidMinVotes votes inside avoidWindow (nil for an empty list). The reader
 // drops the whole list after that (until the next vote recomputes it), so
 // the nudge never outlives its votes. tx must be bound to the candidate.
@@ -438,6 +458,8 @@ SELECT listing_country,
   FROM candidate_match_feedback
  WHERE candidate_id = $1 AND vote = '`+VoteNotForMe+`' AND reason = '`+ReasonWrongLocation+`'
    AND listing_country <> '' AND updated_at >= now() - make_interval(secs => $2)
+   AND updated_at > COALESCE((SELECT match_avoid_reset_at FROM candidate_profiles
+                               WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick+`), '-infinity')
  GROUP BY listing_country
 HAVING count(*) >= $3
  ORDER BY count(*) DESC, listing_country
@@ -487,12 +509,14 @@ func refreshAvoidCountries(ctx context.Context, tx *sql.Tx, candidateID string) 
 	if noProfile {
 		return want, before, false, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE candidate_profiles SET match_avoid_countries = $2, match_avoid_until = $3, updated_at = now()
+	changed = !sameStrings(have, want)
+	if _, err := tx.ExecContext(ctx, `UPDATE candidate_profiles SET match_avoid_countries = $2, match_avoid_until = $3,
+       match_avoid_dirty_at = CASE WHEN $4 THEN now() ELSE match_avoid_dirty_at END, updated_at = now()
  WHERE id = (SELECT id FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick+`)`,
-		candidateID, pq.StringArray(want), until); err != nil {
+		candidateID, pq.StringArray(want), until, changed); err != nil {
 		return nil, nil, false, fmt.Errorf("store avoid countries: %w", err)
 	}
-	return want, before, !sameStrings(have, want), nil
+	return want, before, changed, nil
 }
 
 func sameStrings(a, b []string) bool {

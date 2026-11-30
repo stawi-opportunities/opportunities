@@ -42,6 +42,8 @@ export interface CandidateState {
    * deployed (404, as before the backend ships), so the UI must hide it.
    */
   feedback?: Record<string, { vote: string; reason?: string; reason_text?: string }>;
+  /** Location nudge in force (with `feedback`): ISO-2 countries. */
+  nudge?: string[];
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -242,6 +244,14 @@ async function candidateApi(route: Route, s: CandidateState) {
     return json(200, { ok: true });
   }
   if (path.startsWith('/me/saved-jobs')) return json(200, { ok: true });
+  if (path === '/me/location-nudge') {
+    if (!s.feedback) return route.fulfill({ status: 404, headers: cors(), body: '404 page not found' });
+    if (method === 'DELETE') {
+      s.nudge = [];
+      return json(200, { countries: [], rematched: true });
+    }
+    return json(200, { countries: s.nudge ?? [] });
+  }
   if (path === '/me/match-feedback' || path.startsWith('/me/match-feedback/')) {
     if (!s.feedback) return route.fulfill({ status: 404, headers: cors(), body: '404 page not found' });
     const votes = s.feedback;
@@ -260,10 +270,12 @@ async function candidateApi(route: Route, s: CandidateState) {
       const b = (s.posts[path]?.at(-1) ?? {}) as { vote: string; reason?: string; reason_text?: string };
       votes[id] = { vote: b.vote, reason: b.reason ?? '', reason_text: b.reason_text ?? '' };
       const wrongLoc = Object.values(votes).filter((v) => v.vote === 'not_for_me' && v.reason === 'wrong_location').length;
+      const before = s.nudge ?? [];
+      s.nudge = wrongLoc >= 2 ? ['DE'] : [];
       return json(200, {
         feedback: { opportunity_id: id, ...votes[id], updated_at: iso(NOW) },
-        avoid_countries: wrongLoc >= 2 ? ['DE'] : [],
-        avoid_changed: wrongLoc === 2 && b.reason === 'wrong_location',
+        avoid_countries: s.nudge,
+        avoid_changed: before.join() !== s.nudge.join(),
       });
     }
   }

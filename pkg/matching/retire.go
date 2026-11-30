@@ -306,7 +306,7 @@ WITH r AS (
 const unretireSQL = unretireRankedSQL + `
 UPDATE candidate_matches m
    SET status = CASE WHEN ranked.keep THEN 'new' ELSE 'overflow' END,
-       metadata = (m.metadata - 'retired') || jsonb_build_object('unretired',
+       metadata = (m.metadata - 'retired' - 'retired_by') || jsonb_build_object('unretired',
                    jsonb_build_object('at', to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
                                       'was', m.metadata->'retired',
                                       'parked_overflow', NOT ranked.keep)),

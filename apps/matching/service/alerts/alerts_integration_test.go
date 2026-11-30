@@ -295,3 +295,50 @@ func TestDispatcher_LeavesOutNotForMe(t *testing.T) {
 	require.NoError(t, d.Send(ctx, only))
 	require.Empty(t, capture.take(), "an alert holding only hidden listings is not sent")
 }
+
+// A failed vote lookup sends nothing (fail closed; the caller retries or
+// the digest covers it), and a first-match alert dropped because every
+// listing in it was rejected gives the promise back.
+func TestDispatcher_NotForMeFailsClosedAndKeepsTheFirstMatchPromise(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	capture, cli := notifyClient(t)
+	limits := freetier.Default()
+	limits.AlertDelayHours = 0
+	var restored []string
+	hiddenErr := error(nil)
+	fs := matching.NewFeedbackStore(db)
+	d := &alerts.Dispatcher{
+		Notify:   cli,
+		SiteURL:  "https://site.test",
+		FreeTier: &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)},
+		Hidden: func(ctx context.Context, cand string) (map[string]struct{}, error) {
+			if hiddenErr != nil {
+				return nil, hiddenErr
+			}
+			return fs.HiddenOpportunityIDs(ctx, cand)
+		},
+		RestoreFirstMatch: func(_ context.Context, cand string) error {
+			restored = append(restored, cand)
+			return nil
+		},
+	}
+	a := seed(t, ctx, db, "fm-1", "paid", false, 1)
+	a.FirstMatch = true
+
+	hiddenErr = fmt.Errorf("db down")
+	require.Error(t, d.Send(ctx, a), "a failed lookup is an error, not a send")
+	require.Empty(t, capture.take())
+	require.Empty(t, restored)
+
+	hiddenErr = nil
+	_, err := fs.Put(ctx, matching.FeedbackInput{CandidateID: "fm-1", OpportunityID: "fm-1-o01", Vote: matching.VoteNotForMe})
+	require.NoError(t, err)
+	require.NoError(t, d.Send(ctx, a))
+	require.Empty(t, capture.take(), "nothing left to send")
+	require.Equal(t, []string{"fm-1"}, restored, "the first-match promise is given back")
+
+	plain := alerts.Alert{CandidateID: "fm-1", BatchID: "b", Matches: a.Matches}
+	require.NoError(t, d.Send(ctx, plain))
+	require.Equal(t, []string{"fm-1"}, restored, "only a first-match alert restores the promise")
+}

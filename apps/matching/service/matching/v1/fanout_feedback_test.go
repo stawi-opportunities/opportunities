@@ -39,6 +39,6 @@ func TestMarkedNotForMe(t *testing.T) {
 	require.False(t, c.markedNotForMe(ctx, "c1", "o_new"))
 
 	failing := &OpportunityFanOutConsumer{deps: OpportunityFanOutConsumerDeps{Feedback: fakeFeedbackLookup{err: errors.New("db down")}}}
-	require.False(t, failing.markedNotForMe(ctx, "c1", "o_no"), "a failed lookup does not suppress the alert")
+	require.True(t, failing.markedNotForMe(ctx, "c1", "o_no"), "a failed lookup holds the alert back (fail closed)")
 	require.False(t, (&OpportunityFanOutConsumer{}).markedNotForMe(ctx, "c1", "o_no"))
 }

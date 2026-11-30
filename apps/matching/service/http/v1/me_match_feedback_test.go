@@ -30,6 +30,8 @@ type fakeFeedback struct {
 	avoid    []string
 	changed  bool
 	existing map[string]matching.Feedback
+	// delResult, when set, is what Delete reports.
+	delResult *matching.FeedbackResult
 }
 
 func (f *fakeFeedback) Put(_ context.Context, in matching.FeedbackInput) (matching.FeedbackResult, error) {
@@ -48,6 +50,9 @@ func (f *fakeFeedback) Delete(_ context.Context, c, o string) (matching.Feedback
 		return matching.FeedbackResult{}, f.delErr
 	}
 	f.deleted = append(f.deleted, [2]string{c, o})
+	if f.delResult != nil {
+		return *f.delResult, nil
+	}
 	return matching.FeedbackResult{}, nil
 }
 
@@ -212,4 +217,40 @@ func TestMatchFeedback_AvoidListLeavesOutStatedCountries(t *testing.T) {
 	out = serve([]string{"KE", "DE"})
 	require.Equal(t, []any{"DE"}, out["avoid_countries"])
 	require.Equal(t, true, out["avoid_changed"])
+}
+
+// A change to the location nudge matches the seeker again; a vote that
+// leaves it as it was does not.
+func TestMatchFeedback_RematchOnlyWhenTheNudgeChanges(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		changed bool
+		method  string
+		want    int
+	}{
+		{"put, nudge changed", true, http.MethodPut, 1},
+		{"put, nudge unchanged", false, http.MethodPut, 0},
+		{"undo, nudge changed", true, http.MethodDelete, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var calls []string
+			f := &fakeFeedback{avoid: []string{"DE"}, changed: tc.changed}
+			if tc.method == http.MethodDelete {
+				f.delResult = &matching.FeedbackResult{AvoidBefore: []string{"DE"}, AvoidCountries: []string{}, AvoidChanged: tc.changed}
+			}
+			h := httpmw.NewCandidateAuth(nil)(v1.MatchFeedbackHandler(v1.MatchFeedbackDeps{Store: f,
+				Rematch: func(_ context.Context, id string) { calls = append(calls, id) }}))
+			mux := http.NewServeMux()
+			mux.Handle("PUT /me/match-feedback/{opportunity_id}", h)
+			mux.Handle("DELETE /me/match-feedback/{opportunity_id}", h)
+			rec := serveFeedback(mux, tc.method, "/me/match-feedback/o1", `{"vote":"not_for_me","reason":"wrong_location"}`)
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Len(t, calls, tc.want)
+			if tc.want > 0 {
+				require.Equal(t, "cand_x", calls[0])
+			}
+		})
+	}
 }

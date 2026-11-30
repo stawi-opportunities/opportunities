@@ -7,6 +7,7 @@ import {
 } from '@/api/candidates';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/hooks/useToast';
+import { LocationNudgeNotice } from '@/components/feedback/LocationNudgeNotice';
 
 /** The promise of the empty shortlist, honest about the free-tier alert delay. */
 export function emptyShortlistPromise(alerts: MatchesEmptyState['alerts'] | undefined): string {
@@ -81,6 +82,11 @@ export function EmptyShortlist({
       <p className="mt-1 text-sm leading-relaxed text-secondary">
         {emptyShortlistPromise(state?.alerts)}
       </p>
+      {state?.avoid_countries && state.avoid_countries.length > 0 && (
+        <div className="mt-4">
+          <LocationNudgeNotice countries={state.avoid_countries} onReset={onWidened} />
+        </div>
+      )}
       {state && state.suggestions.length > 0 && (
         <div className="mt-4">
           <p className="text-sm font-medium text-main">Want to see more roles?</p>

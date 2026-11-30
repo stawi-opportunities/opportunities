@@ -148,3 +148,24 @@ func TestNormalizeOccupation(t *testing.T) {
 		require.Equal(t, want, matching.NormalizeOccupation(in), in)
 	}
 }
+
+func TestKAnonymousCases(t *testing.T) {
+	t.Parallel()
+	mk := func(id, title, cc string) matching.FeedbackEvalCase {
+		return matching.FeedbackEvalCase{CaseID: id, Features: matching.EvalSeekerFeatures{Titles: []string{title}, HomeCountry: cc}}
+	}
+	var cases []matching.FeedbackEvalCase
+	for i := 0; i < 5; i++ {
+		cases = append(cases, mk("acc"+string(rune('a'+i)), []string{"Accountant", "Senior Accountant", "Accountant (Audit)"}[i%3], "KE"))
+	}
+	cases = append(cases, mk("nurse", "ICU Nurse", "KE"), mk("acc-ug", "Accountant", "UG"))
+	kept, suppressed := matching.KAnonymousCases(cases, matching.MinGroupSize)
+	require.Equal(t, 2, suppressed)
+	require.Len(t, kept, 5)
+	for _, c := range kept {
+		require.Equal(t, "KE", c.Features.HomeCountry)
+	}
+	kept, suppressed = matching.KAnonymousCases(nil, 5)
+	require.Empty(t, kept)
+	require.Zero(t, suppressed)
+}

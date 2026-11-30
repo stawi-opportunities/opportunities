@@ -126,3 +126,32 @@ describe('shortlist match feedback', () => {
     expect(fetchFeedback).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('hidden card line', () => {
+  it('keeps a persistent Undo, takes keyboard focus, and puts the earlier vote back', async () => {
+    fetchFeedback.mockResolvedValue({
+      available: true,
+      items: { opp_1: { opportunity_id: 'opp_1', vote: 'good' } },
+    });
+    put.mockImplementation(async (_id: string, body: { vote: string }) => ({
+      feedback: { opportunity_id: 'opp_1', vote: body.vote, reason: '' },
+      avoid_countries: [],
+      avoid_changed: false,
+    }));
+    renderFeed();
+    const notForMe = await screen.findByRole('button', { name: 'Not for me: Match title 1' });
+    notForMe.focus();
+    fireEvent.click(notForMe);
+    const undo = await screen.findByRole('button', { name: 'Undo: show Match title 1 again' });
+    await waitFor(() => expect(undo).toHaveFocus());
+    // The toast goes away; the line's Undo still works.
+    useToastStore.setState({ toasts: [] });
+    fireEvent.click(undo);
+    await waitFor(() => expect(screen.queryByTestId('match-hidden')).toBeNull());
+    expect(put).toHaveBeenLastCalledWith('opp_1', { vote: 'good', source: 'shortlist' });
+    expect(screen.getByRole('button', { name: 'Good match: Match title 1' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+});

@@ -294,37 +294,45 @@ func loadMatchedJobs(ctx context.Context, deps ATSReportDeps, candidateID string
 			return out
 		}
 	}
-	// Fallback SQL if Match store unavailable.
+	// Fallback SQL if Match store unavailable. Like ListByCandidate, it
+	// leaves out listings the candidate marked "not for me" (the filter
+	// needs the candidate bound: feedback RLS).
 	if deps.DB == nil {
 		return out
 	}
-	rows, err := deps.DB.QueryContext(ctx, `
+	err := matching.InCandidateFeedbackScope(ctx, deps.DB, candidateID, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `
 SELECT m.opportunity_id, m.score,
        COALESCE(o.title,''), COALESCE(o.issuing_entity,''), COALESCE(o.apply_url,''),
        COALESCE(o.description,'')
 FROM candidate_matches m
 LEFT JOIN opportunities o ON o.canonical_id = m.opportunity_id
-WHERE m.candidate_id = $1 AND m.status NOT IN ('dismissed', 'retired')
+WHERE m.candidate_id = $1 AND m.status NOT IN ('dismissed', 'retired')`+matching.NotForMeFilter("$1", "m.opportunity_id")+`
 ORDER BY m.score DESC
 LIMIT $2`, candidateID, limit)
-	if err != nil {
-		return out
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id, title, company, apply, desc string
-		var score float64
-		if err := rows.Scan(&id, &score, &title, &company, &apply, &desc); err != nil {
-			continue
+		if err != nil {
+			return err
 		}
-		out = append(out, cv.MatchedJob{
-			OpportunityID: id,
-			Title:         title,
-			Company:       company,
-			Score:         score,
-			ApplyURL:      apply,
-			Snippet:       title + "\n" + stripHTMLLite(desc),
-		})
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id, title, company, apply, desc string
+			var score float64
+			if err := rows.Scan(&id, &score, &title, &company, &apply, &desc); err != nil {
+				continue
+			}
+			out = append(out, cv.MatchedJob{
+				OpportunityID: id,
+				Title:         title,
+				Company:       company,
+				Score:         score,
+				ApplyURL:      apply,
+				Snippet:       title + "\n" + stripHTMLLite(desc),
+			})
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).Warn("ats-report: matched jobs unavailable")
 	}
 	return out
 }

@@ -13,6 +13,9 @@ const (
 	// InvokeWiden re-ranks after the seeker accepted a widening the empty
 	// shortlist offered (not counted against the daily refresh budget).
 	InvokeWiden = "widen"
+	// InvokeNudge re-ranks after the location nudge changed (a vote, a
+	// reset or its expiry); not counted against the daily refresh budget.
+	InvokeNudge = "location_nudge"
 )
 
 // InvokeInput is one explicit match generation request.

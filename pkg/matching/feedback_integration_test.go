@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -402,20 +403,31 @@ func TestFeedback_MetricsExportAndSupplyGaps(t *testing.T) {
 	stop := errors.New("stop")
 	require.ErrorIs(t, fs.ExportLabels(ctx, time.Now().Add(-time.Hour), func(string, []matching.FeedbackLabel) error { return stop }), stop)
 
-	// Supply gaps: c1 has o2, o3 left on the shortlist (thin), c2 none (empty).
-	for _, row := range []struct{ id, pid, title, countries string }{
-		{"cp1", "c1", "Senior Accountant", "Kenya"},
-		{"cp2", "c2", "Accountant (Audit)", "KE"},
-	} {
-		_, err := owner.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id, target_job_title, preferred_countries) VALUES ($1, $2, $3, $4)`,
-			row.id, row.pid, row.title, row.countries)
+	// Supply gaps: c1 has o2, o3 left on the shortlist (thin), c2 none
+	// (empty). A group is only reported from matching.MinGroupSize seekers.
+	addSeeker := func(id, pid, title string) {
+		t.Helper()
+		_, err := owner.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id, target_job_title, preferred_countries) VALUES ($1, $2, $3, 'Kenya')`,
+			id, pid, title)
 		require.NoError(t, err)
-		_, err = owner.ExecContext(ctx, `INSERT INTO candidate_match_indexes (candidate_id, embedding) VALUES ($1, array_fill(0.01, ARRAY[1024])::vector)`, row.pid)
+		_, err = owner.ExecContext(ctx, `INSERT INTO candidate_match_indexes (candidate_id, embedding) VALUES ($1, array_fill(0.01, ARRAY[1024])::vector)`, pid)
 		require.NoError(t, err)
+	}
+	addSeeker("cp1", "c1", "Senior Accountant")
+	addSeeker("cp2", "c2", "Accountant (Audit)")
+	for i := 3; i <= 4; i++ {
+		addSeeker(fmt.Sprintf("cp%d", i), fmt.Sprintf("c%d", i), "Accountant")
 	}
 	gaps, err := matching.SupplyGaps(ctx, app, matching.SupplyGapOptions{Floor: 0.5, Thin: 3})
 	require.NoError(t, err)
-	require.Equal(t, []matching.SupplyGap{{Occupation: "accountant", Country: "KE", Seekers: 2, Empty: 1, Thin: 1, GapShare: 1}}, gaps)
+	require.Empty(t, gaps, "four seekers: below the minimum group size, nothing is reported")
+	gaps, err = matching.SupplyGaps(ctx, app, matching.SupplyGapOptions{Floor: 0.5, Thin: 3, MinSeekers: 1})
+	require.NoError(t, err)
+	require.Empty(t, gaps, "the minimum group size cannot be lowered")
+	addSeeker("cp5", "c5", "Accountant")
+	gaps, err = matching.SupplyGaps(ctx, app, matching.SupplyGapOptions{Floor: 0.5, Thin: 3})
+	require.NoError(t, err)
+	require.Equal(t, []matching.SupplyGap{{Occupation: "accountant", Country: "KE", Seekers: 5, Empty: 4, Thin: 1, GapShare: 1}}, gaps)
 }
 
 // Two wrong-location votes cast at the same moment still add up (the
@@ -468,4 +480,243 @@ func TestFeedback_LocationNudgeIsRaceFreeAndExpires(t *testing.T) {
 	p, err = candidatestore.LoadSeekerProfile(ctx, owner, "c1")
 	require.NoError(t, err)
 	require.Empty(t, p.AvoidCountries, "an expired nudge no longer applies")
+}
+
+// Not-for-me listings leave /api/me/matches and the free shortlist; the
+// next match takes the free slot and the locked count leaves them out.
+func TestFeedback_NotForMeLeavesListByCandidateAndFreeShortlist(t *testing.T) {
+	owner, app, ctx := feedbackDBs(t)
+	insertListings(t, ctx, owner, listing{id: "o1", country: "KE"}, listing{id: "o2", country: "KE"},
+		listing{id: "o3", country: "KE"}, listing{id: "o4", country: "KE"})
+	insertMatches(t, ctx, owner, "c1", "o1", "o2", "o3", "o4")
+	fs := matching.NewFeedbackStore(app)
+	store := matching.NewStore(app)
+	for _, o := range []string{"o1", "o3"} {
+		_, err := fs.Put(ctx, matching.FeedbackInput{CandidateID: "c1", OpportunityID: o, Vote: matching.VoteNotForMe})
+		require.NoError(t, err)
+	}
+
+	page, err := store.ListByCandidate(ctx, matching.ListByCandidateParams{CandidateID: "c1", Limit: 10})
+	require.NoError(t, err)
+	var ids []string
+	for _, m := range page.Items {
+		ids = append(ids, m.OpportunityID)
+	}
+	require.Equal(t, []string{"o2", "o4"}, ids)
+
+	sl, err := store.FreeShortlist(ctx, "c1", 1, 5, 0.5)
+	require.NoError(t, err)
+	require.Equal(t, []string{"o2"}, sl.Unlocked, "the hidden top match gives its slot to the next")
+	require.Equal(t, 1, sl.LockedCount, "a rejected listing is not counted as locked")
+
+	_, err = fs.Delete(ctx, "c1", "o1")
+	require.NoError(t, err)
+	sl, err = store.FreeShortlist(ctx, "c1", 1, 5, 0.5)
+	require.NoError(t, err)
+	require.Equal(t, []string{"o1"}, sl.Unlocked, "undo gives the slot back")
+	require.Equal(t, 2, sl.LockedCount)
+}
+
+// The seeker can reset the nudge: earlier votes stop counting, new ones
+// count again; an expired nudge reads as empty and the sweep clears it.
+func TestFeedback_LocationNudgeResetAndExpiry(t *testing.T) {
+	owner, app, ctx := feedbackDBs(t)
+	insertListings(t, ctx, owner,
+		listing{id: "de1", country: "DE", location: "Berlin"}, listing{id: "de2", country: "DE", location: "Hamburg"},
+		listing{id: "de3", country: "DE", location: "Munich"}, listing{id: "de4", country: "DE", location: "Bonn"})
+	for _, row := range [][2]string{{"cp1", "c1"}, {"cp2", "c2"}} {
+		_, err := owner.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id) VALUES ($1, $2)`, row[0], row[1])
+		require.NoError(t, err)
+	}
+	fs := matching.NewFeedbackStore(app)
+	wrong := func(cand, opp string) matching.FeedbackResult {
+		t.Helper()
+		res, err := fs.Put(ctx, matching.FeedbackInput{CandidateID: cand, OpportunityID: opp, Vote: matching.VoteNotForMe, Reason: matching.ReasonWrongLocation})
+		require.NoError(t, err)
+		return res
+	}
+	wrong("c1", "de1")
+	wrong("c1", "de2")
+	st, err := fs.AvoidState(ctx, "c1")
+	require.NoError(t, err)
+	require.Equal(t, []string{"DE"}, st.Countries)
+	require.NotNil(t, st.Until)
+
+	before, err := fs.ResetAvoid(ctx, "c1")
+	require.NoError(t, err)
+	require.Equal(t, []string{"DE"}, before)
+	st, err = fs.AvoidState(ctx, "c1")
+	require.NoError(t, err)
+	require.Empty(t, st.Countries)
+	require.Nil(t, st.Until)
+	res := wrong("c1", "de3")
+	require.Empty(t, res.AvoidCountries, "votes before the reset no longer count")
+	res = wrong("c1", "de4")
+	require.Equal(t, []string{"DE"}, res.AvoidCountries, "two new votes count again")
+	_, err = fs.ResetAvoid(ctx, "nobody")
+	require.ErrorIs(t, err, matching.ErrNoProfile)
+
+	wrong("c2", "de1")
+	wrong("c2", "de2")
+	_, err = owner.ExecContext(ctx, `UPDATE candidate_profiles SET match_avoid_until = now() - interval '1 minute' WHERE id = 'cp2'`)
+	require.NoError(t, err)
+	st, err = fs.AvoidState(ctx, "c2")
+	require.NoError(t, err)
+	require.Empty(t, st.Countries, "an expired nudge reads as empty")
+	keys, err := fs.ExpireAvoid(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{"c2"}, keys, "only the lapsed nudge is cleared")
+	keys, err = fs.ExpireAvoid(ctx, 10)
+	require.NoError(t, err)
+	require.Empty(t, keys)
+	st, err = fs.AvoidState(ctx, "c1")
+	require.NoError(t, err)
+	require.Equal(t, []string{"DE"}, st.Countries, "a nudge in force is left alone")
+}
+
+// Matches follow the avoid list: untouched on-site matches in an avoided
+// country are retired, and come back when the country leaves the list;
+// remote, other-country and acted-on matches are never touched, nor a
+// match the fit rules have retired since; restores respect the weekly
+// budget; the profile's dirty mark is cleared.
+func TestStore_ApplyAvoidToMatches(t *testing.T) {
+	owner, app, ctx := feedbackDBs(t)
+	insertListings(t, ctx, owner,
+		listing{id: "de_site", country: "DE", location: "Berlin"},
+		listing{id: "de_remote", country: "DE", location: "Remote", remote: true},
+		listing{id: "ke_site", country: "KE", location: "Nairobi"},
+		listing{id: "de_viewed", country: "DE", location: "Hamburg"},
+		listing{id: "de_fit", country: "DE", location: "Bonn"})
+	insertMatches(t, ctx, owner, "c1", "de_site", "de_remote", "ke_site", "de_viewed", "de_fit")
+	_, err := owner.ExecContext(ctx, `UPDATE candidate_matches SET status = 'viewed', viewed_at = now() WHERE opportunity_id = 'de_viewed'`)
+	require.NoError(t, err)
+	_, err = owner.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id, match_avoid_countries, match_avoid_dirty_at)
+		VALUES ('cp1', 'c1', '{DE}', now())`)
+	require.NoError(t, err)
+	setAvoid := func(list string) {
+		t.Helper()
+		_, err := owner.ExecContext(ctx, `UPDATE candidate_profiles SET match_avoid_countries = $1::text[], match_avoid_dirty_at = now() WHERE id = 'cp1'`, list)
+		require.NoError(t, err)
+	}
+	dirty := func() bool {
+		var d sql.NullTime
+		require.NoError(t, owner.QueryRowContext(ctx, `SELECT match_avoid_dirty_at FROM candidate_profiles WHERE id = 'cp1'`).Scan(&d))
+		return d.Valid
+	}
+	store := matching.NewStore(app)
+	status := func(opp string) string {
+		var s string
+		require.NoError(t, owner.QueryRowContext(ctx, `SELECT status FROM candidate_matches WHERE opportunity_id = $1`, opp).Scan(&s))
+		return s
+	}
+	retired, restored, err := store.ApplyAvoidToMatches(ctx, "c1", nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, retired)
+	require.Zero(t, restored)
+	require.False(t, dirty(), "the matches follow the nudge: mark cleared")
+	require.Equal(t, "retired", status("de_site"))
+	require.Equal(t, "new", status("de_remote"))
+	require.Equal(t, "new", status("ke_site"))
+	require.Equal(t, "viewed", status("de_viewed"))
+	retired, restored, err = store.ApplyAvoidToMatches(ctx, "c1", nil)
+	require.NoError(t, err)
+	require.Zero(t, retired+restored, "idempotent")
+
+	// The fit-rule Retirer retires de_fit in its own right after the nudge.
+	_, err = owner.ExecContext(ctx, `UPDATE candidate_matches SET metadata = metadata || '{"retired":{"rules":"v9"}}' WHERE opportunity_id = 'de_fit'`)
+	require.NoError(t, err)
+	// A stated country (effective list) and an emptied list both restore.
+	setAvoid("{DE}")
+	retired, restored, err = store.ApplyAvoidToMatches(ctx, "c1", func([]string) []string { return nil })
+	require.NoError(t, err)
+	require.Zero(t, retired)
+	require.Equal(t, 1, restored)
+	require.Equal(t, "new", status("de_site"))
+	require.Equal(t, "retired", status("de_fit"), "a fit-rule retirement is never undone by the nudge")
+	var by sql.NullString
+	require.NoError(t, owner.QueryRowContext(ctx, `SELECT metadata->>'retired_by' FROM candidate_matches WHERE opportunity_id = 'de_site'`).Scan(&by))
+	require.False(t, by.Valid, "the nudge's mark is removed on restore")
+
+	// Weekly budget: with no room left, a recent restore is parked as overflow.
+	setAvoid("{DE}")
+	_, _, err = store.ApplyAvoidToMatches(ctx, "c1", nil)
+	require.NoError(t, err)
+	require.Equal(t, "retired", status("de_site"))
+	_, err = owner.ExecContext(ctx, `INSERT INTO candidate_match_indexes (candidate_id, embedding, weekly_cap) VALUES ('c1', array_fill(0.01, ARRAY[1024])::vector, 2)`)
+	require.NoError(t, err)
+	setAvoid("{}")
+	retired, restored, err = store.ApplyAvoidToMatches(ctx, "c1", nil)
+	require.NoError(t, err)
+	require.Zero(t, restored, "ke_site and de_remote already use the budget of 2")
+	require.Equal(t, "overflow", status("de_site"))
+}
+
+// A nudge change marks the profile; only a rematch clears it, so a failed
+// one is found by the sweep.
+func TestFeedback_NudgeChangeMarksTheProfileUntilMatchesFollow(t *testing.T) {
+	owner, app, ctx := feedbackDBs(t)
+	insertListings(t, ctx, owner, listing{id: "de1", country: "DE", location: "Berlin"}, listing{id: "de2", country: "DE", location: "Hamburg"})
+	_, err := owner.ExecContext(ctx, `INSERT INTO candidate_profiles (id, profile_id) VALUES ('cp1', 'c1')`)
+	require.NoError(t, err)
+	fs := matching.NewFeedbackStore(app)
+	keys, err := fs.DirtyAvoidKeys(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, keys)
+	for _, o := range []string{"de1", "de2"} {
+		_, err := fs.Put(ctx, matching.FeedbackInput{CandidateID: "c1", OpportunityID: o, Vote: matching.VoteNotForMe, Reason: matching.ReasonWrongLocation})
+		require.NoError(t, err)
+	}
+	keys, err = fs.DirtyAvoidKeys(ctx, time.Hour, 10)
+	require.NoError(t, err)
+	require.Empty(t, keys, "a fresh change is left to its own rematch")
+	keys, err = fs.DirtyAvoidKeys(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{"c1"}, keys)
+	_, _, err = matching.NewStore(app).ApplyAvoidToMatches(ctx, "c1", nil)
+	require.NoError(t, err)
+	keys, err = fs.DirtyAvoidKeys(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, keys)
+	_, err = fs.ResetAvoid(ctx, "c1")
+	require.NoError(t, err)
+	keys, err = fs.DirtyAvoidKeys(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{"c1"}, keys, "a reset marks it too")
+}
+
+// "Other" text is kept for ReasonTextRetention, then cleared (the vote
+// stays); erasure deletes every vote of the candidate and no one else's.
+func TestFeedback_ReasonTextRetentionAndErasure(t *testing.T) {
+	owner, app, ctx := feedbackDBs(t)
+	insertListings(t, ctx, owner, listing{id: "o1", country: "KE"}, listing{id: "o2", country: "KE"})
+	fs := matching.NewFeedbackStore(app)
+	for _, c := range []string{"c1", "c2"} {
+		for _, o := range []string{"o1", "o2"} {
+			_, err := fs.Put(ctx, matching.FeedbackInput{CandidateID: c, OpportunityID: o, Vote: matching.VoteNotForMe,
+				Reason: matching.ReasonOther, ReasonText: "night shifts"})
+			require.NoError(t, err)
+		}
+	}
+	_, err := owner.ExecContext(ctx, `UPDATE candidate_match_feedback SET updated_at = now() - interval '400 days' WHERE opportunity_id = 'o1'`)
+	require.NoError(t, err)
+	n, err := fs.ClearOldReasonText(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	var texts []string
+	rows, err := owner.QueryContext(ctx, `SELECT candidate_id||'/'||opportunity_id||'='||reason_text||'/'||vote FROM candidate_match_feedback ORDER BY 1`)
+	require.NoError(t, err)
+	for rows.Next() {
+		var s string
+		require.NoError(t, rows.Scan(&s))
+		texts = append(texts, s)
+	}
+	require.NoError(t, rows.Close())
+	require.Equal(t, []string{"c1/o1=/not_for_me", "c1/o2=night shifts/not_for_me", "c2/o1=/not_for_me", "c2/o2=night shifts/not_for_me"}, texts)
+
+	erased, err := fs.EraseCandidate(ctx, "c1")
+	require.NoError(t, err)
+	require.Equal(t, 2, erased)
+	var left int
+	require.NoError(t, owner.QueryRowContext(ctx, `SELECT count(*) FROM candidate_match_feedback`).Scan(&left))
+	require.Equal(t, 2, left, "only c1's votes are erased")
 }

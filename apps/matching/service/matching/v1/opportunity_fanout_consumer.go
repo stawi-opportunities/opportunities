@@ -214,9 +214,6 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 		if c.deps.DB == nil {
 			continue
 		}
-		if c.markedNotForMe(ctx, m.CandidateID, m.OpportunityID) {
-			continue
-		}
 		ok, err := candidateWantsMatchAlerts(ctx, c.deps.DB, m.CandidateID)
 		if err != nil {
 			util.Log(ctx).WithError(err).WithField("candidate_id", m.CandidateID).
@@ -238,6 +235,12 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 		if c.deps.Alerts == nil {
 			util.Log(ctx).WithField("candidate_id", m.CandidateID).
 				Warn("opportunity_fanout: no alert dispatcher — match alert not sent")
+			continue
+		}
+		// Only now, for a candidate who would get an alert, read their vote
+		// (most fan-out matches alert no one), and before the first-match
+		// claim, so a rejected listing never uses up that promise.
+		if c.markedNotForMe(ctx, m.CandidateID, m.OpportunityID) {
 			continue
 		}
 		if first {
@@ -278,7 +281,7 @@ func (c *OpportunityFanOutConsumer) notifyMatches(ctx context.Context, res match
 
 // markedNotForMe reports whether the candidate marked the listing "not for
 // me" (seen on its listing page before fan-out matched it). A failed lookup
-// sends the alert: the vote still hides it from the shortlist and digests.
+// counts as marked: no alert now (fail closed: see "Fail behaviour" in pkg/matching/feedback.go).
 func (c *OpportunityFanOutConsumer) markedNotForMe(ctx context.Context, candidateID, opportunityID string) bool {
 	if c.deps.Feedback == nil {
 		return false
@@ -286,8 +289,8 @@ func (c *OpportunityFanOutConsumer) markedNotForMe(ctx context.Context, candidat
 	fb, err := c.deps.Feedback.Get(ctx, candidateID, []string{opportunityID})
 	if err != nil {
 		util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).
-			Warn("fanout: match feedback lookup failed; alert not suppressed")
-		return false
+			Warn("fanout: match feedback lookup failed; alert not sent (fail closed)")
+		return true
 	}
 	f, ok := fb[opportunityID]
 	return ok && f.Vote == matching.VoteNotForMe

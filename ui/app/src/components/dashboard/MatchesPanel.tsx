@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/useToast';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, SkeletonRows } from '@/components/ui/States';
 import { EmptyShortlist } from './EmptyShortlist';
+import { LocationNudgeNotice } from '@/components/feedback/LocationNudgeNotice';
 import { alertTimingText, type TierAccess } from '@/utils/freeTier';
 import {
   DEFAULT_MIN_FIT_PERCENT,
@@ -219,6 +220,10 @@ export function MatchesPanel({
       )}
 
       {!limited && <FitThresholdSlider value={minFitPercent} onChange={onMinFitChange} />}
+
+      {(queued > 0 || shortlistFilled) && (
+        <LocationNudgeNotice onReset={() => setRefreshKey((k) => k + 1)} />
+      )}
 
       {needsCvUpload && (
         <div role="status" className="callout-warn">

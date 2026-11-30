@@ -19,6 +19,9 @@ and what we do with it.
   regions and time zones, country.
 - **Usage data** — pages visited, jobs viewed, search queries, and saved
   jobs. Collected server-side from request logs.
+- **Match feedback** — when you mark a match "Good match" or "Not for me",
+  the vote, the reason you pick and any words you add. Only you can read
+  your votes.
 - **Payment data** — for Premium subscribers only. Processed by our
   payment partner. We store a reference to your subscription, never card
   numbers or mobile-money PINs.
@@ -50,6 +53,10 @@ application page, outside our control).
 - Account and profile data: kept while your account is active and for 30
   days after deletion, then permanently purged.
 - Usage logs: kept for 90 days, then aggregated and anonymised.
+- Match feedback: votes and reasons are kept while your account is active
+  and deleted with it; any words you added to "Not for me" are deleted
+  after 12 months. To improve matching we use votes only in anonymised
+  form, never with your name or contact details.
 - Payment records: kept as required by applicable tax law.
 
 ## Your rights

@@ -122,6 +122,56 @@ export async function putMatchFeedback(
 }
 
 /** DELETE /matching/me/match-feedback/{id} — clear the vote (undo). */
-export async function clearMatchFeedback(opportunityId: string): Promise<void> {
-  await authRuntime().fetch(`${BASE}/${encodeURIComponent(opportunityId)}`, { method: 'DELETE' });
+export async function clearMatchFeedback(
+  opportunityId: string
+): Promise<{ avoid_countries: string[]; avoid_changed: boolean }> {
+  const res = await authRuntime().fetch<{ avoid_countries?: string[]; avoid_changed?: boolean }>(
+    `${BASE}/${encodeURIComponent(opportunityId)}`,
+    { method: 'DELETE' }
+  );
+  return {
+    avoid_countries: res?.avoid_countries ?? [],
+    avoid_changed: Boolean(res?.avoid_changed),
+  };
+}
+
+// ── Location nudge (/me/location-nudge) ─────────────────────────────────
+
+export interface LocationNudge {
+  /** false: endpoint not deployed (404); null: unknown (transient error). */
+  available: boolean | null;
+  /** ISO-2 countries whose on-site roles are shown less ([] when none). */
+  countries: string[];
+  until?: string;
+}
+
+const NUDGE = '/matching/me/location-nudge';
+
+/** GET /matching/me/location-nudge — never throws. */
+export async function fetchLocationNudge(): Promise<LocationNudge> {
+  try {
+    const res = await authRuntime().fetch<unknown>(NUDGE);
+    const countries =
+      res && typeof res === 'object' && 'countries' in res
+        ? (res as { countries: unknown }).countries
+        : null;
+    if (!Array.isArray(countries)) return { available: false, countries: [] };
+    const until = (res as { until?: unknown }).until;
+    return {
+      available: true,
+      countries: countries.filter((c): c is string => typeof c === 'string'),
+      until: typeof until === 'string' ? until : undefined,
+    };
+  } catch (err) {
+    return { available: isNotFound(err) ? false : null, countries: [] };
+  }
+}
+
+/** DELETE /matching/me/location-nudge — reset it; the shortlist is matched again. */
+export async function resetLocationNudge(): Promise<{ rematched: boolean }> {
+  const res = await authRuntime().fetch<{ rematched?: boolean }>(NUDGE, {
+    method: 'DELETE',
+    timeoutMs: 60_000,
+  });
+  return { rematched: Boolean(res?.rematched) };
 }

@@ -37,7 +37,8 @@ type SupplyGapOptions struct {
 	// Thin is the shortlist size under which a non-empty shortlist is thin
 	// (default 3).
 	Thin int
-	// MinSeekers drops groups with fewer seekers (default 1).
+	// MinSeekers drops groups with fewer seekers (default and floor:
+	// MinGroupSize, so no group small enough to point at a person is shown).
 	MinSeekers int
 	// Limit caps the groups returned (default 200).
 	Limit int
@@ -51,8 +52,8 @@ func SupplyGaps(ctx context.Context, db *sql.DB, opt SupplyGapOptions) ([]Supply
 	if opt.Thin <= 0 {
 		opt.Thin = 3
 	}
-	if opt.MinSeekers <= 0 {
-		opt.MinSeekers = 1
+	if opt.MinSeekers < MinGroupSize {
+		opt.MinSeekers = MinGroupSize
 	}
 	if opt.Limit <= 0 {
 		opt.Limit = 200

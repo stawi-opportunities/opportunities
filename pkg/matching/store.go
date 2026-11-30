@@ -66,7 +66,7 @@ ON CONFLICT (candidate_id, opportunity_id) DO UPDATE
                             ELSE candidate_matches.reranker_used END,
        last_event_id = CASE WHEN ` + revivesOrRaises + ` THEN EXCLUDED.last_event_id ELSE candidate_matches.last_event_id END,
        metadata      = CASE WHEN ` + revives + `
-                            THEN candidate_matches.metadata || EXCLUDED.metadata || jsonb_build_object('revived',
+                            THEN (candidate_matches.metadata - 'retired_by') || EXCLUDED.metadata || jsonb_build_object('revived',
                                  jsonb_build_object('at', to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
                                                     'was_score', candidate_matches.score))
                             WHEN ` + raises + `
@@ -323,7 +323,9 @@ func (s *Store) ListByCandidate(ctx context.Context, p ListByCandidateParams) (L
 	}
 
 	args := []any{p.CandidateID, statusStrs}
-	where := "candidate_id = $1 AND status = ANY($2)"
+	// A listing the candidate marked "not for me" is never listed (the
+	// filter needs the candidate bound: feedback RLS).
+	where := "candidate_id = $1 AND status = ANY($2)" + notForMeFilter("$1", "candidate_matches.opportunity_id")
 	if p.OnlyOpportunities != nil {
 		args = append(args, pq.StringArray(p.OnlyOpportunities))
 		where += fmt.Sprintf(" AND opportunity_id = ANY($%d)", len(args))
@@ -351,22 +353,27 @@ WHERE ` + where + `
 ORDER BY score DESC, created_at DESC, match_id ASC
 LIMIT $` + fmt.Sprint(len(args))
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return ListByCandidatePage{}, fmt.Errorf("matching: list: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
 	out := make([]Match, 0, limit)
-	for rows.Next() {
-		m, err := scanMatch(rows.Scan)
+	err := inCandidateTx(ctx, s.db, p.CandidateID, true, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, q, args...)
 		if err != nil {
-			return ListByCandidatePage{}, err
+			return fmt.Errorf("matching: list: %w", err)
 		}
-		out = append(out, *m)
-	}
-	if err := rows.Err(); err != nil {
-		return ListByCandidatePage{}, fmt.Errorf("matching: list rows: %w", err)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			m, err := scanMatch(rows.Scan)
+			if err != nil {
+				return err
+			}
+			out = append(out, *m)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("matching: list rows: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return ListByCandidatePage{}, err
 	}
 
 	hasMore := len(out) > limit

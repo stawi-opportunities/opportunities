@@ -82,23 +82,27 @@ type Dispatcher struct {
 	// left out of every alert, including one queued before the vote (nil:
 	// none are).
 	Hidden func(ctx context.Context, candidateID string) (map[string]struct{}, error)
+	// RestoreFirstMatch puts back the empty shortlist's first-match promise
+	// (candidatestore.RestoreFirstMatchAlert) when a FirstMatch alert is
+	// dropped because every listing in it was marked "not for me", so the
+	// next match keeps the promise (nil: the promise stays used).
+	RestoreFirstMatch func(ctx context.Context, candidateID string) error
 }
 
 // withoutNotForMe drops the listings the candidate marked "not for me". A
-// failed lookup keeps the alert whole (logged): the vote still hides them
-// from the shortlist and digests.
-func (d *Dispatcher) withoutNotForMe(ctx context.Context, a Alert) Alert {
+// failed lookup returns the error: nothing is sent now (fail closed — a
+// queued alert is retried, an immediate one is covered by the digest; see
+// "Fail behaviour" in pkg/matching/feedback.go).
+func (d *Dispatcher) withoutNotForMe(ctx context.Context, a Alert) (Alert, error) {
 	if d.Hidden == nil || len(a.Matches) == 0 {
-		return a
+		return a, nil
 	}
 	hidden, err := d.Hidden(ctx, a.CandidateID)
 	if err != nil {
-		util.Log(ctx).WithError(err).WithField("candidate_id", a.CandidateID).
-			Warn("alerts: match feedback lookup failed; alert not filtered")
-		return a
+		return a, fmt.Errorf("alerts: match feedback: %w", err)
 	}
 	if len(hidden) == 0 {
-		return a
+		return a, nil
 	}
 	keep := make([]Match, 0, len(a.Matches))
 	for _, m := range a.Matches {
@@ -107,7 +111,7 @@ func (d *Dispatcher) withoutNotForMe(ctx context.Context, a Alert) Alert {
 		}
 	}
 	a.Matches = keep
-	return a
+	return a, nil
 }
 
 // Send delivers a now when the candidate has paid (or alerts are not
@@ -167,7 +171,16 @@ func teaser(n int) string {
 // when set, is the outbox row id: the notification service stores a
 // repeated id once.
 func (d *Dispatcher) deliver(ctx context.Context, a Alert, id string) error {
-	if a = d.withoutNotForMe(ctx, a); len(a.Matches) == 0 {
+	a, err := d.withoutNotForMe(ctx, a)
+	if err != nil {
+		return err
+	}
+	if len(a.Matches) == 0 {
+		if a.FirstMatch && d.RestoreFirstMatch != nil {
+			if rErr := d.RestoreFirstMatch(ctx, a.CandidateID); rErr != nil {
+				return fmt.Errorf("alerts: restore first-match promise: %w", rErr)
+			}
+		}
 		return nil
 	}
 	view, err := d.FreeTier.View(ctx, a.CandidateID, a.CandidateID)

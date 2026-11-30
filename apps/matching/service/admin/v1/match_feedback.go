@@ -80,12 +80,21 @@ func MatchFeedbackMetricsHandler(deps MatchFeedbackAdminDeps) http.HandlerFunc {
 }
 
 // MatchFeedbackExportHandler serves GET /_admin/matches/feedback/export
-// ?days=180[&salt=…]: newline-delimited JSON, one matching.FeedbackEvalCase
-// per seeker who voted — seeker features (no personal details) plus listing
-// ids and labels — for `make eval-matching` (EVAL_FEEDBACK_CASES). The case
-// id is an HMAC of the candidate id under salt; without a salt a random one
-// is used, so two exports cannot be linked. Seekers without a profile are
-// skipped.
+// ?days=180: newline-delimited JSON, one matching.FeedbackEvalCase per seeker
+// who voted — seeker features (no personal details) plus listing ids and
+// labels — for `make eval-matching` (EVAL_FEEDBACK_CASES).
+//
+// Privacy:
+//   - The case id is an HMAC of the candidate id under the salt sent in the
+//     X-Export-Salt header (never the query string, which access logs
+//     keep); without one a random salt is used, so two exports cannot be
+//     linked.
+//   - k-anonymity: a case is written only when at least
+//     matching.MinGroupSize exported seekers share its occupation and home
+//     country (the features most likely to single someone out); smaller
+//     groups are suppressed and counted in X-Export-Suppressed.
+//
+// Seekers without a usable profile are skipped.
 func MatchFeedbackExportHandler(deps MatchFeedbackAdminDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -94,7 +103,11 @@ func MatchFeedbackExportHandler(deps MatchFeedbackAdminDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_days", "days must be 1..365")
 			return
 		}
-		salt := []byte(r.URL.Query().Get("salt"))
+		if r.URL.Query().Has("salt") {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "salt_in_query", "send the salt in the X-Export-Salt header, not the URL")
+			return
+		}
+		salt := []byte(r.Header.Get("X-Export-Salt"))
 		if len(salt) == 0 {
 			salt = make([]byte, 32)
 			if _, err := rand.Read(salt); err != nil {
@@ -102,10 +115,8 @@ func MatchFeedbackExportHandler(deps MatchFeedbackAdminDeps) http.HandlerFunc {
 				return
 			}
 		}
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		w.Header().Set("Content-Disposition", `attachment; filename="feedback-cases.jsonl"`)
-		enc := json.NewEncoder(w)
-		cases, skipped := 0, 0
+		var all []matching.FeedbackEvalCase
+		skipped := 0
 		err := deps.Store.ExportLabels(ctx, deps.now().Add(-time.Duration(days)*24*time.Hour),
 			func(candidateID string, labels []matching.FeedbackLabel) error {
 				p, err := deps.Seekers(ctx, candidateID)
@@ -120,22 +131,30 @@ func MatchFeedbackExportHandler(deps MatchFeedbackAdminDeps) http.HandlerFunc {
 					skipped++
 					return nil
 				}
-				cases++
-				return enc.Encode(matching.FeedbackEvalCase{
+				all = append(all, matching.FeedbackEvalCase{
 					CaseID: EvalCaseID(salt, candidateID), Features: matching.EvalFeaturesOf(p), Labels: labels,
 				})
+				return nil
 			})
-		log := util.Log(ctx).WithField("cases", cases).WithField("skipped", skipped)
 		if err != nil {
-			// Headers are gone once a line is written: the truncated body
-			// is all the caller can get; the log says why.
-			log.WithError(err).Error("_admin/matches/feedback/export: failed")
-			if cases == 0 {
-				httpmw.ProblemJSON(w, http.StatusBadGateway, "export_failed", "could not export feedback")
-			}
+			util.Log(ctx).WithError(err).Error("_admin/matches/feedback/export: failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "export_failed", "could not export feedback")
 			return
 		}
-		log.Info("_admin/matches/feedback/export: done")
+		kept, suppressed := matching.KAnonymousCases(all, matching.MinGroupSize)
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.Header().Set("Content-Disposition", `attachment; filename="feedback-cases.jsonl"`)
+		w.Header().Set("X-Export-Cases", strconv.Itoa(len(kept)))
+		w.Header().Set("X-Export-Suppressed", strconv.Itoa(suppressed))
+		enc := json.NewEncoder(w)
+		for _, c := range kept {
+			if err := enc.Encode(c); err != nil {
+				util.Log(ctx).WithError(err).Warn("_admin/matches/feedback/export: write failed")
+				return
+			}
+		}
+		util.Log(ctx).WithField("cases", len(kept)).WithField("suppressed", suppressed).WithField("skipped", skipped).
+			Info("_admin/matches/feedback/export: done")
 	}
 }
 
@@ -163,7 +182,7 @@ type supplyGapsResp struct {
 }
 
 // SupplyGapsHandler serves GET /_admin/matches/supply-gaps
-// ?thin=3&min_seekers=1&limit=200: seekers with an empty or thin shortlist,
+// ?thin=3&min_seekers=5&limit=200: seekers with an empty or thin shortlist,
 // grouped by occupation and country, worst first. Sourcing reads it to see
 // where listings are missing. No seeker is named.
 func SupplyGapsHandler(deps SupplyGapsDeps) http.HandlerFunc {
@@ -181,10 +200,11 @@ func SupplyGapsHandler(deps SupplyGapsDeps) http.HandlerFunc {
 			return n, true
 		}
 		thin, ok1 := intParam("thin", 3, 1, 50)
-		minSeekers, ok2 := intParam("min_seekers", 1, 1, 10000)
+		// Groups smaller than matching.MinGroupSize are never reported.
+		minSeekers, ok2 := intParam("min_seekers", matching.MinGroupSize, matching.MinGroupSize, 10000)
 		limit, ok3 := intParam("limit", 200, 1, 2000)
 		if !ok1 || !ok2 || !ok3 {
-			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_params", "thin 1..50, min_seekers 1..10000, limit 1..2000")
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_params", "thin 1..50, min_seekers 5..10000, limit 1..2000")
 			return
 		}
 		groups, err := deps.Gaps(r.Context(), matching.SupplyGapOptions{
@@ -197,5 +217,111 @@ func SupplyGapsHandler(deps SupplyGapsDeps) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(supplyGapsResp{Thin: thin, Floor: deps.ShortlistFloor, Groups: groups})
+	}
+}
+
+// FeedbackSweepDeps bundles the feedback sweep's inputs.
+type FeedbackSweepDeps struct {
+	// ExpireAvoid clears lapsed location nudges and returns the seekers'
+	// match keys (matching.FeedbackStore.ExpireAvoid).
+	ExpireAvoid func(ctx context.Context, limit int) ([]string, error)
+	// DirtyAvoid returns seekers whose nudge changed but whose matches do
+	// not yet follow it (matching.FeedbackStore.DirtyAvoidKeys): a rematch
+	// that failed. Nil skips the repair.
+	DirtyAvoid func(ctx context.Context, settle time.Duration, limit int) ([]string, error)
+	// Rematch matches one seeker again (me/v1 Deps.RematchAfterNudge).
+	Rematch func(ctx context.Context, key string) error
+	// ClearOldReasonText applies the reason-text retention
+	// (matching.FeedbackStore.ClearOldReasonText).
+	ClearOldReasonText func(ctx context.Context, limit int) (int, error)
+	// Limit caps the seekers per step (default 500).
+	Limit int
+}
+
+type feedbackSweepResp struct {
+	Expired           int `json:"expired"`
+	Repaired          int `json:"repaired"`
+	Rematched         int `json:"rematched"`
+	RematchFailed     int `json:"rematch_failed"`
+	ReasonTextCleared int `json:"reason_text_cleared"`
+}
+
+// FeedbackSweepHandler serves POST /_admin/matches/feedback/sweep (Trustage,
+// hourly; definitions/trustage/matches-feedback-sweep.json):
+//
+//   - location nudges whose votes have left the window are cleared and the
+//     seekers matched again, so on-site roles the nudge kept out come back;
+//   - seekers whose nudge changed but whose matches never followed (a
+//     failed rematch: the profile stays marked until one succeeds) are
+//     matched again;
+//   - "other" reason text older than matching.ReasonTextRetention is
+//     cleared (the vote stays).
+//
+// A seeker whose rematch fails stays marked and is retried next hour.
+func FeedbackSweepHandler(deps FeedbackSweepDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		log := util.Log(ctx)
+		limit := deps.Limit
+		if limit <= 0 {
+			limit = 500
+		}
+		var resp feedbackSweepResp
+		keys, err := deps.ExpireAvoid(ctx, limit)
+		if err != nil {
+			log.WithError(err).Error("_admin/matches/feedback/sweep: expire nudges failed")
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "sweep_failed", "could not expire location nudges")
+			return
+		}
+		resp.Expired = len(keys)
+		if deps.DirtyAvoid != nil {
+			// Seekers whose nudge changed at least 10 minutes ago (a vote's
+			// rematch runs on the worker pool within seconds) and whose
+			// matches still do not follow it.
+			dirty, err := deps.DirtyAvoid(ctx, 10*time.Minute, limit)
+			if err != nil {
+				log.WithError(err).Error("_admin/matches/feedback/sweep: dirty nudges lookup failed")
+				httpmw.ProblemJSON(w, http.StatusBadGateway, "sweep_failed", "could not read the nudges to repair")
+				return
+			}
+			seen := map[string]bool{}
+			for _, k := range keys {
+				seen[k] = true
+			}
+			for _, k := range dirty {
+				if !seen[k] {
+					keys = append(keys, k)
+					resp.Repaired++
+				}
+			}
+		}
+		for _, k := range keys {
+			if ctx.Err() != nil {
+				break
+			}
+			if deps.Rematch == nil {
+				break
+			}
+			if err := deps.Rematch(ctx, k); err != nil {
+				log.WithError(err).WithField("candidate_id", k).Warn("_admin/matches/feedback/sweep: rematch failed")
+				resp.RematchFailed++
+				continue
+			}
+			resp.Rematched++
+		}
+		if deps.ClearOldReasonText != nil {
+			n, err := deps.ClearOldReasonText(ctx, limit)
+			resp.ReasonTextCleared = n
+			if err != nil {
+				log.WithError(err).Error("_admin/matches/feedback/sweep: reason text retention failed")
+				httpmw.ProblemJSON(w, http.StatusBadGateway, "sweep_failed", "could not apply the reason text retention")
+				return
+			}
+		}
+		log.WithField("expired", resp.Expired).WithField("rematched", resp.Rematched).
+			WithField("rematch_failed", resp.RematchFailed).WithField("reason_text_cleared", resp.ReasonTextCleared).
+			Info("_admin/matches/feedback/sweep: done")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
 	}
 }

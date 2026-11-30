@@ -2,6 +2,7 @@ package matching
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -65,8 +66,11 @@ func (f FreeShortlist) Allows(opportunityID string) bool {
 // keeps every match.
 //
 // A dismissed match keeps its slot, so dismissing never reveals a locked
-// match; overflow rows take none. The locked count is the remaining
-// non-dismissed current matches, capped at lockedPreview, at the same floor.
+// match; overflow rows take none. A listing the candidate marked "not for
+// me" takes no slot and is not counted as locked: the vote is a refinement
+// of what they want, so the next match moves up and fills the slot. The
+// locked count is the remaining non-dismissed current matches, capped at
+// lockedPreview, at the same floor.
 func (s *Store) FreeShortlist(ctx context.Context, candidateID string, visible, lockedPreview int, minScore float64) (FreeShortlist, error) {
 	if visible < 0 {
 		visible = 0
@@ -75,7 +79,7 @@ func (s *Store) FreeShortlist(ctx context.Context, candidateID string, visible, 
 		lockedPreview = 0
 	}
 	floor := ShortlistFloor(minScore)
-	const q = `
+	q := `
 WITH ranked AS (
   SELECT m.opportunity_id, m.status,
          COALESCE(m.rerank_score, m.score) AS eff,
@@ -91,39 +95,46 @@ WITH ranked AS (
   WHERE m.candidate_id = $1
     AND m.status NOT IN ('overflow', 'retired')
     AND COALESCE(m.rerank_score, m.score) >= $2
-    AND (ci.embedded_at IS NULL OR m.last_matched_at >= ci.embedded_at)
+    AND (ci.embedded_at IS NULL OR m.last_matched_at >= ci.embedded_at)` + notForMeFilter("$1", "m.opportunity_id") + `
 )
 SELECT opportunity_id, status, eff, slug, title, company, apply_url, rn,
        (SELECT count(*) FROM ranked l WHERE l.rn > $3 AND l.status <> 'dismissed') AS locked
 FROM ranked
 WHERE rn <= GREATEST($3, 1)
 ORDER BY rn`
-	rows, err := s.db.QueryContext(ctx, q, candidateID, floor, visible)
-	if err != nil {
-		return FreeShortlist{}, fmt.Errorf("matching: free shortlist: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
 	out := FreeShortlist{Unlocked: []string{}, Rows: []FreeShortlistRow{}, MinScore: floor}
-	for rows.Next() {
-		var (
-			r      FreeShortlistRow
-			status string
-			rn     int
-			locked int
-		)
-		if err := rows.Scan(&r.OpportunityID, &status, &r.Score, &r.Slug, &r.Title, &r.Company, &r.ApplyURL, &rn, &locked); err != nil {
-			return FreeShortlist{}, fmt.Errorf("matching: free shortlist scan: %w", err)
+	// The not-for-me filter reads candidate_match_feedback (candidate RLS).
+	err := inCandidateTx(ctx, s.db, candidateID, true, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, q, candidateID, floor, visible)
+		if err != nil {
+			return fmt.Errorf("matching: free shortlist: %w", err)
 		}
-		out.LockedCount = locked
-		if rn > visible {
-			continue
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var (
+				r      FreeShortlistRow
+				status string
+				rn     int
+				locked int
+			)
+			if err := rows.Scan(&r.OpportunityID, &status, &r.Score, &r.Slug, &r.Title, &r.Company, &r.ApplyURL, &rn, &locked); err != nil {
+				return fmt.Errorf("matching: free shortlist scan: %w", err)
+			}
+			out.LockedCount = locked
+			if rn > visible {
+				continue
+			}
+			r.Status = MatchStatus(status)
+			out.Unlocked = append(out.Unlocked, r.OpportunityID)
+			out.Rows = append(out.Rows, r)
 		}
-		r.Status = MatchStatus(status)
-		out.Unlocked = append(out.Unlocked, r.OpportunityID)
-		out.Rows = append(out.Rows, r)
-	}
-	if err := rows.Err(); err != nil {
-		return FreeShortlist{}, fmt.Errorf("matching: free shortlist rows: %w", err)
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("matching: free shortlist rows: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return FreeShortlist{}, err
 	}
 	if out.LockedCount > lockedPreview {
 		out.LockedCount = lockedPreview

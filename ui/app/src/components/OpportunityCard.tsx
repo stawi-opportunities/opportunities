@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { FeedItem } from '@/api/candidates';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { StringKey } from '@/i18n/strings';
@@ -13,6 +14,7 @@ import { scoreToPercent, whyMatched } from '@/utils/matchScore';
 import { opportunityHref } from '@/utils/opportunityHref';
 import { MatchFeedbackControls } from '@/components/feedback/MatchFeedbackControls';
 import { useMatchFeedbackStore } from '@/stores/matchFeedbackStore';
+import { useToast } from '@/hooks/useToast';
 
 function detailUrl(snapshot: OpportunitySnapshot): string {
   return opportunityHref(snapshot.kind, snapshot.slug) ?? '';
@@ -106,6 +108,19 @@ export function OpportunityCard({
   const hiddenByVote = useMatchFeedbackStore(
     (s) => feedbackOn && s.votes[item.opportunity_id]?.vote === 'not_for_me'
   );
+  const undoTo = useMatchFeedbackStore((s) => s.undoTo[item.opportunity_id]);
+  const restoreVote = useMatchFeedbackStore((s) => s.restore);
+  const undoSaving = useMatchFeedbackStore((s) => s.saving[item.opportunity_id] === true);
+  const { push: pushToast } = useToast();
+  const undoRef = useRef<HTMLButtonElement>(null);
+  // Collapsing the card removes the "Not for me" button that had focus:
+  // hand focus to the line's Undo so a keyboard user is not dropped to the
+  // top of the page and can take the vote back at once.
+  useEffect(() => {
+    if (!hiddenByVote || typeof document === 'undefined') return;
+    const active = document.activeElement;
+    if (!active || active === document.body) undoRef.current?.focus();
+  }, [hiddenByVote]);
 
   const meta = (
     <>
@@ -217,9 +232,29 @@ export function OpportunityCard({
     // the shortlist does not jump; Undo (toast) brings the card back.
     return (
       <li className="ds-list-item" data-testid="match-hidden">
-        <p className="text-sm text-secondary">
-          Hidden: <span className="font-semibold text-main">{title}</span>
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="min-w-0 text-sm text-secondary">
+            Hidden: <span className="font-semibold text-main">{title}</span>
+          </p>
+          {/* Undo stays here after the toast is gone. */}
+          <button
+            ref={undoRef}
+            type="button"
+            className="btn-ghost btn-sm"
+            // Not `disabled` while the vote saves: a disabled button cannot
+            // take the focus handed to it above.
+            aria-disabled={undoSaving || undefined}
+            aria-label={`Undo: show ${title} again`}
+            onClick={() => {
+              if (undoSaving) return;
+              void restoreVote(item.opportunity_id, undoTo ?? undefined, {
+                source: 'shortlist',
+              }).catch(() => pushToast('Could not undo. Try again.', 'error'));
+            }}
+          >
+            Undo
+          </button>
+        </div>
         {feedbackControls}
       </li>
     );

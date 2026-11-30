@@ -79,3 +79,33 @@ describe('match feedback store', () => {
     expect(useMatchFeedbackStore.getState().votes.a).toBeUndefined();
   });
 });
+
+describe('undo target', () => {
+  it('a reason refines the vote but Undo still goes back to before the hide', async () => {
+    useMatchFeedbackStore.setState({ votes: { a: { opportunity_id: 'a', vote: 'good' } } });
+    put.mockImplementation(async (id: string, b: { vote: string; reason?: string }) => ({
+      feedback: { opportunity_id: id, vote: b.vote, reason: b.reason ?? '' },
+      avoid_countries: [],
+      avoid_changed: false,
+    }));
+    const st = useMatchFeedbackStore.getState();
+    await st.vote('a', 'not_for_me', { source: 'shortlist' });
+    await st.vote('a', 'not_for_me', { source: 'shortlist', reason: 'pay' });
+    expect(useMatchFeedbackStore.getState().undoTo.a).toEqual({
+      opportunity_id: 'a',
+      vote: 'good',
+    });
+  });
+
+  it('remembers the location nudge a vote reports', async () => {
+    put.mockResolvedValue({
+      feedback: { opportunity_id: 'a', vote: 'not_for_me', reason: 'wrong_location' },
+      avoid_countries: ['DE'],
+      avoid_changed: true,
+    });
+    await useMatchFeedbackStore
+      .getState()
+      .vote('a', 'not_for_me', { source: 'shortlist', reason: 'wrong_location' });
+    expect(useMatchFeedbackStore.getState().avoidCountries).toEqual(['DE']);
+  });
+});

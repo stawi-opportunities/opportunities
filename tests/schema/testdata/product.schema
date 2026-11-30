@@ -178,6 +178,8 @@ col candidate_profiles.last_matched_at timestamp with time zone
 col candidate_profiles.marketing_emails boolean not null default false
 col candidate_profiles.match_alerts boolean not null default false
 col candidate_profiles.match_avoid_countries text[] not null default '{}'::text[]
+col candidate_profiles.match_avoid_dirty_at timestamp with time zone
+col candidate_profiles.match_avoid_reset_at timestamp with time zone
 col candidate_profiles.match_avoid_until timestamp with time zone
 col candidate_profiles.match_seniority_widen character varying(10) not null default ''::character varying
 col candidate_profiles.matches_sent bigint not null default 0
@@ -442,6 +444,7 @@ idx candidate_matches_pair_uniq CREATE UNIQUE INDEX candidate_matches_pair_uniq 
 idx candidate_matches_pkey CREATE UNIQUE INDEX candidate_matches_pkey ON public.candidate_matches USING btree (match_id)
 idx candidate_placement_profiles_pkey CREATE UNIQUE INDEX candidate_placement_profiles_pkey ON public.candidate_placement_profiles USING btree (candidate_id)
 idx candidate_preferences_pkey CREATE UNIQUE INDEX candidate_preferences_pkey ON public.candidate_preferences USING btree (candidate_id)
+idx candidate_profiles_avoid_dirty_idx CREATE INDEX candidate_profiles_avoid_dirty_idx ON public.candidate_profiles USING btree (match_avoid_dirty_at) WHERE (match_avoid_dirty_at IS NOT NULL)
 idx candidate_profiles_discoverable_idx CREATE INDEX candidate_profiles_discoverable_idx ON public.candidate_profiles USING btree (employer_discoverable) WHERE employer_discoverable
 idx candidate_profiles_pkey CREATE UNIQUE INDEX candidate_profiles_pkey ON public.candidate_profiles USING btree (id)
 idx candidate_saved_jobs_pkey CREATE UNIQUE INDEX candidate_saved_jobs_pkey ON public.candidate_saved_jobs USING btree (candidate_id, opportunity_id)

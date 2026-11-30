@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "name": "opportunities.matches.feedback-sweep",
+  "description": "Hourly: clear location nudges whose wrong-location votes have left their 180-day window and match those seekers again, so on-site roles the nudge kept out come back; clear 'other' feedback text older than 12 months.",
+  "input": {},
+  "config": {},
+  "timeout": "15m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "feedback_sweep",
+      "type": "call",
+      "name": "Expire location nudges and apply the feedback text retention",
+      "timeout": "12m",
+      "retry": {
+        "max_attempts": 2,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "60s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-matching.${NAMESPACE}.svc/_admin/matches/feedback/sweep",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        },
+        "output_var": "feedback_sweep_result"
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.matches.feedback-sweep.hourly",
+      "cron_expr": "43 * * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

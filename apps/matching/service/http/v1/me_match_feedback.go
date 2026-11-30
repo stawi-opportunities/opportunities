@@ -32,6 +32,10 @@ type MatchFeedbackDeps struct {
 	// so the avoid list the seeker is told about leaves out the countries
 	// they state, as matching does. Nil reports the stored list.
 	Seekers func(ctx context.Context, candidateID string) (*matching.SeekerProfile, error)
+	// Rematch matches the seeker again after the location nudge changed, so
+	// listings it kept out come back (and ones it now keeps out go). It must
+	// not block: production runs it on the worker pool. Nil skips it.
+	Rematch func(ctx context.Context, candidateID string)
 }
 
 // effectiveAvoid is the feedback-derived avoid list as matching applies it
@@ -177,6 +181,9 @@ func matchFeedbackPut(deps MatchFeedbackDeps, w http.ResponseWriter, r *http.Req
 	if changed {
 		util.Log(ctx).WithField("candidate_id", candidateID).WithField("avoid_countries", avoid).
 			Info("me/match-feedback: location preference nudged by wrong-location votes")
+		if deps.Rematch != nil {
+			deps.Rematch(ctx, candidateID)
+		}
 	}
 	writeJSON(w, matchFeedbackResp{Feedback: res.Feedback, AvoidCountries: avoid, AvoidChanged: changed})
 }
@@ -198,6 +205,9 @@ func matchFeedbackDelete(deps MatchFeedbackDeps, w http.ResponseWriter, r *http.
 	}
 	telemetry.RecordMatchFeedbackUndo()
 	avoid, changed := effectiveAvoid(ctx, deps, candidateID, res)
+	if changed && deps.Rematch != nil {
+		deps.Rematch(ctx, candidateID)
+	}
 	writeJSON(w, matchFeedbackResp{AvoidCountries: avoid, AvoidChanged: changed})
 }
 

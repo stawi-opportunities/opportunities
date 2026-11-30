@@ -159,6 +159,13 @@ type CandidateProfile struct {
 	// MatchAvoidUntil is when MatchAvoidCountries stops holding (its votes
 	// leave the window); readers ignore the list after it.
 	MatchAvoidUntil *time.Time `json:"-"`
+	// MatchAvoidResetAt is when the seeker last reset the nudge; only
+	// wrong-location votes cast after it count again.
+	MatchAvoidResetAt *time.Time `json:"-"`
+	// MatchAvoidDirtyAt is set whenever the nudge changes and cleared once
+	// the seeker's matches follow it (matching.Store.ApplyAvoidToMatches);
+	// the hourly feedback sweep re-applies any left set (a failed rematch).
+	MatchAvoidDirtyAt *time.Time `gorm:"index:candidate_profiles_avoid_dirty_idx,where:match_avoid_dirty_at IS NOT NULL" json:"-"`
 	// FirstMatchOwedAt is set when the seeker saw the empty shortlist and was
 	// promised an email for their first match; fan-out clears it when it
 	// sends that email. NULL (the default, and every pre-existing row) means

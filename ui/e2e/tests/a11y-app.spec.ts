@@ -34,6 +34,12 @@ const SCREENS: { name: string; next: string; state: () => CandidateState; ready:
     },
   },
   {
+    name: 'dashboard (paid, location nudge shown)',
+    next: '/dashboard/',
+    state: () => candidateState({ subscription: 'active', plan: 'starter', feedback: {}, nudge: ['DE'] }),
+    ready: (p) => expect(p.getByTestId('location-nudge')).toBeVisible(),
+  },
+  {
     name: 'saved (free, at limit)',
     next: '/dashboard/',
     state: () => {

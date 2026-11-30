@@ -67,6 +67,9 @@ type Deps struct {
 	// EmptyStates caches computed empty states (NewEmptyStateCache); nil
 	// recomputes every time.
 	EmptyStates *EmptyStateCache
+	// Feedback reads and resets the location nudge (match feedback); nil
+	// leaves /me/location-nudge unavailable (503).
+	Feedback *matching.FeedbackStore
 
 	Now   func() time.Time
 	NewID func() string

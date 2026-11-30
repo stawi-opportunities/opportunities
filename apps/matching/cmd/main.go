@@ -24,6 +24,7 @@ import (
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/setup"
+	"github.com/pitabwire/frame/v3/workerpool"
 	"github.com/pitabwire/util"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
@@ -380,6 +381,9 @@ func main() {
 		DB:          dbFn,
 		WantsAlerts: wantsMatchAlerts,
 		Hidden:      feedbackStore.HiddenOpportunityIDs,
+		RestoreFirstMatch: func(ctx context.Context, candidateID string) error {
+			return candidatestore.RestoreFirstMatchAlert(ctx, sqlDB, candidateID)
+		},
 		WantsFirstMatch: func(ctx context.Context, candidateID string) bool {
 			if sqlDB == nil {
 				return false
@@ -926,10 +930,29 @@ func main() {
 
 	// /me/match-feedback — "Good match" / "Not for me" on a match. A
 	// not-for-me vote hides the listing from the shortlist and digests.
+	// nudgeRematch (set with the /api/me deps below) matches a seeker again
+	// after their location nudge changed; a vote runs it on the worker pool.
+	var nudgeRematch func(ctx context.Context, key string) error
 	matchFeedbackHandler := authMW(httpv1.MatchFeedbackHandler(httpv1.MatchFeedbackDeps{
 		Store: feedbackStore,
 		Seekers: func(ctx context.Context, candidateID string) (*matching.SeekerProfile, error) {
 			return candidatestore.LoadSeekerProfile(ctx, sqlDB, candidateID)
+		},
+		Rematch: func(reqCtx context.Context, candidateID string) {
+			if nudgeRematch == nil {
+				return
+			}
+			job := workerpool.NewJob(func(jobCtx context.Context, _ workerpool.JobResultPipe[struct{}]) error {
+				if err := nudgeRematch(jobCtx, candidateID); err != nil {
+					util.Log(jobCtx).WithError(err).WithField("candidate_id", candidateID).
+						Warn("me/match-feedback: re-match after the location nudge changed failed")
+				}
+				return nil
+			})
+			if err := frame.SubmitJob(ctx, svc, job); err != nil {
+				util.Log(reqCtx).WithError(err).WithField("candidate_id", candidateID).
+					Warn("me/match-feedback: worker pool refused the re-match; the next refresh applies the nudge")
+			}
 		},
 	}))
 	mux.Handle("GET /me/match-feedback", matchFeedbackHandler)
@@ -1171,6 +1194,18 @@ func main() {
 		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackMetricsHandler(feedbackAdmin)))
 	mux.Handle("GET /_admin/matches/feedback/export",
 		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackExportHandler(feedbackAdmin)))
+	mux.Handle("POST /_admin/matches/feedback/sweep",
+		httpmw.RequireAdmin(adminAuth, adminv1.FeedbackSweepHandler(adminv1.FeedbackSweepDeps{
+			ExpireAvoid: feedbackStore.ExpireAvoid,
+			DirtyAvoid:  feedbackStore.DirtyAvoidKeys,
+			Rematch: func(ctx context.Context, key string) error {
+				if nudgeRematch == nil {
+					return nil
+				}
+				return nudgeRematch(ctx, key)
+			},
+			ClearOldReasonText: feedbackStore.ClearOldReasonText,
+		})))
 	mux.Handle("GET /_admin/matches/supply-gaps",
 		httpmw.RequireAdmin(adminAuth, adminv1.SupplyGapsHandler(adminv1.SupplyGapsDeps{
 			Gaps: func(ctx context.Context, opt matching.SupplyGapOptions) ([]matching.SupplyGap, error) {
@@ -1287,8 +1322,13 @@ func main() {
 			Titles:      titleSim,
 			FreeTier:    freeGate,
 			EmptyStates: meV1.NewEmptyStateCache(svc.CacheManager(), meV1.EmptyStateCacheName),
+			Feedback:    feedbackStore,
 		}
 		meV1.Mount(mux, extDeps, authMW)
+		nudgeRematch = extDeps.RematchAfterNudge
+		locationNudge := authMW(meV1.LocationNudgeHandler(extDeps))
+		mux.Handle("GET /me/location-nudge", locationNudge)
+		mux.Handle("DELETE /me/location-nudge", locationNudge)
 		// Gateway-visible aliases: SPA calls /matching/me/* (same shape as
 		// /me/subscription, /me/opportunities).
 		mux.Handle("POST /me/matches/refresh", authMW(meV1.RefreshMatchesHandler(extDeps)))

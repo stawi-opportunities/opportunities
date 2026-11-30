@@ -79,13 +79,14 @@ Real seekers' "Good match" / "Not for me" votes grade the matcher too. Export
 them anonymised from the matching service and pass the file:
 
 ```
-curl -H "X-Admin-Token: $ADMIN_SHARED_SECRET" \
+curl -H "X-Admin-Token: $ADMIN_SHARED_SECRET" -H "X-Export-Salt: $SALT" \
   "$MATCHING/_admin/matches/feedback/export?days=180" > ~/.cache/stawi-eval/feedback-cases.jsonl
 make eval-matching EVAL_AI_BASE_URL=... EVAL_FEEDBACK_CASES=~/.cache/stawi-eval/feedback-cases.jsonl
 ```
 
 Each case (one seeker) carries the matcher's features only (no personal
-details) and labelled listing ids. The seeker profile is rebuilt from the
+details) and labelled listing ids; seekers whose occupation and home
+country fewer than 5 exported seekers share are left out. The seeker profile is rebuilt from the
 features, its query text embedded (as `SeekerForMatch` does) and ranked
 against the snapshot; the seeker's own votes are not applied, so the numbers
 measure the matcher, not the hiding. Reported after the CV set

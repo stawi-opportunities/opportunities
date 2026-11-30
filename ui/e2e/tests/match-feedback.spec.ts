@@ -104,3 +104,40 @@ test('listing page: no feedback while the endpoint is not deployed', async ({ pa
   await expect(page.getByText('How well do you fit?').locator('visible=true')).toBeVisible();
   await expect(page.getByText('Is this a good match for you?')).toHaveCount(0);
 });
+
+test('hidden card: Undo stays on the line after the toast is gone and works from the keyboard', async ({ page }) => {
+  const state = candidateState({ subscription: 'active', plan: 'starter', feedback: {} });
+  await signIn(page, state);
+  const list = page.getByRole('tabpanel');
+  const notForMe = list.getByRole('button', { name: /^Not for me: Match 03:/ });
+  await notForMe.focus();
+  await page.keyboard.press('Enter');
+  const undo = list.getByRole('button', { name: /^Undo: show Match 03:/ });
+  // Focus moves to the line's Undo when the card collapses.
+  await expect(undo).toBeFocused();
+  await page.getByTestId('toast').getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(page.getByTestId('toast')).toHaveCount(0);
+  await undo.focus();
+  await page.keyboard.press('Enter');
+  await expect(list.getByTestId('match-hidden')).toHaveCount(0);
+  await expect.poll(() => state.feedback?.['opp-2']).toBeUndefined();
+});
+
+test('location nudge: shown after two wrong-location answers, and Reset clears it', async ({ page }) => {
+  const state = candidateState({ subscription: 'active', plan: 'starter', feedback: {} });
+  await signIn(page, state);
+  const list = page.getByRole('tabpanel');
+  await expect(page.getByTestId('location-nudge')).toHaveCount(0);
+  for (const n of ['01', '02']) {
+    await list.getByRole('button', { name: new RegExp(`^Not for me: Match ${n}:`) }).click();
+    const hidden = list.getByTestId('match-hidden').filter({ hasText: `Match ${n}:` });
+    await hidden.getByRole('button', { name: 'Wrong location' }).click();
+    await expect(hidden.getByRole('button', { name: 'Wrong location' })).toHaveAttribute('aria-pressed', 'true');
+  }
+  const nudge = page.getByTestId('location-nudge');
+  await expect(nudge).toContainText('Fewer on-site roles in Germany');
+  await nudge.getByRole('button', { name: /^Reset/ }).click();
+  await expect(page.getByTestId('location-nudge')).toHaveCount(0);
+  await expect(page.getByText('On-site roles in Germany will show again.')).toBeVisible();
+  expect(state.nudge).toEqual([]);
+});

@@ -258,3 +258,50 @@ func TestFanOut_ConcurrentFirstMatchesSendOnce(t *testing.T) {
 	require.Equal(t, 1, sent, "the paid candidate gets one first-match email")
 	require.Equal(t, 1, e.outboxCount(t, "free2"), "the free candidate gets one queued")
 }
+
+type countingFeedback struct {
+	inner FeedbackLookup
+	mu    sync.Mutex
+	asked []string
+}
+
+func (c *countingFeedback) Get(ctx context.Context, cand string, ids []string) (map[string]matching.Feedback, error) {
+	c.mu.Lock()
+	c.asked = append(c.asked, cand)
+	c.mu.Unlock()
+	return c.inner.Get(ctx, cand, ids)
+}
+
+// The vote is read only for a candidate who would get an alert, and before
+// the first-match claim: a listing they rejected (on its page, before
+// fan-out matched it) is never alerted and does not use up the promise.
+func TestFanOut_NotForMeIsCheckedOnlyForAlertsAndBeforeTheFirstMatchClaim(t *testing.T) {
+	e := newFirstMatchEnv(t)
+	fb := &countingFeedback{inner: matching.NewFeedbackStore(e.db)}
+	e.consumer.deps.Feedback = fb
+	e.seed(t, "owed", "paid", "weekly", axis(0))
+	e.owe(t, "owed")
+	e.seed(t, "alerts", "paid", "weekly", axis(0))
+	_, err := e.db.ExecContext(e.ctx, `UPDATE candidate_profiles SET match_alerts = true WHERE id = 'alerts'`)
+	require.NoError(t, err)
+	e.seed(t, "quiet", "paid", "weekly", axis(0)) // no alerts, nothing owed
+
+	id := "nfm1"
+	body := e.publish(t, id)
+	fs := matching.NewFeedbackStore(e.db)
+	for _, c := range []string{"owed", "alerts"} {
+		_, err := fs.Put(e.ctx, matching.FeedbackInput{CandidateID: c, OpportunityID: id, Vote: matching.VoteNotForMe})
+		require.NoError(t, err)
+	}
+	require.NoError(t, e.consumer.Handle(e.ctx, nil, body))
+
+	require.Empty(t, e.notify.got, "a rejected listing is never alerted")
+	require.True(t, e.owed(t, "owed"), "the first-match promise is not used up")
+	// "owed": the rejected listing is not on their shortlist, so it was never
+	// a first match; "quiet" gets no alert at all. Only "alerts" is asked.
+	require.Equal(t, []string{"alerts"}, fb.asked, "no vote lookup for a candidate who gets no alert")
+
+	e.fanOut(t)
+	require.Len(t, e.notify.got, 2, "the next listing alerts both, keeping the promise")
+	require.False(t, e.owed(t, "owed"))
+}

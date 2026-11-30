@@ -36,6 +36,10 @@ type emptyStateResp struct {
 	Empty       bool                `json:"empty"`
 	Alerts      emptyStateAlerts    `json:"alerts"`
 	Suggestions []matching.Widening `json:"suggestions"`
+	// AvoidCountries is the location nudge in force (countries whose
+	// on-site roles the seeker's "wrong location" votes keep out), offered
+	// with a Reset (DELETE /me/location-nudge).
+	AvoidCountries []string `json:"avoid_countries,omitempty"`
 }
 
 // matchSeeker is what both endpoints need about the signed-in seeker.
@@ -265,6 +269,13 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 					}
 				}
 				resp.Suggestions = sugg
+			}
+		}
+		if ms.seeker != nil && len(ms.seeker.AvoidCountries) > 0 {
+			resp.AvoidCountries = ms.seeker.AvoidCountries
+		} else if ms.seeker == nil {
+			if p, err := candidatestore.LoadSeekerProfile(ctx, d.DB, ms.matchKey); err == nil && p != nil && len(p.AvoidCountries) > 0 {
+				resp.AvoidCountries = p.AvoidCountries
 			}
 		}
 		d.EmptyStates.put(ctx, ms.matchKey, resp)

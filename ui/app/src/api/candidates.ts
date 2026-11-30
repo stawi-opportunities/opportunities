@@ -642,6 +642,8 @@ export interface MatchesEmptyState {
   empty: boolean;
   alerts: { email: boolean; delay_hours: number };
   suggestions: MatchWidening[];
+  /** Location nudge in force (ISO-2): offered with a Reset. */
+  avoid_countries?: string[];
 }
 
 export async function fetchMatchesEmptyState(): Promise<MatchesEmptyState> {

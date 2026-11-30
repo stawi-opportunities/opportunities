@@ -48,6 +48,12 @@ Users set cadence under Settings → Notifications (`PUT /me/notifications`).
 Weekly summary toggle and email channel also gate delivery. Optional body
 `{"cadence":"weekly"}` (or `twice_daily` / `daily`) forces that mode for one sweep.
 
+### Match feedback
+
+| Definition | Default cron (UTC) | Target |
+|------------|--------------------|--------|
+| `matches-feedback-sweep.json` | `43 * * * *` hourly | Lapsed location nudges cleared and the seekers matched again; "other" feedback text older than 12 months cleared |
+
 ### Billing
 
 Opportunities sells **one-month passes**, bought through hosted checkout. A

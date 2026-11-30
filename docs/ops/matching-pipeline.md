@@ -133,9 +133,10 @@ as a non-superuser role.
   applied), the paid match digest, the free weekly jobs digest and every
   match alert (`alerts.Dispatcher` filters at delivery, so an alert queued
   for the free-tier delay before the vote leaves it out too). The legacy
-  `GET /candidates/match` response is not filtered (the app does not use it). Undo (`DELETE`) or a later `good` vote brings it back. The
-  free shortlist keeps the slot (as with dismiss), so hiding never reveals a
-  locked match.
+  `GET /candidates/match` response is not filtered (the app does not use it).
+  Undo (`DELETE`) or a later `good` vote brings it back. Unlike dismiss, a
+  rejected listing gives up its free-shortlist slot: the vote says what the
+  seeker wants, so the next match moves up (see below).
 - **Location nudge (conservative).** `wrong_location` on on-site listings in
   one country, twice (different listings, within 180 days), adds that
   country to `candidate_profiles.match_avoid_countries` (at most 5). The
@@ -147,7 +148,40 @@ as a non-superuser role.
   `match_avoid_until` records when its votes leave the window: after that
   the list is ignored until the next vote recomputes it. The seeker is told
   ("We'll show fewer on-site roles in Germany") only about countries the
-  nudge actually applies to. Other reasons change no
+  nudge actually applies to.
+- **The nudge is visible and reversible.** The shortlist and the empty
+  state show "Fewer on-site roles in Germany" with a Reset
+  (`GET`/`DELETE /me/location-nudge`; the empty state also returns
+  `avoid_countries`). A reset clears the list and stamps
+  `match_avoid_reset_at`: only votes cast after it count again.
+- **Every change re-matches.** When the effective list changes — a vote or
+  an undo sets or clears a country, the seeker resets it, or the hourly
+  `POST /_admin/matches/feedback/sweep` (`definitions/trustage/matches-feedback-sweep.json`)
+  clears a lapsed one — the seeker is matched again (`Deps.RematchAfterNudge`,
+  on the worker pool after a vote): untouched on-site matches in a newly
+  avoided country are retired (marked `retired_by: location_nudge`), the
+  nudge's earlier retirements come back (never one the fit-rule Retirer has
+  retired since; recent ones only up to the weekly budget, the rest parked
+  as overflow), and a gap-fill run
+  (`location_nudge`, not counted against the refresh budget) finds listings
+  the old list kept out. The change and the retire/restore are durable:
+  every change stamps `candidate_profiles.match_avoid_dirty_at` in the same
+  transaction, only a successful apply (under the per-seeker feedback lock,
+  reading the list in its own transaction) clears it, and the hourly sweep
+  re-applies any profile still marked after 10 minutes.
+- **Every reader leaves "not for me" out:** the matches feed, `/api/me/matches`
+  (`ListByCandidate`), the paid ATS report's matched jobs, the free
+  shortlist (a rejected listing takes no slot and is not counted as locked,
+  so the next match moves up and the empty state says "empty" when nothing
+  else is left), both digests and every alert.
+- **Fail behaviour, one rule:** when the vote lookup fails, nothing is sent
+  now (fail closed). A rejected listing reaching the seeker breaks a promise
+  they can see; a held-back notification loses nothing for good — a queued
+  alert is retried with backoff, an immediate one is covered by the digest,
+  a digest run is retried next fire, and fan-out reads the vote before it
+  claims the first-match promise (only for a candidate who would get an
+  alert at all). A first-match alert dropped because every listing in it
+  was rejected gives the promise back. Other reasons change no
   preference (no reliable direction for level/field; pay data is sparse;
   already-applied means the match was right).
 
@@ -167,7 +201,7 @@ that got a vote), `not_for_me_rate` and `not_for_me_by_reason`.
 next to the 41 CVs:
 
 ```
-curl -H "X-Admin-Token: $ADMIN_SHARED_SECRET" \
+curl -H "X-Admin-Token: $ADMIN_SHARED_SECRET" -H "X-Export-Salt: $SALT" \
   "$MATCHING/_admin/matches/feedback/export?days=180" > ~/.cache/stawi-eval/feedback-cases.jsonl
 make eval-matching EVAL_AI_BASE_URL=... EVAL_FEEDBACK_CASES=~/.cache/stawi-eval/feedback-cases.jsonl
 ```
@@ -178,14 +212,19 @@ languages; scrubbed of emails, phone numbers and "at <employer>"), listing
 ids and labels (`relevant` for good and for "already applied",
 `not_relevant` otherwise). No name, contact, CV text or free-text reason
 leaves the database; `case_id` is an HMAC of the candidate id under a random
-salt (pass `&salt=…` to keep ids stable between exports). Keep the file out
-of the repository. See `tests/eval/matching/README.md`.
+salt (send the same `X-Export-Salt` header to keep ids stable between
+exports; a `salt` query parameter is refused so it never lands in access
+logs). A case is written only when at least 5 exported seekers share its
+occupation and home country (k-anonymity, `matching.MinGroupSize`); the
+`X-Export-Suppressed` header counts the rest. Keep the file out of the
+repository. See `tests/eval/matching/README.md`.
 
 **Supply gaps.** Seekers with an empty or thin shortlist, grouped by
-occupation and country, worst first (no seeker named):
+occupation and country, worst first (no seeker named; groups under 5
+seekers are never shown and `min_seekers` cannot go below 5):
 
 ```
-curl -H "X-Admin-Token: $ADMIN_SHARED_SECRET" "$MATCHING/_admin/matches/supply-gaps?thin=3&min_seekers=2"
+curl -H "X-Admin-Token: $ADMIN_SHARED_SECRET" "$MATCHING/_admin/matches/supply-gaps?thin=3&min_seekers=5"
 ```
 
 Sourcing reads it to decide which boards to add next.
