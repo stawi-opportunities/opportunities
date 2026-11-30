@@ -614,6 +614,9 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, runErr)
 			return
 		}
+		if res.MatchesWritten > 0 {
+			d.settleFirstMatch(ctx, matchKey)
+		}
 		written, above := res.MatchesWritten, res.ScoredAboveMin
 		if !paid {
 			// The free tier never learns how many matches lie beyond it.

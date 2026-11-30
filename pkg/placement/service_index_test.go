@@ -142,3 +142,51 @@ func TestRebuild_EmbedsTheSeekerMatchQuery(t *testing.T) {
 		})
 	}
 }
+
+// An unchanged persona reuses its stored vector only when that vector is in
+// the current format: an older one is re-embedded, so it is never written
+// back labelled current.
+func TestRebuild_ReusesOnlyACurrentFormatVector(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		version  int
+		reembeds bool
+	}{
+		{"current vector is reused", matching.CandidateEmbedVersion, false},
+		{"E5-era vector is re-embedded", 0, true},
+		{"older version is re-embedded", matching.CandidateEmbedVersion - 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			emb := &recordingEmbedder{}
+			idx := &fakeIndex{}
+			svc := &Service{Store: &memStore{}, Embedder: emb, Index: idx}
+			if _, err := svc.Rebuild(context.Background(), rebuildInput()); err != nil {
+				t.Fatal(err)
+			}
+			stored := idx.upserts[0]
+			stored.Embedding = []float32{0, 1}
+			stored.EmbeddingVersion = tc.version
+			idx.existing, idx.upserts, emb.texts = &stored, nil, nil
+
+			if _, err := svc.Rebuild(context.Background(), rebuildInput()); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(emb.texts) == 1; got != tc.reembeds {
+				t.Fatalf("re-embedded=%v, want %v", got, tc.reembeds)
+			}
+			if len(idx.upserts) != 1 {
+				t.Fatalf("upserts = %d, want 1", len(idx.upserts))
+			}
+			up := idx.upserts[0]
+			if up.EmbeddingVersion != matching.CandidateEmbedVersion {
+				t.Fatalf("version = %d", up.EmbeddingVersion)
+			}
+			if !tc.reembeds && (len(up.Embedding) != 2 || up.Embedding[1] != 1) {
+				t.Fatalf("reused vector = %v, want the stored one", up.Embedding)
+			}
+			if tc.reembeds && up.Embedding[0] != 1 {
+				t.Fatalf("vector = %v, want the fresh embedding", up.Embedding)
+			}
+		})
+	}
+}

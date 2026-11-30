@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/pitabwire/util"
 
@@ -422,13 +423,56 @@ const oneProfileID = `SELECT id FROM candidate_profiles WHERE ` + domain.Candida
 // seen the empty state is owed one: rows default to not owed, so existing
 // candidates (and new ones whose shortlist was never empty) get no one-off
 // first-match email. Idempotent: an existing promise keeps its timestamp.
-func MarkFirstMatchOwed(ctx context.Context, db *sql.DB, key string) error {
+// quiet is the alert delay of the candidate's tier: while a first-match
+// alert claimed within it is still on its way (a free-tier alert waits that
+// long, and its match may not show yet), no new promise is made.
+func MarkFirstMatchOwed(ctx context.Context, db *sql.DB, key string, quiet time.Duration) error {
 	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_owed_at = now()
-		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NULL`, key)
+		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NULL
+		  AND (first_match_alerted_at IS NULL OR first_match_alerted_at <= now() - make_interval(secs => $2))`,
+		key, quiet.Seconds())
 	if err != nil {
 		return fmt.Errorf("first match owed %s: %w", key, err)
 	}
 	return nil
+}
+
+// FirstMatchEmailPending reports whether the empty state can tell the
+// candidate an email is coming: a first-match promise is outstanding, or a
+// first-match alert claimed within quiet is still on its way, and they
+// accept email (digests not off, email channel on).
+func FirstMatchEmailPending(ctx context.Context, db *sql.DB, key string, quiet time.Duration) (bool, error) {
+	var pending bool
+	err := db.QueryRowContext(ctx, `SELECT (first_match_owed_at IS NOT NULL
+			OR first_match_alerted_at > now() - make_interval(secs => $2))
+		AND COALESCE(email_digest, 'weekly') <> 'off' AND COALESCE(comm_email, true)
+		FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, key, quiet.Seconds()).Scan(&pending)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("first match pending %s: %w", key, err)
+	}
+	return pending, nil
+}
+
+// Shortlister reads a candidate's shortlist (*matching.Store).
+type Shortlister interface {
+	FreeShortlist(ctx context.Context, candidateID string, visible, lockedPreview int, minScore float64) (matching.FreeShortlist, error)
+}
+
+// SettleFirstMatchPromise drops an outstanding first-match promise once the
+// candidate's shortlist (at floor) has a match: a refresh, a widening or a
+// digest run that found one kept the promise another way.
+func SettleFirstMatchPromise(ctx context.Context, db *sql.DB, sl Shortlister, key string, floor float64) error {
+	got, err := sl.FreeShortlist(ctx, key, 1, 0, floor)
+	if err != nil {
+		return fmt.Errorf("first match settle %s: %w", key, err)
+	}
+	if len(got.Rows) == 0 {
+		return nil
+	}
+	return ClearFirstMatchOwed(ctx, db, key)
 }
 
 // FirstMatchAlertOwed reports whether the candidate was promised a
@@ -451,7 +495,13 @@ func FirstMatchAlertOwed(ctx context.Context, db *sql.DB, key string) (bool, err
 // ClaimFirstMatchAlert takes the candidate's first-match promise right
 // before the send: it clears the owed marker and stamps
 // first_match_alerted_at. False when nothing is owed, or a concurrent
-// fan-out claimed it first, so the email goes out once.
+// fan-out claimed it first. The claim is one conditional UPDATE (row lock +
+// re-check of first_match_owed_at under READ COMMITTED), so of any number of
+// concurrent claimers exactly one sees RowsAffected == 1: the email is sent
+// at most once per promise. A send that fails is restored
+// (RestoreFirstMatchAlert) and may be retried by the next match; a process
+// that dies between the claim and the send loses that one email (at most
+// once, never twice).
 func ClaimFirstMatchAlert(ctx context.Context, db *sql.DB, key string) (bool, error) {
 	res, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_owed_at = NULL, first_match_alerted_at = now()
 		WHERE id = (`+oneProfileID+`) AND first_match_owed_at IS NOT NULL`, key)

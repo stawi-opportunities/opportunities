@@ -156,6 +156,31 @@ func (e *EmptyStateCache) drop(ctx context.Context, key string) {
 	}
 }
 
+// emptyStateAfterFirstRead, when set (tests only), runs between the
+// handler's first shortlist read and the first-match mark: the window a
+// concurrent fan-out can write the first match in.
+var emptyStateAfterFirstRead func(ctx context.Context, matchKey string)
+
+// alertQuiet is how long a claimed first-match alert may still be on its
+// way: the free tier's alert delay, none for paid.
+func (d *Deps) alertQuiet(paid bool) time.Duration {
+	if paid {
+		return 0
+	}
+	return time.Duration(d.FreeTier.Lim().AlertDelayHours) * time.Hour
+}
+
+// settleFirstMatch drops the first-match promise once the shortlist has a
+// match (after a refresh or widening that may have written one).
+func (d *Deps) settleFirstMatch(ctx context.Context, matchKey string) {
+	if d.DB == nil || d.Matches == nil {
+		return
+	}
+	if err := candidatestore.SettleFirstMatchPromise(ctx, d.DB, d.Matches, matchKey, d.shortlistFloor()); err != nil {
+		util.Log(ctx).WithError(err).Warn("matches: could not settle the first-match promise")
+	}
+}
+
 // EmptyStateHandler serves GET /me/matches/empty-state.
 func EmptyStateHandler(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -179,6 +204,9 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 			_ = json.NewEncoder(w).Encode(emptyStateResp{Suggestions: []matching.Widening{}})
 		}
 		found, err := hasMatch()
+		if emptyStateAfterFirstRead != nil {
+			emptyStateAfterFirstRead(ctx, ms.matchKey)
+		}
 		if err != nil {
 			ProblemFromError(w, err)
 			return
@@ -189,7 +217,8 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 		}
 		// The shortlist is empty: we owe them an email for their first
 		// match. Only seekers who see this promise are owed one.
-		if err := candidatestore.MarkFirstMatchOwed(ctx, d.DB, ms.matchKey); err != nil {
+		quiet := d.alertQuiet(ms.paid)
+		if err := candidatestore.MarkFirstMatchOwed(ctx, d.DB, ms.matchKey, quiet); err != nil {
 			ProblemFromError(w, err)
 			return
 		}
@@ -211,7 +240,7 @@ func EmptyStateHandler(d *Deps) http.HandlerFunc {
 		}
 		resp := emptyStateResp{Empty: true, Suggestions: []matching.Widening{}}
 		{
-			email, err := candidatestore.FirstMatchAlertOwed(ctx, d.DB, ms.matchKey)
+			email, err := candidatestore.FirstMatchEmailPending(ctx, d.DB, ms.matchKey, quiet)
 			if err != nil {
 				ProblemFromError(w, err)
 				return
@@ -303,6 +332,9 @@ func WidenHandler(d *Deps) http.HandlerFunc {
 			Reranker: d.Reranker, Weights: d.Weights, Titles: d.Titles,
 		}})
 		rematched := err == nil
+		if rematched {
+			d.settleFirstMatch(ctx, ms.matchKey)
+		}
 		if err != nil {
 			// The preference is saved; the next refresh or fan-out uses it.
 			util.Log(ctx).WithError(err).WithField("kind", offer.Kind).

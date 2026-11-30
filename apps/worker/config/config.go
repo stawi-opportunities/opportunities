@@ -21,8 +21,11 @@ type Config struct {
 	PostgresPollInterval time.Duration `env:"POSTGRES_POLL_INTERVAL" envDefault:"1s"`
 	// Listing re-embed loop: rebuilds vectors older than the current
 	// document format, REEMBED_BATCH listings (one embedding request, at most
-	// 128) every REEMBED_INTERVAL. Idle once nothing is stale.
-	ReembedEnabled      bool          `env:"REEMBED_ENABLED" envDefault:"true"`
+	// 128) every REEMBED_INTERVAL. Idle once nothing is stale. Off by default:
+	// enable only once every worker and matching pod runs this release, so
+	// no older pod writes the old format over a rebuilt vector
+	// (docs/ops/matching-pipeline.md).
+	ReembedEnabled      bool          `env:"REEMBED_ENABLED" envDefault:"false"`
 	ReembedBatch        int           `env:"REEMBED_BATCH" envDefault:"64"`
 	ReembedInterval     time.Duration `env:"REEMBED_INTERVAL" envDefault:"15s"`
 	PostgresLease       time.Duration `env:"POSTGRES_LEASE" envDefault:"2m"`

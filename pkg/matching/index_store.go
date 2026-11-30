@@ -216,7 +216,7 @@ func (s *IndexStore) MarkCandidateVectorUnbuildable(ctx context.Context, candida
 const getIndexSQL = `
 SELECT candidate_id, embedding::text, min_score, daily_cap, weekly_cap,
        kinds, countries, salary_floor_usd, remote_only,
-       COALESCE(rerank_text, ''), enabled, updated_at
+       COALESCE(rerank_text, ''), enabled, updated_at, embedding_version
 FROM candidate_match_indexes
 WHERE candidate_id = $1
 `
@@ -278,7 +278,7 @@ func (s *IndexStore) Get(ctx context.Context, candidateID string) (*CandidateInd
 	)
 	err := row.Scan(
 		&ci.CandidateID, &embText, &ci.MinScore, &ci.DailyCap, &ci.WeeklyCap,
-		&kinds, &countries, &floor, &ci.RemoteOnly, &ci.RerankText, &ci.Enabled, &ci.UpdatedAt,
+		&kinds, &countries, &floor, &ci.RemoteOnly, &ci.RerankText, &ci.Enabled, &ci.UpdatedAt, &ci.EmbeddingVersion,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

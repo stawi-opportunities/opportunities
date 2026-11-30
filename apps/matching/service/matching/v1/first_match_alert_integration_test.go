@@ -131,7 +131,7 @@ func (e *firstMatchEnv) queued(t *testing.T) map[string]string {
 // owe marks the candidate as having seen the empty shortlist's promise.
 func (e *firstMatchEnv) owe(t *testing.T, cand string) {
 	t.Helper()
-	require.NoError(t, candidatestore.MarkFirstMatchOwed(e.ctx, e.db, cand))
+	require.NoError(t, candidatestore.MarkFirstMatchOwed(e.ctx, e.db, cand, 0))
 }
 
 // owed reports whether the first-match promise is still outstanding.

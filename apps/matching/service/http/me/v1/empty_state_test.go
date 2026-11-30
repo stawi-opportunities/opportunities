@@ -104,12 +104,13 @@ func TestEmptyState_SuggestsWideningsThatAddMatchesAndAppliesThem(t *testing.T) 
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT preferred_countries FROM candidate_profiles WHERE id=$1`, cand).Scan(&countries))
 	require.Equal(t, "UG, TZ, RW", countries, "the choice is saved in the preferences")
 
+	require.False(t, owed(), "the widening's re-match put a match on the shortlist: the promise is settled")
+
 	w = doMe(t, mux, "GET", "/api/me/matches", nil, cand, "")
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Contains(t, w.Body.String(), "opp_kampala")
 	require.NotContains(t, w.Body.String(), "opp_london")
 	require.False(t, get().Empty)
-	require.False(t, owed(), "a shortlist with a match makes the promise moot")
 }
 
 // A seeker who turned email off is told no email is coming, and the
@@ -199,4 +200,102 @@ func TestEmptyState_FreeTierCountsAreCapped(t *testing.T) {
 	require.Equal(t, matching.WidenNearby, s.Suggestions[0].Kind)
 	require.Equal(t, limits.VisibleMatches, s.Suggestions[0].Count)
 	require.True(t, s.Suggestions[0].CountCapped)
+}
+
+func emptyStateMux(t *testing.T, db *sql.DB, tier *freetier.Gate) *http.ServeMux {
+	t.Helper()
+	mux := http.NewServeMux()
+	v1.Mount(mux, &v1.Deps{
+		DB: db, Matches: matching.NewStore(db), MatchEvents: matching.NewEventLog(db), Rules: matching.NewRulesStore(db),
+		IndexStore: matching.NewIndexStore(db), KNN: matching.NewKNN(db), Reranker: matching.NoopReranker{},
+		Weights: matching.DefaultWeights(), Debouncer: matching.NewMemoryDebouncer(),
+		IdempotencyStore: applications.NewIdempotencyStore(db, time.Hour),
+		FreeTier:         tier, Titles: nurseTitleSim{}, DefaultMinScore: 0.70,
+		EmptyStates: v1.NewEmptyStateCache(emptyStateCaches(), v1.EmptyStateCacheName),
+	}, httpmw.NewCandidateAuth(nil))
+	return mux
+}
+
+func firstMatchCols(t *testing.T, ctx context.Context, db *sql.DB, cand string) (owed, alerted bool) {
+	t.Helper()
+	var o, a sql.NullTime
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT first_match_owed_at, first_match_alerted_at FROM candidate_profiles WHERE id=$1`, cand).Scan(&o, &a))
+	return o.Valid, a.Valid
+}
+
+// A fan-out that writes the first match between the empty state's shortlist
+// read and its mark saw nothing owed and sent no email: the handler reads
+// again, answers with the match and makes no promise.
+func TestEmptyState_FirstMatchWrittenDuringTheReadIsNotPromised(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainerNoMigrate(t, ctx)
+	testhelpers.ApplyGreenfieldSchema(t, ctx, db)
+	mux := emptyStateMux(t, db, freetier.AllPaid())
+	const cand = "u_race"
+	seedProfile(t, db, ctx, cand, "paid", "starter")
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET current_title='Registered Nurse' WHERE id=$1`, cand)
+	require.NoError(t, err)
+	seedIndex(t, db, ctx, cand, unitVec1024(0), []string{"job"}, nil, 0.45)
+	seedOpp(t, db, ctx, "opp_race", unitVec1024(0), "job", "KE")
+
+	restore := v1.SetEmptyStateAfterFirstRead(func(ctx context.Context, key string) {
+		_, err := db.ExecContext(ctx, `INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score)
+			VALUES ('m-race', $1, 'opp_race', 'new', 0.95)`, key)
+		require.NoError(t, err)
+	})
+	defer restore()
+
+	w := doMe(t, mux, "GET", "/api/me/matches/empty-state", nil, cand, "")
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+	var s struct {
+		Empty bool `json:"empty"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &s))
+	require.False(t, s.Empty, "the match written in the window is shown")
+	owed, _ := firstMatchCols(t, ctx, db, cand)
+	require.False(t, owed, "no promise for a seeker who already has a match")
+}
+
+// A free seeker whose first-match alert was just queued (it waits the
+// free-tier delay, and its match may not show yet) is told an email is
+// coming, and is not promised a second one.
+func TestEmptyState_QueuedFirstMatchAlertIsNotPromisedAgain(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainerNoMigrate(t, ctx)
+	testhelpers.ApplyGreenfieldSchema(t, ctx, db)
+	store := matching.NewStore(db)
+	limits := freetier.Default()
+	require.Positive(t, limits.AlertDelayHours)
+	mux := emptyStateMux(t, db, &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: store, MinScore: 0.70})
+	const cand = "u_queued"
+	seedProfile(t, db, ctx, cand, "free", "")
+	_, err := db.ExecContext(ctx, `UPDATE candidate_profiles SET current_title='Registered Nurse',
+		first_match_alerted_at = now() - interval '1 minute' WHERE id=$1`, cand)
+	require.NoError(t, err)
+	seedIndex(t, db, ctx, cand, unitVec1024(0), []string{"job"}, nil, 0.45)
+
+	get := func() bool {
+		w := doMe(t, mux, "GET", "/api/me/matches/empty-state", nil, cand, "")
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		var s struct {
+			Empty  bool `json:"empty"`
+			Alerts struct {
+				Email bool `json:"email"`
+			} `json:"alerts"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &s))
+		require.True(t, s.Empty)
+		return s.Alerts.Email
+	}
+	require.True(t, get(), "the queued alert is still coming")
+	owed, _ := firstMatchCols(t, ctx, db, cand)
+	require.False(t, owed, "no second promise while the first alert is on its way")
+
+	// Once the delay has passed, an empty shortlist is a new promise.
+	_, err = db.ExecContext(ctx, `UPDATE candidate_profiles SET first_match_alerted_at = now() - make_interval(hours => $2) - interval '1 minute' WHERE id=$1`,
+		cand, limits.AlertDelayHours)
+	require.NoError(t, err)
+	require.True(t, get())
+	owed, _ = firstMatchCols(t, ctx, db, cand)
+	require.True(t, owed)
 }
