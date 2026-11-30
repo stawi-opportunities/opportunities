@@ -8,11 +8,14 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -138,6 +141,16 @@ type cursor struct {
 	LeafURL string `json:"leaf_url,omitempty"`
 	Pos     int    `json:"pos"`
 	Last    string `json:"last,omitempty"`
+	// Prefix fingerprints, level by level along Parents, the entries
+	// listed before LeafURL; Ahead holds a short hash of each of them
+	// (AheadN entries, omitted above maxAhead). A resumed slice checks the
+	// entries now listed ahead of LeafURL against them: one it has not
+	// seen there was inserted or moved ahead of the cursor and would be
+	// skipped silently, so it truncates the pass. An entry that left the
+	// prefix was read already and changes nothing.
+	Prefix string   `json:"prefix,omitempty"`
+	Ahead  []string `json:"ahead,omitempty"`
+	AheadN int      `json:"ahead_n,omitempty"`
 	// Since is the lastmod cutoff the run started with: every slice of the
 	// run filters the sitemap the same way.
 	Since *time.Time `json:"since,omitempty"`
@@ -198,8 +211,12 @@ type iterator struct {
 	urls   []string // job URLs of the current leaf (nil: not read yet)
 	pos    int      // position in urls
 	last   string   // last URL finished
-	// parentOf maps a leaf expanded from a nested index to that index.
+	// parentOf maps a leaf expanded from a nested index to that index;
+	// kidsOf the reverse, in index order. top is the leaf list as the
+	// roots gave it, before any nested index was expanded.
 	parentOf map[string]string
+	kidsOf   map[string][]string
+	top      []string
 	// leafCache holds a root urlset already fetched while listing.
 	leafCache map[string][]byte
 
@@ -244,6 +261,7 @@ func (it *iterator) Next(ctx context.Context) bool {
 			return false
 		}
 		it.listed = true
+		it.top = slices.Clone(it.leaves)
 		it.relocate(ctx)
 	}
 	for it.urls == nil || it.pos >= len(it.urls) {
@@ -294,6 +312,11 @@ func (it *iterator) Next(ctx context.Context) bool {
 			it.detailDisallowed++
 			it.markTruncated(TruncatedDetailFetch)
 		case ferr != nil:
+			it.markTruncated(TruncatedDetailFetch)
+		case !ok && !detailGone(status):
+			// A 401/403/429/5xx, or a 200 without a usable JobPosting,
+			// says nothing about whether the posting is still live: the
+			// pass cannot claim it saw the full board.
 			it.markTruncated(TruncatedDetailFetch)
 		}
 		if ok && opp != nil {
@@ -359,6 +382,12 @@ func (it *iterator) relocate(ctx context.Context) {
 	}
 	if i := slices.Index(it.leaves, r.LeafURL); i >= 0 {
 		it.leaf, r.Leaf = i, i
+		// A leaf inserted or moved ahead of the cursor is never read by
+		// this pass. A cursor saved before prefixes existed cannot rule
+		// that out either.
+		if !it.prefixUnchanged(r) {
+			it.markTruncated(TruncatedSitemapChanged)
+		}
 		return
 	}
 	it.markTruncated(TruncatedSitemapChanged)
@@ -530,8 +559,9 @@ func (it *iterator) expand(idx sitemapIndex) {
 		it.markTruncated(TruncatedSitemapCap)
 	}
 	if it.parentOf == nil {
-		it.parentOf = map[string]string{}
+		it.parentOf, it.kidsOf = map[string]string{}, map[string][]string{}
 	}
+	it.kidsOf[it.leaves[it.leaf]] = slices.Clone(kids)
 	for _, k := range kids {
 		it.parentOf[k] = it.leaves[it.leaf]
 	}
@@ -549,6 +579,66 @@ func (it *iterator) parentChain(leaf string) []string {
 	return chain
 }
 
+// maxAhead caps the per-entry hashes a cursor carries; a longer prefix is
+// checked by its fingerprint alone.
+const maxAhead = 512
+
+// prefix lists what was listed ahead of leaf: at each level of its parent
+// chain (the roots' list, then each nested index's children), the entries
+// before the next link, and fingerprints them. Expanding an earlier
+// sibling index changes neither, so a resumed slice that re-expands only
+// the chain computes the same values when the index is unchanged. ok is
+// false when leaf cannot be traced to the roots' list.
+func (it *iterator) prefix(leaf string) (ahead []string, sum string, ok bool) {
+	h := sha256.New()
+	list := it.top
+	for _, node := range append(it.parentChain(leaf), leaf) {
+		i := slices.Index(list, node)
+		if i < 0 {
+			return nil, "", false
+		}
+		for _, u := range list[:i] {
+			ahead = append(ahead, u)
+			_, _ = io.WriteString(h, u)
+			_, _ = h.Write([]byte{'\n'})
+		}
+		_, _ = h.Write([]byte{0})
+		list = it.kidsOf[node]
+	}
+	return ahead, hex.EncodeToString(h.Sum(nil)[:16]), true
+}
+
+// shortHash is the per-entry hash a cursor keeps for the prefix check.
+func shortHash(u string) string {
+	sum := sha256.Sum256([]byte(u))
+	return hex.EncodeToString(sum[:6])
+}
+
+// prefixUnchanged reports whether nothing new is listed ahead of the
+// resumed leaf: every entry ahead of it now was ahead of it when the
+// cursor was saved, so this pass read it already.
+func (it *iterator) prefixUnchanged(r *cursor) bool {
+	ahead, sum, ok := it.prefix(r.LeafURL)
+	switch {
+	case !ok || r.Prefix == "":
+		return false // untraceable, or a cursor saved without a prefix
+	case sum == r.Prefix:
+		return true
+	case r.AheadN > maxAhead || len(r.Ahead) != r.AheadN:
+		return false // too long to check entry by entry
+	}
+	read := make(map[string]bool, len(r.Ahead))
+	for _, h := range r.Ahead {
+		read[h] = true
+	}
+	for _, u := range ahead {
+		if !read[shortHash(u)] {
+			return false
+		}
+	}
+	return true
+}
+
 // unchanged reports whether a lastmod is before the run's cutoff. A
 // date-only lastmod (2026-04-16) means "some time that day": it compares
 // with the start of the cutoff's day.
@@ -563,6 +653,13 @@ func (it *iterator) unchanged(lastMod string) bool {
 		return t.Before(startOfDay(*it.lastSeenAt))
 	}
 	return false
+}
+
+// detailGone reports whether a detail status proves the posting was taken
+// down (404/410). Every other unproductive outcome leaves the pass
+// truncated so reconcile never closes listings on a partial view.
+func detailGone(status int) bool {
+	return status == http.StatusNotFound || status == http.StatusGone
 }
 
 // fetchStructuredJob GETs a detail URL and maps the first schema.org
@@ -627,10 +724,21 @@ func (it *iterator) Cursor() json.RawMessage {
 	if it.leaf < len(it.leaves) {
 		leafURL = it.leaves[it.leaf]
 	}
-	b, err := json.Marshal(cursor{
-		Leaf: it.leaf, LeafURL: leafURL, Parents: it.parentChain(leafURL), Pos: it.pos, Last: it.last, Since: it.lastSeenAt,
+	cur := cursor{
+		Leaf: it.leaf, LeafURL: leafURL, Parents: it.parentChain(leafURL),
+		Pos: it.pos, Last: it.last, Since: it.lastSeenAt,
 		Trunc: it.trunc, Filtered: it.filtered, Seen: it.seen, Failed: it.leafFailed,
-	})
+	}
+	if ahead, sum, ok := it.prefix(leafURL); ok {
+		cur.Prefix, cur.AheadN = sum, len(ahead)
+		if len(ahead) <= maxAhead {
+			cur.Ahead = make([]string, len(ahead))
+			for i, u := range ahead {
+				cur.Ahead[i] = shortHash(u)
+			}
+		}
+	}
+	b, err := json.Marshal(cur)
 	if err != nil {
 		return nil
 	}

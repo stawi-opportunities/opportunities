@@ -99,3 +99,29 @@ func TestStatusTransitionsClearTheWait(t *testing.T) {
 		require.False(t, waiting(), "%s must clear the wait", name)
 	}
 }
+
+// BumpUnproductive counts each crawl.page.completed event once: a
+// redelivery of the same event changes nothing.
+func TestBumpUnproductiveIsIdempotentPerEvent(t *testing.T) {
+	g, _, ctx := setupCandidateDB(t)
+	repo := repository.NewSourceRepository(func(context.Context, bool) *gorm.DB { return g })
+	inserted, err := repo.InsertIfAbsent(ctx, &domain.Source{Type: domain.SourceGenericHTML,
+		BaseURL: "https://bump.example.com", Status: domain.SourceActive, Kinds: pq.StringArray{"job"}})
+	require.NoError(t, err)
+	require.True(t, inserted)
+	row, err := repo.GetByTypeAndURL(ctx, domain.SourceGenericHTML, "https://bump.example.com")
+	require.NoError(t, err)
+
+	for _, step := range []struct {
+		event  string
+		bumped bool
+		runs   int
+	}{{"ev-1", true, 1}, {"ev-1", false, 1}, {"ev-2", true, 2}, {"ev-2", false, 2}} {
+		bumped, err := repo.BumpUnproductive(ctx, row.ID, step.event)
+		require.NoError(t, err)
+		require.Equal(t, step.bumped, bumped, step.event)
+		got, err := repo.GetByID(ctx, row.ID)
+		require.NoError(t, err)
+		require.Equal(t, step.runs, got.UnproductiveRuns, step.event)
+	}
+}

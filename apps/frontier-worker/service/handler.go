@@ -181,7 +181,7 @@ func (h *Handler) drain(ctx context.Context) error {
 // deferURL defers u; a URL deferred too often is dropped (counted as a
 // silent loss so it shows on the crawl dashboards).
 func (h *Handler) deferURL(ctx context.Context, u frontier.URL, after time.Duration, reason string) {
-	dropped, err := h.deps.Frontier.Defer(ctx, u.URLID, h.workerID, time.Now().Add(after), reason)
+	dropped, err := h.deps.Frontier.Defer(ctx, u.ClaimBy(h.workerID), time.Now().Add(after), reason)
 	switch {
 	case err != nil:
 		util.Log(ctx).WithError(err).WithField("url_id", u.URLID).Warn("frontier-worker: defer failed")
@@ -221,7 +221,7 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	src, err := h.deps.Sources.GetByID(ctx, u.SourceID)
 	if err != nil {
 		log.WithError(err).Warn("frontier-worker: source lookup failed")
-		_ = h.deps.Frontier.Fail(ctx, u.URLID, h.workerID, err, h.deps.MaxAttempts)
+		_ = h.deps.Frontier.Fail(ctx, u.ClaimBy(h.workerID), err, h.deps.MaxAttempts)
 		return
 	}
 	if src == nil {
@@ -232,7 +232,7 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 		// to catch up before the row lands in 'failed'.
 		notFoundErr := fmt.Errorf("source %s not found (possible replica lag)", u.SourceID)
 		log.Warn("frontier-worker: source not found; retrying")
-		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, h.workerID, notFoundErr, h.deps.MaxAttempts); failErr != nil {
+		if failErr := h.deps.Frontier.Fail(ctx, u.ClaimBy(h.workerID), notFoundErr, h.deps.MaxAttempts); failErr != nil {
 			log.WithError(failErr).Warn("frontier-worker: Fail failed")
 		}
 		return
@@ -258,7 +258,7 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	}
 	if err != nil {
 		log.WithError(err).Warn("frontier-worker: fetch failed")
-		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, h.workerID, err, h.deps.MaxAttempts); failErr != nil {
+		if failErr := h.deps.Frontier.Fail(ctx, u.ClaimBy(h.workerID), err, h.deps.MaxAttempts); failErr != nil {
 			log.WithError(failErr).Warn("frontier-worker: Fail failed")
 		}
 		return
@@ -266,7 +266,7 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	if status < 200 || status >= 300 {
 		statusErr := fmt.Errorf("HTTP %d", status)
 		log.WithField("status", status).Warn("frontier-worker: non-2xx")
-		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, h.workerID, statusErr, h.deps.MaxAttempts); failErr != nil {
+		if failErr := h.deps.Frontier.Fail(ctx, u.ClaimBy(h.workerID), statusErr, h.deps.MaxAttempts); failErr != nil {
 			log.WithError(failErr).Warn("frontier-worker: Fail failed")
 		}
 		return
@@ -293,7 +293,7 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	if len(items) == 0 {
 		// No structured job data — complete URL without inventing a stub.
 		log.Debug("frontier-worker: no structured JobPosting; completing without emit")
-		if err := h.deps.Frontier.Complete(ctx, u.URLID, h.workerID); err != nil {
+		if err := h.deps.Frontier.Complete(ctx, u.ClaimBy(h.workerID)); err != nil {
 			log.WithError(err).Warn("frontier-worker: complete failed")
 		}
 		return
@@ -366,13 +366,13 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	// pipeline. Fail (retryable) instead of Complete so we don't
 	// silently lose the URL — only Complete when every emit succeeded.
 	if emitErr != nil {
-		if failErr := h.deps.Frontier.Fail(ctx, u.URLID, h.workerID, emitErr, h.deps.MaxAttempts); failErr != nil {
+		if failErr := h.deps.Frontier.Fail(ctx, u.ClaimBy(h.workerID), emitErr, h.deps.MaxAttempts); failErr != nil {
 			log.WithError(failErr).Warn("frontier-worker: Fail failed")
 		}
 		return
 	}
 
-	if err := h.deps.Frontier.Complete(ctx, u.URLID, h.workerID); err != nil {
+	if err := h.deps.Frontier.Complete(ctx, u.ClaimBy(h.workerID)); err != nil {
 		log.WithError(err).Warn("frontier-worker: complete failed")
 	}
 }

@@ -249,6 +249,9 @@ type Source struct {
 	// (waiting or failed); a success resets it. A waiting source is demoted
 	// to degraded after about a week of them.
 	UnproductiveRuns int `gorm:"column:unproductive_runs;not null;default:0" json:"unproductive_runs"`
+	// UnproductiveEvent is the crawl.page.completed event last counted in
+	// UnproductiveRuns, so a redelivered event is not counted twice.
+	UnproductiveEvent string `gorm:"column:unproductive_event;type:varchar(40);not null;default:''" json:"-"`
 }
 
 func (Source) TableName() string { return "sources" }

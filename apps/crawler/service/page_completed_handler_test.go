@@ -24,6 +24,7 @@ type fakeSourceHealthRepo struct {
 	waiting      map[string]*time.Time
 	waitState    map[string]string
 	unproductive map[string]int
+	counted      map[string]string // source -> last counted event
 
 	// src, when set, is returned by GetByID (with the requested ID
 	// stamped) so tests can shape status / failure counters.
@@ -39,6 +40,7 @@ func newFakeHealthRepo() *fakeSourceHealthRepo {
 		waiting:      map[string]*time.Time{},
 		waitState:    map[string]string{},
 		unproductive: map[string]int{},
+		counted:      map[string]string{},
 	}
 }
 
@@ -95,9 +97,13 @@ func (r *fakeSourceHealthRepo) SetWaiting(_ context.Context, id string, at *time
 	r.waitState[id] = state
 	return nil
 }
-func (r *fakeSourceHealthRepo) BumpUnproductive(_ context.Context, id string) error {
+func (r *fakeSourceHealthRepo) BumpUnproductive(_ context.Context, id, eventID string) (bool, error) {
+	if r.counted[id] == eventID {
+		return false, nil
+	}
+	r.counted[id] = eventID
 	r.unproductive[id]++
-	return nil
+	return true, nil
 }
 
 func TestPageCompletedSuccessRecordsSuccess(t *testing.T) {

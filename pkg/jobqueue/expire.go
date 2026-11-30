@@ -256,7 +256,11 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 	// window skipped entries by sitemap lastmod, crawl_runs.filtered): its
 	// passes re-read only changed entries, so a live, unchanged listing is
 	// not re-observed and would age out although it is still listed.
-	if p.MaxAge > 0 && len(src) == 1 && sourceHealthy(src[0].Status, src[0].NeedsTuning, src[0].ConsecutiveFailures) {
+	// Nor does a source the crawler is waiting on (any waiting_state: a
+	// closed source still in its grace period, or authorization_pending):
+	// its crawls observe nothing, so every listing would age out.
+	if p.MaxAge > 0 && len(src) == 1 && src[0].WaitingState == "" &&
+		sourceHealthy(src[0].Status, src[0].NeedsTuning, src[0].ConsecutiveFailures) {
 		incremental, err := s.recentRunFiltered(ctx, sourceID, now.Add(-p.MaxAge))
 		if err != nil {
 			return time.Time{}, false, err
@@ -346,8 +350,8 @@ func (s *Store) parkClosedSource(ctx context.Context, sourceID string, waitingSi
 		return res, fmt.Errorf("read waiting state of source %s: %v", sourceID, err)
 	}
 	if err := s.db(ctx, false).WithContext(ctx).Exec(`INSERT INTO closed_source_parks
-		(source_id, waiting_state, waiting_since, active, would_hide, parked_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		(id, source_id, waiting_state, waiting_since, active, would_hide, parked_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (source_id) DO UPDATE SET waiting_state = EXCLUDED.waiting_state,
 			waiting_since = EXCLUDED.waiting_since, active = EXCLUDED.active, would_hide = EXCLUDED.would_hide,
 			updated_at = EXCLUDED.updated_at,
@@ -356,7 +360,7 @@ func (s *Store) parkClosedSource(ctx context.Context, sourceID string, waitingSi
 				THEN EXCLUDED.parked_at ELSE closed_source_parks.parked_at END,
 			released_at = CASE WHEN closed_source_parks.waiting_since <> EXCLUDED.waiting_since
 				THEN NULL ELSE closed_source_parks.released_at END`,
-		sourceID, state[0], waitingSince, active, wouldHide, now, now).Error; err != nil {
+		util.IDString(), sourceID, state[0], waitingSince, active, wouldHide, now, now, now).Error; err != nil {
 		return res, fmt.Errorf("park closed source %s: %w", sourceID, err)
 	}
 	if wouldHide > 0 {
@@ -415,10 +419,24 @@ func (s *Store) ReleaseClosedSource(ctx context.Context, sourceID, operator stri
 	if err != nil {
 		return res, err
 	}
-	if err := s.db(ctx, false).WithContext(ctx).Exec(`UPDATE closed_source_parks
-		SET released_at = ?, released_by = ?, released = ?, updated_at = ? WHERE source_id = ?`,
-		now.UTC(), operator, res.Expired, now.UTC(), sourceID).Error; err != nil {
-		return res, fmt.Errorf("record release of source %s: %w", sourceID, err)
+	// The park stays open unless the sweep actually ran: another replica
+	// holding the sweep lock, or a board over the ceiling, hid nothing.
+	switch {
+	case res.Skipped:
+		return res, fmt.Errorf("release closed source %s: %w", sourceID, ErrReleaseBusy)
+	case res.Parked || res.Deferred:
+		return res, fmt.Errorf("release closed source %s (%d listings, ceiling %d): %w",
+			sourceID, res.WouldExpire, closedReleaseCeiling, ErrReleaseTooLarge)
+	}
+	upd := s.db(ctx, false).WithContext(ctx).Exec(`UPDATE closed_source_parks
+		SET released_at = ?, released_by = ?, released = ?, updated_at = ? WHERE source_id = ? AND released_at IS NULL`,
+		now.UTC(), operator, res.Expired, now.UTC(), sourceID)
+	if upd.Error != nil {
+		return res, fmt.Errorf("record release of source %s: %w", sourceID, upd.Error)
+	}
+	if upd.RowsAffected == 0 {
+		// Another operator released it meanwhile; their release stands.
+		return res, fmt.Errorf("record release of source %s: %w", sourceID, ErrNotParked)
 	}
 	util.Log(ctx).WithField("source_id", sourceID).WithField("operator", operator).WithField("expired", res.Expired).
 		Warn("catalog expiry: operator released a closed source; its listings were taken down")
@@ -430,6 +448,12 @@ var (
 	ErrNotParked = errors.New("jobqueue: source is not parked as closed")
 	// ErrParkStale: the source's latest crawl is no longer closed.
 	ErrParkStale = errors.New("jobqueue: source is no longer closed; the park is stale")
+	// ErrReleaseBusy: another replica held the source's sweep lock; nothing
+	// was hidden and the park stays open. Retry.
+	ErrReleaseBusy = errors.New("jobqueue: source sweep is running elsewhere; nothing was released")
+	// ErrReleaseTooLarge: the source has more stale listings than one
+	// release takes down; nothing was hidden and the park stays open.
+	ErrReleaseTooLarge = errors.New("jobqueue: closed source is over the release ceiling; nothing was released")
 )
 
 // sourceHealthy: a source whose crawls can be trusted to refresh its listings.

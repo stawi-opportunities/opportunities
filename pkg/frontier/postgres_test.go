@@ -103,7 +103,7 @@ func TestDequeue_RespectsPoliteness(t *testing.T) {
 	// Complete the first; that frees concurrency_now but the
 	// next_eligible_at is still in the future, so the second
 	// claim is still blocked.
-	require.NoError(t, f.Complete(ctx, first[0].URLID, "w-a"))
+	require.NoError(t, f.Complete(ctx, first[0].ClaimBy("w-a")))
 	third, err := f.Dequeue(ctx, 5, "w-b")
 	require.NoError(t, err)
 	require.Len(t, third, 0, "host politeness window still in effect after complete")
@@ -145,7 +145,7 @@ func TestFail_BackoffThenFailedTerminal(t *testing.T) {
 	pick, err := f.Dequeue(ctx, 1, "w1")
 	require.NoError(t, err)
 	require.Len(t, pick, 1)
-	require.NoError(t, f.Fail(ctx, pick[0].URLID, "w1", errors.New("boom"), 3))
+	require.NoError(t, f.Fail(ctx, pick[0].ClaimBy("w1"), errors.New("boom"), 3))
 
 	// After Fail with retries, state should be pending again and
 	// next_attempt_at should be in the future.
@@ -175,7 +175,7 @@ func TestFail_BackoffThenFailedTerminal(t *testing.T) {
 	pick2, err := f.Dequeue(ctx, 1, "w1")
 	require.NoError(t, err)
 	require.Len(t, pick2, 1)
-	require.NoError(t, f.Fail(ctx, pick2[0].URLID, "w1", errors.New("boom2"), 2))
+	require.NoError(t, f.Fail(ctx, pick2[0].ClaimBy("w1"), errors.New("boom2"), 2))
 
 	require.NoError(t, pool(ctx, true).
 		Table("url_frontier").
@@ -198,7 +198,7 @@ func TestFail_ZeroMaxBackoffRetriesImmediately(t *testing.T) {
 	pick, err := f.Dequeue(ctx, 1, "w1")
 	require.NoError(t, err)
 	require.Len(t, pick, 1)
-	require.NoError(t, f.Fail(ctx, pick[0].URLID, "w1", errors.New("boom"), 3))
+	require.NoError(t, f.Fail(ctx, pick[0].ClaimBy("w1"), errors.New("boom"), 3))
 
 	var got struct {
 		NextAttemptAt *time.Time `gorm:"column:next_attempt_at"`
@@ -219,7 +219,7 @@ func TestComplete_FreesConcurrencyAndStampsDone(t *testing.T) {
 	pick, err := f.Dequeue(ctx, 1, "w1")
 	require.NoError(t, err)
 	require.Len(t, pick, 1)
-	require.NoError(t, f.Complete(ctx, pick[0].URLID, "w1"))
+	require.NoError(t, f.Complete(ctx, pick[0].ClaimBy("w1")))
 
 	var state string
 	require.NoError(t, pool(ctx, true).Raw(
@@ -283,7 +283,7 @@ func TestDequeue_NoDoubleClaimUnderRace(t *testing.T) {
 				}
 				mu.Unlock()
 				for _, u := range batch {
-					if err := f.Complete(ctx, u.URLID, workerID); err != nil {
+					if err := f.Complete(ctx, u.ClaimBy(workerID)); err != nil {
 						t.Errorf("complete %s: %v", u.URLID, err)
 					}
 				}
@@ -411,17 +411,18 @@ func TestDefer_KeepsTheURLPendingWithoutAnAttempt(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pick, 1)
 	id := pick[0].URLID
+	claim := pick[0].ClaimBy("w1")
 
-	_, err = f.Defer(ctx, id, "w2", time.Now(), "not mine")
+	_, err = f.Defer(ctx, pick[0].ClaimBy("w2"), time.Now(), "not mine")
 	require.ErrorIs(t, err, frontier.ErrNotClaimed)
 
 	until := time.Now().Add(6 * time.Hour)
-	dropped, err := f.Defer(ctx, id, "w1", until, "source paused")
+	dropped, err := f.Defer(ctx, claim, until, "source paused")
 	require.NoError(t, err)
 	require.False(t, dropped)
-	_, err = f.Defer(ctx, id, "w1", until, "again")
+	_, err = f.Defer(ctx, claim, until, "again")
 	require.ErrorIs(t, err, frontier.ErrNotClaimed, "a released claim cannot be released twice")
-	require.ErrorIs(t, f.Complete(ctx, id, "w1"), frontier.ErrNotClaimed)
+	require.ErrorIs(t, f.Complete(ctx, claim), frontier.ErrNotClaimed)
 
 	var got struct {
 		State         string     `gorm:"column:state"`
@@ -445,11 +446,57 @@ func TestDefer_KeepsTheURLPendingWithoutAnAttempt(t *testing.T) {
 
 	// Past MaxDeferrals the URL is dropped.
 	for i := 1; i <= frontier.MaxDeferrals; i++ {
-		require.NoError(t, pool(ctx, false).Exec(`UPDATE url_frontier SET state='in_flight', claimed_by='w1', next_attempt_at=NULL WHERE url_id=?`, id).Error)
-		dropped, err = f.Defer(ctx, id, "w1", time.Now(), "paused")
+		at := time.Now().UTC().Truncate(time.Microsecond)
+		require.NoError(t, pool(ctx, false).Exec(`UPDATE url_frontier SET state='in_flight', claimed_by='w1', claimed_at=?, next_attempt_at=NULL WHERE url_id=?`, at, id).Error)
+		dropped, err = f.Defer(ctx, frontier.Claim{URLID: id, WorkerID: "w1", ClaimedAt: at}, time.Now(), "paused")
 		require.NoError(t, err)
 		require.Equal(t, i == frontier.MaxDeferrals, dropped, "deferral %d", i+1)
 	}
 	read()
 	require.Equal(t, "failed", got.State)
+}
+
+// A claim is its worker and its time: after a lease is reaped and the URL
+// claimed again, even by the same worker, the stale claim cannot finish
+// the newer one (it would release the host slot of a fetch still running).
+func TestStaleClaimOfTheSameWorkerIsRefused(t *testing.T) {
+	pool, ctx := setupFrontierDB(t)
+	f := frontier.NewPostgresFrontier(pool)
+	mustEnqueue(t, f, ctx, frontier.URL{CanonicalURL: "https://reaped.example.com/job/1", SourceID: "s1", Priority: 0.5})
+	first, err := f.Dequeue(ctx, 1, "w1")
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	stale := first[0].ClaimBy("w1")
+
+	// The lease lapses and is reaped; the same worker claims the URL anew.
+	require.NoError(t, pool(ctx, false).Exec(`UPDATE url_frontier SET claimed_at = now() - interval '1 hour' WHERE url_id = ?`, stale.URLID).Error)
+	require.NoError(t, pool(ctx, false).Exec(`UPDATE host_state SET next_eligible_at = now() - interval '1 minute'`).Error)
+	second, err := f.Dequeue(ctx, 1, "w1")
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	require.Equal(t, stale.URLID, second[0].URLID)
+
+	require.ErrorIs(t, f.Complete(ctx, stale), frontier.ErrNotClaimed)
+	require.ErrorIs(t, f.Fail(ctx, stale, errors.New("late"), 3), frontier.ErrNotClaimed)
+	_, err = f.Defer(ctx, stale, time.Now(), "late")
+	require.ErrorIs(t, err, frontier.ErrNotClaimed)
+	require.NoError(t, f.Complete(ctx, second[0].ClaimBy("w1")), "the live claim still completes")
+}
+
+// A failed fetch ends a run of deferrals, as a completed one does:
+// MaxDeferrals counts consecutive deferrals only.
+func TestFailResetsDeferrals(t *testing.T) {
+	pool, ctx := setupFrontierDB(t)
+	f := frontier.NewPostgresFrontier(pool)
+	mustEnqueue(t, f, ctx, frontier.URL{CanonicalURL: "https://flaky.example.com/job/1", SourceID: "s1", Priority: 0.5})
+	pick, err := f.Dequeue(ctx, 1, "w1")
+	require.NoError(t, err)
+	require.Len(t, pick, 1)
+	id := pick[0].URLID
+	require.NoError(t, pool(ctx, false).Exec(`UPDATE url_frontier SET deferrals = 5 WHERE url_id = ?`, id).Error)
+
+	require.NoError(t, f.Fail(ctx, pick[0].ClaimBy("w1"), errors.New("boom"), 3))
+	var deferrals int
+	require.NoError(t, pool(ctx, true).Raw(`SELECT deferrals FROM url_frontier WHERE url_id = ?`, id).Scan(&deferrals).Error)
+	require.Zero(t, deferrals)
 }

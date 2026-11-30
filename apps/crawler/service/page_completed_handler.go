@@ -28,8 +28,10 @@ type SourceHealthRepo interface {
 	// SetWaiting records when, and in which state, the source started
 	// waiting (RecordSuccess clears it).
 	SetWaiting(ctx context.Context, id string, since *time.Time, state string) error
-	// BumpUnproductive counts a crawl that was not a success.
-	BumpUnproductive(ctx context.Context, id string) error
+	// BumpUnproductive counts a crawl that was not a success, once per
+	// event: bumped is false when eventID was already counted (a
+	// redelivery).
+	BumpUnproductive(ctx context.Context, id, eventID string) (bumped bool, err error)
 	// TransitionStatus is compare-and-set: it only moves a source whose
 	// current status is in from, so it never overwrites an operator stop.
 	TransitionStatus(ctx context.Context, id string, from []domain.SourceStatus, to domain.SourceStatus) (bool, error)
@@ -95,6 +97,15 @@ func (h *PageCompletedHandler) Validate(_ context.Context, payload any) error {
 	return nil
 }
 
+// unproductiveKey identifies the crawl an event reports, for counting it
+// once: the envelope's event id, else the request id.
+func unproductiveKey(env eventsv1.Envelope[eventsv1.CrawlPageCompletedV1]) string {
+	if env.EventID != "" {
+		return env.EventID
+	}
+	return env.Payload.RequestID
+}
+
 // Execute applies success/failure bookkeeping and stamps next_crawl_at.
 func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 	raw, ok := payload.(*json.RawMessage)
@@ -143,11 +154,19 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 
 	// Any crawl that is not a success counts toward escalation; a success
 	// resets the count (RecordSuccess).
+	// The count is keyed by the event, so a redelivery (any later write
+	// failing returns an error and the queue redelivers, up to the
+	// consumer's max_deliver) does not count the same crawl again.
+	unproductive := src.UnproductiveRuns
 	if p.ErrorCode != "" {
 		// The waiting bookkeeping drives escalation and parking: a failed
 		// write is retried (the event is not acknowledged), not dropped.
-		if err := h.repo.BumpUnproductive(ctx, src.ID); err != nil {
+		bumped, err := h.repo.BumpUnproductive(ctx, src.ID, unproductiveKey(env))
+		if err != nil {
 			return fmt.Errorf("page-completed: bump unproductive runs: %w", err)
+		}
+		if bumped {
+			unproductive++
 		}
 	}
 	// The waiting state always describes the latest crawl: any other
@@ -178,14 +197,14 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 				return fmt.Errorf("page-completed: record waiting state: %w", err)
 			}
 		}
-		if src.UnproductiveRuns+1 >= WaitEscalateRuns && src.Status == domain.SourceActive {
+		if unproductive >= WaitEscalateRuns && src.Status == domain.SourceActive {
 			moved, err := h.repo.TransitionStatus(ctx, src.ID,
 				[]domain.SourceStatus{domain.SourceActive}, domain.SourceDegraded)
 			if err != nil {
 				log.WithError(err).Warn("page-completed: degrade transition failed (waiting source)")
 			} else if moved {
 				telemetry.RecordSourceHealthEvent("waiting_escalated")
-				log.WithField("state", p.ErrorCode).WithField("unproductive_runs", src.UnproductiveRuns+1).
+				log.WithField("state", p.ErrorCode).WithField("unproductive_runs", unproductive).
 					Info("page-completed: source waiting for a long time; demoted to degraded")
 			}
 		}

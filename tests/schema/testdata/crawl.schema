@@ -18,6 +18,9 @@ col catalog_commands.source_id character varying(20) not null
 col catalog_commands.status character varying(16) not null default 'pending'::character varying
 col catalog_commands.updated_at timestamp with time zone not null default now()
 col closed_source_parks.active bigint not null default 0
+col closed_source_parks.created_at timestamp with time zone not null default now()
+col closed_source_parks.deleted_at timestamp with time zone
+col closed_source_parks.id character varying(20) not null
 col closed_source_parks.parked_at timestamp with time zone not null default now()
 col closed_source_parks.released bigint not null default 0
 col closed_source_parks.released_at timestamp with time zone
@@ -164,6 +167,7 @@ col sources.required_attributes_by_kind jsonb not null default '{}'::jsonb
 col sources.score numeric not null default 0.5
 col sources.status character varying(20) not null default 'pending'::character varying
 col sources.type character varying(50) not null
+col sources.unproductive_event character varying(40) not null default ''::character varying
 col sources.unproductive_runs bigint not null default 0
 col sources.updated_at timestamp with time zone not null default now()
 col sources.verification_report jsonb
@@ -188,7 +192,7 @@ col url_frontier.url_id character varying(20) not null
 con catalog_commands catalog_commands_kind_valid CHECK (((kind)::text = ANY ((ARRAY['deactivate_source'::character varying, 'reconcile_source'::character varying])::text[])))
 con catalog_commands catalog_commands_pkey PRIMARY KEY (id)
 con catalog_commands catalog_commands_status_valid CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'processing'::character varying, 'done'::character varying, 'superseded'::character varying, 'dead'::character varying])::text[])))
-con closed_source_parks closed_source_parks_pkey PRIMARY KEY (source_id)
+con closed_source_parks closed_source_parks_pkey PRIMARY KEY (id)
 con crawl_jobs crawl_jobs_pkey PRIMARY KEY (id, scheduled_at)
 con crawl_runs crawl_runs_pkey PRIMARY KEY (id)
 con host_state host_state_pkey PRIMARY KEY (host)
@@ -204,7 +208,7 @@ fn app_tenancy_matches(row_tenant_id text, row_partition_id text) 8c1bb6fe843548
 fn ingest_events_guard() 678b2a5e9d7b02963190254a64229160
 fn refresh_crawl_signals() d150ddbbeb03992c7a7268492acb74a4
 idx catalog_commands_pkey CREATE UNIQUE INDEX catalog_commands_pkey ON public.catalog_commands USING btree (id)
-idx closed_source_parks_pkey CREATE UNIQUE INDEX closed_source_parks_pkey ON public.closed_source_parks USING btree (source_id)
+idx closed_source_parks_pkey CREATE UNIQUE INDEX closed_source_parks_pkey ON public.closed_source_parks USING btree (id)
 idx crawl_jobs_idempotency_idx CREATE UNIQUE INDEX crawl_jobs_idempotency_idx ON public.crawl_jobs USING btree (idempotency_key, scheduled_at)
 idx crawl_jobs_pkey CREATE UNIQUE INDEX crawl_jobs_pkey ON public.crawl_jobs USING btree (id, scheduled_at)
 idx crawl_jobs_source_time_idx CREATE INDEX crawl_jobs_source_time_idx ON public.crawl_jobs USING btree (source_id, scheduled_at DESC)
@@ -213,6 +217,8 @@ idx crawl_signals_source_id_idx CREATE UNIQUE INDEX crawl_signals_source_id_idx 
 idx host_state_pkey CREATE UNIQUE INDEX host_state_pkey ON public.host_state USING btree (host)
 idx idx_catalog_commands_claimable CREATE INDEX idx_catalog_commands_claimable ON public.catalog_commands USING btree (status, available_at)
 idx idx_catalog_commands_source_id CREATE INDEX idx_catalog_commands_source_id ON public.catalog_commands USING btree (source_id)
+idx idx_closed_source_parks_deleted_at CREATE INDEX idx_closed_source_parks_deleted_at ON public.closed_source_parks USING btree (deleted_at)
+idx idx_closed_source_parks_source_id CREATE UNIQUE INDEX idx_closed_source_parks_source_id ON public.closed_source_parks USING btree (source_id)
 idx idx_crawl_runs_active CREATE UNIQUE INDEX idx_crawl_runs_active ON public.crawl_runs USING btree (source_id) WHERE ((status)::text = ANY ((ARRAY['running'::character varying, 'paused'::character varying])::text[]))
 idx idx_crawl_runs_deleted_at CREATE INDEX idx_crawl_runs_deleted_at ON public.crawl_runs USING btree (deleted_at)
 idx idx_crawl_runs_source_id CREATE INDEX idx_crawl_runs_source_id ON public.crawl_runs USING btree (source_id)

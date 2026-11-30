@@ -66,6 +66,8 @@ type fakeWorkday struct {
 	hideTotal bool
 	// ignoreOffset answers every list request with the first page.
 	ignoreOffset bool
+	// robots is served as /robots.txt (404 when empty).
+	robots string
 }
 
 func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
@@ -75,6 +77,8 @@ func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(b))}, nil
 	}
 	switch {
+	case req.URL.Path == "/robots.txt" && f.robots != "":
+		return ok([]byte(f.robots))
 	case req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/wday/cxs/absa/ABSAcareersite/jobs"):
 		b, _ := io.ReadAll(req.Body)
 		f.posts = append(f.posts, string(b))
@@ -287,4 +291,41 @@ type denyAll struct{}
 
 func (denyAll) Do(req *http.Request) (*http.Response, error) {
 	return nil, fmt.Errorf("%s: %w", req.URL, robots.ErrDisallowed)
+}
+
+// robots.txt refusing every posting detail closes the board to the
+// crawler: the pass ends in the robots_disallowed wait, as the sitemap
+// connector's does, not as an empty healthy pass. One refused posting
+// among others is only skipped.
+func TestEveryDetailDisallowedIsAWait(t *testing.T) {
+	const jobs = "/wday/cxs/absa/ABSAcareersite/job/"
+	for _, tc := range []struct {
+		name    string
+		total   int
+		robots  string
+		wantErr bool
+		kept    int
+	}{
+		{"every posting, one page", 3, "User-agent: *\nDisallow: " + jobs, true, 0},
+		{"every posting, two pages", 25, "User-agent: *\nDisallow: " + jobs, true, 0},
+		{"one posting", 3, "User-agent: *\nDisallow: " + jobs + "Johannesburg/Role_R-1$", false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t, tc.total)
+			f.robots = tc.robots
+			c := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0").RespectRobots())
+			it := c.Crawl(context.Background(), absa)
+			got := drain(context.Background(), it, 10)
+			assert.Len(t, got, tc.kept)
+			f.mu.Lock()
+			gets := len(f.gets)
+			f.mu.Unlock()
+			assert.Equal(t, tc.kept, gets, "no detail is fetched past robots.txt")
+			if tc.wantErr {
+				require.ErrorIs(t, it.Err(), robots.ErrDisallowed)
+				return
+			}
+			require.NoError(t, it.Err())
+		})
+	}
 }

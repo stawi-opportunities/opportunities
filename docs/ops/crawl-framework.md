@@ -53,7 +53,11 @@ The crawler takes no shortcuts round a site's signals:
 | `robots_unreachable` | robots.txt answers 5xx/429 or does not answer | a failure: health decays, degrade after 5 |
 
 Every crawl that is not a success (a wait or a failure) adds to the
-source's `unproductive_runs`; a success resets it. The waiting state
+source's `unproductive_runs`, once per page-completed event (keyed by the
+event id in `unproductive_event`, so a redelivery after a failed write does
+not count it again; the `crawler-events` consumer redelivers up to
+`consumer_max_deliver=10` times and has no dead-letter queue); a success
+resets it. The waiting state
 (`waiting_state`, `waiting_since`) always describes the latest crawl: any
 other outcome (failure, tuning, success) ends it, any operator status
 change (pause, resume, stop, start) clears it, and entering a waiting state
@@ -81,9 +85,20 @@ sweep: a row in `closed_source_parks` records the waiting state and how many
 listings a takedown would hide. Nothing is hidden. An operator reviews it
 and releases it (`jobqueue.Store.ReleaseClosedSource`, to be wired into the
 admin Operations page next to the parked-expiry release), which takes down
-the listings last seen before the wait began. A stale wait (no recent closed
+the listings last seen before the wait began. A release that hides nothing
+because another replica holds the source's sweep lock (`ErrReleaseBusy`), or
+because more than 10,000 listings would go (`ErrReleaseTooLarge`), fails and
+leaves the park open; two concurrent releases record only one. A stale wait (no recent closed
 run, e.g. after a pause or an outage) neither parks nor ages out a source.
 Paused and disabled sources are never considered.
+
+**What a complete pass means.** Reconcile is enforced: a pass reported
+complete takes down every listing it did not see, so a connector reports
+complete only when it saw the whole board. In the sitemap connector a
+detail page that answers 404 or 410 is a takedown; any other unproductive
+detail page (401, 403, 429, 5xx, a transport error, robots.txt, or a 200
+without a usable JobPosting) truncates the pass (`detail_fetch`). Workday
+never vouches for a whole board.
 
 **Sitemaps.** robots.txt that cannot be read closes the host; otherwise a
 host is closed only when every root sitemap is disallowed or forbidden. A
@@ -92,20 +107,32 @@ page of an API, HTML or Workday listing is skipped and truncates the pass.
 The sitemap connector reads one leaf per page and names it by URL in its
 cursor, with the chain of nested indexes that led to it, so a resumed slice
 re-expands nested indexes and finds its leaf even when the index changed (a
-vanished leaf, or a last URL no longer listed, truncates the pass). A pass
+vanished leaf, or a last URL no longer listed, truncates the pass). The
+cursor also records what was listed ahead of its leaf, level by level along
+that chain (a fingerprint, and a short hash per entry up to 512 entries): a
+leaf inserted or moved ahead of the cursor would never be read by the pass,
+so it truncates the pass (`sitemap_changed`); a leaf already read dropping
+out does not. A cursor saved without that record truncates on resume.
+When robots.txt refuses every job page a slice tried, the sitemap and
+Workday connectors end the run in the `robots_disallowed` wait. A pass
 that skipped entries by lastmod is recorded on its crawl run
 (`crawl_runs.filtered`), whatever its truncation.
 
 **Frontier.** A URL whose source is paused or stopped, that robots.txt or
 terms close, or whose host's robots.txt cannot be read, is deferred (back
 to pending later, no attempt spent). Complete, Fail and Defer act only
-under the worker's own claim. A URL deferred more than 28 times in a row is
+under the exact claim Dequeue returned (worker and claim time), so a
+worker whose lease was reaped cannot finish a newer claim, even its own.
+A completed or failed fetch resets the deferral count. A URL deferred more than 28 times in a row is
 dropped and counted as a silent loss (`frontier_deferred_too_often`).
 
 **MaxAge and incremental sources.** A source with any crawl run in the
 MaxAge window that skipped entries by lastmod (`crawl_runs.filtered`) is
 exempt from the 30-day MaxAge rule: its unchanged listings are not re-read,
 so their `last_seen_at` does not move although they are still listed.
+Nor does MaxAge apply while a source has any `waiting_state` (a closed
+source in its grace period, or `authorization_pending`): its crawls observe
+nothing, so every listing would age out.
 
 **robots.txt groups** match the crawler's product token
 (`opportunities-bot`), not any substring of the User-Agent.

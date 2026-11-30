@@ -193,7 +193,9 @@ func TestPageCompletedRobotsUnreachableIsAFailure(t *testing.T) {
 
 type failingBumpRepo struct{ *fakeSourceHealthRepo }
 
-func (failingBumpRepo) BumpUnproductive(context.Context, string) error { return errors.New("db down") }
+func (failingBumpRepo) BumpUnproductive(context.Context, string, string) (bool, error) {
+	return false, errors.New("db down")
+}
 
 // The waiting bookkeeping is not lost on a database error: the event is
 // not acknowledged, so it is redelivered.
@@ -205,5 +207,51 @@ func TestPageCompletedWaitingWriteFailureIsRetried(t *testing.T) {
 	rm := json.RawMessage(raw)
 	if err := h.Execute(context.Background(), &rm); err == nil {
 		t.Fatal("a failed waiting write must fail the event")
+	}
+}
+
+// flakySetWaitingRepo fails the first SetWaiting, as a database blip would.
+type flakySetWaitingRepo struct {
+	*fakeSourceHealthRepo
+	failed bool
+}
+
+func (r *flakySetWaitingRepo) SetWaiting(ctx context.Context, id string, at *time.Time, state string) error {
+	if !r.failed {
+		r.failed = true
+		return errors.New("db blip")
+	}
+	return r.fakeSourceHealthRepo.SetWaiting(ctx, id, at, state)
+}
+
+// A waiting event redelivered after a later write failed counts its crawl
+// once: the bump is keyed by the event, so retries (up to the consumer's
+// max_deliver) do not hasten the degrade escalation.
+func TestPageCompletedRedeliveryCountsTheCrawlOnce(t *testing.T) {
+	repo := &flakySetWaitingRepo{fakeSourceHealthRepo: newFakeHealthRepo()}
+	h := NewPageCompletedHandler(repo)
+	raw, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlPageCompleted,
+		eventsv1.CrawlPageCompletedV1{SourceID: "s", RequestID: "req-1", ErrorCode: CodeRobotsDisallowed}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rm := json.RawMessage(raw)
+	if err := h.Execute(context.Background(), &rm); err == nil {
+		t.Fatal("the failed SetWaiting must fail the event so it is redelivered")
+	}
+	if err := h.Execute(context.Background(), &rm); err != nil {
+		t.Fatalf("redelivery: %v", err)
+	}
+	if got := repo.unproductive["s"]; got != 1 {
+		t.Fatalf("unproductive runs = %d after one crawl delivered twice, want 1", got)
+	}
+	if repo.waitState["s"] != CodeRobotsDisallowed {
+		t.Fatalf("waiting state = %q", repo.waitState["s"])
+	}
+
+	// A different crawl's event counts again.
+	runPageCompleted(t, h, eventsv1.CrawlPageCompletedV1{SourceID: "s", RequestID: "req-2", ErrorCode: CodeRobotsDisallowed})
+	if got := repo.unproductive["s"]; got != 2 {
+		t.Fatalf("unproductive runs = %d after a second crawl, want 2", got)
 	}
 }

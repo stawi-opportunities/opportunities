@@ -189,6 +189,9 @@ type iter struct {
 	// truncated: the pass stopped before the board's end (a later page
 	// closed to the crawler).
 	truncated bool
+	// detailFetches / detailDisallowed count this slice's posting detail
+	// fetches and how many robots.txt refused.
+	detailFetches, detailDisallowed int
 
 	jobs       []domain.ExternalOpportunity
 	raw        []byte
@@ -214,8 +217,8 @@ func (it *iter) Next(ctx context.Context) bool {
 	if it.err != nil || it.done {
 		return false
 	}
-	if (it.total >= 0 && it.offset >= it.total) || it.offset >= maxOffset {
-		it.done = true
+	if it.Exhausted() {
+		it.end()
 		return false
 	}
 	req, _ := json.Marshal(map[string]any{
@@ -227,7 +230,7 @@ func (it *iter) Next(ctx context.Context) bool {
 		// A later page closed to the crawler ends the pass there; the
 		// board is not closed.
 		it.truncated = true
-		it.done = true
+		it.end()
 		return false
 	}
 	if err != nil {
@@ -250,14 +253,14 @@ func (it *iter) Next(ctx context.Context) bool {
 		it.total = page.Total
 	}
 	if len(page.JobPostings) == 0 {
-		it.done = true
+		it.end()
 		return false
 	}
 	// A page identical to the previous one means the site ignores the
 	// offset: stop instead of re-reading it to the cap.
 	fp := pageFingerprint(page)
 	if fp == it.lastFP {
-		it.done = true
+		it.end()
 		return false
 	}
 	it.lastFP = fp
@@ -265,12 +268,14 @@ func (it *iter) Next(ctx context.Context) bool {
 	it.jobs = it.jobs[:0]
 	for _, p := range page.JobPostings {
 		opp, derr := it.detail(ctx, p.ExternalPath, p.Title, p.LocationsText)
+		it.detailFetches++
 		if derr != nil {
 			if ctx.Err() != nil {
 				it.err = ctx.Err()
 				return false
 			}
 			if errors.Is(derr, robots.ErrDisallowed) {
+				it.detailDisallowed++
 				util.Log(ctx).WithField("path", p.ExternalPath).Warn("workday: robots.txt disallows the posting; skipped")
 				continue
 			}
@@ -280,7 +285,22 @@ func (it *iter) Next(ctx context.Context) bool {
 		it.jobs = append(it.jobs, opp)
 	}
 	it.offset += len(page.JobPostings)
+	if it.Exhausted() {
+		// The pass's last page: settle the outcome now, since the crawl
+		// handler completes the run without another Next.
+		it.end()
+	}
 	return true
+}
+
+// end finishes the pass. When robots.txt refused every posting detail the
+// slice tried, the board is closed to the crawler: the run ends in the
+// robots_disallowed wait rather than as an empty, apparently healthy pass.
+func (it *iter) end() {
+	it.done = true
+	if it.err == nil && it.detailFetches > 0 && it.detailDisallowed == it.detailFetches {
+		it.err = fmt.Errorf("workday %s: every posting: %w", it.board.ListURL(), robots.ErrDisallowed)
+	}
 }
 
 var orgCodePrefix = regexp.MustCompile(`^\d+\s+`)

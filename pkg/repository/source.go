@@ -319,10 +319,19 @@ func (r *SourceRepository) SetWaiting(ctx context.Context, id string, since *tim
 		Updates(map[string]any{"waiting_since": since, "waiting_state": state}).Error
 }
 
-// BumpUnproductive counts one more consecutive crawl that was not a success.
-func (r *SourceRepository) BumpUnproductive(ctx context.Context, id string) error {
-	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
-		UpdateColumn("unproductive_runs", gorm.Expr("unproductive_runs + 1")).Error
+// BumpUnproductive counts one more consecutive crawl that was not a
+// success, once per event: a redelivered event (the same eventID) changes
+// nothing and reports bumped false.
+func (r *SourceRepository) BumpUnproductive(ctx context.Context, id, eventID string) (bool, error) {
+	res := r.db(ctx, false).Model(&domain.Source{}).Where("id = ? AND unproductive_event <> ?", id, eventID).
+		UpdateColumns(map[string]any{
+			"unproductive_runs":  gorm.Expr("unproductive_runs + 1"),
+			"unproductive_event": eventID,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // UpdateCrawlCursor stores an opaque cursor string used by paginated crawlers.
