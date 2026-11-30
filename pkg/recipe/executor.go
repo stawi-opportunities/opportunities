@@ -58,6 +58,10 @@ const (
 	// first, or on a repeat of the previous page; a block or challenge page
 	// looks the same, so the pass is not vouched for as complete.
 	TruncatedAmbiguousEnd = "ambiguous_end"
+	// TruncatedFeedWindow: the listing endpoint returns a window of the
+	// newest postings, not the whole board (list.window, or a known
+	// window feed).
+	TruncatedFeedWindow = "feed_window"
 	// TruncatedDetailUnusable is no longer set by the executor: a detail
 	// page that answered 2xx but yielded no usable listing is reported by
 	// UnusablePages instead, and the crawl records it for the reconcile.
@@ -526,6 +530,9 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 		e.truncated = st.truncated
 	}
 	e.unusable = nil
+	if e.windowFeed(src) {
+		e.markTruncated(TruncatedFeedWindow)
+	}
 	switch {
 	case e.recipe.Acquisition == "api":
 		items, raw, status, next, done, err = e.apiPaged(ctx, src, st)
@@ -536,6 +543,42 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 	}
 	next.truncated = e.truncated
 	return items, raw, status, next, done, err
+}
+
+// windowFeedHosts are listing endpoints known to return only the newest
+// postings (checked 2026-11-30): RemoteOK's API answers the latest 100
+// (three days' worth), Jobicy's at most count=50 (about an hour), and the
+// ReliefWeb recipe asks for the latest 500. A stored recipe for one of them
+// (generated or edited, whatever its pagination rule) is never complete.
+var windowFeedHosts = map[string]bool{
+	"remoteok.com":      true,
+	"jobicy.com":        true,
+	"api.reliefweb.int": true,
+}
+
+// windowFeed reports whether this crawl's listing endpoint is a window of
+// the newest postings (Recipe.WindowFeed).
+func (e *Executor) windowFeed(src domain.Source) bool { return e.recipe.WindowFeed(src.BaseURL) }
+
+// WindowFeed reports whether the recipe's listing endpoint returns a window
+// of the newest postings rather than the whole board: list.window is set,
+// or the endpoint (resolved against the source's base URL) or the source
+// itself is on a known window-feed host. Such a pass is never complete.
+func (r *Recipe) WindowFeed(baseURL string) bool {
+	if r.List.Window {
+		return true
+	}
+	hosts := []string{baseURL}
+	if u, err := resolveURL(baseURL, r.List.Endpoint); err == nil {
+		hosts = append(hosts, u.String())
+	}
+	for _, h := range hosts {
+		u, err := url.Parse(strings.TrimSpace(h))
+		if err == nil && windowFeedHosts[strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")] {
+			return true
+		}
+	}
+	return false
 }
 
 // sitemapBatch is how many detail pages one sitemap page fetches+extracts.

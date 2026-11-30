@@ -3,6 +3,7 @@
   "acquisition": "api",
   "kind": { "mode": "fixed", "fixed": "job" },
   "list": {
+    "window": true,
     "mode": "api",
     "endpoint": "https://remoteok.com/api",
     "method": "GET",

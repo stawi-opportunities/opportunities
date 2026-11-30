@@ -3,6 +3,7 @@
   "acquisition": "api",
   "kind": { "mode": "fixed", "fixed": "job" },
   "list": {
+    "window": true,
     "mode": "api",
     "endpoint": "",
     "method": "GET",

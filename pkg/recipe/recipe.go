@@ -143,6 +143,12 @@ type ListRule struct {
 	// classes (data-cy, tailwind), so this is preferred over
 	// ItemSelector+Link for HTML boards.
 	LinkPattern string `json:"link_pattern,omitempty"`
+	// Window marks a listing endpoint that returns a window of the newest
+	// postings (RemoteOK's latest ~100, Jobicy's count=50), not every live
+	// listing: a pass over it never vouches for the whole board, so it is
+	// never reconciled. Known window feeds are treated so whatever a
+	// stored recipe says (Executor.windowFeed).
+	Window bool `json:"window,omitempty"`
 	// DetailPattern (optional, a Go regular expression) matches the URL of
 	// a job-detail page. A page that gives no usable listing is reported
 	// to the crawl only when it matches; one that does not (a category or

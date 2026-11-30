@@ -72,3 +72,29 @@ func TestReliefWebUsesTheRequestedAppname(t *testing.T) {
 	require.NotNil(t, rec)
 	require.Equal(t, "stawicv", rec.List.Params["appname"])
 }
+
+// Which stock recipes read a window of the newest postings rather than the
+// whole board (checked 2026-11-30): RemoteOK's API answers its latest 100,
+// Jobicy at most 50, the ReliefWeb recipe the latest 500 per country. Their
+// passes are never complete, so they are never reconciled. The others list
+// the whole board (Greenhouse boards, the MyJobMag job sitemaps, paginated
+// APIs and listings), and whether a pass of theirs is complete is decided
+// by its pagination.
+func TestStockRecipesWindowFeeds(t *testing.T) {
+	require.NoError(t, LoadDir(repoDir))
+	window := map[string]string{ // recipe -> a seeded base URL
+		"remoteok":           "https://remoteok.com",
+		"jobicy":             "https://jobicy.com",
+		"reliefweb-api-jobs": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN",
+	}
+	for _, name := range Names() {
+		rec := Get(name)
+		require.NotNil(t, rec, name)
+		base, isWindow := window[name]
+		if !isWindow {
+			base = "https://board.example.org"
+		}
+		require.Equal(t, isWindow, rec.List.Window, "%s: list.window", name)
+		require.Equal(t, isWindow, rec.WindowFeed(base), "%s: WindowFeed", name)
+	}
+}

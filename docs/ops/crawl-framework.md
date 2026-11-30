@@ -98,7 +98,11 @@ complete only when it saw the whole board. In the sitemap connector a
 detail page that answers 404 or 410 is a takedown; any other unproductive
 detail page (401, 403, 429, 5xx, a transport error, robots.txt, or a 200
 without a usable JobPosting) truncates the pass (`detail_fetch`). Workday
-never vouches for a whole board. In recipes, an empty page past the first
+never vouches for a whole board. A recipe whose listing endpoint returns
+only a window of the newest postings (`list.window`, set on the RemoteOK,
+Jobicy and ReliefWeb stock recipes; any recipe on remoteok.com, jobicy.com
+or api.reliefweb.int is treated so whatever it says) is truncated as
+`feed_window` and never reconciled. In recipes, an empty page past the first
 ends an HTML `next_link` or API `cursor` crawl as `ambiguous_end`, as
 `page_param` does, and so does an API cursor that does not advance.
 
