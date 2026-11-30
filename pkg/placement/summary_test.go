@@ -45,7 +45,9 @@ Go, Kubernetes, PostgreSQL`,
 	}
 }
 
-func TestGuidedFollowUp_AsksForCV(t *testing.T) {
+// A CV is optional once the role title is concrete: seekers without one
+// (cooks, watchmen) complete the placement profile on stated answers.
+func TestGuidedFollowUp_CVOptionalWithTitle(t *testing.T) {
 	min := 80000.0
 	f := Fields{
 		TargetJobTitle:     "Product Manager",
@@ -54,12 +56,17 @@ func TestGuidedFollowUp_AsksForCV(t *testing.T) {
 		SalaryMin:          &min,
 		PreferredCountries: []string{"NG"},
 	}
-	reply := GuidedFollowUp(f)
-	if !strings.Contains(strings.ToLower(reply), "cv") && !strings.Contains(strings.ToLower(reply), "resume") {
-		t.Fatalf("expected CV ask, got %q", reply)
+	if miss := MissingRequired(f); len(miss) != 0 {
+		t.Fatalf("title without CV should be complete, missing %v", miss)
 	}
+	reply := GuidedFollowUp(f)
 	if !strings.Contains(reply, "Product Manager") {
 		t.Fatalf("expected acknowledgment, got %q", reply)
+	}
+	f.TargetJobTitle = ""
+	miss := MissingRequired(f)
+	if len(miss) < 2 || miss[0] != "target_job_title" || miss[1] != "capabilities" {
+		t.Fatalf("without a title the CV is required after it, got %v", miss)
 	}
 }
 

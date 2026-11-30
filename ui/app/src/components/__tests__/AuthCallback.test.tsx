@@ -29,7 +29,7 @@ vi.mock('@/providers/AuthProvider', () => ({
   }),
 }));
 
-vi.mock('@/api/candidates', () => ({
+vi.mock('@/api/profile', () => ({
   fetchMeSubscription: vi.fn(async () => ({
     status: 'active',
     plan: 'managed',

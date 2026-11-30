@@ -240,6 +240,39 @@ func TestSaveOnboarding_DoesNotOverwriteBilling(t *testing.T) {
 	require.Error(t, e.repo.SaveOnboarding(e.ctx, blank), "never blanks the profile id (the match key)")
 }
 
+// The onboarding minimum (job + country) round-trips through the real row,
+// and optional answers (town, WhatsApp opt-in, phone contact ids) are only
+// ever added: a resubmit that leaves them blank keeps the earlier values.
+func TestSaveOnboarding_MinimumAndOptionalAnswers(t *testing.T) {
+	e := newPassEnv(t)
+	c := e.seed("prof_cvless")
+	require.Equal(t, []string{domain.OnboardingNeedJob, domain.OnboardingNeedCountry},
+		e.row(c.ID).OnboardingMissing(), "a fresh job-seeker row is not onboarded")
+
+	first := e.row(c.ID)
+	first.TargetJobTitle = "Cook"
+	first.PreferredRoles = "Cook, House help"
+	first.PreferredLocations = "Kisumu"
+	first.CommWhatsapp = true
+	first.CVContactIDs = []string{"contact_1"}
+	require.NoError(t, e.repo.SaveOnboarding(e.ctx, first))
+	require.Equal(t, []string{domain.OnboardingNeedCountry}, e.row(c.ID).OnboardingMissing(),
+		"abandoned before the country: still incomplete")
+
+	again := e.row(c.ID)
+	again.PreferredCountries = "KE"
+	again.PreferredLocations = ""
+	again.CommWhatsapp = false
+	again.CVContactIDs = nil
+	require.NoError(t, e.repo.SaveOnboarding(e.ctx, again))
+
+	got := e.row(c.ID)
+	require.Empty(t, got.OnboardingMissing())
+	require.Equal(t, "Kisumu", got.PreferredLocations)
+	require.True(t, got.CommWhatsapp)
+	require.Equal(t, []string{"contact_1"}, []string(got.CVContactIDs))
+}
+
 func TestListPaidActiveAfter_PagesEntitledOnly(t *testing.T) {
 	e := newPassEnv(t)
 	e.exec(`INSERT INTO candidate_profiles (id, profile_id, status, subscription) VALUES

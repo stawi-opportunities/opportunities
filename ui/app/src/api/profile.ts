@@ -32,6 +32,12 @@ export interface OnboardingPayload {
   us_work_auth?: boolean | null;
   needs_sponsorship?: boolean | null;
   currency?: string;
+  /** Free-text town ("Kisumu"); older backends ignore it. */
+  town?: string;
+  /** Optional phone; stored as a ProfileService contact, never on the row. */
+  phone?: string;
+  /** Opt in to match alerts on WhatsApp. */
+  whatsapp_alerts?: boolean;
 }
 
 /**
@@ -346,6 +352,30 @@ export interface MeSubscription {
   agent?: { name: string; email: string } | null;
   queued_matches: number;
   delivered_this_week: number;
+  /**
+   * Server verdict on the onboarding minimum (job wanted + country).
+   * Undefined when the backend predates it: the UI then never forces
+   * onboarding (see utils/onboardingGate.ts).
+   */
+  onboarding?: OnboardingStatus;
+}
+
+/** GET /me/subscription `onboarding`: complete, or which answers are missing. */
+export interface OnboardingStatus {
+  complete: boolean;
+  /** Server keys: "target_job_title", "country". */
+  missing: string[];
+}
+
+/** Accept only a well-formed `onboarding` object; anything else is "unknown". */
+export function parseOnboardingStatus(raw: unknown): OnboardingStatus | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as { complete?: unknown; missing?: unknown };
+  if (typeof o.complete !== 'boolean') return undefined;
+  const missing = Array.isArray(o.missing)
+    ? o.missing.filter((m): m is string => typeof m === 'string')
+    : [];
+  return { complete: o.complete, missing };
 }
 
 /**
@@ -364,6 +394,7 @@ export async function fetchMeSubscription(): Promise<MeSubscription> {
     agent: body.agent ?? null,
     queued_matches: body.queued_matches ?? 0,
     delivered_this_week: body.delivered_this_week ?? 0,
+    onboarding: parseOnboardingStatus(body.onboarding),
   });
 
   const paths = ['/matching/me/subscription', '/matching/api/me/subscription'];

@@ -859,10 +859,16 @@ func assessFieldStatus(f onboardingChatFields) map[string]fieldStatus {
 		st["target_job_title"] = fieldStatus{OK: false, Reason: "need a concrete role title"}
 	}
 
-	// Capabilities: substantial CV / work history (LinkedIn is optional, not required).
-	if hasCapabilities(f) {
+	// Capabilities: substantial CV / work history (LinkedIn is optional, not
+	// required). A CV is optional once the role title is concrete: the
+	// title alone builds the match vector, so a seeker without a CV is
+	// never held back for lack of one.
+	switch {
+	case hasCapabilities(f):
 		st["capabilities"] = fieldStatus{OK: true, Value: "CV / work history provided"}
-	} else {
+	case st["target_job_title"].OK:
+		st["capabilities"] = fieldStatus{OK: true, Value: "no CV yet: matching on the role title"}
+	default:
 		st["capabilities"] = fieldStatus{
 			OK:     false,
 			Reason: "need a pasted or uploaded CV so we can assess capabilities",

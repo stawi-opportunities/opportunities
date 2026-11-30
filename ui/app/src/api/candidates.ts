@@ -154,48 +154,9 @@ export function passEnd(
   );
 }
 
-export interface MeSubscription {
-  plan: string | null;
-  status: 'none' | 'active' | 'past_due' | 'cancelled' | 'trial';
-  /** End of the current one-month pass (passes do not renew automatically). */
-  access_until?: string;
-  agent?: { name: string; email: string } | null;
-  queued_matches: number;
-  delivered_this_week: number;
-}
-
-/**
- * GET /me/subscription — auth'd.
- * Throws on failure so callers can distinguish unpaid from network errors
- * (mapping errors to status "none" re-prompted paid users to pay again).
- */
-export async function fetchMeSubscription(): Promise<MeSubscription> {
-  const normalize = (body: MeSubscription & LegacySubscriptionFields): MeSubscription => ({
-    plan: body.plan ?? null,
-    status: body.status ?? 'none',
-    access_until: passEnd(body),
-    agent: body.agent ?? null,
-    queued_matches: body.queued_matches ?? 0,
-    delivered_this_week: body.delivered_this_week ?? 0,
-  });
-  const paths = ['/matching/me/subscription', '/matching/api/me/subscription'];
-  let lastErr: unknown;
-  for (const path of paths) {
-    try {
-      return normalize(await authRuntime().fetch<MeSubscription>(path));
-    } catch (err) {
-      lastErr = err;
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code: unknown }).code)
-          : '';
-      const msg = err instanceof Error ? err.message : String(err);
-      if (code === 'API_NOT_FOUND' || /404|not found/i.test(msg)) continue;
-      throw err;
-    }
-  }
-  throw lastErr instanceof Error ? lastErr : new Error('subscription lookup failed');
-}
+// GET /me/subscription lives in api/profile.ts (one normaliser for every
+// caller, including the onboarding verdict).
+export { fetchMeSubscription, type MeSubscription } from '@/api/profile';
 
 // ΓöÇΓöÇ /me/onboarding ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
@@ -218,6 +179,8 @@ export interface OnboardingDraftFields {
   preferred_languages?: string[];
   job_types?: string[];
   country?: string;
+  /** Free-text town from the onboarding form ("Kisumu"). */
+  town?: string;
   linkedin?: string;
   extra_info?: string;
   plan?: 'starter' | 'managed';
@@ -304,6 +267,8 @@ export interface OnboardingChatFields {
   /** Where the seeker wants to work: remote, hybrid, onsite. */
   work_modes?: string[];
   country?: string;
+  /** Free-text town from the onboarding form ("Kisumu"). */
+  town?: string;
   /** LinkedIn URL or handle — optional only; does not unlock readiness. */
   linkedin?: string;
   /** CV paste / skills summary (required for capabilities). */

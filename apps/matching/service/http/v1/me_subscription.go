@@ -33,6 +33,23 @@ type MeSubscription struct {
 	Agent             *MeAgent `json:"agent,omitempty"`
 	QueuedMatches     int      `json:"queued_matches"`
 	DeliveredThisWeek int      `json:"delivered_this_week"`
+	// Onboarding is the server's answer to "has this seeker given the
+	// minimum we need to match them?" (domain.OnboardingMissing). The UI
+	// sends an incomplete seeker to /onboarding/ before the dashboard; an
+	// older backend omits it and the UI then does not force onboarding.
+	Onboarding MeOnboardingStatus `json:"onboarding"`
+}
+
+// MeOnboardingStatus says whether onboarding is complete and, if not,
+// which minimum answers are missing (domain.OnboardingNeed* keys).
+type MeOnboardingStatus struct {
+	Complete bool     `json:"complete"`
+	Missing  []string `json:"missing"`
+}
+
+func onboardingStatusOf(c *domain.CandidateProfile) MeOnboardingStatus {
+	missing := c.OnboardingMissing()
+	return MeOnboardingStatus{Complete: len(missing) == 0, Missing: missing}
 }
 
 // MeAgent is the human-recruiter card surfaced to "managed"-plan
@@ -97,6 +114,7 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 			Plan:              planValue(cand),
 			Status:            statusFromCandidate(cand),
 			CancelAtPeriodEnd: cand != nil && cand.CancelAtPeriodEnd,
+			Onboarding:        onboardingStatusOf(cand),
 		}
 		if cand != nil && cand.CurrentPeriodEnd != nil {
 			s := cand.CurrentPeriodEnd.UTC().Format(time.RFC3339)

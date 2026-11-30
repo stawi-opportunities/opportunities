@@ -19,7 +19,9 @@ const REQUIRED = [
 export function missingChatFields(f: OnboardingChatFields): string[] {
   const miss: string[] = [];
   if (!f.target_job_title?.trim()) miss.push('target_job_title');
-  if (!hasCapabilities(f)) miss.push('capabilities');
+  // A CV is optional once there is a role title: the title alone is enough
+  // to match on (seekers without a CV: cooks, watchmen, farm workers).
+  if (!f.target_job_title?.trim() && !hasCapabilities(f)) miss.push('capabilities');
   if (!f.job_types?.length) miss.push('job_types');
   if (!hasSalary(f)) miss.push('salary_expectation');
   if (!f.preferred_countries?.length) miss.push('preferred_countries');

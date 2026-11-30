@@ -14,6 +14,7 @@ import (
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 )
 
 type fakeOnboardStore struct {
@@ -135,7 +136,7 @@ func TestCandidatesOnboardHandler_EmptyTargetJobTitleAccepted(t *testing.T) {
 	  "preferred_regions": [],
 	  "preferred_timezones": [],
 	  "preferred_languages": [],
-	  "job_types": ["job"],
+	  "job_types": [],
 	  "country": "KE",
 	  "plan": "starter",
 	  "agree_terms": true
@@ -243,4 +244,97 @@ func TestCandidatesOnboardHandler_MethodOther(t *testing.T) {
 	r.Header.Set("X-Candidate-ID", "cand_x")
 	h.ServeHTTP(rec, r)
 	require.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+}
+
+type fakeOnboardContacts struct {
+	got []string
+	ids []string
+	err error
+}
+
+func (f *fakeOnboardContacts) EnsureDetails(_ context.Context, details []string, _ []string) ([]profilecontacts.Ref, error) {
+	f.got = append(f.got, details...)
+	refs := make([]profilecontacts.Ref, 0, len(f.ids))
+	for _, id := range f.ids {
+		refs = append(refs, profilecontacts.Ref{ID: id})
+	}
+	return refs, f.err
+}
+
+// A seeker without a CV picks occupations, a country and a town. The first
+// occupation becomes the target title, every occupation is stored as a
+// comma-separated preferred role (the form the matcher reads as titles),
+// languages are comma-separated too, and the initial match opts in to jobs.
+func TestCandidatesOnboardHandler_CVLessSeeker(t *testing.T) {
+	t.Parallel()
+	store := &fakeOnboardStore{}
+	trigger := &fakeOnboardMatchTrigger{}
+	contacts := &fakeOnboardContacts{ids: []string{"contact_1"}}
+	h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{
+		Store: store, Match: trigger, Contacts: contacts,
+	}))
+
+	const body = `{
+	  "target_job_title": "",
+	  "job_types": ["House help", " Cook ", ""],
+	  "preferred_languages": ["en", "sw"],
+	  "country": "KE",
+	  "town": " Kisumu ",
+	  "phone": "+254 700 000000",
+	  "whatsapp_alerts": true,
+	  "job_search_status": "actively_looking",
+	  "plan": "starter",
+	  "agree_terms": true
+	}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqOnboard(t, body))
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	c := store.updatedCand
+	require.NotNil(t, c)
+	require.Equal(t, "House help", c.TargetJobTitle)
+	require.Equal(t, "House help, Cook", c.PreferredRoles)
+	require.Equal(t, "en, sw", c.Languages)
+	require.Equal(t, "KE", c.PreferredCountries)
+	require.Equal(t, "Kisumu", c.PreferredLocations)
+	require.True(t, c.CommWhatsapp)
+	require.Equal(t, []string{"+254 700 000000"}, contacts.got)
+	require.Equal(t, []string{"contact_1"}, []string(c.CVContactIDs))
+	require.True(t, c.OnboardingComplete(), "title + country is the onboarding minimum")
+	require.Equal(t, []string{"job"}, trigger.kinds, "occupations are not opportunity kinds")
+}
+
+func TestCandidatesOnboardHandler_PhoneIsBestEffort(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		phone    string
+		contacts *fakeOnboardContacts
+		wantSent bool
+	}{
+		"profile service down": {phone: "0700000000", contacts: &fakeOnboardContacts{err: errors.New("unavailable")}, wantSent: true},
+		"oversized number":     {phone: "0700000000 0700000000 0700000000 07", contacts: &fakeOnboardContacts{ids: []string{"x"}}},
+		"blank number":         {phone: "  ", contacts: &fakeOnboardContacts{ids: []string{"x"}}},
+		"known id kept once":   {phone: "0700000000", contacts: &fakeOnboardContacts{ids: []string{"seed_contact"}}, wantSent: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := &fakeOnboardStore{seed: &domain.CandidateProfile{CVContactIDs: []string{"seed_contact"}}}
+			h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{
+				Store: store, Contacts: tc.contacts,
+			}))
+			body, err := json.Marshal(map[string]any{
+				"target_job_title": "Watchman", "country": "UG", "phone": tc.phone,
+				"plan": "starter", "agree_terms": true,
+			})
+			require.NoError(t, err)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, reqOnboard(t, string(body)))
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, tc.wantSent, len(tc.contacts.got) > 0)
+			require.Equal(t, []string{"seed_contact"}, []string(store.updatedCand.CVContactIDs),
+				"no new contact id on failure, and a known id is not duplicated")
+		})
+	}
 }

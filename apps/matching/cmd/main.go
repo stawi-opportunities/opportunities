@@ -908,6 +908,8 @@ func main() {
 			// so the PreferenceMatchHandler gives a freshly-onboarded
 			// candidate gap-fill matches even before/without a CV.
 			Match: &onboardMatchTrigger{svc: svc},
+			// Optional phone number → ProfileService contact (id on the row).
+			Contacts: contactDir,
 		}),
 	))
 

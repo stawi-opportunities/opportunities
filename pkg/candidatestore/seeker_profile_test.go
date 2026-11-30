@@ -127,3 +127,18 @@ func TestAvoidableCountries_StatedPreferencesWin(t *testing.T) {
 	require.Equal(t, []string{"DE", "FR"}, candidatestore.AvoidableCountries(p, []string{"de", "GB", "KE", " ", "DE", "FR"}))
 	require.Nil(t, candidatestore.AvoidableCountries(p, nil))
 }
+
+// A seeker without a CV is matched on what onboarding stored: the target
+// title and the occupations picked, never the employment types the chat
+// keeps in the same list.
+func TestSeekerProfileFromFields_CVLessOccupations(t *testing.T) {
+	p := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{
+		TargetJobTitle: "House help",
+		PreferredRoles: []string{"House help", "Cook", "Full-time", "part time"},
+		Countries:      []string{"KE"},
+		Languages:      []string{"en", "sw"},
+	})
+	require.Equal(t, []string{"House help", "Cook"}, p.Titles)
+	require.Equal(t, "KE", p.HomeCountry)
+	require.Contains(t, p.Languages, "sw")
+}

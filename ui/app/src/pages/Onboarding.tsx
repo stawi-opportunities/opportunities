@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/providers/AuthProvider';
-import { fetchMeCV, submitOnboarding } from '@/api/profile';
+import { fetchMeCV, submitOnboarding, type OnboardingPayload } from '@/api/profile';
 import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -22,8 +22,14 @@ import { isChatReady } from '@/onboarding/chatHeuristic';
 import { safeReplace } from '@/utils/safeNavigate';
 import { useUserContext } from '@/hooks/useUserContext';
 import { freeTierDashboardEnabled, pathMatchesStageHome } from '@/utils/userStage';
-import { QuickProfile } from '@/components/onboarding/QuickProfile';
-import { StepProgress } from '@/components/onboarding/StepProgress';
+import {
+  BasicsForm,
+  answersToFields,
+  type BasicsAnswers,
+} from '@/components/onboarding/BasicsForm';
+import { refreshMyMatches } from '@/api/candidates';
+import { isContentReturnPath, sanitizeReturnTo } from '@/auth/postLoginRedirect';
+import { FIRST_MATCHES_PATH, markOnboardingCompleted } from '@/utils/onboardingGate';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { FREE_TIER } from '@design/brand';
@@ -41,11 +47,26 @@ function readPlanFromQuery(): PlanId {
   return 'starter';
 }
 
+/** ?plan= on the URL: the seeker came from a pricing "Choose plan" button. */
+function wantsPlanFromQuery(): boolean {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).has('plan');
+}
+
+/** Where to go when onboarding is done: a job they were applying for, else first matches. */
+function doneDestination(): string {
+  if (typeof window === 'undefined') return FIRST_MATCHES_PATH;
+  const next = new URLSearchParams(window.location.search).get('next');
+  const dest = sanitizeReturnTo(next);
+  return next && isContentReturnPath(dest) ? dest : FIRST_MATCHES_PATH;
+}
+
 /**
- * Funnel: sign-in → intake chat (auto-advances when ready) → compact paywall.
- * On the paywall, tapping a plan only selects it; checkout starts from the
- * explicit "Continue to payment" button. "Skip for now" goes to the dashboard
- * when the free tier is on (site-params freeTierDashboard), else to search.
+ * Funnel: sign-in → the onboarding minimum (three short screens: the work
+ * you want, where, when you can start; CV optional) → first matches on the
+ * dashboard → the subscription prompt there. The paywall step here is only
+ * for seekers who came to buy (?plan=) or when the free tier is off; tapping
+ * a plan only selects it and checkout starts from "Continue to payment".
  */
 export default function Onboarding() {
   const { t } = useI18n();
@@ -105,15 +126,21 @@ export default function Onboarding() {
   /** User explicitly chose "Edit in chat" from the paywall — do not snap back. */
   const userForcedChatRef = useRef(false);
 
-  // Once stage is known, paywall users land on plan unless they asked to edit chat.
+  // Paywall users who came to buy (?plan=) or with the free tier off land on
+  // the plans unless they asked to edit their answers. Everyone else answers
+  // the onboarding questions (prefilled) and goes on to their matches.
+  const planFirst = wantsPlanFromQuery() || !freeTier;
+  const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
+  const profileSavedRef = useRef(false);
   useEffect(() => {
     if (userCtx.resolving || userCtx.stage === 'loading' || !draftLoaded) return;
-    if (userCtx.stage !== 'onboarding_paywall') return;
+    if (userCtx.stage !== 'onboarding_paywall' || !planFirst) return;
     if (userForcedChatRef.current) return;
     if (phase === 'plan') return;
     advancedToPlanRef.current = true;
     setPhase('plan');
-  }, [userCtx.stage, userCtx.resolving, phase, draftLoaded]);
+  }, [userCtx.stage, userCtx.resolving, phase, draftLoaded, planFirst]);
 
   function bumpWizardStep(min: 1 | 2 | 3): 1 | 2 | 3 {
     const next = (wizardStepRef.current > min ? wizardStepRef.current : min) as 1 | 2 | 3;
@@ -153,8 +180,15 @@ export default function Onboarding() {
       const step = (draft.step === 2 || draft.step === 3 ? draft.step : 1) as 1 | 2 | 3;
       wizardStepRef.current = step;
 
+      // Straight to the plans only for a seeker who came to buy and has
+      // already given the onboarding minimum (a job and a country).
+      const hasMinimum = Boolean(
+        f.target_job_title?.trim() && (f.preferred_countries?.length || f.country)
+      );
       const skipChat =
-        step >= 2 || readiness.ready || (Boolean(cv?.placement_ready) && isChatReady(f));
+        planFirst &&
+        hasMinimum &&
+        (step >= 2 || readiness.ready || (Boolean(cv?.placement_ready) && isChatReady(f)));
 
       if (skipChat) {
         if (msgs.length === 0) {
@@ -184,24 +218,58 @@ export default function Onboarding() {
     };
   }, [hasSession, draftLoaded]);
 
-  const goToPlan = useCallback(
-    async (f: OnboardingChatFields, msgs: OnboardingChatMessage[]) => {
-      setFields(f);
-      setMessages(msgs);
-      if (phase === 'plan') return;
-      userForcedChatRef.current = false;
+  /**
+   * The onboarding submit: save the answers (server source of truth for
+   * "onboarding complete"), build the first matches (POST /me/matches/refresh
+   * makes the match vector from the job title alone), then show them. A
+   * failed save stops here with the reason; a failed match pass does not.
+   */
+  async function finish(f: OnboardingChatFields, extra: Partial<OnboardingPayload> = {}) {
+    if (finishing) return;
+    setFinishing(true);
+    setFinishError(null);
+    setFields(f);
+    try {
+      await saveOnboardingDraft(bumpWizardStep(2), fieldsToDraft(f, plan), messages);
+    } catch (e) {
+      console.warn('[onboarding] draft autosave failed', e);
+    }
+    try {
+      await submitOnboarding({ ...profilePayload(plan, f), ...extra });
+    } catch (e) {
+      setFinishError(
+        `We couldn't save your answers (${errorText(e, 'network error')}). Check your connection and try again.`
+      );
+      setFinishing(false);
+      return;
+    }
+    profileSavedRef.current = true;
+    markOnboardingCompleted();
+    try {
+      await refreshMyMatches();
+    } catch (e) {
+      // The dashboard runs it again; the answers are saved.
+      console.warn('[onboarding] first match pass failed', e);
+    }
+    // Came to buy (?plan=) or the free tier is off: the plans next.
+    if (!userCtx.entitled && planFirst) {
       advancedToPlanRef.current = true;
       setPhase('plan');
-      const step = bumpWizardStep(2);
-      try {
-        await saveOnboardingDraft(step, fieldsToDraft(f, plan), msgs);
-      } catch (e) {
-        // Autosave only: the profile submit on the next step carries the same answers.
-        console.warn('[onboarding] draft autosave failed', e);
-      }
-    },
-    [phase, plan]
-  );
+      setFinishing(false);
+      return;
+    }
+    window.location.assign(doneDestination());
+  }
+
+  function finishBasics(a: BasicsAnswers) {
+    const f = answersToFields(a, fields);
+    const phone = a.phone.trim();
+    void finish(f, {
+      town: a.town.trim() || undefined,
+      phone: phone || undefined,
+      whatsapp_alerts: a.whatsapp || undefined,
+    });
+  }
 
   function openChat() {
     userForcedChatRef.current = true;
@@ -212,25 +280,30 @@ export default function Onboarding() {
 
   const chips = useMemo(() => summaryChips(fields), [fields]);
 
-  function profilePayload(selected: PlanId) {
-    const opportunityCountries = fields.preferred_countries?.length
-      ? fields.preferred_countries
-      : fields.country
-        ? [fields.country]
+  function profilePayload(
+    selected: PlanId,
+    from: OnboardingChatFields = fields
+  ): OnboardingPayload {
+    const f = from;
+    const opportunityCountries = f.preferred_countries?.length
+      ? f.preferred_countries
+      : f.country
+        ? [f.country]
         : [];
     return {
-      target_job_title: fields.target_job_title?.trim() || '',
-      experience_level: fields.experience_level?.trim() || '',
-      job_search_status: fields.job_search_status ?? 'actively_looking',
-      salary_min: fields.salary_min ?? undefined,
-      salary_max: fields.salary_max ?? fields.salary_min ?? undefined,
-      currency: fields.currency ?? 'USD',
+      target_job_title: f.target_job_title?.trim() || '',
+      experience_level: f.experience_level?.trim() || '',
+      job_search_status: f.job_search_status ?? 'actively_looking',
+      salary_min: f.salary_min ?? undefined,
+      salary_max: f.salary_max ?? f.salary_min ?? undefined,
+      currency: f.currency ?? 'USD',
       wants_ats_report: true,
-      preferred_regions: fields.preferred_regions ?? [],
-      preferred_timezones: fields.preferred_timezones ?? [],
-      preferred_languages: fields.preferred_languages ?? [],
-      job_types: fields.job_types ?? [],
-      country: opportunityCountries[0] ?? fields.country ?? '',
+      preferred_regions: f.preferred_regions ?? [],
+      preferred_timezones: f.preferred_timezones ?? [],
+      preferred_languages: f.preferred_languages ?? [],
+      job_types: f.job_types ?? [],
+      country: opportunityCountries[0] ?? f.country ?? '',
+      town: f.town,
       plan: selected,
       agree_terms: true as const,
     };
@@ -249,6 +322,9 @@ export default function Onboarding() {
    * is logged, not fatal; a failed profile submit stops the flow and is shown.
    */
   async function persistProfile(step: 1 | 2 | 3, selected: PlanId) {
+    // Answers already saved (this visit, or the server says onboarding is
+    // complete): never overwrite the profile from a stale draft.
+    if (profileSavedRef.current || userCtx.onboardingComplete === true) return;
     try {
       await saveOnboardingDraft(step, fieldsToDraft(fields, selected), messages);
     } catch (e) {
@@ -291,7 +367,7 @@ export default function Onboarding() {
     setSubmitError(null);
     try {
       await persistProfile(bumpWizardStep(2), plan);
-      window.location.assign(freeTier ? '/dashboard/' : '/search/');
+      window.location.assign(freeTier ? FIRST_MATCHES_PATH : '/search/');
     } catch (e) {
       setSubmitError(errorText(e, t('error.somethingWrong')));
       setSubmitting(false);
@@ -357,24 +433,36 @@ export default function Onboarding() {
 
   if (phase === 'profile') {
     return (
-      <div className="container-narrow py-8 sm:py-14" data-user-stage={userCtx.stage}>
-        <div className="mx-auto flex max-w-xl flex-col gap-6">
+      <div className="container-narrow py-6 sm:py-14" data-user-stage={userCtx.stage}>
+        <div className="mx-auto flex max-w-xl flex-col gap-5">
           {loadErrorNote}
-          <StepProgress step={1} total={2} label="The job you want" />
           <header>
-            <h1 className="text-4xl">
+            <h1 className="text-3xl sm:text-4xl">
               <span className="tone-light">Let&apos;s find</span> your next job.
             </h1>
-            <p className="lead mt-3">Three quick answers. You can change them any time.</p>
+            <p className="mt-2 text-secondary">
+              Three quick questions so we can start matching you.
+            </p>
           </header>
           {draftLoaded ? (
-            <QuickProfile
+            <BasicsForm
               initial={fields}
               cvOnFile={cvOnFile}
-              onContinue={(f, uploaded) => {
-                if (uploaded) setCvOnFile(true);
-                void goToPlan(f, messages);
+              busy={finishing}
+              error={
+                finishError && (
+                  <p className="callout-danger" role="alert">
+                    {finishError}
+                  </p>
+                )
+              }
+              onStep={(a) => {
+                const f = answersToFields(a, fields);
+                void saveOnboardingDraft(bumpWizardStep(1), fieldsToDraft(f, plan), messages).catch(
+                  (e) => console.warn('[onboarding] draft autosave failed', e)
+                );
               }}
+              onFinish={finishBasics}
               onPreferChat={openChat}
             />
           ) : (
@@ -395,7 +483,11 @@ export default function Onboarding() {
       >
         <div className="mx-auto w-full max-w-2xl space-y-3 px-gutter pt-6">
           {loadErrorNote}
-          <StepProgress step={1} total={2} label="The job you want" />
+          {finishError && (
+            <p className="callout-danger" role="alert">
+              {finishError}
+            </p>
+          )}
           <header className="flex flex-wrap items-end justify-between gap-2">
             <h1 className="text-2xl">Tell us what you want next</h1>
             <button type="button" className="link text-sm" onClick={() => setPhase('profile')}>
@@ -423,10 +515,13 @@ export default function Onboarding() {
               );
               // Parent-level advance: survives chat remounts and missed autoComplete.
               if (meta.ready) {
-                void goToPlan(f, meta.messages);
+                void finish(f);
               }
             }}
-            onComplete={(f, meta) => void goToPlan(f, meta?.messages ?? messages)}
+            onComplete={(f, meta) => {
+              setMessages(meta?.messages ?? messages);
+              void finish(f);
+            }}
           />
         ) : (
           <div
@@ -446,7 +541,6 @@ export default function Onboarding() {
     <div className="container-narrow py-8 sm:py-14" data-user-stage={userCtx.stage}>
       <div className="mx-auto flex max-w-xl flex-col gap-6">
         {loadErrorNote}
-        <StepProgress step={2} total={2} label="How you get matches" />
         <header>
           <h1 className="text-4xl">
             <span className="tone-light">Your profile</span> is ready.

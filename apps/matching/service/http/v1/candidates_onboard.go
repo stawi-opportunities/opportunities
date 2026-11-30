@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 )
 
 // CandidatesOnboardStore is what the handler needs from the
@@ -34,12 +37,22 @@ type OnboardMatchTrigger interface {
 	TriggerInitialMatch(ctx context.Context, candidateID string, kinds []string) error
 }
 
+// OnboardContacts stores a phone number the seeker typed as a standalone
+// ProfileService contact and returns its id; the number itself is never
+// written to candidate_profiles. *profilecontacts.Service implements it.
+type OnboardContacts interface {
+	EnsureDetails(ctx context.Context, details []string, knownIDs []string) ([]profilecontacts.Ref, error)
+}
+
 // CandidatesOnboardDeps bundles the inputs the handler needs.
 type CandidatesOnboardDeps struct {
 	Store CandidatesOnboardStore
 	// Match optionally fires the initial match pass after a successful
 	// onboard. nil disables the trigger (the wizard still completes).
 	Match OnboardMatchTrigger
+	// Contacts optionally stores the phone number. nil (or a failure)
+	// drops the number; the onboarding still completes.
+	Contacts OnboardContacts
 }
 
 // onboardPayload mirrors ui/app/src/api/candidates.ts:OnboardingPayload.
@@ -61,7 +74,17 @@ type onboardPayload struct {
 	USWorkAuth         *bool    `json:"us_work_auth,omitempty"`
 	NeedsSponsorship   *bool    `json:"needs_sponsorship,omitempty"`
 	Currency           string   `json:"currency,omitempty"`
+	// Town is free text ("Kisumu"), stored in preferred_locations.
+	Town string `json:"town,omitempty"`
+	// Phone is optional; it goes to ProfileService contacts, never the row.
+	Phone string `json:"phone,omitempty"`
+	// WhatsAppAlerts opts the seeker in to match alerts on WhatsApp.
+	WhatsAppAlerts bool `json:"whatsapp_alerts,omitempty"`
 }
+
+// maxOnboardPhone bounds the phone field: a number with spaces and a
+// country code, not an essay.
+const maxOnboardPhone = 32
 
 func validPlan(plan string) bool {
 	switch plan {
@@ -120,17 +143,41 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 			return
 		}
 
+		// job_types carries occupation names ("Cook", "House help"): they
+		// become extra seeker titles. A seeker who only picked occupations
+		// gets the first as the target title the match vector is built from.
+		jobTypes := domain.SplitList(domain.JoinList(in.JobTypes))
+		title := strings.TrimSpace(in.TargetJobTitle)
+		if title == "" && len(jobTypes) > 0 {
+			title = jobTypes[0]
+		}
+		contactIDs := onboardPhoneContact(ctx, deps.Contacts, in.Phone)
+
 		candidateID, err := deps.Store.OnboardAtomically(ctx, profileID, func(c *domain.CandidateProfile) {
 			c.ProfileID = profileID
-			c.TargetJobTitle = in.TargetJobTitle
+			c.TargetJobTitle = title
 			c.ExperienceLevel = in.ExperienceLevel
 			c.JobSearchStatus = in.JobSearchStatus
 			c.WantsATSReport = in.WantsATSReport
-			c.PreferredRegions = joinJSONArray(in.PreferredRegions)
-			c.PreferredTimezones = joinJSONArray(in.PreferredTimezones)
-			c.Languages = joinJSONArray(in.PreferredLanguages)
-			c.PreferredRoles = joinJSONArray(in.JobTypes)
-			c.PreferredCountries = in.Country
+			// Comma-separated, the form the profile hub and the matcher read
+			// (candidatestore.splitCSV); JSON arrays here were read back as
+			// `["Cook"` and dropped from the seeker's titles and languages.
+			c.PreferredRegions = domain.JoinList(in.PreferredRegions)
+			c.PreferredTimezones = domain.JoinList(in.PreferredTimezones)
+			c.Languages = domain.JoinList(in.PreferredLanguages)
+			c.PreferredRoles = domain.JoinList(jobTypes)
+			c.PreferredCountries = strings.TrimSpace(in.Country)
+			if town := strings.TrimSpace(in.Town); town != "" {
+				c.PreferredLocations = town
+			}
+			if in.WhatsAppAlerts {
+				c.CommWhatsapp = true
+			}
+			for _, id := range contactIDs {
+				if !slices.Contains(c.CVContactIDs, id) {
+					c.CVContactIDs = append(c.CVContactIDs, id)
+				}
+			}
 			// The plan the seeker picked is what checkout will sell them. An
 			// entitled candidate (paid, trial, past_due) keeps the plan and
 			// tier they hold: onboarding never downgrades a purchase. The
@@ -169,7 +216,9 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 		// Matches and the match index are keyed by the profile id (the
 		// match key), not the product candidate id.
 		if deps.Match != nil {
-			if err := deps.Match.TriggerInitialMatch(ctx, profileID, in.JobTypes); err != nil {
+			// Opt in to the job kind: job_types are occupations ("Cook"), not
+			// opportunity kinds, and an unknown kind opts in to nothing.
+			if err := deps.Match.TriggerInitialMatch(ctx, profileID, []string{"job"}); err != nil {
 				log.WithError(err).WithField("candidate_id", candidateID).
 					WithField("profile_id", profileID).
 					Warn("candidates/onboard: initial match trigger failed (non-fatal)")
@@ -184,17 +233,17 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 	}
 }
 
-// joinJSONArray returns a JSON-encoded string of the slice for
-// storing into a TEXT column. The domain model stores these as
-// opaque text today; the matcher service parses them when needed.
-// Empty/nil slice produces "[]".
-func joinJSONArray(vs []string) string {
-	if len(vs) == 0 {
-		return "[]"
+// onboardPhoneContact stores the optional phone number as a ProfileService
+// contact and returns its ids. Best-effort: a missing directory, a blank or
+// oversized number, or a ProfileService error returns nil.
+func onboardPhoneContact(ctx context.Context, contacts OnboardContacts, phone string) []string {
+	phone = strings.TrimSpace(phone)
+	if contacts == nil || phone == "" || len(phone) > maxOnboardPhone {
+		return nil
 	}
-	b, err := json.Marshal(vs)
+	refs, err := contacts.EnsureDetails(ctx, []string{phone}, nil)
 	if err != nil {
-		return "[]"
+		util.Log(ctx).WithError(err).Warn("candidates/onboard: phone contact not stored (non-fatal)")
 	}
-	return string(b)
+	return profilecontacts.IDs(refs)
 }

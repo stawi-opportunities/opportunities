@@ -15,6 +15,7 @@
  */
 
 import { resolveUserStage } from '@/utils/userStage';
+import { isOnboardingExemptDashboardRoute, onboardingPathFor } from '@/utils/onboardingGate';
 
 /**
  * Sanitize a stashed return path. Only same-origin relative paths are
@@ -69,17 +70,30 @@ export type SubscriptionStatus = 'active' | 'none' | 'canceled' | 'past_due' | s
 export function resolvePostLoginPath(
   returnTo: string | null | undefined,
   subscriptionStatus: SubscriptionStatus,
-  freeTierDashboard?: boolean
+  freeTierDashboard?: boolean,
+  onboardingDone?: boolean | null
 ): string {
   const dest = sanitizeReturnTo(returnTo);
 
-  // Login-to-apply / mid-browse: always restore the listing.
-  if (isContentReturnPath(dest)) {
+  // The admin SPA shares this callback; its own gate checks the admin role.
+  if (/^\/admin(\/|$)/.test(dest)) {
     return dest;
   }
 
-  // The admin SPA shares this callback; its own gate checks the admin role.
-  if (/^\/admin(\/|$)/.test(dest)) {
+  // Onboarding minimum first (server verdict). Settings / subscription
+  // stay reachable; a job the seeker signed in to apply for is where
+  // onboarding sends them afterwards.
+  if (onboardingDone === false) {
+    const [pathAndQuery = '', hash = ''] = dest.split('#');
+    const [path = '', query = ''] = pathAndQuery.split('?');
+    if (path.startsWith('/dashboard') && isOnboardingExemptDashboardRoute(hash, query)) {
+      return dest;
+    }
+    return onboardingPathFor(isContentReturnPath(dest) ? dest : null);
+  }
+
+  // Login-to-apply / mid-browse: always restore the listing.
+  if (isContentReturnPath(dest)) {
     return dest;
   }
 

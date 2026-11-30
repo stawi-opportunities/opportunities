@@ -5,7 +5,8 @@ import * as checkout from '@/utils/checkout';
 import * as profile from '@/api/profile';
 import * as candidates from '@/api/candidates';
 
-// Signed-in, unpaid user whose profile is complete: the paywall phase.
+// Signed-in, unpaid user whose profile is complete and who came to buy
+// (/onboarding/?plan=starter from the pricing page): the paywall phase.
 vi.mock('@/providers/AuthProvider', () => ({
   useAuth: () => ({
     state: 'authenticated',
@@ -48,7 +49,7 @@ const saveDraft = candidates.saveOnboardingDraft as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  window.history.replaceState({}, '', '/onboarding/');
+  window.history.replaceState({}, '', '/onboarding/?plan=starter');
   fetchDraft.mockResolvedValue({
     step: 2,
     fields: { target_job_title: 'Registered nurse', country: 'KE' },
@@ -155,14 +156,14 @@ describe('onboarding paywall', () => {
         ...window.location,
         assign,
         pathname: '/onboarding/',
-        search: '',
-        href: 'http://localhost/onboarding/',
+        search: '?plan=starter',
+        href: 'http://localhost/onboarding/?plan=starter',
       },
     });
     try {
       await paywall();
       fireEvent.click(screen.getByRole('button', { name: /skip for now/i }));
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/'));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/?welcome=1#matches'));
       expect(submit).toHaveBeenCalled();
       expect(startCheckout).not.toHaveBeenCalled();
     } finally {

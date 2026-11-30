@@ -34,12 +34,20 @@ describe('chatHeuristic', () => {
   });
 
   it('does not treat LinkedIn alone as capabilities', () => {
+    // No role title: the CV is what we would match on, and LinkedIn is not one.
+    expect(missingChatFields({ linkedin: 'https://linkedin.com/in/jane' })).toEqual(
+      expect.arrayContaining(['target_job_title', 'capabilities'])
+    );
+  });
+
+  it('does not require a CV once there is a role title (seekers without a CV)', () => {
     const res = localChatTurn(
       'I am a senior software engineer in Kenya looking for full-time roles. LinkedIn: linkedin.com/in/jane',
       {}
     );
     expect(res.ready).toBe(false);
-    expect(res.missing).toEqual(expect.arrayContaining(['capabilities', 'salary_expectation']));
+    expect(res.missing).toContain('salary_expectation');
+    expect(res.missing).not.toContain('capabilities');
   });
 
   it('asks a follow-up when only a greeting is provided', () => {
@@ -81,25 +89,24 @@ describe('chatHeuristic', () => {
     expect(reply.toLowerCase()).toMatch(/full-time|job|kinds/);
   });
 
-  it('processes a rich free-text turn, extracts known fields, and asks for the CV', () => {
+  it('processes a rich free-text turn and is ready without a CV', () => {
     const res = localChatTurn(
       "I'm a senior software engineer looking for full-time remote roles. Salary USD 90k–120k. Opportunities from Kenya and Nigeria.",
       {}
     );
-    expect(res.ready).toBe(false);
+    expect(res.ready).toBe(true);
     expect(res.fields.target_job_title?.toLowerCase()).toMatch(/software engineer/);
     expect(res.fields.experience_level).toBe('senior');
     expect(res.fields.salary_min).toBeGreaterThan(0);
     expect(res.fields.preferred_countries).toEqual(expect.arrayContaining(['KE', 'NG']));
-    expect(res.missing).toContain('capabilities');
-    expect(res.reply.toLowerCase()).toMatch(/cv|resume/);
+    expect(res.missing).not.toContain('capabilities');
     expect(res.reply.toLowerCase()).toMatch(/got it|software engineer|90|kenya|ke/i);
   });
 
   it('asks only for the next gap after multi-turn answers and preserves prior fields', () => {
     let r = localChatTurn('Looking for a product manager role', {});
-    expect(r.missing[0]).toBe('capabilities');
-    expect(r.reply.toLowerCase()).toMatch(/cv|resume/);
+    expect(r.missing).not.toContain('capabilities');
+    expect(r.missing.length).toBeGreaterThan(0);
 
     r = localChatTurn(
       `Here is my background.\n\n${miniCV}\nFull-time preferred.`,
@@ -137,7 +144,7 @@ describe('chatHeuristic', () => {
     let draft = {};
     let r = localChatTurn('Looking for a product manager role', draft);
     draft = r.fields;
-    expect(missingChatFields(draft)).toContain('capabilities');
+    expect(missingChatFields(draft)).not.toContain('capabilities');
     expect(missingChatFields(draft)).toContain('salary_expectation');
 
     const midCV = `CURRICULUM VITAE

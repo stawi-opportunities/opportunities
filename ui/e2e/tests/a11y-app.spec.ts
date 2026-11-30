@@ -56,11 +56,11 @@ const SCREENS: { name: string; next: string; state: () => CandidateState; ready:
     name: 'onboarding step 1',
     next: '/onboarding/',
     state: () => candidateState({ cvPresent: false, draft: { step: 1, fields: {}, messages: [] } }),
-    ready: (p) => expect(p.getByLabel('What job do you want?')).toBeVisible(),
+    ready: (p) => expect(p.getByText('What work are you looking for?')).toBeVisible(),
   },
   {
     name: 'paywall',
-    next: '/onboarding/',
+    next: '/onboarding/?plan=starter',
     state: () => candidateState(),
     ready: (p) => expect(p.getByRole('radiogroup', { name: 'Choose a plan' })).toBeVisible(),
   },

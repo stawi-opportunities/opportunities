@@ -28,20 +28,19 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe('sign-up → onboarding → free shortlist', () => {
-  test('a new user answers one screen, starts free, and sees the capped shortlist', async ({ page }) => {
+  test('a new user answers three short screens, sees the capped shortlist, then the subscribe prompt', async ({ page }) => {
     const state = candidateState({
       cvPresent: false,
       draft: { step: 1, fields: {}, messages: [] },
     });
     await signIn(page, state, '/onboarding/');
 
-    await expect(page.getByText('Step 1 of 2: The job you want')).toBeVisible();
-    // Required answers are enforced before moving on.
-    await page.getByTestId('profile-continue').click();
-    await expect(page.getByText('Choose where you want to work.')).toBeVisible();
+    await expect(page.getByText('Step 1 of 3: The work you want')).toBeVisible();
+    // A job is required before moving on.
+    await page.getByTestId('basics-next').click();
+    await expect(page.getByText('Pick a job or type the one you want.')).toBeVisible();
 
-    await page.getByLabel('What job do you want?').fill('Registered nurse');
-    await page.getByLabel('Where?').selectOption('KE');
+    await page.getByLabel(/Another job/).fill('Registered nurse');
     await page.locator('input[type=file]').setInputFiles({
       name: 'amina-cv.pdf',
       mimeType: 'application/pdf',
@@ -49,19 +48,26 @@ test.describe('sign-up → onboarding → free shortlist', () => {
     });
     await expect(page.getByText('amina-cv.pdf added')).toBeVisible();
     expect(state.posts['/me/cv']).toHaveLength(1);
-    await page.getByTestId('profile-continue').click();
+    await page.getByTestId('basics-next').click();
 
-    await expect(page.getByText('Step 2 of 2: How you get matches')).toBeVisible();
-    await page.getByTestId('start-free').click();
-    await page.waitForURL('**/dashboard/');
+    await expect(page.getByText('Step 2 of 3: Where')).toBeVisible();
+    await page.getByRole('form', { name: 'Tell us the job you want' }).getByLabel('Country').selectOption('KE');
+    await page.getByTestId('basics-next').click();
+    await expect(page.getByText('Step 3 of 3: When you can start')).toBeVisible();
+    await page.getByTestId('basics-finish').click();
+    await page.waitForURL('**/dashboard/?welcome=1#matches');
 
-    // The profile was saved with the answers from step 1.
+    // The profile was saved with the answers, then the first match pass ran.
     expect(state.posts['/candidates/onboard']?.at(-1)).toMatchObject({
       target_job_title: 'Registered nurse',
       country: 'KE',
+      preferred_languages: ['en', 'sw'],
     });
+    expect(state.posts['/me/matches/refresh']?.length).toBeGreaterThanOrEqual(1);
 
+    await expect(page.getByTestId('welcome-matches')).toBeVisible();
     await expectFreeShortlist(page);
+    await expect(page.getByTestId('subscribe-prompt')).toBeVisible();
   });
 });
 
@@ -187,7 +193,7 @@ test.describe('locked preview fits its prompt', () => {
 test.describe('paywall', () => {
   test('only Starter is offered; Continue starts checkout for it', async ({ page }) => {
     const state = candidateState({ checkout: { redirect_url: `${PAY_HOST}/checkout/abc` } });
-    await signIn(page, state, '/onboarding/');
+    await signIn(page, state, '/onboarding/?plan=starter');
     await stubPaymentPage(page);
     const group = page.getByRole('radiogroup', { name: 'Choose a plan' });
     await expect(group).toBeVisible();
@@ -196,7 +202,7 @@ test.describe('paywall', () => {
     await expect(page.getByText(/managed|dedicated agent|priority/i)).toHaveCount(0);
     // Selecting never navigates or calls checkout.
     await group.getByRole('radio', { name: /starter/i }).click();
-    await expect(page).toHaveURL(/\/onboarding\/$/);
+    await expect(page).toHaveURL(/\/onboarding\/\?plan=starter$/);
     expect(state.posts['/billing/checkout']).toBeUndefined();
 
     await page.getByTestId('confirm-payment').click();
@@ -212,13 +218,13 @@ test.describe('paywall', () => {
 
   test('a checkout failure is shown, nothing is charged, and it can be retried', async ({ page }) => {
     const state = candidateState({ checkout: { status: 503, error: 'payment provider down' } });
-    await signIn(page, state, '/onboarding/');
+    await signIn(page, state, '/onboarding/?plan=starter');
     await stubPaymentPage(page);
     await page.getByTestId('confirm-payment').click();
     const alert = page.getByRole('alert').filter({ hasText: "We couldn't start checkout" });
     await expect(alert).toBeVisible();
     await expect(alert).toContainText('You have not been charged.');
-    await expect(page).toHaveURL(/\/onboarding\/$/);
+    await expect(page).toHaveURL(/\/onboarding\/\?plan=starter$/);
 
     state.checkout = { redirect_url: `${PAY_HOST}/checkout/retry` };
     await page.getByTestId('confirm-payment').click();

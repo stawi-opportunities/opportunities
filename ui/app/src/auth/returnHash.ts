@@ -33,3 +33,22 @@ export function withReturnHash(target: string): string {
   }
   return target;
 }
+
+/**
+ * `returnTo` with its remembered hash (not consumed), so the post-login
+ * decision sees the section the user asked for (e.g. /dashboard/#settings,
+ * which the onboarding gate leaves open).
+ */
+export function returnToWithHash(returnTo: string): string {
+  try {
+    const raw = sessionStorage.getItem(KEY);
+    if (!raw || returnTo.includes('#')) return returnTo;
+    const { path, hash } = JSON.parse(raw) as { path?: string; hash?: string };
+    if (path === returnTo && typeof hash === 'string' && /^#[\w-]+$/.test(hash)) {
+      return returnTo + hash;
+    }
+  } catch {
+    /* ignore */
+  }
+  return returnTo;
+}

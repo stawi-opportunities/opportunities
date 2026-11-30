@@ -135,6 +135,10 @@ var genericTitles = map[string]bool{
 	"graduate": true, "graduate trainee": true, "graduate programme": true, "graduate program": true,
 	"student placement": true, "student placements": true, "national service personnel": true,
 	"consultant": true, "freelancer": true, "contractor": true, "employee": true, "staff": true,
+	// Employment types the preference chat stores under job_types (and so
+	// preferred_roles) next to onboarding's occupations: not job titles.
+	"full-time": true, "full time": true, "part-time": true, "part time": true,
+	"contract": true, "freelance": true, "temporary": true, "remote": true,
 }
 
 var reRemoteOnly = regexp.MustCompile(`(?i)\b(only (open to|interested in|looking for|seeking|considering) (fully |100% )?remote|remote[- ]only|remote (roles|positions|work|jobs|opportunities) only|only remote)\b`)

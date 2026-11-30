@@ -46,6 +46,14 @@ export interface CandidateState {
   nudge?: string[];
   /** GET /me/profile-fields body (saved preferences); default empty. */
   profileFields?: Record<string, unknown>;
+  /**
+   * GET /me/subscription `onboarding` (the server's onboarding verdict).
+   * Undefined: an older backend that does not send it. POST
+   * /candidates/onboard with a job and a country marks it complete.
+   */
+  onboarding?: { complete: boolean; missing: string[] };
+  /** Answer this many GET /me/subscription calls with a 503 first. */
+  subscriptionFailures?: number;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -147,7 +155,12 @@ async function candidateApi(route: Route, s: CandidateState) {
   if (method !== 'GET') (s.posts[path] ??= []).push(await body(route));
 
   if (path === '/me/subscription') {
+    if ((s.subscriptionFailures ?? 0) > 0) {
+      s.subscriptionFailures! -= 1;
+      return json(503, { error: 'unavailable' });
+    }
     return json(200, {
+      ...(s.onboarding ? { onboarding: s.onboarding } : {}),
       plan: s.plan,
       status: s.subscription,
       queued_matches: s.matches.length,
@@ -215,7 +228,13 @@ async function candidateApi(route: Route, s: CandidateState) {
     s.draft = { ...s.draft, ...b, fields: { ...s.draft.fields, ...(b.fields ?? {}) } };
     return json(200, { ok: true });
   }
-  if (path === '/candidates/onboard') return json(200, { id: 'cand-1', profile_id: 'p-1' });
+  if (path === '/candidates/onboard') {
+    const b = (s.posts[path]?.at(-1) ?? {}) as { target_job_title?: string; job_types?: string[]; country?: string };
+    if (s.onboarding && (b.target_job_title || b.job_types?.length) && b.country) {
+      s.onboarding = { complete: true, missing: [] };
+    }
+    return json(200, { id: 'cand-1', profile_id: 'p-1' });
+  }
   if (path === '/me/matches/refresh') return json(200, { ok: true, matches_written: 0, opps_scanned: 10, reason: 'below_threshold' });
   if (path === '/billing/cancel' && method === 'POST') {
     s.remindersOff = true;
@@ -294,7 +313,9 @@ async function candidateApi(route: Route, s: CandidateState) {
 export async function signIn(
   page: Page,
   state: CandidateState = candidateState(),
-  next = '/dashboard/'
+  next = '/dashboard/',
+  /** Path the app lands on, when it is not `next` (e.g. the onboarding gate). */
+  landing = next
 ): Promise<CandidateState> {
   await mockBackends(page);
   // Registered after mockBackends, so these routes win (Playwright runs the
@@ -306,7 +327,7 @@ export async function signIn(
   // sign-in has happened. Wait for the OIDC callback first, then for the
   // destination it sends the browser to, fully loaded.
   await page.waitForURL((u) => u.pathname === '/auth/callback/', { timeout: 20_000 });
-  await page.waitForURL((u) => u.pathname === next.split(/[?#]/)[0], { timeout: 20_000, waitUntil: 'load' });
+  await page.waitForURL((u) => u.pathname === landing.split(/[?#]/)[0], { timeout: 20_000, waitUntil: 'load' });
   return state;
 }
 

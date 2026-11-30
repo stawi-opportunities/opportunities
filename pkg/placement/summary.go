@@ -113,7 +113,10 @@ func MissingRequired(f Fields) []string {
 	if strings.TrimSpace(f.TargetJobTitle) == "" {
 		miss = append(miss, "target_job_title")
 	}
-	if !looksLikeCV(f.ExtraInfo) {
+	// A CV is optional: a concrete role title is enough to build the match
+	// vector, so seekers without a CV (cooks, watchmen, farm workers) are
+	// not held back. Without a title the CV is what we match on.
+	if strings.TrimSpace(f.TargetJobTitle) == "" && !looksLikeCV(f.ExtraInfo) {
 		miss = append(miss, "capabilities")
 	}
 	if len(nonEmpty(f.JobTypes)) == 0 {

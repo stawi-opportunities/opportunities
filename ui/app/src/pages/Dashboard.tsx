@@ -37,6 +37,7 @@ import { useRenewLink } from '@/hooks/useRenewLink';
 import { WhatsAppCard } from '@/components/whatsapp/WhatsAppJoin';
 import { UserStageBanner } from '@/components/UserStageBanner';
 import { BRAND } from '@design/brand';
+import { onboardingComplete } from '@/utils/onboardingGate';
 
 /**
  * Map legacy hashes and query to canonical section + optional settings tab.
@@ -84,7 +85,9 @@ export default function Dashboard() {
   // Renew links from pass emails (?renew=<plan>) and the "Buy next month" button.
   const renewal = useRenewLink(subQ.data);
   // Subscription first: never paint product UI or load profile until allowed.
-  const subscriptionGate = useSubscriptionGate();
+  // Onboarding minimum (server verdict) gates everything but Settings and
+  // the subscription tab, which an incomplete seeker may still open.
+  const subscriptionGate = useSubscriptionGate({ onboardingExempt: activeSection === 'settings' });
   const profileGate = useMatchingProfileGate({ enabled: subscriptionGate.allowed });
   // Full journey stage (subscription + readiness) for banners / data attributes.
   const userCtx = useUserContext({ loadProfile: subscriptionGate.allowed });
@@ -120,10 +123,13 @@ export default function Dashboard() {
     } else if (next !== 'settings') {
       setSettingsTab(undefined);
     }
-    // Drop a one-off ?tab= from an email link once the user moves on.
-    if (new URLSearchParams(window.location.search).has('tab')) {
+    // Drop a one-off ?tab= (email link) or ?welcome= (end of onboarding)
+    // once the user moves on.
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('tab') || params.has('welcome')) {
       const url = new URL(window.location.href);
       url.searchParams.delete('tab');
+      url.searchParams.delete('welcome');
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     }
     window.location.hash = next;
@@ -188,6 +194,10 @@ export default function Dashboard() {
     );
 
   const tier = tierAccess(sub?.status);
+  const welcome =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('welcome') === '1';
+  const onboardingIncomplete = onboardingComplete(sub) === false;
   const unpaidStage =
     userCtx.stage === 'onboarding_paywall' || userCtx.stage === 'onboarding_intake';
   const section = activeSection as CanonicalSection;
@@ -222,6 +232,14 @@ export default function Dashboard() {
           <div className="mt-4 empty:hidden">
             <UserStageBanner stage={userCtx} />
           </div>
+        )}
+        {onboardingIncomplete && (
+          <p className="callout-warn mt-4" role="status" data-testid="finish-onboarding">
+            Tell us the job you want and where, so we can start matching you.{' '}
+            <a href="/onboarding/" className="link font-semibold">
+              Finish setting up
+            </a>
+          </p>
         )}
         <PendingCheckoutPoller />
         {/* Renew link for someone without an active pass: the billing panel
@@ -271,7 +289,12 @@ export default function Dashboard() {
                   subLoading={subQ.isLoading && sub == null}
                   // Matches is match-only: CV upload probes only when no CV.
                   // Preference gaps (salary, countries) stay on the CV hub.
-                  cvPresent={userCtx.readiness?.matchCapable ?? true}
+                  // A target role is enough to match on (seekers without a
+                  // CV); the server's onboarding verdict says one is set.
+                  cvPresent={
+                    sub?.onboarding?.complete === true || (userCtx.readiness?.matchCapable ?? true)
+                  }
+                  welcome={welcome}
                   preferenceMissing={userCtx.readiness?.preferenceMissing ?? []}
                   onUpgrade={goToPlans}
                 />

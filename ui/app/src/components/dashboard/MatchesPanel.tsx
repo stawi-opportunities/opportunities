@@ -5,6 +5,7 @@ import { OpportunitiesFeed } from '@/components/OpportunitiesFeed';
 import { FitThresholdSlider } from '@/components/dashboard/FitThresholdSlider';
 import { refreshMyMatches, type MatchRefreshResult } from '@/api/candidates';
 import { useToast } from '@/hooks/useToast';
+import { SubscribePrompt } from '@/components/dashboard/SubscribePrompt';
 import { Button } from '@/components/ui/Button';
 import { EmptyState, SkeletonRows } from '@/components/ui/States';
 import { EmptyShortlist } from './EmptyShortlist';
@@ -74,7 +75,10 @@ export function MatchesPanel({
   /** Preference gaps (salary, countries, …) — soft tip only, never “upload CV”. */
   preferenceMissing = [] as string[],
   tier,
+  welcome = false,
 }: {
+  /** Just finished onboarding: greet them with their first matches. */
+  welcome?: boolean;
   /** Subscription access + free-tier limits; omit for unrestricted. */
   tier?: TierAccess;
   /** Kept for parent API compatibility; feed is uncapped for paid plans. */
@@ -180,6 +184,22 @@ export function MatchesPanel({
 
   return (
     <div className="ds-stack">
+      {welcome && (
+        <div
+          className="rounded-xl bg-brand-soft px-4 py-4 sm:px-5"
+          role="status"
+          data-testid="welcome-matches"
+        >
+          <p className="text-lg font-bold text-main">
+            You&apos;re all set. Here are your first matches.
+          </p>
+          <p className="mt-0.5 text-sm text-main">
+            {limited
+              ? 'Look through them, then subscribe below to keep getting matches.'
+              : 'New matches appear here as we find them.'}
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <PanelHeading />
         <Button
@@ -300,6 +320,11 @@ export function MatchesPanel({
         tier={tier}
         onUpgrade={onUpgrade}
       />
+
+      {/* After the first matches: the subscription step (free seekers only). */}
+      {limited && tier && (
+        <SubscribePrompt tier={tier} welcome={welcome} onComparePlans={onUpgrade} />
+      )}
 
       <MatchesBoardLinks />
     </div>

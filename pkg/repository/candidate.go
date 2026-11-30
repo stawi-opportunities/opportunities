@@ -139,29 +139,42 @@ func (r *CandidateRepository) SaveOnboarding(ctx context.Context, c *domain.Cand
 	if c == nil || c.ID == "" || strings.TrimSpace(c.ProfileID) == "" {
 		return fmt.Errorf("repository: save onboarding: candidate id and profile id required")
 	}
+	cols := map[string]any{
+		"profile_id":          c.ProfileID,
+		"status":              c.Status,
+		"target_job_title":    c.TargetJobTitle,
+		"experience_level":    c.ExperienceLevel,
+		"job_search_status":   c.JobSearchStatus,
+		"wants_ats_report":    c.WantsATSReport,
+		"preferred_regions":   c.PreferredRegions,
+		"preferred_timezones": c.PreferredTimezones,
+		"languages":           c.Languages,
+		"preferred_roles":     c.PreferredRoles,
+		"preferred_countries": c.PreferredCountries,
+		"salary_min":          c.SalaryMin,
+		"salary_max":          c.SalaryMax,
+		"us_work_auth":        c.USWorkAuth,
+		"needs_sponsorship":   c.NeedsSponsorship,
+		"currency":            c.Currency,
+		"plan_id": gorm.Expr("CASE WHEN subscription IN ? THEN plan_id ELSE ? END",
+			billing.EntitledTiers(), c.PlanID),
+		"updated_at": time.Now().UTC(),
+	}
+	// Optional answers only ever add: a resubmit that leaves the town,
+	// phone or WhatsApp opt-in blank keeps what the seeker gave before
+	// (or set in Settings / the CV hub).
+	if strings.TrimSpace(c.PreferredLocations) != "" {
+		cols["preferred_locations"] = c.PreferredLocations
+	}
+	if c.CommWhatsapp {
+		cols["comm_whatsapp"] = true
+	}
+	if len(c.CVContactIDs) > 0 {
+		cols["cv_contact_ids"] = c.CVContactIDs
+	}
 	res := r.db(ctx, false).Model(&domain.CandidateProfile{}).
 		Where("id = ?", c.ID).
-		Updates(map[string]any{
-			"profile_id":          c.ProfileID,
-			"status":              c.Status,
-			"target_job_title":    c.TargetJobTitle,
-			"experience_level":    c.ExperienceLevel,
-			"job_search_status":   c.JobSearchStatus,
-			"wants_ats_report":    c.WantsATSReport,
-			"preferred_regions":   c.PreferredRegions,
-			"preferred_timezones": c.PreferredTimezones,
-			"languages":           c.Languages,
-			"preferred_roles":     c.PreferredRoles,
-			"preferred_countries": c.PreferredCountries,
-			"salary_min":          c.SalaryMin,
-			"salary_max":          c.SalaryMax,
-			"us_work_auth":        c.USWorkAuth,
-			"needs_sponsorship":   c.NeedsSponsorship,
-			"currency":            c.Currency,
-			"plan_id": gorm.Expr("CASE WHEN subscription IN ? THEN plan_id ELSE ? END",
-				billing.EntitledTiers(), c.PlanID),
-			"updated_at": time.Now().UTC(),
-		})
+		Updates(cols)
 	if res.Error != nil {
 		return fmt.Errorf("repository: save onboarding %s: %w", c.ID, res.Error)
 	}

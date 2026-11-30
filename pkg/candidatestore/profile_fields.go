@@ -293,18 +293,14 @@ func joinCSV(parts []string) string {
 	return strings.Join(out, ", ")
 }
 
+// splitCSV reads a list column. Rows the onboarding submit wrote before it
+// switched to comma-separated text hold JSON arrays; domain.SplitList reads
+// both, so those rows' roles and languages are not read as `["Cook"`.
 func splitCSV(s string) []string {
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
+	parts := domain.SplitList(s)
 	out := make([]string, 0, len(parts))
 	seen := map[string]struct{}{}
 	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
 		if _, ok := seen[p]; ok {
 			continue
 		}

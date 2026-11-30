@@ -257,3 +257,45 @@ func TestSubscriptionHandler_ProductIDDiffersFromProfileID(t *testing.T) {
 	require.NotContains(t, got, "renews_at")
 	require.Equal(t, float64(4), got["queued_matches"])
 }
+
+// GET /me/subscription carries the server's onboarding verdict: the UI
+// sends an incomplete seeker to onboarding before the dashboard, whatever
+// their subscription, and never decides completeness from local state.
+func TestSubscriptionHandler_OnboardingStatus(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name         string
+		candidate    *domain.CandidateProfile
+		wantComplete bool
+		wantMissing  []string
+	}{
+		{name: "new sign-in, no job-seeker row", candidate: nil, wantMissing: []string{"target_job_title", "country"}},
+		{name: "abandoned after the job question", candidate: &domain.CandidateProfile{TargetJobTitle: "Cook"}, wantMissing: []string{"country"}},
+		{name: "paid but created before onboarding existed", candidate: &domain.CandidateProfile{
+			Subscription: domain.SubscriptionPaid, PlanID: "starter"}, wantMissing: []string{"target_job_title", "country"}},
+		{name: "complete without a CV", candidate: &domain.CandidateProfile{
+			PreferredRoles: "Watchman", PreferredCountries: "KE"}, wantComplete: true, wantMissing: []string{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := httpmw.NewCandidateAuth(nil)(v1.SubscriptionHandler(v1.SubscriptionDeps{
+				Candidates: &fakeCandidateReader{candidate: tc.candidate},
+			}))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, withCandidate(t, "prof_1"))
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			var body struct {
+				Onboarding *struct {
+					Complete bool     `json:"complete"`
+					Missing  []string `json:"missing"`
+				} `json:"onboarding"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			require.NotNil(t, body.Onboarding, "onboarding is always present on this backend")
+			require.Equal(t, tc.wantComplete, body.Onboarding.Complete)
+			require.Equal(t, tc.wantMissing, body.Onboarding.Missing, "missing is [] not null when complete")
+		})
+	}
+}
