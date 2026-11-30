@@ -268,7 +268,7 @@ func TestFit_ExperienceRequirementsInTheDescription(t *testing.T) {
 		gap     int
 	}{
 		{"graduate, 3-5 years asked", grad, job("Accountant", "<li>Minimum of 3-5 years' experience in accounting</li>"), true, 2},
-		{"graduate, 2 years asked", grad, job("Accountant", "Requires 2 years of relevant experience."), true, 2},
+		{"graduate, 2 years asked (near miss, ranked down)", grad, job("Accountant", "Requires 2 years of relevant experience."), false, 1},
 		{"graduate, 1-2 years asked", grad, job("Accountant", "1–2 years professional experience"), false, 1},
 		{"graduate, entry role", grad, job("Accountant", "0-1 years experience. Fresh graduates welcome."), false, 0},
 		{"lead, 1-2 years asked", lead, job("Customer Service Representative", "1-2 years experience in customer service"), true, -2},
@@ -373,38 +373,95 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 		return matching.FitInput{Job: matching.JobFacts{Title: title, Country: "KE", Description: desc},
 			Semantic: 0.6, Title: 0.9, HasTitle: true, SeekerTitle: seekerTitle}
 	}
-	trucker := &matching.SeekerProfile{Titles: []string{"Long Haul Truck Driver"}, Band: matching.BandMid, Years: 9, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
-	supervisor := &matching.SeekerProfile{Titles: []string{"Front Office Manager"}, Band: matching.BandLead, Years: 7, Manages: true, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	ke := func(title string, band, years int, manages bool) *matching.SeekerProfile {
+		return &matching.SeekerProfile{Titles: []string{title}, Band: band, Years: years, Manages: manages,
+			HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	}
+	trucker := ke("Long Haul Truck Driver", matching.BandMid, 9, false)
+	frontOffice := ke("Front Office Manager", matching.BandLead, 7, true)
 	paralegal := &matching.SeekerProfile{Titles: []string{"Paralegal", "Legal Clerk"}, Band: matching.BandEntry, Years: 2, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
-	grad := &matching.SeekerProfile{Titles: []string{"Registered Nurse"}, Band: matching.BandEntry, Years: 1, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
-	senior := &matching.SeekerProfile{Titles: []string{"M&E Specialist"}, Band: matching.BandLead, Years: 10, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
+	grad := ke("Registered Nurse", matching.BandEntry, 1, false)
+	senior := ke("M&E Specialist", matching.BandLead, 10, false)
+	receptionist := ke("Receptionist", matching.BandSenior, 6, false)
+	cashier := ke("Cashier", matching.BandSenior, 6, false)
+	salesManager := ke("Sales Manager", matching.BandLead, 7, true)
+	dataEngineer := ke("Data Engineer", matching.BandMid, 4, false)
+	backend := ke("Backend Developer", matching.BandMid, 4, false)
+	procurement := ke("Procurement Officer", matching.BandMid, 4, false)
+	teacher := ke("Teacher", matching.BandMid, 4, false)
+	civil := ke("Civil Engineer", matching.BandSenior, 8, false)
+	deputy := ke("Deputy Headteacher", matching.BandLead, 12, true)
+	accountant := ke("Accountant", matching.BandMid, 4, false)
 	cases := []struct {
 		name    string
 		p       *matching.SeekerProfile
 		in      matching.FitInput
 		blocked bool
+		penal   bool // allowed, ranked down (a one-level gap)
 	}{
-		{"school bus driver for a truck driver", trucker, in("School Bus Driver", "Long Haul Truck Driver", ""), true},
-		{"tipper truck driver for a truck driver", trucker, in("Tipper Truck Driver", "Long Haul Truck Driver", ""), false},
-		{"company driver for a truck driver", trucker, in("Company Driver", "Long Haul Truck Driver", ""), false},
-		{"receptionist for a front-office manager", supervisor, in("Front Desk Receptionist", "Front Office Manager", ""), true},
-		{"guest relations executive for a manager", supervisor, in("Guest Relations Executive", "Front Office Manager", ""), true},
-		{"front office manager for a manager", supervisor, in("Front Office Manager", "Front Office Manager", ""), false},
-		{"accounts clerk for a paralegal", paralegal, in("Accounts Clerk", "Legal Clerk", ""), true},
-		{"legal counsel for a paralegal", paralegal, in("Legal Counsel II", "Paralegal", ""), true},
-		{"litigation clerk for a paralegal", paralegal, in("Litigation Clerk", "Legal Clerk", ""), false},
-		{"two (2) years for a graduate", grad, in("Registered Nurse", "Registered Nurse", "At least two (2) years of clinical experience."), true},
-		{"MEAL officer for a senior specialist who does not manage", senior, in("MEAL Officer", "M&E Specialist", ""), false},
+		// Intended blocks.
+		{"school bus driver for a truck driver", trucker, in("School Bus Driver", "Long Haul Truck Driver", ""), true, false},
+		{"receptionist for a front-office manager", frontOffice, in("Front Desk Receptionist", "Front Office Manager", ""), true, false},
+		{"accounts clerk for a paralegal", paralegal, in("Accounts Clerk", "Legal Clerk", ""), true, false},
+		{"legal counsel for a paralegal", paralegal, in("Legal Counsel II", "Paralegal", ""), true, false},
+		{"key account manager for an accountant", accountant, in("Key Account Manager", "Accountant", ""), true, false},
+		{"cashier for a receptionist", receptionist, in("Cashier", "Receptionist", ""), true, false},
+		{"three years for a graduate", grad, in("Registered Nurse", "Registered Nurse", "Minimum three (3) years of clinical experience."), true, false},
+		{"health caregiver for a teacher", teacher, in("Caregiver", "Teacher", ""), true, false},
+		{"truck driver for a procurement officer", procurement, in("Truck Driver", "Procurement Officer", ""), true, false},
+		// Allowed.
+		{"tipper truck driver for a truck driver", trucker, in("Tipper Truck Driver", "Long Haul Truck Driver", ""), false, false},
+		{"company driver for a truck driver", trucker, in("Company Driver", "Long Haul Truck Driver", ""), false, false},
+		{"front office manager for a manager", frontOffice, in("Front Office Manager", "Front Office Manager", ""), false, false},
+		{"litigation clerk for a paralegal", paralegal, in("Litigation Clerk", "Legal Clerk", ""), false, false},
+		{"MEAL officer for a senior specialist who does not manage", senior, in("MEAL Officer", "M&E Specialist", ""), false, false},
+		{"receptionist for a receptionist of six years", receptionist, in("Receptionist", "Receptionist", ""), false, false},
+		{"front desk receptionist for a receptionist", receptionist, in("Front Desk Receptionist", "Receptionist", ""), false, false},
+		{"cashier for a cashier of six years", cashier, in("Cashier", "Cashier", ""), false, false},
+		// Manager to individual contributor: a step down, ranked lower.
+		{"guest relations executive for a front-office manager", frontOffice, in("Guest Relations Executive", "Front Office Manager", ""), false, true},
+		{"sales executive for a sales manager", salesManager, in("Sales Executive", "Sales Manager", ""), false, true},
+		{"business development executive for a sales manager", salesManager, in("Business Development Executive", "Sales Manager", ""), false, true},
+		{"territory sales representative for a sales manager", salesManager, in("Territory Sales Representative", "Sales Manager", ""), false, true},
+		// Adjacent fields.
+		{"backend developer for a data engineer", dataEngineer, in("Backend Developer", "Data Engineer", ""), false, false},
+		{"data engineer for a backend developer", backend, in("Data Engineer", "Backend Developer", ""), false, false},
+		{"logistics officer for a procurement officer", procurement, in("Logistics Officer", "Procurement Officer", ""), false, false},
+		{"ECD caregiver for a teacher", teacher, in("ECD Caregiver", "Teacher", ""), false, false},
+		// Senior and lead titles that hold support or head words.
+		{"clerk of works for a civil engineer", civil, in("Clerk of Works", "Civil Engineer", ""), false, false},
+		{"headteacher for a deputy headteacher", deputy, in("Headteacher", "Deputy Headteacher", ""), false, false},
+		// Entry level against "2 years": a near miss.
+		{"two (2) years for a graduate", grad, in("Registered Nurse", "Registered Nurse", "At least two (2) years of clinical experience."), false, true},
+		{"nurse, minimum two (2) years, for a graduate", grad, in("Nurse", "Registered Nurse", "Nurse – minimum two (2) years of experience in a busy hospital."), false, true},
+		{"2 years for a graduate", grad, in("Staff Nurse", "Registered Nurse", "2 years experience required."), false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.blocked, matching.Fit(tc.p, tc.in, cal).Blocked)
+			r := matching.Fit(tc.p, tc.in, cal)
+			require.Equal(t, tc.blocked, r.Blocked, "reason=%s gap=%d", r.Reason, r.Gap)
+			if !tc.blocked {
+				require.Equal(t, tc.penal, r.Gap != 0, "gap=%d", r.Gap)
+				if tc.penal {
+					full := tc.in
+					full.Job.Description = ""
+					require.Less(t, r.Score, matching.Fit(&matching.SeekerProfile{Titles: tc.p.Titles,
+						HomeCountry: "KE", AcceptCountries: []string{"KE"}}, full, cal).Score, "ranked down")
+				}
+			}
 		})
 	}
 	require.Equal(t, matching.BandLead, matching.TitleBand("Senior HR Manager"))
 	require.Equal(t, matching.BandSenior, matching.TitleBand("Legal Counsel"))
 	require.Equal(t, matching.BandEntry, matching.TitleBand("Junior Legal Counsel"))
-	// "Key Account Manager" is a sales role, not accounting.
-	accountant := &matching.SeekerProfile{Titles: []string{"Accountant"}, Band: matching.BandMid, HomeCountry: "KE", AcceptCountries: []string{"KE"}}
-	require.True(t, matching.Fit(accountant, in("Key Account Manager", "Accountant", ""), cal).Blocked)
+	require.Equal(t, matching.BandSenior, matching.TitleBand("Clerk of Works"))
+	require.Equal(t, matching.BandLead, matching.TitleBand("Headteacher"))
+	require.Equal(t, matching.BandLead, matching.TitleBand("Head Teacher"))
+
+	for title, want := range map[string]bool{
+		"Sales Manager": true, "Head of HR": true, "Headteacher": true,
+		"Shift Supervisor": false, "Supervisor": false, "Staff Software Engineer": false, "Sales Executive": false,
+	} {
+		require.Equal(t, want, matching.ManagesPeople(title), title)
+	}
 }

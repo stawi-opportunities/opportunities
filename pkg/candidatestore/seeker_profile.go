@@ -54,9 +54,10 @@ func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
 	p.Band = SeniorityBand(firstNonEmptyStr(pf.Seniority, pf.ExperienceLevel), pf.YearsExperience)
 	// A seeker whose current role leads people ("Regional Sales Manager",
 	// "Head of HR") is at least lead level, whatever the seniority word says.
-	if tb := matching.TitleBand(firstNonEmptyStr(pf.CurrentTitle, pf.TargetJobTitle)); tb >= matching.BandLead && pf.YearsExperience >= 5 {
+	// A supervisor title alone does not make them a manager.
+	if own := firstNonEmptyStr(pf.CurrentTitle, pf.TargetJobTitle); pf.YearsExperience >= 5 && matching.ManagesPeople(own) {
 		p.Manages = true
-		if tb > p.Band {
+		if tb := matching.TitleBand(own); tb > p.Band {
 			p.Band = tb
 		}
 	}

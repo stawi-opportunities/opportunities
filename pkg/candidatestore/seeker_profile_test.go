@@ -111,4 +111,10 @@ func TestSeekerProfileFromFields_ManagersAndGenericTitles(t *testing.T) {
 
 	ic := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{CurrentTitle: "M&E Specialist", YearsExperience: 10})
 	require.False(t, ic.Manages)
+
+	// A supervisor leads a shift, not a function: not a manager, and the
+	// title does not lift them to lead level.
+	sup := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{CurrentTitle: "Warehouse Supervisor", YearsExperience: 7})
+	require.False(t, sup.Manages)
+	require.Equal(t, matching.BandSenior, sup.Band)
 }

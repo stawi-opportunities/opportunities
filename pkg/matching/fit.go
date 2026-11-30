@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	lru "github.com/hashicorp/golang-lru/v2"
 )
 
 // Seeker-side fit rules applied after semantic retrieval. Retrieval finds
@@ -216,7 +218,7 @@ var reTitleLanguage = regexp.MustCompile(`(?i)\b(german|dutch|french|spanish|ita
 var (
 	reTitleIntern = regexp.MustCompile(`(?i)\b(intern|interns|internship|trainee|traineeship|apprentice|apprenticeship|industrial attachment|attachment|werkstudent|werkstudentin|praktikum|praktikant|praktikantin|ausbildung|azubi|stagiaire|alternance|alternant|working student|graduate programme|graduate program|graduate trainee|national service|nysc)\b`)
 	reTitleExec   = regexp.MustCompile(`(?i)\b(director|chief|vp|svp|evp|vice president|cto|ceo|cfo|coo|cmo|cio|ciso|managing partner|general manager|country manager|managing director|executive director)\b`)
-	reTitleLead   = regexp.MustCompile(`(?i)\b(head of|head,|lead|principal|staff (?:software |data |machine learning |ml |site reliability |security |backend |frontend |platform )?(?:engineer|scientist|developer|architect)|senior manager|team lead|teamleiter|leiter|leiterin|supervisor)\b`)
+	reTitleLead   = regexp.MustCompile(`(?i)\b(head of|head,|head ?teacher|head ?master|head ?mistress|lead|principal|staff (?:software |data |machine learning |ml |site reliability |security |backend |frontend |platform )?(?:engineer|scientist|developer|architect)|senior manager|team lead|teamleiter|leiter|leiterin|supervisor)\b`)
 	// Lead-word titles that are not leadership roles.
 	reTitleLeadNot = regexp.MustCompile(`(?i)\blead (generation|gen)\b`)
 	// Assistant roles to an executive are entry/mid roles, not executive ones.
@@ -249,9 +251,10 @@ func TitleBand(title string) int {
 		return BandEntry
 	case reTitleManager.MatchString(title) && !reTitleICManager.MatchString(title):
 		return BandLead
-	case reTitleProfession.MatchString(title):
+	case reTitleProfession.MatchString(title), reTitleSiteSenior.MatchString(title):
 		// Counsel / advocate roles need admission and practice: senior to a
-		// paralegal or clerk, a peer for a practising lawyer.
+		// paralegal or clerk, a peer for a practising lawyer. A clerk of
+		// works supervises a construction site for the client.
 		return BandSenior
 	}
 	return BandUnknown
@@ -260,27 +263,70 @@ func TitleBand(title string) int {
 var (
 	// Titles of support roles: entry level wherever they appear.
 	reTitleSupport = regexp.MustCompile(`(?i)\b(receptionist|front desk|clerk|assisting|cashier|attendant|messenger|office assistant|data entry|turn ?boy|helper)\b`)
+	// Senior site roles whose title holds a support noun ("Clerk of Works").
+	reTitleSiteSenior = regexp.MustCompile(`(?i)\bclerk of (?:the )?works?\b`)
 	// Management nouns: a role that leads people or a function.
-	reTitleManagement = regexp.MustCompile(`(?i)\b(manager|managerin|head|lead|director|chief|controller|supervisor|principal|partner|superintendent|foreman|matron|in-charge|in charge)\b`)
+	reTitleManagement = regexp.MustCompile(`(?i)\b(manager|managerin|head|head ?teacher|head ?master|head ?mistress|lead|director|chief|controller|supervisor|principal|partner|superintendent|foreman|matron|in-charge|in charge)\b`)
 	reTitleProfession = regexp.MustCompile(`(?i)\b(counsel|advocate|attorney|solicitor|barrister|lawyer)\b`)
+	// reSupervisor: a supervisor leads a shift or crew, not a function; the
+	// word alone does not make a seeker a manager (ManagesPeople).
+	reSupervisor = regexp.MustCompile(`(?i)\bsupervisors?\b`)
 )
 
+// ManagesPeople reports whether a seeker's own title leads people or a
+// function ("Regional Sales Manager", "Head of HR", "Headteacher"): a lead-
+// or executive-band title with a management noun other than "supervisor".
+// Technical leads without one ("Staff Software Engineer") do not.
+func ManagesPeople(title string) bool {
+	t := reSupervisor.ReplaceAllString(title, " ")
+	return TitleBand(t) >= BandLead && reTitleManagement.MatchString(t)
+}
+
+// supportNouns returns the support-role nouns a title names ("receptionist",
+// "front desk"), lower-cased; a clerk of works is not a support role.
+func supportNouns(title string) []string {
+	t := reTitleSiteSenior.ReplaceAllString(title, " ")
+	ms := reTitleSupport.FindAllString(t, -1)
+	for i := range ms {
+		ms[i] = strings.Join(strings.Fields(strings.ToLower(ms[i])), " ")
+	}
+	return ms
+}
+
 // icBand reads the level of a title with no explicit seniority cue, for
-// comparison with a more senior seeker only: support roles are entry level,
-// and for a seeker who manages people (SeekerProfile.Manages), a title
-// without management in it is an individual-contributor (mid-level) role. BandUnknown when it cannot say.
-func icBand(p *SeekerProfile, title string) int {
-	switch {
-	case reTitleSupport.MatchString(title):
+// comparison with a more senior seeker only: support roles are entry level
+// (unless the seeker's own title is that support occupation: a receptionist
+// of six years is a receptionist), and for a seeker who manages people
+// (SeekerProfile.Manages) a title without management in it is an
+// individual-contributor role one level below them — a step down to rank
+// lower, never a block. BandUnknown when it cannot say.
+func icBand(p *SeekerProfile, seekerTitle, title string) int {
+	if nouns := supportNouns(title); len(nouns) > 0 {
+		own := strings.ToLower(seekerTitle)
+		for _, n := range nouns {
+			if strings.Contains(own, n) {
+				return BandUnknown
+			}
+		}
 		return BandEntry
-	case p.Manages && !reTitleManagement.MatchString(title):
-		return BandMid
+	}
+	if p.Manages && !reTitleManagement.MatchString(title) {
+		return max(p.Band-1, BandEntry)
 	}
 	return BandUnknown
 }
 
 // SeniorityGap is listing band minus seeker band (0 when either is unknown).
+// The seeker's first title stands in for the one closest to the listing.
 func SeniorityGap(p *SeekerProfile, j JobFacts) int {
+	seekerTitle := ""
+	if len(p.Titles) > 0 {
+		seekerTitle = p.Titles[0]
+	}
+	return seniorityGap(p, seekerTitle, j)
+}
+
+func seniorityGap(p *SeekerProfile, seekerTitle string, j JobFacts) int {
 	if p.Band == BandUnknown {
 		return 0
 	}
@@ -288,7 +334,7 @@ func SeniorityGap(p *SeekerProfile, j JobFacts) int {
 	if b == BandUnknown {
 		// Only ever used to find a role too junior for the seeker, never to
 		// raise one out of reach ("Nursing Officer" is a graduate grade).
-		if ib := icBand(p, j.Title); ib != BandUnknown && ib < p.Band {
+		if ib := icBand(p, seekerTitle, j.Title); ib != BandUnknown && ib < p.Band {
 			b = ib
 		}
 	}
@@ -366,7 +412,8 @@ var bandYears = map[int]int{BandIntern: 0, BandEntry: 1, BandMid: 3, BandSenior:
 
 // experienceGap compares a listing's stated experience requirement with the
 // seeker's years, as a band gap: +2 when it asks for far more than they have
-// (or 2+ years from a graduate), +1 for a near miss, -2 when an experienced
+// (or 3+ years from a graduate), +1 for a near miss (2 years from a
+// graduate), -2 when an experienced
 // seeker is far over an explicit range ("1-2 years"); 0 when it fits or
 // either side is unknown. "5+ years" is a minimum, never a cap.
 func experienceGap(p *SeekerProfile, desc string) int {
@@ -384,7 +431,9 @@ func experienceGap(p *SeekerProfile, desc string) int {
 	}
 	entry := p.Band != BandUnknown && p.Band <= BandEntry
 	switch {
-	case lo >= years+3 || (entry && lo >= 2):
+	// An entry-level seeker against "2 years" is a near miss (ranked down);
+	// three or more is out of reach.
+	case lo >= years+3 || (entry && lo >= 3):
 		return 2
 	case lo > years || (entry && lo >= 1):
 		return 1
@@ -472,7 +521,11 @@ func Fit(p *SeekerProfile, in FitInput, cal FitCalibration) FitResult {
 		if !LanguageFit(p, in.Job) {
 			return FitResult{Blocked: true, Reason: "language", Location: r.Location}
 		}
-		r.Gap = SeniorityGap(p, in.Job)
+		seekerTitle := in.SeekerTitle
+		if seekerTitle == "" && len(p.Titles) > 0 {
+			seekerTitle = p.Titles[0]
+		}
+		r.Gap = seniorityGap(p, seekerTitle, in.Job)
 		if r.Gap <= -2 || r.Gap >= 2 {
 			return FitResult{Blocked: true, Reason: "seniority", Location: r.Location, Gap: r.Gap}
 		}
@@ -675,37 +728,95 @@ func itoa(n int) string { return strconv.Itoa(n) }
 // occupationDomains are the fields a title's own words place it in. Two
 // titles that share a role noun ("Legal Clerk", "Accounts Clerk") but sit in
 // different fields are different occupations; a title naming no field says
-// nothing.
-var occupationDomains = map[string]*regexp.Regexp{
-	"legal":       regexp.MustCompile(`(?i)\b(legal|law|paralegal|litigation|conveyancing|counsel|advocate|attorney|solicitor|lawyer|compliance)\b`),
-	"finance":     regexp.MustCompile(`(?i)\b(account|accounts|accounting|accountant|finance|financial|audit|auditor|tax|payroll|credit|treasury|bookkeep\w*)\b`),
-	"health":      regexp.MustCompile(`(?i)\b(nurse|nursing|clinical|clinic|medical|health|midwi\w+|pharmac\w+|hospital|patient|caregiver)\b`),
-	"hospitality": regexp.MustCompile(`(?i)\b(hotel|front office|guest|reservations|housekeeping|restaurant|chef|cook|waiter|waitress|bar(tender)?|hospitality|concierge)\b`),
-	"transport":   regexp.MustCompile(`(?i)\b(driver|truck|lorry|bus|van|fleet|haulage|courier|dispatch(er)?|rider|chauffeur|logistics)\b`),
-	"software":    regexp.MustCompile(`(?i)\b(software|developer|frontend|front-end|backend|back-end|full ?stack|devops|sre|mobile|android|ios|programmer)\b`),
-	"data":        regexp.MustCompile(`(?i)\b(data|analytics|bi|business intelligence|statistic\w*|insights)\b`),
-	"sales":       regexp.MustCompile(`(?i)\b(sales|business development|account executive|key account|territory|merchandis\w+)\b`),
-	"marketing":   regexp.MustCompile(`(?i)\b(marketing|brand|seo|content|social media|communications|pr)\b`),
-	"hr":          regexp.MustCompile(`(?i)\b(hr|human resources?|people|talent|recruit\w*|payroll)\b`),
-	"education":   regexp.MustCompile(`(?i)\b(teacher|tutor|lecturer|teaching|school|education|instructor)\b`),
-	"procurement": regexp.MustCompile(`(?i)\b(procurement|purchasing|buyer|sourcing|supply chain|stores|inventory)\b`),
-	"electrical":  regexp.MustCompile(`(?i)\b(electrician|electrical|solar|pv|wireman)\b`),
-	"design":      regexp.MustCompile(`(?i)\b(designer|design|ux|ui|graphic|creative)\b`),
+// nothing. Bit i of a domainSet is occupationDomains[i].
+var occupationDomains = []struct {
+	name string
+	re   *regexp.Regexp
+}{
+	{"legal", regexp.MustCompile(`(?i)\b(legal|law|paralegal|litigation|conveyancing|counsel|advocate|attorney|solicitor|lawyer|compliance)\b`)},
+	{"finance", regexp.MustCompile(`(?i)\b(account|accounts|accounting|accountant|finance|financial|audit|auditor|tax|payroll|credit|treasury|bookkeep\w*)\b`)},
+	{"health", regexp.MustCompile(`(?i)\b(nurse|nursing|clinical|clinic|medical|health|midwi\w+|pharmac\w+|hospital|patient)\b`)},
+	{"hospitality", regexp.MustCompile(`(?i)\b(hotel|front office|guest|reservations|housekeeping|restaurant|chef|cook|waiter|waitress|bar(tender)?|hospitality|concierge)\b`)},
+	{"transport", regexp.MustCompile(`(?i)\b(driver|truck|lorry|bus|van|fleet|haulage|courier|dispatch(er)?|rider|chauffeur|logistics)\b`)},
+	{"software", regexp.MustCompile(`(?i)\b(software|developer|frontend|front-end|backend|back-end|full ?stack|devops|sre|mobile|android|ios|programmer)\b`)},
+	{"data", regexp.MustCompile(`(?i)\b(data|analytics|bi|business intelligence|statistic\w*|insights)\b`)},
+	{"sales", regexp.MustCompile(`(?i)\b(sales|business development|account executive|key account|territory|merchandis\w+)\b`)},
+	{"marketing", regexp.MustCompile(`(?i)\b(marketing|brand|seo|content|social media|communications|pr)\b`)},
+	{"hr", regexp.MustCompile(`(?i)\b(hr|human resources?|people|talent|recruit\w*|payroll)\b`)},
+	{"education", regexp.MustCompile(`(?i)\b(teacher|head ?teacher|tutor|lecturer|teaching|school|education|instructor|ecd|ecde|early childhood|day ?care|nursery|creche|childcare|child care)\b`)},
+	{"procurement", regexp.MustCompile(`(?i)\b(procurement|purchasing|buyer|sourcing|supply chain|stores|inventory|logistics)\b`)},
+	{"electrical", regexp.MustCompile(`(?i)\b(electrician|electrical|solar|pv|wireman)\b`)},
+	{"design", regexp.MustCompile(`(?i)\b(designer|design|ux|ui|graphic|creative)\b`)},
 }
 
-// reSalesAccount: "account" in a sales title is a client, not bookkeeping.
-var reSalesAccount = regexp.MustCompile(`(?i)\b(key account|account executive|account manager|accounts? director)\b`)
+type domainSet uint32
 
-func domainsOf(title string) map[string]bool {
-	out := map[string]bool{}
-	for d, re := range occupationDomains {
-		if re.MatchString(title) {
-			out[d] = true
+func domainBit(name string) domainSet {
+	for i, d := range occupationDomains {
+		if d.name == name {
+			return 1 << i
 		}
 	}
-	if out["finance"] && reSalesAccount.MatchString(title) && !regexp.MustCompile(`(?i)\baccountant|accounting\b`).MatchString(title) {
-		delete(out, "finance")
-		out["sales"] = true
+	panic("matching: unknown occupation domain " + name)
+}
+
+var (
+	domFinance   = domainBit("finance")
+	domSales     = domainBit("sales")
+	domHealth    = domainBit("health")
+	domEducation = domainBit("education")
+	domTransport = domainBit("transport")
+	// adjacentDomains are fields whose roles overlap enough that a title in
+	// one is not another occupation for a seeker in the other ("Data
+	// Engineer" and "Backend Developer").
+	adjacentDomains = map[domainSet]domainSet{
+		domainBit("data"):     domainBit("software"),
+		domainBit("software"): domainBit("data"),
+	}
+)
+
+var (
+	// reSalesAccount: "account" in a sales title is a client, not bookkeeping.
+	reSalesAccount = regexp.MustCompile(`(?i)\b(key account|account executive|account manager|accounts? director)\b`)
+	reAccountant   = regexp.MustCompile(`(?i)\b(accountant|accounting)\b`)
+	// A caregiver is health work, except in early-childhood care.
+	reCaregiver = regexp.MustCompile(`(?i)\bcare ?givers?\b`)
+)
+
+// domainCacheSize bounds the per-title domain cache: listing and seeker
+// titles repeat heavily across a fan-out, and each miss runs every domain
+// regexp.
+const domainCacheSize = 8192
+
+var domainCache = func() *lru.Cache[string, domainSet] {
+	c, err := lru.New[string, domainSet](domainCacheSize)
+	if err != nil {
+		panic(err) // only for a non-positive size
+	}
+	return c
+}()
+
+func domainsOf(title string) domainSet {
+	if d, ok := domainCache.Get(title); ok {
+		return d
+	}
+	d := computeDomains(title)
+	domainCache.Add(title, d)
+	return d
+}
+
+func computeDomains(title string) domainSet {
+	var out domainSet
+	for i, d := range occupationDomains {
+		if d.re.MatchString(title) {
+			out |= 1 << i
+		}
+	}
+	if out&domFinance != 0 && reSalesAccount.MatchString(title) && !reAccountant.MatchString(title) {
+		out = out&^domFinance | domSales
+	}
+	if reCaregiver.MatchString(title) && out&domEducation == 0 {
+		out |= domHealth
 	}
 	return out
 }
@@ -733,14 +844,17 @@ func sameDriving(seekerTitle, jobTitle string) bool {
 // share none.
 func sameOccupationField(seekerTitle, jobTitle string) bool {
 	a, b := domainsOf(seekerTitle), domainsOf(jobTitle)
-	if len(a) == 0 || len(b) == 0 {
+	if a == 0 || b == 0 {
 		return true
 	}
-	for d := range a {
-		if b[d] {
-			if d == "transport" {
-				return sameDriving(seekerTitle, jobTitle)
-			}
+	if shared := a & b; shared != 0 {
+		if shared == domTransport {
+			return sameDriving(seekerTitle, jobTitle)
+		}
+		return true
+	}
+	for d, adj := range adjacentDomains {
+		if a&d != 0 && b&adj != 0 {
 			return true
 		}
 	}
