@@ -32,30 +32,10 @@ type agentChatRequest struct {
 	// Context selects product mode: "placement" (default) or "opportunity".
 	Context     string                  `json:"context,omitempty"`
 	Opportunity *opportunityChatContext `json:"opportunity,omitempty"`
-}
-
-// sessionStore is an in-process cache of chat-agent session ids per
-// (candidate, context_key). Opportunity view uses one shared session for all
-// jobs; the current listing is supplied each turn via documents/runtime.
-// Durable state lives in chat-agent.
-type sessionStore struct {
-	mu    sync.Mutex
-	byKey map[string]string
-}
-
-func (s *sessionStore) get(key string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.byKey[key]
-}
-
-func (s *sessionStore) set(key, sessionID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.byKey == nil {
-		s.byKey = map[string]string{}
-	}
-	s.byKey[key] = sessionID
+	// ConfirmFields names preference fields the seeker confirmed with an
+	// explicit action this turn (opportunity side-chat). Other preference
+	// changes in that mode must be stated in the seeker's own words.
+	ConfirmFields []string `json:"confirm_fields,omitempty"`
 }
 
 // MeChatAgentDeps wires the platform chat-agent consumer path.
@@ -66,7 +46,7 @@ type MeChatAgentDeps struct {
 	Placement *placement.Service
 	Profiles  placement.ProfileStore
 	// Sessions caches session ids (optional; nil uses ephemeral per request create).
-	Sessions *sessionStore
+	Sessions *ChatSessionStore
 	// ensureOnce registers product contexts once (best-effort).
 	ensureOnce sync.Once
 }
@@ -83,7 +63,9 @@ func MeChatAgentHandler(deps *MeChatAgentDeps) http.HandlerFunc {
 		}
 	}
 	if deps.Sessions == nil {
-		deps.Sessions = &sessionStore{byKey: map[string]string{}}
+		// Without the caller's store no loop ends retired sessions; they are
+		// left to the agent's own lifecycle.
+		deps.Sessions = NewChatSessionStore()
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -158,73 +140,87 @@ func MeChatAgentHandler(deps *MeChatAgentDeps) http.HandlerFunc {
 		// opportunity threads never inherit or overwrite that transcript.
 		stored, _ := loadOnboardingEnvelope(ctx, deps.Drafts, candidateID)
 		priorFields := fieldsFromEnvelope(stored)
+		if isListingText(priorFields.ExtraInfo) {
+			// A listing folded into the CV by older side-chat code.
+			priorFields.ExtraInfo = ""
+		}
 		priorFields = hydrateCapabilities(ctx, MeChatDeps{
 			Drafts: deps.Drafts, Placement: deps.Placement, Profiles: deps.Profiles,
 		}, candidateID, priorFields)
 		seed := fieldsToAgentMap(priorFields)
 		// Overlay client draft.
-		seed = mergeAgentMaps(seed, fieldsToAgentMap(sanitizeFields(in.Draft)))
+		clientDraft := sanitizeFields(in.Draft)
+		if isListingText(clientDraft.ExtraInfo) {
+			clientDraft.ExtraInfo = ""
+		}
+		seed = mergeAgentMaps(seed, fieldsToAgentMap(clientDraft))
 
-		var docs []chatagentclient.DocumentEvidence
+		var cvDocs []chatagentclient.DocumentEvidence
 		if cvText != "" {
-			docs = append(docs, chatagentclient.DocumentEvidence{
+			cvDocs = append(cvDocs, chatagentclient.DocumentEvidence{
 				Name: "capabilities", Kind: "cv", Text: truncateRunes(cvText, 80_000),
 			})
 		} else if s := strings.TrimSpace(priorFields.ExtraInfo); s != "" {
-			docs = append(docs, chatagentclient.DocumentEvidence{
+			cvDocs = append(cvDocs, chatagentclient.DocumentEvidence{
 				Name: "capabilities", Kind: "cv", Text: truncateRunes(s, 80_000),
 			})
 		}
 
-		// User-facing message stays clean. Job context is supplied via runtime +
-		// the opportunity document so session transcripts never show chrome.
-		userFacingMsg := stripViewingChrome(msg)
+		// User-facing message stays clean: no legacy viewing chrome, and no
+		// job reference the seeker typed themselves.
+		userFacingMsg := stripJobRefTag(stripViewingChrome(msg))
+		if userFacingMsg == "" {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "empty_message", "message, linkedin, or cv_text is required")
+			return
+		}
 
-		runtime := map[string]any{}
-		var listingDoc *chatagentclient.DocumentEvidence
+		// The job in view is ephemeral: it reaches the model as this turn's
+		// context document only. Sending a message while it is open is what
+		// engages it, and the turn then records its compact reference.
+		var (
+			contextDocs []chatagentclient.DocumentEvidence
+			jobRef      chatJobRef
+			engagedJob  bool
+		)
 		if mode == "opportunity" && in.Opportunity != nil {
-			op := in.Opportunity
-			runtime["opportunity_id"] = op.ID
-			runtime["opportunity_slug"] = op.Slug
-			runtime["opportunity_title"] = op.Title
-			runtime["opportunity_entity"] = op.Entity
-			runtime["opportunity_location"] = op.Location
-			runtime["opportunity_kind"] = op.Kind
-			if u := strings.TrimSpace(op.ApplyURL); u != "" {
-				runtime["opportunity_apply_url"] = u
-			}
-			// Structured listing text so the model can extract title/company/location
-			// and discuss fit without relying on session-seeded docs from an older job.
-			listingDoc = &chatagentclient.DocumentEvidence{
+			contextDocs = append(contextDocs, chatagentclient.DocumentEvidence{
 				Name: "opportunity",
 				Kind: "listing",
-				Text: truncateRunes(formatOpportunityListingDoc(op), 14_000),
+				Text: truncateRunes(formatOpportunityListingDoc(in.Opportunity), oppChatListingRunes),
+			})
+			// A CV upload while a listing is open is about the CV, not the job.
+			if cvText == "" {
+				jobRef, engagedJob = jobRefFromContext(in.Opportunity)
 			}
-			docs = append(docs, *listingDoc)
 		}
 
 		// One opportunity-view session per candidate (shared across all job pages).
-		// Current listing is always supplied via runtime + documents on each turn.
 		sessionKey := candidateID + "|" + contextKey
+		// Held for this turn: the session is not ended while a turn uses it.
+		sess := deps.Sessions.acquire(sessionKey)
+		defer func() { deps.Sessions.release(sess.ID) }()
 
-		// Placement: resume intake transcript. Opportunity: seed profile
-		// fields/docs only — never onboarding chat history.
-		var seedMsgs []chatagentclient.ChatMessage
-		if mode != "opportunity" {
-			seedMsgs = historyToAgent(filterPlacementMessages(stored.Messages))
-		}
-
-		sessionID := deps.Sessions.get(sessionKey)
-		if sessionID == "" {
-			sess, cerr := deps.Client.CreateSession(ctx, chatagentclient.CreateSessionRequest{
+		if sess.ID == "" {
+			// Placement resumes the intake transcript; opportunity resumes the
+			// seeker's recent job thread. Both are bounded.
+			var seedMsgs []chatagentclient.ChatMessage
+			lastJob := ""
+			if mode == "opportunity" {
+				seedMsgs, lastJob = opportunitySeedFromClient(in.History)
+			} else {
+				// The full intake transcript: the session's messages are what
+				// the draft persists, so a bounded seed would truncate it. The
+				// chat-agent bounds what it puts in the prompt.
+				seedMsgs = historyToAgent(filterPlacementMessages(stored.Messages))
+			}
+			created, cerr := deps.Client.CreateSession(ctx, chatagentclient.CreateSessionRequest{
 				SubjectID:        candidateID,
 				ContextKey:       contextKey,
 				InlineConfig:     &inline,
 				SeedFields:       seed,
-				Documents:        docs,
+				Documents:        cvDocs,
 				SeedMessages:     seedMsgs,
-				Runtime:          runtime,
-				EvaluateEvidence: len(docs) > 0 || len(seed) > 0,
+				EvaluateEvidence: len(cvDocs) > 0 || len(seed) > 0,
 			})
 			if cerr != nil {
 				log.WithError(cerr).Error("me/chat: CreateSession failed")
@@ -232,56 +228,76 @@ func MeChatAgentHandler(deps *MeChatAgentDeps) http.HandlerFunc {
 					"I couldn't start the assistant session. Your message was not processed — please try again in a moment.")
 				return
 			}
-			sessionID = sess.ID
-			deps.Sessions.set(sessionKey, sessionID)
+			sess = chatSession{ID: created.ID, LastJobID: lastJob}
+			// Held before it is cached, so no eviction can retire it first.
+			deps.Sessions.hold(sess.ID)
+			deps.Sessions.set(sessionKey, sess)
 		}
 
 		structured := map[string]any{}
 		if li := normalizeLinkedIn(in.LinkedIn); li != "" {
 			structured["linkedin"] = li
 		}
-		// Mirror current listing into structured so extractors can bind fields
-		// when the seeker refers to "this job" / "this role".
-		for k, v := range runtime {
-			structured[k] = v
+
+		// Only a newly uploaded CV is stored evidence for this turn.
+		var turnDocs []chatagentclient.DocumentEvidence
+		if cvText != "" {
+			turnDocs = cvDocs
 		}
 
-		// Placement: only re-send CV when newly uploaded. Opportunity: always
-		// attach the current listing so multi-job shared sessions stay on-page.
-		var turnDocs []chatagentclient.DocumentEvidence
-		if mode == "opportunity" {
-			if listingDoc != nil {
-				turnDocs = append(turnDocs, *listingDoc)
-			}
-			if cvText != "" {
-				turnDocs = append(turnDocs, chatagentclient.DocumentEvidence{
-					Name: "capabilities", Kind: "cv", Text: truncateRunes(cvText, 80_000),
-				})
-			}
-		} else if cvText != "" {
-			turnDocs = docs
+		agentMsg := userFacingMsg
+		if engagedJob && jobRef.ID != sess.LastJobID {
+			agentMsg = tagWithJobRef(jobRef, userFacingMsg)
 		}
 
 		tres, terr := deps.Client.Turn(ctx, chatagentclient.TurnRequest{
-			SessionID:  sessionID,
-			Message:    userFacingMsg,
-			Structured: structured,
-			Documents:  turnDocs,
+			SessionID:        sess.ID,
+			Message:          agentMsg,
+			Structured:       structured,
+			Documents:        turnDocs,
+			ContextDocuments: contextDocs,
 		})
 		if terr != nil {
 			log.WithError(terr).Error("me/chat: Turn failed")
 			// Drop bad session cache so next request recreates.
-			deps.Sessions.set(sessionKey, "")
+			deps.Sessions.drop(sessionKey)
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "chat_agent_turn_failed",
 				"I couldn't process that message with the assistant just now. Nothing was saved from this turn — please try again.")
 			return
 		}
+		if tres.Session == nil {
+			log.Warn("me/chat: Turn returned no session")
+			deps.Sessions.drop(sessionKey)
+			httpmw.ProblemJSON(w, http.StatusBadGateway, "chat_agent_empty_reply",
+				"The assistant could not generate a reply for that turn. Nothing was saved — please try again.")
+			return
+		}
+		if engagedJob {
+			sess.LastJobID = jobRef.ID
+		}
+		if mode == "opportunity" && len(tres.Session.Messages) >= oppChatMaxMessages {
+			// Retire the session; the next turn reseeds a fresh one from the
+			// bounded tail.
+			deps.Sessions.drop(sessionKey)
+		} else {
+			deps.Sessions.set(sessionKey, sess)
+		}
 		fields := agentMapToFields(tres.Session.Fields)
 		fields = sanitizeFields(fields)
+		if mode == "opportunity" {
+			// The model saw the listing: keep only what the seeker stated.
+			said := newSeekerText(userFacingMsg, cvText, in.LinkedIn)
+			fields = groundOpportunityFields(sanitizeFields(priorFields), fields, said, confirmedSet(in.ConfirmFields))
+		}
 		fields = applySafeDefaults(fields)
 		// Composer CV wins.
 		if cvText != "" && len(cvText) >= len(strings.TrimSpace(fields.ExtraInfo)) {
 			fields.ExtraInfo = truncateRunes(cvText, 8000)
+		}
+		// Job side-chat never rewrites the CV from model output: a listing is
+		// about the job, not the seeker. Only an upload changes it here.
+		if mode == "opportunity" && cvText == "" {
+			fields.ExtraInfo = priorFields.ExtraInfo
 		}
 
 		// AI-owned readiness: trust chat-agent session Ready / Missing / FieldStatus.
@@ -291,7 +307,12 @@ func MeChatAgentHandler(deps *MeChatAgentDeps) http.HandlerFunc {
 			missing []string
 			ready   bool
 		)
-		if tres.Session != nil {
+		if mode == "opportunity" {
+			// Readiness follows the grounded fields, not the agent's view.
+			status = assessFieldStatus(fields)
+			missing = missingFromStatus(status)
+			ready = len(missing) == 0
+		} else if tres.Session != nil {
 			ready = tres.Session.Ready
 			missing = normalizeAgentMissing(tres.Session.Missing)
 			if len(tres.Session.FieldStatus) > 0 {
@@ -313,7 +334,7 @@ func MeChatAgentHandler(deps *MeChatAgentDeps) http.HandlerFunc {
 		reply := strings.TrimSpace(tres.Reply)
 		if reply == "" {
 			log.Warn("me/chat: Turn returned empty reply")
-			deps.Sessions.set(sessionKey, "")
+			deps.Sessions.drop(sessionKey)
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "chat_agent_empty_reply",
 				"The assistant could not generate a reply for that turn. Nothing was saved — please try again.")
 			return
@@ -321,18 +342,23 @@ func MeChatAgentHandler(deps *MeChatAgentDeps) http.HandlerFunc {
 
 		// Map agent messages to SPA shape; always strip legacy viewing chrome.
 		// Last assistant turn must match this turn's AI reply (authoritative).
-		var messages []onboardingChatMessage
-		if tres.Session != nil {
+		var (
+			messages []onboardingChatMessage
+			jobRefs  []chatJobRef
+		)
+		if mode == "opportunity" {
+			messages, jobRefs = opportunityTranscript(tres.Session.Messages)
+			messages = applyComposedReplyToMessages(messages, reply)
+		} else {
 			for _, m := range tres.Session.Messages {
 				messages = append(messages, onboardingChatMessage{Role: m.Role, Content: m.Content})
 			}
+			if len(messages) == 0 {
+				messages = appendChatTurn(sanitizeHistory(in.History), userFacingMsg, reply)
+			}
+			messages = applyComposedReplyToMessages(messages, reply)
+			messages = sanitizeMessagesForClient(messages)
 		}
-		if len(messages) == 0 {
-			// Opportunity: use client job-thread history only (not placement draft).
-			messages = appendChatTurn(sanitizeHistory(in.History), userFacingMsg, reply)
-		}
-		messages = applyComposedReplyToMessages(messages, reply)
-		messages = sanitizeMessagesForClient(messages)
 
 		// Placement/onboarding: persist full intake transcript.
 		// Opportunity: update placement fields only — never replace intake messages.
@@ -393,11 +419,16 @@ func MeChatAgentHandler(deps *MeChatAgentDeps) http.HandlerFunc {
 		// Surface current listing card for the SPA widget (shared multi-job session).
 		if mode == "opportunity" && in.Opportunity != nil {
 			out.Card = opportunityCardFromContext(in.Opportunity)
+			out.JobRefs = jobRefs
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 	}
 }
+
+const listingDocMarker = chatagentclient.ListingDocMarker
+
+func isListingText(s string) bool { return chatagentclient.IsListingText(s) }
 
 // formatOpportunityListingDoc builds extractable plain text for the model from
 // the page context the SPA sends (title, company, location, apply URL, body).
@@ -406,7 +437,8 @@ func formatOpportunityListingDoc(op *opportunityChatContext) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("CURRENT LISTING (in view on the page)\n")
+	b.WriteString(listingDocMarker)
+	b.WriteByte('\n')
 	if t := strings.TrimSpace(op.Title); t != "" {
 		b.WriteString("Title: ")
 		b.WriteString(t)
@@ -528,6 +560,9 @@ func fieldsToAgentMap(f onboardingChatFields) map[string]any {
 	}
 	if len(f.JobTypes) > 0 {
 		m["job_types"] = f.JobTypes
+	}
+	if len(f.WorkModes) > 0 {
+		m["work_modes"] = f.WorkModes
 	}
 	if f.Country != "" {
 		m["country"] = f.Country

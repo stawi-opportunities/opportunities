@@ -10,6 +10,7 @@ import (
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -88,7 +89,7 @@ func (s *Service) Rebuild(ctx context.Context, in RebuildInput) (*RebuildResult,
 		if prior, err := s.Store.Get(ctx, in.CandidateID); err == nil && prior != nil {
 			priorCV := stripQualHeader(prior.QualificationsText)
 			priorCV = strings.TrimSpace(priorCV)
-			if priorCV == "(CV not yet provided)" {
+			if priorCV == "(CV not yet provided)" || chatagentclient.IsListingText(priorCV) {
 				priorCV = ""
 			}
 			if looksLikeCV(priorCV) || (strings.TrimSpace(fields.ExtraInfo) == "" && priorCV != "") {

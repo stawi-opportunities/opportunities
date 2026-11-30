@@ -18,6 +18,7 @@ var (
 	AIFailures              metric.Int64Counter
 	PreferenceTriggeredRuns metric.Int64Counter
 	MatchSideEffectsDropped metric.Int64Counter
+	ChatSessionEndsDropped  metric.Int64Counter
 )
 
 // Init registers all pipeline metrics with the global OTel meter provider.
@@ -69,6 +70,13 @@ func Init() error {
 
 	MatchSideEffectsDropped, err = meter.Int64Counter("pipeline.matching.side_effects_dropped",
 		metric.WithDescription("Matches-ready events and alerts dropped because the worker pool refused them"),
+	)
+	if err != nil {
+		return err
+	}
+
+	ChatSessionEndsDropped, err = meter.Int64Counter("matching.chat.session_ends_dropped",
+		metric.WithDescription("Retired chat-agent sessions not ended because the end queue was full"),
 	)
 	if err != nil {
 		return err
@@ -134,4 +142,13 @@ func RecordMatchSideEffectsDropped() {
 		return
 	}
 	MatchSideEffectsDropped.Add(context.Background(), 1)
+}
+
+// RecordChatSessionEndsDropped counts retired chat-agent sessions dropped
+// from the full end queue (they are left to the agent's own lifecycle).
+func RecordChatSessionEndsDropped(n int) {
+	if ChatSessionEndsDropped == nil || n <= 0 {
+		return
+	}
+	ChatSessionEndsDropped.Add(context.Background(), int64(n))
 }

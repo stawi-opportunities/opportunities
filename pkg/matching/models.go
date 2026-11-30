@@ -177,6 +177,28 @@ type MatchAlertOutboxRecord struct {
 
 func (MatchAlertOutboxRecord) TableName() string { return "match_alert_outbox" }
 
+// PlacementReembedOutboxRecord queues a rebuild of a candidate's placement
+// persona and match vector (for example after a data fixture rewrote the
+// persona text). Delivery uses pkg/leasedoutbox.
+type PlacementReembedOutboxRecord struct {
+	ID          string `gorm:"primaryKey;type:varchar(20)"`
+	CandidateID string `gorm:"type:text;not null;index"`
+	// DedupeKey (candidate|reason) queues one rebuild per candidate and cause.
+	DedupeKey     string `gorm:"type:text;not null;uniqueIndex"`
+	Reason        string `gorm:"type:text;not null;default:''"`
+	Status        string `gorm:"type:varchar(20);not null;default:pending;index:placement_reembed_outbox_due_idx,priority:1"`
+	Attempts      int    `gorm:"not null;default:0"`
+	ClaimToken    string `gorm:"type:varchar(40);not null;default:''"`
+	LeaseUntil    *time.Time
+	NextAttemptAt *time.Time     `gorm:"index:placement_reembed_outbox_due_idx,priority:2"`
+	CreatedAt     time.Time      `gorm:"not null;default:now()"`
+	ModifiedAt    time.Time      `gorm:"not null;default:now()"`
+	Version       int            `gorm:"not null;default:0"`
+	DeletedAt     gorm.DeletedAt `gorm:"index"`
+}
+
+func (PlacementReembedOutboxRecord) TableName() string { return "placement_reembed_outbox" }
+
 // Schema returns the ordinary matching tables owned by GORM.
 func Schema() []any {
 	return []any{
@@ -190,5 +212,6 @@ func Schema() []any {
 		&CandidatePlacementProfileRecord{},
 		&MatchNotificationReceiptRecord{},
 		&MatchAlertOutboxRecord{},
+		&PlacementReembedOutboxRecord{},
 	}
 }

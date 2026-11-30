@@ -47,6 +47,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
 	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
+	"github.com/stawi-opportunities/opportunities/pkg/chatfix"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -85,6 +86,21 @@ func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *go
 	util.Log(ctx).WithField("titles", rep.Titles).WithField("locations", rep.Locations).
 		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).WithField("countries", rep.Countries).
 		Info("catalog data fixture complete")
+}
+
+// runChatFixture removes what older job side-chat left in candidate data:
+// a listing folded into the CV (draft and placement profile) and the
+// "You're viewing" turns added on every listing view. Idempotent; a failure
+// is logged and the next setup Job retries it.
+func runChatFixture(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) {
+	chatCtx := migrate.SystemScope(ctx, "chat data fixture")
+	rep, err := chatfix.Run(chatCtx, dbFn(chatCtx, false))
+	if err != nil {
+		util.Log(ctx).WithError(err).Error("chat data fixture failed")
+		return
+	}
+	util.Log(ctx).WithField("drafts", rep.Drafts).WithField("placements", rep.Placements).
+		Info("chat data fixture complete")
 }
 
 func main() {
@@ -164,6 +180,7 @@ func main() {
 	})
 	svc.Setup().RegisterFunc(setup.NameBootstrap, func(sctx context.Context) error {
 		runCatalogFixture(sctx, dbFn)
+		runChatFixture(sctx, dbFn)
 		// Ensure service-notification templates exist for this product.
 		// Requires NOTIFICATION_SERVICE_URI so TemplateSave can run against
 		// the platform.
@@ -793,6 +810,8 @@ func main() {
 	mux.Handle("PUT /me/onboarding", onboardingHandler)
 	// POST /me/chat — shared preference / intake + opportunity side-chat.
 	// Always platform chat-agent; no local LLM/heuristic fallback.
+	// Background loops registered once, at the end, through background.Option.
+	var backgroundLoops []background.Loop
 	var chatHandler http.HandlerFunc
 	if cfg.ChatAgentEnabled && strings.TrimSpace(cfg.ChatAgentServiceURI) != "" {
 		agentClient := chatagentclient.New(
@@ -830,12 +849,15 @@ func main() {
 				}
 			}
 		}
+		chatSessions := httpv1.NewChatSessionStore()
 		chatHandler = httpv1.MeChatAgentHandler(&httpv1.MeChatAgentDeps{
 			Client:    agentClient,
 			Drafts:    candidateRepo,
 			Placement: placementSvc,
 			Profiles:  profileCV,
+			Sessions:  chatSessions,
 		})
+		backgroundLoops = append(backgroundLoops, httpv1.SessionEndLoop(chatSessions, agentClient))
 		util.Log(ctx).WithField("uri", redact.URL(cfg.ChatAgentServiceURI)).Info("me/chat: using platform chat-agent")
 	} else {
 		util.Log(ctx).Error("me/chat: CHAT_AGENT_ENABLED and CHAT_AGENT_SERVICE_URI are required — no local fallback")
@@ -1250,13 +1272,23 @@ func main() {
 
 	svc.Init(ctx, frame.WithHTTPHandler(mux))
 	// The service's only background consumer (pkg/background): delayed
-	// free-tier match alerts fall due here.
-	svc.Init(ctx, background.Option(
+	// free-tier match alerts fall due here, and queued placement re-embeds.
+	// Placement personas rewritten outside a rebuild (setup data fixtures)
+	// get their match vector rebuilt here.
+	reembedDeps := &meV1.Deps{DB: sqlDB, Placement: placementSvc}
+	placementReembed := &placement.ReembedWorker{
+		DB: dbFn,
+		Reembed: func(ctx context.Context, candidateID string) error {
+			return meV1.ReembedCandidate(ctx, reembedDeps, candidateID)
+		},
+	}
+	svc.Init(ctx, background.Option(append(backgroundLoops,
 		matchAlerts.Loop(time.Minute),
+		placementReembed.Loop(time.Minute),
 		// CV sectioning jobs whose queue retries ran out stay processing;
 		// fail them so the candidate is told and can upload again.
 		cvupload.Reaper(cvJobs, 5*time.Minute),
-	))
+	)...))
 
 	if err := svc.Run(ctx, ""); err != nil {
 		log.WithError(err).Error("candidates: service run failed")

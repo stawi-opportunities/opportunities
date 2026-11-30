@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -697,6 +698,138 @@ func loadMatchIndex(ctx context.Context, store *matching.IndexStore, profileID, 
 // errNoMatchMaterial means the profile has no CV/role text to embed (user action).
 var errNoMatchMaterial = errors.New("no CV or target role to embed")
 
+// ReembedCandidate rebuilds a candidate's placement persona and match
+// vector from the seeker's own stored data, even when a vector exists. It
+// backs the placement re-embed outbox.
+//
+// It never feeds generated text back in as a CV: qualifications come only
+// from real CV text (never the persona summary or the no-CV placeholder),
+// and preferences from the onboarding draft and profile columns. With
+// neither a CV nor a target role there is nothing to embed: the candidate's
+// match-index row is removed, so a vector built from text that is gone stops
+// matching, and placement.ErrNothingToEmbed is returned.
+func ReembedCandidate(ctx context.Context, d *Deps, candidateID string) error {
+	if d == nil || d.Placement == nil {
+		return errors.New("matching: placement service not configured")
+	}
+	fields, err := loadPlacementFieldsForReembed(ctx, d, candidateID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(fields.ExtraInfo) == "" && strings.TrimSpace(fields.TargetJobTitle) == "" {
+		if d.DB != nil {
+			if _, dErr := d.DB.ExecContext(ctx,
+				`DELETE FROM candidate_match_indexes WHERE candidate_id = $1`, candidateID); dErr != nil {
+				return fmt.Errorf("matching: clear stale vector %s: %w", candidateID, dErr)
+			}
+		}
+		return placement.ErrNothingToEmbed
+	}
+	if _, err := d.Placement.Rebuild(ctx, placement.RebuildInput{
+		CandidateID: candidateID,
+		Fields:      fields,
+		StrictEmbed: true,
+	}); err != nil {
+		return fmt.Errorf("matching: re-embed %s: %w", candidateID, err)
+	}
+	return nil
+}
+
+// draftFields mirrors the onboarding draft's chat fields (JSON names).
+type draftFields struct {
+	TargetJobTitle     string   `json:"target_job_title"`
+	ExperienceLevel    string   `json:"experience_level"`
+	JobSearchStatus    string   `json:"job_search_status"`
+	SalaryMin          *float64 `json:"salary_min"`
+	SalaryMax          *float64 `json:"salary_max"`
+	SalaryExpectation  string   `json:"salary_expectation"`
+	Currency           string   `json:"currency"`
+	PreferredRegions   []string `json:"preferred_regions"`
+	PreferredCountries []string `json:"preferred_countries"`
+	PreferredTimezones []string `json:"preferred_timezones"`
+	PreferredLanguages []string `json:"preferred_languages"`
+	JobTypes           []string `json:"job_types"`
+	WorkModes          []string `json:"work_modes"`
+	Country            string   `json:"country"`
+	LinkedIn           string   `json:"linkedin"`
+	ExtraInfo          string   `json:"extra_info"`
+}
+
+// loadPlacementFieldsForReembed gathers the seeker's own data: CV text from
+// placement qualifications or the draft (only when it reads as a CV), then
+// preferences from the draft, then profile columns for what is still empty.
+func loadPlacementFieldsForReembed(ctx context.Context, d *Deps, candidateID string) (placement.Fields, error) {
+	var f placement.Fields
+	if d.Placement.Store != nil {
+		doc, err := d.Placement.Store.Get(ctx, candidateID)
+		if err != nil {
+			return f, fmt.Errorf("matching: load placement %s: %w", candidateID, err)
+		}
+		if doc != nil {
+			q := strings.TrimSpace(strings.TrimPrefix(doc.QualificationsText, "## Qualifications"))
+			if placement.LooksLikeCV(q) {
+				f.ExtraInfo = q
+			}
+		}
+	}
+	if d.DB == nil {
+		return f, nil
+	}
+	var raw []byte
+	err := d.DB.QueryRowContext(ctx, `SELECT onboarding_draft->'fields' FROM candidate_profiles
+		WHERE id = $1 OR profile_id = $1 LIMIT 1`, candidateID).Scan(&raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return f, fmt.Errorf("matching: load draft %s: %w", candidateID, err)
+	}
+	var df draftFields
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &df)
+	}
+	if f.ExtraInfo == "" && placement.LooksLikeCV(df.ExtraInfo) {
+		f.ExtraInfo = strings.TrimSpace(df.ExtraInfo)
+	}
+	f.TargetJobTitle, f.ExperienceLevel, f.JobSearchStatus = df.TargetJobTitle, df.ExperienceLevel, df.JobSearchStatus
+	f.SalaryMin, f.SalaryMax, f.SalaryExpectation, f.Currency = df.SalaryMin, df.SalaryMax, df.SalaryExpectation, df.Currency
+	f.PreferredRegions, f.PreferredCountries = df.PreferredRegions, df.PreferredCountries
+	f.PreferredTimezones, f.PreferredLanguages = df.PreferredTimezones, df.PreferredLanguages
+	f.JobTypes, f.WorkModes, f.Country, f.LinkedIn = df.JobTypes, df.WorkModes, df.Country, df.LinkedIn
+
+	pf, _, err := candidatestore.GetProfileFields(ctx, d.DB, candidateID)
+	if err != nil && !errors.Is(err, candidatestore.ErrProfileNotFound) {
+		return f, fmt.Errorf("matching: load profile %s: %w", candidateID, err)
+	}
+	seeker := &candidatestore.ProfileFields{}
+	if pf != nil {
+		cp := *pf
+		seeker = &cp
+		if f.TargetJobTitle == "" {
+			f.TargetJobTitle = firstNonEmpty(pf.TargetJobTitle, pf.CurrentTitle)
+		}
+		if f.ExperienceLevel == "" {
+			f.ExperienceLevel = firstNonEmpty(pf.ExperienceLevel, pf.Seniority)
+		}
+		if len(f.PreferredCountries) == 0 {
+			f.PreferredCountries = append([]string(nil), pf.Countries...)
+		}
+		if len(f.PreferredRegions) == 0 {
+			f.PreferredRegions = append([]string(nil), pf.Regions...)
+		}
+	}
+	// The vector is the seeker match query (#268), the same embedding upload
+	// and refresh write; the draft fills what the profile columns lack.
+	if seeker.TargetJobTitle == "" {
+		seeker.TargetJobTitle = f.TargetJobTitle
+	}
+	if seeker.ExperienceLevel == "" {
+		seeker.ExperienceLevel = f.ExperienceLevel
+	}
+	if len(seeker.Countries) == 0 {
+		seeker.Countries = append([]string(nil), f.PreferredCountries...)
+	}
+	f.MatchQuery = candidatestore.SeekerProfileFromFields(seeker).QueryText()
+	return f, nil
+}
+
 // ensureMatchEmbedding rebuilds placement persona + vector when missing.
 // Uses CV/placement text already on the profile.
 // Returns errNoMatchMaterial when the user has nothing to embed; other errors
@@ -751,14 +884,10 @@ func loadPlacementFieldsForMatch(ctx context.Context, d *Deps, profileID, matchK
 			}
 			q := strings.TrimSpace(strings.TrimPrefix(doc.QualificationsText, "## Qualifications"))
 			q = strings.TrimSpace(q)
-			if q != "" && q != "(CV not yet provided)" {
+			// Never the persona summary or the no-CV placeholder: fed back
+			// as ExtraInfo they would be stored as the seeker's CV.
+			if q != "" && !placement.IsGeneratedText(q) {
 				f.ExtraInfo = q
-			}
-			// Summary is already the vectorizable persona when quals were empty.
-			if f.ExtraInfo == "" {
-				if s := strings.TrimSpace(doc.SummaryText); s != "" {
-					f.ExtraInfo = s
-				}
 			}
 			if f.ExtraInfo != "" {
 				break

@@ -32,6 +32,19 @@ const snap: OpportunitySnapshot = {
   anchor_location: { city: 'Sunnyvale', country: 'US' },
 };
 
+const STORE_KEY = 'stawi.opportunity.chat.v2';
+
+function snapN(n: number): OpportunitySnapshot {
+  return {
+    ...snap,
+    id: `opp_${n}`,
+    slug: `job-${n}`,
+    title: `Job ${n}`,
+    issuing_entity: `Company ${n}`,
+    description: `Full description of job ${n}.`,
+  };
+}
+
 function renderChat() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -92,9 +105,13 @@ describe('OpportunitySideChat', () => {
     await waitFor(() =>
       expect(screen.getByText(/Tell me more about your preferences/i)).toBeInTheDocument()
     );
-    // Current listing card surfaces after assistant reply (reusable widget).
-    expect(screen.getAllByText('Production Engineering').length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Apply →/i).length).toBeGreaterThan(0);
+    // The turn is labelled with the job it was about; the composer shows the job in view.
+    expect(screen.getByTestId('chat-job-ref')).toHaveTextContent(
+      'About Production Engineering · Meta'
+    );
+    expect(screen.getByTestId('job-context-bar')).toHaveTextContent(
+      'Asking about Production Engineering · Meta'
+    );
   });
 
   it('keeps one shared transcript when navigating to another job', async () => {
@@ -130,10 +147,14 @@ describe('OpportunitySideChat', () => {
       </QueryClientProvider>
     );
     await waitFor(() =>
-      expect(
-        screen.getByText(/You're viewing Project Manager \(IT Infrastructure Rollouts\)/i)
-      ).toBeInTheDocument()
+      expect(screen.getByTestId('job-context-bar')).toHaveTextContent(
+        'Asking about Project Manager (IT Infrastructure Rollouts) · HandPicked Recruitment'
+      )
     );
+    // Viewing the second job added nothing to the transcript.
+    expect(screen.queryByText(/You're viewing Project Manager/i)).not.toBeInTheDocument();
+    const stored = JSON.parse(sessionStorage.getItem(STORE_KEY) ?? '{}');
+    expect(stored.jobs.map((j: { id: string }) => j.id)).toEqual(['opp_1']);
     // Prior turn still in the shared session.
     expect(screen.getByText(/Tell me more about your preferences/i)).toBeInTheDocument();
     expect(screen.getByText(/Do I fit/i)).toBeInTheDocument();
@@ -181,5 +202,109 @@ describe('OpportunitySideChat', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Send$/i }));
     await waitFor(() => expect(screen.getByText('Do I fit this role?')).toBeInTheDocument());
     expect(screen.queryByText(/\[Viewing opportunity/i)).not.toBeInTheDocument();
+  });
+
+  it('viewing jobs without writing leaves nothing behind', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (n: number) => (
+      <QueryClientProvider client={qc}>
+        <OpportunitySideChat snap={snapN(n)} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(1));
+    await waitFor(() => expect(screen.getByText(/You're viewing Job 1/i)).toBeInTheDocument());
+    rerender(view(2));
+    await waitFor(() => expect(screen.getByText(/You're viewing Job 2/i)).toBeInTheDocument());
+    rerender(view(3));
+    await waitFor(() => expect(screen.getByText(/You're viewing Job 3/i)).toBeInTheDocument());
+
+    expect(sendMeChat).not.toHaveBeenCalled();
+    expect(screen.queryByText(/You're viewing Job 1/i)).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(STORE_KEY)).toBeNull();
+  });
+
+  it('engaging a job records one compact reference, once', async () => {
+    sendMeChat.mockResolvedValue({
+      reply: 'Looks like a fit.',
+      fields: {},
+      missing: [],
+      ready: false,
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (n: number) => (
+      <QueryClientProvider client={qc}>
+        <OpportunitySideChat snap={snapN(n)} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(1));
+    await waitFor(() => expect(screen.getByText(/You're viewing Job 1/i)).toBeInTheDocument());
+    rerender(view(2));
+    await waitFor(() =>
+      expect(screen.getByTestId('job-context-bar')).toHaveTextContent('Job 2 · Company 2')
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Am I a fit?' }));
+    await waitFor(() => expect(screen.getByText('Looks like a fit.')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/Ask a question about this opportunity/i), {
+      target: { value: 'And the salary?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Send$/i }));
+    await waitFor(() => expect(sendMeChat).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getAllByText('Looks like a fit.')).toHaveLength(2));
+
+    const first = sendMeChat.mock.calls[0]?.[0] as { message: string; opportunity: { id: string } };
+    expect(first.message).toBe('Am I a fit for this role?');
+    expect(first.opportunity.id).toBe('opp_2');
+    const second = sendMeChat.mock.calls[1]?.[0] as { history: { job?: { id: string } }[] };
+    expect(second.history[0]?.job).toEqual({
+      id: 'opp_2',
+      slug: 'job-2',
+      title: 'Job 2',
+      company: 'Company 2',
+    });
+
+    rerender(view(3));
+    await waitFor(() =>
+      expect(screen.getByTestId('job-context-bar')).toHaveTextContent('Job 3 · Company 3')
+    );
+    const stored = JSON.parse(sessionStorage.getItem(STORE_KEY) ?? '{}');
+    expect(stored.jobs).toEqual([
+      { id: 'opp_2', slug: 'job-2', title: 'Job 2', company: 'Company 2' },
+    ]);
+    expect(JSON.stringify(stored)).not.toContain('Full description');
+    expect(JSON.stringify(stored)).not.toContain('Job 1');
+    expect(JSON.stringify(stored)).not.toContain('Job 3');
+    expect(screen.getAllByTestId('chat-job-ref')).toHaveLength(1);
+  });
+
+  it('drops what the v1 store auto-collected', async () => {
+    sessionStorage.setItem(
+      'stawi.opportunity.chat.v1',
+      JSON.stringify({
+        messages: [
+          {
+            role: 'assistant',
+            content: "You're viewing Job 1 at A.",
+            card: { title: 'Job 1', href: '/jobs/1/' },
+          },
+          {
+            role: 'assistant',
+            content: "You're viewing Job 2 at B.",
+            card: { title: 'Job 2', href: '/jobs/2/' },
+          },
+          { role: 'user', content: 'Is it remote?' },
+          {
+            role: 'assistant',
+            content: 'Yes, remote.',
+            card: { title: 'Job 2', href: '/jobs/2/' },
+          },
+        ],
+        fields: {},
+      })
+    );
+    renderChat();
+    await waitFor(() => expect(screen.getByText('Yes, remote.')).toBeInTheDocument());
+    expect(screen.queryByText(/You're viewing Job/i)).not.toBeInTheDocument();
+    expect(sessionStorage.getItem('stawi.opportunity.chat.v1')).toBeNull();
   });
 });

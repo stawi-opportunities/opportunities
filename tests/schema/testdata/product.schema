@@ -337,6 +337,19 @@ col opportunity_sources.inactive_after timestamp with time zone
 col opportunity_sources.last_crawl_run_id character varying(20)
 col opportunity_sources.last_seen_at timestamp with time zone not null default now()
 col opportunity_sources.source_id character varying(20) not null
+col placement_reembed_outbox.attempts bigint not null default 0
+col placement_reembed_outbox.candidate_id text not null
+col placement_reembed_outbox.claim_token character varying(40) not null default ''::character varying
+col placement_reembed_outbox.created_at timestamp with time zone not null default now()
+col placement_reembed_outbox.dedupe_key text not null
+col placement_reembed_outbox.deleted_at timestamp with time zone
+col placement_reembed_outbox.id character varying(20) not null
+col placement_reembed_outbox.lease_until timestamp with time zone
+col placement_reembed_outbox.modified_at timestamp with time zone not null default now()
+col placement_reembed_outbox.next_attempt_at timestamp with time zone
+col placement_reembed_outbox.reason text not null default ''::text
+col placement_reembed_outbox.status character varying(20) not null default 'pending'::character varying
+col placement_reembed_outbox.version bigint not null default 0
 con application_attachments application_attachments_pkey PRIMARY KEY (attachment_id)
 con application_events application_events_pkey PRIMARY KEY (event_id, occurred_at)
 con application_notes application_notes_pkey PRIMARY KEY (note_id)
@@ -369,6 +382,7 @@ con opportunity_identities opportunity_identities_pkey PRIMARY KEY (hard_key)
 con opportunity_sources fk_opportunities_sources FOREIGN KEY (canonical_id) REFERENCES opportunities(canonical_id) ON DELETE CASCADE
 con opportunity_sources opportunity_sources_apply_url_required CHECK ((btrim(apply_url) <> ''::text))
 con opportunity_sources opportunity_sources_pkey PRIMARY KEY (canonical_id, source_id, external_id)
+con placement_reembed_outbox placement_reembed_outbox_pkey PRIMARY KEY (id)
 ext vector
 fn app_tenancy_bound() 4a203355b4daddf1548361875bd633ac
 fn app_tenancy_matches(row_tenant_id text, row_partition_id text) 8c1bb6fe843548547f6c2c428de1a5be
@@ -450,6 +464,9 @@ idx idx_opportunity_sources_active CREATE INDEX idx_opportunity_sources_active O
 idx idx_opportunity_sources_canonical_id CREATE INDEX idx_opportunity_sources_canonical_id ON public.opportunity_sources USING btree (canonical_id)
 idx idx_opportunity_sources_last_seen_at CREATE INDEX idx_opportunity_sources_last_seen_at ON public.opportunity_sources USING btree (last_seen_at)
 idx idx_opportunity_sources_source_id CREATE INDEX idx_opportunity_sources_source_id ON public.opportunity_sources USING btree (source_id)
+idx idx_placement_reembed_outbox_candidate_id CREATE INDEX idx_placement_reembed_outbox_candidate_id ON public.placement_reembed_outbox USING btree (candidate_id)
+idx idx_placement_reembed_outbox_dedupe_key CREATE UNIQUE INDEX idx_placement_reembed_outbox_dedupe_key ON public.placement_reembed_outbox USING btree (dedupe_key)
+idx idx_placement_reembed_outbox_deleted_at CREATE INDEX idx_placement_reembed_outbox_deleted_at ON public.placement_reembed_outbox USING btree (deleted_at)
 idx match_alert_outbox_due_idx CREATE INDEX match_alert_outbox_due_idx ON public.match_alert_outbox USING btree (status, next_attempt_at)
 idx match_alert_outbox_pkey CREATE UNIQUE INDEX match_alert_outbox_pkey ON public.match_alert_outbox USING btree (id)
 idx match_notification_receipts_cand_sent_idx CREATE INDEX match_notification_receipts_cand_sent_idx ON public.match_notification_receipts USING btree (candidate_id, sent_at DESC)
@@ -474,6 +491,8 @@ idx opportunity_identities_canonical_idx CREATE INDEX opportunity_identities_can
 idx opportunity_identities_pkey CREATE UNIQUE INDEX opportunity_identities_pkey ON public.opportunity_identities USING btree (hard_key)
 idx opportunity_sources_pkey CREATE UNIQUE INDEX opportunity_sources_pkey ON public.opportunity_sources USING btree (canonical_id, source_id, external_id)
 idx opportunity_sources_source_idx CREATE INDEX opportunity_sources_source_idx ON public.opportunity_sources USING btree (source_id, last_seen_at DESC)
+idx placement_reembed_outbox_due_idx CREATE INDEX placement_reembed_outbox_due_idx ON public.placement_reembed_outbox USING btree (status, next_attempt_at)
+idx placement_reembed_outbox_pkey CREATE UNIQUE INDEX placement_reembed_outbox_pkey ON public.placement_reembed_outbox USING btree (id)
 idx uq_candidate_profiles_profile_id CREATE UNIQUE INDEX uq_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id) WHERE (((profile_id)::text <> ''::text) AND (deleted_at IS NULL))
 trg CREATE TRIGGER application_events_append_only BEFORE DELETE OR UPDATE ON public.application_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER application_events_no_truncate BEFORE TRUNCATE ON public.application_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()

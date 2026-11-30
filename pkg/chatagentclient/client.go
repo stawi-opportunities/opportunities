@@ -220,6 +220,11 @@ type TurnRequest struct {
 	Message    string             `json:"message,omitempty"`
 	Structured map[string]any     `json:"structured,omitempty"`
 	Documents  []DocumentEvidence `json:"documents,omitempty"`
+	// ContextDocuments is page context for this turn only (the listing in
+	// view): the service shows it to the model but never stores it in the
+	// session or treats it as evidence about the subject. Documents, by
+	// contrast, are kept in the session for every later turn.
+	ContextDocuments []DocumentEvidence `json:"context_documents,omitempty"`
 }
 
 // TurnResponse is the turn outcome.
@@ -237,6 +242,11 @@ func (c *Client) Turn(ctx context.Context, req TurnRequest) (*TurnResponse, erro
 		return nil, err
 	}
 	return &out, nil
+}
+
+// EndSession closes a session; the service then refuses further turns on it.
+func (c *Client) EndSession(ctx context.Context, sessionID, reason string) error {
+	return c.call(ctx, "EndSession", map[string]any{"session_id": sessionID, "reason": reason}, nil)
 }
 
 // IngestMessageRequest maps an inbound message onto a Turn and replies via
