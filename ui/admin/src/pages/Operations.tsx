@@ -2,7 +2,12 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  closedReleaseHidden,
+  closedReleaseMessage,
   getExpiryPreview,
+  listClosedParks,
+  releaseClosedSource,
+  type ClosedPark,
   getHowToApply,
   listCatalogCommands,
   parseAdminError,
@@ -26,7 +31,7 @@ export function Operations() {
       <header className="mb-5">
         <h1>Operations</h1>
         <p className="text-sm text-secondary">
-          Catalogue maintenance: re-fan and retire matches, the how-to-apply backlog, and the reconcile and expiry breakers. Every
+          Catalogue maintenance: re-fan and retire matches, the how-to-apply backlog, the reconcile and expiry breakers, and takedowns of sources closed to the crawler. Every
           action is written to the <Link className="link" to="/audit">audit log</Link>. The knobs behind them live in{" "}
           <Link className="link" to="/settings">Crawl settings</Link>.
         </p>
@@ -36,6 +41,7 @@ export function Operations() {
         <HowToApplyCard />
         <ReconcileBreaker />
         <ExpiryBreaker />
+        <ClosedSources />
       </div>
     </div>
   );
@@ -507,6 +513,127 @@ function ExpiryBreaker() {
         confirmLabel="Hide them"
         busy={release.isPending}
         onConfirm={(r) => target && release.mutate({ id: target, reason: r })}
+        onCancel={() => setTarget(null)}
+      />
+    </Card>
+  );
+}
+
+// ── Closed sources ─────────────────────────────────────────────────────
+
+const CLOSED_REASONS: Record<string, { label: string; help: string }> = {
+  robots_disallowed: { label: "robots.txt disallows", help: "The site's robots.txt now forbids crawling its listing pages." },
+  authorization_pending: {
+    label: "authorization pending",
+    help: "The site's terms require permission to reuse its listings, and that permission has not been granted.",
+  },
+};
+
+function closedReason(state: string): { label: string; help: string } {
+  return (
+    CLOSED_REASONS[state] ?? {
+      label: state ? state.replace(/_/g, " ") : "closed",
+      help: "The source is closed to the crawler, so its listings can no longer be checked.",
+    }
+  );
+}
+
+function ClosedSources() {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const q = useQuery({ queryKey: ["ops-closed-parks"], queryFn: listClosedParks });
+  const [target, setTarget] = useState<ClosedPark | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const release = useMutation({
+    mutationFn: (v: { id: string; reason: string }) => releaseClosedSource(v.id, v.reason),
+    onSuccess: (r, v) => {
+      const n = closedReleaseHidden(r.result);
+      toast(`${n} ${n === 1 ? "listing" : "listings"} of ${v.id} taken down`, { type: "success" });
+      setTarget(null);
+      setRefusal(null);
+      qc.invalidateQueries({ queryKey: ["ops-closed-parks"] });
+      qc.invalidateQueries({ queryKey: ["ops-expiry-preview"] });
+    },
+    onError: (e) => {
+      const msg = closedReleaseMessage(e);
+      setTarget(null);
+      setRefusal(msg);
+      toast(msg, { type: "error" });
+      qc.invalidateQueries({ queryKey: ["ops-closed-parks"] });
+    },
+  });
+  const parks = q.data?.parks ?? [];
+  return (
+    <Card title="Closed sources" padding={false}>
+      <p className="px-4 pt-1 text-sm text-secondary">
+        Sources that robots.txt or their terms closed to the crawler for longer than the closed-source grace. Their listings can no longer
+        be checked, so they stay public until you release them here; release takes them down.
+      </p>
+      {refusal && (
+        <p className="callout-warn mx-4 mt-2" role="alert" data-testid="closed-refusal">
+          {refusal}
+        </p>
+      )}
+      <div className="p-4 pt-3">
+        {q.isLoading ? (
+          <LoadingSkeleton type="table-row" rows={3} />
+        ) : q.error ? (
+          <ErrorBlock message="Could not load closed sources" detail={parseAdminError(q.error).message} onRetry={() => q.refetch()} />
+        ) : parks.length === 0 ? (
+          <p role="status" className="text-sm text-secondary">
+            No closed source is waiting for a takedown.
+          </p>
+        ) : (
+          <ScrollTable label="Closed sources">
+            <thead>
+              <tr>
+                <th>Source</th>
+                <th>Why closed</th>
+                <th>Closed since</th>
+                <th>Parked</th>
+                <th>Would hide</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {parks.map((p) => {
+                const why = closedReason(p.waiting_state);
+                return (
+                  <tr key={p.source_id}>
+                    <td>
+                      <Link className="link font-mono text-xs" to={`/sources/${encodeURIComponent(p.source_id)}`}>
+                        {p.source_id}
+                      </Link>
+                    </td>
+                    <td className="min-w-[220px]">
+                      <StatusBadge variant="warning" label={why.label} size="sm" />
+                      <p className="mt-1 text-xs text-secondary">{why.help}</p>
+                    </td>
+                    <td className="whitespace-nowrap text-xs">{new Date(p.waiting_since).toLocaleString()}</td>
+                    <td className="whitespace-nowrap text-xs">{new Date(p.parked_at).toLocaleString()}</td>
+                    <td className="whitespace-nowrap tabular-nums">
+                      <span className="font-semibold">{p.would_hide}</span>
+                      <span className="text-xs text-secondary"> of {p.active} active</span>
+                    </td>
+                    <td>
+                      <Button size="sm" variant="danger" onClick={() => setTarget(p)}>
+                        Release
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </ScrollTable>
+        )}
+      </div>
+      <ReasonDialog
+        open={!!target}
+        title="Take down this closed source?"
+        message={`Takes down ${target?.would_hide ?? 0} listings of ${target?.source_id ?? ""} (last seen before it closed). Cannot be undone from here.`}
+        confirmLabel="Take them down"
+        busy={release.isPending}
+        onConfirm={(r) => target && release.mutate({ id: target.source_id, reason: r })}
         onCancel={() => setTarget(null)}
       />
     </Card>

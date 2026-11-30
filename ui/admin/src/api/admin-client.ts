@@ -1206,6 +1206,74 @@ export const releaseExpiry = (sourceID: string, reason: string) =>
     { confirm: true, reason },
   );
 
+/**
+ * A source robots.txt or its terms closed to the crawler past the
+ * closed-source grace (expiry.closed_grace). Its listings stay public until
+ * an operator releases the park.
+ */
+export type ClosedPark = {
+  source_id: string;
+  /** Why the source is closed, e.g. robots_disallowed or authorization_pending. */
+  waiting_state: string;
+  waiting_since: string;
+  active: number;
+  would_hide: number;
+  parked_at: string;
+};
+
+export const listClosedParks = () => adminGet<{ parks: ClosedPark[] }>(`/admin/ops/expiry/closed`);
+
+/**
+ * jobqueue.SourceExpiry. The api encodes it without json tags today, so the
+ * fields may arrive as Go names (Expired) or snake_case (expired).
+ */
+export type ClosedReleaseResult = {
+  expired?: number;
+  Expired?: number;
+  stale_before?: string;
+  StaleBefore?: string;
+  [k: string]: unknown;
+};
+
+export const releaseClosedSource = (sourceID: string, reason: string) =>
+  adminSend<{ ok: boolean; result: ClosedReleaseResult }>(
+    `/admin/ops/expiry/closed/${encodeURIComponent(sourceID)}/release`,
+    "POST",
+    { confirm: true, reason },
+  );
+
+/** How many listings a closed-source release hid. */
+export const closedReleaseHidden = (r: ClosedReleaseResult | undefined): number => Number(r?.expired ?? r?.Expired ?? 0);
+
+const CLOSED_RELEASE_REFUSALS: Record<string, string> = {
+  release_busy: "An expiry sweep is running on this source; nothing was released. Retry in a minute.",
+  release_too_large: "This source has more than 10000 stale listings; nothing was released. Contact engineering.",
+  park_stale: "The source's latest crawl is no longer closed; nothing was released.",
+  not_parked: "This source was already released or is not parked.",
+};
+
+const CLOSED_RELEASE_FALLBACKS: Record<string, string> = {
+  worker_policy_unknown: "The worker has not reported its expiry settings recently; nothing was released. Check that the worker is running.",
+  worker_policy_disagrees: "Worker pods report different expiry settings; nothing was released. Retry once the rollout settles.",
+  audit_unavailable: "The audit record could not be written, so nothing was released. Retry.",
+};
+
+/**
+ * closedReleaseMessage explains a failed closed-source release. The four
+ * release refusals have fixed wording; the worker-policy and audit refusals
+ * keep the server's own message, which names the cause.
+ */
+export function closedReleaseMessage(e: unknown): string {
+  const err = parseAdminError(e);
+  const refusal = CLOSED_RELEASE_REFUSALS[err.code];
+  if (refusal) return refusal;
+  // parseAdminError falls back to the raw body (or "HTTP <status>") when the
+  // envelope carries no message; neither is worth showing.
+  const m = err.message.trim();
+  const server = m && m !== `HTTP ${err.status}` && !m.startsWith("{") ? m : "";
+  return server || CLOSED_RELEASE_FALLBACKS[err.code] || "The release failed; nothing was released.";
+}
+
 export type HowToApplyBacklog = {
   backlog: { pending: number; stale: number; legacy: number };
   total: number;

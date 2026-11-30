@@ -312,3 +312,50 @@ test('operations: retire only after a matching dry run; breakers release behind 
   expect(mock.calls.find((c) => c.path === '/admin/ops/catalog-commands/cmd1/release')?.body).toEqual({ confirm: true, reason: 'board relaunched' });
   await noSideScroll(page);
 });
+
+test('operations: closed sources list, and release takes them down only behind a confirmation', async ({ page }) => {
+  const mock = await signInAdmin(page);
+  await page.goto('/admin/operations');
+  const closed = page.getByRole('region', { name: 'Closed sources' });
+  const row = (id: string) => closed.getByRole('row').filter({ has: page.getByRole('link', { name: id }) });
+
+  await expect(row('src_closed_board')).toContainText('robots.txt disallows');
+  await expect(row('src_closed_board')).toContainText('132 of 140 active');
+  await expect(row('src_closed_busy')).toContainText('authorization pending');
+  await expect(row('src_closed_huge')).toContainText('terms withdrawn');
+  await expect(row('src_closed_huge')).toContainText('closed to the crawler');
+  await expect(closed.getByRole('link', { name: 'src_closed_board' })).toHaveAttribute('href', /\/sources\/src_closed_board$/);
+
+  const releases = () => mock.calls.filter((c) => c.path.startsWith('/admin/ops/expiry/closed/'));
+
+  // Cancel sends nothing.
+  await row('src_closed_board').getByRole('button', { name: 'Release' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Takes down 132 listings of src_closed_board (last seen before it closed). Cannot be undone from here.');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  expect(releases()).toEqual([]);
+
+  // A busy source refuses with a clear message.
+  await row('src_closed_busy').getByRole('button', { name: 'Release' }).click();
+  await dialog.getByRole('button', { name: 'Take them down' }).click();
+  await expect(page.getByTestId('closed-refusal')).toHaveText('An expiry sweep is running on this source; nothing was released. Retry in a minute.');
+
+  // Too many stale listings refuses too.
+  await row('src_closed_huge').getByRole('button', { name: 'Release' }).click();
+  await dialog.getByRole('button', { name: 'Take them down' }).click();
+  await expect(page.getByTestId('closed-refusal')).toHaveText('This source has more than 10000 stale listings; nothing was released. Contact engineering.');
+
+  // Confirming sends confirm and the reason in the body, toasts the count and refreshes.
+  await row('src_closed_board').getByRole('button', { name: 'Release' }).click();
+  await dialog.getByLabel(/^Reason/).fill('robots.txt closed for good');
+  await dialog.getByRole('button', { name: 'Take them down' }).click();
+  await expect(page.getByText('132 listings of src_closed_board taken down')).toBeVisible();
+  await expect(row('src_closed_board')).toHaveCount(0);
+  expect(releases().map((c) => [c.path, c.body])).toEqual([
+    ['/admin/ops/expiry/closed/src_closed_busy/release', { confirm: true, reason: '' }],
+    ['/admin/ops/expiry/closed/src_closed_huge/release', { confirm: true, reason: '' }],
+    ['/admin/ops/expiry/closed/src_closed_board/release', { confirm: true, reason: 'robots.txt closed for good' }],
+  ]);
+  await noSideScroll(page);
+});

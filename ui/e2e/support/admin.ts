@@ -74,6 +74,16 @@ function settings(): Setting[] {
   ];
 }
 
+type ClosedPark = { source_id: string; waiting_state: string; waiting_since: string; active: number; would_hide: number; parked_at: string };
+
+function closedParks(): ClosedPark[] {
+  return [
+    { source_id: 'src_closed_board', waiting_state: 'robots_disallowed', waiting_since: '2026-11-10T08:00:00Z', active: 140, would_hide: 132, parked_at: '2026-11-24T08:00:00Z' },
+    { source_id: 'src_closed_busy', waiting_state: 'authorization_pending', waiting_since: '2026-11-12T08:00:00Z', active: 60, would_hide: 60, parked_at: '2026-11-26T08:00:00Z' },
+    { source_id: 'src_closed_huge', waiting_state: 'terms_withdrawn', waiting_since: '2026-11-01T08:00:00Z', active: 15000, would_hide: 14200, parked_at: '2026-11-15T08:00:00Z' },
+  ];
+}
+
 export const DRY_RUN_REPORT = {
   mode: 'recipe', verdict: 'ok',
   robots: [{ url: 'https://careers.example.org/jobs', allowed: true }],
@@ -112,7 +122,12 @@ export type AdminMock = {
  * answers an empty object.
  */
 export async function mockAdminApi(page: Page): Promise<AdminMock> {
-  const state = { settings: settings(), audit: [] as Array<Record<string, unknown>>, sources: new Map<string, Record<string, unknown>>() };
+  const state = {
+    settings: settings(),
+    audit: [] as Array<Record<string, unknown>>,
+    sources: new Map<string, Record<string, unknown>>(),
+    closedParks: closedParks(),
+  };
   const mock: AdminMock = {
     calls: [],
     stray: [],
@@ -226,6 +241,24 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     if (path === '/admin/ops/expiry/preview') {
       return json(200, { mode: 'dry_run', policy: { Mode: 'dry_run', MinAge: 604800000000000, MissedRuns: 2, MaxAge: 2592000000000000, MaxFraction: 0.3, MaxRows: 500, MinRows: 5, MaxTotal: 1000 },
         sources: [{ source_id: 'src_old_board', stale_before: '2026-11-23T09:00:00Z', active: 300, would_expire: 220, parked: true, skipped: false }] });
+    }
+    // Closed-source parks: src_closed_board releases, src_closed_busy is mid-sweep,
+    // src_closed_huge has more stale listings than one release may hide.
+    if (path === '/admin/ops/expiry/closed' && method === 'GET') {
+      return json(200, { parks: state.closedParks });
+    }
+    const cm = /^\/admin\/ops\/expiry\/closed\/([^/]+)\/release$/.exec(path);
+    if (cm && method === 'POST') {
+      const id = decodeURIComponent(cm[1]);
+      if (!body?.confirm) return err(428, 'confirm_required', 'releasing a closed source takes down its listings; resend with confirm=true');
+      const park = state.closedParks.find((p) => p.source_id === id);
+      if (!park) return err(409, 'not_parked', 'this source is not parked (it may have been released already)');
+      if (id === 'src_closed_busy') return err(409, 'release_busy', 'an expiry sweep is running on this source right now; nothing was released, retry in a minute');
+      if (id === 'src_closed_huge') return err(409, 'release_too_large', 'this source has more stale listings than one release may hide (10000); nothing was released');
+      state.closedParks = state.closedParks.filter((p) => p.source_id !== id);
+      audit('expiry.release_closed', 'source', id, null, { expired: park.would_hide }, body.reason ?? '');
+      return json(200, { ok: true, result: { SourceID: id, StaleBefore: '2026-11-20T09:00:00Z', Active: park.active, WouldExpire: park.would_hide,
+        Expired: park.would_hide, Parked: false, Skipped: false, Deferred: false, Closed: false } });
     }
     if (path === '/admin/ops/refanout') {
       const dry = url.searchParams.get('dry_run') === 'true';

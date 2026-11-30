@@ -87,3 +87,46 @@ describe("withReason", () => {
   it("leaves the request alone without a reason", () =>
     expect(withReason("/admin/sources/s1/pause", "POST", undefined, "  ")).toEqual({ path: "/admin/sources/s1/pause", body: undefined }));
 });
+
+import { closedReleaseHidden, closedReleaseMessage } from "./admin-client";
+
+describe("closedReleaseMessage", () => {
+  const refused = (status: number, code: string, message: string) =>
+    new Error(`API ${status}: ${JSON.stringify({ error: { code, message } })}`);
+
+  it.each([
+    ["release_busy", "An expiry sweep is running on this source; nothing was released. Retry in a minute."],
+    ["release_too_large", "This source has more than 10000 stale listings; nothing was released. Contact engineering."],
+    ["park_stale", "The source's latest crawl is no longer closed; nothing was released."],
+    ["not_parked", "This source was already released or is not parked."],
+  ])("explains the %s refusal", (code, want) => {
+    expect(closedReleaseMessage(refused(409, code, "server text"))).toBe(want);
+  });
+
+  it.each([
+    [409, "worker_policy_unknown", "the worker has not reported its settings in the last few minutes"],
+    [409, "worker_policy_disagrees", "worker pods report different expiry settings"],
+    [503, "audit_unavailable", "the change was not attempted because its audit record could not be written; retry"],
+  ])("keeps the server message for %s %s", (status, code, msg) => {
+    expect(closedReleaseMessage(refused(status, code, msg))).toBe(msg);
+  });
+
+  it("falls back to a fixed text when the server sent no message", () => {
+    expect(closedReleaseMessage(new Error("API 503: "))).toBe("The release failed; nothing was released.");
+    expect(closedReleaseMessage(new Error('API 409: {"error":{"code":"worker_policy_unknown","message":""}}'))).toMatch(
+      /^The worker has not reported/,
+    );
+  });
+
+  it("keeps a network error's message", () => {
+    expect(closedReleaseMessage(new Error("fetch failed"))).toBe("fetch failed");
+  });
+});
+
+describe("closedReleaseHidden", () => {
+  it("reads the hidden count in either field spelling", () => {
+    expect(closedReleaseHidden({ expired: 7 })).toBe(7);
+    expect(closedReleaseHidden({ Expired: 4 })).toBe(4);
+    expect(closedReleaseHidden(undefined)).toBe(0);
+  });
+});
