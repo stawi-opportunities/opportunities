@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/microcosm-cc/bluemonday"
@@ -12,9 +13,24 @@ import (
 // variable is escaped (escapeHTMLVars).
 const TrustedHTMLSuffix = "_html"
 
+// Inline style values an email may keep (every other property or value is
+// dropped, so url(), expression(), position and the like never survive).
+// Kept identical to service-notification's pkg/templating policy.
+var (
+	styleColor      = regexp.MustCompile(`^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))$`)
+	styleFontWeight = regexp.MustCompile(`^(normal|bold|[1-9]00)$`)
+	styleFontSize   = regexp.MustCompile(`^\d{1,3}(\.\d{1,2})?(px|em)$`)
+	styleTextAlign  = regexp.MustCompile(`^(left|right|center)$`)
+	styleBox        = regexp.MustCompile(`^(0|\d{1,3}px)( (0|\d{1,3}px)){0,3}$`)
+	styleBorder     = regexp.MustCompile(`^\d{1,2}px solid #([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
+	styleWidth      = regexp.MustCompile(`^\d{1,4}(px|%)$`)
+	styleLineHeight = regexp.MustCompile(`^\d(\.\d{1,2})?$|^\d{1,3}px$`)
+)
+
 // trustedHTMLPolicy is a strict allowlist for HTML that goes into an email:
-// text formatting, headings, lists, tables and http/https/mailto links.
-// No script, style, iframe, form, image, event handler or style attribute.
+// text formatting, headings, lists, tables, http/https/mailto links and a
+// few inline styles with safe values. No script, style element, iframe,
+// form, image, event handler or class.
 var trustedHTMLPolicy = func() *bluemonday.Policy {
 	p := bluemonday.NewPolicy()
 	p.AllowElements("p", "br", "hr", "div", "span", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -27,6 +43,14 @@ var trustedHTMLPolicy = func() *bluemonday.Policy {
 	p.RequireParseableURLs(true)
 	p.RequireNoFollowOnLinks(true)
 	p.AddTargetBlankToFullyQualifiedLinks(true)
+	p.AllowStyles("color", "background-color").Matching(styleColor).Globally()
+	p.AllowStyles("font-weight").Matching(styleFontWeight).Globally()
+	p.AllowStyles("font-size").Matching(styleFontSize).Globally()
+	p.AllowStyles("text-align").Matching(styleTextAlign).Globally()
+	p.AllowStyles("margin", "padding").Matching(styleBox).Globally()
+	p.AllowStyles("border").Matching(styleBorder).Globally()
+	p.AllowStyles("width").Matching(styleWidth).Globally()
+	p.AllowStyles("line-height").Matching(styleLineHeight).Globally()
 	return p
 }()
 

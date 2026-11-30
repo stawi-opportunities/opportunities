@@ -210,8 +210,10 @@ WHERE `+domain.CandidateKeyWhere,
 		"jobs_scored":   report.JobsScored,
 		"target_role":   overall.TargetRole,
 		// A trusted (_html) variable: rendered as markup, so sanitised here
-		// (the report is built from CV and AI output).
-		"report_html":            notify.SanitizeHTML(htmlDoc),
+		// (the report is built from CV and AI output). The email variant
+		// carries inline styles the sanitiser keeps; the attachment is the
+		// full document.
+		"report_html":            notify.SanitizeHTML(cv.RenderMatchAwareEmailHTML(report)),
 		"report_attachment_html": htmlDoc,
 		"attachment_filename":    "stawicv-ats-report.html",
 		"prompt_id":              promptID,
