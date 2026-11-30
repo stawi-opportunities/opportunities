@@ -4,20 +4,8 @@ import (
 	"strings"
 
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
+	"github.com/stawi-opportunities/opportunities/pkg/market"
 )
-
-// marketCountries are the countries the engine keeps requisitions for
-// (ISO 3166-1 alpha-2, as ORC reports them).
-var marketCountries = map[string]bool{
-	"KE": true, "NG": true, "GH": true, "UG": true,
-	"TZ": true, "RW": true, "ET": true, "ZA": true,
-}
-
-// africaTerms name the market in free text: a remote role is kept only when
-// its title or locations say it is open to Africa or one of the countries.
-var africaTerms = []string{
-	"africa", "kenya", "nigeria", "ghana", "uganda", "tanzania", "rwanda", "ethiopia",
-}
 
 // remoteTerms mark a home-based or remote role (UN agencies list such roles
 // under the location "Home Based").
@@ -42,41 +30,42 @@ func inMarket(r summary) bool {
 }
 
 // marketStatus reports whether a requisition is located in a market
-// country, or is remote and open to Africa. known is false when the row
-// gives no country for any location and is not remote: whether it belongs
-// to the market cannot be told, so a pass that drops it is not a full view.
+// country (pkg/market), or is remote and open to Africa. known is false
+// when the row gives no country for any location and is not remote: whether
+// it belongs to the market cannot be told, so a pass that drops it is not a
+// full view.
 func marketStatus(r summary) (in, known bool) {
 	located := false
 	if cc := countryOf(r.PrimaryLocationCountry, r.PrimaryLocation); cc != "" {
 		located = true
-		if marketCountries[cc] {
+		if market.Contains(cc) {
 			return true, true
 		}
 	}
 	for _, l := range r.SecondaryLocations {
 		if cc := countryOf(l.CountryCode, l.Name); cc != "" {
 			located = true
-			if marketCountries[cc] {
+			if market.Contains(cc) {
 				return true, true
 			}
 		}
 	}
-	// A remote location (or workplace type) counts wherever; "remote" in a
-	// title counts only for a row located nowhere ("Remote Sensing Officer,
-	// Geneva" is on site).
 	names := r.locationNames()
-	if isRemote(r.WorkplaceTypeCode, "", names) || (!located && isRemote("", r.Title, nil)) {
-		text := strings.ToLower(r.Title + " " + strings.Join(r.locationNames(), " "))
-		return containsAny(text, africaTerms), true
+	if remote(r.WorkplaceTypeCode, r.Title, names, located) {
+		return market.NamedInText(r.Title + " " + strings.Join(names, " ")), true
 	}
 	return false, located
 }
 
-func isRemote(workplaceTypeCode, title string, locations []string) bool {
-	if strings.EqualFold(workplaceTypeCode, workplaceRemote) {
+// remote reports a remote or home-based role: the workplace type or a
+// location says so, or, only for a role with no concrete location, its
+// title does ("Remote Sensing Officer, Geneva" is on site).
+func remote(workplaceTypeCode, title string, locations []string, located bool) bool {
+	if strings.EqualFold(workplaceTypeCode, workplaceRemote) ||
+		containsAny(strings.ToLower(strings.Join(locations, " ")), remoteTerms) {
 		return true
 	}
-	return containsAny(strings.ToLower(title+" "+strings.Join(locations, " ")), remoteTerms)
+	return !located && containsAny(strings.ToLower(title), remoteTerms)
 }
 
 func containsAny(s string, terms []string) bool {

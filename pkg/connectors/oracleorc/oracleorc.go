@@ -8,10 +8,11 @@
 //   - recruitingCEJobRequisitionDetails with the ById finder returns one
 //     requisition's full description, dates and locations.
 //
-// A pass first reads the whole requisition list in one go (a consistent
-// snapshot), keeps the requisitions in the market (marketCountries, or
-// remote and open to Africa), then fetches their details a batch per page,
-// resuming across slices from the cursor.
+// A pass first reads the whole requisition list (overlapping pages, a
+// bounded step per page of the run), keeps the requisitions in the market
+// (pkg/market, East Africa first, or remote and open to Africa), then
+// fetches their details a batch per page, resuming across slices from the
+// cursor.
 package oracleorc
 
 import (
@@ -19,7 +20,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,7 +33,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/content"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
-	"github.com/stawi-opportunities/opportunities/pkg/locale"
+	"github.com/stawi-opportunities/opportunities/pkg/market"
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
@@ -42,10 +45,17 @@ const (
 	maxRequisitions = 3000
 	// detailBatch is how many requisition details one page fetches.
 	detailBatch = 10
-	// hostInterval is the minimum spacing of requests to one ORC host
-	// (several tenants share a host). robots.txt is 404 on every ORC host
-	// seen, so there is no Crawl-delay to honour; this is our own pace.
+	// hostInterval is the minimum spacing of requests to one Oracle pod
+	// (Board.PodKey: every tenant host under one pod domain shares it).
+	// robots.txt is 404 on every ORC host seen, so there is no Crawl-delay
+	// to honour; this is our own pace.
 	hostInterval = 2 * time.Second
+	// listPagesPerStep and listStepBudget bound one Next of the list phase:
+	// a large board is listed over several pages of the run (each one
+	// checkpointed, so the handler can yield between them) instead of in
+	// one call that could outlive the slice and its lease.
+	listPagesPerStep = 10
+	listStepBudget   = 45 * time.Second
 )
 
 // Truncation reasons: why a pass did not observe the whole board.
@@ -66,6 +76,9 @@ const (
 	// remote, so whether it belongs to the market cannot be told.
 	TruncatedLocationUnknown = "location_unknown"
 	TruncatedBadID           = "bad_requisition_id"
+	// TruncatedLocationsMissing: a list row came without its
+	// secondaryLocations, so a market location could be missed.
+	TruncatedLocationsMissing = "locations_missing"
 )
 
 // Connector crawls Oracle Recruiting Cloud career sites.
@@ -98,12 +111,23 @@ func (c *Connector) Type() domain.SourceType { return domain.SourceOracleORC }
 // cursor is the resume state between crawl slices.
 type cursor struct {
 	V int `json:"v"`
-	// Listed: the list snapshot was taken; Pending holds the market
-	// requisitions whose detail is still to be fetched.
+	// Listed: the whole list was read; Pending then holds the market
+	// requisitions whose detail is still to be fetched (while listing, the
+	// market requisitions found so far).
 	Listed  bool     `json:"listed"`
 	Pending []string `json:"pending,omitempty"`
-	Total   int      `json:"total"`
-	InScope int      `json:"in_scope"`
+	// List progress, for a list read over several pages of the run.
+	// Offset: rows of the board consumed; Reported: TotalJobsCount from
+	// the first page (nil before it); LastID: the last row read, which the
+	// next page must start with; Seen: requisition id → list page it first
+	// appeared on.
+	Offset   int            `json:"offset,omitempty"`
+	Reported *int           `json:"reported,omitempty"`
+	LastID   string         `json:"last_id,omitempty"`
+	Page     int            `json:"page,omitempty"`
+	Seen     map[string]int `json:"seen,omitempty"`
+	Total    int            `json:"total"`
+	InScope  int            `json:"in_scope"`
 	// Truncated names the first reason the pass is not a full view.
 	Truncated string `json:"truncated,omitempty"`
 	// Tried / Disallowed count detail fetches attempted and refused by
@@ -112,11 +136,12 @@ type cursor struct {
 	Disallowed int `json:"disallowed"`
 }
 
-const cursorVersion = 1
+// cursorVersion 2 added list progress; a version 1 cursor is unreadable.
+const cursorVersion = 2
 
 // Crawl starts a pass over the source's career site.
 func (c *Connector) Crawl(_ context.Context, src domain.Source) connectors.CrawlIterator {
-	it := &iter{client: c.client, limiter: c.limiter, src: src, cur: cursor{V: cursorVersion}}
+	it := &iter{client: c.client, limiter: c.limiter, src: src, cur: cursor{V: cursorVersion}, now: time.Now}
 	it.board, it.err = ParseBoard(src.BaseURL)
 	return it
 }
@@ -130,7 +155,15 @@ func (c *Connector) CrawlResume(ctx context.Context, src domain.Source, cp *conn
 		return it
 	}
 	var cur cursor
-	if err := json.Unmarshal(cp.Cursor, &cur); err != nil || cur.V != cursorVersion || !validIDs(cur.Pending) {
+	err := json.Unmarshal(cp.Cursor, &cur)
+	switch {
+	case err != nil:
+	case cur.V != cursorVersion:
+		err = fmt.Errorf("cursor version %d, want %d", cur.V, cursorVersion)
+	case !validIDs(cur.Pending) || !validIDs(slices.Collect(maps.Keys(cur.Seen))):
+		err = errors.New("cursor names an unusable requisition id")
+	}
+	if err != nil {
 		util.Log(ctx).WithError(err).WithField("source_id", src.ID).
 			Warn("oracle_orc: run cursor unreadable; starting a new, truncated pass")
 		it.cur.Truncated = TruncatedBadCursor
@@ -154,7 +187,9 @@ type location struct {
 	CountryCode string `json:"CountryCode"`
 }
 
-// summary is one row of the requisition list.
+// summary is one row of the requisition list. SecondaryLocations is nil
+// when the row came without the field (the expand was not honoured) and
+// empty when the requisition has none.
 type summary struct {
 	ID                     string     `json:"Id"`
 	Title                  string     `json:"Title"`
@@ -204,9 +239,9 @@ type iter struct {
 	board   Board
 	cur     cursor
 	done    bool
-	// rateLimited: the host answered 429 to a list page; the pass ends
-	// after the list without any detail request.
-	rateLimited bool
+
+	// now is the clock the list step budget reads.
+	now func() time.Time
 
 	jobs       []domain.ExternalOpportunity
 	raw        []byte
@@ -221,10 +256,11 @@ func (it *iter) truncate(reason string) {
 }
 
 func (it *iter) get(ctx context.Context, u string) ([]byte, int, error) {
-	if err := it.limiter.Wait(ctx, u, hostInterval); err != nil {
+	key := it.board.PodKey()
+	if err := it.limiter.Wait(ctx, key, hostInterval); err != nil {
 		return nil, 0, err
 	}
-	ctx = httpx.WithHostLimit(ctx, it.limiter, hostInterval)
+	ctx = httpx.WithSharedHostLimit(ctx, it.limiter, hostInterval, key)
 	return it.client.Get(ctx, u, map[string]string{"Accept": "application/json"})
 }
 
@@ -233,16 +269,20 @@ func closed(err error) bool {
 	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden)
 }
 
-// Next takes the list snapshot on the first page of a pass, then fetches
-// one batch of market requisition details per page.
+// Next reads the requisition list first (a bounded step of list pages per
+// call, each returned as a page with no listings), then fetches one batch of
+// market requisition details per page.
 func (it *iter) Next(ctx context.Context) bool {
 	if it.err != nil || it.done {
 		return false
 	}
 	it.jobs = nil
 	if !it.cur.Listed {
-		if !it.list(ctx) {
+		if !it.listStep(ctx) {
 			return false
+		}
+		if !it.cur.Listed {
+			return true
 		}
 	}
 	n := min(detailBatch, len(it.cur.Pending))
@@ -268,28 +308,32 @@ func (it *iter) Next(ctx context.Context) bool {
 	return true
 }
 
-// list reads every page of the requisition list and keeps the market rows.
-// It reports false when the pass cannot start (it.err is set).
+// listStep reads up to listPagesPerStep pages of the requisition list,
+// within listStepBudget, keeping the market rows; it finishes the list when
+// the board ends. It reports false when the pass cannot start (it.err set).
 //
 // Pages after the first overlap the previous one by a row: page k+1 is asked
 // from one before where page k ended and must start with page k's last
 // requisition. A requisition closed or posted between two page requests
 // shifts the rows and breaks that overlap, so a row that slid across the
-// boundary unread is caught even when the total did not move.
-func (it *iter) list(ctx context.Context) bool {
-	var (
-		total    = -1
-		offset   int                // rows of the board consumed so far
-		firstPg  = map[string]int{} // requisition id → list page it first appeared on
-		order    []summary
-		pageNo   int
-		lastID   string
-		complete bool
-	)
-	for offset < maxRequisitions {
-		reqOffset, reqLimit := offset, listPageSize
-		if pageNo > 0 {
-			reqOffset, reqLimit = offset-1, listPageSize+1
+// boundary unread is caught even when the total did not move. A last page
+// that was full is followed by one more request, which must add nothing:
+// the reported total alone never ends the list.
+func (it *iter) listStep(ctx context.Context) bool {
+	c := &it.cur
+	if c.Seen == nil {
+		c.Seen = map[string]int{}
+	}
+	deadline := it.now().Add(listStepBudget)
+	for n := 0; n < listPagesPerStep && (n == 0 || it.now().Before(deadline)); n++ {
+		if c.Offset >= maxRequisitions {
+			it.truncate(TruncatedMaxItems)
+			it.finishList(ctx)
+			return true
+		}
+		reqOffset, reqLimit := c.Offset, listPageSize
+		if c.Page > 0 {
+			reqOffset, reqLimit = c.Offset-1, listPageSize+1
 		}
 		u := it.board.ListURL(reqOffset, reqLimit)
 		body, status, err := it.get(ctx, u)
@@ -299,7 +343,7 @@ func (it *iter) list(ctx context.Context) bool {
 				it.err = ctx.Err()
 				return false
 			}
-			if pageNo == 0 {
+			if c.Page == 0 {
 				if err == nil {
 					err = fmt.Errorf("status %d", status)
 				}
@@ -312,34 +356,38 @@ func (it *iter) list(ctx context.Context) bool {
 			case status == http.StatusTooManyRequests:
 				// The host asked us to slow down: no detail requests either.
 				it.truncate(TruncatedRateLimited)
-				it.rateLimited = true
+				c.Pending = nil
+				c.Listed, c.Seen = true, nil
+				return true
 			default:
 				it.truncate(TruncatedListFailed)
 			}
-			break
+			it.finishList(ctx)
+			return true
 		}
 		var page listResponse
 		if err := json.Unmarshal(body, &page); err != nil || len(page.Items) != 1 || page.Items[0].TotalJobsCount == nil {
 			if err == nil {
 				err = errors.New("want one item with TotalJobsCount")
 			}
-			if pageNo == 0 {
+			if c.Page == 0 {
 				it.err = fmt.Errorf("oracle_orc list %s: unexpected response: %w", u, err)
 				return false
 			}
 			util.Log(ctx).WithError(err).WithField("url", u).Warn("oracle_orc: list page unreadable; pass truncated")
 			it.truncate(TruncatedListFailed)
-			break
+			it.finishList(ctx)
+			return true
 		}
 		pageTotal, rows := *page.Items[0].TotalJobsCount, page.Items[0].RequisitionList
-		if total < 0 {
-			total = pageTotal
-		} else if pageTotal != total {
+		if c.Reported == nil {
+			c.Reported = &pageTotal
+		} else if pageTotal != *c.Reported {
 			it.truncate(TruncatedListChanged)
 		}
 		fresh := rows
-		if pageNo > 0 {
-			if len(rows) == 0 || rows[0].ID != lastID {
+		if c.Page > 0 {
+			if len(rows) == 0 || rows[0].ID != c.LastID {
 				// The overlap row moved: the list shifted between pages.
 				it.truncate(TruncatedListUnstable)
 			} else {
@@ -347,72 +395,82 @@ func (it *iter) list(ctx context.Context) bool {
 			}
 		}
 		for _, r := range fresh {
-			if p, seen := firstPg[r.ID]; seen {
+			if p, seen := c.Seen[r.ID]; seen {
 				// A repeat within one page is the platform listing a row
 				// twice; across pages the ordering moved under us and a
 				// requisition may have been skipped.
-				if p != pageNo {
+				if p != c.Page {
 					it.truncate(TruncatedListUnstable)
 				}
 				continue
 			}
-			firstPg[r.ID] = pageNo
-			order = append(order, r)
+			if !requisitionIDRe.MatchString(r.ID) {
+				util.Log(ctx).WithField("id", r.ID).Warn("oracle_orc: requisition id not usable; skipped")
+				it.truncate(TruncatedBadID)
+				continue
+			}
+			c.Seen[r.ID] = c.Page
+			it.classify(ctx, r)
 		}
 		if len(rows) > 0 {
-			lastID = rows[len(rows)-1].ID
+			c.LastID = rows[len(rows)-1].ID
 		}
-		pageNo++
 		served := len(rows)
-		if reqOffset < offset {
+		if reqOffset < c.Offset {
 			served-- // the overlap row
 		}
-		offset += max(served, 0)
-		if served < listPageSize || offset >= total {
-			complete = true
-			break
+		served = max(served, 0)
+		c.Page++
+		c.Offset += served
+		if served < listPageSize {
+			// A short page ends the list; a full one is always followed by
+			// another request, even at the reported total.
+			it.finishList(ctx)
+			return true
 		}
 	}
-	if !complete && it.cur.Truncated == "" {
-		it.truncate(TruncatedMaxItems)
+	return true
+}
+
+// classify queues a market requisition for its detail.
+func (it *iter) classify(ctx context.Context, r summary) {
+	if r.SecondaryLocations == nil {
+		it.truncate(TruncatedLocationsMissing)
+	}
+	in, known := marketStatus(r)
+	if !known {
+		util.Log(ctx).WithField("id", r.ID).WithField("location", r.PrimaryLocation).
+			Warn("oracle_orc: requisition location unknown; pass truncated")
+		it.truncate(TruncatedLocationUnknown)
+	}
+	if in {
+		it.cur.Pending = append(it.cur.Pending, r.ID)
+	}
+}
+
+// finishList closes the list phase: the board-level checks, then the
+// detail phase starts on the market requisitions found.
+func (it *iter) finishList(ctx context.Context) {
+	c := &it.cur
+	total := -1
+	if c.Reported != nil {
+		total = *c.Reported
 	}
 	switch {
-	case total == 0 && len(order) == 0:
+	case total == 0 && len(c.Seen) == 0:
 		// A whole career site with nothing posted is far likelier a glitch
 		// than a real state; never let it vouch for taking listings down.
 		it.truncate(TruncatedEmptyBoard)
-	case complete && len(order) != total:
+	case len(c.Seen) != total:
 		it.truncate(TruncatedCountMismatch)
 	}
-
-	it.cur.Listed = true
-	it.cur.Total = max(total, 0)
-	if it.rateLimited {
-		it.cur.InScope = 0
-		return true
-	}
-	for _, r := range order {
-		in, known := marketStatus(r)
-		if !known {
-			util.Log(ctx).WithField("id", r.ID).WithField("location", r.PrimaryLocation).
-				Warn("oracle_orc: requisition location unknown; pass truncated")
-			it.truncate(TruncatedLocationUnknown)
-		}
-		if !in {
-			continue
-		}
-		if !requisitionIDRe.MatchString(r.ID) {
-			util.Log(ctx).WithField("id", r.ID).Warn("oracle_orc: requisition id not usable; skipped")
-			it.truncate(TruncatedBadID)
-			continue
-		}
-		it.cur.Pending = append(it.cur.Pending, r.ID)
-	}
-	it.cur.InScope = len(it.cur.Pending)
+	c.Listed = true
+	c.Total = max(total, 0)
+	c.InScope = len(c.Pending)
 	util.Log(ctx).WithField("site", it.board.Site).WithField("host", it.board.Origin).
-		WithField("total", total).WithField("listed", len(order)).WithField("in_market", it.cur.InScope).
-		WithField("truncated", it.cur.Truncated).Info("oracle_orc: requisition list read")
-	return true
+		WithField("total", total).WithField("listed", len(c.Seen)).WithField("in_market", c.InScope).
+		WithField("truncated", c.Truncated).Info("oracle_orc: requisition list read")
+	c.Seen = nil
 }
 
 // fetchDetail fetches and maps one requisition. A nil opportunity means it
@@ -466,21 +524,18 @@ func (it *iter) end() {
 
 func (it *iter) mapDetail(d detail) domain.ExternalOpportunity {
 	names := d.locationNames()
-	anchorName, anchorCC := d.PrimaryLocation, d.PrimaryLocationCountry
-	if !marketCountries[strings.ToUpper(anchorCC)] {
+	anchorName := d.PrimaryLocation
+	country := countryOf(d.PrimaryLocationCountry, d.PrimaryLocation)
+	located := country != ""
+	if !market.Contains(country) {
 		for _, l := range d.SecondaryLocations {
-			if marketCountries[strings.ToUpper(l.CountryCode)] {
-				anchorName, anchorCC = l.Name, l.CountryCode
+			cc := countryOf(l.CountryCode, l.Name)
+			located = located || cc != ""
+			if market.Contains(cc) {
+				anchorName, country = l.Name, cc
 				break
 			}
 		}
-	}
-	country := ""
-	if cc := strings.ToUpper(strings.TrimSpace(anchorCC)); len(cc) == 2 && locale.CountryCode(cc) == cc {
-		country = cc
-	}
-	if country == "" {
-		country = locale.InferCountry(anchorName)
 	}
 	city := ""
 	if parts := strings.Split(anchorName, ","); len(parts) > 1 {
@@ -499,7 +554,7 @@ func (it *iter) mapDetail(d detail) domain.ExternalOpportunity {
 		IssuingEntity: employer,
 		ApplyURL:      page,
 		LocationText:  joinNonEmpty(names...),
-		Remote:        isRemote(d.WorkplaceTypeCode, d.Title, names),
+		Remote:        remote(d.WorkplaceTypeCode, d.Title, names, located),
 		PostedAt:      parseTime(d.ExternalPostedStartDate),
 		Deadline:      parseTime(d.ExternalPostedEndDate),
 		Source:        domain.SourceOracleORC,

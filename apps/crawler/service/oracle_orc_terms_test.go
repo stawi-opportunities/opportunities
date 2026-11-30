@@ -1,0 +1,67 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/frametests"
+	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/connectors"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/oracleorc"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+)
+
+// countingDoer answers nothing and counts the requests it was asked for.
+type countingDoer struct{ n atomic.Int32 }
+
+func (d *countingDoer) Do(*http.Request) (*http.Response, error) {
+	d.n.Add(1)
+	return nil, http.ErrServerClosed
+}
+
+// An admin-created oracle_orc source on a career site whose employer's
+// terms forbid crawling never reaches the network: the shared client
+// refuses every URL and the run ends in the terms_forbidden wait, with no
+// reconcile.
+func TestCrawlRequest_OracleORCTermsForbiddenSite(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-orc-terms"), frametests.WithNoopDriver())
+	defer svc.Stop(ctx)
+
+	for _, base := range []string{
+		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001",                // UN Women, shared pod
+		"https://fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001", // IOM
+	} {
+		doer := &countingDoer{}
+		reg := connectors.NewRegistry()
+		reg.Register(oracleorc.New(httpx.NewClientFromDoer(doer, "opportunities-bot/2.0 (+https://stawicv.com)").RespectRobots()))
+		src := &domain.Source{Type: domain.SourceOracleORC, Status: domain.SourceActive, BaseURL: base, Kinds: []string{"job"}}
+		src.ID = "src-orc-terms"
+		runs := &recordingRuns{}
+		rec := &recordingReconciler{}
+		h := NewCrawlRequestHandler(CrawlRequestDeps{
+			Svc: svc, Sources: &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+			Registry: reg, RunRepo: runs, Reconciler: rec,
+		})
+		body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+			RequestID: "req-orc-terms", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+		}))
+		require.NoError(t, err)
+		msg := json.RawMessage(body)
+		require.NoError(t, h.Execute(ctx, &msg))
+
+		require.Zero(t, doer.n.Load(), "%s: no request", base)
+		require.Equal(t, 1, runs.completes, base)
+		require.Equal(t, CodeTermsForbidden, runs.truncated, base)
+		require.Empty(t, rec.calls, base)
+	}
+}

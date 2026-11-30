@@ -14,12 +14,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
@@ -109,6 +111,12 @@ func TestInMarket(t *testing.T) {
 		{"remote in the title but located elsewhere", summary{Title: "Remote Sensing Officer, Africa", PrimaryLocation: "Geneva, Switzerland", PrimaryLocationCountry: "CH"}, false},
 		{"pseudo-code, country in the text", summary{PrimaryLocation: "Accra, Ghana", PrimaryLocationCountry: "U2"}, true},
 		{"no code, country in the text", summary{PrimaryLocation: "Kampala, Uganda"}, true},
+		{"South Sudan", summary{PrimaryLocation: "Juba, South Sudan", PrimaryLocationCountry: "SS"}, true},
+		{"Somalia", summary{PrimaryLocation: "Mogadishu, Somalia", PrimaryLocationCountry: "SO"}, true},
+		{"Burundi", summary{PrimaryLocation: "Bujumbura, Burundi", PrimaryLocationCountry: "BI"}, true},
+		{"DR Congo", summary{PrimaryLocation: "Goma, Democratic Republic of the Congo", PrimaryLocationCountry: "CD"}, true},
+		{"Republic of the Congo is not DR Congo", summary{PrimaryLocation: "Brazzaville, Congo", PrimaryLocationCountry: "CG"}, false},
+		{"home based, open to South Sudan nationals", summary{Title: "Consultant (South Sudan)", PrimaryLocation: "Home Based", PrimaryLocationCountry: "U2"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,7 +171,8 @@ func newFake(t *testing.T, n int, market func(i int) bool) *fakeORC {
 	require.NoError(t, json.Unmarshal(raw, &d))
 	f := &fakeORC{t: t, detail: d.Items[0], uas: map[string]bool{}}
 	for i := range n {
-		r := summary{ID: strconv.Itoa(10000 + i), Title: fmt.Sprintf("Role %d", i), PrimaryLocation: "Farchana, Chad", PrimaryLocationCountry: "TD"}
+		r := summary{ID: strconv.Itoa(10000 + i), Title: fmt.Sprintf("Role %d", i), PrimaryLocation: "Farchana, Chad", PrimaryLocationCountry: "TD",
+			SecondaryLocations: []location{}}
 		if market(i) {
 			r.PrimaryLocation, r.PrimaryLocationCountry = "Nairobi, Kenya", "KE"
 		}
@@ -286,7 +295,7 @@ func drain(ctx context.Context, it connectors.CrawlIterator, pages int) []domain
 // Kenyan anchor and the posting window.
 func TestCrawlMapsTheRecordedDetail(t *testing.T) {
 	f := newFake(t, 1, func(int) bool { return true })
-	f.rows[0] = summary{ID: "24264", Title: "x", PrimaryLocation: "Nairobi - SO11, Kenya", PrimaryLocationCountry: "KE"}
+	f.rows[0] = summary{ID: "24264", Title: "x", PrimaryLocation: "Nairobi - SO11, Kenya", PrimaryLocationCountry: "KE", SecondaryLocations: []location{}}
 	f.detail["Id"] = "24264"
 	it := newConnector(f).Crawl(context.Background(), nrc)
 	got := drain(context.Background(), it, 3)
@@ -309,6 +318,7 @@ func TestCrawlMapsTheRecordedDetail(t *testing.T) {
 	assert.Equal(t, "2026-12-09", j.Deadline.Format("2006-01-02"))
 	assert.Equal(t, domain.SourceOracleORC, j.Source)
 	assert.Equal(t, "oracle_orc", j.Attributes["ats_platform"])
+	assert.False(t, j.Remote, "\"(Homebased)\" in the title, but the role has a concrete location")
 	assert.Equal(t, map[string]bool{botUA: true}, f.uas, "only the bot's own User-Agent is sent")
 }
 
@@ -437,7 +447,7 @@ func TestCompletenessTruncations(t *testing.T) {
 						// date lands below the page boundary. Row 100 slides
 						// up to offset 99, which page two would not read.
 						rows := append(f.rows[:5:5], f.rows[6:130]...)
-						rows = append(rows, summary{ID: "late", Title: "Late", PrimaryLocation: "Nairobi, Kenya", PrimaryLocationCountry: "KE"})
+						rows = append(rows, summary{ID: "late", Title: "Late", PrimaryLocation: "Nairobi, Kenya", PrimaryLocationCountry: "KE", SecondaryLocations: []location{}})
 						f.rows = append(rows, f.rows[130:]...)
 					}
 				}
@@ -446,7 +456,7 @@ func TestCompletenessTruncations(t *testing.T) {
 			setup: func(f *fakeORC) {
 				f.afterList = func(f *fakeORC, n int) {
 					if n == 1 {
-						rows := append([]summary{{ID: "new", Title: "New", PrimaryLocation: "Nairobi, Kenya", PrimaryLocationCountry: "KE"}}, f.rows[:140]...)
+						rows := append([]summary{{ID: "new", Title: "New", PrimaryLocation: "Nairobi, Kenya", PrimaryLocationCountry: "KE", SecondaryLocations: []location{}}}, f.rows[:140]...)
 						f.rows = append(rows, f.rows[141:]...)
 					}
 				}
@@ -523,7 +533,7 @@ func TestRepeatWithinAPageIsTolerated(t *testing.T) {
 func TestListStopsAtTheCap(t *testing.T) {
 	f := newFake(t, maxRequisitions+50, func(int) bool { return false })
 	it := newConnector(f).Crawl(context.Background(), nrc)
-	drain(context.Background(), it, 2)
+	drain(context.Background(), it, 10)
 	lists, _ := f.counts()
 	assert.Equal(t, maxRequisitions/listPageSize, lists)
 	complete, reason := connectors.Completeness(it)
@@ -634,7 +644,7 @@ func TestTotalOnAPageBoundaryIsComplete(t *testing.T) {
 	assert.True(t, complete, reason)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	assert.Equal(t, []string{"0", "99"}, f.lists, "page two overlaps page one by a row")
+	assert.Equal(t, []string{"0", "99", "199"}, f.lists, "page two overlaps page one by a row; a full last page is followed by one more request")
 }
 
 // A row listed twice in one page that the total also counts twice leaves
@@ -733,4 +743,133 @@ func TestEveryDetailDisallowedAcrossSlices(t *testing.T) {
 	second := c.CrawlResume(context.Background(), nrc, cp)
 	drain(context.Background(), second, 5)
 	require.ErrorIs(t, second.Err(), robots.ErrDisallowed)
+}
+
+// A full last page is followed by one more request; rows found there that
+// the reported total did not count leave the pass truncated.
+func TestRowsBeyondTheReportedTotalAreAMismatch(t *testing.T) {
+	f := newFake(t, 2*listPageSize+1, func(int) bool { return false })
+	f.total = intp(2 * listPageSize)
+	it := newConnector(f).Crawl(context.Background(), nrc)
+	drain(context.Background(), it, 3)
+	require.NoError(t, it.Err())
+	complete, reason := connectors.Completeness(it)
+	assert.False(t, complete)
+	assert.Equal(t, TruncatedCountMismatch, reason)
+}
+
+// A board larger than one list step is listed over several pages of the
+// run, each a page with no listings and a checkpoint; a slice that stops
+// mid-list resumes the list where it was, and the pass completes.
+func TestListSpansSteps(t *testing.T) {
+	f := newFake(t, 2500, func(i int) bool { return i%100 == 0 }) // 25 in the market
+	c := newConnector(f)
+	ctx := context.Background()
+
+	first := c.Crawl(ctx, nrc)
+	require.True(t, first.Next(ctx))
+	assert.Empty(t, first.Items())
+	assert.False(t, connectors.Exhausted(first))
+	lists, details := f.counts()
+	assert.Equal(t, listPagesPerStep, lists)
+	assert.Zero(t, details)
+	cp := first.(connectors.CheckpointableIterator).Checkpoint()
+	var cur cursor
+	require.NoError(t, json.Unmarshal(cp.Cursor, &cur))
+	assert.False(t, cur.Listed)
+	assert.Equal(t, 1000, cur.Offset)
+	assert.Len(t, cur.Seen, 1000)
+	assert.Len(t, cur.Pending, 10)
+
+	second := c.CrawlResume(ctx, nrc, cp)
+	got := drain(ctx, second, 20)
+	require.NoError(t, second.Err())
+	assert.Len(t, got, 25)
+	lists, details = f.counts()
+	assert.Equal(t, 26, lists, "every page read once, plus the request after the full last page")
+	assert.Equal(t, 25, details)
+	complete, reason := connectors.Completeness(second)
+	assert.True(t, complete, reason)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.Equal(t, "999", f.lists[10], "the resumed list overlaps the last page read")
+}
+
+// The list step also stops on its time budget, so slow pages cannot hold
+// one Next past the slice.
+func TestListStepStopsOnItsBudget(t *testing.T) {
+	f := newFake(t, 1000, func(int) bool { return false })
+	it := newConnector(f).Crawl(context.Background(), nrc).(*iter)
+	clock := time.Unix(0, 0)
+	it.now = func() time.Time {
+		clock = clock.Add(listStepBudget / 2)
+		return clock
+	}
+	require.True(t, it.Next(context.Background()))
+	lists, _ := f.counts()
+	assert.Less(t, lists, listPagesPerStep)
+	assert.False(t, it.cur.Listed)
+}
+
+// A list row without secondaryLocations (the expand not honoured) could
+// hide a market location: the pass is truncated.
+func TestMissingSecondaryLocationsTruncates(t *testing.T) {
+	f := newFake(t, 3, func(int) bool { return true })
+	f.rawList = map[int]string{0: `{"items":[{"TotalJobsCount":3,"requisitionList":[
+		{"Id":"10000","Title":"A","PrimaryLocation":"Nairobi, Kenya","PrimaryLocationCountry":"KE","secondaryLocations":[]},
+		{"Id":"10001","Title":"B","PrimaryLocation":"Farchana, Chad","PrimaryLocationCountry":"TD"},
+		{"Id":"10002","Title":"C","PrimaryLocation":"Kampala, Uganda","PrimaryLocationCountry":"UG","secondaryLocations":null}]}]}`}
+	it := newConnector(f).Crawl(context.Background(), nrc)
+	got := drain(context.Background(), it, 3)
+	require.NoError(t, it.Err())
+	assert.Len(t, got, 2)
+	complete, reason := connectors.Completeness(it)
+	assert.False(t, complete)
+	assert.Equal(t, TruncatedLocationsMissing, reason)
+}
+
+// A site whose employer's terms forbid crawling is refused by the shared
+// client before any request: the run ends in the terms wait.
+func TestTermsForbiddenSiteIsNeverFetched(t *testing.T) {
+	f := newFake(t, 3, func(int) bool { return true })
+	undp := domain.Source{BaseURL: "https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"}
+	it := newConnector(f).Crawl(context.Background(), undp)
+	assert.False(t, it.Next(context.Background()))
+	require.ErrorIs(t, it.Err(), crawlpolicy.ErrTermsForbidden)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.Empty(t, f.lists)
+	assert.Empty(t, f.uas, "no request at all, robots.txt included")
+}
+
+// Tenants under one Oracle pod domain share one pace.
+func TestPodKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://estm.fa.em2.oraclecloud.com":                "https://fa.em2.oraclecloud.com",
+		"https://ekum.fa.em2.oraclecloud.com":                "https://fa.em2.oraclecloud.com",
+		"https://fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com": "https://fa.ocs.oraclecloud.com",
+		"https://x.oraclecloud.com":                          "https://x.oraclecloud.com",
+	} {
+		assert.Equal(t, want, Board{Origin: in}.PodKey(), in)
+	}
+}
+
+// Requests to two tenant hosts on one pod are spaced as one host.
+func TestTenantsOnAPodSharePacing(t *testing.T) {
+	lim := httpx.NewHostLimiter(0)
+	var mu sync.Mutex
+	hosts := map[string]int{}
+	lim.OnGrant(func(host string, _ time.Time) {
+		mu.Lock()
+		hosts[host]++
+		mu.Unlock()
+	})
+	for _, base := range []string{siteURL, "https://abcd.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_7"} {
+		f := newFake(t, 1, func(int) bool { return true })
+		c := New(httpx.NewClientFromDoer(f, botUA), WithHostLimiter(lim))
+		drain(context.Background(), c.Crawl(context.Background(), domain.Source{BaseURL: base}), 2)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, map[string]int{"fa.em2.oraclecloud.com": 4}, hosts)
 }

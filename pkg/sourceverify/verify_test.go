@@ -328,3 +328,26 @@ func TestIsBlockedHostCoversTermsForbiddenBoards(t *testing.T) {
 		}
 	}
 }
+
+// An Oracle career site whose employer's terms forbid crawling cannot be
+// registered or verified, even on a host other employers share; the other
+// sites on that host and NRC's own host can.
+func TestIsBlockedURLCoversForbiddenOracleSites(t *testing.T) {
+	const site = "/hcmUI/CandidateExperience/en/sites/"
+	for u, want := range map[string]bool{
+		"https://estm.fa.em2.oraclecloud.com" + site + "CX_1":                   true,
+		"https://estm.fa.em2.oraclecloud.com" + site + "CX_2003":                true,
+		"https://fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com" + site + "CX_1001": true,
+		"https://estm.fa.em2.oraclecloud.com" + site + "CX_5001":                false,
+		"https://ekum.fa.em2.oraclecloud.com" + site + "CX_2019":                false,
+	} {
+		if got := IsBlockedURL(u); got != want {
+			t.Errorf("IsBlockedURL(%q) = %v, want %v", u, got, want)
+		}
+	}
+	v := &Verifier{}
+	rep := v.Run(context.Background(), &domain.Source{BaseURL: "https://estm.fa.em2.oraclecloud.com" + site + "CX_1001", Kinds: pq.StringArray{"job"}})
+	if rep.BlocklistClean || rep.OverallPass {
+		t.Errorf("UN Women's site passed the blocklist check: %+v", rep)
+	}
+}

@@ -70,13 +70,15 @@ func IsBlockedHost(host string) bool {
 	return false
 }
 
-// IsBlockedURL parses the URL and runs IsBlockedHost on the host. Returns
-// true if the URL fails to parse — an unparseable URL is never safe to
-// register as a source.
+// IsBlockedURL parses the URL and runs IsBlockedHost on the host, and
+// refuses a URL whose terms forbid crawling below the host level (an Oracle
+// career site on a host shared with other employers). Returns true if the
+// URL fails to parse — an unparseable URL is never safe to register as a
+// source.
 func IsBlockedURL(rawURL string) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
 		return true
 	}
-	return IsBlockedHost(u.Hostname())
+	return IsBlockedHost(u.Hostname()) || crawlpolicy.TermsForbidden(rawURL)
 }

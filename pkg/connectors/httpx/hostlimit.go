@@ -143,6 +143,9 @@ type hostLimitKey struct{}
 type hostLimit struct {
 	l           *HostLimiter
 	minInterval time.Duration
+	// key, when set, is the URL whose host paces every request instead of
+	// the request's own (several hosts that share one backend).
+	key string
 }
 
 // WithHostLimit makes Client.Get pace its retry attempts through l (the
@@ -155,10 +158,24 @@ func WithHostLimit(ctx context.Context, l *HostLimiter, minInterval time.Duratio
 	return context.WithValue(ctx, hostLimitKey{}, hostLimit{l: l, minInterval: minInterval})
 }
 
+// WithSharedHostLimit is WithHostLimit with every request paced under
+// key's host rather than its own: for hosts that share one backend (an
+// Oracle Cloud pod serving many tenant hostnames), so the backend sees one
+// polite rate. The caller waits on l with the same key for the first attempt.
+func WithSharedHostLimit(ctx context.Context, l *HostLimiter, minInterval time.Duration, key string) context.Context {
+	if l == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, hostLimitKey{}, hostLimit{l: l, minInterval: minInterval, key: key})
+}
+
 func waitRetryLimit(ctx context.Context, rawURL string) error {
 	hl, ok := ctx.Value(hostLimitKey{}).(hostLimit)
 	if !ok {
 		return nil
+	}
+	if hl.key != "" {
+		rawURL = hl.key
 	}
 	return hl.l.Wait(ctx, rawURL, hl.minInterval)
 }

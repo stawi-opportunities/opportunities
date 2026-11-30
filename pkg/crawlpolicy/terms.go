@@ -21,8 +21,13 @@ var termsForbiddenBrands = []string{"jobberman", "brightermonday", "linkedin", "
 // TermsForbidden reports whether rawURL (or a bare host) belongs to a board
 // whose terms forbid crawling: a host whose registrable name is one of the
 // brands (jobberman.com, www.jobberman.com.gh, careers.brightermonday.co.ke,
-// brightermonday.co.tz), whatever the country suffix.
+// brightermonday.co.tz), whatever the country suffix, or an Oracle
+// Recruiting Cloud career site on the deny list (oracle.go), by host or by
+// host and site.
 func TermsForbidden(rawURL string) bool {
+	if oracleSiteForbidden(rawURL) {
+		return true
+	}
 	host := rawURL
 	if strings.Contains(rawURL, "://") {
 		u, err := url.Parse(strings.TrimSpace(rawURL))

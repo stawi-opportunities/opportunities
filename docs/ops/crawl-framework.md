@@ -33,8 +33,11 @@ The crawler takes no shortcuts round a site's signals:
   default on). robots.txt itself is fetched paced on the host limiter.
 - **Terms.** Boards whose terms forbid automated collection are refused at
   the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
-  BrighterMonday, LinkedIn and Indeed, every domain), and their seeds
-  insert paused.
+  BrighterMonday, LinkedIn and Indeed, every domain; and the Oracle
+  Recruiting Cloud career sites of IOM, Save the Children, Mr Price and
+  Ecobank by host, UNDP, UN Women and UNFPA by host and site), and their
+  seeds insert paused. The admin create, verify and dry-run paths refuse
+  them too (`sourceverify.IsBlockedURL`).
 - **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
   per recipe with `delay_ms` (ReliefWeb 2s).
 - **robots.txt exemptions.** None. A narrow exemption for ReliefWeb's API
@@ -222,17 +225,26 @@ lists only that location, server side). The host must be on
   finder and the total is `TotalJobsCount` (the envelope's `hasMore` is about
   the one-row envelope, not the requisitions). `recruitingCEJobRequisitionDetails`
   with the `ById` finder returns one requisition's body, dates and locations.
-- **Market.** Only requisitions located in KE, NG, GH, UG, TZ, RW, ET or ZA
-  (primary or secondary location), or remote / home-based and naming Africa
-  or one of those countries, are fetched and emitted.
-- **A pass** reads the whole list (pages of 100, up to 3,000
-  requisitions) in one slice, then fetches ten market details per page,
-  resuming across slices from the cursor (the pending requisition ids and
-  the truncation so far). Each list page after the first overlaps the
-  previous one by a row and must start with its last requisition, so a
-  requisition closed or posted between two page requests (which shifts the
-  rows) is caught even when the total does not move. External id: the
-  requisition `Id`; apply and source URL: `{site}/job/{Id}`.
+- **Market.** `pkg/market`, the launch market shared by every connector:
+  East Africa first (KE, UG, TZ, RW, ET, SS, SO, BI, CD), then NG, GH and
+  ZA. Only requisitions located there (primary or secondary location; a
+  pseudo-code such as UN's `U2` falls back to the country in the location
+  text), or remote / home-based and naming Africa or a market country, are
+  fetched and emitted. "Remote" comes from the workplace type or a location;
+  a title saying "remote" or "homebased" counts only for a role with no
+  concrete location.
+- **A pass** reads the whole list first (pages of 100, up to 3,000
+  requisitions), at most 10 pages or 45s per page of the run, so a large
+  board is listed over several checkpointed pages and slices rather than
+  one call that could outlive the lease. Then it fetches ten market details
+  per page, resuming across slices from the cursor (the list progress, the
+  pending requisition ids and the truncation so far). Each list page after
+  the first overlaps the previous one by a row and must start with its last
+  requisition, so a requisition closed or posted between two page requests
+  (which shifts the rows) is caught even when the total does not move. A
+  full last page is followed by one more request, which must add nothing:
+  `TotalJobsCount` alone never ends the list. External id: the requisition
+  `Id`; apply and source URL: `{site}/job/{Id}`.
 - **Complete** only when the list ended naturally, `TotalJobsCount` was the
   same on every page and equals the distinct requisitions read, every page
   overlap held and no requisition appeared on two pages, the board listed
@@ -240,7 +252,8 @@ lists only that location, server side). The host must be on
   the location text, or remote), and every market detail answered with its
   requisition. Anything else truncates: `list_changed`, `list_unstable`,
   `count_mismatch`, `empty_board`, `list_page_failed`, `page_closed`,
-  `max_requisitions`, `location_unknown`, `bad_requisition_id`,
+  `max_requisitions`, `location_unknown`, `locations_missing` (a list row
+  without its `secondaryLocations`), `bad_requisition_id`,
   `detail_fetch_failed` (any non-200, 404 included), `detail_missing`,
   `detail_closed`, `rate_limited` (a 429 on a list page or a detail also
   ends the pass at once, with no further request), `bad_cursor`. Some boards
@@ -248,15 +261,21 @@ lists only that location, server side). The host must be on
   Children's did); those passes are always truncated, never reconciled.
 - **Politeness.** robots.txt is checked on every fetch by the shared client
   (404 on every ORC host seen, so there is no Crawl-delay to honour; the
-  client does not read Crawl-delay). Requests to one host are spaced at
-  least 2s. A first list page refused by robots.txt, or robots.txt refusing
+  client does not read Crawl-delay). Requests are spaced at least 2s per
+  Oracle pod domain (`estm.fa.em2.oraclecloud.com` paces under
+  `fa.em2.oraclecloud.com`), so tenants sharing a pod share one rate. A first list page refused by robots.txt, or robots.txt refusing
   every detail, ends the run in the `robots_disallowed` wait.
 - **Frontier.** Leave `frontier_enabled` off: the frontier would fetch the
   career-site page, a script-only page with no structured data.
 - **Terms.** Seed only employers whose terms permit it. IOM, Save the
   Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank forbid commercial
-  reuse or robots (read 2026-11-30) and are not seeded
-  (`pkg/seeds` `TestNoSeedForAnORCSiteWhoseTermsForbidIt`).
+  reuse or robots (read 2026-11-30): they are on the `crawlpolicy` deny list
+  (`ForbiddenOracleSites`), so the shared client refuses them at fetch time
+  and the admin refuses to create or verify them; the seed guard test
+  (`TestNoSeedForAnORCSiteWhoseTermsForbidIt`) reads the same list. A host
+  that also serves other employers is denied by host and site
+  (`estm.fa.em2` also serves WMO, IARC and ICAO, whose terms were not
+  reviewed; its `recruitingCESites` resource lists the sites).
 
 ## Recipes (generic engine + per-source data)
 

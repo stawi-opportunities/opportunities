@@ -94,8 +94,8 @@ func (v *Verifier) Run(ctx context.Context, src *domain.Source) *domain.Verifica
 	}
 
 	// 2. Blocklist.
-	if rep.URLValid && IsBlockedHost(u.Hostname()) {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("host %q is on blocklist", u.Hostname()))
+	if rep.URLValid && IsBlockedURL(src.BaseURL) {
+		rep.Errors = append(rep.Errors, fmt.Sprintf("base_url %q is on blocklist", src.BaseURL))
 	} else if rep.URLValid {
 		rep.BlocklistClean = true
 	}

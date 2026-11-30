@@ -220,6 +220,23 @@ func TestDryRunRefusesNonPublicTargets(t *testing.T) {
 	}
 }
 
+// A career site whose employer's terms forbid crawling is refused before
+// any request, even on a host other employers share.
+func TestDryRunRefusesATermsForbiddenOracleSite(t *testing.T) {
+	r := New(Config{HTTP: httpx.NewPublicClient(2 * time.Second), Robots: sourceverify.NewRobotsHTTPChecker(httpx.NewPublicClient(time.Second)),
+		Resolver: stubResolver{}})
+	rep, err := r.Run(context.Background(), Request{Source: source("https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Refused != RefusedBlockedHost {
+		t.Errorf("refused %q, want %q", rep.Refused, RefusedBlockedHost)
+	}
+	if len(rep.Robots) != 0 || len(rep.Pages) != 0 {
+		t.Errorf("a refused target must not be contacted (robots %v pages %v)", rep.Robots, rep.Pages)
+	}
+}
+
 // The dial-time guard stays the boundary: a name that passes the
 // pre-flight but connects to loopback (DNS rebinding) is still refused.
 func TestDryRunDialGuardCatchesRebinding(t *testing.T) {

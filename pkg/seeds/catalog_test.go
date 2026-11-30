@@ -15,6 +15,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/oracleorc"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/workday"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
@@ -201,24 +202,16 @@ func TestOracleORCSeedsNameACareerSite(t *testing.T) {
 	require.Positive(t, n)
 }
 
-// orcTermsForbidden are Oracle Recruiting Cloud career sites whose
-// employers' terms forbid automated collection or commercial reuse of their
-// content (read 2026-11-30). They must not be seeded without the owner's
-// decision and the employer's permission.
-var orcTermsForbidden = map[string]string{
-	"fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com": "IOM: personal and non-commercial use only",
-	"hcri.fa.em2.oraclecloud.com":                "Save the Children: non-commercial, personal or educational use only",
-	"estm.fa.em2.oraclecloud.com":                "UNDP, UN Women, UNFPA: personal, non-commercial use only",
-	"fa-etyi-saasfaprod1.fa.ocs.oraclecloud.com": "Mr Price: no commercial robot or spider without written authority",
-	"fa-emqf-saasfaprod1.fa.ocs.oraclecloud.com": "Ecobank: no commercial exploitation of site content",
-}
-
+// No seed names an Oracle career site on the crawl policy's deny list (the
+// same list the shared HTTP client refuses at fetch time).
 func TestNoSeedForAnORCSiteWhoseTermsForbidIt(t *testing.T) {
+	sites := crawlpolicy.ForbiddenOracleSites()
+	require.NotEmpty(t, sites)
 	for _, s := range loadRepoSeeds(t) {
-		u, err := url.Parse(s.BaseURL)
-		require.NoError(t, err)
-		if why, ok := orcTermsForbidden[strings.ToLower(u.Hostname())]; ok {
-			t.Errorf("%s entry %d seeds %s: %s", s.file, s.index, s.BaseURL, why)
+		for _, site := range sites {
+			if site.Matches(s.BaseURL) {
+				t.Errorf("%s entry %d seeds %s: %s (%s)", s.file, s.index, s.BaseURL, site.Employer, site.Terms)
+			}
 		}
 	}
 }

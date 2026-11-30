@@ -79,6 +79,17 @@ func (b Board) DetailURL(id string) string {
 		id + "%22,siteNumber=" + b.Site
 }
 
+// PodKey is the URL whose host paces requests: the Oracle pod domain the
+// tenant host sits under (estm.fa.em2.oraclecloud.com → fa.em2.oraclecloud.com),
+// so tenants that share a pod share one polite rate.
+func (b Board) PodKey() string {
+	host := strings.TrimPrefix(b.Origin, "https://")
+	if _, pod, ok := strings.Cut(host, "."); ok && strings.Count(pod, ".") >= 2 {
+		return "https://" + pod
+	}
+	return b.Origin
+}
+
 // JobURL is the requisition's page on the career site, where candidates
 // apply.
 func (b Board) JobURL(id string) string {

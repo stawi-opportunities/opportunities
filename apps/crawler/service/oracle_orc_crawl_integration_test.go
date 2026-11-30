@@ -59,15 +59,15 @@ func (s *orcSite) Do(req *http.Request) (*http.Response, error) {
 	switch {
 	case strings.HasSuffix(req.URL.Path, "/recruitingCEJobRequisitions"):
 		rows := []map[string]any{
-			{"Id": "501", "Title": "Finance Officer", "PrimaryLocation": "Nairobi, Kenya", "PrimaryLocationCountry": "KE"},
-			{"Id": "502", "Title": "Shelter Officer", "PrimaryLocation": "N'Djamena, Chad", "PrimaryLocationCountry": "TD"},
-			{"Id": "503", "Title": "Protection Officer", "PrimaryLocation": "Dadaab, Kenya", "PrimaryLocationCountry": "KE"},
-			{"Id": "504", "Title": "Logistics Officer", "PrimaryLocation": "Kakuma, Kenya", "PrimaryLocationCountry": "KE"},
+			{"Id": "501", "Title": "Finance Officer", "PrimaryLocation": "Nairobi, Kenya", "PrimaryLocationCountry": "KE", "secondaryLocations": []any{}},
+			{"Id": "502", "Title": "Shelter Officer", "PrimaryLocation": "N'Djamena, Chad", "PrimaryLocationCountry": "TD", "secondaryLocations": []any{}},
+			{"Id": "503", "Title": "Protection Officer", "PrimaryLocation": "Dadaab, Kenya", "PrimaryLocationCountry": "KE", "secondaryLocations": []any{}},
+			{"Id": "504", "Title": "Logistics Officer", "PrimaryLocation": "Kakuma, Kenya", "PrimaryLocationCountry": "KE", "secondaryLocations": []any{}},
 		}
 		if s.kenyan > 0 {
 			rows = rows[:0]
 			for i := range s.kenyan {
-				rows = append(rows, map[string]any{"Id": strconv.Itoa(600 + i), "Title": "Officer", "PrimaryLocation": "Nairobi, Kenya", "PrimaryLocationCountry": "KE"})
+				rows = append(rows, map[string]any{"Id": strconv.Itoa(600 + i), "Title": "Officer", "PrimaryLocation": "Nairobi, Kenya", "PrimaryLocationCountry": "KE", "secondaryLocations": []any{}})
 			}
 		}
 		return reply(200, map[string]any{"items": []any{map[string]any{"TotalJobsCount": len(rows), "requisitionList": rows}}})
