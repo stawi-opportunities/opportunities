@@ -160,7 +160,7 @@ func TestComponentValue(t *testing.T) {
 	_, err := cs.NewService(repo).Set(ctx, cs.SetRequest{Key: cs.KeyRecipePassThreshold, Value: "0.9", ActorID: "op"})
 	require.NoError(t, err)
 	require.Equal(t, "0.9", repo.ComponentValue(ctx, cs.ComponentCrawler, cs.KeyRecipePassThreshold))
-	require.NoError(t, repo.Report(ctx, cs.ComponentCrawler, map[string]string{cs.KeyRecipePassThreshold: "0.7"}, time.Now()))
+	require.NoError(t, repo.Report(ctx, cs.ComponentCrawler, "pod-1", map[string]string{cs.KeyRecipePassThreshold: "0.7"}, time.Now()))
 	require.Equal(t, "0.7", repo.ComponentValue(ctx, cs.ComponentCrawler, cs.KeyRecipePassThreshold),
 		"the crawler runs 0.7 (its env, read at start-up) until it restarts")
 }

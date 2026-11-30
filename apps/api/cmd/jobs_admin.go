@@ -326,6 +326,10 @@ func (a *jobsAdmin) handlePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	finish, ok := beginAudit(w, r, "opportunity.patch", "opportunity", slug, toAdminOpportunity(row), req)
+	if !ok {
+		return
+	}
 	args = append(args, slug)
 	sql := `UPDATE opportunities SET ` + strings.Join(sets, ", ") + ` WHERE slug = ?`
 	res := a.db(r.Context(), false).WithContext(r.Context()).Exec(sql, args...)
@@ -342,12 +346,13 @@ func (a *jobsAdmin) handlePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	logAction(r, "opportunity_patch", slug)
 	updated, err := a.loadBySlug(r.Context(), slug)
 	if err != nil || updated == nil {
+		finish(map[string]any{"ok": true})
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slug": slug})
 		return
 	}
+	finish(toAdminOpportunity(updated))
 	writeJSON(w, http.StatusOK, toAdminOpportunity(updated))
 }
 
@@ -361,6 +366,10 @@ func (a *jobsAdmin) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = "operator_removed"
 	}
+	finish, ok := beginAudit(w, r, "opportunity.hide", "opportunity", slug, nil, map[string]any{"hidden": true, "reason": reason})
+	if !ok {
+		return
+	}
 	res := a.db(r.Context(), false).WithContext(r.Context()).Exec(
 		`UPDATE opportunities SET hidden = true, hidden_reason = ?, updated_at = now() WHERE slug = ?`,
 		reason, slug,
@@ -373,7 +382,7 @@ func (a *jobsAdmin) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
 		return
 	}
-	logAction(r, "opportunity_hide", slug)
+	finish(map[string]any{"hidden": true, "reason": reason})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slug": slug, "hidden": true, "reason": reason})
 }
 
@@ -381,6 +390,10 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if slug == "" {
 		writeError(w, http.StatusBadRequest, "bad_request", "slug required")
+		return
+	}
+	finish, ok := beginAudit(w, r, "opportunity.unhide", "opportunity", slug, nil, map[string]any{"hidden": false})
+	if !ok {
 		return
 	}
 	res := a.db(r.Context(), false).WithContext(r.Context()).Exec(
@@ -399,7 +412,7 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
 		return
 	}
-	logAction(r, "opportunity_unhide", slug)
+	finish(map[string]any{"hidden": false})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slug": slug, "hidden": false})
 }
 

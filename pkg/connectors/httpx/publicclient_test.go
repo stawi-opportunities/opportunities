@@ -16,30 +16,32 @@ import (
 
 func TestIsPublicAddr(t *testing.T) {
 	cases := map[string]bool{
-		"8.8.8.8":         true,
-		"104.16.0.1":      true,
-		"2606:4700::1":    true,
-		"127.0.0.1":       false,
-		"10.1.2.3":        false,
-		"172.16.5.5":      false,
-		"192.168.1.1":     false,
-		"169.254.169.254": false, // cloud metadata
-		"100.64.0.1":      false, // CGNAT
-		"0.0.0.0":         false,
-		"0.1.2.3":         false,
-		"224.0.0.1":       false,
-		"::1":             false,
-		"fd00::1":         false,
-		"fe80::1":         false,
-		"::ffff:10.0.0.1": false, // IPv4-mapped private
-		"64:ff9b::7f00:1": false, // NAT64 of 127.0.0.1
-		"2002:7f00:1::1":  false, // 6to4 of 127.0.0.1
-		"2001:db8::1":     false, // documentation
-		"192.0.2.10":      false, // TEST-NET-1
-		"198.51.100.7":    false, // TEST-NET-2
-		"203.0.113.9":     false, // TEST-NET-3
-		"240.0.0.1":       false, // reserved class E
-		"192.0.0.8":       false, // IETF protocol assignments
+		"8.8.8.8":                              true,
+		"104.16.0.1":                           true,
+		"2606:4700::1":                         true,
+		"127.0.0.1":                            false,
+		"10.1.2.3":                             false,
+		"172.16.5.5":                           false,
+		"192.168.1.1":                          false,
+		"169.254.169.254":                      false, // cloud metadata
+		"100.64.0.1":                           false, // CGNAT
+		"0.0.0.0":                              false,
+		"0.1.2.3":                              false,
+		"224.0.0.1":                            false,
+		"::1":                                  false,
+		"fd00::1":                              false,
+		"fe80::1":                              false,
+		"::ffff:10.0.0.1":                      false, // IPv4-mapped private
+		"64:ff9b::7f00:1":                      false, // NAT64 of 127.0.0.1
+		"2002:7f00:1::1":                       false, // 6to4 of 127.0.0.1
+		"2001:0:4136:e378:8000:63bf:3fff:fdd2": false, // Teredo
+		"2001:4860:4860::8888":                 true,  // public (Google DNS)
+		"2001:db8::1":                          false, // documentation
+		"192.0.2.10":                           false, // TEST-NET-1
+		"198.51.100.7":                         false, // TEST-NET-2
+		"203.0.113.9":                          false, // TEST-NET-3
+		"240.0.0.1":                            false, // reserved class E
+		"192.0.0.8":                            false, // IETF protocol assignments
 	}
 	for ip, want := range cases {
 		if got := isPublicAddr(netip.MustParseAddr(ip)); got != want {

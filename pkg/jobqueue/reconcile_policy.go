@@ -110,5 +110,9 @@ func (s *Store) reconcilePolicy() ReconcilePolicy {
 	if p.MissedPasses <= 0 {
 		p.MissedPasses = d.MissedPasses
 	}
+	// Keep the share rule reachable (see ExpiryPolicy.withDefaults).
+	if p.MinRows > p.MaxRows {
+		p.MinRows = p.MaxRows
+	}
 	return p
 }

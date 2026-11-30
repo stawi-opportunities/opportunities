@@ -30,11 +30,11 @@ func crawlControlHarness(t *testing.T) (*http.ServeMux, *gorm.DB, *sql.DB) {
 	sqlDB := testhelpers.PostgresContainer(t, ctx)
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{})
 	require.NoError(t, err)
-	db := func(context.Context, bool) *gorm.DB { return g }
+	db := repository.TxAware(func(context.Context, bool) *gorm.DB { return g })
 	audit := adminaudit.NewRepository(db)
-	prev := adminAudit
-	adminAudit = audit
-	t.Cleanup(func() { adminAudit = prev })
+	prev, prevTx := adminAudit, adminTxDB
+	adminAudit, adminTxDB = audit, db
+	t.Cleanup(func() { adminAudit, adminTxDB = prev, prevTx })
 	mux := http.NewServeMux()
 	registerAuditAdmin(mux, audit)
 	registerCrawlControlAdmin(mux, crawlControlDeps{
@@ -90,6 +90,12 @@ func TestSettingsAPI_ValidationConfirmAndAudit(t *testing.T) {
 		{"/admin/settings/expiry.max_fraction", `{"value":"0.6","expected_version":0,"confirm":true}`, http.StatusBadRequest},
 		{"/admin/settings/expiry.max_rows", `{"value":"200","expected_version":0}`, http.StatusOK},
 		{"/admin/settings/expiry.max_rows", `{"value":"800","expected_version":1,"confirm":true}`, http.StatusOK},
+		// M-A: min_rows is capped at 50 and may not exceed max_rows.
+		{"/admin/settings/expiry.min_rows", `{"value":"60","expected_version":0,"confirm":true}`, http.StatusBadRequest},
+		{"/admin/settings/reconcile.max_rows", `{"value":"4","expected_version":0}`, http.StatusBadRequest},
+		// M-B: missed runs below the default needs a confirmation; grace has a floor.
+		{"/admin/settings/expiry.missed_runs", `{"value":"1","expected_version":0}`, http.StatusPreconditionRequired},
+		{"/admin/settings/reconcile.grace", `{"value":"1h","expected_version":0,"confirm":true}`, http.StatusBadRequest},
 	}
 	for _, c := range cases {
 		rr := do(t, mux, "PUT", c.path, c.body)
@@ -103,6 +109,16 @@ func TestSettingsAPI_ValidationConfirmAndAudit(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &audit))
 	require.Len(t, audit.Entries, 4, "refused writes leave no audit row")
+
+	// The 428 copy names what the change loosens.
+	rr = do(t, mux, "PUT", "/admin/settings/expiry.max_total", `{"value":"5000","expected_version":0}`)
+	require.Equal(t, http.StatusPreconditionRequired, rr.Code)
+	require.Contains(t, rr.Body.String(), "loosens Max hidden per sweep beyond its default (1000)")
+	// M-B: resetting a safety knob falls back to an env value the api cannot
+	// see, so it always asks first.
+	rr = do(t, mux, "DELETE", "/admin/settings/expiry.max_rows?expected_version=2", "")
+	require.Equal(t, http.StatusPreconditionRequired, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "RETENTION_EXPIRE_MAX_ROWS")
 	var modeEntries []adminaudit.Entry
 	for _, e := range audit.Entries {
 		if e.ResourceID == "reconcile.mode" {
@@ -133,7 +149,8 @@ func TestOpsAPI_ReleaseParkedReconcileAndBacklog(t *testing.T) {
 	require.NotContains(t, rr.Body.String(), "cmd-done")
 
 	require.Equal(t, http.StatusPreconditionRequired, do(t, mux, "POST", "/admin/ops/catalog-commands/cmd-parked/release", `{}`).Code)
-	require.Equal(t, http.StatusConflict, do(t, mux, "POST", "/admin/ops/catalog-commands/cmd-done/release", `{"confirm":true}`).Code)
+	rrDone := do(t, mux, "POST", "/admin/ops/catalog-commands/cmd-done/release", `{"confirm":true}`)
+	require.Equal(t, http.StatusConflict, rrDone.Code, rrDone.Body.String())
 	rr = do(t, mux, "POST", "/admin/ops/catalog-commands/cmd-parked/release", `{"confirm":true,"reason":"reviewed the crawl"}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	var row struct {
@@ -165,7 +182,7 @@ func TestOpsAPI_ReleaseParkedReconcileAndBacklog(t *testing.T) {
 	// The worker runs dry_run from its env (no override): the api follows the
 	// worker's report, not its own defaults (enforce), and refuses a release.
 	reports := crawlsettings.NewRepository(func(context.Context, bool) *gorm.DB { return g })
-	require.NoError(t, reports.Report(context.Background(), crawlsettings.ComponentWorker,
+	require.NoError(t, reports.Report(context.Background(), crawlsettings.ComponentWorker, "worker-a",
 		map[string]string{crawlsettings.KeyExpiryMode: "dry_run", crawlsettings.KeyExpiryMinAge: "240h"}, time.Now()))
 	rr = do(t, mux, "GET", "/admin/ops/expiry/preview", "")
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
@@ -175,9 +192,22 @@ func TestOpsAPI_ReleaseParkedReconcileAndBacklog(t *testing.T) {
 	require.Contains(t, rr.Body.String(), "expiry_not_enforcing")
 
 	// A stale report is not trusted.
-	require.NoError(t, reports.Report(context.Background(), crawlsettings.ComponentWorker,
+	require.NoError(t, reports.Report(context.Background(), crawlsettings.ComponentWorker, "worker-a",
 		map[string]string{crawlsettings.KeyExpiryMode: "enforce"}, time.Now().Add(-time.Hour)))
 	require.Equal(t, http.StatusConflict, do(t, mux, "POST", "/admin/ops/expiry/s1/release", `{"confirm":true}`).Code)
+
+	// Two fresh worker pods that disagree (a rollout): refused.
+	require.NoError(t, reports.Report(context.Background(), crawlsettings.ComponentWorker, "worker-a",
+		map[string]string{crawlsettings.KeyExpiryMode: "enforce"}, time.Now()))
+	require.NoError(t, reports.Report(context.Background(), crawlsettings.ComponentWorker, "worker-b",
+		map[string]string{crawlsettings.KeyExpiryMode: "dry_run"}, time.Now()))
+	rr = do(t, mux, "POST", "/admin/ops/expiry/s1/release", `{"confirm":true}`)
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "worker_policy_disagrees")
+	rr = do(t, mux, "GET", "/admin/settings", "")
+	require.Contains(t, rr.Body.String(), `"disagree":true`)
+	require.NoError(t, reports.Report(context.Background(), crawlsettings.ComponentWorker, "worker-b",
+		map[string]string{crawlsettings.KeyExpiryMode: "enforce"}, time.Now()))
 
 	// The settings list shows what the worker reported.
 	rr = do(t, mux, "GET", "/admin/settings", "")
@@ -223,4 +253,31 @@ func TestCrawlLimitsAPI_NewRecipeVersion(t *testing.T) {
 	rr = do(t, mux, "GET", "/admin/audit?resource_type=source&resource_id="+src.ID, "")
 	require.Contains(t, rr.Body.String(), `"source.crawl_limits"`)
 	require.Contains(t, rr.Body.String(), `"max_pages":50`)
+}
+
+// M-C: a crawl-database change and its audit row commit together. When the
+// audit row cannot be written the change is rolled back.
+func TestCrawlChangeRollsBackWithoutItsAuditRow(t *testing.T) {
+	mux, g, _ := crawlControlHarness(t)
+	ctx := context.Background()
+	db := func(context.Context, bool) *gorm.DB { return g }
+	require.NoError(t, g.Exec(`INSERT INTO catalog_commands (id, kind, source_id, status, outcome, cutoff_at)
+		VALUES ('cmd-p', 'reconcile_source', 's1', 'dead', 'parked', now())`).Error)
+
+	adminAudit = failingRecorder{}
+	rr := do(t, mux, "POST", "/admin/ops/catalog-commands/cmd-p/release", `{"confirm":true}`)
+	require.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+	var status string
+	require.NoError(t, g.Raw(`SELECT status FROM catalog_commands WHERE id = 'cmd-p'`).Scan(&status).Error)
+	require.Equal(t, "dead", status, "the release was rolled back with its audit row")
+
+	adminAudit = adminaudit.NewRepository(repository.TxAware(db))
+	rr = do(t, mux, "POST", "/admin/ops/catalog-commands/cmd-p/release", `{"confirm":true,"reason":"reviewed"}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.NoError(t, g.Raw(`SELECT status FROM catalog_commands WHERE id = 'cmd-p'`).Scan(&status).Error)
+	require.Equal(t, "pending", status)
+	var n int64
+	require.NoError(t, g.Raw(`SELECT count(*) FROM admin_audit_log WHERE action = 'catalog_command.release' AND reason = 'reviewed'`).Scan(&n).Error)
+	require.EqualValues(t, 1, n)
+	_ = ctx
 }

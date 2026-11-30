@@ -38,6 +38,9 @@ func TestMigrate_FreshCrawlDatabaseViaLegacyFlag(t *testing.T) {
 	)
 	defer svc.Stop(ctx)
 
+	// The deployment provisions the api's own role before the setup Job runs.
+	require.NoError(t, svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(ctx, false).
+		Exec(`CREATE ROLE opportunities_api_crawl NOLOGIN`).Error)
 	require.NoError(t, repository.Migrate(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()))
 
 	db := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName).DB(ctx, true)
@@ -46,7 +49,26 @@ func TestMigrate_FreshCrawlDatabaseViaLegacyFlag(t *testing.T) {
 	require.Zero(t, pending, "every crawl capability migration must apply")
 	var applied int64
 	require.NoError(t, db.Raw(`SELECT count(*) FROM migrations WHERE applied_at IS NOT NULL`).Scan(&applied).Error)
-	require.EqualValues(t, 2, applied, "both crawl capability SQL files must be recorded")
+	require.EqualValues(t, 3, applied, "every crawl capability SQL file must be recorded")
+
+	// M-D: the api's role may write the crawl plane, but only insert and read
+	// the audit log; it owns nothing (cannot drop the guard trigger).
+	priv := func(table, p string) bool {
+		var ok bool
+		require.NoError(t, db.Raw(`SELECT has_table_privilege('opportunities_api_crawl', ?, ?)`, table, p).Scan(&ok).Error)
+		return ok
+	}
+	require.True(t, priv("admin_audit_log", "INSERT"))
+	require.True(t, priv("admin_audit_log", "SELECT"))
+	require.False(t, priv("admin_audit_log", "UPDATE"))
+	require.False(t, priv("admin_audit_log", "DELETE"))
+	require.False(t, priv("admin_audit_log", "TRUNCATE"))
+	require.True(t, priv("sources", "UPDATE"))
+	require.True(t, priv("crawl_settings", "INSERT"))
+	require.False(t, priv("crawl_settings_effective", "INSERT"))
+	var owner string
+	require.NoError(t, db.Raw(`SELECT tableowner FROM pg_tables WHERE tablename = 'admin_audit_log'`).Scan(&owner).Error)
+	require.NotEqual(t, "opportunities_api_crawl", owner)
 
 	// admin_audit_log is append-only: rows go in, never change or go away.
 	require.NoError(t, db.Exec(`INSERT INTO admin_audit_log (id, actor_id, action, resource_type) VALUES ('a1', 'p1', 'x', 'setting')`).Error)

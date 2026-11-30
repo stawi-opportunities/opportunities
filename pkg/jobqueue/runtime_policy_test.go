@@ -28,3 +28,14 @@ func TestStoreRuntimeFuncsWinAndAreReadEachTime(t *testing.T) {
 		t.Fatalf("change not picked up, or unset limits not defaulted: %+v", got)
 	}
 }
+
+// A floor above the cap is clamped, so max_fraction still applies.
+func TestPoliciesClampMinRowsToMaxRows(t *testing.T) {
+	s := New(nil).WithReconcilePolicyFunc(func() ReconcilePolicy { return ReconcilePolicy{MaxRows: 20, MinRows: 40} })
+	if got := s.reconcilePolicy(); got.MinRows != 20 {
+		t.Fatalf("reconcile min rows %d", got.MinRows)
+	}
+	if got := (ExpiryPolicy{MaxRows: 10, MinRows: 30}).withDefaults(); got.MinRows != 10 {
+		t.Fatalf("expiry min rows %d", got.MinRows)
+	}
+}

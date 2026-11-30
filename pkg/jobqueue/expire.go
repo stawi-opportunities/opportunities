@@ -121,6 +121,11 @@ func (p ExpiryPolicy) withDefaults() ExpiryPolicy {
 	if p.MaxTotal <= 0 {
 		p.MaxTotal = d.MaxTotal
 	}
+	// The share rule must be reachable: a floor above the cap would let a
+	// sweep hide up to the cap whatever the share.
+	if p.MinRows > p.MaxRows {
+		p.MinRows = p.MaxRows
+	}
 	// A source the per-source limits let through must fit in one sweep.
 	if p.MaxTotal < p.MaxRows {
 		p.MaxTotal = p.MaxRows

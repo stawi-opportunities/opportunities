@@ -29,7 +29,7 @@ type crawlRunAdmin struct {
 func registerCrawlRunAdmin(mux *http.ServeMux, repo *repository.CrawlRunRepository) {
 	a := &crawlRunAdmin{repo: repo}
 	mux.HandleFunc("GET /admin/crawl-runs", requireAdmin(a.list))
-	mux.HandleFunc("POST /admin/crawl-runs/{source_id}/reset", requireAdmin(a.reset))
+	mux.HandleFunc("POST /admin/crawl-runs/{source_id}/reset", requireAdminTx(a.reset))
 }
 
 // list answers GET /admin/crawl-runs[?source_id=…&limit=…], newest first.
@@ -64,6 +64,7 @@ func (a *crawlRunAdmin) reset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if run == nil {
+		noChange(r)
 		writeJSON(w, http.StatusOK, map[string]any{"reset": false, "reason": "no active run"})
 		return
 	}

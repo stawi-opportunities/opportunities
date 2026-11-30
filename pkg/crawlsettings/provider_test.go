@@ -124,7 +124,7 @@ type fakeReports struct {
 	values    map[string]string
 }
 
-func (f *fakeReports) Report(_ context.Context, component string, values map[string]string, _ time.Time) error {
+func (f *fakeReports) Report(_ context.Context, component, _ string, values map[string]string, _ time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.component, f.values = component, values
@@ -146,7 +146,7 @@ func TestProviderReportsEffectiveValues(t *testing.T) {
 	if _, ok := w.values[KeyCrawlSliceMaxPages]; ok {
 		t.Fatal("a crawler-only setting is not part of the worker's report")
 	}
-	rp := ProviderFromReport(&EffectiveReport{Values: w.values})
+	rp := ProviderFromValues(w.values)
 	if rp.String(KeyExpiryMode) != "off" || rp.Duration(KeyReconcileGrace) != 36*time.Hour {
 		t.Fatal("ProviderFromReport must serve the reported values")
 	}
@@ -171,5 +171,27 @@ func TestReportCarriesStartupValuesForRestartKnobs(t *testing.T) {
 	}
 	if w.values[KeyCrawlSliceMaxPages] != "10" {
 		t.Fatalf("live knob: reported %q", w.values[KeyCrawlSliceMaxPages])
+	}
+}
+
+// Instances of a component that run different values disagree; the api
+// refuses to act on a policy they do not share.
+func TestAgreedValues(t *testing.T) {
+	a := EffectiveReport{Instance: "pod-a", Values: map[string]string{KeyExpiryMode: "enforce", KeyExpiryMinAge: "168h"}}
+	b := EffectiveReport{Instance: "pod-b", Values: map[string]string{KeyExpiryMode: "enforce", KeyExpiryMinAge: "168h0m0s"}}
+	got, err := agreedValues([]EffectiveReport{a, b}, []string{KeyExpiryMode, KeyExpiryMinAge})
+	if err != nil || got[KeyExpiryMode] != "enforce" {
+		t.Fatalf("equal values (differently written) must agree: %v %v", got, err)
+	}
+	b.Values[KeyExpiryMode] = "dry_run"
+	if _, err := agreedValues([]EffectiveReport{a, b}, []string{KeyExpiryMode}); !errors.Is(err, ErrReportsDisagree) {
+		t.Fatalf("want disagreement, got %v", err)
+	}
+	now := time.Now()
+	a.Component, b.Component = "worker", "worker"
+	a.ReportedAt, b.ReportedAt = now, now
+	e := effectiveOf(KeyExpiryMode, []EffectiveReport{a, b}, now)["worker"]
+	if !e.Disagree || e.Instances != 2 || len(e.Values) != 2 {
+		t.Fatalf("view %+v", e)
 	}
 }

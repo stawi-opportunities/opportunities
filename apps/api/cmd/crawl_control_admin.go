@@ -59,10 +59,10 @@ func registerCrawlControlAdmin(mux *http.ServeMux, d crawlControlDeps) {
 	mux.HandleFunc("GET /admin/sources/health", requireAdmin(a.handleSourcesHealth))
 	mux.HandleFunc("POST /admin/sources/dry-run", requireAdmin(a.handleDryRunNew))
 	mux.HandleFunc("POST /admin/sources/{id}/dry-run", requireAdmin(a.handleDryRunSource))
-	mux.HandleFunc("PUT /admin/sources/{id}/crawl-limits", requireAdmin(a.handleCrawlLimits))
+	mux.HandleFunc("PUT /admin/sources/{id}/crawl-limits", requireAdminTx(a.handleCrawlLimits))
 
 	mux.HandleFunc("GET /admin/ops/catalog-commands", requireAdmin(a.handleListCommands))
-	mux.HandleFunc("POST /admin/ops/catalog-commands/{id}/release", requireAdmin(a.handleReleaseCommand))
+	mux.HandleFunc("POST /admin/ops/catalog-commands/{id}/release", requireAdminTx(a.handleReleaseCommand))
 	mux.HandleFunc("GET /admin/ops/expiry/preview", requireAdmin(a.handleExpiryPreview))
 	mux.HandleFunc("POST /admin/ops/expiry/{source_id}/release", requireAdmin(a.handleExpiryRelease))
 	mux.HandleFunc("GET /admin/ops/how-to-apply", requireAdmin(a.handleHowToApply))
@@ -138,7 +138,12 @@ func writeSettingsError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, crawlsettings.ErrInvalidValue):
 		writeError(w, http.StatusBadRequest, "invalid_value", strings.TrimPrefix(err.Error(), crawlsettings.ErrInvalidValue.Error()+": "))
 	case errors.Is(err, crawlsettings.ErrConfirmRequired):
-		writeError(w, http.StatusPreconditionRequired, "confirm_required", "this switch can hide or expose listings in bulk; resend with confirm=true")
+		msg := "this change needs a confirmation"
+		var ce *crawlsettings.ConfirmError
+		if errors.As(err, &ce) {
+			msg = ce.Message
+		}
+		writeError(w, http.StatusPreconditionRequired, "confirm_required", msg+"; resend with confirm=true")
 	case errors.Is(err, crawlsettings.ErrVersionConflict):
 		writeError(w, http.StatusConflict, "version_conflict", err.Error())
 	default:
@@ -440,6 +445,7 @@ func (a *crawlControlAdmin) handleReleaseCommand(w http.ResponseWriter, r *http.
 	st := a.store()
 	before, err := st.CatalogCommandByID(r.Context(), id)
 	if err != nil {
+		util.Log(r.Context()).WithError(err).Error("admin catalog commands: load failed")
 		writeError(w, http.StatusInternalServerError, "load_failed", "could not load the command")
 		return
 	}
@@ -463,31 +469,44 @@ func (a *crawlControlAdmin) handleReleaseCommand(w http.ResponseWriter, r *http.
 
 // ── Expiry breaker ──────────────────────────────────────────────────────
 
-// expiryPolicy is the expiry policy the worker is running with, from its
-// effective-values report (the api cannot see the worker's env). A missing or
-// stale report is an error: a release must not run on a guessed policy.
-func (a *crawlControlAdmin) expiryPolicy(ctx context.Context) (jobqueue.ExpiryPolicy, *crawlsettings.EffectiveReport, error) {
-	rep, err := a.d.Settings.FreshReport(ctx, crawlsettings.ComponentWorker)
+// expiryKeys are the settings the expiry policy is made of.
+var expiryKeys = []string{
+	crawlsettings.KeyExpiryMode, crawlsettings.KeyExpiryMinAge, crawlsettings.KeyExpiryMissedRuns,
+	crawlsettings.KeyExpiryMaxAge, crawlsettings.KeyExpiryMaxFraction, crawlsettings.KeyExpiryMaxRows,
+	crawlsettings.KeyExpiryMinRows, crawlsettings.KeyExpiryMaxTotal,
+}
+
+// expiryPolicy is the expiry policy every running worker reports it runs
+// (the api cannot see the workers' env). No recent report, or workers that
+// disagree (a rollout in progress), is an error: a release must not run on a
+// guessed policy.
+func (a *crawlControlAdmin) expiryPolicy(ctx context.Context) (jobqueue.ExpiryPolicy, error) {
+	vals, err := a.d.Settings.ComponentValues(ctx, crawlsettings.ComponentWorker, expiryKeys)
 	if err != nil {
-		return jobqueue.ExpiryPolicy{}, nil, err
+		return jobqueue.ExpiryPolicy{}, err
 	}
-	p := crawlsettings.ProviderFromReport(rep)
+	p := crawlsettings.ProviderFromValues(vals).Snapshot()
 	mode, err := jobqueue.ParseReconcileMode(p.String(crawlsettings.KeyExpiryMode))
 	if err != nil {
-		return jobqueue.ExpiryPolicy{}, nil, fmt.Errorf("worker reported expiry mode: %w", err)
+		return jobqueue.ExpiryPolicy{}, fmt.Errorf("worker reported expiry mode: %w", err)
 	}
 	return jobqueue.ExpiryPolicy{
 		Mode: mode, MinAge: p.Duration(crawlsettings.KeyExpiryMinAge), MissedRuns: p.Int(crawlsettings.KeyExpiryMissedRuns),
 		MaxAge: p.Duration(crawlsettings.KeyExpiryMaxAge), MaxFraction: p.Float(crawlsettings.KeyExpiryMaxFraction),
 		MaxRows: p.Int(crawlsettings.KeyExpiryMaxRows), MinRows: p.Int(crawlsettings.KeyExpiryMinRows),
 		MaxTotal: p.Int(crawlsettings.KeyExpiryMaxTotal),
-	}, rep, nil
+	}, nil
 }
 
 func writeWorkerPolicyError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, crawlsettings.ErrNoFreshReport) {
 		writeError(w, http.StatusConflict, "worker_policy_unknown",
 			"the worker has not reported its settings in the last few minutes, so the expiry policy in force is unknown; check that the worker is running")
+		return
+	}
+	if errors.Is(err, crawlsettings.ErrReportsDisagree) {
+		writeError(w, http.StatusConflict, "worker_policy_disagrees",
+			"worker pods report different expiry settings (a rollout may be in progress); retry once they agree")
 		return
 	}
 	util.Log(r.Context()).WithError(err).Error("admin expiry: worker policy unavailable")
@@ -498,7 +517,7 @@ func writeWorkerPolicyError(w http.ResponseWriter, r *http.Request, err error) {
 // the next retention expiry sweep would hide per source under the worker's
 // policy, and which sources the breaker parks. Nothing changes.
 func (a *crawlControlAdmin) handleExpiryPreview(w http.ResponseWriter, r *http.Request) {
-	p, rep, err := a.expiryPolicy(r.Context())
+	p, err := a.expiryPolicy(r.Context())
 	if err != nil {
 		writeWorkerPolicyError(w, r, err)
 		return
@@ -526,7 +545,7 @@ func (a *crawlControlAdmin) handleExpiryPreview(w http.ResponseWriter, r *http.R
 		out = append(out, item{SourceID: s.SourceID, StaleBefore: s.StaleBefore, Active: s.Active,
 			WouldExpire: s.WouldExpire, Parked: s.Parked, Skipped: s.Skipped})
 	}
-	resp := map[string]any{"mode": mode, "policy": p, "policy_reported_at": rep.ReportedAt, "sources": out}
+	resp := map[string]any{"mode": mode, "policy": p, "sources": out}
 	if err != nil {
 		resp["partial_error"] = "some sources could not be measured"
 	}
@@ -546,12 +565,19 @@ func (a *crawlControlAdmin) handleExpiryRelease(w http.ResponseWriter, r *http.R
 		return
 	}
 	sourceID := r.PathValue("source_id")
-	policy, _, err := a.expiryPolicy(r.Context())
+	policy, err := a.expiryPolicy(r.Context())
 	if err != nil {
 		writeWorkerPolicyError(w, r, err)
 		return
 	}
+	finish, ok := beginAudit(w, r, "expiry.release", "source", sourceID, nil, map[string]any{"policy": policy})
+	if !ok {
+		return
+	}
 	res, err := a.store().ReleaseExpiry(r.Context(), sourceID, policy, time.Now())
+	if err != nil {
+		finish(map[string]any{"error": err.Error()})
+	}
 	switch {
 	case errors.Is(err, jobqueue.ErrReleaseNeedsEnforce):
 		writeError(w, http.StatusConflict, "expiry_not_enforcing", "expiry mode is not enforce; switch it to enforce first")
@@ -561,9 +587,8 @@ func (a *crawlControlAdmin) handleExpiryRelease(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "release_failed", "could not release the source")
 		return
 	}
-	recordAudit(r, adminAudit, "expiry.release", "source", sourceID,
-		map[string]any{"would_expire": res.WouldExpire, "active": res.Active},
-		map[string]any{"expired": res.Expired, "deferred": res.Deferred, "stale_before": res.StaleBefore})
+	finish(map[string]any{"would_expire": res.WouldExpire, "active": res.Active,
+		"expired": res.Expired, "deferred": res.Deferred, "stale_before": res.StaleBefore})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
@@ -614,13 +639,18 @@ func (a *crawlControlAdmin) handleRetryGivenUp(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "catalog database unavailable")
 		return
 	}
+	finish, ok := beginAudit(w, r, "how_to_apply.retry_given_up", "how_to_apply", "", nil, map[string]any{"limit": req.Limit})
+	if !ok {
+		return
+	}
 	n, err := howtoapply.RetryGivenUp(r.Context(), db, req.Limit)
 	if err != nil {
+		finish(map[string]any{"error": "retry failed"})
 		util.Log(r.Context()).WithError(err).Error("admin how-to-apply: retry failed")
 		writeError(w, http.StatusInternalServerError, "retry_failed", "could not re-queue the rows")
 		return
 	}
-	recordAudit(r, adminAudit, "how_to_apply.retry_given_up", "how_to_apply", "", map[string]any{"limit": req.Limit}, map[string]any{"requeued": n})
+	finish(map[string]any{"requeued": n})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "requeued": n})
 }
 
@@ -651,21 +681,32 @@ func (a *crawlControlAdmin) handleRefanout(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusPreconditionRequired, "confirm_required", "run with dry_run=true first; applying needs confirm=true")
 		return
 	}
+	action := "matches.refanout"
+	switch {
+	case out.Get("retire") == "true":
+		action = "matches.retire"
+	case out.Get("unretire") == "true":
+		action = "matches.unretire"
+	}
+	finish := func(any) {}
+	if !dry {
+		f, ok := beginAudit(w, r, action, "matches", out.Get("kind"), nil, flatten(out))
+		if !ok {
+			return
+		}
+		finish = f
+	}
 	status, body, err := a.d.Matching.refanout(r.Context(), r.Header.Get("Authorization"), out)
 	if err != nil {
+		finish(map[string]any{"error": "matching did not answer"})
 		util.Log(r.Context()).WithError(err).Error("admin refanout: matching call failed")
 		writeError(w, http.StatusBadGateway, "matching_failed", "the matching service did not answer")
 		return
 	}
-	if !dry && status < 300 {
-		action := "matches.refanout"
-		switch {
-		case out.Get("retire") == "true":
-			action = "matches.retire"
-		case out.Get("unretire") == "true":
-			action = "matches.unretire"
-		}
-		recordAudit(r, adminAudit, action, "matches", out.Get("kind"), flatten(out), refanoutSummary(body))
+	if !dry {
+		summary := refanoutSummary(body)
+		summary["status"] = status
+		finish(summary)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

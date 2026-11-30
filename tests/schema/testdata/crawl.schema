@@ -4,6 +4,7 @@ col admin_audit_log.after jsonb
 col admin_audit_log.before jsonb
 col admin_audit_log.created_at timestamp with time zone not null default now()
 col admin_audit_log.id character varying(20) not null
+col admin_audit_log.phase character varying(16) not null default ''::character varying
 col admin_audit_log.reason text not null default ''::text
 col admin_audit_log.resource_id character varying(128) not null default ''::character varying
 col admin_audit_log.resource_type character varying(32) not null
@@ -91,6 +92,7 @@ col crawl_settings_effective.component character varying(64) not null
 col crawl_settings_effective.created_at timestamp with time zone not null default now()
 col crawl_settings_effective.deleted_at timestamp with time zone
 col crawl_settings_effective.id character varying(20) not null
+col crawl_settings_effective.instance character varying(128) not null default ''::character varying
 col crawl_settings_effective.reported_at timestamp with time zone not null
 col crawl_settings_effective.updated_at timestamp with time zone not null default now()
 col crawl_settings_effective.values jsonb not null default '{}'::jsonb
@@ -270,8 +272,8 @@ idx idx_crawl_runs_active CREATE UNIQUE INDEX idx_crawl_runs_active ON public.cr
 idx idx_crawl_runs_deleted_at CREATE INDEX idx_crawl_runs_deleted_at ON public.crawl_runs USING btree (deleted_at)
 idx idx_crawl_runs_source_id CREATE INDEX idx_crawl_runs_source_id ON public.crawl_runs USING btree (source_id)
 idx idx_crawl_settings_deleted_at CREATE INDEX idx_crawl_settings_deleted_at ON public.crawl_settings USING btree (deleted_at)
-idx idx_crawl_settings_effective_component CREATE UNIQUE INDEX idx_crawl_settings_effective_component ON public.crawl_settings_effective USING btree (component)
 idx idx_crawl_settings_effective_deleted_at CREATE INDEX idx_crawl_settings_effective_deleted_at ON public.crawl_settings_effective USING btree (deleted_at)
+idx idx_crawl_settings_effective_instance CREATE UNIQUE INDEX idx_crawl_settings_effective_instance ON public.crawl_settings_effective USING btree (component, instance)
 idx idx_crawl_settings_key CREATE UNIQUE INDEX idx_crawl_settings_key ON public.crawl_settings USING btree (key)
 idx idx_job_ingest_events_event_type CREATE INDEX idx_job_ingest_events_event_type ON public.job_ingest_events USING btree (event_type)
 idx idx_job_ingest_events_ingest_id CREATE INDEX idx_job_ingest_events_ingest_id ON public.job_ingest_events USING btree (ingest_id)

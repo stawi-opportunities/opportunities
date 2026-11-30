@@ -30,9 +30,11 @@ type authorizationConfig interface {
 // errOperatorDenied is a Keto denial (not an outage).
 var errOperatorDenied = errors.New("admin gate: operator permission denied")
 
-// ketoOperatorCheck asks Keto whether the profile holds permission on the
-// operator tenancy: a fixed object from config, never one derived from the
-// caller's claims.
+// ketoOperatorCheck asks Keto whether the profile holds the crawl-operator
+// permission on one fixed object (ADMIN_KETO_NAMESPACE:ADMIN_KETO_OBJECT,
+// e.g. opportunities_ops:crawl#crawl_operate). The relation is granted only
+// by explicit tuples; it does not follow from being a partition admin or
+// owner, and the object never comes from the caller's claims.
 type ketoOperatorCheck struct {
 	authz      security.Authorizer
 	namespace  string
@@ -81,6 +83,7 @@ type adminGateOptions struct {
 	TenantID       string
 	PartitionID    string
 	KetoNamespace  string
+	KetoObject     string
 	KetoPermission string
 }
 
@@ -103,7 +106,11 @@ func configureAdminGate(ctx context.Context, sec security.Manager, authzCfg auth
 	if g.tenantID == "" || g.partitionID == "" {
 		return errors.New("admin gate: ADMIN_TENANT_ID and ADMIN_PARTITION_ID are required (the operator tenancy)")
 	}
-	if ns := strings.TrimSpace(o.KetoNamespace); ns != "" {
+	ns := strings.TrimSpace(o.KetoNamespace)
+	if ns == "" {
+		return errors.New("admin gate: ADMIN_KETO_NAMESPACE is required with SOURCE_ADMIN_ENABLED (the crawl-operator permission check is mandatory)")
+	}
+	{
 		if authzCfg == nil || authzCfg.GetAuthorizationMode() == fconfig.AuthorizationModeDisabled {
 			return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but AUTHORIZATION_MODE is disabled (every check would pass)")
 		}
@@ -117,15 +124,13 @@ func configureAdminGate(ctx context.Context, sec security.Manager, authzCfg auth
 		if authz == nil {
 			return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but no Keto authorizer is configured")
 		}
-		perm := strings.TrimSpace(o.KetoPermission)
-		if perm == "" {
-			return errors.New("admin gate: ADMIN_KETO_PERMISSION is empty")
+		perm, obj := strings.TrimSpace(o.KetoPermission), strings.TrimSpace(o.KetoObject)
+		if perm == "" || obj == "" {
+			return errors.New("admin gate: ADMIN_KETO_OBJECT and ADMIN_KETO_PERMISSION are required")
 		}
-		g.checker = ketoOperatorCheck{authz: authz, namespace: ns, object: g.tenantID + "/" + g.partitionID, permission: perm}
-		util.Log(ctx).WithField("namespace", ns).WithField("permission", perm).
-			Info("admin gate: Keto permission check on the operator tenancy enabled")
-	} else {
-		util.Log(ctx).Warn("admin gate: ADMIN_KETO_NAMESPACE unset; admin routes check the verified role and operator tenancy only")
+		g.checker = ketoOperatorCheck{authz: authz, namespace: ns, object: obj, permission: perm}
+		util.Log(ctx).WithField("namespace", ns).WithField("object", obj).WithField("permission", perm).
+			Info("admin gate: crawl-operator Keto check enabled")
 	}
 	adminGate = g
 	return nil
@@ -154,7 +159,9 @@ func (g adminAuthz) verifiedClaims(r *http.Request) (*http.Request, *security.Au
 	return r.WithContext(ctx), security.VerifiedTokenClaimsFromContext(ctx)
 }
 
-// admit runs the whole gate. It writes the error response and returns false
+// admit runs the whole gate. With the surface enabled the Keto check always
+// runs (configureAdminGate refuses to start without it); a gate without a
+// checker refuses every request. It writes the error response and returns false
 // when the caller may not proceed: 401 (no or unverifiable token), 403 (not
 // an admin of the operator tenancy, no profile, or Keto denies), 503 (Keto
 // unreachable: fail closed, never open). On success the request carries the
@@ -183,7 +190,11 @@ func (g adminAuthz) admit(w http.ResponseWriter, r *http.Request) (*http.Request
 		writeError(w, http.StatusForbidden, "forbidden", "admin of the operator tenancy required")
 		return r, false
 	}
-	if g.checker != nil {
+	if g.checker == nil {
+		writeError(w, http.StatusForbidden, "forbidden", "crawl-operator permission check not configured")
+		return r, false
+	}
+	{
 		switch err := g.checker.Check(r.Context(), profileID); {
 		case err == nil:
 		case errors.Is(err, errOperatorDenied):
@@ -222,7 +233,10 @@ const maxAdminBody = 4 << 20
 // adminReason.
 func changeReason(r *http.Request) (string, error) {
 	reason := r.URL.Query().Get("reason")
-	if r.Body == nil || r.Body == http.NoBody || r.Method == http.MethodGet {
+	// Definitions bodies are the definition itself (YAML or JSON): never
+	// rewritten; their reason comes from ?reason= only.
+	if r.Body == nil || r.Body == http.NoBody || r.Method == http.MethodGet ||
+		strings.HasPrefix(r.URL.Path, "/admin/definitions/") {
 		return reason, nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxAdminBody+1))

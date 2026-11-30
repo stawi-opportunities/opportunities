@@ -116,11 +116,14 @@ type sourcesAdmin struct {
 }
 
 // notifyScheduling fires the scheduling-changed event for a source, if wired.
+//
+// It fires after the request's transaction commits: the crawler reads the
+// source's status when it handles the event.
 func (a *sourcesAdmin) notifyScheduling(ctx context.Context, sourceID string) {
 	if a.emitScheduling == nil {
 		return
 	}
-	a.emitScheduling(ctx, sourceID)
+	afterCommit(ctx, func(c context.Context) { a.emitScheduling(c, sourceID) })
 }
 
 // registerSourcesAdmin opens the database via Frame, builds the verifier
@@ -168,6 +171,10 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 		crawlDB = cp.DB
 		log.Info("source admin: crawl-plane surfaces on CRAWL_DATABASE_URL, catalog on DATABASE_URL")
 	}
+	// Transaction-aware: a crawl-plane change and its audit row commit in one
+	// transaction (requireAdminTx).
+	crawlDB = repository.TxAware(crawlDB)
+	adminTxDB = crawlDB
 	repo := repository.NewSourceRepository(crawlDB)
 	recipeRepo := repository.NewRecipeRepository(crawlDB).WithProductDB(pool.DB)
 	auditRepo := adminaudit.NewRepository(crawlDB)
@@ -225,20 +232,20 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 	log.Info("source admin: recipe + test-crawl endpoints wired")
 
 	mux.HandleFunc("GET /admin/sources/discovered", requireAdmin(a.handleListDiscovered))
-	mux.HandleFunc("POST /admin/sources/{id}/verify", requireAdmin(a.handleVerify))
-	mux.HandleFunc("POST /admin/sources/{id}/approve", requireAdmin(a.handleApprove))
-	mux.HandleFunc("POST /admin/sources/{id}/reject", requireAdmin(a.handleReject))
-	mux.HandleFunc("POST /admin/sources/{id}/pause", requireAdmin(a.handlePause))
-	mux.HandleFunc("POST /admin/sources/{id}/resume", requireAdmin(a.handleResume))
-	mux.HandleFunc("POST /admin/sources/{id}/stop", requireAdmin(a.handleStop))
-	mux.HandleFunc("POST /admin/sources/{id}/start", requireAdmin(a.handleStart))
-	mux.HandleFunc("POST /admin/sources/{id}/rescore", requireAdmin(a.handleRescore))
-	mux.HandleFunc("POST /admin/sources/{id}/crawl", requireAdmin(a.handleCrawl))
+	mux.HandleFunc("POST /admin/sources/{id}/verify", requireAdminTx(a.handleVerify))
+	mux.HandleFunc("POST /admin/sources/{id}/approve", requireAdminTx(a.handleApprove))
+	mux.HandleFunc("POST /admin/sources/{id}/reject", requireAdminTx(a.handleReject))
+	mux.HandleFunc("POST /admin/sources/{id}/pause", requireAdminTx(a.handlePause))
+	mux.HandleFunc("POST /admin/sources/{id}/resume", requireAdminTx(a.handleResume))
+	mux.HandleFunc("POST /admin/sources/{id}/stop", requireAdminTx(a.handleStop))
+	mux.HandleFunc("POST /admin/sources/{id}/start", requireAdminTx(a.handleStart))
+	mux.HandleFunc("POST /admin/sources/{id}/rescore", requireAdminTx(a.handleRescore))
+	mux.HandleFunc("POST /admin/sources/{id}/crawl", requireAdminTx(a.handleCrawl))
 	mux.HandleFunc("GET /admin/sources/{id}", requireAdmin(a.handleGet))
-	mux.HandleFunc("PUT /admin/sources/{id}", requireAdmin(a.handleUpdate))
-	mux.HandleFunc("DELETE /admin/sources/{id}", requireAdmin(a.handleDelete))
+	mux.HandleFunc("PUT /admin/sources/{id}", requireAdminTx(a.handleUpdate))
+	mux.HandleFunc("DELETE /admin/sources/{id}", requireAdminTx(a.handleDelete))
 	mux.HandleFunc("GET /admin/sources", requireAdmin(a.handleList))
-	mux.HandleFunc("POST /admin/sources", requireAdmin(a.handleCreate))
+	mux.HandleFunc("POST /admin/sources", requireAdminTx(a.handleCreate))
 
 	// /admin/trace/* reads the same authoritative PostgreSQL database.
 	traceRepo := repository.NewTraceRepository(crawlDB)
@@ -925,12 +932,16 @@ func (a *sourcesAdmin) handleCrawl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if src.Status != domain.SourceActive && src.Status != domain.SourceDegraded {
+		noChange(r)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok": true, "dispatched": 0, "reason": "source not active",
 			"status": src.Status, "source_id": id,
 		})
 		return
 	}
+	// Audit first, in the request's transaction: a failed dispatch rolls it
+	// back.
+	a.logSource(r, "crawl", id, src)
 	n, reason, err := a.dispatchCrawl(r.Context(), id)
 	if err != nil {
 		if reason == "backpressure" {
@@ -941,7 +952,6 @@ func (a *sourcesAdmin) handleCrawl(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "dispatch_failed", err.Error())
 		return
 	}
-	a.logSource(r, "crawl", id, src)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "dispatched": n, "reason": reason, "source_id": id,
 	})

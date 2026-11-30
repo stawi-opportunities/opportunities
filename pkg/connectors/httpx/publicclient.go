@@ -30,12 +30,13 @@ var (
 	// nonPublicPrefixes are further ranges that are not the public
 	// internet, or that translate to an address the other checks would
 	// refuse: NAT64 (64:ff9b::/96 embeds an IPv4 address, e.g. 127.0.0.1),
-	// 6to4 (2002::/16 embeds one too), the documentation TEST-NETs, the
+	// 6to4 (2002::/16) and Teredo (2001::/32) embed one too, the documentation TEST-NETs, the
 	// reserved class E (240.0.0.0/4) and IETF protocol assignments.
 	nonPublicPrefixes = []netip.Prefix{
 		netip.MustParsePrefix("64:ff9b::/96"),
 		netip.MustParsePrefix("64:ff9b:1::/48"),
 		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("2001::/32"), // Teredo: embeds an IPv4 address too
 		netip.MustParsePrefix("2001:db8::/32"),
 		netip.MustParsePrefix("192.0.0.0/24"),
 		netip.MustParsePrefix("192.0.2.0/24"),

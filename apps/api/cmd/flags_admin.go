@@ -380,6 +380,10 @@ func (a *flagsAdmin) handleResolve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	operator := adminActor(r)
+	finish, ok := beginAudit(w, r, "flag.resolve", "flag", id, map[string]any{"opportunity": flag.OpportunitySlug}, req)
+	if !ok {
+		return
+	}
 
 	// Resolve this single flag first.
 	if err := a.repo.Resolve(r.Context(), id, operator, req.Action); err != nil {
@@ -439,7 +443,7 @@ func (a *flagsAdmin) handleResolve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	logFlagAction(r, "resolve:"+string(req.Action), id, flag.OpportunitySlug)
-	recordAudit(r, adminAudit, "flag.resolve", "flag", id, map[string]any{"opportunity": flag.OpportunitySlug}, resp)
+	finish(resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 

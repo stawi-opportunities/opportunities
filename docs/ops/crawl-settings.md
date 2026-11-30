@@ -16,11 +16,13 @@ An override is validated against the Def when it is written (`Service.Set`) and 
 
 An env value that does not parse or is outside a Def's bounds stops the consumer at start-up (`Provider.EnvError`), like any other invalid env: it never runs silently on the default instead of the deployed value. Where the old config comment says "0 disables" (`CRAWL_RUN_STUCK_MAX_ATTEMPTS`, `INFERENCE_MAX_CONCURRENCY`, `EMBEDDING_MAX_CONCURRENCY`), the Def's minimum is 0, so that meaning is kept. Every value the production manifests set today is within bounds (checked 2026-11-30: `CRAWL_SLICE_MAX_SECONDS=600`, `RECIPE_BACKFILL_LIMIT=1`, `RECIPE_SAMPLE_COUNT=2`, `POSTGRES_CONCURRENCY=4`, `HOW_TO_APPLY_UNPEELED_MODE=publish`, and the rest).
 
-Each consumer (crawler, worker, frontier-worker) writes the values it resolved, after every refresh, to `crawl_settings_effective` (`pkg/crawlsettings/effective.go`). The api cannot see the workers' env, so `GET /admin/settings` shows each consumer's reported value next to the override, and actions whose safety depends on the policy in force (the expiry preview and release) use the worker's report. They are refused while the report is missing or older than 5 minutes.
+Every consumer pod (crawler, worker, frontier-worker) writes the values it resolved, after every refresh, to `crawl_settings_effective`, one row per component and pod (`pkg/crawlsettings/effective.go`; rows of pods gone for a day are pruned). The api cannot see the workers' env, so `GET /admin/settings` shows each consumer's reported value next to the override, with the number of pods reporting and a disagreement flag when they run different values (a rollout in progress). Actions whose safety depends on the policy in force (the expiry preview and release) use the value every fresh worker pod agrees on; they are refused while no pod reported in the last 5 minutes or the pods disagree.
 
 A reset keeps the row as a tombstone (`cleared`), so versions only go up: an editor holding a version from before a reset gets a conflict, not a silent overwrite.
 
-Besides the three mode switches, a change that loosens a breaker or staleness rule beyond its default needs a confirmation too (`Def.ConfirmWhen`, 428 without `confirm=true`): expiry `min_age`, `max_age`, `interval` below the default; expiry `max_fraction`, `max_rows`, `min_rows`, `max_total` above it; reconcile `grace`, `missed_passes` below and `max_fraction`, `max_rows`, `min_rows` above; `crawl.host_interval` below the default; `inference.max_concurrency=0` (no limit). Some limits no confirmation can pass: `max_fraction` at most 0.5 (reconcile and expiry), expiry `min_age` at least 72h, expiry `max_age` 0 (rule off) or at least 168h.
+Besides the three mode switches, a change that loosens a breaker or staleness rule beyond its default needs a confirmation too (`Def.ConfirmWhen`, 428 without `confirm=true`): expiry `min_age`, `max_age`, `interval` below the default; expiry `max_fraction`, `max_rows`, `min_rows`, `max_total` above it; reconcile `grace`, `missed_passes` below and `max_fraction`, `max_rows`, `min_rows` above; `crawl.host_interval` below the default; `inference.max_concurrency=0` (no limit). Expiry `missed_runs` below the default needs a confirmation too. Some limits no confirmation can pass: `max_fraction` at most 0.5, `min_rows` at most 50 and at most `max_rows` (reconcile and expiry; the workers also clamp `min_rows` to `max_rows`), reconcile `grace` at least 12h, expiry `min_age` at least 72h, expiry `max_age` 0 (rule off) or at least 168h. So the share cap holds for any source that would lose more than `min_rows` (at most 50) listings: a sweep can hide at most `min_rows - 1` listings of a small source regardless of share, and never more than `max_rows`.
+
+A reset falls back to the consumer's env value, which the api cannot see, or the default. Resetting a safety knob (`Confirm` or `ConfirmWhen`) therefore always asks for a confirmation, and the 428 message names what the change does.
 
 Restart knobs are reported with the value the process loaded at start-up (`Provider.FreezeStartup`), so "in force" means what runs, and the recipe test-run applies the crawler's actual pass threshold. Until a worker has read the store once (database unreachable at boot), its reconcile and expiry run in `dry_run`; reconcile and expiry policies are read from one snapshot.
 
@@ -157,7 +159,7 @@ Note on `RECONCILE_MODE`: the worker manifest leaves it unset, and its comment s
 | `CRAWL_DATABASE_URL` | empty | The admin surface's crawl database (sources, recipes, runs, settings, audit, catalog commands); `DATABASE_URL` is then the catalog. Empty: one database | unset | Deploy-only: credentials |
 | `MATCHING_ADMIN_URL` | empty | In-cluster matching root for the re-fan/retire tool (operator JWT forwarded) | unset | Deploy-only: network target |
 | `ADMIN_TENANT_ID` / `ADMIN_PARTITION_ID` | empty | The operator tenancy: only admins issued for it pass the admin gate. Required when `SOURCE_ADMIN_ENABLED=true` (the api refuses to start without them) | unset | Deploy-only: the authorization boundary itself |
-| `ADMIN_KETO_NAMESPACE` / `ADMIN_KETO_PERMISSION` | empty / `partition_manage` | Keto check on every admin route after the JWT admin role. With a namespace set, the api refuses to start without an authorizer | unset | Deploy-only: the authorization policy itself |
+| `ADMIN_KETO_NAMESPACE` / `ADMIN_KETO_OBJECT` / `ADMIN_KETO_PERMISSION` | `opportunities_ops` / `crawl` / `crawl_operate` | The mandatory crawl-operator check: the profile must hold `crawl_operate` on `opportunities_ops:crawl`, granted by an explicit tuple. With the admin surface on, the api refuses to start without it or without a Keto authorizer | set | Deploy-only: the authorization policy itself |
 
 Search, cache, Valkey, R2 and analytics settings in `apiConfig` are not crawl knobs and are left out.
 
@@ -341,22 +343,29 @@ Recipes are edited through the recipe editor (`apps/api/cmd/recipes_admin.go`):
 
 ## 8. Operations in the admin UI
 
-Every route below is on the api under `/admin/*` (wired when `SOURCE_ADMIN_ENABLED=true`). The gate
-(`apps/api/cmd/admin_gate.go`) admits only a token the api verified itself (Frame's verified-token claims) that carries
-the admin role and a profile and was issued for the operator tenancy (`ADMIN_TENANT_ID` / `ADMIN_PARTITION_ID`,
-required): an admin of any other partition, such as a Hire workspace, is refused. With `ADMIN_KETO_NAMESPACE` set it
-also asks Keto whether the profile holds `ADMIN_KETO_PERMISSION` on that fixed operator tenancy (Keto down: 503).
+Every route below is on the api under `/admin/*` (the SPA calls `https://<api host>/opportunities/admin/*`; wired when
+`SOURCE_ADMIN_ENABLED=true`). The gate (`apps/api/cmd/admin_gate.go`) admits only a token the api verified itself
+(Frame's verified-token claims) that carries the admin role and a profile, was issued for the operator tenancy
+(`ADMIN_TENANT_ID` / `ADMIN_PARTITION_ID`), and whose profile holds the crawl-operator permission in Keto:
+`opportunities_ops:crawl#crawl_operate` (Keto down: 503). That permission is granted only by an explicit tuple, never
+by being a partition admin or owner. The one-time grant for an operator is the Keto relation tuple
+`opportunities_ops:crawl#operators@<operator-profile-id>` (namespace `opportunities_ops`, object `crawl`, relation
+`operators`, subject id the profile id), written through keto-write by the owner.
 
 Every change is written to `admin_audit_log` with the operator, the time, the values before and after, and the
-operator's reason: a top-level `"reason"` in the JSON body (or `?reason=` on DELETE). The log is append-only (a
-trigger refuses UPDATE, DELETE and TRUNCATE); settings changes commit their row in the change's transaction, other
-changes write it even when the client disconnects.
+operator's reason: a top-level `"reason"` in the JSON body (or `?reason=` on DELETE; definitions take `?reason=` only,
+their body is never touched). A change to the crawl database (sources, recipes, crawl runs, frontier, catalog commands,
+settings) commits in one transaction with its audit row: no row, no change. A change applied elsewhere (catalog
+listings, R2 definitions, matching re-fan) first writes an `intent` row and is refused if it cannot, then writes an
+`outcome` row. The log is append-only: a trigger refuses UPDATE, DELETE and TRUNCATE, and the api's own crawl-database
+role (`opportunities_api_crawl`, capability SQL `20261201_0028`) may only insert and read it; the migration role owns
+the table.
 
 | Operation | Route | Notes |
 |---|---|---|
 | Runtime settings | `GET /admin/settings`, `PUT /admin/settings/{key}` (`value`, `expected_version`, `confirm`, `reason`), `DELETE /admin/settings/{key}?expected_version=` | Values are validated against the Def's bounds. `Confirm` switches answer 428 without `confirm=true`. A stale `expected_version` answers 409. The setting and its audit row commit in one transaction |
 | Source health | `GET /admin/sources/health?ids=` | The latest run's status and error code (`authorization_pending` and `robots_disallowed` included), the 7-day runs, failures and yield, and active listings from the catalog |
-| Dry-run verify | `POST /admin/sources/{id}/dry-run` (saved source), `POST /admin/sources/dry-run` (type and base URL, before create) | Up to 5 pages, server side (`pkg/sourcedryrun`). It refuses non-http(s), blocklisted, non-public (including NAT64, 6to4, TEST-NETs, 240/4) and non-80/443 targets before contacting them, and every request and redirect hop is held to the same ports, and asks robots.txt before the listing and every request; a disallowed URL is never fetched. Returns sample listings, field completeness and reject reasons |
+| Dry-run verify | `POST /admin/sources/{id}/dry-run` (saved source), `POST /admin/sources/dry-run` (type and base URL, before create) | Up to 5 pages, server side (`pkg/sourcedryrun`). It refuses non-http(s), blocklisted, non-public (including NAT64, 6to4, Teredo, TEST-NETs, 240/4) and non-80/443 targets before contacting them, and every request and redirect hop is held to the same ports, and asks robots.txt before the listing and every request; a disallowed URL is never fetched. Returns sample listings, field completeness and reject reasons |
 | Crawl limits | `PUT /admin/sources/{id}/crawl-limits` (`delay_ms`, `max_pages`) | Writes a new recipe version, so it can be rolled back |
 | Catalogue re-fan and retire | `POST /admin/ops/refanout?…` | Forwarded to matching `POST /_admin/matches/refanout` (`MATCHING_ADMIN_URL`) with the operator's own JWT. Run with `dry_run=true` first to see `would_retire`; applying needs `confirm=true` |
 | How-to-apply backlog | `GET /admin/ops/how-to-apply`, `POST /admin/ops/how-to-apply/retry-given-up` | Pending, stale, legacy and given-up counts. The retry returns up to 1000 of the newest given-up rows to the backlog. The rate is controlled by the `how_to_apply.*` settings |

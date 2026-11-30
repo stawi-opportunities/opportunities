@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"testing"
@@ -14,8 +15,21 @@ const (
 	testOpPartition = "p-op"
 )
 
-// testGate is the gate tests run with: the operator tenancy set, no Keto.
-func testGate() adminAuthz { return adminAuthz{tenantID: testOpTenant, partitionID: testOpPartition} }
+// testGate is the gate tests run with: the operator tenancy set and a
+// crawl-operator check that grants the test operator p1.
+func testGate() adminAuthz {
+	return adminAuthz{tenantID: testOpTenant, partitionID: testOpPartition, checker: grantOperator{"p1"}}
+}
+
+// grantOperator is a crawl-operator check holding one explicit grant.
+type grantOperator struct{ profileID string }
+
+func (g grantOperator) Check(_ context.Context, profileID string) error {
+	if profileID != g.profileID {
+		return errOperatorDenied
+	}
+	return nil
+}
 
 func TestMain(m *testing.M) {
 	adminGate = testGate()

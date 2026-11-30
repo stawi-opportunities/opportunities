@@ -68,12 +68,6 @@ type apiConfig struct {
 	// http://opportunities-matching.<ns>.svc. Empty disables the tool.
 	MatchingAdminURL string `env:"MATCHING_ADMIN_URL" envDefault:""`
 
-	// AdminKetoNamespace and AdminKetoPermission add a Keto check to every
-	// admin route, after the JWT admin role: the operator's profile must
-	// hold the permission on the operator tenancy (a fixed object) in the
-	// namespace. Empty
-	// namespace: role check only. With a namespace the api will not start
-	// without a Keto authorizer (AUTHORIZATION_SERVICE_READ_URI).
 	// AdminTenantID and AdminPartitionID are the operator tenancy: only a
 	// verified admin token issued for this tenancy may use the admin surface
 	// (an admin of any other partition, e.g. a Hire workspace, may not).
@@ -81,8 +75,15 @@ type apiConfig struct {
 	AdminTenantID    string `env:"ADMIN_TENANT_ID" envDefault:""`
 	AdminPartitionID string `env:"ADMIN_PARTITION_ID" envDefault:""`
 
-	AdminKetoNamespace  string `env:"ADMIN_KETO_NAMESPACE" envDefault:""`
-	AdminKetoPermission string `env:"ADMIN_KETO_PERMISSION" envDefault:"partition_manage"`
+	// AdminKetoNamespace, AdminKetoObject and AdminKetoPermission are the
+	// mandatory crawl-operator check: the operator's profile must hold the
+	// permission on that one object (opportunities_ops:crawl#crawl_operate),
+	// granted by an explicit Keto tuple, not by being a partition admin. The
+	// api will not start with the admin surface on and no Keto authorizer
+	// (AUTHORIZATION_SERVICE_READ_URI).
+	AdminKetoNamespace  string `env:"ADMIN_KETO_NAMESPACE" envDefault:"opportunities_ops"`
+	AdminKetoObject     string `env:"ADMIN_KETO_OBJECT" envDefault:"crawl"`
+	AdminKetoPermission string `env:"ADMIN_KETO_PERMISSION" envDefault:"crawl_operate"`
 
 	// FlagRateLimitPerMinute caps POST /opportunities/{slug}/flag per client
 	// IP per minute on each replica. 0 disables the limit.
@@ -272,7 +273,7 @@ func main() {
 	// The flag-triage routes follow the same toggle (see below).
 	if err := configureAdminGate(ctx, svc.SecurityManager(), &cfg.ConfigurationDefault, adminGateOptions{
 		Enabled: cfg.SourceAdminEnabled, TenantID: cfg.AdminTenantID, PartitionID: cfg.AdminPartitionID,
-		KetoNamespace: cfg.AdminKetoNamespace, KetoPermission: cfg.AdminKetoPermission,
+		KetoNamespace: cfg.AdminKetoNamespace, KetoObject: cfg.AdminKetoObject, KetoPermission: cfg.AdminKetoPermission,
 	}); err != nil {
 		log.WithError(err).Fatal("api: admin gate")
 	}

@@ -43,7 +43,19 @@ type Entry struct {
 	After  json.RawMessage `gorm:"type:jsonb" json:"after,omitempty"`
 	// Reason is the operator's note, when given.
 	Reason string `gorm:"type:text;not null;default:''" json:"reason"`
+	// Phase is "" for a change recorded in the same transaction as the
+	// change itself. A change applied to another store (catalog database,
+	// R2, matching) is recorded twice: "intent" before it is attempted (the
+	// attempt is refused when that row cannot be written) and "outcome"
+	// after.
+	Phase string `gorm:"type:varchar(16);not null;default:''" json:"phase,omitempty"`
 }
+
+// Phases of a cross-store change.
+const (
+	PhaseIntent  = "intent"
+	PhaseOutcome = "outcome"
+)
 
 // TableName is the audit log table.
 func (Entry) TableName() string { return "admin_audit_log" }
@@ -65,6 +77,7 @@ type Change struct {
 	Before       any
 	After        any
 	Reason       string
+	Phase        string
 }
 
 // ErrNoActor refuses an audit row without a verified operator.
@@ -92,7 +105,7 @@ func NewEntry(c Change) (*Entry, error) {
 	reason := truncateRunes(strings.TrimSpace(c.Reason), maxReasonLen)
 	return &Entry{
 		ActorID: c.ActorID, Action: c.Action, ResourceType: c.ResourceType,
-		ResourceID: c.ResourceID, Before: before, After: after, Reason: reason,
+		ResourceID: c.ResourceID, Before: before, After: after, Reason: reason, Phase: c.Phase,
 	}, nil
 }
 

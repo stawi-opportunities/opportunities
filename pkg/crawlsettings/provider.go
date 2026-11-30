@@ -37,6 +37,7 @@ type Provider struct {
 	interval time.Duration
 	// component and reporter publish the resolved values (WithReport).
 	component string
+	instance  string
 	reporter  reportWriter
 	// startup holds the restart knobs' values as the process loaded them
 	// (FreezeStartup): what it runs until it restarts, whatever the store

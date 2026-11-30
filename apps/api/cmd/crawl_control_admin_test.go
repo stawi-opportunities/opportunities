@@ -140,12 +140,12 @@ func TestAdminGate_KetoCheck(t *testing.T) {
 // the caller's claims.
 func TestKetoOperatorCheck_FixedObject(t *testing.T) {
 	az := &recordingAuthorizer{allow: true}
-	k := ketoOperatorCheck{authz: az, namespace: "service_tenancy", object: "t-op/p-op", permission: "partition_manage"}
+	k := ketoOperatorCheck{authz: az, namespace: "opportunities_ops", object: "crawl", permission: "crawl_operate"}
 	if err := k.Check(context.Background(), "p1"); err != nil {
 		t.Fatal(err)
 	}
-	if az.req.Object.ID != "t-op/p-op" || az.req.Object.Namespace != "service_tenancy" ||
-		az.req.Subject.ID != "p1" || az.req.Permission != "partition_manage" {
+	if az.req.Object.ID != "crawl" || az.req.Object.Namespace != "opportunities_ops" ||
+		az.req.Subject.ID != "p1" || az.req.Permission != "crawl_operate" {
 		t.Fatalf("request %+v", az.req)
 	}
 	az.allow = false
@@ -229,25 +229,49 @@ func TestConfigureAdminGate_RefusesUnsafeConfig(t *testing.T) {
 	t.Cleanup(func() { adminGate = testGate() })
 	ctx := context.Background()
 	ok := authzCfg{mode: "enforced", read: true}
-	base := adminGateOptions{Enabled: true, TenantID: "t", PartitionID: "p"}
-	for name, c := range map[string]struct {
+	full := func() adminGateOptions {
+		return adminGateOptions{Enabled: true, TenantID: "t", PartitionID: "p",
+			KetoNamespace: "opportunities_ops", KetoObject: "crawl", KetoPermission: "crawl_operate"}
+	}
+	cases := map[string]struct {
 		cfg authorizationConfig
-		o   adminGateOptions
+		o   func(adminGateOptions) adminGateOptions
 	}{
-		"no tenancy":    {ok, adminGateOptions{Enabled: true}},
-		"disabled mode": {authzCfg{mode: "disabled", read: true}, adminGateOptions{Enabled: true, TenantID: "t", PartitionID: "p", KetoNamespace: "service_tenancy", KetoPermission: "x"}},
-		"no read uri":   {authzCfg{mode: "enforced"}, adminGateOptions{Enabled: true, TenantID: "t", PartitionID: "p", KetoNamespace: "service_tenancy", KetoPermission: "x"}},
-		"no authorizer": {ok, adminGateOptions{Enabled: true, TenantID: "t", PartitionID: "p", KetoNamespace: "service_tenancy", KetoPermission: "x"}},
-	} {
-		if err := configureAdminGate(ctx, nil, c.cfg, c.o); err == nil {
+		"no tenancy":     {ok, func(o adminGateOptions) adminGateOptions { o.TenantID = ""; return o }},
+		"no keto (H-B)":  {ok, func(o adminGateOptions) adminGateOptions { o.KetoNamespace = ""; return o }},
+		"no keto object": {ok, func(o adminGateOptions) adminGateOptions { o.KetoObject = ""; return o }},
+		"no permission":  {ok, func(o adminGateOptions) adminGateOptions { o.KetoPermission = ""; return o }},
+		"disabled mode":  {authzCfg{mode: "disabled", read: true}, func(o adminGateOptions) adminGateOptions { return o }},
+		"no read uri":    {authzCfg{mode: "enforced"}, func(o adminGateOptions) adminGateOptions { return o }},
+		"no authorizer":  {ok, func(o adminGateOptions) adminGateOptions { return o }},
+	}
+	for name, c := range cases {
+		if err := configureAdminGate(ctx, nil, c.cfg, c.o(full())); err == nil {
 			t.Fatalf("%s: must refuse to start", name)
 		}
 	}
-	if err := configureAdminGate(ctx, nil, ok, base); err != nil {
-		t.Fatalf("tenancy, no Keto: %v", err)
-	}
 	if err := configureAdminGate(ctx, nil, nil, adminGateOptions{}); err != nil {
 		t.Fatalf("admin surface off: %v", err)
+	}
+	// Off, the gate still refuses everything (no checker).
+	mux, reached := crawlControlMux()
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, asVerified(httptest.NewRequest("GET", "/admin/settings", nil), operatorClaims("admin")))
+	if rr.Code != http.StatusForbidden || *reached {
+		t.Fatalf("unconfigured gate: %d", rr.Code)
+	}
+}
+
+// H-B: being an admin of the operator partition is not enough; the profile
+// needs the explicit crawl-operator grant.
+func TestAdminGate_PartitionAdminWithoutGrantIsRefused(t *testing.T) {
+	mux, reached := crawlControlMux()
+	c := operatorClaims("admin")
+	c.ProfileID = "p-other-admin"
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, asVerified(httptest.NewRequest("GET", "/admin/settings", nil), c))
+	if rr.Code != http.StatusForbidden || *reached {
+		t.Fatalf("status %d", rr.Code)
 	}
 }
 
@@ -378,10 +402,13 @@ func TestRefanoutProxy_ForwardsOperatorJWTAndAuditsApplyOnly(t *testing.T) {
 	if rr.Code != http.StatusOK || strings.Contains(gotQuery, "confirm") {
 		t.Fatalf("apply: %d query %q", rr.Code, gotQuery)
 	}
-	if len(rec.changes) != 1 || rec.changes[0].Action != "matches.retire" || rec.changes[0].ActorID != "p1" {
+	// Cross-store change: an intent row before matching is called, then the
+	// outcome.
+	if len(rec.changes) != 2 || rec.changes[0].Phase != "intent" || rec.changes[1].Phase != "outcome" ||
+		rec.changes[0].Action != "matches.retire" || rec.changes[0].ActorID != "p1" {
 		t.Fatalf("audit %+v", rec.changes)
 	}
-	after, _ := rec.changes[0].After.(map[string]any)
+	after, _ := rec.changes[1].After.(map[string]any)
 	if after["would_retire"] != float64(7) || after["per_listing"] != nil {
 		t.Fatalf("audit keeps a summary, not the per-listing detail: %v", after)
 	}
@@ -393,7 +420,7 @@ func (f fakeAuthenticator) Authenticate(ctx context.Context, token string, _ ...
 	if token != "good.jwt.token" {
 		return ctx, errors.New("signature invalid")
 	}
-	c := &security.AuthenticationClaims{Roles: f.roles, ProfileID: "p9", TenantID: testOpTenant, PartitionID: testOpPartition}
+	c := &security.AuthenticationClaims{Roles: f.roles, ProfileID: "p1", TenantID: testOpTenant, PartitionID: testOpPartition}
 	return security.VerifiedTokenClaimsToContext(c.ClaimsToContext(ctx), c), nil
 }
 
@@ -453,5 +480,26 @@ func TestAdminGate_ReasonMustBeAString(t *testing.T) {
 	mux.ServeHTTP(rr, asVerified(httptest.NewRequest("PUT", "/admin/settings/reconcile.mode", strings.NewReader(`{"reason": 5}`)), operatorClaims("admin")))
 	if rr.Code != http.StatusBadRequest || *reached {
 		t.Fatalf("status %d", rr.Code)
+	}
+}
+
+type failingRecorder struct{}
+
+func (failingRecorder) Record(context.Context, adminaudit.Change) error { return errors.New("db down") }
+
+// M-C: a cross-store change whose intent cannot be recorded is not
+// attempted.
+func TestRefanoutProxy_RefusedWhenIntentNotRecorded(t *testing.T) {
+	called := false
+	matching := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { called = true }))
+	defer matching.Close()
+	prev := adminAudit
+	adminAudit = failingRecorder{}
+	t.Cleanup(func() { adminAudit = prev })
+	a := &crawlControlAdmin{d: crawlControlDeps{Matching: newMatchingAdminProxy(context.Background(), matching.URL)}}
+	rr := httptest.NewRecorder()
+	a.handleRefanout(rr, withClaims(httptest.NewRequest("POST", "/admin/ops/refanout?retire=true&confirm=true", nil), "admin"))
+	if rr.Code != http.StatusServiceUnavailable || called {
+		t.Fatalf("status %d, matching called %v", rr.Code, called)
 	}
 }
