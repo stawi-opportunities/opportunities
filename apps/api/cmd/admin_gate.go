@@ -31,10 +31,12 @@ type authorizationConfig interface {
 var errOperatorDenied = errors.New("admin gate: operator permission denied")
 
 // ketoOperatorCheck asks Keto whether the profile holds the crawl-operator
-// permission on one fixed object (ADMIN_KETO_NAMESPACE:ADMIN_KETO_OBJECT,
-// e.g. opportunities_ops:crawl#crawl_operate). The relation is granted only
-// by explicit tuples; it does not follow from being a partition admin or
-// owner, and the object never comes from the caller's claims.
+// permission on one fixed object: the operator tenancy's path in a
+// tenancy-managed service namespace (ADMIN_KETO_NAMESPACE, e.g.
+// service_opportunities:<ADMIN_TENANT_ID>/<ADMIN_PARTITION_ID>#crawl_operate).
+// Tenancy maps the permission to that partition's owner and admin roles, so
+// it follows the partition's access records; the object never comes from the
+// caller's claims.
 type ketoOperatorCheck struct {
 	authz      security.Authorizer
 	namespace  string
@@ -58,10 +60,10 @@ func (k ketoOperatorCheck) Check(ctx context.Context, profileID string) error {
 }
 
 // adminAuthz is the admin gate. A request passes only with a verified JWT
-// that carries the admin role and a profile, issued for the operator
-// tenancy (ADMIN_TENANT_ID / ADMIN_PARTITION_ID: the platform partition
-// whose admins operate Stawi CV, not any partition's admins, e.g. a Hire
-// workspace's), and, when configured, a Keto permission on that tenancy.
+// that carries the owner or admin role and a profile, issued for the
+// operator tenancy (ADMIN_TENANT_ID / ADMIN_PARTITION_ID: the Stawi CV
+// partition, not any partition's admins, e.g. a Hire workspace's), whose
+// profile holds the crawl-operator permission on that tenancy in Keto.
 type adminAuthz struct {
 	// authenticator verifies the operator's JWT (signature, issuer,
 	// audience, expiry). The edge gateway does not verify tokens.
@@ -79,12 +81,18 @@ var adminGate adminAuthz
 type adminGateOptions struct {
 	// Enabled: the admin surface is served (SOURCE_ADMIN_ENABLED). Then the
 	// operator tenancy is mandatory and a bad config stops the api.
-	Enabled        bool
-	TenantID       string
-	PartitionID    string
+	Enabled     bool
+	TenantID    string
+	PartitionID string
+	// KetoNamespace and KetoPermission name the permission (e.g.
+	// service_opportunities, crawl_operate); its object is always the
+	// operator tenancy path TenantID/PartitionID.
 	KetoNamespace  string
-	KetoObject     string
 	KetoPermission string
+	// KetoObject is optional. When set it must equal the operator tenancy
+	// path: a stale value (the retired opportunities_ops "crawl" object)
+	// stops the api instead of being ignored.
+	KetoObject string
 }
 
 // configureAdminGate sets up the gate. With the admin surface enabled, a
@@ -110,6 +118,14 @@ func configureAdminGate(ctx context.Context, sec security.Manager, authzCfg auth
 	if ns == "" {
 		return errors.New("admin gate: ADMIN_KETO_NAMESPACE is required with SOURCE_ADMIN_ENABLED (the crawl-operator permission check is mandatory)")
 	}
+	perm := strings.TrimSpace(o.KetoPermission)
+	if perm == "" {
+		return errors.New("admin gate: ADMIN_KETO_PERMISSION is required")
+	}
+	obj := g.tenantID + "/" + g.partitionID
+	if configured := strings.TrimSpace(o.KetoObject); configured != "" && configured != obj {
+		return fmt.Errorf("admin gate: ADMIN_KETO_OBJECT %q must be the operator tenancy %q (or unset)", configured, obj)
+	}
 	{
 		if authzCfg == nil || authzCfg.GetAuthorizationMode() == fconfig.AuthorizationModeDisabled {
 			return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but AUTHORIZATION_MODE is disabled (every check would pass)")
@@ -123,10 +139,6 @@ func configureAdminGate(ctx context.Context, sec security.Manager, authzCfg auth
 		}
 		if authz == nil {
 			return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but no Keto authorizer is configured")
-		}
-		perm, obj := strings.TrimSpace(o.KetoPermission), strings.TrimSpace(o.KetoObject)
-		if perm == "" || obj == "" {
-			return errors.New("admin gate: ADMIN_KETO_OBJECT and ADMIN_KETO_PERMISSION are required")
 		}
 		g.checker = ketoOperatorCheck{authz: authz, namespace: ns, object: obj, permission: perm}
 		util.Log(ctx).WithField("namespace", ns).WithField("object", obj).WithField("permission", perm).
@@ -163,7 +175,7 @@ func (g adminAuthz) verifiedClaims(r *http.Request) (*http.Request, *security.Au
 // runs (configureAdminGate refuses to start without it); a gate without a
 // checker refuses every request. It writes the error response and returns false
 // when the caller may not proceed: 401 (no or unverifiable token), 403 (not
-// an admin of the operator tenancy, no profile, or Keto denies), 503 (Keto
+// an owner or admin of the operator tenancy, no profile, or Keto denies), 503 (Keto
 // unreachable: fail closed, never open). On success the request carries the
 // operator id and the change reason for the audit log.
 func (g adminAuthz) admit(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
@@ -176,8 +188,8 @@ func (g adminAuthz) admit(w http.ResponseWriter, r *http.Request) (*http.Request
 		writeError(w, http.StatusUnauthorized, "unauthorized", "invalid Bearer token")
 		return r, false
 	}
-	if !containsRole(claims.Roles, "admin") {
-		writeError(w, http.StatusForbidden, "forbidden", "admin role required")
+	if !containsRole(claims.Roles, "admin") && !containsRole(claims.Roles, "owner") {
+		writeError(w, http.StatusForbidden, "forbidden", "owner or admin role required")
 		return r, false
 	}
 	profileID := claims.GetProfileID()
@@ -187,7 +199,7 @@ func (g adminAuthz) admit(w http.ResponseWriter, r *http.Request) (*http.Request
 	}
 	if g.tenantID == "" || g.partitionID == "" ||
 		claims.TenantID != g.tenantID || claims.PartitionID != g.partitionID {
-		writeError(w, http.StatusForbidden, "forbidden", "admin of the operator tenancy required")
+		writeError(w, http.StatusForbidden, "forbidden", "owner or admin of the operator tenancy required")
 		return r, false
 	}
 	if g.checker == nil {

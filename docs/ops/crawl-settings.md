@@ -158,8 +158,8 @@ Note on `RECONCILE_MODE`: the worker manifest leaves it unset, and its comment s
 | `DATABASE_URL` | empty | Datastore | secret | Deploy-only: credentials |
 | `CRAWL_DATABASE_URL` | empty | The admin surface's crawl database (sources, recipes, runs, settings, audit, catalog commands); `DATABASE_URL` is then the catalog. Empty: one database | unset | Deploy-only: credentials |
 | `MATCHING_ADMIN_URL` | empty | In-cluster matching root for the re-fan/retire tool (operator JWT forwarded) | unset | Deploy-only: network target |
-| `ADMIN_TENANT_ID` / `ADMIN_PARTITION_ID` | empty | The operator tenancy: only admins issued for it pass the admin gate. Required when `SOURCE_ADMIN_ENABLED=true` (the api refuses to start without them) | unset | Deploy-only: the authorization boundary itself |
-| `ADMIN_KETO_NAMESPACE` / `ADMIN_KETO_OBJECT` / `ADMIN_KETO_PERMISSION` | `opportunities_ops` / `crawl` / `crawl_operate` | The mandatory crawl-operator check: the profile must hold `crawl_operate` on `opportunities_ops:crawl`, granted by an explicit tuple. With the admin surface on, the api refuses to start without it or without a Keto authorizer | set | Deploy-only: the authorization policy itself |
+| `ADMIN_TENANT_ID` / `ADMIN_PARTITION_ID` | empty | The operator tenancy (the Stawi CV partition): only owners and admins issued for it pass the admin gate. Required when `SOURCE_ADMIN_ENABLED=true` (the api refuses to start without them) | unset | Deploy-only: the authorization boundary itself |
+| `ADMIN_KETO_NAMESPACE` / `ADMIN_KETO_OBJECT` / `ADMIN_KETO_PERMISSION` | `service_opportunities` / unset / `crawl_operate` | The mandatory crawl-operator check: the profile must hold `crawl_operate` on `service_opportunities:<ADMIN_TENANT_ID>/<ADMIN_PARTITION_ID>`, which tenancy gives the partition's owners and admins. `ADMIN_KETO_OBJECT` is optional and, if set, must be that path (the api refuses to start otherwise). With the admin surface on, the api refuses to start without the namespace and permission or without a Keto authorizer | set | Deploy-only: the authorization policy itself |
 
 Search, cache, Valkey, R2 and analytics settings in `apiConfig` are not crawl knobs and are left out.
 
@@ -346,12 +346,16 @@ Recipes are edited through the recipe editor (`apps/api/cmd/recipes_admin.go`):
 
 Every route below is on the api under `/admin/*` (the SPA calls `https://<api host>/opportunities/admin/*`; wired when
 `SOURCE_ADMIN_ENABLED=true`). The gate (`apps/api/cmd/admin_gate.go`) admits only a token the api verified itself
-(Frame's verified-token claims) that carries the admin role and a profile, was issued for the operator tenancy
-(`ADMIN_TENANT_ID` / `ADMIN_PARTITION_ID`), and whose profile holds the crawl-operator permission in Keto:
-`opportunities_ops:crawl#crawl_operate` (Keto down: 503). That permission is granted only by an explicit tuple, never
-by being a partition admin or owner. The one-time grant for an operator is the Keto relation tuple
-`opportunities_ops:crawl#operators@<operator-profile-id>` (namespace `opportunities_ops`, object `crawl`, relation
-`operators`, subject id the profile id), written through keto-write by the owner.
+(Frame's verified-token claims) that carries the owner or admin role and a profile, was issued for the operator tenancy
+(`ADMIN_TENANT_ID` / `ADMIN_PARTITION_ID`, the Stawi CV partition), and whose profile holds the crawl-operator
+permission in Keto: `service_opportunities:<tenant>/<partition>#crawl_operate` (Keto down: 503).
+
+Access comes from being an owner or admin of the Stawi CV partition. Tenancy registers the `service_opportunities`
+namespace and maps `crawl_operate` to the owner and admin roles (members, viewers and operators do not get it), so
+giving someone crawl access means giving them the owner or admin role on the Stawi CV partition through the normal
+tenancy access screens, and removing that role removes the access. There is no separate grant and no hand-written
+Keto tuple. A token keeps the roles it was issued with, so a role change shows in the admin UI after the operator
+signs in again; the Keto check follows the change on the next request.
 
 Every change is written to `admin_audit_log` with the operator, the time, the values before and after, and the
 operator's reason: a top-level `"reason"` in the JSON body (or `?reason=` on DELETE; definitions take `?reason=` only,

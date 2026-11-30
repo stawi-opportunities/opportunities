@@ -15,7 +15,7 @@ export function AppGate({ children }: { children: ReactNode }) {
     getRoles()
       .then((roles) => {
         if (cancelled) return;
-        setState(roles.includes("admin") ? "ok" : "denied");
+        setState(roles.includes("admin") || roles.includes("owner") ? "ok" : "denied");
       })
       .catch(() => {
         if (cancelled) return;
@@ -60,7 +60,7 @@ export function AppGate({ children }: { children: ReactNode }) {
         {state === "signed-out" && (
           <>
             <h1 className="mt-4 text-2xl">Sign in to {BRAND.adminName}</h1>
-            <p className="mt-2 text-secondary">Admin tools need a signed-in account with the admin role.</p>
+            <p className="mt-2 text-secondary">Admin tools need a signed-in owner or admin of the Stawi CV partition.</p>
             <Button
               className="mt-6"
               onClick={() => {
@@ -84,7 +84,7 @@ export function AppGate({ children }: { children: ReactNode }) {
         {state === "denied" && (
           <>
             <h1 className="mt-4 text-2xl">This account is not an admin</h1>
-            <p className="mt-2 text-secondary">Ask an existing admin to grant you the admin role.</p>
+            <p className="mt-2 text-secondary">Ask an owner of the Stawi CV partition to give you the admin role.</p>
           </>
         )}
         <p className="mt-6 text-sm">

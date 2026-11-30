@@ -142,11 +142,11 @@ func TestAdminGate_KetoCheck(t *testing.T) {
 // the caller's claims.
 func TestKetoOperatorCheck_FixedObject(t *testing.T) {
 	az := &recordingAuthorizer{allow: true}
-	k := ketoOperatorCheck{authz: az, namespace: "opportunities_ops", object: "crawl", permission: "crawl_operate"}
+	k := ketoOperatorCheck{authz: az, namespace: "service_opportunities", object: "t-op/p-op", permission: "crawl_operate"}
 	if err := k.Check(context.Background(), "p1"); err != nil {
 		t.Fatal(err)
 	}
-	if az.req.Object.ID != "crawl" || az.req.Object.Namespace != "opportunities_ops" ||
+	if az.req.Object.ID != "t-op/p-op" || az.req.Object.Namespace != "service_opportunities" ||
 		az.req.Subject.ID != "p1" || az.req.Permission != "crawl_operate" {
 		t.Fatalf("request %+v", az.req)
 	}
@@ -233,23 +233,28 @@ func TestConfigureAdminGate_RefusesUnsafeConfig(t *testing.T) {
 	ok := authzCfg{mode: "enforced", read: true}
 	full := func() adminGateOptions {
 		return adminGateOptions{Enabled: true, TenantID: "t", PartitionID: "p",
-			KetoNamespace: "opportunities_ops", KetoObject: "crawl", KetoPermission: "crawl_operate"}
+			KetoNamespace: "service_opportunities", KetoPermission: "crawl_operate"}
 	}
 	cases := map[string]struct {
 		cfg authorizationConfig
 		o   func(adminGateOptions) adminGateOptions
 	}{
-		"no tenancy":     {ok, func(o adminGateOptions) adminGateOptions { o.TenantID = ""; return o }},
-		"no keto (H-B)":  {ok, func(o adminGateOptions) adminGateOptions { o.KetoNamespace = ""; return o }},
-		"no keto object": {ok, func(o adminGateOptions) adminGateOptions { o.KetoObject = ""; return o }},
-		"no permission":  {ok, func(o adminGateOptions) adminGateOptions { o.KetoPermission = ""; return o }},
-		"disabled mode":  {authzCfg{mode: "disabled", read: true}, func(o adminGateOptions) adminGateOptions { return o }},
-		"no read uri":    {authzCfg{mode: "enforced"}, func(o adminGateOptions) adminGateOptions { return o }},
-		"no authorizer":  {ok, func(o adminGateOptions) adminGateOptions { return o }},
+		"no tenancy":           {ok, func(o adminGateOptions) adminGateOptions { o.TenantID = ""; return o }},
+		"no keto (H-B)":        {ok, func(o adminGateOptions) adminGateOptions { o.KetoNamespace = ""; return o }},
+		"stale keto object":    {ok, func(o adminGateOptions) adminGateOptions { o.KetoObject = "crawl"; return o }},
+		"other tenancy object": {ok, func(o adminGateOptions) adminGateOptions { o.KetoObject = "t/other"; return o }},
+		"no permission":        {ok, func(o adminGateOptions) adminGateOptions { o.KetoPermission = ""; return o }},
+		"disabled mode":        {authzCfg{mode: "disabled", read: true}, func(o adminGateOptions) adminGateOptions { return o }},
+		"no read uri":          {authzCfg{mode: "enforced"}, func(o adminGateOptions) adminGateOptions { return o }},
+		"no authorizer":        {ok, func(o adminGateOptions) adminGateOptions { return o }},
 	}
 	for name, c := range cases {
-		if err := configureAdminGate(ctx, nil, c.cfg, c.o(full())); err == nil {
+		err := configureAdminGate(ctx, nil, c.cfg, c.o(full()))
+		if err == nil {
 			t.Fatalf("%s: must refuse to start", name)
+		}
+		if strings.HasSuffix(name, "object") && !strings.Contains(err.Error(), "ADMIN_KETO_OBJECT") {
+			t.Fatalf("%s: refused for the wrong reason: %v", name, err)
 		}
 	}
 	if err := configureAdminGate(ctx, nil, nil, adminGateOptions{}); err != nil {
@@ -264,17 +269,96 @@ func TestConfigureAdminGate_RefusesUnsafeConfig(t *testing.T) {
 	}
 }
 
-// H-B: being an admin of the operator partition is not enough; the profile
-// needs the explicit crawl-operator grant.
-func TestAdminGate_PartitionAdminWithoutGrantIsRefused(t *testing.T) {
-	mux, reached := crawlControlMux()
-	c := operatorClaims("admin")
-	c.ProfileID = "p-other-admin"
-	rr := httptest.NewRecorder()
-	mux.ServeHTTP(rr, asVerified(httptest.NewRequest("GET", "/admin/settings", nil), c))
-	if rr.Code != http.StatusForbidden || *reached {
-		t.Fatalf("status %d", rr.Code)
+// The configured gate checks service_opportunities:<tenant>/<partition>
+// #crawl_operate, which tenancy maps to the partition's owner and admin
+// roles. Owners and admins pass; members and profiles with no access do
+// not (whatever role a token claims, Keto decides); removing the admin role
+// takes access away on the next request.
+func TestAdminGate_FollowsOperatorPartitionRoles(t *testing.T) {
+	t.Cleanup(func() { adminGate = testGate() })
+	const path = testOpTenant + "/" + testOpPartition
+	keto := newRoleMappedKeto()
+	keto.assign(path, "p-owner", "owner")
+	keto.assign(path, "p-admin", "admin")
+	keto.assign(path, "p-member", "member")
+	keto.assign("t-op/p-other", "p-elsewhere", "admin")
+	adminGate = testGate()
+	adminGate.checker = ketoOperatorCheck{authz: keto, namespace: "service_opportunities", object: path, permission: "crawl_operate"}
+
+	request := func(profileID string, roles ...string) int {
+		mux, _ := crawlControlMux()
+		c := operatorClaims(roles...)
+		c.ProfileID = profileID
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, asVerified(httptest.NewRequest("GET", "/admin/settings", nil), c))
+		return rr.Code
 	}
+	cases := []struct {
+		name    string
+		profile string
+		roles   []string
+		want    int
+	}{
+		{"owner", "p-owner", []string{"owner"}, http.StatusTeapot},
+		{"admin", "p-admin", []string{"admin"}, http.StatusTeapot},
+		{"member token", "p-member", []string{"member"}, http.StatusForbidden},
+		{"member whose token claims admin", "p-member", []string{"admin"}, http.StatusForbidden},
+		{"no access to the partition", "p-stranger", []string{"admin"}, http.StatusForbidden},
+		{"admin of another partition", "p-elsewhere", []string{"admin"}, http.StatusForbidden},
+	}
+	for _, c := range cases {
+		if got := request(c.profile, c.roles...); got != c.want {
+			t.Fatalf("%s: status %d want %d", c.name, got, c.want)
+		}
+	}
+
+	keto.revoke(path, "p-admin", "admin")
+	if got := request("p-admin", "admin"); got != http.StatusForbidden {
+		t.Fatalf("after the admin role is removed: status %d want 403", got)
+	}
+	if got := request("p-owner", "owner"); got != http.StatusTeapot {
+		t.Fatalf("owner after another admin's removal: status %d", got)
+	}
+}
+
+// roleMappedKeto is a Keto stand-in for the service_opportunities OPL: it
+// holds role tuples per object and permits crawl_operate to owner and admin.
+type roleMappedKeto struct {
+	security.Authorizer
+	mu    sync.Mutex
+	roles map[string]map[string]string // object -> profile -> role
+}
+
+func newRoleMappedKeto() *roleMappedKeto {
+	return &roleMappedKeto{roles: map[string]map[string]string{}}
+}
+
+func (k *roleMappedKeto) assign(object, profileID, role string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.roles[object] == nil {
+		k.roles[object] = map[string]string{}
+	}
+	k.roles[object][profileID] = role
+}
+
+func (k *roleMappedKeto) revoke(object, profileID, role string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.roles[object][profileID] == role {
+		delete(k.roles[object], profileID)
+	}
+}
+
+func (k *roleMappedKeto) Check(_ context.Context, req security.CheckRequest) (security.CheckResult, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if req.Object.Namespace != "service_opportunities" || req.Permission != "crawl_operate" ||
+		req.Subject.Namespace != "profile_user" {
+		return security.CheckResult{}, nil
+	}
+	role := k.roles[req.Object.ID][req.Subject.ID]
+	return security.CheckResult{Allowed: role == "owner" || role == "admin"}, nil
 }
 
 // A verified admin token without an operator profile cannot act (every

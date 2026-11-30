@@ -75,14 +75,17 @@ type apiConfig struct {
 	AdminTenantID    string `env:"ADMIN_TENANT_ID" envDefault:""`
 	AdminPartitionID string `env:"ADMIN_PARTITION_ID" envDefault:""`
 
-	// AdminKetoNamespace, AdminKetoObject and AdminKetoPermission are the
-	// mandatory crawl-operator check: the operator's profile must hold the
-	// permission on that one object (opportunities_ops:crawl#crawl_operate),
-	// granted by an explicit Keto tuple, not by being a partition admin. The
-	// api will not start with the admin surface on and no Keto authorizer
-	// (AUTHORIZATION_SERVICE_READ_URI).
-	AdminKetoNamespace  string `env:"ADMIN_KETO_NAMESPACE" envDefault:"opportunities_ops"`
-	AdminKetoObject     string `env:"ADMIN_KETO_OBJECT" envDefault:"crawl"`
+	// AdminKetoNamespace and AdminKetoPermission are the mandatory
+	// crawl-operator check: the operator's profile must hold the permission
+	// on the operator tenancy (service_opportunities:
+	// <ADMIN_TENANT_ID>/<ADMIN_PARTITION_ID>#crawl_operate). Tenancy
+	// registers the namespace and maps crawl_operate to the partition's
+	// owner and admin roles, so access is managed through the partition's
+	// access records. ADMIN_KETO_OBJECT is optional and, when set, must be
+	// that same path. The api will not start with the admin surface on and
+	// no Keto authorizer (AUTHORIZATION_SERVICE_READ_URI).
+	AdminKetoNamespace  string `env:"ADMIN_KETO_NAMESPACE" envDefault:"service_opportunities"`
+	AdminKetoObject     string `env:"ADMIN_KETO_OBJECT" envDefault:""`
 	AdminKetoPermission string `env:"ADMIN_KETO_PERMISSION" envDefault:"crawl_operate"`
 
 	// FlagRateLimitPerMinute caps POST /opportunities/{slug}/flag per client

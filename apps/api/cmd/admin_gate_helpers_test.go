@@ -18,12 +18,12 @@ const (
 )
 
 // testGate is the gate tests run with: the operator tenancy set and a
-// crawl-operator check that grants the test operator p1.
+// crawl-operator check that allows the test operator p1.
 func testGate() adminAuthz {
 	return adminAuthz{tenantID: testOpTenant, partitionID: testOpPartition, checker: grantOperator{"p1"}}
 }
 
-// grantOperator is a crawl-operator check holding one explicit grant.
+// grantOperator is a crawl-operator check that allows one profile.
 type grantOperator struct{ profileID string }
 
 func (g grantOperator) Check(_ context.Context, profileID string) error {
