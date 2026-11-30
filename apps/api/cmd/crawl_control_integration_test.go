@@ -209,6 +209,14 @@ func TestOpsAPI_ReleaseParkedReconcileAndBacklog(t *testing.T) {
 	require.NoError(t, reports.Report(context.Background(), crawlsettings.ComponentWorker, "worker-b",
 		map[string]string{crawlsettings.KeyExpiryMode: "enforce"}, time.Now()))
 
+	// Closed sources (robots.txt or terms) parked past the grace: listed,
+	// and a release of a source that is not parked is refused.
+	rr = do(t, mux, "GET", "/admin/ops/expiry/closed", "")
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), `"parks":`)
+	rr = do(t, mux, "POST", "/admin/ops/expiry/closed/s-none/release", `{"confirm":true}`)
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+
 	// The settings list shows what the worker reported.
 	rr = do(t, mux, "GET", "/admin/settings", "")
 	require.Contains(t, rr.Body.String(), `"worker":{"value":"enforce"`)

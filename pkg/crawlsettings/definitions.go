@@ -105,6 +105,7 @@ const (
 	KeyExpiryMaxRows     = "expiry.max_rows"
 	KeyExpiryMinRows     = "expiry.min_rows"
 	KeyExpiryMaxTotal    = "expiry.max_total"
+	KeyExpiryClosedGrace = "expiry.closed_grace"
 
 	KeyCrawlSliceMaxPages      = "crawl.slice_max_pages"
 	KeyCrawlOverdueBatch       = "crawl.overdue_batch"
@@ -222,6 +223,11 @@ var defs = []Def{
 		Description: "Listings one sweep may hide across all sources; the rest wait for the next sweep.",
 		Type:        TypeInt, Default: "1000", Min: "1", Max: "100000", Env: "RETENTION_EXPIRE_MAX_TOTAL",
 		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmAboveDefault},
+
+	{Key: KeyExpiryClosedGrace, Group: "expiry", Label: "Closed-source grace",
+		Description: "How long a source robots.txt or its terms closed to the crawler waits before its listings are parked for an operator to release (nothing is taken down automatically). 0 disables the rule.",
+		Type:        TypeDuration, Default: "336h", Min: "72h", Max: "2160h", Env: "RETENTION_EXPIRE_CLOSED_GRACE",
+		Consumers: []string{consumerWorker}, Apply: ApplyLive, ConfirmWhen: ConfirmBelowDefault, AllowZero: true},
 
 	// Crawler.
 	{Key: KeyCrawlSliceMaxPages, Group: "crawl", Label: "Pages per slice",

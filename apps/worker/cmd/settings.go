@@ -89,6 +89,7 @@ func expiryPolicyFunc(p *cs.Provider) func() jobqueue.ExpiryPolicy {
 			MinAge:      v.Duration(cs.KeyExpiryMinAge),
 			MissedRuns:  v.Int(cs.KeyExpiryMissedRuns),
 			MaxAge:      v.Duration(cs.KeyExpiryMaxAge),
+			ClosedGrace: v.Duration(cs.KeyExpiryClosedGrace),
 			MaxFraction: v.Float(cs.KeyExpiryMaxFraction),
 			MaxRows:     v.Int(cs.KeyExpiryMaxRows),
 			MinRows:     v.Int(cs.KeyExpiryMinRows),

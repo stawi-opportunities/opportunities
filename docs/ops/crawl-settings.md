@@ -32,7 +32,7 @@ Restart knobs are reported with the value the process loaded at start-up (`Provi
 
 Every `Set` and `Reset` writes an `admin_audit_log` row (`pkg/adminaudit/audit.go`) in the same transaction as the override, with the actor, the before and after values, and a reason. Writes use optimistic versioning (`ExpectedVersion`). The three `Confirm` switches (`how_to_apply.unpeeled_mode`, `reconcile.mode`, `expiry.mode`) are refused without `Confirmed=true`, because each can hide or expose listings in bulk.
 
-Registered: 40 knobs, 22 live and 18 restart.
+Registered: 41 knobs, 23 live and 18 restart.
 
 ## 1. Env vars by process
 
@@ -180,7 +180,7 @@ These are not in the registry: `pkg/crawlsettings` consumers are the crawler, wo
 
 | Area | Where | Why it is never admin-editable |
 |---|---|---|
-| robots.txt handling | `CRAWL_RESPECT_ROBOTS` (default true) in open PR #275 (`feat/crawler-fetch` worktree `opps-crawler-fetch`, crawler and frontier-worker config). Not on main. On main, robots.txt is checked when a source is verified (`pkg/sourceverify/robots.go`) | Editing it would let an operator crawl sites that forbid crawling. It is never added to the registry, even after #275 merges. Open: `RobotsHTTPChecker.Allowed` allows a fetch when robots.txt is unreachable (network error, 5xx); RFC 9309 2.3.1.4 says to disallow. The fix is not in this change (the robots policy needs the owner's sign-off, and #275 also touches `pkg/sourceverify`). The ReliefWeb exemption is pending with the owner; if granted, it should be a reviewed code or manifest change scoped to that host, not a switch |
+| robots.txt handling | `CRAWL_RESPECT_ROBOTS` (default true; crawler and frontier-worker, since #275 robots.txt is asked on every fetch, `pkg/robots`) | Editing it would let an operator crawl sites that forbid crawling. It is never added to the registry. Since #275 an unreachable robots.txt (network error, 5xx, 429) disallows, per RFC 9309 2.3.1.4, in the crawler and in source verification and dry runs (`pkg/sourceverify/robots.go`). The ReliefWeb exemption is pending with the owner; if granted, it should be a reviewed code or manifest change scoped to that host, not a switch |
 | SSRF guard | `pkg/connectors/httpx/publicclient.go` (`NewPublicClient`, `isPublicAddr`, `publicOnlyControl`) | A dialer that only connects to public addresses, checked after DNS resolution on the exact address dialled, so DNS rebinding and redirects to internal hosts are refused. It has no knob, and none should be added |
 | Host blocklist | `pkg/sourceverify/blocklist.go` (`BlockedHosts`, `IsBlockedHost`, `IsBlockedURL`) | Stops the platform crawling its own domains and large social, search and developer hosts. Code-reviewed list |
 | Terms-forbidden boards | `pkg/seeds/loader.go` (`termsForbiddenHosts`) | Owner decision (2026-11-30): these seeds always insert paused |
@@ -218,13 +218,14 @@ The env vars are in `apps/crawler/config/config.go` on that branch. All of them 
 | `DESTINATION_MAX_HOPS` | 5 | Deploy-only: a safety bound on following redirects across arbitrary hosts |
 | `DESTINATION_MAX_SHORTENERS` | 2 | Deploy-only: same reason |
 
-### PR #275 crawler fetch (worktree `opps-crawler-fetch`)
+### #275 crawler fetch (merged)
 
-| Env | Default | Recommendation |
+| Env | Default | Status |
 |---|---|---|
 | `CRAWL_RESPECT_ROBOTS` | true | Deploy-only. Never registered and never editable. Off only for tests against local fixtures |
+| `RETENTION_EXPIRE_CLOSED_GRACE` | 336h | Admin (live) as `expiry.closed_grace`: how long a source robots.txt or its terms closed waits before its listings are parked; confirm below the default, 0 disables. Parked closed sources are listed at `GET /admin/ops/expiry/closed` and released with `POST /admin/ops/expiry/closed/{source_id}/release` |
 
-PR #275 also removes `UNBLOCKER_PROXY_URL`, `UNBLOCKER_CA_CERT`, `UNBLOCKER_TIMEOUT_SEC` and `SCRAPEDO_*` from the crawler and frontier-worker config.
+#275 also removed `UNBLOCKER_PROXY_URL`, `UNBLOCKER_CA_CERT`, `UNBLOCKER_TIMEOUT_SEC` and `SCRAPEDO_*` (the rows above describe the pre-#275 config).
 
 ## 4. Per-source fields (`pkg/domain/models.go`, `Source`)
 

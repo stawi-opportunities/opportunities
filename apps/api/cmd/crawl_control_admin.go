@@ -65,6 +65,8 @@ func registerCrawlControlAdmin(mux *http.ServeMux, d crawlControlDeps) {
 	mux.HandleFunc("POST /admin/ops/catalog-commands/{id}/release", requireAdminTx(a.handleReleaseCommand))
 	mux.HandleFunc("GET /admin/ops/expiry/preview", requireAdmin(a.handleExpiryPreview))
 	mux.HandleFunc("POST /admin/ops/expiry/{source_id}/release", requireAdmin(a.handleExpiryRelease))
+	mux.HandleFunc("GET /admin/ops/expiry/closed", requireAdmin(a.handleClosedParks))
+	mux.HandleFunc("POST /admin/ops/expiry/closed/{source_id}/release", requireAdmin(a.handleClosedRelease))
 	mux.HandleFunc("GET /admin/ops/how-to-apply", requireAdmin(a.handleHowToApply))
 	mux.HandleFunc("POST /admin/ops/how-to-apply/retry-given-up", requireAdmin(a.handleRetryGivenUp))
 	mux.HandleFunc("POST /admin/ops/refanout", requireAdmin(a.handleRefanout))
@@ -473,7 +475,7 @@ func (a *crawlControlAdmin) handleReleaseCommand(w http.ResponseWriter, r *http.
 var expiryKeys = []string{
 	crawlsettings.KeyExpiryMode, crawlsettings.KeyExpiryMinAge, crawlsettings.KeyExpiryMissedRuns,
 	crawlsettings.KeyExpiryMaxAge, crawlsettings.KeyExpiryMaxFraction, crawlsettings.KeyExpiryMaxRows,
-	crawlsettings.KeyExpiryMinRows, crawlsettings.KeyExpiryMaxTotal,
+	crawlsettings.KeyExpiryMinRows, crawlsettings.KeyExpiryMaxTotal, crawlsettings.KeyExpiryClosedGrace,
 }
 
 // expiryPolicy is the expiry policy every running worker reports it runs
@@ -494,7 +496,7 @@ func (a *crawlControlAdmin) expiryPolicy(ctx context.Context) (jobqueue.ExpiryPo
 		Mode: mode, MinAge: p.Duration(crawlsettings.KeyExpiryMinAge), MissedRuns: p.Int(crawlsettings.KeyExpiryMissedRuns),
 		MaxAge: p.Duration(crawlsettings.KeyExpiryMaxAge), MaxFraction: p.Float(crawlsettings.KeyExpiryMaxFraction),
 		MaxRows: p.Int(crawlsettings.KeyExpiryMaxRows), MinRows: p.Int(crawlsettings.KeyExpiryMinRows),
-		MaxTotal: p.Int(crawlsettings.KeyExpiryMaxTotal),
+		MaxTotal: p.Int(crawlsettings.KeyExpiryMaxTotal), ClosedGrace: p.Duration(crawlsettings.KeyExpiryClosedGrace),
 	}, nil
 }
 
@@ -535,15 +537,16 @@ func (a *crawlControlAdmin) handleExpiryPreview(w http.ResponseWriter, r *http.R
 		Active      int64     `json:"active"`
 		WouldExpire int64     `json:"would_expire"`
 		Parked      bool      `json:"parked"`
+		Closed      bool      `json:"closed"`
 		Skipped     bool      `json:"skipped"`
 	}
 	out := make([]item, 0, len(res))
 	for _, s := range res {
-		if s.WouldExpire == 0 && !s.Parked {
+		if s.WouldExpire == 0 && !s.Parked && !s.Closed {
 			continue
 		}
 		out = append(out, item{SourceID: s.SourceID, StaleBefore: s.StaleBefore, Active: s.Active,
-			WouldExpire: s.WouldExpire, Parked: s.Parked, Skipped: s.Skipped})
+			WouldExpire: s.WouldExpire, Parked: s.Parked, Closed: s.Closed, Skipped: s.Skipped})
 	}
 	resp := map[string]any{"mode": mode, "policy": p, "sources": out}
 	if err != nil {
@@ -579,6 +582,10 @@ func (a *crawlControlAdmin) handleExpiryRelease(w http.ResponseWriter, r *http.R
 		finish(map[string]any{"error": err.Error()})
 	}
 	switch {
+	case errors.Is(err, jobqueue.ErrReleaseClosedSource):
+		finish(map[string]any{"error": "closed source"})
+		writeError(w, http.StatusConflict, "closed_source", "this source is closed to the crawler; release it from the closed-source list")
+		return
 	case errors.Is(err, jobqueue.ErrReleaseNeedsEnforce):
 		writeError(w, http.StatusConflict, "expiry_not_enforcing", "expiry mode is not enforce; switch it to enforce first")
 		return
@@ -589,6 +596,57 @@ func (a *crawlControlAdmin) handleExpiryRelease(w http.ResponseWriter, r *http.R
 	}
 	finish(map[string]any{"would_expire": res.WouldExpire, "active": res.Active,
 		"expired": res.Expired, "deferred": res.Deferred, "stale_before": res.StaleBefore})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
+}
+
+// handleClosedParks lists sources that robots.txt or their terms closed to
+// the crawler for longer than the closed-source grace: their listings wait
+// for an operator to release them (jobqueue.ListClosedSourceParks).
+func (a *crawlControlAdmin) handleClosedParks(w http.ResponseWriter, r *http.Request) {
+	parks, err := a.store().ListClosedSourceParks(r.Context())
+	if err != nil {
+		util.Log(r.Context()).WithError(err).Error("admin expiry: closed parks list failed")
+		writeError(w, http.StatusInternalServerError, "list_failed", "could not read the closed-source parks")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"parks": parks})
+}
+
+// handleClosedRelease takes down a parked closed source's listings
+// (jobqueue.ReleaseClosedSource) under the worker's reported policy.
+func (a *crawlControlAdmin) handleClosedRelease(w http.ResponseWriter, r *http.Request) {
+	var req confirmRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_json", err.Error())
+		return
+	}
+	if !req.Confirm {
+		writeError(w, http.StatusPreconditionRequired, "confirm_required", "releasing a closed source takes down its listings; resend with confirm=true")
+		return
+	}
+	policy, err := a.expiryPolicy(r.Context())
+	if err != nil {
+		writeWorkerPolicyError(w, r, err)
+		return
+	}
+	sourceID := r.PathValue("source_id")
+	finish, ok := beginAudit(w, r, "expiry.release_closed", "source", sourceID, nil, nil)
+	if !ok {
+		return
+	}
+	res, err := a.store().ReleaseClosedSource(r.Context(), sourceID, adminActor(r), policy, time.Now())
+	switch {
+	case errors.Is(err, jobqueue.ErrNotParked), errors.Is(err, jobqueue.ErrParkStale), errors.Is(err, jobqueue.ErrReleaseBusy):
+		finish(map[string]any{"error": err.Error()})
+		writeError(w, http.StatusConflict, "not_released", err.Error())
+		return
+	case err != nil:
+		finish(map[string]any{"error": "release failed"})
+		util.Log(r.Context()).WithError(err).Error("admin expiry: closed release failed")
+		writeError(w, http.StatusInternalServerError, "release_failed", "could not release the source")
+		return
+	}
+	finish(map[string]any{"expired": res.Expired, "stale_before": res.StaleBefore})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
