@@ -107,7 +107,7 @@ test('sign up, create the workspace, invite, accept, first job published', async
   await expect(members.getByRole('listitem').filter({ hasText: 'wanjiku@example.com' }).getByLabel('Role of wanjiku@example.com')).toHaveValue('recruiter');
   await mate.goto(invitePath);
   await mate.getByRole('button', { name: 'Accept invitation' }).click();
-  await expect(mate.getByRole('alert')).toContainText('Check that you are signed in with the email address the invite was sent to');
+  await expect(mate.getByRole('alert')).toContainText('no longer valid');
 });
 
 test('no employer call goes out without the workspace', async ({ browser, baseURL }) => {
@@ -195,4 +195,15 @@ test('creating a workspace asks for a verified email first', async ({ browser, b
 test('the invite page sends no Referer', async ({ request }) => {
   const res = await request.get('/ats/invite?token=abc');
   expect(res.headers()['referrer-policy']).toBe('no-referrer');
+});
+
+test('an invite opened by someone signed in with another email says which email to use', async ({ browser, baseURL }) => {
+  const backend = hireBackend({ emailOf: { prof_wrong: 'wrong@example.com' } });
+  backend.invites.push({ id: 'inv_x', workspace_id: 'ws_1', email: 'right@example.com', role: 'recruiter', status: 'pending', token: 'tok_x' });
+  const page = await open(browser, baseURL, backend, 'prof_wrong');
+  await page.goto('/ats/invite?token=tok_x');
+  await page.getByRole('button', { name: 'Sign in to accept the invite' }).click();
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(page.getByRole('alert')).toContainText('Sign in with the email the invite was sent to');
+  await expect(page.getByRole('alert')).not.toContainText('right@example.com');
 });

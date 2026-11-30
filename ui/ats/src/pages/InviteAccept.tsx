@@ -36,11 +36,14 @@ export function InviteAccept({ token: fromUrl }: { token: string }) {
       await reload(ws.id);
       navigate("today", "", true);
     } catch (e) {
-      if (toRpcError(e).code === "not_found") clearInviteToken();
+      const re = toRpcError(e);
+      if (re.code === "not_found") clearInviteToken();
       setError(
-        toRpcError(e).code === "not_found"
-          ? "This invite can't be used with this account. Check that you are signed in with the email address the invite was sent to; otherwise it was already used, revoked or has expired. Ask for a new invite if needed."
-          : errorText(e),
+        re.code === "not_found"
+          ? "This invite link is no longer valid: it was already used, revoked or has expired. Ask for a new invite."
+          : re.code === "permission_denied"
+            ? "This invite was sent to another email address. Sign in with the email the invite was sent to, then open the link again."
+            : errorText(e),
       );
       setBusy(false);
     }
