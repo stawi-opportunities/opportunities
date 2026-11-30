@@ -19,7 +19,7 @@ A recipe has this shape:
   "kind": {"mode":"source_default"|"fixed"|"by_path", "fixed":"<kind>", "path":<extractor>},
   "list": {"mode":"api"|"sitemap"|"structured_data"|"selector",
            "endpoint":"/path", "items_path":"$.jsonpath", "item_selector":".css",
-           "link":<extractor>, "pagination":{"mode":"none"|"page_param"|"cursor"|"next_link","param":"page","next":<extractor>,"cursor":<extractor>,"max_pages":10}},
+           "link":<extractor>, "window":false, "pagination":{"mode":"none"|"page_param"|"cursor"|"next_link","param":"page","next":<extractor>,"cursor":<extractor>,"max_pages":10}},
   "detail": {"record_source":"api"|"json_ld"|"next_data"|"microdata"|"html",
              "title":<extractor>, "description":<extractor>, "issuing_entity":<extractor>,
              "apply_url":<extractor>, "anchor_country":<extractor>, "location_text":<extractor>,
@@ -38,6 +38,7 @@ An <extractor> resolves ONE value by trying sources in order (first non-empty wi
 
 Rules (prefer REUSABLE, standards-based extraction over brittle per-site classes; pick the most COMPLETE + FREE method first):
 - METHOD ORDER: (1) official API if the board is an ATS (greenhouse/lever/workday — handled by connectors, not recipes). (2) list.mode="sitemap" when the site has a sitemap enumerating job URLs — set list.endpoint to the sitemap/sitemap-index URL (or leave empty to auto-discover from robots.txt) and list.link_pattern to the job-URL substring; this pulls the WHOLE board, not just listing page 1. (3) list.mode="selector" with link_pattern on the listing page. A board that only renders with JavaScript and has no sitemap cannot be crawled: the crawler fetches plain HTML only.
+- WINDOW FEEDS: set list.window=true when the listing endpoint returns only the newest postings (a capped feed: a fixed count or "latest" preset, e.g. RemoteOK's latest 100, ?count=50) rather than every live job across its pages. A pass over such a feed is never treated as the whole board, so listings missing from it are not taken down. Leave it false for a paginated API, sitemap or listing that reaches every live job.
 - LINK DISCOVERY: prefer list.link_pattern — the URL substring every job-detail page shares (e.g. "/listings/", "/job/", "/vacancy/"). The engine harvests every same-host link containing it. This is FAR more robust than item_selector+link CSS, which break on markup changes. Use item_selector+link only when no clean URL pattern exists.
 - DETAIL: PREFER schema.org JSON-LD JobPosting (Google-for-Jobs makes it near-universal). Map the STANDARD property paths — $.title, $.description, $.hiringOrganization.name, $.datePosted, $.validThrough, $.jobLocation.address.addressCountry, $.jobLocation.address.addressLocality, $.baseSalary.value.minValue/maxValue, $.baseSalary.currency. These are identical across boards (reusable). hiringOrganization may be an @id reference — the engine resolves it, so $.hiringOrganization.name still works.
 - FALLBACKS, in order: json_ld → meta (og:title/og:description) → microdata → css selector → xpath. Always give title/description a meta or selector fallback, since some postings omit JSON-LD.

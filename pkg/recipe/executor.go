@@ -545,15 +545,17 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 	return items, raw, status, next, done, err
 }
 
-// windowFeedHosts are listing endpoints known to return only the newest
-// postings (checked 2026-11-30): RemoteOK's API answers the latest 100
-// (three days' worth), Jobicy's at most count=50 (about an hour), and the
-// ReliefWeb recipe asks for the latest 500. A stored recipe for one of them
-// (generated or edited, whatever its pagination rule) is never complete.
-var windowFeedHosts = map[string]bool{
-	"remoteok.com":      true,
-	"jobicy.com":        true,
-	"api.reliefweb.int": true,
+// windowFeedHosts are listing hosts known to return only the newest
+// postings (checked 2026-11-30): RemoteOK's API (remoteok.com, also served
+// as remoteok.io) answers the latest 100 (three days' worth), Jobicy's at
+// most count=50 (about an hour), and the ReliefWeb recipe asks for the
+// latest 500. A stored recipe for one of them (generated or edited, whatever
+// its pagination rule) is never complete.
+var windowFeedHosts = []string{
+	"remoteok.com",
+	"remoteok.io",
+	"jobicy.com",
+	"api.reliefweb.int",
 }
 
 // windowFeed reports whether this crawl's listing endpoint is a window of
@@ -563,18 +565,56 @@ func (e *Executor) windowFeed(src domain.Source) bool { return e.recipe.WindowFe
 // WindowFeed reports whether the recipe's listing endpoint returns a window
 // of the newest postings rather than the whole board: list.window is set,
 // or the endpoint (resolved against the source's base URL) or the source
-// itself is on a known window-feed host. Such a pass is never complete.
+// itself is on a known window-feed host or one of its subdomains. A nil
+// recipe is classified by the base URL alone.
 func (r *Recipe) WindowFeed(baseURL string) bool {
-	if r.List.Window {
+	if r != nil && r.List.Window {
 		return true
 	}
-	hosts := []string{baseURL}
-	if u, err := resolveURL(baseURL, r.List.Endpoint); err == nil {
-		hosts = append(hosts, u.String())
+	if windowFeedHost(baseURL) {
+		return true
 	}
-	for _, h := range hosts {
-		u, err := url.Parse(strings.TrimSpace(h))
-		if err == nil && windowFeedHosts[strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")] {
+	if r == nil || r.List.Endpoint == "" {
+		return false
+	}
+	if u, err := resolveURL(withScheme(baseURL), r.List.Endpoint); err == nil {
+		return windowFeedHost(u.String())
+	}
+	return windowFeedHost(r.List.Endpoint)
+}
+
+// IsWindowSource classifies a stored source: its base URL and its stored
+// recipe JSON (empty or unreadable: the base URL alone).
+func IsWindowSource(baseURL, recipeJSON string) bool {
+	var r *Recipe
+	if s := strings.TrimSpace(recipeJSON); s != "" && s != "{}" && s != "null" {
+		var parsed Recipe
+		if json.Unmarshal([]byte(s), &parsed) == nil {
+			r = &parsed
+		}
+	}
+	return r.WindowFeed(baseURL)
+}
+
+// withScheme accepts a base URL stored without a scheme ("remoteok.com").
+func withScheme(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && !strings.Contains(raw, "://") {
+		return "https://" + raw
+	}
+	return raw
+}
+
+// windowFeedHost reports whether raw's host is a known window-feed host or
+// a subdomain of one (a trailing dot ignored).
+func windowFeedHost(raw string) bool {
+	u, err := url.Parse(withScheme(raw))
+	if err != nil {
+		return false
+	}
+	h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	for _, d := range windowFeedHosts {
+		if h == d || strings.HasSuffix(h, "."+d) {
 			return true
 		}
 	}

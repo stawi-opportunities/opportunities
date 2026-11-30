@@ -275,6 +275,16 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 	if len(src) == 0 || src[0].FrontierEnabled {
 		return hard, false, nil
 	}
+	// A window-feed source (newest postings only) never saw its whole board,
+	// even in a run recorded complete before window feeds were recognised:
+	// its crawl history says nothing about a listing it no longer shows.
+	window, err := s.sourceIsWindowFeed(ctx, sourceID)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if window {
+		return hard, false, nil
+	}
 	var starts []time.Time
 	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT started_at FROM crawl_runs
 		WHERE source_id = ? AND status = 'completed' AND jobs_found > 0 AND truncated = ''

@@ -289,3 +289,28 @@ func TestCompleteness_WindowFeedIsNeverComplete(t *testing.T) {
 		assert.Equal(t, tc.want, r.WindowFeed(tc.base), "%s %s", tc.base, tc.endpoint)
 	}
 }
+
+// Host matching: the host or any subdomain of a window-feed domain (a
+// trailing dot ignored), and a base URL stored without a scheme; a look-alike
+// domain is not one. IsWindowSource classifies a stored source by its base
+// URL and stored recipe JSON.
+func TestWindowFeedHostMatching(t *testing.T) {
+	for host, want := range map[string]bool{
+		"https://remoteok.com":              true,
+		"https://remoteok.io/api":           true,
+		"https://www.remoteok.com.":         true,
+		"remoteok.com":                      true,
+		"https://feeds.jobicy.com/x":        true,
+		"https://api.reliefweb.int/v2/jobs": true,
+		"https://evilremoteok.com":          false,
+		"https://remoteok.com.evil.test":    false,
+		"https://reliefweb.int":             false,
+		"https://boards.greenhouse.io":      false,
+	} {
+		assert.Equal(t, want, IsWindowSource(host, ""), host)
+	}
+	assert.True(t, IsWindowSource("https://board.example.org", `{"list":{"mode":"api","window":true}}`))
+	assert.True(t, IsWindowSource("https://board.example.org", `{"list":{"mode":"api","endpoint":"https://remoteok.com/api"}}`))
+	assert.False(t, IsWindowSource("https://board.example.org", `{"list":{"mode":"api","endpoint":"/api"}}`))
+	assert.False(t, IsWindowSource("https://board.example.org", "{}"))
+}

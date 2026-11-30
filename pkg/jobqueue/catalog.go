@@ -290,6 +290,16 @@ func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOu
 	if stopped {
 		return s.finishCommand(ctx, cmd, "superseded", CommandSuperseded)
 	}
+	// A window-feed source's pass never saw its whole board, whenever the
+	// command was recorded (before window feeds were recognised, or by a
+	// crawler not yet upgraded) and however it got here (ForceReconcile).
+	window, err := s.sourceIsWindowFeed(ctx, cmd.SourceID)
+	if err != nil {
+		return "", err
+	}
+	if window {
+		return s.finishCommandNote(ctx, cmd, "superseded", CommandSuperseded, windowFeedNote)
+	}
 
 	var q struct{ Queued, Dead int64 }
 	scope, arg := `crawl_run_id = ?`, any(cmd.RunID)

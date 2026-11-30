@@ -107,6 +107,11 @@ func seedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn fun
 		return fmt.Errorf("retire replaced seed sources: %w", err)
 	}
 	util.Log(ctx).WithField("paused", n).Info("seed retirements applied")
+	// Data fixture: runs recorded complete and reconciles requested for
+	// window-feed sources before window feeds were recognised.
+	if _, _, err := jobqueue.NewProducer(dbFn, 0).WindowFeedFixture(ctx); err != nil {
+		return fmt.Errorf("window-feed fixture: %w", err)
+	}
 	return nil
 }
 
