@@ -37,3 +37,16 @@ func TestNamedInText(t *testing.T) {
 		assert.False(t, NamedInText(s), s)
 	}
 }
+
+func TestAfrica(t *testing.T) {
+	assert.Len(t, AfricaCountries(), 58)
+	for _, cc := range []string{"KE", "sc", " RE ", "EH", "EG", "ZA"} {
+		assert.True(t, IsAfrica(cc), cc)
+	}
+	for _, cc := range []string{"", "US", "SA", "YE", "AE"} {
+		assert.False(t, IsAfrica(cc), cc)
+	}
+	for _, cc := range Countries() {
+		assert.True(t, IsAfrica(cc), "the launch market is African: %s", cc)
+	}
+}

@@ -3,6 +3,8 @@ package locale
 import (
 	"regexp"
 	"strings"
+
+	"github.com/stawi-opportunities/opportunities/pkg/market"
 )
 
 // remoteWords mark a role as remote; openRegionWords are qualifiers that
@@ -10,9 +12,13 @@ import (
 // another market ("Remote, US", "Remote - Europe").
 var (
 	remoteWords     = regexp.MustCompile(`\b(remote|anywhere|worldwide|global|distributed|work from home|wfh)\b`)
-	openRegionWords = regexp.MustCompile(`\b(africa|african|emea|mea|sub-saharan|ssa|eat|e\.a\.t|east africa time)\b|utc ?\+ ?0?3\b|gmt ?\+ ?0?3\b`)
-	locationParts   = regexp.MustCompile(`\s+(?:or|and)\s+|[;/&|,]`)
-	locationNoise   = regexp.MustCompile(`[\s,;:/|()\[\]\-–—.+&]+|\b(and|or|in|based|only|first|friendly|position|role|team|time ?zones?|timezone)\b`)
+	openRegionWords = regexp.MustCompile(`\b(africa|african|emea|mea|sub-saharan|ssa)\b`)
+	// eatWords name East Africa Time. They count only beside a remote
+	// arrangement and with nothing else named: UTC+3 is also Moscow,
+	// Istanbul and Riyadh.
+	eatWords      = regexp.MustCompile(`\b(eat|e\.a\.t|east africa time)\b|\b(utc|gmt) ?\+ ?0?3(:00)?\b`)
+	locationParts = regexp.MustCompile(`\s+(?:or|and)\s+|[;/&|,]`)
+	locationNoise = regexp.MustCompile(`[\s,;:/|()\[\]\-–—.+&]+|\b(and|or|in|based|only|first|friendly|position|role|team|time ?zones?|timezone)\b`)
 )
 
 // AfricaEligible reports whether a listing someone in Africa can take: it is
@@ -51,21 +57,17 @@ func AfricaMatch(locationText, country string) (eligible, known bool) {
 		return true, true
 	}
 	if !remoteWords.MatchString(loc) {
-		return false, named // a place elsewhere, or nothing recognised
+		return false, named || eatWords.MatchString(loc) // a place elsewhere, or nothing recognised
 	}
+	// Remote: open to Africa when nothing else is named, East Africa Time
+	// included ("Remote (EAT)", "Remote, UTC+3"); "Remote, Eastern Europe
+	// (UTC+3)" names another market.
 	rest := remoteWords.ReplaceAllString(loc, " ")
+	rest = eatWords.ReplaceAllString(rest, " ")
 	rest = locationNoise.ReplaceAllString(rest, " ")
 	return strings.TrimSpace(rest) == "", true
 }
 
-// IsAfrican reports whether an ISO-3166 alpha-2 country is in Africa:
-// every country of an African region, and the African island states and
-// territories the regions leave out (Seychelles, Réunion, Mayotte, Saint
-// Helena).
-func IsAfrican(country string) bool {
-	switch strings.ToUpper(strings.TrimSpace(country)) {
-	case "SC", "RE", "YT", "SH":
-		return true
-	}
-	return strings.HasSuffix(string(RegionOf(country)), "_africa")
-}
+// IsAfrican reports whether an ISO-3166 alpha-2 country is in Africa
+// (market.IsAfrica, the one list of African countries).
+func IsAfrican(country string) bool { return market.IsAfrica(country) }

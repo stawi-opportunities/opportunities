@@ -40,6 +40,11 @@ type FieldExtractor struct {
 	Prefix    string        `json:"prefix,omitempty"`
 	Transform TransformList `json:"transform,omitempty"`
 	Required  bool          `json:"required,omitempty"`
+	// Join, when set, reads a "record" JSON path that resolves to a list
+	// of plain values as one value joined by Join (Himalayas'
+	// locationRestrictions: ["Kenya", "Uganda"] → "Kenya; Uganda").
+	// Without it a list resolves to nothing, as before.
+	Join string `json:"join,omitempty"`
 }
 
 // UnmarshalJSON accepts the canonical object form AND the bare-string shorthand

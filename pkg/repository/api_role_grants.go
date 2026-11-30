@@ -22,13 +22,16 @@ const APIRole = "opportunities_api_crawl"
 // admin_audit_log: INSERT and SELECT only, so the api can neither change nor
 // remove its rows (nor, owning nothing, drop the append-only trigger).
 var apiRoleGrants = map[string][]string{
-	"sources":                  {"SELECT", "INSERT", "UPDATE", "DELETE"},
-	"source_recipes":           {"SELECT", "INSERT", "UPDATE", "DELETE"},
-	"crawl_runs":               {"SELECT", "INSERT", "UPDATE", "DELETE"},
-	"url_frontier":             {"SELECT", "INSERT", "UPDATE", "DELETE"},
-	"catalog_commands":         {"SELECT", "INSERT", "UPDATE", "DELETE"},
-	"crawl_settings":           {"SELECT", "INSERT", "UPDATE", "DELETE"},
-	"closed_source_parks":      {"SELECT", "UPDATE"},
+	"sources":             {"SELECT", "INSERT", "UPDATE", "DELETE"},
+	"source_recipes":      {"SELECT", "INSERT", "UPDATE", "DELETE"},
+	"crawl_runs":          {"SELECT", "INSERT", "UPDATE", "DELETE"},
+	"url_frontier":        {"SELECT", "INSERT", "UPDATE", "DELETE"},
+	"catalog_commands":    {"SELECT", "INSERT", "UPDATE", "DELETE"},
+	"crawl_settings":      {"SELECT", "INSERT", "UPDATE", "DELETE"},
+	"closed_source_parks": {"SELECT", "UPDATE"},
+	// seed_retirements: the expiry preview and closed-source release tell a
+	// retired source (it drains) from an operator-paused one.
+	"seed_retirements":         {"SELECT"},
 	"crawl_jobs":               {"SELECT"},
 	"crawl_settings_effective": {"SELECT"},
 	"job_ingest_queue":         {"SELECT"},

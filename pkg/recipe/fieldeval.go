@@ -127,6 +127,9 @@ func resolveRaw(src string, fx FieldExtractor, pc *PageContext) (string, error) 
 	case "next_data":
 		return jsonPathScalar(fx.JSONPath, pc.NextData), nil
 	case "record":
+		if fx.Join != "" {
+			return jsonPathJoined(fx.JSONPath, pc.Record, fx.Join), nil
+		}
 		return jsonPathScalar(fx.JSONPath, pc.Record), nil
 	default:
 		return "", fmt.Errorf("unknown From source %q", src)
@@ -174,25 +177,37 @@ func jsonPathScalar(path string, root any) string {
 		return strconv.FormatFloat(t, 'f', -1, 64)
 	case bool:
 		return strconv.FormatBool(t)
-	case []any:
-		// A list of plain values (Himalayas' locationRestrictions:
-		// ["Kenya", "Uganda"]) reads as one value, joined by "; " (the
-		// values may contain commas: "Bonaire, Sint Eustatius and Saba").
-		parts := make([]string, 0, len(t))
-		for _, e := range t {
-			switch ev := e.(type) {
-			case string:
-				if ev = strings.TrimSpace(ev); ev != "" {
-					parts = append(parts, ev)
-				}
-			case float64:
-				parts = append(parts, strconv.FormatFloat(ev, 'f', -1, 64))
-			}
-		}
-		return strings.Join(parts, "; ")
 	default:
 		return ""
 	}
+}
+
+// jsonPathJoined resolves path like jsonPathScalar, except that a list of
+// plain values reads as one value joined by sep (FieldExtractor.Join).
+func jsonPathJoined(path string, root any, sep string) string {
+	if path == "" || root == nil {
+		return ""
+	}
+	v, err := jsonpath.Get(path, root)
+	if err != nil || v == nil {
+		return ""
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return jsonPathScalar(path, root)
+	}
+	parts := make([]string, 0, len(list))
+	for _, e := range list {
+		switch ev := e.(type) {
+		case string:
+			if ev = strings.TrimSpace(ev); ev != "" {
+				parts = append(parts, ev)
+			}
+		case float64:
+			parts = append(parts, strconv.FormatFloat(ev, 'f', -1, 64))
+		}
+	}
+	return strings.Join(parts, sep)
 }
 
 func jsonPathList(path string, root any) []string {

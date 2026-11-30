@@ -53,9 +53,16 @@ func TestAfricaLocationFilterEastAfricanPlaces(t *testing.T) {
 		"Bahir Dar", "Mekelle", "Hawassa", "Dire Dawa", "Kakuma", "Dadaab", "Garissa", "Malakal",
 		"Wau", "Bor", "Kismayo", "Baidoa", "Garowe", "Bukavu", "Bunia", "Goma",
 		"Congo, Democratic Republic of the", "LUKULA AU KONGO CENTRAL", "Victoria, Seychelles",
-		"Remote (EAT)", "Remote, UTC+3", "Remote - GMT+3",
+		"Remote (EAT)", "Remote, UTC+3", "Remote - GMT+3", "Remote (UTC+03:00)", "Africa (UTC+3)",
 	} {
 		assert.True(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, ""), loc)
+	}
+	// UTC+3 is also Moscow, Istanbul and Riyadh: it counts only beside a
+	// remote arrangement with nothing else named.
+	for _, loc := range []string{
+		"Moscow (UTC+3)", "Remote, Eastern Europe (UTC+3)", "Istanbul, UTC+3", "Remote - Saudi Arabia (GMT+3)", "UTC+3",
+	} {
+		assert.False(t, r.keepForMarket(domain.ExternalOpportunity{LocationText: loc}, ""), loc)
 	}
 }
 

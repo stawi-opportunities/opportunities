@@ -50,6 +50,9 @@ func (r *SourceRepository) Create(ctx context.Context, s *domain.Source) error {
 // Update applies a partial update to a source. The map is passed through
 // to GORM's Updates so callers can update arbitrary subsets safely.
 func (r *SourceRepository) Update(ctx context.Context, id string, fields map[string]any) error {
+	if _, ok := fields["status"]; ok {
+		fields = withStatusChange(fields)
+	}
 	return r.updateColumns(ctx, id, fields)
 }
 
@@ -108,6 +111,20 @@ func (r *SourceRepository) SetStatus(ctx context.Context, id string, status doma
 func withWaitCleared(fields map[string]any) map[string]any {
 	fields["waiting_since"] = nil
 	fields["waiting_state"] = ""
+	return withStatusChange(fields)
+}
+
+// withStatusChange ends a seed retirement's hold on the source: the
+// retirement marker in last_stopped_by ("seed-retire:<id>") is cleared by
+// any later status change (an operator's enable, start, pause or stop, a
+// health transition), so a source brought back and paused again for
+// another reason is no longer treated as retired (its listings are kept,
+// not drained). A change that sets last_stopped_by itself (a stop, the
+// retirement) keeps its own value.
+func withStatusChange(fields map[string]any) map[string]any {
+	if _, ok := fields["last_stopped_by"]; !ok {
+		fields["last_stopped_by"] = gorm.Expr("CASE WHEN last_stopped_by LIKE 'seed-retire:%' THEN '' ELSE last_stopped_by END")
+	}
 	return fields
 }
 
@@ -137,6 +154,8 @@ func (r *SourceRepository) TransitionStatus(ctx context.Context, id string, from
 	}
 	if clear {
 		fields = withWaitCleared(fields)
+	} else {
+		fields = withStatusChange(fields)
 	}
 	res := r.db(ctx, false).Model(&domain.Source{}).
 		Where("id = ? AND status IN ?", id, from).
@@ -347,10 +366,10 @@ func (r *SourceRepository) MarkBlocked(ctx context.Context, id string) error {
 	return r.db(ctx, false).
 		Model(&domain.Source{}).
 		Where("id = ? AND status <> ?", id, domain.SourceDisabled).
-		Updates(map[string]interface{}{
+		Updates(withStatusChange(map[string]any{
 			"status":       domain.SourceBlocked,
 			"health_score": 0.0,
-		}).Error
+		})).Error
 }
 
 // Count returns the number of active (non-deleted) sources.
@@ -411,6 +430,7 @@ func (r *SourceRepository) RecordFailure(ctx context.Context, id string, healthS
 	if target != "" {
 		updates["status"] = gorm.Expr("CASE WHEN status IN (?, ?) THEN ? ELSE status END",
 			domain.SourceActive, domain.SourceDegraded, target)
+		updates = withStatusChange(updates)
 	}
 	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Updates(updates).Error
 }

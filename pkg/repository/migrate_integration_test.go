@@ -50,7 +50,7 @@ func TestMigrate_FreshCrawlDatabaseViaLegacyFlag(t *testing.T) {
 	require.Zero(t, pending, "every crawl capability migration must apply")
 	var applied int64
 	require.NoError(t, db.Raw(`SELECT count(*) FROM migrations WHERE applied_at IS NOT NULL`).Scan(&applied).Error)
-	require.EqualValues(t, 4, applied, "every crawl capability SQL file must be recorded")
+	require.EqualValues(t, 5, applied, "every crawl capability SQL file must be recorded")
 
 	// M-D: the api's role may write the crawl plane, but only insert and read
 	// the audit log; it owns nothing (cannot drop the guard trigger).

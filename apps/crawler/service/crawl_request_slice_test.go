@@ -85,6 +85,7 @@ type recordingRuns struct {
 	// the run StartRun returns.
 	rateLimitedYields int
 	startedAgo        time.Duration
+	progressAgo       time.Duration
 	failCode          string
 	// startCursor is the run's persisted cursor when the slice claims it.
 	startCursor json.RawMessage
@@ -92,7 +93,7 @@ type recordingRuns struct {
 
 func (r *recordingRuns) StartRun(_ context.Context, sourceID string, _ time.Time, _ string, _ time.Duration) (*domain.CrawlRun, bool, error) {
 	r.startedAt = time.Now().UTC().Add(-r.startedAgo)
-	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: r.startedAt, Attempt: r.startAttempt,
+	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: r.startedAt, LastProgressAt: time.Now().UTC().Add(-r.progressAgo), Attempt: r.startAttempt,
 		JobsFound: r.startFound, JobsEmitted: r.startEmitted, JobsRejected: r.startRejected, Cursor: r.startCursor}
 	run.ID = "run-1"
 	return run, true, nil
@@ -425,10 +426,11 @@ func (it *rateLimitedIterator) Err() error {
 // A host answering 429 (after the client's retries) asks the crawler to slow
 // down: the run is released for a jittered back-off without touching its
 // attempt count or last progress (YieldRateLimited), and never failed, even
-// at its last attempt. A run a host keeps rate-limiting for more than a day
-// fails as rate_limited, so it does not stay "running" for ever.
+// at its last attempt. A run with no progress for more than a day (a host
+// answering only 429) fails as rate_limited, so it does not stay "running"
+// for ever; a long run that is still progressing keeps backing off.
 func TestCrawlRequest_RateLimitedBacksOff(t *testing.T) {
-	run := func(t *testing.T, startedAgo time.Duration) *recordingRuns {
+	run := func(t *testing.T, startedAgo, progressAgo time.Duration) *recordingRuns {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-ratelimit-test"), frametests.WithNoopDriver())
@@ -440,7 +442,7 @@ func TestCrawlRequest_RateLimitedBacksOff(t *testing.T) {
 		reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator {
 			return &rateLimitedIterator{pagedIterator{pages: 0}}
 		}})
-		runs := &recordingRuns{startAttempt: 4, startedAgo: startedAgo}
+		runs := &recordingRuns{startAttempt: 4, startedAgo: startedAgo, progressAgo: progressAgo}
 		h := NewCrawlRequestHandler(CrawlRequestDeps{
 			Svc: svc, Sources: &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
 			Registry: reg, RunRepo: runs, SliceMaxPages: 50, RunStuckMaxAttempts: 5,
@@ -454,7 +456,7 @@ func TestCrawlRequest_RateLimitedBacksOff(t *testing.T) {
 		return runs
 	}
 	t.Run("backs off", func(t *testing.T) {
-		runs := run(t, time.Hour)
+		runs := run(t, time.Hour, time.Hour)
 		require.Zero(t, runs.fails, "never failed, even at the last attempt")
 		require.Zero(t, runs.completes)
 		require.Zero(t, runs.yields, "not an ordinary yield (that resets attempt and progress)")
@@ -462,10 +464,15 @@ func TestCrawlRequest_RateLimitedBacksOff(t *testing.T) {
 		require.GreaterOrEqual(t, runs.lastYieldLease, rateLimitBase)
 		require.Less(t, runs.lastYieldLease, 2*rateLimitBase)
 	})
-	t.Run("rate-limited for more than a day: failed", func(t *testing.T) {
-		runs := run(t, rateLimitMaxRunAge+time.Hour)
+	t.Run("no progress for more than a day: failed", func(t *testing.T) {
+		runs := run(t, 3*rateLimitMaxRunAge, rateLimitMaxRunAge+time.Hour)
 		require.Equal(t, 1, runs.fails)
 		require.Equal(t, CodeRateLimited, runs.failCode)
 		require.Zero(t, runs.rateLimitedYields)
+	})
+	t.Run("a long run still progressing backs off", func(t *testing.T) {
+		runs := run(t, 3*rateLimitMaxRunAge, time.Hour)
+		require.Zero(t, runs.fails, "a slow board is not failed on its first 429 after a day")
+		require.Equal(t, 1, runs.rateLimitedYields)
 	})
 }

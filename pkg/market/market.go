@@ -17,6 +17,26 @@ var eastAfrica = []string{"KE", "UG", "TZ", "RW", "ET", "SS", "SO", "BI", "CD"}
 // rest is the rest of the launch market.
 var rest = []string{"NG", "GH", "ZA"}
 
+// africa lists every African country and territory (ISO-3166 alpha-2):
+// the 54 states, Western Sahara, and the island territories Réunion,
+// Mayotte and Saint Helena. The launch market (Countries) is the part the
+// product leads with; a whole-Africa filter (locale.AfricaEligible) keeps
+// the rest too.
+var africa = []string{
+	"DZ", "AO", "BJ", "BW", "BF", "BI", "CV", "CM", "CF", "TD", "KM", "CG", "CD", "CI", "DJ",
+	"EG", "GQ", "ER", "SZ", "ET", "GA", "GM", "GH", "GN", "GW", "KE", "LS", "LR", "LY", "MG",
+	"MW", "ML", "MR", "MU", "MA", "MZ", "NA", "NE", "NG", "RW", "ST", "SN", "SC", "SL", "SO",
+	"ZA", "SS", "SD", "TZ", "TG", "TN", "UG", "ZM", "ZW", "EH", "RE", "YT", "SH",
+}
+
+// AfricaCountries returns every African country and territory code.
+func AfricaCountries() []string { return slices.Clone(africa) }
+
+// IsAfrica reports whether code is an African country or territory.
+func IsAfrica(code string) bool {
+	return slices.Contains(africa, strings.ToUpper(strings.TrimSpace(code)))
+}
+
 // Countries returns the market's ISO 3166-1 alpha-2 codes, East Africa
 // first, in priority order.
 func Countries() []string { return slices.Concat(eastAfrica, rest) }

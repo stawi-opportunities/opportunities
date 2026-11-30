@@ -56,8 +56,9 @@ The crawler takes no shortcuts round a site's signals:
   leaves the run's attempt count and last progress as they are, and the
   source's health score, failure count and waiting state do not change
   (page-completed code `rate_limited`, counted in the source-health event
-  metric). A run a host keeps rate-limiting for more than 24 hours fails
-  as `rate_limited`. Sitemap and recipe crawls treat a robots.txt or
+  metric). A run with no progress for more than 24 hours while a host keeps
+  rate-limiting it fails as `rate_limited` (a slow board still moving keeps
+  backing off). Sitemap and recipe crawls treat a robots.txt or
   sitemap 429 the same way (never a failed leaf). The frontier worker
   defers such a URL for 15 minutes.
 - **robots.txt exemptions.** One, by the owner's explicit decision ("Allow
@@ -78,11 +79,13 @@ The crawler takes no shortcuts round a site's signals:
   `list.location_filter: "africa"` (Greenhouse, Ashby, Himalayas, RemoteOK,
   Jobicy), keep
   only postings located in an African country or remote roles open to
-  Africa (`locale.AfricaEligible`: East African secondary towns and camps,
-  "UTC+3"/"EAT" remote roles and Seychelles included); "Remote, US" and
+  Africa (`locale.AfricaEligible`, with the African countries from
+  `market.AfricaCountries`: East African secondary towns and camps and
+  Seychelles included; "EAT"/"UTC+3" count only beside a remote
+  arrangement with nothing else named, since UTC+3 is also Moscow); "Remote, US" and
   "Remote - Europe" are dropped. Workday checks a posting's additional
-  locations too; a list of countries (Himalayas' restrictions) is kept when
-  one is African. `list.location_keep_unknown` names the tenants of African
+  locations too; a list of countries (Himalayas' restrictions, read with the
+  extractor's explicit `join`) is kept when one is African. `list.location_keep_unknown` names the tenants of African
   employers (or "*") whose listings are kept when their location is not
   recognised at all (a small town, "Countries of Operations"). Launch priority is East Africa (Kenya, Uganda, Tanzania, Rwanda,
   Ethiopia), then the rest of Africa: EA-heavy seeds are `hot` and the
@@ -360,7 +363,7 @@ Never invent apply URLs from the board homepage. Never emit title-empty URL stub
 
 ## Seeds
 
-`seeds/**/*.json` load in the crawler setup Job (`bootstrap` step) into `sources`, insert-only: a seed whose `(source_type, base_url)` already exists (deleted rows included) changes nothing, so operator edits survive every release. `source_type` must be an engine (`api`, `schema_org`, `sitemap`, `generic_html`, `workday`, `smartrecruiters_api`). Optional `"recipe": "remoteok"` installs a stock recipe on a source that has never had a recipe; a source still running a stock recipe as a setup Job installed it (nobody replaced it since) follows that stock recipe's new versions. That includes a stock recipe an operator applied through the admin (recorded the same way, `stock:<name>`): replace it with an edited recipe to pin it. Seeds that replace or drop boards are paused once through `pkg/seeds/retired.json` (`seed_retirements`); an entry can name sources or a whole engine type (`smartrecruiters_api`, closed by its robots.txt), and a `dropped` entry gives a board up rather than replacing it. The listings of a source a retirement paused stay up until they age out by MaxAge (30 days), draining at most `RETENTION_EXPIRE_MAX_ROWS` per sweep, oldest first, past the fraction breaker (they all age out together); an operator's pause keeps them. A seed error fails the setup Job.
+`seeds/**/*.json` load in the crawler setup Job (`bootstrap` step) into `sources`, insert-only: a seed whose `(source_type, base_url)` already exists (deleted rows included) changes nothing, so operator edits survive every release. `source_type` must be an engine (`api`, `schema_org`, `sitemap`, `generic_html`, `workday`, `smartrecruiters_api`). Optional `"recipe": "remoteok"` installs a stock recipe on a source that has never had a recipe; a source still running a stock recipe as a setup Job installed it (nobody replaced it since) follows that stock recipe's new versions. That includes a stock recipe an operator applied through the admin (recorded the same way, `stock:<name>`): replace it with an edited recipe to pin it. Seeds that replace or drop boards are paused once through `pkg/seeds/retired.json` (`seed_retirements`); an entry can name sources or a whole engine type (`smartrecruiters_api`, closed by its robots.txt), and a `dropped` entry gives a board up rather than replacing it. The listings of a source a retirement paused, and that has stayed paused since (recorded in `seed_retirements`; any later status change, an operator's enable or pause or a health transition, ends the retirement), stay up until they age out by MaxAge (30 days), draining at most `RETENTION_EXPIRE_MAX_ROWS` per sweep, oldest first, past the fraction breaker (they all age out together; ties broken by id), as the admin expiry preview also shows; an operator's pause keeps them. A seed error fails the setup Job.
 
 **Editing a seed never changes an existing source.** That includes a seed that sets `"status": "paused"` to stop a hostile board: it only stops sources inserted from now on. To pause, retune (kinds, priority, interval, name) or delete a source that already exists, use the admin API (the sources endpoints in `apps/api/cmd/sources_admin.go`; crawler `/admin/*` calls take `ADMIN_TOKEN`), then change the seed too so a fresh environment matches. Seeds are the starting state of a new environment, not desired state.
 

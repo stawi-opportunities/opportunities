@@ -680,13 +680,24 @@ func reconcileWrites(tx *gorm.DB, sourceID string, crawlStartedAt, staleBefore t
 // re-activates it) and hides, with reason, the visible listings of the
 // source left with no active lineage. It returns how many it hid.
 func deactivateStaleLineage(tx *gorm.DB, sourceID string, inactiveAfter, staleBefore time.Time, reason string) (int64, error) {
+	return deactivateStaleLineageOf(tx, sourceID, inactiveAfter, staleBefore, reason, nil)
+}
+
+// deactivateStaleLineageOf is deactivateStaleLineage limited, when only is
+// non-nil, to the lineage of those canonicals (a retired source's drain
+// chunk).
+func deactivateStaleLineageOf(tx *gorm.DB, sourceID string, inactiveAfter, staleBefore time.Time, reason string, only []string) (int64, error) {
 	// Only the canonicals whose lineage was just deactivated are candidates:
 	// the hide count then equals what measureStaleLineage measured, and the
 	// statement does not scan the source's whole catalogue.
 	var deactivated []string
-	if err := tx.Raw(`UPDATE opportunity_sources SET active=false, inactive_after=?
-		WHERE source_id=? AND active AND last_seen_at < ? RETURNING canonical_id`,
-		inactiveAfter, sourceID, staleBefore).Scan(&deactivated).Error; err != nil {
+	q, args := `UPDATE opportunity_sources SET active=false, inactive_after=?
+		WHERE source_id=? AND active AND last_seen_at < ?`, []any{inactiveAfter, sourceID, staleBefore}
+	if only != nil {
+		q += ` AND canonical_id = ANY(?)`
+		args = append(args, pq.Array(only))
+	}
+	if err := tx.Raw(q+` RETURNING canonical_id`, args...).Scan(&deactivated).Error; err != nil {
 		return 0, fmt.Errorf("deactivate unseen lineage: %w", err)
 	}
 	if len(deactivated) == 0 {

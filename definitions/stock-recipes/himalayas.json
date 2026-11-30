@@ -30,7 +30,7 @@
       "required": true,
       "transform": ["absolute_url"]
     },
-    "location_text": { "from": ["record"], "json_path": "$.locationRestrictions" },
+    "location_text": { "from": ["record"], "json_path": "$.locationRestrictions", "join": "; " },
     "currency": { "from": ["record"], "json_path": "$.currency" },
     "amount_min": { "from": ["record"], "json_path": "$.minSalary" },
     "amount_max": { "from": ["record"], "json_path": "$.maxSalary" },

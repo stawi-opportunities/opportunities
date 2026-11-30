@@ -776,10 +776,13 @@ pages:
 			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected, waitCode); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete (waiting source) failed")
 			}
-		case rateLimited && time.Since(run.StartedAt) > rateLimitMaxRunAge:
-			// A host that keeps answering 429 for this long fails the run
-			// (rate_limited), so it does not stay "running" for ever and the
-			// next scheduled pass starts afresh. Health stays untouched.
+		case rateLimited && !progressed && time.Since(run.LastProgressAt) > rateLimitMaxRunAge:
+			// A host that has answered nothing but 429 for this long fails
+			// the run (rate_limited), so it does not stay "running" for ever
+			// and the next scheduled pass starts afresh. Measured from the
+			// run's last progress, so a slow board that is still moving is
+			// not failed on its first 429 after a day. Health stays
+			// untouched.
 			if e := h.deps.RunRepo.Fail(ctx, run.ID, owner, CodeRateLimited, iterErr.Error(), jobsFound, jobsEmitted, jobsRejected); e != nil {
 				log.WithError(e).Warn("crawl.request: run Fail (rate-limited too long) failed")
 			}
@@ -1080,7 +1083,7 @@ func (h *CrawlRequestHandler) enqueueFrontier(
 const CodeRateLimited = "rate_limited"
 
 // rateLimitMaxRunAge bounds how long a run keeps backing off from a host
-// that rate-limits it before it fails as rate_limited.
+// that rate-limits it, without progress, before it fails as rate_limited.
 const rateLimitMaxRunAge = 24 * time.Hour
 
 // rateLimitBase is the back-off before a rate-limited run is re-driven;
