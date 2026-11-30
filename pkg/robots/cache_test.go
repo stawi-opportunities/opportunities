@@ -39,24 +39,29 @@ func (f *fakeSite) fetch(ctx context.Context, _ string) ([]byte, int, error) {
 
 func TestCacheStatusPolicy(t *testing.T) {
 	cases := []struct {
-		name   string
-		status int
-		err    error
-		want   bool
+		name        string
+		status      int
+		err         error
+		want        bool
+		unreachable bool
 	}{
-		{"2xx is parsed", 200, nil, false},
-		{"404 means no rules", 404, nil, true},
-		{"401 means no rules", 401, nil, true},
-		{"429 is unreachable", 429, nil, false},
-		{"5xx is unreachable", 503, nil, false},
-		{"network error is unreachable", 0, errors.New("dial tcp: refused"), false},
+		{"2xx is parsed", 200, nil, false, false},
+		{"404 means no rules", 404, nil, true, false},
+		{"401 means no rules", 401, nil, true, false},
+		{"429 is unreachable", 429, nil, false, true},
+		{"5xx is unreachable", 503, nil, false, true},
+		{"network error is unreachable", 0, errors.New("dial tcp: refused"), false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			site := &fakeSite{body: "User-agent: *\nDisallow: /private\n", status: tc.status, err: tc.err}
 			c := NewCache(site.fetch, ua)
 			got, err := c.Allowed(context.Background(), "https://example.org/private/1")
-			require.NoError(t, err)
+			if tc.unreachable {
+				require.ErrorIs(t, err, ErrUnreachable, "an unreadable robots.txt is a failure, not a disallow")
+			} else {
+				require.NoError(t, err)
+			}
 			assert.Equal(t, tc.want, got)
 		})
 	}
@@ -94,7 +99,7 @@ func TestCacheUnreachableIsRetriedSooner(t *testing.T) {
 	c := NewCache(site.fetch, ua, WithUnreachableTTL(10*time.Minute), WithClock(func() time.Time { return now }))
 	ctx := context.Background()
 	ok, err := c.Allowed(ctx, "https://example.org/jobs")
-	require.NoError(t, err)
+	require.ErrorIs(t, err, ErrUnreachable)
 	assert.False(t, ok)
 
 	site.mu.Lock()
@@ -147,4 +152,26 @@ func TestCacheAlwaysAllowsRobotsTxt(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.EqualValues(t, 0, site.calls.Load())
+}
+
+// The cache stays bounded: past maxHosts, expired hosts go first, then the
+// ones expiring soonest.
+func TestCacheEvictsBeyondMaxHosts(t *testing.T) {
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	site := &fakeSite{body: "User-agent: *\nAllow: /\n", status: 200}
+	c := NewCache(site.fetch, ua, WithMaxHosts(3), WithClock(func() time.Time { return now }))
+	ctx := context.Background()
+	for i := range 5 {
+		now = now.Add(time.Minute)
+		_, err := c.Allowed(ctx, "https://h"+string(rune('a'+i))+".example.org/")
+		require.NoError(t, err)
+	}
+	c.mu.Lock()
+	n := len(c.hosts)
+	_, newest := c.hosts["https://he.example.org"]
+	_, oldest := c.hosts["https://ha.example.org"]
+	c.mu.Unlock()
+	assert.LessOrEqual(t, n, 3)
+	assert.True(t, newest)
+	assert.False(t, oldest)
 }

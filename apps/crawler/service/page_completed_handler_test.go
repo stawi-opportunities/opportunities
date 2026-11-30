@@ -18,6 +18,10 @@ type fakeSourceHealthRepo struct {
 	tuning   map[string]bool
 	nextSeen map[string]time.Time
 	statuses map[string]domain.SourceStatus
+	// lastSeen records UpdateNextCrawl (which moves last_seen_at);
+	// ScheduleNextCrawl only sets nextSeen.
+	lastSeen map[string]time.Time
+	waiting  map[string]*time.Time
 
 	// src, when set, is returned by GetByID (with the requested ID
 	// stamped) so tests can shape status / failure counters.
@@ -29,6 +33,8 @@ func newFakeHealthRepo() *fakeSourceHealthRepo {
 		tuning:   map[string]bool{},
 		nextSeen: map[string]time.Time{},
 		statuses: map[string]domain.SourceStatus{},
+		lastSeen: map[string]time.Time{},
+		waiting:  map[string]*time.Time{},
 	}
 }
 
@@ -71,8 +77,17 @@ func (r *fakeSourceHealthRepo) FlagNeedsTuning(_ context.Context, id string, fla
 	r.tuning[id] = flag
 	return nil
 }
-func (r *fakeSourceHealthRepo) UpdateNextCrawl(_ context.Context, id string, next, _ time.Time, _ float64) error {
+func (r *fakeSourceHealthRepo) UpdateNextCrawl(_ context.Context, id string, next, seen time.Time, _ float64) error {
 	r.nextSeen[id] = next
+	r.lastSeen[id] = seen
+	return nil
+}
+func (r *fakeSourceHealthRepo) ScheduleNextCrawl(_ context.Context, id string, next time.Time, _ float64) error {
+	r.nextSeen[id] = next
+	return nil
+}
+func (r *fakeSourceHealthRepo) SetWaitingSince(_ context.Context, id string, at *time.Time) error {
+	r.waiting[id] = at
 	return nil
 }
 

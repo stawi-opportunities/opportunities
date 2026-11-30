@@ -63,6 +63,8 @@ type fakeWorkday struct {
 	broken string // detail path answered 500
 	// hideTotal reports total 0 on every page.
 	hideTotal bool
+	// ignoreOffset answers every list request with the first page.
+	ignoreOffset bool
 }
 
 func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
@@ -77,6 +79,9 @@ func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
 		f.posts = append(f.posts, string(b))
 		var q struct{ Limit, Offset int }
 		require.NoError(f.t, json.Unmarshal(b, &q))
+		if f.ignoreOffset {
+			q.Offset = 0
+		}
 		var page listResponse
 		// Like Workday, only the first page carries the total.
 		if q.Offset == 0 && !f.hideTotal {
@@ -232,4 +237,31 @@ func TestCrawlRejectsANonWorkdayBaseURL(t *testing.T) {
 	it := c.Crawl(context.Background(), domain.Source{BaseURL: "https://example.com/careers"})
 	assert.False(t, it.Next(context.Background()))
 	require.Error(t, it.Err())
+}
+
+// A site that ignores the offset (the same page again) ends the crawl
+// instead of being re-read up to the offset cap.
+func TestCrawlStopsOnARepeatedPage(t *testing.T) {
+	f := newFake(t, 100)
+	f.hideTotal = true
+	f.ignoreOffset = true
+	c := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0"))
+	got := drain(context.Background(), c.Crawl(context.Background(), absa), 50)
+	assert.Len(t, got, pageSize)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.Len(t, f.posts, 2, "the repeat is detected on the second page")
+}
+
+// Paging stops at the offset cap whatever the reported total.
+func TestCrawlStopsAtTheOffsetCap(t *testing.T) {
+	f := newFake(t, 1)
+	c := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0"))
+	cur, _ := json.Marshal(cursor{Offset: maxOffset, Total: maxOffset * 2})
+	it := c.CrawlResume(context.Background(), absa, &connectors.CheckpointState{Cursor: cur})
+	assert.False(t, it.Next(context.Background()))
+	assert.True(t, connectors.Exhausted(it))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.Empty(t, f.posts)
 }

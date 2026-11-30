@@ -43,7 +43,7 @@ func TestSourceVerifyClient_RefusesNonPublicTargets(t *testing.T) {
 	}
 
 	// The robots probe the verifier runs goes through the same client.
-	robots := sourceverify.NewRobotsHTTPChecker(client, 0)
+	robots := sourceverify.NewRobotsHTTPChecker(client)
 	_, _ = robots.Allowed(context.Background(), internal.URL+"/jobs", "test-agent")
 	if hits != 0 {
 		t.Fatalf("the internal server was reached %d times", hits)

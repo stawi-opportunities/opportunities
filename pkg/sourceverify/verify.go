@@ -187,10 +187,11 @@ func (v *Verifier) checkRobots(ctx context.Context, rawURL string, rep *domain.V
 	}
 	allowed, err := v.robots.Allowed(ctx, rawURL, v.userAgent)
 	if err != nil {
+		// An unreadable robots.txt is not a permission: the crawler would
+		// refuse the host too (pkg/robots), so the source is not approved
+		// until robots.txt can be read. Re-run verification later.
 		rep.Errors = append(rep.Errors, fmt.Sprintf("robots check: %v", err))
-		// On error, default to allow — robots.txt unavailability should
-		// not block onboarding. The operator sees the error in the report.
-		rep.RobotsAllowed = true
+		rep.RobotsAllowed = false
 		return
 	}
 	rep.RobotsAllowed = allowed

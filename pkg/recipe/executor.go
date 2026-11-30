@@ -466,24 +466,39 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 		e.sitemapURLs = urls
 		e.sitemapLoaded = true
 	}
+	// The position is the absolute index into the URL list (page*batch +
+	// detail). A later slice re-reads the sitemap, which may have gained
+	// URLs at the top (newest first), so it resumes after the last URL it
+	// finished (st.url) when that URL is still listed, and falls back to
+	// the index otherwise.
 	start := st.page*sitemapBatch + st.detail
+	if st.url != "" {
+		if idx := indexOf(e.sitemapURLs, st.url); idx >= 0 {
+			start = idx + 1
+		}
+	}
+	at := func(pos int) PageState {
+		ps := PageState{page: pos / sitemapBatch, detail: pos % sitemapBatch}
+		if pos > 0 && pos <= len(e.sitemapURLs) {
+			ps.url = e.sitemapURLs[pos-1]
+		}
+		return ps
+	}
 	if start >= len(e.sitemapURLs) {
 		return nil, nil, 200, PageState{}, true, nil
 	}
-	end := min(st.page*sitemapBatch+sitemapBatch, len(e.sitemapURLs))
+	end := min(start+sitemapBatch, len(e.sitemapURLs))
 
 	var items []domain.ExternalOpportunity
 	for k, u := range e.sitemapURLs[start:end] {
 		if k > 0 && e.pastDeadline() {
 			// The slice is over: deliver what we have; the next slice
-			// resumes at the first URL of the batch not yet fetched.
-			cut := st
-			cut.detail = st.detail + k
-			return items, nil, 200, cut, false, nil
+			// resumes after the last URL fetched.
+			return items, nil, 200, at(start + k), false, nil
 		}
 		body, status, ferr := e.fetch(ctx, u)
 		if isRateLimited(status) {
-			return items, nil, status, st, false, fmt.Errorf("%w: %s", ErrRateLimited, u)
+			return items, nil, status, at(start + k), false, fmt.Errorf("%w: %s", ErrRateLimited, u)
 		}
 		if ferr != nil || status < 200 || status >= 300 {
 			e.markTruncated(TruncatedDetailFetch)
@@ -497,20 +512,29 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 			items = append(items, opp)
 		}
 	}
-	nextPage := st.page + 1
 	maxPages := e.recipe.List.Pagination.MaxPages
 	if maxPages <= 0 {
 		maxPages = MaxPagesCeiling
 	}
 	maxPages = min(maxPages, MaxPagesCeiling)
+	next := at(end)
 	if end >= len(e.sitemapURLs) {
-		return items, nil, 200, PageState{page: nextPage}, true, nil
+		return items, nil, 200, next, true, nil
 	}
-	if nextPage >= maxPages {
+	if end >= maxPages*sitemapBatch {
 		e.markTruncated(TruncatedMaxPages)
-		return items, nil, 200, PageState{page: nextPage}, true, nil
+		return items, nil, 200, next, true, nil
 	}
-	return items, nil, 200, PageState{page: nextPage}, false, nil
+	return items, nil, 200, next, false, nil
+}
+
+func indexOf(xs []string, s string) int {
+	for i, x := range xs {
+		if x == s {
+			return i
+		}
+	}
+	return -1
 }
 
 // loadSitemapURLs fetches the sitemap (or sitemap index, recursing one

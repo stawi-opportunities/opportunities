@@ -22,6 +22,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/spec/schemaorgjsonld"
 	"github.com/stawi-opportunities/opportunities/pkg/content"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
@@ -153,21 +154,29 @@ func (c *Connector) CrawlResume(ctx context.Context, source domain.Source, cp *c
 // --------------------------------------------------------------------------
 
 type iterator struct {
-	client     *httpx.Client
-	limiter    *httpx.HostLimiter
-	resume     *cursor // set by CrawlResume
-	lastDone   string  // last URL of the most recent batch
-	sourceType domain.SourceType
-	baseURL    string
-	lastSeenAt *time.Time // skip sitemap entries older than this
-	jobURLs    []string   // all discovered job URLs
-	pos        int        // current position in jobURLs
-	batchSize  int
-	raw        []byte
-	status     int
-	err        error
-	done       bool
-	jobs       []domain.ExternalOpportunity
+	client   *httpx.Client
+	limiter  *httpx.HostLimiter
+	resume   *cursor // set by CrawlResume
+	lastDone string  // last URL of the most recent batch
+	// deadline is the slice deadline (SetDeadline); discovery stops there.
+	deadline        time.Time
+	fetchedSitemaps int
+	// truncated: discovery stopped at a cap or the deadline.
+	truncated bool
+	// detailFetches / detailDisallowed count this slice's job-page fetches
+	// and how many robots.txt refused.
+	detailFetches, detailDisallowed int
+	sourceType                      domain.SourceType
+	baseURL                         string
+	lastSeenAt                      *time.Time // skip sitemap entries older than this
+	jobURLs                         []string   // all discovered job URLs
+	pos                             int        // current position in jobURLs
+	batchSize                       int
+	raw                             []byte
+	status                          int
+	err                             error
+	done                            bool
+	jobs                            []domain.ExternalOpportunity
 }
 
 func (it *iterator) Next(ctx context.Context) bool {
@@ -214,8 +223,10 @@ func (it *iterator) Next(ctx context.Context) bool {
 			}
 			opp, body, status, ok, ferr := fetchStructuredJob(httpx.WithHostLimit(ctx, it.limiter, 0), it.client, u, it.sourceType)
 			lastStatus, lastBody = status, body
+			it.detailFetches++
 			if errors.Is(ferr, robots.ErrDisallowed) {
 				disallowed++
+				it.detailDisallowed++
 			}
 			if !ok || opp == nil {
 				skipped++
@@ -244,6 +255,11 @@ func (it *iterator) Next(ctx context.Context) bool {
 	}
 
 	it.done = true
+	// Every job page the run tried was closed by robots.txt: report it as
+	// such (a waiting source), not as an empty but complete pass.
+	if it.detailFetches > 0 && it.detailDisallowed == it.detailFetches {
+		it.err = fmt.Errorf("sitemapcrawler: %s: every job page: %w", it.baseURL, robots.ErrDisallowed)
+	}
 	return false
 }
 
@@ -357,15 +373,29 @@ func (it *iterator) Content() *content.Extracted { return nil }
 // discover fetches robots.txt, extracts sitemap URLs, parses all sitemaps
 // (including sitemap indexes), and collects job URLs.
 func (it *iterator) discover(ctx context.Context) error {
-	sitemapURLs := it.findSitemapURLs(ctx)
+	sitemapURLs, err := it.findSitemapURLs(ctx)
+	if err != nil {
+		return err
+	}
 	if len(sitemapURLs) == 0 {
 		return nil
 	}
 
 	seen := make(map[string]struct{})
+	var firstErr error
+	it.fetchedSitemaps = 0
 	for _, sURL := range sitemapURLs {
+		if it.discoveryCut() {
+			break
+		}
 		urls, err := it.parseSitemap(ctx, sURL, 0)
 		if err != nil {
+			if blocking(err) {
+				return fmt.Errorf("sitemapcrawler: %s: %w", sURL, err)
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
 			util.Log(ctx).WithError(err).WithField("url", sURL).Warn("sitemapcrawler: parse sitemap failed")
 			continue
 		}
@@ -376,30 +406,80 @@ func (it *iterator) discover(ctx context.Context) error {
 			if isJobURL(u) {
 				seen[u] = struct{}{}
 				it.jobURLs = append(it.jobURLs, u)
+				if len(it.jobURLs) >= maxJobURLs {
+					it.truncated = true
+					return nil
+				}
 			}
 		}
 	}
-
+	// No URL at all and a sitemap failed: the board was not read, which
+	// is an error (a silent empty pass would look like a complete crawl
+	// and move the source's last_seen_at).
+	if len(it.jobURLs) == 0 && firstErr != nil {
+		return fmt.Errorf("sitemapcrawler: no job URLs read: %w", firstErr)
+	}
 	return nil
 }
 
+// blocking reports whether err closes the whole host (robots.txt, terms):
+// discovery stops and the crawl reports it instead of an empty pass.
+func blocking(err error) bool {
+	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, robots.ErrUnreachable) ||
+		errors.Is(err, crawlpolicy.ErrTermsForbidden)
+}
+
+const (
+	// maxJobURLs caps one pass's URL list; a pass is resumed by the cursor
+	// across slices, and the rest is read on the next pass.
+	maxJobURLs = 50000
+	// maxSitemapFetches caps the sitemap files one discovery reads.
+	maxSitemapFetches = 500
+)
+
+// discoveryCut reports whether discovery must stop: the slice deadline
+// passed (with some URLs already found, so the slice still makes
+// progress) or the sitemap-file cap was reached.
+func (it *iterator) discoveryCut() bool {
+	if it.fetchedSitemaps >= maxSitemapFetches {
+		it.truncated = true
+		return true
+	}
+	if it.pastDeadline() && len(it.jobURLs) > 0 {
+		it.truncated = true
+		return true
+	}
+	return false
+}
+
+func (it *iterator) pastDeadline() bool {
+	return !it.deadline.IsZero() && time.Now().After(it.deadline)
+}
+
+// SetDeadline is the crawl slice's deadline (connectors.DeadlineAware):
+// discovery of a huge sitemap index stops there with what it found.
+func (it *iterator) SetDeadline(t time.Time) { it.deadline = t }
+
 // findSitemapURLs returns sitemap URLs from robots.txt, falling back to
 // the conventional /sitemap.xml location.
-func (it *iterator) findSitemapURLs(ctx context.Context) []string {
+func (it *iterator) findSitemapURLs(ctx context.Context) ([]string, error) {
 	robotsURL := it.baseURL + "/robots.txt"
 	if err := it.limiter.Wait(ctx, robotsURL, 0); err != nil {
-		return nil
+		return nil, fmt.Errorf("wait for %s: %w", robotsURL, err)
 	}
-	raw, status, err := it.client.Get(ctx, robotsURL, nil)
+	raw, status, err := it.client.Get(httpx.WithHostLimit(ctx, it.limiter, 0), robotsURL, nil)
+	if err != nil && blocking(err) {
+		return nil, fmt.Errorf("sitemapcrawler: %w", err)
+	}
 	if err == nil && status == 200 {
 		urls := parseSitemapDirectives(string(raw))
 		if len(urls) > 0 {
-			return urls
+			return urls, nil
 		}
 	}
 
 	// Fallback: try the conventional sitemap location.
-	return []string{it.baseURL + "/sitemap.xml"}
+	return []string{it.baseURL + "/sitemap.xml"}, nil
 }
 
 // parseSitemapDirectives extracts Sitemap: URLs from a robots.txt body.
@@ -422,9 +502,10 @@ func parseSitemapDirectives(body string) []string {
 // parseSitemap fetches a sitemap URL and returns all <loc> entries.
 // If the response is a sitemapindex, it recursively fetches each sub-sitemap.
 func (it *iterator) parseSitemap(ctx context.Context, sitemapURL string, depth int) ([]string, error) {
-	if depth > 3 {
+	if depth > 3 || it.discoveryCut() {
 		return nil, nil
 	}
+	it.fetchedSitemaps++
 	if err := it.limiter.Wait(ctx, sitemapURL, 0); err != nil {
 		return nil, fmt.Errorf("wait for %s: %w", sitemapURL, err)
 	}
@@ -446,8 +527,15 @@ func (it *iterator) parseSitemap(ctx context.Context, sitemapURL string, depth i
 	if err := xml.Unmarshal(raw, &idx); err == nil && len(idx.Sitemaps) > 0 {
 		var allURLs []string
 		for _, sm := range idx.Sitemaps {
+			if len(allURLs) > 0 && it.pastDeadline() {
+				it.truncated = true
+				break
+			}
 			sub, err := it.parseSitemap(ctx, sm.Loc, depth+1)
 			if err != nil {
+				if blocking(err) {
+					return allURLs, err
+				}
 				util.Log(ctx).WithError(err).WithField("url", sm.Loc).Warn("sitemapcrawler: sub-sitemap failed")
 				continue
 			}
@@ -474,9 +562,11 @@ func (it *iterator) parseSitemap(ctx context.Context, sitemapURL string, depth i
 					continue // unchanged since last crawl
 				}
 			}
-			// Also try date-only format (2026-04-16)
+			// A date-only lastmod (2026-04-16) means "some time that day":
+			// compare it with the start of the last crawl's day, or an entry
+			// changed later the same day would be skipped as unchanged.
 			if lastMod, err := time.Parse("2006-01-02", u.LastMod); err == nil {
-				if lastMod.Before(*it.lastSeenAt) {
+				if lastMod.Before(startOfDay(*it.lastSeenAt)) {
 					continue
 				}
 			}
@@ -495,6 +585,12 @@ func isJobURL(u string) bool {
 		}
 	}
 	return false
+}
+
+// startOfDay is midnight UTC of t's day.
+func startOfDay(t time.Time) time.Time {
+	u := t.UTC()
+	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 // maxSitemapBytes bounds a decompressed sitemap (the protocol caps one

@@ -14,6 +14,14 @@ import (
 // ErrDisallowed is returned for a URL the site's robots.txt forbids.
 var ErrDisallowed = errors.New("robots.txt disallows this URL")
 
+// ErrUnreachable is returned while a host's robots.txt cannot be read
+// (5xx, 429, network error): nothing is fetched from the host, and unlike
+// ErrDisallowed it is a failure to retry, not the site's decision.
+var ErrUnreachable = errors.New("robots.txt unreachable")
+
+// DefaultMaxHosts bounds how many hosts' rules are cached.
+const DefaultMaxHosts = 10000
+
 // Fetcher GETs a robots.txt URL. It must not itself consult the cache.
 type Fetcher func(ctx context.Context, robotsURL string) (body []byte, status int, err error)
 
@@ -34,6 +42,7 @@ type Cache struct {
 	userAgent      string
 	ttl            time.Duration
 	unreachableTTL time.Duration
+	maxHosts       int
 	now            func() time.Time
 
 	mu    sync.Mutex
@@ -55,6 +64,10 @@ func WithTTL(d time.Duration) Option { return func(c *Cache) { c.ttl = d } }
 // WithUnreachableTTL sets how long an unreachable robots.txt blocks a host.
 func WithUnreachableTTL(d time.Duration) Option { return func(c *Cache) { c.unreachableTTL = d } }
 
+// WithMaxHosts bounds the number of cached hosts (expired entries are
+// evicted first, then the ones expiring soonest).
+func WithMaxHosts(n int) Option { return func(c *Cache) { c.maxHosts = n } }
+
 // WithClock overrides the clock (tests).
 func WithClock(now func() time.Time) Option { return func(c *Cache) { c.now = now } }
 
@@ -63,7 +76,7 @@ func WithClock(now func() time.Time) Option { return func(c *Cache) { c.now = no
 func NewCache(fetch Fetcher, userAgent string, opts ...Option) *Cache {
 	c := &Cache{
 		fetch: fetch, userAgent: userAgent,
-		ttl: DefaultTTL, unreachableTTL: DefaultUnreachableTTL,
+		ttl: DefaultTTL, unreachableTTL: DefaultUnreachableTTL, maxHosts: DefaultMaxHosts,
 		now: time.Now, hosts: map[string]*entry{},
 	}
 	for _, o := range opts {
@@ -76,8 +89,9 @@ func NewCache(fetch Fetcher, userAgent string, opts ...Option) *Cache {
 func IsRobotsURL(u *url.URL) bool { return u.Path == "/robots.txt" }
 
 // Allowed reports whether the crawler may fetch rawURL. It returns an
-// error only when the URL cannot be parsed or ctx ends while the host's
-// robots.txt is being read; robots.txt itself is always allowed.
+// error when the URL cannot be parsed, when ctx ends while the host's
+// robots.txt is being read, and (ErrUnreachable) while the host's
+// robots.txt cannot be read; robots.txt itself is always allowed.
 func (c *Cache) Allowed(ctx context.Context, rawURL string) (bool, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
@@ -89,6 +103,9 @@ func (c *Cache) Allowed(ctx context.Context, rawURL string) (bool, error) {
 	rules, err := c.rulesFor(ctx, strings.ToLower(u.Scheme), strings.ToLower(u.Host))
 	if err != nil {
 		return false, err
+	}
+	if rules.Unreachable() {
+		return false, fmt.Errorf("%s: %w", u.Host, ErrUnreachable)
 	}
 	return rules.Allowed(PathOf(u)), nil
 }
@@ -117,6 +134,7 @@ func (c *Cache) rulesFor(ctx context.Context, scheme, host string) (Rules, error
 			}
 		}
 		e = &entry{ready: make(chan struct{})}
+		c.evictLocked()
 		c.hosts[key] = e
 		c.mu.Unlock()
 
@@ -137,6 +155,43 @@ func (c *Cache) rulesFor(ctx context.Context, scheme, host string) (Rules, error
 	}
 }
 
+// evictLocked keeps the cache under maxHosts before an insert: expired
+// entries go first, then the ones expiring soonest. Entries still being
+// fetched are kept. Caller holds c.mu.
+func (c *Cache) evictLocked() {
+	if c.maxHosts <= 0 || len(c.hosts) < c.maxHosts {
+		return
+	}
+	now := c.now()
+	for k, e := range c.hosts {
+		if isReady(e) && !now.Before(e.expires) {
+			delete(c.hosts, k)
+		}
+	}
+	for len(c.hosts) >= c.maxHosts {
+		oldest, found := "", false
+		var at time.Time
+		for k, e := range c.hosts {
+			if isReady(e) && (!found || e.expires.Before(at)) {
+				oldest, at, found = k, e.expires, true
+			}
+		}
+		if !found {
+			return
+		}
+		delete(c.hosts, oldest)
+	}
+}
+
+func isReady(e *entry) bool {
+	select {
+	case <-e.ready:
+		return true
+	default:
+		return false
+	}
+}
+
 // load fetches and parses one robots.txt. 2xx is parsed; any other 4xx
 // means no restrictions (RFC 9309 section 2.3.1.3); 5xx, 429 and network
 // errors mean the site is unreachable and everything is disallowed for a
@@ -148,13 +203,13 @@ func (c *Cache) load(ctx context.Context, robotsURL string) (Rules, time.Duratio
 	}
 	switch {
 	case err != nil || status >= 500 || status == 0 || status == http.StatusTooManyRequests:
-		return DisallowAll(), c.unreachableTTL, nil
+		return unreachableRules(), c.unreachableTTL, nil
 	case status >= 200 && status < 300:
 		return Parse(string(body), c.userAgent), c.ttl, nil
 	case status >= 400:
 		return AllowAll(), c.ttl, nil
 	default:
 		// 1xx/3xx left unresolved by the client: treat as unreachable.
-		return DisallowAll(), c.unreachableTTL, nil
+		return unreachableRules(), c.unreachableTTL, nil
 	}
 }

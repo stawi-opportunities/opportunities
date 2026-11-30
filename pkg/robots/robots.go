@@ -2,6 +2,12 @@
 // a URL: User-agent groups, Allow and Disallow with Google's '*' and '$'
 // pattern syntax, matched against path plus query (RFC 9309). Cache keeps
 // the parsed rules per host so the crawler can check every fetch.
+//
+// The parser is written here rather than taken from a library: the module
+// had none, the grammar needed (groups, longest match, '*' and '$',
+// merged groups, a 500 KiB cap) is about a hundred lines, and the
+// behaviour the crawler relies on (unreachable means disallow, 4xx means
+// allow) is pinned by this package's tests instead of a dependency's.
 package robots
 
 import (
@@ -21,6 +27,10 @@ type Rules struct {
 	allow    []string
 	// denyAll marks rules synthesised for an unreachable robots.txt.
 	denyAll bool
+	// unreachable marks rules synthesised because robots.txt could not be
+	// read (5xx, 429, network): the host is closed, but as a failure, not
+	// as the site's choice.
+	unreachable bool
 }
 
 // AllowAll is the rule set for a site without robots.txt.
@@ -29,6 +39,12 @@ func AllowAll() Rules { return Rules{} }
 // DisallowAll is the rule set for a site whose robots.txt could not be
 // read (RFC 9309 section 2.3.1.4: assume complete disallow).
 func DisallowAll() Rules { return Rules{denyAll: true} }
+
+// unreachableRules closes a host whose robots.txt could not be read.
+func unreachableRules() Rules { return Rules{denyAll: true, unreachable: true} }
+
+// Unreachable reports whether the rules stand for an unreadable robots.txt.
+func (r Rules) Unreachable() bool { return r.unreachable }
 
 // Allowed reports whether path (path plus query, as from PathOf) may be
 // fetched. The longest matching pattern wins; Allow wins a tie.

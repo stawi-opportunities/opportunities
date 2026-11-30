@@ -29,6 +29,10 @@ import (
 // site's own page uses 20).
 const pageSize = 20
 
+// maxOffset caps how deep one pass pages (500 pages): a board that keeps
+// answering, or misreports its total, cannot hold a run forever.
+const maxOffset = 10000
+
 // Connector crawls Workday career sites.
 type Connector struct {
 	client  *httpx.Client
@@ -180,6 +184,7 @@ type iter struct {
 	offset int
 	total  int // -1 until the first page reports it
 	done   bool
+	lastFP string // externalPaths of the previous page
 
 	jobs       []domain.ExternalOpportunity
 	raw        []byte
@@ -205,7 +210,7 @@ func (it *iter) Next(ctx context.Context) bool {
 	if it.err != nil || it.done {
 		return false
 	}
-	if it.total >= 0 && it.offset >= it.total {
+	if (it.total >= 0 && it.offset >= it.total) || it.offset >= maxOffset {
 		it.done = true
 		return false
 	}
@@ -237,6 +242,14 @@ func (it *iter) Next(ctx context.Context) bool {
 		it.done = true
 		return false
 	}
+	// A page identical to the previous one means the site ignores the
+	// offset: stop instead of re-reading it to the cap.
+	fp := pageFingerprint(page)
+	if fp == it.lastFP {
+		it.done = true
+		return false
+	}
+	it.lastFP = fp
 
 	it.jobs = it.jobs[:0]
 	for _, p := range page.JobPostings {
@@ -315,6 +328,14 @@ func (it *iter) detail(ctx context.Context, path, listTitle, listLocation string
 	return opp, nil
 }
 
+func pageFingerprint(p listResponse) string {
+	paths := make([]string, len(p.JobPostings))
+	for i, j := range p.JobPostings {
+		paths[i] = j.ExternalPath
+	}
+	return strings.Join(paths, "\n")
+}
+
 func parseDay(s string) *time.Time {
 	t, err := time.Parse("2006-01-02", strings.TrimSpace(s))
 	if err != nil {
@@ -380,4 +401,6 @@ var (
 )
 
 // Exhausted reports that the page just returned was the last one.
-func (it *iter) Exhausted() bool { return it.total >= 0 && it.offset >= it.total }
+func (it *iter) Exhausted() bool {
+	return (it.total >= 0 && it.offset >= it.total) || it.offset >= maxOffset
+}

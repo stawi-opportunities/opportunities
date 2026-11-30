@@ -1,0 +1,29 @@
+package crawlpolicy
+
+import "testing"
+
+func TestTermsForbidden(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{"https://www.jobberman.com", true},
+		{"https://jobberman.com/jobs", true},
+		{"https://www.jobberman.com.gh/listings/x", true},
+		{"https://www.brightermonday.co.ke", true},
+		{"https://www.brightermonday.co.ug", true},
+		{"https://www.brightermonday.co.tz", true},
+		{"https://careers.brightermonday.co.ke.", true},
+		{"www.jobberman.com", true},
+		{"https://notjobberman.com", false},
+		{"https://jobberman.com.evil.test", false},
+		{"https://jobberman", false},
+		{"https://www.myjobmag.co.ke", false},
+		{"https://api.reliefweb.int", false},
+	}
+	for _, tc := range cases {
+		if got := TermsForbidden(tc.in); got != tc.want {
+			t.Errorf("TermsForbidden(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}

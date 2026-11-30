@@ -236,6 +236,13 @@ type Source struct {
 	// per-host politeness windows. Operator-toggled via PUT
 	// /admin/sources/{id}.
 	FrontierEnabled bool `gorm:"not null;default:false" json:"frontier_enabled"`
+
+	// WaitingSince is when the source entered a waiting state (API
+	// authorisation pending, robots.txt or terms closing it to the crawler)
+	// without a successful crawl since; nil when it is not waiting. A source
+	// waiting longer than a week is escalated to degraded so it shows in
+	// health reporting.
+	WaitingSince *time.Time `gorm:"column:waiting_since" json:"waiting_since,omitempty"`
 }
 
 func (Source) TableName() string { return "sources" }

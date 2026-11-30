@@ -23,6 +23,10 @@ type SourceHealthRepo interface {
 	RecordFailure(ctx context.Context, id string, newHealth float64, consecutive int) error
 	FlagNeedsTuning(ctx context.Context, id string, flag bool) error
 	UpdateNextCrawl(ctx context.Context, id string, next, verified time.Time, health float64) error
+	// ScheduleNextCrawl sets next_crawl_at without moving last_seen_at.
+	ScheduleNextCrawl(ctx context.Context, id string, next time.Time, health float64) error
+	// SetWaitingSince records (nil clears) when the source started waiting.
+	SetWaitingSince(ctx context.Context, id string, at *time.Time) error
 	// TransitionStatus is compare-and-set: it only moves a source whose
 	// current status is in from, so it never overwrites an operator stop.
 	TransitionStatus(ctx context.Context, id string, from []domain.SourceStatus, to domain.SourceStatus) (bool, error)
@@ -36,6 +40,12 @@ type SourceHealthRepo interface {
 // budget at health 0 forever. A later success at recovered health
 // promotes the source back to active.
 const DegradeAfterFailures = 5
+
+// WaitEscalateAfter is how long a source may wait (authorisation pending,
+// robots.txt or terms closing it) before it is demoted to degraded, so a
+// wait that is not resolving shows in health reporting (about 28 rechecks
+// at SourceWaitRecheck).
+const WaitEscalateAfter = 7 * 24 * time.Hour
 
 // PageCompletedHandler consumes crawl.page.completed.v1 and updates
 // the sources row's health_score / consecutive_failures / needs_tuning
@@ -128,17 +138,41 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 		return nil
 	}
 
-	switch {
-	case p.ErrorCode == CodeAuthorizationPending || p.ErrorCode == CodeRobotsDisallowed:
-		// Waiting on the provider or closed by robots.txt: not a fault of
-		// the source or its recipe. Health, failure count and needs_tuning
-		// stay as they are; the source is looked at again in
-		// SourceWaitRecheck rather than on its normal interval.
-		telemetry.RecordSourceHealthEvent(p.ErrorCode)
-		log.WithField("state", p.ErrorCode).Debug("page-completed: source waiting; recheck scheduled")
-		if err := h.repo.UpdateNextCrawl(ctx, src.ID, now.Add(SourceWaitRecheck), now, src.HealthScore); err != nil {
-			log.WithError(err).Warn("page-completed: UpdateNextCrawl failed (waiting source)")
+	if src.WaitingSince != nil && !isWaitingCode(p.ErrorCode) {
+		if err := h.repo.SetWaitingSince(ctx, src.ID, nil); err != nil {
+			log.WithError(err).Warn("page-completed: clear waiting_since failed")
 		}
+	}
+
+	switch {
+	case isWaitingCode(p.ErrorCode):
+		// Waiting on the provider or closed by robots.txt or terms: not a
+		// fault of the source or its recipe. Health, failure count and
+		// needs_tuning stay as they are, last_seen_at does not move (the
+		// run observed nothing), and the source is looked at again in
+		// SourceWaitRecheck. A wait longer than WaitEscalateAfter demotes
+		// the source to degraded so it shows in health reporting.
+		telemetry.RecordSourceHealthEvent(p.ErrorCode)
+		switch {
+		case src.WaitingSince == nil:
+			if err := h.repo.SetWaitingSince(ctx, src.ID, &now); err != nil {
+				log.WithError(err).Warn("page-completed: SetWaitingSince failed")
+			}
+		case now.Sub(*src.WaitingSince) >= WaitEscalateAfter && src.Status == domain.SourceActive:
+			moved, err := h.repo.TransitionStatus(ctx, src.ID,
+				[]domain.SourceStatus{domain.SourceActive}, domain.SourceDegraded)
+			if err != nil {
+				log.WithError(err).Warn("page-completed: degrade transition failed (waiting source)")
+			} else if moved {
+				telemetry.RecordSourceHealthEvent("waiting_escalated")
+				log.WithField("state", p.ErrorCode).WithField("waiting_since", src.WaitingSince.Format(time.RFC3339)).
+					Warn("page-completed: source waiting for over a week; demoted to degraded")
+			}
+		}
+		if err := h.repo.ScheduleNextCrawl(ctx, src.ID, now.Add(SourceWaitRecheck), src.HealthScore); err != nil {
+			log.WithError(err).Warn("page-completed: ScheduleNextCrawl failed (waiting source)")
+		}
+		return nil
 
 	case p.ErrorCode != "":
 		// Connection/iterator failure — circuit-breaker style decay.
@@ -167,8 +201,9 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 		// Phase 4 deliberately does not apply exponential backoff on
 		// failure. Health-score decay (−0.2 above) is the gating signal;
 		// the full per-topic drain-time policy lands in Phase 6 (design §8.3).
-		if err := h.repo.UpdateNextCrawl(ctx, src.ID, next, now, newHealth); err != nil {
-			log.WithError(err).Warn("page-completed: UpdateNextCrawl failed (err path)")
+		// A failed run observed nothing reliable: last_seen_at stays.
+		if err := h.repo.ScheduleNextCrawl(ctx, src.ID, next, newHealth); err != nil {
+			log.WithError(err).Warn("page-completed: ScheduleNextCrawl failed (err path)")
 		}
 
 	case rejectRate > 0.8 && p.JobsFound > 0:
@@ -203,8 +238,15 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 				log.WithError(err).Warn("page-completed: recover transition failed")
 			}
 		}
-		if err := h.repo.UpdateNextCrawl(ctx, src.ID, next, now, newHealth); err != nil {
-			log.WithError(err).Warn("page-completed: UpdateNextCrawl failed (success path)")
+		// Only a run that saw listings moves last_seen_at: a pass with zero
+		// coverage (an empty or unreadable board) must not make the next
+		// incremental crawl skip what it never read.
+		if p.JobsFound > 0 {
+			if err := h.repo.UpdateNextCrawl(ctx, src.ID, next, now, newHealth); err != nil {
+				log.WithError(err).Warn("page-completed: UpdateNextCrawl failed (success path)")
+			}
+		} else if err := h.repo.ScheduleNextCrawl(ctx, src.ID, next, newHealth); err != nil {
+			log.WithError(err).Warn("page-completed: ScheduleNextCrawl failed (empty pass)")
 		}
 	}
 

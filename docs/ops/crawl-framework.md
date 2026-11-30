@@ -19,6 +19,43 @@ Contract for adding coverage:
 
 LLM is for **recipe generation** (optional ops path), not for live job inventing.
 
+## Politeness and honesty
+
+The crawler takes no shortcuts round a site's signals:
+
+- **Identity.** Every request sends only the crawler's own User-Agent
+  (`USER_AGENT`, `opportunities-bot/2.0 (+https://stawicv.com)`). There is
+  no browser emulation, no headless browser and no unblocker or proxy
+  fallback. A site that blocks the honest bot is not crawled.
+- **robots.txt.** Every crawler, frontier-worker and admin fetch checks the
+  host's robots.txt first (`pkg/robots`: RFC 9309 groups, `*` and `$`,
+  path plus query), cached per host for 24h (`CRAWL_RESPECT_ROBOTS`,
+  default on). robots.txt itself is fetched paced on the host limiter.
+- **Terms.** Boards whose terms forbid automated collection are refused at
+  the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman and
+  BrighterMonday, every domain), and their seeds insert paused.
+- **Pacing.** One request per host per `CRAWL_HOST_INTERVAL` (1s), raised
+  per recipe with `delay_ms` (ReliefWeb 2s).
+- **robots.txt exemptions.** None. A narrow exemption for ReliefWeb's API
+  (`api.reliefweb.int`, only with the approved `appname=stawicv`) was
+  approved by the owner on 2026-11-30 but is not implemented: the change
+  was refused by the coding agent's permission check and waits on an
+  explicit permission grant. Until then the ReliefWeb sources wait as
+  `robots_disallowed`.
+
+### Waiting and failing sources
+
+| State (error code) | Cause | Effect |
+|---|---|---|
+| `authorization_pending` | API answers 401/403 (key or appname not approved) | no health decay or needs_tuning; rechecked every 6h |
+| `robots_disallowed` | robots.txt closes the URLs | same as above |
+| `terms_forbidden` | the board's terms forbid crawling | same as above |
+| `robots_unreachable` | robots.txt answers 5xx/429 or does not answer | a failure: health decays, degrade after 5 |
+
+A source waiting for more than 7 days is demoted to `degraded` so it shows
+in health reporting (`waiting_since` on the source). `last_seen_at` (the
+sitemap lastmod cutoff) only moves after a run that saw listings.
+
 ## Engines only (code)
 
 | Engine type | Go role |

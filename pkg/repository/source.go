@@ -259,6 +259,22 @@ func (r *SourceRepository) UpdateNextCrawl(ctx context.Context, id string, nextC
 		}).Error
 }
 
+// ScheduleNextCrawl sets next_crawl_at and health_score without touching
+// last_seen_at, which feeds incremental crawls (sitemap lastmod cutoffs):
+// a run that observed nothing (waiting, failed, zero coverage) must not
+// move it.
+func (r *SourceRepository) ScheduleNextCrawl(ctx context.Context, id string, nextCrawlAt time.Time, healthScore float64) error {
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		Updates(map[string]any{"next_crawl_at": nextCrawlAt, "health_score": healthScore}).Error
+}
+
+// SetWaitingSince records (or, with nil, clears) when the source started
+// waiting.
+func (r *SourceRepository) SetWaitingSince(ctx context.Context, id string, at *time.Time) error {
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		Update("waiting_since", at).Error
+}
+
 // UpdateCrawlCursor stores an opaque cursor string used by paginated crawlers.
 func (r *SourceRepository) UpdateCrawlCursor(ctx context.Context, id string, cursor string) error {
 	return r.db(ctx, false).

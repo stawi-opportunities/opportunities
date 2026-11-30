@@ -91,6 +91,36 @@ func (a *recipesAdmin) loadSource(w http.ResponseWriter, r *http.Request) *domai
 	return src
 }
 
+// loadFetchableSource is loadSource for handlers that fetch the live site
+// (recipe test, source test, recipe generation): a paused, disabled or
+// rejected source is refused with 409 unless the request says ?force=true,
+// so an operator's pause (or a board paused because its terms forbid
+// crawling) is not undone by a test. Terms-forbidden boards are refused by
+// the HTTP client whatever force says.
+func (a *recipesAdmin) loadFetchableSource(w http.ResponseWriter, r *http.Request) *domain.Source {
+	src := a.loadSource(w, r)
+	if src == nil {
+		return nil
+	}
+	if !fetchableStatus(src.Status) && r.URL.Query().Get("force") != "true" {
+		writeError(w, http.StatusConflict, "source_not_crawlable",
+			fmt.Sprintf("source is %s; pass ?force=true to fetch it anyway", src.Status))
+		return nil
+	}
+	return src
+}
+
+// fetchableStatus reports whether a source in status st may be fetched by
+// admin tests without force: crawling (active, degraded) or awaiting
+// approval (pending).
+func fetchableStatus(st domain.SourceStatus) bool {
+	switch st {
+	case domain.SourceActive, domain.SourceDegraded, domain.SourcePending:
+		return true
+	}
+	return false
+}
+
 func (a *recipesAdmin) handleGetActive(w http.ResponseWriter, r *http.Request) {
 	src := a.loadSource(w, r)
 	if src == nil {
@@ -215,7 +245,7 @@ type testRecipeRequest struct {
 }
 
 func (a *recipesAdmin) handleTestRecipe(w http.ResponseWriter, r *http.Request) {
-	src := a.loadSource(w, r)
+	src := a.loadFetchableSource(w, r)
 	if src == nil {
 		return
 	}
@@ -360,7 +390,7 @@ type generateRecipeRequest struct {
 }
 
 func (a *recipesAdmin) handleGenerate(w http.ResponseWriter, r *http.Request) {
-	src := a.loadSource(w, r)
+	src := a.loadFetchableSource(w, r)
 	if src == nil {
 		return
 	}
@@ -424,7 +454,7 @@ func (a *recipesAdmin) handleRollback(w http.ResponseWriter, r *http.Request) {
 // handleTestSource dry-runs one page of extraction for the source without
 // enqueueing. Prefers the active recipe; falls back to the connector registry.
 func (a *recipesAdmin) handleTestSource(w http.ResponseWriter, r *http.Request) {
-	src := a.loadSource(w, r)
+	src := a.loadFetchableSource(w, r)
 	if src == nil {
 		return
 	}

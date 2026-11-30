@@ -167,7 +167,7 @@ func registerSourcesAdmin(ctx context.Context, mux *http.ServeMux, cfg *apiConfi
 		HTTP:       verifyClient,
 		Connectors: connReg,
 		Registry:   reg,
-		Robots:     sourceverify.NewRobotsHTTPChecker(verifyClient, 5*time.Second),
+		Robots:     sourceverify.NewRobotsHTTPChecker(verifyClient),
 		UserAgent:  cfg.UserAgent,
 	})
 	// Wire the dispatcher onto Frame's workerpool. svc.WorkManager() is

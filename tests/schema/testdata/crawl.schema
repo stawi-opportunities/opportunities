@@ -155,6 +155,7 @@ col sources.status character varying(20) not null default 'pending'::character v
 col sources.type character varying(50) not null
 col sources.updated_at timestamp with time zone not null default now()
 col sources.verification_report jsonb
+col sources.waiting_since timestamp with time zone
 col url_frontier.attempts bigint not null default 0
 col url_frontier.canonical_url text not null
 col url_frontier.canonical_url_hash character(64) not null

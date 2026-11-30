@@ -5,6 +5,7 @@ package httpx
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
@@ -49,32 +51,9 @@ type HTTPDoer interface {
 type Client struct {
 	http      HTTPDoer
 	userAgent string
-	// browser emulates a real Chrome client (coherent header bundle +
-	// content-encoding negotiation). On by default — most public job
-	// boards 403 the default Go signature but serve a browser-shaped
-	// request fine. Disable with PlainMode for endpoints that want us to
-	// identify honestly (e.g. our own internal services). WithPlain on a
-	// request context turns it off for that request.
-	browser bool
 	// robots, when set, refuses URLs the host's robots.txt disallows for
 	// userAgent (RespectRobots).
 	robots *robots.Cache
-}
-
-type plainKey struct{}
-
-// WithPlain marks ctx so requests made with it identify honestly: only the
-// crawler's User-Agent, no browser header bundle. The crawler uses it for
-// API, sitemap and ATS sources, which serve machine clients and have no
-// reason to see a browser.
-func WithPlain(ctx context.Context) context.Context {
-	return context.WithValue(ctx, plainKey{}, true)
-}
-
-// IsPlain reports whether ctx was marked with WithPlain.
-func IsPlain(ctx context.Context) bool {
-	v, _ := ctx.Value(plainKey{}).(bool)
-	return v
 }
 
 // RespectRobots makes every request check the host's robots.txt for the
@@ -90,7 +69,12 @@ func (c *Client) RespectRobots(opts ...robots.Option) *Client {
 // fetchRobots reads a robots.txt once, identifying honestly, without the
 // robots gate or retries (the cache decides what a failure means).
 func (c *Client) fetchRobots(ctx context.Context, robotsURL string) ([]byte, int, error) {
-	body, status, _, err := c.doRequest(WithPlain(ctx), http.MethodGet, robotsURL, nil, nil)
+	// Paced like any other request to the host when the caller supplied a
+	// limiter (WithHostLimit).
+	if err := waitRetryLimit(ctx, robotsURL); err != nil {
+		return nil, 0, err
+	}
+	body, status, _, err := c.doRequest(ctx, http.MethodGet, robotsURL, nil, nil)
 	return body, status, err
 }
 
@@ -110,15 +94,21 @@ func (c *Client) checkRobots(ctx context.Context, url string) error {
 	return nil
 }
 
+// checkTerms refuses, for every client and every caller (crawler, frontier,
+// admin tests, dry runs), a URL on a board whose terms forbid automated
+// collection.
+func checkTerms(url string) error {
+	if crawlpolicy.TermsForbidden(url) {
+		return fmt.Errorf("%s: %w", url, crawlpolicy.ErrTermsForbidden)
+	}
+	return nil
+}
+
 // NewClient creates a Client with the given request timeout and User-Agent
 // over a Frame client with no address guard — for CLIs and tests that do not
 // fetch untrusted URLs. Crawl paths use NewClientFromDoer(NewPublicClient(…)).
 func NewClient(timeout time.Duration, userAgent string) *Client {
-	return &Client{
-		http:      thirdPartyClient(timeout, nil),
-		userAgent: userAgent,
-		browser:   true,
-	}
+	return &Client{http: thirdPartyClient(timeout, nil), userAgent: userAgent}
 }
 
 // NewClientFromDoer wraps an HTTP doer (typically NewPublicClient) with the
@@ -128,29 +118,14 @@ func NewClientFromDoer(doer HTTPDoer, userAgent string) *Client {
 	if doer == nil {
 		doer = thirdPartyClient(defaultTimeout, nil)
 	}
-	return &Client{http: doer, userAgent: userAgent, browser: true}
+	return &Client{http: doer, userAgent: userAgent}
 }
 
-// PlainMode turns off browser emulation, sending only the User-Agent.
-// Returns the receiver for chaining. Use for hosts that should see an
-// honest bot identity (internal APIs, robots-respecting fetches).
-func (c *Client) PlainMode() *Client {
-	c.browser = false
-	return c
-}
-
-// applyHeaders sets the outgoing request headers: the full browser
-// bundle when emulation is on (else just the User-Agent), then the
-// caller's per-request headers, which always win — so a connector
-// asking for Accept: application/json still gets it.
+// applyHeaders sets the outgoing request headers: the crawler's own
+// User-Agent (it always identifies as the bot it is; there is no browser
+// emulation), then the caller's per-request headers.
 func (c *Client) applyHeaders(req *http.Request, headers map[string]string) {
-	if c.browser && !IsPlain(req.Context()) {
-		for k, v := range browserHeaders(c.userAgent) {
-			req.Header.Set(k, v)
-		}
-	} else {
-		req.Header.Set("User-Agent", c.userAgent)
-	}
+	req.Header.Set("User-Agent", c.userAgent)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -172,6 +147,9 @@ func (c *Client) Post(ctx context.Context, url string, body []byte, headers map[
 }
 
 func (c *Client) send(ctx context.Context, method, url string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+	if err := checkTerms(url); err != nil {
+		return nil, 0, err
+	}
 	if err := c.checkRobots(ctx, url); err != nil {
 		return nil, 0, err
 	}
@@ -284,28 +262,27 @@ func (c *Client) doRequest(ctx context.Context, method, url string, reqBody []by
 
 	// 32MB cap. Single-page ATS APIs return the whole board in one JSON
 	// response — boards.greenhouse.io/coupang measures 14.5MB with
-	// content=true — and a cap below the payload size silently truncates
-	// the body, surfacing as "unexpected end of JSON input" decode
-	// failures that look like a connector bug instead of a size limit.
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	// content=true. A body over the cap is an error (ErrBodyTooLarge), never
+	// silently cut: a truncated body would surface as a confusing decode
+	// failure or a partial page. Go's transport negotiates and undoes gzip
+	// itself, so the cap applies to the decoded body.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {
 		return nil, resp.StatusCode, resp.Header, fmt.Errorf("read body: %w", err)
 	}
-
-	// Browser emulation advertises gzip/deflate/br, which stops Go's
-	// transport from auto-decompressing — undo it ourselves. A no-op for
-	// identity responses and for transport-gunzipped bodies (their
-	// Content-Encoding header is already stripped).
-	body, derr := decodeBody(resp.Header.Get("Content-Encoding"), raw)
-	if derr != nil {
-		return nil, resp.StatusCode, resp.Header, fmt.Errorf("decode %s body: %w", resp.Header.Get("Content-Encoding"), derr)
+	if len(raw) > maxBodyBytes {
+		return nil, resp.StatusCode, resp.Header, fmt.Errorf("%s: %w (over %d bytes)", url, ErrBodyTooLarge, maxBodyBytes)
 	}
+	body := raw
 
 	return body, resp.StatusCode, resp.Header, nil
 }
 
 // maxBodyBytes bounds a single response body read.
 const maxBodyBytes = 32 * 1024 * 1024
+
+// ErrBodyTooLarge is a response body over maxBodyBytes.
+var ErrBodyTooLarge = errors.New("httpx: response body too large")
 
 // Verify checks whether url is reachable without downloading the body. It
 // tries HEAD first and falls back to a GET with a Range: bytes=0-0 header for
@@ -317,6 +294,9 @@ const maxBodyBytes = 32 * 1024 * 1024
 // the scheduler calls it before every crawl dispatch, and we don't want a
 // slow probe to hold up the queue.
 func (c *Client) Verify(ctx context.Context, url string) (int, error) {
+	if err := checkTerms(url); err != nil {
+		return 0, err
+	}
 	if err := c.checkRobots(ctx, url); err != nil {
 		return 0, err
 	}

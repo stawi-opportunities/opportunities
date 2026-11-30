@@ -65,3 +65,73 @@ func TestSitemapMode_EnumeratesAndExtracts(t *testing.T) {
 		t.Fatalf("bad extraction: %+v", items[0])
 	}
 }
+
+// A later slice resumes after the last URL it finished, even when new jobs
+// were added at the top of the (newest-first) sitemap in between: nothing
+// is skipped and nothing re-fetched.
+func TestSitemapMode_ResumesByLastURL(t *testing.T) {
+	var base string
+	jobs := []string{}
+	for i := range 40 {
+		jobs = append(jobs, fmt.Sprintf("j%02d", i))
+	}
+	fetched := map[string]int{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `<urlset>`)
+		for _, j := range jobs {
+			_, _ = fmt.Fprintf(w, `<url><loc>%s/job/%s</loc></url>`, base, j)
+		}
+		_, _ = fmt.Fprint(w, `</urlset>`)
+	})
+	mux.HandleFunc("/job/", func(w http.ResponseWriter, r *http.Request) {
+		fetched[r.URL.Path]++
+		_, _ = fmt.Fprintf(w, `<html><head><script type="application/ld+json">{"@type":"JobPosting","title":"%s","description":"A long enough description of this role for the verify gate to pass.","hiringOrganization":{"name":"Acme"}}</script></head></html>`, r.URL.Path)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	base = srv.URL
+	rec := &Recipe{
+		Acquisition: "structured_data", Kind: KindRule{Mode: "fixed", Fixed: "job"},
+		List: ListRule{Mode: "sitemap", Endpoint: "/sitemap.xml", LinkPattern: "/job/", Pagination: Pagination{MaxPages: 10}},
+		Detail: DetailRule{
+			Title:         FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.title"},
+			Description:   FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.description"},
+			IssuingEntity: FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.hiringOrganization.name"},
+			ApplyURL:      FieldExtractor{From: []string{"page_url"}},
+		},
+	}
+	src := domain.Source{BaseURL: srv.URL, Kinds: []string{"job"}}
+
+	first := NewExecutor(rec, httptestFetcher{client: srv.Client()})
+	items, _, _, next, done, err := first.Page(context.Background(), src, PageState{})
+	if err != nil || done || len(items) != sitemapBatch {
+		t.Fatalf("first page: %d items done=%v err=%v", len(items), done, err)
+	}
+	saved, err := MarshalState(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	jobs = append([]string{"new1", "new2", "new3"}, jobs...) // published since
+	st, err := UnmarshalState(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := NewExecutor(rec, httptestFetcher{client: srv.Client()}) // a new slice
+	items, _, _, _, done, err = second.Page(context.Background(), src, st)
+	if err != nil || !done {
+		t.Fatalf("second page: done=%v err=%v", done, err)
+	}
+	if len(items) != 15 || items[0].Title != "/job/j25" {
+		t.Fatalf("resumed at %q with %d items, want /job/j25 and the 15 remaining", items[0].Title, len(items))
+	}
+	for path, n := range fetched {
+		if n != 1 {
+			t.Fatalf("%s fetched %d times", path, n)
+		}
+	}
+	if fetched["/job/new1"] != 0 {
+		t.Fatal("the new URLs above the anchor are left for the next pass")
+	}
+}

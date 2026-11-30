@@ -116,7 +116,7 @@ func main() {
 	httpDoer := outbound.NewClient(30 * time.Second)
 	client := httpx.NewClientFromDoer(httpx.NewPublicClient(30*time.Second), *userAgent)
 	fetcher := recipe.NewHTTPFetcher(client)
-	robots := sourceverify.NewRobotsHTTPChecker(httpDoer, 10*time.Second)
+	robots := sourceverify.NewRobotsHTTPChecker(httpDoer)
 
 	fmt.Printf("\n── robots.txt (%s) ──\n", *userAgent)
 	robotsURLs := []string{*baseURL}

@@ -18,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/recipeconn"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
@@ -488,9 +489,6 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		sliceMaxDur = 120 * time.Second
 	}
 	sliceDeadline := time.Now().Add(sliceMaxDur)
-	if honestFetch(src.Type, rec, usedRecipe) {
-		ctx = httpx.WithPlain(ctx)
-	}
 	var iter connectors.CrawlIterator
 	if usedRecipe {
 		exec := recipe.NewExecutor(rec, recipe.NewHTTPFetcher(h.deps.PageFetcher),
@@ -512,6 +510,10 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		})
 	} else {
 		iter = conn.Crawl(ctx, *src)
+	}
+
+	if da, ok := iter.(connectors.DeadlineAware); ok {
+		da.SetDeadline(sliceDeadline)
 	}
 
 	var (
@@ -719,7 +721,7 @@ pages:
 		case waitCode != "":
 			// Nothing to resume and nothing to retry soon: complete the run
 			// so the watchdog does not re-drive it every lease cycle.
-			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
+			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected, waitCode); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete (waiting source) failed")
 			}
 		case iterErr != nil:
@@ -779,7 +781,7 @@ pages:
 		completed.ErrorCode = waitCode
 		completed.ErrorMessage = iterErr.Error()
 	case iterErr != nil:
-		completed.ErrorCode = "iterator_failed"
+		completed.ErrorCode = failureCode(iterErr)
 		completed.ErrorMessage = iterErr.Error()
 	}
 	h.emitCompleted(ctx, completed)
@@ -799,7 +801,7 @@ pages:
 		errorMessage := ""
 		if iterErr != nil {
 			finalStatus = domain.CrawlFailed
-			errorCode = "iterator_failed"
+			errorCode = failureCode(iterErr)
 			if waitCode != "" {
 				errorCode = waitCode
 			}
@@ -982,21 +984,6 @@ func (h *CrawlRequestHandler) enqueueFrontier(
 	return enqueued, skipped
 }
 
-// honestFetch reports whether a crawl identifies with the crawler's own
-// User-Agent alone (no browser header bundle): API, ATS and sitemap
-// sources serve machine clients and are fetched as the bot they are. HTML
-// listing boards keep browser emulation for now.
-func honestFetch(t domain.SourceType, rec *recipe.Recipe, usedRecipe bool) bool {
-	if usedRecipe && rec != nil {
-		return rec.Acquisition == "api" || rec.List.Mode == "sitemap"
-	}
-	switch t {
-	case domain.SourceAPI, domain.SourceSitemap, domain.SourceWorkday, domain.SourceSmartRecruitersAPI:
-		return true
-	}
-	return false
-}
-
 // Error codes of a source that waits rather than fails.
 const (
 	// CodeAuthorizationPending: the provider refused the source's API key
@@ -1004,7 +991,14 @@ const (
 	CodeAuthorizationPending = "authorization_pending"
 	// CodeRobotsDisallowed: robots.txt closes the source to the crawler.
 	CodeRobotsDisallowed = "robots_disallowed"
+	// CodeTermsForbidden: the board's terms forbid automated collection.
+	CodeTermsForbidden = "terms_forbidden"
 )
+
+// CodeRobotsUnreachable is a failure, not a wait: robots.txt could not be
+// read (5xx, 429, network), so nothing was fetched. It takes the normal
+// failure path (health decay, failure count, degrade).
+const CodeRobotsUnreachable = "robots_unreachable"
 
 // SourceWaitRecheck is how soon a waiting source is crawled again.
 const SourceWaitRecheck = 6 * time.Hour
@@ -1016,8 +1010,26 @@ func waitingCode(err error) string {
 		return ""
 	case errors.Is(err, recipe.ErrAuthorizationPending):
 		return CodeAuthorizationPending
+	case errors.Is(err, crawlpolicy.ErrTermsForbidden):
+		return CodeTermsForbidden
 	case errors.Is(err, robots.ErrDisallowed):
 		return CodeRobotsDisallowed
 	}
 	return ""
+}
+
+func isWaitingCode(code string) bool {
+	switch code {
+	case CodeAuthorizationPending, CodeRobotsDisallowed, CodeTermsForbidden:
+		return true
+	}
+	return false
+}
+
+// failureCode is the error code of a failed (not waiting) crawl.
+func failureCode(err error) string {
+	if errors.Is(err, robots.ErrUnreachable) {
+		return CodeRobotsUnreachable
+	}
+	return "iterator_failed"
 }

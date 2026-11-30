@@ -6,31 +6,24 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
-// RobotsHTTPChecker fetches /robots.txt over HTTP and answers Allowed
-// against the User-agent / Disallow / Allow directives, with Google's '*'
-// and '$' pattern syntax, matched on path plus query. Crawl-delay,
-// Sitemap, and other extensions are ignored.
-//
-// Designed to be permissive on errors: a missing or malformed robots.txt
-// is treated as "allow all" so an operator-friendly source is not
-// rejected because of a transient network blip.
+// RobotsHTTPChecker fetches /robots.txt over HTTP and answers Allowed with
+// the same rules and status policy as the crawler's robots cache
+// (pkg/robots): 2xx is parsed, any other 4xx allows everything, and 5xx,
+// 429 or a network error is robots.ErrUnreachable, so a source is not
+// approved while its robots.txt cannot be read. The client owns the
+// timeout.
 type RobotsHTTPChecker struct {
-	client  HTTPDoer
-	timeout time.Duration
+	client HTTPDoer
 }
 
 // NewRobotsHTTPChecker returns a checker that fetches robots.txt with
-// the given client. timeout defaults to 5s.
-func NewRobotsHTTPChecker(client HTTPDoer, timeout time.Duration) *RobotsHTTPChecker {
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	return &RobotsHTTPChecker{client: client, timeout: timeout}
+// client (whose own timeout bounds the fetch).
+func NewRobotsHTTPChecker(client HTTPDoer) *RobotsHTTPChecker {
+	return &RobotsHTTPChecker{client: client}
 }
 
 // Allowed implements RobotsChecker.
@@ -43,30 +36,27 @@ func (r *RobotsHTTPChecker) Allowed(ctx context.Context, rawURL, userAgent strin
 		return false, fmt.Errorf("invalid url: %q", rawURL)
 	}
 	robotsURL := target.Scheme + "://" + target.Host + "/robots.txt"
-
-	fetchCtx, cancel := context.WithTimeout(ctx, r.timeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, robotsURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, robotsURL, nil)
 	if err != nil {
-		return true, nil
+		return false, fmt.Errorf("robots request: %w", err)
 	}
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := r.client.Do(req)
 	if err != nil {
-		// Network error: be permissive.
-		return true, nil
+		return false, fmt.Errorf("%s: %w: %w", robotsURL, robots.ErrUnreachable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode >= 500 {
+	switch {
+	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
+		return false, fmt.Errorf("%s: %w (status %d)", robotsURL, robots.ErrUnreachable, resp.StatusCode)
+	case resp.StatusCode >= 400:
 		return true, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return true, nil
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+		return false, fmt.Errorf("%s: %w (status %d)", robotsURL, robots.ErrUnreachable, resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, robots.MaxBodyBytes))
 	if err != nil {
-		return true, nil
+		return false, fmt.Errorf("%s: %w: %w", robotsURL, robots.ErrUnreachable, err)
 	}
 	return robots.Parse(string(body), userAgent).Allowed(robots.PathOf(target)), nil
 }

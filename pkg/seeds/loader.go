@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
@@ -75,28 +75,9 @@ type SeedEntry struct {
 // whatever the seed file says, so a fresh setup never crawls them. Existing
 // rows are not touched (seeds are insert-only): pause those through the
 // crawler admin API (POST /admin/sources/pause?id=...).
-var termsForbiddenHosts = []string{
-	"jobberman.com",        // Jobberman Nigeria
-	"jobberman.com.gh",     // Jobberman Ghana
-	"brightermonday.co.ke", // BrighterMonday Kenya
-	"brightermonday.co.ug", // BrighterMonday Uganda
-}
-
 // TermsForbidCrawling reports whether baseURL belongs to a board whose terms
-// forbid scraping (the host or any of its subdomains).
-func TermsForbidCrawling(baseURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(baseURL))
-	if err != nil {
-		return false
-	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	for _, h := range termsForbiddenHosts {
-		if host == h || strings.HasSuffix(host, "."+h) {
-			return true
-		}
-	}
-	return false
-}
+// forbid scraping (crawlpolicy.TermsForbidden: every domain of the brand).
+func TermsForbidCrawling(baseURL string) bool { return crawlpolicy.TermsForbidden(baseURL) }
 
 // Report counts what a seed load did.
 type Report struct {

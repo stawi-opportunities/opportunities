@@ -251,7 +251,6 @@ func runEngine(ctx context.Context, src *domain.Source, reg *opportunity.Registr
 		fmt.Printf("FAIL: no connector for engine %q\n", src.Type)
 		return 2
 	}
-	ctx = httpx.WithPlain(ctx)
 	fmt.Printf("── dry crawl: %s engine, %d pages (robots enforced per fetch) ──\n", src.Type, d.pages)
 	it := conn.Crawl(ctx, *src)
 	var (

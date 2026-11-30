@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
@@ -78,4 +79,11 @@ func Completeness(it CrawlIterator) (bool, string) {
 		return false, NotReported
 	}
 	return c.Completeness()
+}
+
+// DeadlineAware is the optional extension a CrawlIterator implements to
+// learn the crawl slice's deadline, so work done inside one Next call (a
+// large sitemap discovery) stops in time for the slice to checkpoint.
+type DeadlineAware interface {
+	SetDeadline(t time.Time)
 }
