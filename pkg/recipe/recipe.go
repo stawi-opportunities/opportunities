@@ -163,6 +163,15 @@ type ListRule struct {
 	// employers hire mostly elsewhere (a US-only tenant would otherwise
 	// flood the catalogue). Empty: keep everything.
 	LocationFilter string `json:"location_filter,omitempty"`
+	// LinkFilter pre-filters a sitemap's job URLs before their pages are
+	// fetched. "africa": only URLs whose path names an African country or
+	// town (locale.NamesAfricanPlace) are read; for global boards that put
+	// the place in the URL slug (Accor, Standard Chartered), where reading
+	// every page to keep a few dozen would cost thousands of requests. The
+	// pages read still go through LocationFilter. A pass reads every URL
+	// the filter keeps, so it stays complete for the listings the source
+	// holds. Sitemap mode only.
+	LinkFilter string `json:"link_filter,omitempty"`
 	// LocationKeepUnknown lists tenants (or "*" for the source) of African
 	// employers whose listings the location filter keeps when their
 	// location is not recognised at all (a small town, "Countries of
@@ -322,6 +331,9 @@ func (r *Recipe) Validate() error {
 	}
 	if !validListMode[r.List.Mode] {
 		errs = append(errs, fmt.Errorf("list.mode %q is invalid", r.List.Mode))
+	}
+	if f := r.List.LinkFilter; f != "" && (f != LocationFilterAfrica || r.List.Mode != "sitemap") {
+		errs = append(errs, fmt.Errorf("list.link_filter %q: only %q, in sitemap mode", f, LocationFilterAfrica))
 	}
 	if f := r.List.LocationFilter; f != "" && f != LocationFilterAfrica {
 		errs = append(errs, fmt.Errorf("list.location_filter %q is not one of: %s", f, LocationFilterAfrica))

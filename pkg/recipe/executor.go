@@ -764,6 +764,9 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 		if pat != "" && !strings.Contains(u, pat) {
 			return
 		}
+		if !e.recipe.linkKept(u) {
+			return
+		}
 		seen[u] = true
 		out = append(out, u)
 	}

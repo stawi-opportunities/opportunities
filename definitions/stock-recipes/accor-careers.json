@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "acquisition": "structured_data",
+  "kind": { "mode": "fixed", "fixed": "job" },
+  "list": {
+    "mode": "sitemap",
+    "endpoint": "/vacanciessitemap.xml",
+    "link_pattern": "/global/en/job/",
+    "link_filter": "africa",
+    "location_filter": "africa",
+    "pagination": { "mode": "none", "max_pages": 30, "delay_ms": 1500 }
+  },
+  "detail": {
+    "record_source": "json_ld",
+    "title": { "from": ["json_ld"], "json_path": "$.title", "required": true, "transform": ["trim"] },
+    "description": { "from": ["json_ld"], "json_path": "$.description", "required": true, "transform": ["html_to_text"] },
+    "issuing_entity": { "from": ["json_ld"], "json_path": "$.hiringOrganization.name", "required": true, "transform": ["trim"] },
+    "apply_url": { "from": ["page_url"] },
+    "location_text": { "from": ["json_ld"], "json_path": "$.jobLocation[0].address.addressLocality", "transform": ["trim"] },
+    "anchor_country": { "from": ["json_ld"], "json_path": "$.jobLocation[0].address.addressLocality", "transform": ["country_code"] },
+    "posted_at": { "from": ["json_ld"], "json_path": "$.datePosted", "transform": ["parse_date"] }
+  }
+}

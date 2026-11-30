@@ -71,6 +71,8 @@ type fakeWorkday struct {
 	robots string
 	// rateLimitDetail answers every posting detail with 429.
 	rateLimitDetail bool
+	// locations names posting i's list location (default Johannesburg).
+	locations func(i int) string
 }
 
 func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
@@ -96,12 +98,16 @@ func (f *fakeWorkday) Do(req *http.Request) (*http.Response, error) {
 			page.Total = f.total
 		}
 		for i := q.Offset; i < min(q.Offset+q.Limit, f.total); i++ {
+			loc := "Johannesburg"
+			if f.locations != nil {
+				loc = f.locations(i)
+			}
 			page.JobPostings = append(page.JobPostings, struct {
 				Title         string   `json:"title"`
 				ExternalPath  string   `json:"externalPath"`
 				LocationsText string   `json:"locationsText"`
 				BulletFields  []string `json:"bulletFields"`
-			}{Title: fmt.Sprintf("Role %d", i), ExternalPath: fmt.Sprintf("/job/Johannesburg/Role_R-%d", i), LocationsText: "Johannesburg"})
+			}{Title: fmt.Sprintf("Role %d", i), ExternalPath: fmt.Sprintf("/job/Johannesburg/Role_R-%d", i), LocationsText: loc})
 		}
 		out, _ := json.Marshal(page)
 		return ok(out)
@@ -381,4 +387,37 @@ func TestCrawlKeepsPostingsWithAnAdditionalAfricanLocation(t *testing.T) {
 	require.NoError(t, it.Err())
 	require.Len(t, got, 2)
 	assert.Equal(t, "Geneva, Switzerland; Nairobi, Kenya", got[0].Attributes["additional_locations"])
+}
+
+// A list row that names a country outside Africa outright is not read in
+// full; a bare city, several places, a remote row or an African country
+// is.
+func TestCrawlSkipsTheDetailOfAPostingListedOutsideAfrica(t *testing.T) {
+	locs := []string{"London, United Kingdom", "Antalya, Turkey", "2 Locations", "Nairobi, Kenya",
+		"Remote, United Kingdom", "Espírito Santo", "Johannesburg"}
+	f := newFake(t, len(locs))
+	f.locations = func(i int) string { return locs[i] }
+	it := New(httpx.NewClientFromDoer(f, "opportunities-bot/2.0")).Crawl(context.Background(), absa)
+	got := drain(context.Background(), it, 2)
+	require.NoError(t, it.Err())
+	assert.Len(t, got, 5, "every posting read is the recorded Johannesburg one")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.Len(t, f.gets, 5, "the London and Antalya rows cost no detail request")
+}
+
+func TestListedOutsideAfrica(t *testing.T) {
+	for in, want := range map[string]bool{
+		"London, United Kingdom": true,
+		"Paris, France":          true,
+		"Nairobi, Kenya":         false,
+		"Cairo, Egypt":           false,
+		"2 Locations":            false,
+		"Bangalore":              false,
+		"Remote, United States":  false,
+		"Home-based, Germany":    false,
+		"":                       false,
+	} {
+		assert.Equal(t, want, listedOutsideAfrica(in), in)
+	}
 }

@@ -71,3 +71,55 @@ func AfricaMatch(locationText, country string) (eligible, known bool) {
 // IsAfrican reports whether an ISO-3166 alpha-2 country is in Africa
 // (market.IsAfrica, the one list of African countries).
 func IsAfrican(country string) bool { return market.IsAfrica(country) }
+
+// africanPlaces holds African country names and aliases (four letters or
+// longer: three-letter codes such as "ken" or "mar" read as words in a URL
+// slug) and the African towns of the inference rules, folded, keyed by
+// their word count up to africanPlaceMaxWords.
+var africanPlaces, africanPlaceMaxWords = func() (map[string]string, int) {
+	set := map[string]string{}
+	for name, code := range countryByName {
+		if len(name) >= 4 && IsAfrican(code) {
+			set[name] = code
+		}
+	}
+	for _, rule := range inferRules {
+		if !IsAfrican(rule.code) {
+			continue
+		}
+		for _, alt := range rule.alts {
+			if f := foldCountry(strings.ReplaceAll(alt, `\.`, ".")); f != "" && set[f] == "" {
+				set[f] = rule.code
+			}
+		}
+	}
+	most := 1
+	for name := range set {
+		most = max(most, len(strings.Fields(name)))
+	}
+	return set, most
+}()
+
+// NamesAfricanPlace reports whether text (a URL path or slug, words split
+// by hyphens, underscores or slashes) names an African country, or a town
+// the inference rules place in Africa, as whole words ("…-nairobi-kenya-
+// jid-113082", "/job/Dar-es-Salaam-…"). It is a cheap pre-filter on a
+// listing's URL before its page is fetched: it errs toward yes, and the
+// page's own location still decides.
+func NamesAfricanPlace(text string) bool { return AfricanCountryIn(text) != "" }
+
+// AfricanCountryIn is the country of the first African country or town
+// text names as whole words, longest name first at each position ("NOA
+// Zambia (DC)" is ZM, though DC is also a US district); empty when it
+// names none.
+func AfricanCountryIn(text string) string {
+	words := strings.Fields(foldCountry(text))
+	for i := range words {
+		for n := min(africanPlaceMaxWords, len(words)-i); n >= 1; n-- {
+			if code := africanPlaces[strings.Join(words[i:i+n], " ")]; code != "" {
+				return code
+			}
+		}
+	}
+	return ""
+}

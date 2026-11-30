@@ -86,6 +86,8 @@ func cityCountry(s string) string {
 type inferRule struct {
 	code    string
 	pattern *regexp.Regexp
+	// alts are the rule's alternatives as written (regex syntax).
+	alts []string
 }
 
 // mustRule compiles a case-insensitive word-boundary regex from a list
@@ -99,7 +101,7 @@ func mustRule(code string, alts ...string) inferRule {
 	// \b which handles ASCII word boundaries (good enough for
 	// city/country names that don't start with accents).
 	pat := `\b(?:` + strings.Join(alts, "|") + `)\b`
-	return inferRule{code: code, pattern: regexp.MustCompile(`(?i)` + pat)}
+	return inferRule{code: code, pattern: regexp.MustCompile(`(?i)` + pat), alts: alts}
 }
 
 // inferRules — order matters: more-specific patterns first. Two
@@ -174,21 +176,22 @@ var inferRules = []inferRule{
 		`kakuma`, `dadaab`, `lodwar`, `kakamega`, `bungoma`, `busia`, `thika`, `machakos`, `garissa`),
 	mustRule("UG", `uganda`, `kampala`, `entebbe`, `jinja`, `arua`, `gulu`, `lira`, `mbale`, `masaka`),
 	mustRule("TZ", `tanzania`, `dar es salaam`, `dodoma`, `arusha`, `mwanza`,
-		`kasulu`, `kibondo`, `zanzibar`, `mbeya`, `iringa`, `morogoro`),
+		`kasulu`, `kibondo`, `zanzibar`, `mbeya`, `iringa`, `morogoro`, `mtwara`),
 	mustRule("RW", `rwanda`, `kigali`, `huye`, `rubavu`, `musanze`),
 	mustRule("ET", `ethiopia`, `addis ababa`, `jigjiga`, `jijiga`, `gambella`, `gambela`,
 		`bahir dar`, `mekelle`, `hawassa`, `dire dawa`),
 	mustRule("NG", `nigeria`, `lagos`, `abuja`, `port harcourt`, `kano`, `ibadan`),
 	mustRule("GH", `ghana`, `accra`, `kumasi`, `takoradi`),
 	mustRule("ZA", `south africa`, `johannesburg`, `joburg`, `cape town`, `pretoria`, `durban`, `sandton`,
-		`gauteng`, `midrand`, `centurion`, `gqeberha`, `port elizabeth`, `bloemfontein`),
+		`gauteng`, `midrand`, `centurion`, `gqeberha`, `port elizabeth`, `bloemfontein`,
+		`secunda`, `sasolburg`),
 	mustRule("SS", `south sudan`, `juba`, `malakal`, `wau`, `bor`),
 	mustRule("SD", `khartoum`, `port sudan`),
 	mustRule("SO", `somalia`, `mogadishu`, `hargeisa`, `kismayo`, `baidoa`, `garowe`),
 	mustRule("BW", `botswana`, `gaborone`, `francistown`),
 	mustRule("ZM", `zambia`, `lusaka`, `ndola`, `kitwe`),
 	mustRule("ZW", `zimbabwe`, `harare`, `bulawayo`),
-	mustRule("MZ", `mozambique`, `moçambique`, `maputo`),
+	mustRule("MZ", `mozambique`, `moçambique`, `maputo`, `inhambane`),
 	mustRule("MW", `malawi`, `lilongwe`, `blantyre`),
 	mustRule("NA", `namibia`, `windhoek`),
 	mustRule("MU", `mauritius`, `port louis`, `ebene`),

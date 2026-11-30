@@ -180,5 +180,33 @@
       "job"
     ],
     "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://maersk.wd3.myworkdayjobs.com/Maersk_Careers",
+    "name": "Maersk careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://msd.wd5.myworkdayjobs.com/SearchJobs",
+    "name": "MSD careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
   }
 ]

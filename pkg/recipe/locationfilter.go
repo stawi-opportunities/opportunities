@@ -1,6 +1,7 @@
 package recipe
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -39,4 +40,18 @@ func (r *Recipe) keepsUnknown(tenant string) bool {
 		}
 	}
 	return false
+}
+
+// linkKept applies the recipe's sitemap link filter to a job URL: with
+// "africa", only a URL whose path names an African place is read. An
+// unparseable URL is judged on its whole text.
+func (r *Recipe) linkKept(raw string) bool {
+	if r.List.LinkFilter != LocationFilterAfrica {
+		return true
+	}
+	path := raw
+	if u, err := url.Parse(raw); err == nil {
+		path = u.Path
+	}
+	return locale.NamesAfricanPlace(path)
 }

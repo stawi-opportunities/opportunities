@@ -127,6 +127,7 @@ func TestAfricanCoverageSeedsArePaced(t *testing.T) {
 		filepath.Join(repoSeedsDir, "ngo", "reliefweb.json"),
 		filepath.Join(repoSeedsDir, "ats", "greenhouse-africa.json"),
 		filepath.Join(repoSeedsDir, "africa", "ea-boards.json"),
+		filepath.Join(repoSeedsDir, "ats", "employers-africa.json"),
 		filepath.Join(repoSeedsDir, "ats", "icims-africa.json"),
 	}
 	for _, f := range files {
@@ -144,7 +145,7 @@ func TestAfricanCoverageSeedsArePaced(t *testing.T) {
 			// A multi-country board (an api feed, or a global employer's
 			// board the Africa filter narrows) takes each listing's own
 			// country; a single-country board names it.
-			if e.SourceType != domain.SourceAPI && rec.List.LocationFilter == "" {
+			if e.SourceType != domain.SourceAPI && rec.List.LocationFilter == "" && rec.List.LinkFilter == "" {
 				require.Regexpf(t, isoCountry, e.Country, "%s: country", e.BaseURL)
 			}
 		}

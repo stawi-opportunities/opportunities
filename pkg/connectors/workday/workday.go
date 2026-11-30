@@ -270,6 +270,12 @@ func (it *iter) Next(ctx context.Context) bool {
 
 	it.jobs = it.jobs[:0]
 	for _, p := range page.JobPostings {
+		if listedOutsideAfrica(p.LocationsText) {
+			// Its detail would be dropped by africaEligible: a global
+			// board (Diageo, Maersk) would otherwise cost one detail
+			// request per posting to keep a handful.
+			continue
+		}
 		opp, derr := it.detail(ctx, p.ExternalPath, p.Title, p.LocationsText)
 		it.detailFetches++
 		if derr != nil {
@@ -466,6 +472,22 @@ func (it *iter) Completeness() (bool, string) {
 func (it *iter) Exhausted() bool {
 	return (it.total >= 0 && it.offset >= it.total) || it.offset >= maxOffset
 }
+
+// listedOutsideAfrica reports a list row whose one location names a
+// country outright, outside Africa and not remote ("London, England",
+// "Antalya, Turkey"). A row with several places shows "2 Locations", and a
+// bare city names no country, so both are read in full; so is a remote
+// row, which the detail may open to Africa.
+func listedOutsideAfrica(locationsText string) bool {
+	code := locale.ExplicitCountry(locationsText)
+	if code == "" || locale.IsAfrican(code) {
+		return false
+	}
+	eligible, _ := locale.AfricaMatch(locationsText, "")
+	return !eligible && !remoteText.MatchString(locationsText)
+}
+
+var remoteText = regexp.MustCompile(`(?i)\b(remote|anywhere|worldwide|home[- ]?based|virtual)\b`)
 
 // africaEligible keeps the postings someone in Africa can take: located in
 // an African country, or remote and open to Africa (locale.AfricaEligible),
