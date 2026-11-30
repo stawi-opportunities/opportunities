@@ -53,10 +53,16 @@ The crawler takes no shortcuts round a site's signals:
 | `robots_unreachable` | robots.txt answers 5xx/429 or does not answer | a failure: health decays, degrade after 5 |
 
 Every crawl that is not a success (a wait or a failure) adds to the
-source's `unproductive_runs`; a success resets it and the wait
-(`waiting_since`, `waiting_state`). A failure between waits does not reset
-the wait. After 28 unproductive runs (about a week at the 6h recheck) a
-waiting source is demoted to `degraded` so it shows in health reporting.
+source's `unproductive_runs`; a success resets it. The waiting state
+(`waiting_state`, `waiting_since`) always describes the latest crawl: any
+other outcome (failure, tuning, success) ends it, and entering a state from
+any other starts its clock afresh. After 28 unproductive runs (about a week
+at the 6h recheck) a waiting source is demoted to `degraded` so it shows in
+health reporting.
+
+`authorization_pending` is only a 401, or a 403 whose body names the
+credential (ReliefWeb's "You are not using an approved appname", an invalid
+API key); any other 403 (a WAF or block page) is an ordinary failure.
 
 `last_seen_at` (the sitemap lastmod cutoff) only moves after a finished,
 untruncated pass that saw listings (`pass_ended` on the page-completed
@@ -70,6 +76,24 @@ seen before its wait began taken down by the worker's expiry sweep, up to
 the whole board is expected to go). Paused and disabled sources are never
 affected: the four terms-forbidden boards (Jobberman, BrighterMonday) are
 paused so their listings stay until their deadlines, per the owner.
+
+Within a sitemap, only robots.txt and the root sitemaps can close a host: a
+leaf or sub-sitemap that robots.txt or terms close is skipped and the pass
+is truncated. The sitemap connector names the leaf it is reading by URL, so
+a pass resumes in the right leaf when the index changes (and is truncated
+when that leaf has gone).
+
+**Frontier.** A URL whose source is paused or stopped, or that robots.txt or
+terms close, is deferred (back to pending later, no attempt spent), never
+dropped.
+
+**MaxAge and incremental sources.** A source whose latest completed pass was
+incremental (sitemap lastmod cutoff) is exempt from the 30-day MaxAge rule:
+its unchanged listings are not re-read, so their `last_seen_at` does not
+move although they are still listed.
+
+**robots.txt groups** match the crawler's product token
+(`opportunities-bot`), not any substring of the User-Agent.
 
 **Redirects and identity.** Every redirect hop is checked against the terms
 deny list, and callers (recipes, connectors) cannot set `User-Agent` or

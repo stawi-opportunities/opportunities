@@ -398,3 +398,33 @@ func TestParkAndUnparkSource(t *testing.T) {
 	require.NoError(t, g.Raw(`SELECT state FROM url_frontier WHERE canonical_url='https://a.example.com/1'`).Scan(&st).Error)
 	require.Equal(t, "pending", st)
 }
+
+// Defer returns a claimed URL to pending without spending an attempt, and
+// frees the host's in-flight slot: a paused source's URL is never lost.
+func TestDefer_KeepsTheURLPendingWithoutAnAttempt(t *testing.T) {
+	pool, ctx := setupFrontierDB(t)
+	f := frontier.NewPostgresFrontier(pool)
+	mustEnqueue(t, f, ctx, frontier.URL{CanonicalURL: "https://paused.example.com/job/1", SourceID: "s1", Priority: 0.5})
+	pick, err := f.Dequeue(ctx, 1, "w1")
+	require.NoError(t, err)
+	require.Len(t, pick, 1)
+
+	until := time.Now().Add(6 * time.Hour)
+	for range 5 { // deferring repeatedly never exhausts the URL
+		require.NoError(t, f.Defer(ctx, pick[0].URLID, until, "source paused"))
+	}
+	var got struct {
+		State         string     `gorm:"column:state"`
+		Attempts      int        `gorm:"column:attempts"`
+		NextAttemptAt *time.Time `gorm:"column:next_attempt_at"`
+	}
+	require.NoError(t, pool(ctx, true).Table("url_frontier").Where("url_id = ?", pick[0].URLID).Take(&got).Error)
+	require.Equal(t, "pending", got.State)
+	require.Zero(t, got.Attempts)
+	require.NotNil(t, got.NextAttemptAt)
+	require.WithinDuration(t, until, *got.NextAttemptAt, time.Second)
+
+	again, err := f.Dequeue(ctx, 1, "w1")
+	require.NoError(t, err)
+	require.Empty(t, again, "not due before until")
+}

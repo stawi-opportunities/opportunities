@@ -58,10 +58,37 @@ const (
 // this page, instead of the crawl ending as if the board were done.
 var ErrRateLimited = errors.New("recipe: rate limited")
 
-// ErrAuthorizationPending is an api page refused with 401 or 403: the key
-// or appname the recipe sends is not (yet) authorised. It is a state of
-// the source, not a fault of the recipe; the crawler rechecks later.
+// ErrAuthorizationPending is an api page refused because the key or appname
+// the recipe sends is not (yet) authorised: a 401, or a 403 whose body says
+// so (authorizationPending). It is a state of the source, not a fault of
+// the recipe; the crawler rechecks later. Any other 403 (a WAF or block
+// page) is an ordinary failure.
 var ErrAuthorizationPending = errors.New("recipe: api authorisation pending")
+
+// authorizationMarkers are phrases API providers use in a 403 body when the
+// credential is the problem. ReliefWeb answers an unapproved appname with
+// "You are not using an approved appname".
+var authorizationMarkers = []string{
+	"approved appname", "appname", "api key", "api_key", "apikey", "access key",
+	"invalid key", "invalid token", "not authorized", "not authorised", "unauthorized",
+}
+
+// authorizationPending reports whether an api response refuses the
+// recipe's credential (see ErrAuthorizationPending).
+func authorizationPending(status int, body []byte) bool {
+	switch status {
+	case http.StatusUnauthorized:
+		return true
+	case http.StatusForbidden:
+		b := strings.ToLower(string(body[:min(len(body), 4096)]))
+		for _, m := range authorizationMarkers {
+			if strings.Contains(b, m) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // effectiveMaxPages applies the default and the safety ceiling to a
 // recipe's max_pages.
@@ -170,7 +197,7 @@ func (e *Executor) apiPage(ctx context.Context, src domain.Source, pageURL, tena
 	if err != nil {
 		return nil, raw, status, nil, err
 	}
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+	if authorizationPending(status, raw) {
 		return nil, raw, status, nil, fmt.Errorf("%w: api page %s returned status %d", ErrAuthorizationPending, pageURL, status)
 	}
 	if status < 200 || status >= 300 {
@@ -562,15 +589,17 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	// sitemap (.xml/.xml.gz, or contains "sitemap") is fetched and its
 	// <loc>s collected; everything else is a candidate job URL.
 	var firstErr error
-	failed := func(err error) error {
+	// failed records a sitemap fetch failure. Only robots.txt (unreachable)
+	// or a root sitemap can close the host: a root the host's robots.txt or
+	// terms close, or an unreadable robots.txt anywhere, ends the crawl with
+	// that cause; a sub-sitemap robots.txt or terms close is skipped and
+	// only truncates the pass.
+	failed := func(err error, root bool) error {
 		e.markTruncated(TruncatedSitemapFetch)
 		if firstErr == nil {
 			firstErr = err
 		}
-		// A host closed by robots.txt or its terms (or whose robots.txt
-		// cannot be read) is reported as such, so the crawl waits or
-		// fails with the right code instead of reading as an empty board.
-		if hostClosed(err) {
+		if errors.Is(err, robots.ErrUnreachable) || (root && hostClosed(err)) {
 			return err
 		}
 		return nil
@@ -578,7 +607,7 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	for _, root := range roots {
 		locs, err := e.fetchLocs(ctx, root)
 		if err != nil {
-			if herr := failed(err); herr != nil {
+			if herr := failed(err, true); herr != nil {
 				return nil, herr
 			}
 		}
@@ -586,7 +615,7 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 			if isSitemapURL(loc) {
 				subs, err := e.fetchLocs(ctx, loc)
 				if err != nil {
-					if herr := failed(err); herr != nil {
+					if herr := failed(err, false); herr != nil {
 						return nil, herr
 					}
 				}

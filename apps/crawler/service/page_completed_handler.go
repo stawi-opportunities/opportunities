@@ -142,10 +142,19 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 	}
 
 	// Any crawl that is not a success counts toward escalation; a success
-	// resets the count and the waiting state (RecordSuccess).
+	// resets the count (RecordSuccess).
 	if p.ErrorCode != "" {
 		if err := h.repo.BumpUnproductive(ctx, src.ID); err != nil {
 			log.WithError(err).Warn("page-completed: BumpUnproductive failed")
+		}
+	}
+	// The waiting state always describes the latest crawl: any other
+	// outcome (failure, tuning, success) ends it. The takedown of closed
+	// sources (jobqueue.ExpireStale) relies on this: a source briefly
+	// closed and then failing for another reason is not "closed" any more.
+	if !isWaitingCode(p.ErrorCode) && (src.WaitingState != "" || src.WaitingSince != nil) {
+		if err := h.repo.SetWaiting(ctx, src.ID, nil, ""); err != nil {
+			log.WithError(err).Warn("page-completed: clear waiting state failed")
 		}
 	}
 
@@ -158,12 +167,12 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 		// SourceWaitRecheck. After WaitEscalateRuns unproductive crawls the
 		// source is demoted to degraded so it shows in health reporting.
 		telemetry.RecordSourceHealthEvent(p.ErrorCode)
+		// Entering a state (from any other, waiting or not) starts its
+		// clock, so a takedown-capable state always gets its full grace
+		// period (an appname pending that turns into a robots.txt closure
+		// starts afresh).
 		if src.WaitingSince == nil || src.WaitingState != p.ErrorCode {
-			since := now
-			if src.WaitingSince != nil {
-				since = *src.WaitingSince // the wait goes on, in another state
-			}
-			if err := h.repo.SetWaiting(ctx, src.ID, &since, p.ErrorCode); err != nil {
+			if err := h.repo.SetWaiting(ctx, src.ID, &now, p.ErrorCode); err != nil {
 				log.WithError(err).Warn("page-completed: SetWaiting failed")
 			}
 		}
@@ -221,8 +230,14 @@ func (h *PageCompletedHandler) Execute(ctx context.Context, payload any) error {
 		if err := h.repo.FlagNeedsTuning(ctx, src.ID, true); err != nil {
 			log.WithError(err).Warn("page-completed: FlagNeedsTuning failed")
 		}
-		if err := h.repo.UpdateNextCrawl(ctx, src.ID, next, now, src.HealthScore); err != nil {
-			log.WithError(err).Warn("page-completed: UpdateNextCrawl failed (tuning path)")
+		// The pass_ended invariant holds here too: only a finished pass
+		// moves last_seen_at.
+		if p.PassEnded {
+			if err := h.repo.UpdateNextCrawl(ctx, src.ID, next, now, src.HealthScore); err != nil {
+				log.WithError(err).Warn("page-completed: UpdateNextCrawl failed (tuning path)")
+			}
+		} else if err := h.repo.ScheduleNextCrawl(ctx, src.ID, next, src.HealthScore); err != nil {
+			log.WithError(err).Warn("page-completed: ScheduleNextCrawl failed (tuning path)")
 		}
 
 	default:

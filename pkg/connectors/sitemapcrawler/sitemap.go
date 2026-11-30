@@ -128,9 +128,12 @@ type cursor struct {
 	// Leaf is the index of the leaf sitemap being read; Pos the position
 	// in its (filtered) URL list, Last the last URL finished there (the
 	// list is re-read each slice and may have shifted).
-	Leaf int    `json:"leaf,omitempty"`
-	Pos  int    `json:"pos"`
-	Last string `json:"last,omitempty"`
+	Leaf int `json:"leaf,omitempty"`
+	// LeafURL is the leaf being read: a later slice finds it by URL in
+	// the re-read index (Leaf is only a fallback hint).
+	LeafURL string `json:"leaf_url,omitempty"`
+	Pos     int    `json:"pos"`
+	Last    string `json:"last,omitempty"`
 	// Since is the lastmod cutoff the run started with: every slice of the
 	// run filters the sitemap the same way.
 	Since *time.Time `json:"since,omitempty"`
@@ -148,6 +151,9 @@ const (
 	TruncatedSitemapFetch = "sitemap_fetch"
 	TruncatedDetailFetch  = "detail_fetch"
 	TruncatedSitemapCap   = "sitemap_cap"
+	// TruncatedSitemapChanged: the leaf a resumed run was reading is no
+	// longer in the index.
+	TruncatedSitemapChanged = "sitemap_changed"
 )
 
 // CrawlResume continues a run from the checkpoint of an earlier slice. A
@@ -182,13 +188,12 @@ type iterator struct {
 	lastSeenAt *time.Time // skip sitemap entries older than this
 	resume     *cursor    // set by CrawlResume
 
-	leaves  []string // leaf sitemap URLs, listed once per slice
-	listed  bool
-	leaf    int      // current leaf
-	urls    []string // job URLs of the current leaf (nil: not read yet)
-	pos     int      // position in urls
-	last    string   // last URL finished
-	fetches int      // sitemap files fetched this slice
+	leaves []string // leaf sitemap URLs, listed once per slice
+	listed bool
+	leaf   int      // current leaf
+	urls   []string // job URLs of the current leaf (nil: not read yet)
+	pos    int      // position in urls
+	last   string   // last URL finished
 	// leafCache holds a root urlset already fetched while listing.
 	leafCache map[string][]byte
 
@@ -209,8 +214,6 @@ type iterator struct {
 }
 
 const (
-	// maxSitemapFetches caps the index files one listing reads.
-	maxSitemapFetches = 500
 	// maxLeaves caps the leaf sitemaps one pass reads.
 	maxLeaves = 2000
 )
@@ -235,6 +238,7 @@ func (it *iterator) Next(ctx context.Context) bool {
 			return false
 		}
 		it.listed = true
+		it.relocate()
 	}
 	for it.urls == nil || it.pos >= len(it.urls) {
 		if it.urls != nil { // current leaf finished
@@ -246,7 +250,10 @@ func (it *iterator) Next(ctx context.Context) bool {
 		}
 		urls, err := it.readLeaf(ctx, it.leaves[it.leaf])
 		if err != nil {
-			if blocking(err) {
+			// robots.txt that cannot be read closes the whole host. A leaf
+			// that robots.txt or terms close is one part of the board:
+			// skipped, and the pass is truncated (not the board closed).
+			if errors.Is(err, robots.ErrUnreachable) {
 				it.err = fmt.Errorf("sitemapcrawler: %s: %w", it.leaves[it.leaf], err)
 				return false
 			}
@@ -320,6 +327,25 @@ func (it *iterator) end() {
 	}
 }
 
+// relocate finds a resumed run's leaf in the freshly listed index by URL.
+// When the leaf has gone from the index, the pass continues at the saved
+// position but is truncated: what it would have read there is unknown.
+func (it *iterator) relocate() {
+	r := it.resume
+	if r == nil || r.LeafURL == "" {
+		return
+	}
+	for i, l := range it.leaves {
+		if l == r.LeafURL {
+			it.leaf, r.Leaf = i, i
+			return
+		}
+	}
+	it.markTruncated(TruncatedSitemapChanged)
+	it.leaf = min(r.Leaf, len(it.leaves))
+	it.resume = nil // the saved position belonged to the vanished leaf
+}
+
 // resumePos is where a resumed run continues in a leaf it was reading:
 // after the last URL it finished when still listed, else at the saved
 // position (clamped). Only the leaf the cursor names resumes mid-way.
@@ -339,64 +365,60 @@ func (it *iterator) resumePos(urls []string) int {
 	return min(r.Pos, len(urls))
 }
 
-// listLeaves reads robots.txt and the sitemap indexes (not the leaves) to
-// list the leaf sitemaps, in order.
+// listLeaves reads robots.txt and the root sitemaps to list the leaf
+// sitemaps, in order. Only the roots are fetched here: the children of a
+// root index are taken as leaves (a child that turns out to be an index
+// itself is expanded when it is read, see readLeaf). Only robots.txt and
+// the roots can close the host: a root robots.txt disallows, or terms
+// forbid, ends the crawl; anything below is skipped and truncates the pass.
 func (it *iterator) listLeaves(ctx context.Context) error {
 	roots, err := it.findSitemapURLs(ctx)
 	if err != nil {
 		return err
 	}
 	seen := map[string]bool{}
-	var walk func(u string, depth int) error
-	walk = func(u string, depth int) error {
-		if seen[u] || len(it.leaves) >= maxLeaves {
-			if len(it.leaves) >= maxLeaves {
-				it.markTruncated(TruncatedSitemapCap)
-			}
-			return nil
+	for _, r := range roots {
+		if seen[r] {
+			continue
 		}
-		seen[u] = true
-		if depth > 3 {
-			return nil
-		}
-		raw, err := it.fetchSitemap(ctx, u)
+		seen[r] = true
+		raw, err := it.fetchSitemap(ctx, r)
 		if err != nil {
 			if blocking(err) {
-				return err
+				return fmt.Errorf("sitemapcrawler: %w", err)
 			}
-			// The file may be a leaf that failed: keep it, readLeaf will
-			// report it; an index that failed loses its children.
-			it.leaves = append(it.leaves, u)
-			return nil
+			it.leafFailed = true
+			it.markTruncated(TruncatedSitemapFetch)
+			util.Log(ctx).WithError(err).WithField("url", r).Warn("sitemapcrawler: root sitemap failed")
+			continue
 		}
 		var idx sitemapIndex
 		if xml.Unmarshal(raw, &idx) == nil && len(idx.Sitemaps) > 0 {
 			for _, sm := range idx.Sitemaps {
-				if it.fetches >= maxSitemapFetches {
+				loc := strings.TrimSpace(sm.Loc)
+				if loc == "" || seen[loc] {
+					continue
+				}
+				if len(it.leaves) >= maxLeaves {
 					it.markTruncated(TruncatedSitemapCap)
-					return nil
+					break
 				}
-				if err := walk(strings.TrimSpace(sm.Loc), depth+1); err != nil {
-					return err
-				}
+				seen[loc] = true
+				it.leaves = append(it.leaves, loc)
 			}
-			return nil
+			continue
 		}
-		it.leaves = append(it.leaves, u)
-		it.leafCache = map[string][]byte{u: raw}
-		return nil
-	}
-	for _, r := range roots {
-		if err := walk(r, 0); err != nil {
-			return fmt.Errorf("sitemapcrawler: %w", err)
+		it.leaves = append(it.leaves, r)
+		if it.leafCache == nil {
+			it.leafCache = map[string][]byte{}
 		}
+		it.leafCache[r] = raw
 	}
 	return nil
 }
 
 // fetchSitemap GETs one sitemap file, paced, gunzipping .xml.gz bodies.
 func (it *iterator) fetchSitemap(ctx context.Context, u string) ([]byte, error) {
-	it.fetches++
 	if err := it.limiter.Wait(ctx, u, 0); err != nil {
 		return nil, fmt.Errorf("wait for %s: %w", u, err)
 	}
@@ -415,7 +437,8 @@ func (it *iterator) fetchSitemap(ctx context.Context, u string) ([]byte, error) 
 }
 
 // readLeaf returns the job URLs of one leaf urlset, after the lastmod
-// cutoff.
+// cutoff. A leaf that is itself a sitemap index has its children inserted
+// after it (and no URLs of its own).
 func (it *iterator) readLeaf(ctx context.Context, u string) ([]string, error) {
 	raw, ok := it.leafCache[u]
 	if !ok {
@@ -423,6 +446,11 @@ func (it *iterator) readLeaf(ctx context.Context, u string) ([]string, error) {
 		if raw, err = it.fetchSitemap(ctx, u); err != nil {
 			return nil, err
 		}
+	}
+	var idx sitemapIndex
+	if xml.Unmarshal(raw, &idx) == nil && len(idx.Sitemaps) > 0 {
+		it.expand(idx)
+		return []string{}, nil
 	}
 	var us urlSet
 	if err := xml.Unmarshal(raw, &us); err != nil {
@@ -443,6 +471,27 @@ func (it *iterator) readLeaf(ctx context.Context, u string) ([]string, error) {
 		out = append(out, loc)
 	}
 	return out, nil
+}
+
+// expand inserts a nested index's children after the current leaf.
+func (it *iterator) expand(idx sitemapIndex) {
+	known := map[string]bool{}
+	for _, l := range it.leaves {
+		known[l] = true
+	}
+	var kids []string
+	for _, sm := range idx.Sitemaps {
+		loc := strings.TrimSpace(sm.Loc)
+		if loc != "" && !known[loc] && len(it.leaves)+len(kids) < maxLeaves {
+			known[loc] = true
+			kids = append(kids, loc)
+		}
+	}
+	if len(it.leaves)+len(kids) >= maxLeaves {
+		it.markTruncated(TruncatedSitemapCap)
+	}
+	rest := append(kids, it.leaves[it.leaf+1:]...)
+	it.leaves = append(it.leaves[:it.leaf+1], rest...)
 }
 
 // unchanged reports whether a lastmod is before the run's cutoff. A
@@ -519,8 +568,12 @@ func (it *iterator) Cursor() json.RawMessage {
 	if !it.listed {
 		return nil
 	}
+	leafURL := ""
+	if it.leaf < len(it.leaves) {
+		leafURL = it.leaves[it.leaf]
+	}
 	b, err := json.Marshal(cursor{
-		Leaf: it.leaf, Pos: it.pos, Last: it.last, Since: it.lastSeenAt,
+		Leaf: it.leaf, LeafURL: leafURL, Pos: it.pos, Last: it.last, Since: it.lastSeenAt,
 		Trunc: it.trunc, Filtered: it.filtered, Seen: it.seen, Failed: it.leafFailed,
 	})
 	if err != nil {

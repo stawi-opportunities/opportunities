@@ -95,28 +95,59 @@ func TestPageCompletedLongWaitEscalates(t *testing.T) {
 	}
 }
 
-// A failure between waits (robots.txt unreachable, then disallowed again)
-// neither resets the wait nor the count: it is one more unproductive run.
-func TestPageCompletedFailureKeepsTheWait(t *testing.T) {
+// The waiting state always describes the latest crawl: a failure (or a
+// tuning outcome) ends it, so a source briefly closed and then failing for
+// another reason is not taken down as closed; and entering a state from
+// any other restarts its clock, so the takedown grace always applies.
+func TestPageCompletedWaitingStateFollowsTheLatestCrawl(t *testing.T) {
 	since := time.Now().Add(-72 * time.Hour)
-	repo := newFakeHealthRepo()
-	repo.src = &domain.Source{Status: domain.SourceActive, CrawlIntervalSec: 43200, HealthScore: 1,
-		WaitingSince: &since, WaitingState: CodeRobotsDisallowed, UnproductiveRuns: 5}
-	h := NewPageCompletedHandler(repo)
-	runPageCompleted(t, h, eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeRobotsUnreachable})
-	if _, touched := repo.waiting["s"]; touched {
-		t.Fatal("a failure must not reset the wait")
+	cases := []struct {
+		name      string
+		ev        eventsv1.CrawlPageCompletedV1
+		wantSince bool // still (or newly) waiting
+		restarted bool // since moved to now
+		wantState string
+	}{
+		{"failure ends the wait", eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeRobotsUnreachable}, false, false, ""},
+		{"tuning outcome ends the wait", eventsv1.CrawlPageCompletedV1{SourceID: "s", JobsFound: 10, JobsRejected: 9}, false, false, ""},
+		{"same state keeps its clock", eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeAuthorizationPending}, true, false, CodeAuthorizationPending},
+		{"another state restarts the clock", eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeRobotsDisallowed}, true, true, CodeRobotsDisallowed},
 	}
-	if repo.unproductive["s"] != 1 {
-		t.Fatalf("unproductive runs bumped %d times, want 1", repo.unproductive["s"])
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newFakeHealthRepo()
+			repo.src = &domain.Source{Status: domain.SourceActive, CrawlIntervalSec: 43200, HealthScore: 1,
+				WaitingSince: &since, WaitingState: CodeAuthorizationPending, UnproductiveRuns: 5}
+			before := time.Now()
+			runPageCompleted(t, NewPageCompletedHandler(repo), tc.ev)
+			w, touched := repo.waiting["s"]
+			switch {
+			case !tc.wantSince:
+				if !touched || w != nil || repo.waitState["s"] != "" {
+					t.Fatalf("waiting not cleared: %v %q", w, repo.waitState["s"])
+				}
+			case tc.restarted:
+				if w == nil || w.Before(before) || repo.waitState["s"] != tc.wantState {
+					t.Fatalf("waiting = %v %q, want restarted at now in %s", w, repo.waitState["s"], tc.wantState)
+				}
+			default:
+				if touched {
+					t.Fatalf("waiting rewritten: %v %q", w, repo.waitState["s"])
+				}
+			}
+		})
 	}
-	runPageCompleted(t, h, eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeRobotsDisallowed})
-	if _, touched := repo.waiting["s"]; touched {
-		t.Fatal("same waiting state: nothing to record")
-	}
-	runPageCompleted(t, h, eventsv1.CrawlPageCompletedV1{SourceID: "s", ErrorCode: CodeTermsForbidden})
-	if w := repo.waiting["s"]; w == nil || !w.Equal(since) || repo.waitState["s"] != CodeTermsForbidden {
-		t.Fatalf("waiting = %v %q, want since kept and state updated", w, repo.waitState["s"])
+}
+
+// A tuning outcome in the middle of a run does not move last_seen_at.
+func TestPageCompletedTuningPathRespectsPassEnded(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		repo := newFakeHealthRepo()
+		runPageCompleted(t, NewPageCompletedHandler(repo),
+			eventsv1.CrawlPageCompletedV1{SourceID: "s", JobsFound: 10, JobsRejected: 9, PassEnded: ended})
+		if _, moved := repo.lastSeen["s"]; moved != ended {
+			t.Fatalf("pass_ended=%v: last_seen_at moved=%v", ended, moved)
+		}
 	}
 }
 

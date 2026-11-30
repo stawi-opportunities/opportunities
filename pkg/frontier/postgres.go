@@ -583,3 +583,34 @@ func (f *PostgresFrontier) Fail(ctx context.Context, urlID string, runErr error,
 		return nil
 	})
 }
+
+// Defer implements Frontier.Defer: back to pending at until, the claim's
+// attempt given back, and the host's in-flight slot released.
+func (f *PostgresFrontier) Defer(ctx context.Context, urlID string, until time.Time, reason string) error {
+	if urlID == "" {
+		return errors.New("frontier defer: empty url_id")
+	}
+	return f.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		var r row
+		if err := tx.Where("url_id = ?", urlID).First(&r).Error; err != nil {
+			return fmt.Errorf("frontier defer load: %w", err)
+		}
+		if err := tx.Model(&row{}).Where("url_id = ?", urlID).Updates(map[string]any{
+			"state":           string(StatePending),
+			"next_attempt_at": until.UTC(),
+			"attempts":        gorm.Expr("GREATEST(attempts - 1, 0)"),
+			"last_error":      reason,
+			"claimed_by":      nil,
+			"claimed_at":      nil,
+		}).Error; err != nil {
+			return fmt.Errorf("frontier defer flip: %w", err)
+		}
+		if r.Host != "" {
+			if err := tx.Exec(`UPDATE host_state SET concurrency_now = GREATEST(concurrency_now - 1, 0) WHERE host = ?`,
+				r.Host).Error; err != nil {
+				return fmt.Errorf("frontier defer host_state: %w", err)
+			}
+		}
+		return nil
+	})
+}

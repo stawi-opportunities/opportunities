@@ -177,6 +177,14 @@ func (h *Handler) drain(ctx context.Context) error {
 // emits VariantIngestedV1, and Completes the frontier row. On any
 // transport / status error the worker calls Fail with the configured
 // retry budget so the URL backs off and retries.
+const (
+	// deferNotCrawling is how long a URL of a paused or stopped source
+	// waits before it is looked at again.
+	deferNotCrawling = 6 * time.Hour
+	// deferClosed is how long a URL robots.txt or terms close waits.
+	deferClosed = 24 * time.Hour
+)
+
 func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	// Per-URL deadline so fetch, storage, extraction, and enqueue cannot hang
 	// indefinitely. Must stay below the frontier reclaim lease
@@ -216,19 +224,22 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 	}
 
 	if src.Status != domain.SourceActive && src.Status != domain.SourceDegraded {
-		log.WithField("status", src.Status).Debug("frontier-worker: source not crawling; URL dropped without fetching")
-		if err := h.deps.Frontier.Complete(ctx, u.URLID); err != nil {
-			log.WithError(err).Warn("frontier-worker: complete failed")
+		// Deferred, not dropped: a pause is temporary and the URL is still
+		// wanted when the source resumes.
+		log.WithField("status", src.Status).Debug("frontier-worker: source not crawling; URL deferred without fetching")
+		if err := h.deps.Frontier.Defer(ctx, u.URLID, time.Now().Add(deferNotCrawling), "source "+string(src.Status)); err != nil {
+			log.WithError(err).Warn("frontier-worker: defer failed")
 		}
 		return
 	}
 
 	body, status, err := h.deps.Fetcher.Get(ctx, u.CanonicalURL, nil)
 	if errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden) {
-		// The site closes this URL to the crawler: retrying cannot help.
-		log.WithError(err).Info("frontier-worker: URL closed by robots.txt or terms; dropped")
-		if cerr := h.deps.Frontier.Complete(ctx, u.URLID); cerr != nil {
-			log.WithError(cerr).Warn("frontier-worker: complete failed")
+		// The site closes this URL to the crawler for now: deferred (no
+		// attempt spent), so a robots.txt change does not lose it.
+		log.WithError(err).Info("frontier-worker: URL closed by robots.txt or terms; deferred")
+		if derr := h.deps.Frontier.Defer(ctx, u.URLID, time.Now().Add(deferClosed), err.Error()); derr != nil {
+			log.WithError(derr).Warn("frontier-worker: defer failed")
 		}
 		return
 	}

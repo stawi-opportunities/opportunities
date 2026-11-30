@@ -76,29 +76,34 @@ func TestExecutor_APIPage(t *testing.T) {
 	assert.Equal(t, "Py Eng", items[1].Title)
 }
 
-// An api page refused with 401/403 is "authorisation pending" (e.g. an
-// appname the provider has not approved yet), told apart from other errors.
-func TestAPIPageForbiddenIsAuthorizationPending(t *testing.T) {
-	for _, status := range []int{401, 403} {
-		rec := &Recipe{Acquisition: "api", Kind: KindRule{Mode: "fixed", Fixed: "job"},
-			List:   ListRule{Mode: "api", Endpoint: "https://api.example.org/v2/jobs", ItemsPath: "$.data", Pagination: Pagination{Mode: "none"}},
-			Detail: DetailRule{RecordSource: "record"}}
-		f := statusFetcher{status: status, body: `{"status":403,"error":{"message":"You are not using an approved appname."}}`}
-		ex := NewExecutor(rec, f)
-		_, _, got, _, _, err := ex.Page(context.Background(), domain.Source{BaseURL: "https://api.example.org"}, PageState{})
-		if !errors.Is(err, ErrAuthorizationPending) {
-			t.Fatalf("status %d: err = %v, want ErrAuthorizationPending", status, err)
-		}
-		if got != status {
-			t.Fatalf("status = %d", got)
-		}
-	}
-	f := statusFetcher{status: 500, body: "oops"}
+// An api page refused for its credential is "authorisation pending":
+// any 401, and a 403 whose body names the key or appname (ReliefWeb's
+// unapproved appname). A WAF or block-page 403 is an ordinary failure.
+func TestAPIPageAuthorizationPending(t *testing.T) {
 	rec := &Recipe{Acquisition: "api", Kind: KindRule{Mode: "fixed", Fixed: "job"},
-		List: ListRule{Mode: "api", Endpoint: "https://api.example.org/v2/jobs", Pagination: Pagination{Mode: "none"}}}
-	_, _, _, _, _, err := NewExecutor(rec, f).Page(context.Background(), domain.Source{BaseURL: "https://api.example.org"}, PageState{})
-	if err == nil || errors.Is(err, ErrAuthorizationPending) {
-		t.Fatalf("500: err = %v, want a plain failure", err)
+		List:   ListRule{Mode: "api", Endpoint: "https://api.example.org/v2/jobs", ItemsPath: "$.data", Pagination: Pagination{Mode: "none"}},
+		Detail: DetailRule{RecordSource: "record"}}
+	cases := []struct {
+		name    string
+		status  int
+		body    string
+		pending bool
+	}{
+		{"reliefweb unapproved appname", 403, `{"status":403,"time":13,"error":{"type":"AccessDeniedHttpException","message":"You are not using an approved appname. Kindly request an appname from ReliefWeb here: https:\/\/apidoc.reliefweb.int\/#appname"}}`, true},
+		{"401 without body", 401, "", true},
+		{"403 invalid api key", 403, `{"error":"Invalid API key"}`, true},
+		{"403 waf block page", 403, `<html><title>Attention Required! | Cloudflare</title>Sorry, you have been blocked</html>`, false},
+		{"403 empty", 403, "", false},
+		{"500", 500, "oops", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ex := NewExecutor(rec, statusFetcher{status: tc.status, body: tc.body})
+			_, _, got, _, _, err := ex.Page(context.Background(), domain.Source{BaseURL: "https://api.example.org"}, PageState{})
+			require.Error(t, err)
+			assert.Equal(t, tc.status, got)
+			assert.Equal(t, tc.pending, errors.Is(err, ErrAuthorizationPending), "err = %v", err)
+		})
 	}
 }
 

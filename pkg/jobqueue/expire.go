@@ -238,8 +238,17 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 	var hard time.Time
 	// MaxAge is a rolling window: only a healthy source ages out by it (see
 	// ExpiryPolicy.MaxAge). An unknown source has nothing vouching for it.
+	// Nor does a source crawled incrementally (sitemap lastmod cutoff): its
+	// passes re-read only changed entries, so a live, unchanged listing is
+	// not re-observed and would age out although it is still listed.
 	if p.MaxAge > 0 && len(src) == 1 && sourceHealthy(src[0].Status, src[0].NeedsTuning, src[0].ConsecutiveFailures) {
-		hard = now.Add(-p.MaxAge)
+		incremental, err := s.latestRunIncremental(ctx, sourceID)
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		if !incremental {
+			hard = now.Add(-p.MaxAge)
+		}
 	}
 	// A frontier source re-fetches no listing it already knows, so its
 	// last_seen_at says nothing about the board; an unknown source has no
@@ -264,6 +273,22 @@ func (s *Store) expiryThreshold(ctx context.Context, sourceID string, p ExpiryPo
 		return soft, false, nil
 	}
 	return hard, false, nil
+}
+
+// incrementalTruncation is the crawl_runs.truncated reason of a pass that
+// skipped entries unchanged since the last crawl (connectors.Incremental).
+const incrementalTruncation = "incremental"
+
+// latestRunIncremental reports whether the source's latest completed crawl
+// run was an incremental pass.
+func (s *Store) latestRunIncremental(ctx context.Context, sourceID string) (bool, error) {
+	var truncated []string
+	if err := s.db(ctx, true).WithContext(ctx).Raw(`SELECT truncated FROM crawl_runs
+		WHERE source_id = ? AND status = 'completed' ORDER BY started_at DESC LIMIT 1`, sourceID).
+		Scan(&truncated).Error; err != nil {
+		return false, fmt.Errorf("read latest crawl run of source %s: %w", sourceID, err)
+	}
+	return len(truncated) == 1 && truncated[0] == incrementalTruncation, nil
 }
 
 // closedPastGrace: an active or degraded source that robots.txt or its

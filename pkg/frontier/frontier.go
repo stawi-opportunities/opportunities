@@ -91,6 +91,12 @@ type Frontier interface {
 	// state='failed'. Decrements concurrency_now and bumps
 	// host_state.err_count_24h either way.
 	Fail(ctx context.Context, urlID string, runErr error, maxAttempts int) error
+
+	// Defer puts a claimed URL back to pending until until, without
+	// spending an attempt or recording an error: the URL is fine, the
+	// crawler may just not fetch it now (its source is paused, or
+	// robots.txt closes it for the moment). It is never lost.
+	Defer(ctx context.Context, urlID string, until time.Time, reason string) error
 }
 
 // ErrInvalidURL is returned by Enqueue when a row carries a

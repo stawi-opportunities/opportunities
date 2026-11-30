@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,7 @@ type fakeFrontier struct {
 	mu        sync.Mutex
 	completed []string
 	failed    []string
+	deferred  map[string]time.Time
 }
 
 func (f *fakeFrontier) Enqueue(context.Context, []frontier.URL) ([]frontier.EnqueueResult, error) {
@@ -36,6 +38,15 @@ func (f *fakeFrontier) Complete(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.completed = append(f.completed, id)
+	return nil
+}
+func (f *fakeFrontier) Defer(_ context.Context, id string, until time.Time, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deferred == nil {
+		f.deferred = map[string]time.Time{}
+	}
+	f.deferred[id] = until
 	return nil
 }
 func (f *fakeFrontier) Fail(_ context.Context, id string, _ error, _ int) error {
@@ -58,8 +69,8 @@ func (d *countingDoer) Do(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(d.body))}, nil
 }
 
-// A paused source's frontier URLs are dropped without a fetch, and a URL
-// robots.txt closes is dropped instead of retried.
+// A paused source's frontier URLs are deferred without a fetch, and a URL
+// robots.txt closes is deferred instead of retried: neither is lost.
 func TestRunOne_SkipsPausedSourcesAndClosedURLs(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := testhelpers.PostgresContainerNoMigrate(t, ctx)
@@ -78,10 +89,12 @@ func TestRunOne_SkipsPausedSourcesAndClosedURLs(t *testing.T) {
 
 	h.runOne(ctx, frontier.URL{URLID: "u1", SourceID: "paused", CanonicalURL: "https://paused.example.org/job/1"})
 	require.Zero(t, doer.hits, "a paused source's URL is not fetched")
-	require.Equal(t, []string{"u1"}, fr.completed)
+	require.Contains(t, fr.deferred, "u1")
+	require.Empty(t, fr.completed, "deferred, not completed")
 
 	h.runOne(ctx, frontier.URL{URLID: "u2", SourceID: "active", CanonicalURL: "https://active.example.org/closed/1"})
 	require.Equal(t, 1, doer.hits, "only robots.txt was fetched")
-	require.Equal(t, []string{"u1", "u2"}, fr.completed)
-	require.Empty(t, fr.failed, "a robots-closed URL is not retried")
+	require.Contains(t, fr.deferred, "u2")
+	require.Empty(t, fr.completed)
+	require.Empty(t, fr.failed, "a robots-closed URL spends no attempt")
 }

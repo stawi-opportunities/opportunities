@@ -112,6 +112,17 @@ func globMatch(pattern, path string, anchored bool) bool {
 	return true
 }
 
+// ProductToken is the User-Agent's product name, lowercased: the part
+// before the first "/" or space ("opportunities-bot" for
+// "opportunities-bot/2.0 (+https://stawicv.com)").
+func ProductToken(userAgent string) string {
+	t := strings.TrimSpace(userAgent)
+	if i := strings.IndexAny(t, "/ "); i >= 0 {
+		t = t[:i]
+	}
+	return strings.ToLower(t)
+}
+
 // PathOf is the part of a URL robots rules are matched against: the path
 // plus the query string, as a crawler requests it.
 func PathOf(u *url.URL) string {
@@ -125,9 +136,8 @@ func PathOf(u *url.URL) string {
 	return p
 }
 
-// Parse returns the rules of body that apply to userAgent. The most
-// specific User-agent token contained in userAgent selects its groups;
-// with none, the '*' groups apply. Every group naming the chosen token is
+// Parse returns the rules of body that apply to userAgent. The groups
+// naming userAgent's product token apply; with none, the '*' groups. Every group naming the chosen token is
 // merged (RFC 9309 section 2.2.1). An empty User-agent value names no
 // agent.
 func Parse(body, userAgent string) Rules {
@@ -143,7 +153,9 @@ func Parse(body, userAgent string) Rules {
 		body = body[:MaxBodyBytes]
 	}
 	scanner := bufio.NewScanner(strings.NewReader(body))
-	scanner.Buffer(make([]byte, 0, 64*1024), 64*1024)
+	// A line may be as long as the parsed body, so no line is cut or
+	// stops the scan (the body is already capped at MaxBodyBytes).
+	scanner.Buffer(make([]byte, 0, 64*1024), MaxBodyBytes+1)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if i := strings.Index(line, "#"); i >= 0 {
@@ -174,11 +186,15 @@ func Parse(body, userAgent string) Rules {
 		}
 	}
 
-	uaLower := strings.ToLower(userAgent)
+	// Groups are matched against the crawler's product token (RFC 9309
+	// section 2.2.1), not any substring of the full User-Agent: a group
+	// named after a word that happens to appear in the UA's comment or URL
+	// must not apply.
+	token := ProductToken(userAgent)
 	chosen := ""
 	for i := range groups {
 		for _, a := range groups[i].agents {
-			if a != "" && a != "*" && strings.Contains(uaLower, a) && len(a) > len(chosen) {
+			if a != "" && a != "*" && a == token {
 				chosen = a
 			}
 		}

@@ -1,6 +1,7 @@
 package robots
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -55,6 +56,10 @@ func TestRobotsRules(t *testing.T) {
 		{"first star group still applies after merge", "User-agent: *\nDisallow: /a\n\nUser-agent: *\nDisallow: /b\n", "/a/1", false},
 		{"empty agent names no agent", "User-agent:\nDisallow: /\n\nUser-agent: *\nDisallow: /private\n", "/jobs", true},
 		{"own token beats star", "User-agent: *\nDisallow: /\n\nUser-agent: opportunities-bot\nAllow: /\n", "/jobs", true},
+		{"own token is case-insensitive", "User-agent: *\nDisallow: /\n\nUser-agent: Opportunities-Bot\nAllow: /\n", "/jobs", true},
+		{"a word in the UA comment is not the token", "User-agent: *\nAllow: /\n\nUser-agent: stawicv\nDisallow: /\n", "/jobs", true},
+		{"a token prefix is not the token", "User-agent: *\nAllow: /\n\nUser-agent: opportunities\nDisallow: /\n", "/jobs", true},
+		{"a line longer than 64 KiB", "User-agent: *\nDisallow: /" + strings.Repeat("x", 70*1024) + "\nDisallow: /private\n", "/private/1", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,6 +87,18 @@ func TestGlobMatch(t *testing.T) {
 	for _, tc := range cases {
 		if got := globMatch(tc.pattern, tc.path, tc.anchored); got != tc.want {
 			t.Errorf("globMatch(%q, %q, %v) = %v, want %v", tc.pattern, tc.path, tc.anchored, got, tc.want)
+		}
+	}
+}
+
+func TestProductToken(t *testing.T) {
+	for ua, want := range map[string]string{
+		"opportunities-bot/2.0 (+https://stawicv.com)": "opportunities-bot",
+		"Mozilla/5.0 (compatible)":                     "mozilla",
+		"plainbot":                                     "plainbot",
+	} {
+		if got := ProductToken(ua); got != want {
+			t.Errorf("ProductToken(%q) = %q, want %q", ua, got, want)
 		}
 	}
 }

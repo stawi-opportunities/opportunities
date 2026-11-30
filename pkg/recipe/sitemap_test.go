@@ -166,3 +166,56 @@ func TestSitemapMode_ClosedHostIsReportedWithItsCause(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// routeFetcher answers by path: an error for some, a body for others.
+type routeFetcher struct {
+	errs   map[string]error
+	bodies map[string]string
+}
+
+func (f routeFetcher) Get(_ context.Context, u string) ([]byte, int, error) {
+	for suffix, err := range f.errs {
+		if strings.HasSuffix(u, suffix) {
+			return nil, 0, err
+		}
+	}
+	for suffix, body := range f.bodies {
+		if strings.HasSuffix(u, suffix) {
+			return []byte(body), 200, nil
+		}
+	}
+	return nil, 404, nil
+}
+
+// A sub-sitemap robots.txt disallows is skipped: the board is not closed,
+// the allowed sub-sitemap's jobs are read and the pass is truncated.
+func TestSitemapMode_DisallowedSubSitemapIsSkipped(t *testing.T) {
+	b := "https://board.example"
+	jobPage := `<html><head><script type="application/ld+json">{"@type":"JobPosting","title":"Role","description":"A long enough description for this role to pass.","hiringOrganization":{"name":"Acme"}}</script></head></html>`
+	f := routeFetcher{
+		errs: map[string]error{"/leaf-archive.xml": fmt.Errorf("get: %w", robots.ErrDisallowed)},
+		bodies: map[string]string{
+			"/index.xml":  `<sitemapindex><sitemap><loc>` + b + `/leaf-archive.xml</loc></sitemap><sitemap><loc>` + b + `/leaf-b.xml</loc></sitemap></sitemapindex>`,
+			"/leaf-b.xml": `<urlset><url><loc>` + b + `/job/b1</loc></url></urlset>`,
+			"/job/b1":     jobPage,
+		},
+	}
+	rec := &Recipe{
+		Acquisition: "structured_data", Kind: KindRule{Mode: "fixed", Fixed: "job"},
+		List: ListRule{Mode: "sitemap", Endpoint: b + "/index.xml", LinkPattern: "/job/"},
+		Detail: DetailRule{
+			Title:         FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.title"},
+			Description:   FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.description"},
+			IssuingEntity: FieldExtractor{From: []string{"json_ld"}, JSONPath: "$.hiringOrganization.name"},
+			ApplyURL:      FieldExtractor{From: []string{"page_url"}},
+		},
+	}
+	ex := NewExecutor(rec, f)
+	items, _, _, _, done, err := ex.Page(context.Background(), domain.Source{BaseURL: b}, PageState{})
+	if err != nil || !done || len(items) != 1 {
+		t.Fatalf("items=%d done=%v err=%v, want leaf-b's job", len(items), done, err)
+	}
+	if ex.Truncation() != TruncatedSitemapFetch {
+		t.Fatalf("truncation = %q", ex.Truncation())
+	}
+}

@@ -63,3 +63,25 @@ func TestExpireStale_ClosedSourcesAfterGrace(t *testing.T) {
 		require.False(t, h, "%s: in grace, paused, or only awaiting authorisation", c)
 	}
 }
+
+// A source crawled incrementally (sitemap lastmod cutoff) does not re-read
+// unchanged listings, so MaxAge does not age them out; a source whose
+// latest pass was full does.
+func TestExpireStale_MaxAgeSkipsIncrementalSources(t *testing.T) {
+	d := newDualDB(t)
+	now := time.Now().UTC()
+	for _, id := range []string{"incremental", "full"} {
+		d.addSource(t, id, domain.SourceActive)
+		d.observe(t, id, "old-"+id, "c-old-"+id, now.Add(-40*day))
+	}
+	require.NoError(t, d.crawl.Exec(`INSERT INTO crawl_runs (id, source_id, status, started_at, jobs_found, completed_at, truncated)
+		VALUES ('r-inc', 'incremental', 'completed', ?, 3, ?, 'incremental')`, now.Add(-time.Hour), now).Error)
+	d.crawlRun(t, "full", domain.CrawlRunCompleted, now.Add(-time.Hour), 3)
+
+	got := d.expire(t, jobqueue.ExpiryPolicy{MaxAge: 30 * day, MissedRuns: 5})
+	require.Zero(t, got["incremental"].Expired)
+	h, _ := d.hidden(t, "c-old-incremental")
+	require.False(t, h, "an unchanged listing on an incremental board stays")
+	h, _ = d.hidden(t, "c-old-full")
+	require.True(t, h, "MaxAge still applies to a fully crawled board")
+}
