@@ -917,6 +917,8 @@ export type SettingView = SettingDef & {
   version: number;
   updated_by?: string;
   updated_at?: string;
+  /** What each consumer last reported it resolved (override, its env, or the default). */
+  effective?: Record<string, { value: string; reported_at: string; stale: boolean }>;
 };
 
 export type SettingsResponse = { settings: SettingView[]; refresh_interval: string };
@@ -1252,15 +1254,16 @@ export type AuditFilter = {
   actor?: string;
   action?: string;
   before?: string;
+  before_id?: string;
   limit?: number;
 };
 
 export const listAudit = (f: AuditFilter = {}) => {
   const qs = new URLSearchParams();
-  for (const k of ["resource_type", "resource_id", "actor", "action", "before"] as const) {
+  for (const k of ["resource_type", "resource_id", "actor", "action", "before", "before_id"] as const) {
     const v = f[k]?.trim();
     if (v) qs.set(k, v);
   }
   qs.set("limit", String(f.limit ?? 50));
-  return adminGet<{ entries: AuditEntry[]; next_before: string }>(`/admin/audit?${qs.toString()}`);
+  return adminGet<{ entries: AuditEntry[]; next_before: string; next_before_id?: string }>(`/admin/audit?${qs.toString()}`);
 };

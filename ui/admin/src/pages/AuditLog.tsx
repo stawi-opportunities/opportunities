@@ -15,9 +15,12 @@ export function AuditLog() {
 
   const q = useInfiniteQuery({
     queryKey: ["admin-audit", filter],
-    queryFn: ({ pageParam }) => listAudit({ ...filter, before: pageParam || undefined, limit: PAGE }),
-    initialPageParam: "",
-    getNextPageParam: (last) => (last.entries.length >= PAGE && last.next_before ? last.next_before : undefined),
+    // The cursor is (created_at, id), so entries sharing a timestamp are never skipped.
+    queryFn: ({ pageParam }) =>
+      listAudit({ ...filter, before: pageParam.before || undefined, before_id: pageParam.id || undefined, limit: PAGE }),
+    initialPageParam: { before: "", id: "" },
+    getNextPageParam: (last) =>
+      last.entries.length >= PAGE && last.next_before ? { before: last.next_before, id: last.next_before_id ?? "" } : undefined,
   });
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {

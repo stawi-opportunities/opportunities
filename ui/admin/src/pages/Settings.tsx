@@ -216,6 +216,18 @@ function SettingRow({ setting: s, refresh }: { setting: SettingView; refresh: st
         <p className="mt-1 text-xs text-secondary">
           <code>{s.key}</code> · read by {s.consumers.join(", ")}
         </p>
+        {s.effective && Object.keys(s.effective).length > 0 && (
+          <p className="mt-1 text-xs text-secondary" data-testid="in-force">
+            In force:{" "}
+            {Object.entries(s.effective).map(([component, e], i) => (
+              <span key={component}>
+                {i > 0 ? " · " : ""}
+                {component} <span className="font-semibold text-main">{e.value}</span>
+                {e.stale ? " (not reported recently)" : ""}
+              </span>
+            ))}
+          </p>
+        )}
       </div>
 
       <div className="min-w-0">
