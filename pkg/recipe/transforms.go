@@ -82,9 +82,6 @@ var transformRegistry = map[string]transformFn{
 		}
 		return stripped, nil
 	},
-	// infer_country maps a free-text location ("Lagos, Nigeria", "Remote,
-	// Kenya") onto an ISO 3166-1 alpha-2 code; an unknown place is an
-	// error, so the field falls back to the source's country.
 	// country_code reads an ISO 3166-1 alpha-2 code from a location field
 	// that ends in a country code or name ("ZA", "National, ZA",
 	// "SOKOTO (SKT), NG, 34269", "Kenya"), trying the whole value and then
@@ -114,6 +111,9 @@ var transformRegistry = map[string]transformFn{
 		}
 		return "", fmt.Errorf("african_country: no African place in %q", s)
 	},
+	// infer_country maps a free-text location ("Lagos, Nigeria", "Remote,
+	// Kenya") onto an ISO 3166-1 alpha-2 code; an unknown place is an
+	// error, so the field falls back to the source's country.
 	"infer_country": func(s string, _ transformCtx) (string, error) {
 		if cc := locale.InferCountry(s); cc != "" {
 			return cc, nil
