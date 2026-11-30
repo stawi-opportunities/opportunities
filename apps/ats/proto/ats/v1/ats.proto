@@ -288,6 +288,19 @@ service AtsService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
+  // Candidate side (self-service, no workspace): the interviews an employer
+  // proposed on one of the caller's own applications, their open times,
+  // and booking one. The application must be the caller's (one they made
+  // or consented to); anyone else's is NOT_FOUND. Interview panels are not
+  // shown to the candidate.
+  rpc ListMyInterviews(ListMyInterviewsRequest) returns (ListMyInterviewsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc ListMyInterviewSlots(ListMyInterviewSlotsRequest) returns (ListMyInterviewSlotsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc BookMyInterview(BookMyInterviewRequest) returns (BookMyInterviewResponse) {}
+
   rpc ScreenSummary(ScreenSummaryRequest) returns (ScreenSummaryResponse) {
     option (common.v1.method_permissions) = {permissions: ["ats_ai_use"]};
   }
@@ -569,6 +582,32 @@ message BookInterviewRequest {
   string end = 3;
 }
 message BookInterviewResponse {
+  Interview interview = 1;
+}
+
+message ListMyInterviewsRequest {
+  string application_id = 1;
+}
+message ListMyInterviewsResponse {
+  repeated Interview interviews = 1;
+}
+
+message ListMyInterviewSlotsRequest {
+  string application_id = 1;
+  string interview_id = 2;
+}
+message ListMyInterviewSlotsResponse {
+  repeated Slot slots = 1;
+}
+
+message BookMyInterviewRequest {
+  string application_id = 1;
+  string interview_id = 2;
+  // RFC 3339, one of ListMyInterviewSlots' starts.
+  string start = 3;
+  string end = 4;
+}
+message BookMyInterviewResponse {
   Interview interview = 1;
 }
 

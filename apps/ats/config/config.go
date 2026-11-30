@@ -44,10 +44,19 @@ type Config struct {
 	// (the Stawi CV tenant), each a parentless partition; never chosen by a
 	// request.
 	WorkspaceTenantID string `env:"HIRE_WORKSPACE_TENANT_ID" envDefault:""`
-	// LegacyPartitionID is the partition every employer shared before
-	// workspaces (the Stawi CV partition): setup adopts its ATS rows into a
-	// "Legacy workspace". Empty skips the adoption.
-	LegacyPartitionID string `env:"HIRE_LEGACY_PARTITION_ID" envDefault:""`
+	// WorkspaceRegistryPartitionID is the partition of the Stawi CV tenant
+	// the workspace registry (workspaces, members, invites) lives in: the
+	// Stawi CV partition. Required with JWT.
+	WorkspaceRegistryPartitionID string `env:"HIRE_WORKSPACE_REGISTRY_PARTITION_ID" envDefault:""`
+	// WorkspaceDailyCap caps new workspaces a day across all employers.
+	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
+
+	// ProfileServiceURI dials service-profile to read an invitee's verified
+	// email addresses (an invite is accepted only by its addressee).
+	// Required with JWT.
+	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
+	// ProfileServiceWorkloadAPITargetPath optional SPIFFE path.
+	ProfileServiceWorkloadAPITargetPath string `env:"PROFILE_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:""`
 
 	// CORSAllowedOrigins is the comma-separated list of browser origins
 	// allowed to call this API with credentials: exact origins

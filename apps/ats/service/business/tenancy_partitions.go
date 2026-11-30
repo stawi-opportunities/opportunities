@@ -2,10 +2,12 @@ package business
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
+	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -25,13 +27,14 @@ type TenancyPartitions struct {
 	TenantID string
 }
 
-func (t TenancyPartitions) CreateWorkspacePartition(ctx context.Context, name, ownerProfileID string) (string, string, error) {
+func (t TenancyPartitions) CreateWorkspacePartition(ctx context.Context, workspaceID, name, ownerProfileID string) (string, string, error) {
 	if t.Client == nil || t.TenantID == "" {
 		return "", "", fmt.Errorf("%w: tenancy client and tenant required", models.ErrUnavailable)
 	}
 	props, err := structpb.NewStruct(map[string]any{
-		"kind":              "hire_workspace",
+		"kind":              workspaceKind,
 		"product":           "stawi_cv_hire",
+		"workspace_id":      workspaceID,
 		"owner_profile_id":  ownerProfileID,
 		"allow_auto_access": false,
 	})
@@ -45,14 +48,59 @@ func (t TenancyPartitions) CreateWorkspacePartition(ctx context.Context, name, o
 		Properties:  props,
 	})
 	if err != nil {
-		return "", "", calendarErr("tenancy create partition", err)
+		return "", "", tenancyErr("create partition", err)
 	}
 	p := resp.GetData()
-	if p.GetId() == "" || p.GetTenantId() != t.TenantID || p.GetParentId() != "" {
-		return "", "", fmt.Errorf("ats: tenancy created partition %q in %q (parent %q), want a parentless partition of %q",
-			p.GetId(), p.GetTenantId(), p.GetParentId(), t.TenantID)
+	if err := t.checkWorkspacePartition(p); err != nil {
+		// Never use a partition that is not exactly what was asked for; it
+		// is not removed either (it may not be ours to remove).
+		return "", "", err
 	}
 	return p.GetTenantId(), p.GetId(), nil
+}
+
+const workspaceKind = "hire_workspace"
+
+// checkWorkspacePartition accepts only a parentless partition of the
+// configured tenant tagged as a Hire workspace with auto access off.
+func (t TenancyPartitions) checkWorkspacePartition(p *tenancyv1.PartitionObject) error {
+	props := p.GetProperties().GetFields()
+	auto, autoSet := props["allow_auto_access"]
+	switch {
+	case p.GetId() == "":
+		return fmt.Errorf("%w: tenancy returned no partition", models.ErrTenancy)
+	case p.GetTenantId() != t.TenantID:
+		return fmt.Errorf("%w: partition %q is in tenant %q, want %q", models.ErrTenancy, p.GetId(), p.GetTenantId(), t.TenantID)
+	case p.GetParentId() != "":
+		return fmt.Errorf("%w: partition %q has parent %q, want none", models.ErrTenancy, p.GetId(), p.GetParentId())
+	case props["kind"].GetStringValue() != workspaceKind:
+		return fmt.Errorf("%w: partition %q is not tagged %s", models.ErrTenancy, p.GetId(), workspaceKind)
+	case !autoSet || auto.GetBoolValue():
+		return fmt.Errorf("%w: partition %q must have allow_auto_access off", models.ErrTenancy, p.GetId())
+	}
+	return nil
+}
+
+// RemoveWorkspacePartition removes an orphan workspace partition.
+func (t TenancyPartitions) RemoveWorkspacePartition(ctx context.Context, partitionID string) error {
+	if t.Client == nil {
+		return fmt.Errorf("%w: tenancy client required", models.ErrUnavailable)
+	}
+	if _, err := t.Client.RemovePartition(ctx, &tenancyv1.RemovePartitionRequest{Id: partitionID}); err != nil {
+		return tenancyErr("remove partition", err)
+	}
+	return nil
+}
+
+// tenancyErr maps a tenancy failure: a refused request is an ATS
+// configuration or grant problem, never the caller's, so every failure is
+// ErrTenancy (Unavailable) with the tenancy code kept in the message.
+func tenancyErr(op string, err error) error {
+	var ce *connect.Error
+	if errors.As(err, &ce) {
+		return fmt.Errorf("%w: %s: %s: %s", models.ErrTenancy, op, ce.Code(), ce.Message())
+	}
+	return fmt.Errorf("%w: %s: %w", models.ErrTenancy, op, err)
 }
 
 // partitionName fits tenancy's 3-100 character name.
@@ -73,10 +121,12 @@ type LocalPartitions struct {
 	TenantID string
 }
 
-func (l LocalPartitions) CreateWorkspacePartition(context.Context, string, string) (string, string, error) {
+func (l LocalPartitions) CreateWorkspacePartition(context.Context, string, string, string) (string, string, error) {
 	tenant := l.TenantID
 	if tenant == "" {
 		tenant = "dev-tenant"
 	}
 	return tenant, util.IDString(), nil
 }
+
+func (LocalPartitions) RemoveWorkspacePartition(context.Context, string) error { return nil }

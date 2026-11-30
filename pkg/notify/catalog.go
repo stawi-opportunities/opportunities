@@ -1,6 +1,10 @@
 package notify
 
-import "github.com/stawi-opportunities/opportunities/pkg/brand"
+import (
+	"regexp"
+
+	"github.com/stawi-opportunities/opportunities/pkg/brand"
+)
 
 // Definition is one service-notification template the opportunities product owns.
 // Name is the template id used in Notification.Template (and MESSAGE_TEMPLATE_* env).
@@ -21,6 +25,28 @@ type Definition struct {
 // Catalog returns every opportunities template that must exist in service-notification.
 // Names come from cfg (resolved via Templates helpers) so env overrides stay consistent.
 func Catalog(cfg Templates) []Definition {
+	defs := catalog(cfg)
+	for i := range defs {
+		if h, ok := defs[i].Data["html"]; ok {
+			defs[i].Data["html"] = escapeHTMLVars(h)
+		}
+	}
+	return defs
+}
+
+// htmlVar is a bare variable output in a template: {{.name}} or {{.a.b}}.
+var htmlVar = regexp.MustCompile(`\{\{\s*(\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\s*\}\}`)
+
+// escapeHTMLVars HTML-escapes every variable an html body outputs
+// ({{.x}} becomes {{html .x}}): payload values (company names, titles)
+// are text, never markup, whichever template engine service-notification
+// runs (text/template's html function; html/template treats it as its own
+// escaper and does not escape twice). Conditions ({{if .x}}) are untouched.
+func escapeHTMLVars(body string) string {
+	return htmlVar.ReplaceAllString(body, "{{html $1}}")
+}
+
+func catalog(cfg Templates) []Definition {
 	return []Definition{
 		{
 			Name:         cfg.Ready(),

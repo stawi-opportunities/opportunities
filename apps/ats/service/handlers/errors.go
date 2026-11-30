@@ -33,6 +33,10 @@ func mapConnectErr(ctx context.Context, err error) error {
 		return connect.NewError(connect.CodePermissionDenied, err.Error()).WithCause(err)
 	case errors.Is(err, models.ErrRateLimited):
 		return connect.NewError(connect.CodeResourceExhausted, err.Error()).WithCause(err)
+	case errors.Is(err, models.ErrTenancy):
+		// Tenancy's reason names partitions and grants: log it, never return it.
+		util.Log(ctx).WithError(err).Error("ats: tenancy failed")
+		return connect.NewError(connect.CodeUnavailable, "ats: workspace setup is unavailable; try again later").WithCause(models.ErrTenancy)
 	case errors.Is(err, models.ErrUnavailable):
 		return connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
 	case errors.Is(err, context.Canceled):

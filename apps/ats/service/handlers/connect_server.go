@@ -394,3 +394,49 @@ func (s *ConnectServer) RemoveMember(ctx context.Context, req *atsv1.RemoveMembe
 	}
 	return &atsv1.RemoveMemberResponse{}, nil
 }
+
+func slotsProto(slots []models.Slot) []*atsv1.Slot {
+	out := make([]*atsv1.Slot, 0, len(slots))
+	for _, sl := range slots {
+		out = append(out, &atsv1.Slot{Start: fmtTime(sl.Start), End: fmtTime(sl.End)})
+	}
+	return out
+}
+
+func (s *ConnectServer) ListMyInterviews(ctx context.Context, req *atsv1.ListMyInterviewsRequest) (*atsv1.ListMyInterviewsResponse, error) {
+	rows, err := s.svc.MyInterviews(ctx, req.GetApplicationId())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	out := make([]*atsv1.Interview, 0, len(rows))
+	for _, iv := range rows {
+		out = append(out, interviewProto(iv))
+	}
+	return &atsv1.ListMyInterviewsResponse{Interviews: out}, nil
+}
+
+func (s *ConnectServer) ListMyInterviewSlots(ctx context.Context, req *atsv1.ListMyInterviewSlotsRequest) (*atsv1.ListMyInterviewSlotsResponse, error) {
+	slots, err := s.svc.MyInterviewSlots(ctx, req.GetApplicationId(), req.GetInterviewId())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.ListMyInterviewSlotsResponse{Slots: slotsProto(slots)}, nil
+}
+
+func (s *ConnectServer) BookMyInterview(ctx context.Context, req *atsv1.BookMyInterviewRequest) (*atsv1.BookMyInterviewResponse, error) {
+	start, err := parseTime(req.GetStart())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+	}
+	end, err := parseTime(req.GetEnd())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+	}
+	iv, err := s.svc.BookMyInterview(ctx, req.GetApplicationId(), business.BookInterviewInput{
+		InterviewID: req.GetInterviewId(), Start: start, End: end,
+	})
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.BookMyInterviewResponse{Interview: interviewProto(iv)}, nil
+}

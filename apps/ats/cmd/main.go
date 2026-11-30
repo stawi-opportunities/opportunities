@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
+	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	apis "github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
@@ -64,15 +65,7 @@ func main() {
 		migrationPath = "apps/ats/migrations/0001"
 	}
 	svc.Setup().RegisterFunc(setup.NameMigrate, func(mctx context.Context) error {
-		if err := repository.Migrate(mctx, svc.DatastoreManager(), migrationPath); err != nil {
-			return err
-		}
-		adopted, err := repository.AdoptLegacyWorkspace(mctx, svc.DatastoreManager(),
-			cfg.WorkspaceTenantID, cfg.LegacyPartitionID)
-		if adopted {
-			util.Log(mctx).Info("ats: pre-workspace rows adopted into 'Legacy workspace'")
-		}
-		return err
+		return repository.Migrate(mctx, svc.DatastoreManager(), migrationPath)
 	})
 
 	// Setup Job: migrate + permission namespace registration, then exit.
@@ -185,20 +178,30 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, err
 	}
+	emails, err := setupProfileEmails(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := workspaceRegistry(cfg)
+	if err != nil {
+		return nil, err
+	}
 	biz := business.NewService(business.Deps{
-		Workspaces:   repository.NewWorkspaceRepository(dbPool),
-		Partitions:   partitions,
-		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
-		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
-		StageEvents:  repository.NewStageEventRepository(ctx, dbPool, workMan),
-		Availability: repository.NewAvailabilityRepository(ctx, dbPool, workMan),
-		Interviews:   repository.NewInterviewRepository(ctx, dbPool, workMan),
-		Hires:        repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
-		Outbox:       outbox,
-		AiRuns:       repository.NewAiRunRepository(ctx, dbPool, workMan),
-		Idempotency:  idem,
-		Matching:     matching,
-		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
+		Workspaces:        repository.NewWorkspaceRepository(dbPool, registry),
+		Partitions:        partitions,
+		Emails:            emails,
+		WorkspaceDailyCap: cfg.WorkspaceDailyCap,
+		Jobs:              repository.NewJobRepository(ctx, dbPool, workMan),
+		Applications:      repository.NewApplicationRepository(ctx, dbPool, workMan),
+		StageEvents:       repository.NewStageEventRepository(ctx, dbPool, workMan),
+		Availability:      repository.NewAvailabilityRepository(ctx, dbPool, workMan),
+		Interviews:        repository.NewInterviewRepository(ctx, dbPool, workMan),
+		Hires:             repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
+		Outbox:            outbox,
+		AiRuns:            repository.NewAiRunRepository(ctx, dbPool, workMan),
+		Idempotency:       idem,
+		Matching:          matching,
+		Billing:           business.LedgerBillingEmitter{Prefix: "result_hire"},
 		Notify: business.NotificationNotifier{
 			Outbox:              outbox,
 			Notify:              notifyClient,
@@ -347,4 +350,38 @@ func setupWorkspacePartitions(ctx context.Context, cfg *atsconfig.Config) (busin
 	return business.TenancyPartitions{
 		Client: cli, TenantID: cfg.WorkspaceTenantID,
 	}, nil
+}
+
+// workspaceRegistry is the partition the workspace registry lives in (the
+// Stawi CV partition of the workspace tenant).
+func workspaceRegistry(cfg *atsconfig.Config) (repository.Registry, error) {
+	reg := repository.Registry{TenantID: cfg.WorkspaceTenantID, PartitionID: cfg.WorkspaceRegistryPartitionID}
+	if reg.TenantID == "" || reg.PartitionID == "" {
+		if cfg.AuthRequireJWT {
+			return reg, errors.New("ats: HIRE_WORKSPACE_TENANT_ID and HIRE_WORKSPACE_REGISTRY_PARTITION_ID are required")
+		}
+		return repository.Registry{TenantID: "dev-tenant", PartitionID: "dev-registry"}, nil
+	}
+	return reg, nil
+}
+
+// setupProfileEmails dials service-profile for an invitee's verified
+// emails. Required with JWT; without it (dev) invites cannot be accepted.
+func setupProfileEmails(ctx context.Context, cfg *atsconfig.Config) (business.EmailVerifier, error) {
+	if cfg.ProfileServiceURI == "" {
+		if cfg.AuthRequireJWT {
+			return nil, errors.New("ats: PROFILE_SERVICE_URI is required (an invite is accepted only by its addressee)")
+		}
+		util.Log(ctx).Warn("ats: PROFILE_SERVICE_URI unset — invites cannot be accepted")
+		return nil, nil
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+		Endpoint:              cfg.ProfileServiceURI,
+		WorkloadAPITargetPath: cfg.ProfileServiceWorkloadAPITargetPath,
+		ServiceID:             servicecatalog.ServiceProfile,
+	}, profilev1connect.NewProfileServiceClient)
+	if err != nil {
+		return nil, fmt.Errorf("ats: profile client: %w", err)
+	}
+	return business.ProfileEmails{Client: cli}, nil
 }

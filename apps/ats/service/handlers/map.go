@@ -133,7 +133,7 @@ func workspaceProto(ws *models.Workspace, role string) *atsv1.Workspace {
 		return nil
 	}
 	return &atsv1.Workspace{
-		Id: ws.ID, Name: ws.Name, PartitionId: ws.PartitionID, Role: role, CreatedAt: fmtTime(ws.CreatedAt),
+		Id: ws.ID, Name: ws.Name, PartitionId: ws.DataPartitionID, Role: role, CreatedAt: fmtTime(ws.CreatedAt),
 	}
 }
 

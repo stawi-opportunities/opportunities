@@ -60,8 +60,13 @@ type Deps struct {
 	Workspaces repository.WorkspaceRepository
 	// Partitions creates workspace tenancy partitions.
 	Partitions PartitionProvisioner
-	Notify     Notifier
-	AI         AIAssistant
+	// Emails reads a profile's verified email addresses (invite binding).
+	Emails EmailVerifier
+	// WorkspaceDailyCap caps new workspaces a day across all employers
+	// (0: DefaultWorkspaceDailyCap).
+	WorkspaceDailyCap int64
+	Notify            Notifier
+	AI                AIAssistant
 	// Calendar is required: all availability, slots, and bookings go through service_calendar.
 	Calendar InterviewCalendar
 

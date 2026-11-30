@@ -52,6 +52,7 @@ type Deps struct {
 	Idempotency repository.IdempotencyRepository
 	Talent      *FakeTalent
 	Partitions  *FakePartitions
+	Emails      *FakeEmails
 	// cfg is the service config, reused by OwnerDatastore.
 	cfg atsconfig.Config
 }
@@ -164,9 +165,11 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 
 	talent := NewFakeTalent()
 	partitions := &FakePartitions{TenantID: "stawicv-tenant"}
+	emails := &FakeEmails{}
 	biz := business.NewService(business.Deps{
-		Workspaces:   repository.NewWorkspaceRepository(dbPool),
+		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
 		Partitions:   partitions,
+		Emails:       emails,
 		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
 		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
 		StageEvents:  repository.NewStageEventRepository(ctx, dbPool, workMan),
@@ -193,9 +196,13 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		Idempotency: idem,
 		Talent:      talent,
 		Partitions:  partitions,
+		Emails:      emails,
 		cfg:         cfg,
 	}
 }
+
+// TestRegistry is the workspace registry partition in tests.
+var TestRegistry = repository.Registry{TenantID: "stawicv-tenant", PartitionID: "stawicv-registry"}
 
 // calendarOr is cal, or the in-process fake of service_calendar's port.
 func calendarOr(cal business.InterviewCalendar) business.InterviewCalendar {
@@ -250,10 +257,14 @@ type FakePartitions struct {
 	TenantID string
 	mu       sync.Mutex
 	Created  []string
+	Live     []string
+	Removed  []string
 	Fail     error
+	// OnCreate runs after the partition is created, before it is returned.
+	OnCreate func()
 }
 
-func (f *FakePartitions) CreateWorkspacePartition(_ context.Context, name, _ string) (string, string, error) {
+func (f *FakePartitions) CreateWorkspacePartition(_ context.Context, _, name, _ string) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.Fail != nil {
@@ -261,5 +272,39 @@ func (f *FakePartitions) CreateWorkspacePartition(_ context.Context, name, _ str
 	}
 	id := util.IDString()
 	f.Created = append(f.Created, name)
+	f.Live = append(f.Live, id)
+	if f.OnCreate != nil {
+		f.OnCreate()
+	}
 	return f.TenantID, id, nil
+}
+
+// RemoveWorkspacePartition records an orphan removal.
+func (f *FakePartitions) RemoveWorkspacePartition(_ context.Context, partitionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Removed = append(f.Removed, partitionID)
+	return nil
+}
+
+// FakeEmails is the verified emails of each profile (service-profile).
+type FakeEmails struct {
+	mu     sync.Mutex
+	emails map[string][]string
+}
+
+// Verify records email as a verified address of profileID.
+func (f *FakeEmails) Verify(profileID, email string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.emails == nil {
+		f.emails = map[string][]string{}
+	}
+	f.emails[profileID] = append(f.emails[profileID], email)
+}
+
+func (f *FakeEmails) VerifiedEmails(_ context.Context, profileID string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.emails[profileID]...), nil
 }

@@ -6,9 +6,12 @@ import (
 	"github.com/pitabwire/frame/v3/data"
 )
 
-// Workspace is an employer's company workspace: a tenancy partition under
-// the Stawi CV partition. Its own row lives in that partition
-// (BaseModel.PartitionID == WorkspacePartitionID).
+// Workspace is an employer's company workspace. Its data (jobs,
+// applications, interviews) lives in its own parentless tenancy partition
+// of the Stawi CV tenant (DataTenantID/DataPartitionID). The workspace,
+// member and invite rows themselves are the registry: they live in the
+// Stawi CV registry partition (BaseModel tenancy), where membership is
+// decided before a request is bound to a workspace.
 type Workspace struct {
 	data.BaseModel `gorm:"embedded"`
 
@@ -16,7 +19,12 @@ type Workspace struct {
 	// NameKey is the normalised name; an owner has one workspace per name.
 	NameKey        string `gorm:"type:varchar(120);not null;uniqueIndex:ats_ws_owner_name,expression:owner_profile_id\\,name_key,where:deleted_at IS NULL" json:"-"`
 	OwnerProfileID string `gorm:"type:varchar(50);not null;index" json:"owner_profile_id"`
-	Status         string `gorm:"type:varchar(20);not null;default:'active'" json:"status"`
+	// Status: provisioning (its partition is being created), active.
+	Status string `gorm:"type:varchar(20);not null;default:'active'" json:"status"`
+	// DataTenantID / DataPartitionID: the workspace's own partition (empty
+	// while provisioning).
+	DataTenantID    string `gorm:"type:varchar(50);not null;default:''" json:"data_tenant_id"`
+	DataPartitionID string `gorm:"type:varchar(50);not null;default:'';index" json:"data_partition_id"`
 }
 
 func (Workspace) TableName() string { return "ats_workspaces" }
@@ -37,8 +45,9 @@ func (WorkspaceMember) TableName() string { return "ats_workspace_members" }
 type WorkspaceInvite struct {
 	data.BaseModel `gorm:"embedded"`
 
-	WorkspaceID string     `gorm:"type:varchar(50);not null;index" json:"workspace_id"`
-	Email       string     `gorm:"type:text;not null" json:"email"`
+	// One pending invite per email per workspace: a new invite replaces it.
+	WorkspaceID string     `gorm:"type:varchar(50);not null;index;uniqueIndex:ats_ws_invite_pending,priority:1,where:status = 'pending' AND deleted_at IS NULL" json:"workspace_id"`
+	Email       string     `gorm:"type:text;not null;uniqueIndex:ats_ws_invite_pending,priority:2" json:"email"`
 	Role        string     `gorm:"type:varchar(20);not null" json:"role"`
 	TokenHash   string     `gorm:"type:varchar(64);not null;uniqueIndex" json:"-"`
 	Status      string     `gorm:"type:varchar(20);not null;default:'pending'" json:"status"`
@@ -56,7 +65,8 @@ const (
 	RoleRecruiter   = "recruiter"
 	RoleInterviewer = "interviewer"
 
-	WorkspaceActive = "active"
+	WorkspaceActive       = "active"
+	WorkspaceProvisioning = "provisioning"
 
 	InvitePending  = "pending"
 	InviteAccepted = "accepted"

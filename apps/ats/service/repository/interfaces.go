@@ -64,6 +64,9 @@ type ApplicationRepository interface {
 	// ListByProfileAllTenants lists a candidate's applications across every
 	// employer they applied or consented to, newest first.
 	ListByProfileAllTenants(ctx context.Context, profileID string, page Page) ([]*models.Application, error)
+	// GetForCandidate is application id if it is profileID's own (one they
+	// made or consented to), in any employer partition; nil otherwise.
+	GetForCandidate(ctx context.Context, id, profileID string) (*models.Application, error)
 	// CountByProfileSince counts applications a candidate created since t
 	// across every employer (apply rate limit).
 	CountByProfileSince(ctx context.Context, profileID string, since time.Time) (int64, error)

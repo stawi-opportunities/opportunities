@@ -2889,6 +2889,303 @@ func (x *BookInterviewResponse) GetInterview() *Interview {
 	return nil
 }
 
+type ListMyInterviewsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ApplicationId string                 `protobuf:"bytes,1,opt,name=application_id,json=applicationId,proto3" json:"application_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMyInterviewsRequest) Reset() {
+	*x = ListMyInterviewsRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMyInterviewsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMyInterviewsRequest) ProtoMessage() {}
+
+func (x *ListMyInterviewsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMyInterviewsRequest.ProtoReflect.Descriptor instead.
+func (*ListMyInterviewsRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *ListMyInterviewsRequest) GetApplicationId() string {
+	if x != nil {
+		return x.ApplicationId
+	}
+	return ""
+}
+
+type ListMyInterviewsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Interviews    []*Interview           `protobuf:"bytes,1,rep,name=interviews,proto3" json:"interviews,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMyInterviewsResponse) Reset() {
+	*x = ListMyInterviewsResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMyInterviewsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMyInterviewsResponse) ProtoMessage() {}
+
+func (x *ListMyInterviewsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMyInterviewsResponse.ProtoReflect.Descriptor instead.
+func (*ListMyInterviewsResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *ListMyInterviewsResponse) GetInterviews() []*Interview {
+	if x != nil {
+		return x.Interviews
+	}
+	return nil
+}
+
+type ListMyInterviewSlotsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ApplicationId string                 `protobuf:"bytes,1,opt,name=application_id,json=applicationId,proto3" json:"application_id,omitempty"`
+	InterviewId   string                 `protobuf:"bytes,2,opt,name=interview_id,json=interviewId,proto3" json:"interview_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMyInterviewSlotsRequest) Reset() {
+	*x = ListMyInterviewSlotsRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMyInterviewSlotsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMyInterviewSlotsRequest) ProtoMessage() {}
+
+func (x *ListMyInterviewSlotsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMyInterviewSlotsRequest.ProtoReflect.Descriptor instead.
+func (*ListMyInterviewSlotsRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *ListMyInterviewSlotsRequest) GetApplicationId() string {
+	if x != nil {
+		return x.ApplicationId
+	}
+	return ""
+}
+
+func (x *ListMyInterviewSlotsRequest) GetInterviewId() string {
+	if x != nil {
+		return x.InterviewId
+	}
+	return ""
+}
+
+type ListMyInterviewSlotsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Slots         []*Slot                `protobuf:"bytes,1,rep,name=slots,proto3" json:"slots,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMyInterviewSlotsResponse) Reset() {
+	*x = ListMyInterviewSlotsResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMyInterviewSlotsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMyInterviewSlotsResponse) ProtoMessage() {}
+
+func (x *ListMyInterviewSlotsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMyInterviewSlotsResponse.ProtoReflect.Descriptor instead.
+func (*ListMyInterviewSlotsResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *ListMyInterviewSlotsResponse) GetSlots() []*Slot {
+	if x != nil {
+		return x.Slots
+	}
+	return nil
+}
+
+type BookMyInterviewRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ApplicationId string                 `protobuf:"bytes,1,opt,name=application_id,json=applicationId,proto3" json:"application_id,omitempty"`
+	InterviewId   string                 `protobuf:"bytes,2,opt,name=interview_id,json=interviewId,proto3" json:"interview_id,omitempty"`
+	// RFC 3339, one of ListMyInterviewSlots' starts.
+	Start         string `protobuf:"bytes,3,opt,name=start,proto3" json:"start,omitempty"`
+	End           string `protobuf:"bytes,4,opt,name=end,proto3" json:"end,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BookMyInterviewRequest) Reset() {
+	*x = BookMyInterviewRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BookMyInterviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BookMyInterviewRequest) ProtoMessage() {}
+
+func (x *BookMyInterviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BookMyInterviewRequest.ProtoReflect.Descriptor instead.
+func (*BookMyInterviewRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *BookMyInterviewRequest) GetApplicationId() string {
+	if x != nil {
+		return x.ApplicationId
+	}
+	return ""
+}
+
+func (x *BookMyInterviewRequest) GetInterviewId() string {
+	if x != nil {
+		return x.InterviewId
+	}
+	return ""
+}
+
+func (x *BookMyInterviewRequest) GetStart() string {
+	if x != nil {
+		return x.Start
+	}
+	return ""
+}
+
+func (x *BookMyInterviewRequest) GetEnd() string {
+	if x != nil {
+		return x.End
+	}
+	return ""
+}
+
+type BookMyInterviewResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Interview     *Interview             `protobuf:"bytes,1,opt,name=interview,proto3" json:"interview,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BookMyInterviewResponse) Reset() {
+	*x = BookMyInterviewResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BookMyInterviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BookMyInterviewResponse) ProtoMessage() {}
+
+func (x *BookMyInterviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BookMyInterviewResponse.ProtoReflect.Descriptor instead.
+func (*BookMyInterviewResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *BookMyInterviewResponse) GetInterview() *Interview {
+	if x != nil {
+		return x.Interview
+	}
+	return nil
+}
+
 type GetInterviewICSRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	InterviewId   string                 `protobuf:"bytes,1,opt,name=interview_id,json=interviewId,proto3" json:"interview_id,omitempty"`
@@ -2898,7 +3195,7 @@ type GetInterviewICSRequest struct {
 
 func (x *GetInterviewICSRequest) Reset() {
 	*x = GetInterviewICSRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[48]
+	mi := &file_ats_v1_ats_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2910,7 +3207,7 @@ func (x *GetInterviewICSRequest) String() string {
 func (*GetInterviewICSRequest) ProtoMessage() {}
 
 func (x *GetInterviewICSRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[48]
+	mi := &file_ats_v1_ats_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2923,7 +3220,7 @@ func (x *GetInterviewICSRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInterviewICSRequest.ProtoReflect.Descriptor instead.
 func (*GetInterviewICSRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{48}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *GetInterviewICSRequest) GetInterviewId() string {
@@ -2942,7 +3239,7 @@ type GetInterviewICSResponse struct {
 
 func (x *GetInterviewICSResponse) Reset() {
 	*x = GetInterviewICSResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[49]
+	mi := &file_ats_v1_ats_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2954,7 +3251,7 @@ func (x *GetInterviewICSResponse) String() string {
 func (*GetInterviewICSResponse) ProtoMessage() {}
 
 func (x *GetInterviewICSResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[49]
+	mi := &file_ats_v1_ats_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2967,7 +3264,7 @@ func (x *GetInterviewICSResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInterviewICSResponse.ProtoReflect.Descriptor instead.
 func (*GetInterviewICSResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{49}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *GetInterviewICSResponse) GetIcs() string {
@@ -2985,7 +3282,7 @@ type GetMyAvailabilityRequest struct {
 
 func (x *GetMyAvailabilityRequest) Reset() {
 	*x = GetMyAvailabilityRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[50]
+	mi := &file_ats_v1_ats_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2997,7 +3294,7 @@ func (x *GetMyAvailabilityRequest) String() string {
 func (*GetMyAvailabilityRequest) ProtoMessage() {}
 
 func (x *GetMyAvailabilityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[50]
+	mi := &file_ats_v1_ats_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3010,7 +3307,7 @@ func (x *GetMyAvailabilityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMyAvailabilityRequest.ProtoReflect.Descriptor instead.
 func (*GetMyAvailabilityRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{50}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{56}
 }
 
 type GetMyAvailabilityResponse struct {
@@ -3022,7 +3319,7 @@ type GetMyAvailabilityResponse struct {
 
 func (x *GetMyAvailabilityResponse) Reset() {
 	*x = GetMyAvailabilityResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[51]
+	mi := &file_ats_v1_ats_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3034,7 +3331,7 @@ func (x *GetMyAvailabilityResponse) String() string {
 func (*GetMyAvailabilityResponse) ProtoMessage() {}
 
 func (x *GetMyAvailabilityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[51]
+	mi := &file_ats_v1_ats_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3047,7 +3344,7 @@ func (x *GetMyAvailabilityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMyAvailabilityResponse.ProtoReflect.Descriptor instead.
 func (*GetMyAvailabilityResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{51}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *GetMyAvailabilityResponse) GetAvailability() *Availability {
@@ -3068,7 +3365,7 @@ type SetMyAvailabilityRequest struct {
 
 func (x *SetMyAvailabilityRequest) Reset() {
 	*x = SetMyAvailabilityRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[52]
+	mi := &file_ats_v1_ats_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3080,7 +3377,7 @@ func (x *SetMyAvailabilityRequest) String() string {
 func (*SetMyAvailabilityRequest) ProtoMessage() {}
 
 func (x *SetMyAvailabilityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[52]
+	mi := &file_ats_v1_ats_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3093,7 +3390,7 @@ func (x *SetMyAvailabilityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMyAvailabilityRequest.ProtoReflect.Descriptor instead.
 func (*SetMyAvailabilityRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{52}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *SetMyAvailabilityRequest) GetTimezone() string {
@@ -3126,7 +3423,7 @@ type SetMyAvailabilityResponse struct {
 
 func (x *SetMyAvailabilityResponse) Reset() {
 	*x = SetMyAvailabilityResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[53]
+	mi := &file_ats_v1_ats_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3138,7 +3435,7 @@ func (x *SetMyAvailabilityResponse) String() string {
 func (*SetMyAvailabilityResponse) ProtoMessage() {}
 
 func (x *SetMyAvailabilityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[53]
+	mi := &file_ats_v1_ats_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3151,7 +3448,7 @@ func (x *SetMyAvailabilityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetMyAvailabilityResponse.ProtoReflect.Descriptor instead.
 func (*SetMyAvailabilityResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{53}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *SetMyAvailabilityResponse) GetAvailability() *Availability {
@@ -3173,7 +3470,7 @@ type ListMyApplicationsRequest struct {
 
 func (x *ListMyApplicationsRequest) Reset() {
 	*x = ListMyApplicationsRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[54]
+	mi := &file_ats_v1_ats_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3185,7 +3482,7 @@ func (x *ListMyApplicationsRequest) String() string {
 func (*ListMyApplicationsRequest) ProtoMessage() {}
 
 func (x *ListMyApplicationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[54]
+	mi := &file_ats_v1_ats_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3198,7 +3495,7 @@ func (x *ListMyApplicationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMyApplicationsRequest.ProtoReflect.Descriptor instead.
 func (*ListMyApplicationsRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{54}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *ListMyApplicationsRequest) GetPageSize() int32 {
@@ -3226,7 +3523,7 @@ type ListMyApplicationsResponse struct {
 
 func (x *ListMyApplicationsResponse) Reset() {
 	*x = ListMyApplicationsResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[55]
+	mi := &file_ats_v1_ats_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3238,7 +3535,7 @@ func (x *ListMyApplicationsResponse) String() string {
 func (*ListMyApplicationsResponse) ProtoMessage() {}
 
 func (x *ListMyApplicationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[55]
+	mi := &file_ats_v1_ats_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3251,7 +3548,7 @@ func (x *ListMyApplicationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMyApplicationsResponse.ProtoReflect.Descriptor instead.
 func (*ListMyApplicationsResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{55}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ListMyApplicationsResponse) GetApplications() []*Application {
@@ -3283,7 +3580,7 @@ type ApplyToJobRequest struct {
 
 func (x *ApplyToJobRequest) Reset() {
 	*x = ApplyToJobRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[56]
+	mi := &file_ats_v1_ats_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3295,7 +3592,7 @@ func (x *ApplyToJobRequest) String() string {
 func (*ApplyToJobRequest) ProtoMessage() {}
 
 func (x *ApplyToJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[56]
+	mi := &file_ats_v1_ats_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3308,7 +3605,7 @@ func (x *ApplyToJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyToJobRequest.ProtoReflect.Descriptor instead.
 func (*ApplyToJobRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{56}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ApplyToJobRequest) GetJobId() string {
@@ -3343,7 +3640,7 @@ type ApplyToJobResponse struct {
 
 func (x *ApplyToJobResponse) Reset() {
 	*x = ApplyToJobResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[57]
+	mi := &file_ats_v1_ats_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3355,7 +3652,7 @@ func (x *ApplyToJobResponse) String() string {
 func (*ApplyToJobResponse) ProtoMessage() {}
 
 func (x *ApplyToJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[57]
+	mi := &file_ats_v1_ats_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3368,7 +3665,7 @@ func (x *ApplyToJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyToJobResponse.ProtoReflect.Descriptor instead.
 func (*ApplyToJobResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{57}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ApplyToJobResponse) GetApplication() *Application {
@@ -3394,7 +3691,7 @@ type ScreenSummaryRequest struct {
 
 func (x *ScreenSummaryRequest) Reset() {
 	*x = ScreenSummaryRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[58]
+	mi := &file_ats_v1_ats_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3406,7 +3703,7 @@ func (x *ScreenSummaryRequest) String() string {
 func (*ScreenSummaryRequest) ProtoMessage() {}
 
 func (x *ScreenSummaryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[58]
+	mi := &file_ats_v1_ats_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3419,7 +3716,7 @@ func (x *ScreenSummaryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScreenSummaryRequest.ProtoReflect.Descriptor instead.
 func (*ScreenSummaryRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{58}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ScreenSummaryRequest) GetApplicationId() string {
@@ -3438,7 +3735,7 @@ type ScreenSummaryResponse struct {
 
 func (x *ScreenSummaryResponse) Reset() {
 	*x = ScreenSummaryResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[59]
+	mi := &file_ats_v1_ats_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3450,7 +3747,7 @@ func (x *ScreenSummaryResponse) String() string {
 func (*ScreenSummaryResponse) ProtoMessage() {}
 
 func (x *ScreenSummaryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[59]
+	mi := &file_ats_v1_ats_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3463,7 +3760,7 @@ func (x *ScreenSummaryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScreenSummaryResponse.ProtoReflect.Descriptor instead.
 func (*ScreenSummaryResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{59}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ScreenSummaryResponse) GetSummary() string {
@@ -3488,7 +3785,7 @@ type Workspace struct {
 
 func (x *Workspace) Reset() {
 	*x = Workspace{}
-	mi := &file_ats_v1_ats_proto_msgTypes[60]
+	mi := &file_ats_v1_ats_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3500,7 +3797,7 @@ func (x *Workspace) String() string {
 func (*Workspace) ProtoMessage() {}
 
 func (x *Workspace) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[60]
+	mi := &file_ats_v1_ats_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3513,7 +3810,7 @@ func (x *Workspace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Workspace.ProtoReflect.Descriptor instead.
 func (*Workspace) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{60}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *Workspace) GetId() string {
@@ -3562,7 +3859,7 @@ type Member struct {
 
 func (x *Member) Reset() {
 	*x = Member{}
-	mi := &file_ats_v1_ats_proto_msgTypes[61]
+	mi := &file_ats_v1_ats_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3574,7 +3871,7 @@ func (x *Member) String() string {
 func (*Member) ProtoMessage() {}
 
 func (x *Member) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[61]
+	mi := &file_ats_v1_ats_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3587,7 +3884,7 @@ func (x *Member) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Member.ProtoReflect.Descriptor instead.
 func (*Member) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{61}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *Member) GetProfileId() string {
@@ -3627,7 +3924,7 @@ type Invite struct {
 
 func (x *Invite) Reset() {
 	*x = Invite{}
-	mi := &file_ats_v1_ats_proto_msgTypes[62]
+	mi := &file_ats_v1_ats_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3639,7 +3936,7 @@ func (x *Invite) String() string {
 func (*Invite) ProtoMessage() {}
 
 func (x *Invite) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[62]
+	mi := &file_ats_v1_ats_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3652,7 +3949,7 @@ func (x *Invite) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Invite.ProtoReflect.Descriptor instead.
 func (*Invite) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{62}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *Invite) GetId() string {
@@ -3714,7 +4011,7 @@ type CreateWorkspaceRequest struct {
 
 func (x *CreateWorkspaceRequest) Reset() {
 	*x = CreateWorkspaceRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[63]
+	mi := &file_ats_v1_ats_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3726,7 +4023,7 @@ func (x *CreateWorkspaceRequest) String() string {
 func (*CreateWorkspaceRequest) ProtoMessage() {}
 
 func (x *CreateWorkspaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[63]
+	mi := &file_ats_v1_ats_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3739,7 +4036,7 @@ func (x *CreateWorkspaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateWorkspaceRequest.ProtoReflect.Descriptor instead.
 func (*CreateWorkspaceRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{63}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *CreateWorkspaceRequest) GetName() string {
@@ -3760,7 +4057,7 @@ type CreateWorkspaceResponse struct {
 
 func (x *CreateWorkspaceResponse) Reset() {
 	*x = CreateWorkspaceResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[64]
+	mi := &file_ats_v1_ats_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3772,7 +4069,7 @@ func (x *CreateWorkspaceResponse) String() string {
 func (*CreateWorkspaceResponse) ProtoMessage() {}
 
 func (x *CreateWorkspaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[64]
+	mi := &file_ats_v1_ats_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3785,7 +4082,7 @@ func (x *CreateWorkspaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateWorkspaceResponse.ProtoReflect.Descriptor instead.
 func (*CreateWorkspaceResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{64}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *CreateWorkspaceResponse) GetWorkspace() *Workspace {
@@ -3810,7 +4107,7 @@ type ListMyWorkspacesRequest struct {
 
 func (x *ListMyWorkspacesRequest) Reset() {
 	*x = ListMyWorkspacesRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[65]
+	mi := &file_ats_v1_ats_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3822,7 +4119,7 @@ func (x *ListMyWorkspacesRequest) String() string {
 func (*ListMyWorkspacesRequest) ProtoMessage() {}
 
 func (x *ListMyWorkspacesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[65]
+	mi := &file_ats_v1_ats_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3835,7 +4132,7 @@ func (x *ListMyWorkspacesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMyWorkspacesRequest.ProtoReflect.Descriptor instead.
 func (*ListMyWorkspacesRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{65}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{71}
 }
 
 type ListMyWorkspacesResponse struct {
@@ -3847,7 +4144,7 @@ type ListMyWorkspacesResponse struct {
 
 func (x *ListMyWorkspacesResponse) Reset() {
 	*x = ListMyWorkspacesResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[66]
+	mi := &file_ats_v1_ats_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3859,7 +4156,7 @@ func (x *ListMyWorkspacesResponse) String() string {
 func (*ListMyWorkspacesResponse) ProtoMessage() {}
 
 func (x *ListMyWorkspacesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[66]
+	mi := &file_ats_v1_ats_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3872,7 +4169,7 @@ func (x *ListMyWorkspacesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMyWorkspacesResponse.ProtoReflect.Descriptor instead.
 func (*ListMyWorkspacesResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{66}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ListMyWorkspacesResponse) GetWorkspaces() []*Workspace {
@@ -3891,7 +4188,7 @@ type AcceptInviteRequest struct {
 
 func (x *AcceptInviteRequest) Reset() {
 	*x = AcceptInviteRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[67]
+	mi := &file_ats_v1_ats_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3903,7 +4200,7 @@ func (x *AcceptInviteRequest) String() string {
 func (*AcceptInviteRequest) ProtoMessage() {}
 
 func (x *AcceptInviteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[67]
+	mi := &file_ats_v1_ats_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3916,7 +4213,7 @@ func (x *AcceptInviteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptInviteRequest.ProtoReflect.Descriptor instead.
 func (*AcceptInviteRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{67}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *AcceptInviteRequest) GetToken() string {
@@ -3935,7 +4232,7 @@ type AcceptInviteResponse struct {
 
 func (x *AcceptInviteResponse) Reset() {
 	*x = AcceptInviteResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[68]
+	mi := &file_ats_v1_ats_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3947,7 +4244,7 @@ func (x *AcceptInviteResponse) String() string {
 func (*AcceptInviteResponse) ProtoMessage() {}
 
 func (x *AcceptInviteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[68]
+	mi := &file_ats_v1_ats_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3960,7 +4257,7 @@ func (x *AcceptInviteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptInviteResponse.ProtoReflect.Descriptor instead.
 func (*AcceptInviteResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{68}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *AcceptInviteResponse) GetWorkspace() *Workspace {
@@ -3978,7 +4275,7 @@ type ListMembersRequest struct {
 
 func (x *ListMembersRequest) Reset() {
 	*x = ListMembersRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[69]
+	mi := &file_ats_v1_ats_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3990,7 +4287,7 @@ func (x *ListMembersRequest) String() string {
 func (*ListMembersRequest) ProtoMessage() {}
 
 func (x *ListMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[69]
+	mi := &file_ats_v1_ats_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4003,7 +4300,7 @@ func (x *ListMembersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMembersRequest.ProtoReflect.Descriptor instead.
 func (*ListMembersRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{69}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{75}
 }
 
 type ListMembersResponse struct {
@@ -4015,7 +4312,7 @@ type ListMembersResponse struct {
 
 func (x *ListMembersResponse) Reset() {
 	*x = ListMembersResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[70]
+	mi := &file_ats_v1_ats_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4027,7 +4324,7 @@ func (x *ListMembersResponse) String() string {
 func (*ListMembersResponse) ProtoMessage() {}
 
 func (x *ListMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[70]
+	mi := &file_ats_v1_ats_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4040,7 +4337,7 @@ func (x *ListMembersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMembersResponse.ProtoReflect.Descriptor instead.
 func (*ListMembersResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{70}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ListMembersResponse) GetMembers() []*Member {
@@ -4061,7 +4358,7 @@ type InviteMemberRequest struct {
 
 func (x *InviteMemberRequest) Reset() {
 	*x = InviteMemberRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[71]
+	mi := &file_ats_v1_ats_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4073,7 +4370,7 @@ func (x *InviteMemberRequest) String() string {
 func (*InviteMemberRequest) ProtoMessage() {}
 
 func (x *InviteMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[71]
+	mi := &file_ats_v1_ats_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4086,7 +4383,7 @@ func (x *InviteMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InviteMemberRequest.ProtoReflect.Descriptor instead.
 func (*InviteMemberRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{71}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *InviteMemberRequest) GetEmail() string {
@@ -4114,7 +4411,7 @@ type InviteMemberResponse struct {
 
 func (x *InviteMemberResponse) Reset() {
 	*x = InviteMemberResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[72]
+	mi := &file_ats_v1_ats_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4126,7 +4423,7 @@ func (x *InviteMemberResponse) String() string {
 func (*InviteMemberResponse) ProtoMessage() {}
 
 func (x *InviteMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[72]
+	mi := &file_ats_v1_ats_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4139,7 +4436,7 @@ func (x *InviteMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InviteMemberResponse.ProtoReflect.Descriptor instead.
 func (*InviteMemberResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{72}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *InviteMemberResponse) GetInvite() *Invite {
@@ -4164,7 +4461,7 @@ type ListInvitesRequest struct {
 
 func (x *ListInvitesRequest) Reset() {
 	*x = ListInvitesRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[73]
+	mi := &file_ats_v1_ats_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4176,7 +4473,7 @@ func (x *ListInvitesRequest) String() string {
 func (*ListInvitesRequest) ProtoMessage() {}
 
 func (x *ListInvitesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[73]
+	mi := &file_ats_v1_ats_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4189,7 +4486,7 @@ func (x *ListInvitesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvitesRequest.ProtoReflect.Descriptor instead.
 func (*ListInvitesRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{73}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{79}
 }
 
 type ListInvitesResponse struct {
@@ -4201,7 +4498,7 @@ type ListInvitesResponse struct {
 
 func (x *ListInvitesResponse) Reset() {
 	*x = ListInvitesResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[74]
+	mi := &file_ats_v1_ats_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4213,7 +4510,7 @@ func (x *ListInvitesResponse) String() string {
 func (*ListInvitesResponse) ProtoMessage() {}
 
 func (x *ListInvitesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[74]
+	mi := &file_ats_v1_ats_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4226,7 +4523,7 @@ func (x *ListInvitesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvitesResponse.ProtoReflect.Descriptor instead.
 func (*ListInvitesResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{74}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *ListInvitesResponse) GetInvites() []*Invite {
@@ -4245,7 +4542,7 @@ type RevokeInviteRequest struct {
 
 func (x *RevokeInviteRequest) Reset() {
 	*x = RevokeInviteRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[75]
+	mi := &file_ats_v1_ats_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4257,7 +4554,7 @@ func (x *RevokeInviteRequest) String() string {
 func (*RevokeInviteRequest) ProtoMessage() {}
 
 func (x *RevokeInviteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[75]
+	mi := &file_ats_v1_ats_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4270,7 +4567,7 @@ func (x *RevokeInviteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeInviteRequest.ProtoReflect.Descriptor instead.
 func (*RevokeInviteRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{75}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *RevokeInviteRequest) GetId() string {
@@ -4288,7 +4585,7 @@ type RevokeInviteResponse struct {
 
 func (x *RevokeInviteResponse) Reset() {
 	*x = RevokeInviteResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[76]
+	mi := &file_ats_v1_ats_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4300,7 +4597,7 @@ func (x *RevokeInviteResponse) String() string {
 func (*RevokeInviteResponse) ProtoMessage() {}
 
 func (x *RevokeInviteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[76]
+	mi := &file_ats_v1_ats_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4313,7 +4610,7 @@ func (x *RevokeInviteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeInviteResponse.ProtoReflect.Descriptor instead.
 func (*RevokeInviteResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{76}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{82}
 }
 
 type ChangeMemberRoleRequest struct {
@@ -4326,7 +4623,7 @@ type ChangeMemberRoleRequest struct {
 
 func (x *ChangeMemberRoleRequest) Reset() {
 	*x = ChangeMemberRoleRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[77]
+	mi := &file_ats_v1_ats_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4338,7 +4635,7 @@ func (x *ChangeMemberRoleRequest) String() string {
 func (*ChangeMemberRoleRequest) ProtoMessage() {}
 
 func (x *ChangeMemberRoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[77]
+	mi := &file_ats_v1_ats_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4351,7 +4648,7 @@ func (x *ChangeMemberRoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeMemberRoleRequest.ProtoReflect.Descriptor instead.
 func (*ChangeMemberRoleRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{77}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *ChangeMemberRoleRequest) GetProfileId() string {
@@ -4377,7 +4674,7 @@ type ChangeMemberRoleResponse struct {
 
 func (x *ChangeMemberRoleResponse) Reset() {
 	*x = ChangeMemberRoleResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[78]
+	mi := &file_ats_v1_ats_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4389,7 +4686,7 @@ func (x *ChangeMemberRoleResponse) String() string {
 func (*ChangeMemberRoleResponse) ProtoMessage() {}
 
 func (x *ChangeMemberRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[78]
+	mi := &file_ats_v1_ats_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4402,7 +4699,7 @@ func (x *ChangeMemberRoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeMemberRoleResponse.ProtoReflect.Descriptor instead.
 func (*ChangeMemberRoleResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{78}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *ChangeMemberRoleResponse) GetMember() *Member {
@@ -4421,7 +4718,7 @@ type RemoveMemberRequest struct {
 
 func (x *RemoveMemberRequest) Reset() {
 	*x = RemoveMemberRequest{}
-	mi := &file_ats_v1_ats_proto_msgTypes[79]
+	mi := &file_ats_v1_ats_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4433,7 +4730,7 @@ func (x *RemoveMemberRequest) String() string {
 func (*RemoveMemberRequest) ProtoMessage() {}
 
 func (x *RemoveMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[79]
+	mi := &file_ats_v1_ats_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4446,7 +4743,7 @@ func (x *RemoveMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveMemberRequest.ProtoReflect.Descriptor instead.
 func (*RemoveMemberRequest) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{79}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *RemoveMemberRequest) GetProfileId() string {
@@ -4464,7 +4761,7 @@ type RemoveMemberResponse struct {
 
 func (x *RemoveMemberResponse) Reset() {
 	*x = RemoveMemberResponse{}
-	mi := &file_ats_v1_ats_proto_msgTypes[80]
+	mi := &file_ats_v1_ats_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4476,7 +4773,7 @@ func (x *RemoveMemberResponse) String() string {
 func (*RemoveMemberResponse) ProtoMessage() {}
 
 func (x *RemoveMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ats_v1_ats_proto_msgTypes[80]
+	mi := &file_ats_v1_ats_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4489,7 +4786,7 @@ func (x *RemoveMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveMemberResponse.ProtoReflect.Descriptor instead.
 func (*RemoveMemberResponse) Descriptor() ([]byte, []int) {
-	return file_ats_v1_ats_proto_rawDescGZIP(), []int{80}
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{86}
 }
 
 var File_ats_v1_ats_proto protoreflect.FileDescriptor
@@ -4717,6 +5014,24 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x05start\x18\x02 \x01(\tR\x05start\x12\x10\n" +
 	"\x03end\x18\x03 \x01(\tR\x03end\"H\n" +
 	"\x15BookInterviewResponse\x12/\n" +
+	"\tinterview\x18\x01 \x01(\v2\x11.ats.v1.InterviewR\tinterview\"@\n" +
+	"\x17ListMyInterviewsRequest\x12%\n" +
+	"\x0eapplication_id\x18\x01 \x01(\tR\rapplicationId\"M\n" +
+	"\x18ListMyInterviewsResponse\x121\n" +
+	"\n" +
+	"interviews\x18\x01 \x03(\v2\x11.ats.v1.InterviewR\n" +
+	"interviews\"g\n" +
+	"\x1bListMyInterviewSlotsRequest\x12%\n" +
+	"\x0eapplication_id\x18\x01 \x01(\tR\rapplicationId\x12!\n" +
+	"\finterview_id\x18\x02 \x01(\tR\vinterviewId\"B\n" +
+	"\x1cListMyInterviewSlotsResponse\x12\"\n" +
+	"\x05slots\x18\x01 \x03(\v2\f.ats.v1.SlotR\x05slots\"\x8a\x01\n" +
+	"\x16BookMyInterviewRequest\x12%\n" +
+	"\x0eapplication_id\x18\x01 \x01(\tR\rapplicationId\x12!\n" +
+	"\finterview_id\x18\x02 \x01(\tR\vinterviewId\x12\x14\n" +
+	"\x05start\x18\x03 \x01(\tR\x05start\x12\x10\n" +
+	"\x03end\x18\x04 \x01(\tR\x03end\"J\n" +
+	"\x17BookMyInterviewResponse\x12/\n" +
 	"\tinterview\x18\x01 \x01(\v2\x11.ats.v1.InterviewR\tinterview\";\n" +
 	"\x16GetInterviewICSRequest\x12!\n" +
 	"\finterview_id\x18\x01 \x01(\tR\vinterviewId\"+\n" +
@@ -4815,7 +5130,7 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x13RemoveMemberRequest\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\"\x16\n" +
-	"\x14RemoveMemberResponse2\x86(\n" +
+	"\x14RemoveMemberResponse2\xa0*\n" +
 	"\n" +
 	"AtsService\x12f\n" +
 	"\fGetDashboard\x12\x1b.ats.v1.GetDashboardRequest\x1a\x1c.ats.v1.GetDashboardResponse\"\x1b\x82\xb5\x18\x14\n" +
@@ -4882,7 +5197,10 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x12ats_members_manage\x12E\n" +
 	"\n" +
 	"ApplyToJob\x12\x19.ats.v1.ApplyToJobRequest\x1a\x1a.ats.v1.ApplyToJobResponse\"\x00\x12`\n" +
-	"\x12ListMyApplications\x12!.ats.v1.ListMyApplicationsRequest\x1a\".ats.v1.ListMyApplicationsResponse\"\x03\x90\x02\x01\x12^\n" +
+	"\x12ListMyApplications\x12!.ats.v1.ListMyApplicationsRequest\x1a\".ats.v1.ListMyApplicationsResponse\"\x03\x90\x02\x01\x12Z\n" +
+	"\x10ListMyInterviews\x12\x1f.ats.v1.ListMyInterviewsRequest\x1a .ats.v1.ListMyInterviewsResponse\"\x03\x90\x02\x01\x12f\n" +
+	"\x14ListMyInterviewSlots\x12#.ats.v1.ListMyInterviewSlotsRequest\x1a$.ats.v1.ListMyInterviewSlotsResponse\"\x03\x90\x02\x01\x12T\n" +
+	"\x0fBookMyInterview\x12\x1e.ats.v1.BookMyInterviewRequest\x1a\x1f.ats.v1.BookMyInterviewResponse\"\x00\x12^\n" +
 	"\rScreenSummary\x12\x1c.ats.v1.ScreenSummaryRequest\x1a\x1d.ats.v1.ScreenSummaryResponse\"\x10\x82\xb5\x18\f\n" +
 	"\n" +
 	"ats_ai_use\x1a\x9c\r\x82\xb5\x18\x97\r\n" +
@@ -4908,89 +5226,95 @@ func file_ats_v1_ats_proto_rawDescGZIP() []byte {
 	return file_ats_v1_ats_proto_rawDescData
 }
 
-var file_ats_v1_ats_proto_msgTypes = make([]protoimpl.MessageInfo, 81)
+var file_ats_v1_ats_proto_msgTypes = make([]protoimpl.MessageInfo, 87)
 var file_ats_v1_ats_proto_goTypes = []any{
-	(*Job)(nil),                        // 0: ats.v1.Job
-	(*Application)(nil),                // 1: ats.v1.Application
-	(*Interview)(nil),                  // 2: ats.v1.Interview
-	(*TalentHit)(nil),                  // 3: ats.v1.TalentHit
-	(*WeekRule)(nil),                   // 4: ats.v1.WeekRule
-	(*ExceptionDay)(nil),               // 5: ats.v1.ExceptionDay
-	(*Availability)(nil),               // 6: ats.v1.Availability
-	(*Slot)(nil),                       // 7: ats.v1.Slot
-	(*HireOutcome)(nil),                // 8: ats.v1.HireOutcome
-	(*Dashboard)(nil),                  // 9: ats.v1.Dashboard
-	(*GetDashboardRequest)(nil),        // 10: ats.v1.GetDashboardRequest
-	(*GetDashboardResponse)(nil),       // 11: ats.v1.GetDashboardResponse
-	(*ListJobsRequest)(nil),            // 12: ats.v1.ListJobsRequest
-	(*ListJobsResponse)(nil),           // 13: ats.v1.ListJobsResponse
-	(*CreateJobRequest)(nil),           // 14: ats.v1.CreateJobRequest
-	(*CreateJobResponse)(nil),          // 15: ats.v1.CreateJobResponse
-	(*GetJobRequest)(nil),              // 16: ats.v1.GetJobRequest
-	(*GetJobResponse)(nil),             // 17: ats.v1.GetJobResponse
-	(*UpdateJobRequest)(nil),           // 18: ats.v1.UpdateJobRequest
-	(*UpdateJobResponse)(nil),          // 19: ats.v1.UpdateJobResponse
-	(*CloseJobRequest)(nil),            // 20: ats.v1.CloseJobRequest
-	(*CloseJobResponse)(nil),           // 21: ats.v1.CloseJobResponse
-	(*PublishJobRequest)(nil),          // 22: ats.v1.PublishJobRequest
-	(*PublishJobResponse)(nil),         // 23: ats.v1.PublishJobResponse
-	(*UnpublishJobRequest)(nil),        // 24: ats.v1.UnpublishJobRequest
-	(*UnpublishJobResponse)(nil),       // 25: ats.v1.UnpublishJobResponse
-	(*ListApplicationsRequest)(nil),    // 26: ats.v1.ListApplicationsRequest
-	(*ListApplicationsResponse)(nil),   // 27: ats.v1.ListApplicationsResponse
-	(*CreateApplicationRequest)(nil),   // 28: ats.v1.CreateApplicationRequest
-	(*CreateApplicationResponse)(nil),  // 29: ats.v1.CreateApplicationResponse
-	(*GetApplicationRequest)(nil),      // 30: ats.v1.GetApplicationRequest
-	(*GetApplicationResponse)(nil),     // 31: ats.v1.GetApplicationResponse
-	(*AdvanceApplicationRequest)(nil),  // 32: ats.v1.AdvanceApplicationRequest
-	(*AdvanceApplicationResponse)(nil), // 33: ats.v1.AdvanceApplicationResponse
-	(*HireApplicationRequest)(nil),     // 34: ats.v1.HireApplicationRequest
-	(*HireApplicationResponse)(nil),    // 35: ats.v1.HireApplicationResponse
-	(*ListTalentRequest)(nil),          // 36: ats.v1.ListTalentRequest
-	(*ListTalentResponse)(nil),         // 37: ats.v1.ListTalentResponse
-	(*AddTalentRequest)(nil),           // 38: ats.v1.AddTalentRequest
-	(*AddTalentResponse)(nil),          // 39: ats.v1.AddTalentResponse
-	(*ListInterviewsRequest)(nil),      // 40: ats.v1.ListInterviewsRequest
-	(*ListInterviewsResponse)(nil),     // 41: ats.v1.ListInterviewsResponse
-	(*ProposeInterviewRequest)(nil),    // 42: ats.v1.ProposeInterviewRequest
-	(*ProposeInterviewResponse)(nil),   // 43: ats.v1.ProposeInterviewResponse
-	(*ListInterviewSlotsRequest)(nil),  // 44: ats.v1.ListInterviewSlotsRequest
-	(*ListInterviewSlotsResponse)(nil), // 45: ats.v1.ListInterviewSlotsResponse
-	(*BookInterviewRequest)(nil),       // 46: ats.v1.BookInterviewRequest
-	(*BookInterviewResponse)(nil),      // 47: ats.v1.BookInterviewResponse
-	(*GetInterviewICSRequest)(nil),     // 48: ats.v1.GetInterviewICSRequest
-	(*GetInterviewICSResponse)(nil),    // 49: ats.v1.GetInterviewICSResponse
-	(*GetMyAvailabilityRequest)(nil),   // 50: ats.v1.GetMyAvailabilityRequest
-	(*GetMyAvailabilityResponse)(nil),  // 51: ats.v1.GetMyAvailabilityResponse
-	(*SetMyAvailabilityRequest)(nil),   // 52: ats.v1.SetMyAvailabilityRequest
-	(*SetMyAvailabilityResponse)(nil),  // 53: ats.v1.SetMyAvailabilityResponse
-	(*ListMyApplicationsRequest)(nil),  // 54: ats.v1.ListMyApplicationsRequest
-	(*ListMyApplicationsResponse)(nil), // 55: ats.v1.ListMyApplicationsResponse
-	(*ApplyToJobRequest)(nil),          // 56: ats.v1.ApplyToJobRequest
-	(*ApplyToJobResponse)(nil),         // 57: ats.v1.ApplyToJobResponse
-	(*ScreenSummaryRequest)(nil),       // 58: ats.v1.ScreenSummaryRequest
-	(*ScreenSummaryResponse)(nil),      // 59: ats.v1.ScreenSummaryResponse
-	(*Workspace)(nil),                  // 60: ats.v1.Workspace
-	(*Member)(nil),                     // 61: ats.v1.Member
-	(*Invite)(nil),                     // 62: ats.v1.Invite
-	(*CreateWorkspaceRequest)(nil),     // 63: ats.v1.CreateWorkspaceRequest
-	(*CreateWorkspaceResponse)(nil),    // 64: ats.v1.CreateWorkspaceResponse
-	(*ListMyWorkspacesRequest)(nil),    // 65: ats.v1.ListMyWorkspacesRequest
-	(*ListMyWorkspacesResponse)(nil),   // 66: ats.v1.ListMyWorkspacesResponse
-	(*AcceptInviteRequest)(nil),        // 67: ats.v1.AcceptInviteRequest
-	(*AcceptInviteResponse)(nil),       // 68: ats.v1.AcceptInviteResponse
-	(*ListMembersRequest)(nil),         // 69: ats.v1.ListMembersRequest
-	(*ListMembersResponse)(nil),        // 70: ats.v1.ListMembersResponse
-	(*InviteMemberRequest)(nil),        // 71: ats.v1.InviteMemberRequest
-	(*InviteMemberResponse)(nil),       // 72: ats.v1.InviteMemberResponse
-	(*ListInvitesRequest)(nil),         // 73: ats.v1.ListInvitesRequest
-	(*ListInvitesResponse)(nil),        // 74: ats.v1.ListInvitesResponse
-	(*RevokeInviteRequest)(nil),        // 75: ats.v1.RevokeInviteRequest
-	(*RevokeInviteResponse)(nil),       // 76: ats.v1.RevokeInviteResponse
-	(*ChangeMemberRoleRequest)(nil),    // 77: ats.v1.ChangeMemberRoleRequest
-	(*ChangeMemberRoleResponse)(nil),   // 78: ats.v1.ChangeMemberRoleResponse
-	(*RemoveMemberRequest)(nil),        // 79: ats.v1.RemoveMemberRequest
-	(*RemoveMemberResponse)(nil),       // 80: ats.v1.RemoveMemberResponse
+	(*Job)(nil),                          // 0: ats.v1.Job
+	(*Application)(nil),                  // 1: ats.v1.Application
+	(*Interview)(nil),                    // 2: ats.v1.Interview
+	(*TalentHit)(nil),                    // 3: ats.v1.TalentHit
+	(*WeekRule)(nil),                     // 4: ats.v1.WeekRule
+	(*ExceptionDay)(nil),                 // 5: ats.v1.ExceptionDay
+	(*Availability)(nil),                 // 6: ats.v1.Availability
+	(*Slot)(nil),                         // 7: ats.v1.Slot
+	(*HireOutcome)(nil),                  // 8: ats.v1.HireOutcome
+	(*Dashboard)(nil),                    // 9: ats.v1.Dashboard
+	(*GetDashboardRequest)(nil),          // 10: ats.v1.GetDashboardRequest
+	(*GetDashboardResponse)(nil),         // 11: ats.v1.GetDashboardResponse
+	(*ListJobsRequest)(nil),              // 12: ats.v1.ListJobsRequest
+	(*ListJobsResponse)(nil),             // 13: ats.v1.ListJobsResponse
+	(*CreateJobRequest)(nil),             // 14: ats.v1.CreateJobRequest
+	(*CreateJobResponse)(nil),            // 15: ats.v1.CreateJobResponse
+	(*GetJobRequest)(nil),                // 16: ats.v1.GetJobRequest
+	(*GetJobResponse)(nil),               // 17: ats.v1.GetJobResponse
+	(*UpdateJobRequest)(nil),             // 18: ats.v1.UpdateJobRequest
+	(*UpdateJobResponse)(nil),            // 19: ats.v1.UpdateJobResponse
+	(*CloseJobRequest)(nil),              // 20: ats.v1.CloseJobRequest
+	(*CloseJobResponse)(nil),             // 21: ats.v1.CloseJobResponse
+	(*PublishJobRequest)(nil),            // 22: ats.v1.PublishJobRequest
+	(*PublishJobResponse)(nil),           // 23: ats.v1.PublishJobResponse
+	(*UnpublishJobRequest)(nil),          // 24: ats.v1.UnpublishJobRequest
+	(*UnpublishJobResponse)(nil),         // 25: ats.v1.UnpublishJobResponse
+	(*ListApplicationsRequest)(nil),      // 26: ats.v1.ListApplicationsRequest
+	(*ListApplicationsResponse)(nil),     // 27: ats.v1.ListApplicationsResponse
+	(*CreateApplicationRequest)(nil),     // 28: ats.v1.CreateApplicationRequest
+	(*CreateApplicationResponse)(nil),    // 29: ats.v1.CreateApplicationResponse
+	(*GetApplicationRequest)(nil),        // 30: ats.v1.GetApplicationRequest
+	(*GetApplicationResponse)(nil),       // 31: ats.v1.GetApplicationResponse
+	(*AdvanceApplicationRequest)(nil),    // 32: ats.v1.AdvanceApplicationRequest
+	(*AdvanceApplicationResponse)(nil),   // 33: ats.v1.AdvanceApplicationResponse
+	(*HireApplicationRequest)(nil),       // 34: ats.v1.HireApplicationRequest
+	(*HireApplicationResponse)(nil),      // 35: ats.v1.HireApplicationResponse
+	(*ListTalentRequest)(nil),            // 36: ats.v1.ListTalentRequest
+	(*ListTalentResponse)(nil),           // 37: ats.v1.ListTalentResponse
+	(*AddTalentRequest)(nil),             // 38: ats.v1.AddTalentRequest
+	(*AddTalentResponse)(nil),            // 39: ats.v1.AddTalentResponse
+	(*ListInterviewsRequest)(nil),        // 40: ats.v1.ListInterviewsRequest
+	(*ListInterviewsResponse)(nil),       // 41: ats.v1.ListInterviewsResponse
+	(*ProposeInterviewRequest)(nil),      // 42: ats.v1.ProposeInterviewRequest
+	(*ProposeInterviewResponse)(nil),     // 43: ats.v1.ProposeInterviewResponse
+	(*ListInterviewSlotsRequest)(nil),    // 44: ats.v1.ListInterviewSlotsRequest
+	(*ListInterviewSlotsResponse)(nil),   // 45: ats.v1.ListInterviewSlotsResponse
+	(*BookInterviewRequest)(nil),         // 46: ats.v1.BookInterviewRequest
+	(*BookInterviewResponse)(nil),        // 47: ats.v1.BookInterviewResponse
+	(*ListMyInterviewsRequest)(nil),      // 48: ats.v1.ListMyInterviewsRequest
+	(*ListMyInterviewsResponse)(nil),     // 49: ats.v1.ListMyInterviewsResponse
+	(*ListMyInterviewSlotsRequest)(nil),  // 50: ats.v1.ListMyInterviewSlotsRequest
+	(*ListMyInterviewSlotsResponse)(nil), // 51: ats.v1.ListMyInterviewSlotsResponse
+	(*BookMyInterviewRequest)(nil),       // 52: ats.v1.BookMyInterviewRequest
+	(*BookMyInterviewResponse)(nil),      // 53: ats.v1.BookMyInterviewResponse
+	(*GetInterviewICSRequest)(nil),       // 54: ats.v1.GetInterviewICSRequest
+	(*GetInterviewICSResponse)(nil),      // 55: ats.v1.GetInterviewICSResponse
+	(*GetMyAvailabilityRequest)(nil),     // 56: ats.v1.GetMyAvailabilityRequest
+	(*GetMyAvailabilityResponse)(nil),    // 57: ats.v1.GetMyAvailabilityResponse
+	(*SetMyAvailabilityRequest)(nil),     // 58: ats.v1.SetMyAvailabilityRequest
+	(*SetMyAvailabilityResponse)(nil),    // 59: ats.v1.SetMyAvailabilityResponse
+	(*ListMyApplicationsRequest)(nil),    // 60: ats.v1.ListMyApplicationsRequest
+	(*ListMyApplicationsResponse)(nil),   // 61: ats.v1.ListMyApplicationsResponse
+	(*ApplyToJobRequest)(nil),            // 62: ats.v1.ApplyToJobRequest
+	(*ApplyToJobResponse)(nil),           // 63: ats.v1.ApplyToJobResponse
+	(*ScreenSummaryRequest)(nil),         // 64: ats.v1.ScreenSummaryRequest
+	(*ScreenSummaryResponse)(nil),        // 65: ats.v1.ScreenSummaryResponse
+	(*Workspace)(nil),                    // 66: ats.v1.Workspace
+	(*Member)(nil),                       // 67: ats.v1.Member
+	(*Invite)(nil),                       // 68: ats.v1.Invite
+	(*CreateWorkspaceRequest)(nil),       // 69: ats.v1.CreateWorkspaceRequest
+	(*CreateWorkspaceResponse)(nil),      // 70: ats.v1.CreateWorkspaceResponse
+	(*ListMyWorkspacesRequest)(nil),      // 71: ats.v1.ListMyWorkspacesRequest
+	(*ListMyWorkspacesResponse)(nil),     // 72: ats.v1.ListMyWorkspacesResponse
+	(*AcceptInviteRequest)(nil),          // 73: ats.v1.AcceptInviteRequest
+	(*AcceptInviteResponse)(nil),         // 74: ats.v1.AcceptInviteResponse
+	(*ListMembersRequest)(nil),           // 75: ats.v1.ListMembersRequest
+	(*ListMembersResponse)(nil),          // 76: ats.v1.ListMembersResponse
+	(*InviteMemberRequest)(nil),          // 77: ats.v1.InviteMemberRequest
+	(*InviteMemberResponse)(nil),         // 78: ats.v1.InviteMemberResponse
+	(*ListInvitesRequest)(nil),           // 79: ats.v1.ListInvitesRequest
+	(*ListInvitesResponse)(nil),          // 80: ats.v1.ListInvitesResponse
+	(*RevokeInviteRequest)(nil),          // 81: ats.v1.RevokeInviteRequest
+	(*RevokeInviteResponse)(nil),         // 82: ats.v1.RevokeInviteResponse
+	(*ChangeMemberRoleRequest)(nil),      // 83: ats.v1.ChangeMemberRoleRequest
+	(*ChangeMemberRoleResponse)(nil),     // 84: ats.v1.ChangeMemberRoleResponse
+	(*RemoveMemberRequest)(nil),          // 85: ats.v1.RemoveMemberRequest
+	(*RemoveMemberResponse)(nil),         // 86: ats.v1.RemoveMemberResponse
 }
 var file_ats_v1_ats_proto_depIdxs = []int32{
 	4,  // 0: ats.v1.Availability.rules:type_name -> ats.v1.WeekRule
@@ -5017,92 +5341,101 @@ var file_ats_v1_ats_proto_depIdxs = []int32{
 	2,  // 21: ats.v1.ProposeInterviewResponse.interview:type_name -> ats.v1.Interview
 	7,  // 22: ats.v1.ListInterviewSlotsResponse.slots:type_name -> ats.v1.Slot
 	2,  // 23: ats.v1.BookInterviewResponse.interview:type_name -> ats.v1.Interview
-	6,  // 24: ats.v1.GetMyAvailabilityResponse.availability:type_name -> ats.v1.Availability
-	4,  // 25: ats.v1.SetMyAvailabilityRequest.rules:type_name -> ats.v1.WeekRule
-	5,  // 26: ats.v1.SetMyAvailabilityRequest.exceptions:type_name -> ats.v1.ExceptionDay
-	6,  // 27: ats.v1.SetMyAvailabilityResponse.availability:type_name -> ats.v1.Availability
-	1,  // 28: ats.v1.ListMyApplicationsResponse.applications:type_name -> ats.v1.Application
-	1,  // 29: ats.v1.ApplyToJobResponse.application:type_name -> ats.v1.Application
-	60, // 30: ats.v1.CreateWorkspaceResponse.workspace:type_name -> ats.v1.Workspace
-	60, // 31: ats.v1.ListMyWorkspacesResponse.workspaces:type_name -> ats.v1.Workspace
-	60, // 32: ats.v1.AcceptInviteResponse.workspace:type_name -> ats.v1.Workspace
-	61, // 33: ats.v1.ListMembersResponse.members:type_name -> ats.v1.Member
-	62, // 34: ats.v1.InviteMemberResponse.invite:type_name -> ats.v1.Invite
-	62, // 35: ats.v1.ListInvitesResponse.invites:type_name -> ats.v1.Invite
-	61, // 36: ats.v1.ChangeMemberRoleResponse.member:type_name -> ats.v1.Member
-	10, // 37: ats.v1.AtsService.GetDashboard:input_type -> ats.v1.GetDashboardRequest
-	12, // 38: ats.v1.AtsService.ListJobs:input_type -> ats.v1.ListJobsRequest
-	14, // 39: ats.v1.AtsService.CreateJob:input_type -> ats.v1.CreateJobRequest
-	16, // 40: ats.v1.AtsService.GetJob:input_type -> ats.v1.GetJobRequest
-	18, // 41: ats.v1.AtsService.UpdateJob:input_type -> ats.v1.UpdateJobRequest
-	20, // 42: ats.v1.AtsService.CloseJob:input_type -> ats.v1.CloseJobRequest
-	22, // 43: ats.v1.AtsService.PublishJob:input_type -> ats.v1.PublishJobRequest
-	24, // 44: ats.v1.AtsService.UnpublishJob:input_type -> ats.v1.UnpublishJobRequest
-	26, // 45: ats.v1.AtsService.ListApplications:input_type -> ats.v1.ListApplicationsRequest
-	28, // 46: ats.v1.AtsService.CreateApplication:input_type -> ats.v1.CreateApplicationRequest
-	30, // 47: ats.v1.AtsService.GetApplication:input_type -> ats.v1.GetApplicationRequest
-	32, // 48: ats.v1.AtsService.AdvanceApplication:input_type -> ats.v1.AdvanceApplicationRequest
-	34, // 49: ats.v1.AtsService.HireApplication:input_type -> ats.v1.HireApplicationRequest
-	36, // 50: ats.v1.AtsService.ListTalent:input_type -> ats.v1.ListTalentRequest
-	38, // 51: ats.v1.AtsService.AddTalent:input_type -> ats.v1.AddTalentRequest
-	40, // 52: ats.v1.AtsService.ListInterviews:input_type -> ats.v1.ListInterviewsRequest
-	42, // 53: ats.v1.AtsService.ProposeInterview:input_type -> ats.v1.ProposeInterviewRequest
-	44, // 54: ats.v1.AtsService.ListInterviewSlots:input_type -> ats.v1.ListInterviewSlotsRequest
-	46, // 55: ats.v1.AtsService.BookInterview:input_type -> ats.v1.BookInterviewRequest
-	48, // 56: ats.v1.AtsService.GetInterviewICS:input_type -> ats.v1.GetInterviewICSRequest
-	50, // 57: ats.v1.AtsService.GetMyAvailability:input_type -> ats.v1.GetMyAvailabilityRequest
-	52, // 58: ats.v1.AtsService.SetMyAvailability:input_type -> ats.v1.SetMyAvailabilityRequest
-	63, // 59: ats.v1.AtsService.CreateWorkspace:input_type -> ats.v1.CreateWorkspaceRequest
-	65, // 60: ats.v1.AtsService.ListMyWorkspaces:input_type -> ats.v1.ListMyWorkspacesRequest
-	67, // 61: ats.v1.AtsService.AcceptInvite:input_type -> ats.v1.AcceptInviteRequest
-	69, // 62: ats.v1.AtsService.ListMembers:input_type -> ats.v1.ListMembersRequest
-	71, // 63: ats.v1.AtsService.InviteMember:input_type -> ats.v1.InviteMemberRequest
-	73, // 64: ats.v1.AtsService.ListInvites:input_type -> ats.v1.ListInvitesRequest
-	75, // 65: ats.v1.AtsService.RevokeInvite:input_type -> ats.v1.RevokeInviteRequest
-	77, // 66: ats.v1.AtsService.ChangeMemberRole:input_type -> ats.v1.ChangeMemberRoleRequest
-	79, // 67: ats.v1.AtsService.RemoveMember:input_type -> ats.v1.RemoveMemberRequest
-	56, // 68: ats.v1.AtsService.ApplyToJob:input_type -> ats.v1.ApplyToJobRequest
-	54, // 69: ats.v1.AtsService.ListMyApplications:input_type -> ats.v1.ListMyApplicationsRequest
-	58, // 70: ats.v1.AtsService.ScreenSummary:input_type -> ats.v1.ScreenSummaryRequest
-	11, // 71: ats.v1.AtsService.GetDashboard:output_type -> ats.v1.GetDashboardResponse
-	13, // 72: ats.v1.AtsService.ListJobs:output_type -> ats.v1.ListJobsResponse
-	15, // 73: ats.v1.AtsService.CreateJob:output_type -> ats.v1.CreateJobResponse
-	17, // 74: ats.v1.AtsService.GetJob:output_type -> ats.v1.GetJobResponse
-	19, // 75: ats.v1.AtsService.UpdateJob:output_type -> ats.v1.UpdateJobResponse
-	21, // 76: ats.v1.AtsService.CloseJob:output_type -> ats.v1.CloseJobResponse
-	23, // 77: ats.v1.AtsService.PublishJob:output_type -> ats.v1.PublishJobResponse
-	25, // 78: ats.v1.AtsService.UnpublishJob:output_type -> ats.v1.UnpublishJobResponse
-	27, // 79: ats.v1.AtsService.ListApplications:output_type -> ats.v1.ListApplicationsResponse
-	29, // 80: ats.v1.AtsService.CreateApplication:output_type -> ats.v1.CreateApplicationResponse
-	31, // 81: ats.v1.AtsService.GetApplication:output_type -> ats.v1.GetApplicationResponse
-	33, // 82: ats.v1.AtsService.AdvanceApplication:output_type -> ats.v1.AdvanceApplicationResponse
-	35, // 83: ats.v1.AtsService.HireApplication:output_type -> ats.v1.HireApplicationResponse
-	37, // 84: ats.v1.AtsService.ListTalent:output_type -> ats.v1.ListTalentResponse
-	39, // 85: ats.v1.AtsService.AddTalent:output_type -> ats.v1.AddTalentResponse
-	41, // 86: ats.v1.AtsService.ListInterviews:output_type -> ats.v1.ListInterviewsResponse
-	43, // 87: ats.v1.AtsService.ProposeInterview:output_type -> ats.v1.ProposeInterviewResponse
-	45, // 88: ats.v1.AtsService.ListInterviewSlots:output_type -> ats.v1.ListInterviewSlotsResponse
-	47, // 89: ats.v1.AtsService.BookInterview:output_type -> ats.v1.BookInterviewResponse
-	49, // 90: ats.v1.AtsService.GetInterviewICS:output_type -> ats.v1.GetInterviewICSResponse
-	51, // 91: ats.v1.AtsService.GetMyAvailability:output_type -> ats.v1.GetMyAvailabilityResponse
-	53, // 92: ats.v1.AtsService.SetMyAvailability:output_type -> ats.v1.SetMyAvailabilityResponse
-	64, // 93: ats.v1.AtsService.CreateWorkspace:output_type -> ats.v1.CreateWorkspaceResponse
-	66, // 94: ats.v1.AtsService.ListMyWorkspaces:output_type -> ats.v1.ListMyWorkspacesResponse
-	68, // 95: ats.v1.AtsService.AcceptInvite:output_type -> ats.v1.AcceptInviteResponse
-	70, // 96: ats.v1.AtsService.ListMembers:output_type -> ats.v1.ListMembersResponse
-	72, // 97: ats.v1.AtsService.InviteMember:output_type -> ats.v1.InviteMemberResponse
-	74, // 98: ats.v1.AtsService.ListInvites:output_type -> ats.v1.ListInvitesResponse
-	76, // 99: ats.v1.AtsService.RevokeInvite:output_type -> ats.v1.RevokeInviteResponse
-	78, // 100: ats.v1.AtsService.ChangeMemberRole:output_type -> ats.v1.ChangeMemberRoleResponse
-	80, // 101: ats.v1.AtsService.RemoveMember:output_type -> ats.v1.RemoveMemberResponse
-	57, // 102: ats.v1.AtsService.ApplyToJob:output_type -> ats.v1.ApplyToJobResponse
-	55, // 103: ats.v1.AtsService.ListMyApplications:output_type -> ats.v1.ListMyApplicationsResponse
-	59, // 104: ats.v1.AtsService.ScreenSummary:output_type -> ats.v1.ScreenSummaryResponse
-	71, // [71:105] is the sub-list for method output_type
-	37, // [37:71] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	2,  // 24: ats.v1.ListMyInterviewsResponse.interviews:type_name -> ats.v1.Interview
+	7,  // 25: ats.v1.ListMyInterviewSlotsResponse.slots:type_name -> ats.v1.Slot
+	2,  // 26: ats.v1.BookMyInterviewResponse.interview:type_name -> ats.v1.Interview
+	6,  // 27: ats.v1.GetMyAvailabilityResponse.availability:type_name -> ats.v1.Availability
+	4,  // 28: ats.v1.SetMyAvailabilityRequest.rules:type_name -> ats.v1.WeekRule
+	5,  // 29: ats.v1.SetMyAvailabilityRequest.exceptions:type_name -> ats.v1.ExceptionDay
+	6,  // 30: ats.v1.SetMyAvailabilityResponse.availability:type_name -> ats.v1.Availability
+	1,  // 31: ats.v1.ListMyApplicationsResponse.applications:type_name -> ats.v1.Application
+	1,  // 32: ats.v1.ApplyToJobResponse.application:type_name -> ats.v1.Application
+	66, // 33: ats.v1.CreateWorkspaceResponse.workspace:type_name -> ats.v1.Workspace
+	66, // 34: ats.v1.ListMyWorkspacesResponse.workspaces:type_name -> ats.v1.Workspace
+	66, // 35: ats.v1.AcceptInviteResponse.workspace:type_name -> ats.v1.Workspace
+	67, // 36: ats.v1.ListMembersResponse.members:type_name -> ats.v1.Member
+	68, // 37: ats.v1.InviteMemberResponse.invite:type_name -> ats.v1.Invite
+	68, // 38: ats.v1.ListInvitesResponse.invites:type_name -> ats.v1.Invite
+	67, // 39: ats.v1.ChangeMemberRoleResponse.member:type_name -> ats.v1.Member
+	10, // 40: ats.v1.AtsService.GetDashboard:input_type -> ats.v1.GetDashboardRequest
+	12, // 41: ats.v1.AtsService.ListJobs:input_type -> ats.v1.ListJobsRequest
+	14, // 42: ats.v1.AtsService.CreateJob:input_type -> ats.v1.CreateJobRequest
+	16, // 43: ats.v1.AtsService.GetJob:input_type -> ats.v1.GetJobRequest
+	18, // 44: ats.v1.AtsService.UpdateJob:input_type -> ats.v1.UpdateJobRequest
+	20, // 45: ats.v1.AtsService.CloseJob:input_type -> ats.v1.CloseJobRequest
+	22, // 46: ats.v1.AtsService.PublishJob:input_type -> ats.v1.PublishJobRequest
+	24, // 47: ats.v1.AtsService.UnpublishJob:input_type -> ats.v1.UnpublishJobRequest
+	26, // 48: ats.v1.AtsService.ListApplications:input_type -> ats.v1.ListApplicationsRequest
+	28, // 49: ats.v1.AtsService.CreateApplication:input_type -> ats.v1.CreateApplicationRequest
+	30, // 50: ats.v1.AtsService.GetApplication:input_type -> ats.v1.GetApplicationRequest
+	32, // 51: ats.v1.AtsService.AdvanceApplication:input_type -> ats.v1.AdvanceApplicationRequest
+	34, // 52: ats.v1.AtsService.HireApplication:input_type -> ats.v1.HireApplicationRequest
+	36, // 53: ats.v1.AtsService.ListTalent:input_type -> ats.v1.ListTalentRequest
+	38, // 54: ats.v1.AtsService.AddTalent:input_type -> ats.v1.AddTalentRequest
+	40, // 55: ats.v1.AtsService.ListInterviews:input_type -> ats.v1.ListInterviewsRequest
+	42, // 56: ats.v1.AtsService.ProposeInterview:input_type -> ats.v1.ProposeInterviewRequest
+	44, // 57: ats.v1.AtsService.ListInterviewSlots:input_type -> ats.v1.ListInterviewSlotsRequest
+	46, // 58: ats.v1.AtsService.BookInterview:input_type -> ats.v1.BookInterviewRequest
+	54, // 59: ats.v1.AtsService.GetInterviewICS:input_type -> ats.v1.GetInterviewICSRequest
+	56, // 60: ats.v1.AtsService.GetMyAvailability:input_type -> ats.v1.GetMyAvailabilityRequest
+	58, // 61: ats.v1.AtsService.SetMyAvailability:input_type -> ats.v1.SetMyAvailabilityRequest
+	69, // 62: ats.v1.AtsService.CreateWorkspace:input_type -> ats.v1.CreateWorkspaceRequest
+	71, // 63: ats.v1.AtsService.ListMyWorkspaces:input_type -> ats.v1.ListMyWorkspacesRequest
+	73, // 64: ats.v1.AtsService.AcceptInvite:input_type -> ats.v1.AcceptInviteRequest
+	75, // 65: ats.v1.AtsService.ListMembers:input_type -> ats.v1.ListMembersRequest
+	77, // 66: ats.v1.AtsService.InviteMember:input_type -> ats.v1.InviteMemberRequest
+	79, // 67: ats.v1.AtsService.ListInvites:input_type -> ats.v1.ListInvitesRequest
+	81, // 68: ats.v1.AtsService.RevokeInvite:input_type -> ats.v1.RevokeInviteRequest
+	83, // 69: ats.v1.AtsService.ChangeMemberRole:input_type -> ats.v1.ChangeMemberRoleRequest
+	85, // 70: ats.v1.AtsService.RemoveMember:input_type -> ats.v1.RemoveMemberRequest
+	62, // 71: ats.v1.AtsService.ApplyToJob:input_type -> ats.v1.ApplyToJobRequest
+	60, // 72: ats.v1.AtsService.ListMyApplications:input_type -> ats.v1.ListMyApplicationsRequest
+	48, // 73: ats.v1.AtsService.ListMyInterviews:input_type -> ats.v1.ListMyInterviewsRequest
+	50, // 74: ats.v1.AtsService.ListMyInterviewSlots:input_type -> ats.v1.ListMyInterviewSlotsRequest
+	52, // 75: ats.v1.AtsService.BookMyInterview:input_type -> ats.v1.BookMyInterviewRequest
+	64, // 76: ats.v1.AtsService.ScreenSummary:input_type -> ats.v1.ScreenSummaryRequest
+	11, // 77: ats.v1.AtsService.GetDashboard:output_type -> ats.v1.GetDashboardResponse
+	13, // 78: ats.v1.AtsService.ListJobs:output_type -> ats.v1.ListJobsResponse
+	15, // 79: ats.v1.AtsService.CreateJob:output_type -> ats.v1.CreateJobResponse
+	17, // 80: ats.v1.AtsService.GetJob:output_type -> ats.v1.GetJobResponse
+	19, // 81: ats.v1.AtsService.UpdateJob:output_type -> ats.v1.UpdateJobResponse
+	21, // 82: ats.v1.AtsService.CloseJob:output_type -> ats.v1.CloseJobResponse
+	23, // 83: ats.v1.AtsService.PublishJob:output_type -> ats.v1.PublishJobResponse
+	25, // 84: ats.v1.AtsService.UnpublishJob:output_type -> ats.v1.UnpublishJobResponse
+	27, // 85: ats.v1.AtsService.ListApplications:output_type -> ats.v1.ListApplicationsResponse
+	29, // 86: ats.v1.AtsService.CreateApplication:output_type -> ats.v1.CreateApplicationResponse
+	31, // 87: ats.v1.AtsService.GetApplication:output_type -> ats.v1.GetApplicationResponse
+	33, // 88: ats.v1.AtsService.AdvanceApplication:output_type -> ats.v1.AdvanceApplicationResponse
+	35, // 89: ats.v1.AtsService.HireApplication:output_type -> ats.v1.HireApplicationResponse
+	37, // 90: ats.v1.AtsService.ListTalent:output_type -> ats.v1.ListTalentResponse
+	39, // 91: ats.v1.AtsService.AddTalent:output_type -> ats.v1.AddTalentResponse
+	41, // 92: ats.v1.AtsService.ListInterviews:output_type -> ats.v1.ListInterviewsResponse
+	43, // 93: ats.v1.AtsService.ProposeInterview:output_type -> ats.v1.ProposeInterviewResponse
+	45, // 94: ats.v1.AtsService.ListInterviewSlots:output_type -> ats.v1.ListInterviewSlotsResponse
+	47, // 95: ats.v1.AtsService.BookInterview:output_type -> ats.v1.BookInterviewResponse
+	55, // 96: ats.v1.AtsService.GetInterviewICS:output_type -> ats.v1.GetInterviewICSResponse
+	57, // 97: ats.v1.AtsService.GetMyAvailability:output_type -> ats.v1.GetMyAvailabilityResponse
+	59, // 98: ats.v1.AtsService.SetMyAvailability:output_type -> ats.v1.SetMyAvailabilityResponse
+	70, // 99: ats.v1.AtsService.CreateWorkspace:output_type -> ats.v1.CreateWorkspaceResponse
+	72, // 100: ats.v1.AtsService.ListMyWorkspaces:output_type -> ats.v1.ListMyWorkspacesResponse
+	74, // 101: ats.v1.AtsService.AcceptInvite:output_type -> ats.v1.AcceptInviteResponse
+	76, // 102: ats.v1.AtsService.ListMembers:output_type -> ats.v1.ListMembersResponse
+	78, // 103: ats.v1.AtsService.InviteMember:output_type -> ats.v1.InviteMemberResponse
+	80, // 104: ats.v1.AtsService.ListInvites:output_type -> ats.v1.ListInvitesResponse
+	82, // 105: ats.v1.AtsService.RevokeInvite:output_type -> ats.v1.RevokeInviteResponse
+	84, // 106: ats.v1.AtsService.ChangeMemberRole:output_type -> ats.v1.ChangeMemberRoleResponse
+	86, // 107: ats.v1.AtsService.RemoveMember:output_type -> ats.v1.RemoveMemberResponse
+	63, // 108: ats.v1.AtsService.ApplyToJob:output_type -> ats.v1.ApplyToJobResponse
+	61, // 109: ats.v1.AtsService.ListMyApplications:output_type -> ats.v1.ListMyApplicationsResponse
+	49, // 110: ats.v1.AtsService.ListMyInterviews:output_type -> ats.v1.ListMyInterviewsResponse
+	51, // 111: ats.v1.AtsService.ListMyInterviewSlots:output_type -> ats.v1.ListMyInterviewSlotsResponse
+	53, // 112: ats.v1.AtsService.BookMyInterview:output_type -> ats.v1.BookMyInterviewResponse
+	65, // 113: ats.v1.AtsService.ScreenSummary:output_type -> ats.v1.ScreenSummaryResponse
+	77, // [77:114] is the sub-list for method output_type
+	40, // [40:77] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_ats_v1_ats_proto_init() }
@@ -5117,7 +5450,7 @@ func file_ats_v1_ats_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ats_v1_ats_proto_rawDesc), len(file_ats_v1_ats_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   81,
+			NumMessages:   87,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"context"
 	"slices"
 	"testing"
 
+	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/common/v3/permissions"
 	"github.com/stretchr/testify/require"
 )
@@ -34,16 +36,21 @@ func TestServiceDescriptorAndProcedureMap(t *testing.T) {
 // interceptor requires a membership for it.
 func TestProcedureMap_CandidateRPCsAreSelfService(t *testing.T) {
 	procMap := permissions.BuildProcedureMap(ServiceDescriptor())
-	selfService := []string{"ApplyToJob", "ListMyApplications", "CreateWorkspace", "ListMyWorkspaces", "AcceptInvite"}
-	for _, name := range selfService {
+	want := []string{
+		"ApplyToJob", "ListMyApplications", "CreateWorkspace", "ListMyWorkspaces", "AcceptInvite",
+		"ListMyInterviews", "ListMyInterviewSlots", "BookMyInterview",
+	}
+	require.Len(t, selfService, len(want), "the self-service allowlist is exactly these")
+	for _, name := range want {
 		p := "/ats.v1.AtsService/" + name
 		_, gated := procMap[p]
 		require.False(t, gated, "%s must not require a service_ats permission", p)
+		require.Contains(t, selfService, p)
 	}
 	methods := ServiceDescriptor().Methods()
 	for i := range methods.Len() {
 		name := string(methods.Get(i).Name())
-		if slices.Contains(selfService, name) {
+		if slices.Contains(want, name) {
 			continue
 		}
 		require.NotEmpty(t, procMap["/ats.v1.AtsService/"+name], "%s must require a permission", name)
@@ -76,4 +83,22 @@ func TestRolePermissions(t *testing.T) {
 	for _, tc := range cases {
 		require.Equal(t, tc.want, slices.Contains(perms[tc.role], tc.perm), "%s %s", tc.role, tc.perm)
 	}
+}
+
+// The interceptor denies by default: a procedure that is neither
+// permission-gated nor on the self-service allowlist never runs.
+func TestWorkspaceInterceptor_DeniesUnlistedProcedures(t *testing.T) {
+	ic := WorkspaceInterceptor{}.Interceptor()
+	ran := false
+	h := ic(func(context.Context, connect.Spec, connect.ServerStream) error {
+		ran = true
+		return nil
+	})
+	err := h(context.Background(), connect.Spec{Procedure: "/ats.v1.AtsService/SomethingNew"}, nil)
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	require.False(t, ran)
+
+	err = h(context.Background(), connect.Spec{Procedure: "/ats.v1.AtsService/ListMyApplications"}, nil)
+	require.NoError(t, err)
+	require.True(t, ran, "an allowlisted self-service procedure runs")
 }

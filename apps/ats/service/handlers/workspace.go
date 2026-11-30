@@ -9,18 +9,29 @@ import (
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/common/v3/permissions"
-	"github.com/pitabwire/frame/v3/security"
-	"github.com/pitabwire/frame/v3/tenancy"
-	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	"github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1/atsv1connect"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 )
 
 // WorkspaceHeader names the workspace an employer RPC acts in.
 const WorkspaceHeader = "X-Workspace-Id"
+
+// selfService are the only procedures that run without a workspace: each
+// checks inside that the caller acts only on their own data.
+var selfService = map[string]struct{}{
+	atsv1connect.AtsServiceCreateWorkspaceProcedure:      {},
+	atsv1connect.AtsServiceListMyWorkspacesProcedure:     {},
+	atsv1connect.AtsServiceAcceptInviteProcedure:         {},
+	atsv1connect.AtsServiceApplyToJobProcedure:           {},
+	atsv1connect.AtsServiceListMyApplicationsProcedure:   {},
+	atsv1connect.AtsServiceListMyInterviewsProcedure:     {},
+	atsv1connect.AtsServiceListMyInterviewSlotsProcedure: {},
+	atsv1connect.AtsServiceBookMyInterviewProcedure:      {},
+}
 
 // roleBindings maps each workspace role to the proto role whose
 // permissions it gets (ats.proto service_permissions role_bindings).
@@ -60,8 +71,11 @@ func rolePermissions() map[string][]string {
 //     tenancy all name it, so every query, row written and downstream call
 //     (calendar) is scoped to that workspace.
 //
-// Self-service RPCs (no method_permissions: candidate apply, the caller's
-// own workspaces, accepting an invite) pass through unbound.
+// Only the self-service RPCs named in selfService (no workspace: the
+// caller's own workspaces, accepting an invite, a candidate's own
+// applications and interviews) pass through unbound. Any other procedure
+// without method_permissions is refused: an RPC added without either is
+// denied, never left open.
 type WorkspaceInterceptor struct {
 	Service *business.Service
 }
@@ -73,7 +87,10 @@ func (w WorkspaceInterceptor) Interceptor() connect.ServerInterceptor {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			required, scoped := procMap[spec.Procedure]
 			if !scoped {
-				return next(ctx, spec, stream)
+				if _, ok := selfService[spec.Procedure]; ok {
+					return next(ctx, spec, stream)
+				}
+				return connect.NewError(connect.CodePermissionDenied, "ats: procedure is not available")
 			}
 			info, ok := connect.CallInfoForServerContext(ctx)
 			if !ok {
@@ -99,33 +116,12 @@ func (w WorkspaceInterceptor) Interceptor() connect.ServerInterceptor {
 	}
 }
 
-// workspaceTenancy is the workspace partition as util.TenancyInfo.
-type workspaceTenancy struct{ tenant, partition string }
-
-func (t workspaceTenancy) GetTenantID() string    { return t.tenant }
-func (t workspaceTenancy) GetPartitionID() string { return t.partition }
-func (t workspaceTenancy) GetAccessID() string    { return "" }
-
-// bindWorkspace returns ctx acting in ws's partition as the same profile.
+// bindWorkspace returns ctx acting in ws's own partition as the same
+// profile, with the workspace recorded.
 func bindWorkspace(ctx context.Context, ws *models.Workspace, role string) (context.Context, error) {
-	c := security.ClaimsFromContext(ctx)
-	if c == nil {
-		return ctx, fmt.Errorf("%w: missing claims", models.ErrForbidden)
+	ctx, err := business.BindPartition(ctx, ws.DataTenantID, ws.DataPartitionID)
+	if err != nil {
+		return ctx, err
 	}
-	bound := *c
-	bound.TenantID, bound.PartitionID, bound.AccessID = ws.TenantID, ws.PartitionID, ""
-	if len(c.Ext) > 0 {
-		bound.Ext = make(map[string]any, len(c.Ext))
-		for k, v := range c.Ext {
-			if k != "partition_ids" {
-				bound.Ext[k] = v
-			}
-		}
-	}
-	ctx = bound.ClaimsToContext(ctx)
-	// An internal caller's claims read the context tenancy (its secondary
-	// claims): make that the workspace too, so nothing can override it.
-	ctx = util.SetTenancy(ctx, workspaceTenancy{tenant: ws.TenantID, partition: ws.PartitionID})
-	ctx = tenancy.WithClaims(ctx, &tenancy.Claims{TenantID: ws.TenantID, PartitionIDs: []string{ws.PartitionID}})
 	return business.WithWorkspace(ctx, ws, role), nil
 }

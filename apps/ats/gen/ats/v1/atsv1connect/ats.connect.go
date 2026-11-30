@@ -100,6 +100,14 @@ const (
 	// AtsServiceListMyApplicationsProcedure is the procedure name of the AtsService's
 	// ListMyApplications RPC.
 	AtsServiceListMyApplicationsProcedure = "/ats.v1.AtsService/ListMyApplications"
+	// AtsServiceListMyInterviewsProcedure is the procedure name of the AtsService's ListMyInterviews
+	// RPC.
+	AtsServiceListMyInterviewsProcedure = "/ats.v1.AtsService/ListMyInterviews"
+	// AtsServiceListMyInterviewSlotsProcedure is the procedure name of the AtsService's
+	// ListMyInterviewSlots RPC.
+	AtsServiceListMyInterviewSlotsProcedure = "/ats.v1.AtsService/ListMyInterviewSlots"
+	// AtsServiceBookMyInterviewProcedure is the procedure name of the AtsService's BookMyInterview RPC.
+	AtsServiceBookMyInterviewProcedure = "/ats.v1.AtsService/BookMyInterview"
 	// AtsServiceScreenSummaryProcedure is the procedure name of the AtsService's ScreenSummary RPC.
 	AtsServiceScreenSummaryProcedure = "/ats.v1.AtsService/ScreenSummary"
 )
@@ -350,6 +358,29 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	atsServiceListMyInterviewsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListMyInterviews"),
+			Procedure:        AtsServiceListMyInterviewsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceListMyInterviewSlotsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListMyInterviewSlots"),
+			Procedure:        AtsServiceListMyInterviewSlotsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceBookMyInterviewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("BookMyInterview"),
+			Procedure:  AtsServiceBookMyInterviewProcedure,
+		}
+	})
 	atsServiceScreenSummarySpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -411,6 +442,14 @@ type AtsServiceClient interface {
 	// ListMyApplications is the caller's applications across every employer,
 	// newest first. Employer notes (summary, score) are not included.
 	ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error)
+	// Candidate side (self-service, no workspace): the interviews an employer
+	// proposed on one of the caller's own applications, their open times,
+	// and booking one. The application must be the caller's (one they made
+	// or consented to); anyone else's is NOT_FOUND. Interview panels are not
+	// shown to the candidate.
+	ListMyInterviews(context.Context, *v1.ListMyInterviewsRequest) (*v1.ListMyInterviewsResponse, error)
+	ListMyInterviewSlots(context.Context, *v1.ListMyInterviewSlotsRequest) (*v1.ListMyInterviewSlotsResponse, error)
+	BookMyInterview(context.Context, *v1.BookMyInterviewRequest) (*v1.BookMyInterviewResponse, error)
 	ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error)
 }
 
@@ -472,6 +511,14 @@ type AtsServiceHandler interface {
 	// ListMyApplications is the caller's applications across every employer,
 	// newest first. Employer notes (summary, score) are not included.
 	ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error)
+	// Candidate side (self-service, no workspace): the interviews an employer
+	// proposed on one of the caller's own applications, their open times,
+	// and booking one. The application must be the caller's (one they made
+	// or consented to); anyone else's is NOT_FOUND. Interview panels are not
+	// shown to the candidate.
+	ListMyInterviews(context.Context, *v1.ListMyInterviewsRequest) (*v1.ListMyInterviewsResponse, error)
+	ListMyInterviewSlots(context.Context, *v1.ListMyInterviewSlotsRequest) (*v1.ListMyInterviewSlotsResponse, error)
+	BookMyInterview(context.Context, *v1.BookMyInterviewRequest) (*v1.BookMyInterviewResponse, error)
 	ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error)
 }
 
@@ -512,6 +559,9 @@ func RegisterAtsServiceHandler(server *connect.Server, svc AtsServiceHandler) {
 		connect.Method{Spec: atsServiceRemoveMemberSpec(), Handler: adapter.removeMember},
 		connect.Method{Spec: atsServiceApplyToJobSpec(), Handler: adapter.applyToJob},
 		connect.Method{Spec: atsServiceListMyApplicationsSpec(), Handler: adapter.listMyApplications},
+		connect.Method{Spec: atsServiceListMyInterviewsSpec(), Handler: adapter.listMyInterviews},
+		connect.Method{Spec: atsServiceListMyInterviewSlotsSpec(), Handler: adapter.listMyInterviewSlots},
+		connect.Method{Spec: atsServiceBookMyInterviewSpec(), Handler: adapter.bookMyInterview},
 		connect.Method{Spec: atsServiceScreenSummarySpec(), Handler: adapter.screenSummary},
 	)
 }
@@ -649,6 +699,18 @@ func (UnimplementedAtsServiceHandler) ApplyToJob(context.Context, *v1.ApplyToJob
 
 func (UnimplementedAtsServiceHandler) ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMyApplications is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ListMyInterviews(context.Context, *v1.ListMyInterviewsRequest) (*v1.ListMyInterviewsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMyInterviews is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ListMyInterviewSlots(context.Context, *v1.ListMyInterviewSlotsRequest) (*v1.ListMyInterviewSlotsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMyInterviewSlots is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) BookMyInterview(context.Context, *v1.BookMyInterviewRequest) (*v1.BookMyInterviewResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.BookMyInterview is not implemented")
 }
 
 func (UnimplementedAtsServiceHandler) ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error) {
@@ -918,6 +980,30 @@ func (c *atsServiceClient) ApplyToJob(ctx context.Context, req *v1.ApplyToJobReq
 func (c *atsServiceClient) ListMyApplications(ctx context.Context, req *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error) {
 	var res v1.ListMyApplicationsResponse
 	if err := c.client.CallUnary(ctx, atsServiceListMyApplicationsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListMyInterviews(ctx context.Context, req *v1.ListMyInterviewsRequest) (*v1.ListMyInterviewsResponse, error) {
+	var res v1.ListMyInterviewsResponse
+	if err := c.client.CallUnary(ctx, atsServiceListMyInterviewsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListMyInterviewSlots(ctx context.Context, req *v1.ListMyInterviewSlotsRequest) (*v1.ListMyInterviewSlotsResponse, error) {
+	var res v1.ListMyInterviewSlotsResponse
+	if err := c.client.CallUnary(ctx, atsServiceListMyInterviewSlotsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) BookMyInterview(ctx context.Context, req *v1.BookMyInterviewRequest) (*v1.BookMyInterviewResponse, error) {
+	var res v1.BookMyInterviewResponse
+	if err := c.client.CallUnary(ctx, atsServiceBookMyInterviewSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1323,6 +1409,42 @@ func (h atsServiceHandler) listMyApplications(ctx context.Context, _ connect.Spe
 		return err
 	}
 	res, err := h.svc.ListMyApplications(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listMyInterviews(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListMyInterviewsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListMyInterviews(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listMyInterviewSlots(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListMyInterviewSlotsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListMyInterviewSlots(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) bookMyInterview(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BookMyInterviewRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.BookMyInterview(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -2,10 +2,13 @@ package tests
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,6 +153,9 @@ func (s *WorkspaceSuite) TestWorkspace_RolesInviteAndAccept() {
 	}
 	recToken := invite("Recruiter@Example.com", "recruiter")
 	intToken := invite("interviewer@example.com", "interviewer")
+	deps.Emails.Verify(recruiter, "recruiter@example.com")
+	deps.Emails.Verify(interviewer, "Interviewer@example.com")
+	deps.Emails.Verify(outsider, "outsider@example.com")
 
 	// The invite email is queued (to the address: the invitee may have no profile).
 	s.requireInviteEmail(ctx, deps, "recruiter@example.com")
@@ -158,6 +164,10 @@ func (s *WorkspaceSuite) TestWorkspace_RolesInviteAndAccept() {
 	_, err = srv.as(recruiter, wsID).ListJobs(ctx, &atsv1.ListJobsRequest{})
 	require.Equal(t, connect.CodePermissionDenied, code(err))
 
+	// The link is bound to its addressee: someone else holding it (a
+	// forwarded email, a leaked link) gets the answer an unknown link gets.
+	_, err = srv.as(outsider, "").AcceptInvite(ctx, &atsv1.AcceptInviteRequest{Token: recToken})
+	require.Equal(t, connect.CodeNotFound, code(err), "only the invited address may accept")
 	acc, err := srv.as(recruiter, "").AcceptInvite(ctx, &atsv1.AcceptInviteRequest{Token: recToken})
 	require.NoError(t, err)
 	require.Equal(t, wsID, acc.GetWorkspace().GetId())
@@ -222,6 +232,46 @@ func (s *WorkspaceSuite) TestWorkspace_RolesInviteAndAccept() {
 	require.Equal(t, connect.CodeInvalidArgument, code(err))
 	_, err = own.InviteMember(ctx, &atsv1.InviteMemberRequest{Email: "a@example.com", Role: "admin"})
 	require.Equal(t, connect.CodeInvalidArgument, code(err))
+	// An invite link never makes an owner; an owner promotes a member.
+	_, err = own.InviteMember(ctx, &atsv1.InviteMemberRequest{Email: "boss@example.com", Role: "owner"})
+	require.Equal(t, connect.CodeInvalidArgument, code(err))
+	_, err = own.ChangeMemberRole(ctx, &atsv1.ChangeMemberRoleRequest{ProfileId: interviewer, Role: "owner"})
+	require.NoError(t, err)
+}
+
+// An address has one pending invite per workspace: a new invite replaces
+// the old one, whose link stops working.
+func (s *WorkspaceSuite) TestInvite_ReplacesPendingInviteOfSameEmail() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	owner, mate := "own-"+util.IDString(), "mate-"+util.IDString()
+	ws, err := srv.as(owner, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Umbrella"})
+	require.NoError(t, err)
+	own := srv.as(owner, ws.GetWorkspace().GetId())
+	token := func(role string) string {
+		r, err := own.InviteMember(ctx, &atsv1.InviteMemberRequest{Email: "mate@example.com", Role: role})
+		require.NoError(t, err)
+		u, err := url.Parse(r.GetInviteUrl())
+		require.NoError(t, err)
+		return u.Query().Get("token")
+	}
+	first, second := token("interviewer"), token("recruiter")
+	list, err := own.ListInvites(ctx, &atsv1.ListInvitesRequest{})
+	require.NoError(t, err)
+	pending := 0
+	for _, inv := range list.GetInvites() {
+		if inv.GetStatus() == models.InvitePending {
+			pending++
+			require.Equal(t, "recruiter", inv.GetRole())
+		}
+	}
+	require.Equal(t, 1, pending)
+	deps.Emails.Verify(mate, "mate@example.com")
+	_, err = srv.as(mate, "").AcceptInvite(ctx, &atsv1.AcceptInviteRequest{Token: first})
+	require.Equal(t, connect.CodeNotFound, code(err), "the replaced link is dead")
+	acc, err := srv.as(mate, "").AcceptInvite(ctx, &atsv1.AcceptInviteRequest{Token: second})
+	require.NoError(t, err)
+	require.Equal(t, "recruiter", acc.GetWorkspace().GetRole())
 }
 
 func (s *WorkspaceSuite) TestCreateWorkspace_LimitsAndValidation() {
@@ -230,8 +280,18 @@ func (s *WorkspaceSuite) TestCreateWorkspace_LimitsAndValidation() {
 	u := srv.as("busy-"+util.IDString(), "")
 	_, err := u.CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: " "})
 	require.Equal(t, connect.CodeInvalidArgument, code(err))
-	_, err = u.CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Bad\u0007Name"})
-	require.Equal(t, connect.CodeInvalidArgument, code(err))
+	for _, bad := range []string{
+		"Bad\u0007Name", "<b>Acme</b>", `Acme "Ltd"`, "Acme & Sons", "O'Brien Co", "Acme`",
+		"Acme https://evil.example", "www.evil.example", "evil.example", "Visit evil.co/login",
+		"ceo@evil.example", "Acme\u200bLtd",
+	} {
+		_, err = u.CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: bad})
+		require.Equal(t, connect.CodeInvalidArgument, code(err), bad)
+	}
+	for _, good := range []string{"Acme Ltd.", "Kamau Hardware (Thika)", "J. K. Builders", "Café Nairobi"} {
+		_, _, err := business.NormalizeWorkspaceName(good)
+		require.NoError(t, err, good)
+	}
 	for i := range business.WorkspaceCreateLimit {
 		_, err = u.CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Co " + string(rune('A'+i))})
 		require.NoError(t, err)
@@ -240,51 +300,13 @@ func (s *WorkspaceSuite) TestCreateWorkspace_LimitsAndValidation() {
 	require.Equal(t, connect.CodeResourceExhausted, code(err))
 
 	// Tenancy down: nothing is half-created.
-	deps.Partitions.Fail = models.ErrUnavailable
+	deps.Partitions.Fail = fmt.Errorf("%w: down", models.ErrTenancy)
 	v := srv.as("later-"+util.IDString(), "")
 	_, err = v.CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Initech"})
 	require.Equal(t, connect.CodeUnavailable, code(err))
 	mine, err := v.ListMyWorkspaces(ctx, &atsv1.ListMyWorkspacesRequest{})
 	require.NoError(t, err)
 	require.Empty(t, mine.GetWorkspaces())
-}
-
-// Rows from before workspaces (all employers shared the Stawi CV
-// partition) are adopted into a "Legacy workspace" owned by their first
-// job creator; nobody else gains access.
-func (s *WorkspaceSuite) TestAdoptLegacyWorkspace() {
-	t := s.T()
-	ctx, deps := s.CreateService(t)
-	tenant, part := "legacy-t-"+util.IDString(), "legacy-p"
-	first, second := "first-"+util.IDString(), "second-"+util.IDString()
-	for _, who := range []string{first, second, first} {
-		_, err := deps.Svc.CreateJob(ClaimsContext(ctx, tenant, part, who), business.CreateJobInput{Title: "Old job"})
-		require.NoError(t, err)
-	}
-	owner := s.OwnerDatastore(t, deps)
-	adopted, err := repository.AdoptLegacyWorkspace(ctx, owner, tenant, part)
-	require.NoError(t, err)
-	require.True(t, adopted)
-	again, err := repository.AdoptLegacyWorkspace(ctx, owner, tenant, part)
-	require.NoError(t, err)
-	require.False(t, again, "idempotent")
-
-	rows, err := deps.Svc.ListMyWorkspaces(CandidateContext(ctx, first))
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.Equal(t, models.RoleOwner, rows[0].Role)
-	require.Equal(t, part, rows[0].Workspace.PartitionID)
-	rows, err = deps.Svc.ListMyWorkspaces(CandidateContext(ctx, second))
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.Equal(t, models.RoleRecruiter, rows[0].Role)
-	rows, err = deps.Svc.ListMyWorkspaces(CandidateContext(ctx, "stranger"))
-	require.NoError(t, err)
-	require.Empty(t, rows)
-
-	none, err := repository.AdoptLegacyWorkspace(ctx, owner, "empty-t-"+util.IDString(), "empty-p")
-	require.NoError(t, err)
-	require.False(t, none, "no legacy rows, no workspace")
 }
 
 func (s *WorkspaceSuite) requireInviteEmail(ctx context.Context, deps *Deps, email string) {
@@ -295,4 +317,160 @@ func (s *WorkspaceSuite) requireInviteEmail(ctx context.Context, deps *Deps, ema
 		Where("kind = ? AND payload_json LIKE ?", models.OutboxKindWorkspaceInvite, "%"+email+"%").Find(&rows).Error)
 	require.Len(t, rows, 1, "one invite email to %s", email)
 	require.Contains(t, rows[0].PayloadJSON, "https://stawicv.test/ats/invite?token=")
+}
+
+// Parallel creates cannot pass the per-owner limit together: the limit
+// check and the reservation happen under one lock.
+func (s *WorkspaceSuite) TestCreateWorkspace_ParallelRespectsLimits() {
+	t := s.T()
+	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
+	owner := CandidateContext(ctx, "racer-"+util.IDString())
+	const n = 8
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, errs[i] = deps.Svc.CreateWorkspace(owner, fmt.Sprintf("Racer %c", 'A'+i))
+		}()
+	}
+	wg.Wait()
+	ok, limited := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, models.ErrRateLimited):
+			limited++
+		default:
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	require.Equal(t, business.WorkspaceCreateLimit, ok)
+	require.Equal(t, n-business.WorkspaceCreateLimit, limited)
+	require.Len(t, deps.Partitions.Live, business.WorkspaceCreateLimit, "no partition for a refused create")
+
+	// The global daily cap holds across owners too.
+	var today int64
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).Model(&models.Workspace{}).
+		Where("created_at >= ?", time.Now().Add(-24*time.Hour)).Count(&today).Error)
+	deps.Svc.WorkspaceDailyCap = today + 1
+	_, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, "x-"+util.IDString()), "Last One")
+	require.NoError(t, err)
+	_, _, err = deps.Svc.CreateWorkspace(CandidateContext(ctx, "y-"+util.IDString()), "Over Cap")
+	require.ErrorIs(t, err, models.ErrRateLimited)
+}
+
+// A partition created for a workspace that then fails to be recorded is
+// removed again, and the name is free to try again.
+func (s *WorkspaceSuite) TestCreateWorkspace_RemovesOrphanPartition() {
+	t := s.T()
+	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
+	owner := CandidateContext(ctx, "orphan-"+util.IDString())
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	// Tenancy answers after the reservation was lost (as if it expired).
+	deps.Partitions.OnCreate = func() {
+		require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), false).
+			Where("status = ?", models.WorkspaceProvisioning).Delete(&models.Workspace{}).Error)
+	}
+	_, _, err := deps.Svc.CreateWorkspace(owner, "Orphan Co")
+	require.ErrorIs(t, err, models.ErrConflict)
+	require.Equal(t, deps.Partitions.Live, deps.Partitions.Removed, "the orphan partition was removed")
+
+	deps.Partitions.OnCreate = nil
+	ws, created, err := deps.Svc.CreateWorkspace(owner, "Orphan Co")
+	require.NoError(t, err)
+	require.True(t, created)
+	require.Equal(t, models.WorkspaceActive, ws.Status)
+}
+
+// The registry lives in its own partition: a request bound to a workspace
+// partition cannot read it, and its rows never land in a workspace.
+func (s *WorkspaceSuite) TestRegistry_IsItsOwnPartition() {
+	t := s.T()
+	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
+	owner := "reg-" + util.IDString()
+	ws, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, owner), "Registry Co")
+	require.NoError(t, err)
+	require.Equal(t, TestRegistry.TenantID, ws.TenantID)
+	require.Equal(t, TestRegistry.PartitionID, ws.PartitionID)
+	require.NotEqual(t, ws.PartitionID, ws.DataPartitionID)
+
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	inWorkspace := tenancy.WithClaims(ClaimsContext(ctx, ws.DataTenantID, ws.DataPartitionID, owner),
+		&tenancy.Claims{TenantID: ws.DataTenantID, PartitionIDs: []string{ws.DataPartitionID}})
+	var n int64
+	require.NoError(t, pool.DB(inWorkspace, true).Model(&models.Workspace{}).Count(&n).Error)
+	require.Zero(t, n, "RLS hides the registry from a workspace-bound request")
+}
+
+// A candidate reaches only their own application's interviews, whichever
+// employer it is with; ids from another workspace or person are NotFound.
+func (s *WorkspaceSuite) TestCandidateInterviews_OwnOnlyAcrossWorkspaces() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	seeker, stranger := "seek-"+util.IDString(), "str-"+util.IDString()
+	type posted struct{ app, iv string }
+	post := func(name string) posted {
+		owner := "emp-" + util.IDString()
+		ws, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, owner), name)
+		require.NoError(t, err)
+		emp := ClaimsContext(ctx, ws.DataTenantID, ws.DataPartitionID, owner)
+		_, err = deps.Svc.SetAvailability(emp, business.SetAvailabilityInput{Timezone: "UTC", Rules: everyDay()})
+		require.NoError(t, err)
+		j, err := deps.Svc.CreateJob(emp, business.CreateJobInput{Title: "Role at " + name})
+		require.NoError(t, err)
+		_, err = deps.Svc.PublishJob(emp, j.ID)
+		require.NoError(t, err)
+		a, _, err := deps.Svc.ApplyToJob(CandidateContext(ctx, seeker), business.ApplyInput{JobID: j.ID, Consent: true})
+		require.NoError(t, err)
+		for _, st := range []string{models.StageScreen, models.StageInterview} {
+			_, err = deps.Svc.Advance(emp, a.ID, st, "")
+			require.NoError(t, err)
+		}
+		iv, err := deps.Svc.ProposeInterview(emp, business.ProposeInterviewInput{ApplicationID: a.ID, DurationMin: 30})
+		require.NoError(t, err)
+		return posted{app: a.ID, iv: iv.ID}
+	}
+	alpha, beta := post("Alpha Co"), post("Beta Co")
+	me := srv.as(seeker, "")
+
+	list, err := me.ListMyInterviews(ctx, &atsv1.ListMyInterviewsRequest{ApplicationId: alpha.app})
+	require.NoError(t, err)
+	require.Len(t, list.GetInterviews(), 1)
+	require.Empty(t, list.GetInterviews()[0].GetPanel(), "the panel is the employer's")
+	slots, err := me.ListMyInterviewSlots(ctx, &atsv1.ListMyInterviewSlotsRequest{ApplicationId: alpha.app, InterviewId: alpha.iv})
+	require.NoError(t, err)
+	require.NotEmpty(t, slots.GetSlots())
+	first := slots.GetSlots()[0]
+
+	// Mixing one employer's application with another's interview.
+	_, err = me.ListMyInterviewSlots(ctx, &atsv1.ListMyInterviewSlotsRequest{ApplicationId: alpha.app, InterviewId: beta.iv})
+	require.Equal(t, connect.CodeNotFound, code(err))
+	_, err = me.BookMyInterview(ctx, &atsv1.BookMyInterviewRequest{ApplicationId: alpha.app, InterviewId: beta.iv, Start: first.GetStart(), End: first.GetEnd()})
+	require.Equal(t, connect.CodeNotFound, code(err))
+	// Someone else's application, even with the right ids.
+	them := srv.as(stranger, "")
+	_, err = them.ListMyInterviews(ctx, &atsv1.ListMyInterviewsRequest{ApplicationId: alpha.app})
+	require.Equal(t, connect.CodeNotFound, code(err))
+	_, err = them.ListMyInterviewSlots(ctx, &atsv1.ListMyInterviewSlotsRequest{ApplicationId: alpha.app, InterviewId: alpha.iv})
+	require.Equal(t, connect.CodeNotFound, code(err))
+	_, err = them.BookMyInterview(ctx, &atsv1.BookMyInterviewRequest{ApplicationId: alpha.app, InterviewId: alpha.iv, Start: first.GetStart(), End: first.GetEnd()})
+	require.Equal(t, connect.CodeNotFound, code(err))
+	// The employer-side interview RPCs stay closed to the candidate.
+	_, err = me.ListInterviewSlots(ctx, &atsv1.ListInterviewSlotsRequest{InterviewId: alpha.iv})
+	require.Equal(t, connect.CodePermissionDenied, code(err))
+
+	booked, err := me.BookMyInterview(ctx, &atsv1.BookMyInterviewRequest{ApplicationId: alpha.app, InterviewId: alpha.iv, Start: first.GetStart(), End: first.GetEnd()})
+	require.NoError(t, err)
+	require.Equal(t, models.InterviewScheduled, booked.GetInterview().GetStatus())
+	again, err := me.ListMyInterviewSlots(ctx, &atsv1.ListMyInterviewSlotsRequest{ApplicationId: alpha.app, InterviewId: alpha.iv})
+	require.NoError(t, err)
+	require.Empty(t, again.GetSlots(), "a booked interview offers no more times")
+	// Beta's proposal is untouched.
+	other, err := me.ListMyInterviews(ctx, &atsv1.ListMyInterviewsRequest{ApplicationId: beta.app})
+	require.NoError(t, err)
+	require.Equal(t, models.InterviewProposed, other.GetInterviews()[0].GetStatus())
 }

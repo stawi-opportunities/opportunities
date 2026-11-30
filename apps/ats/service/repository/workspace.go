@@ -8,27 +8,41 @@ import (
 
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/datastore/pool"
+	"github.com/pitabwire/frame/v3/tenancy"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 )
 
+// Registry is the tenancy the workspace registry (workspaces, members,
+// invites) lives in: the Stawi CV tenant's registry partition. Every query
+// here is bound to it, so RLS confines the registry to that one partition.
+// A workspace's own data lives in its own partition, which a request is
+// bound to only after membership is checked here.
+type Registry struct {
+	TenantID    string
+	PartitionID string
+}
+
 // WorkspaceRepository stores employer workspaces, their members and
-// invites. Each workspace's rows live in that workspace's partition; the
-// lookups that decide membership read across partitions (a request's own
-// tenancy is not the workspace's until membership is established), so this
-// repository runs under the system scope and filters by workspace and
-// profile explicitly. It never returns a row the caller did not ask for
-// by workspace id or by their own profile id.
+// invites in the registry partition. Lookups filter by workspace id or the
+// caller's own profile id; it never returns a row the caller did not ask
+// for by one of those.
 type WorkspaceRepository interface {
-	// CreateWithOwner inserts the workspace and its owner membership in one
-	// transaction. ErrConflict when the owner already has that name.
-	CreateWithOwner(ctx context.Context, ws *models.Workspace, owner *models.WorkspaceMember) error
+	// ReserveWorkspace records a provisioning workspace for its owner after
+	// checking the limits, all under one lock so parallel creates cannot
+	// pass a limit together. An active workspace of the same owner and name
+	// is returned instead (nothing reserved).
+	ReserveWorkspace(ctx context.Context, ws *models.Workspace, limits CreateLimits, now time.Time) (existing *models.Workspace, err error)
+	// ActivateWorkspace records the workspace's partition and its owner
+	// membership, and marks it active.
+	ActivateWorkspace(ctx context.Context, ws *models.Workspace, owner *models.WorkspaceMember) error
+	// DropReservation removes a provisioning workspace whose partition was
+	// not created (or was removed again).
+	DropReservation(ctx context.Context, workspaceID string) error
 	GetByOwnerName(ctx context.Context, ownerProfileID, nameKey string) (*models.Workspace, error)
-	CountCreatedSince(ctx context.Context, ownerProfileID string, since time.Time) (int64, error)
-	CountOwned(ctx context.Context, ownerProfileID string) (int64, error)
-	// Membership is the profile's active membership of the workspace and
+	// Membership is the profile's membership of the active workspace and
 	// the workspace, or (nil, nil) when it is not a member.
 	Membership(ctx context.Context, workspaceID, profileID string) (*models.WorkspaceMember, *models.Workspace, error)
 	ListForProfile(ctx context.Context, profileID string) ([]WorkspaceRole, error)
@@ -37,15 +51,30 @@ type WorkspaceRepository interface {
 	SetRole(ctx context.Context, workspaceID, profileID, role string) (*models.WorkspaceMember, error)
 	Remove(ctx context.Context, workspaceID, profileID string) error
 
+	// CreateInvite stores a pending invite, revoking an earlier pending
+	// invite of the same email to the same workspace.
 	CreateInvite(ctx context.Context, inv *models.WorkspaceInvite) error
 	CountInvitesSince(ctx context.Context, workspaceID string, since time.Time) (int64, error)
 	ListInvites(ctx context.Context, workspaceID string) ([]*models.WorkspaceInvite, error)
 	RevokeInvite(ctx context.Context, workspaceID, inviteID string) error
+	// PendingInvite is the pending, unexpired invite with this token hash,
+	// or nil.
+	PendingInvite(ctx context.Context, tokenHash string, now time.Time) (*models.WorkspaceInvite, error)
 	// AcceptInvite redeems a pending, unexpired invite by its token hash for
 	// profileID, making them a member with the invite's role (an existing
 	// member keeps their role). ErrNotFound for an unknown, used, revoked
 	// or expired token.
 	AcceptInvite(ctx context.Context, tokenHash, profileID string, now time.Time) (*models.Workspace, error)
+}
+
+// CreateLimits bound workspace creation.
+type CreateLimits struct {
+	PerOwnerPerDay int64
+	OwnedMax       int64
+	GlobalPerDay   int64
+	// StaleAfter: a reservation still provisioning after this was abandoned
+	// (its creator crashed); it no longer counts or blocks its name.
+	StaleAfter time.Duration
 }
 
 // WorkspaceRole is a workspace with the caller's role in it.
@@ -55,35 +84,119 @@ type WorkspaceRole struct {
 }
 
 type workspaceRepository struct {
-	pool pool.Pool
+	pool     pool.Pool
+	registry Registry
 }
 
-// NewWorkspaceRepository constructs a WorkspaceRepository.
-func NewWorkspaceRepository(dbPool pool.Pool) WorkspaceRepository {
-	return &workspaceRepository{pool: dbPool}
+// NewWorkspaceRepository constructs a WorkspaceRepository over the
+// registry partition.
+func NewWorkspaceRepository(dbPool pool.Pool, registry Registry) WorkspaceRepository {
+	return &workspaceRepository{pool: dbPool, registry: registry}
 }
 
+// db binds the registry partition: the query sees only registry rows.
 func (r *workspaceRepository) db(ctx context.Context, readOnly bool) *gorm.DB {
-	return r.pool.DB(SystemScope(ctx, "workspace membership"), readOnly)
+	return r.pool.DB(tenancy.WithClaims(ctx, &tenancy.Claims{
+		TenantID:     r.registry.TenantID,
+		PartitionIDs: []string{r.registry.PartitionID},
+	}), readOnly)
 }
 
-func (r *workspaceRepository) CreateWithOwner(ctx context.Context, ws *models.Workspace, owner *models.WorkspaceMember) error {
-	if ws.TenantID == "" || ws.PartitionID == "" {
+func (r *workspaceRepository) stamp(m *data.BaseModel) {
+	m.TenantID, m.PartitionID = r.registry.TenantID, r.registry.PartitionID
+}
+
+// wsCreateLock serialises the limit check and reservation of every
+// workspace create (a short transaction: tenancy is called outside it).
+const wsCreateLock = "ats:workspace:create"
+
+func (r *workspaceRepository) ReserveWorkspace(ctx context.Context, ws *models.Workspace, limits CreateLimits, now time.Time) (*models.Workspace, error) {
+	if r.registry.TenantID == "" || r.registry.PartitionID == "" {
+		return nil, fmt.Errorf("%w: workspace registry partition not configured", models.ErrUnavailable)
+	}
+	var existing *models.Workspace
+	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", wsCreateLock).Error; err != nil {
+			return fmt.Errorf("ats: workspace create lock: %w", err)
+		}
+		// Abandoned reservations free their name and stop counting.
+		if err := tx.Where("status = ? AND created_at < ?", models.WorkspaceProvisioning, now.Add(-limits.StaleAfter)).
+			Delete(&models.Workspace{}).Error; err != nil {
+			return fmt.Errorf("ats: drop stale reservations: %w", err)
+		}
+		w, err := first[models.Workspace](tx.Where("owner_profile_id = ? AND name_key = ?", ws.OwnerProfileID, ws.NameKey))
+		if err != nil {
+			return fmt.Errorf("ats: get workspace: %w", err)
+		}
+		if w != nil {
+			if w.Status != models.WorkspaceActive {
+				return fmt.Errorf("%w: that workspace is still being set up; try again in a moment", models.ErrConflict)
+			}
+			existing = w
+			return nil
+		}
+		since := now.Add(-24 * time.Hour)
+		var mine, owned, all int64
+		if err := tx.Model(&models.Workspace{}).Where("owner_profile_id = ? AND created_at >= ?", ws.OwnerProfileID, since).
+			Count(&mine).Error; err != nil {
+			return fmt.Errorf("ats: count workspaces: %w", err)
+		}
+		if mine >= limits.PerOwnerPerDay {
+			return fmt.Errorf("%w: at most %d new workspaces a day", models.ErrRateLimited, limits.PerOwnerPerDay)
+		}
+		if err := tx.Model(&models.Workspace{}).Where("owner_profile_id = ?", ws.OwnerProfileID).Count(&owned).Error; err != nil {
+			return fmt.Errorf("ats: count owned workspaces: %w", err)
+		}
+		if owned >= limits.OwnedMax {
+			return fmt.Errorf("%w: at most %d owned workspaces", models.ErrRateLimited, limits.OwnedMax)
+		}
+		if err := tx.Model(&models.Workspace{}).Where("created_at >= ?", since).Count(&all).Error; err != nil {
+			return fmt.Errorf("ats: count all workspaces: %w", err)
+		}
+		if all >= limits.GlobalPerDay {
+			return fmt.Errorf("%w: too many new workspaces today; try again tomorrow", models.ErrRateLimited)
+		}
+		ws.Status = models.WorkspaceProvisioning
+		r.stamp(&ws.BaseModel)
+		if err := tx.Create(ws).Error; err != nil {
+			return fmt.Errorf("ats: reserve workspace: %w", err)
+		}
+		return nil
+	})
+	return existing, err
+}
+
+func (r *workspaceRepository) ActivateWorkspace(ctx context.Context, ws *models.Workspace, owner *models.WorkspaceMember) error {
+	if ws.DataTenantID == "" || ws.DataPartitionID == "" {
 		return fmt.Errorf("%w: workspace needs its partition", models.ErrInvalid)
 	}
-	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(ws).Error; err != nil {
-			return err
+	return r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		res := tx.Table(models.Workspace{}.TableName()).
+			Where("id = ? AND status = ? AND deleted_at IS NULL", ws.ID, models.WorkspaceProvisioning).
+			Updates(map[string]any{
+				"status": models.WorkspaceActive, "data_tenant_id": ws.DataTenantID,
+				"data_partition_id": ws.DataPartitionID, "modified_at": time.Now().UTC(),
+			})
+		if res.Error != nil {
+			return fmt.Errorf("ats: activate workspace: %w", res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("%w: workspace reservation expired", models.ErrConflict)
 		}
 		owner.WorkspaceID = ws.ID
-		owner.TenantID, owner.PartitionID = ws.TenantID, ws.PartitionID
-		return tx.Create(owner).Error
+		r.stamp(&owner.BaseModel)
+		if err := tx.Create(owner).Error; err != nil {
+			return fmt.Errorf("ats: add owner: %w", err)
+		}
+		ws.Status = models.WorkspaceActive
+		return nil
 	})
-	if data.ErrorIsDuplicateKey(err) {
-		return fmt.Errorf("%w: workspace exists", models.ErrConflict)
-	}
-	if err != nil {
-		return fmt.Errorf("ats: create workspace: %w", err)
+}
+
+func (r *workspaceRepository) DropReservation(ctx context.Context, workspaceID string) error {
+	if err := r.db(ctx, false).Where("id = ? AND status = ?", workspaceID, models.WorkspaceProvisioning).
+		Delete(&models.Workspace{}).Error; err != nil {
+		return fmt.Errorf("ats: drop reservation: %w", err)
 	}
 	return nil
 }
@@ -102,29 +215,11 @@ func first[T any](q *gorm.DB) (*T, error) {
 
 func (r *workspaceRepository) GetByOwnerName(ctx context.Context, ownerProfileID, nameKey string) (*models.Workspace, error) {
 	ws, err := first[models.Workspace](r.db(ctx, true).
-		Where("owner_profile_id = ? AND name_key = ?", ownerProfileID, nameKey))
+		Where("owner_profile_id = ? AND name_key = ? AND status = ?", ownerProfileID, nameKey, models.WorkspaceActive))
 	if err != nil {
 		return nil, fmt.Errorf("ats: get workspace: %w", err)
 	}
 	return ws, nil
-}
-
-func (r *workspaceRepository) CountCreatedSince(ctx context.Context, ownerProfileID string, since time.Time) (int64, error) {
-	var n int64
-	if err := r.db(ctx, true).Model(&models.Workspace{}).
-		Where("owner_profile_id = ? AND created_at >= ?", ownerProfileID, since).Count(&n).Error; err != nil {
-		return 0, fmt.Errorf("ats: count workspaces: %w", err)
-	}
-	return n, nil
-}
-
-func (r *workspaceRepository) CountOwned(ctx context.Context, ownerProfileID string) (int64, error) {
-	var n int64
-	if err := r.db(ctx, true).Model(&models.WorkspaceMember{}).
-		Where("profile_id = ? AND role = ?", ownerProfileID, models.RoleOwner).Count(&n).Error; err != nil {
-		return 0, fmt.Errorf("ats: count owned workspaces: %w", err)
-	}
-	return n, nil
 }
 
 func (r *workspaceRepository) Membership(ctx context.Context, workspaceID, profileID string) (*models.WorkspaceMember, *models.Workspace, error) {
@@ -249,13 +344,27 @@ func (r *workspaceRepository) Remove(ctx context.Context, workspaceID, profileID
 }
 
 func (r *workspaceRepository) CreateInvite(ctx context.Context, inv *models.WorkspaceInvite) error {
-	if inv.TenantID == "" || inv.PartitionID == "" {
-		return fmt.Errorf("%w: invite needs its workspace partition", models.ErrInvalid)
+	r.stamp(&inv.BaseModel)
+	return r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Table(models.WorkspaceInvite{}.TableName()).
+			Where("workspace_id = ? AND email = ? AND status = ? AND deleted_at IS NULL", inv.WorkspaceID, inv.Email, models.InvitePending).
+			Updates(map[string]any{"status": models.InviteRevoked, "modified_at": time.Now().UTC()}).Error; err != nil {
+			return fmt.Errorf("ats: replace pending invite: %w", err)
+		}
+		if err := tx.Create(inv).Error; err != nil {
+			return fmt.Errorf("ats: create invite: %w", err)
+		}
+		return nil
+	})
+}
+
+func (r *workspaceRepository) PendingInvite(ctx context.Context, tokenHash string, now time.Time) (*models.WorkspaceInvite, error) {
+	inv, err := first[models.WorkspaceInvite](r.db(ctx, true).
+		Where("token_hash = ? AND status = ? AND expires_at > ?", tokenHash, models.InvitePending, now))
+	if err != nil {
+		return nil, fmt.Errorf("ats: read invite: %w", err)
 	}
-	if err := r.db(ctx, false).Create(inv).Error; err != nil {
-		return fmt.Errorf("ats: create invite: %w", err)
-	}
-	return nil
+	return inv, nil
 }
 
 func (r *workspaceRepository) CountInvitesSince(ctx context.Context, workspaceID string, since time.Time) (int64, error) {
@@ -277,7 +386,7 @@ func (r *workspaceRepository) ListInvites(ctx context.Context, workspaceID strin
 
 func (r *workspaceRepository) RevokeInvite(ctx context.Context, workspaceID, inviteID string) error {
 	res := r.db(ctx, false).Table(models.WorkspaceInvite{}.TableName()).
-		Where("id = ? AND workspace_id = ? AND status = ?", inviteID, workspaceID, models.InvitePending).
+		Where("id = ? AND workspace_id = ? AND status = ? AND deleted_at IS NULL", inviteID, workspaceID, models.InvitePending).
 		Updates(map[string]any{"status": models.InviteRevoked, "modified_at": time.Now().UTC()})
 	if res.Error != nil {
 		return fmt.Errorf("ats: revoke invite: %w", res.Error)
@@ -307,7 +416,7 @@ func (r *workspaceRepository) AcceptInvite(ctx context.Context, tokenHash, profi
 			return fmt.Errorf("%w: workspace no longer exists", models.ErrNotFound)
 		}
 		m := &models.WorkspaceMember{WorkspaceID: w.ID, ProfileID: profileID, Role: inv.Role}
-		m.TenantID, m.PartitionID = w.TenantID, w.PartitionID
+		r.stamp(&m.BaseModel)
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(m).Error; err != nil {
 			return fmt.Errorf("ats: add member: %w", err)
 		}
