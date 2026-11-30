@@ -113,7 +113,13 @@ func ValkeyContainer(t *testing.T, ctx context.Context) string {
 // before running migrations). The container is torn down via t.Cleanup.
 func PostgresContainerNoMigrate(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
-	dsn := PostgresDSN(t, ctx)
+	return openFramePool(t, ctx, PostgresDSN(t, ctx))
+}
+
+// openFramePool wraps dsn in a Frame pool and returns its *sql.DB, closed on
+// test cleanup. The vector extension is created if missing.
+func openFramePool(t *testing.T, ctx context.Context, dsn string) *sql.DB {
+	t.Helper()
 	// Every statement goes through a Frame pool, as in production: pgx simple
 	// protocol and Frame's per-transaction tenancy binding. A plain sql.Open
 	// connection uses typed prepared statements and hides encoding failures
@@ -141,7 +147,22 @@ func PostgresContainerNoMigrate(t *testing.T, ctx context.Context) *sql.DB {
 // t.Cleanup.
 func PostgresDSN(t *testing.T, ctx context.Context) string {
 	t.Helper()
+	if shared.enabled.Load() {
+		return sharedDatabase(t, ctx, "")
+	}
+	return startPostgresContainer(t, ctx)
+}
 
+func startPostgresContainer(t *testing.T, ctx context.Context) string {
+	t.Helper()
+
+	c, dsn, err := runPostgresContainer(ctx)
+	require.NoError(t, err, "start postgres container")
+	t.Cleanup(func() { _ = c.Terminate(ctx) })
+	return dsn
+}
+
+func runPostgresContainer(ctx context.Context) (testcontainers.Container, string, error) {
 	req := testcontainers.ContainerRequest{
 		Image:        "pgvector/pgvector:pg16",
 		ExposedPorts: []string{"5432/tcp"},
@@ -158,16 +179,21 @@ func PostgresDSN(t *testing.T, ctx context.Context) string {
 		ContainerRequest: req,
 		Started:          true,
 	})
-	require.NoError(t, err, "start postgres container")
-	t.Cleanup(func() { _ = c.Terminate(ctx) })
-
+	if err != nil {
+		return nil, "", err
+	}
 	host, err := c.Host(ctx)
-	require.NoError(t, err)
+	if err != nil {
+		_ = c.Terminate(ctx)
+		return nil, "", err
+	}
 	port, err := c.MappedPort(ctx, "5432/tcp")
-	require.NoError(t, err)
-
-	return fmt.Sprintf("postgres://test:test@%s:%s/opportunities_test?sslmode=disable",
-		host, port.Port())
+	if err != nil {
+		_ = c.Terminate(ctx)
+		return nil, "", err
+	}
+	return c, fmt.Sprintf("postgres://test:test@%s:%s/opportunities_test?sslmode=disable",
+		host, port.Port()), nil
 }
 
 // ApplyCapabilitySQLDir applies every *.sql file in the given directory in
@@ -175,8 +201,14 @@ func PostgresDSN(t *testing.T, ctx context.Context) string {
 // express; ordinary table shape is created by AutoMigrate.
 func ApplyCapabilitySQLDir(t *testing.T, ctx context.Context, db *sql.DB, dir string) {
 	t.Helper()
+	require.NoError(t, applyCapabilitySQLDir(ctx, db, dir))
+}
+
+func applyCapabilitySQLDir(ctx context.Context, db *sql.DB, dir string) error {
 	entries, err := os.ReadDir(dir)
-	require.NoError(t, err, "read migrations dir %s", dir)
+	if err != nil {
+		return fmt.Errorf("read migrations dir %s: %w", dir, err)
+	}
 
 	files := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -188,10 +220,14 @@ func ApplyCapabilitySQLDir(t *testing.T, ctx context.Context, db *sql.DB, dir st
 
 	for _, name := range files {
 		body, err := os.ReadFile(filepath.Join(dir, name))
-		require.NoError(t, err, "read %s", name)
-		_, err = db.ExecContext(ctx, string(body))
-		require.NoError(t, err, "apply %s", name)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", name, err)
+		}
+		if _, err = db.ExecContext(ctx, string(body)); err != nil {
+			return fmt.Errorf("apply %s: %w", name, err)
+		}
 	}
+	return nil
 }
 
 // ApplyGreenfieldSchema mirrors the production setup Jobs: the gorm models
@@ -202,7 +238,10 @@ func ApplyGreenfieldSchema(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
 	require.NoError(t, err)
+	require.NoError(t, applyGreenfield(ctx, g, db))
+}
 
+func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 	models := []any{
 		&domain.Source{},
 		&domain.CrawlJob{},
@@ -227,17 +266,21 @@ func ApplyGreenfieldSchema(t *testing.T, ctx context.Context, db *sql.DB) {
 	models = append(models, savedjobs.Schema()...)
 	models = append(models, billing.Schema()...)
 	models = append(models, candidatestore.Schema()...)
-	require.NoError(t, g.AutoMigrate(models...))
+	if err := g.AutoMigrate(models...); err != nil {
+		return err
+	}
 
-	root := repoRoot(t)
-	ApplyCapabilitySQLDir(t, ctx, db, filepath.Join(root, "apps", "crawler", "migrations", "0001"))
-	ApplyCapabilitySQLDir(t, ctx, db, filepath.Join(root, "apps", "matching", "migrations", "0001"))
+	root := repoRoot()
+	for _, app := range []string{"crawler", "matching"} {
+		if err := applyCapabilitySQLDir(ctx, db, filepath.Join(root, "apps", app, "migrations", "0001")); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	require.True(t, ok)
+func repoRoot() string {
+	_, file, _, _ := runtime.Caller(0)
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
 }
 
@@ -250,6 +293,9 @@ func repoRoot(t *testing.T) string {
 // project's schema applied. The container is torn down via t.Cleanup.
 func PostgresContainer(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
+	if shared.enabled.Load() {
+		return openFramePool(t, ctx, sharedDatabase(t, ctx, schemaTemplate))
+	}
 	db := PostgresContainerNoMigrate(t, ctx)
 	ApplyGreenfieldSchema(t, ctx, db)
 	return db
