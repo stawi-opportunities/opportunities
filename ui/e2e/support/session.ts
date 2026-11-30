@@ -250,7 +250,12 @@ export async function signIn(
   // most recently registered matching route first).
   await routeSession(page, state);
   await page.goto(`/login/?next=${encodeURIComponent(next)}`);
-  await page.waitForURL((u) => u.pathname === next.split(/[?#]/)[0], { timeout: 20_000 });
+  // The login page swaps its URL to the return path (replaceState) just
+  // before it leaves for the IdP, so the destination URL appears before the
+  // sign-in has happened. Wait for the OIDC callback first, then for the
+  // destination it sends the browser to, fully loaded.
+  await page.waitForURL((u) => u.pathname === '/auth/callback/', { timeout: 20_000 });
+  await page.waitForURL((u) => u.pathname === next.split(/[?#]/)[0], { timeout: 20_000, waitUntil: 'load' });
   return state;
 }
 
