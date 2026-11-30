@@ -238,7 +238,11 @@ func (r *outboxRepository) ListPending(ctx context.Context, limit int) ([]*model
 }
 
 // outboxTable is the delivery lease over ats_outbox (pkg/leasedoutbox).
-var outboxTable = leasedoutbox.Table{Name: models.OutboxMessage{}.TableName(), MaxAttempts: 8}
+var outboxTable = leasedoutbox.Table{
+	Name: models.OutboxMessage{}.TableName(), MaxAttempts: 8,
+	// A row failed for good at claim time is final too: drop the invite link.
+	OnExhausted: map[string]any{"payload_json": redactInviteURL(gorm.Expr("TRUE"))},
+}
 
 func (r *outboxRepository) Claim(ctx context.Context, limit int, lease time.Duration) ([]*models.OutboxMessage, error) {
 	if limit <= 0 || limit > 200 {

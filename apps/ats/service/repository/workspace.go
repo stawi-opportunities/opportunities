@@ -61,7 +61,9 @@ type WorkspaceRepository interface {
 	// atomically with the insert (one lock per workspace and inviter).
 	// ErrConflict when the address already has a pending, unexpired invite
 	// to the workspace (revoke it first); an expired one is closed.
-	CreateInvite(ctx context.Context, inv *models.WorkspaceInvite, limits InviteLimits, now time.Time) error
+	// The invitation email's outbox row (email) is inserted in the same
+	// transaction.
+	CreateInvite(ctx context.Context, inv *models.WorkspaceInvite, email *models.OutboxMessage, limits InviteLimits, now time.Time) error
 	ListInvites(ctx context.Context, workspaceID string) ([]*models.WorkspaceInvite, error)
 	RevokeInvite(ctx context.Context, workspaceID, inviteID string) error
 	// PendingInvite is the pending, unexpired invite with this token hash,
@@ -376,8 +378,11 @@ func (r *workspaceRepository) Remove(ctx context.Context, workspaceID, profileID
 	})
 }
 
-func (r *workspaceRepository) CreateInvite(ctx context.Context, inv *models.WorkspaceInvite, limits InviteLimits, now time.Time) error {
+func (r *workspaceRepository) CreateInvite(ctx context.Context, inv *models.WorkspaceInvite, email *models.OutboxMessage, limits InviteLimits, now time.Time) error {
 	r.stamp(&inv.BaseModel)
+	if email != nil {
+		r.stamp(&email.BaseModel)
+	}
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
 		// Concurrent invites of one workspace or one inviter serialise here,
 		// so the counts below cannot be passed together.
@@ -418,6 +423,11 @@ func (r *workspaceRepository) CreateInvite(ctx context.Context, inv *models.Work
 		}
 		if err := tx.Create(inv).Error; err != nil {
 			return fmt.Errorf("ats: create invite: %w", err)
+		}
+		if email != nil {
+			if err := tx.Create(email).Error; err != nil {
+				return fmt.Errorf("ats: record invite email: %w", err)
+			}
 		}
 		return nil
 	})

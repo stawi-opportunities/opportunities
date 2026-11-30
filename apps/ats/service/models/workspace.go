@@ -46,16 +46,18 @@ func (WorkspaceMember) TableName() string { return "ats_workspace_members" }
 type WorkspaceInvite struct {
 	data.BaseModel `gorm:"embedded"`
 
-	// One pending invite per email per workspace: a new invite replaces it.
-	WorkspaceID string     `gorm:"type:varchar(50);not null;index;uniqueIndex:ats_ws_invite_pending,priority:1,where:status = 'pending' AND deleted_at IS NULL" json:"workspace_id"`
-	Email       string     `gorm:"type:text;not null;uniqueIndex:ats_ws_invite_pending,priority:2" json:"email"`
-	Role        string     `gorm:"type:varchar(20);not null" json:"role"`
-	TokenHash   string     `gorm:"type:varchar(64);not null;uniqueIndex" json:"-"`
-	Status      string     `gorm:"type:varchar(20);not null;default:'pending'" json:"status"`
-	ExpiresAt   time.Time  `gorm:"not null" json:"expires_at"`
-	InvitedBy   string     `gorm:"type:varchar(50);not null" json:"invited_by"`
-	AcceptedBy  string     `gorm:"type:varchar(50);not null;default:''" json:"accepted_by"`
-	AcceptedAt  *time.Time `json:"accepted_at,omitempty"`
+	// One pending invite per email per workspace (a second is ALREADY_EXISTS
+	// until the first is revoked or expires).
+	WorkspaceID string    `gorm:"type:varchar(50);not null;index;uniqueIndex:ats_ws_invite_pending,priority:1,where:status = 'pending' AND deleted_at IS NULL" json:"workspace_id"`
+	Email       string    `gorm:"type:text;not null;uniqueIndex:ats_ws_invite_pending,priority:2" json:"email"`
+	Role        string    `gorm:"type:varchar(20);not null" json:"role"`
+	TokenHash   string    `gorm:"type:varchar(64);not null;uniqueIndex" json:"-"`
+	Status      string    `gorm:"type:varchar(20);not null;default:'pending'" json:"status"`
+	ExpiresAt   time.Time `gorm:"not null" json:"expires_at"`
+	// InvitedBy is indexed with created_at for the per-inviter daily cap.
+	InvitedBy  string     `gorm:"type:varchar(50);not null;index:ats_ws_invite_by_day,expression:invited_by\\,created_at" json:"invited_by"`
+	AcceptedBy string     `gorm:"type:varchar(50);not null;default:''" json:"accepted_by"`
+	AcceptedAt *time.Time `json:"accepted_at,omitempty"`
 }
 
 func (WorkspaceInvite) TableName() string { return "ats_workspace_invites" }

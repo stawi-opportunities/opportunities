@@ -37,8 +37,9 @@ type Notifier interface {
 	// EnqueueApplicationUpdate records an application-status email
 	// (received, rejected, hired) for the outbox to deliver.
 	EnqueueApplicationUpdate(ctx context.Context, application *models.Application, job *models.Job, status string) error
-	// EnqueueWorkspaceInvite records the invitation email to inv.Email.
-	EnqueueWorkspaceInvite(ctx context.Context, inv *models.WorkspaceInvite, workspaceName, inviteURL string) error
+	// WorkspaceInviteMessage is the outbox row of the invitation email to
+	// inv.Email; the caller stores it with the invite, in one transaction.
+	WorkspaceInviteMessage(inv *models.WorkspaceInvite, workspaceName, inviteURL string) (*models.OutboxMessage, error)
 	// EnqueueInterviewProposed records the "pick a time" email to the
 	// candidate of a newly proposed interview.
 	EnqueueInterviewProposed(ctx context.Context, interview *models.Interview, application *models.Application, job *models.Job) error
@@ -249,25 +250,24 @@ func (n NotificationNotifier) EnqueueApplicationUpdate(ctx context.Context, a *m
 	return nil
 }
 
-// EnqueueWorkspaceInvite records the invitation email (delivered by the
-// outbox drain, to the address: the invitee may have no profile yet).
-func (n NotificationNotifier) EnqueueWorkspaceInvite(ctx context.Context, inv *models.WorkspaceInvite, workspaceName, inviteURL string) error {
-	if inv == nil || n.Outbox == nil {
-		return nil
+// WorkspaceInviteMessage is the invitation email's outbox row (delivered
+// by the outbox drain, to the address: the invitee may have no profile
+// yet). The invite's id must be set.
+func (NotificationNotifier) WorkspaceInviteMessage(inv *models.WorkspaceInvite, workspaceName, inviteURL string) (*models.OutboxMessage, error) {
+	if inv == nil || inv.ID == "" {
+		return nil, fmt.Errorf("%w: invite id required", models.ErrInvalid)
 	}
 	raw, err := json.Marshal(map[string]any{
 		"email": inv.Email, "workspace_name": workspaceName, "role": inv.Role,
 		"invite_url": inviteURL, "expires_at": inv.ExpiresAt.UTC().Format("2 Jan 2006"),
 	})
 	if err != nil {
-		return fmt.Errorf("ats: encode invite: %w", err)
+		return nil, fmt.Errorf("ats: encode invite: %w", err)
 	}
-	row := &models.OutboxMessage{
+	return &models.OutboxMessage{
 		Kind: models.OutboxKindWorkspaceInvite, PayloadJSON: string(raw), Status: models.OutboxPending,
 		IdempotencyKey: "workspace.invite:" + inv.ID,
-	}
-	row.TenantID, row.PartitionID = inv.TenantID, inv.PartitionID
-	return n.Outbox.CreateFor(ctx, row)
+	}, nil
 }
 
 // EnqueueInterviewProposed records the "pick a time" email (delivered by

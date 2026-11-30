@@ -19,6 +19,7 @@ import (
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"gorm.io/gorm"
 
 	atsv1 "github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1"
 	"github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1/atsv1connect"
@@ -689,4 +690,90 @@ func (s *WorkspaceSuite) TestInvite_LinkRedactedFromOutboxAfterDelivery() {
 		}
 	}
 	require.True(t, delivered, "the email carried the link")
+}
+
+// An invite and its email intent are one write: if the email row cannot be
+// stored, no invite exists (none stranded without its email).
+func (s *WorkspaceSuite) TestInvite_StoredWithItsEmailOrNotAtAll() {
+	t := s.T()
+	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	repo := repository.NewWorkspaceRepository(pool, TestRegistry)
+	limits := repository.InviteLimits{PerWorkspaceDay: 100, PerInviterDay: 100}
+	key := "workspace.invite:taken-" + util.IDString()
+	taken := &models.OutboxMessage{Kind: models.OutboxKindWorkspaceInvite, PayloadJSON: "{}", Status: models.OutboxPending, IdempotencyKey: key}
+	taken.TenantID, taken.PartitionID = TestRegistry.TenantID, TestRegistry.PartitionID
+	require.NoError(t, deps.Outbox.CreateFor(ctx, taken))
+
+	inv := &models.WorkspaceInvite{WorkspaceID: "ws-" + util.IDString(), Email: "a@example.com", Role: models.RoleRecruiter,
+		TokenHash: util.IDString(), Status: models.InvitePending, ExpiresAt: time.Now().Add(time.Hour), InvitedBy: "own"}
+	clash := &models.OutboxMessage{Kind: models.OutboxKindWorkspaceInvite, PayloadJSON: "{}", Status: models.OutboxPending, IdempotencyKey: key}
+	require.Error(t, repo.CreateInvite(ctx, inv, clash, limits, time.Now()))
+	var n int64
+	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).Model(&models.WorkspaceInvite{}).
+		Where("workspace_id = ?", inv.WorkspaceID).Count(&n).Error)
+	require.Zero(t, n, "the email row failed, so the invite was rolled back")
+}
+
+// A workspace invite that fails for good keeps no invite link: whether the
+// last MarkFailed or the claim that finds its holder gone fails it.
+func (s *WorkspaceSuite) TestInvite_LinkRedactedWhenDeliveryFailsForGood() {
+	t := s.T()
+	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	db := func() *gorm.DB { return pool.DB(repository.SystemScope(ctx, "test"), false) }
+	mk := func() *models.OutboxMessage {
+		m := &models.OutboxMessage{Kind: models.OutboxKindWorkspaceInvite, Status: models.OutboxPending,
+			PayloadJSON:    `{"email":"x@example.com","invite_url":"https://stawicv.test/ats/invite?token=secret"}`,
+			IdempotencyKey: "workspace.invite:" + util.IDString()}
+		m.TenantID, m.PartitionID = TestRegistry.TenantID, TestRegistry.PartitionID
+		require.NoError(t, deps.Outbox.CreateFor(ctx, m))
+		return m
+	}
+	read := func(id string) models.OutboxMessage {
+		var row models.OutboxMessage
+		require.NoError(t, db().Where("id = ?", id).First(&row).Error)
+		return row
+	}
+	sys := repository.SystemScope(ctx, "test")
+
+	// 1. The last attempt's MarkFailed.
+	a := mk()
+	require.NoError(t, db().Table(models.OutboxMessage{}.TableName()).Where("id = ?", a.ID).Update("attempts", 7).Error)
+	claimed, err := deps.Outbox.Claim(sys, 50, time.Minute)
+	require.NoError(t, err)
+	var held *models.OutboxMessage
+	for _, c := range claimed {
+		if c.ID == a.ID {
+			held = c
+		}
+	}
+	require.NotNil(t, held)
+	require.NoError(t, deps.Outbox.MarkFailed(sys, held.ID, held.ClaimToken, time.Millisecond))
+	row := read(a.ID)
+	require.Equal(t, models.OutboxFailed, row.Status)
+	require.NotContains(t, row.PayloadJSON, "invite_url")
+	require.Contains(t, row.PayloadJSON, "x@example.com")
+
+	// 2. A holder that died after the last attempt: the next claim fails it.
+	b := mk()
+	require.NoError(t, db().Table(models.OutboxMessage{}.TableName()).Where("id = ?", b.ID).
+		Updates(map[string]any{"status": models.OutboxSending, "attempts": 8, "claim_token": "dead",
+			"lease_until": time.Now().Add(-time.Minute)}).Error)
+	_, err = deps.Outbox.Claim(sys, 50, time.Minute)
+	require.NoError(t, err)
+	row = read(b.ID)
+	require.Equal(t, models.OutboxFailed, row.Status)
+	require.NotContains(t, row.PayloadJSON, "invite_url")
+
+	// A retryable failure keeps the link (the email is still to be sent).
+	c := mk()
+	claimed, err = deps.Outbox.Claim(sys, 50, time.Minute)
+	require.NoError(t, err)
+	for _, m := range claimed {
+		if m.ID == c.ID {
+			require.NoError(t, deps.Outbox.MarkFailed(sys, m.ID, m.ClaimToken, time.Millisecond))
+		}
+	}
+	require.Contains(t, read(c.ID).PayloadJSON, "invite_url")
 }

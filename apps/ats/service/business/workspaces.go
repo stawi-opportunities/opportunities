@@ -278,14 +278,18 @@ func (s *Service) InviteMember(ctx context.Context, email, role string) (*Invite
 		WorkspaceID: wsID, Email: strings.ToLower(addr.Address), Role: role, TokenHash: hash,
 		Status: models.InvitePending, ExpiresAt: time.Now().UTC().Add(InviteTTL), InvitedBy: sc.ProfileID,
 	}
-	if err := s.Workspaces.CreateInvite(ctx, inv, repository.InviteLimits{
+	inv.ID = util.IDString()
+	url := InviteURL(s.SiteBaseURL, token)
+	// The invite and its email intent are stored together: an invite never
+	// exists without its email, nor the email without its invite.
+	msg, err := s.Notify.WorkspaceInviteMessage(inv, WorkspaceNameFromContext(ctx), url)
+	if err != nil {
+		return nil, fmt.Errorf("ats: invite email: %w", err)
+	}
+	if err := s.Workspaces.CreateInvite(ctx, inv, msg, repository.InviteLimits{
 		PerWorkspaceDay: InviteLimit, PerInviterDay: InviterDailyLimit,
 	}, time.Now().UTC()); err != nil {
 		return nil, err
-	}
-	url := InviteURL(s.SiteBaseURL, token)
-	if err := s.Notify.EnqueueWorkspaceInvite(ctx, inv, WorkspaceNameFromContext(ctx), url); err != nil {
-		return nil, fmt.Errorf("ats: invite email: %w", err)
 	}
 	return &InviteResult{Invite: inv, URL: url}, nil
 }
