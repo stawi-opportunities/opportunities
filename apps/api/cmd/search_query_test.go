@@ -25,6 +25,7 @@ func TestNormalizeSearchQuery(t *testing.T) {
 		{"Swahili", "Afisa wa Mauzo – Dar es Salaam", "Afisa wa Mauzo – Dar es Salaam"},
 		{"French accents", "Développeur Sénior à Kigali", "Développeur Sénior à Kigali"},
 		{"digits only", "2026", "2026"},
+		{"no-break spaces", "Senior\u00a0Data \u00a0 Engineer", "Senior Data Engineer"},
 		{"NUL byte", "nurse\x00midwife", "nurse midwife"},
 		{"invalid UTF-8", "nurse\xffmidwife", "nurse midwife"},
 		{"control characters only", "\x00\x01\x7f", ""},
@@ -71,6 +72,35 @@ func TestAnyTermsQuery(t *testing.T) {
 			q, terms := anyTermsQuery(tc.in)
 			require.Equal(t, tc.wantQuery, q)
 			require.Equal(t, tc.wantTerms, terms)
+		})
+	}
+}
+
+func TestSplitStopwordAcronyms(t *testing.T) {
+	cases := []struct {
+		name, in, wantRest string
+		want               []string
+	}{
+		{"none", "Registered Nurse", "Registered Nurse", nil},
+		{"IT alone", "IT", "", []string{"IT"}},
+		{"it lower case with words", "it support Nairobi", "support Nairobi", []string{"IT"}},
+		{"punctuated", "(IT) Officer", "Officer", []string{"IT"}},
+		{"once each", "IT it IT", "", []string{"IT"}},
+		{"OR upper case is theatre", "OR Nurse", "Nurse", []string{"OR"}},
+		{"or lower case stays text", "Sales or Marketing", "Sales or Marketing", nil},
+		{"both", "IT OR", "", []string{"IT", "OR"}},
+		{"not inside words", "Submit Orders", "Submit Orders", nil},
+		{"AI, HR, PR are not stop words", "AI HR PR", "AI HR PR", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rest, acr := splitStopwordAcronyms(tc.in)
+			require.Equal(t, tc.wantRest, rest)
+			var words []string
+			for _, a := range acr {
+				words = append(words, a.word)
+			}
+			require.Equal(t, tc.want, words)
 		})
 	}
 }

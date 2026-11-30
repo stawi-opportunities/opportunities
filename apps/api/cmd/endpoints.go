@@ -53,7 +53,8 @@ func searchHandler(jm JobsBackend, reg *opportunity.Registry, ct *counters.Count
 		}
 
 		page, err := jm.SearchPage(ctx, searchRequest{
-			Q: q, Filter: filter, Sort: sort, Limit: limit, After: after, Offset: offset, Count: true, Facets: true,
+			Q: q, TitleQ: qs.Get("q"), Filter: filter, Sort: sort, Limit: limit, After: after, Offset: offset,
+			Count: true, Facets: true,
 		})
 		if errors.Is(err, errBadCursor) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
@@ -470,17 +471,18 @@ func feedSort(q, sort string) string {
 	return sort
 }
 
-// loadFeedTier runs one tier's query: the shared filters, the query text and
-// the sort, one page from offset. The cursor is the next offset when more
+// loadFeedTier runs one tier's query: the shared filters, the query text
+// (q, with titleQ its "what" for the title rank) and the sort, one page from
+// offset. The cursor is the next offset when more
 // rows match.
 //
 // The feed serves every live listing: unlike /api/search it has no
 // last_seen_at window (live listings stay live until reconcile hides them).
-func loadFeedTier(ctx context.Context, jm JobsBackend, id, label, q string, filter []map[string]any, sort string, limit int, after string, offset int) (feedTier, error) {
+func loadFeedTier(ctx context.Context, jm JobsBackend, id, label, q, titleQ string, filter []map[string]any, sort string, limit int, after string, offset int) (feedTier, error) {
 	filter = append(append([]map[string]any{}, filter...), allTimeFilter())
 	// No total: has_more comes from the page itself (one row past the
 	// limit), so a tier costs one query.
-	page, err := jm.SearchPage(ctx, searchRequest{Q: q, Filter: filter, Sort: sort, Limit: limit, After: after, Offset: offset})
+	page, err := jm.SearchPage(ctx, searchRequest{Q: q, TitleQ: titleQ, Filter: filter, Sort: sort, Limit: limit, After: after, Offset: offset})
 	if err != nil {
 		return feedTier{}, err
 	}
@@ -529,7 +531,7 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 		if country != "" {
 			localFilter := append(append([]map[string]any{}, filter...),
 				map[string]any{"equals": map[string]any{"country": country}})
-			local, err := loadFeedTier(ctx, jm, "local", "Near you", q, localFilter, sort, perTier, "", 0)
+			local, err := loadFeedTier(ctx, jm, "local", "Near you", q, qs.Get("q"), localFilter, sort, perTier, "", 0)
 			if err != nil {
 				writeUpstreamError(req.Context(), w, "query", err)
 				return
@@ -540,7 +542,7 @@ func feedHandler(jm JobsBackend) http.HandlerFunc {
 			}
 		}
 
-		global, err := loadFeedTier(ctx, jm, "global", "Global", q, filter, sort, perTier, "", 0)
+		global, err := loadFeedTier(ctx, jm, "global", "Global", q, qs.Get("q"), filter, sort, perTier, "", 0)
 		if err != nil {
 			writeUpstreamError(req.Context(), w, "query", err)
 			return
@@ -600,7 +602,7 @@ func feedTierHandler(jm JobsBackend) http.HandlerFunc {
 			respCountry = country
 		}
 
-		tier, err := loadFeedTier(ctx, jm, tierName, tierName, q, filter, sort, limit, after, offset)
+		tier, err := loadFeedTier(ctx, jm, tierName, tierName, q, qs.Get("q"), filter, sort, limit, after, offset)
 		if errors.Is(err, errBadCursor) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
 			return

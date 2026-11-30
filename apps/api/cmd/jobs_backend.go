@@ -653,6 +653,11 @@ func filterKind(filter []map[string]any) string {
 // searchRequest is one page of a listing query.
 type searchRequest struct {
 	Q string
+	// TitleQ is the text the relevance order's graded title key compares
+	// with the title: the "what" of a listing query without its location,
+	// so a pasted title keeps its exact-title rank when l= is set. Empty
+	// grades titles by their word match only.
+	TitleQ string
 	// AnyTerms, when set and Q is empty, matches listings carrying any one of
 	// the terms (OR), where Q requires them all. Related listings use it.
 	AnyTerms []string
@@ -744,31 +749,68 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 		where += ` AND ((` + strings.Join(matches, `) OR (`) + `))`
 		keys = browseKeys(r.Sort)
 	default:
-		args = append(args, q)
-		qIdx := len(args)
-		// User text goes through plainto_tsquery (no operators; see
-		// normalizeSearchQuery). The AnyTerms text is built from bare words
-		// joined by " or ", so only that path needs websearch syntax.
-		tsqFn := "plainto_tsquery"
-		if anyMode {
-			tsqFn = "websearch_to_tsquery"
+		tsText, acronyms := q, []stopwordAcronym(nil)
+		if !anyMode {
+			tsText, acronyms = splitStopwordAcronyms(q)
 		}
-		tsq := tsqFn + `('english', $` + intToStr(qIdx) + `)`
-		where += ` AND search_tsv @@ ` + tsq
-		score, scoreDesc := `ts_rank(search_tsv, `+tsq+`)`, true
-		if p.lakebaseBM25Available(ctx, db) {
-			// BM25 distances are negative: ascending is most relevant.
-			score = `search_tsv <@> to_bm25query(to_tsvector('english', $` + intToStr(qIdx) + `), 'opportunities_search_bm25')`
-			scoreDesc = false
+		hasLexemes := true
+		if len(acronyms) > 0 {
+			var err error
+			if hasLexemes, err = p.hasLexemes(ctx, db, tsText); err != nil {
+				return searchPlan{}, err
+			}
+		}
+		// The acronyms the english dictionary drops as stop words match
+		// as whole words of the title instead.
+		acronymPreds := make([]string, 0, len(acronyms))
+		for _, a := range acronyms {
+			args = append(args, a.pattern())
+			acronymPreds = append(acronymPreds, `title `+a.operator()+` $`+intToStr(len(args)))
+		}
+		var titleMatch, score string
+		scoreDesc := true
+		if hasLexemes {
+			args = append(args, tsText)
+			qIdx := len(args)
+			// User text goes through plainto_tsquery (no operators; see
+			// normalizeSearchQuery). The AnyTerms text is built from bare
+			// words joined by " or ", so only that path needs websearch
+			// syntax.
+			tsqFn := "plainto_tsquery"
+			if anyMode {
+				tsqFn = "websearch_to_tsquery"
+			}
+			tsq := tsqFn + `('english', $` + intToStr(qIdx) + `)`
+			where += ` AND search_tsv @@ ` + tsq
+			titleMatch = titleMatchExpr(tsq)
+			score = `ts_rank(search_tsv, ` + tsq + `)`
+			if p.lakebaseBM25Available(ctx, db) {
+				// BM25 distances are negative: ascending is most relevant.
+				score = `search_tsv <@> to_bm25query(to_tsvector('english', $` + intToStr(qIdx) + `), 'opportunities_search_bm25')`
+				scoreDesc = false
+			}
+		} else {
+			// Only acronyms ("IT"): every hit matches them in its title,
+			// so there is nothing further to score.
+			score = `0`
+		}
+		if len(acronymPreds) > 0 {
+			acr := strings.Join(acronymPreds, ` AND `)
+			where += ` AND ` + acr
+			if titleMatch == "" {
+				titleMatch = `(` + acr + `)`
+			} else {
+				titleMatch = `(` + titleMatch + ` AND ` + acr + `)`
+			}
 		}
 		snapshotCount()
-		keys = queryKeys(r.Sort, titleMatchExpr(tsq), score, scoreDesc)
-		if !anyMode {
+		keys = queryKeys(r.Sort, titleMatch, score, scoreDesc)
+		if titleQ := normalizeSearchQuery(r.TitleQ); !anyMode && titleQ != "" {
 			// Bound only when the order uses the title key: PostgreSQL
 			// rejects a parameter no expression references.
-			rank := titleRankExpr(len(args)+1, len(args)+2, tsq)
+			rank := titleRankExpr(len(args)+1, len(args)+2, titleMatch)
 			if ranked := queryKeys(r.Sort, rank, score, scoreDesc); usesExpr(ranked, rank) {
-				args = append(args, q, "%"+escapeLike(q)+"%")
+				args = append(args, titleQ, "%"+escapeLike(titleQ)+"%")
 				keys = ranked
 			}
 		}
@@ -917,7 +959,7 @@ func (p *jobsPostgres) Search(
 	aggs map[string]any,
 ) ([]job, int, map[string]map[string]int, error) {
 	page, err := p.SearchPage(ctx, searchRequest{
-		Q: q, Filter: filter, Sort: sort, Limit: limit, Offset: offset, Count: true, Facets: aggs != nil,
+		Q: q, TitleQ: q, Filter: filter, Sort: sort, Limit: limit, Offset: offset, Count: true, Facets: aggs != nil,
 	})
 	if err != nil {
 		return nil, 0, nil, err
@@ -960,20 +1002,40 @@ func usesExpr(keys []sortKey, expr string) bool {
 	return slices.ContainsFunc(keys, func(k sortKey) bool { return strings.Contains(k.expr, expr) })
 }
 
+// normTitle is the title with every whitespace run (U+00A0 included, which
+// a regex \s does not match in every locale) collapsed to one space and the
+// ends trimmed, as normalizeSearchQuery treats the query.
+const normTitle = `btrim(regexp_replace(title, '[\s\u00a0]+', ' ', 'g'))`
+
 // titleRankExpr grades how closely the title matches the query text, for
 // the relevance order's first key:
 //
 //	3  the title is the query (a pasted title; case and spacing ignored)
-//	2  the title contains the query verbatim ("C++" over "C#", which
-//	   both lex to 'c')
-//	1  the title matches the tsquery tsq
+//	2  the title contains the query verbatim and matches its words
+//	   ("C++ Developer" over "C# Developer", which both lex to 'c'; the
+//	   word match keeps "Nursery" out of "nurse")
+//	1  the title matches its words (titleMatch)
 //	0  only the body, employer or location matches
 //
 // exactIdx binds the query, likeIdx its ILIKE '%…%' pattern.
-func titleRankExpr(exactIdx, likeIdx int, tsq string) string {
-	return `CASE WHEN lower(regexp_replace(btrim(title), '\s+', ' ', 'g')) = lower($` + intToStr(exactIdx) + `) THEN 3` +
-		` WHEN title ILIKE $` + intToStr(likeIdx) + ` ESCAPE '\' THEN 2` +
-		` WHEN ` + titleMatchExpr(tsq) + ` THEN 1 ELSE 0 END`
+func titleRankExpr(exactIdx, likeIdx int, titleMatch string) string {
+	return `CASE WHEN lower(` + normTitle + `) = lower($` + intToStr(exactIdx) + `) THEN 3` +
+		` WHEN ` + normTitle + ` ILIKE $` + intToStr(likeIdx) + ` ESCAPE '\' AND ` + titleMatch + ` THEN 2` +
+		` WHEN ` + titleMatch + ` THEN 1 ELSE 0 END`
+}
+
+// hasLexemes reports whether plainto_tsquery keeps any word of text, which
+// only the english dictionary's stop-word list can tell.
+func (p *jobsPostgres) hasLexemes(ctx context.Context, db *sql.DB, text string) (bool, error) {
+	if text == "" {
+		return false, nil
+	}
+	var ok bool
+	if err := db.QueryRowContext(ctx,
+		`SELECT numnode(plainto_tsquery('english', $1)) > 0`, text).Scan(&ok); err != nil {
+		return false, fmt.Errorf("postgres: search lexemes: %w", err)
+	}
+	return ok, nil
 }
 
 // lakebaseBM25Available reports whether lakebase_text ranking can be used.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -70,3 +71,56 @@ func removeOr(words []string) []string {
 }
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
+
+// stopwordAcronym is an acronym the english text-search dictionary drops as
+// a stop word: "IT" is "it", "OR" (operating theatre) is "or". Left in the
+// tsquery text, q=IT would match nothing and "IT jobs" would match every
+// listing saying "jobs". AI, HR and PR are not stop words, so search_tsv
+// already matches them.
+type stopwordAcronym struct {
+	word string
+	// caseSensitive: only the upper-case form is the acronym. "or" is far
+	// more often the conjunction ("Sales or Marketing") than the theatre.
+	caseSensitive bool
+}
+
+var stopwordAcronyms = []stopwordAcronym{
+	{word: "IT"},
+	{word: "OR", caseSensitive: true},
+}
+
+// pattern is the PostgreSQL regex matching the acronym as a whole word.
+func (a stopwordAcronym) pattern() string { return `\m` + a.word + `\M` }
+
+// operator is the regex match operator: ~ (case-sensitive) or ~*.
+func (a stopwordAcronym) operator() string {
+	if a.caseSensitive {
+		return "~"
+	}
+	return "~*"
+}
+
+func (a stopwordAcronym) is(token string) bool {
+	if a.caseSensitive {
+		return token == a.word
+	}
+	return strings.EqualFold(token, a.word)
+}
+
+// splitStopwordAcronyms takes the stop-word acronyms out of q: rest is the
+// text left for plainto_tsquery, acronyms the ones q holds, each once.
+func splitStopwordAcronyms(q string) (rest string, acronyms []stopwordAcronym) {
+	kept := make([]string, 0, 8)
+	for _, tok := range strings.Fields(q) {
+		core := strings.TrimFunc(tok, func(r rune) bool { return !isWordRune(r) })
+		i := slices.IndexFunc(stopwordAcronyms, func(a stopwordAcronym) bool { return a.is(core) })
+		if i < 0 {
+			kept = append(kept, tok)
+			continue
+		}
+		if !slices.Contains(acronyms, stopwordAcronyms[i]) {
+			acronyms = append(acronyms, stopwordAcronyms[i])
+		}
+	}
+	return strings.Join(kept, " "), acronyms
+}
