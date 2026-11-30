@@ -257,8 +257,8 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
       if (id === 'src_closed_huge') return err(409, 'release_too_large', 'this source has more stale listings than one release may hide (10000); nothing was released');
       state.closedParks = state.closedParks.filter((p) => p.source_id !== id);
       audit('expiry.release_closed', 'source', id, null, { expired: park.would_hide }, body.reason ?? '');
-      return json(200, { ok: true, result: { SourceID: id, StaleBefore: '2026-11-20T09:00:00Z', Active: park.active, WouldExpire: park.would_hide,
-        Expired: park.would_hide, Parked: false, Skipped: false, Deferred: false, Closed: false } });
+      return json(200, { ok: true, result: { source_id: id, stale_before: '2026-11-20T09:00:00Z', active: park.active, would_expire: park.would_hide,
+        expired: park.would_hide, parked: false, skipped: false, deferred: false, closed: false } });
     }
     if (path === '/admin/ops/refanout') {
       const dry = url.searchParams.get('dry_run') === 'true';
