@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  getSourcesHealth,
   listDiscoveredSources,
   listSources,
   rescoreSource,
@@ -17,6 +18,7 @@ import {
   LoadingSkeleton,
   StatusBadge,
   useToast, ScrollTable } from "@/components/ui";
+import { HealthCell } from "@/components/SourceHealth";
 
 const PAGE_SIZE = 25;
 
@@ -106,6 +108,14 @@ export function SourceList() {
         (s.base_url || "").toLowerCase().includes(q),
     );
   }, [rows, search]);
+
+  const ids = useMemo(() => rows.map((r) => r.id).sort(), [rows]);
+  const health = useQuery({
+    queryKey: ["sources-health", ids],
+    queryFn: () => getSourcesHealth(ids),
+    enabled: ids.length > 0,
+    refetchInterval: 60_000,
+  });
 
   const totalPages =
     tab === "all" && list.data
@@ -257,6 +267,7 @@ export function SourceList() {
                 <th>Status</th>
                 <th>Country</th>
                 <th>Health</th>
+                <th>Last run · 7 days</th>
                 <th>Score</th>
                 <th>Next crawl</th>
                 <th></th>
@@ -295,6 +306,13 @@ export function SourceList() {
                   <td>{statusBadge(s.status)}</td>
                   <td>{s.country || "—"}</td>
                   <td>{healthBadge(s.health_score ?? 0)}</td>
+                  <td>
+                    {health.isLoading ? (
+                      <span className="text-xs text-secondary">…</span>
+                    ) : (
+                      <HealthCell h={health.data?.health[s.id]} listingsAvailable={!!health.data?.listings_available} />
+                    )}
+                  </td>
                   <td>
                     {typeof s.score === "number" ? s.score.toFixed(2) : "—"}
                   </td>

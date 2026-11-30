@@ -1,34 +1,38 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  approveSource,
-  crawlSource,
-  deleteSource,
+  activateRecipe,
+  dryRunSource,
   generateRecipe,
+  getSourcesHealth,
+  parseAdminError,
+  rejectSourceWithReason,
+  rollbackRecipeTo,
+  setCrawlLimits,
+  softDeleteSource,
+  sourceLifecycle,
+  validateRecipe,
   getActiveRecipe,
   getSource,
   getSourceTrace,
   listCrawlRuns,
   listRecipeHistory,
-  pauseSource,
-  putRecipe,
-  rejectSource,
   resetCrawlRun,
-  resumeSource,
-  rollbackRecipe,
-  startSource,
-  stopSource,
   testRecipe,
   testSourceExtract,
   updateSource,
-  verifySource,
   type CrawlRunRow,
+  type DryRunReport as DryRunReportData,
   type RecipeTestReport,
   type SourceTraceResponse,
   type UpdateSourceRequest,
 } from "@/api/admin-client";
 import { Button, Card, ErrorBlock, LoadingSkeleton, StatusBadge, useToast, ScrollTable } from "@/components/ui";
+import { ReasonDialog } from "@/components/ReasonDialog";
+import { DryRunProgress, DryRunReport } from "@/components/DryRunReport";
+import { HealthCell } from "@/components/SourceHealth";
+import { PRIORITIES } from "@/pages/SourceCreate";
 
 const fieldStyle: React.CSSProperties = {
   width: "100%",
@@ -39,14 +43,24 @@ const fieldStyle: React.CSSProperties = {
   boxSizing: "border-box",
 };
 
-type Tab = "overview" | "settings" | "recipe" | "runs";
+type Tab = "overview" | "settings" | "recipe" | "dryrun" | "runs";
+const TABS: Tab[] = ["overview", "settings", "recipe", "dryrun", "runs"];
+
+type Danger = "stop" | "delete" | "reject" | { rollback: number } | null;
 
 export function SourceTrace() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { toast } = useToast();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<Tab>("overview");
+  const [params, setParams] = useSearchParams();
+  const tabParam = params.get("tab") as Tab | null;
+  const tab: Tab = tabParam && TABS.includes(tabParam) ? tabParam : "overview";
+  const setTab = (t: Tab) => setParams(t === "overview" ? {} : { tab: t }, { replace: true });
+  const [danger, setDanger] = useState<Danger>(null);
+  const [dryPages, setDryPages] = useState(2);
+  const [dryReport, setDryReport] = useState<DryRunReportData | null>(null);
+  const [dryError, setDryError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [recipeJSON, setRecipeJSON] = useState("");
   const [testReport, setTestReport] = useState<RecipeTestReport | null>(null);
@@ -73,6 +87,12 @@ export function SourceTrace() {
   const recipe = useQuery({
     queryKey: ["recipe", id],
     queryFn: () => getActiveRecipe(id!),
+    enabled: !!id,
+  });
+
+  const health = useQuery({
+    queryKey: ["sources-health", [id]],
+    queryFn: () => getSourcesHealth([id!]),
     enabled: !!id,
   });
 
@@ -107,10 +127,32 @@ export function SourceTrace() {
       toast(`${label} ok`, { type: "success" });
       invalidate();
     } catch (e: unknown) {
-      toast(
-        `${label} failed: ${e instanceof Error ? e.message : String(e)}`,
-        { type: "error" },
-      );
+      toast(`${label} failed: ${parseAdminError(e).message}`, { type: "error" });
+    } finally {
+      setBusy(null);
+      setDanger(null);
+    }
+  };
+
+  const parseRecipe = (): unknown => {
+    try {
+      return JSON.parse(recipeJSON);
+    } catch (e) {
+      throw new Error(`Recipe JSON is invalid: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const runDry = async (withEditorRecipe: boolean) => {
+    if (!id) return;
+    setTab("dryrun");
+    setDryError(null);
+    setDryReport(null);
+    setBusy("Dry run");
+    try {
+      const body = withEditorRecipe ? { pages: dryPages, recipe: parseRecipe() } : { pages: dryPages };
+      setDryReport(await dryRunSource(id, body));
+    } catch (e) {
+      setDryError(parseAdminError(e).message);
     } finally {
       setBusy(null);
     }
@@ -134,6 +176,7 @@ export function SourceTrace() {
   if (!source.data) return null;
 
   const s = source.data;
+  const sourceHealth = health.data?.health[id];
   const summary = (trace.data as SourceTraceResponse | undefined)?.summary;
   const recent = (trace.data as SourceTraceResponse | undefined)?.recent_crawls ?? [];
   const runRows: CrawlRunRow[] = runs.data?.runs ?? [];
@@ -193,7 +236,7 @@ export function SourceTrace() {
         <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
           <Button
             disabled={!!busy}
-            onClick={() => act("Crawl", () => crawlSource(id))}
+            onClick={() => act("Crawl", () => sourceLifecycle(id, "crawl"))}
           >
             {busy === "Crawl" ? "…" : "Crawl now"}
           </Button>
@@ -210,17 +253,20 @@ export function SourceTrace() {
           >
             Test extract
           </Button>
+          <Button variant="outline" disabled={!!busy} loading={busy === "Dry run"} onClick={() => runDry(false)}>
+            Dry run
+          </Button>
           <Button
             variant="outline"
             disabled={!!busy}
-            onClick={() => act("Verify", () => verifySource(id))}
+            onClick={() => act("Verify", () => sourceLifecycle(id, "verify"))}
           >
             Verify
           </Button>
           {s.status === "verified" && (
             <Button
               disabled={!!busy}
-              onClick={() => act("Approve", () => approveSource(id))}
+              onClick={() => act("Approve", () => sourceLifecycle(id, "approve"))}
             >
               Approve
             </Button>
@@ -231,11 +277,7 @@ export function SourceTrace() {
             <Button
               variant="outline"
               disabled={!!busy}
-              onClick={() => {
-                const reason = window.prompt("Rejection reason?", "not suitable");
-                if (reason != null)
-                  act("Reject", () => rejectSource(id, reason));
-              }}
+              onClick={() => setDanger("reject")}
             >
               Reject
             </Button>
@@ -244,7 +286,7 @@ export function SourceTrace() {
             <Button
               variant="outline"
               disabled={!!busy}
-              onClick={() => act("Pause", () => pauseSource(id))}
+              onClick={() => act("Pause", () => sourceLifecycle(id, "pause"))}
             >
               Pause
             </Button>
@@ -253,7 +295,7 @@ export function SourceTrace() {
             <Button
               variant="outline"
               disabled={!!busy}
-              onClick={() => act("Resume", () => resumeSource(id))}
+              onClick={() => act("Resume", () => sourceLifecycle(id, "resume"))}
             >
               Resume
             </Button>
@@ -262,10 +304,7 @@ export function SourceTrace() {
             <Button
               variant="outline"
               disabled={!!busy}
-              onClick={() => {
-                if (window.confirm("Stop (disable) this source?"))
-                  act("Stop", () => stopSource(id));
-              }}
+              onClick={() => setDanger("stop")}
             >
               Stop
             </Button>
@@ -273,7 +312,7 @@ export function SourceTrace() {
             <Button
               variant="outline"
               disabled={!!busy}
-              onClick={() => act("Start", () => startSource(id))}
+              onClick={() => act("Start", () => sourceLifecycle(id, "start"))}
             >
               Start
             </Button>
@@ -281,25 +320,79 @@ export function SourceTrace() {
           <Button
             variant="danger"
             disabled={!!busy}
-            onClick={() => {
-              if (
-                window.confirm(
-                  "Disable this source? (soft delete — use hard only if sure)",
-                )
-              )
-                act("Delete", async () => {
-                  await deleteSource(id, false);
-                  navigate("/sources");
-                });
-            }}
+            onClick={() => setDanger("delete")}
           >
-            Disable
+            Delete
           </Button>
-          <Link to={`/seeds/${encodeURIComponent(id)}/digest`}>
-            <Button variant="outline">Day digest</Button>
+          <Link to={`/seeds/${encodeURIComponent(id)}/digest`} className="btn-secondary btn-sm">
+            Day digest
+          </Link>
+          <Link to={`/audit?resource_id=${encodeURIComponent(id)}`} className="btn-ghost btn-sm">
+            Audit
           </Link>
         </div>
+        {(s.status === "pending" || s.status === "verified") && (
+          <p className="callout mt-3 max-w-2xl" role="status">
+            {s.status === "pending" ? (
+              <>
+                Next: <strong>Dry run</strong> to see what it would produce, then <strong>Verify</strong>. A source that passes
+                verification becomes <code>verified</code>{s.auto_approve ? " and is approved automatically." : "; approve it to start crawling."}
+              </>
+            ) : (
+              <>
+                Verified. <strong>Approve</strong> to make it active and schedule its first crawl.
+              </>
+            )}
+          </p>
+        )}
       </header>
+
+      <ReasonDialog
+        open={danger === "stop"}
+        title="Stop this source?"
+        message="It is disabled: no crawls are scheduled until it is started again. Its listings stay until reconcile or expiry removes them."
+        confirmLabel="Stop"
+        busy={busy === "Stop"}
+        onConfirm={(r) => act("Stop", () => sourceLifecycle(id, "stop", r))}
+        onCancel={() => setDanger(null)}
+      />
+      <ReasonDialog
+        open={danger === "delete"}
+        title="Delete this source?"
+        message="A soft delete: the source disappears from the list and is never crawled. The row is kept, so the change can be undone from the database."
+        confirmLabel="Delete"
+        busy={busy === "Delete"}
+        onConfirm={(r) =>
+          act("Delete", async () => {
+            await softDeleteSource(id, r);
+            navigate("/sources");
+          })
+        }
+        onCancel={() => setDanger(null)}
+      />
+      <ReasonDialog
+        open={danger === "reject"}
+        title="Reject this source?"
+        message="It is marked rejected and never crawled. The reason is stored on the source and in the audit log."
+        confirmLabel="Reject"
+        busy={busy === "Reject"}
+        onConfirm={(r) => act("Reject", () => rejectSourceWithReason(id, r))}
+        onCancel={() => setDanger(null)}
+      />
+      <ReasonDialog
+        open={typeof danger === "object" && danger !== null}
+        title={`Roll back to recipe v${typeof danger === "object" && danger ? danger.rollback : ""}?`}
+        message="That version becomes the active recipe; the next crawl uses it. The current one stays in the history."
+        confirmLabel="Roll back"
+        busy={!!busy?.startsWith("Rollback")}
+        onConfirm={(r) => {
+          if (typeof danger === "object" && danger) {
+            const v = danger.rollback;
+            act(`Rollback v${v}`, () => rollbackRecipeTo(id, v, r));
+          }
+        }}
+        onCancel={() => setDanger(null)}
+      />
 
       <div
         style={{
@@ -314,6 +407,7 @@ export function SourceTrace() {
             ["overview", "Overview"],
             ["settings", "Settings"],
             ["recipe", "Recipe & test"],
+            ["dryrun", "Dry-run report"],
             ["runs", "Crawl runs"],
           ] as const
         ).map(([k, label]) => (
@@ -333,6 +427,16 @@ export function SourceTrace() {
           className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]"
         >
           <Card>
+            <h2 style={{ marginTop: 0, fontSize: "1rem" }}>Last run and 7 days</h2>
+            <div className="mb-4">
+              {health.isLoading ? (
+                <LoadingSkeleton rows={2} />
+              ) : sourceHealth ? (
+                <HealthCell h={sourceHealth} listingsAvailable={!!health.data?.listings_available} />
+              ) : (
+                <p className="text-sm text-secondary">No crawl runs yet.</p>
+              )}
+            </div>
             <h2 style={{ marginTop: 0, fontSize: "1rem" }}>24h summary</h2>
             {trace.isLoading && <p>Loading…</p>}
             {summary && (
@@ -438,14 +542,59 @@ export function SourceTrace() {
       )}
 
       {tab === "settings" && (
-        <Card>
-          <h2 style={{ marginTop: 0, fontSize: "1rem" }}>Edit source</h2>
-          <SettingsForm
-            source={s}
-            busy={saveSettings.isPending}
-            onSave={(body) => saveSettings.mutate(body)}
+        <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-4">
+          <Card>
+            <h2 style={{ marginTop: 0, fontSize: "1rem" }}>Edit source</h2>
+            <SettingsForm
+              key={s.id}
+              source={s}
+              busy={saveSettings.isPending}
+              onSave={(body) => saveSettings.mutate(body)}
+            />
+          </Card>
+          <CrawlLimitsCard
+            sourceId={id}
+            recipe={recipe.data?.recipe ?? null}
+            hasRecipe={!!recipe.data?.has_recipe}
+            onSaved={invalidate}
           />
-        </Card>
+        </div>
+      )}
+
+      {tab === "dryrun" && (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+          <Card>
+            <p className="text-sm text-secondary">
+              Crawls up to five pages of the saved source now, with its active recipe, and stores nothing. To try an edited recipe,
+              use <strong>Dry-run this recipe</strong> on the Recipe tab.
+            </p>
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <div>
+                <label className="field-label !text-xs" htmlFor="dry-pages">
+                  Pages
+                </label>
+                <select
+                  id="dry-pages"
+                  className="input-field !min-h-[40px] w-24 text-sm"
+                  value={dryPages}
+                  onChange={(e) => setDryPages(Number(e.target.value))}
+                >
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Button variant="outline" disabled={!!busy} loading={busy === "Dry run"} onClick={() => runDry(false)}>
+                Run dry run
+              </Button>
+            </div>
+          </Card>
+          {busy === "Dry run" && <DryRunProgress pages={dryPages} />}
+          {dryError && <ErrorBlock message="Dry run failed" detail={dryError} />}
+          {dryReport && <DryRunReport report={dryReport} />}
+        </div>
       )}
 
       {tab === "recipe" && (
@@ -497,13 +646,27 @@ export function SourceTrace() {
                 </Button>
                 <Button
                   size="sm"
+                  variant="outline"
                   disabled={!!busy || !recipeJSON.trim()}
                   onClick={() =>
-                    act("Activate recipe", async () => {
-                      const parsed = JSON.parse(recipeJSON);
-                      await putRecipe(id, parsed, true);
-                      invalidate();
-                    })
+                    act("Validate recipe", () => validateRecipe(id, parseRecipe()))
+                  }
+                >
+                  Validate
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!!busy || !recipeJSON.trim()}
+                  onClick={() => runDry(true)}
+                >
+                  Dry-run this recipe
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={!!busy || !recipeJSON.trim()}
+                  onClick={() =>
+                    act("Activate recipe", () => activateRecipe(id, parseRecipe()))
                   }
                 >
                   Save & activate
@@ -601,11 +764,7 @@ export function SourceTrace() {
                             size="sm"
                             variant="outline"
                             disabled={!!busy}
-                            onClick={() =>
-                              act(`Rollback v${v.version}`, () =>
-                                rollbackRecipe(id, v.version),
-                              )
-                            }
+                            onClick={() => setDanger({ rollback: v.version })}
                           >
                             Rollback
                           </Button>
@@ -721,6 +880,7 @@ function SettingsForm({
     auto_approve?: boolean;
     frontier_enabled?: boolean;
     extraction_prompt_extension?: string;
+    priority?: number;
   };
   busy: boolean;
   onSave: (body: UpdateSourceRequest) => void;
@@ -729,6 +889,7 @@ function SettingsForm({
   const [country, setCountry] = useState(source.country ?? "");
   const [language, setLanguage] = useState(source.language ?? "en");
   const [interval, setInterval] = useState(source.crawl_interval_sec ?? 3600);
+  const [priority, setPriority] = useState(source.priority ?? 1);
   const [listingPath, setListingPath] = useState(source.listing_path ?? "");
   const [kinds, setKinds] = useState((source.kinds ?? ["job"]).join(", "));
   const [autoApprove, setAutoApprove] = useState(!!source.auto_approve);
@@ -746,6 +907,7 @@ function SettingsForm({
           country: country.trim().toUpperCase() || undefined,
           language: language.trim() || undefined,
           crawl_interval_sec: interval,
+          priority,
           listing_path: listingPath.trim(),
           kinds: kinds
             .split(",")
@@ -800,6 +962,23 @@ function SettingsForm({
             style={fieldStyle}
           />
         </div>
+        <div>
+          <label htmlFor="src-priority" style={{ fontSize: "0.8rem", fontWeight: 600 }}>
+            Priority
+          </label>
+          <select
+            id="src-priority"
+            value={priority}
+            onChange={(e) => setPriority(Number(e.target.value))}
+            style={fieldStyle}
+          >
+            {PRIORITIES.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </div>
         <div style={{ gridColumn: "1 / -1" }}>
           <label style={{ fontSize: "0.8rem", fontWeight: 600 }}>
             Listing path
@@ -831,7 +1010,7 @@ function SettingsForm({
           />
         </div>
       </div>
-      <div style={{ margin: "0.75rem 0", display: "flex", gap: "1rem" }}>
+      <div style={{ margin: "0.75rem 0", display: "flex", gap: "1rem", flexWrap: "wrap" }}>
         <label style={{ fontSize: "0.85rem" }}>
           <input
             type="checkbox"
@@ -853,5 +1032,134 @@ function SettingsForm({
         {busy ? "Saving…" : "Save settings"}
       </Button>
     </form>
+  );
+}
+
+function readPagination(recipe: Record<string, unknown> | null): { delay_ms: number; max_pages: number } {
+  const list = (recipe?.list ?? {}) as Record<string, unknown>;
+  const pg = (list.pagination ?? {}) as Record<string, unknown>;
+  return {
+    delay_ms: typeof pg.delay_ms === "number" ? pg.delay_ms : 0,
+    max_pages: typeof pg.max_pages === "number" ? pg.max_pages : 0,
+  };
+}
+
+/** Per-source rate limit and page cap, stored on the recipe (crawl-limits). */
+function CrawlLimitsCard({
+  sourceId,
+  recipe,
+  hasRecipe,
+  onSaved,
+}: {
+  sourceId: string;
+  recipe: Record<string, unknown> | null;
+  hasRecipe: boolean;
+  onSaved: () => void;
+}) {
+  const { toast } = useToast();
+  const current = readPagination(recipe);
+  const [delay, setDelay] = useState(String(current.delay_ms));
+  const [maxPages, setMaxPages] = useState(current.max_pages ? String(current.max_pages) : "");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDelay(String(current.delay_ms));
+    setMaxPages(current.max_pages ? String(current.max_pages) : "");
+  }, [current.delay_ms, current.max_pages]);
+
+  const delayN = Number(delay);
+  const pagesN = Number(maxPages);
+  const delayErr = !/^\d+$/.test(delay) || delayN > 60000 ? "0 to 60000 ms." : null;
+  const pagesErr = maxPages !== "" && (!/^\d+$/.test(maxPages) || pagesN < 1 || pagesN > 2000) ? "1 to 2000 pages." : null;
+
+  const save = useMutation({
+    mutationFn: () =>
+      setCrawlLimits(
+        sourceId,
+        { delay_ms: delayN, ...(maxPages !== "" ? { max_pages: pagesN } : {}) },
+        reason,
+      ),
+    onSuccess: () => {
+      toast("Crawl limits saved as a new recipe version", { type: "success" });
+      setReason("");
+      setError(null);
+      onSaved();
+    },
+    onError: (e) => setError(parseAdminError(e).message),
+  });
+
+  return (
+    <Card title="Crawl limits">
+      {!hasRecipe ? (
+        <p className="text-sm text-secondary">
+          This source has no recipe, so it uses the global crawl settings (per-host spacing, pages per slice). Install a recipe to give
+          it its own limits.
+        </p>
+      ) : (
+        <form
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!delayErr && !pagesErr) save.mutate();
+          }}
+        >
+          <p className="mb-3 text-sm text-secondary">
+            Saved on the recipe as a new version, so a change can be rolled back from the history. The delay can only lengthen the
+            crawler&apos;s per-host spacing, never shorten it.
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="field-label" htmlFor="cl-delay">
+                Delay between pages (ms)
+              </label>
+              <input
+                id="cl-delay"
+                inputMode="numeric"
+                className="input-field"
+                value={delay}
+                aria-invalid={delayErr ? true : undefined}
+                onChange={(e) => setDelay(e.target.value.trim())}
+              />
+              {delayErr ? <p className="field-error">{delayErr}</p> : <p className="field-hint">Per-source rate limit.</p>}
+            </div>
+            <div>
+              <label className="field-label" htmlFor="cl-pages">
+                Max pages per pass
+              </label>
+              <input
+                id="cl-pages"
+                inputMode="numeric"
+                className="input-field"
+                placeholder="200 (default)"
+                value={maxPages}
+                aria-invalid={pagesErr ? true : undefined}
+                onChange={(e) => setMaxPages(e.target.value.trim())}
+              />
+              {pagesErr ? <p className="field-error">{pagesErr}</p> : <p className="field-hint">Empty keeps the current cap.</p>}
+            </div>
+          </div>
+          <label className="sr-only" htmlFor="cl-reason">
+            Reason
+          </label>
+          <input
+            id="cl-reason"
+            className="input-field mt-3 !min-h-[40px] text-sm"
+            placeholder="Reason (optional, audit log)"
+            value={reason}
+            maxLength={500}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          {error && (
+            <p className="field-error" role="alert">
+              {error}
+            </p>
+          )}
+          <Button type="submit" className="mt-3" disabled={!!delayErr || !!pagesErr} loading={save.isPending}>
+            Save limits
+          </Button>
+        </form>
+      )}
+    </Card>
   );
 }

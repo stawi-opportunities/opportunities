@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { useScrollLock } from "@/hooks/useScrollLock";
 
@@ -12,6 +12,10 @@ interface ConfirmDialogProps {
   onConfirm: () => void;
   onCancel: () => void;
   busy?: boolean;
+  /** Extra content under the message, such as a reason field. */
+  children?: ReactNode;
+  /** Disables the confirm button (for example until a field is valid). */
+  confirmDisabled?: boolean;
 }
 
 export function ConfirmDialog({
@@ -24,6 +28,8 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   busy = false,
+  children,
+  confirmDisabled = false,
 }: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
@@ -54,7 +60,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby="confirm-message"
-        className="relative w-full max-w-md rounded-xl bg-surface p-6 shadow-lift"
+        className="relative max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-xl bg-surface p-6 shadow-lift"
       >
         <h2 id="confirm-title" className="text-xl">
           {title}
@@ -62,6 +68,7 @@ export function ConfirmDialog({
         <p id="confirm-message" className="mt-2 text-secondary">
           {message}
         </p>
+        {children && <div className="mt-4">{children}</div>}
         <div className="mt-6 flex flex-wrap justify-end gap-2">
           <button type="button" onClick={onCancel} disabled={busy} className="btn-secondary btn-sm">
             {cancelLabel}
@@ -70,7 +77,7 @@ export function ConfirmDialog({
             ref={confirmRef}
             type="button"
             onClick={onConfirm}
-            disabled={busy}
+            disabled={busy || confirmDisabled}
             aria-busy={busy || undefined}
             className={`${variant === "danger" ? "btn-danger" : "btn-primary"} btn-sm`}
           >

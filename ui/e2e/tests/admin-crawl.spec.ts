@@ -1,0 +1,216 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { mockBackends } from '../support/mock';
+import { mockIdp } from '../support/idp';
+import { mockAdminApi, type AdminMock } from '../support/admin';
+
+// Crawl control in the admin: onboarding a source with a dry run, runtime
+// settings (confirm gates, validation, conflicts) and the audit log.
+
+async function signInAdmin(page: Page): Promise<AdminMock> {
+  await mockBackends(page);
+  await mockIdp(page, { roles: ['admin'] });
+  const mock = await mockAdminApi(page);
+  await page.goto('/admin/');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.waitForResponse((r) => r.url().endsWith('/oauth2/token'));
+  await page.waitForFunction(() => !/[?&]code=/.test(location.search) || document.querySelector('h1'));
+  await page.goto('/admin/');
+  await expect(page.getByText('Recently seen jobs')).toBeVisible();
+  return mock;
+}
+
+async function noSideScroll(page: Page) {
+  const { scroll, width } = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    width: window.innerWidth,
+  }));
+  expect(scroll).toBeLessThanOrEqual(width);
+}
+
+test('add a source: dry-run verify, create, verify and approve', async ({ page }) => {
+  const mock = await signInAdmin(page);
+  await page.goto('/admin/sources/new');
+  await expect(page.getByRole('heading', { level: 1, name: 'Add source' })).toBeVisible();
+
+  await page.getByLabel('Board URL').fill('https://careers.example.org');
+  await page.getByLabel('Crawl engine').selectOption('generic_html');
+  await page.getByLabel(/^Listing path/).fill('/jobs');
+  await page.getByLabel('Country').fill('ke');
+
+  await page.getByRole('button', { name: 'Dry-run verify' }).click();
+  const report = page.getByTestId('dry-run-report');
+  await expect(report.getByText('Listings found')).toBeVisible();
+  await expect(report.getByText('Field Officer, Nakuru')).toBeVisible();
+  await expect(report.getByRole('meter', { name: 'Country completeness' })).toHaveAttribute('aria-valuenow', '50');
+  await expect(report.getByText('missing_apply_url × 2')).toBeVisible();
+  const dry = mock.calls.find((c) => c.path === '/admin/sources/dry-run');
+  expect(dry?.body).toMatchObject({ type: 'generic_html', base_url: 'https://careers.example.org', listing_path: '/jobs', country: 'KE', pages: 2 });
+  await noSideScroll(page);
+
+  // Editing the form marks the report stale.
+  await page.getByLabel('Language').fill('sw');
+  await expect(page.getByText('The form changed since this dry run.')).toBeVisible();
+  await page.getByLabel('Language').fill('en');
+
+  await page.getByRole('button', { name: 'Create source' }).click();
+  await expect(page).toHaveURL(/\/admin\/sources\/src_e2e_new$/);
+  const created = mock.calls.find((c) => c.method === 'POST' && c.path === '/admin/sources');
+  expect(created?.body).toMatchObject({ type: 'generic_html', base_url: 'https://careers.example.org', country: 'KE', kinds: ['job'] });
+  await expect(page.getByText(/^Next:/)).toBeVisible();
+
+  // Dry run of the saved source.
+  await page.getByRole('button', { name: 'Dry run', exact: true }).click();
+  await expect(page.getByTestId('dry-run-report').getByText('Data Analyst')).toBeVisible();
+  expect(mock.calls.some((c) => c.path === '/admin/sources/src_e2e_new/dry-run')).toBe(true);
+  await noSideScroll(page);
+
+  await page.getByRole('button', { name: 'Verify' }).click();
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.locator('header').getByText('active', { exact: true })).toBeVisible();
+  expect(mock.calls.some((c) => c.path === '/admin/sources/src_e2e_new/approve')).toBe(true);
+});
+
+test('crawl settings: confirm gate, validation, conflict, and the audit log', async ({ page }) => {
+  const mock = await signInAdmin(page);
+  await page.goto('/admin/settings');
+  await expect(page.getByRole('heading', { level: 1, name: 'Crawl settings' })).toBeVisible();
+  await noSideScroll(page);
+
+  // Effective state and apply badges.
+  const mode = page.locator('form[data-setting="how_to_apply.unpeeled_mode"]');
+  await expect(mode.getByTestId('effective')).toContainText('Uses the deploy value of HOW_TO_APPLY_UNPEELED_MODE, or the default hold');
+  await expect(mode.getByText('Applies live (≤30s)')).toBeVisible();
+  await expect(page.locator('form[data-setting="crawl.host_interval"]').getByText('Applies on next restart')).toBeVisible();
+  await expect(page.locator('form[data-setting="how_to_apply.backfill_limit"]').getByTestId('effective')).toContainText(
+    'Override: 40 by prof_other'
+  );
+
+  // A confirm-gated switch: cancel sends nothing.
+  await mode.getByLabel('Unpeeled listing text').selectOption('publish');
+  await mode.getByRole('button', { name: 'Save' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('paywalled how-to-apply instructions');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  expect(mock.calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
+
+  // Confirm sends confirm:true with the reason.
+  await mode.getByRole('button', { name: 'Save' }).click();
+  await dialog.getByLabel(/^Reason/).fill('peel backlog cleared');
+  await dialog.getByRole('button', { name: 'Change it' }).click();
+  await expect(mode.getByTestId('effective')).toContainText('Override: publish by prof_e2e_recruiter');
+  const put = mock.calls.find((c) => c.method === 'PUT' && c.path === '/admin/settings/how_to_apply.unpeeled_mode');
+  expect(put?.body).toEqual({ value: 'publish', expected_version: 0, confirm: true, reason: 'peel backlog cleared' });
+
+  // Client-side bounds: no request for an out-of-range value.
+  const limit = page.locator('form[data-setting="how_to_apply.backfill_limit"]');
+  const limitInput = limit.getByLabel('Backfill rows per tick', { exact: true });
+  await limitInput.fill('999');
+  await expect(limit.getByRole('alert')).toHaveText('Must be at most 200.');
+  await expect(limit.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+  // The server's 400 message is shown verbatim (its bound tightened since the page loaded).
+  mock.serverMax['how_to_apply.backfill_limit'] = 100;
+  await limitInput.fill('150');
+  await limit.getByRole('button', { name: 'Save' }).click();
+  await expect(limit.getByRole('alert')).toHaveText('how_to_apply.backfill_limit: 150 is above the maximum 100');
+
+  // Someone else saved meanwhile: 409, reload, told so.
+  mock.changeElsewhere('how_to_apply.backfill_limit', '60');
+  await limitInput.fill('80');
+  await limit.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText(/was changed by someone else/)).toBeVisible();
+  await expect(limit.getByTestId('effective')).toContainText('Override: 60 by prof_other');
+  await expect(limitInput).toHaveValue('60');
+
+  // Duration settings take Go durations.
+  const grace = page.locator('form[data-setting="reconcile.grace"]');
+  await grace.getByLabel('Grace period', { exact: true }).fill('2 days');
+  await expect(grace.getByRole('alert')).toContainText('Enter a duration');
+  await grace.getByLabel('Grace period', { exact: true }).fill('72h');
+  await grace.getByRole('button', { name: 'Save' }).click();
+  await expect(grace.getByTestId('effective')).toContainText('Override: 72h');
+
+  // The audit log lists the confirmed switch with its reason and diff.
+  await page.goto('/admin/audit');
+  await expect(page.getByRole('heading', { level: 1, name: 'Audit log' })).toBeVisible();
+  const entry = page.getByTestId('audit-entry').filter({ hasText: 'how_to_apply.unpeeled_mode' });
+  await expect(entry.getByText('setting.update')).toBeVisible();
+  await expect(entry.getByText('“peel backlog cleared”')).toBeVisible();
+  await expect(entry.getByLabel('after').first()).toHaveText('publish');
+  await expect(page.getByTestId('audit-entry')).toHaveCount(2);
+  await noSideScroll(page);
+
+  // Filtering by resource narrows the list.
+  await page.getByLabel('Resource id').fill('reconcile.grace');
+  await page.getByRole('button', { name: 'Filter' }).click();
+  await expect(page).toHaveURL(/resource_id=reconcile.grace/);
+  await expect(page.getByTestId('audit-entry')).toHaveCount(1);
+});
+
+test('navigation reaches settings, operations and audit', async ({ page, viewport }) => {
+  await signInAdmin(page);
+  const phone = (viewport?.width ?? 0) < 768;
+  for (const [name, heading] of [
+    ['Crawl settings', 'Crawl settings'],
+    ['Operations', 'Operations'],
+    ['Audit log', 'Audit log'],
+  ] as const) {
+    if (phone) await page.getByRole('button', { name: 'Menu' }).click();
+    await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name }).click();
+    await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+    await noSideScroll(page);
+    await page.waitForLoadState('networkidle');
+    const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze();
+    const blocking = r.violations
+      .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .flatMap((v) => v.nodes.map((n) => `${name}: ${v.id}: ${n.target.join(' ')}`));
+    expect(blocking).toEqual([]);
+  }
+});
+
+test('operations: retire only after a matching dry run; breakers release behind a confirmation', async ({ page }) => {
+  const mock = await signInAdmin(page);
+  await page.goto('/admin/operations');
+  await expect(page.getByRole('heading', { level: 1, name: 'Operations' })).toBeVisible();
+
+  const apply = page.getByRole('button', { name: 'Apply', exact: true });
+  await expect(apply).toBeDisabled();
+  await page.getByRole('button', { name: 'Dry run', exact: true }).click();
+  const result = page.getByTestId('refanout-result');
+  await expect(result.getByText('Would retire')).toBeVisible();
+  await expect(result).toContainText('17');
+  await expect(apply).toBeEnabled();
+
+  // Different parameters need their own dry run.
+  await page.getByLabel('Kind').fill('scholarship');
+  await expect(apply).toBeDisabled();
+  await page.getByLabel('Kind').fill('job');
+  await expect(apply).toBeEnabled();
+
+  await apply.click();
+  await expect(page.getByRole('dialog')).toContainText('reported 17 matches affected');
+  await page.getByRole('dialog').getByRole('button', { name: 'Retire' }).click();
+  await expect(result.getByText('Applied')).toBeVisible();
+  const calls = mock.calls.filter((c) => c.path === '/admin/ops/refanout');
+  expect(calls.map((c) => [c.query.get('dry_run'), c.query.get('confirm'), c.query.get('retire'), c.query.get('kind')])).toEqual([
+    ['true', null, 'true', 'job'],
+    [null, 'true', 'true', 'job'],
+  ]);
+  await page.getByRole('button', { name: 'Continue from next page' }).click();
+  await expect(page.getByLabel(/^Start after listing id/)).toHaveValue('opp_50');
+  await expect(apply).toBeDisabled();
+
+  // Expiry release is off while expiry mode is not enforce.
+  await expect(page.getByText('Release is off while expiry mode is dry_run.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Expiry preview' }).getByRole('button', { name: 'Release' })).toBeDisabled();
+
+  // Reconcile release asks first and sends confirm and reason.
+  await page.getByRole('region', { name: 'Parked reconciles' }).getByRole('button', { name: 'Release' }).click();
+  await page.getByRole('dialog').getByLabel(/^Reason/).fill('board relaunched');
+  await page.getByRole('dialog').getByRole('button', { name: 'Release' }).click();
+  await expect(page.getByText('Reconcile released')).toBeVisible();
+  expect(mock.calls.find((c) => c.path === '/admin/ops/catalog-commands/cmd1/release')?.body).toEqual({ confirm: true, reason: 'board relaunched' });
+  await noSideScroll(page);
+});
