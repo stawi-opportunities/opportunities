@@ -1,0 +1,326 @@
+{
+ "items": [
+  {
+   "SearchId": 1,
+   "Keyword": null,
+   "CorrectedKeyword": null,
+   "UseExactKeywordFlag": false,
+   "SuggestedKeyword": null,
+   "ExecuteSpellCheckFlag": true,
+   "Location": null,
+   "LocationId": null,
+   "Radius": 0,
+   "RadiusUnit": "MI",
+   "SelectedTitlesFacet": null,
+   "SelectedCategoriesFacet": null,
+   "SelectedPostingDatesFacet": null,
+   "SelectedLocationsFacet": null,
+   "LastSelectedFacet": null,
+   "Facets": "TITLES;LOCATIONS;LOCATION_LEVEL1;LOCATION_LEVEL2;LOCATION_LEVEL3;CATEGORIES;POSTING_DATES;WORK_LOCATIONS;FLEX_FIELDS;ORGANIZATIONS;WORKPLACE_TYPES",
+   "Offset": 0,
+   "Limit": 100,
+   "SortBy": "POSTING_DATES_DESC",
+   "TotalJobsCount": 3,
+   "Latitude": null,
+   "Longitude": null,
+   "SiteNumber": "CX_1001",
+   "JobFamilyId": null,
+   "PostingStartDate": null,
+   "PostingEndDate": null,
+   "SelectedWorkLocationsFacet": null,
+   "RequisitionId": null,
+   "CandidateNumber": null,
+   "WorkLocationZipCode": null,
+   "WorkLocationCountryCode": null,
+   "SelectedFlexFieldsFacets": null,
+   "OrganizationId": null,
+   "SelectedOrganizationsFacet": null,
+   "UserTargetFacetName": null,
+   "UserTargetFacetInputTerm": null,
+   "HotJobFlag": null,
+   "WorkplaceType": null,
+   "SelectedWorkplaceTypesFacet": null,
+   "BotQRShortCode": null,
+   "requisitionList": [
+    {
+     "Id": "24264",
+     "Title": "Climate Mobility Investment Consultant Category B (Homebased)",
+     "PostedDate": "2026-11-26",
+     "PostingEndDate": "2026-12-09",
+     "Language": "US",
+     "PrimaryLocationCountry": "KE",
+     "GeographyId": 100000023580866,
+     "HotJobFlag": false,
+     "WorkplaceTypeCode": null,
+     "JobFamily": null,
+     "JobFunction": null,
+     "WorkerType": null,
+     "ContractType": null,
+     "ManagerLevel": null,
+     "JobSchedule": null,
+     "JobShift": null,
+     "JobType": null,
+     "StudyLevel": null,
+     "DomesticTravelRequired": null,
+     "InternationalTravelRequired": null,
+     "WorkDurationYears": null,
+     "WorkDurationMonths": null,
+     "WorkHours": null,
+     "WorkDays": null,
+     "LegalEmployer": null,
+     "BusinessUnit": null,
+     "Department": null,
+     "Organization": null,
+     "BusinessUnitId": 300000127479380,
+     "LegalEmployerId": 300000004765054,
+     "OrganizationId": 10000000,
+     "MediaThumbURL": null,
+     "ShortDescriptionStr": "Deliverable Based International Consultancy (output-based)\nTechnical lead for the gender-sensitive Climate Mobility Needs Assessment and Country Diagnostic for Somalia, and for the design, with the MoECC, of an investment-ready Climate Mobility Programme for integration into the NDC 3.0 Investment and Implementation Plan, where feasible.\n",
+     "PrimaryLocation": "Nairobi - SO11, Kenya",
+     "Distance": 1795651200000.0,
+     "TrendingFlag": false,
+     "BeFirstToApplyFlag": false,
+     "Relevancy": 7,
+     "WorkplaceType": "",
+     "ExternalQualificationsStr": null,
+     "ExternalResponsibilitiesStr": null,
+     "secondaryLocations": []
+    },
+    {
+     "Id": "22665",
+     "Title": "Supply Chain Officer (Multiple Duty Stations) (P)",
+     "PostedDate": "2026-11-30",
+     "PostingEndDate": "2026-12-03",
+     "Language": "US",
+     "PrimaryLocationCountry": "TD",
+     "GeographyId": 100000023581198,
+     "HotJobFlag": false,
+     "WorkplaceTypeCode": null,
+     "JobFamily": null,
+     "JobFunction": null,
+     "WorkerType": null,
+     "ContractType": null,
+     "ManagerLevel": null,
+     "JobSchedule": null,
+     "JobShift": null,
+     "JobType": null,
+     "StudyLevel": null,
+     "DomesticTravelRequired": null,
+     "InternationalTravelRequired": null,
+     "WorkDurationYears": null,
+     "WorkDurationMonths": null,
+     "WorkHours": null,
+     "WorkDays": null,
+     "LegalEmployer": null,
+     "BusinessUnit": null,
+     "Department": null,
+     "Organization": null,
+     "BusinessUnitId": 300000127452149,
+     "LegalEmployerId": 300000004765054,
+     "OrganizationId": 10000000,
+     "MediaThumbURL": null,
+     "ShortDescriptionStr": "IOM, UN Migration Agency in N'Djamena, Chad is looking for a Supply Chain Officer who will be responsible and accountable for supply chain activities, guided by Supply Chain Management (SCM) objectives to deliver quality goods/services to the beneficiaries at optimal price and in a timely manner.",
+     "PrimaryLocation": "Farchana, Chad",
+     "Distance": 1795996800000.0,
+     "TrendingFlag": true,
+     "BeFirstToApplyFlag": false,
+     "Relevancy": 9,
+     "WorkplaceType": "",
+     "ExternalQualificationsStr": null,
+     "ExternalResponsibilitiesStr": null,
+     "secondaryLocations": [
+      {
+       "RequisitionLocationId": 300001464839614,
+       "GeographyNodeId": 100056421010304,
+       "GeographyId": 100000023581204,
+       "Name": "Ndjamena, Chad",
+       "CountryCode": "TD",
+       "Latitude": null,
+       "Longitude": null
+      },
+      {
+       "RequisitionLocationId": 300001464839615,
+       "GeographyNodeId": 100056421010299,
+       "GeographyId": 100000023581199,
+       "Name": "Faya, Chad",
+       "CountryCode": "TD",
+       "Latitude": null,
+       "Longitude": null
+      },
+      {
+       "RequisitionLocationId": 300001430083320,
+       "GeographyNodeId": 100056421010297,
+       "GeographyId": 100000023581197,
+       "Name": "Baga Sola, Chad",
+       "CountryCode": "TD",
+       "Latitude": null,
+       "Longitude": null
+      }
+     ]
+    },
+    {
+     "Id": "24303",
+     "Title": "VN_UG_001_2026- Driver (G2), Kampala Uganda 2 positions",
+     "PostedDate": "2026-11-26",
+     "PostingEndDate": "2026-12-11",
+     "Language": "US",
+     "PrimaryLocationCountry": "UG",
+     "GeographyId": 100000023581283,
+     "HotJobFlag": false,
+     "WorkplaceTypeCode": null,
+     "JobFamily": null,
+     "JobFunction": null,
+     "WorkerType": null,
+     "ContractType": null,
+     "ManagerLevel": null,
+     "JobSchedule": null,
+     "JobShift": null,
+     "JobType": null,
+     "StudyLevel": null,
+     "DomesticTravelRequired": null,
+     "InternationalTravelRequired": null,
+     "WorkDurationYears": null,
+     "WorkDurationMonths": null,
+     "WorkHours": null,
+     "WorkDays": null,
+     "LegalEmployer": null,
+     "BusinessUnit": null,
+     "Department": null,
+     "Organization": null,
+     "BusinessUnitId": 300000127452326,
+     "LegalEmployerId": 300000004765054,
+     "OrganizationId": 10000000,
+     "MediaThumbURL": null,
+     "ShortDescriptionStr": "Apply by: 10/12/2026\nFor all IOM vacancies, applications from qualified and eligible first-tier candidates are considered before those of qualified and eligible second-tier candidates in the selection process. For the purpose of this vacancy, internal candidates are considered first-tier candidates.",
+     "PrimaryLocation": "Kampala, Uganda",
+     "Distance": 1795651200000.0,
+     "TrendingFlag": true,
+     "BeFirstToApplyFlag": false,
+     "Relevancy": 7,
+     "WorkplaceType": "",
+     "ExternalQualificationsStr": null,
+     "ExternalResponsibilitiesStr": null,
+     "secondaryLocations": [
+      {
+       "RequisitionLocationId": 300001621907837,
+       "GeographyNodeId": 100089815143273,
+       "GeographyId": 300000000480120,
+       "Name": "Uganda",
+       "CountryCode": "UG",
+       "Latitude": 0.13653,
+       "Longitude": 32.53717
+      }
+     ]
+    }
+   ],
+   "categoriesFacet": [
+    {
+     "Id": 300000023456622,
+     "Name": "Other",
+     "TotalCount": 44
+    }
+   ],
+   "locationsFacet": [
+    {
+     "Id": 300000000471751,
+     "Name": "Iraq",
+     "TotalCount": 9
+    },
+    {
+     "Id": 300000000471436,
+     "Name": "Afghanistan",
+     "TotalCount": 7
+    }
+   ],
+   "postingDatesFacet": [
+    {
+     "Id": 7,
+     "Name": "Less than 7 days",
+     "TotalCount": 71
+    },
+    {
+     "Id": 30,
+     "Name": "Less than 30 days",
+     "TotalCount": 153
+    },
+    {
+     "Id": 31,
+     "Name": "Greater than 30 days",
+     "TotalCount": 7
+    }
+   ],
+   "titlesFacet": [
+    {
+     "Id": "IOM_OTHER",
+     "Name": "Other",
+     "TotalCount": 43
+    }
+   ],
+   "workLocationsFacet": [
+    {
+     "Id": 300000127396015,
+     "Name": "London, CO",
+     "TotalCount": 6
+    },
+    {
+     "Id": 300000127377394,
+     "Name": "Jakarta, CO",
+     "TotalCount": 4
+    }
+   ],
+   "flexFieldsFacet": [
+    {
+     "Name": "AttributeChar1",
+     "Label": "Contract Type"
+    },
+    {
+     "Name": "AttributeChar3",
+     "Label": "Org Type"
+    }
+   ],
+   "organizationsFacet": [
+    {
+     "Id": 10000000,
+     "Name": "International Organization for Migration (10000000)",
+     "TotalCount": 123
+    },
+    {
+     "Id": 10021395,
+     "Name": "Transition & Reintegration (10021395)",
+     "TotalCount": 3
+    }
+   ],
+   "workplaceTypesFacet": [
+    {
+     "Id": "ORA_ON_SITE",
+     "Name": "On-site",
+     "TotalCount": 160
+    }
+   ]
+  }
+ ],
+ "count": 1,
+ "hasMore": false,
+ "limit": 200,
+ "offset": 0,
+ "links": [
+  {
+   "rel": "self",
+   "href": "https://fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEJobRequisitions",
+   "name": "recruitingCEJobRequisitions",
+   "kind": "collection"
+  },
+  {
+   "rel": "action",
+   "href": "https://fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEJobRequisitions/action/getRequisitionsLocationCoordinates",
+   "name": "getRequisitionsLocationCoordinates",
+   "kind": "other"
+  },
+  {
+   "rel": "action",
+   "href": "https://fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com:443/hcmRestApi/resources/11.13.18.05/recruitingCEJobRequisitions/action/getRequisitionDetailsForMap",
+   "name": "getRequisitionDetailsForMap",
+   "kind": "other"
+  }
+ ]
+}

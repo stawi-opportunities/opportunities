@@ -1,0 +1,16 @@
+[
+  {
+    "source_type": "oracle_orc",
+    "base_url": "https://ekum.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_2019",
+    "name": "Norwegian Refugee Council (NRC)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  }
+]

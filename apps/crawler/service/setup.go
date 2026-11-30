@@ -7,6 +7,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/oracleorc"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/sitemapcrawler"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/smartrecruiters"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/spec"
@@ -34,6 +35,7 @@ func BuildRegistry(ctx context.Context, client *httpx.Client, loader *definition
 	// Engines — behaviour is parameterized by source.base_url + recipe/config.
 	reg.Register(workday.New(client, workday.WithHostLimiter(limiter)))
 	reg.Register(smartrecruiters.New(client, smartrecruiters.WithHostLimiter(limiter)))
+	reg.Register(oracleorc.New(client, oracleorc.WithHostLimiter(limiter)))
 	reg.Register(sitemapcrawler.New(client, sitemapcrawler.WithHostLimiter(limiter)))
 
 	// Schema.org JobPosting JSON-LD on listing/detail pages.

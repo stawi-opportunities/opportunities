@@ -40,6 +40,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/oracleorc"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/sitemapcrawler"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/smartrecruiters"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/structured"
@@ -267,6 +268,7 @@ func buildAdminConnectorRegistry(client *httpx.Client, limiter *httpx.HostLimite
 	reg := connectors.NewRegistry()
 	reg.Register(workday.New(client, workday.WithHostLimiter(limiter)))
 	reg.Register(smartrecruiters.New(client, smartrecruiters.WithHostLimiter(limiter)))
+	reg.Register(oracleorc.New(client, oracleorc.WithHostLimiter(limiter)))
 	reg.Register(sitemapcrawler.New(client, sitemapcrawler.WithHostLimiter(limiter)))
 	reg.Register(structured.NewHTMLJSONLD(client, domain.SourceSchemaOrg))
 	reg.Register(structured.NewHTMLJSONLD(client, domain.SourceGenericHTML))

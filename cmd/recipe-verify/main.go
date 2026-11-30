@@ -63,7 +63,7 @@ func main() {
 	sampleOut := flag.String("sample-out", "", "write accepted listings of the dry crawl as JSON lines")
 	printN := flag.Int("print", 10, "accepted listings of the dry crawl to print")
 	timeout := flag.Duration("timeout", 3*time.Minute, "overall deadline for the run")
-	engine := flag.String("engine", "", "dry-crawl with a connector engine instead of a recipe (workday, sitemap, smartrecruiters_api, schema_org)")
+	engine := flag.String("engine", "", "dry-crawl with a connector engine instead of a recipe (workday, sitemap, smartrecruiters_api, oracle_orc, schema_org)")
 	flag.Parse()
 
 	if (*recipePath == "" && *engine == "") || *baseURL == "" {

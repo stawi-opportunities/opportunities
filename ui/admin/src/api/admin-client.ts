@@ -153,6 +153,7 @@ export const SOURCE_TYPES = [
   "generic_html",
   "workday",
   "smartrecruiters_api",
+  "oracle_orc",
 ] as const;
 
 /** Bundled stock recipes (definitions/stock-recipes) for common public APIs. */

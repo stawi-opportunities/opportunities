@@ -25,4 +25,5 @@ func TestRequiresRecipe(t *testing.T) {
 	assert.False(t, RequiresRecipe(SourceSitemap))
 	assert.False(t, RequiresRecipe(SourceWorkday))
 	assert.False(t, RequiresRecipe(SourceSmartRecruitersAPI))
+	assert.False(t, RequiresRecipe(SourceOracleORC))
 }

@@ -20,6 +20,7 @@ const (
 	SourceGenericHTML        SourceType = "generic_html" // HTML list+detail via recipe
 	SourceWorkday            SourceType = "workday"      // Workday ATS engine
 	SourceSmartRecruitersAPI SourceType = "smartrecruiters_api"
+	SourceOracleORC          SourceType = "oracle_orc" // Oracle Recruiting Cloud (HCM Candidate Experience) engine
 )
 
 // KnownEngineTypes is the closed set of valid SourceType values.
@@ -30,13 +31,14 @@ var KnownEngineTypes = []SourceType{
 	SourceGenericHTML,
 	SourceWorkday,
 	SourceSmartRecruitersAPI,
+	SourceOracleORC,
 }
 
 // IsKnownSourceType reports whether t is a registered crawl engine.
 func IsKnownSourceType(t SourceType) bool {
 	switch t {
 	case SourceAPI, SourceSchemaOrg, SourceSitemap, SourceGenericHTML,
-		SourceWorkday, SourceSmartRecruitersAPI:
+		SourceWorkday, SourceSmartRecruitersAPI, SourceOracleORC:
 		return true
 	}
 	return false

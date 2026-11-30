@@ -205,9 +205,58 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 | `schema_org` | JSON-LD JobPosting extract |
 | `sitemap` | Sitemap walk + structured detail |
 | `generic_html` | Requires recipe for list+detail |
-| `workday` / `smartrecruiters_api` | ATS engines |
+| `workday` / `smartrecruiters_api` / `oracle_orc` | ATS engines |
 
 There are **no** site-specific packages. Public APIs ship as **stock recipes** under `definitions/stock-recipes/` and attach by seed `recipe` field, host match, or admin create.
+
+### Oracle Recruiting Cloud (`oracle_orc`)
+
+One source per career site. The base URL is the site's own Candidate
+Experience page, `https://{host}/hcmUI/CandidateExperience/{lang}/sites/{site}`,
+optionally with the site's own `?locationId=N` location facet (the API then
+lists only that location, server side). The host must be on
+`oraclecloud.com`.
+
+- **Endpoints** (public, no login): `recruitingCEJobRequisitions` with the
+  `findReqs` finder lists summaries; `limit` and `offset` sit inside the
+  finder and the total is `TotalJobsCount` (the envelope's `hasMore` is about
+  the one-row envelope, not the requisitions). `recruitingCEJobRequisitionDetails`
+  with the `ById` finder returns one requisition's body, dates and locations.
+- **Market.** Only requisitions located in KE, NG, GH, UG, TZ, RW, ET or ZA
+  (primary or secondary location), or remote / home-based and naming Africa
+  or one of those countries, are fetched and emitted.
+- **A pass** reads the whole list (pages of 100, up to 3,000
+  requisitions) in one slice, then fetches ten market details per page,
+  resuming across slices from the cursor (the pending requisition ids and
+  the truncation so far). Each list page after the first overlaps the
+  previous one by a row and must start with its last requisition, so a
+  requisition closed or posted between two page requests (which shifts the
+  rows) is caught even when the total does not move. External id: the
+  requisition `Id`; apply and source URL: `{site}/job/{Id}`.
+- **Complete** only when the list ended naturally, `TotalJobsCount` was the
+  same on every page and equals the distinct requisitions read, every page
+  overlap held and no requisition appeared on two pages, the board listed
+  something, every row's market could be told (a country code, a country in
+  the location text, or remote), and every market detail answered with its
+  requisition. Anything else truncates: `list_changed`, `list_unstable`,
+  `count_mismatch`, `empty_board`, `list_page_failed`, `page_closed`,
+  `max_requisitions`, `location_unknown`, `bad_requisition_id`,
+  `detail_fetch_failed` (any non-200, 404 included), `detail_missing`,
+  `detail_closed`, `rate_limited` (a 429 on a list page or a detail also
+  ends the pass at once, with no further request), `bad_cursor`. Some boards
+  report a `TotalJobsCount` one above the rows they serve (Save the
+  Children's did); those passes are always truncated, never reconciled.
+- **Politeness.** robots.txt is checked on every fetch by the shared client
+  (404 on every ORC host seen, so there is no Crawl-delay to honour; the
+  client does not read Crawl-delay). Requests to one host are spaced at
+  least 2s. A first list page refused by robots.txt, or robots.txt refusing
+  every detail, ends the run in the `robots_disallowed` wait.
+- **Frontier.** Leave `frontier_enabled` off: the frontier would fetch the
+  career-site page, a script-only page with no structured data.
+- **Terms.** Seed only employers whose terms permit it. IOM, Save the
+  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank forbid commercial
+  reuse or robots (read 2026-11-30) and are not seeded
+  (`pkg/seeds` `TestNoSeedForAnORCSiteWhoseTermsForbidIt`).
 
 ## Recipes (generic engine + per-source data)
 
