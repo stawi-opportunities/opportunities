@@ -245,7 +245,7 @@ var defs = []Def{
 		Consumers: []string{consumerCrawler, consumerFrontier}, Apply: ApplyRestart},
 	{Key: KeyRecipeBackfillLimit, Group: "recipe", Label: "Recipe backfill batch",
 		Description: "Recipe-less sources one recipe backfill tick queues for generation.",
-		Type:        TypeInt, Default: "25", Min: "0", Max: "500", Env: "RECIPE_BACKFILL_LIMIT",
+		Type:        TypeInt, Default: "25", Min: "1", Max: "500", Env: "RECIPE_BACKFILL_LIMIT",
 		Consumers: []string{consumerCrawler}, Apply: ApplyLive},
 	{Key: KeyRecipeRegenRejectRate, Group: "recipe", Label: "Regenerate at reject rate",
 		Description: "A recipe-driven source whose page reject rate crosses this is queued for a new recipe.",

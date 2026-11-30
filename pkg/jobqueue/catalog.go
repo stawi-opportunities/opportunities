@@ -483,10 +483,14 @@ func (s *Store) ForceReconcile(ctx context.Context, commandID string) error {
 		return fmt.Errorf("force reconcile %s: %w", commandID, res.Error)
 	}
 	if res.RowsAffected != 1 {
-		return fmt.Errorf("force reconcile %s: no parked reconcile_source with that id", commandID)
+		return fmt.Errorf("force reconcile %s: %w", commandID, ErrNotParked)
 	}
 	return nil
 }
+
+// ErrNotParked: ForceReconcile found no parked (dead) reconcile_source with
+// that id.
+var ErrNotParked = errors.New("no parked reconcile_source with that id")
 
 // finishCommandNote finishes a command and records note in last_error (the
 // operator-visible explanation of a dry-run, parked or aborted outcome).

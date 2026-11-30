@@ -299,7 +299,7 @@ func authHeader() string {
 // gates on both the header and the 'admin' role in claims.
 func setAdminAuth(req *http.Request) {
 	req.Header.Set("Authorization", authHeader())
-	claims := &security.AuthenticationClaims{Roles: []string{"admin"}}
+	claims := &security.AuthenticationClaims{Roles: []string{"admin"}, ProfileID: "op-test"}
 	*req = *req.WithContext(claims.ClaimsToContext(req.Context()))
 }
 

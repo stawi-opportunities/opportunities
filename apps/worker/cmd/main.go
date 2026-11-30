@@ -91,7 +91,8 @@ func main() {
 	// Runtime crawl settings (admin UI): overrides in crawl_settings win over
 	// env. The peel, reconcile and expiry policies are read on every use, so
 	// an admin change applies within the provider's refresh interval.
-	settings := crawlsettings.NewProvider(crawlsettings.NewRepository(pool.DB))
+	settingsRepo := crawlsettings.NewRepository(pool.DB)
+	settings := crawlsettings.NewProvider(settingsRepo, crawlsettings.WithReport(crawlsettings.ComponentWorker, settingsRepo))
 	loadSettings(ctx, settings)
 	applyRestartSettings(&cfg, settings)
 	store = store.WithIngestLease(cfg.PostgresLease).

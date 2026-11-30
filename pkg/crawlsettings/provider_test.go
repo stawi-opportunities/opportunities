@@ -3,6 +3,7 @@ package crawlsettings
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -40,7 +41,10 @@ func TestProviderResolutionOrder(t *testing.T) {
 		t.Fatalf("env should win over default, got %q", got)
 	}
 	if got := p.Int(KeyReconcileMaxRows); got != 500 {
-		t.Fatalf("out-of-bounds env falls back to default, got %d", got)
+		t.Fatalf("out-of-bounds env is not served, got %d", got)
+	}
+	if err := p.EnvError(); err == nil || !strings.Contains(err.Error(), "RECONCILE_MAX_ROWS") {
+		t.Fatalf("out-of-bounds env must be reported for a fatal boot, got %v", err)
 	}
 	if got := p.Duration(KeyReconcileGrace); got != 48*time.Hour {
 		t.Fatalf("default grace, got %s", got)
@@ -111,5 +115,39 @@ func TestNilProviderServesDefaults(t *testing.T) {
 	}
 	if p.Raw("nope") != "" {
 		t.Fatal("unknown key must be empty")
+	}
+}
+
+type fakeReports struct {
+	mu        sync.Mutex
+	component string
+	values    map[string]string
+}
+
+func (f *fakeReports) Report(_ context.Context, component string, values map[string]string, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.component, f.values = component, values
+	return nil
+}
+
+// A consumer reports exactly the values it resolved, for the settings it reads.
+func TestProviderReportsEffectiveValues(t *testing.T) {
+	repo := &fakeOverrides{rows: []Setting{{Key: KeyExpiryMode, Value: "off"}, {Key: KeyExpiryMinAge, Value: "200h", Cleared: true}}}
+	w := &fakeReports{}
+	p := NewProvider(repo, WithLookupEnv(env(map[string]string{"RECONCILE_GRACE": "36h"})), WithReport(ComponentWorker, w))
+	if err := p.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.component != ComponentWorker || w.values[KeyExpiryMode] != "off" || w.values[KeyReconcileGrace] != "36h" ||
+		w.values[KeyExpiryMinAge] != "168h" {
+		t.Fatalf("report %s %v", w.component, w.values)
+	}
+	if _, ok := w.values[KeyCrawlSliceMaxPages]; ok {
+		t.Fatal("a crawler-only setting is not part of the worker's report")
+	}
+	rp := ProviderFromReport(&EffectiveReport{Values: w.values})
+	if rp.String(KeyExpiryMode) != "off" || rp.Duration(KeyReconcileGrace) != 36*time.Hour {
+		t.Fatal("ProviderFromReport must serve the reported values")
 	}
 }

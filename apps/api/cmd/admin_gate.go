@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	fconfig "github.com/pitabwire/frame/v3/config"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/security/authorizer"
 	"github.com/pitabwire/util"
@@ -15,6 +16,12 @@ import (
 // (*authorizer.FunctionChecker in production).
 type permissionChecker interface {
 	Check(ctx context.Context, permission string) error
+}
+
+// authorizationConfig is the part of Frame's config the gate checks.
+type authorizationConfig interface {
+	GetAuthorizationMode() string
+	AuthorizationServiceCanRead() bool
 }
 
 // adminAuthz is the admin gate's optional second factor: a Keto permission
@@ -37,7 +44,12 @@ var adminGate adminAuthz
 // configureAdminGate turns the Keto check on. A configured namespace with no
 // authorizer is a deployment error: the api refuses to start rather than
 // serve the admin surface without the check it was told to run.
-func configureAdminGate(ctx context.Context, sec security.Manager, namespace, permission string) error {
+//
+// authzCfg is the service's authorization config: with a namespace set, Keto
+// must be in enforced mode with a read URI. (Frame always returns an
+// authorizer, and in disabled mode it allows every check, so the config is
+// what decides whether the check is real.)
+func configureAdminGate(ctx context.Context, sec security.Manager, authzCfg authorizationConfig, namespace, permission string) error {
 	if sec != nil {
 		adminGate.authenticator = sec.GetAuthenticator(ctx)
 	}
@@ -48,6 +60,12 @@ func configureAdminGate(ctx context.Context, sec security.Manager, namespace, pe
 	if namespace == "" {
 		util.Log(ctx).Warn("admin gate: ADMIN_KETO_NAMESPACE unset; admin routes check the JWT admin role only")
 		return nil
+	}
+	if authzCfg == nil || authzCfg.GetAuthorizationMode() == fconfig.AuthorizationModeDisabled {
+		return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but AUTHORIZATION_MODE is disabled (every check would pass)")
+	}
+	if !authzCfg.AuthorizationServiceCanRead() {
+		return errors.New("admin gate: ADMIN_KETO_NAMESPACE is set but AUTHORIZATION_SERVICE_READ_URI is empty")
 	}
 	var authz security.Authorizer
 	if sec != nil {

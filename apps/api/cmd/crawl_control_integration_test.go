@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -140,8 +141,33 @@ func TestOpsAPI_ReleaseParkedReconcileAndBacklog(t *testing.T) {
 	rr = do(t, mux, "POST", "/admin/ops/how-to-apply/retry-given-up", `{"limit":10,"confirm":true}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 
+	// Expiry: without a fresh report from the worker the policy in force is
+	// unknown, so the preview and a release are refused.
+	rr = do(t, mux, "GET", "/admin/ops/expiry/preview", "")
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "worker_policy_unknown")
+	require.Equal(t, http.StatusConflict, do(t, mux, "POST", "/admin/ops/expiry/s1/release", `{"confirm":true}`).Code)
+
+	// The worker runs dry_run from its env (no override): the api follows the
+	// worker's report, not its own defaults (enforce), and refuses a release.
+	reports := crawlsettings.NewRepository(func(context.Context, bool) *gorm.DB { return g })
+	require.NoError(t, reports.Report(context.Background(), crawlsettings.ComponentWorker,
+		map[string]string{crawlsettings.KeyExpiryMode: "dry_run", crawlsettings.KeyExpiryMinAge: "240h"}, time.Now()))
 	rr = do(t, mux, "GET", "/admin/ops/expiry/preview", "")
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), `"mode":"dry_run"`)
+	rr = do(t, mux, "POST", "/admin/ops/expiry/s1/release", `{"confirm":true}`)
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "expiry_not_enforcing")
+
+	// A stale report is not trusted.
+	require.NoError(t, reports.Report(context.Background(), crawlsettings.ComponentWorker,
+		map[string]string{crawlsettings.KeyExpiryMode: "enforce"}, time.Now().Add(-time.Hour)))
+	require.Equal(t, http.StatusConflict, do(t, mux, "POST", "/admin/ops/expiry/s1/release", `{"confirm":true}`).Code)
+
+	// The settings list shows what the worker reported.
+	rr = do(t, mux, "GET", "/admin/settings", "")
+	require.Contains(t, rr.Body.String(), `"worker":{"value":"enforce"`)
 
 	rr = do(t, mux, "GET", "/admin/sources/health", "")
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())

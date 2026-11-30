@@ -265,6 +265,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 		&domain.CandidateApplication{},
 		&domain.OpportunityFlag{},
 		&crawlsettings.Setting{},
+		&crawlsettings.EffectiveReport{},
 		&adminaudit.Entry{},
 	}
 	models = append(models, frontier.Schema()...)

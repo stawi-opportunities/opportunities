@@ -53,6 +53,7 @@ func Models() []any {
 		&jobqueue.UnobservedListingRecord{},
 		// Admin runtime settings and the audit log of every admin change.
 		&crawlsettings.Setting{},
+		&crawlsettings.EffectiveReport{},
 		&adminaudit.Entry{},
 	}
 	return append(models, frontier.Schema()...)

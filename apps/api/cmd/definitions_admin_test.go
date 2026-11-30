@@ -90,6 +90,7 @@ func withAdminContext(r *http.Request) *http.Request {
 	r.Header.Set("Authorization", "Bearer fake-token")
 	claims := &security.AuthenticationClaims{}
 	claims.Roles = []string{"admin"}
+	claims.ProfileID = "op-test"
 	return r.WithContext(claims.ClaimsToContext(r.Context()))
 }
 

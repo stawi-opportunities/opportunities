@@ -25,6 +25,16 @@ type View struct {
 	Version   int        `json:"version"`
 	UpdatedBy string     `json:"updated_by,omitempty"`
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	// Effective is the value each consumer last reported it resolved
+	// (override, its own env, or the default), keyed by component.
+	Effective map[string]EffectiveValue `json:"effective"`
+}
+
+// EffectiveValue is one consumer's resolved value of a setting.
+type EffectiveValue struct {
+	Value      string    `json:"value"`
+	ReportedAt time.Time `json:"reported_at"`
+	Stale      bool      `json:"stale"`
 }
 
 // SetRequest changes one setting.
@@ -68,13 +78,28 @@ func (s *Service) List(ctx context.Context) ([]View, error) {
 	for _, r := range rows {
 		byKeyRow[r.Key] = r
 	}
+	reports, err := s.repo.Reports(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
 	out := make([]View, 0, len(defs))
 	for _, d := range defs {
-		v := View{Def: d}
+		v := View{Def: d, Effective: map[string]EffectiveValue{}}
+		for i := range reports {
+			if val, ok := reports[i].Values[d.Key]; ok {
+				v.Effective[reports[i].Component] = EffectiveValue{
+					Value: val, ReportedAt: reports[i].ReportedAt, Stale: !reports[i].Fresh(now),
+				}
+			}
+		}
 		if r, ok := byKeyRow[d.Key]; ok {
-			val := r.Value
 			at := r.UpdatedAt
-			v.Override, v.Version, v.UpdatedBy, v.UpdatedAt = &val, r.Version, r.UpdatedBy, &at
+			v.Version, v.UpdatedBy, v.UpdatedAt = r.Version, r.UpdatedBy, &at
+			if r.active() {
+				val := r.Value
+				v.Override = &val
+			}
 		}
 		out = append(out, v)
 	}
@@ -88,7 +113,7 @@ type auditValue struct {
 }
 
 func valueOf(s *Setting) any {
-	if s == nil {
+	if s == nil || !s.active() {
 		return nil
 	}
 	return auditValue{Value: s.Value, Version: s.Version}
@@ -143,4 +168,21 @@ func (s *Service) Reset(ctx context.Context, req ResetRequest) error {
 		})
 	})
 	return err
+}
+
+// ErrNoFreshReport: the component has not reported its effective values
+// recently, so an action that depends on them is refused.
+var ErrNoFreshReport = errors.New("crawlsettings: no recent effective-values report from the component")
+
+// FreshReport returns component's report, or ErrNoFreshReport when it is
+// missing or stale.
+func (s *Service) FreshReport(ctx context.Context, component string) (*EffectiveReport, error) {
+	rep, err := s.repo.Reported(ctx, component)
+	if err != nil {
+		return nil, err
+	}
+	if !rep.Fresh(time.Now()) {
+		return nil, ErrNoFreshReport
+	}
+	return rep, nil
 }

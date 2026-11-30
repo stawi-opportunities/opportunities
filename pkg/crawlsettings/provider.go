@@ -2,6 +2,8 @@ package crawlsettings
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"sync/atomic"
@@ -30,8 +32,12 @@ const DefaultRefreshInterval = 30 * time.Second
 type Provider struct {
 	repo     overrideReader
 	env      map[string]string
+	envErr   error
 	snap     atomic.Pointer[map[string]string]
 	interval time.Duration
+	// component and reporter publish the resolved values (WithReport).
+	component string
+	reporter  reportWriter
 }
 
 // ProviderOption configures a Provider.
@@ -48,12 +54,13 @@ func WithRefreshInterval(d time.Duration) ProviderOption {
 
 // WithLookupEnv replaces os.LookupEnv (tests).
 func WithLookupEnv(lookup func(string) (string, bool)) ProviderOption {
-	return func(p *Provider) { p.env = envValues(lookup) }
+	return func(p *Provider) { p.env, p.envErr = envValues(lookup) }
 }
 
 // NewProvider builds a provider. repo may be nil (env and defaults only).
 func NewProvider(repo overrideReader, opts ...ProviderOption) *Provider {
-	p := &Provider{repo: repo, interval: DefaultRefreshInterval, env: envValues(os.LookupEnv)}
+	p := &Provider{repo: repo, interval: DefaultRefreshInterval}
+	p.env, p.envErr = envValues(os.LookupEnv)
 	for _, o := range opts {
 		o(p)
 	}
@@ -62,9 +69,12 @@ func NewProvider(repo overrideReader, opts ...ProviderOption) *Provider {
 	return p
 }
 
-// envValues reads and validates each Def's env var once.
-func envValues(lookup func(string) (string, bool)) map[string]string {
+// envValues reads and validates each Def's env var once. Invalid or
+// out-of-bounds values are left out (the default would apply) and reported
+// in the error, which consumers treat as fatal at start-up (EnvError).
+func envValues(lookup func(string) (string, bool)) (map[string]string, error) {
 	out := map[string]string{}
+	var errs []error
 	for _, d := range defs {
 		raw, ok := lookup(d.Env)
 		if !ok || raw == "" {
@@ -72,14 +82,22 @@ func envValues(lookup func(string) (string, bool)) map[string]string {
 		}
 		norm, err := d.Normalize(raw)
 		if err != nil {
-			// Visible, not silent: the default applies instead.
-			util.Log(context.Background()).WithError(err).WithField("env", d.Env).
-				Error("crawl settings: env value is invalid or out of bounds; using the default")
+			errs = append(errs, fmt.Errorf("env %s: %w", d.Env, err))
 			continue
 		}
 		out[d.Key] = norm
 	}
-	return out
+	return out, errors.Join(errs...)
+}
+
+// EnvError reports env values that fail their Def's validation. A consumer
+// refuses to start on it, as it would on any invalid env: silently running on
+// the default instead of the deployed value would hide the mistake.
+func (p *Provider) EnvError() error {
+	if p == nil {
+		return nil
+	}
+	return p.envErr
 }
 
 // Refresh re-reads the overrides. On error the previous snapshot stays.
@@ -94,7 +112,7 @@ func (p *Provider) Refresh(ctx context.Context) error {
 	next := make(map[string]string, len(rows))
 	for _, r := range rows {
 		d, ok := Lookup(r.Key)
-		if !ok {
+		if !ok || !r.active() {
 			continue
 		}
 		norm, nerr := d.Normalize(r.Value)
@@ -107,6 +125,9 @@ func (p *Provider) Refresh(ctx context.Context) error {
 	}
 	prev := p.snap.Swap(&next)
 	logChanges(ctx, *prev, next)
+	if err := p.report(ctx); err != nil {
+		util.Log(ctx).WithError(err).Warn("crawl settings: effective values not reported")
+	}
 	return nil
 }
 

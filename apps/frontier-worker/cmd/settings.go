@@ -14,6 +14,9 @@ import (
 // semaphore, so they apply at the next start). A read failure keeps env and
 // defaults.
 func applySettings(ctx context.Context, cfg *frontiercfg.Config, p *cs.Provider) {
+	if err := p.EnvError(); err != nil {
+		util.Log(ctx).WithError(err).Fatal("frontier-worker: invalid crawl setting in env")
+	}
 	if err := p.Refresh(ctx); err != nil {
 		util.Log(ctx).WithError(err).Warn("frontier-worker: crawl settings not loaded; using env and defaults")
 	}

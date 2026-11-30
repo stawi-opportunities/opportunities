@@ -186,7 +186,8 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Report, error) {
 		rep.Refused, rep.Detail, rep.Verdict = code, detail, "refused"
 		return rep, nil
 	}
-	gate := &robotsGate{next: r.cfg.HTTP, robots: r.cfg.Robots, ua: r.cfg.UserAgent, decisions: &rep.Robots}
+	gate := &robotsGate{robots: r.cfg.Robots, ua: r.cfg.UserAgent, decisions: &rep.Robots}
+	gate.next = gate.followingRedirects(r.cfg.HTTP)
 	allowed, err := gate.check(ctx, listing)
 	switch {
 	case err != nil:
@@ -432,6 +433,37 @@ func (g *robotsGate) check(ctx context.Context, rawURL string) (bool, error) {
 // disallowed request gets (451, never retried by httpx.Client). The request
 // itself is not sent.
 const StatusRobotsDisallowed = http.StatusUnavailableForLegalReasons
+
+// followingRedirects returns doer with robots.txt also asked before every
+// redirect hop: a page that redirects to a disallowed URL must not get it
+// fetched. The client's own redirect policy (scheme checks, hop limit) still
+// runs first. A doer that is not an *http.Client is used as is.
+func (g *robotsGate) followingRedirects(doer httpx.HTTPDoer) httpx.HTTPDoer {
+	c, ok := doer.(*http.Client)
+	if !ok {
+		return doer
+	}
+	clone := *c
+	orig := c.CheckRedirect
+	clone.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if orig != nil {
+			if err := orig(req, via); err != nil {
+				return err
+			}
+		} else if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		allowed, err := g.check(req.Context(), req.URL.String())
+		if err != nil {
+			return fmt.Errorf("robots.txt check for %s: %w", req.URL.Redacted(), err)
+		}
+		if !allowed {
+			return fmt.Errorf("%w: redirect to %s", ErrRobotsDisallowed, req.URL.Redacted())
+		}
+		return nil
+	}
+	return &clone
+}
 
 // Do implements httpx.HTTPDoer.
 func (g *robotsGate) Do(req *http.Request) (*http.Response, error) {

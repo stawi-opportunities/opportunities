@@ -247,3 +247,29 @@ func TestDryRunCapsPages(t *testing.T) {
 		t.Fatalf("pages %d > %d", len(rep.Pages), MaxPages)
 	}
 }
+
+// A redirect to a disallowed URL is not followed: robots.txt is asked before
+// every hop, not only the first request.
+func TestDryRunNeverFollowsARedirectIntoADisallowedPath(t *testing.T) {
+	b := &board{robots: "User-agent: *\nDisallow: /private/\n"}
+	mux := http.NewServeMux()
+	mux.Handle("/", b.handler())
+	mux.HandleFunc("/api/jobs", func(w http.ResponseWriter, r *http.Request) {
+		b.mu.Lock()
+		b.hits = append(b.hits, r.URL.RequestURI())
+		b.mu.Unlock()
+		http.Redirect(w, r, "/private/jobs?page=1", http.StatusFound)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	rep, err := loopbackRunner(t).Run(context.Background(), Request{Source: source(srv.URL + "/"), Recipe: apiRecipe(t, srv.URL)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.served("/private") {
+		t.Fatalf("redirect into a disallowed path was followed: %v", b.hits)
+	}
+	if !b.served("/api/jobs") || rep.Accepted != 0 {
+		t.Fatalf("hits %v report %+v", b.hits, rep)
+	}
+}

@@ -133,13 +133,47 @@ func TestAdminGate_KetoCheck(t *testing.T) {
 	}
 }
 
-func TestConfigureAdminGate_FailsClosedWithoutAuthorizer(t *testing.T) {
+type authzCfg struct {
+	mode string
+	read bool
+}
+
+func (c authzCfg) GetAuthorizationMode() string      { return c.mode }
+func (c authzCfg) AuthorizationServiceCanRead() bool { return c.read }
+
+// With a Keto namespace configured the api refuses to start unless the check
+// would be real: Frame's authorizer allows everything in disabled mode, and
+// has nothing to ask without a read URI.
+func TestConfigureAdminGate_RefusesAChecklessKeto(t *testing.T) {
 	t.Cleanup(func() { adminGate = adminAuthz{} })
-	if err := configureAdminGate(context.Background(), nil, "service_tenancy", "partition_manage"); err == nil {
-		t.Fatal("a configured namespace without an authorizer must refuse to start")
+	ctx := context.Background()
+	for name, c := range map[string]authzCfg{
+		"disabled mode": {mode: "disabled", read: true},
+		"no read uri":   {mode: "enforced", read: false},
+	} {
+		if err := configureAdminGate(ctx, nil, c, "service_tenancy", "partition_manage"); err == nil {
+			t.Fatalf("%s: must refuse to start", name)
+		}
 	}
-	if err := configureAdminGate(context.Background(), nil, "", ""); err != nil {
+	if err := configureAdminGate(ctx, nil, authzCfg{mode: "enforced", read: true}, "service_tenancy", "partition_manage"); err == nil {
+		t.Fatal("no authorizer: must refuse to start")
+	}
+	if err := configureAdminGate(ctx, nil, nil, "", ""); err != nil {
 		t.Fatalf("no namespace: role check only, got %v", err)
+	}
+}
+
+// A verified admin token without an operator profile cannot act (every
+// change is audited against the profile).
+func TestAdminGate_RequiresOperatorProfile(t *testing.T) {
+	mux, reached := crawlControlMux()
+	req := httptest.NewRequest("GET", "/admin/settings", nil)
+	req.Header.Set("Authorization", "Bearer x.y.z")
+	c := &security.AuthenticationClaims{Roles: []string{"admin"}}
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req.WithContext(c.ClaimsToContext(req.Context())))
+	if rr.Code != http.StatusForbidden || *reached {
+		t.Fatalf("status %d reached %v", rr.Code, *reached)
 	}
 }
 
@@ -213,7 +247,7 @@ func TestRefanoutProxy_ForwardsOperatorJWTAndAuditsApplyOnly(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = w.Write([]byte(`{"ok":true,"retire":true,"would_retire":7}`))
+		_, _ = w.Write([]byte(`{"ok":true,"retire":true,"would_retire":7,"per_listing":[{"id":"x"}]}`))
 	}))
 	defer matching.Close()
 	rec := &fakeRecorder{}
@@ -253,6 +287,10 @@ func TestRefanoutProxy_ForwardsOperatorJWTAndAuditsApplyOnly(t *testing.T) {
 	}
 	if len(rec.changes) != 1 || rec.changes[0].Action != "matches.retire" || rec.changes[0].ActorID != "p1" {
 		t.Fatalf("audit %+v", rec.changes)
+	}
+	after, _ := rec.changes[0].After.(map[string]any)
+	if after["would_retire"] != float64(7) || after["per_listing"] != nil {
+		t.Fatalf("audit keeps a summary, not the per-listing detail: %v", after)
 	}
 }
 

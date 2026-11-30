@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -22,7 +23,14 @@ type Setting struct {
 	// based on a stale read (two operators editing at once).
 	Version   int    `gorm:"not null;default:1" json:"version"`
 	UpdatedBy string `gorm:"type:varchar(64);not null;default:''" json:"updated_by"`
+	// Cleared marks a reset: the row stays (as a tombstone) so the version
+	// only ever goes up, and a writer holding a version from before the
+	// reset gets a conflict instead of overwriting a newer value.
+	Cleared bool `gorm:"not null;default:false" json:"cleared"`
 }
+
+// active reports whether the row is an override (not a reset tombstone).
+func (s Setting) active() bool { return !s.Cleared }
 
 // TableName is the overrides table (crawl database).
 func (Setting) TableName() string { return "crawl_settings" }
@@ -41,7 +49,13 @@ func NewRepository(db func(ctx context.Context, readOnly bool) *gorm.DB) *Reposi
 	return &Repository{db: db}
 }
 
-// All returns every override.
+// isUniqueViolation reports a PostgreSQL unique_violation (23505).
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// All returns every row, reset tombstones included.
 func (r *Repository) All(ctx context.Context) ([]Setting, error) {
 	var rows []Setting
 	if err := r.db(ctx, true).Order("key").Find(&rows).Error; err != nil {
@@ -84,23 +98,28 @@ func (r *Repository) apply(ctx context.Context, w write, build func(prev *Settin
 			return err
 		}
 		switch {
-		case w.remove && prevPtr != nil:
-			if err := tx.Unscoped().Delete(&Setting{}, "key = ?", w.key).Error; err != nil {
-				return fmt.Errorf("crawlsettings: delete %s: %w", w.key, err)
-			}
-		case w.remove:
+		case prevPtr == nil && w.remove:
 			// Nothing to reset; the audit row still records the request.
 		case prevPtr == nil:
 			row := Setting{Key: w.key, Value: w.value, Version: 1, UpdatedBy: w.actor}
 			if err := tx.Create(&row).Error; err != nil {
+				if isUniqueViolation(err) {
+					// A concurrent first write won the insert.
+					return ErrVersionConflict
+				}
 				return fmt.Errorf("crawlsettings: insert %s: %w", w.key, err)
 			}
 			out = &row
 		default:
-			prev.Value, prev.Version, prev.UpdatedBy = w.value, prev.Version+1, w.actor
+			prev.Version, prev.UpdatedBy, prev.Cleared = prev.Version+1, w.actor, w.remove
+			if w.remove {
+				prev.Value = ""
+			} else {
+				prev.Value = w.value
+			}
 			if err := tx.Model(&Setting{}).Where("id = ?", prev.ID).Updates(map[string]any{
 				"value": prev.Value, "version": prev.Version, "updated_by": prev.UpdatedBy,
-				"updated_at": gorm.Expr("now()"),
+				"cleared": prev.Cleared, "updated_at": gorm.Expr("now()"),
 			}).Error; err != nil {
 				return fmt.Errorf("crawlsettings: update %s: %w", w.key, err)
 			}

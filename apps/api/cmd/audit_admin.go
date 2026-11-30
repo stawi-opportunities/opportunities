@@ -81,14 +81,14 @@ func registerAuditAdmin(mux *http.ServeMux, repo auditLister) {
 	mux.HandleFunc("GET /admin/audit", requireAdmin(a.handleList))
 }
 
-// handleList is GET /admin/audit?resource_type=&resource_id=&actor=&action=&before=<RFC3339>&limit=.
-// Entries come newest first; pass the last entry's created_at as before for
-// the next page.
+// handleList is GET /admin/audit?resource_type=&resource_id=&actor=&action=&before=<RFC3339>&before_id=&limit=.
+// Entries come newest first; pass next_before and next_before_id for the
+// next page (entries sharing a timestamp are not skipped).
 func (a *auditAdmin) handleList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := adminaudit.Filter{
 		ResourceType: q.Get("resource_type"), ResourceID: q.Get("resource_id"),
-		ActorID: q.Get("actor"), Action: q.Get("action"),
+		ActorID: q.Get("actor"), Action: q.Get("action"), BeforeID: q.Get("before_id"),
 	}
 	if v := q.Get("before"); v != "" {
 		t, err := time.Parse(time.RFC3339Nano, v)
@@ -112,9 +112,10 @@ func (a *auditAdmin) handleList(w http.ResponseWriter, r *http.Request) {
 		util.Log(r.Context()).WithError(err).Error("admin audit: list failed")
 		return
 	}
-	next := ""
+	next, nextID := "", ""
 	if len(entries) > 0 {
-		next = entries[len(entries)-1].CreatedAt.UTC().Format(time.RFC3339Nano)
+		last := entries[len(entries)-1]
+		next, nextID = last.CreatedAt.UTC().Format(time.RFC3339Nano), last.ID
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "next_before": next})
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "next_before": next, "next_before_id": nextID})
 }

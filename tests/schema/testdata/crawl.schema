@@ -80,6 +80,7 @@ col crawl_runs.started_at timestamp with time zone not null default now()
 col crawl_runs.status character varying(20) not null default 'running'::character varying
 col crawl_runs.truncated text not null default ''::text
 col crawl_runs.updated_at timestamp with time zone not null default now()
+col crawl_settings.cleared boolean not null default false
 col crawl_settings.created_at timestamp with time zone not null default now()
 col crawl_settings.deleted_at timestamp with time zone
 col crawl_settings.id character varying(20) not null
@@ -88,6 +89,13 @@ col crawl_settings.updated_at timestamp with time zone not null default now()
 col crawl_settings.updated_by character varying(64) not null default ''::character varying
 col crawl_settings.value text not null
 col crawl_settings.version bigint not null default 1
+col crawl_settings_effective.component character varying(64) not null
+col crawl_settings_effective.created_at timestamp with time zone not null default now()
+col crawl_settings_effective.deleted_at timestamp with time zone
+col crawl_settings_effective.id character varying(20) not null
+col crawl_settings_effective.reported_at timestamp with time zone not null
+col crawl_settings_effective.updated_at timestamp with time zone not null default now()
+col crawl_settings_effective.values jsonb not null default '{}'::jsonb
 col crawl_signals.accepted_7d bigint
 col crawl_signals.crawls_7d bigint
 col crawl_signals.last_new_variant_at timestamp with time zone
@@ -227,6 +235,7 @@ con closed_source_parks closed_source_parks_pkey PRIMARY KEY (id)
 con crawl_jobs crawl_jobs_pkey PRIMARY KEY (id, scheduled_at)
 con crawl_runs crawl_runs_pkey PRIMARY KEY (id)
 con crawl_settings crawl_settings_pkey PRIMARY KEY (id)
+con crawl_settings_effective crawl_settings_effective_pkey PRIMARY KEY (id)
 con host_state host_state_pkey PRIMARY KEY (host)
 con job_ingest_events job_ingest_events_pkey PRIMARY KEY (event_id, occurred_at)
 con job_ingest_queue job_ingest_queue_pkey PRIMARY KEY (id)
@@ -247,6 +256,7 @@ idx crawl_jobs_idempotency_idx CREATE UNIQUE INDEX crawl_jobs_idempotency_idx ON
 idx crawl_jobs_pkey CREATE UNIQUE INDEX crawl_jobs_pkey ON public.crawl_jobs USING btree (id, scheduled_at)
 idx crawl_jobs_source_time_idx CREATE INDEX crawl_jobs_source_time_idx ON public.crawl_jobs USING btree (source_id, scheduled_at DESC)
 idx crawl_runs_pkey CREATE UNIQUE INDEX crawl_runs_pkey ON public.crawl_runs USING btree (id)
+idx crawl_settings_effective_pkey CREATE UNIQUE INDEX crawl_settings_effective_pkey ON public.crawl_settings_effective USING btree (id)
 idx crawl_settings_pkey CREATE UNIQUE INDEX crawl_settings_pkey ON public.crawl_settings USING btree (id)
 idx crawl_signals_source_id_idx CREATE UNIQUE INDEX crawl_signals_source_id_idx ON public.crawl_signals USING btree (source_id)
 idx host_state_pkey CREATE UNIQUE INDEX host_state_pkey ON public.host_state USING btree (host)
@@ -261,6 +271,8 @@ idx idx_crawl_runs_active CREATE UNIQUE INDEX idx_crawl_runs_active ON public.cr
 idx idx_crawl_runs_deleted_at CREATE INDEX idx_crawl_runs_deleted_at ON public.crawl_runs USING btree (deleted_at)
 idx idx_crawl_runs_source_id CREATE INDEX idx_crawl_runs_source_id ON public.crawl_runs USING btree (source_id)
 idx idx_crawl_settings_deleted_at CREATE INDEX idx_crawl_settings_deleted_at ON public.crawl_settings USING btree (deleted_at)
+idx idx_crawl_settings_effective_component CREATE UNIQUE INDEX idx_crawl_settings_effective_component ON public.crawl_settings_effective USING btree (component)
+idx idx_crawl_settings_effective_deleted_at CREATE INDEX idx_crawl_settings_effective_deleted_at ON public.crawl_settings_effective USING btree (deleted_at)
 idx idx_crawl_settings_key CREATE UNIQUE INDEX idx_crawl_settings_key ON public.crawl_settings USING btree (key)
 idx idx_job_ingest_events_event_type CREATE INDEX idx_job_ingest_events_event_type ON public.job_ingest_events USING btree (event_type)
 idx idx_job_ingest_events_ingest_id CREATE INDEX idx_job_ingest_events_ingest_id ON public.job_ingest_events USING btree (ingest_id)

@@ -112,9 +112,12 @@ type Filter struct {
 	ResourceID   string
 	ActorID      string
 	Action       string
-	// Before pages backwards: entries created strictly before this time.
-	Before time.Time
-	Limit  int
+	// Before and BeforeID page backwards from the last entry of the previous
+	// page: entries strictly before (Before, BeforeID) in (created_at, id)
+	// order. Without BeforeID, strictly before Before.
+	Before   time.Time
+	BeforeID string
+	Limit    int
 }
 
 // Recorder writes audit entries.
@@ -176,7 +179,10 @@ func (r *Repository) List(ctx context.Context, f Filter) ([]Entry, error) {
 	if f.Action != "" {
 		q = q.Where("action = ?", f.Action)
 	}
-	if !f.Before.IsZero() {
+	switch {
+	case !f.Before.IsZero() && f.BeforeID != "":
+		q = q.Where("(created_at, id) < (?, ?)", f.Before, f.BeforeID)
+	case !f.Before.IsZero():
 		q = q.Where("created_at < ?", f.Before)
 	}
 	var out []Entry

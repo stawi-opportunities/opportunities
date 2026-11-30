@@ -213,7 +213,8 @@ func main() {
 	// Runtime crawl settings (admin UI): overrides in crawl_settings win over
 	// env. Start-up-only knobs are overlaid on cfg now; live knobs are read
 	// through the provider on every use and refreshed every 30s.
-	settings := crawlsettings.NewProvider(crawlsettings.NewRepository(dbFn))
+	settingsRepo := crawlsettings.NewRepository(dbFn)
+	settings := crawlsettings.NewProvider(settingsRepo, crawlsettings.WithReport(crawlsettings.ComponentCrawler, settingsRepo))
 	loadSettings(ctx, settings)
 	applyRestartSettings(&cfg, settings)
 

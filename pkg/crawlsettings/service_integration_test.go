@@ -87,6 +87,49 @@ func TestServiceSetAuditsAndHotReloads(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	require.Nil(t, entries[0].After)
+
+	// No ABA after a reset: the version keeps rising, so a writer holding a
+	// version from before the reset conflicts instead of overwriting.
+	views, err := svc.List(ctx)
+	require.NoError(t, err)
+	for _, v := range views {
+		if v.Key == cs.KeyHowToApplyBackfillLimit {
+			require.Nil(t, v.Override)
+			require.Equal(t, 3, v.Version)
+		}
+	}
+	_, err = svc.Set(ctx, cs.SetRequest{Key: cs.KeyHowToApplyBackfillLimit, Value: "70", ExpectedVersion: 1, ActorID: "op1"})
+	require.ErrorIs(t, err, cs.ErrVersionConflict)
+	_, err = svc.Set(ctx, cs.SetRequest{Key: cs.KeyHowToApplyBackfillLimit, Value: "70", ExpectedVersion: 0, ActorID: "op1"})
+	require.ErrorIs(t, err, cs.ErrVersionConflict)
+	row, err = svc.Set(ctx, cs.SetRequest{Key: cs.KeyHowToApplyBackfillLimit, Value: "70", ExpectedVersion: 3, ActorID: "op1"})
+	require.NoError(t, err)
+	require.Equal(t, 4, row.Version)
+	require.NoError(t, p.Refresh(ctx))
+	require.Equal(t, 70, p.Int(cs.KeyHowToApplyBackfillLimit))
+}
+
+// Two first writes racing: one wins, the other gets a conflict (not a 500).
+func TestServiceConcurrentFirstWrites(t *testing.T) {
+	ctx, db := setup(t)
+	svc := cs.NewService(cs.NewRepository(db))
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		go func() {
+			_, err := svc.Set(ctx, cs.SetRequest{Key: cs.KeyCrawlOverdueBatch, Value: "30", ExpectedVersion: 0, ActorID: "op"})
+			errs <- err
+		}()
+	}
+	ok := 0
+	for i := 0; i < 8; i++ {
+		err := <-errs
+		if err == nil {
+			ok++
+			continue
+		}
+		require.ErrorIs(t, err, cs.ErrVersionConflict)
+	}
+	require.Equal(t, 1, ok)
 }
 
 func TestServiceConfirmSwitches(t *testing.T) {

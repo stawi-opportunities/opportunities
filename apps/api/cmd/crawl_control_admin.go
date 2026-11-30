@@ -450,7 +450,12 @@ func (a *crawlControlAdmin) handleReleaseCommand(w http.ResponseWriter, r *http.
 		return
 	}
 	if err := st.ForceReconcile(r.Context(), id); err != nil {
-		writeError(w, http.StatusConflict, "not_parked", "only a parked (dead) reconcile_source command can be released")
+		if errors.Is(err, jobqueue.ErrNotParked) {
+			writeError(w, http.StatusConflict, "not_parked", "only a parked (dead) reconcile_source command can be released")
+			return
+		}
+		util.Log(r.Context()).WithError(err).Error("admin catalog commands: release failed")
+		writeError(w, http.StatusInternalServerError, "release_failed", "could not release the command")
 		return
 	}
 	after, _ := st.CatalogCommandByID(r.Context(), id)
@@ -461,33 +466,46 @@ func (a *crawlControlAdmin) handleReleaseCommand(w http.ResponseWriter, r *http.
 
 // ── Expiry breaker ──────────────────────────────────────────────────────
 
-// expiryPolicy is the expiry policy as the worker resolves it from the
-// settings store (admin overrides, else defaults: the worker's env is not
-// visible to the api).
-func (a *crawlControlAdmin) expiryPolicy(ctx context.Context) jobqueue.ExpiryPolicy {
-	p := crawlsettings.NewProvider(crawlsettings.NewRepository(a.d.CrawlDB), crawlsettings.WithLookupEnv(noEnv))
-	if err := p.Refresh(ctx); err != nil {
-		util.Log(ctx).WithError(err).Warn("admin expiry: settings unavailable; using defaults")
+// expiryPolicy is the expiry policy the worker is running with, from its
+// effective-values report (the api cannot see the worker's env). A missing or
+// stale report is an error: a release must not run on a guessed policy.
+func (a *crawlControlAdmin) expiryPolicy(ctx context.Context) (jobqueue.ExpiryPolicy, *crawlsettings.EffectiveReport, error) {
+	rep, err := a.d.Settings.FreshReport(ctx, crawlsettings.ComponentWorker)
+	if err != nil {
+		return jobqueue.ExpiryPolicy{}, nil, err
 	}
+	p := crawlsettings.ProviderFromReport(rep)
 	mode, err := jobqueue.ParseReconcileMode(p.String(crawlsettings.KeyExpiryMode))
 	if err != nil {
-		mode = jobqueue.ReconcileEnforce
+		return jobqueue.ExpiryPolicy{}, nil, fmt.Errorf("worker reported expiry mode: %w", err)
 	}
 	return jobqueue.ExpiryPolicy{
 		Mode: mode, MinAge: p.Duration(crawlsettings.KeyExpiryMinAge), MissedRuns: p.Int(crawlsettings.KeyExpiryMissedRuns),
 		MaxAge: p.Duration(crawlsettings.KeyExpiryMaxAge), MaxFraction: p.Float(crawlsettings.KeyExpiryMaxFraction),
 		MaxRows: p.Int(crawlsettings.KeyExpiryMaxRows), MinRows: p.Int(crawlsettings.KeyExpiryMinRows),
 		MaxTotal: p.Int(crawlsettings.KeyExpiryMaxTotal),
-	}
+	}, rep, nil
 }
 
-func noEnv(string) (string, bool) { return "", false }
+func writeWorkerPolicyError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, crawlsettings.ErrNoFreshReport) {
+		writeError(w, http.StatusConflict, "worker_policy_unknown",
+			"the worker has not reported its settings in the last few minutes, so the expiry policy in force is unknown; check that the worker is running")
+		return
+	}
+	util.Log(r.Context()).WithError(err).Error("admin expiry: worker policy unavailable")
+	writeError(w, http.StatusInternalServerError, "policy_unavailable", "could not read the worker's expiry policy")
+}
 
 // handleExpiryPreview runs the retention expiry sweep in dry-run mode with
 // the current policy: what the next sweep would hide per source, and which
 // sources the breaker parks. Nothing changes.
 func (a *crawlControlAdmin) handleExpiryPreview(w http.ResponseWriter, r *http.Request) {
-	p := a.expiryPolicy(r.Context())
+	p, rep, err := a.expiryPolicy(r.Context())
+	if err != nil {
+		writeWorkerPolicyError(w, r, err)
+		return
+	}
 	mode := p.Mode
 	p.Mode = jobqueue.ReconcileDryRun
 	res, err := a.store().ExpireStale(r.Context(), p, time.Now())
@@ -512,7 +530,7 @@ func (a *crawlControlAdmin) handleExpiryPreview(w http.ResponseWriter, r *http.R
 		out = append(out, item{SourceID: s.SourceID, StaleBefore: s.StaleBefore, Active: s.Active,
 			WouldExpire: s.WouldExpire, Parked: s.Parked, Skipped: s.Skipped})
 	}
-	resp := map[string]any{"mode": mode, "policy": p, "sources": out}
+	resp := map[string]any{"mode": mode, "policy": p, "policy_reported_at": rep.ReportedAt, "sources": out}
 	if err != nil {
 		resp["partial_error"] = "some sources could not be measured"
 	}
@@ -532,7 +550,12 @@ func (a *crawlControlAdmin) handleExpiryRelease(w http.ResponseWriter, r *http.R
 		return
 	}
 	sourceID := r.PathValue("source_id")
-	res, err := a.store().ReleaseExpiry(r.Context(), sourceID, a.expiryPolicy(r.Context()), time.Now())
+	policy, _, err := a.expiryPolicy(r.Context())
+	if err != nil {
+		writeWorkerPolicyError(w, r, err)
+		return
+	}
+	res, err := a.store().ReleaseExpiry(r.Context(), sourceID, policy, time.Now())
 	switch {
 	case errors.Is(err, jobqueue.ErrReleaseNeedsEnforce):
 		writeError(w, http.StatusConflict, "expiry_not_enforcing", "expiry mode is not enforce; switch it to enforce first")
@@ -649,7 +672,7 @@ func (a *crawlControlAdmin) handleRefanout(w http.ResponseWriter, r *http.Reques
 		case out.Get("unretire") == "true":
 			action = "matches.unretire"
 		}
-		recordAudit(r, adminAudit, action, "matches", out.Get("kind"), map[string]string(flatten(out)), json.RawMessage(body))
+		recordAudit(r, adminAudit, action, "matches", out.Get("kind"), flatten(out), refanoutSummary(body))
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -727,4 +750,22 @@ func newMatchingAdminProxy(ctx context.Context, base string) *matchingAdminProxy
 		frameclient.WithHTTPNoAuth(),
 		frameclient.WithHTTPRetryPolicy(&frameclient.RetryPolicy{MaxAttempts: 1}),
 	)}
+}
+
+// refanoutSummary is the audit view of a matching response: its top-level
+// counters and cursor, without the per-listing detail (which can be large).
+func refanoutSummary(body []byte) map[string]any {
+	var full map[string]any
+	if err := json.Unmarshal(body, &full); err != nil {
+		return map[string]any{"unparsed": true}
+	}
+	out := make(map[string]any, len(full))
+	for k, v := range full {
+		switch v.(type) {
+		case map[string]any, []any:
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }

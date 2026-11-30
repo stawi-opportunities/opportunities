@@ -51,6 +51,7 @@ func TestRequireAdmin_BearerAndAdminRole_PassesThrough(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer fake-token")
 	claims := &security.AuthenticationClaims{}
 	claims.Roles = []string{"admin", "candidate"}
+	claims.ProfileID = "op-test"
 	ctx := claims.ClaimsToContext(req.Context())
 	req = req.WithContext(ctx)
 	rec := httptest.NewRecorder()

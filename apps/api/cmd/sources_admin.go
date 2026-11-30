@@ -953,12 +953,13 @@ func (a *sourcesAdmin) handleCrawl(w http.ResponseWriter, r *http.Request) {
 // Helpers
 // ─────────────────────────────────────────────────────────────────────
 
-// requireAdmin gates the handler on (a) presence of a Bearer token and
-// (b) the 'admin' role in the JWT claims. Frame's security middleware
-// extracts claims upstream into the context via security.ClaimsToContext.
+// requireAdmin gates the handler: (a) a Bearer token that verifies with the
+// OIDC authenticator (adminGate.authenticate; nothing upstream verifies it),
+// (b) the 'admin' role and an operator profile in the verified claims,
+// (c) the optional Keto check (adminGate.authorize).
 //
-// On unauth (no Bearer, or upstream rejected the token leaving claims
-// unset): 401. On forbidden (authenticated but not admin): 403.
+// 401: no token, or it does not verify. 403: not admin, no profile, or Keto
+// denies. 503: Keto unreachable (fail closed).
 //
 // The JS client (@stawi/auth-runtime) exposes getRoles() that parses
 // the same JWT shape, so the UI self-gates symmetrically — but this
@@ -977,6 +978,12 @@ func requireAdmin(h http.HandlerFunc) http.HandlerFunc {
 		}
 		if !containsRole(claims.GetRoles(), "admin") {
 			writeError(w, http.StatusForbidden, "forbidden", "admin role required")
+			return
+		}
+		// Every admin change is audited against the operator's profile: a
+		// token without one cannot act.
+		if claims.GetProfileID() == "" {
+			writeError(w, http.StatusForbidden, "forbidden", "token has no operator profile")
 			return
 		}
 		if !adminGate.authorize(w, r) {

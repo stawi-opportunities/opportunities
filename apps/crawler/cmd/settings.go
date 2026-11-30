@@ -14,6 +14,9 @@ import (
 // logged and the crawler starts on env and defaults; the provider loop
 // retries.
 func loadSettings(ctx context.Context, p *cs.Provider) {
+	if err := p.EnvError(); err != nil {
+		util.Log(ctx).WithError(err).Fatal("crawler: invalid crawl setting in env")
+	}
 	if err := p.Refresh(ctx); err != nil {
 		util.Log(ctx).WithError(err).Warn("crawler: crawl settings not loaded; using env and defaults until the next refresh")
 	}

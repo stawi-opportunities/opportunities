@@ -91,7 +91,8 @@ func main() {
 	}
 
 	// Runtime crawl settings (admin UI) overlay env before anything is sized.
-	applySettings(ctx, &cfg, crawlsettings.NewProvider(crawlsettings.NewRepository(dbFn)))
+	settingsRepo := crawlsettings.NewRepository(dbFn)
+	applySettings(ctx, &cfg, crawlsettings.NewProvider(settingsRepo, crawlsettings.WithReport(crawlsettings.ComponentFrontier, settingsRepo)))
 
 	// Repositories.
 	sourceRepo := repository.NewSourceRepository(dbFn)

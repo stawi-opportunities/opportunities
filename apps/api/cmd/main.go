@@ -262,8 +262,12 @@ func main() {
 	// the source-level verifier (reachability + robots + sample
 	// extraction) and own the pending → verified → active lifecycle.
 	// The flag-triage routes follow the same toggle (see below).
-	if err := configureAdminGate(ctx, svc.SecurityManager(), cfg.AdminKetoNamespace, cfg.AdminKetoPermission); err != nil {
+	if err := configureAdminGate(ctx, svc.SecurityManager(), &cfg.ConfigurationDefault, cfg.AdminKetoNamespace, cfg.AdminKetoPermission); err != nil {
 		log.WithError(err).Fatal("api: admin gate")
+	}
+
+	if cfg.SourceAdminEnabled && strings.TrimSpace(cfg.CrawlDatabaseURL) == "" {
+		log.Warn("api: CRAWL_DATABASE_URL unset; the admin surface uses DATABASE_URL for crawl tables (single-database mode). In the split deployment settings written here would never reach the crawl workers")
 	}
 
 	if cfg.SourceAdminEnabled {
