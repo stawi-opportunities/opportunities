@@ -11,6 +11,7 @@ import (
 	"github.com/pitabwire/frame/v3/workerpool"
 	"github.com/pitabwire/util"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
@@ -275,13 +276,25 @@ func (r *outboxRepository) Renew(ctx context.Context, id, claimToken string, lea
 
 // MarkSent closes a row the caller holds after a successful delivery.
 func (r *outboxRepository) MarkSent(ctx context.Context, id, claimToken string) error {
-	return outboxErr(outboxTable.MarkSent(r.Pool().DB(ctx, false), id, claimToken, nil))
+	return outboxErr(outboxTable.MarkSent(r.Pool().DB(ctx, false), id, claimToken, map[string]any{
+		"payload_json": redactInviteURL(gorm.Expr("TRUE")),
+	}))
+}
+
+// redactInviteURL drops the invite link (a credential) from a workspace
+// invite's stored payload once its delivery is final (when is true):
+// sent, or failed for good. Other kinds keep their payload.
+func redactInviteURL(when clause.Expr) clause.Expr {
+	return gorm.Expr("CASE WHEN kind = ? AND (?) THEN (payload_json::jsonb - 'invite_url')::text ELSE payload_json END",
+		models.OutboxKindWorkspaceInvite, when)
 }
 
 // MarkFailed returns a held row to pending, due after retryAfter, or fails it
 // once the claims have used up the attempt ceiling.
 func (r *outboxRepository) MarkFailed(ctx context.Context, id, claimToken string, retryAfter time.Duration) error {
-	return outboxErr(outboxTable.MarkFailed(r.Pool().DB(ctx, false), id, claimToken, retryAfter, nil))
+	return outboxErr(outboxTable.MarkFailed(r.Pool().DB(ctx, false), id, claimToken, retryAfter, map[string]any{
+		"payload_json": redactInviteURL(gorm.Expr("attempts >= ?", outboxTable.MaxAttempts)),
+	}))
 }
 
 func outboxErr(err error) error {

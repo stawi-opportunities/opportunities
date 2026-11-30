@@ -239,39 +239,88 @@ func (s *WorkspaceSuite) TestWorkspace_RolesInviteAndAccept() {
 	require.NoError(t, err)
 }
 
-// An address has one pending invite per workspace: a new invite replaces
-// the old one, whose link stops working.
-func (s *WorkspaceSuite) TestInvite_ReplacesPendingInviteOfSameEmail() {
+// An address has one pending invite per workspace: inviting it again is
+// AlreadyExists until the pending invite is revoked (or expires).
+func (s *WorkspaceSuite) TestInvite_OnePendingInvitePerEmail() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
 	owner, mate := "own-"+util.IDString(), "mate-"+util.IDString()
 	ws, err := srv.as(owner, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Umbrella"})
 	require.NoError(t, err)
 	own := srv.as(owner, ws.GetWorkspace().GetId())
-	token := func(role string) string {
-		r, err := own.InviteMember(ctx, &atsv1.InviteMemberRequest{Email: "mate@example.com", Role: role})
-		require.NoError(t, err)
-		u, err := url.Parse(r.GetInviteUrl())
-		require.NoError(t, err)
-		return u.Query().Get("token")
+	invite := func(role string) (*atsv1.InviteMemberResponse, error) {
+		return own.InviteMember(ctx, &atsv1.InviteMemberRequest{Email: "mate@example.com", Role: role})
 	}
-	first, second := token("interviewer"), token("recruiter")
-	list, err := own.ListInvites(ctx, &atsv1.ListInvitesRequest{})
+	first, err := invite("interviewer")
 	require.NoError(t, err)
-	pending := 0
-	for _, inv := range list.GetInvites() {
-		if inv.GetStatus() == models.InvitePending {
-			pending++
-			require.Equal(t, "recruiter", inv.GetRole())
-		}
-	}
-	require.Equal(t, 1, pending)
+	_, err = invite("recruiter")
+	require.Equal(t, connect.CodeAlreadyExists, code(err), "a pending invite to the address exists")
+	_, err = own.RevokeInvite(ctx, &atsv1.RevokeInviteRequest{Id: first.GetInvite().GetId()})
+	require.NoError(t, err)
+	second, err := invite("recruiter")
+	require.NoError(t, err)
+	u, err := url.Parse(second.GetInviteUrl())
+	require.NoError(t, err)
 	deps.Emails.Verify(mate, "mate@example.com")
-	_, err = srv.as(mate, "").AcceptInvite(ctx, &atsv1.AcceptInviteRequest{Token: first})
-	require.Equal(t, connect.CodeNotFound, code(err), "the replaced link is dead")
-	acc, err := srv.as(mate, "").AcceptInvite(ctx, &atsv1.AcceptInviteRequest{Token: second})
+	acc, err := srv.as(mate, "").AcceptInvite(ctx, &atsv1.AcceptInviteRequest{Token: u.Query().Get("token")})
 	require.NoError(t, err)
 	require.Equal(t, "recruiter", acc.GetWorkspace().GetRole())
+}
+
+// The daily invite caps hold under concurrency: per workspace and per
+// inviting person across workspaces.
+func (s *WorkspaceSuite) TestInvite_DailyCapsAreAtomic() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	deps.Svc.WorkspacePerOwnerDaily, deps.Svc.WorkspaceOwnedMax = 100, 100
+	owner := "cap-" + util.IDString()
+	ws, err := srv.as(owner, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Cap Co"})
+	require.NoError(t, err)
+	own := srv.as(owner, ws.GetWorkspace().GetId())
+	n := business.InviteLimit + 5
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = own.InviteMember(ctx, &atsv1.InviteMemberRequest{Email: fmt.Sprintf("p%d@example.com", i), Role: "interviewer"})
+		}()
+	}
+	wg.Wait()
+	ok, limited := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case code(err) == connect.CodeResourceExhausted:
+			limited++
+		default:
+			t.Fatalf("unexpected: %v", err)
+		}
+	}
+	require.Equal(t, business.InviteLimit, ok)
+	require.Equal(t, 5, limited)
+
+	// Per inviter: spread over workspaces, the person's cap still holds.
+	sent := business.InviteLimit
+	for w := 0; sent < business.InviterDailyLimit; w++ {
+		other, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, owner), fmt.Sprintf("Cap Co %d", w))
+		require.NoError(t, err)
+		o := srv.as(owner, other.ID)
+		for i := 0; i < business.InviteLimit && sent < business.InviterDailyLimit; i++ {
+			_, err := o.InviteMember(ctx, &atsv1.InviteMemberRequest{Email: fmt.Sprintf("w%d-%d@example.com", w, i), Role: "interviewer"})
+			require.NoError(t, err)
+			sent++
+		}
+		if w > 10 {
+			break
+		}
+	}
+	last, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, owner), "Cap Co Last")
+	require.NoError(t, err)
+	_, err = srv.as(owner, last.ID).InviteMember(ctx, &atsv1.InviteMemberRequest{Email: "one@example.com", Role: "interviewer"})
+	require.Equal(t, connect.CodeResourceExhausted, code(err), "the inviter's daily cap spans workspaces")
 }
 
 func (s *WorkspaceSuite) TestCreateWorkspace_LimitsAndValidation() {
@@ -603,4 +652,41 @@ func (s *WorkspaceSuite) TestSweepAbandonedWorkspaces() {
 	var left int64
 	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).Model(&models.Workspace{}).Where("id = ?", fresh.ID).Count(&left).Error)
 	require.EqualValues(t, 1, left, "a create still in progress is left alone")
+}
+
+// The invite link is a credential: once the invitation email is delivered,
+// the stored outbox payload no longer holds it.
+func (s *WorkspaceSuite) TestInvite_LinkRedactedFromOutboxAfterDelivery() {
+	t := s.T()
+	fake, cli := newFakeNotification(t)
+	ctx, deps := s.CreateServiceWithNotify(t, cli)
+	owner := "red-" + util.IDString()
+	ws, _, err := deps.Svc.CreateWorkspace(CandidateContext(ctx, owner), "Redact Co")
+	require.NoError(t, err)
+	bound := business.WithWorkspace(ClaimsContext(ctx, ws.DataTenantID, ws.DataPartitionID, owner), ws, models.RoleOwner)
+	res, err := deps.Svc.InviteMember(bound, "new@example.com", models.RoleRecruiter)
+	require.NoError(t, err)
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go (&business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond}).Run(runCtx)
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	var row models.OutboxMessage
+	require.Eventually(t, func() bool {
+		return pool.DB(repository.SystemScope(ctx, "test"), true).
+			Where("kind = ? AND idempotency_key = ?", models.OutboxKindWorkspaceInvite, "workspace.invite:"+res.Invite.ID).
+			First(&row).Error == nil && row.Status == models.OutboxSent
+	}, 10*time.Second, 20*time.Millisecond)
+	require.NotContains(t, row.PayloadJSON, "invite_url")
+	require.NotContains(t, row.PayloadJSON, res.URL)
+	require.Contains(t, row.PayloadJSON, "new@example.com", "only the link is removed")
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	var delivered bool
+	for _, n := range fake.got {
+		if n.GetPayload().AsMap()["invite_url"] == res.URL {
+			delivered = true
+		}
+	}
+	require.True(t, delivered, "the email carried the link")
 }

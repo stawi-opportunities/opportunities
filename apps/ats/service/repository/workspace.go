@@ -57,10 +57,11 @@ type WorkspaceRepository interface {
 	SetRole(ctx context.Context, workspaceID, profileID, role string) (*models.WorkspaceMember, error)
 	Remove(ctx context.Context, workspaceID, profileID string) error
 
-	// CreateInvite stores a pending invite, revoking an earlier pending
-	// invite of the same email to the same workspace.
-	CreateInvite(ctx context.Context, inv *models.WorkspaceInvite) error
-	CountInvitesSince(ctx context.Context, workspaceID string, since time.Time) (int64, error)
+	// CreateInvite stores a pending invite under the invite limits, checked
+	// atomically with the insert (one lock per workspace and inviter).
+	// ErrConflict when the address already has a pending, unexpired invite
+	// to the workspace (revoke it first); an expired one is closed.
+	CreateInvite(ctx context.Context, inv *models.WorkspaceInvite, limits InviteLimits, now time.Time) error
 	ListInvites(ctx context.Context, workspaceID string) ([]*models.WorkspaceInvite, error)
 	RevokeInvite(ctx context.Context, workspaceID, inviteID string) error
 	// PendingInvite is the pending, unexpired invite with this token hash,
@@ -71,6 +72,12 @@ type WorkspaceRepository interface {
 	// member keeps their role). ErrNotFound for an unknown, used, revoked
 	// or expired token.
 	AcceptInvite(ctx context.Context, tokenHash, profileID string, now time.Time) (*models.Workspace, error)
+}
+
+// InviteLimits bound invitations per day.
+type InviteLimits struct {
+	PerWorkspaceDay int64
+	PerInviterDay   int64
 }
 
 // CreateLimits bound workspace creation.
@@ -369,19 +376,55 @@ func (r *workspaceRepository) Remove(ctx context.Context, workspaceID, profileID
 	})
 }
 
-func (r *workspaceRepository) CreateInvite(ctx context.Context, inv *models.WorkspaceInvite) error {
+func (r *workspaceRepository) CreateInvite(ctx context.Context, inv *models.WorkspaceInvite, limits InviteLimits, now time.Time) error {
 	r.stamp(&inv.BaseModel)
-	return r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Table(models.WorkspaceInvite{}.TableName()).
-			Where("workspace_id = ? AND email = ? AND status = ? AND deleted_at IS NULL", inv.WorkspaceID, inv.Email, models.InvitePending).
-			Updates(map[string]any{"status": models.InviteRevoked, "modified_at": time.Now().UTC()}).Error; err != nil {
-			return fmt.Errorf("ats: replace pending invite: %w", err)
+	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		// Concurrent invites of one workspace or one inviter serialise here,
+		// so the counts below cannot be passed together.
+		for _, key := range []string{"ats:invite:ws:" + inv.WorkspaceID, "ats:invite:by:" + inv.InvitedBy} {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", key).Error; err != nil {
+				return fmt.Errorf("ats: invite lock: %w", err)
+			}
+		}
+		since := now.Add(-24 * time.Hour)
+		var perWS, perInviter int64
+		if err := tx.Model(&models.WorkspaceInvite{}).Where("workspace_id = ? AND created_at >= ?", inv.WorkspaceID, since).
+			Count(&perWS).Error; err != nil {
+			return fmt.Errorf("ats: count invites: %w", err)
+		}
+		if perWS >= limits.PerWorkspaceDay {
+			return fmt.Errorf("%w: at most %d invites a day for a workspace", models.ErrRateLimited, limits.PerWorkspaceDay)
+		}
+		if err := tx.Model(&models.WorkspaceInvite{}).Where("invited_by = ? AND created_at >= ?", inv.InvitedBy, since).
+			Count(&perInviter).Error; err != nil {
+			return fmt.Errorf("ats: count invites: %w", err)
+		}
+		if perInviter >= limits.PerInviterDay {
+			return fmt.Errorf("%w: at most %d invites a day from one person", models.ErrRateLimited, limits.PerInviterDay)
+		}
+		pending, err := first[models.WorkspaceInvite](tx.Where("workspace_id = ? AND email = ? AND status = ?",
+			inv.WorkspaceID, inv.Email, models.InvitePending))
+		if err != nil {
+			return fmt.Errorf("ats: read pending invite: %w", err)
+		}
+		if pending != nil {
+			if now.Before(pending.ExpiresAt) {
+				return fmt.Errorf("%w: %s already has a pending invite; revoke it to send a new one", models.ErrConflict, inv.Email)
+			}
+			if err := tx.Table(models.WorkspaceInvite{}.TableName()).Where("id = ?", pending.ID).
+				Updates(map[string]any{"status": models.InviteExpired, "modified_at": now}).Error; err != nil {
+				return fmt.Errorf("ats: close expired invite: %w", err)
+			}
 		}
 		if err := tx.Create(inv).Error; err != nil {
 			return fmt.Errorf("ats: create invite: %w", err)
 		}
 		return nil
 	})
+	if data.ErrorIsDuplicateKey(err) {
+		return fmt.Errorf("%w: %s already has a pending invite", models.ErrConflict, inv.Email)
+	}
+	return err
 }
 
 func (r *workspaceRepository) PendingInvite(ctx context.Context, tokenHash string, now time.Time) (*models.WorkspaceInvite, error) {
@@ -391,15 +434,6 @@ func (r *workspaceRepository) PendingInvite(ctx context.Context, tokenHash strin
 		return nil, fmt.Errorf("ats: read invite: %w", err)
 	}
 	return inv, nil
-}
-
-func (r *workspaceRepository) CountInvitesSince(ctx context.Context, workspaceID string, since time.Time) (int64, error) {
-	var n int64
-	if err := r.db(ctx, true).Model(&models.WorkspaceInvite{}).
-		Where("workspace_id = ? AND created_at >= ?", workspaceID, since).Count(&n).Error; err != nil {
-		return 0, fmt.Errorf("ats: count invites: %w", err)
-	}
-	return n, nil
 }
 
 func (r *workspaceRepository) ListInvites(ctx context.Context, workspaceID string) ([]*models.WorkspaceInvite, error) {

@@ -70,7 +70,7 @@ There is **no** SeedDemo RPC or auto-seed. Create jobs and candidates through th
 
 ## Workspaces
 
-Every employer works in a **workspace**: a parentless tenancy partition of the Stawi CV tenant (`HIRE_WORKSPACE_TENANT_ID`). The ATS service account creates it with tenancy `CreatePartition`. Membership and roles live in the ATS tables `ats_workspaces`, `ats_workspace_members` and `ats_workspace_invites`.
+Every employer works in a **workspace**: its own tenancy partition in the Stawi CV tenant (`HIRE_WORKSPACE_TENANT_ID`), a child of the **Stawi CV Hire container** partition (`HIRE_WORKSPACE_CONTAINER_PARTITION_ID`: no parent, no members, no auto access). The ATS service account creates it with tenancy `CreatePartition`, acting in the container; service_ats's tenancy, calendar and notification grants cover the container's descendants only (service-authentication #979). Membership and roles live in the ATS registry tables `ats_workspaces`, `ats_workspace_members` and `ats_workspace_invites`, in the Stawi CV partition (`HIRE_WORKSPACE_REGISTRY_PARTITION_ID`); a workspace's own data lives in its partition.
 - **Roles:** owner, recruiter and interviewer. Each maps onto a proto role binding: ROLE_OWNER, ROLE_OPERATOR and ROLE_MEMBER.
 - **Calls:** every employer RPC sends `X-Workspace-Id`. `handlers.WorkspaceInterceptor` then:
   1. checks the caller's membership server-side;
@@ -78,16 +78,29 @@ Every employer works in a **workspace**: a parentless tenancy partition of the S
   3. binds the request to the workspace's partition (security claims, Frame tenancy/RLS claims and context tenancy).
 
   Keto is not consulted: a Hire user's token is for the Stawi CV partition.
-- **Self-service RPCs (no header):** `CreateWorkspace` (limits: 3 a day, 10 owned), `ListMyWorkspaces` and `AcceptInvite`.
-- **Invites:** a single-use 256-bit token with a 7-day expiry. Only its sha256 is stored. The link is `{PUBLIC_SITE_URL}/ats/invite?token=…`, emailed to the address under the Stawi CV partition.
-- **Setup:** adopts pre-workspace rows in `HIRE_LEGACY_PARTITION_ID` into a "Legacy workspace". The earliest job creator becomes owner; other job creators become recruiters.
+- **Self-service RPCs (no header):** `CreateWorkspace` (needs a verified email; 3 a day, 10 owned, `HIRE_WORKSPACE_DAILY_CAP` across everyone), `ListMyWorkspaces`, `AcceptInvite`, and the candidate's `ApplyToJob`, `ListMyApplications`, `ListMyInterviews`, `ListMyInterviewSlots`, `BookMyInterview`. Any other RPC without `method_permissions` is refused.
+- **Invites:** a single-use 256-bit token with a 7-day expiry. Only its sha256 is stored. The link is `{PUBLIC_SITE_URL}/ats/invite?token=…`, emailed to the address under the Stawi CV partition, and works only for that address (a verified email of the person accepting, read from service-profile). Invites grant recruiter or interviewer; owners are promoted from the team list. 20 a day per workspace, 40 per inviting person; one pending invite per address. The link is removed from the outbox row once the email is delivered.
+- **Abandoned creates:** a background sweeper (every 5 minutes) removes the partition of a create that never finished, then its reservation.
+- **Data from before workspaces:** rows written before workspaces (all employers shared the Stawi CV partition) are not reachable from any workspace. Before deploying, count them read-only (below); prod was reported to have none.
+
+  ```sql
+  BEGIN READ ONLY; <RLS bind, tests/lib/rls.sh>;
+  SELECT 'jobs', count(*), count(*) FILTER (WHERE visibility = 'published') FROM ats_jobs WHERE partition_id = 'd7gi6lkpf2t67dlsqreg' AND deleted_at IS NULL;
+  SELECT 'applications', count(*) FROM ats_applications WHERE partition_id = 'd7gi6lkpf2t67dlsqreg' AND deleted_at IS NULL;
+  SELECT 'interviews', count(*) FROM ats_interviews WHERE partition_id = 'd7gi6lkpf2t67dlsqreg' AND deleted_at IS NULL;
+  COMMIT;
+  ```
 
 | Env | Purpose |
 |-----|---------|
-| `TENANCY_SERVICE_URI` | **Required with JWT.** service-tenancy for `CreatePartition` (needs `service_tenancy` `partition_manage`/`partition_view` for `service_ats`) |
-| `HIRE_WORKSPACE_TENANT_ID` | Tenant of the workspace partitions (prod `d7gi6lkpf2t67dlsqre0`) |
-| `HIRE_LEGACY_PARTITION_ID` | Shared pre-workspace partition to adopt (prod `d7gi6lkpf2t67dlsqreg`); empty skips |
+| `TENANCY_SERVICE_URI` | **Required with JWT.** service-tenancy for `CreatePartition`/`RemovePartition` (`service_tenancy` `partition_manage` on the container's descendants) |
+| `PROFILE_SERVICE_URI` | **Required with JWT.** service-profile for the invitee's and creator's verified emails (`service_profile` `profile_view` on the Stawi CV partition) |
+| `HIRE_WORKSPACE_TENANT_ID` | Tenant of the workspace partitions (prod `d7gi6lkpf2t67dlsqre0`, dev `d7gi6lkpf2t67dlsqrh0`) |
+| `HIRE_WORKSPACE_CONTAINER_PARTITION_ID` | The Stawi CV Hire container (prod `dc6fbhjfukkp5dr673hg`, dev `dc6g9mbfukksmegu491g`) |
+| `HIRE_WORKSPACE_REGISTRY_PARTITION_ID` | The Stawi CV partition: workspace registry, profile lookups (prod `d7gi6lkpf2t67dlsqreg`, dev `d7gi6lkpf2t67dlsqrhg`) |
+| `HIRE_WORKSPACE_DAILY_CAP` | New workspaces a day across everyone (default 200) |
 | `MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE` | Invite template (ensured by matching's setup) |
+| `MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED` | "Pick a time" template (ensured by matching's setup) |
 
 ## Employer path
 
@@ -114,7 +127,7 @@ go test ./apps/ats/... -count=1   # testcontainers Postgres
    - Migrates schema  
    - Registers **`service_ats`** permission namespace from proto (`frame.WithPermissionRegistration`)  
 2. Runtime: Postgres only, `AUTH_REQUIRE_JWT=true`, OIDC  
-   - Connect interceptors: JWT + claims + **FunctionAccess** (`ATS_ENFORCE_PERMISSIONS` default on)  
+   - Connect interceptors: JWT + claims + **WorkspaceInterceptor** (workspace membership and role from the ATS registry; Keto is not consulted). `ATS_ENFORCE_PERMISSIONS` is ignored.  
    - **ProjectionPublisher** (ATS board + optional product dual-write)  
    - **SQLMatchingTalent** (or empty when tables absent)  
    - **LedgerBillingEmitter** (`result_hire_{job}_{app}`)  

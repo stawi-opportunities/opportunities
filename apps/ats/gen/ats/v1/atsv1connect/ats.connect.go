@@ -415,17 +415,24 @@ type AtsServiceClient interface {
 	GetMyAvailability(context.Context, *v1.GetMyAvailabilityRequest) (*v1.GetMyAvailabilityResponse, error)
 	SetMyAvailability(context.Context, *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error)
 	// CreateWorkspace creates a company workspace with the caller as owner.
-	// The same name again (same owner) returns the existing workspace. At most
-	// 3 new workspaces per user per day and 10 owned (RESOURCE_EXHAUSTED).
+	// The caller needs a verified email (PERMISSION_DENIED otherwise). The
+	// same name again (same owner) returns the existing workspace. At most 3
+	// new workspaces per user per day, 10 owned and a global daily cap
+	// (RESOURCE_EXHAUSTED).
 	CreateWorkspace(context.Context, *v1.CreateWorkspaceRequest) (*v1.CreateWorkspaceResponse, error)
 	// ListMyWorkspaces is the caller's workspaces and role in each.
 	ListMyWorkspaces(context.Context, *v1.ListMyWorkspacesRequest) (*v1.ListMyWorkspacesResponse, error)
 	// AcceptInvite joins the caller to the invite's workspace with its role.
-	// The token is single-use and expires 7 days after the invite.
+	// The token is single-use, expires 7 days after the invite, and works only
+	// for the invited address: one of the caller's verified emails must be
+	// it. Any other case is NOT_FOUND.
 	AcceptInvite(context.Context, *v1.AcceptInviteRequest) (*v1.AcceptInviteResponse, error)
 	ListMembers(context.Context, *v1.ListMembersRequest) (*v1.ListMembersResponse, error)
-	// InviteMember emails an invite link to email (owner only). The link is
-	// also returned so the inviter can share it. At most 20 per workspace per day.
+	// InviteMember emails an invite link to email (owner only), as recruiter or
+	// interviewer (an owner promotes a member with ChangeMemberRole). The link
+	// is also returned once; only the invited address can use it. At most 20
+	// per workspace and 40 per inviting person a day (RESOURCE_EXHAUSTED); a
+	// pending invite to the same address is ALREADY_EXISTS until revoked.
 	InviteMember(context.Context, *v1.InviteMemberRequest) (*v1.InviteMemberResponse, error)
 	ListInvites(context.Context, *v1.ListInvitesRequest) (*v1.ListInvitesResponse, error)
 	RevokeInvite(context.Context, *v1.RevokeInviteRequest) (*v1.RevokeInviteResponse, error)
@@ -484,17 +491,24 @@ type AtsServiceHandler interface {
 	GetMyAvailability(context.Context, *v1.GetMyAvailabilityRequest) (*v1.GetMyAvailabilityResponse, error)
 	SetMyAvailability(context.Context, *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error)
 	// CreateWorkspace creates a company workspace with the caller as owner.
-	// The same name again (same owner) returns the existing workspace. At most
-	// 3 new workspaces per user per day and 10 owned (RESOURCE_EXHAUSTED).
+	// The caller needs a verified email (PERMISSION_DENIED otherwise). The
+	// same name again (same owner) returns the existing workspace. At most 3
+	// new workspaces per user per day, 10 owned and a global daily cap
+	// (RESOURCE_EXHAUSTED).
 	CreateWorkspace(context.Context, *v1.CreateWorkspaceRequest) (*v1.CreateWorkspaceResponse, error)
 	// ListMyWorkspaces is the caller's workspaces and role in each.
 	ListMyWorkspaces(context.Context, *v1.ListMyWorkspacesRequest) (*v1.ListMyWorkspacesResponse, error)
 	// AcceptInvite joins the caller to the invite's workspace with its role.
-	// The token is single-use and expires 7 days after the invite.
+	// The token is single-use, expires 7 days after the invite, and works only
+	// for the invited address: one of the caller's verified emails must be
+	// it. Any other case is NOT_FOUND.
 	AcceptInvite(context.Context, *v1.AcceptInviteRequest) (*v1.AcceptInviteResponse, error)
 	ListMembers(context.Context, *v1.ListMembersRequest) (*v1.ListMembersResponse, error)
-	// InviteMember emails an invite link to email (owner only). The link is
-	// also returned so the inviter can share it. At most 20 per workspace per day.
+	// InviteMember emails an invite link to email (owner only), as recruiter or
+	// interviewer (an owner promotes a member with ChangeMemberRole). The link
+	// is also returned once; only the invited address can use it. At most 20
+	// per workspace and 40 per inviting person a day (RESOURCE_EXHAUSTED); a
+	// pending invite to the same address is ALREADY_EXISTS until revoked.
 	InviteMember(context.Context, *v1.InviteMemberRequest) (*v1.InviteMemberResponse, error)
 	ListInvites(context.Context, *v1.ListInvitesRequest) (*v1.ListInvitesResponse, error)
 	RevokeInvite(context.Context, *v1.RevokeInviteRequest) (*v1.RevokeInviteResponse, error)

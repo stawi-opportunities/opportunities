@@ -42,6 +42,7 @@ const (
 	// abandoned (its process died) and frees its name.
 	workspaceReservationTTL = 10 * time.Minute
 	InviteLimit             = 20 // per workspace per day
+	InviterDailyLimit       = 40 // per inviting person per day, across workspaces
 	InviteTTL               = 7 * 24 * time.Hour
 	minWorkspaceName        = 2
 	maxWorkspaceName        = 100
@@ -269,13 +270,6 @@ func (s *Service) InviteMember(ctx context.Context, email, role string) (*Invite
 	if role != models.RoleRecruiter && role != models.RoleInterviewer {
 		return nil, fmt.Errorf("%w: invite as recruiter or interviewer; make a member an owner from the team list", models.ErrInvalid)
 	}
-	n, err := s.Workspaces.CountInvitesSince(ctx, wsID, time.Now().UTC().Add(-24*time.Hour))
-	if err != nil {
-		return nil, err
-	}
-	if n >= InviteLimit {
-		return nil, fmt.Errorf("%w: at most %d invites a day", models.ErrRateLimited, InviteLimit)
-	}
 	token, hash, err := newInviteToken()
 	if err != nil {
 		return nil, err
@@ -284,7 +278,9 @@ func (s *Service) InviteMember(ctx context.Context, email, role string) (*Invite
 		WorkspaceID: wsID, Email: strings.ToLower(addr.Address), Role: role, TokenHash: hash,
 		Status: models.InvitePending, ExpiresAt: time.Now().UTC().Add(InviteTTL), InvitedBy: sc.ProfileID,
 	}
-	if err := s.Workspaces.CreateInvite(ctx, inv); err != nil {
+	if err := s.Workspaces.CreateInvite(ctx, inv, repository.InviteLimits{
+		PerWorkspaceDay: InviteLimit, PerInviterDay: InviterDailyLimit,
+	}, time.Now().UTC()); err != nil {
 		return nil, err
 	}
 	url := InviteURL(s.SiteBaseURL, token)

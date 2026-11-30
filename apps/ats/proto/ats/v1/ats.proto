@@ -224,8 +224,9 @@ service AtsService {
 
   // --- Workspaces ---
   //
-  // An employer workspace is a tenancy partition under the Stawi CV
-  // partition. Every employer RPC above (each one with method_permissions)
+  // An employer workspace is its own tenancy partition, a child of the
+  // Stawi CV Hire container partition (never of the Stawi CV partition, so
+  // no Stawi CV user is a member by inheritance). Every employer RPC above (each one with method_permissions)
   // must carry the header X-Workspace-Id: the ATS checks the caller's
   // membership and role there and runs the call in that workspace's
   // partition; without the header, or for a non-member, the call is
@@ -233,23 +234,30 @@ service AtsService {
   // (ROLE_OPERATOR), interviewer (ROLE_MEMBER).
 
   // CreateWorkspace creates a company workspace with the caller as owner.
-  // The same name again (same owner) returns the existing workspace. At most
-  // 3 new workspaces per user per day and 10 owned (RESOURCE_EXHAUSTED).
+  // The caller needs a verified email (PERMISSION_DENIED otherwise). The
+  // same name again (same owner) returns the existing workspace. At most 3
+  // new workspaces per user per day, 10 owned and a global daily cap
+  // (RESOURCE_EXHAUSTED).
   rpc CreateWorkspace(CreateWorkspaceRequest) returns (CreateWorkspaceResponse) {}
   // ListMyWorkspaces is the caller's workspaces and role in each.
   rpc ListMyWorkspaces(ListMyWorkspacesRequest) returns (ListMyWorkspacesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   // AcceptInvite joins the caller to the invite's workspace with its role.
-  // The token is single-use and expires 7 days after the invite.
+  // The token is single-use, expires 7 days after the invite, and works only
+  // for the invited address: one of the caller's verified emails must be
+  // it. Any other case is NOT_FOUND.
   rpc AcceptInvite(AcceptInviteRequest) returns (AcceptInviteResponse) {}
 
   rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (common.v1.method_permissions) = {permissions: ["ats_members_view"]};
   }
-  // InviteMember emails an invite link to email (owner only). The link is
-  // also returned so the inviter can share it. At most 20 per workspace per day.
+  // InviteMember emails an invite link to email (owner only), as recruiter or
+  // interviewer (an owner promotes a member with ChangeMemberRole). The link
+  // is also returned once; only the invited address can use it. At most 20
+  // per workspace and 40 per inviting person a day (RESOURCE_EXHAUSTED); a
+  // pending invite to the same address is ALREADY_EXISTS until revoked.
   rpc InviteMember(InviteMemberRequest) returns (InviteMemberResponse) {
     option (common.v1.method_permissions) = {permissions: ["ats_members_manage"]};
   }
