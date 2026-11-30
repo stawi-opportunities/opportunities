@@ -108,6 +108,7 @@ func TestSeekerProfileFromFields_ManagersAndGenericTitles(t *testing.T) {
 	require.True(t, p.Manages)
 	require.Equal(t, matching.BandLead, p.Band, "a manager is at least lead level")
 	require.Equal(t, []string{"Regional Sales Manager", "Head of Sales"}, p.Titles, "generic titles are dropped")
+	require.Equal(t, []string{"Regional Sales Manager"}, p.CurrentTitles, "current titles: target and current only")
 
 	ic := candidatestore.SeekerProfileFromFields(&candidatestore.ProfileFields{CurrentTitle: "M&E Specialist", YearsExperience: 10})
 	require.False(t, ic.Manages)

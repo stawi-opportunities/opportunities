@@ -36,6 +36,11 @@ func SeekerProfileFromFields(pf *ProfileFields) *matching.SeekerProfile {
 	}
 	add(pf.TargetJobTitle)
 	add(pf.CurrentTitle)
+	for _, t := range []string{pf.TargetJobTitle, pf.CurrentTitle} {
+		if t = strings.TrimSpace(t); t != "" && looksLikeTitle(t) {
+			p.CurrentTitles = append(p.CurrentTitles, t)
+		}
+	}
 	for _, r := range pf.PreferredRoles {
 		add(r)
 	}

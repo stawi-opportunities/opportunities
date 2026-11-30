@@ -398,9 +398,23 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 	supervisorOnceReceptionist := ke("Front Office Supervisor", matching.BandLead, 7, false)
 	supervisorOnceReceptionist.Titles = append(supervisorOnceReceptionist.Titles, "Guest Relations Officer", "Receptionist")
 	supervisorOnceReceptionist.Supervises = true
+	supervisorOnceReceptionist.CurrentTitles = []string{"Front Office Supervisor"}
 	farmSup := ke("Farm Supervisor", matching.BandSenior, 7, false)
 	farmSup.Supervises = true
 	financeMgr := ke("Finance Manager", matching.BandLead, 14, true)
+	financeDirector := ke("Finance Director", matching.BandExec, 15, true)
+	ceo := ke("Chief Executive Officer", matching.BandExec, 20, true)
+	gm := ke("General Manager", matching.BandExec, 15, true)
+	countryDirector := ke("Country Director", matching.BandExec, 15, true)
+	o1 := ke("Accountant", matching.BandSenior, 6, false)
+	o1.Titles = []string{"Accountant", "Accounts Clerk", "Cashier", "Receptionist"}
+	o1.CurrentTitles = []string{"Accountant", "Accounts Clerk"}
+	o3 := ke("Office Administrator", matching.BandSenior, 6, false)
+	o3.Titles = []string{"Office Administrator", "Admin Assistant", "Receptionist"}
+	o3.CurrentTitles = []string{"Office Administrator"}
+	o5 := ke("Administrative Officer", matching.BandSenior, 6, false)
+	o5.Titles = []string{"Administrative Officer", "Office Assistant", "Receptionist"}
+	o5.CurrentTitles = []string{"Administrative Officer"}
 	driver := ke("Driver", matching.BandSenior, 6, false)
 	accountant5 := ke("Accountant", matching.BandMid, 5, false)
 	juniorAcc := ke("Junior Accountant", matching.BandEntry, 4, false)
@@ -445,6 +459,18 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 		{"receptionist matching a supervisor's old receptionist title", supervisorOnceReceptionist, in("Receptionist", "Receptionist", ""), false, true},
 		{"farm assistant for a farm supervisor", farmSup, in("Farm Assistant", "Farm Supervisor", ""), false, true},
 		{"finance intern for a finance manager stays out of reach", financeMgr, in("Finance Intern", "Finance Manager", ""), true, false},
+		// M3: executives are not shown entry roles.
+		{"M3 junior accountant for a finance director", financeDirector, in("Junior Accountant", "Finance Director", ""), true, false},
+		{"M3 office assistant for a CEO", ceo, in("Office Assistant", "Chief Executive Officer", ""), true, false},
+		{"M3 receptionist for a general manager", gm, in("Receptionist", "General Manager", ""), true, false},
+		{"M3 programme assistant for a country director", countryDirector, in("Programme Assistant", "Country Director", ""), true, false},
+		// M1: everyone but managers and supervisors keeps their listed roles
+		// and history as their own occupation.
+		{"O1 receptionist for an accountant who lists receptionist roles", o1, in("Receptionist", "Receptionist", ""), false, false},
+		{"O2 cashier for an accountant who lists cashier roles", o1, in("Cashier", "Cashier", ""), false, false},
+		{"O3 receptionist for an office administrator who was one", o3, in("Receptionist", "Receptionist", ""), false, false},
+		{"O5 receptionist for a CV-only seeker with it third in history", o5, in("Receptionist", "Receptionist", ""), false, false},
+		{"O5 front desk receptionist for the same seeker", o5, in("Front Desk Receptionist", "Receptionist", ""), false, false},
 		// The listing names the seeker's own occupation alongside support duties.
 		{"driver cum messenger for a driver", driver, in("Driver cum Messenger", "Driver", ""), false, false},
 		{"office driver/messenger for a driver", driver, in("Office Driver/Messenger", "Driver", ""), false, false},
@@ -492,6 +518,16 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 	startedAsReceptionist := ke("Front Office Supervisor", matching.BandLead, 7, false)
 	startedAsReceptionist.Titles = append(startedAsReceptionist.Titles, "Guest Relations Officer", "Receptionist")
 	startedAsReceptionist.Supervises, startedAsReceptionist.Industry = true, "Hospitality"
+	travelAgent := ke("Reservations Agent", matching.BandMid, 4, false)
+	travelAgent.Industry = "Travel & Tourism"
+	fbGRO := ke("Guest Relations Officer", matching.BandMid, 4, false)
+	fbGRO.Industry = "Food & Beverage"
+	cateringFO := ke("Front Office Assistant", matching.BandMid, 4, false)
+	cateringFO.Industry = "Catering"
+	tourismGRE := ke("Guest Relations Executive", matching.BandMid, 4, false)
+	tourismGRE.Industry = "Tourism"
+	hotelAccountant := ke("Administrative Officer", matching.BandMid, 4, false)
+	hotelAccountant.Industry = "Hospitality"
 	bankFO := ke("Front Office Officer", matching.BandMid, 4, false)
 	bankFO.Industry = "Banking"
 	airline := ke("Reservations Agent", matching.BandMid, 4, false)
@@ -518,9 +554,9 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 		{"guest relations at a property consultancy", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "Accurex Leadership and Management Consultants", "en", consultancy), true},
 		{"front office at a dairy", hotelSup, job("Front Office Executive", "Front Office Supervisor", "Jamii Maziwa", "en", long("Answer calls, receive visitors and keep the visitor book.")), true},
 		{"hotel-titled seeker, consultancy listing", hotelChef, job("Guest Relations Executive", "Hotel Front Office Supervisor", "Accurex Consultants", "en", consultancy), true},
-		{"airline check-in alone does not confirm", hotelSup, job("Reservations Officer", "Front Office Supervisor", "Kenya Airways", "en", long("Handle passenger check-in and ticket changes at the airport.")), true},
-		{"hotel loans alone do not confirm", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Equity Bank", "en", long("Advise customers on hotel loans and open accounts.")), true},
-		{"rooms for admission alone do not confirm", hotelSup, job("Guest Relations Officer", "Front Office Supervisor", "Aga Khan Hospital", "en", long("Guide patients to rooms for admission and answer enquiries.")), true},
+		{"airline check-in alone does not confirm", hotelSup, job("Reservations Officer", "Front Office Supervisor", "Skyward Travel Desk", "en", long("Handle passenger check-in and ticket changes at the airport.")), true},
+		{"hotel loans alone do not confirm", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Equity Group", "en", long("Advise customers on hotel loans and open accounts.")), true},
+		{"rooms for admission alone do not confirm", hotelSup, job("Guest Relations Officer", "Front Office Supervisor", "Aga Khan Health Services", "en", long("Guide patients to rooms for admission and answer enquiries.")), true},
 		// Confirmed hotel work.
 		{"guest relations at a hotel", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "", "en", long("Welcome guests to the hotel, handle check-in queries and coordinate with housekeeping.")), false},
 		{"hotel-only phrases without the word hotel", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "", "en", long("Welcome in-house guests and coordinate with housekeeping and the night audit.")), false},
@@ -532,6 +568,27 @@ func TestFit_AdjacentRolesFromHigherSupply(t *testing.T) {
 		{"short description", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "Accurex Consultants", "en", "Welcome visitors and answer calls."), false},
 		{"no description", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "", "", ""), false},
 		{"non-English listing", hotelSup, job("Guest Relations Executive", "Front Office Supervisor", "Accurex", "fr", consultancy), false},
+		// L1: brands that are also ordinary names confirm only with a venue word.
+		{"L1 Heritage Bank does not confirm", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Heritage Bank", "en", long("Open accounts and serve customers.")), true},
+		{"L1 Protea Chemicals does not confirm", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Protea Chemicals", "en", long("Receive visitors and manage the switchboard.")), true},
+		{"L1 Heritage Hotels confirms", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Heritage Hotels", "en", long("Receive visitors and manage the switchboard.")), false},
+		{"L1 Protea Hotel confirms", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Protea Hotel by Marriott", "en", "Join us."), false},
+		// L2: an airline, bank, hospital or insurer is never hotel work, even
+		// with a short description.
+		{"L2 airline with a short description", hotelSup, job("Reservations Agent", "Front Office Supervisor", "Kenya Airways", "en", "Join our team."), true},
+		{"L2 bank with a short description", hotelSup, job("Front Office Officer", "Front Office Supervisor", "KCB Bank", "", "Join our team."), true},
+		{"L2 hospital with a short description", hotelSup, job("Guest Relations Officer", "Front Office Supervisor", "Nairobi Hospital", "en", ""), true},
+		{"L2 insurer with a short description", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Britam Insurance", "en", "Join our team."), true},
+		// L3: no language field, text in French or Swahili: unknown, allowed.
+		{"L3 Swahili text without a language", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Jamii Maziwa", "", ("Kazi ya kupokea wateja na kujibu simu katika ofisi ya kampuni kwa wakati na kwa heshima na kuhakikisha kwamba wateja wote wanahudumiwa vizuri kila siku ya kazi na kama inavyotakiwa na kampuni na wasimamizi wa ofisi na idara zote za kampuni ya Jamii kwa ujumla na ni lazima.")), false},
+		{"L3 French text without a language", hotelSup, job("Front Office Officer", "Front Office Supervisor", "Groupe Atlas", "", ("Accueil des visiteurs et gestion du standard pour la société. Le poste est basé à Kinshasa et nous recherchons une personne avec une bonne présentation, des qualités de communication et le sens du service pour les clients de la société et de ses partenaires dans la ville et pour la région.")), false},
+		// M2: a travel, food-and-beverage or catering industry is not hotel
+		// work; nor is a hospitality industry without an ambiguous own title.
+		{"I1 travel seeker, airline reservations", travelAgent, job("Reservations Agent", "Reservations Agent", "Kenya Airways", "en", long("Make and change flight bookings and handle passenger check-in.")), false},
+		{"I3 food-and-beverage seeker, bank guest relations", fbGRO, job("Guest Relations Officer", "Guest Relations Officer", "Equity Bank", "en", long("Welcome customers to the banking hall and route their queries.")), false},
+		{"I4 catering seeker, hospital front office", cateringFO, job("Front Office Assistant", "Front Office Assistant", "Aga Khan Hospital", "en", long("Register patients and manage the front desk queue.")), false},
+		{"I6 tourism seeker, events guest relations", tourismGRE, job("Guest Relations Executive", "Guest Relations Executive", "Eventix Events", "en", long("Welcome guests at corporate conferences and product launches, manage registration and seating.")), false},
+		{"hospitality-industry administrator, bank front office", hotelAccountant, job("Front Office Officer", "Administrative Officer", "KCB Bank", "en", long("Open accounts and serve customers.")), false},
 		{"title names the hotel", hotelSup, job("Hotel Front Office Executive", "Front Office Supervisor", "", "en", long("Answer calls and receive visitors.")), false},
 		// A supervisor who started as a receptionist: the listing matches
 		// their old title, and is still not hotel work.
