@@ -195,3 +195,15 @@ func (s *SeedLoadSuite) TestRecipeWithoutHistoryIsKept() {
 	s.Require().NotNil(active)
 	s.Equal("https://remoteok.com/custom", active.List.Endpoint)
 }
+
+// A terms-forbidden board inserts paused even when its seed says active.
+func (s *SeedLoadSuite) TestTermsForbiddenBoardInsertsPaused() {
+	dir := s.writeSeeds(`[
+	{"source_type":"generic_html","base_url":"https://www.jobberman.com.gh","country":"GH","priority":"hot","status":"active"},
+	{"source_type":"generic_html","base_url":"https://www.myjobmag.com","country":"NG","priority":"hot","status":"active"}
+]`)
+	_, err := seeds.LoadAndInsert(s.ctx, dir, s.sources, nil)
+	s.Require().NoError(err)
+	s.Equal(domain.SourcePaused, s.source("https://www.jobberman.com.gh").Status)
+	s.Equal(domain.SourceActive, s.source("https://www.myjobmag.com").Status)
+}

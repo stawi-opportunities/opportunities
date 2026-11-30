@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,6 +68,34 @@ type SeedEntry struct {
 	Recipe string `json:"recipe,omitempty"`
 	// ListingPath is the definite jobs listing relative to BaseURL.
 	ListingPath string `json:"listing_path,omitempty"`
+}
+
+// termsForbiddenHosts are boards whose terms of use forbid automated
+// collection (owner decision, 2026-11-30). Their seeds always insert paused,
+// whatever the seed file says, so a fresh setup never crawls them. Existing
+// rows are not touched (seeds are insert-only): pause those through the
+// crawler admin API (POST /admin/sources/pause?id=...).
+var termsForbiddenHosts = []string{
+	"jobberman.com",        // Jobberman Nigeria
+	"jobberman.com.gh",     // Jobberman Ghana
+	"brightermonday.co.ke", // BrighterMonday Kenya
+	"brightermonday.co.ug", // BrighterMonday Uganda
+}
+
+// TermsForbidCrawling reports whether baseURL belongs to a board whose terms
+// forbid scraping (the host or any of its subdomains).
+func TermsForbidCrawling(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	for _, h := range termsForbiddenHosts {
+		if host == h || strings.HasSuffix(host, "."+h) {
+			return true
+		}
+	}
+	return false
 }
 
 // Report counts what a seed load did.
@@ -153,6 +182,9 @@ func LoadAndInsertWithRecipes(ctx context.Context, seedsDir string, repo *reposi
 				status = domain.SourceDegraded
 			case "active", "":
 				status = domain.SourceActive
+			}
+			if TermsForbidCrawling(e.BaseURL) {
+				status = domain.SourcePaused
 			}
 			// Cap seed intervals to the production min crawl floor (12h)
 			// so overdue sweeps and Trustage schedules stay aligned.
