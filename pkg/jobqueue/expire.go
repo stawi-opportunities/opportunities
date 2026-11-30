@@ -135,24 +135,25 @@ func (p ExpiryPolicy) withDefaults() ExpiryPolicy {
 
 // SourceExpiry is what the sweep found, and did, for one source.
 type SourceExpiry struct {
-	SourceID string
+	SourceID string `json:"source_id"`
 	// StaleBefore is the last_seen_at before which the source's listings
 	// count as gone.
-	StaleBefore time.Time
+	StaleBefore time.Time `json:"stale_before"`
 	// Active and WouldExpire count the source's listings (canonicals).
-	Active, WouldExpire int64
+	Active      int64 `json:"active"`
+	WouldExpire int64 `json:"would_expire"`
 	// Expired is how many were hidden (0 in dry-run, parked or skipped).
-	Expired int64
+	Expired int64 `json:"expired"`
 	// Parked: the breaker refused the sweep for this source.
-	Parked bool
+	Parked bool `json:"parked"`
 	// Skipped: another replica held the source's sweep lock.
-	Skipped bool
+	Skipped bool `json:"skipped"`
 	// Deferred: hiding this source's listings would have taken the sweep
 	// over MaxTotal; they wait for the next sweep.
-	Deferred bool
+	Deferred bool `json:"deferred"`
 	// Closed: the source is closed to the crawler past the grace period; it
 	// was parked for an operator (closed_source_parks), nothing hidden.
-	Closed bool
+	Closed bool `json:"closed"`
 }
 
 // ExpireStale runs one retention expiry sweep at now: for every source with
