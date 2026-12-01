@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/seeds"
 )
@@ -28,11 +29,11 @@ const releasedRetirements = `[
                {"source_type": "api", "base_url": "https://jobicy.com"}]}
 ]`
 
-// Africa first, not only: the setup Job resumes the global boards a
-// released retirement paused (RemoteOK, Arbeitnow), and only while that
-// retirement still holds them. A board paused for failures before the
-// retirement (Jobicy here) and The Muse (still retired) stay paused, and a
-// second run changes nothing.
+// Africa first, not only: the setup Job resumes the global board a released
+// retirement paused (RemoteOK), and only while that retirement still holds
+// it. A board paused for failures before the retirement (Jobicy here), and
+// The Muse and Arbeitnow (still retired), stay paused; a second run changes
+// nothing.
 func TestApplyUnretirements_ResumesOnlySourcesTheRetirementStillHolds(t *testing.T) {
 	ctx := context.Background()
 	db, _ := seedDB(t, ctx)
@@ -40,10 +41,13 @@ func TestApplyUnretirements_ResumesOnlySourcesTheRetirementStillHolds(t *testing
 	retirements := repository.NewSeedRetirementRepository(db)
 	_, err := seeds.LoadAndInsert(ctx, "../../seeds", sources, nil)
 	require.NoError(t, err)
-	inserted, err := sources.InsertIfAbsent(ctx, &domain.Source{Type: domain.SourceAPI, BaseURL: "https://www.themuse.com",
-		Status: domain.SourceActive, Kinds: pq.StringArray{"job"}})
-	require.NoError(t, err)
-	require.True(t, inserted)
+	// Rows an earlier release seeded (their seeds are gone now).
+	for _, base := range []string{"https://www.themuse.com", "https://arbeitnow.com"} {
+		inserted, err := sources.InsertIfAbsent(ctx, &domain.Source{Type: domain.SourceAPI, BaseURL: base,
+			Status: domain.SourceActive, Kinds: pq.StringArray{"job"}})
+		require.NoError(t, err)
+		require.True(t, inserted, base)
+	}
 
 	get := func(base string) *domain.Source {
 		t.Helper()
@@ -73,11 +77,11 @@ func TestApplyUnretirements_ResumesOnlySourcesTheRetirementStillHolds(t *testing
 	require.NoError(t, err)
 	n, err = seeds.ApplyUnretirements(ctx, retirements, list)
 	require.NoError(t, err)
-	require.Equal(t, 2, n, "RemoteOK and Arbeitnow resumed")
+	require.Equal(t, 1, n, "RemoteOK resumed")
 
 	for base, want := range map[string]domain.SourceStatus{
 		"https://remoteok.com":    domain.SourceActive,
-		"https://arbeitnow.com":   domain.SourceActive,
+		"https://arbeitnow.com":   domain.SourcePaused, // still retired (commercial-fee terms)
 		"https://jobicy.com":      domain.SourcePaused, // paused for failures, not by the retirement
 		"https://www.themuse.com": domain.SourcePaused, // still retired
 	} {
@@ -89,6 +93,7 @@ func TestApplyUnretirements_ResumesOnlySourcesTheRetirementStillHolds(t *testing
 		}
 	}
 	require.Equal(t, "seed-retire:themuse-arbeitnow-2026-11", get("https://www.themuse.com").LastStoppedBy)
+	require.Equal(t, "seed-retire:themuse-arbeitnow-2026-11", get("https://arbeitnow.com").LastStoppedBy)
 
 	// The current retirement list no longer names them, and the released
 	// retirements are recorded: neither pauses them again.
@@ -166,5 +171,38 @@ func TestApplyUnretirements_LeavesSourcesPausedForOtherReasons(t *testing.T) {
 		row, err := sources.GetByTypeAndURL(ctx, domain.SourceAPI, b)
 		require.NoError(t, err)
 		require.Equal(t, want, row.Status, b)
+	}
+}
+
+// A source still on the Africa-filtered stock recipe v8.3.8 installed
+// (Himalayas, RemoteOK, Jobicy) follows the new version, which keeps every
+// listing; RemoteOK and Jobicy stay window feeds (never reconciled).
+func TestSeedLoad_DropsTheAfricaFilterFromGlobalBoardsAlreadyLive(t *testing.T) {
+	ctx := context.Background()
+	db, _ := seedDB(t, ctx)
+	sources := repository.NewSourceRepository(db)
+	recipes := repository.NewRecipeRepository(db)
+	require.NoError(t, stock.LoadDir("../../definitions/stock-recipes"))
+	_, err := seeds.LoadAndInsertWithRecipes(ctx, "../../seeds", sources, nil, recipes)
+	require.NoError(t, err)
+
+	ids := map[string]string{}
+	for name, base := range map[string]string{"himalayas": "https://himalayas.app", "remoteok": "https://remoteok.com", "jobicy": "https://jobicy.com"} {
+		row, err := sources.GetByTypeAndURL(ctx, domain.SourceAPI, base)
+		require.NoError(t, err)
+		require.NotNil(t, row, base)
+		ids[name] = row.ID
+		released := *stock.Get(name) // as v8.3.8 shipped it
+		released.List.LocationFilter = "africa"
+		require.NoError(t, recipes.Activate(ctx, row.ID, &released, 1.0, "stock:"+name, nil))
+	}
+
+	_, err = seeds.LoadAndInsertWithRecipes(ctx, "../../seeds", sources, nil, recipes)
+	require.NoError(t, err)
+	for name, id := range ids {
+		got, err := recipes.Active(ctx, id)
+		require.NoError(t, err)
+		require.Emptyf(t, got.List.LocationFilter, "%s: the refreshed stock recipe keeps every listing", name)
+		require.Truef(t, got.List.Window, "%s: still a window feed", name)
 	}
 }

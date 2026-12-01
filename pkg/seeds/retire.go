@@ -107,7 +107,10 @@ type Unretirement struct {
 	// ("seed-retire:<id>") is what the resume looks for.
 	RetirementID string `json:"retirement_id"`
 	Reason       string `json:"reason"`
-	Sources      []struct {
+	// Attribution records the duties the board's terms set on how its
+	// listings are shown (credit, link back, sync rate).
+	Attribution []string `json:"attribution,omitempty"`
+	Sources     []struct {
 		SourceType domain.SourceType `json:"source_type"`
 		BaseURL    string            `json:"base_url"`
 	} `json:"sources"`

@@ -226,21 +226,35 @@ func TestUnretirementsResumeSeededSourcesNoLongerRetired(t *testing.T) {
 }
 
 // Africa first, not only (owner, 2026-11-30): the global boards already
-// live (RemoteOK, Jobicy, Arbeitnow) are seeded and not retired; their
-// listings keep being sighted.
+// live (RemoteOK, Jobicy) are seeded and not retired; their listings keep
+// being sighted, and the attribution their terms ask is recorded. Arbeitnow
+// stays retired (owner, 2026-12-01: its API terms ask a commercial fee).
 func TestGlobalBoardsAlreadyLiveAreKept(t *testing.T) {
 	retired, err := Retirements()
 	require.NoError(t, err)
+	retiredURL := map[string]string{}
+	for _, r := range retired {
+		for _, s := range r.Sources {
+			retiredURL[s.BaseURL] = r.ID
+		}
+	}
 	seeded := map[string]bool{}
 	for _, s := range loadRepoSeeds(t) {
 		seeded[string(s.SourceType)+" "+s.BaseURL] = true
 	}
-	for _, base := range []string{"https://remoteok.com", "https://jobicy.com", "https://arbeitnow.com"} {
+	for _, base := range []string{"https://remoteok.com", "https://jobicy.com"} {
 		require.Truef(t, seeded[string(domain.SourceAPI)+" "+base], "%s is seeded", base)
-		for _, r := range retired {
-			for _, s := range r.Sources {
-				require.NotEqualf(t, base, s.BaseURL, "%s retires %s", r.ID, base)
-			}
+		require.Emptyf(t, retiredURL[base], "%s retires %s", retiredURL[base], base)
+	}
+	require.Equal(t, "themuse-arbeitnow-2026-11", retiredURL["https://arbeitnow.com"], "Arbeitnow stays retired")
+	require.False(t, seeded[string(domain.SourceAPI)+" https://arbeitnow.com"], "Arbeitnow is not seeded")
+
+	unretired, err := Unretirements()
+	require.NoError(t, err)
+	for _, u := range unretired {
+		require.NotEmptyf(t, u.Attribution, "%s: record the attribution the boards' terms ask", u.RetirementID)
+		for _, s := range u.Sources {
+			require.NotEqual(t, "https://arbeitnow.com", s.BaseURL, "Arbeitnow is not taken back")
 		}
 	}
 }

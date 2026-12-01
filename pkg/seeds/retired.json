@@ -11,9 +11,10 @@
   {
     "id": "themuse-arbeitnow-2026-11",
     "dropped": true,
-    "reason": "The Muse's public API is gone (404). Arbeitnow was listed here too and is taken back (unretired.json)",
+    "reason": "The Muse's public API is gone (404); Arbeitnow's API terms ask a commercial fee (owner 2026-12-01: keep it retired)",
     "sources": [
-      { "source_type": "api", "base_url": "https://www.themuse.com" }
+      { "source_type": "api", "base_url": "https://www.themuse.com" },
+      { "source_type": "api", "base_url": "https://arbeitnow.com" }
     ]
   },
   {

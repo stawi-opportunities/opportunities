@@ -271,9 +271,9 @@ func (it *iter) Next(ctx context.Context) bool {
 	it.jobs = it.jobs[:0]
 	for _, p := range page.JobPostings {
 		if it.board.AfricaFiltered() && listedOutsideAfrica(p.LocationsText) {
-			// Its detail would be dropped by africaEligible: a global
-			// board (Diageo, Maersk) would otherwise cost one detail
-			// request per posting to keep a handful.
+			// Its detail would be dropped by africaEligible: a board
+			// added for Africa (Maersk, MSD) would otherwise cost one
+			// detail request per posting to keep a handful.
 			continue
 		}
 		opp, derr := it.detail(ctx, p.ExternalPath, p.Title, p.LocationsText)
