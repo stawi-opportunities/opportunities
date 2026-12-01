@@ -323,6 +323,9 @@ func TestMapJobPosting_SalaryAsText(t *testing.T) {
 		{"grouped min and max", `{"currency":"KES","value":{"minValue":"15,000","maxValue":"20,000"}}`, 15000, 20000},
 		{"scalar string value", `{"currency":"KES","value":"15,000"}`, 15000, 15000},
 		{"nested string value", `{"currency":"KES","value":{"value":"Ksh 18,500 per month"}}`, 18500, 18500},
+		{"scalar string range", `{"currency":"KES","value":"15,000 - 20,000"}`, 15000, 20000},
+		{"range in the max field", `{"currency":"KES","value":{"minValue":"15,000","maxValue":"KES 15,000 - 20,000"}}`, 15000, 20000},
+		{"phone number is not pay", `{"currency":"KES","value":"Call 0712345678"}`, 0, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

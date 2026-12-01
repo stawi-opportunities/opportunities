@@ -41,7 +41,7 @@ func buildOpportunity(pc *PageContext, src domain.Source, r *Recipe) (domain.Ext
 		PostedAt:      parseTime(val(d.PostedAt)),
 		Deadline:      parseTime(val(d.Deadline)),
 		AmountMin:     parseFloat(val(d.AmountMin)),
-		AmountMax:     parseFloat(val(d.AmountMax)),
+		AmountMax:     parseMaxFloat(val(d.AmountMax)),
 		Currency:      val(d.Currency),
 	}
 	// SourceURL is the listing's own page. In api mode pc.URL is the API
@@ -122,10 +122,18 @@ func parseBool(s string) bool {
 	return false
 }
 
-// parseFloat reads an extracted pay figure as boards write it ("15,000",
-// "Ksh 15,000/=", "15k"); no figure is 0.
+// parseFloat reads an extracted minimum-pay figure as boards write it
+// ("15,000", "Ksh 15,000/=", "15k"; the lower end of a range); anything
+// that is not pay (a phone number, a year) is 0.
 func parseFloat(s string) float64 {
 	f, _ := domain.ParseAmount(s)
+	return f
+}
+
+// parseMaxFloat is parseFloat for a maximum-pay field: the upper end of a
+// range ("KES 15,000 - 20,000" → 20,000).
+func parseMaxFloat(s string) float64 {
+	f, _ := domain.ParseMaxAmount(s)
 	return f
 }
 

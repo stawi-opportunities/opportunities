@@ -1,0 +1,50 @@
+//go:build integration
+
+package jobqueue_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+)
+
+// The source that owns a listing corrects its pay: a figure misread once
+// (a phone number taken for pay) does not stick for good, and a sighting
+// that states no pay keeps the stored one.
+func TestComplete_OwnerReplacesStoredPay(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "own", domain.SourceActive)
+	pay := func(external string, lo, hi float64) {
+		t.Helper()
+		item := d.enqueueAndClaim(t, "own", "hk-pay", external)
+		_, err := d.store.Complete(d.ctx, item, jobqueue.Canonical{
+			CandidateID: "canon-pay", HardKey: "hk-pay", Kind: "job", SourceID: "own",
+			ExternalID: "ad-1", Title: "Cook", ApplyURL: "https://x.test/ad-1", Currency: "KES",
+			AmountMin: lo, AmountMax: hi, SeenAt: time.Now().UTC(), Attributes: map[string]any{},
+		})
+		require.NoError(t, err)
+	}
+	stored := func() (float64, float64) {
+		t.Helper()
+		var row struct{ AmountMin, AmountMax *float64 }
+		require.NoError(t, d.product.Raw(`SELECT amount_min, amount_max FROM opportunities WHERE canonical_id='canon-pay'`).Scan(&row).Error)
+		require.NotNil(t, row.AmountMin)
+		require.NotNil(t, row.AmountMax)
+		return *row.AmountMin, *row.AmountMax
+	}
+
+	pay("a", 712345678, 712345678)
+	pay("b", 15000, 20000)
+	lo, hi := stored()
+	require.InDelta(t, 15000.0, lo, 1e-9, "the owner's fresh figure replaces a wrong high one")
+	require.InDelta(t, 20000.0, hi, 1e-9)
+
+	pay("c", 0, 0)
+	lo, hi = stored()
+	require.InDelta(t, 15000.0, lo, 1e-9, "a sighting without pay keeps the stored pay")
+	require.InDelta(t, 20000.0, hi, 1e-9)
+}

@@ -583,8 +583,8 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			posted_at=COALESCE(EXCLUDED.posted_at,opportunities.posted_at),
 			deadline=`+keepDestination("deadline", "deadline", "CASE WHEN "+staleDeadline+" THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END")+`,
 			currency=`+keepDestination("salary", "currency", "COALESCE(EXCLUDED.currency,opportunities.currency)")+`,
-			amount_min=`+keepDestination("salary", "amount_min", "GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0))")+`,
-			amount_max=`+keepDestination("salary", "amount_max", "GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0))")+`,
+			amount_min=`+keepDestination("salary", "amount_min", "CASE WHEN "+ownsRowSQL+" AND EXCLUDED.amount_min IS NOT NULL THEN EXCLUDED.amount_min ELSE GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0)) END")+`,
+			amount_max=`+keepDestination("salary", "amount_max", "CASE WHEN "+ownsRowSQL+" AND EXCLUDED.amount_max IS NOT NULL THEN EXCLUDED.amount_max ELSE GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0)) END")+`,
 			employment_type=COALESCE(EXCLUDED.employment_type,opportunities.employment_type),
 			seniority=COALESCE(EXCLUDED.seniority,opportunities.seniority), geo_scope=COALESCE(EXCLUDED.geo_scope,opportunities.geo_scope),
 			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at),
@@ -599,7 +599,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,
 			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID,
-			c.SourceID, c.SourceID, c.SourceID, SmokeTestSourceID).Error; err != nil {
+			c.SourceID, c.SourceID, c.SourceID, c.SourceID, c.SourceID, SmokeTestSourceID).Error; err != nil {
 			return fmt.Errorf("upsert opportunity: %w", err)
 		}
 		if override {
