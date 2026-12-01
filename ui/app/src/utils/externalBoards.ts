@@ -153,9 +153,10 @@ export interface LinkOutQuery {
   countries?: string[];
 }
 
+/** Longest keyword or town carried into a link or the heading. */
 const MAX_Q = 80;
 
-function clean(s: string | undefined): string {
+export function clean(s: string | undefined): string {
   return (s ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_Q);
 }
 
@@ -193,12 +194,6 @@ export function boardLinks(query: LinkOutQuery, max = 6): BoardLink[] {
     if (out.length >= max) break;
   }
   return out;
-}
-
-/** True when there is at least one local (country) board for these countries. */
-export function hasLocalBoards(countries: string[]): boolean {
-  const cs = countries.map((c) => c.toUpperCase());
-  return EXTERNAL_BOARDS.some((b) => b.countries.some((c) => cs.includes(c)));
 }
 
 function norm(s: string): string {
@@ -250,6 +245,10 @@ const COUNTRY_WORDS: Record<string, string> = {
   nigeria: 'NG', ghana: 'GH', 'south africa': 'ZA', 'afrika kusini': 'ZA',
 };
 
+const PLACE_KEYS = [...Object.keys(TOWNS), ...Object.keys(COUNTRY_WORDS)].sort(
+  (a, b) => b.length - a.length
+);
+
 /** The country a typed place names ("Nairobi", "Kampala, Uganda", "Kenya"), if known. */
 export function countryFromPlace(place: string): string | undefined {
   const n = norm(place);
@@ -261,7 +260,8 @@ export function countryFromPlace(place: string): string | undefined {
     if (COUNTRY_WORDS[part]) return COUNTRY_WORDS[part];
     if (TOWNS[part]) return TOWNS[part];
   }
-  for (const key of [...Object.keys(TOWNS), ...Object.keys(COUNTRY_WORDS)]) {
+  // Longest names first, so "bahir dar" wins over "dar".
+  for (const key of PLACE_KEYS) {
     if (` ${n} `.includes(` ${key} `)) return TOWNS[key] ?? COUNTRY_WORDS[key];
   }
   return undefined;

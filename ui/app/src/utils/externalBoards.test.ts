@@ -145,6 +145,10 @@ describe('countryFromPlace', () => {
     ['Addis Ababa', 'ET'],
     ['Kigali', 'RW'],
     ['Accra', 'GH'],
+    // Longer names win over the shorter ones inside them ("dar").
+    ['Bahir Dar city', 'ET'],
+    ['near Dar es Salaam port', 'TZ'],
+    ['Dar', 'TZ'],
     ['Tanzania', 'TZ'],
     ['', undefined],
     ['Atlantis', undefined],

@@ -41,10 +41,38 @@ test('few hits: offered under the list; never inside JobPosting data', async ({ 
   expect(ld.join('\n')).not.toMatch(BOARD_HOSTS);
 });
 
-test('sitemaps list no board links', async ({ request }) => {
+test('sitemaps list no board links, in the index or any sitemap it lists', async ({ request }) => {
   const index = await request.get('/sitemap.xml');
   expect(index.ok()).toBe(true);
-  expect(await index.text()).not.toMatch(BOARD_HOSTS);
+  const indexXml = await index.text();
+  expect(indexXml).not.toMatch(BOARD_HOSTS);
+  const maps = [...indexXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]!).pathname);
+  // The page sitemap and at least one listing chunk.
+  expect(maps.some((m) => m.endsWith('/sitemap-pages.xml'))).toBe(true);
+  expect(maps.some((m) => /\/sitemaps\/.+\.xml$/.test(m))).toBe(true);
+  for (const path of maps) {
+    const res = await request.get(path);
+    expect(res.ok(), path).toBe(true);
+    const xml = await res.text();
+    expect(xml, path).toContain('<loc>');
+    expect(xml, path).not.toMatch(BOARD_HOSTS);
+  }
+});
+
+test('a long unbroken query wraps on a phone instead of overflowing', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockBackends(page);
+  const q = 'x'.repeat(120);
+  await page.goto(`/search/?q=${q}&l=Nairobi`);
+  await expect(page.getByTestId('search-no-results')).toBeVisible();
+  await expect(page.getByTestId('external-boards').getByRole('heading')).toHaveText(
+    `More “${'x'.repeat(80)}” jobs in Nairobi on other sites`
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const wide = await page.locator('main h2, main [role="status"]').evaluateAll((els) =>
+    els.filter((e) => e.getBoundingClientRect().right > 390).map((e) => e.textContent?.slice(0, 40))
+  );
+  expect(wide).toEqual([]);
 });
 
 test('matches page: boards for the saved country and town, after the profile loads', async ({ page }) => {

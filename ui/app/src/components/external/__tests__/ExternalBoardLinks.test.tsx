@@ -68,6 +68,11 @@ describe('ExternalBoardLinks', () => {
     });
   });
 
+  it('caps a long keyword in the heading as in the URL', () => {
+    render(<ExternalBoardLinks q={'y'.repeat(200)} countries={['KE']} placement="search_empty" />);
+    expect(screen.getByRole('heading')).toHaveTextContent(`More “${'y'.repeat(80)}” jobs in Kenya`);
+  });
+
   it('without a keyword, names the country and links to landing pages', () => {
     render(<ExternalBoardLinks countries={['TZ']} placement="matches" />);
     expect(

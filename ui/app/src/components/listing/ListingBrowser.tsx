@@ -288,7 +288,7 @@ export function ListingBrowser({
           Results
         </h2>
         <p
-          className="meta mt-5 min-h-[1.5rem]"
+          className="meta mt-5 min-h-[1.5rem] [overflow-wrap:anywhere]"
           role="status"
           aria-live="polite"
           data-testid="listing-status"
@@ -649,7 +649,8 @@ function NoResults({
   const hasQueryOrFilters = !!state.q || !!state.l || activeFilterCount(state, fixed) > 0;
   const canWiden = !!state.filters.country && fixed.country === undefined;
   return (
-    <div data-testid="search-no-results">
+    // A long unbroken query must wrap, not push the page sideways.
+    <div data-testid="search-no-results" className="[overflow-wrap:anywhere]">
       <EmptyState
         title={state.q ? `Nothing matches “${state.q}” yet` : meta.empty}
         action={

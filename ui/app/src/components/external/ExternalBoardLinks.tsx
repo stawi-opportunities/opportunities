@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { boardLinks, countryFromPlace } from '@/utils/externalBoards';
+import { boardLinks, clean, countryFromPlace } from '@/utils/externalBoards';
 import { getVisitorLocale } from '@/utils/locale';
 import { countryName } from '@/utils/countryName';
 import { trackExternalBoardClick, type ExternalBoardPlacement } from '@/analytics/posthog';
@@ -47,8 +47,9 @@ export function ExternalBoardLinks({
   const links = useMemo(() => boardLinks({ q, town, countries: effective }), [q, town, effective]);
   if (links.length === 0) return null;
 
-  const what = q.trim() ? `“${q.trim()}” jobs` : 'jobs';
-  const where = town.trim() || (effective.length === 1 ? countryName(effective[0]!) : '');
+  const shownQ = clean(q);
+  const what = shownQ ? `“${shownQ}” jobs` : 'jobs';
+  const where = clean(town) || (effective.length === 1 ? countryName(effective[0]!) : '');
   const country = effective.length === 1 ? effective[0]! : undefined;
 
   return (
@@ -57,7 +58,7 @@ export function ExternalBoardLinks({
       className={clsx('rounded-xl border border-muted px-4 py-4 sm:px-5', className)}
       data-testid="external-boards"
     >
-      <h2 id={headingId} className="text-base font-semibold text-main">
+      <h2 id={headingId} className="text-base font-semibold text-main [overflow-wrap:anywhere]">
         More {what}
         {where ? ` in ${where}` : ''} on other sites
       </h2>
@@ -74,7 +75,7 @@ export function ExternalBoardLinks({
                   board: l.id,
                   placement,
                   country,
-                  has_query: !!q.trim(),
+                  has_query: !!shownQ,
                 })
               }
             >

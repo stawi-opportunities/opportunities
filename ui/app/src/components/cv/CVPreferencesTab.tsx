@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { fetchProfileFields, updateProfileFields, type ProfileFieldsPayload } from '@/api/profile';
 import { PreferencesPanel } from '@/components/dashboard/PreferencesPanel';
 import { Panel } from '@/components/dashboard/Panel';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/hooks/useToast';
 import { useMatchingProfileGate } from '@/hooks/useMatchingProfileGate';
+import { QUERY_KEYS } from '@/constants/queryKeys';
 
 /**
  * Matching preferences — every onboarding-critical field that drives match quality,
@@ -12,6 +14,7 @@ import { useMatchingProfileGate } from '@/hooks/useMatchingProfileGate';
  */
 export function CVPreferencesTab() {
   const { push: toast } = useToast();
+  const queryClient = useQueryClient();
   const gate = useMatchingProfileGate({ enabled: true });
   const [pf, setPf] = useState<ProfileFieldsPayload>({});
   const [loading, setLoading] = useState(true);
@@ -85,6 +88,8 @@ export function CVPreferencesTab() {
         needs_sponsorship: pf.needs_sponsorship,
       });
       setDirty(false);
+      // The matches page link-out reads these preferences.
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE_FIELDS });
       toast('Match preferences saved.', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not save preferences.', 'error');
