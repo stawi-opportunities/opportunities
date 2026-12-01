@@ -60,7 +60,7 @@ What the research and the market say (sources at the end):
 | $2 ATS report: score /100 on 5 parts, priority fixes with a reason, keyword fit vs matched jobs (shortlist only for an unpaid buyer), emailed | Yes | `apps/matching/service/http/v1/ats_report.go`, `pkg/cv/scorer.go`, `pkg/cv/fixes.go` |
 | ATS report rewrites (before/after) | **No** (`AttachRewrites` never called) | |
 | Free CV ATS score | **No.** The free tool is the job-fit check (paste a job advert) | `apps/matching/service/http/v1/tools.go` |
-| Payment | Card, Flutterwave hosted checkout, USD only. **No mobile money / M-Pesa.** | `pkg/billing/route.go`, `payment_gateway.go` |
+| Payment | Card, on a hosted checkout (provider-neutral copy: the payment provider may change), USD only. **No mobile money / M-Pesa.** | `pkg/billing/route.go`, `payment_gateway.go` |
 | Renewal | One payment = one month; **no auto-renewal**; cancel any time | `pkg/repository/candidate.go` |
 | Alert channels | **Email only** (WhatsApp/Telegram/SMS flags exist but nothing sends) | `pkg/notify` |
 | Localisation | English only, so no hreflang | `ui/app/src/i18n/strings.ts` |
@@ -124,7 +124,7 @@ Africa".
 | Objection | Answer (as on /pricing/ and /faq/) |
 |---|---|
 | Why pay when browsing is free? | Browsing shows everything. A plan saves the search: every job that fits your CV, a fit score, an alert the day it appears instead of two days later, and the exact steps to apply. |
-| Is it a scam itself? / Will I be charged again? | Card on a secure Flutterwave checkout. Each payment covers one month and does not renew on its own. Cancel from the dashboard any time. |
+| Is it a scam itself? / Will I be charged again? | Card on a secure hosted checkout. Each payment covers one month and does not renew on its own; renewal reminders can be turned off from the dashboard. |
 | Are the jobs real? | From established job boards and employer sites, not forwarded chats; named employer and real apply link required; closed adverts removed; flag anything that asks for money. No check catches every fake (honest). |
 | Will anyone ask me to pay for a job? | Not through Stawi CV, and a real employer never will. |
 | Price | US$10 is one month of every match; US$2 for the ATS report, once, no plan. Prices in USD; the bank converts. |

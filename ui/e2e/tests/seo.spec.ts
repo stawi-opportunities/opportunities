@@ -3,7 +3,14 @@
 // the canonical on the site host, a share image, and the JSON-LD each page
 // type promises (docs/marketing/positioning.md, section 9).
 import { type APIRequestContext } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { expect, test } from '../support/test';
+
+const FREE = JSON.parse(readFileSync(new URL('../../data/free_tier.json', import.meta.url), 'utf8')) as {
+  visibleMatches: number;
+  alertDelayHours: number;
+  savedJobsLimit: number;
+};
 
 test.skip(({ viewport }) => (viewport?.width ?? 0) < 768, 'HTTP only: once per run');
 
@@ -107,20 +114,26 @@ test('FAQPage JSON-LD carries every question on the page, as plain text', async 
   expect(block.mainEntity!.length).toBe(shown);
   for (const q of block.mainEntity!) {
     expect(q.name).not.toContain('{brand}');
-    expect(q.acceptedAnswer.text).not.toMatch(/<[a-z]|\{brand\}/i);
+    expect(q.acceptedAnswer.text).not.toMatch(/<[a-z]|\{[a-zA-Z]+\}/);
   }
+  // Free-plan limits come from data/free_tier.json, not hard-coded copy.
+  const free = block.mainEntity!.find((q) => /free plan/i.test(q.name))!.acceptedAnswer.text;
+  expect(free).toContain(`top ${FREE.visibleMatches} matches`);
+  expect(free).toContain(`${FREE.alertDelayHours} hours`);
+  expect(free).toContain(`up to ${FREE.savedJobsLimit} jobs`);
 });
 
 test('pricing offers match the prices shown', async ({ request }) => {
   const { html } = await page(request, '/pricing/');
   const offers = [...html.matchAll(/<script type="?application\/ld\+json"?>([\s\S]*?)<\/script>/g)]
-    .map((m) => JSON.parse(m[1]!) as { '@type': string; sku?: string; offers?: { price: string; priceCurrency: string } })
+    .map((m) => JSON.parse(m[1]!) as { '@type': string; name?: string; sku?: string; offers?: { price: string; priceCurrency: string } })
     .filter((b) => b['@type'] === 'Product');
   // Starter is the only plan on sale (billing.OfferedPlans), plus the one-off report.
   expect(offers.map((o) => [o.sku, o.offers!.price, o.offers!.priceCurrency])).toEqual([
     ['starter', '10.00', 'USD'],
     ['ats_report', '2.00', 'USD'],
   ]);
+  expect(offers.map((o) => o.name)).toEqual(['Stawi CV Starter plan', 'Stawi CV ATS report']);
   expect(html).toMatch(/data-plan="?starter"?[\s\S]*?US\$10</);
   expect(html).not.toMatch(/managed|dedicated agent/i);
 });

@@ -30,7 +30,7 @@
   {{- $products = $products | append (dict
     "@context" "https://schema.org"
     "@type" "Product"
-    "name" (printf "%s %s" $brand.name .name)
+    "name" (printf "%s %s" $brand.name (replaceRE "^CV " "" .name))
     "sku" .id
     "description" (printf "%s %s." .summary (delimit .features ". "))
     "brand" (dict "@type" "Brand" "name" $brand.name)

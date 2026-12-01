@@ -1,5 +1,7 @@
 # The FAQ page (/faq/), its FAQPage JSON-LD, and the plan questions on
-# /pricing/ (category "Plans and payment"). {brand} becomes the product name.
+# /pricing/ (category "Plans and payment"). {brand} becomes the product name;
+# {freeMatches}, {alertDelayHours} and {savedJobsLimit} come from
+# data/free_tier.json (partials/brandify.html).
 # Every answer must match what the code does today: see
 # docs/marketing/positioning.md (claims and evidence) before changing one.
 categories:
@@ -8,7 +10,7 @@ categories:
       - q: "What is {brand}?"
         a: "{brand} is a job board for Africa that does the searching for you. It collects jobs from job boards and employer sites in Kenya, Nigeria, Ghana, Uganda, South Africa and more, removes duplicates and closed adverts, and matches the jobs to your CV. It also lists scholarships, tenders, funding calls and deals."
       - q: "Is {brand} free?"
-        a: "Browsing, searching and applying are free, always. When you add your CV, you get your top 3 matches free and see how many more are waiting. A paid plan unlocks every match, instant alerts and how-to-apply details."
+        a: "Browsing, searching and applying are free, always. When you add your CV, you get your top {freeMatches} matches free and see how many more are waiting. A paid plan unlocks every match, instant alerts and how-to-apply details."
       - q: "Do I need an account to search?"
         a: "No. Anyone can browse and search. You need a free account to apply through {brand}, to save jobs and to get matches."
       - q: "How do I get matches?"
@@ -19,9 +21,9 @@ categories:
       - q: "How does matching work?"
         a: "{brand} compares your CV and preferences with every open listing and scores how well each one fits. Only jobs that score 70% or more count as a match, so you are not sent jobs you have no chance at."
       - q: "What do I get on the free plan?"
-        a: "Your top 3 matches in full, and a count of how many more are waiting. Match alerts reach free accounts 48 hours after members, and you can save up to 10 jobs. On a paid plan you see every match, with a fit score, as soon as it appears."
+        a: "Your top {freeMatches} matches in full, and a count of how many more are waiting. Match alerts reach free accounts {alertDelayHours} hours after members, and you can save up to {savedJobsLimit} jobs. On a paid plan you see every match, with a fit score, as soon as it appears."
       - q: "How will I hear about new jobs?"
-        a: "By email. Members can turn on an alert for each new match and choose a digest of their best new matches twice a day, daily or weekly. Free accounts get a regular email of new jobs, and their match alerts arrive 48 hours later."
+        a: "By email. Members can turn on an alert for each new match and choose a digest of their best new matches twice a day, daily or weekly. Free accounts get a regular email of new jobs, and their match alerts arrive {alertDelayHours} hours later."
       - q: "What is \"how to apply\"?"
         a: "Many adverts ask you to apply by email, to a named person or through a portal, and hide the steps in a long description. Where an advert gives them, {brand} pulls them out into one short section on the job page: the email steps, the contacts and the portal notes. Members see it on every listing that has them."
 
@@ -37,7 +39,7 @@ categories:
   - category: "Plans and payment"
     questions:
       - q: "Why pay when I can browse for free?"
-        a: "Browsing shows you everything. A plan saves you the search: every job that fits your CV, a fit score for each, an alert the day it appears instead of two days later, and the exact steps to apply."
+        a: "Browsing shows you everything. A plan saves you the search: every job that fits your CV, a fit score for each, an alert the day it appears instead of {alertDelayHours} hours later, and the exact steps to apply."
       - q: "How do I pay?"
         a: "By card, on a secure hosted checkout. Prices are in US dollars; your bank converts them."
       - q: "Will I be charged again automatically?"
