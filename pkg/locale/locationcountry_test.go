@@ -27,11 +27,13 @@ func TestLocationCountry(t *testing.T) {
 		"Toronto, ON":                 "CA",
 		// Unknown African cities whose country code is also a US state:
 		// never the US.
-		"Libreville, GA": "",
-		"Victoria, SC":   "",
-		"Mahé, SC":       "",
-		"Agadir, MA":     "",
-		"Fes, MA":        "",
+		"Franceville, GA": "",
+		"Victoria, SC":    "",
+		"Mahé, SC":        "",
+		"Agadir, MA":      "",
+		"Fes, MA":         "",
+		// A known African town settles the code: Libreville is Gabon's.
+		"Libreville, GA": "GA",
 		"Sfax, TN":       "",
 		"Zinder, NE":     "",
 		"Omdurman, SD":   "",

@@ -155,7 +155,7 @@ func LocationCountry(text string) string {
 		return code
 	}
 	// An unknown city with a code that is both a state or province and a
-	// country ("Omaha, NE", "Zinder, NE", "Libreville, GA") names no
+	// country ("Omaha, NE", "Zinder, NE", "Franceville, GA") names no
 	// country we can tell; one that is only a state ("Plano, TX") is that
 	// state's country.
 	if ambiguous {
