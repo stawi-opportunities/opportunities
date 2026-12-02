@@ -39,7 +39,8 @@ export function JobRow({ result, showKind = false, now }: JobRowProps) {
         className="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink"
         aria-hidden="true"
       >
-        {monogram(company)}
+        {/* An informal ad may name no employer: the title's letter, not "?". */}
+        {monogram(company || result.title)}
       </span>
       <span className="min-w-0">
         <span

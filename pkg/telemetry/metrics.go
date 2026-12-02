@@ -23,6 +23,8 @@ var (
 	MatchFeedbackUndos      metric.Int64Counter
 	ShortlistItemsServed    metric.Int64Counter
 	FeedbackLookupFailed    metric.Int64Counter
+	AcceptedByEmployer      metric.Int64Counter
+	HeldListings            metric.Int64Counter
 )
 
 // Init registers all pipeline metrics with the global OTel meter provider.
@@ -32,6 +34,20 @@ func Init() error {
 
 	OpportunitiesReady, err = meter.Int64Counter("pipeline.opportunities.ready",
 		metric.WithDescription("Opportunities that reached ready stage (per kind)"),
+	)
+	if err != nil {
+		return err
+	}
+
+	AcceptedByEmployer, err = meter.Int64Counter("pipeline.accepted.by_employer",
+		metric.WithDescription("Accepted listings per source and whether they name an employer; a jump in the missing share on a board that names employers is a broken company selector"),
+	)
+	if err != nil {
+		return err
+	}
+
+	HeldListings, err = meter.Int64Counter("pipeline.accepted.held",
+		metric.WithDescription("Accepted listings held from publishing as suspected scams (per kind/reason)"),
 	)
 	if err != nil {
 		return err
@@ -238,4 +254,35 @@ func RecordFeedbackLookupFailed(path string) {
 		return
 	}
 	FeedbackLookupFailed.Add(context.Background(), 1, metric.WithAttributes(attribute.String("path", path)))
+}
+
+// RecordAcceptedEmployer counts one accepted listing of a source by whether
+// it names an employer ("present" / "missing"). Informal ads legitimately
+// name none; a board of professional jobs whose missing share jumps has a
+// broken company extractor.
+func RecordAcceptedEmployer(sourceID, kind string, hasEmployer bool) {
+	if AcceptedByEmployer == nil {
+		return
+	}
+	employer := "present"
+	if !hasEmployer {
+		employer = "missing"
+	}
+	AcceptedByEmployer.Add(context.Background(), 1, metric.WithAttributes(
+		attribute.String("source_id", sourceID),
+		attribute.String("kind", kind),
+		attribute.String("employer", employer),
+	))
+}
+
+// RecordHeld counts one listing held from publishing (crawlaccept hold
+// reasons: "fee", "mlm", "phone_only").
+func RecordHeld(kind, reason string) {
+	if HeldListings == nil {
+		return
+	}
+	HeldListings.Add(context.Background(), 1, metric.WithAttributes(
+		attribute.String("kind", kind),
+		attribute.String("reason", reason),
+	))
 }

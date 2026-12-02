@@ -174,6 +174,9 @@ var jobDomainRules = []categoryRule{
 var jobRuleUnless = map[string][]string{
 	"security": {"food security", "nutrition security", "water security", "social security", "job security", "income security"},
 	"devops":   {"food security", "nutrition security", "water security"},
+	// Retail banking and credit are a bank's consumer business, not shops.
+	"retail": {"retail banking", "retail bank", "retail banker", "retail credit", "retail lending", "retail loans",
+		"retail finance", "retail insurance", "retail investor", "retail investors"},
 }
 
 // jobFallbackRules apply when a job title has neither a role nor a domain

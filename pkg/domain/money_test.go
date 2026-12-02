@@ -70,6 +70,14 @@ func TestParsePayRange_LocalPayTexts(t *testing.T) {
 	}
 }
 
+func TestNormalizeCurrencyIn_ShillingByCountry(t *testing.T) {
+	require.Equal(t, "KES", NormalizeCurrencyIn("Shs", "KE"))
+	require.Equal(t, "UGX", NormalizeCurrencyIn("Shs.", "ug"))
+	require.Equal(t, "TZS", NormalizeCurrencyIn("Sh", "TZ"))
+	require.Equal(t, "", NormalizeCurrencyIn("Shs", "NG"), "no shilling there")
+	require.Equal(t, "KES", NormalizeCurrencyIn("Ksh", "UG"), "a named currency wins over the country")
+}
+
 func TestNormalizeCurrency_EastAfricanNames(t *testing.T) {
 	tests := map[string]string{
 		"Ksh": "KES", "KShs.": "KES", "kes": "KES", "Tsh": "TZS", "TShs": "TZS", "USh": "UGX", "UShs": "UGX",

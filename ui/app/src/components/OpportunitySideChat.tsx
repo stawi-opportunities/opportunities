@@ -61,7 +61,8 @@ function locationLine(snap: OpportunitySnapshot): string {
 function buildWelcome(snap: OpportunitySnapshot): string {
   const where = locationLine(snap);
   return (
-    `You're viewing **${snap.title}** at ${snap.issuing_entity}` +
+    `You're viewing **${snap.title}**` +
+    (snap.issuing_entity?.trim() ? ` at ${snap.issuing_entity.trim()}` : '') +
     (where ? ` (${where})` : '') +
     `. Ask anything about this opportunity, your fit, or how to tailor your search. ` +
     `Upload a resume for more personalized guidance.`

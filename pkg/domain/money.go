@@ -198,6 +198,20 @@ var currencyAliases = map[string]string{
 // that name none ("Shs" is the shilling of three countries).
 var notCurrencies = map[string]bool{"SHS": true, "SH": true, "TBD": true, "TBC": true, "NIL": true, "N/A": true, "NA": true}
 
+// shillingByCountry resolves "Shs"/"Sh", the shilling of several
+// countries, by the listing's country.
+var shillingByCountry = map[string]string{"KE": "KES", "UG": "UGX", "TZ": "TZS", "SO": "SOS"}
+
+// NormalizeCurrencyIn is NormalizeCurrency with the listing's country
+// (ISO alpha-2) resolving a bare shilling ("Shs 15,000" in Kampala is UGX).
+func NormalizeCurrencyIn(s, country string) string {
+	key := strings.ToUpper(strings.NewReplacer(".", "", " ", "", "/=", "").Replace(strings.TrimSpace(s)))
+	if key == "SHS" || key == "SH" {
+		return shillingByCountry[strings.ToUpper(strings.TrimSpace(country))]
+	}
+	return NormalizeCurrency(s)
+}
+
 // NormalizeCurrency returns the ISO 4217 code of a currency as a listing
 // names it ("Ksh", "KShs.", "Tsh", "USh", "Birr", "Frw", "$"), the upper-cased
 // text when it is already a three-letter code, and "" otherwise (a code the

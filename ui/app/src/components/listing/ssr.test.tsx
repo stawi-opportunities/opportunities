@@ -97,4 +97,15 @@ describe('islands under react-dom/server', () => {
     expect(() => withQuery(<HomeCountries />)).not.toThrow();
     expect(() => withQuery(<CategoryDirectory />)).not.toThrow();
   });
+
+  it('a row for a listing with no employer shows the title letter, not "?"', () => {
+    const html = renderToString(
+      <JobRow
+        result={{ ...row, title: 'Watchman', company: '' }}
+        now={Date.parse('2026-11-29T09:00:00Z')}
+      />
+    );
+    expect(html).toContain('>W</span>');
+    expect(html).not.toContain('>?</span>');
+  });
 });
