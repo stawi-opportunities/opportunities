@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -30,6 +31,8 @@ const (
 	dpsaIndex    = "https://www.dpsa.gov.za/newsroom/psvc/"
 	dpsaC43      = "https://www.dpsa.gov.za/newsroom/psvc/circular-43-of-2026/"
 	dpsaC42      = "https://www.dpsa.gov.za/newsroom/psvc/circular-42-of-2026/"
+	dpsaC41      = "https://www.dpsa.gov.za/newsroom/psvc/circular-41-of-2026/"
+	dpsaC40      = "https://www.dpsa.gov.za/newsroom/psvc/circular-40-of-2026/"
 	dpsaPDF43    = "https://www.dpsa.gov.za/dpsa2g/documents/vacancies/2026/PSV%20CIRCULAR%2043%20of%202026.pdf"
 	dpsaPDF42    = "https://www.dpsa.gov.za/dpsa2g/documents/vacancies/2026/PSV%20CIRCULAR%2042%20of%202026.pdf"
 	knhIndex     = "https://knh.or.ke/index.php/careers/"
@@ -151,18 +154,25 @@ func drain(ctx context.Context, it connectors.CrawlIterator) pass {
 
 var publication43 = time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)
 
-// A DPSA pass: the index's two newest circulars, the circular PDF of each,
-// one page per document, every open post emitted.
+// A DPSA pass: the index's four newest circulars, the circular PDF of
+// each, one page per document, every open post emitted (circulars 41 and
+// 40 are not recorded: their PDFs answer 404 and are counted).
 func (s *ConnectorSuite) TestCrawl_DPSAReadsTheNewestCirculars() {
 	ctx := context.Background()
+	c42 := string(s.web.responses[dpsaC42].body)
+	s.web.set(dpsaC41, response{body: []byte(strings.ReplaceAll(c42, "42", "41")), status: http.StatusOK})
+	s.web.set(dpsaC40, response{body: []byte(strings.ReplaceAll(c42, "42", "40")), status: http.StatusOK})
 	c := s.connector(publication43)
 
 	p := drain(ctx, c.Crawl(ctx, source(dpsaIndex)))
 
 	s.Require().NoError(p.it.Err())
-	s.Equal(3, p.pages, "the index, then one page per circular")
+	s.Equal(5, p.pages, "the index, then one page per circular")
 	s.Equal(1, s.web.count(dpsaPDF43))
 	s.Equal(1, s.web.count(dpsaPDF42))
+	// The four newest circulars are read, so a missed week is not lost.
+	s.Equal(1, s.web.count(dpsaC41))
+	s.Equal(1, s.web.count(dpsaC40))
 	ids := map[string]bool{}
 	for _, j := range p.jobs {
 		s.False(ids[j.ExternalID], "duplicate %s", j.ExternalID)
@@ -272,6 +282,7 @@ func (s *ConnectorSuite) TestCrawl_SkipsUnusableDocuments() {
 	}{
 		{name: "server error", resp: response{status: http.StatusInternalServerError}, outcome: DocFetchFailed},
 		{name: "robots.txt disallows", resp: response{err: fmt.Errorf("x: %w", robots.ErrDisallowed)}, outcome: DocClosed},
+		{name: "over the client's body cap", resp: response{err: fmt.Errorf("x: %w", httpx.ErrBodyTooLarge)}, outcome: DocTooLarge},
 		{name: "html, not a pdf", resp: response{body: []byte("<html>moved</html>"), status: http.StatusOK}, outcome: DocNotPDF},
 		{name: "over the size cap", resp: response{body: append([]byte("%PDF-1.4\n"), make([]byte, maxDocumentBytes)...), status: http.StatusOK}, outcome: DocTooLarge},
 		{name: "malformed", resp: response{body: []byte("%PDF-1.4\nnot really"), status: http.StatusOK}, outcome: DocMalformed},

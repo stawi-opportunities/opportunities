@@ -141,7 +141,7 @@ func TestCrawlRequest_PDFAdvertsPass(t *testing.T) {
 			}
 			sort.Strings(ids)
 			if tc.wantQueued > 0 {
-				require.Equal(t, "knh:READVERTISEMENT-MEDICAL-SPECIALISTS-INDENT-July-2026:1", ids[0])
+				require.Equal(t, "knh:CHIEF-MEDICAL-SPECIALIST-18-August-2026:1", ids[0])
 			}
 
 			require.Equal(t, 1, runs.completes)

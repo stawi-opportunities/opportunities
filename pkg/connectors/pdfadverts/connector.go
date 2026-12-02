@@ -334,6 +334,10 @@ func (it *iter) readDocument(ctx context.Context, docURL string) bool {
 	case err != nil && errors.Is(err, crawlpolicy.ErrRateLimited):
 		it.err = fmt.Errorf("pdf_adverts %s: %w", docURL, err)
 		return false
+	case err != nil && errors.Is(err, httpx.ErrBodyTooLarge):
+		it.countDoc(DocTooLarge)
+		log.WithError(err).Warn("pdf_adverts: document over the client's body cap; skipped")
+		return true
 	case err != nil && closed(err):
 		it.countDoc(DocClosed)
 		log.WithError(err).Warn("pdf_adverts: document closed to the crawler; skipped")

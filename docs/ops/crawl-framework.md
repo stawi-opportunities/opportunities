@@ -565,7 +565,7 @@ a seed.
 - **Discovery.** `discover` is a chain of hops from the index: each hop
   keeps the first `max` links (page order, newest first on every index
   seen) matching `link_pattern` and not `exclude`, matched on the unescaped
-  URL. DPSA: index → the two newest circular pages → each circular's
+  URL. DPSA: index → the four newest circular pages (a missed week is still read) → each circular's
   consolidated PDF. At most 12 documents a pass; a cursor naming a document
   the last hop could not have chosen is not followed.
 - **Parsing.** Each document is downloaded (20 MB cap, `%PDF-` checked),
@@ -589,8 +589,11 @@ a seed.
   skipped and counted `scanned`: there is no OCR in the crawler.
 - **Lineage.** External id `{profile id}:{advert ref}:{post number}`; the
   advert ref comes from the document text (`advert_ref`, DPSA
-  "PUBLICATION NO 43 OF 2026" → `43-2026`) or the file name. A re-crawl of
-  the same document re-observes the same listings. Apply and source URL:
+  "PUBLICATION NO 43 OF 2026" → `43-2026`; KNH, which numbers nothing, its
+  first post and signing date) or, failing that, the file name. Every
+  profile should have one: a publisher that re-uploads an advert under a
+  new file name would otherwise fork its listings. A re-crawl of the same
+  document re-observes the same listings. Apply and source URL:
   the document with `#page=N` of the post (the real route is in the
   how-to-apply text, never an invented link).
 - **Completeness.** An index lists only the newest documents, so every
@@ -601,7 +604,8 @@ a seed.
   (`delay_ms` may raise it; robots.txt Crawl-delay raises it further). A
   robots.txt or terms refusal of the index ends the run in the waiting
   state; a 429 backs off and resumes with the document still pending; a
-  refused or failed document is skipped and counted.
+  refused or failed document is skipped and counted (one over the HTTP
+  client's 32 MB body cap counts `too_large`).
 - **Limits.** `pkg/pdftext` parses in a child process (the binary re-run):
   RLIMIT_AS start + 256 MiB, RLIMIT_CPU 10 s, a 20 s wall clock, no core
   dumps, OOM score 1000, an empty environment, at most two children per

@@ -176,7 +176,11 @@ func TestParseDocument_KNHAdvert(t *testing.T) {
 
 	doc := parseDocument(pages, url, p, time.Date(2026, 8, 20, 9, 0, 0, 0, nairobi))
 
-	require.Equal(t, "READVERTISEMENT-MEDICAL-SPECIALISTS-INDENT-July-2026", doc.AdvertRef)
+	// The advert's own identity (first post and signing date), not its file
+	// name: a re-upload under another name keeps the same lineage keys.
+	require.Equal(t, "CHIEF-MEDICAL-SPECIALIST-18-August-2026", doc.AdvertRef)
+	renamed := parseDocument(pages, "https://knh.or.ke/wp-content/uploads/2026/08/READVERT-2.pdf", p, time.Date(2026, 8, 20, 9, 0, 0, 0, nairobi))
+	require.Equal(t, doc.AdvertRef, renamed.AdvertRef)
 	titles := make([]string, 0, len(doc.Posts))
 	for _, post := range doc.Posts {
 		titles = append(titles, post.Title)
@@ -202,7 +206,7 @@ func TestParseDocument_KNHAdvert(t *testing.T) {
 		"MEDICAL SPECIALIST (CARDIOTHORACIC SURGERY)",
 	}, titles)
 	posts := byNumber(doc)
-	require.Equal(t, "knh:READVERTISEMENT-MEDICAL-SPECIALISTS-INDENT-July-2026:1", posts["1"].ExternalID)
+	require.Equal(t, "knh:CHIEF-MEDICAL-SPECIALIST-18-August-2026:1", posts["1"].ExternalID)
 	require.Equal(t, "KNH3", posts["1"].Grade)
 	require.Equal(t, "KNH 5", posts["2"].Grade)
 	require.Equal(t, 2, posts["7"].Positions)

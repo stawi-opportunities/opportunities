@@ -8,7 +8,7 @@
   "discover": [
     {
       "link_pattern": "^https://www\\.dpsa\\.gov\\.za/newsroom/psvc/circular-\\d{1,2}-of-\\d{4}/$",
-      "max": 2
+      "max": 4
     },
     {
       "link_pattern": "^https://www\\.dpsa\\.gov\\.za/dpsa2g/documents/vacancies/\\d{4}/PSV CIRCULAR \\d{1,2} of \\d{4}\\.pdf$",

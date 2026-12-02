@@ -30,10 +30,20 @@
     "contract": "(?i)\\bcontract\\b"
   },
   "labels": [
-    { "field": "purpose", "pattern": "(?mi)^[ \\t]*Job Purpose\\b:?" },
-    { "field": "duties", "pattern": "(?mi)^[ \\t]*Duties and Responsibilities\\b:?" },
-    { "field": "requirements", "pattern": "(?mi)^[ \\t]*(?:Qualifications and (?:Work )?Experience|Requirements for Appointment|Minimum Requirements)\\b:?" }
+    {
+      "field": "purpose",
+      "pattern": "(?mi)^[ \\t]*Job Purpose\\b:?"
+    },
+    {
+      "field": "duties",
+      "pattern": "(?mi)^[ \\t]*Duties and Responsibilities\\b:?"
+    },
+    {
+      "field": "requirements",
+      "pattern": "(?mi)^[ \\t]*(?:Qualifications and (?:Work )?Experience|Requirements for Appointment|Minimum Requirements)\\b:?"
+    }
   ],
   "closing_date": "(?i)on or before\\s+((?:[A-Za-z]+day,?\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+[A-Za-z]+,?\\s+\\d{4})",
-  "preserve_lines": true
+  "preserve_lines": true,
+  "advert_ref": "(?s)(?:^|\\n)[ \\t]*1[ \\t]*[.)]{1,2}[ \\t]+([A-Z][A-Z &]{3,40})[,(].*CHIEF EXECUTIVE OFFICER\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s+([A-Za-z]+),?\\s+(\\d{4})"
 }
