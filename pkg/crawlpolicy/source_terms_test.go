@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/attribution"
 )
 
 func TestSourceTerms_ByTheSourcesOwnHost(t *testing.T) {
@@ -47,4 +49,23 @@ func TestRedistributionForbidden_ReadsTheSourceStampFirst(t *testing.T) {
 			require.Equal(t, tc.want, RedistributionForbidden(tc.attrs, tc.applyURL))
 		})
 	}
+}
+
+// The link-back sources are exactly the credited ones: every host and base
+// URL in the source-credit list is link_back (or stricter), so a source the
+// listing page credits always keeps its own apply URL.
+func TestSourceTerms_LinkBackHostsComeFromTheCreditList(t *testing.T) {
+	credits, err := attribution.Credits()
+	require.NoError(t, err)
+	require.NotEmpty(t, credits)
+	var want []string
+	for _, c := range credits {
+		require.NotEqual(t, "", SourceTerms(c.BaseURL), "credited source %s has reuse terms", c.Name)
+		for _, h := range c.Hosts {
+			want = append(want, h)
+			require.Contains(t, []string{SourceTermsLinkBack, SourceTermsNoRedistribution}, SourceTerms("https://"+h+"/x"), h)
+		}
+	}
+	require.ElementsMatch(t, want, linkBackSourceHosts())
+	require.Subset(t, RestrictedSourceHosts(), want)
 }

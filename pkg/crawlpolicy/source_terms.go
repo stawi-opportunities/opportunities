@@ -3,6 +3,9 @@ package crawlpolicy
 import (
 	"net/url"
 	"strings"
+	"sync"
+
+	"github.com/stawi-opportunities/opportunities/pkg/attribution"
 )
 
 // SourceTermsAttr is the opportunity attribute naming the terms the
@@ -20,16 +23,35 @@ const (
 	// stay out of the sitemap. It implies SourceTermsLinkBack.
 	SourceTermsNoRedistribution = "no_redistribution"
 	// SourceTermsLinkBack: the source's terms require every listing to link
-	// back to it (RemoteOK, Jobicy): the apply URL stays the source's own.
+	// back to it (the sources in pkg/attribution's credit list: RemoteOK,
+	// Jobicy): the apply URL stays the source's own.
 	SourceTermsLinkBack = "link_back"
 )
 
-// noRedistributionSourceHosts and linkBackSourceHosts are the sources, by
-// the host of their base URL (subdomains included).
-var (
-	noRedistributionSourceHosts = []string{"himalayas.app"}
-	linkBackSourceHosts         = []string{"remoteok.com", "remoteok.io", "jobicy.com"}
-)
+// noRedistributionSourceHosts are the sources whose terms forbid
+// redistribution, by the host of their base URL (subdomains included).
+var noRedistributionSourceHosts = []string{"himalayas.app"}
+
+// linkBackSourceHosts are the hosts of the sources whose terms require a
+// credit and link back: the source-credit list (pkg/attribution,
+// credits.json), so the credit shown on the listing page and the apply URL
+// kept for it can never disagree. A credit list that fails to load (it is
+// embedded and tested) leaves none.
+var linkBackSourceHosts = sync.OnceValue(func() []string {
+	credits, err := attribution.Credits()
+	if err != nil {
+		return nil
+	}
+	var hosts []string
+	for _, c := range credits {
+		for _, h := range c.Hosts {
+			if h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), "."); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	return hosts
+})
 
 // SourceTerms returns the reuse terms of the source with base URL
 // sourceURL (a URL or a bare host): SourceTermsNoRedistribution,
@@ -41,7 +63,7 @@ func SourceTerms(sourceURL string) string {
 		return ""
 	case hostIn(host, noRedistributionSourceHosts):
 		return SourceTermsNoRedistribution
-	case hostIn(host, linkBackSourceHosts):
+	case hostIn(host, linkBackSourceHosts()):
 		return SourceTermsLinkBack
 	default:
 		return ""
@@ -57,7 +79,7 @@ func NoRedistributionSourceHosts() []string {
 // RestrictedSourceHosts returns the hosts of every source with reuse terms
 // (no redistribution or link-back).
 func RestrictedSourceHosts() []string {
-	return append(NoRedistributionSourceHosts(), linkBackSourceHosts...)
+	return append(NoRedistributionSourceHosts(), linkBackSourceHosts()...)
 }
 
 // ListingTerms returns a listing's source terms from its attributes.
