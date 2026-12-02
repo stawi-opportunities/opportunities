@@ -26,11 +26,13 @@ type PostDraftRepository interface {
 	// under the limits. A message already stored (same SourceMessageID)
 	// returns created false and stores nothing.
 	Create(ctx context.Context, d *models.PostDraft, reply *models.OutboxMessage, limits DraftLimits, now time.Time) (created bool, err error)
-	// RecordReply stores a reply that makes no draft (how to write the
-	// message), once per source message.
-	RecordReply(ctx context.Context, reply *models.OutboxMessage) error
-	// HelpRepliesSince is how many how-to replies phone got since t.
-	HelpRepliesSince(ctx context.Context, phone string, since time.Time) (int64, error)
+	// RecordHelpReply stores a how-to reply to phone (no draft), once per
+	// source message, unless phone had perPhone of them in the last day or
+	// all numbers had global: then it stores nothing (stored false).
+	RecordHelpReply(ctx context.Context, reply *models.OutboxMessage, phone string, perPhone, global int64, now time.Time) (stored bool, err error)
+	// PurgeExpired deletes drafts that expired before t (they hold a
+	// phone number and the message text).
+	PurgeExpired(ctx context.Context, before time.Time) (int64, error)
 	// Open is the unexpired draft whose token hashes to tokenHash, or nil.
 	Open(ctx context.Context, tokenHash string, now time.Time) (*models.PostDraft, error)
 	// Claim records profileID as the draft's poster; a draft claimed by
@@ -104,28 +106,50 @@ func (r *postDraftRepository) Create(ctx context.Context, d *models.PostDraft, r
 	return created, err
 }
 
-func (r *postDraftRepository) RecordReply(ctx context.Context, reply *models.OutboxMessage) error {
-	reply.TenantID, reply.PartitionID = r.registry.TenantID, r.registry.PartitionID
-	// The idempotency key is per source message: a redelivery is a no-op.
-	res := r.db(ctx, false).Where("idempotency_key = ?", reply.IdempotencyKey).FirstOrCreate(reply)
-	if res.Error != nil {
-		return fmt.Errorf("ats: record intake reply: %w", res.Error)
-	}
-	return nil
-}
-
 // HelpReplyKeyPrefix starts the idempotency key of a how-to reply to
 // phone: "intake-help:<phone>:<message id>".
 func HelpReplyKeyPrefix(phone string) string { return "intake-help:" + phone + ":" }
 
-func (r *postDraftRepository) HelpRepliesSince(ctx context.Context, phone string, since time.Time) (int64, error) {
-	var n int64
-	if err := r.db(ctx, true).Model(&models.OutboxMessage{}).
-		Where("kind = ? AND idempotency_key LIKE ? AND created_at >= ?", models.OutboxKindPostIntakeReply, HelpReplyKeyPrefix(phone)+"%", since).
-		Count(&n).Error; err != nil {
-		return 0, fmt.Errorf("ats: count intake replies: %w", err)
+const helpReplyLock = "ats:post-draft:help"
+
+func (r *postDraftRepository) RecordHelpReply(ctx context.Context, reply *models.OutboxMessage, phone string, perPhone, global int64, now time.Time) (bool, error) {
+	stored := false
+	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", helpReplyLock).Error; err != nil {
+			return fmt.Errorf("ats: help reply lock: %w", err)
+		}
+		since := now.Add(-24 * time.Hour)
+		helps := tx.Model(&models.OutboxMessage{}).Where("kind = ? AND idempotency_key LIKE 'intake-help:%' AND created_at >= ?",
+			models.OutboxKindPostIntakeReply, since)
+		var all, mine, seen int64
+		if err := helps.Session(&gorm.Session{}).Count(&all).Error; err != nil {
+			return fmt.Errorf("ats: count help replies: %w", err)
+		}
+		if err := helps.Session(&gorm.Session{}).Where("idempotency_key LIKE ?", HelpReplyKeyPrefix(phone)+"%").Count(&mine).Error; err != nil {
+			return fmt.Errorf("ats: count help replies: %w", err)
+		}
+		if err := tx.Model(&models.OutboxMessage{}).Where("idempotency_key = ?", reply.IdempotencyKey).Count(&seen).Error; err != nil {
+			return fmt.Errorf("ats: help reply lookup: %w", err)
+		}
+		if seen > 0 || mine >= perPhone || all >= global {
+			return nil
+		}
+		reply.TenantID, reply.PartitionID = r.registry.TenantID, r.registry.PartitionID
+		if err := tx.Create(reply).Error; err != nil {
+			return fmt.Errorf("ats: record help reply: %w", err)
+		}
+		stored = true
+		return nil
+	})
+	return stored, err
+}
+
+func (r *postDraftRepository) PurgeExpired(ctx context.Context, before time.Time) (int64, error) {
+	res := r.db(ctx, false).Where("expires_at < ?", before).Unscoped().Delete(&models.PostDraft{})
+	if res.Error != nil {
+		return 0, fmt.Errorf("ats: purge drafts: %w", res.Error)
 	}
-	return n, nil
+	return res.RowsAffected, nil
 }
 
 func (r *postDraftRepository) Open(ctx context.Context, tokenHash string, now time.Time) (*models.PostDraft, error) {

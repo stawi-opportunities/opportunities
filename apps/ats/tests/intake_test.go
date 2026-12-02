@@ -119,14 +119,27 @@ func (s *PostSuite) TestIntake_HelpAndLimits() {
 	ctx, deps, _ := s.start(t)
 	phone := "+256772" + "123456"
 	h := handlers.IntakeHandler{Service: deps.Svc}
+	// A message that is not meant as a post gets no reply at all.
+	require.NoError(t, h.Handle(ctx, nil, inbound("m-"+util.IDString(), phone, "Hello, I need a watchman")))
+	require.Empty(t, s.intakeReplies(ctx, deps, phone))
 	for range 5 {
-		require.NoError(t, h.Handle(ctx, nil, inbound("m-"+util.IDString(), phone, "Hello, I need a watchman")))
+		require.NoError(t, h.Handle(ctx, nil, inbound("m-"+util.IDString(), phone, "JOB: Watchman")))
 	}
 	replies := s.intakeReplies(ctx, deps, phone)
 	require.Len(t, replies, 3, "at most 3 how-to replies a day")
 	require.Equal(t, business.IntakeReplyHelp, replies[0].Kind)
 	require.Equal(t, "en", replies[0].Lang)
-	require.Equal(t, []string{"job", "town", "details"}, replies[0].Missing)
+	require.Equal(t, []string{"town", "details"}, replies[0].Missing)
+
+	// A message tagged with another partition (misrouted queue) is dropped.
+	guarded := handlers.IntakeHandler{Service: deps.Svc, Partition: "stawicv-partition"}
+	other := "+254799000001"
+	require.NoError(t, guarded.Handle(ctx, map[string]string{"X-PARTITION_ID": "someone-else"},
+		inbound("p-"+util.IDString(), other, "JOB: Cook\nTOWN: Meru\nDETAILS: Cook for a family of four, lunch and supper.")))
+	require.Empty(t, s.intakeReplies(ctx, deps, other))
+	require.NoError(t, guarded.Handle(ctx, map[string]string{"X-PARTITION_ID": "stawicv-partition"},
+		inbound("p-"+util.IDString(), other, "JOB: Cook\nTOWN: Meru\nDETAILS: Cook for a family of four, lunch and supper.")))
+	require.Len(t, s.intakeReplies(ctx, deps, other), 1)
 
 	english := "JOB: Watchman\nTOWN: Kampala\nDETAILS: Night shift guard for a shop, 6 nights a week."
 	for range 5 {
@@ -174,4 +187,14 @@ func (s *PostSuite) TestIntake_DraftExpires() {
 	_, err := srv.as(poster, "").ClaimPostDraft(ctx, &atsv1.ClaimPostDraftRequest{Token: tokenOf(replies[0].Link)})
 	require.Equal(t, connect.CodeNotFound, code(err))
 	require.Equal(t, "TZ", business.CountryOfPhone(phone))
+
+	// A week after it expired, the draft (number and text) is deleted.
+	n, err := deps.Svc.PurgeDrafts(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n, "kept for a week after expiry")
+	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), false).
+		Exec("UPDATE ats_post_drafts SET expires_at = ? WHERE phone = ?", time.Now().AddDate(0, 0, -8), phone).Error)
+	n, err = deps.Svc.PurgeDrafts(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
 }

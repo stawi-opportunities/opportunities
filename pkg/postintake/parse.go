@@ -52,6 +52,9 @@ type Draft struct {
 type Result struct {
 	Draft   Draft
 	Missing []string
+	// Labelled is true when the message used at least one label: it was
+	// meant as a job post (a bare "hi" is not, and gets no reply).
+	Labelled bool
 }
 
 // Complete reports whether the draft has every required field.
@@ -77,7 +80,7 @@ var keys = map[string]key{
 
 // labelRe: "KEY: value", "KEY - value", "KEY = value" (the key one to four
 // words long).
-var labelRe = regexp.MustCompile(`^\s*\*?([A-Za-z]+(?:\s+[A-Za-z]+){0,3})\*?\s*[:=\-–]\s*(.*)$`)
+var labelRe = regexp.MustCompile(`^\s*\*?([A-Za-z]+(?:\s+[A-Za-z]+){0,3})\*?\s*([:=\-–])\s*(.*)$`)
 
 // maxMessage bounds the text read (WhatsApp allows 4096 characters).
 const maxMessage = 4096
@@ -92,14 +95,24 @@ func Parse(text string, now time.Time) Result {
 	current := ""
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if m := labelRe.FindStringSubmatch(line); m != nil {
-			if k, ok := keys[strings.ToLower(strings.Join(strings.Fields(m[1]), " "))]; ok {
+			k, ok := keys[strings.ToLower(strings.Join(strings.Fields(m[1]), " "))]
+			// Inside the details only "KEY:" starts a new field ("Work -
+			// Monday to Saturday" is part of the details), and a field
+			// already given keeps its first value.
+			if current == FieldDetails && m[2] != ":" {
+				ok = false
+			}
+			if ok && values[k.field] != "" && k.field != FieldDetails {
+				ok = false
+			}
+			if ok {
 				current = k.field
 				if k.sw {
 					swahili++
 				} else {
 					english++
 				}
-				values[current] = appendLine(values[current], m[2])
+				values[current] = appendLine(values[current], m[3])
 				continue
 			}
 		}
@@ -129,7 +142,7 @@ func Parse(text string, now time.Time) Result {
 			missing = append(missing, f.name)
 		}
 	}
-	return Result{Draft: d, Missing: missing}
+	return Result{Draft: d, Missing: missing, Labelled: swahili+english > 0}
 }
 
 func appendLine(have, line string) string {
@@ -161,39 +174,53 @@ func occupation(s string) string {
 }
 
 var (
-	// amountRe: "12000", "12,000", "12k", "1.5k".
+	// amountRe: "12000", "12,000", "12,500.50", "12k", "1.5k".
 	amountRe = regexp.MustCompile(`(?i)(\d+(?:[.,]\d+)*)\s*(k)?\b`)
-	periods  = []struct {
+	// rangeRe: two amounts joined as a range ("12k-15k", "800 to 1000",
+	// "12000 hadi 15000").
+	rangeRe = regexp.MustCompile(`(?i)(\d+(?:[.,]\d+)*)\s*(k)?\s*(?:-|–|to|hadi|mpaka)\s*(\d+(?:[.,]\d+)*)\s*(k)?\b`)
+	periods = []struct {
 		re     *regexp.Regexp
 		period string
 	}{
 		{regexp.MustCompile(`(?i)\b(?:per\s+|a\s+|kwa\s+)?(?:hour|hr|saa)\b|/\s*hr?\b|hourly`), "hour"},
 		{regexp.MustCompile(`(?i)\b(?:per\s+|a\s+|kwa\s+)?(?:day|siku)\b|daily|/\s*day\b`), "day"},
 		{regexp.MustCompile(`(?i)\b(?:per\s+|a\s+|kwa\s+)?(?:week|wiki)\b|weekly|/\s*wk\b`), "week"},
-		{regexp.MustCompile(`(?i)\b(?:per\s+|a\s+|kwa\s+)?(?:month|mwezi)\b|monthly|\bp\.?m\b|/\s*month\b`), "month"},
+		// "15000 pm" is a month's pay; "8 pm" is a time, so pm counts only
+		// right after an amount of three or more figures (or "15k pm").
+		{regexp.MustCompile(`(?i)\b(?:per\s+|a\s+|kwa\s+)?(?:month|mwezi)\b|monthly|(?:\d{3,}|\d\s*k)\s*/?\s*p\.?m\b|/\s*month\b`), "month"},
 		{regexp.MustCompile(`(?i)\b(?:per\s+|for\s+the\s+|kwa\s+)?(?:job|kazi\s+yote|contract)\b`), "job"},
 	}
 )
 
-// pay reads "12,000 kwa mwezi", "12k-15k per month", "800 a day".
+// pay reads "12,000 kwa mwezi", "12k-15k per month", "800 a day". Only
+// amounts joined as a range make one ("500 per day, 6 days a week" is 500).
 func pay(s string) (lo, hi int64, period string) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return 0, 0, ""
 	}
-	var nums []int64
-	for _, m := range amountRe.FindAllStringSubmatch(s, 2) {
-		if n, ok := amount(m[1], m[2] != ""); ok {
-			nums = append(nums, n)
+	if m := rangeRe.FindStringSubmatch(s); m != nil {
+		a, okA := amount(m[1], m[2] != "")
+		b, okB := amount(m[3], m[4] != "")
+		// "12-15k" is 12k to 15k; "800-1k" is 800 to 1000.
+		if m[2] == "" && m[4] != "" && a*1000 <= b {
+			a *= 1000
+		}
+		if okA && okB {
+			lo, hi = min(a, b), max(a, b)
 		}
 	}
-	switch len(nums) {
-	case 0:
-		return 0, 0, ""
-	case 1:
-		lo, hi = 0, nums[0]
-	default:
-		lo, hi = min(nums[0], nums[1]), max(nums[0], nums[1])
+	if hi == 0 {
+		m := amountRe.FindStringSubmatch(s)
+		if m == nil {
+			return 0, 0, ""
+		}
+		n, ok := amount(m[1], m[2] != "")
+		if !ok {
+			return 0, 0, ""
+		}
+		lo, hi = 0, n
 	}
 	for _, p := range periods {
 		if p.re.MatchString(s) {
@@ -203,21 +230,30 @@ func pay(s string) (lo, hi int64, period string) {
 	return lo, hi, ""
 }
 
-// amount is a figure written "12,000", "12.000", "1.5" (with k: thousands).
+// amount is a figure written "12,000", "12.000" or "12,500.50" (the cents
+// dropped); with k it is thousands ("1.5k").
 func amount(digits string, thousands bool) (int64, bool) {
-	if thousands {
-		f, err := strconv.ParseFloat(strings.ReplaceAll(digits, ",", "."), 64)
-		if err != nil || f <= 0 || f > 1_000_000 {
-			return 0, false
-		}
-		return int64(f * 1000), true
+	whole, frac := digits, ""
+	// A last separator followed by one or two figures is a decimal point.
+	if i := strings.LastIndexAny(digits, ".,"); i >= 0 && len(digits)-i-1 <= 2 {
+		whole, frac = digits[:i], digits[i+1:]
 	}
-	n, err := strconv.ParseInt(strings.NewReplacer(",", "", ".", "").Replace(digits), 10, 64)
-	if err != nil || n <= 0 || n > 1_000_000_000 {
+	whole = strings.NewReplacer(",", "", ".", "").Replace(whole)
+	n, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	if thousands {
+		f, _ := strconv.ParseFloat("0."+frac, 64)
+		n = n*1000 + int64(f*1000)
+	}
+	if n <= 0 || n > 1_000_000_000 {
 		return 0, false
 	}
 	return n, true
 }
+
+var eat = time.FixedZone("EAT", 3*60*60)
 
 var (
 	soonRe     = regexp.MustCompile(`(?i)\b(?:now|asap|immediately|today|sasa|haraka|leo|mara\s+moja)\b`)
@@ -231,7 +267,10 @@ var (
 // or anything unclear (the poster sets it on the form).
 func startDate(s string, now time.Time) string {
 	s = strings.TrimSpace(s)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	// "kesho" is tomorrow where the poster is: East Africa Time (UTC+3,
+	// no daylight saving) covers Kenya, Uganda and Tanzania.
+	local := now.In(eat)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 	switch {
 	case s == "", soonRe.MatchString(s):
 		return ""
@@ -271,7 +310,7 @@ func startDate(s string, now time.Time) string {
 
 var (
 	bothRe     = regexp.MustCompile(`(?i)\b(?:both|zote|vyote|all|call\s+(?:or|and|&|/)\s+whatsapp|whatsapp\s+(?:or|and|&|/)\s+call)\b`)
-	whatsappRe = regexp.MustCompile(`(?i)\b(?:whatsapp|wa|watsapp|whatsap)\b`)
+	whatsappRe = regexp.MustCompile(`(?i)\b(?:whatsapp|watsapp|whatsap|wtsp|wap)\b`)
 	callRe     = regexp.MustCompile(`(?i)\b(?:call|piga|phone|simu|sms)\b`)
 )
 

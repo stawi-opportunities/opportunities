@@ -21,6 +21,10 @@ const (
 	DefaultDraftsPerPhone  = 5
 	DefaultDraftsDaily     = 1000
 	helpRepliesPerPhoneDay = 3
+	helpRepliesDaily       = 500
+	// draftRetention: an expired draft is deleted this long after it
+	// expired (it holds a phone number and the message).
+	draftRetention = 7 * 24 * time.Hour
 )
 
 // Intake reply kinds (IntakeReply.Kind).
@@ -101,14 +105,11 @@ func (s *Service) HandleInbound(ctx context.Context, m InboundMessage) error {
 	return err
 }
 
-// replyHelp queues how to write the message, at most a few a day per
-// number (a stream of unreadable messages gets silence after that).
+// replyHelp queues how to write the message, only to a message that was
+// meant as a post (it used a label) and at most a few a day per number and
+// overall (each reply costs an SMS; a spoofed sender must not run it up).
 func (s *Service) replyHelp(ctx context.Context, msgID, phone, channel string, parsed postintake.Result, now time.Time) error {
-	n, err := s.Drafts.HelpRepliesSince(ctx, phone, now.Add(-24*time.Hour))
-	if err != nil {
-		return err
-	}
-	if n >= helpRepliesPerPhoneDay {
+	if !parsed.Labelled {
 		return nil
 	}
 	msg, err := intakeOutbox(IntakeReply{
@@ -117,7 +118,16 @@ func (s *Service) replyHelp(ctx context.Context, msgID, phone, channel string, p
 	if err != nil {
 		return err
 	}
-	return s.Drafts.RecordReply(ctx, msg)
+	_, err = s.Drafts.RecordHelpReply(ctx, msg, phone, helpRepliesPerPhoneDay, helpRepliesDaily, now)
+	return err
+}
+
+// PurgeDrafts deletes message drafts a week after they expired.
+func (s *Service) PurgeDrafts(ctx context.Context) (int64, error) {
+	if s.Drafts == nil {
+		return 0, nil
+	}
+	return s.Drafts.PurgeExpired(ctx, time.Now().UTC().Add(-draftRetention))
 }
 
 func intakeOutbox(r IntakeReply, key string) (*models.OutboxMessage, error) {

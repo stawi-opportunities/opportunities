@@ -140,10 +140,18 @@ MAELEZO: ...            DETAILS: ...
 
 1. service-notification receives the message, through Meta's webhook (`/notification/whatsapp/receive/notification/{routeID}`) or the SMS gateway. It publishes the message to the queue of the Stawi CV **rx route** as a binary `notificationv1.Notification`.
 2. The ATS subscribes to that queue (`POSTS_INTAKE_QUEUE_URL`, handler `handlers.IntakeHandler`) and parses the message (`pkg/postintake`).
-3. A complete message becomes an `ats_post_drafts` row: the sender's number, a hashed one-time token, valid 24 hours. A reply carrying `https://stawicv.com/post-job/?draft=<token>` is queued in the outbox and sent on the same channel, in the message's language. An incomplete message gets a how-to reply instead (at most 3 a day per number).
+3. A complete message becomes an `ats_post_drafts` row: the sender's number and a hashed token, valid 24 hours. Only someone signed in with that number can open it. It is personal to the first profile that opens it, not single-use: that profile may reopen it while it is valid. Drafts are deleted 7 days after they expire. A reply carrying `https://stawicv.com/post-job/?draft=<token>` is queued in the outbox and sent on the same channel, in the message's language. An incomplete message that used at least one label gets a how-to reply instead. The limits are 3 a day per number and 500 a day overall. A message with no label (a bare "hi") gets no reply.
 4. The poster opens the link and signs in with the same phone number. `ClaimPostDraft` prefills the form; nothing is published until they submit it with `CreatePost`, which then goes through the normal review hold.
 
 Limits: 5 drafts per number per day, 1000 a day site-wide. The redelivery of a message makes no second draft. The reply templates (`MESSAGE_TEMPLATE_POST_INTAKE_LINK`, `_HELP`, English and Swahili, `sms` and `whatsapp` bodies) are ensured at boot when intake is on.
+
+**Platform change required first (service-notification).** Inbound WhatsApp and SMS integrations put the sender's number in `Source.Detail`. But `QueueIn` stores the notification through `models.NotificationFromAPI`, which keeps only the profile and contact ids, and `ToAPI` rebuilds `Source` without the detail. As service-notification is today, the message the ATS receives has no sender, and the ATS drops it with an info log. service-notification must keep the sender's contact detail on inbound notifications and publish it. Then add a contract test that runs a webhook-shaped notification through `NotificationFromAPI` and `ToAPI`. Until then, leave `POSTS_INTAKE_ENABLED=false`.
+
+Give the rx route's queue a max-deliver or dead-letter limit. A database error is retried; a configuration fault is acknowledged and logged as an error.
+
+`POSTS_INTAKE_PARTITION_ID` (optional) drops messages that service-notification tags with another partition.
+
+WhatsApp replies are free-form text. Meta accepts them only within 24 hours of the poster's message, so they rely on the outbox draining promptly.
 
 **Owner setup before turning it on:**
 - A WhatsApp Business Account and Meta app with a dedicated number, Meta business verification, a permanent system-user access token, the phone number id, the app secret and a webhook verify token. These are stored on a service-notification WhatsApp route (settings service) for the Stawi CV partition, with Meta's callback pointed at that route.

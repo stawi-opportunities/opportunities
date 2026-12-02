@@ -68,6 +68,14 @@ func TestPay(t *testing.T) {
 		{"3000 a week", 0, 3000, "week"},
 		{"50,000 for the job", 0, 50000, "job"},
 		{"negotiable", 0, 0, ""},
+		{"12-15k per month", 12000, 15000, "month"},
+		{"12000 hadi 15000 kwa mwezi", 12000, 15000, "month"},
+		{"500 per day, 6 days a week", 0, 500, "day"},
+		{"15000 for 2 children", 0, 15000, ""},
+		{"800 from 8 pm", 0, 800, ""},
+		{"15000 pm", 0, 15000, "month"},
+		{"12,500.50 a month", 0, 12500, "month"},
+		{"1.5k a day", 0, 1500, "day"},
 		{"", 0, 0, ""},
 	}
 	for _, tc := range cases {
@@ -95,4 +103,22 @@ func TestStartDate(t *testing.T) {
 	for in, want := range cases {
 		assert.Equal(t, want, startDate(in, day), in)
 	}
+}
+
+func TestParse_DetailsKeepTheirLines(t *testing.T) {
+	r := Parse("JOB: House help\nTOWN: Thika\nDETAILS: Cooking and cleaning.\nWork - Monday to Saturday\nMust be honest.\nJOB: Driver", day)
+	assert.Equal(t, "House help", r.Draft.Occupation, "a later label does not overwrite the job")
+	assert.Equal(t, "Cooking and cleaning.\nWork - Monday to Saturday\nMust be honest.\nJOB: Driver", r.Draft.Description,
+		"a repeated label stays in the details, for the poster to see on the form")
+}
+
+func TestContactMethod_SwahiliOfIsNotWhatsApp(t *testing.T) {
+	assert.Equal(t, "call", contactMethod("piga simu wakati wa mchana"))
+	assert.Equal(t, "whatsapp", contactMethod("WhatsApp tu"))
+}
+
+// "kesho" is tomorrow in East Africa, even just after midnight there.
+func TestStartDate_EastAfricanDay(t *testing.T) {
+	lateUTC := time.Date(2026, 12, 2, 22, 30, 0, 0, time.UTC) // 01:30 on 3 Dec in Nairobi
+	assert.Equal(t, "2026-12-04", startDate("kesho", lateUTC))
 }

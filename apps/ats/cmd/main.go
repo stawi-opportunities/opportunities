@@ -245,7 +245,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	})
 
 	if drafts != nil {
-		intakeOpts = append(intakeOpts, frame.WithRegisterSubscriber(handlers.IntakeQueue, intakeURL, handlers.IntakeHandler{Service: biz}))
+		intakeOpts = append(intakeOpts, frame.WithRegisterSubscriber(handlers.IntakeQueue, intakeURL, handlers.IntakeHandler{Service: biz, Partition: cfg.PostsIntakePartitionID}))
 		if notifyClient != nil {
 			// The replies' templates (English and Swahili, SMS and WhatsApp).
 			if err := notify.EnsureDefinitions(ctx, notifyClient, notify.IntakeCatalog(
@@ -310,6 +310,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 			case <-bgCtx.Done():
 				return nil
 			case <-t.C:
+				if n, err := biz.PurgeDrafts(bgCtx); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: draft purge failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("purged", n).Info("ats: expired message drafts deleted")
+				}
 				if n, err := biz.ExpirePosts(bgCtx, 200); err != nil {
 					util.Log(bgCtx).WithError(err).Warn("ats: post expiry sweep failed")
 				} else if n > 0 {

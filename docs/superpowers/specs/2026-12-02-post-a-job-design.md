@@ -198,7 +198,9 @@ Owner setup needed: see §8.
 *As built:* the consumer subscribes to the rx route's queue (the platform's
 inbound path) rather than exposing a second Meta webhook: service-notification
 already terminates and verifies Meta's webhook (`X-Hub-Signature-256`) and the
-SMS gateway's. Parser: `pkg/postintake`. Replies go through the ATS outbox to
+SMS gateway's. **Before enabling**, service-notification must keep the
+sender's number on inbound notifications (today `NotificationFromAPI`/`ToAPI`
+drop `Source.Detail`); see docs/ops/ats-runbook.md. Parser: `pkg/postintake`. Replies go through the ATS outbox to
 the sender's number on the channel the message came in on.
 
 ## 5. Constraints

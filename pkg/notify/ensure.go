@@ -112,6 +112,23 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition, replace b
 	return nil
 }
 
+// hasLanguage reports whether t has content in lang. Search filters a
+// template's content by language but still returns the template when it
+// has none in that language, so another language's copy is not proof.
+// English, the language every template is first saved in, keeps the
+// name-only check existing templates were created under.
+func hasLanguage(t *notificationv1.Template, lang string) bool {
+	if lang == "" || strings.EqualFold(lang, "en") {
+		return true
+	}
+	for _, d := range t.GetData() {
+		if strings.EqualFold(d.GetLanguage().GetCode(), lang) {
+			return true
+		}
+	}
+	return false
+}
+
 // templateExists reports whether name is stored in language lang.
 func templateExists(ctx context.Context, cli TemplateAdmin, name, lang string) (bool, error) {
 	stream, err := cli.TemplateSearch(ctx, &notificationv1.TemplateSearchRequest{
@@ -134,7 +151,7 @@ func templateExists(ctx context.Context, cli TemplateAdmin, name, lang string) (
 			return false, err
 		}
 		for _, t := range msg.GetData() {
-			if strings.EqualFold(strings.TrimSpace(t.GetName()), name) {
+			if strings.EqualFold(strings.TrimSpace(t.GetName()), name) && hasLanguage(t, lang) {
 				return true, nil
 			}
 		}

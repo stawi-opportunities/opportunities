@@ -72,6 +72,10 @@ type Config struct {
 	// PostsIntakeQueueURL is the rx route's queue the inbound messages
 	// arrive on (binary notificationv1.Notification).
 	PostsIntakeQueueURL string `env:"POSTS_INTAKE_QUEUE_URL" envDefault:""`
+	// PostsIntakePartitionID, when set, is the partition of the Stawi CV
+	// number's rx route: a message service-notification tags with another
+	// partition is dropped (a shared or misrouted queue).
+	PostsIntakePartitionID string `env:"POSTS_INTAKE_PARTITION_ID" envDefault:""`
 	// MessageTemplatePostIntakeLink / _Help are the replies (confirm link;
 	// how to write the message), in English and Swahili.
 	MessageTemplatePostIntakeLink string `env:"MESSAGE_TEMPLATE_POST_INTAKE_LINK" envDefault:"template.opportunities.post.intake.link"`
