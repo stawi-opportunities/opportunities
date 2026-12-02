@@ -9,6 +9,7 @@
     "crawl_interval_sec": 43200,
     "priority": "hot",
     "kinds": ["job"],
+    "informal": true,
     "recipe": "opportunitiesforyoungkenyans",
     "status": "active"
   },
@@ -22,6 +23,7 @@
     "crawl_interval_sec": 43200,
     "priority": "normal",
     "kinds": ["job"],
+    "informal": true,
     "recipe": "corporatestaffing-co-ke-category",
     "status": "active"
   },
@@ -35,6 +37,7 @@
     "crawl_interval_sec": 43200,
     "priority": "normal",
     "kinds": ["job"],
+    "informal": true,
     "recipe": "corporatestaffing-co-ke-category",
     "status": "active"
   },
@@ -48,6 +51,7 @@
     "crawl_interval_sec": 43200,
     "priority": "normal",
     "kinds": ["job"],
+    "informal": true,
     "recipe": "corporatestaffing-co-ke-category",
     "status": "active"
   },
@@ -61,6 +65,7 @@
     "crawl_interval_sec": 43200,
     "priority": "normal",
     "kinds": ["job"],
+    "informal": true,
     "recipe": "corporatestaffing-co-ke-category",
     "status": "active"
   },
