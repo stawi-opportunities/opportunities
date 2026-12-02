@@ -232,6 +232,17 @@ func TestApplyEmployerListing_PostRevisions(t *testing.T) {
 		d.approve(t, l.JobID)
 		require.True(t, d.apply(t, next(l)).Visible)
 	})
+	t.Run("editing out the text a scam hold caught does not release it", func(t *testing.T) {
+		d := newPostDB(t, intp(1))
+		d.approvedPost(t, "p7") // the poster is trusted
+		l := newPost("p7")
+		l.Post.HoldReason = "fee"
+		d.apply(t, l)
+		edited := next(l)
+		edited.Post.ContentHash, edited.Post.HoldReason = "clean", ""
+		require.False(t, d.apply(t, edited).Visible, "only a moderator releases a scam hold")
+		require.Equal(t, jobqueue.HeldHiddenReason("fee"), d.row(t, l.JobID).reason())
+	})
 	t.Run("a held post stays held through a republish", func(t *testing.T) {
 		d := newPostDB(t, intp(1))
 		l := newPost("p5")

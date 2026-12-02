@@ -51,6 +51,15 @@ func TestContactLeak(t *testing.T) {
 		"apply on mamajobs.co.ke":                            "a web address",
 		"Mr.Kamau needs a driver":                            "",
 		"Ages 18-35, KCSE 2015 or later":                     "",
+		"Call 0712/345/678":                                  "a phone number",
+		"Call 0712_345_678":                                  "a phone number",
+		"Piga ０７１２３４５６７８":                                    "a phone number",
+		"Pay 12,000 - 15,000 a month":                        "",
+		"Pay 7000-15000 a month":                             "",
+		"Salary 1,200,000 UGX":                               "",
+		"Ring 254 712 345 678":                               "a phone number",
+		"Call 0712 345678 / 0722 345678":                     "a phone number",
+		"Pay 200000-250000 per year":                         "",
 	}
 	for text, want := range cases {
 		assert.Equal(t, want, contactLeak(text), text)
@@ -97,6 +106,9 @@ func TestValidatePost(t *testing.T) {
 		"bad start date":  func(p *PostInput) { p.StartDate = "tomorrow" },
 		"bidi in title":   func(p *PostInput) { p.Title = "Cook\u202e" },
 		"phone not phone": func(p *PostInput) { p.ContactPhone = "07-12" },
+		"phone in town":   func(p *PostInput) { p.Town = "Nairobi call 0712345678" },
+		"phone in job":    func(p *PostInput) { p.Occupation, p.Title = "Cook 0712 345 678", "Cook needed" },
+		"phone in name":   func(p *PostInput) { p.BusinessName = "Mama Shop 0712345678" },
 	}
 	for name, mutate := range bad {
 		in := base

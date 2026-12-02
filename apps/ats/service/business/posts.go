@@ -162,7 +162,10 @@ func applyContent(j *models.Job, p *models.Post, c PostContent) {
 	p.PayMin, p.PayMax, p.PayCurrency, p.PayPeriod = c.PayMin, c.PayMax, c.PayCurrency, c.PayPeriod
 	p.EmploymentType, p.StartDate = c.EmploymentType, c.StartDate
 	p.ContactPhone, p.ContactMethod = c.ContactPhone, c.ContactMethod
-	p.HoldReason = crawlaccept.HoldReason(c.Title, c.Description)
+	// The scam check reads every public field (a fee demand in the town or
+	// business name is as public as in the description).
+	p.HoldReason = crawlaccept.HoldReason(c.Title,
+		strings.Join([]string{c.Description, c.Occupation, c.Town, c.BusinessName}, "\n\n"))
 }
 
 // contentOf is the stored content of a post.
@@ -227,10 +230,10 @@ func (s *Service) UpdateMyPost(ctx context.Context, id string, in PostInput) (*r
 	if err != nil {
 		return nil, err
 	}
-	if c.ContactPhone != pj.Post.ContactPhone {
-		if err := s.requireOwnPhone(ctx, pj.Post.PosterProfileID, c); err != nil {
-			return nil, err
-		}
+	// Checked on every edit: a number the poster no longer holds (removed
+	// from their profile) cannot stay published through an edit.
+	if err := s.requireOwnPhone(ctx, pj.Post.PosterProfileID, c); err != nil {
+		return nil, err
 	}
 	applyContent(pj.Job, pj.Post, c)
 	return s.savePost(ctx, *pj, c,

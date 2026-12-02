@@ -211,7 +211,9 @@ func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, post
 
 func (r *postRepository) DueForExpiry(ctx context.Context, now time.Time, limit int) ([]PostedJob, error) {
 	var posts []*models.Post
-	if err := r.db(ctx, true).Where("closed_reason = '' AND expires_at <= ?", now).
+	// Read from the primary: replicas racing on one post should see the
+	// latest version (a stale read only loses the version race and logs).
+	if err := r.db(ctx, false).Where("closed_reason = '' AND expires_at <= ?", now).
 		Order("expires_at").Limit(limit).Find(&posts).Error; err != nil {
 		return nil, fmt.Errorf("ats: posts due for expiry: %w", err)
 	}

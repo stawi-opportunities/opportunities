@@ -92,8 +92,9 @@ crawl cannot reach and is the reason a CV-less seeker keeps coming back.
 - Limits (config, defaults): 3 new posts per poster per 24 h, 10 open posts per
   poster, 500 new posts per day site-wide; checked under one advisory lock.
 - Validation: description 20–1000 characters, title ≤ 80, plain text; **no URLs,
-  emails or phone numbers in title/description** (contact goes in the contact
-  field — the public text must not leak numbers); pay min ≤ max, period in
+  emails or phone numbers in any public field** (job type, title,
+  description, town, business name; digits of any script and any separators)
+  — contact goes in the contact field, the public text must not leak numbers; pay min ≤ max, period in
   hour/day/week/month/job, currency defaulted from the country; start date
   today … +90 days; duration 14/21/30 (default 21).
 - `CreatePost` writes job + post + listing outbox row in one transaction
@@ -128,7 +129,9 @@ Swahili and English names. The phone travels only on the internal queue.
      change → hidden `held: suspected scam (<reason>)`;
   3. a new post from a poster who is not trusted → hidden `held: new poster
      review`;
-  4. otherwise visible (edits of an approved post stay visible unless 2 holds).
+  4. a post held by the scam check stays held until a moderator releases it,
+     even when the poster edits the text;
+  5. otherwise visible (edits of an approved post stay visible unless 2 holds).
 - **Trusted poster** = at least `POSTS_TRUSTED_AFTER_APPROVALS` (default 1)
   approved posts and no post a moderator removed. `0` disables auto-publish
   (every post held).

@@ -55,7 +55,9 @@ var (
 	urlRe   = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.-]*://|\bwww\.|\b[a-z0-9-]+\.(?:com|co|ke|org|net|info|io|me|biz|tz|ug|rw|africa|site|online|xyz|link|ly|app|shop|store)\b)`)
 	emailRe = regexp.MustCompile(`(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}`)
 	// phoneRunRe: digits with separators that may be a phone number.
-	phoneRunRe = regexp.MustCompile(`\+?\d[\d\s().-]{6,}\d`)
+	// Any script's digits count, with the separators people put between
+	// them ("0712 345 678", "0712/345/678", "０７１２…").
+	phoneRunRe = regexp.MustCompile(`\+?\p{Nd}[\p{Nd}\s().,/_·*+-]{6,}\p{Nd}`)
 )
 
 var payPeriods = map[string]bool{
@@ -133,17 +135,80 @@ func contactLeak(s string) string {
 		return "a web address"
 	}
 	for _, run := range phoneRunRe.FindAllString(s, -1) {
-		n := 0
-		for _, r := range run {
-			if r >= '0' && r <= '9' {
-				n++
-			}
-		}
-		if n >= 9 {
+		if looksLikePhone(run) {
 			return "a phone number"
 		}
 	}
 	return ""
+}
+
+// looksLikePhone tells a phone number written any way ("+254 712 345 678",
+// "0712/345/678", "712345678") from figures that sit side by side in a job
+// ad ("8000-12000 a month", "12,000 - 15,000"): some run of its digit
+// groups must read as a whole East African number.
+func looksLikePhone(run string) bool {
+	var groups []string
+	var cur strings.Builder
+	for _, r := range run {
+		if d := digitValue(r); d >= 0 {
+			cur.WriteByte(byte('0' + d))
+			continue
+		}
+		if unicode.IsDigit(r) {
+			cur.WriteByte('5') // a digit of a script not listed: still a digit
+			continue
+		}
+		if cur.Len() > 0 {
+			groups = append(groups, cur.String())
+			cur.Reset()
+		}
+	}
+	if cur.Len() > 0 {
+		groups = append(groups, cur.String())
+	}
+	if strings.HasPrefix(strings.TrimSpace(run), "+") {
+		return len(strings.Join(groups, "")) >= 9
+	}
+	for i := range groups {
+		joined, small := "", true
+		for j := i; j < len(groups); j++ {
+			joined += groups[j]
+			small = small && len(groups[j]) <= 3
+			if phoneDigits(joined, small || j == i) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// phoneDigits: a local mobile number ("0712345678"), an international one
+// without its plus ("254712345678"), or a bare national one ("712345678",
+// written as one figure or in short groups).
+func phoneDigits(d string, compact bool) bool {
+	switch len(d) {
+	case 10:
+		return d[0] == '0' && (d[1] == '7' || d[1] == '1')
+	case 12:
+		for _, cc := range countryDialing {
+			if len(cc) == 3 && strings.HasPrefix(d, cc) && (d[3] == '7' || d[3] == '1') {
+				return true
+			}
+		}
+	case 9:
+		return compact && (d[0] == '7' || d[0] == '1')
+	}
+	return false
+}
+
+// digitValue is r's value as a decimal digit in any script, or -1.
+func digitValue(r rune) int {
+	for _, zero := range []rune{'0', '０', '٠', '۰', '०'} {
+		if r >= zero && r <= zero+9 {
+			return int(r - zero)
+		}
+	}
+	return -1
 }
 
 // PostContent is a validated post.
@@ -202,7 +267,11 @@ func ValidatePost(in PostInput, now time.Time) (PostContent, error) {
 	case n > PostDescriptionMax:
 		return PostContent{}, fmt.Errorf("%w: description over %d characters", models.ErrInvalid, PostDescriptionMax)
 	}
-	for _, f := range []struct{ name, val string }{{"title", out.Title}, {"description", out.Description}} {
+	// Every field that is shown publicly is checked, not only the text.
+	for _, f := range []struct{ name, val string }{
+		{"job type", out.Occupation}, {"title", out.Title}, {"description", out.Description},
+		{"town", out.Town}, {"business name", in.BusinessName},
+	} {
 		if leak := contactLeak(f.val); leak != "" {
 			return PostContent{}, fmt.Errorf("%w: the %s has %s; put contact details only in the contact field (seekers see it after signing in)", models.ErrInvalid, f.name, leak)
 		}
