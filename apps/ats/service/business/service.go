@@ -73,6 +73,11 @@ type Deps struct {
 	WorkspaceOwnedMax int64
 	// Posts stores free job posts (nil: posting off).
 	Posts repository.PostRepository
+	// Drafts stores job posts sent by WhatsApp/SMS until confirmed (nil:
+	// intake off).
+	Drafts repository.PostDraftRepository
+	// DraftLimits bound drafts from messages (zero fields: the defaults).
+	DraftLimits repository.DraftLimits
 	// PostLimits bound new posts (zero fields: the defaults).
 	PostLimits repository.PostLimits
 	Notify     Notifier

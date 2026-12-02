@@ -186,3 +186,22 @@ func Equivalents(title string) []string {
 	}
 	return out
 }
+
+// Canonical returns the usual English name of the occupation text names,
+// written as a title, when text is just that occupation in any of its
+// names ("mpishi" → "Cook", "Askari" → "Security guard"); ok is false for
+// anything else.
+func Canonical(text string) (string, bool) {
+	tw := strings.Join(words(text), " ")
+	if tw == "" {
+		return "", false
+	}
+	for _, g := range groups {
+		for _, t := range g.terms() {
+			if strings.Join(words(t), " ") == tw {
+				return strings.ToUpper(g.en[:1]) + g.en[1:], true
+			}
+		}
+	}
+	return "", false
+}

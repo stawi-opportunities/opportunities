@@ -70,7 +70,7 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition, replace b
 	}
 
 	if !replace {
-		exists, err := templateExists(ctx, cli, name)
+		exists, err := templateExists(ctx, cli, name, lang)
 		if err != nil {
 			// Search may be permission-denied on some environments; attempt save anyway.
 			util.Log(ctx).WithError(err).WithField("template", name).
@@ -104,7 +104,7 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition, replace b
 	})
 	if err != nil {
 		// Race: another replica created it; treat as success if it now exists.
-		if exists2, e2 := templateExists(ctx, cli, name); !replace && e2 == nil && exists2 {
+		if exists2, e2 := templateExists(ctx, cli, name, lang); !replace && e2 == nil && exists2 {
 			return nil
 		}
 		return fmt.Errorf("TemplateSave %s: %w", name, err)
@@ -112,10 +112,11 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition, replace b
 	return nil
 }
 
-func templateExists(ctx context.Context, cli TemplateAdmin, name string) (bool, error) {
+// templateExists reports whether name is stored in language lang.
+func templateExists(ctx context.Context, cli TemplateAdmin, name, lang string) (bool, error) {
 	stream, err := cli.TemplateSearch(ctx, &notificationv1.TemplateSearchRequest{
 		Query:        name,
-		LanguageCode: "en",
+		LanguageCode: lang,
 		Count:        50,
 		Page:         0,
 	})

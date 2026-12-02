@@ -125,6 +125,8 @@ const (
 	AtsServiceCloseMyPostProcedure = "/ats.v1.AtsService/CloseMyPost"
 	// AtsServiceRenewMyPostProcedure is the procedure name of the AtsService's RenewMyPost RPC.
 	AtsServiceRenewMyPostProcedure = "/ats.v1.AtsService/RenewMyPost"
+	// AtsServiceClaimPostDraftProcedure is the procedure name of the AtsService's ClaimPostDraft RPC.
+	AtsServiceClaimPostDraftProcedure = "/ats.v1.AtsService/ClaimPostDraft"
 )
 
 var (
@@ -455,6 +457,13 @@ var (
 			Procedure:  AtsServiceRenewMyPostProcedure,
 		}
 	})
+	atsServiceClaimPostDraftSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ClaimPostDraft"),
+			Procedure:  AtsServiceClaimPostDraftProcedure,
+		}
+	})
 )
 
 // AtsServiceClient is a client for the ats.v1.AtsService service.
@@ -545,6 +554,12 @@ type AtsServiceClient interface {
 	// within its last 7 days, or an expired one up to 60 days after it
 	// expired (FAILED_PRECONDITION otherwise).
 	RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error)
+	// ClaimPostDraft opens a job post sent by WhatsApp or SMS (the one-time
+	// link the reply carried) to prefill the post form. The caller must be
+	// signed in with the phone number the message came from
+	// (PERMISSION_DENIED otherwise); an unknown, expired (24 hours) or
+	// someone else's link is NOT_FOUND. Nothing is posted until CreatePost.
+	ClaimPostDraft(context.Context, *v1.ClaimPostDraftRequest) (*v1.ClaimPostDraftResponse, error)
 }
 
 // NewAtsServiceClient constructs a client for the ats.v1.AtsService service. Multiple service
@@ -641,6 +656,12 @@ type AtsServiceHandler interface {
 	// within its last 7 days, or an expired one up to 60 days after it
 	// expired (FAILED_PRECONDITION otherwise).
 	RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error)
+	// ClaimPostDraft opens a job post sent by WhatsApp or SMS (the one-time
+	// link the reply carried) to prefill the post form. The caller must be
+	// signed in with the phone number the message came from
+	// (PERMISSION_DENIED otherwise); an unknown, expired (24 hours) or
+	// someone else's link is NOT_FOUND. Nothing is posted until CreatePost.
+	ClaimPostDraft(context.Context, *v1.ClaimPostDraftRequest) (*v1.ClaimPostDraftResponse, error)
 }
 
 // RegisterAtsServiceHandler registers svc as the ats.v1.AtsService implementation on server.
@@ -691,6 +712,7 @@ func RegisterAtsServiceHandler(server *connect.Server, svc AtsServiceHandler) {
 		connect.Method{Spec: atsServiceUpdateMyPostSpec(), Handler: adapter.updateMyPost},
 		connect.Method{Spec: atsServiceCloseMyPostSpec(), Handler: adapter.closeMyPost},
 		connect.Method{Spec: atsServiceRenewMyPostSpec(), Handler: adapter.renewMyPost},
+		connect.Method{Spec: atsServiceClaimPostDraftSpec(), Handler: adapter.claimPostDraft},
 	)
 }
 
@@ -871,6 +893,10 @@ func (UnimplementedAtsServiceHandler) CloseMyPost(context.Context, *v1.CloseMyPo
 
 func (UnimplementedAtsServiceHandler) RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.RenewMyPost is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ClaimPostDraft(context.Context, *v1.ClaimPostDraftRequest) (*v1.ClaimPostDraftResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ClaimPostDraft is not implemented")
 }
 
 type atsServiceClient struct {
@@ -1224,6 +1250,14 @@ func (c *atsServiceClient) CloseMyPost(ctx context.Context, req *v1.CloseMyPostR
 func (c *atsServiceClient) RenewMyPost(ctx context.Context, req *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error) {
 	var res v1.RenewMyPostResponse
 	if err := c.client.CallUnary(ctx, atsServiceRenewMyPostSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ClaimPostDraft(ctx context.Context, req *v1.ClaimPostDraftRequest) (*v1.ClaimPostDraftResponse, error) {
+	var res v1.ClaimPostDraftResponse
+	if err := c.client.CallUnary(ctx, atsServiceClaimPostDraftSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1753,6 +1787,18 @@ func (h atsServiceHandler) renewMyPost(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.RenewMyPost(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) claimPostDraft(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClaimPostDraftRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClaimPostDraft(ctx, &req)
 	if err != nil {
 		return err
 	}

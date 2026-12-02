@@ -226,6 +226,9 @@ const (
 	OutboxKindInterviewScheduled = "interview.scheduled"
 	// OutboxKindListing carries a job's public-listing state to the catalog.
 	OutboxKindListing = "listing.sync"
+	// OutboxKindPostIntakeReply answers a job post sent by WhatsApp or SMS
+	// (the confirm link, or how to write the message).
+	OutboxKindPostIntakeReply = "post.intake.reply"
 	// OutboxKindApplicationUpdated is a candidate's application-status email.
 	OutboxKindApplicationUpdated = "application.updated"
 	// OutboxKindWorkspaceInvite is a workspace invitation email.
@@ -256,5 +259,6 @@ func Schema() []any {
 		&WorkspaceMember{},
 		&WorkspaceInvite{},
 		&Post{},
+		&PostDraft{},
 	}
 }

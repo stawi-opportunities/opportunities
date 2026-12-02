@@ -169,6 +169,7 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	biz := business.NewService(business.Deps{
 		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
 		Posts:        repository.NewPostRepository(dbPool, PostRegistry),
+		Drafts:       repository.NewPostDraftRepository(dbPool, PostRegistry),
 		Partitions:   partitions,
 		Emails:       emails,
 		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),

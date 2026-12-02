@@ -350,6 +350,12 @@ service AtsService {
   // within its last 7 days, or an expired one up to 60 days after it
   // expired (FAILED_PRECONDITION otherwise).
   rpc RenewMyPost(RenewMyPostRequest) returns (RenewMyPostResponse) {}
+  // ClaimPostDraft opens a job post sent by WhatsApp or SMS (the one-time
+  // link the reply carried) to prefill the post form. The caller must be
+  // signed in with the phone number the message came from
+  // (PERMISSION_DENIED otherwise); an unknown, expired (24 hours) or
+  // someone else's link is NOT_FOUND. Nothing is posted until CreatePost.
+  rpc ClaimPostDraft(ClaimPostDraftRequest) returns (ClaimPostDraftResponse) {}
 }
 
 // --- Domain messages (unchanged contract) ---
@@ -927,4 +933,13 @@ message RenewMyPostRequest {
 }
 message RenewMyPostResponse {
   Post post = 1;
+}
+
+message ClaimPostDraftRequest {
+  string token = 1;
+}
+message ClaimPostDraftResponse {
+  // The message's fields as a post form (contact_phone is the sender).
+  PostInput post = 1;
+  string expires_at = 2;
 }

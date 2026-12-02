@@ -125,3 +125,18 @@ func postProto(pj repository.PostedJob, now time.Time) *atsv1.Post {
 	}
 	return out
 }
+
+func (s *ConnectServer) ClaimPostDraft(ctx context.Context, req *atsv1.ClaimPostDraftRequest) (*atsv1.ClaimPostDraftResponse, error) {
+	in, expires, err := s.svc.ClaimPostDraft(ctx, req.GetToken())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	post := &atsv1.PostInput{
+		Occupation: in.Occupation, Description: in.Description, Town: in.Town, Country: in.Country,
+		StartDate: in.StartDate, ContactPhone: in.ContactPhone, ContactMethod: in.ContactMethod,
+	}
+	if in.PayMin > 0 || in.PayMax > 0 {
+		post.Pay = &atsv1.Pay{Min: in.PayMin, Max: in.PayMax, Period: in.PayPeriod}
+	}
+	return &atsv1.ClaimPostDraftResponse{Post: post, ExpiresAt: fmtTime(expires)}, nil
+}

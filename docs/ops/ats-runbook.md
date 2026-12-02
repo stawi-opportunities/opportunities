@@ -125,6 +125,31 @@ Design: `docs/superpowers/specs/2026-12-02-post-a-job-design.md`.
 - The `post-expiry` loop closes posts past `expires_at` every 5 minutes (listing reason `expired`). Posters renew in the last 7 days or up to 60 days after expiry.
 - Posts are never applyable through `ApplyToJob`. Seekers reveal the number on the job page (`apps/api`, signed in). Reveals are capped at `POSTS_CONTACT_REVEALS_PER_DAY` (30) per account and `POSTS_CONTACT_REVEALS_PER_NETWORK_DAY` (300) per IPv4 address or IPv6 /64. The network is stored only as an HMAC keyed with `POSTS_REVEAL_NETWORK_SECRET`, a secret shared by every api replica; without it, the per-network cap is off. The worker deletes reveals after 90 days. The client address is Cloudflare's `CF-Connecting-IP`, believed only when the request's peer is a private or loopback address (the tunnel or gateway inside the cluster). The api origin must stay reachable only through Cloudflare and the cluster gateway.
 
+### Job posts by WhatsApp or SMS (`POSTS_INTAKE_ENABLED`, off by default)
+
+People send the Stawi CV number one message with labelled lines (English or Swahili):
+
+```
+KAZI: Mpishi            JOB: Cook
+MJI: Nakuru             TOWN: Nakuru
+MSHAHARA: 15000 kwa mwezi   PAY: 15000 a month
+KUANZA: sasa            START: now
+MAWASILIANO: whatsapp   CONTACT: call / whatsapp / both
+MAELEZO: ...            DETAILS: ...
+```
+
+1. service-notification receives the message, through Meta's webhook (`/notification/whatsapp/receive/notification/{routeID}`) or the SMS gateway. It publishes the message to the queue of the Stawi CV **rx route** as a binary `notificationv1.Notification`.
+2. The ATS subscribes to that queue (`POSTS_INTAKE_QUEUE_URL`, handler `handlers.IntakeHandler`) and parses the message (`pkg/postintake`).
+3. A complete message becomes an `ats_post_drafts` row: the sender's number, a hashed one-time token, valid 24 hours. A reply carrying `https://stawicv.com/post-job/?draft=<token>` is queued in the outbox and sent on the same channel, in the message's language. An incomplete message gets a how-to reply instead (at most 3 a day per number).
+4. The poster opens the link and signs in with the same phone number. `ClaimPostDraft` prefills the form; nothing is published until they submit it with `CreatePost`, which then goes through the normal review hold.
+
+Limits: 5 drafts per number per day, 1000 a day site-wide. The redelivery of a message makes no second draft. The reply templates (`MESSAGE_TEMPLATE_POST_INTAKE_LINK`, `_HELP`, English and Swahili, `sms` and `whatsapp` bodies) are ensured at boot when intake is on.
+
+**Owner setup before turning it on:**
+- A WhatsApp Business Account and Meta app with a dedicated number, Meta business verification, a permanent system-user access token, the phone number id, the app secret and a webhook verify token. These are stored on a service-notification WhatsApp route (settings service) for the Stawi CV partition, with Meta's callback pointed at that route.
+- An `rx` WhatsApp route (and optionally an Africa's Talking SMS rx route on a shortcode or keyword) whose queue URI the ATS consumes (`POSTS_INTAKE_QUEUE_URL`).
+- Replies are sent inside the 24-hour window the poster's own message opened, so no Meta-approved template is needed for them.
+
 ## Makefile
 
 ```bash

@@ -195,6 +195,12 @@ parser, drafts (`ats_post_drafts`, 24 h, hashed token), `ClaimPostDraft` RPC,
 message templates (EN/SW), and the inbound handler on a configurable queue.
 Owner setup needed: see §8.
 
+*As built:* the consumer subscribes to the rx route's queue (the platform's
+inbound path) rather than exposing a second Meta webhook: service-notification
+already terminates and verifies Meta's webhook (`X-Hub-Signature-256`) and the
+SMS gateway's. Parser: `pkg/postintake`. Replies go through the ATS outbox to
+the sender's number on the channel the message came in on.
+
 ## 5. Constraints
 
 - Cloudflare Pages deploys `main` at once: every UI entry point degrades until

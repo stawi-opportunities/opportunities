@@ -5896,6 +5896,103 @@ func (x *RenewMyPostResponse) GetPost() *Post {
 	return nil
 }
 
+type ClaimPostDraftRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClaimPostDraftRequest) Reset() {
+	*x = ClaimPostDraftRequest{}
+	mi := &file_ats_v1_ats_proto_msgTypes[104]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimPostDraftRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimPostDraftRequest) ProtoMessage() {}
+
+func (x *ClaimPostDraftRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[104]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimPostDraftRequest.ProtoReflect.Descriptor instead.
+func (*ClaimPostDraftRequest) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{104}
+}
+
+func (x *ClaimPostDraftRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type ClaimPostDraftResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The message's fields as a post form (contact_phone is the sender).
+	Post          *PostInput `protobuf:"bytes,1,opt,name=post,proto3" json:"post,omitempty"`
+	ExpiresAt     string     `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClaimPostDraftResponse) Reset() {
+	*x = ClaimPostDraftResponse{}
+	mi := &file_ats_v1_ats_proto_msgTypes[105]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimPostDraftResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimPostDraftResponse) ProtoMessage() {}
+
+func (x *ClaimPostDraftResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ats_v1_ats_proto_msgTypes[105]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimPostDraftResponse.ProtoReflect.Descriptor instead.
+func (*ClaimPostDraftResponse) Descriptor() ([]byte, []int) {
+	return file_ats_v1_ats_proto_rawDescGZIP(), []int{105}
+}
+
+func (x *ClaimPostDraftResponse) GetPost() *PostInput {
+	if x != nil {
+		return x.Post
+	}
+	return nil
+}
+
+func (x *ClaimPostDraftResponse) GetExpiresAt() string {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return ""
+}
+
 var File_ats_v1_ats_proto protoreflect.FileDescriptor
 
 const file_ats_v1_ats_proto_rawDesc = "" +
@@ -6326,7 +6423,13 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\"7\n" +
 	"\x13RenewMyPostResponse\x12 \n" +
-	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post2\xb8.\n" +
+	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\"-\n" +
+	"\x15ClaimPostDraftRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\"^\n" +
+	"\x16ClaimPostDraftResponse\x12%\n" +
+	"\x04post\x18\x01 \x01(\v2\x11.ats.v1.PostInputR\x04post\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\x02 \x01(\tR\texpiresAt2\x8b/\n" +
 	"\n" +
 	"AtsService\x12f\n" +
 	"\fGetDashboard\x12\x1b.ats.v1.GetDashboardRequest\x1a\x1c.ats.v1.GetDashboardResponse\"\x1b\x82\xb5\x18\x14\n" +
@@ -6407,7 +6510,8 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\tGetMyPost\x12\x18.ats.v1.GetMyPostRequest\x1a\x19.ats.v1.GetMyPostResponse\"\x03\x90\x02\x01\x12K\n" +
 	"\fUpdateMyPost\x12\x1b.ats.v1.UpdateMyPostRequest\x1a\x1c.ats.v1.UpdateMyPostResponse\"\x00\x12H\n" +
 	"\vCloseMyPost\x12\x1a.ats.v1.CloseMyPostRequest\x1a\x1b.ats.v1.CloseMyPostResponse\"\x00\x12H\n" +
-	"\vRenewMyPost\x12\x1a.ats.v1.RenewMyPostRequest\x1a\x1b.ats.v1.RenewMyPostResponse\"\x00\x1a\x9c\r\x82\xb5\x18\x97\r\n" +
+	"\vRenewMyPost\x12\x1a.ats.v1.RenewMyPostRequest\x1a\x1b.ats.v1.RenewMyPostResponse\"\x00\x12Q\n" +
+	"\x0eClaimPostDraft\x12\x1d.ats.v1.ClaimPostDraftRequest\x1a\x1e.ats.v1.ClaimPostDraftResponse\"\x00\x1a\x9c\r\x82\xb5\x18\x97\r\n" +
 	"\vservice_ats\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
 	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x1a\x92\x02\b\x01\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
 	"ats_ai_use\x12\bats_hire\x12\vats_publish\x12\x10ats_members_view\x12\x12ats_members_manage\x1a\x92\x02\b\x02\x12\x12ats_dashboard_view\x12\fats_job_view\x12\x0eats_job_manage\x12\x14ats_application_view\x12\x16ats_application_manage\x12\x12ats_interview_view\x12\x14ats_interview_manage\x12\x0fats_talent_view\x12\x11ats_talent_manage\x12\x17ats_availability_manage\x12\n" +
@@ -6430,7 +6534,7 @@ func file_ats_v1_ats_proto_rawDescGZIP() []byte {
 	return file_ats_v1_ats_proto_rawDescData
 }
 
-var file_ats_v1_ats_proto_msgTypes = make([]protoimpl.MessageInfo, 104)
+var file_ats_v1_ats_proto_msgTypes = make([]protoimpl.MessageInfo, 106)
 var file_ats_v1_ats_proto_goTypes = []any{
 	(*Job)(nil),                          // 0: ats.v1.Job
 	(*Application)(nil),                  // 1: ats.v1.Application
@@ -6536,6 +6640,8 @@ var file_ats_v1_ats_proto_goTypes = []any{
 	(*CloseMyPostResponse)(nil),          // 101: ats.v1.CloseMyPostResponse
 	(*RenewMyPostRequest)(nil),           // 102: ats.v1.RenewMyPostRequest
 	(*RenewMyPostResponse)(nil),          // 103: ats.v1.RenewMyPostResponse
+	(*ClaimPostDraftRequest)(nil),        // 104: ats.v1.ClaimPostDraftRequest
+	(*ClaimPostDraftResponse)(nil),       // 105: ats.v1.ClaimPostDraftResponse
 }
 var file_ats_v1_ats_proto_depIdxs = []int32{
 	4,   // 0: ats.v1.Availability.rules:type_name -> ats.v1.WeekRule
@@ -6588,99 +6694,102 @@ var file_ats_v1_ats_proto_depIdxs = []int32{
 	88,  // 47: ats.v1.UpdateMyPostResponse.post:type_name -> ats.v1.Post
 	88,  // 48: ats.v1.CloseMyPostResponse.post:type_name -> ats.v1.Post
 	88,  // 49: ats.v1.RenewMyPostResponse.post:type_name -> ats.v1.Post
-	10,  // 50: ats.v1.AtsService.GetDashboard:input_type -> ats.v1.GetDashboardRequest
-	12,  // 51: ats.v1.AtsService.ListJobs:input_type -> ats.v1.ListJobsRequest
-	14,  // 52: ats.v1.AtsService.CreateJob:input_type -> ats.v1.CreateJobRequest
-	16,  // 53: ats.v1.AtsService.GetJob:input_type -> ats.v1.GetJobRequest
-	18,  // 54: ats.v1.AtsService.UpdateJob:input_type -> ats.v1.UpdateJobRequest
-	20,  // 55: ats.v1.AtsService.CloseJob:input_type -> ats.v1.CloseJobRequest
-	22,  // 56: ats.v1.AtsService.PublishJob:input_type -> ats.v1.PublishJobRequest
-	24,  // 57: ats.v1.AtsService.UnpublishJob:input_type -> ats.v1.UnpublishJobRequest
-	26,  // 58: ats.v1.AtsService.ListApplications:input_type -> ats.v1.ListApplicationsRequest
-	28,  // 59: ats.v1.AtsService.CreateApplication:input_type -> ats.v1.CreateApplicationRequest
-	30,  // 60: ats.v1.AtsService.GetApplication:input_type -> ats.v1.GetApplicationRequest
-	32,  // 61: ats.v1.AtsService.AdvanceApplication:input_type -> ats.v1.AdvanceApplicationRequest
-	34,  // 62: ats.v1.AtsService.HireApplication:input_type -> ats.v1.HireApplicationRequest
-	36,  // 63: ats.v1.AtsService.ListTalent:input_type -> ats.v1.ListTalentRequest
-	38,  // 64: ats.v1.AtsService.AddTalent:input_type -> ats.v1.AddTalentRequest
-	40,  // 65: ats.v1.AtsService.ListInterviews:input_type -> ats.v1.ListInterviewsRequest
-	42,  // 66: ats.v1.AtsService.ProposeInterview:input_type -> ats.v1.ProposeInterviewRequest
-	44,  // 67: ats.v1.AtsService.ListInterviewSlots:input_type -> ats.v1.ListInterviewSlotsRequest
-	46,  // 68: ats.v1.AtsService.BookInterview:input_type -> ats.v1.BookInterviewRequest
-	54,  // 69: ats.v1.AtsService.GetInterviewICS:input_type -> ats.v1.GetInterviewICSRequest
-	56,  // 70: ats.v1.AtsService.GetMyAvailability:input_type -> ats.v1.GetMyAvailabilityRequest
-	58,  // 71: ats.v1.AtsService.SetMyAvailability:input_type -> ats.v1.SetMyAvailabilityRequest
-	69,  // 72: ats.v1.AtsService.CreateWorkspace:input_type -> ats.v1.CreateWorkspaceRequest
-	71,  // 73: ats.v1.AtsService.ListMyWorkspaces:input_type -> ats.v1.ListMyWorkspacesRequest
-	73,  // 74: ats.v1.AtsService.AcceptInvite:input_type -> ats.v1.AcceptInviteRequest
-	75,  // 75: ats.v1.AtsService.ListMembers:input_type -> ats.v1.ListMembersRequest
-	77,  // 76: ats.v1.AtsService.InviteMember:input_type -> ats.v1.InviteMemberRequest
-	79,  // 77: ats.v1.AtsService.ListInvites:input_type -> ats.v1.ListInvitesRequest
-	81,  // 78: ats.v1.AtsService.RevokeInvite:input_type -> ats.v1.RevokeInviteRequest
-	83,  // 79: ats.v1.AtsService.ChangeMemberRole:input_type -> ats.v1.ChangeMemberRoleRequest
-	85,  // 80: ats.v1.AtsService.RemoveMember:input_type -> ats.v1.RemoveMemberRequest
-	62,  // 81: ats.v1.AtsService.ApplyToJob:input_type -> ats.v1.ApplyToJobRequest
-	60,  // 82: ats.v1.AtsService.ListMyApplications:input_type -> ats.v1.ListMyApplicationsRequest
-	48,  // 83: ats.v1.AtsService.ListMyInterviews:input_type -> ats.v1.ListMyInterviewsRequest
-	50,  // 84: ats.v1.AtsService.ListMyInterviewSlots:input_type -> ats.v1.ListMyInterviewSlotsRequest
-	52,  // 85: ats.v1.AtsService.BookMyInterview:input_type -> ats.v1.BookMyInterviewRequest
-	64,  // 86: ats.v1.AtsService.ScreenSummary:input_type -> ats.v1.ScreenSummaryRequest
-	90,  // 87: ats.v1.AtsService.GetPostingConfig:input_type -> ats.v1.GetPostingConfigRequest
-	92,  // 88: ats.v1.AtsService.CreatePost:input_type -> ats.v1.CreatePostRequest
-	94,  // 89: ats.v1.AtsService.ListMyPosts:input_type -> ats.v1.ListMyPostsRequest
-	96,  // 90: ats.v1.AtsService.GetMyPost:input_type -> ats.v1.GetMyPostRequest
-	98,  // 91: ats.v1.AtsService.UpdateMyPost:input_type -> ats.v1.UpdateMyPostRequest
-	100, // 92: ats.v1.AtsService.CloseMyPost:input_type -> ats.v1.CloseMyPostRequest
-	102, // 93: ats.v1.AtsService.RenewMyPost:input_type -> ats.v1.RenewMyPostRequest
-	11,  // 94: ats.v1.AtsService.GetDashboard:output_type -> ats.v1.GetDashboardResponse
-	13,  // 95: ats.v1.AtsService.ListJobs:output_type -> ats.v1.ListJobsResponse
-	15,  // 96: ats.v1.AtsService.CreateJob:output_type -> ats.v1.CreateJobResponse
-	17,  // 97: ats.v1.AtsService.GetJob:output_type -> ats.v1.GetJobResponse
-	19,  // 98: ats.v1.AtsService.UpdateJob:output_type -> ats.v1.UpdateJobResponse
-	21,  // 99: ats.v1.AtsService.CloseJob:output_type -> ats.v1.CloseJobResponse
-	23,  // 100: ats.v1.AtsService.PublishJob:output_type -> ats.v1.PublishJobResponse
-	25,  // 101: ats.v1.AtsService.UnpublishJob:output_type -> ats.v1.UnpublishJobResponse
-	27,  // 102: ats.v1.AtsService.ListApplications:output_type -> ats.v1.ListApplicationsResponse
-	29,  // 103: ats.v1.AtsService.CreateApplication:output_type -> ats.v1.CreateApplicationResponse
-	31,  // 104: ats.v1.AtsService.GetApplication:output_type -> ats.v1.GetApplicationResponse
-	33,  // 105: ats.v1.AtsService.AdvanceApplication:output_type -> ats.v1.AdvanceApplicationResponse
-	35,  // 106: ats.v1.AtsService.HireApplication:output_type -> ats.v1.HireApplicationResponse
-	37,  // 107: ats.v1.AtsService.ListTalent:output_type -> ats.v1.ListTalentResponse
-	39,  // 108: ats.v1.AtsService.AddTalent:output_type -> ats.v1.AddTalentResponse
-	41,  // 109: ats.v1.AtsService.ListInterviews:output_type -> ats.v1.ListInterviewsResponse
-	43,  // 110: ats.v1.AtsService.ProposeInterview:output_type -> ats.v1.ProposeInterviewResponse
-	45,  // 111: ats.v1.AtsService.ListInterviewSlots:output_type -> ats.v1.ListInterviewSlotsResponse
-	47,  // 112: ats.v1.AtsService.BookInterview:output_type -> ats.v1.BookInterviewResponse
-	55,  // 113: ats.v1.AtsService.GetInterviewICS:output_type -> ats.v1.GetInterviewICSResponse
-	57,  // 114: ats.v1.AtsService.GetMyAvailability:output_type -> ats.v1.GetMyAvailabilityResponse
-	59,  // 115: ats.v1.AtsService.SetMyAvailability:output_type -> ats.v1.SetMyAvailabilityResponse
-	70,  // 116: ats.v1.AtsService.CreateWorkspace:output_type -> ats.v1.CreateWorkspaceResponse
-	72,  // 117: ats.v1.AtsService.ListMyWorkspaces:output_type -> ats.v1.ListMyWorkspacesResponse
-	74,  // 118: ats.v1.AtsService.AcceptInvite:output_type -> ats.v1.AcceptInviteResponse
-	76,  // 119: ats.v1.AtsService.ListMembers:output_type -> ats.v1.ListMembersResponse
-	78,  // 120: ats.v1.AtsService.InviteMember:output_type -> ats.v1.InviteMemberResponse
-	80,  // 121: ats.v1.AtsService.ListInvites:output_type -> ats.v1.ListInvitesResponse
-	82,  // 122: ats.v1.AtsService.RevokeInvite:output_type -> ats.v1.RevokeInviteResponse
-	84,  // 123: ats.v1.AtsService.ChangeMemberRole:output_type -> ats.v1.ChangeMemberRoleResponse
-	86,  // 124: ats.v1.AtsService.RemoveMember:output_type -> ats.v1.RemoveMemberResponse
-	63,  // 125: ats.v1.AtsService.ApplyToJob:output_type -> ats.v1.ApplyToJobResponse
-	61,  // 126: ats.v1.AtsService.ListMyApplications:output_type -> ats.v1.ListMyApplicationsResponse
-	49,  // 127: ats.v1.AtsService.ListMyInterviews:output_type -> ats.v1.ListMyInterviewsResponse
-	51,  // 128: ats.v1.AtsService.ListMyInterviewSlots:output_type -> ats.v1.ListMyInterviewSlotsResponse
-	53,  // 129: ats.v1.AtsService.BookMyInterview:output_type -> ats.v1.BookMyInterviewResponse
-	65,  // 130: ats.v1.AtsService.ScreenSummary:output_type -> ats.v1.ScreenSummaryResponse
-	91,  // 131: ats.v1.AtsService.GetPostingConfig:output_type -> ats.v1.GetPostingConfigResponse
-	93,  // 132: ats.v1.AtsService.CreatePost:output_type -> ats.v1.CreatePostResponse
-	95,  // 133: ats.v1.AtsService.ListMyPosts:output_type -> ats.v1.ListMyPostsResponse
-	97,  // 134: ats.v1.AtsService.GetMyPost:output_type -> ats.v1.GetMyPostResponse
-	99,  // 135: ats.v1.AtsService.UpdateMyPost:output_type -> ats.v1.UpdateMyPostResponse
-	101, // 136: ats.v1.AtsService.CloseMyPost:output_type -> ats.v1.CloseMyPostResponse
-	103, // 137: ats.v1.AtsService.RenewMyPost:output_type -> ats.v1.RenewMyPostResponse
-	94,  // [94:138] is the sub-list for method output_type
-	50,  // [50:94] is the sub-list for method input_type
-	50,  // [50:50] is the sub-list for extension type_name
-	50,  // [50:50] is the sub-list for extension extendee
-	0,   // [0:50] is the sub-list for field type_name
+	89,  // 50: ats.v1.ClaimPostDraftResponse.post:type_name -> ats.v1.PostInput
+	10,  // 51: ats.v1.AtsService.GetDashboard:input_type -> ats.v1.GetDashboardRequest
+	12,  // 52: ats.v1.AtsService.ListJobs:input_type -> ats.v1.ListJobsRequest
+	14,  // 53: ats.v1.AtsService.CreateJob:input_type -> ats.v1.CreateJobRequest
+	16,  // 54: ats.v1.AtsService.GetJob:input_type -> ats.v1.GetJobRequest
+	18,  // 55: ats.v1.AtsService.UpdateJob:input_type -> ats.v1.UpdateJobRequest
+	20,  // 56: ats.v1.AtsService.CloseJob:input_type -> ats.v1.CloseJobRequest
+	22,  // 57: ats.v1.AtsService.PublishJob:input_type -> ats.v1.PublishJobRequest
+	24,  // 58: ats.v1.AtsService.UnpublishJob:input_type -> ats.v1.UnpublishJobRequest
+	26,  // 59: ats.v1.AtsService.ListApplications:input_type -> ats.v1.ListApplicationsRequest
+	28,  // 60: ats.v1.AtsService.CreateApplication:input_type -> ats.v1.CreateApplicationRequest
+	30,  // 61: ats.v1.AtsService.GetApplication:input_type -> ats.v1.GetApplicationRequest
+	32,  // 62: ats.v1.AtsService.AdvanceApplication:input_type -> ats.v1.AdvanceApplicationRequest
+	34,  // 63: ats.v1.AtsService.HireApplication:input_type -> ats.v1.HireApplicationRequest
+	36,  // 64: ats.v1.AtsService.ListTalent:input_type -> ats.v1.ListTalentRequest
+	38,  // 65: ats.v1.AtsService.AddTalent:input_type -> ats.v1.AddTalentRequest
+	40,  // 66: ats.v1.AtsService.ListInterviews:input_type -> ats.v1.ListInterviewsRequest
+	42,  // 67: ats.v1.AtsService.ProposeInterview:input_type -> ats.v1.ProposeInterviewRequest
+	44,  // 68: ats.v1.AtsService.ListInterviewSlots:input_type -> ats.v1.ListInterviewSlotsRequest
+	46,  // 69: ats.v1.AtsService.BookInterview:input_type -> ats.v1.BookInterviewRequest
+	54,  // 70: ats.v1.AtsService.GetInterviewICS:input_type -> ats.v1.GetInterviewICSRequest
+	56,  // 71: ats.v1.AtsService.GetMyAvailability:input_type -> ats.v1.GetMyAvailabilityRequest
+	58,  // 72: ats.v1.AtsService.SetMyAvailability:input_type -> ats.v1.SetMyAvailabilityRequest
+	69,  // 73: ats.v1.AtsService.CreateWorkspace:input_type -> ats.v1.CreateWorkspaceRequest
+	71,  // 74: ats.v1.AtsService.ListMyWorkspaces:input_type -> ats.v1.ListMyWorkspacesRequest
+	73,  // 75: ats.v1.AtsService.AcceptInvite:input_type -> ats.v1.AcceptInviteRequest
+	75,  // 76: ats.v1.AtsService.ListMembers:input_type -> ats.v1.ListMembersRequest
+	77,  // 77: ats.v1.AtsService.InviteMember:input_type -> ats.v1.InviteMemberRequest
+	79,  // 78: ats.v1.AtsService.ListInvites:input_type -> ats.v1.ListInvitesRequest
+	81,  // 79: ats.v1.AtsService.RevokeInvite:input_type -> ats.v1.RevokeInviteRequest
+	83,  // 80: ats.v1.AtsService.ChangeMemberRole:input_type -> ats.v1.ChangeMemberRoleRequest
+	85,  // 81: ats.v1.AtsService.RemoveMember:input_type -> ats.v1.RemoveMemberRequest
+	62,  // 82: ats.v1.AtsService.ApplyToJob:input_type -> ats.v1.ApplyToJobRequest
+	60,  // 83: ats.v1.AtsService.ListMyApplications:input_type -> ats.v1.ListMyApplicationsRequest
+	48,  // 84: ats.v1.AtsService.ListMyInterviews:input_type -> ats.v1.ListMyInterviewsRequest
+	50,  // 85: ats.v1.AtsService.ListMyInterviewSlots:input_type -> ats.v1.ListMyInterviewSlotsRequest
+	52,  // 86: ats.v1.AtsService.BookMyInterview:input_type -> ats.v1.BookMyInterviewRequest
+	64,  // 87: ats.v1.AtsService.ScreenSummary:input_type -> ats.v1.ScreenSummaryRequest
+	90,  // 88: ats.v1.AtsService.GetPostingConfig:input_type -> ats.v1.GetPostingConfigRequest
+	92,  // 89: ats.v1.AtsService.CreatePost:input_type -> ats.v1.CreatePostRequest
+	94,  // 90: ats.v1.AtsService.ListMyPosts:input_type -> ats.v1.ListMyPostsRequest
+	96,  // 91: ats.v1.AtsService.GetMyPost:input_type -> ats.v1.GetMyPostRequest
+	98,  // 92: ats.v1.AtsService.UpdateMyPost:input_type -> ats.v1.UpdateMyPostRequest
+	100, // 93: ats.v1.AtsService.CloseMyPost:input_type -> ats.v1.CloseMyPostRequest
+	102, // 94: ats.v1.AtsService.RenewMyPost:input_type -> ats.v1.RenewMyPostRequest
+	104, // 95: ats.v1.AtsService.ClaimPostDraft:input_type -> ats.v1.ClaimPostDraftRequest
+	11,  // 96: ats.v1.AtsService.GetDashboard:output_type -> ats.v1.GetDashboardResponse
+	13,  // 97: ats.v1.AtsService.ListJobs:output_type -> ats.v1.ListJobsResponse
+	15,  // 98: ats.v1.AtsService.CreateJob:output_type -> ats.v1.CreateJobResponse
+	17,  // 99: ats.v1.AtsService.GetJob:output_type -> ats.v1.GetJobResponse
+	19,  // 100: ats.v1.AtsService.UpdateJob:output_type -> ats.v1.UpdateJobResponse
+	21,  // 101: ats.v1.AtsService.CloseJob:output_type -> ats.v1.CloseJobResponse
+	23,  // 102: ats.v1.AtsService.PublishJob:output_type -> ats.v1.PublishJobResponse
+	25,  // 103: ats.v1.AtsService.UnpublishJob:output_type -> ats.v1.UnpublishJobResponse
+	27,  // 104: ats.v1.AtsService.ListApplications:output_type -> ats.v1.ListApplicationsResponse
+	29,  // 105: ats.v1.AtsService.CreateApplication:output_type -> ats.v1.CreateApplicationResponse
+	31,  // 106: ats.v1.AtsService.GetApplication:output_type -> ats.v1.GetApplicationResponse
+	33,  // 107: ats.v1.AtsService.AdvanceApplication:output_type -> ats.v1.AdvanceApplicationResponse
+	35,  // 108: ats.v1.AtsService.HireApplication:output_type -> ats.v1.HireApplicationResponse
+	37,  // 109: ats.v1.AtsService.ListTalent:output_type -> ats.v1.ListTalentResponse
+	39,  // 110: ats.v1.AtsService.AddTalent:output_type -> ats.v1.AddTalentResponse
+	41,  // 111: ats.v1.AtsService.ListInterviews:output_type -> ats.v1.ListInterviewsResponse
+	43,  // 112: ats.v1.AtsService.ProposeInterview:output_type -> ats.v1.ProposeInterviewResponse
+	45,  // 113: ats.v1.AtsService.ListInterviewSlots:output_type -> ats.v1.ListInterviewSlotsResponse
+	47,  // 114: ats.v1.AtsService.BookInterview:output_type -> ats.v1.BookInterviewResponse
+	55,  // 115: ats.v1.AtsService.GetInterviewICS:output_type -> ats.v1.GetInterviewICSResponse
+	57,  // 116: ats.v1.AtsService.GetMyAvailability:output_type -> ats.v1.GetMyAvailabilityResponse
+	59,  // 117: ats.v1.AtsService.SetMyAvailability:output_type -> ats.v1.SetMyAvailabilityResponse
+	70,  // 118: ats.v1.AtsService.CreateWorkspace:output_type -> ats.v1.CreateWorkspaceResponse
+	72,  // 119: ats.v1.AtsService.ListMyWorkspaces:output_type -> ats.v1.ListMyWorkspacesResponse
+	74,  // 120: ats.v1.AtsService.AcceptInvite:output_type -> ats.v1.AcceptInviteResponse
+	76,  // 121: ats.v1.AtsService.ListMembers:output_type -> ats.v1.ListMembersResponse
+	78,  // 122: ats.v1.AtsService.InviteMember:output_type -> ats.v1.InviteMemberResponse
+	80,  // 123: ats.v1.AtsService.ListInvites:output_type -> ats.v1.ListInvitesResponse
+	82,  // 124: ats.v1.AtsService.RevokeInvite:output_type -> ats.v1.RevokeInviteResponse
+	84,  // 125: ats.v1.AtsService.ChangeMemberRole:output_type -> ats.v1.ChangeMemberRoleResponse
+	86,  // 126: ats.v1.AtsService.RemoveMember:output_type -> ats.v1.RemoveMemberResponse
+	63,  // 127: ats.v1.AtsService.ApplyToJob:output_type -> ats.v1.ApplyToJobResponse
+	61,  // 128: ats.v1.AtsService.ListMyApplications:output_type -> ats.v1.ListMyApplicationsResponse
+	49,  // 129: ats.v1.AtsService.ListMyInterviews:output_type -> ats.v1.ListMyInterviewsResponse
+	51,  // 130: ats.v1.AtsService.ListMyInterviewSlots:output_type -> ats.v1.ListMyInterviewSlotsResponse
+	53,  // 131: ats.v1.AtsService.BookMyInterview:output_type -> ats.v1.BookMyInterviewResponse
+	65,  // 132: ats.v1.AtsService.ScreenSummary:output_type -> ats.v1.ScreenSummaryResponse
+	91,  // 133: ats.v1.AtsService.GetPostingConfig:output_type -> ats.v1.GetPostingConfigResponse
+	93,  // 134: ats.v1.AtsService.CreatePost:output_type -> ats.v1.CreatePostResponse
+	95,  // 135: ats.v1.AtsService.ListMyPosts:output_type -> ats.v1.ListMyPostsResponse
+	97,  // 136: ats.v1.AtsService.GetMyPost:output_type -> ats.v1.GetMyPostResponse
+	99,  // 137: ats.v1.AtsService.UpdateMyPost:output_type -> ats.v1.UpdateMyPostResponse
+	101, // 138: ats.v1.AtsService.CloseMyPost:output_type -> ats.v1.CloseMyPostResponse
+	103, // 139: ats.v1.AtsService.RenewMyPost:output_type -> ats.v1.RenewMyPostResponse
+	105, // 140: ats.v1.AtsService.ClaimPostDraft:output_type -> ats.v1.ClaimPostDraftResponse
+	96,  // [96:141] is the sub-list for method output_type
+	51,  // [51:96] is the sub-list for method input_type
+	51,  // [51:51] is the sub-list for extension type_name
+	51,  // [51:51] is the sub-list for extension extendee
+	0,   // [0:51] is the sub-list for field type_name
 }
 
 func init() { file_ats_v1_ats_proto_init() }
@@ -6695,7 +6804,7 @@ func file_ats_v1_ats_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ats_v1_ats_proto_rawDesc), len(file_ats_v1_ats_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   104,
+			NumMessages:   106,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

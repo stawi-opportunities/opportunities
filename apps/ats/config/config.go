@@ -64,6 +64,18 @@ type Config struct {
 	PostsPerPosterDaily int64 `env:"POSTS_PER_POSTER_DAILY" envDefault:"3"`
 	PostsOpenMax        int64 `env:"POSTS_OPEN_MAX" envDefault:"10"`
 	PostsGlobalDaily    int64 `env:"POSTS_GLOBAL_DAILY_CAP" envDefault:"500"`
+	// PostsIntakeEnabled turns on job posts sent by WhatsApp or SMS (off by
+	// default: it needs the Stawi CV WhatsApp/SMS number set up in
+	// service-notification with an rx route publishing to
+	// PostsIntakeQueueURL).
+	PostsIntakeEnabled bool `env:"POSTS_INTAKE_ENABLED" envDefault:"false"`
+	// PostsIntakeQueueURL is the rx route's queue the inbound messages
+	// arrive on (binary notificationv1.Notification).
+	PostsIntakeQueueURL string `env:"POSTS_INTAKE_QUEUE_URL" envDefault:""`
+	// MessageTemplatePostIntakeLink / _Help are the replies (confirm link;
+	// how to write the message), in English and Swahili.
+	MessageTemplatePostIntakeLink string `env:"MESSAGE_TEMPLATE_POST_INTAKE_LINK" envDefault:"template.opportunities.post.intake.link"`
+	MessageTemplatePostIntakeHelp string `env:"MESSAGE_TEMPLATE_POST_INTAKE_HELP" envDefault:"template.opportunities.post.intake.help"`
 	// WorkspaceDailyCap caps new workspaces a day across all employers.
 	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
 
