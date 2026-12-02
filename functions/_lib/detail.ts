@@ -16,7 +16,7 @@
 // prefix, or by canonical id, 301s to its one canonical URL.
 
 import { kindRoute, type ListingKind } from '../../ui/app/src/utils/opportunityHref';
-import { apiGet, cacheNamespace, isPreviewHost, siteUrl, type Env } from './env';
+import { apiGet, cacheNamespace, isPreviewHost, serverNow, siteUrl, type Env } from './env';
 import {
   buildBreadcrumbs,
   buildJobPosting,
@@ -122,7 +122,7 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
   let article: string;
   let expired: boolean;
   try {
-    const now = Date.now();
+    const now = serverNow(env);
     const site = siteUrl(env);
     const canonical = `${site}/${route.prefix}/${encodeURIComponent(snap.slug)}/`;
     expired = isExpired(snap, now);
