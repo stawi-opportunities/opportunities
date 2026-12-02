@@ -31,6 +31,7 @@ func NewSourceRepository(db func(ctx context.Context, readOnly bool) *gorm.DB) *
 // deletion) survive seed reloads and source re-discovery. It reports whether
 // the row was inserted.
 func (r *SourceRepository) InsertIfAbsent(ctx context.Context, s *domain.Source) (bool, error) {
+	s.DiscoveryEvidence.Sanitize()
 	res := r.db(ctx, false).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "type"}, {Name: "base_url"}},
 		DoNothing: true,
@@ -45,6 +46,7 @@ func (r *SourceRepository) InsertIfAbsent(ctx context.Context, s *domain.Source)
 // conflict — use it for operator-driven creation where a duplicate should
 // surface rather than silently merge.
 func (r *SourceRepository) Create(ctx context.Context, s *domain.Source) error {
+	s.DiscoveryEvidence.Sanitize()
 	return r.db(ctx, false).Create(s).Error
 }
 

@@ -167,3 +167,36 @@ func TestListDiscoveryQueueAndReviewFilters(t *testing.T) {
 		})
 	}
 }
+
+// Discovery evidence read off third-party pages is stored with http(s)
+// URLs only: the admin UI renders them as links.
+func TestInsertIfAbsent_StoresOnlyHTTPEvidenceURLs(t *testing.T) {
+	g, _, ctx := setupCandidateDB(t)
+	repo := repository.NewSourceRepository(func(context.Context, bool) *gorm.DB { return g })
+	cases := []struct {
+		name      string
+		terms     string
+		samples   []string
+		wantTerms string
+		wantURLs  []string
+	}{
+		{"javascript terms", "javascript:alert(1)", nil, "", nil},
+		{"mixed-case data terms", "DaTa:text/html,<script>x</script>", nil, "", nil},
+		{"protocol-relative terms", "//evil.example.com/terms", nil, "", nil},
+		{"https kept, scheme and host lowercased", "HTTPS://Acme.co.KE/terms", []string{"vbscript:x", "http://acme.co.ke/jobs/1"},
+			"https://acme.co.ke/terms", []string{"http://acme.co.ke/jobs/1"}},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := discoveredSource("https://xss"+string(rune('a'+i))+".example.com", "sitemap_jsonld", domain.SourcePaused, domain.DiscoveryReviewPending)
+			s.DiscoveryEvidence.TermsURL = tc.terms
+			s.DiscoveryEvidence.SampleURLs = tc.samples
+			_, err := repo.InsertIfAbsent(ctx, s)
+			require.NoError(t, err)
+			row, err := repo.GetByID(ctx, s.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantTerms, row.DiscoveryEvidence.TermsURL)
+			require.Equal(t, tc.wantURLs, row.DiscoveryEvidence.SampleURLs)
+		})
+	}
+}

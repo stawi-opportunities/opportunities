@@ -10,6 +10,7 @@ import {
 } from "@/api/admin-client";
 import { Button, Card, ErrorBlock, LoadingSkeleton, ScrollTable, StatusBadge, useToast } from "@/components/ui";
 import { ReasonDialog } from "@/components/ReasonDialog";
+import { safeExternalUrl } from "@/utils/safeUrl";
 
 const PAGE_SIZE = 50;
 
@@ -27,6 +28,15 @@ export function countrySummary(ev?: DiscoveryEvidence, max = 4): string {
   if (entries.length === 0) return "—";
   const shown = entries.slice(0, max).map(([c, n]) => `${c} ${n}`);
   return entries.length > max ? `${shown.join(" · ")} +${entries.length - max}` : shown.join(" · ");
+}
+
+/**
+ * The evidence's terms page as an href: absolute http(s) only. Discovery
+ * reads it off third-party pages, so a javascript:, data: or relative URL
+ * is never rendered as a link ("" then).
+ */
+export function termsHref(ev?: DiscoveryEvidence): string {
+  return safeExternalUrl(ev?.terms_url);
 }
 
 /** A short label for where a discovered source came from. */
@@ -169,8 +179,8 @@ export function DiscoveryReviewQueue({ search }: { search: string }) {
                             label={`terms: ${(ev.terms_verdict || "unchecked").replace("_", " ")}`}
                             size="sm"
                           />
-                          {ev.terms_url ? (
-                            <a href={ev.terms_url} target="_blank" rel="noreferrer noopener" className="text-xs" style={{ marginLeft: 4 }}>
+                          {termsHref(ev) ? (
+                            <a href={termsHref(ev)} target="_blank" rel="noreferrer noopener" className="text-xs" style={{ marginLeft: 4 }}>
                               read
                             </a>
                           ) : null}

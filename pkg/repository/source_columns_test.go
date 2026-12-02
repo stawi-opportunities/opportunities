@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -38,4 +39,26 @@ func TestEncodeSourceColumns(t *testing.T) {
 			require.Equal(t, tc.want, got[tc.col])
 		})
 	}
+}
+
+// A discovery_evidence update stores only http(s) URLs and leaves the
+// caller's value alone.
+func TestEncodeSourceColumns_DiscoveryEvidenceKeepsOnlyHTTPURLs(t *testing.T) {
+	ev := &domain.DiscoveryEvidence{
+		TermsURL:   "JavaScript:alert(1)",
+		SampleURLs: []string{"data:text/html,x", "https://acme.co.ke/jobs/1", "//evil.com/x"},
+	}
+	got, err := encodeSourceColumns(map[string]any{"discovery_evidence": ev})
+	require.NoError(t, err)
+	text, ok := got["discovery_evidence"].(string)
+	require.True(t, ok)
+	require.NotContains(t, strings.ToLower(text), "javascript:")
+	require.NotContains(t, text, "data:")
+	require.NotContains(t, text, "evil.com")
+	require.Contains(t, text, `"sample_urls":["https://acme.co.ke/jobs/1"]`)
+	require.Equal(t, "JavaScript:alert(1)", ev.TermsURL, "the caller's evidence is not mutated")
+
+	got, err = encodeSourceColumns(map[string]any{"discovery_evidence": (*domain.DiscoveryEvidence)(nil)})
+	require.NoError(t, err)
+	require.Nil(t, got["discovery_evidence"])
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countrySummary, discoveryLabel } from "./DiscoveryReviewQueue";
+import { countrySummary, discoveryLabel, termsHref } from "./DiscoveryReviewQueue";
 import type { DiscoveryEvidence } from "@/api/admin-client";
 
 const evidence = (countries: Record<string, number>, extra: Partial<DiscoveryEvidence> = {}): DiscoveryEvidence => ({
@@ -38,5 +38,26 @@ describe("discoveryLabel", () => {
     expect(discoveryLabel({ discovered_by: "sitemap_jsonld" })).toBe("career site (JSON-LD)");
     expect(discoveryLabel({ discovered_by: "crawl_link" })).toBe("link on a crawled page");
     expect(discoveryLabel({})).toBe("—");
+  });
+});
+
+describe("termsHref", () => {
+  it.each([
+    "javascript:alert(document.cookie)",
+    "JaVaScRiPt:alert(1)",
+    " javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "DATA:text/html,x",
+    "//evil.example.com/terms",
+    "/terms",
+    "vbscript:msgbox(1)",
+    "",
+  ])("refuses %s", (u) => {
+    expect(termsHref(evidence({}, { terms_url: u }))).toBe("");
+  });
+
+  it("keeps an http(s) terms page, scheme case normalised", () => {
+    expect(termsHref(evidence({}, { terms_url: "HTTPS://Acme.co.ke/terms" }))).toBe("https://acme.co.ke/terms");
+    expect(termsHref(undefined)).toBe("");
   });
 });
