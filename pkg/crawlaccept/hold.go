@@ -43,6 +43,26 @@ var (
 	// "We pay", "will pay", "the company pays".
 	// "You will pay" is the applicant; "we will pay" the employer.
 	employerPaysRe = regexp.MustCompile(`(?i)\b(?:we|employer|company|management|they|i)(?:\s+(?:will|shall|also|do))?\s*$`)
+	// willPayRe ends the text before "pay" with "will"/"shall": the
+	// employer's promise ("Will pay 12k") unless the applicant is named.
+	willPayRe = regexp.MustCompile(`(?i)\b(?:will|shall)\s*$`)
+	// applicantLeadRe: the applicant is the subject before "will pay".
+	applicantLeadRe = regexp.MustCompile(`(?i)\b(?:you|applicants?|candidates?|job\s*seekers?|wewe|waombaji|mwombaji)\b[^.!?\n]{0,25}$`)
+	// wageWordLeadRe: "Daily pay 700", "good pay 15k".
+	wageWordLeadRe = regexp.MustCompile(`(?i)\b(?:daily|weekly|monthly|hourly|good|net|gross|basic|starting|attractive)\s*$`)
+	// rateTailRe: the amount is a rate the job pays: per delivery, for each
+	// sale, a percentage commission.
+	rateTailRe = regexp.MustCompile(`(?i)^\s*(?:ksh\.?|kes|kshs\.?|shs?\.?|shilingi|usd|\$)?\s*[\d,.\s/=]*(?:k\b)?\s*(?:%|per\s+\w+|for\s+(?:each|every)\b|each\b|a\s+piece\b|/\s*[a-z]+)`)
+	// upfrontRes: other ways ads demand money up front, read per sentence:
+	// "Uniform costs 500, payable before starting", "Bring 1000 for
+	// uniform", "Kuja na 500 ya fomu", "A refundable deposit of 2,000 is
+	// required".
+	payableRe        = regexp.MustCompile(`(?i)\bpayable\b`)
+	sentenceAmountRe = regexp.MustCompile(`(?i)(?:ksh\.?|kes|kshs\.?|shs?\.?|shilingi|usd|\$)?\s*\d[\d,]{2,}`)
+	sentenceWageRe   = regexp.MustCompile(`(?i)\b(?:salary|salaries|mshahara|wages?|per\s+(?:month|day|week|hour)|monthly|weekly|daily|commission|kwa\s+(?:mwezi|siku))\b`)
+	bringAmountRe    = regexp.MustCompile(`(?i)\b(?:bring|come\s+with|carry|kuja\s+na|leta|beba)\s+(?:(?:ksh\.?|kes|kshs\.?|shs?\.?|shilingi|usd|\$)\s*\d|\d[\d,]{2,}\b(?:\s*(?:/=|bob|shillings?|shilingi))?\s*(?:for|ya|of|cash|money|pesa)\b)`)
+	depositRe        = regexp.MustCompile(`(?i)\brefundable\s+deposit\b|\bdeposit\s+of\s+(?:ksh\.?|kes|kshs\.?|shs?\.?|usd|\$)?\s*\d[^.!?\n]{0,30}\b(?:required|payable|needed|inahitajika)\b`)
+	sentenceSplitRe  = regexp.MustCompile(`[.!?\n]+\s*`)
 	// wageTailRe: what follows the amount says it is pay for the job.
 	wageTailRe = regexp.MustCompile(`(?i)^\s*(?:ksh\.?|kes|kshs\.?|shs?\.?|tshs?|tzs|ushs?|ugx|usd|us\$|\$|shilingi)?\s*[\d,.\s/=]*(?:k\b)?\s*(?:per\s+(?:month|day|week|hour|annum|year)|monthly|daily|weekly|a\s+(?:month|day|week)|p\.?m\b|kwa\s+(?:mwezi|siku|wiki)|salary|mshahara)`)
 	// wageLeadRe: what precedes "pay" names the job's pay ("Salary: pay").
@@ -119,7 +139,22 @@ func asksFee(paragraph string) bool {
 	if warningRe.MatchString(paragraph) {
 		return false
 	}
-	return payTheFeeRe.MatchString(paragraph) || applicantPays(paragraph) || paysAmount(paragraph)
+	return payTheFeeRe.MatchString(paragraph) || applicantPays(paragraph) || paysAmount(paragraph) || demandsUpfront(paragraph)
+}
+
+// demandsUpfront: a sentence asks for money before the job starts without
+// a payment verb: something "payable" with an amount (not a wage), money
+// to bring, or a deposit that is required.
+func demandsUpfront(paragraph string) bool {
+	for _, s := range sentenceSplitRe.Split(paragraph, -1) {
+		switch {
+		case depositRe.MatchString(s), bringAmountRe.MatchString(s):
+			return true
+		case payableRe.MatchString(s) && sentenceAmountRe.MatchString(s) && !sentenceWageRe.MatchString(s):
+			return true
+		}
+	}
+	return false
 }
 
 // applicantPays: the applicant pays or sends, and the clause is about
@@ -142,7 +177,9 @@ func paysAmount(text string) bool {
 	for _, m := range payAmountRe.FindAllStringSubmatchIndex(text, -1) {
 		verb := strings.ToLower(text[m[2]:m[3]])
 		before, after := text[:m[0]], text[m[4]:]
-		if employerPaysRe.MatchString(before) || wageLeadRe.MatchString(before) || wageTailRe.MatchString(after) {
+		if employerPaysRe.MatchString(before) || wageLeadRe.MatchString(before) || wageWordLeadRe.MatchString(before) ||
+			(willPayRe.MatchString(before) && !applicantLeadRe.MatchString(before)) ||
+			wageTailRe.MatchString(after) || rateTailRe.MatchString(after) {
 			continue
 		}
 		if verb == "send" || verb == "tuma" {
