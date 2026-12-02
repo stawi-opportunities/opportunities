@@ -1,0 +1,26 @@
+[
+  {
+    "source_type": "pdf_adverts",
+    "base_url": "https://www.dpsa.gov.za/newsroom/psvc/",
+    "name": "DPSA Public Service Vacancy Circular",
+    "country": "ZA",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 86400,
+    "priority": "hot",
+    "kinds": ["job"],
+    "status": "active"
+  },
+  {
+    "source_type": "pdf_adverts",
+    "base_url": "https://knh.or.ke/index.php/careers/",
+    "name": "Kenyatta National Hospital",
+    "country": "KE",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 86400,
+    "priority": "normal",
+    "kinds": ["job"],
+    "status": "active"
+  }
+]

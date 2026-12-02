@@ -459,7 +459,8 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   more permitted tenants; on 2026-11-30 there were none (Britam and Aga
   Khan University forbid reuse, WHO and FAO allow only non-commercial use,
   and Equity Bank's board answers the bot with an Incapsula challenge).
-- PDF adverts (county boards, DPSA circulars) are not crawled yet: see
+- PDF adverts are crawled by the `pdf_adverts` engine (below): the DPSA
+  weekly circular and Kenyatta National Hospital first; design notes in
   [pdf-adverts-design.md](./pdf-adverts-design.md).
 
 ## Engines only (code)
@@ -471,6 +472,7 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 | `sitemap` | Sitemap walk + structured detail |
 | `generic_html` | Requires recipe for list+detail |
 | `workday` / `smartrecruiters_api` / `oracle_orc` | ATS engines |
+| `pdf_adverts` | Advert PDFs listed on a publisher's page; layout in a profile (data) |
 
 There are **no** site-specific packages. Public APIs ship as **stock recipes** under `definitions/stock-recipes/` and attach by seed `recipe` field, host match, or admin create.
 
@@ -548,6 +550,67 @@ lists only that location, server side). The host must be on
   that also serves other employers is denied by host and site
   (`estm.fa.em2` also serves WMO, IARC and ICAO, whose terms were not
   reviewed; its `recruitingCESites` resource lists the sites).
+
+### PDF adverts (`pdf_adverts`)
+
+Public-sector employers publish vacancies as PDF documents, one document
+listing many posts. One source per publisher; its base URL is the index
+page, and its layout is a **profile**, data under
+`pkg/connectors/pdfadverts/profiles/*.json` keyed by that base URL
+(embedded in the binary, validated at startup and by tests; a seed without
+a profile, or a profile without a seed, fails `pkg/seeds` tests).
+Onboarding a publisher is a profile, a recorded sample PDF with a test, and
+a seed.
+
+- **Discovery.** `discover` is a chain of hops from the index: each hop
+  keeps the first `max` links (page order, newest first on every index
+  seen) matching `link_pattern` and not `exclude`, matched on the unescaped
+  URL. DPSA: index → the two newest circular pages → each circular's
+  consolidated PDF. At most 12 documents a pass; a cursor naming a document
+  the last hop could not have chosen is not followed.
+- **Parsing.** Each document is downloaded (20 MB cap, `%PDF-` checked),
+  then its text extracted in `pkg/pdftext`'s child process (see below), in
+  the profile's `layout`: `rows` for Word and Acrobat output, `positioned`
+  for LibreOffice (line moves by `Td`), `plain` as a fallback. The text is
+  NFKC-normalised (ligatures), `drop_lines` and `strip` remove running
+  headers, footers and part headings, `start` and `tail` bound the posts
+  (the tail is the document's how-to-apply), `sections` mark employer
+  sections (DPSA annexures, and departments inside a provincial annexure,
+  which keep the annexure's fields they do not restate), `post.pattern`
+  (group `number`) marks each post and `labels` split it into fields. A
+  closing date comes from the post, else its section, else the document
+  (`closing_date`). The parser is rule-based and deterministic: no model
+  output decides a post.
+- **Validation.** A post is emitted only with a title, a closing date that
+  parses, is in the future and at most a year out, and a description of at
+  least 120 letters. Otherwise it is counted by reason (`expired`,
+  `no_title`, `no_closing_date`, `closing_date_out_of_range`, `short_body`,
+  `duplicate_number`). Scanned documents (under 200 letters of text) are
+  skipped and counted `scanned`: there is no OCR in the crawler.
+- **Lineage.** External id `{profile id}:{advert ref}:{post number}`; the
+  advert ref comes from the document text (`advert_ref`, DPSA
+  "PUBLICATION NO 43 OF 2026" → `43-2026`) or the file name. A re-crawl of
+  the same document re-observes the same listings. Apply and source URL:
+  the document with `#page=N` of the post (the real route is in the
+  how-to-apply text, never an invented link).
+- **Completeness.** An index lists only the newest documents, so every
+  pass reports `feed_window` and is never reconciled: listings end at
+  their closing date (deadline), with MaxAge as the backstop.
+- **Politeness.** The shared client (honest User-Agent, robots.txt, terms
+  deny list) on every fetch; at least 5 s between requests to a publisher
+  (`delay_ms` may raise it; robots.txt Crawl-delay raises it further). A
+  robots.txt or terms refusal of the index ends the run in the waiting
+  state; a 429 backs off and resumes with the document still pending; a
+  refused or failed document is skipped and counted.
+- **Limits.** `pkg/pdftext` parses in a child process (the binary re-run):
+  RLIMIT_AS start + 256 MiB, RLIMIT_CPU 10 s, a 20 s wall clock, no core
+  dumps, OOM score 1000, an empty environment, at most two children per
+  process, page cap per profile (≤ 600), 8 MB of text per document. CV
+  uploads use the same child with their own limits.
+- **Metrics.** `crawl.pdf_adverts.documents.total{profile,outcome}` and
+  `crawl.pdf_adverts.posts.total{profile,outcome}`; a profile whose
+  documents end `no_posts` has drifted from its layout.
+- **Frontier.** Leave `frontier_enabled` off.
 
 ## Recipes (generic engine + per-source data)
 

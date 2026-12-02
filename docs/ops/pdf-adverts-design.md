@@ -1,6 +1,25 @@
-# Design note: PDF advert sources (not built yet)
+# Design note: PDF advert sources
 
-Status: proposal, 2026-11-30. Nothing here is implemented.
+Status: built 2026-12-02 (engine `pdf_adverts`, see
+[crawl-framework.md](./crawl-framework.md#pdf-adverts-pdf_adverts)). This
+note is the original proposal; where the build differs:
+
+- Profiles live in `pkg/connectors/pdfadverts/profiles/*.json` (embedded),
+  keyed by base URL, not in a recipe on the source row: seeds are
+  insert-only, so a profile fixed for layout drift must reach existing
+  sources with the deploy.
+- Fields are split by labels (each label's value runs to the next), and
+  posts by a heading pattern with sections for employers; closing dates
+  are read with their time of day.
+- The text is read by line position (`rows`/`positioned` layouts), not
+  content-stream order: Word and LibreOffice PDFs split words across text
+  objects.
+- Documents are parsed in the CV parser's resource-limited child process
+  (`pkg/pdftext`), now shared, with a 600-page ceiling (a DPSA circular has
+  314-367 pages) and an 8 MB text cap.
+- A document is re-downloaded and re-parsed every pass (a 2-3 MB circular
+  parses in about a second); there is no stored per-document state.
+- The external id is `profile:advert-ref:post-number`.
 
 ## Why
 

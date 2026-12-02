@@ -1,0 +1,330 @@
+package pdfadverts
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/pdftext"
+)
+
+func mustProfile(t *testing.T, id string) *Profile {
+	t.Helper()
+	all, err := LoadProfiles()
+	require.NoError(t, err)
+	for _, p := range all {
+		if p.ID == id {
+			return p
+		}
+	}
+	t.Fatalf("no profile %q", id)
+	return nil
+}
+
+// recordedPages extracts a recorded advert PDF the way the crawler does:
+// through pdftext's resource-limited child, with the profile's layout.
+func recordedPages(t *testing.T, p *Profile, name string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", name))
+	require.NoError(t, err)
+	pages, err := pdftext.Extract(context.Background(), data, documentLimits(p))
+	require.NoError(t, err)
+	return pages
+}
+
+func byNumber(doc Document) map[string]Post {
+	out := map[string]Post{}
+	for _, p := range doc.Posts {
+		out[p.Number] = p
+	}
+	return out
+}
+
+func problems(doc Document) map[string]int {
+	out := map[string]int{}
+	for _, p := range doc.Posts {
+		out[p.Problem]++
+	}
+	return out
+}
+
+func sast(t *testing.T, s string) time.Time {
+	t.Helper()
+	loc, err := time.LoadLocation("Africa/Johannesburg")
+	require.NoError(t, err)
+	v, err := time.ParseInLocation("2006-01-02 15:04", s, loc)
+	require.NoError(t, err)
+	return v
+}
+
+// The DPSA weekly circulars, recorded: every "POST nn/mm" heading
+// (pdftotext counts 432 in circular 43 and 509 in circular 42) must come
+// back as one post with a title, an employer and a closing date, under a
+// lineage key unique in the circular.
+func TestParseDocument_DPSACirculars(t *testing.T) {
+	p := mustProfile(t, "dpsa-psvc")
+	cases := []struct {
+		file      string
+		ref       string
+		posts     int
+		published time.Time
+	}{
+		{"dpsa-psvc-43-2026.pdf", "43-2026", 432, sast(t, "2026-11-27 12:00")},
+		{"dpsa-psvc-42-2026.pdf", "42-2026", 509, sast(t, "2026-11-20 12:00")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			pages := recordedPages(t, p, tc.file)
+			url := "https://www.dpsa.gov.za/dpsa2g/documents/vacancies/2026/" + tc.file
+
+			doc := parseDocument(pages, url, p, tc.published)
+
+			require.False(t, doc.Scanned)
+			require.Equal(t, tc.ref, doc.AdvertRef)
+			require.Equal(t, tc.posts, len(doc.Posts), "posts found")
+			require.Equal(t, map[string]int{"": tc.posts}, problems(doc), "every post is valid on publication day")
+			seen := map[string]bool{}
+			for _, post := range doc.Posts {
+				require.False(t, seen[post.ExternalID], "duplicate lineage key %s", post.ExternalID)
+				seen[post.ExternalID] = true
+				require.True(t, strings.HasPrefix(post.ExternalID, "dpsa-psvc:"+tc.ref+":"), post.ExternalID)
+				require.NotEmpty(t, post.Employer, post.Number)
+				require.NotEqual(t, p.Employer, post.Employer, "post %s has a section employer", post.Number)
+				require.NotContains(t, post.Title, "REF NO", post.Number)
+				require.GreaterOrEqual(t, post.Page, 1)
+				require.LessOrEqual(t, post.Page, len(pages))
+				require.True(t, post.Closing.After(tc.published), "post %s closes %v", post.Number, post.Closing)
+			}
+		})
+	}
+}
+
+func TestParseDocument_DPSACircular43Fields(t *testing.T) {
+	p := mustProfile(t, "dpsa-psvc")
+	pages := recordedPages(t, p, "dpsa-psvc-43-2026.pdf")
+	doc := parseDocument(pages, "https://www.dpsa.gov.za/dpsa2g/documents/vacancies/2026/PSV%20CIRCULAR%2043%20of%202026.pdf", p, sast(t, "2026-11-28 08:00"))
+	posts := byNumber(doc)
+
+	first := posts["43/01"]
+	require.Equal(t, "dpsa-psvc:43-2026:43/01", first.ExternalID)
+	require.Equal(t, "STATE ACCOUNTANT", first.Title)
+	require.Equal(t, "Centre for Public Service Innovation", first.Employer)
+	require.Equal(t, "Pretoria", first.Location)
+	require.Equal(t, "Level 06", first.Grade)
+	require.Equal(t, "0005/2026", first.Reference)
+	require.Equal(t, 4, first.Page)
+	require.Equal(t, sast(t, "2026-12-11 23:59"), first.Closing)
+	require.Contains(t, first.Salary, "R280 278 per annum")
+	require.Contains(t, first.Description, "**Duties**")
+	require.Contains(t, first.Description, "**Requirements**")
+	require.Contains(t, first.Description, "**Enquiries:** Finance Practitioner Tel No: (012) 683 2807")
+	require.Contains(t, first.HowToApply, "https://erecruitment.cpsi.co.za")
+	require.Contains(t, first.HowToApply, "**Closing date:** Friday, 11 December 2026 at 23h59")
+
+	contract := posts["43/02"]
+	require.Equal(t, "ASSISTANT ADMINISTRATOR: FINANCE", contract.Title)
+	require.True(t, contract.Contract, "a 12-month contract post")
+
+	// A provincial annexure holding several departments: the sub-section
+	// names the employer, qualified with the province, and keeps the
+	// annexure's fields it does not restate.
+	wc := posts["43/357"]
+	require.Equal(t, "DEPUTY DIRECTOR: FINANCE", wc.Title)
+	require.Equal(t, "Western Cape Department of Health and Wellness", wc.Employer)
+	require.Equal(t, "Healthcare", wc.Industry)
+	require.Equal(t, "New Somerset Hospital", wc.Location)
+	require.Equal(t, sast(t, "2026-12-11 17:00"), wc.Closing)
+	require.Contains(t, wc.HowToApply, "www.westerncape.gov.za/health-jobs")
+
+	saps := posts["43/155"]
+	require.Equal(t, "ADMINISTRATION CLERK SUPERVISOR", saps.Title)
+	require.Equal(t, "South African Police Service", saps.Employer)
+	require.Equal(t, 1, saps.Positions)
+
+	require.Equal(t, "Government Pensions Administration Agency (GPAA)", posts["43/70"].Employer)
+}
+
+// A post past its closing date is not emitted; posts still open are.
+func TestParseDocument_DPSAExpiresByClosingDate(t *testing.T) {
+	p := mustProfile(t, "dpsa-psvc")
+	pages := recordedPages(t, p, "dpsa-psvc-43-2026.pdf")
+
+	doc := parseDocument(pages, "https://www.dpsa.gov.za/x.pdf", p, sast(t, "2026-12-22 08:00"))
+
+	got := problems(doc)
+	require.Positive(t, got[ProblemExpired])
+	require.Positive(t, got[""], "posts closing in January are still open")
+	require.Equal(t, len(doc.Posts), got[ProblemExpired]+got[""])
+	for _, post := range doc.Posts {
+		open := post.Problem == ""
+		require.Equal(t, open, post.Closing.After(sast(t, "2026-12-22 08:00")), post.Number)
+	}
+}
+
+func TestParseDocument_KNHAdvert(t *testing.T) {
+	p := mustProfile(t, "knh")
+	pages := recordedPages(t, p, "knh-medical-specialists-2026-08.pdf")
+	url := "https://knh.or.ke/wp-content/uploads/2026/08/READVERTISEMENT-MEDICAL-SPECIALISTS-INDENT-July-2026.pdf"
+	nairobi, err := time.LoadLocation("Africa/Nairobi")
+	require.NoError(t, err)
+
+	doc := parseDocument(pages, url, p, time.Date(2026, 8, 20, 9, 0, 0, 0, nairobi))
+
+	require.Equal(t, "READVERTISEMENT-MEDICAL-SPECIALISTS-INDENT-July-2026", doc.AdvertRef)
+	titles := make([]string, 0, len(doc.Posts))
+	for _, post := range doc.Posts {
+		titles = append(titles, post.Title)
+		require.Empty(t, post.Problem, post.Number)
+		require.Equal(t, "Kenyatta National Hospital", post.Employer)
+		require.Equal(t, "Healthcare", post.Industry)
+		require.Equal(t, "Nairobi", post.Location)
+		require.Equal(t, time.Date(2026, 9, 7, 23, 59, 0, 0, nairobi), post.Closing)
+		require.Contains(t, post.Description, "**Job purpose**")
+		require.Contains(t, post.Description, "**Duties**")
+		require.Contains(t, post.Description, "**Requirements**")
+		require.Contains(t, post.HowToApply, "Chief Executive Officer")
+		require.NotContains(t, post.Description, "DOES NOT charge", "the closing notes are not part of a post")
+	}
+	require.Equal(t, []string{
+		"CHIEF MEDICAL SPECIALIST (DIABETES & ENDOCRINOLOGY)",
+		"MEDICAL SPECIALIST – (NEUROLOGY)",
+		"MEDICAL SPECIALIST – (PAEDIATRIC PULMONOLOGIST)",
+		"MEDICAL SPECIALIST – (PAIN & PALLIATIVE)",
+		"MEDICAL SPECIALIST - (PAEDIATRIC GASTROENTEROLOGIST)",
+		"MEDICAL SPECIALIST (ORTHOPAEDIC SURGERY - HAND)",
+		"MEDICAL SPECIALIST (PLASTIC SURGERY)",
+		"MEDICAL SPECIALIST (CARDIOTHORACIC SURGERY)",
+	}, titles)
+	posts := byNumber(doc)
+	require.Equal(t, "knh:READVERTISEMENT-MEDICAL-SPECIALISTS-INDENT-July-2026:1", posts["1"].ExternalID)
+	require.Equal(t, "KNH3", posts["1"].Grade)
+	require.Equal(t, "KNH 5", posts["2"].Grade)
+	require.Equal(t, 2, posts["7"].Positions)
+	require.Contains(t, posts["1"].Description, "- Master’s degree in relevant clinical discipline")
+
+	// Read again after the closing date: nothing is emitted.
+	late := parseDocument(pages, url, p, time.Date(2026, 9, 8, 0, 0, 0, 0, nairobi))
+	require.Equal(t, map[string]int{ProblemExpired: 8}, problems(late))
+}
+
+// Re-reading the same document gives the same posts under the same keys.
+func TestParseDocument_IsDeterministic(t *testing.T) {
+	p := mustProfile(t, "knh")
+	pages := recordedPages(t, p, "knh-medical-specialists-2026-08.pdf")
+	now := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC)
+
+	a := parseDocument(pages, "https://knh.or.ke/wp-content/uploads/2026/08/a.pdf", p, now)
+	b := parseDocument(pages, "https://knh.or.ke/wp-content/uploads/2026/08/a.pdf", p, now)
+
+	require.Equal(t, a, b)
+}
+
+func TestParseDocument_ScannedDocument(t *testing.T) {
+	p := mustProfile(t, "knh")
+
+	doc := parseDocument([]string{"", "  \n ", "3"}, "https://knh.or.ke/x.pdf", p, time.Now())
+
+	require.True(t, doc.Scanned)
+	require.Empty(t, doc.Posts)
+}
+
+// Validation is deterministic and names why a post is held back.
+func TestParseDocument_ValidatesPosts(t *testing.T) {
+	p := mustProfile(t, "knh")
+	body := "Job Purpose\n" + strings.Repeat("Provide specialised care to patients in the wards. ", 4) + "\n"
+	now := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{
+			name: "valid",
+			text: "1. NURSE, JOB GROUP K (1 POST)\n" + body + "Method of Application\napply on or before 7 September, 2026.",
+			want: []string{""},
+		},
+		{
+			name: "no closing date",
+			text: "1. NURSE, JOB GROUP K (1 POST)\n" + body + "Method of Application\napply soon.",
+			want: []string{ProblemNoClosingDate},
+		},
+		{
+			name: "closing date a year out",
+			text: "1. NURSE\n" + body + "Method of Application\non or before 7 September, 2028.",
+			want: []string{ProblemClosingTooFar},
+		},
+		{
+			name: "short body",
+			text: "1. NURSE\nJob Purpose\nCare.\nMethod of Application\non or before 7 September, 2026.",
+			want: []string{ProblemShortBody},
+		},
+		{
+			name: "no title",
+			text: "1. JOB GROUP K (1 POST)\n" + body + "Method of Application\non or before 7 September, 2026.",
+			want: []string{ProblemNoTitle},
+		},
+		{
+			name: "repeated number",
+			text: "1. NURSE\n" + body + "1. CLERK\n" + body + "Method of Application\non or before 7 September, 2026.",
+			want: []string{"", ProblemDuplicateKey},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pad := strings.Repeat("Kenyatta National Hospital seeks to recruit. ", 6) + "\n"
+
+			doc := parseDocument([]string{pad + tc.text}, "https://knh.or.ke/wp-content/uploads/2026/08/a.pdf", p, now)
+
+			got := make([]string, 0, len(doc.Posts))
+			for _, post := range doc.Posts {
+				got = append(got, post.Problem)
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestUpperRun_ReadsTheEmployerName(t *testing.T) {
+	cases := map[string]string{
+		"DEPARTMENT OF DEFENCE  \nOTHER POSTS":                          "DEPARTMENT OF DEFENCE",
+		"DEPARTMENT OF HEALTH It is the Department’s intention":         "DEPARTMENT OF HEALTH",
+		"SOUTH AFRICAN POLICE SERVICE  OTHER POSTS  POST 43/155 :":      "SOUTH AFRICAN POLICE SERVICE",
+		"GOVERNMENT PENSIONS ADMINISTRATION AGENCY (GPAA) The GPAA":     "GOVERNMENT PENSIONS ADMINISTRATION AGENCY (GPAA)",
+		"PROVINCIAL ADMINISTRATION: FREE STATE DEPARTMENT OF HEALTH  A": "PROVINCIAL ADMINISTRATION: FREE STATE DEPARTMENT OF HEALTH",
+		"CENTRE FOR PUBLIC SERVICE INNOVATION  APPLICATIONS : x":        "CENTRE FOR PUBLIC SERVICE INNOVATION",
+		"DEPARTMENT OF LAND REFORM\nAND RURAL DEVELOPMENT\nNOTE : x":    "DEPARTMENT OF LAND REFORM AND RURAL DEVELOPMENT",
+		"DEPARTMENT OF TOURISM\nThe Department":                         "DEPARTMENT OF TOURISM",
+		"Mixed case first":                                              "",
+	}
+	for in, want := range cases {
+		t.Run(want, func(t *testing.T) {
+			got, n := upperRun(in)
+
+			require.Equal(t, want, got)
+			if want != "" {
+				require.True(t, strings.HasSuffix(strings.TrimSpace(in[:n]), want[len(want)-3:]), "span %q", in[:n])
+			}
+		})
+	}
+}
+
+func TestEmployerCase_KeepsBracketedAcronyms(t *testing.T) {
+	require.Equal(t, "Government Pensions Administration Agency (GPAA)", employerCase("GOVERNMENT PENSIONS ADMINISTRATION AGENCY (GPAA)"))
+	require.Equal(t, "Department of Sport, Arts and Culture (DSAC)", employerCase("DEPARTMENT OF SPORT, ARTS AND CULTURE (DSAC)"))
+	require.Empty(t, employerCase(""))
+}
+
+func TestExternalID_LongKeysAreHashed(t *testing.T) {
+	short := externalID("knh", "advert-1", "3")
+	long := externalID("knh", strings.Repeat("x", 200), "3")
+
+	require.Equal(t, "knh:advert-1:3", short)
+	require.True(t, strings.HasPrefix(long, "knh:"))
+	require.LessOrEqual(t, len(long), maxExternalID)
+	require.Equal(t, long, externalID("knh", strings.Repeat("x", 200), "3"), "stable")
+}
