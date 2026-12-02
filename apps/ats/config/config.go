@@ -55,6 +55,14 @@ type Config struct {
 	// the workspace registry (workspaces, members, invites) lives in: the
 	// Stawi CV partition. Required with JWT. Profile lookups act in it too.
 	WorkspaceRegistryPartitionID string `env:"HIRE_WORKSPACE_REGISTRY_PARTITION_ID" envDefault:""`
+	// PostsEnabled turns free job posting on (posts live in the registry
+	// partition); false makes GetPostingConfig answer enabled=false.
+	PostsEnabled bool `env:"POSTS_ENABLED" envDefault:"true"`
+	// PostsPerPosterDaily, PostsOpenMax and PostsGlobalDaily bound new posts:
+	// per poster per day, running per poster, and site-wide per day.
+	PostsPerPosterDaily int64 `env:"POSTS_PER_POSTER_DAILY" envDefault:"3"`
+	PostsOpenMax        int64 `env:"POSTS_OPEN_MAX" envDefault:"10"`
+	PostsGlobalDaily    int64 `env:"POSTS_GLOBAL_DAILY_CAP" envDefault:"500"`
 	// WorkspaceDailyCap caps new workspaces a day across all employers.
 	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
 

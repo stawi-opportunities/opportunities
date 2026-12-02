@@ -190,7 +190,20 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, err
 	}
+	// Free job posts live in the registry partition (the Stawi CV
+	// partition every Stawi CV user's token names); POSTS_ENABLED=false
+	// turns posting off (GetPostingConfig then answers enabled=false).
+	var posts repository.PostRepository
+	if cfg.PostsEnabled {
+		posts = repository.NewPostRepository(dbPool, registry)
+	} else {
+		log.Warn("ats: POSTS_ENABLED=false — free job posting is off")
+	}
 	biz := business.NewService(business.Deps{
+		Posts: posts,
+		PostLimits: repository.PostLimits{
+			PerPosterPerDay: cfg.PostsPerPosterDaily, OpenPerPoster: cfg.PostsOpenMax, GlobalPerDay: cfg.PostsGlobalDaily,
+		},
 		Workspaces:        repository.NewWorkspaceRepository(dbPool, registry),
 		Partitions:        partitions,
 		Emails:            emails,
@@ -258,6 +271,25 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		}
 	}}
 
+	// Expired posts leave the board (every few minutes; replicas racing
+	// on one post conflict on its version and one of them wins).
+	postExpiryLoop := background.Loop{Name: "post-expiry", Run: func(bgCtx context.Context) error {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return nil
+			case <-t.C:
+				if n, err := biz.ExpirePosts(bgCtx, 200); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: post expiry sweep failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("expired", n).Info("ats: expired posts closed")
+				}
+			}
+		}
+	}}
+
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
 	if cfg.AuthRequireJWT {
@@ -289,7 +321,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	}
 	return append(queueOpts,
 		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
-		background.Option(outboxLoop, sweepLoop),
+		background.Option(outboxLoop, sweepLoop, postExpiryLoop),
 	), nil
 }
 

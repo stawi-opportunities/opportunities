@@ -14,4 +14,7 @@ var (
 	// ErrTenancy is a failure of service-tenancy (creating or removing a
 	// workspace partition); it maps to Unavailable.
 	ErrTenancy = errors.New("ats: tenancy unavailable")
+	// ErrPrecondition means the resource is not in a state that allows the
+	// call (posting off, renewing a post too early).
+	ErrPrecondition = errors.New("ats: failed precondition")
 )

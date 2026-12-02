@@ -114,6 +114,17 @@ Every employer works in a **workspace**: its own tenancy partition in the Stawi 
 5. **Mail.** Candidate mail is the interview invite and the application received, rejected and hired updates. All of it goes through the outbox under the Stawi CV partition (`NOTIFICATION_SENDER_*`).
 6. **Calendar.** Calls to service_calendar carry the employer's tenancy (`X-Tenant-Id` / `X-Partition-Id`), so each employer's resources and bookings stay in its workspace.
 
+## Free job posts (households and small businesses)
+
+Design: `docs/superpowers/specs/2026-12-02-post-a-job-design.md`.
+
+- Self-service RPCs (no workspace, no `service_ats` role): `GetPostingConfig`, `CreatePost`, `ListMyPosts`, `GetMyPost`, `UpdateMyPost`, `CloseMyPost`, `RenewMyPost`. A post is an ATS job with `origin = 'post'` plus an `ats_posts` row, stored in the registry partition (`HIRE_WORKSPACE_REGISTRY_PARTITION_ID`, the Stawi CV partition). Only the poster reads or changes it.
+- The contact number must be one of the poster's verified phones (phone sign-in). Titles and descriptions may not contain phone numbers, emails or links.
+- Limits: `POSTS_PER_POSTER_DAILY` (3), `POSTS_OPEN_MAX` (10), `POSTS_GLOBAL_DAILY_CAP` (500). `POSTS_ENABLED=false` turns posting off (`GetPostingConfig.enabled=false`; the UI hides every entry point).
+- Every change goes to the catalog as an `EmployerListingV1` with a `post` object (the phone travels only on the internal queue). The catalog holds a first post (`held: new poster review`) or a post whose text looks like a scam (`held: suspected scam (fee|mlm|phone_only)`); moderators approve with **Unhide** and reject with **Hide** on the admin Jobs page.
+- The `post-expiry` loop closes posts past `expires_at` every 5 minutes (listing reason `expired`). Posters renew in the last 7 days or up to 60 days after expiry.
+- Posts are never applyable through `ApplyToJob`; seekers reveal the number on the job page (`apps/api`, signed in, rate-limited).
+
 ## Makefile
 
 ```bash

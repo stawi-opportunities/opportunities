@@ -97,7 +97,8 @@ func main() {
 	applyRestartSettings(&cfg, settings)
 	store = store.WithIngestLease(cfg.PostgresLease).
 		WithUnpeeledModeFunc(unpeeledModeFunc(settings)).
-		WithReconcilePolicyFunc(reconcilePolicyFunc(settings))
+		WithReconcilePolicyFunc(reconcilePolicyFunc(settings)).
+		WithPostTrustedAfterApprovals(cfg.PostsTrustedAfterApprovals)
 	util.Log(ctx).WithField("how_to_apply_unpeeled_mode", settings.String(crawlsettings.KeyHowToApplyUnpeeledMode)).
 		WithField("reconcile_mode", settings.String(crawlsettings.KeyReconcileMode)).
 		WithField("retention_expire_mode", settings.String(crawlsettings.KeyExpiryMode)).
@@ -148,7 +149,7 @@ func main() {
 		WithRuntime(expiryPolicyFunc(settings), func() time.Duration { return settings.Duration(crawlsettings.KeyExpiryInterval) })
 	loops := append(workersvc.BackgroundLoops(processor, commands, expiry, reembed),
 		background.Loop{Name: "crawl-settings", Run: settings.Run})
-	initOpts := []frame.Option{background.Option(loops...)}
+	var initOpts []frame.Option
 
 	// Optional durable embed + fan-out via Pub/Sub. Never register a GCP
 	// transport without credentials — Frame fatals on open failure and would
@@ -198,11 +199,19 @@ func main() {
 	if u := strings.TrimSpace(cfg.EmployerListingQueueURL); u != "" {
 		initOpts = append(initOpts, frame.WithRegisterSubscriber(eventsv1.SubjectEmployerListing, u,
 			workersvc.NewEmployerListingHandler(store, embedPub)))
+		if embedPub != nil {
+			// Listings released by a moderator (approved posts) or whose
+			// live embed publish failed are embedded by this sweep.
+			sweep := workersvc.NewEmployerEmbedSweep(store, embedPub, 50, 30*time.Second)
+			loops = append(loops, background.Loop{Name: "employer-embed-sweep", Run: sweep.Run})
+		}
 		util.Log(ctx).WithField("subscribe", redact.URL(u)).Info("worker: employer (ATS) listings consumed")
 	} else {
 		util.Log(ctx).Warn("worker: EMPLOYER_LISTING_QUEUE_URL unset — Stawi CV Hire jobs never reach the public board")
 	}
 
+	// Every background loop is registered in one option (see BackgroundLoops).
+	initOpts = append(initOpts, background.Option(loops...))
 	svc.Init(ctx, initOpts...)
 	// Catch-all events stream: ack-and-skip unknown topics (loose mode).
 	// Worker does not depend on NATS Events for the ingest path.

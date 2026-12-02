@@ -71,8 +71,12 @@ type Deps struct {
 	// WorkspaceOwnedMax caps the workspaces one person owns
 	// (0: WorkspaceOwnedLimit).
 	WorkspaceOwnedMax int64
-	Notify            Notifier
-	AI                AIAssistant
+	// Posts stores free job posts (nil: posting off).
+	Posts repository.PostRepository
+	// PostLimits bound new posts (zero fields: the defaults).
+	PostLimits repository.PostLimits
+	Notify     Notifier
+	AI         AIAssistant
 	// Calendar is required: all availability, slots, and bookings go through service_calendar.
 	Calendar InterviewCalendar
 

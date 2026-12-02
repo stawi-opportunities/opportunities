@@ -168,6 +168,7 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	emails := &FakeEmails{}
 	biz := business.NewService(business.Deps{
 		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
+		Posts:        repository.NewPostRepository(dbPool, PostRegistry),
 		Partitions:   partitions,
 		Emails:       emails,
 		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
@@ -203,6 +204,10 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 
 // TestRegistry is the workspace registry partition in tests.
 var TestRegistry = repository.Registry{TenantID: "stawicv-tenant", PartitionID: "stawicv-registry"}
+
+// PostRegistry is where free job posts live: the Stawi CV partition, the
+// one every signed-in user's token names (CandidateContext).
+var PostRegistry = repository.Registry{TenantID: "stawicv-tenant", PartitionID: "stawicv-partition"}
 
 // calendarOr is cal, or the in-process fake of service_calendar's port.
 func calendarOr(cal business.InterviewCalendar) business.InterviewCalendar {

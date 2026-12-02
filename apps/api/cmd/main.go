@@ -92,6 +92,11 @@ type apiConfig struct {
 	// IP per minute on each replica. 0 disables the limit.
 	FlagRateLimitPerMinute int `env:"FLAG_RATE_LIMIT_PER_MINUTE" envDefault:"10"`
 
+	// PostsContactRevealsPerDay caps how many distinct free posts one
+	// signed-in seeker can reveal the contact number of in 24 hours
+	// (GET /opportunities/{slug}/contact).
+	PostsContactRevealsPerDay int `env:"POSTS_CONTACT_REVEALS_PER_DAY" envDefault:"30"`
+
 	// SearchBackend selects how the q text matches:
 	//   tsvector — search_tsv @@ plainto_tsquery on the GIN index,
 	//              ranked by lakebase_bm25 when installed, ts_rank otherwise
@@ -361,6 +366,7 @@ func main() {
 	}
 	svc.AddCleanupMethod(flagLimiter.Close)
 	registerFlagsAdmin(ctx, mux, jm, pool.DB, flagLimiter, svc.SecurityManager(), cfg.SourceAdminEnabled)
+	registerPostRoutes(ctx, mux, jobqueue.New(pool.DB), svc.SecurityManager(), cfg.PostsContactRevealsPerDay)
 
 	mux.HandleFunc("GET /admin/variants/rejected", requireAdmin(variantsRejectedHandler(pool.DB)))
 

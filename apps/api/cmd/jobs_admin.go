@@ -4,7 +4,7 @@
 // Public reads remain on /api/jobs/* (active, non-hidden only). Operators
 // use this surface to:
 //
-//	GET    /admin/opportunities[?q=&kind=&country=&source_id=&hidden=&limit=&offset=]
+//	GET    /admin/opportunities[?q=&kind=&country=&source_id=&hidden=&held=&limit=&offset=]
 //	GET    /admin/opportunities/{slug}
 //	PATCH  /admin/opportunities/{slug}   — clear fields / attribute keys / set values
 //	DELETE /admin/opportunities/{slug}   — soft-hide (hidden=true)
@@ -15,6 +15,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -69,6 +70,9 @@ type adminOpportunity struct {
 	LastSeenAt     time.Time      `json:"last_seen_at"`
 	Attributes     map[string]any `json:"attributes,omitempty"`
 	UpdatedAt      time.Time      `json:"updated_at"`
+	// IsPost marks a free post by a household or small business
+	// (attributes.apply_channel = stawi_post), so review can label it.
+	IsPost bool `json:"is_post"`
 }
 
 func (a *jobsAdmin) handleList(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +105,13 @@ func (a *jobsAdmin) handleList(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "hidden = true")
 	case "false", "0", "no":
 		where = append(where, "hidden = false")
+	}
+	// held=true: listings waiting for review (suspected scam, new poster).
+	switch strings.ToLower(strings.TrimSpace(q.Get("held"))) {
+	case "true", "1", "yes":
+		where = append(where, "hidden = true AND hidden_reason LIKE 'held:%'")
+	case "false", "0", "no":
+		where = append(where, "NOT (hidden = true AND COALESCE(hidden_reason, '') LIKE 'held:%')")
 	}
 	if v := strings.TrimSpace(q.Get("q")); v != "" {
 		like := "%" + v + "%"
@@ -332,16 +343,30 @@ func (a *jobsAdmin) handlePatch(w http.ResponseWriter, r *http.Request) {
 	}
 	args = append(args, slug)
 	sql := `UPDATE opportunities SET ` + strings.Join(sets, ", ") + ` WHERE slug = ?`
-	res := a.db(r.Context(), false).WithContext(r.Context()).Exec(sql, args...)
-	if isSmokeSourceVisible(res.Error) {
+	var affected int64
+	err = a.db(r.Context(), false).WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		res := tx.Exec(sql, args...)
+		if res.Error != nil {
+			return res.Error
+		}
+		affected = res.RowsAffected
+		if affected != 1 || req.Hide == nil || *req.Hide {
+			return nil
+		}
+		// Releasing a listing approves it, as the unhide does.
+		return jobqueue.MarkEmployerListingApprovedDB(r.Context(), tx, row.CanonicalID)
+	})
+	switch {
+	case isSmokeSourceVisible(err):
 		writeError(w, http.StatusConflict, "smoke_source_hidden", "a listing from the smoke-test source cannot be made visible")
 		return
-	}
-	if res.Error != nil {
-		writeError(w, http.StatusInternalServerError, "update_failed", res.Error.Error())
+	case errors.Is(err, jobqueue.ErrEmployerListingUnlisted):
+		writeError(w, http.StatusConflict, "employer_unlisted", "the employer has taken this listing down; it cannot be made visible")
 		return
-	}
-	if res.RowsAffected != 1 {
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "update_failed", err.Error())
+		return
+	case affected != 1:
 		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
 		return
 	}
@@ -396,19 +421,32 @@ func (a *jobsAdmin) handleUnhide(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res := a.db(r.Context(), false).WithContext(r.Context()).Exec(
-		`UPDATE opportunities SET hidden = false, hidden_reason = NULL, updated_at = now() WHERE slug = ?`,
-		slug,
-	)
-	if isSmokeSourceVisible(res.Error) {
+	// The release and, for an employer listing, its approval stamp (which
+	// also queues its embed) commit together.
+	var updated int
+	err := a.db(r.Context(), false).WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		var ids []string
+		if err := tx.Raw(`UPDATE opportunities SET hidden = false, hidden_reason = NULL, updated_at = now()
+			WHERE slug = ? RETURNING canonical_id`, slug).Scan(&ids).Error; err != nil {
+			return err
+		}
+		updated = len(ids)
+		if updated != 1 {
+			return nil
+		}
+		return jobqueue.MarkEmployerListingApprovedDB(r.Context(), tx, ids[0])
+	})
+	switch {
+	case isSmokeSourceVisible(err):
 		writeError(w, http.StatusConflict, "smoke_source_hidden", "a listing from the smoke-test source cannot be made visible")
 		return
-	}
-	if res.Error != nil {
-		writeError(w, http.StatusInternalServerError, "unhide_failed", res.Error.Error())
+	case errors.Is(err, jobqueue.ErrEmployerListingUnlisted):
+		writeError(w, http.StatusConflict, "employer_unlisted", "the employer has taken this listing down; it cannot be made visible")
 		return
-	}
-	if res.RowsAffected != 1 {
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "unhide_failed", err.Error())
+		return
+	case updated != 1:
 		writeError(w, http.StatusNotFound, "not_found", "opportunity not found")
 		return
 	}
@@ -597,6 +635,7 @@ func toAdminOpportunity(r *jobqueue.OpportunityRecord) adminOpportunity {
 		var attrs map[string]any
 		if json.Unmarshal(r.Attributes, &attrs) == nil {
 			out.Attributes = attrs
+			out.IsPost = attrs["apply_channel"] == jobqueue.PostApplyChannel
 		}
 	}
 	return out

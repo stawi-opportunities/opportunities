@@ -1,0 +1,307 @@
+package business
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+)
+
+// Post field limits and choices.
+const (
+	PostDescriptionMin    = 20
+	PostDescriptionMax    = 1000
+	postTitleMax          = 80
+	postOccupationMax     = 60
+	postTownMax           = 60
+	postBusinessNameMax   = 100
+	postPayMax            = 1_000_000_000
+	postStartAheadDays    = 90
+	DefaultPostDays       = 21
+	postRenewWindow       = 7 * 24 * time.Hour
+	postRenewAfterExpired = 60 * 24 * time.Hour
+)
+
+// PostDurations are the listing lives a poster can pick, in days.
+var PostDurations = []int{14, 21, 30}
+
+// countryDialing is the calling code of the countries posters are in,
+// for numbers written the local way ("0712 345 678").
+var countryDialing = map[string]string{
+	"KE": "254", "UG": "256", "TZ": "255", "RW": "250", "BI": "257", "SS": "211",
+	"ET": "251", "SO": "252", "CD": "243", "NG": "234", "GH": "233", "ZA": "27",
+	"ZM": "260", "MW": "265", "MZ": "258", "ZW": "263",
+}
+
+// countryCurrency is the usual pay currency per country.
+var countryCurrency = map[string]string{
+	"KE": "KES", "UG": "UGX", "TZ": "TZS", "RW": "RWF", "BI": "BIF", "SS": "SSP",
+	"ET": "ETB", "SO": "SOS", "CD": "CDF", "NG": "NGN", "GH": "GHS", "ZA": "ZAR",
+	"ZM": "ZMW", "MW": "MWK", "MZ": "MZN", "ZW": "USD",
+}
+
+var (
+	countryRe  = regexp.MustCompile(`^[A-Z]{2}$`)
+	currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
+	// urlRe: a web address in free text (scheme, www, or a name ending in a
+	// common top-level domain).
+	urlRe   = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.-]*://|\bwww\.|\b[a-z0-9-]+\.(?:com|co|ke|org|net|info|io|me|biz|tz|ug|rw|africa|site|online|xyz|link|ly|app|shop|store)\b)`)
+	emailRe = regexp.MustCompile(`(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}`)
+	// phoneRunRe: digits with separators that may be a phone number.
+	phoneRunRe = regexp.MustCompile(`\+?\d[\d\s().-]{6,}\d`)
+)
+
+var payPeriods = map[string]bool{
+	eventsv1.PayPeriodHour: true, eventsv1.PayPeriodDay: true, eventsv1.PayPeriodWeek: true,
+	eventsv1.PayPeriodMonth: true, eventsv1.PayPeriodJob: true,
+}
+
+var employmentTypes = map[string]bool{"full_time": true, "part_time": true, "temporary": true, "casual": true}
+
+var contactMethods = map[string]bool{
+	eventsv1.PostContactCall: true, eventsv1.PostContactWhatsApp: true, eventsv1.PostContactBoth: true,
+}
+
+// NormalizePhone returns raw as E.164 ("+254712345678"), reading a number
+// written the local way ("0712 345 678") in country. ok is false when raw
+// is not a phone number.
+func NormalizePhone(raw, country string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	plus := strings.HasPrefix(s, "+")
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == '+' || r == ' ' || r == '-' || r == '(' || r == ')' || r == '.':
+		default:
+			return "", false
+		}
+	}
+	d := b.String()
+	switch {
+	case plus:
+	case strings.HasPrefix(d, "00"):
+		d = d[2:]
+	case strings.HasPrefix(d, "0"):
+		cc, known := countryDialing[strings.ToUpper(country)]
+		if !known {
+			return "", false
+		}
+		d = cc + d[1:]
+	default:
+		// Already international without the plus ("254712345678"), or a
+		// local number without its 0 ("712345678").
+		if cc, known := countryDialing[strings.ToUpper(country)]; known && !strings.HasPrefix(d, cc) && len(d) == 9 {
+			d = cc + d
+		}
+	}
+	if len(d) < 8 || len(d) > 15 || d[0] == '0' {
+		return "", false
+	}
+	return "+" + d, true
+}
+
+// plainText rejects markup and control characters.
+func plainText(field, s string) error {
+	if strings.IndexFunc(s, func(r rune) bool {
+		return (unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t') || unicode.Is(unicode.Cf, r) || r == '<' || r == '>'
+	}) >= 0 {
+		return fmt.Errorf("%w: %s must be plain text (no < or >)", models.ErrInvalid, field)
+	}
+	return nil
+}
+
+// contactLeak reports why free text must not be published: it holds a web
+// address, an email address or a phone number. Contact details go in the
+// contact field, where only signed-in seekers can see them.
+func contactLeak(s string) string {
+	switch {
+	case emailRe.MatchString(s):
+		return "an email address"
+	case urlRe.MatchString(s):
+		return "a web address"
+	}
+	for _, run := range phoneRunRe.FindAllString(s, -1) {
+		n := 0
+		for _, r := range run {
+			if r >= '0' && r <= '9' {
+				n++
+			}
+		}
+		if n >= 9 {
+			return "a phone number"
+		}
+	}
+	return ""
+}
+
+// PostContent is a validated post.
+type PostContent struct {
+	Occupation, Title, Description, Town, Country string
+	PayMin, PayMax                                int64
+	PayCurrency, PayPeriod, EmploymentType        string
+	StartDate                                     *time.Time
+	ContactPhone, ContactMethod, BusinessName     string
+}
+
+// PostInput is a post as the poster wrote it.
+type PostInput struct {
+	Occupation, Title, Description, Town, Country string
+	PayMin, PayMax                                int64
+	PayCurrency, PayPeriod, EmploymentType        string
+	StartDate                                     string
+	ContactPhone, ContactMethod, BusinessName     string
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// ValidatePost checks and normalises a post (now is the poster's day).
+func ValidatePost(in PostInput, now time.Time) (PostContent, error) {
+	out := PostContent{
+		Occupation:  oneLine(in.Occupation),
+		Title:       oneLine(in.Title),
+		Description: strings.TrimSpace(strings.ReplaceAll(in.Description, "\r\n", "\n")),
+		Town:        oneLine(in.Town),
+		Country:     strings.ToUpper(strings.TrimSpace(in.Country)),
+	}
+	if out.Country == "" {
+		out.Country = "KE"
+	}
+	fields := []struct{ name, val string }{
+		{"job type", out.Occupation}, {"title", out.Title}, {"description", out.Description}, {"town", out.Town},
+	}
+	for _, f := range fields {
+		if err := plainText(f.name, f.val); err != nil {
+			return PostContent{}, err
+		}
+	}
+	switch n := len([]rune(out.Occupation)); {
+	case n < 2 || n > postOccupationMax:
+		return PostContent{}, fmt.Errorf("%w: pick a job type", models.ErrInvalid)
+	}
+	if out.Title == "" {
+		out.Title = out.Occupation
+	}
+	if len([]rune(out.Title)) > postTitleMax {
+		return PostContent{}, fmt.Errorf("%w: title over %d characters", models.ErrInvalid, postTitleMax)
+	}
+	switch n := len([]rune(out.Description)); {
+	case n < PostDescriptionMin:
+		return PostContent{}, fmt.Errorf("%w: describe the job in at least %d characters", models.ErrInvalid, PostDescriptionMin)
+	case n > PostDescriptionMax:
+		return PostContent{}, fmt.Errorf("%w: description over %d characters", models.ErrInvalid, PostDescriptionMax)
+	}
+	for _, f := range []struct{ name, val string }{{"title", out.Title}, {"description", out.Description}} {
+		if leak := contactLeak(f.val); leak != "" {
+			return PostContent{}, fmt.Errorf("%w: the %s has %s; put contact details only in the contact field (seekers see it after signing in)", models.ErrInvalid, f.name, leak)
+		}
+	}
+	if n := len([]rune(out.Town)); n < 2 || n > postTownMax {
+		return PostContent{}, fmt.Errorf("%w: say which town the job is in", models.ErrInvalid)
+	}
+	if !countryRe.MatchString(out.Country) {
+		return PostContent{}, fmt.Errorf("%w: country must be a 2-letter code", models.ErrInvalid)
+	}
+	if err := validatePay(in, &out); err != nil {
+		return PostContent{}, err
+	}
+	if t := strings.TrimSpace(in.EmploymentType); t != "" {
+		if !employmentTypes[t] {
+			return PostContent{}, fmt.Errorf("%w: employment type must be full_time, part_time, temporary or casual", models.ErrInvalid)
+		}
+		out.EmploymentType = t
+	}
+	if d := strings.TrimSpace(in.StartDate); d != "" {
+		day, err := time.Parse(time.DateOnly, d)
+		if err != nil {
+			return PostContent{}, fmt.Errorf("%w: start date must be YYYY-MM-DD", models.ErrInvalid)
+		}
+		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		if day.Before(today.AddDate(0, 0, -1)) || day.After(today.AddDate(0, 0, postStartAheadDays)) {
+			return PostContent{}, fmt.Errorf("%w: start date must be within the next %d days", models.ErrInvalid, postStartAheadDays)
+		}
+		out.StartDate = &day
+	}
+	phone, ok := NormalizePhone(in.ContactPhone, out.Country)
+	if !ok {
+		return PostContent{}, fmt.Errorf("%w: enter the phone number seekers should reach you on", models.ErrInvalid)
+	}
+	out.ContactPhone = phone
+	out.ContactMethod = strings.TrimSpace(in.ContactMethod)
+	if out.ContactMethod == "" {
+		out.ContactMethod = eventsv1.PostContactBoth
+	}
+	if !contactMethods[out.ContactMethod] {
+		return PostContent{}, fmt.Errorf("%w: contact method must be call, whatsapp or both", models.ErrInvalid)
+	}
+	if b := strings.TrimSpace(in.BusinessName); b != "" {
+		display, _, err := NormalizeWorkspaceName(b)
+		if err != nil {
+			return PostContent{}, fmt.Errorf("%w: business name must be a plain name of 2-%d characters (no links)", models.ErrInvalid, postBusinessNameMax)
+		}
+		out.BusinessName = display
+	}
+	return out, nil
+}
+
+func validatePay(in PostInput, out *PostContent) error {
+	if in.PayMin == 0 && in.PayMax == 0 {
+		return nil
+	}
+	if in.PayMin < 0 || in.PayMax < 0 || in.PayMin > postPayMax || in.PayMax > postPayMax {
+		return fmt.Errorf("%w: pay is out of range", models.ErrInvalid)
+	}
+	if in.PayMin > 0 && in.PayMax > 0 && in.PayMin > in.PayMax {
+		return fmt.Errorf("%w: lowest pay is above the highest", models.ErrInvalid)
+	}
+	period := strings.TrimSpace(in.PayPeriod)
+	if !payPeriods[period] {
+		return fmt.Errorf("%w: say whether the pay is per hour, day, week, month or for the job", models.ErrInvalid)
+	}
+	cur := strings.ToUpper(strings.TrimSpace(in.PayCurrency))
+	if cur == "" {
+		cur = countryCurrency[out.Country]
+	}
+	if !currencyRe.MatchString(cur) {
+		return fmt.Errorf("%w: pay currency must be a 3-letter code", models.ErrInvalid)
+	}
+	out.PayMin, out.PayMax, out.PayCurrency, out.PayPeriod = in.PayMin, in.PayMax, cur, period
+	return nil
+}
+
+// validDuration returns the listing life in days (0: the default).
+func validDuration(days int32) (int, error) {
+	if days == 0 {
+		return DefaultPostDays, nil
+	}
+	for _, d := range PostDurations {
+		if int(days) == d {
+			return d, nil
+		}
+	}
+	return 0, fmt.Errorf("%w: a post runs for 14, 21 or 30 days", models.ErrInvalid)
+}
+
+// contentHash fingerprints what the public sees of a post.
+func contentHash(c PostContent) string {
+	h := sha256.New()
+	for _, part := range []string{
+		c.Occupation, c.Title, c.Description, c.Town, c.Country, c.BusinessName,
+		strconv.FormatInt(c.PayMin, 10), strconv.FormatInt(c.PayMax, 10), c.PayCurrency, c.PayPeriod,
+	} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}

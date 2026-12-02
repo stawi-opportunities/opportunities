@@ -31,6 +31,14 @@ var selfService = map[string]struct{}{
 	atsv1connect.AtsServiceListMyInterviewsProcedure:     {},
 	atsv1connect.AtsServiceListMyInterviewSlotsProcedure: {},
 	atsv1connect.AtsServiceBookMyInterviewProcedure:      {},
+	// Free job posts: the caller's own posts in the Stawi CV partition.
+	atsv1connect.AtsServiceGetPostingConfigProcedure: {},
+	atsv1connect.AtsServiceCreatePostProcedure:       {},
+	atsv1connect.AtsServiceListMyPostsProcedure:      {},
+	atsv1connect.AtsServiceGetMyPostProcedure:        {},
+	atsv1connect.AtsServiceUpdateMyPostProcedure:     {},
+	atsv1connect.AtsServiceCloseMyPostProcedure:      {},
+	atsv1connect.AtsServiceRenewMyPostProcedure:      {},
 }
 
 // roleBindings maps each workspace role to the proto role whose
