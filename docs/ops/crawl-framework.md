@@ -460,7 +460,8 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   Khan University forbid reuse, WHO and FAO allow only non-commercial use,
   and Equity Bank's board answers the bot with an Incapsula challenge).
 - PDF adverts are crawled by the `pdf_adverts` engine (below): the DPSA
-  weekly circular and Kenyatta National Hospital first; design notes in
+  weekly circular, Kenyatta National Hospital, and the Nandi and Meru
+  county public service boards; design notes in
   [pdf-adverts-design.md](./pdf-adverts-design.md).
 
 ## Engines only (code)
@@ -565,7 +566,11 @@ a seed.
 - **Discovery.** `discover` is a chain of hops from the index: each hop
   keeps the first `max` links (page order, newest first on every index
   seen) matching `link_pattern` and not `exclude`, matched on the unescaped
-  URL. DPSA: index → the four newest circular pages (a missed week is still read) → each circular's
+  URL. A link is an anchor or an embedded document (`object`, `embed`,
+  `iframe`: Meru shows its PDFs in the page), resolved against the page's
+  `<base href>`; `scope` (a CSS selector) limits a hop to part of a page
+  (Nandi's current-adverts tab). DPSA: index → the four newest circular
+  pages (a missed week is still read) → each circular's
   consolidated PDF. At most 12 documents a pass; a cursor naming a document
   the last hop could not have chosen is not followed.
 - **Parsing.** Each document is downloaded (20 MB cap, `%PDF-` checked),
@@ -576,8 +581,11 @@ a seed.
   headers, footers and part headings, `start` and `tail` bound the posts
   (the tail is the document's how-to-apply), `sections` mark employer
   sections (DPSA annexures, and departments inside a provincial annexure,
-  which keep the annexure's fields they do not restate), `post.pattern`
-  (group `number`) marks each post and `labels` split it into fields. A
+  which keep the annexure's fields they do not restate; `prefix` names
+  the county), `post.pattern` (group `number`) marks each post
+  (`not_heading` drops a numbered department heading, `per_section` keys
+  numbers that restart in every department) and `labels` split it into
+  fields. A
   closing date comes from the post, else its section, else the document
   (`closing_date`). The parser is rule-based and deterministic: no model
   output decides a post.

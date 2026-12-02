@@ -115,6 +115,12 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 		if h := p.c.headingIdx; h >= 0 && m[2*h] >= 0 {
 			end = m[2*h]
 		}
+		if p.c.notHeading != nil {
+			head := text[region.start+end:]
+			if p.c.notHeading.MatchString(head[:runeStart(head, min(len(head), maxHeading))]) {
+				continue
+			}
+		}
 		marks = append(marks, marker{
 			start: region.start + m[0], end: region.start + end,
 			number: strings.Join(strings.Fields(text[region.start+m[2*n]:region.start+m[2*n+1]]), ""),
@@ -137,6 +143,9 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 				from = region.start + m[2*g]
 			}
 			emp, n := upperRun(text[from:])
+			if emp != "" && rule.prefix != "" {
+				emp = rule.prefix + emp
+			}
 			// The heading ends with the employer: whatever the pattern
 			// matched past it (a label) belongs to the preamble.
 			marks = append(marks, marker{start: s, end: from + n, section: true, sub: ri, employer: emp})
@@ -189,6 +198,7 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 		fields   map[string]string
 	}
 	var top, section sectionState
+	topOrdinal := 0
 	seen := map[string]int{}
 	for i, m := range marks {
 		next := region.end
@@ -199,6 +209,7 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 			rule := p.c.sections[m.sub]
 			_, fields := parseLabels(text[m.end:max(next, m.end)], p)
 			if !rule.sub {
+				topOrdinal++
 				top = sectionState{employer: m.employer, fields: fields}
 				section = top
 				continue
@@ -246,6 +257,9 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 		post.HowToApply = howToApply(apply, closingRaw)
 
 		key := post.Number
+		if p.Post.PerSection {
+			key = "s" + strconv.Itoa(topOrdinal) + "." + key
+		}
 		seen[key]++
 		if seen[key] > 1 {
 			key += "~" + strconv.Itoa(seen[key])
@@ -504,7 +518,7 @@ func balanceBrackets(s string) string {
 	return s
 }
 
-var listItem = regexp.MustCompile(`^(?:\(?[a-z]{1,2}\)|\(?[ivx]{1,4}\)|[•●▪◦\-–]|\d{1,2}\))\s*`)
+var listItem = regexp.MustCompile(`^(?:\(?[a-z]{1,2}\)|\(?[ivx]{1,4}\)|[ivx]{1,4}\.\s|[•●▪◦➢\-–]|\d{1,2}\))\s*`)
 
 // cleanValue tidies a field's text: one paragraph, or lines with list
 // markers turned into markdown bullets when lines are preserved.

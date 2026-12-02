@@ -36,6 +36,11 @@ const (
 	dpsaPDF43    = "https://www.dpsa.gov.za/dpsa2g/documents/vacancies/2026/PSV%20CIRCULAR%2043%20of%202026.pdf"
 	dpsaPDF42    = "https://www.dpsa.gov.za/dpsa2g/documents/vacancies/2026/PSV%20CIRCULAR%2042%20of%202026.pdf"
 	knhIndex     = "https://knh.or.ke/index.php/careers/"
+	nandiIndex   = "https://nandi.go.ke/jobs/"
+	nandiAdvert  = "https://nandi.go.ke/wp-content/uploads/2026/INDENT%20HEALTH%202026.pdf"
+	meruIndex    = "https://meru.go.ke/jobs-vacancies"
+	meruPage     = "https://meru.go.ke/resource/2203-external-job-advertisement-in-meru-county-public-service-board"
+	meruAdvert   = "https://meru.go.ke/assets/file/ed86b155-external-job-advertisement-in-meru-c.pdf"
 	knhAdvertPDF = "https://knh.or.ke/wp-content/uploads/2026/08/READVERTISEMENT-MEDICAL-SPECIALISTS-INDENT-July-2026.pdf"
 )
 
@@ -116,6 +121,11 @@ func (s *ConnectorSuite) SetupTest() {
 		dpsaPDF42:    ok("dpsa-psvc-42-2026.pdf"),
 		knhIndex:     ok("knh-careers.html"),
 		knhAdvertPDF: ok("knh-medical-specialists-2026-08.pdf"),
+		nandiIndex:   ok("nandi-jobs.html"),
+		nandiAdvert:  ok("nandi-cgn-ncpsb-02-2026.pdf"),
+		meruIndex:    ok("meru-jobs-vacancies.html"),
+		meruPage:     ok("meru-resource-2203.html"),
+		meruAdvert:   ok("meru-mcpsb-07-2026.pdf"),
 	}}
 }
 
@@ -413,6 +423,72 @@ func (s *ConnectorSuite) TestCrawl_CancelledContextStops() {
 
 	s.Error(p.it.Err())
 	s.True(errors.Is(p.it.Err(), context.Canceled))
+}
+
+// Nandi lists current adverts, expired adverts and shortlists in tabs of
+// one page: only the current tab is read, and its selection-panel notices
+// are left out.
+func (s *ConnectorSuite) TestCrawl_NandiReadsOnlyTheCurrentAdvertsTab() {
+	ctx := context.Background()
+
+	p := drain(ctx, s.connector(time.Date(2026, 5, 20, 6, 0, 0, 0, time.UTC)).Crawl(ctx, source(nandiIndex)))
+
+	s.Require().NoError(p.it.Err())
+	var pdfs []string
+	for _, r := range s.web.requests {
+		if strings.HasSuffix(r, ".pdf") {
+			pdfs = append(pdfs, r)
+		}
+	}
+	// The current tab also still lists two 2024 adverts; their posts are
+	// long closed. No shortlist or selection notice is fetched.
+	s.Equal([]string{
+		nandiAdvert,
+		"https://nandi.go.ke/wp-content/uploads/2024/11/Advert_No_CGN_NCPSB_05_2024%20-website_copy_Board.pdf",
+		"https://nandi.go.ke/wp-content/uploads/2024/10/Advert_No_CGN_NCPSB_04_2024_Website_copy.pdf",
+	}, pdfs)
+	s.Len(p.jobs, 4)
+}
+
+// Meru lists advert pages; each shows its PDF embedded (object/embed),
+// resolved against the page's <base href>. Notices and shortlists are not
+// followed.
+func (s *ConnectorSuite) TestCrawl_MeruFollowsAdvertPagesToTheirEmbeddedPDF() {
+	ctx := context.Background()
+
+	p := drain(ctx, s.connector(time.Date(2026, 7, 20, 6, 0, 0, 0, time.UTC)).Crawl(ctx, source(meruIndex)))
+
+	s.Require().NoError(p.it.Err())
+	s.Equal(1, s.web.count(meruPage))
+	s.Equal(1, s.web.count(meruAdvert))
+	for _, r := range s.web.requests {
+		s.NotContains(r, "shortlist")
+		s.NotContains(r, "notice")
+	}
+	s.Len(p.jobs, 8)
+	s.Equal("meru-cpsb:MCPSB-07-2026:01", p.jobs[0].ExternalID)
+}
+
+func TestSelectLinks_ReadsEmbeddedDocumentsAndBaseHref(t *testing.T) {
+	page := []byte(`<html><head><base href="https://example.go.ke/"></head><body>
+		<object data="assets/file/a.pdf#toolbar=0"></object><embed src="assets/file/a.pdf">
+		<iframe src="/assets/file/b.pdf"></iframe><a href="resource/1-advert">x</a></body></html>`)
+	hop := compiledHop{link: mustRe(`/assets/file/[^/]+\.pdf$`), max: 5}
+
+	got, err := selectLinks(page, "https://example.go.ke/jobs/deep/page", hop)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://example.go.ke/assets/file/a.pdf", "https://example.go.ke/assets/file/b.pdf"}, got)
+}
+
+func TestSelectLinks_ScopeLimitsTheLinks(t *testing.T) {
+	page := []byte(`<div id="current"><a href="/a.pdf">a</a></div><div id="expired"><a href="/b.pdf">b</a></div>`)
+	hop := compiledHop{link: mustRe(`\.pdf$`), max: 5, scope: "#current"}
+
+	got, err := selectLinks(page, "https://example.go.ke/", hop)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://example.go.ke/a.pdf"}, got)
 }
 
 func TestSelectLinks_KeepsPageOrderAndCap(t *testing.T) {

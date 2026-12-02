@@ -372,3 +372,113 @@ func TestRuneStart_NeverSplitsARune(t *testing.T) {
 		require.LessOrEqual(t, j, i)
 	}
 }
+
+func TestParseDocument_CountyBoardAdverts(t *testing.T) {
+	nairobi, err := time.LoadLocation("Africa/Nairobi")
+	require.NoError(t, err)
+	cases := []struct {
+		profile, file, url string
+		ref                string
+		before, closing    time.Time
+		titles             []string
+		grades             []string
+		positions          []int
+		apply              string
+	}{
+		{
+			profile: "nandi-cpsb", file: "nandi-cgn-ncpsb-02-2026.pdf",
+			url:     "https://nandi.go.ke/wp-content/uploads/2026/INDENT%20HEALTH%202026.pdf",
+			ref:     "CGN/NCPSB/02/2026",
+			before:  time.Date(2026, 5, 20, 9, 0, 0, 0, nairobi),
+			closing: time.Date(2026, 5, 29, 15, 30, 0, 0, nairobi),
+			titles: []string{
+				"CHIEF MEDICAL SPECIALIST",
+				"MEDICAL SPECIALIST I",
+				"SENIOR DEPUTY DIRECTOR OF PHARMACEUTICAL SERVICES II / CHIEF PHARMACEUTICAL SPECIALIST",
+				"DEPUTY CHIEF PHARMACIST",
+			},
+			grades:    []string{"CPSB 02", "CPSB 04", "CPSB 02", "CPSB 04"},
+			positions: []int{2, 5, 2, 2},
+			apply:     "Nandi County Public Service Board, Kapsabet",
+		},
+		{
+			profile: "meru-cpsb", file: "meru-mcpsb-07-2026.pdf",
+			url:     "https://meru.go.ke/assets/file/ed86b155-external-job-advertisement-in-meru-c.pdf",
+			ref:     "MCPSB-07-2026",
+			before:  time.Date(2026, 7, 20, 9, 0, 0, 0, nairobi),
+			closing: time.Date(2026, 7, 28, 23, 59, 0, 0, nairobi),
+			titles: []string{
+				"DEPUTY DIRECTOR SPECIAL PROGRAMS AND SOCIAL WELFARE",
+				"DEPUTY DIRECTOR OF PROTOCAL AND EVENTS",
+				"DIRECTOR MONITORING AND EVALUATION",
+				"DEPUTY DIRECTOR MONITORING AND EVALUATION",
+				"DIRECTOR ADMINISTRATION",
+				"DEPUTY DIRECTOR ADMINISTRATION",
+				"DIRECTOR RESEARCH AND STRATEGY",
+				"DEPUTY DIRECTOR RESEARCH AND STRATEGY",
+			},
+			grades:    []string{"Q/R", "Q/R", "R", "Q/R", "R", "Q/R", "R", "Q/R"},
+			positions: []int{1, 1, 1, 1, 1, 1, 1, 1},
+			apply:     "recruitment.merucountypublicserviceboard.or.ke",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.profile, func(t *testing.T) {
+			p := mustProfile(t, tc.profile)
+			pages := recordedPages(t, p, tc.file)
+
+			doc := parseDocument(pages, tc.url, p, tc.before)
+
+			require.Equal(t, tc.ref, doc.AdvertRef)
+			var titles, grades []string
+			var positions []int
+			for _, post := range doc.Posts {
+				titles = append(titles, post.Title)
+				grades = append(grades, post.Grade)
+				positions = append(positions, post.Positions)
+				require.Empty(t, post.Problem, post.Number)
+				require.Equal(t, tc.closing, post.Closing, post.Number)
+				require.Equal(t, p.Employer, post.Employer)
+				require.Contains(t, post.Description, "**Duties**", post.Number)
+				require.Contains(t, post.Description, "**Requirements**", post.Number)
+				require.Contains(t, post.HowToApply, tc.apply, post.Number)
+				require.True(t, strings.HasPrefix(post.ExternalID, tc.profile+":"+tc.ref+":"), post.ExternalID)
+			}
+			require.Equal(t, tc.titles, titles)
+			require.Equal(t, tc.grades, grades)
+			require.Equal(t, tc.positions, positions)
+
+			late := parseDocument(pages, tc.url, p, tc.closing.Add(time.Minute))
+			require.Equal(t, map[string]int{ProblemExpired: len(tc.titles)}, problems(late))
+		})
+	}
+}
+
+// Numbered department headings are sections, not posts; post numbers
+// restart in each department, so their keys carry the department.
+func TestParseDocument_NumberedDepartmentsAreSections(t *testing.T) {
+	p := mustProfile(t, "nandi-cpsb")
+	duties := "Duties and responsibilities\n" + strings.Repeat("a) Maintain county records and registers accurately.\n", 4)
+	text := "COUNTY PUBLIC SERVICE BOARD invites applications from qualified persons.\n" +
+		"1. DEPARTMENT OF HEALTH AND SANITATION\n" +
+		"1. CLINICAL OFFICER, JOB GROUP ‘K’ (2 POSTS)\n" + duties +
+		"2. DEPARTMENT OF TRANSPORT AND PUBLIC WORKS\n" +
+		"1. DRIVER III, JOB GROUP ‘D’ (4 POSTS)\n" + duties +
+		"Interested candidates should apply on or before 15th June, 2026.\n"
+	nairobi, err := time.LoadLocation("Africa/Nairobi")
+	require.NoError(t, err)
+
+	doc := parseDocument([]string{text}, "https://nandi.go.ke/wp-content/uploads/2026/06/a.pdf", p, time.Date(2026, 6, 1, 0, 0, 0, 0, nairobi))
+
+	require.Len(t, doc.Posts, 2)
+	require.Equal(t, "CLINICAL OFFICER", doc.Posts[0].Title)
+	require.Equal(t, "Nandi County Department of Health and Sanitation", doc.Posts[0].Employer)
+	require.Equal(t, "nandi-cpsb:a:s1.1", doc.Posts[0].ExternalID)
+	require.Equal(t, "DRIVER III", doc.Posts[1].Title)
+	require.Equal(t, "Nandi County Department of Transport and Public Works", doc.Posts[1].Employer)
+	require.Equal(t, "nandi-cpsb:a:s2.1", doc.Posts[1].ExternalID)
+	require.Equal(t, 4, doc.Posts[1].Positions)
+	for _, post := range doc.Posts {
+		require.Empty(t, post.Problem, post.Number)
+	}
+}

@@ -272,7 +272,9 @@ func (it *iter) discover(ctx context.Context) ([]string, error) {
 }
 
 // selectLinks returns the page's links the hop selects, in page order,
-// at most hop.max.
+// at most hop.max. A link is an anchor's href or an embedded document
+// (object data, embed or iframe src: a PDF shown in the page), resolved
+// against the page's <base href> when it has one.
 func selectLinks(body []byte, pageURL string, hop compiledHop) ([]string, error) {
 	base, err := url.Parse(pageURL)
 	if err != nil {
@@ -282,11 +284,26 @@ func selectLinks(body []byte, pageURL string, hop compiledHop) ([]string, error)
 	if err != nil {
 		return nil, fmt.Errorf("parse page: %w", err)
 	}
+	if href, ok := dom.Find("base[href]").First().Attr("href"); ok {
+		if b, err := url.Parse(strings.TrimSpace(href)); err == nil {
+			base = base.ResolveReference(b)
+		}
+	}
 	var out []string
 	seen := map[string]bool{}
-	dom.Find("a[href]").EachWithBreak(func(_ int, a *goquery.Selection) bool {
-		href, _ := a.Attr("href")
-		ref, err := url.Parse(strings.TrimSpace(href))
+	within := dom.Selection
+	if hop.scope != "" {
+		within = dom.Find(hop.scope)
+	}
+	within.Find("a[href], object[data], embed[src], iframe[src]").EachWithBreak(func(_ int, el *goquery.Selection) bool {
+		var raw string
+		for _, attr := range []string{"href", "data", "src"} {
+			if v, ok := el.Attr(attr); ok {
+				raw = v
+				break
+			}
+		}
+		ref, err := url.Parse(strings.TrimSpace(raw))
 		if err != nil {
 			return true
 		}

@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/andybalholm/cascadia"
 )
 
 // A Profile is one publisher's layout: where its advert PDFs are listed and
@@ -100,6 +102,10 @@ type Hop struct {
 	// Max keeps the first Max selected links, in page order (publishers
 	// list the newest first).
 	Max int `json:"max"`
+	// Scope is a CSS selector: only links inside the elements it matches
+	// count (the current-adverts tab of a page that also lists expired
+	// adverts and shortlists).
+	Scope string `json:"scope,omitempty"`
 }
 
 // SectionRule marks an employer section.
@@ -112,6 +118,9 @@ type SectionRule struct {
 	// the employer and keeps the top section's fields it does not state
 	// itself.
 	Sub bool `json:"sub,omitempty"`
+	// Prefix is put before the employer the heading names ("Nandi County "
+	// before "DEPARTMENT OF HEALTH").
+	Prefix string `json:"prefix,omitempty"`
 	// Qualify reads a prefix (group 1) from the top section's employer to
 	// put before a sub-section's ("WESTERN CAPE " for "DEPARTMENT OF
 	// HEALTH" in the Western Cape annexure).
@@ -126,6 +135,13 @@ type PostRule struct {
 	// heading's first characters) to HeadingEnd, the first label or the
 	// next post, whichever comes first.
 	Pattern string `json:"pattern"`
+	// NotHeading: a heading matching it (anchored at the heading's start)
+	// is not a post, such as a numbered department heading that a section
+	// rule reads instead.
+	NotHeading string `json:"not_heading,omitempty"`
+	// PerSection: post numbers restart in every top-level section, so the
+	// lineage key carries the section's ordinal ("s2.5").
+	PerSection bool `json:"per_section,omitempty"`
 	// HeadingEnd ends the heading (the first body sub-heading).
 	HeadingEnd string `json:"heading_end,omitempty"`
 	// TitleCut cuts the heading down to the title at its first match (the
@@ -223,6 +239,7 @@ type compiled struct {
 	numberIdx   int
 	headingIdx  int
 	headingEnd  *regexp.Regexp
+	notHeading  *regexp.Regexp
 	titleCut    *regexp.Regexp
 	positions   *regexp.Regexp
 	grade       *regexp.Regexp
@@ -237,10 +254,12 @@ type compiled struct {
 type compiledHop struct {
 	link, exclude *regexp.Regexp
 	max           int
+	scope         string
 }
 
 type compiledSection struct {
 	re          *regexp.Regexp
+	prefix      string
 	employerIdx int
 	sub         bool
 	qualify     *regexp.Regexp
@@ -325,11 +344,18 @@ func (p *Profile) compile() error {
 			bad("discover[%d].max %d outside [1, %d]", i, h.Max, maxHopLinks)
 		}
 		docs *= max(h.Max, 1)
-		p.c.hops = append(p.c.hops, compiledHop{
+		hop := compiledHop{
 			link:    re(fmt.Sprintf("discover[%d].link_pattern", i), h.LinkPattern, true),
 			exclude: re(fmt.Sprintf("discover[%d].exclude", i), h.Exclude, false),
 			max:     h.Max,
-		})
+		}
+		if h.Scope != "" {
+			if _, err := cascadia.Compile(h.Scope); err != nil {
+				bad("discover[%d].scope: %v", i, err)
+			}
+			hop.scope = h.Scope
+		}
+		p.c.hops = append(p.c.hops, hop)
 	}
 	if docs > maxDocumentsPerPass {
 		bad("discover reads up to %d documents a pass; the cap is %d", docs, maxDocumentsPerPass)
@@ -347,6 +373,7 @@ func (p *Profile) compile() error {
 		cs := compiledSection{
 			re:      re(fmt.Sprintf("sections[%d].pattern", i), sec.Pattern, true),
 			sub:     sec.Sub,
+			prefix:  sec.Prefix,
 			qualify: re(fmt.Sprintf("sections[%d].qualify", i), sec.Qualify, false),
 		}
 		if cs.re != nil {
@@ -369,6 +396,7 @@ func (p *Profile) compile() error {
 		p.c.headingIdx = p.c.post.SubexpIndex("heading")
 	}
 	p.c.headingEnd = re("post.heading_end", p.Post.HeadingEnd, false)
+	p.c.notHeading = re("post.not_heading", p.Post.NotHeading, false)
 	p.c.titleCut = re("post.title_cut", p.Post.TitleCut, false)
 	p.c.positions = re("post.positions", p.Post.Positions, false)
 	p.c.grade = re("post.grade", p.Post.Grade, false)
