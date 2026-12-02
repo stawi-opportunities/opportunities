@@ -709,7 +709,22 @@ export type AdminOpportunity = {
   last_seen_at: string;
   attributes?: Record<string, unknown>;
   updated_at: string;
+  /** A free post by a household or small business (newer api only). */
+  is_post?: boolean;
 };
+
+/** Source id of listings from Stawi Hire and free posts. */
+export const STAWI_HIRE_SOURCE = "stawi-hire";
+
+/** A free post (the api's is_post, or its attribute on an older api). */
+export function isPost(o: Pick<AdminOpportunity, "is_post" | "attributes">): boolean {
+  return o.is_post === true || o.attributes?.apply_channel === "stawi_post";
+}
+
+/** Hidden by the catalog's review hold (not by a moderator). */
+export function isHeld(o: Pick<AdminOpportunity, "hidden" | "hidden_reason">): boolean {
+  return o.hidden && (o.hidden_reason ?? "").startsWith("held:");
+}
 
 export type AdminOpportunityListResponse = {
   opportunities: AdminOpportunity[];
@@ -724,6 +739,8 @@ export type ListOpportunitiesParams = {
   country?: string;
   source_id?: string;
   hidden?: "true" | "false" | "";
+  /** Waiting for review (catalog hold); older apis ignore it. */
+  held?: "true" | "";
   limit?: number;
   offset?: number;
 };
@@ -737,6 +754,7 @@ export const listOpportunities = (
   if (params.country) qs.set("country", params.country);
   if (params.source_id) qs.set("source_id", params.source_id);
   if (params.hidden) qs.set("hidden", params.hidden);
+  if (params.held) qs.set("held", params.held);
   qs.set("limit", String(params.limit ?? 50));
   qs.set("offset", String(params.offset ?? 0));
   return fetchAdminJSON<AdminOpportunityListResponse>(
@@ -883,6 +901,15 @@ export function parseAdminError(e: unknown): AdminApiError {
   const msg = /"message"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(body)?.[1];
   const text = msg !== undefined ? msg.replace(/\\"/g, '"') + (body.endsWith("}") ? "" : "…") : body || `HTTP ${status}`;
   return new AdminApiError(status, code, text);
+}
+
+/** A failed hide/unhide (approve/reject) as a sentence for the toast. */
+export function moderationErrorText(e: unknown): string {
+  const err = parseAdminError(e);
+  if (err.code === "employer_unlisted") {
+    return "The poster closed this listing, so it cannot be approved.";
+  }
+  return err.message;
 }
 
 /**
