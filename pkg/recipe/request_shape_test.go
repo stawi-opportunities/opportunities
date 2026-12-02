@@ -186,9 +186,11 @@ const advertTable = `<html><body><table id="ads">
 <tr><td>4</td><td>84/2025</td><td></td><td>09-07-2025</td><td><a title="Details" href="javascript:x()">Details</a></td></tr>
 </table></body></html>`
 
-// fullAdvertTable is advertTable with a title in every row.
+// fullAdvertTable is advertTable with a title and its own advert number
+// in every row.
 func fullAdvertTable() string {
-	return strings.Replace(advertTable, `<tr><td>4</td><td>84/2025</td><td></td>`, `<tr><td>4</td><td>84/2025</td><td>Cook</td>`, 1)
+	t := strings.Replace(advertTable, `<tr><td>4</td><td>84/2025</td><td></td>`, `<tr><td>4</td><td>84/2025</td><td>Cook</td>`, 1)
+	return strings.Replace(t, `<tr><td>3</td><td>83/2025</td>`, `<tr><td>3</td><td>85/2025</td>`, 1)
 }
 
 type staticFetcher struct {
@@ -257,7 +259,7 @@ func TestInlineItemsUnpaginatedTableIsNotComplete(t *testing.T) {
 	src.BaseURL = "https://psc.example"
 	items, _, _, _, _, err := e.Page(context.Background(), src, PageState{})
 	require.NoError(t, err)
-	assert.Len(t, items, 3)
+	assert.Len(t, items, 4)
 	assert.Equal(t, TruncatedUnpaginated, e.Truncation(), "one listing page with no pagination rule")
 }
 
@@ -269,7 +271,7 @@ func TestInlineItemsRepeatedPageEndsTheCrawl(t *testing.T) {
 	src := jobSource()
 	src.BaseURL = "https://psc.example"
 	items := drainAll(t, e, src)
-	assert.Len(t, items, 3, "the second page repeats the first and adds nothing")
+	assert.Len(t, items, 4, "the second page repeats the first and adds nothing")
 	assert.Equal(t, 2, f.calls)
 	assert.Equal(t, TruncatedAmbiguousEnd, e.Truncation())
 }
@@ -404,4 +406,79 @@ func TestListProbePostsTheBody(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, n)
 	assert.Equal(t, []string{`{"page":1}`}, f.bodies)
+}
+
+func TestInlineItemsThatCannotBeToldApartTruncate(t *testing.T) {
+	cases := []struct {
+		name  string
+		table string
+		want  int
+	}{
+		{"every row its own advert", fullAdvertTable(), 4},
+		{"two rows with one advert number", strings.Replace(fullAdvertTable(), "85/2025", "83/2025", 1), 3},
+		{"a row with no advert number", strings.Replace(fullAdvertTable(), "<td>85/2025</td>", "<td></td>", 1), 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := inlineRecipe()
+			r.List.Pagination = Pagination{Mode: "next_link", Next: FieldExtractor{From: []string{"selector"}, Selector: "a.next", Attr: "href"}}
+			e := NewExecutor(r, &staticFetcher{body: tc.table})
+			src := jobSource()
+			src.BaseURL = "https://psc.example"
+			items := drainAll(t, e, src)
+			assert.Len(t, items, tc.want)
+			if tc.want == 4 {
+				assert.Empty(t, e.Truncation(), "a paginated table read to its end is complete")
+				return
+			}
+			assert.Equal(t, TruncatedInlineUnusable, e.Truncation())
+		})
+	}
+}
+
+func TestPageParamGoesOnPastAPageOfExcludedRecords(t *testing.T) {
+	excluded := `{"data":[{"id":"9","title":"Test Position","description":"x","employer":"TEST SYSTEM EMPLOYER"}]}`
+	f := &postFetcher{pages: map[string]string{
+		`{"page":0}`: jobsJSON("1"),
+		`{"page":1}`: excluded,
+		`{"page":2}`: jobsJSON("3"),
+	}}
+	r := postRecipe(ListRule{
+		Method: "POST", Body: `{"page":{page}}`, ItemsPath: "$.data",
+		ExcludeRecords: map[string]string{"$.employer": `(?i)\btest system\b`},
+		Pagination:     Pagination{Mode: "page_param", FirstPage: new(int)},
+	})
+	e := NewExecutor(r, f)
+	items := drainAll(t, e, jobSource())
+	assert.Len(t, items, 2)
+	assert.Equal(t, []string{`{"page":0}`, `{"page":1}`, `{"page":2}`, `{"page":3}`}, f.bodies)
+}
+
+func TestPageParamEndsWhenAnExcludedPageRepeats(t *testing.T) {
+	excluded := `{"data":[{"id":"9","title":"Test Position","description":"x","employer":"TEST SYSTEM EMPLOYER"}]}`
+	f := &postFetcher{pages: map[string]string{`{"page":1}`: excluded, `{"page":2}`: excluded}}
+	r := postRecipe(ListRule{
+		Method: "POST", Body: `{"page":{page}}`, ItemsPath: "$.data",
+		ExcludeRecords: map[string]string{"$.employer": `(?i)\btest system\b`},
+		Pagination:     Pagination{Mode: "page_param"},
+	})
+	e := NewExecutor(r, f)
+	assert.Empty(t, drainAll(t, e, jobSource()))
+	assert.Len(t, f.bodies, 2, "the endpoint ignores the page: the second page repeats the first")
+	assert.Equal(t, TruncatedAmbiguousEnd, e.Truncation())
+}
+
+func TestPostHeadersAndBodyLiterals(t *testing.T) {
+	body := `{"query":"{ page { id } } {page}"}`
+	f := &postFetcher{pages: map[string]string{body: jobsJSON("1")}}
+	r := postRecipe(ListRule{
+		Method: "POST", Body: body, ItemsPath: "$.data", Pagination: Pagination{Mode: "none"},
+		Headers: map[string]string{"content-type": "application/graphql+json"},
+	})
+	require.NoError(t, r.Validate())
+	items, _, _, _, _, err := NewExecutor(r, f).Page(context.Background(), jobSource(), PageState{})
+	require.NoError(t, err)
+	assert.Len(t, items, 1)
+	assert.Equal(t, []string{body}, f.bodies, "{page} is a page number only in page_param mode")
+	assert.Equal(t, map[string]string{"content-type": "application/graphql+json"}, f.headers[0], "one content type, the recipe's")
 }

@@ -389,7 +389,8 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
     page, 0-based, 3s apart (827 jobs, 17 pages, on the day). Most are
     jobs abroad for Kenyans through licensed agencies (house helps,
     drivers, guards, cleaners, trades in the Gulf), located where the work
-    is; the portal's own test postings are excluded. Paging ends on an
+    is; the portal's own test postings are excluded (a page whose records
+    are all excluded does not end the crawl). Paging ends on an
     empty page, so a pass is never vouched for as complete; listings
     expire by their closing date. `api.neaims.go.ke/robots.txt` answers
     403, which RFC 9309 (and `pkg/robots`) read as no restriction; the
@@ -397,7 +398,9 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   - **Kenya PSC** (`psckjobs.go.ke`, PSCIMS): the active-adverts page is
     one table, and an advert's details open by ASP.NET postback, which
     the crawler does not send, so each row is a listing
-    (`list.inline_items`) linked to the table (`#advert-<number>`). Rows
+    (`list.inline_items`) linked to the table (`#advert-<number>`); a row
+    with no title, no advert number or another row's number truncates the
+    pass (`inline_item_unusable`), since rows have no page to report. Rows
     for serving officers only are left out. It had no adverts on the day
     (the fixture of a populated table is the Internet Archive's copy of
     2025-12-20: 52 rows, 20 open to the public); the list is a window

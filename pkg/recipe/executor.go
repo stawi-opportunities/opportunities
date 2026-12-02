@@ -185,6 +185,10 @@ type Executor struct {
 	// exclude is the compiled list.exclude_records.
 	exclude      []recordExclusion
 	excludeReady bool
+	// pageRecords is how many records the last api page held before
+	// list.exclude_records: a page whose records were all excluded is
+	// not the end of the board.
+	pageRecords int
 }
 
 // recordExclusion is one list.exclude_records rule: a record whose value
@@ -303,6 +307,9 @@ func (e *Executor) fetchAPI(ctx context.Context, url string, body []byte) ([]byt
 	ctx = httpx.WithHostLimit(ctx, e.limiter, iv)
 	headers := map[string]string{"Content-Type": "application/json"}
 	for k, v := range e.recipe.List.Headers {
+		if strings.EqualFold(k, "Content-Type") {
+			delete(headers, "Content-Type") // the recipe's own spelling wins
+		}
 		headers[k] = v
 	}
 	return pf.PostH(ctx, url, body, headers)
@@ -314,6 +321,9 @@ func (e *Executor) apiBody(page int) []byte {
 	if e.recipe.List.Body == "" {
 		return nil
 	}
+	if e.recipe.List.Pagination.Mode != "page_param" {
+		return []byte(e.recipe.List.Body)
+	}
 	return []byte(strings.ReplaceAll(e.recipe.List.Body, bodyPagePlaceholder, strconv.Itoa(page)))
 }
 
@@ -322,6 +332,7 @@ func (e *Executor) apiBody(page int) []byte {
 // items, the raw body, the HTTP status, the root JSON (for cursor pagination),
 // and any error.
 func (e *Executor) apiPage(ctx context.Context, src domain.Source, pageURL, tenant string, body []byte) (items []domain.ExternalOpportunity, raw []byte, status int, root any, err error) {
+	e.pageRecords = 0
 	raw, status, err = e.fetchAPI(ctx, pageURL, body)
 	if err != nil {
 		return nil, raw, status, nil, err
@@ -346,6 +357,7 @@ func (e *Executor) apiPage(ctx context.Context, src domain.Source, pageURL, tena
 	if e.recipe.List.CompleteResponse && responseErrors(root) {
 		e.markTruncated(TruncatedResponseErrors)
 	}
+	e.pageRecords = len(recs)
 	if recs == nil {
 		return nil, raw, status, root, nil
 	}
@@ -522,9 +534,10 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 // inlineItems reads every list.item_selector match on the listing page as
 // one listing (list.inline_items), built from the element alone. A table
 // row is parsed inside a table, or the HTML parser would drop its cells.
-// An element that gives no title is skipped and truncates the pass; two
-// with the same apply URL are one listing. fp fingerprints the listings'
-// apply URLs.
+// An element that gives no title, no apply URL of its own (it would fall
+// back to the listing page's) or the apply URL of an earlier one is not a
+// listing of its own and truncates the pass: the rows cannot all be told
+// apart. fp fingerprints the listings' apply URLs.
 func (e *Executor) inlineItems(src domain.Source, listPC *PageContext, listURL string) (items []domain.ExternalOpportunity, fp string) {
 	if listPC.HTML == nil {
 		return nil, ""
@@ -548,7 +561,8 @@ func (e *Executor) inlineItems(src domain.Source, listPC *PageContext, listURL s
 			e.markTruncated(TruncatedInlineUnusable)
 			return
 		}
-		if seen[opp.ApplyURL] {
+		if seen[opp.ApplyURL] || opp.ApplyURL == listURL {
+			e.markTruncated(TruncatedInlineUnusable)
 			return
 		}
 		seen[opp.ApplyURL] = true
@@ -1240,8 +1254,12 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 	switch p.Mode {
 	case "page_param":
 		fp := itemsFingerprint(items)
+		if fp == "" && e.pageRecords > 0 {
+			// Every record was excluded: the page itself identifies it.
+			fp = pageFingerprint([]string{"records", string(raw)})
+		}
 		repeated := fp != "" && fp == st.fp
-		if len(items) == 0 || repeated {
+		if e.pageRecords == 0 || repeated {
 			// An empty page, or the previous page again (the endpoint
 			// ignores the page parameter): the crawl ends here. Past the
 			// first page that is ambiguous (a block or challenge page
@@ -1265,8 +1283,8 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		// empty page. An empty page past the first, or a cursor that did not
 		// advance, is ambiguous (a block or challenge page looks the same),
 		// so it does not count as complete.
-		if cur == "" || cur == st.cursor || len(items) == 0 {
-			if (len(items) == 0 && pg > first) || (cur != "" && cur == st.cursor) {
+		if cur == "" || cur == st.cursor || e.pageRecords == 0 {
+			if (e.pageRecords == 0 && pg > first) || (cur != "" && cur == st.cursor) {
 				e.markTruncated(TruncatedAmbiguousEnd)
 			}
 			return items, raw, status, PageState{}, true, nil

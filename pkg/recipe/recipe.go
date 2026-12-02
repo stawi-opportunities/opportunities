@@ -498,7 +498,8 @@ func (l ListRule) validateRequestShape(acquisition string) []error {
 			errs = append(errs, errors.New("list.body: cursor pagination is not supported"))
 		case l.Pagination.Mode == "page_param" && !strings.Contains(l.Body, bodyPagePlaceholder):
 			errs = append(errs, fmt.Errorf("list.body: page_param pagination needs %s in the body", bodyPagePlaceholder))
-		case !json.Valid([]byte(strings.ReplaceAll(l.Body, bodyPagePlaceholder, "1"))):
+		case l.Pagination.Mode == "page_param" && !json.Valid([]byte(strings.ReplaceAll(l.Body, bodyPagePlaceholder, "1"))),
+			l.Pagination.Mode != "page_param" && !json.Valid([]byte(l.Body)):
 			errs = append(errs, errors.New("list.body is not valid JSON"))
 		}
 	}

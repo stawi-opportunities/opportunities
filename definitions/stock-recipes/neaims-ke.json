@@ -15,7 +15,7 @@
     "body": "{\"page\":{page},\"size\":50}",
     "items_path": "$.data",
     "exclude_records": {
-      "$.institutionName": "(?i)\\btest(ing)?\\b",
+      "$.institutionName": "(?i)\\btest(ing)? (system|recruitment)\\b",
       "$.title": "(?i)^test position|\\bsystem testing\\b",
       "$.status": "(?i)^(closed|cancell?ed|expired|draft)$"
     },
