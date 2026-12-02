@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { ISSUER, mockBackends } from '../support/mock';
+import { daysUntil } from '../../app/src/utils/deadline';
 // @ts-ignore -- plain ESM fixture module
 import { EXPIRED_SLUG, JOBS, MISSING_SLUG, NOW, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
@@ -18,7 +19,10 @@ test.describe('search → job → apply', () => {
     await expect(facts).toContainText('Nairobi, Kenya');
     await expect(facts).toContainText('Full-time');
     await expect(facts).toContainText('Not stated');
-    await expect(page.getByRole('group', { name: /28 days left, closes 27 Dec/ })).toBeVisible();
+    // The article (with its timeline) is the server's render, on the server's
+    // clock: the page clock above does not reach the Pages Function.
+    const left = daysUntil(JOB.deadline, Date.now());
+    await expect(page.getByRole('group', { name: new RegExp(`${left} days left, closes 27 Dec`) })).toBeVisible();
     // Section labels in the description became headings.
     await expect(page.getByRole('heading', { name: 'The role entails' })).toBeVisible();
 

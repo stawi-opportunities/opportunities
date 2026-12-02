@@ -2,8 +2,10 @@
 // listing types): head tags, JobPosting
 // JSON-LD and the article markup. No Workers APIs here, so the unit tests
 // (ui/e2e/unit) run them under Node. The article markup mirrors what
-// ui/app/src/components/OpportunityDetail.tsx renders for a job, so the React
-// island takes over without moving anything (no layout shift).
+// ui/app/src/components/OpportunityDetail.tsx renders for a job. For a job
+// the island keeps it and only fills its data-slot elements (enhance mode,
+// ui/app/src/ssr/mount.tsx), so keep the two in step; other listing types'
+// islands replace it without moving anything (no layout shift).
 
 import { resolveDeadlineIso, urgencyForDeadline } from '../../ui/app/src/utils/deadline';
 import {
@@ -12,7 +14,17 @@ import {
   seniorityLabel,
 } from '../../ui/app/src/utils/labels';
 import { kindRoute } from '../../ui/app/src/utils/opportunityHref';
-import { applyHost, displayTitle, monogram, rowDate, safeExternalUrl, shortDate, sourceCredit } from '../../ui/app/src/utils/listing';
+import {
+  applyHost,
+  countryName as listingCountryName,
+  displayTitle,
+  monogram,
+  rowDate,
+  safeExternalUrl,
+  shortDate,
+  sourceCredit,
+} from '../../ui/app/src/utils/listing';
+import { categoryLabel } from '../../ui/app/src/utils/format';
 import { daysUntil } from '../../ui/app/src/utils/deadline';
 
 import brand from '../../ui/data/brand.json';
@@ -519,9 +531,19 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     const left = daysUntil(deadline, now);
     if (left !== null) {
       const leftText = left < 0 ? 'Closed' : left === 0 ? 'Closes today' : `${left} ${left === 1 ? 'day' : 'days'} left`;
+      // How much of the posted → closes window is gone (OpportunityDetail's Timeline).
+      const start = snap.posted_at ? Date.parse(snap.posted_at) : NaN;
+      const end = Date.parse(deadline);
+      const pct =
+        Number.isFinite(start) && end > start ? Math.min(100, Math.max(2, ((now - start) / (end - start)) * 100)) : null;
       timeline =
         `<div class="mt-7 max-w-xl" role="group" aria-label="${e([posted, leftText, `closes ${shortDate(deadline, now)}`].filter(Boolean).join(', '))}">` +
-        '<div class="relative h-2.5 rounded-full bg-surface-muted ring-1 ring-inset ring-muted" aria-hidden="true"></div>' +
+        (pct === null
+          ? ''
+          : '<div class="relative h-2.5 rounded-full bg-surface-muted ring-1 ring-inset ring-muted" aria-hidden="true">' +
+            `<div class="absolute inset-y-0 left-0 rounded-full bg-brand" style="width:${pct}%"></div>` +
+            `<div class="absolute -top-[7px] h-6 w-6 -translate-x-1/2 rounded-leaf-sm bg-millet ring-[3px] ring-page" style="left:${pct}%"></div>` +
+            '</div>') +
         `<div class="mt-3 flex justify-between gap-3 text-sm text-secondary" aria-hidden="true"><span>${e(posted)}</span>` +
         `<span class="${left <= 3 ? 'font-semibold text-warning-ink' : 'font-semibold text-main'}">${e(leftText)}</span>` +
         `<span>Closes <b class="text-main">${e(shortDate(deadline, now))}</b></span></div></div>`;
@@ -534,10 +556,13 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
       : `<a href="/${route.prefix}/" class="${cls}">Browse open ${e(route.plural.toLowerCase())}</a>`;
 
   return [
-    '<div class="container-page min-h-screen pb-32 pt-6 sm:pt-10 lg:pb-10" data-ssr="job">',
+    // data-enhance: the job island keeps this article (the LCP heading is
+    // never repainted) and only adds the interactive parts into the slots.
+    // Other listing types' islands render richer bodies and replace it.
+    `<div class="container-page min-h-screen pb-32 pt-6 sm:pt-10 lg:pb-10" data-ssr="job"${route.kind === 'job' ? ' data-enhance' : ''}>`,
     '<div class="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-16">',
     '<article class="min-w-0">',
-    `<nav aria-label="Breadcrumb" class="text-sm text-secondary"><ol class="flex flex-wrap items-center gap-1.5"><li class="flex items-center gap-1.5"><a href="/${route.prefix}/" class="rounded underline-offset-[3px] hover:text-main hover:underline">${e(route.plural)}</a></li></ol></nav>`,
+    breadcrumbsHtml(snap, route),
     expired ? `<p class="callout-warn mt-5" role="status">${e(EXPIRED_TEXT[route.kind] ?? EXPIRED_TEXT.job!)}</p>` : '',
     '<header class="mt-6">',
     // An informal ad may name no employer: no "?" tile, no empty name.
@@ -559,17 +584,70 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
       : '',
     timeline,
     '</header>',
+    route.kind === 'job' ? skillsHtml(snap) : '',
     `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${descriptionHtml}</section>`,
+    // Slots the job island fills (OpportunityDetail, enhance mode): the
+    // article above is kept, the interactive parts are added around it.
+    '<div data-slot="after-description"></div>',
     sourceCreditHtml(snap),
+    '<div data-slot="after-article"></div>',
     '</article>',
-    '<aside class="hidden lg:block" aria-label="Apply"><div class="sticky top-24 flex flex-col gap-6"><div class="flex flex-col gap-3 rounded-leaf bg-surface-muted p-6">',
+    '<aside class="hidden lg:block" aria-label="Apply"><div class="sticky top-24 flex flex-col gap-6"><div data-slot="apply-card"><div class="flex flex-col gap-3 rounded-leaf bg-surface-muted p-6">',
     applyBtn('btn-primary btn-block btn-lg h-auto whitespace-normal py-3 text-center leading-snug'),
-    '</div></div></aside>',
+    '</div></div><div data-slot="aside-extra"></div></div></aside>',
     '</div>',
-    '<div class="fixed inset-x-0 bottom-0 z-30 border-t border-muted bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 shadow-sticky backdrop-blur lg:hidden"><div class="mx-auto flex max-w-container items-center gap-2">',
+    '<div class="fixed inset-x-0 bottom-0 z-30 border-t border-muted bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 shadow-sticky backdrop-blur lg:hidden"><div class="mx-auto flex max-w-container items-center gap-2" data-slot="apply-bar">',
     applyBtn('btn-primary min-w-0 flex-1 whitespace-normal text-center leading-tight'),
     '</div></div>',
     '</div>',
+  ].join('');
+}
+
+/** Kind, then (jobs) country and category: OpportunityDetail's Breadcrumbs. */
+function breadcrumbsHtml(snap: JobSnapshot, route: ReturnType<typeof kindRoute>): string {
+  const e = escapeHtml;
+  const crumbs: [string, string][] = [[`/${route.prefix}/`, route.plural]];
+  const country = snap.anchor_location?.country;
+  const category = snap.categories?.[0];
+  if (route.kind === 'job' && country && /^[A-Za-z]{2}$/.test(country)) {
+    crumbs.push([`/l/${country.toLowerCase()}/`, listingCountryName(country)]);
+  }
+  if (route.kind === 'job' && category) {
+    crumbs.push([`/categories/${encodeURIComponent(category)}/`, categoryLabel(category)]);
+  }
+  const items = crumbs
+    .map(
+      ([href, label], i) =>
+        `<li class="flex items-center gap-1.5">${i > 0 ? '<span aria-hidden="true">/</span>' : ''}<a href="${e(href)}" class="rounded underline-offset-[3px] hover:text-main hover:underline">${e(label)}</a></li>`
+    )
+    .join('');
+  return `<nav aria-label="Breadcrumb" class="text-sm text-secondary"><ol class="flex flex-wrap items-center gap-1.5">${items}</ol></nav>`;
+}
+
+function stringList(snap: JobSnapshot, key: string): string[] {
+  const v = snap.attributes?.[key];
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+}
+
+/** Required and nice-to-have skills: JobBody's skills section. */
+function skillsHtml(snap: JobSnapshot): string {
+  const e = escapeHtml;
+  const req = stringList(snap, 'skills');
+  const nice = stringList(snap, 'skills_nice_to_have');
+  if (!req.length && !nice.length) return '';
+  return [
+    '<section class="mt-8" aria-labelledby="skills-heading"><h2 id="skills-heading" class="sr-only">Skills</h2>',
+    req.length
+      ? `<h3 class="text-sm font-semibold text-main">Required skills</h3><ul class="mt-2 flex flex-wrap gap-2">${req
+          .map((x) => `<li class="rounded border border-muted bg-surface-muted px-3 py-1 text-sm text-main">${e(x)}</li>`)
+          .join('')}</ul>`
+      : '',
+    nice.length
+      ? `<h3 class="mt-4 text-sm font-semibold text-main">Nice to have</h3><ul class="mt-2 flex flex-wrap gap-2">${nice
+          .map((x) => `<li class="rounded-full bg-surface-muted px-3 py-1 text-sm text-secondary">${e(x)}</li>`)
+          .join('')}</ul>`
+      : '',
+    '</section>',
   ].join('');
 }
 

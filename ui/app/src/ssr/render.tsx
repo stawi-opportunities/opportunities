@@ -16,7 +16,7 @@ import {
 } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { ServerAuthProvider } from '@/providers/AuthProvider';
-import { IslandProvider, type IslandEnv } from '@/ssr/island';
+import { IslandProvider, ServerIslandFrame, type IslandEnv } from '@/ssr/island';
 import ListingIsland, { listingFirstRequest } from '@/components/listing/ListingBrowser';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 
@@ -55,7 +55,9 @@ function render(
     <QueryClientProvider client={client}>
       <ServerAuthProvider>
         <I18nProvider>
-          <IslandProvider value={env}>{node}</IslandProvider>
+          <IslandProvider value={env}>
+            <ServerIslandFrame>{node}</ServerIslandFrame>
+          </IslandProvider>
         </I18nProvider>
       </ServerAuthProvider>
     </QueryClientProvider>

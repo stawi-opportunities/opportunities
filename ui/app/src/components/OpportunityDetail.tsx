@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { fetchSnapshot } from '@/api/snapshot';
 import { pingApply, pingJobView } from '@/api/views';
@@ -56,6 +57,10 @@ import TenderBody from '@/components/bodies/TenderBody';
 import DealBody from '@/components/bodies/DealBody';
 import FundingBody from '@/components/bodies/FundingBody';
 import { decodeEntities } from '@/utils/entities';
+import { useServerArticle } from '@/ssr/island';
+import { promoteSectionHeadings } from '@/utils/html';
+import StatsLine from '@/components/StatsLine';
+import FlagModal from '@/components/FlagModal';
 
 /**
  * The listing the Pages Function rendered into this page (functions/_lib/
@@ -78,6 +83,7 @@ export default function OpportunityDetail() {
   const { lang, t } = useI18n();
   const { hasSession } = useAuth();
   const autoApplyDone = useRef(false);
+  const serverArticle = useServerArticle();
 
   const route = (() => {
     if (typeof window === 'undefined') return null;
@@ -168,12 +174,36 @@ export default function OpportunityDetail() {
     return () => clearTimeout(engagedAt);
   }, [q.data, lang]);
 
-  if (!route) return <NotFound kind={undefined} t={t} />;
-  if (q.isLoading) return <Skeleton />;
-  if (q.isError) return <LoadError onRetry={() => q.refetch()} t={t} />;
-  if (!q.data) return <NotFound kind={inferKindFromPrefix(route.prefix)} t={t} />;
+  if (serverArticle) {
+    // The server's article is on screen (and is the LCP): keep it while the
+    // listing loads, enhance it for a job, replace it only when there is
+    // something else to show.
+    if (q.isLoading) return null;
+    if (q.data && q.data.kind === 'job') {
+      return (
+        <EnhancedJob article={serverArticle} snap={q.data} mountedAtRef={mountedAtRef} t={t} />
+      );
+    }
+  }
+  const full = (() => {
+    if (!route) return <NotFound kind={undefined} t={t} />;
+    if (q.isLoading) return <Skeleton />;
+    if (q.isError) return <LoadError onRetry={() => q.refetch()} t={t} />;
+    if (!q.data) return <NotFound kind={inferKindFromPrefix(route.prefix)} t={t} />;
+    return <FullDetail snap={q.data} mountedAtRef={mountedAtRef} t={t} />;
+  })();
+  return serverArticle ? <ReplaceArticle article={serverArticle}>{full}</ReplaceArticle> : full;
+}
 
-  const snap = q.data;
+function FullDetail({
+  snap,
+  mountedAtRef,
+  t,
+}: {
+  snap: OpportunitySnapshot;
+  mountedAtRef: { current: number };
+  t: (k: StringKey, fallback?: string) => string;
+}) {
   const meta = kindMeta(snap.kind);
   const actionDeadline = resolveDeadlineIso({
     deadline: snap.deadline,
@@ -263,23 +293,164 @@ export default function OpportunityDetail() {
       {/* Phone: the apply action is always in reach. */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-muted bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 shadow-sticky backdrop-blur lg:hidden">
         <div className="mx-auto flex max-w-container items-center gap-2">
-          {canApply ? (
-            <ApplyLink
-              snap={snap}
-              mountedAtRef={mountedAtRef}
-              t={t}
-              className="btn-primary min-w-0 flex-1 whitespace-normal text-center leading-tight"
-            />
-          ) : (
-            <a href={`/${meta.path}/`} className="btn-primary flex-1">
-              Browse open {meta.label.toLowerCase()}
-            </a>
-          )}
-          <SaveButton snap={snap} compact />
-          <AskButton snap={snap} compact />
+          <ApplyBarActions snap={snap} canApply={canApply} mountedAtRef={mountedAtRef} t={t} />
         </div>
       </div>
     </div>
+  );
+}
+
+/** Whether the listing has a safe apply link and has not closed. */
+function applyState(snap: OpportunitySnapshot): { canApply: boolean } {
+  const actionDeadline = resolveDeadlineIso({
+    deadline: snap.deadline,
+    expires_at: snap.expires_at,
+    attributes: snap.attributes,
+  });
+  return { canApply: !!safeExternalUrl(snap.apply_url) && !isoInPast(actionDeadline) };
+}
+
+/**
+ * A slot in the server article (functions/_lib/job-page.ts, data-slot=…):
+ * its server content (a plain apply link, or nothing) gives way to a host
+ * element the island portals into. Swapped in a layout effect, before the
+ * browser paints, so nothing flashes; the rest of the article is untouched.
+ */
+function useSlot(article: HTMLElement, name: string): HTMLElement {
+  const [host] = useState(() => {
+    const el = document.createElement('div');
+    el.style.display = 'contents';
+    return el;
+  });
+  useLayoutEffect(() => {
+    const slot = article.querySelector<HTMLElement>(`[data-slot="${name}"]`);
+    if (!slot) return;
+    const before = Array.from(slot.childNodes);
+    slot.replaceChildren(host);
+    return () => slot.replaceChildren(...before);
+  }, [article, name, host]);
+  return host;
+}
+
+/**
+ * Job page with the server's article on screen: keep the article (company,
+ * heading, facts, description: the LCP) and add only what needs the
+ * browser: apply and save actions, the ask sheet, stats, the flag form, how
+ * to apply, job fit and related listings. createRoot over the article would
+ * replace the heading with an identical new node after the bundle runs,
+ * which the browser reports as a new, later LCP.
+ */
+function EnhancedJob({
+  article,
+  snap,
+  mountedAtRef,
+  t,
+}: {
+  article: HTMLElement;
+  snap: OpportunitySnapshot;
+  mountedAtRef: { current: number };
+  t: (k: StringKey, fallback?: string) => string;
+}) {
+  const afterDescription = useSlot(article, 'after-description');
+  const afterArticle = useSlot(article, 'after-article');
+  const applyCard = useSlot(article, 'apply-card');
+  const asideExtra = useSlot(article, 'aside-extra');
+  const applyBar = useSlot(article, 'apply-bar');
+  const { canApply } = applyState(snap);
+
+  // DescriptionBody's outline pass, on the server's description in place.
+  useLayoutEffect(() => {
+    const body = article.querySelector('.prose-job');
+    if (body) promoteSectionHeadings(body);
+  }, [article]);
+
+  return (
+    <>
+      {createPortal(
+        <>
+          <StatsLine slug={snap.slug} />
+          <FlagModal slug={snap.slug} />
+        </>,
+        afterDescription
+      )}
+      {createPortal(
+        <>
+          <HowToApplySection
+            opportunityId={snap.id}
+            slug={snap.slug}
+            hasHowToApply={snap.has_how_to_apply}
+          />
+          <div className="lg:hidden">
+            <JobFitPanel
+              opportunityId={snap.id}
+              title={snap.title}
+              description={snap.description}
+            />
+          </div>
+          <RelatedOpportunities snap={snap} />
+        </>,
+        afterArticle
+      )}
+      {createPortal(
+        <ApplyCard snap={snap} canApply={canApply} mountedAtRef={mountedAtRef} t={t} />,
+        applyCard
+      )}
+      {createPortal(
+        <JobFitPanel opportunityId={snap.id} title={snap.title} description={snap.description} />,
+        asideExtra
+      )}
+      {createPortal(
+        <ApplyBarActions snap={snap} canApply={canApply} mountedAtRef={mountedAtRef} t={t} />,
+        applyBar
+      )}
+    </>
+  );
+}
+
+/**
+ * The server article cannot be kept (another listing type, not found, an
+ * error): render the island's own view in the mount in its place.
+ */
+function ReplaceArticle({ article, children }: { article: HTMLElement; children: ReactNode }) {
+  const mount = article.parentElement;
+  useLayoutEffect(() => {
+    article.hidden = true;
+    return () => {
+      article.hidden = false;
+    };
+  }, [article]);
+  return mount ? createPortal(children, mount) : null;
+}
+
+function ApplyBarActions({
+  snap,
+  canApply,
+  mountedAtRef,
+  t,
+}: {
+  snap: OpportunitySnapshot;
+  canApply: boolean;
+  mountedAtRef: { current: number };
+  t: (k: StringKey, fallback?: string) => string;
+}) {
+  const meta = kindMeta(snap.kind);
+  return (
+    <>
+      {canApply ? (
+        <ApplyLink
+          snap={snap}
+          mountedAtRef={mountedAtRef}
+          t={t}
+          className="btn-primary min-w-0 flex-1 whitespace-normal text-center leading-tight"
+        />
+      ) : (
+        <a href={`/${meta.path}/`} className="btn-primary flex-1">
+          Browse open {meta.label.toLowerCase()}
+        </a>
+      )}
+      <SaveButton snap={snap} compact />
+      <AskButton snap={snap} compact />
+    </>
   );
 }
 

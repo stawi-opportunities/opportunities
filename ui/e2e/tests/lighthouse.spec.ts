@@ -7,7 +7,7 @@ import { MOBILE_THROTTLING, cpuSlowdownFor, judge, medians } from '../support/li
 // Performance budget gate (LIGHTHOUSE=1; CI runs it). Mobile emulation,
 // simulated slow 4G, against the same local build the e2e suite serves.
 // Budgets live in lighthouse-budget.json; reports go to lighthouse-report/.
-// The pass/fail rule (median of the runs, one-RTT paint tolerance) is in
+// The pass/fail rule (median of the runs against each budget) is in
 // support/lighthouse-gate.ts.
 const budget = JSON.parse(readFileSync(new URL('../lighthouse-budget.json', import.meta.url), 'utf8')) as {
   pages: Record<string, Record<string, number>>;
@@ -75,12 +75,7 @@ test.describe('lighthouse budgets', () => {
         const measured = medians(runs);
         console.log(path, 'LCP per run', JSON.stringify(runs.map((r) => Math.round(r['largest-contentful-paint']!))));
         console.log(path, JSON.stringify(measured));
-        const { over, marginal } = judge(measured, limits);
-        for (const m of marginal) {
-          console.log(path, 'over budget within tolerance:', m);
-          test.info().annotations.push({ type: 'warning', description: `${path} ${m}` });
-        }
-        expect(over).toEqual([]);
+        expect(judge(measured, limits)).toEqual([]);
       } finally {
         await chrome.kill();
       }

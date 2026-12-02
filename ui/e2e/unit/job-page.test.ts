@@ -240,6 +240,67 @@ describe('article and status inputs', () => {
   });
 });
 
+describe('renderArticle: the article the job island keeps (enhance mode)', () => {
+  it('marks job articles for enhancing and carries every slot the island fills', () => {
+    const html = renderArticle(snap(), '<p>d</p>', NOW);
+    expect(html).toMatch(/data-ssr="job" data-enhance>/);
+    for (const slot of ['after-description', 'after-article', 'apply-card', 'aside-extra', 'apply-bar']) {
+      expect(html.match(new RegExp(`data-slot="${slot}"`, 'g'))).toHaveLength(1);
+    }
+    // Slots sit after the description, and the apply links live inside theirs.
+    expect(html.indexOf('data-slot="after-description"')).toBeGreaterThan(html.indexOf('prose-job'));
+    expect(html).toMatch(/data-slot="apply-card"><div[^>]*><a [^>]*data-testid="apply-button"/);
+    expect(html).toMatch(/data-slot="apply-bar"><a [^>]*data-testid="apply-button"/);
+  });
+
+  it('other listing types are not enhanced (their island renders a richer body)', () => {
+    const html = renderArticle(snap({ kind: 'scholarship' }), '<p>d</p>', NOW);
+    expect(html).toContain('data-ssr="job"');
+    expect(html).not.toContain('data-enhance');
+  });
+
+  it('breadcrumbs name the country and category, as the island did', () => {
+    const html = renderArticle(snap({ categories: ['data_science'] }), '<p>d</p>', NOW);
+    const nav = html.slice(html.indexOf('<nav aria-label="Breadcrumb"'), html.indexOf('</nav>'));
+    expect(nav).toContain('href="/jobs/"');
+    expect(nav).toContain('<a href="/l/ke/" class="rounded underline-offset-[3px] hover:text-main hover:underline">Kenya</a>');
+    expect(nav).toContain('href="/categories/data_science/"');
+    expect(nav).toContain('>Data Science &amp; Analytics</a>');
+    expect(nav.match(/<span aria-hidden="true">\/<\/span>/g)).toHaveLength(2);
+    // Not a two-letter code: no country crumb. No category: none either.
+    const bare = renderArticle(snap({ anchor_location: { country: 'Kenya' } }), '<p>d</p>', NOW);
+    expect(bare.slice(bare.indexOf('<nav'), bare.indexOf('</nav>'))).not.toContain('/l/');
+    expect(bare.slice(bare.indexOf('<nav'), bare.indexOf('</nav>'))).not.toContain('/categories/');
+  });
+
+  it('lists required and nice-to-have skills, escaped', () => {
+    const html = renderArticle(
+      snap({ attributes: { employment_type: 'full_time', skills: ['SQL', '<b>Excel</b>', 7], skills_nice_to_have: ['Python'] } }),
+      '<p>d</p>',
+      NOW
+    );
+    expect(html).toContain('>Required skills</h3>');
+    expect(html).toContain('>SQL</li>');
+    expect(html).toContain('>&lt;b&gt;Excel&lt;/b&gt;</li>');
+    expect(html).not.toContain('>7</li>');
+    expect(html).toContain('>Python</li>');
+    expect(html.indexOf('skills-heading')).toBeLessThan(html.indexOf('prose-job'));
+    expect(renderArticle(snap(), '<p>d</p>', NOW)).not.toContain('skills-heading');
+  });
+
+  it('draws how much of the posted → closes window is gone', () => {
+    // Posted 27 Nov, closes 27 Dec, now 29 Nov 09:00: 2.375 of 30 days.
+    const html = renderArticle(snap(), '<p>d</p>', NOW);
+    const pct = Number(html.match(/rounded-full bg-brand" style="width:([\d.]+)%"/)![1]);
+    expect(pct).toBeCloseTo((2.375 / 30) * 100, 1);
+    expect(html).toContain(`style="left:${pct}%"`);
+    // No posted date: words only, no bar.
+    const noPosted = renderArticle(snap({ posted_at: undefined }), '<p>d</p>', NOW);
+    expect(noPosted).toContain('role="group"');
+    expect(noPosted).not.toContain('bg-brand');
+  });
+});
+
 describe('sources that forbid redistribution', () => {
   it('carry no JobPosting JSON-LD (Himalayas terms), while other boards do', () => {
     const himalayas = snap({ apply_url: 'https://himalayas.app/companies/acme/jobs/dev?utm_source=api' });
