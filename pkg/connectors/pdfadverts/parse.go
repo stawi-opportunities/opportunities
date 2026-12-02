@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -40,6 +41,11 @@ const (
 	scannedLetters = 200
 	// maxExternalID: a longer readable id is replaced by a hash.
 	maxExternalID = 120
+	// maxEmployerWords and maxEmployer bound an employer run: a run of
+	// capitals with no end (a hostile or broken document) must not swallow
+	// the posts after it or cost a scan of the rest of the text.
+	maxEmployerWords = 16
+	maxEmployer      = 200
 )
 
 // Post is one post read from an advert document.
@@ -103,6 +109,9 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 	var marks []marker
 	for _, m := range p.c.post.FindAllStringSubmatchIndex(text[region.start:], -1) {
 		n, end := p.c.numberIdx, m[1]
+		if m[2*n] < 0 {
+			continue // an optional number group that did not take part
+		}
 		if h := p.c.headingIdx; h >= 0 && m[2*h] >= 0 {
 			end = m[2*h]
 		}
@@ -153,10 +162,16 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 	})
 	marks = kept[:0]
 	for _, m := range kept {
-		// A heading inside the previous one (two rules matching the same
-		// heading) is not a new mark.
 		if len(marks) > 0 && m.start < marks[len(marks)-1].end {
-			continue
+			prev := &marks[len(marks)-1]
+			if m.section || !prev.section {
+				// A heading inside the previous one (two rules matching
+				// the same heading) is not a new mark.
+				continue
+			}
+			// A post never disappears into a section heading that ran
+			// on: the section ends where the post starts.
+			prev.end = m.start
 		}
 		marks = append(marks, m)
 	}
@@ -204,7 +219,7 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 			section = sectionState{employer: emp, fields: merged}
 			continue
 		}
-		post := readPost(text[m.end:next], p)
+		post := readPost(text[m.end:max(next, m.end)], p)
 		post.Number = m.number
 		post.Page = pageOf(pageStarts, m.start)
 		post.Employer = firstNonEmpty(employerCase(section.employer), p.Employer)
@@ -258,7 +273,7 @@ type readResult struct {
 // readPost reads one post's heading and fields from its body (the text
 // after its heading match, up to the next post or section).
 func readPost(body string, p *Profile) readResult {
-	headEnd := min(len(body), maxHeading)
+	headEnd := runeStart(body, min(len(body), maxHeading))
 	if p.c.headingEnd != nil {
 		if m := p.c.headingEnd.FindStringIndex(body); m != nil {
 			headEnd = min(headEnd, m[0])
@@ -407,7 +422,7 @@ func pageOf(starts []int, offset int) int {
 // ended on a colon). It returns the name and how much of s it spans.
 func upperRun(s string) (string, int) {
 	pos := len(s) - len(strings.TrimLeft(s, " \t\n"))
-	end := pos
+	start, end := pos, pos
 	var words []string
 	for pos < len(s) {
 		rest := s[pos:]
@@ -415,7 +430,7 @@ func upperRun(s string) (string, int) {
 		if i := strings.IndexFunc(rest, unicode.IsSpace); i >= 0 {
 			w = rest[:i]
 		}
-		if !isUpperWord(w) || isLabelWord(w) {
+		if !isUpperWord(w) || isLabelWord(w) || len(words) == maxEmployerWords || pos+len(w)-start > maxEmployer {
 			break
 		}
 		words = append(words, w)
@@ -433,9 +448,6 @@ func upperRun(s string) (string, int) {
 	name := strings.Join(words, " ")
 	trimmed := strings.TrimRight(balanceBrackets(name), " :,-–")
 	end -= len(name) - len(trimmed)
-	if len(trimmed) > 200 {
-		trimmed = trimmed[:200]
-	}
 	return trimmed, end
 }
 
@@ -552,7 +564,7 @@ func trimTitle(s string) string {
 		return ""
 	}
 	if len(s) > maxTitle {
-		s = strings.TrimSpace(s[:maxTitle])
+		s = strings.TrimSpace(s[:runeStart(s, maxTitle)])
 	}
 	return s
 }
@@ -597,6 +609,15 @@ func howToApply(apply, closingRaw string) string {
 		parts = append(parts, "**Closing date:** "+escapeMarkdown(c))
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// runeStart moves a byte offset back to the start of the rune it falls in,
+// so a cut never splits a UTF-8 sequence.
+func runeStart(s string, i int) int {
+	for i > 0 && i < len(s) && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return i
 }
 
 func countLetters(s string) int {

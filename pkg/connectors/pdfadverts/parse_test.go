@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -327,4 +328,43 @@ func TestExternalID_LongKeysAreHashed(t *testing.T) {
 	require.True(t, strings.HasPrefix(long, "knh:"))
 	require.LessOrEqual(t, len(long), maxExternalID)
 	require.Equal(t, long, externalID("knh", strings.Repeat("x", 200), "3"), "stable")
+}
+
+// A document of nothing but capitalised "DEPARTMENT OF …:" lines: every
+// line is a section heading whose name runs on, which must neither cost a
+// scan of the rest of the text per heading nor hide the posts.
+func TestParseDocument_RunOnSectionHeadingsAreBounded(t *testing.T) {
+	p := mustProfile(t, "dpsa-psvc")
+	var b strings.Builder
+	b.WriteString("ANNEXURE A  DEPARTMENT OF HEALTH  CLOSING DATE : 11 December 2026\n")
+	for range 40000 {
+		b.WriteString("DEPARTMENT OF X:\n")
+	}
+	b.WriteString("DEPARTMENT OF HEALTH:\nPOST 43/01 : CLERK REF NO: 1/2026\nSALARY : R1 per annum CENTRE : Pretoria\n")
+	b.WriteString("DUTIES : " + strings.Repeat("Keep the registry in order and file documents. ", 5) + "\n")
+	start := time.Now()
+
+	doc := parseDocument([]string{b.String()}, "https://www.dpsa.gov.za/x.pdf", p, sast(t, "2026-11-28 08:00"))
+
+	require.Less(t, time.Since(start), 10*time.Second)
+	require.Len(t, doc.Posts, 1)
+	require.Equal(t, "CLERK", doc.Posts[0].Title)
+	require.Empty(t, doc.Posts[0].Problem)
+}
+
+func TestUpperRun_IsCapped(t *testing.T) {
+	name, n := upperRun(strings.Repeat("WORD ", 100))
+
+	require.Len(t, strings.Fields(name), maxEmployerWords)
+	require.LessOrEqual(t, len(name), maxEmployer)
+	require.Equal(t, name, strings.TrimSpace(strings.Repeat("WORD ", 100)[:n]))
+}
+
+func TestRuneStart_NeverSplitsARune(t *testing.T) {
+	s := "ab€cd" // € is three bytes at offsets 2-4
+	for i := 0; i <= len(s); i++ {
+		j := runeStart(s, i)
+		require.True(t, utf8.ValidString(s[:j]), "cut at %d", i)
+		require.LessOrEqual(t, j, i)
+	}
 }
