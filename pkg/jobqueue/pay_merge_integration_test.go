@@ -67,3 +67,30 @@ func TestComplete_OwnerReplacesStoredPay(t *testing.T) {
 	require.InDelta(t, 30000.0, lo, 1e-9)
 	require.Zero(t, hi, "no stale maximum below the new minimum")
 }
+
+// Pay the listing's destination supplied (attributes.destination: the
+// board apply URL it read and fields.salary = "destination") is kept when
+// the owning board sends the same apply URL with different pay.
+func TestComplete_DestinationLockedPayIgnoresOwnerSighting(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "own", domain.SourceActive)
+	pay := func(external string, lo, hi float64) {
+		t.Helper()
+		item := d.enqueueAndClaim(t, "own", "hk-dest", external)
+		_, err := d.store.Complete(d.ctx, item, jobqueue.Canonical{
+			CandidateID: "canon-dest", HardKey: "hk-dest", Kind: "job", SourceID: "own",
+			ExternalID: "ad-9", Title: "Cook", ApplyURL: "https://x.test/ad-9", Currency: "KES",
+			AmountMin: lo, AmountMax: hi, SeenAt: time.Now().UTC(), Attributes: map[string]any{},
+		})
+		require.NoError(t, err)
+	}
+	pay("a", 15000, 20000)
+	require.NoError(t, d.product.Exec(`UPDATE opportunities SET attributes = attributes || '{"destination":{"listing_urls":["https://x.test/ad-9"],"fields":{"salary":"destination"}}}'::jsonb
+		WHERE canonical_id='canon-dest'`).Error)
+
+	pay("b", 50000, 60000)
+	var row struct{ AmountMin, AmountMax float64 }
+	require.NoError(t, d.product.Raw(`SELECT amount_min, amount_max FROM opportunities WHERE canonical_id='canon-dest'`).Scan(&row).Error)
+	require.InDelta(t, 15000.0, row.AmountMin, 1e-9, "the destination's pay is kept")
+	require.InDelta(t, 20000.0, row.AmountMax, 1e-9)
+}

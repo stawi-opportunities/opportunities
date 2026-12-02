@@ -41,11 +41,15 @@ var (
 	statementRe = regexp.MustCompile(`(?i)\bm-?pesa\s+statements?\b`)
 	// employerPaysRe ends the text before "pay" when the employer pays:
 	// "We pay", "will pay", "the company pays".
-	employerPaysRe = regexp.MustCompile(`(?i)\b(?:we|will|employer|company|they|i|shall)\s*$`)
+	// "You will pay" is the applicant; "we will pay" the employer.
+	employerPaysRe = regexp.MustCompile(`(?i)\b(?:we|employer|company|management|they|i)(?:\s+(?:will|shall|also|do))?\s*$`)
 	// wageTailRe: what follows the amount says it is pay for the job.
 	wageTailRe = regexp.MustCompile(`(?i)^\s*(?:ksh\.?|kes|kshs\.?|shs?\.?|tshs?|tzs|ushs?|ugx|usd|us\$|\$|shilingi)?\s*[\d,.\s/=]*(?:k\b)?\s*(?:per\s+(?:month|day|week|hour|annum|year)|monthly|daily|weekly|a\s+(?:month|day|week)|p\.?m\b|kwa\s+(?:mwezi|siku|wiki)|salary|mshahara)`)
 	// wageLeadRe: what precedes "pay" names the job's pay ("Salary: pay").
-	wageLeadRe = regexp.MustCompile(`(?i)\b(?:salary|mshahara|wage|wages)\b[^.!?\n]{0,15}$`)
+	wageLeadRe = regexp.MustCompile(`(?i)(?:\b(?:salary|mshahara|wages?)\b|\bpay\s*:)[^.!?\n]{0,15}$`)
+	// purposeTailRe: what follows the amount says what it buys the seeker
+	// ("pay 500 for uniform", "tuma 200 upate kazi", "to secure a slot").
+	purposeTailRe = regexp.MustCompile(`(?i)^\s*(?:ksh\.?|kes|kshs\.?|shs?\.?|shilingi|usd|\$)?\s*[\d,.\s/=]*\s*(?:for|upate|kupata|ili\s+upate|to\s+(?:get|secure|book|reserve|register))\b`)
 	// sendMoneyTailRe: what follows "send <figure>" makes it money: a
 	// currency or money word, or a phone number to send it to.
 	sendMoneyTailRe = regexp.MustCompile(`(?i)^[\d,.\s]*(?:ksh|kes|kshs|shs?|shilingi|bob|pesa|m-?pesa|(?:via|kwa|through|on|by)\s+m-?pesa|to\s+\+?0?\d{6,}|to\s+07|to\s+01)`)
@@ -144,7 +148,7 @@ func paysAmount(text string) bool {
 		if verb == "send" || verb == "tuma" {
 			figure := text[m[4]:m[5]]
 			isCount := figure[0] >= '0' && figure[0] <= '9'
-			if isCount && !sendMoneyTailRe.MatchString(after) {
+			if isCount && !sendMoneyTailRe.MatchString(after) && !purposeTailRe.MatchString(after) {
 				continue
 			}
 		}
