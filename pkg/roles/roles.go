@@ -16,10 +16,11 @@ import (
 type group struct {
 	en, sw  string
 	aliases []string
-	// unless are words whose presence means a name of the group was not
-	// meant: search tokenises "In-house Help Desk" as … house, help, so
-	// the phrase "house help" matches it.
-	unless []string
+	// unless maps a name to words whose presence means that name was not
+	// meant: search lexes "In-house Help Desk" as … house, help, so the
+	// phrase "house help" matches it. Only that name is ruled out; "nanny"
+	// still finds "Nanny needed, in-house accommodation".
+	unless map[string][]string
 }
 
 var groups = []group{
@@ -28,7 +29,7 @@ var groups = []group{
 	{en: "driver", sw: "dereva", aliases: []string{"madereva", "chauffeur"}},
 	{en: "house help", sw: "mfanyakazi wa nyumbani", aliases: []string{"househelp", "housegirl", "house girl",
 		"house maid", "housemaid", "maid", "nanny", "domestic worker", "msichana wa kazi", "dada wa kazi", "yaya"},
-		unless: []string{"in-house"}},
+		unless: map[string][]string{"house help": {"in-house"}}},
 	{en: "farm worker", sw: "mkulima", aliases: []string{"farm hand", "farmhand", "shamba boy", "shamba", "farm labourer", "wakulima"}},
 	{en: "gardener", sw: "mtunza bustani", aliases: []string{"shamba boy", "groundsman"}},
 	{en: "cleaner", sw: "msafishaji", aliases: []string{"janitor", "wasafishaji", "cleaning staff"}},
@@ -117,7 +118,7 @@ func Alternatives(q string, limit int) []Alternative {
 				continue
 			}
 			seen[text] = true
-			out = append(out, Alternative{Name: name, Rest: rest, Text: text, Unless: g.unless})
+			out = append(out, Alternative{Name: name, Rest: rest, Text: text, Unless: g.unless[name]})
 			if len(out) == limit {
 				return out
 			}
