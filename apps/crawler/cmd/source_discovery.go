@@ -33,9 +33,11 @@ func newSourceDiscovery(ctx context.Context, svc *frame.Service, cfg config.Craw
 	}
 	// Board feeds and career sites are third-party hosts from the index:
 	// the public-only client (no private addresses), robots.txt for our
-	// user agent before every request, and the terms deny list.
+	// user agent before every request, and the terms deny list. No
+	// redirects are followed: robots.txt is checked on the requested URL
+	// only, so a redirect hop would be fetched unchecked.
 	fetcher := httpx.NewClientFromDoer(
-		httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec)*time.Second), cfg.UserAgent).RespectRobots()
+		httpx.NewPublicNoRedirectClient(time.Duration(cfg.HTTPTimeoutSec)*time.Second), cfg.UserAgent).RespectRobots()
 	limiter := httpx.NewHostLimiter(cfg.SourceDiscoveryHostInterval)
 
 	employers, err := sourcediscovery.LoadEmployers(cfg.SourceDiscoveryEmployers)

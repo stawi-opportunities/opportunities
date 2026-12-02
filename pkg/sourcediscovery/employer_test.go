@@ -258,3 +258,51 @@ func TestTLDCountry(t *testing.T) {
 	require.Equal(t, "", tldCountry("acme.de"), "only African country domains")
 	require.Equal(t, "", tldCountry("acme.org"), "a three-letter domain is not a country code")
 }
+
+// The fetcher follows no redirects, so a site served only on www. is found
+// by trying that host in its own right.
+func TestDiscoverSitesTriesTheWWWHost(t *testing.T) {
+	rewrite, _ := siteServer(t, "User-agent: *\nDisallow:\n", map[string]site{
+		"www.acme.co.ke": employerSite("www.acme.co.ke", map[string]string{
+			"/jobs/a": jobPage("Cook", "KE", ""), "/jobs/b": jobPage("Guard", "KE", ""),
+		}, ""),
+	})
+	cands, rep, err := DiscoverSites(context.Background(),
+		SiteConfig{Fetcher: testFetcher(), Rewrite: rewrite},
+		[]SiteSeed{{Host: "acme.co.ke", FoundVia: "curated"}})
+	require.NoError(t, err)
+	require.Equal(t, 1, rep.Qualified)
+	require.Equal(t, "https://www.acme.co.ke", cands[0].Proposal.BaseURL)
+}
+
+// Past MaxSites, curated hosts are kept and the index's hosts are sampled
+// at random rather than cut in index (country domain) order.
+func TestDiscoverSitesSamplesIndexHostsAtRandom(t *testing.T) {
+	seeds := []SiteSeed{{Host: "curated.co.ke", FoundVia: "curated"}}
+	for i := range 40 {
+		seeds = append(seeds, SiteSeed{Host: fmt.Sprintf("h%02d.co.ke", i), FoundVia: "commoncrawl:x"})
+	}
+	var mu sync.Mutex
+	checked := map[string]int{}
+	cfg := SiteConfig{MaxSites: 5, Known: func(_, host, _ string) bool { return false }}
+	rewrite, asked := siteServer(t, "User-agent: *\nDisallow:\n", nil)
+	cfg.Fetcher, cfg.Rewrite = testFetcher(), rewrite
+	for range 20 {
+		*asked = nil
+		_, rep, err := DiscoverSites(context.Background(), cfg, seeds)
+		require.NoError(t, err)
+		require.Equal(t, 5, rep.Checked)
+		mu.Lock()
+		hosts := map[string]bool{}
+		for _, p := range *asked {
+			h, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+			hosts[strings.TrimPrefix(h, "www.")] = true
+		}
+		require.True(t, hosts["curated.co.ke"], "curated hosts are always checked")
+		for h := range hosts {
+			checked[h]++
+		}
+		mu.Unlock()
+	}
+	require.Greater(t, len(checked), 10, "index hosts beyond the first few get checked across runs")
+}

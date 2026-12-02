@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -172,7 +173,19 @@ func DiscoverSites(ctx context.Context, cfg SiteConfig, seeds []SiteSeed) ([]Can
 		todo = append(todo, s)
 	}
 	if len(todo) > cfg.MaxSites {
-		todo = todo[:cfg.MaxSites]
+		// Curated hosts first; the index's hosts in random order, since
+		// they arrive grouped by country domain and sorted, and a cut in
+		// that order would check only the first domain's hosts.
+		var curated, found []SiteSeed
+		for _, s := range todo {
+			if s.FoundVia == "curated" {
+				curated = append(curated, s)
+			} else {
+				found = append(found, s)
+			}
+		}
+		rand.Shuffle(len(found), func(i, j int) { found[i], found[j] = found[j], found[i] })
+		todo = append(curated, found...)[:cfg.MaxSites]
 	}
 
 	var (
@@ -248,11 +261,24 @@ func checkSite(ctx context.Context, cfg SiteConfig, seed SiteSeed) (Candidate, s
 		return cfg.Fetcher.Get(ctx, read, nil)
 	}
 
-	jobURLs, err := siteJobURLs(get, base, cfg.MaxSitemaps)
+	// The fetcher follows no redirects (robots.txt is checked on the
+	// requested URL only), so the www. form is tried in its own right
+	// when the bare host serves no sitemap.
+	var jobURLs []string
+	disallowed := false
+	for _, b := range []string{base, "https://www." + seed.Host} {
+		urls, err := siteJobURLs(get, b, cfg.MaxSitemaps)
+		disallowed = disallowed || errors.Is(err, robots.ErrDisallowed)
+		if len(urls) > 0 {
+			jobURLs, base = urls, b
+			break
+		}
+	}
 	switch {
-	case errors.Is(err, robots.ErrDisallowed):
+	case len(jobURLs) > 0:
+	case disallowed:
 		return Candidate{}, outcomeBlocked
-	case err != nil || len(jobURLs) == 0:
+	default:
 		return Candidate{}, outcomeNoSitemap
 	}
 

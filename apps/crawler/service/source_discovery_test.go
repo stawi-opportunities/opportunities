@@ -62,8 +62,9 @@ func TestSourceDiscoveryRunsOncePerWake(t *testing.T) {
 	require.Eventually(t, func() bool { return runs.Load() == 2 }, 2*time.Second, 5*time.Millisecond)
 	release <- struct{}{}
 	require.Eventually(t, func() bool { return !d.running.Load() }, 2*time.Second, 5*time.Millisecond)
-	last := post()["last_run"].(map[string]any)
+	last := post()["last_run"].(map[string]any) // queues a third run
 	require.EqualValues(t, 3, last["proposed"])
+	require.Eventually(t, func() bool { return runs.Load() == 3 }, 2*time.Second, 5*time.Millisecond)
 
 	cancel()
 	select {
@@ -72,5 +73,5 @@ func TestSourceDiscoveryRunsOncePerWake(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("loop did not stop on cancel")
 	}
-	require.EqualValues(t, 3, runs.Load(), "the request queued before cancel ran (and was cancelled)")
+	require.EqualValues(t, 3, runs.Load(), "the third run was cancelled, nothing more ran")
 }
