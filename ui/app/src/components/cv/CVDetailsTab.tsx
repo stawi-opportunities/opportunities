@@ -47,7 +47,9 @@ export function CVDetailsTab() {
 
   const [doc, setDoc] = useState<StructuredCV>(() => hydrateStructuredCV(null));
   const [cvMeta, setCvMeta] = useState<MeCVDocument | null>(null);
-  const [loading, setLoading] = useState(true);
+  /** Only the first load replaces the tab with "Loading CV…": a reload must
+   *  keep the upload input mounted, or a file picked meanwhile is lost. */
+  const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadPhase, setUploadPhase] = useState<'idle' | 'uploading' | 'reading' | 'done'>('idle');
@@ -62,8 +64,13 @@ export function CVDetailsTab() {
   /** A finished read held back because the editor has unsaved changes. */
   const [pendingFill, setPendingFill] = useState<MeCVDocument | null>(null);
 
+  // Read at load time, not a dependency: the profile query resolving later
+  // must not re-fetch the CV (the effect below fills the headline instead).
+  const currentTitle = profileQ.data?.current_title;
+  const currentTitleRef = useRef(currentTitle);
+  currentTitleRef.current = currentTitle;
+
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const [pf, meCv] = await Promise.all([fetchProfileFields(), fetchMeCV()]);
       setCvMeta(meCv);
@@ -74,19 +81,28 @@ export function CVDetailsTab() {
       // Contacts are only contact_ids server-side; UI contact fields start empty
       // unless the user edits them this session (CreateContact on save).
       const hydrated = hydrateStructuredCV(pf, { name: pf?.name });
-      if (!hydrated.basics.headline && profileQ.data?.current_title) {
-        hydrated.basics.headline = profileQ.data.current_title;
+      if (!hydrated.basics.headline && currentTitleRef.current) {
+        hydrated.basics.headline = currentTitleRef.current;
       }
       setDoc(hydrated);
       setDirty(false);
     } finally {
-      setLoading(false);
+      setLoaded(true);
     }
-  }, [profileQ.data?.current_title]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The profile's current title arriving after the CV: fill an empty headline,
+  // never one the person typed.
+  useEffect(() => {
+    if (!currentTitle) return;
+    setDoc((d) =>
+      d.basics.headline ? d : { ...d, basics: { ...d.basics, headline: currentTitle } }
+    );
+  }, [currentTitle]);
 
   function patch(next: StructuredCV) {
     setDoc({ ...next, source: 'manual', updated_at: new Date().toISOString() });
@@ -231,7 +247,7 @@ export function CVDetailsTab() {
     cvMeta?.present || cvMeta?.extracted_text || structuredCVToPlainText(doc)
   );
 
-  if (loading) {
+  if (!loaded) {
     return <p className="text-sm text-secondary">Loading CV…</p>;
   }
 
