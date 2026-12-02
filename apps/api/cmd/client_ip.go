@@ -18,24 +18,64 @@ import (
 const unknownClient = "unknown"
 
 // clientIP is the caller's address as the edge saw it: Cloudflare's
-// CF-Connecting-IP when it parses as an IP address, else the peer address
-// without its port. Public traffic reaches the api only through the
-// Cloudflare tunnel, which overwrites CF-Connecting-IP, so a valid header
-// is not caller-controlled in production. X-Forwarded-For is never used:
+// CF-Connecting-IP when the request came through the edge and the header
+// parses as an IP address, else the peer address without its port.
+//
+// Public traffic reaches the api only through the Cloudflare tunnel and the
+// cluster gateway (Envoy). Both sit inside the cluster, so the peer is a
+// private or loopback address, and the tunnel overwrites CF-Connecting-IP.
+// The header is believed only from such a peer. A request from a public
+// peer (the origin reached directly, if it ever were exposed) is keyed by
+// that peer, so it cannot pick its own key. X-Forwarded-For is never used:
 // its first hop is whatever the client sent. The result is always a
 // canonical IP string (or unknownClient), never a raw header value, so it is
 // safe as a limiter key or hash input.
 func clientIP(req *http.Request) string {
-	if ip, err := netip.ParseAddr(strings.TrimSpace(req.Header.Get("CF-Connecting-IP"))); err == nil {
-		return canonicalIP(ip)
+	peer, peerOK := peerAddr(req.RemoteAddr)
+	if !peerOK || fromEdge(peer) {
+		if ip, err := netip.ParseAddr(strings.TrimSpace(req.Header.Get("CF-Connecting-IP"))); err == nil {
+			return canonicalIP(ip)
+		}
 	}
-	if ap, err := netip.ParseAddrPort(req.RemoteAddr); err == nil {
-		return canonicalIP(ap.Addr())
-	}
-	if ip, err := netip.ParseAddr(req.RemoteAddr); err == nil {
-		return canonicalIP(ip)
+	if peerOK {
+		return canonicalIP(peer)
 	}
 	return unknownClient
+}
+
+func peerAddr(remote string) (netip.Addr, bool) {
+	if ap, err := netip.ParseAddrPort(remote); err == nil {
+		return ap.Addr(), true
+	}
+	if ip, err := netip.ParseAddr(remote); err == nil {
+		return ip, true
+	}
+	return netip.Addr{}, false
+}
+
+// fromEdge reports whether peer is inside the cluster or host (the tunnel
+// or gateway), the only place the edge's CF-Connecting-IP comes from.
+// Documentation ranges count too: they are never routable, and tests use
+// them as the peer.
+func fromEdge(peer netip.Addr) bool {
+	peer = peer.Unmap()
+	return peer.IsPrivate() || peer.IsLoopback() || testNets.Contains(peer)
+}
+
+var testNets = prefixSet{
+	netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("2001:db8::/32"),
+}
+
+type prefixSet []netip.Prefix
+
+func (s prefixSet) Contains(a netip.Addr) bool {
+	for _, p := range s {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // canonicalIP renders an address without zone and with IPv4-mapped IPv6

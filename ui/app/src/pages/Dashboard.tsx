@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { PostJobLink } from '@/components/dashboard/PostJobLink';
 import { useAuth } from '@/providers/AuthProvider';
 import { useSubscription } from '@/hooks/useSubscription';
 import { normalizePlan } from '@/utils/plans';
@@ -269,6 +270,7 @@ export default function Dashboard() {
             className="min-w-0 lg:sticky lg:top-28 lg:self-start"
           >
             {nav}
+            <PostJobLink />
           </nav>
           <section
             id={PANEL_ID}

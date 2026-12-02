@@ -113,3 +113,35 @@ test('admin home: no serious or critical axe violations', async ({ page }) => {
     .flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')}`));
   expect(blocking).toEqual([]);
 });
+
+test('Jobs: "Posts to review" lists held free posts; Approve releases one, Reject hides with a reason', async ({ page }) => {
+  await signInAdmin(page);
+  await page.goto('/admin/jobs');
+  await expect(page.getByRole('cell', { name: /Data Analyst/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Posts to review' }).click();
+  await expect(page).toHaveURL(/review=posts/);
+  const row = page.getByRole('row', { name: /House help/ });
+  await expect(row).toContainText('Post');
+  await expect(row).toContainText('in review');
+  await expect(page.getByRole('cell', { name: /Data Analyst/ })).toHaveCount(0);
+
+  await row.click();
+  await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reject' })).toBeVisible();
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByText('Post approved: it is live')).toBeVisible();
+  await expect(page.getByText('No posts waiting for review.')).toBeVisible();
+});
+
+test('Jobs: Reject asks for a reason and hides the post with it', async ({ page }) => {
+  await signInAdmin(page);
+  const mock = await mockAdminApi(page);
+  await page.goto('/admin/jobs?review=posts');
+  await page.getByRole('row', { name: /House help/ }).click();
+  page.once('dialog', (d) => void d.accept('asks for a registration fee'));
+  await page.getByRole('button', { name: 'Reject' }).click();
+  await expect(page.getByText('Post rejected')).toBeVisible();
+  const del = mock.calls.find((c) => c.method === 'DELETE')!;
+  expect(del.path).toBe('/admin/opportunities/house-help-kisumu-66666666');
+  expect(del.query.get('reason')).toBe('rejected: asks for a registration fee');
+});

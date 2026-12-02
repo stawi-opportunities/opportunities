@@ -1,0 +1,143 @@
+package business
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+)
+
+func TestNormalizePhone(t *testing.T) {
+	cases := []struct {
+		raw, country, want string
+		ok                 bool
+	}{
+		{"0712 345 678", "KE", "+254712345678", true},
+		{"+254 712-345-678", "KE", "+254712345678", true},
+		{"254712345678", "KE", "+254712345678", true},
+		{"712345678", "KE", "+254712345678", true},
+		{"00254712345678", "KE", "+254712345678", true},
+		{"0772 123456", "UG", "+256772123456", true},
+		{"(0)712345678", "TZ", "+255712345678", true},
+		{"0712345678", "", "", false},
+		{"0712345678", "XX", "", false},
+		{"call me", "KE", "", false},
+		{"+0712345678", "KE", "", false},
+		{"12345", "KE", "", false},
+		{"+1234567890123456", "KE", "", false},
+		{"", "KE", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := NormalizePhone(tc.raw, tc.country)
+		assert.Equal(t, tc.ok, ok, tc.raw)
+		assert.Equal(t, tc.want, got, tc.raw)
+	}
+}
+
+func TestContactLeak(t *testing.T) {
+	cases := map[string]string{
+		"Pay 15,000 a month, 6 days a week from 8am to 5pm.": "",
+		"Kazi ni Jumatatu hadi Jumamosi, mshahara 12000.":    "",
+		"Call 0712 345 678 for details":                      "a phone number",
+		"WhatsApp +254712345678":                             "a phone number",
+		"Send CV to jobs@mama.co.ke":                         "an email address",
+		"See https://example.org/job":                        "a web address",
+		"Visit www.jobs.example":                             "a web address",
+		"apply on mamajobs.co.ke":                            "a web address",
+		"Mr.Kamau needs a driver":                            "",
+		"Ages 18-35, KCSE 2015 or later":                     "",
+		"Call 0712/345/678":                                  "a phone number",
+		"Call 0712_345_678":                                  "a phone number",
+		"Piga ０７１２３４５６７８":                                    "a phone number",
+		"Pay 12,000 - 15,000 a month":                        "",
+		"Pay 7000-15000 a month":                             "",
+		"Salary 1,200,000 UGX":                               "",
+		"Ring 254 712 345 678":                               "a phone number",
+		"Call 0712 345678 / 0722 345678":                     "a phone number",
+		"Pay 200000-250000 per year":                         "",
+	}
+	for text, want := range cases {
+		assert.Equal(t, want, contactLeak(text), text)
+	}
+}
+
+func TestValidatePost(t *testing.T) {
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	base := PostInput{
+		Occupation: " Cook ", Description: "Cook for a family of five in Kilimani, lunch and supper.",
+		Town: "Nairobi", ContactPhone: "0712345678",
+	}
+	got, err := ValidatePost(base, now)
+	require.NoError(t, err)
+	assert.Equal(t, "Cook", got.Title)
+	assert.Equal(t, "KE", got.Country, "Kenya by default")
+	assert.Equal(t, "both", got.ContactMethod, "call and WhatsApp by default")
+	assert.Equal(t, "+254712345678", got.ContactPhone)
+	assert.Zero(t, got.PayMax)
+	assert.Empty(t, got.PayCurrency, "no pay, no currency")
+
+	withPay := base
+	withPay.PayMin, withPay.PayPeriod = 800, "day"
+	got, err = ValidatePost(withPay, now)
+	require.NoError(t, err)
+	assert.Equal(t, "KES", got.PayCurrency)
+
+	start := base
+	start.StartDate = "2026-12-05"
+	got, err = ValidatePost(start, now)
+	require.NoError(t, err)
+	require.NotNil(t, got.StartDate)
+
+	bad := map[string]func(p *PostInput){
+		"business link":   func(p *PostInput) { p.BusinessName = "mama.co.ke" },
+		"bad type":        func(p *PostInput) { p.EmploymentType = "forever" },
+		"bad method":      func(p *PostInput) { p.ContactMethod = "pigeon" },
+		"bad currency":    func(p *PostInput) { p.PayMax, p.PayPeriod, p.Country, p.PayCurrency = 10, "day", "FR", "" },
+		"start in past":   func(p *PostInput) { p.StartDate = "2026-11-01" },
+		"negative pay":    func(p *PostInput) { p.PayMax, p.PayPeriod = -1, "day" },
+		"long title":      func(p *PostInput) { p.Title = strings.Repeat("a", 81) },
+		"bad country":     func(p *PostInput) { p.Country = "Kenya" },
+		"long text":       func(p *PostInput) { p.Description = strings.Repeat("a", PostDescriptionMax+1) },
+		"bad start date":  func(p *PostInput) { p.StartDate = "tomorrow" },
+		"bidi in title":   func(p *PostInput) { p.Title = "Cook\u202e" },
+		"phone not phone": func(p *PostInput) { p.ContactPhone = "07-12" },
+		"phone in town":   func(p *PostInput) { p.Town = "Nairobi call 0712345678" },
+		"phone in job":    func(p *PostInput) { p.Occupation, p.Title = "Cook 0712 345 678", "Cook needed" },
+		"phone in name":   func(p *PostInput) { p.BusinessName = "Mama Shop 0712345678" },
+	}
+	for name, mutate := range bad {
+		in := base
+		mutate(&in)
+		_, err := ValidatePost(in, now)
+		assert.True(t, errors.Is(err, models.ErrInvalid), "%s: %v", name, err)
+	}
+}
+
+func TestRenewable(t *testing.T) {
+	now := time.Now().UTC()
+	cases := []struct {
+		name string
+		p    models.Post
+		want bool
+	}{
+		{"running, 10 days left", models.Post{ExpiresAt: now.AddDate(0, 0, 10)}, false},
+		{"running, 6 days left", models.Post{ExpiresAt: now.AddDate(0, 0, 6)}, true},
+		{"expired yesterday", models.Post{ExpiresAt: now.AddDate(0, 0, -1), ClosedReason: models.PostExpired}, true},
+		{"expired 61 days ago", models.Post{ExpiresAt: now.AddDate(0, 0, -61), ClosedReason: models.PostExpired}, false},
+		{"closed by poster", models.Post{ExpiresAt: now.AddDate(0, 0, 3), ClosedReason: models.PostClosedByPoster}, false},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, Renewable(&tc.p, now), tc.name)
+	}
+}
+
+func TestListingDescriptionNamesBothLanguages(t *testing.T) {
+	d := listingDescription("Cook for a family.", "Cook")
+	assert.Contains(t, d, "Cook for a family.")
+	assert.Contains(t, d, "Mpishi")
+}

@@ -39,6 +39,7 @@ func TestProcedureMap_CandidateRPCsAreSelfService(t *testing.T) {
 	want := []string{
 		"ApplyToJob", "ListMyApplications", "CreateWorkspace", "ListMyWorkspaces", "AcceptInvite",
 		"ListMyInterviews", "ListMyInterviewSlots", "BookMyInterview",
+		"GetPostingConfig", "CreatePost", "ListMyPosts", "GetMyPost", "UpdateMyPost", "CloseMyPost", "RenewMyPost", "ClaimPostDraft",
 	}
 	require.Len(t, selfService, len(want), "the self-service allowlist is exactly these")
 	for _, name := range want {

@@ -19,6 +19,8 @@ var (
 	RetentionExpired   metric.Int64Counter
 	HowToApplyBacklog  metric.Int64Gauge
 	HowToApplyUnavail  metric.Int64Counter
+	PDFAdvertDocuments metric.Int64Counter
+	PDFAdvertPosts     metric.Int64Counter
 )
 
 // InitCrawl registers the crawl-pipeline metrics. Called from Init().
@@ -73,10 +75,44 @@ func InitCrawl() error {
 	if err != nil {
 		return err
 	}
+
+	PDFAdvertDocuments, err = meter.Int64Counter("crawl.pdf_adverts.documents.total",
+		metric.WithDescription("Advert PDFs read by the pdf_adverts engine, by profile and outcome (parsed/scanned/too_large/malformed/not_pdf/fetch_failed/closed/no_posts; index_empty counts a pass whose index yielded none)"),
+	)
+	if err != nil {
+		return err
+	}
+
+	PDFAdvertPosts, err = meter.Int64Counter("crawl.pdf_adverts.posts.total",
+		metric.WithDescription("Posts found in advert PDFs, by profile and outcome (emitted, or why not: expired/no_title/no_closing_date/closing_date_out_of_range/short_body/duplicate_number)"),
+	)
+	if err != nil {
+		return err
+	}
 	if err := InitDestination(); err != nil {
 		return err
 	}
 	return InitDiscovery()
+}
+
+// RecordPDFAdvertDocument counts one advert PDF by outcome. A profile whose
+// documents keep ending in no_posts has a layout the profile no longer
+// matches.
+func RecordPDFAdvertDocument(profile, outcome string) {
+	if PDFAdvertDocuments == nil {
+		return
+	}
+	PDFAdvertDocuments.Add(context.Background(), 1, metric.WithAttributes(
+		attribute.String("profile", profile), attribute.String("outcome", outcome)))
+}
+
+// RecordPDFAdvertPost counts one post found in an advert PDF by outcome.
+func RecordPDFAdvertPost(profile, outcome string) {
+	if PDFAdvertPosts == nil {
+		return
+	}
+	PDFAdvertPosts.Add(context.Background(), 1, metric.WithAttributes(
+		attribute.String("profile", profile), attribute.String("outcome", outcome)))
 }
 
 // RecordHowToApplyUnavailable counts one peel that failed because inference

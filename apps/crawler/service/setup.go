@@ -8,6 +8,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/oracleorc"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/pdfadverts"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/sitemapcrawler"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/smartrecruiters"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/spec"
@@ -36,6 +37,12 @@ func BuildRegistry(ctx context.Context, client *httpx.Client, loader *definition
 	reg.Register(workday.New(client, workday.WithHostLimiter(limiter)))
 	reg.Register(smartrecruiters.New(client, smartrecruiters.WithHostLimiter(limiter)))
 	reg.Register(oracleorc.New(client, oracleorc.WithHostLimiter(limiter)))
+	if pa, err := pdfadverts.New(client, pdfadverts.WithHostLimiter(limiter)); err != nil {
+		// The profiles are embedded and tested; this is a build defect.
+		util.Log(ctx).WithError(err).Error("connectors: pdf_adverts profiles invalid; engine not registered")
+	} else {
+		reg.Register(pa)
+	}
 	reg.Register(sitemapcrawler.New(client, sitemapcrawler.WithHostLimiter(limiter)))
 
 	// Schema.org JobPosting JSON-LD on listing/detail pages.

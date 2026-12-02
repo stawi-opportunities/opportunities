@@ -341,15 +341,15 @@ func (s *EmployerJourneySuite) TestCatalogAppliesOnlyNewerRevisions() {
 	unlisted := listed
 	unlisted.Revision, unlisted.Listed, unlisted.Reason = 2, false, "unpublished"
 
-	applied, err := cat.store.ApplyEmployerListing(ctx, unlisted)
+	res, err := cat.store.ApplyEmployerListing(ctx, unlisted)
 	require.NoError(t, err)
-	require.True(t, applied)
-	applied, err = cat.store.ApplyEmployerListing(ctx, listed)
+	require.True(t, res.Applied)
+	res, err = cat.store.ApplyEmployerListing(ctx, listed)
 	require.NoError(t, err)
-	require.False(t, applied, "revision 1 after 2 is skipped")
-	applied, err = cat.store.ApplyEmployerListing(ctx, unlisted)
+	require.False(t, res.Applied, "revision 1 after 2 is skipped")
+	res, err = cat.store.ApplyEmployerListing(ctx, unlisted)
 	require.NoError(t, err)
-	require.False(t, applied, "a repeat is skipped")
+	require.False(t, res.Applied, "a repeat is skipped")
 	require.Empty(t, cat.search(t, id))
 
 	// Another workspace cannot take over the job id.

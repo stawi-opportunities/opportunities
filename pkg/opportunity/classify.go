@@ -48,16 +48,23 @@ var categoryRules = map[string][]categoryRule{
 			"systems administrator", "system administrator", "network administrator", "database administrator", "dba", "sysadmin",
 			"IT admin", "IT support", "IT technician", "IT officer", "ict support", "ict technician", "ict officer",
 			"network engineer", "security engineer", "security analyst", "soc analyst",
-			"cyber security", "cybersecurity", "information security", "IT security", "network security"}},
+			"cyber security", "cybersecurity", "information security", "IT security", "network security",
+			// Architects in IT, so the engineering rule's bare "architect"
+			// does not take them (the earlier-starting phrase wins).
+			"cloud architect", "security architect", "infrastructure architect", "network architect", "systems architect",
+			"IT architect", "AWS architect", "Azure architect"}},
 		{"sales", []string{"sales representative", "sales rep", "sales executive", "sales agent", "sales consultant", "sales manager",
 			"sales officer", "sales associate", "salesperson", "telesales", "account executive", "account manager",
 			"key accounts", "key account", "accounts manager", "business development"}},
 		{"finance", []string{"accountant", "auditor", "bookkeeper", "cashier", "treasurer", "financial analyst", "credit analyst",
-			"finance manager", "finance officer", "accounts assistant", "accounts clerk"}},
+			"finance manager", "finance officer", "accounts assistant", "accounts clerk",
+			"insurance surveyor", "claims surveyor", "loss adjuster"}},
 		{"data", []string{"data scientist", "data engineer", "data analyst", "BI analyst", "reporting analyst", "statistician",
-			"machine learning engineer", "AI engineer"}},
+			"machine learning engineer", "AI engineer", "data architect", "AI architect"}},
 		{"programming", []string{"developer", "programmer", "software engineer", "backend", "back end", "frontend", "front end",
-			"full stack", "fullstack", "qa engineer", "test engineer", "qa automation"}},
+			"full stack", "fullstack", "qa engineer", "test engineer", "qa automation",
+			"software architect", "solutions architect", "solution architect", "technical architect", "enterprise architect",
+			"application architect", "applications architect", "integration architect", "salesforce architect"}},
 		{"design", []string{"designer", "illustrator", "creative director", "ux", "ui"}},
 		{"customer-support", []string{"customer support", "customer success", "customer service", "customer care", "customer experience",
 			"help desk", "helpdesk", "call centre", "call center", "contact centre", "contact center", "support agent", "technical support"}},
@@ -66,9 +73,32 @@ var categoryRules = map[string][]categoryRule{
 		{"hr", []string{"recruiter", "recruitment", "talent acquisition", "HR", "human resources", "human resource", "payroll officer",
 			"people operations"}},
 		{"legal", []string{"lawyer", "advocate", "counsel", "paralegal", "legal officer", "legal counsel", "legal assistant", "compliance officer"}},
-		{"healthcare", []string{"nurse", "doctor", "physician", "clinician", "clinical officer", "medical officer", "pharmacist", "midwife",
-			"laboratory technologist", "lab technologist", "dentist", "nutritionist", "physiotherapist"}},
-		{"education", []string{"teacher", "tutor", "lecturer", "instructor", "trainer", "headteacher"}},
+		// Engineers and architects of the physical world. There is no bare
+		// "engineer": a software, network or data engineer is IT, and a
+		// sales engineer sells. IT architects are named in the IT rules.
+		{"engineering", []string{"civil engineer", "civil engineers", "structural engineer", "electrical engineer",
+			"electrical engineers", "mechanical engineer", "mechanical engineers", "electromechanical engineer",
+			"water engineer", "geotechnical engineer", "highway engineer", "roads engineer", "mining engineer",
+			"chemical engineer", "process engineer", "biomedical engineer", "agricultural engineer", "telecom engineer",
+			"telecommunications engineer", "electronics engineer", "power engineer", "site engineer", "maintenance engineer",
+			"project engineer", "building services engineer", "hvac engineer", "plant engineer",
+			"engineering technician", "engineering technologist", "engineering assistant",
+			"architect", "architects", "architectural assistant", "architectural technician", "architectural technologist",
+			"landscape architect", "quantity surveyor", "quantity surveyors", "land surveyor", "surveyor", "surveyors",
+			"draughtsman", "draughtsmen", "draftsman", "draftsmen", "draughtsperson", "cad technician",
+			"urban planner", "town planner", "physical planner", "mhandisi", "wahandisi"}},
+		{"healthcare", []string{"nurse", "nurses", "doctor", "doctors", "physician", "clinician", "clinical officer", "clinical officers",
+			"medical officer", "medical specialist", "surgeon", "surgeons", "anaesthetist", "anesthetist", "anaesthesiologist",
+			"anesthesiologist", "radiographer", "radiographers", "radiologist", "sonographer", "optometrist", "pharmacist",
+			"pharmaceutical technologist", "pharmacy technologist", "pharmacy technician", "midwife", "midwives",
+			"laboratory technologist", "lab technologist", "laboratory technician", "lab technician", "dentist",
+			"dental technologist", "nutritionist", "physiotherapist", "occupational therapist", "health records officer",
+			"community health promoter", "community health promoters", "community health volunteer", "community health volunteers",
+			"community health worker", "community health workers", "CHP", "CHPs", "CHV", "CHVs",
+			"daktari", "madaktari", "muuguzi", "wauguzi"}},
+		{"education", []string{"teacher", "teachers", "tutor", "tutors", "lecturer", "lecturers", "instructor", "trainer",
+			"headteacher", "head teacher", "headmaster", "headmistress", "deputy principal", "school principal", "professor",
+			"teaching assistant", "ECDE", "ECD teacher", "mwalimu", "walimu"}},
 		{"operations", []string{"operations manager", "operations officer", "operations analyst", "procurement officer",
 			"procurement analyst", "supply chain analyst", "logistics officer", "logistics coordinator", "storekeeper", "warehouse",
 			"office administrator", "office manager", "administrative assistant", "admin assistant", "administrator"}},
@@ -77,9 +107,9 @@ var categoryRules = map[string][]categoryRule{
 		// Plurals are listed: ads say "Drivers wanted".
 		{"agriculture", []string{"farm worker", "farm workers", "farm hand", "farm hands", "farmhand", "farmhands",
 			"farm labourer", "farm labourers", "farm laborer", "farm attendant", "farm manager", "farm assistant",
-			"shamba boy", "shamba", "gardener", "gardeners", "groundsman", "herdsman", "herdsmen", "herder", "milker",
+			"shamba boy", "shamba", "gardener", "gardeners", "mtunza bustani", "groundsman", "herdsman", "herdsmen", "herder", "milker",
 			"dairy worker", "poultry attendant", "poultry worker", "tea picker", "tea pickers", "fruit picker", "pickers",
-			"agronomist", "agricultural officer", "extension officer", "tractor driver", "tractor operator",
+			"agronomist", "agricultural officer", "tree surgeon", "tree surgeons", "arborist", "extension officer", "tractor driver", "tractor operator",
 			"mkulima", "wakulima", "kibarua wa shamba"}},
 		{"domestic-work", []string{"house help", "house helps", "househelp", "househelps", "house girl", "housegirl",
 			"house maid", "housemaid", "housemaids", "maid", "maids", "nanny", "nannies", "babysitter", "au pair",
@@ -95,8 +125,9 @@ var categoryRules = map[string][]categoryRule{
 		{"driving", []string{"driver", "drivers", "dereva", "madereva", "chauffeur", "chauffeurs", "boda boda",
 			"boda", "motorcycle rider", "delivery rider", "delivery riders", "turn boy", "matatu conductor", "bus conductor",
 			"forklift operator"}},
-		{"construction", []string{"mason", "masons", "construction worker", "construction workers", "carpenter", "carpenters", "painter", "painters", "tiler", "tilers", "steel fixer", "foreman",
-			"site foreman", "site supervisor", "quantity surveyor", "mjengo", "fundi wa mjengo"}},
+		{"construction", []string{"mason", "masons", "bricklayer", "bricklayers", "plasterer", "plasterers", "construction worker",
+			"construction workers", "carpenter", "carpenters", "painter", "painters", "tiler", "tilers", "steel fixer", "foreman",
+			"site foreman", "site supervisor", "mjengo", "fundi wa mjengo", "mwashi", "seremala", "fundi seremala"}},
 		{"cleaning", []string{"cleaner", "cleaners", "cleaning staff", "cleaning attendant", "office cleaner", "janitor",
 			"janitors", "sweeper", "sweepers", "laundry attendant", "dhobi", "garbage collector", "sanitation worker",
 			"msafishaji", "wasafishaji"}},
@@ -104,9 +135,20 @@ var categoryRules = map[string][]categoryRule{
 			"shop keeper", "sales attendant", "sales attendants", "sales lady", "saleslady", "sales girl", "salesgirl",
 			"merchandiser", "merchandisers", "store attendant", "supermarket attendant", "butchery attendant",
 			"butcher", "muuzaji", "wauzaji"}},
-		{"trades", []string{"electrician", "electricians", "plumber", "plumbers", "welder", "welders", "mechanic",
-			"mechanics", "tailor", "tailors", "hairdresser", "hairdressers", "barber", "barbers", "beautician",
-			"salonist", "fundi", "mafundi", "machine operator"}},
+		// Beauty before trades: "fundi nywele" is a hairdresser, not a fundi
+		// of the trades (equal starts go to the earlier rule).
+		{"beauty", []string{"hairdresser", "hairdressers", "hair dresser", "hairstylist", "hair stylist", "hair stylists",
+			"barber", "barbers", "beautician", "beauticians", "salonist", "salonists", "nail technician", "nail technicians",
+			"nail tech", "manicurist", "pedicurist", "braider", "braiders", "hair braider", "makeup artist", "make up artist",
+			"makeup artists", "spa therapist", "spa therapists", "massage therapist", "massage therapists", "masseuse", "masseur",
+			"beauty therapist", "beauty therapists", "esthetician", "aesthetician", "lash technician",
+			"msusi", "wasusi", "kinyozi", "vinyozi", "fundi nywele"}},
+		{"trades", []string{"electrician", "electricians", "electrical technician", "electrical technicians", "wireman",
+			"plumber", "plumbers", "pipe fitter", "pipefitter", "welder", "welders", "fabricator", "mechanic",
+			"mechanics", "auto electrician", "solar technician", "solar technicians", "solar installer", "solar installers",
+			"AC technician", "air conditioning technician", "refrigeration technician", "HVAC technician",
+			"tailor", "tailors", "fundi", "mafundi", "fundi bomba", "fundi umeme", "fundi wa umeme", "fundi magari",
+			"fundi wa magari", "fundi cherehani", "fundi nguo", "machine operator"}},
 		{"casual-labour", []string{"casual worker", "casual workers", "casual labourer", "casual labourers",
 			"casual laborer", "casuals", "general worker", "general workers", "general labourer", "general labourers",
 			"general laborer", "labourer", "labourers", "laborer", "laborers", "porter", "porters", "packer", "packers", "handyman", "kibarua", "vibarua"}},
@@ -150,8 +192,8 @@ var categoryRules = map[string][]categoryRule{
 // role): they decide only when no role noun matches.
 var jobDomainRules = []categoryRule{
 	{"devops", []string{"devops", "dev ops", "infrastructure", "cybersecurity", "cloud"}},
-	{"data", []string{"AI", "BI", "machine learning", "data analytics", "business intelligence", "data science"}},
-	{"programming", []string{"software"}},
+	{"data", []string{"AI", "BI", "ML", "machine learning", "data analytics", "business intelligence", "data science"}},
+	{"programming", []string{"software", "java"}},
 	{"design", []string{"graphic", "graphics"}},
 	{"marketing", []string{"marketing", "growth", "seo", "content", "brand", "communications"}},
 	{"sales", []string{"sales", "revenue"}},
@@ -164,7 +206,9 @@ var jobDomainRules = []categoryRule{
 	{"agriculture", []string{"agriculture", "agricultural", "farm", "farming", "agribusiness", "horticulture", "poultry", "livestock"}},
 	{"hospitality", []string{"hospitality", "hotel", "restaurant", "catering", "kitchen"}},
 	{"security", []string{"security"}},
+	{"engineering", []string{"civil engineering", "electrical engineering", "mechanical engineering", "structural engineering"}},
 	{"construction", []string{"construction"}},
+	{"beauty", []string{"salon", "barbershop", "barber shop", "beauty salon", "beauty parlour", "spa"}},
 	{"cleaning", []string{"cleaning", "janitorial"}},
 	{"retail", []string{"retail", "supermarket", "duka"}},
 }
@@ -221,6 +265,10 @@ func ClassifyCategory(kind string, texts ...string) string {
 			continue
 		}
 		m := matcher{words: words, shouted: len(words) > 1 && isShouted(text), leadingAcronym: kind == "job"}
+		if kind == "job" {
+			m.words = blankNames(words, jobIgnoredNames)
+			m.phraseUnless = jobPhraseUnless
+		}
 		for _, tier := range ruleTiers(kind) {
 			best, bestPos := "", len(words)
 			for _, rule := range tier {
@@ -239,9 +287,59 @@ func ClassifyCategory(kind string, texts ...string) string {
 	return ""
 }
 
+// jobIgnoredNames are employer names that hold a role noun and appear in
+// job titles: "Doctors Without Borders Driver" is a driver.
+var jobIgnoredNames = []string{"doctors without borders", "medecins sans frontieres", "médecins sans frontières"}
+
+// itArchitectWords mark an architect in IT ("Java Architect", "Data
+// Platform Architect", "SAP Architect"): the bare architect rule of
+// engineering does not apply to a title holding one.
+var itArchitectWords = []string{"software", "data", "solution", "solutions", "enterprise", "cloud", "devops", "dev ops",
+	"security", "network", "networks", "system", "systems", "IT", "ICT", "ict", "information", "platform", "platforms",
+	"java", "SAP", "sap", "salesforce", "aws", "azure", "ML", "AI", "BI", "machine learning", "integration",
+	"application", "applications", "technical", "infrastructure", "database", "digital", "web", "technology",
+	"api", "microsoft", "oracle", "erp", "crm", "analytics", "frontend", "backend", "mobile", "ux", "ui"}
+
+// jobPhraseUnless rules one phrase out (not its whole category) where any
+// of the words given appears in the title.
+var jobPhraseUnless = map[string][]string{
+	"architect":  itArchitectWords,
+	"architects": itArchitectWords,
+}
+
+// blankNames returns words with every occurrence of names blanked (the
+// positions kept), so no rule phrase matches inside them.
+func blankNames(words []string, names []string) []string {
+	out, copied := words, false
+	for _, n := range names {
+		nw := strings.Fields(n)
+		for i := 0; i+len(nw) <= len(out); i++ {
+			match := true
+			for j, w := range nw {
+				if !strings.EqualFold(out[i+j], w) {
+					match = false
+					break
+				}
+			}
+			if !match {
+				continue
+			}
+			if !copied {
+				out, copied = append([]string(nil), words...), true
+			}
+			for j := range nw {
+				out[i+j] = ""
+			}
+		}
+	}
+	return out
+}
+
 // matcher finds rule phrases in the words of one text.
 type matcher struct {
 	words []string
+	// phraseUnless rules a phrase out where one of its words appears.
+	phraseUnless map[string][]string
 	// shouted: the text is all capitals, so a capital word is no sign of
 	// an acronym; one only counts where it reads as one
 	// (domain.AcronymContext: "IT EQUIPMENT", "HEAD OF IT", not "AS IT MAY
@@ -256,6 +354,13 @@ type matcher struct {
 func (m matcher) first(phrases []string) int {
 	best := -1
 	for _, p := range phrases {
+		if u := m.phraseUnless[p]; len(u) > 0 {
+			plain := m
+			plain.phraseUnless = nil
+			if plain.first(u) >= 0 {
+				continue
+			}
+		}
 		pw := strings.Fields(p)
 		for i := 0; i+len(pw) <= len(m.words) && (best < 0 || i < best); i++ {
 			if m.at(i, pw) {

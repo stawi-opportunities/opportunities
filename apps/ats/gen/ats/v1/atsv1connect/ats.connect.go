@@ -110,6 +110,23 @@ const (
 	AtsServiceBookMyInterviewProcedure = "/ats.v1.AtsService/BookMyInterview"
 	// AtsServiceScreenSummaryProcedure is the procedure name of the AtsService's ScreenSummary RPC.
 	AtsServiceScreenSummaryProcedure = "/ats.v1.AtsService/ScreenSummary"
+	// AtsServiceGetPostingConfigProcedure is the procedure name of the AtsService's GetPostingConfig
+	// RPC.
+	AtsServiceGetPostingConfigProcedure = "/ats.v1.AtsService/GetPostingConfig"
+	// AtsServiceCreatePostProcedure is the procedure name of the AtsService's CreatePost RPC.
+	AtsServiceCreatePostProcedure = "/ats.v1.AtsService/CreatePost"
+	// AtsServiceListMyPostsProcedure is the procedure name of the AtsService's ListMyPosts RPC.
+	AtsServiceListMyPostsProcedure = "/ats.v1.AtsService/ListMyPosts"
+	// AtsServiceGetMyPostProcedure is the procedure name of the AtsService's GetMyPost RPC.
+	AtsServiceGetMyPostProcedure = "/ats.v1.AtsService/GetMyPost"
+	// AtsServiceUpdateMyPostProcedure is the procedure name of the AtsService's UpdateMyPost RPC.
+	AtsServiceUpdateMyPostProcedure = "/ats.v1.AtsService/UpdateMyPost"
+	// AtsServiceCloseMyPostProcedure is the procedure name of the AtsService's CloseMyPost RPC.
+	AtsServiceCloseMyPostProcedure = "/ats.v1.AtsService/CloseMyPost"
+	// AtsServiceRenewMyPostProcedure is the procedure name of the AtsService's RenewMyPost RPC.
+	AtsServiceRenewMyPostProcedure = "/ats.v1.AtsService/RenewMyPost"
+	// AtsServiceClaimPostDraftProcedure is the procedure name of the AtsService's ClaimPostDraft RPC.
+	AtsServiceClaimPostDraftProcedure = "/ats.v1.AtsService/ClaimPostDraft"
 )
 
 var (
@@ -388,6 +405,65 @@ var (
 			Procedure:  AtsServiceScreenSummaryProcedure,
 		}
 	})
+	atsServiceGetPostingConfigSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetPostingConfig"),
+			Procedure:        AtsServiceGetPostingConfigProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceCreatePostSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("CreatePost"),
+			Procedure:  AtsServiceCreatePostProcedure,
+		}
+	})
+	atsServiceListMyPostsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListMyPosts"),
+			Procedure:        AtsServiceListMyPostsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceGetMyPostSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetMyPost"),
+			Procedure:        AtsServiceGetMyPostProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceUpdateMyPostSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("UpdateMyPost"),
+			Procedure:  AtsServiceUpdateMyPostProcedure,
+		}
+	})
+	atsServiceCloseMyPostSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("CloseMyPost"),
+			Procedure:  AtsServiceCloseMyPostProcedure,
+		}
+	})
+	atsServiceRenewMyPostSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("RenewMyPost"),
+			Procedure:  AtsServiceRenewMyPostProcedure,
+		}
+	})
+	atsServiceClaimPostDraftSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ClaimPostDraft"),
+			Procedure:  AtsServiceClaimPostDraftProcedure,
+		}
+	})
 )
 
 // AtsServiceClient is a client for the ats.v1.AtsService service.
@@ -458,6 +534,32 @@ type AtsServiceClient interface {
 	ListMyInterviewSlots(context.Context, *v1.ListMyInterviewSlotsRequest) (*v1.ListMyInterviewSlotsResponse, error)
 	BookMyInterview(context.Context, *v1.BookMyInterviewRequest) (*v1.BookMyInterviewResponse, error)
 	ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error)
+	// GetPostingConfig says whether posting is available to the caller and
+	// its limits. Clients show "Post a job" only when enabled is true.
+	GetPostingConfig(context.Context, *v1.GetPostingConfigRequest) (*v1.GetPostingConfigResponse, error)
+	// CreatePost posts a job. At most 3 new posts per poster per 24 hours and
+	// 10 open posts per poster, plus a site-wide daily cap
+	// (RESOURCE_EXHAUSTED). FAILED_PRECONDITION when posting is off.
+	CreatePost(context.Context, *v1.CreatePostRequest) (*v1.CreatePostResponse, error)
+	// ListMyPosts is the caller's posts, newest first.
+	ListMyPosts(context.Context, *v1.ListMyPostsRequest) (*v1.ListMyPostsResponse, error)
+	GetMyPost(context.Context, *v1.GetMyPostRequest) (*v1.GetMyPostResponse, error)
+	// UpdateMyPost edits an open post (each field set replaces the stored
+	// one). The edit goes through the same review checks as a new post.
+	UpdateMyPost(context.Context, *v1.UpdateMyPostRequest) (*v1.UpdateMyPostResponse, error)
+	// CloseMyPost takes the post off the board for good (closing a closed
+	// post changes nothing).
+	CloseMyPost(context.Context, *v1.CloseMyPostRequest) (*v1.CloseMyPostResponse, error)
+	// RenewMyPost runs the post for duration_days more from now: an open post
+	// within its last 7 days, or an expired one up to 60 days after it
+	// expired (FAILED_PRECONDITION otherwise).
+	RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error)
+	// ClaimPostDraft opens a job post sent by WhatsApp or SMS (the one-time
+	// link the reply carried) to prefill the post form. The caller must be
+	// signed in with the phone number the message came from
+	// (PERMISSION_DENIED otherwise); an unknown, expired (24 hours) or
+	// someone else's link is NOT_FOUND. Nothing is posted until CreatePost.
+	ClaimPostDraft(context.Context, *v1.ClaimPostDraftRequest) (*v1.ClaimPostDraftResponse, error)
 }
 
 // NewAtsServiceClient constructs a client for the ats.v1.AtsService service. Multiple service
@@ -534,6 +636,32 @@ type AtsServiceHandler interface {
 	ListMyInterviewSlots(context.Context, *v1.ListMyInterviewSlotsRequest) (*v1.ListMyInterviewSlotsResponse, error)
 	BookMyInterview(context.Context, *v1.BookMyInterviewRequest) (*v1.BookMyInterviewResponse, error)
 	ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error)
+	// GetPostingConfig says whether posting is available to the caller and
+	// its limits. Clients show "Post a job" only when enabled is true.
+	GetPostingConfig(context.Context, *v1.GetPostingConfigRequest) (*v1.GetPostingConfigResponse, error)
+	// CreatePost posts a job. At most 3 new posts per poster per 24 hours and
+	// 10 open posts per poster, plus a site-wide daily cap
+	// (RESOURCE_EXHAUSTED). FAILED_PRECONDITION when posting is off.
+	CreatePost(context.Context, *v1.CreatePostRequest) (*v1.CreatePostResponse, error)
+	// ListMyPosts is the caller's posts, newest first.
+	ListMyPosts(context.Context, *v1.ListMyPostsRequest) (*v1.ListMyPostsResponse, error)
+	GetMyPost(context.Context, *v1.GetMyPostRequest) (*v1.GetMyPostResponse, error)
+	// UpdateMyPost edits an open post (each field set replaces the stored
+	// one). The edit goes through the same review checks as a new post.
+	UpdateMyPost(context.Context, *v1.UpdateMyPostRequest) (*v1.UpdateMyPostResponse, error)
+	// CloseMyPost takes the post off the board for good (closing a closed
+	// post changes nothing).
+	CloseMyPost(context.Context, *v1.CloseMyPostRequest) (*v1.CloseMyPostResponse, error)
+	// RenewMyPost runs the post for duration_days more from now: an open post
+	// within its last 7 days, or an expired one up to 60 days after it
+	// expired (FAILED_PRECONDITION otherwise).
+	RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error)
+	// ClaimPostDraft opens a job post sent by WhatsApp or SMS (the one-time
+	// link the reply carried) to prefill the post form. The caller must be
+	// signed in with the phone number the message came from
+	// (PERMISSION_DENIED otherwise); an unknown, expired (24 hours) or
+	// someone else's link is NOT_FOUND. Nothing is posted until CreatePost.
+	ClaimPostDraft(context.Context, *v1.ClaimPostDraftRequest) (*v1.ClaimPostDraftResponse, error)
 }
 
 // RegisterAtsServiceHandler registers svc as the ats.v1.AtsService implementation on server.
@@ -577,6 +705,14 @@ func RegisterAtsServiceHandler(server *connect.Server, svc AtsServiceHandler) {
 		connect.Method{Spec: atsServiceListMyInterviewSlotsSpec(), Handler: adapter.listMyInterviewSlots},
 		connect.Method{Spec: atsServiceBookMyInterviewSpec(), Handler: adapter.bookMyInterview},
 		connect.Method{Spec: atsServiceScreenSummarySpec(), Handler: adapter.screenSummary},
+		connect.Method{Spec: atsServiceGetPostingConfigSpec(), Handler: adapter.getPostingConfig},
+		connect.Method{Spec: atsServiceCreatePostSpec(), Handler: adapter.createPost},
+		connect.Method{Spec: atsServiceListMyPostsSpec(), Handler: adapter.listMyPosts},
+		connect.Method{Spec: atsServiceGetMyPostSpec(), Handler: adapter.getMyPost},
+		connect.Method{Spec: atsServiceUpdateMyPostSpec(), Handler: adapter.updateMyPost},
+		connect.Method{Spec: atsServiceCloseMyPostSpec(), Handler: adapter.closeMyPost},
+		connect.Method{Spec: atsServiceRenewMyPostSpec(), Handler: adapter.renewMyPost},
+		connect.Method{Spec: atsServiceClaimPostDraftSpec(), Handler: adapter.claimPostDraft},
 	)
 }
 
@@ -729,6 +865,38 @@ func (UnimplementedAtsServiceHandler) BookMyInterview(context.Context, *v1.BookM
 
 func (UnimplementedAtsServiceHandler) ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ScreenSummary is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) GetPostingConfig(context.Context, *v1.GetPostingConfigRequest) (*v1.GetPostingConfigResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetPostingConfig is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) CreatePost(context.Context, *v1.CreatePostRequest) (*v1.CreatePostResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.CreatePost is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ListMyPosts(context.Context, *v1.ListMyPostsRequest) (*v1.ListMyPostsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMyPosts is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) GetMyPost(context.Context, *v1.GetMyPostRequest) (*v1.GetMyPostResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetMyPost is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) UpdateMyPost(context.Context, *v1.UpdateMyPostRequest) (*v1.UpdateMyPostResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.UpdateMyPost is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) CloseMyPost(context.Context, *v1.CloseMyPostRequest) (*v1.CloseMyPostResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.CloseMyPost is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.RenewMyPost is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ClaimPostDraft(context.Context, *v1.ClaimPostDraftRequest) (*v1.ClaimPostDraftResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ClaimPostDraft is not implemented")
 }
 
 type atsServiceClient struct {
@@ -1026,6 +1194,70 @@ func (c *atsServiceClient) BookMyInterview(ctx context.Context, req *v1.BookMyIn
 func (c *atsServiceClient) ScreenSummary(ctx context.Context, req *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error) {
 	var res v1.ScreenSummaryResponse
 	if err := c.client.CallUnary(ctx, atsServiceScreenSummarySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) GetPostingConfig(ctx context.Context, req *v1.GetPostingConfigRequest) (*v1.GetPostingConfigResponse, error) {
+	var res v1.GetPostingConfigResponse
+	if err := c.client.CallUnary(ctx, atsServiceGetPostingConfigSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) CreatePost(ctx context.Context, req *v1.CreatePostRequest) (*v1.CreatePostResponse, error) {
+	var res v1.CreatePostResponse
+	if err := c.client.CallUnary(ctx, atsServiceCreatePostSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListMyPosts(ctx context.Context, req *v1.ListMyPostsRequest) (*v1.ListMyPostsResponse, error) {
+	var res v1.ListMyPostsResponse
+	if err := c.client.CallUnary(ctx, atsServiceListMyPostsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) GetMyPost(ctx context.Context, req *v1.GetMyPostRequest) (*v1.GetMyPostResponse, error) {
+	var res v1.GetMyPostResponse
+	if err := c.client.CallUnary(ctx, atsServiceGetMyPostSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) UpdateMyPost(ctx context.Context, req *v1.UpdateMyPostRequest) (*v1.UpdateMyPostResponse, error) {
+	var res v1.UpdateMyPostResponse
+	if err := c.client.CallUnary(ctx, atsServiceUpdateMyPostSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) CloseMyPost(ctx context.Context, req *v1.CloseMyPostRequest) (*v1.CloseMyPostResponse, error) {
+	var res v1.CloseMyPostResponse
+	if err := c.client.CallUnary(ctx, atsServiceCloseMyPostSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) RenewMyPost(ctx context.Context, req *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error) {
+	var res v1.RenewMyPostResponse
+	if err := c.client.CallUnary(ctx, atsServiceRenewMyPostSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ClaimPostDraft(ctx context.Context, req *v1.ClaimPostDraftRequest) (*v1.ClaimPostDraftResponse, error) {
+	var res v1.ClaimPostDraftResponse
+	if err := c.client.CallUnary(ctx, atsServiceClaimPostDraftSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1471,6 +1703,102 @@ func (h atsServiceHandler) screenSummary(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	res, err := h.svc.ScreenSummary(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) getPostingConfig(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetPostingConfigRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetPostingConfig(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) createPost(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreatePostRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreatePost(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listMyPosts(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListMyPostsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListMyPosts(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) getMyPost(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetMyPostRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetMyPost(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) updateMyPost(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateMyPostRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateMyPost(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) closeMyPost(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CloseMyPostRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CloseMyPost(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) renewMyPost(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenewMyPostRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RenewMyPost(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) claimPostDraft(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClaimPostDraftRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClaimPostDraft(ctx, &req)
 	if err != nil {
 		return err
 	}

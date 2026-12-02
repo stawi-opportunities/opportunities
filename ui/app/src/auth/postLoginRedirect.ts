@@ -80,6 +80,12 @@ export function resolvePostLoginPath(
     return dest;
   }
 
+  // Posting a job is not job seeking: a household that signed in to post
+  // goes back to the form, never through seeker onboarding.
+  if (/^\/post-job(\/|$|[?#])/.test(dest)) {
+    return dest;
+  }
+
   // Onboarding minimum first (server verdict). Settings / subscription
   // stay reachable; a job the seeker signed in to apply for is where
   // onboarding sends them afterwards.

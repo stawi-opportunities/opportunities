@@ -29,6 +29,10 @@ type Job struct {
 	// when it is newer than the one it holds, so out-of-order delivery
 	// never resurrects an old state.
 	ListingRevision int64 `gorm:"not null;default:0" json:"listing_revision"`
+	// Origin is who made the job: a Hire workspace (OriginWorkspace) or a
+	// free post by a household or small business (OriginPost, with its
+	// Post row). Posts take no in-site applications.
+	Origin string `gorm:"type:varchar(20);not null;default:'workspace'" json:"origin"`
 }
 
 func (Job) TableName() string { return "ats_jobs" }
@@ -40,6 +44,9 @@ const (
 
 	VisibilityPrivate   = "private"
 	VisibilityPublished = "published"
+
+	OriginWorkspace = "workspace"
+	OriginPost      = "post"
 )
 
 // Application is a profile in a job pipeline (employer-side only).
@@ -219,6 +226,9 @@ const (
 	OutboxKindInterviewScheduled = "interview.scheduled"
 	// OutboxKindListing carries a job's public-listing state to the catalog.
 	OutboxKindListing = "listing.sync"
+	// OutboxKindPostIntakeReply answers a job post sent by WhatsApp or SMS
+	// (the confirm link, or how to write the message).
+	OutboxKindPostIntakeReply = "post.intake.reply"
 	// OutboxKindApplicationUpdated is a candidate's application-status email.
 	OutboxKindApplicationUpdated = "application.updated"
 	// OutboxKindWorkspaceInvite is a workspace invitation email.
@@ -229,6 +239,8 @@ const (
 	// Why a job left the public board (EmployerListingV1.Reason).
 	ListingReasonUnpublished = "unpublished"
 	ListingReasonClosed      = "closed"
+	// ListingReasonExpired: a post reached its expiry date.
+	ListingReasonExpired = "expired"
 )
 
 // Schema returns all ATS models for Frame Migrate / AutoMigrate.
@@ -246,5 +258,7 @@ func Schema() []any {
 		&Workspace{},
 		&WorkspaceMember{},
 		&WorkspaceInvite{},
+		&Post{},
+		&PostDraft{},
 	}
 }

@@ -1,0 +1,47 @@
+{
+  "id": "meru-cpsb",
+  "base_url": "https://meru.go.ke/jobs-vacancies",
+  "employer": "County Government of Meru",
+  "country": "KE",
+  "time_zone": "Africa/Nairobi",
+  "location": "Meru County",
+  "delay_ms": 5000,
+  "discover": [
+    {
+      "link_pattern": "^https://meru\\.go\\.ke/resource/\\d+-[a-z0-9-]*(?:advert|vacanc)[a-z0-9-]*$",
+      "exclude": "(?i)shortlist|interview|notice|caution|fraud|form|centres|results",
+      "max": 4
+    },
+    {
+      "link_pattern": "^https://meru\\.go\\.ke/assets/file/[^/?#]+\\.pdf$",
+      "max": 1
+    }
+  ],
+  "max_pages": 100,
+  "layout": "rows",
+  "drop_lines": [
+    "^\\s*(?:st|nd|rd|th)\\s*$",
+    "^\\s*\\d{1,3}\\s*$"
+  ],
+  "post": {
+    "pattern": "(?m)^[ \\t]*\\d{1,2}[ \\t]*[.)][ \\t]*Vacancy no\\.?[ \\t]*[A-Z]{2,8}[ \\t]*/?[ \\t]*(?P<number>\\d{1,3})/\\d{1,2}/\\d{4}[ \\t]+(?P<heading>[A-Z])",
+    "title_cut": "(?i),?\\s*[-–]?\\s*JOB\\s*GROUP\\b|\\(\\s*\\d+\\s*(?:POSTS?|POSITIONS?)\\s*\\)",
+    "positions": "(?i)\\(\\s*(\\d{1,3})\\s*(?:POSTS?|POSITIONS?)\\s*\\)",
+    "grade": "(?i)JOB\\s*GROUP\\s*[‘’'\"“”]*\\s*([A-Z](?:/[A-Z])?)\\b",
+    "contract": "(?i)\\bcontract\\b"
+  },
+  "labels": [
+    {
+      "field": "duties",
+      "pattern": "(?mi)^[ \\t]*(?:\\(?[a-z]\\)\\.?\\s*)?Duties and Responsibilities\\b[.:]?"
+    },
+    {
+      "field": "requirements",
+      "pattern": "(?mi)^[ \\t]*(?:\\(?[a-z]\\)\\.?\\s*)?(?:Requirements for (?:Appointment|Promotion)|Core Competencies)\\b[.:]?"
+    }
+  ],
+  "closing_date": "(?i)deadline (?:will be |is )?(?:on )?((?:[A-Za-z]+day,?\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+[A-Za-z]+,?\\s+\\d{4})",
+  "advert_ref": "Vacancy no\\.?\\s*([A-Z]{2,8})\\s*/?\\s*\\d{1,3}/(\\d{1,2})/(\\d{4})",
+  "preserve_lines": true,
+  "tail": "(?mi)^\\s*How to Apply\\b"
+}

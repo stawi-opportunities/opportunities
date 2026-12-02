@@ -29,6 +29,7 @@ import {
   type JobSnapshot,
 } from './job-page';
 import { sanitizeDescription } from './sanitize';
+import { withoutContact } from '../../ui/app/src/utils/postListing';
 import { buildId, stylesheetPreload } from './build';
 
 export { buildId };
@@ -110,6 +111,9 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
     return unavailable(ctx, url, pageKind);
   }
   if (!snap || !snap.slug) return finish(ctx, cacheKey, await notFound(ctx, url, pageKind), url);
+  // A post's number is revealed only to a signed-in seeker, client-side:
+  // nothing that looks like contact details reaches the HTML or JSON-LD.
+  snap = withoutContact(snap);
   const route = kindRoute(snap.kind);
   // One URL per listing: wrong type prefix, canonical id or another spelling.
   if (snap.slug !== slug || route.kind !== pageKind) {

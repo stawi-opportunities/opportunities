@@ -70,7 +70,7 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition, replace b
 	}
 
 	if !replace {
-		exists, err := templateExists(ctx, cli, name)
+		exists, err := templateExists(ctx, cli, name, lang)
 		if err != nil {
 			// Search may be permission-denied on some environments; attempt save anyway.
 			util.Log(ctx).WithError(err).WithField("template", name).
@@ -104,7 +104,7 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition, replace b
 	})
 	if err != nil {
 		// Race: another replica created it; treat as success if it now exists.
-		if exists2, e2 := templateExists(ctx, cli, name); !replace && e2 == nil && exists2 {
+		if exists2, e2 := templateExists(ctx, cli, name, lang); !replace && e2 == nil && exists2 {
 			return nil
 		}
 		return fmt.Errorf("TemplateSave %s: %w", name, err)
@@ -112,10 +112,28 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition, replace b
 	return nil
 }
 
-func templateExists(ctx context.Context, cli TemplateAdmin, name string) (bool, error) {
+// hasLanguage reports whether t has content in lang. Search filters a
+// template's content by language but still returns the template when it
+// has none in that language, so another language's copy is not proof.
+// English, the language every template is first saved in, keeps the
+// name-only check existing templates were created under.
+func hasLanguage(t *notificationv1.Template, lang string) bool {
+	if lang == "" || strings.EqualFold(lang, "en") {
+		return true
+	}
+	for _, d := range t.GetData() {
+		if strings.EqualFold(d.GetLanguage().GetCode(), lang) {
+			return true
+		}
+	}
+	return false
+}
+
+// templateExists reports whether name is stored in language lang.
+func templateExists(ctx context.Context, cli TemplateAdmin, name, lang string) (bool, error) {
 	stream, err := cli.TemplateSearch(ctx, &notificationv1.TemplateSearchRequest{
 		Query:        name,
-		LanguageCode: "en",
+		LanguageCode: lang,
 		Count:        50,
 		Page:         0,
 	})
@@ -133,7 +151,7 @@ func templateExists(ctx context.Context, cli TemplateAdmin, name string) (bool, 
 			return false, err
 		}
 		for _, t := range msg.GetData() {
-			if strings.EqualFold(strings.TrimSpace(t.GetName()), name) {
+			if strings.EqualFold(strings.TrimSpace(t.GetName()), name) && hasLanguage(t, lang) {
 				return true, nil
 			}
 		}

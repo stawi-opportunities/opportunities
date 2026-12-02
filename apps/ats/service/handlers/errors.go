@@ -31,6 +31,8 @@ func mapConnectErr(ctx context.Context, err error) error {
 		return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 	case errors.Is(err, models.ErrForbidden):
 		return connect.NewError(connect.CodePermissionDenied, err.Error()).WithCause(err)
+	case errors.Is(err, models.ErrPrecondition):
+		return connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
 	case errors.Is(err, models.ErrRateLimited):
 		return connect.NewError(connect.CodeResourceExhausted, err.Error()).WithCause(err)
 	case errors.Is(err, models.ErrTenancy):

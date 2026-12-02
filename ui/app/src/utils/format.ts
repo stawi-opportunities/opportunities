@@ -12,6 +12,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   data: 'Data Science & Analytics',
   data_science: 'Data Science & Analytics',
   management: 'Management & Executive',
+  engineering: 'Engineering & Architecture',
+  beauty: 'Beauty & Personal Care',
   other: 'Other',
 };
 

@@ -70,7 +70,7 @@ BEGIN
              WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
                AND pg_has_role(current_user, c.relowner, 'USAGE')
             UNION ALL
-            SELECT format('FUNCTION %s', p.oid::regprocedure)
+            SELECT format('%s %s', CASE p.prokind WHEN 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END, p.oid::regprocedure)
               FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
              WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p')
                AND pg_has_role(current_user, p.proowner, 'USAGE')

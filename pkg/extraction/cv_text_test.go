@@ -4,18 +4,17 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/zlib"
-	"context"
 	"errors"
 	"fmt"
 	"hash/crc32"
-	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/pdftext"
 )
 
 // --- DOCX fixtures ---------------------------------------------------------
@@ -441,19 +440,11 @@ func TestExtractTextFromPDF_RejectsHostileDocuments(t *testing.T) {
 			if tc.tooBig {
 				require.ErrorIs(t, err, ErrCVDocumentTooLarge)
 			}
-			require.Less(t, time.Since(start), pdfChildWallClock+5*time.Second)
+			require.Less(t, time.Since(start), pdftext.ChildWallClock+5*time.Second)
 			// The parent holds the document and the capped output, nothing more.
 			require.Less(t, grew, uint64(len(doc))+MaxCVTextBytes+(8<<20), "parent allocated %d bytes", grew)
 		})
 	}
-}
-
-func TestPDFChildEnviron_InheritsNothing(t *testing.T) {
-	t.Setenv("INFERENCE_API_KEY", "must-not-leak")
-
-	env := pdfChildEnviron()
-
-	require.Equal(t, []string{pdfChildEnv + "=1", "GOMAXPROCS=1", "GOMEMLIMIT=" + pdfChildGoMemLimit, "MALLOC_ARENA_MAX=1"}, env)
 }
 
 func TestExtractTextFromPDF_ConcurrentCallsAreBounded(t *testing.T) {
@@ -472,7 +463,7 @@ func TestExtractTextFromPDF_ConcurrentCallsAreBounded(t *testing.T) {
 	for range callers {
 		require.NoError(t, <-errs)
 	}
-	require.Empty(t, pdfChildSlots, "every child slot is released")
+	require.Zero(t, pdftext.InUse(), "every child slot is released")
 }
 
 func TestExtractTextFromPDF_MalformedInputReturnsError(t *testing.T) {
@@ -495,54 +486,4 @@ func TestExtractTextFromFile_TooLargeIsTyped(t *testing.T) {
 	_, err := ExtractTextFromFile(make([]byte, MaxCVFileBytes+1), "cv.PDF")
 	require.True(t, errors.Is(err, ErrCVDocumentTooLarge), "got %v", err)
 	require.False(t, strings.Contains(err.Error(), "panic"))
-}
-
-// The child must be the OOM killer's first choice, ahead of the service.
-func TestPDFChild_RaisesItsOOMScore(t *testing.T) {
-	if _, err := os.Stat("/proc/self/oom_score_adj"); err != nil {
-		t.Skip("no /proc/self/oom_score_adj on this platform")
-	}
-	var out, errb bytes.Buffer
-	doc := onePagePDF(flateStream(t, "", []byte("BT /F1 12 Tf (ok) Tj ET")), 1)
-	// Run the child body in a subprocess: it changes process-wide limits.
-	cmd := exec.Command(os.Args[0], "-test.run=^TestPDFChild_HelperReportsOOMScore$")
-	cmd.Env = append(os.Environ(), "PDF_CHILD_OOM_HELPER=1")
-	cmd.Stdin = bytes.NewReader(doc)
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	require.NoError(t, cmd.Run(), errb.String())
-	require.Contains(t, out.String(), "oom_score_adj=1000")
-}
-
-func TestPDFChild_HelperReportsOOMScore(t *testing.T) {
-	if os.Getenv("PDF_CHILD_OOM_HELPER") != "1" {
-		t.Skip("helper for TestPDFChild_RaisesItsOOMScore")
-	}
-	var text, errb bytes.Buffer
-	code := runPDFChild(os.Stdin, &text, &errb)
-	adj, err := os.ReadFile("/proc/self/oom_score_adj")
-	require.NoError(t, err)
-	fmt.Printf("exit=%d oom_score_adj=%s\n", code, strings.TrimSpace(string(adj)))
-}
-
-// A caller waiting for a PDF child slot can give up: the wait honours its
-// context instead of blocking.
-func TestExtractTextFromPDFContext_SlotWaitHonoursContext(t *testing.T) {
-	for range pdfChildConcurrency {
-		pdfChildSlots <- struct{}{}
-	}
-	defer func() {
-		for range pdfChildConcurrency {
-			<-pdfChildSlots
-		}
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	doc := onePagePDF(flateStream(t, "", []byte("BT ET")), 1)
-
-	start := time.Now()
-	_, err := ExtractTextFromPDFContext(ctx, doc)
-
-	require.ErrorIs(t, err, ErrPDFParserBusy)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Less(t, time.Since(start), 2*time.Second)
 }

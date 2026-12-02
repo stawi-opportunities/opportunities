@@ -134,7 +134,7 @@ func ProbeSender(ctx context.Context, cli TemplateAdmin, required ...string) (tr
 		return false, ErrNilClient
 	}
 	for _, name := range required {
-		found, err := templateExists(ctx, cli, name)
+		found, err := templateExists(ctx, cli, name, "en")
 		if err != nil {
 			switch connect.CodeOf(err) {
 			case connect.CodeUnavailable, connect.CodeDeadlineExceeded, connect.CodeCanceled:

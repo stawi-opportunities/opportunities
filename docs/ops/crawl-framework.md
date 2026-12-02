@@ -44,14 +44,15 @@ The crawler takes no shortcuts round a site's signals:
   copyright or database-rights notice that does not forbid extraction or
   reuse is not a prohibition. Sources whose terms clearly forbid stay
   excluded (Jobberman, BrighterMonday, LinkedIn, Indeed, Fuzu, ZoomTanzania,
-  Great Uganda Jobs, Job in Rwanda, Ethiojobs, GeezJobs, One Acre Fund and
+  Great Uganda Jobs, Job in Rwanda, Ethiojobs, GeezJobs, The Ugandan
+  Jobline, One Acre Fund and
   the employers listed under the boards below). Each seed's commit records
   the robots.txt and terms check it was added on.
 - **Terms.** Boards whose terms forbid automated collection are refused at
   the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
   BrighterMonday, LinkedIn and Indeed, every domain; and the Oracle
-  Recruiting Cloud career sites of IOM, Save the Children, Mr Price and
-  Ecobank by host, UNDP, UN Women and UNFPA by host and site), and their
+  Recruiting Cloud career sites of IOM, Save the Children, Mr Price,
+  Ecobank, Hilton and Marriott by host, UNDP, UN Women and UNFPA by host and site), and their
   seeds insert paused. The admin create, verify and dry-run paths and source
   discovery refuse them too (`sourceverify.IsBlockedURL`). On a host denied
   by site, the path is decoded and cleaned (`//`, `.` and `..`) before the
@@ -433,6 +434,53 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   which would read as Somalia), DHL (a Phenom site: no engine, and about
   5,000 page reads of 1.2 MB for some 80 African roles) and Somali Jobs
   (its list loads only through a CSRF-token POST, with no sitemap).
+- **Sources batch 5** (2026-12-02). Each re-checked live with the
+  `opportunities-bot` UA: robots.txt for the exact URLs read, the terms
+  page, and the African jobs on offer.
+
+  | Source | robots.txt | Terms | Verdict |
+  |---|---|---|---|
+  | Mabumbe Jobs (`jobs.mabumbe.com`, TZ and pan-African; no market filter, Africa first not only) | `*` allowed (Cloudflare content signal `search=yes, ai-train=no`) | no terms page found | **Added**: `mabumbe-jobs` |
+  | KEMRI e-recruitment (`erecruitment.kemri.go.ke:7070`) | 404 (allow) | none found | **Added**: `kemri-erecruitment` (its pages carry `<meta name="robots" content="noindex, nofollow">`, a search-engine hint the crawl rule does not cover; flagged to the owner) |
+  | MSF Eastern Africa careers (`careers.msf.or.ke`) | 404 (allow) | msf.or.ke terms: cookies and privacy only | **Added**: `msf-eastern-africa` |
+  | MSF on Recruitee (`medecinssansfrontiereswaca`, `msf`) | allow | MSF terms silent | **Added**: `recruitee-africa`, Africa-filtered |
+  | Marriott (`careers.marriott.com`, Oracle pod `ejwl`, site `CX`) | allow (Oracle 404) | marriott.com terms of use (403 to the bot; read in the owner's review): no robot, spider or other automatic device, other than standard search engines | **Not added**: pod on the Oracle deny list |
+  | The Ugandan Jobline | allow | "content … may not be copied or reused without permission" | **Not added**: on the brand deny list |
+  | Hilton (`jobs.hilton.com`, Oracle pod `efet`) | allow | hilton.com site usage agreement: no material "may be copied, 'scraped' …", no robot or spider | **Not added**: pod on the Oracle deny list |
+  | MSF OCA Workday (`msfoca.wd103`) | robots.txt answers a Cloudflare challenge (429) | - | **Blocked** |
+  | MSF OCG HQ Workday (`msf.wd3`, `work-with-msf-ocg-hq-lhs`) | allow | - | not added: 9 postings, all in Geneva and Zurich |
+  | MSF India (Zoho Recruit), MSF Spain (SuccessFactors pools) | allow | - | not added: India only; pools managed from Europe and Latin America |
+  | Nairobi Hospital (`thenairobihosp.org`) | allow | none found | not added: a client-rendered site whose one career entry (closed) is a PDF advert |
+  | M.P. Shah Hospital (`mpshahhospital.org/jobs/`) | allow | not read | not added: "no vacancies listed", so no layout to build on |
+  | IEK careers (`iekenya.org`) | allow | none found | not added: no open IEK posts; the partner list's one entry is closed and its JD a PDF |
+  | KenGen careers (`career.kengen.co.ke`) | 404 (allow) | none found | not added: a client-rendered Firebase/Algolia app with no server-rendered jobs, sitemap or documented feed |
+  | Tanzania Ajira portal | - | - | not called (left for the owner) |
+
+  **Mabumbe Jobs**: a Yoast index whose job sitemaps
+  (`sitemap_pattern: mafvacancy-sitemap`) list some 9,500 posts, newest
+  first, about 500 a day, each page with JobPosting JSON-LD; the country
+  is its `addressCountry`. A pass reads the newest 1,000 (`max_pages` 40)
+  at 2s a page, a window (`list.window`) that is never reconciled: posts
+  leave by their `validThrough` or MaxAge. Titles drop the board's byline
+  (" at <employer> <Month> <Year>": `strip_title_byline`).
+  **KEMRI**: the landing page is a table of every open vacancy; one
+  unpaginated page, read as a window (it empties between rounds), so it
+  never takes listings down; vacancies leave by their closing date.
+  Its dates are month first with two-digit years, in East Africa Time
+  (`parse_date_mdy_eat`).
+  **MSF Eastern Africa**: the portal's own page reads
+  `/api/bc/job-vacancies` (no login); each posting's body is base64 HTML
+  (`base64_decode`); the response carries staff names, which the recipe
+  does not read. A title marked "(Internal Advert)" is refused
+  (`refuse_internal_advert`). One unpaginated response is never a
+  complete pass.
+  **Recruitee**: `{tenant}.recruitee.com/api/offers/` lists a board's
+  every published offer, so a pass over all tenants is complete.
+  **NEAIMS** (Kenya's labour exchange, seeded in the government portals
+  batch) is marked `informal`: its adverts are mostly agencies recruiting
+  house helps and drivers for the Gulf, the kind of post scams use. A
+  seed edit only reaches new environments; set it on the live row through
+  the admin.
 - **SAP SuccessFactors career sites** (`successfactors-sitemap`, and
   `successfactors-sitemap-africa` with the Africa filter for global
   employers): the site's own sitemap and the microdata on each job page
@@ -459,7 +507,9 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   more permitted tenants; on 2026-11-30 there were none (Britam and Aga
   Khan University forbid reuse, WHO and FAO allow only non-commercial use,
   and Equity Bank's board answers the bot with an Incapsula challenge).
-- PDF adverts (county boards, DPSA circulars) are not crawled yet: see
+- PDF adverts are crawled by the `pdf_adverts` engine (below): the DPSA
+  weekly circular, Kenyatta National Hospital, and the Nandi and Meru
+  county public service boards; design notes in
   [pdf-adverts-design.md](./pdf-adverts-design.md).
 
 ## Engines only (code)
@@ -471,6 +521,7 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 | `sitemap` | Sitemap walk + structured detail |
 | `generic_html` | Requires recipe for list+detail |
 | `workday` / `smartrecruiters_api` / `oracle_orc` | ATS engines |
+| `pdf_adverts` | Advert PDFs listed on a publisher's page; layout in a profile (data) |
 
 There are **no** site-specific packages. Public APIs ship as **stock recipes** under `definitions/stock-recipes/` and attach by seed `recipe` field, host match, or admin create.
 
@@ -540,7 +591,7 @@ lists only that location, server side). The host must be on
   career-site page, a script-only page with no structured data.
 - **Terms.** Seed every employer whose terms do not clearly forbid it
   (the rule under Politeness and honesty). IOM, Save the
-  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank forbid commercial
+  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank (and Hilton and Marriott, 2026-12-02) forbid commercial
   reuse or robots (read 2026-11-30): they are on the `crawlpolicy` deny list
   (`ForbiddenOracleSites`), so the shared client refuses them at fetch time
   and the admin refuses to create or verify them; the seed guard test
@@ -548,6 +599,82 @@ lists only that location, server side). The host must be on
   that also serves other employers is denied by host and site
   (`estm.fa.em2` also serves WMO, IARC and ICAO, whose terms were not
   reviewed; its `recruitingCESites` resource lists the sites).
+
+### PDF adverts (`pdf_adverts`)
+
+Public-sector employers publish vacancies as PDF documents, one document
+listing many posts. One source per publisher; its base URL is the index
+page, and its layout is a **profile**, data under
+`pkg/connectors/pdfadverts/profiles/*.json` keyed by that base URL
+(embedded in the binary, validated at startup and by tests; a seed without
+a profile, or a profile without a seed, fails `pkg/seeds` tests).
+Onboarding a publisher is a profile, a recorded sample PDF with a test, and
+a seed.
+
+- **Discovery.** `discover` is a chain of hops from the index: each hop
+  keeps the first `max` links (page order, newest first on every index
+  seen) matching `link_pattern` and not `exclude`, matched on the unescaped
+  URL. A link is an anchor or an embedded document (`object`, `embed`,
+  `iframe`: Meru shows its PDFs in the page), resolved against the page's
+  `<base href>`; `scope` (a CSS selector) limits a hop to part of a page
+  (Nandi's current-adverts tab). DPSA: index → the four newest circular
+  pages (a missed week is still read) → each circular's
+  consolidated PDF. At most 12 documents a pass; a cursor naming a document
+  the last hop could not have chosen is not followed.
+- **Parsing.** Each document is downloaded (20 MB cap, `%PDF-` checked),
+  then its text extracted in `pkg/pdftext`'s child process (see below), in
+  the profile's `layout`: `rows` for Word and Acrobat output, `positioned`
+  for LibreOffice (line moves by `Td`), `plain` as a fallback. The text is
+  NFKC-normalised (ligatures), `drop_lines` and `strip` remove running
+  headers, footers and part headings, `start` and `tail` bound the posts
+  (the tail is the document's how-to-apply), `sections` mark employer
+  sections (DPSA annexures, and departments inside a provincial annexure,
+  which keep the annexure's fields they do not restate; `prefix` names
+  the county), `post.pattern` (group `number`) marks each post
+  (`not_heading` drops a numbered department heading, `per_section` keys
+  numbers that restart in every department by the department's name, so a
+  re-upload with the departments reordered keeps its keys) and `labels` split it into
+  fields. A
+  closing date comes from the post, else its section, else the document
+  (`closing_date`). The parser is rule-based and deterministic: no model
+  output decides a post.
+- **Validation.** A post is emitted only with a title, a closing date that
+  parses, is in the future and at most a year out, and a description of at
+  least 120 letters. Otherwise it is counted by reason (`expired`,
+  `no_title`, `no_closing_date`, `closing_date_out_of_range`, `short_body`,
+  `duplicate_number`). Scanned documents (under 200 letters of text) are
+  skipped and counted `scanned`: there is no OCR in the crawler.
+- **Lineage.** External id `{profile id}:{advert ref}:{post number}`; the
+  advert ref comes from the document text (`advert_ref`, DPSA
+  "PUBLICATION NO 43 OF 2026" → `43-2026`; KNH, which numbers nothing, its
+  first post and signing date) or, failing that, the file name. Every
+  profile should have one: a publisher that re-uploads an advert under a
+  new file name would otherwise fork its listings. A re-crawl of the same
+  document re-observes the same listings. Apply and source URL:
+  the document with `#page=N` of the post (the real route is in the
+  how-to-apply text, never an invented link).
+- **Completeness.** An index lists only the newest documents, so every
+  pass reports `feed_window` and is never reconciled: listings end at
+  their closing date (deadline), with MaxAge as the backstop.
+- **Politeness.** The shared client (honest User-Agent, robots.txt, terms
+  deny list) on every fetch; at least 5 s between requests to a publisher
+  (`delay_ms` may raise it; robots.txt Crawl-delay raises it further). A
+  robots.txt or terms refusal of the index ends the run in the waiting
+  state; a 429 backs off and resumes with the document still pending; a
+  refused or failed document is skipped and counted (one over the HTTP
+  client's 32 MB body cap counts `too_large`).
+- **Limits.** `pkg/pdftext` parses in a child process (the binary re-run):
+  RLIMIT_AS start + 256 MiB, RLIMIT_CPU 30 s, a 60 s wall clock, no core
+  dumps, OOM score 1000, an empty environment, at most two children per
+  process, page cap per profile (≤ 600), 8 MB of text per document. CV
+  uploads use the same child with their own limits (10 s CPU, 20 s wall).
+- **Metrics.** `crawl.pdf_adverts.documents.total{profile,outcome}` and
+  `crawl.pdf_adverts.posts.total{profile,outcome}`; a profile whose
+  documents end `no_posts` has drifted from its layout. A pass whose index
+  yields no document counts `index_empty` and logs a warning: either nothing
+  is up or a hop stopped matching (Nandi's `scope` is a page-builder
+  element id), so a profile that keeps reporting it needs a look.
+- **Frontier.** Leave `frontier_enabled` off.
 
 ## Recipes (generic engine + per-source data)
 

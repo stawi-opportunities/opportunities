@@ -15,6 +15,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/attribution"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/oracleorc"
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/pdfadverts"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/workday"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
@@ -136,6 +137,8 @@ func TestAfricanCoverageSeedsArePaced(t *testing.T) {
 		filepath.Join(repoSeedsDir, "africa", "africa-boards-batch4.json"),
 		filepath.Join(repoSeedsDir, "ats", "successfactors-africa-batch4.json"),
 		filepath.Join(repoSeedsDir, "africa", "gov-erecruitment.json"),
+		filepath.Join(repoSeedsDir, "africa", "ea-boards-batch5.json"),
+		filepath.Join(repoSeedsDir, "ats", "recruitee-africa.json"),
 	}
 	for _, f := range files {
 		raw, err := os.ReadFile(f) //nolint:gosec // repo fixture
@@ -346,6 +349,27 @@ func TestOracleORCSeedsNameACareerSite(t *testing.T) {
 		require.GreaterOrEqualf(t, s.CrawlIntervalSec, 12*3600, "%s: crawl interval below the 12h floor", s.BaseURL)
 	}
 	require.Positive(t, n)
+}
+
+// Every pdf_adverts seed has a publisher profile (the engine refuses a
+// source without one) whose country matches, and every profile is seeded.
+func TestPDFAdvertSeedsHaveProfiles(t *testing.T) {
+	profiles, err := pdfadverts.LoadProfiles()
+	require.NoError(t, err)
+	seeded := map[string]bool{}
+	for _, s := range loadRepoSeeds(t) {
+		if s.SourceType != domain.SourcePDFAdverts {
+			continue
+		}
+		p, ok := profiles[s.BaseURL]
+		require.Truef(t, ok, "%s entry %d: no pdf_adverts profile for %s", s.file, s.index, s.BaseURL)
+		require.Equalf(t, p.Country, s.Country, "%s: seed and profile countries differ", s.BaseURL)
+		require.GreaterOrEqualf(t, s.CrawlIntervalSec, 12*3600, "%s: crawl interval below the 12h floor", s.BaseURL)
+		seeded[s.BaseURL] = true
+	}
+	for base := range profiles {
+		require.Truef(t, seeded[base], "profile for %s has no seed", base)
+	}
 }
 
 // No seed names an Oracle career site on the crawl policy's deny list (the

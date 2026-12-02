@@ -112,6 +112,11 @@ func TestStockRecipesWindowFeeds(t *testing.T) {
 		// an empty table between rounds (or a changed layout) must take
 		// nothing down.
 		"psc-kenya": "https://psckjobs.go.ke",
+		// Sources batch 5: Mabumbe's newest 1,000 posts of some 9,500
+		// (max_pages), and KEMRI's one unpaginated vacancy table, which
+		// empties between recruitment rounds.
+		"mabumbe-jobs":       "https://jobs.mabumbe.com",
+		"kemri-erecruitment": "https://erecruitment.kemri.go.ke:7070",
 	}
 	for _, name := range Names() {
 		rec := Get(name)

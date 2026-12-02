@@ -24,7 +24,8 @@ type JobRepository interface {
 	CountByStatus(ctx context.Context, tenantID, partitionID, status string) (int64, error)
 	// GetListed returns a job that is open and published to the public
 	// board, in whichever employer partition owns it, or nil. It reads
-	// across tenants: candidates apply from the public board.
+	// across tenants: candidates apply from the public board. Free posts
+	// (origin post) are never returned: they take no applications.
 	GetListed(ctx context.Context, id string) (*models.Job, error)
 	// GetAnyPartition returns the job by id in whichever partition owns it
 	// (job titles for a candidate's own applications), or nil.

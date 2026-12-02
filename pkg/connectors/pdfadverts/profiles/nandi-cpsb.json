@@ -1,0 +1,57 @@
+{
+  "id": "nandi-cpsb",
+  "base_url": "https://nandi.go.ke/jobs/",
+  "employer": "County Government of Nandi",
+  "country": "KE",
+  "time_zone": "Africa/Nairobi",
+  "location": "Nandi County",
+  "delay_ms": 5000,
+  "discover": [
+    {
+      "scope": "[id=\"1557167629579-4ff39956-6d29\"]",
+      "link_pattern": "^https://nandi\\.go\\.ke/wp-content/uploads/[^?#]+\\.pdf$",
+      "exclude": "(?i)shortlist|selection|interview|schedule|form",
+      "max": 3
+    }
+  ],
+  "max_pages": 100,
+  "layout": "rows",
+  "drop_lines": [
+    "^\\s*ADVERT NO\\.\\s*CGN/NCPSB/\\d+/\\d{4}\\s*$",
+    "^\\s*(?:st|nd|rd|th)\\s*$",
+    "^\\s*\\d{1,3}\\s*$"
+  ],
+  "tail": "(?mi)^\\s*(?:(?:Method|Mode|Manner|How) (?:of|to) appl(?:ication|y)\\b|Interested (?:and \\w+ )?(?:officers|candidates|persons|applicants)\\b)",
+  "sections": [
+    {
+      "pattern": "(?m)^[ \\t]*\\d{1,2}[ \\t]*[.)][ \\t]+(?P<employer>DEPARTMENT OF )",
+      "prefix": "Nandi County "
+    }
+  ],
+  "post": {
+    "pattern": "(?m)^[ \\t]*(?P<number>\\d{1,2})[ \\t]*[.)]{1,2}[ \\t]+(?P<heading>[A-Z][A-Z])",
+    "title_cut": "(?i),?\\s*[-–]?\\s*(?:JOB\\s*GROUP|JG|GROUP\\s*[‘'\"“])|\\(?\\s*\\d+\\s*-?\\s*POSTS?\\b|\\s+JOB\\s*$",
+    "positions": "(?i)(\\d{1,3})\\s*-?\\s*POSTS?\\b",
+    "grade": "(?i)(?:JOB\\s*GROUP|JG|GROUP)\\s*[‘'\"“]?\\s*([A-Z]{0,5}\\s*\\d{0,2}[A-Z]?)\\s*[’'\"”]",
+    "contract": "(?i)\\bcontract\\b",
+    "not_heading": "^DEPARTMENT OF\\b",
+    "per_section": true
+  },
+  "labels": [
+    {
+      "field": "purpose",
+      "pattern": "(?mi)^[ \\t]*Job Purpose\\b:?"
+    },
+    {
+      "field": "duties",
+      "pattern": "(?mi)^[ \\t]*Duties and Responsibilities\\b:?"
+    },
+    {
+      "field": "requirements",
+      "pattern": "(?mi)^[ \\t]*Requirements for (?:Appointment|Promotion)\\b:?"
+    }
+  ],
+  "closing_date": "(?i)on or before\\s+((?:[A-Za-z]+day,?\\s+)?\\d{1,2}(?:st|nd|rd|th)?\\s+[A-Za-z]+,?\\s+\\d{4}(?:\\s+at\\s+\\d{1,2}[:.]\\d{2}\\s*[ap]\\.?m\\.?)?)",
+  "advert_ref": "ADVERT NO\\.?\\s*(CGN/NCPSB/\\d+/\\d{4})",
+  "preserve_lines": true
+}

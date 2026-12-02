@@ -24,6 +24,8 @@ type sitemapWire struct {
 	Total      *int   `json:"total"`
 	HasMore    bool   `json:"has_more"`
 	CursorNext string `json:"cursor_next"`
+	Limit      int    `json:"limit"`
+	MaxLimit   int    `json:"max_limit"`
 }
 
 // The sitemap feed lists every live listing once, in large keyset pages
@@ -69,6 +71,8 @@ func TestSitemapFeed_PagesEveryLiveListingOnce(t *testing.T) {
 		got, rec := get(target)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		require.Contains(t, rec.Header().Get("Cache-Control"), "max-age=")
+		require.Equal(t, 10, got.Limit, "the page size applied is reported")
+		require.Equal(t, sitemapMaxLimit, got.MaxLimit)
 		if pages == 0 {
 			require.NotNil(t, got.Total, "the first page carries the total, for the sitemap index")
 			require.Equal(t, live, *got.Total)
@@ -105,8 +109,10 @@ func TestSitemapFeed_PagesEveryLiveListingOnce(t *testing.T) {
 	// Page size: default 5000, capped at 10000.
 	got, _ := get("/api/sitemap/opportunities")
 	require.Len(t, got.Items, live)
-	_, rec := get("/api/sitemap/opportunities?limit=50000")
+	require.Equal(t, sitemapDefaultLimit, got.Limit)
+	got, rec := get("/api/sitemap/opportunities?limit=50000")
 	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, sitemapMaxLimit, got.Limit, "an over-large limit is capped, and the cap is reported")
 
 	// A malformed cursor is a client error.
 	for _, bad := range []string{"%%%", "eA", "AA"} {

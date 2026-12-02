@@ -38,6 +38,7 @@ Rejections are written to the append-only ingest events ledger; they do not ente
 |------|-------------------|
 | JSON APIs | engine `api` + recipe (`pkg/recipe` / stock recipes) |
 | ATS | engines `workday`, `smartrecruiters_api`, `oracle_orc` |
+| Advert PDFs | engine `pdf_adverts` (`pkg/connectors/pdfadverts`, profiles as data) |
 | Sitemap + JobPosting JSON-LD | `pkg/connectors/sitemapcrawler` |
 | HTML JSON-LD | engine `schema_org` (`pkg/connectors/structured`) |
 | HTML list+detail | engine `generic_html` + recipe |

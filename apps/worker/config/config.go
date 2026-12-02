@@ -117,6 +117,10 @@ type Config struct {
 	// (ATS) job listing changes, applied to the catalog. The ATS publishes
 	// to the same JetStream stream. Empty leaves employer jobs off the board.
 	EmployerListingQueueURL string `env:"EMPLOYER_LISTING_QUEUE_URL" envDefault:""`
+	// PostsTrustedAfterApprovals is how many approved posts make a poster
+	// trusted, so their new posts publish without review; 0 holds every
+	// new post for review.
+	PostsTrustedAfterApprovals int `env:"POSTS_TRUSTED_AFTER_APPROVALS" envDefault:"1"`
 }
 
 func Load() (Config, error) { return fconfig.FromEnv[Config]() }

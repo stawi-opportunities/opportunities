@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { submitFlag, type FlagReason } from '@/api/flags';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -13,6 +13,9 @@ const REASON_KEYS: { value: string; labelKey: StringKey }[] = [
 ];
 
 const MAX_DESCRIPTION = 1000;
+
+/** Dispatch on window to open the report dialog from elsewhere on the page. */
+export const OPEN_FLAG_EVENT = 'stawi:open-flag';
 
 type SubmitState =
   | { kind: 'idle' }
@@ -30,6 +33,18 @@ export default function FlagModal({ slug }: { slug: string }) {
   const [state, setState] = useState<SubmitState>({ kind: 'idle' });
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useFocusTrap(dialogRef, open, () => setOpen(false));
+
+  // "Report this ad" in the contact card opens this same dialog.
+  useEffect(() => {
+    const onOpen = () => {
+      setReason('scam');
+      setDescription('');
+      setState({ kind: 'idle' });
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_FLAG_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_FLAG_EVENT, onOpen);
+  }, []);
 
   function reset(): void {
     setReason('scam');

@@ -39,6 +39,8 @@ func TestTermsForbidden(t *testing.T) {
 		{"https://www.jobinrwanda.com/jobs/all", true},
 		{"https://ethiojobs.net", true},
 		{"https://www.geezjobs.com", true},
+		{"https://theugandanjobline.com/2026/12/human-resource-officer.html", true},
+		{"https://www.theugandanjobline.com", true},
 		{"https://fuzu.example.org", false},
 	}
 	for _, tc := range cases {

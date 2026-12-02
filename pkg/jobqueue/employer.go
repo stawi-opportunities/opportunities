@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/publish"
 )
 
@@ -34,6 +38,22 @@ type EmployerListingRecord struct {
 	Listed      bool      `gorm:"not null"`
 	CreatedAt   time.Time `gorm:"not null;default:now()"`
 	UpdatedAt   time.Time `gorm:"not null;default:now()"`
+	// PosterProfileID is the poster of a free post ("" for a Hire job); the
+	// review hold (trusted posters) and the poster's status view key on it.
+	PosterProfileID string `gorm:"type:varchar(50);not null;default:'';index"`
+	// ContactPhone (E.164) and ContactMethod are a post's private contact:
+	// never copied to any public column, served only by RevealPostContact.
+	ContactPhone  string `gorm:"type:text;not null;default:''" json:"-"`
+	ContactMethod string `gorm:"type:varchar(16);not null;default:''"`
+	// ContentHash fingerprints the post's public text; a change re-checks
+	// its content hold.
+	ContentHash string `gorm:"type:varchar(64);not null;default:''"`
+	// ApprovedAt is when a moderator first released the listing (admin
+	// unhide); approved posts make their poster trusted.
+	ApprovedAt *time.Time
+	// EmbedPending: a listed revision is waiting to be embedded; the worker
+	// clears it once the embed is queued (only while the listing is visible).
+	EmbedPending bool `gorm:"not null;default:false;index:employer_listings_embed_pending_idx,where:embed_pending"`
 }
 
 func (EmployerListingRecord) TableName() string { return "employer_listings" }
@@ -42,26 +62,138 @@ func (EmployerListingRecord) TableName() string { return "employer_listings" }
 const (
 	HiddenEmployerUnlisted = "employer unlisted"
 	HiddenEmployerClosed   = "employer closed the job"
+	HiddenEmployerExpired  = "employer listing expired"
+	// PostReviewHiddenReason holds a free post from a poster who is not
+	// trusted yet until a moderator approves it (admin unhide).
+	PostReviewHiddenReason = "held: new poster review"
 )
+
+// heldReasonPrefix starts every hold reason (HeldHiddenReason,
+// PostReviewHiddenReason): a listing waiting for review, not removed.
+const heldReasonPrefix = "held:"
+
+// employerHiddenReasons are the reasons the employer (or poster) itself
+// hides a listing with; any other hidden reason is a moderator's or a hold.
+var employerHiddenReasons = []string{HiddenEmployerUnlisted, HiddenEmployerClosed, HiddenEmployerExpired}
+
+func isEmployerHiddenReason(r string) bool { return slices.Contains(employerHiddenReasons, r) }
+
+func isHeldReason(r string) bool { return strings.HasPrefix(r, heldReasonPrefix) }
+
+// PostApplyChannel is attributes.apply_channel of a free post: seekers
+// call or WhatsApp the poster (no in-site application).
+const PostApplyChannel = "stawi_post"
+
+// DefaultPostTrustedAfterApprovals is how many approved posts make a poster
+// trusted when WithPostTrustedAfterApprovals is not set.
+const DefaultPostTrustedAfterApprovals = 1
+
+// WithPostTrustedAfterApprovals sets how many of a poster's other posts a
+// moderator must have approved before the poster's new posts publish
+// without review (POSTS_TRUSTED_AFTER_APPROVALS); 0 holds every new post.
+func (s *Store) WithPostTrustedAfterApprovals(n int) *Store {
+	if s != nil {
+		n = max(n, 0)
+		s.postTrustedAfterApprovals = &n
+	}
+	return s
+}
+
+func (s *Store) postTrustThreshold() int {
+	if s == nil || s.postTrustedAfterApprovals == nil {
+		return DefaultPostTrustedAfterApprovals
+	}
+	return *s.postTrustedAfterApprovals
+}
 
 // ErrInvalidEmployerListing means a message cannot be applied (bad ids).
 var ErrInvalidEmployerListing = errors.New("jobqueue: invalid employer listing")
 
+// EmployerListingResult reports what ApplyEmployerListing did: Applied is
+// false for an older or repeated revision; Visible is true when the
+// listing is public after the change (listed and neither held nor
+// moderator-hidden), the only state in which it may be embedded.
+type EmployerListingResult struct {
+	Applied bool
+	Visible bool
+}
+
+var e164Phone = regexp.MustCompile(`^\+[0-9]{8,15}$`)
+
+// validatePost checks a post's private fields and returns its deadline.
+func validatePost(p *eventsv1.PostListingV1) (time.Time, error) {
+	if strings.TrimSpace(p.PosterProfileID) == "" {
+		return time.Time{}, fmt.Errorf("%w: a post needs its poster", ErrInvalidEmployerListing)
+	}
+	if !e164Phone.MatchString(p.ContactPhone) {
+		return time.Time{}, fmt.Errorf("%w: a post's contact phone must be E.164", ErrInvalidEmployerListing)
+	}
+	switch p.ContactMethod {
+	case eventsv1.PostContactCall, eventsv1.PostContactWhatsApp, eventsv1.PostContactBoth:
+	default:
+		return time.Time{}, fmt.Errorf("%w: unknown contact method %q", ErrInvalidEmployerListing, p.ContactMethod)
+	}
+	expires, err := time.Parse(time.RFC3339, p.ExpiresAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: expires_at must be RFC3339", ErrInvalidEmployerListing)
+	}
+	return expires.UTC(), nil
+}
+
+// employerOpportunity is the opportunities row of an employer listing as
+// the visibility decision reads it.
+type employerOpportunity struct {
+	Slug         string
+	SourceID     *string
+	Hidden       bool
+	HiddenReason *string
+}
+
+func (o *employerOpportunity) reason() string {
+	if o == nil || !o.Hidden || o.HiddenReason == nil {
+		return ""
+	}
+	return *o.HiddenReason
+}
+
+// moderated: a moderator hid the listing (not a hold, not the employer).
+func (o *employerOpportunity) moderated() bool {
+	r := o.reason()
+	return o != nil && o.Hidden && !isHeldReason(r) && !isEmployerHiddenReason(r)
+}
+
+func (o *employerOpportunity) held() bool { return o != nil && o.Hidden && isHeldReason(o.reason()) }
+
 // ApplyEmployerListing makes the public catalog match one ATS job state.
-// A listed job is upserted as an active, visible job listing whose
-// canonical_id is the job id (so the public page and the candidate apply
-// call share one id); an unlisted or closed job is hidden. A message whose
-// revision is not newer than the applied one is skipped (applied false).
+// A listed job is upserted as an active job listing whose canonical_id is
+// the job id (so the public page and the candidate apply call share one
+// id); an unlisted, closed or expired job is hidden. A message whose
+// revision is not newer than the applied one is skipped (Applied false).
 // A listing a moderator hid (any other hidden reason) stays hidden when
 // the employer republishes it.
-func (s *Store) ApplyEmployerListing(ctx context.Context, l eventsv1.EmployerListingV1) (applied bool, err error) {
+//
+// A free post (l.Post set) is decided under the same lock: a moderator's
+// hide stays; a content hold on a new or changed post holds it
+// (HeldHiddenReason); a new post, or one still held, from a poster who is
+// not trusted waits for review (PostReviewHiddenReason); otherwise it is
+// visible. Its contact number is stored only on the employer_listings row.
+func (s *Store) ApplyEmployerListing(ctx context.Context, l eventsv1.EmployerListingV1) (EmployerListingResult, error) {
+	var out EmployerListingResult
 	if _, perr := xid.FromString(l.JobID); perr != nil || l.TenantID == "" || l.PartitionID == "" || l.Revision <= 0 {
-		return false, fmt.Errorf("%w: job_id must be an xid with tenant, partition and a positive revision", ErrInvalidEmployerListing)
+		return out, fmt.Errorf("%w: job_id must be an xid with tenant, partition and a positive revision", ErrInvalidEmployerListing)
 	}
 	if l.Listed && (strings.TrimSpace(l.Title) == "" || strings.TrimSpace(l.ApplyURLTemplate) == "") {
-		return false, fmt.Errorf("%w: a listed job needs a title and an apply URL", ErrInvalidEmployerListing)
+		return out, fmt.Errorf("%w: a listed job needs a title and an apply URL", ErrInvalidEmployerListing)
 	}
-	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var deadline time.Time
+	if l.Post != nil {
+		d, err := validatePost(l.Post)
+		if err != nil {
+			return out, err
+		}
+		deadline = d
+	}
+	err := s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Serialise every message of this job, including the first ones,
 		// when there is no employer_listings row yet to lock.
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "employer_listing:"+l.JobID).Error; err != nil {
@@ -72,7 +204,8 @@ func (s *Store) ApplyEmployerListing(ctx context.Context, l eventsv1.EmployerLis
 		if res.Error != nil {
 			return fmt.Errorf("read employer listing: %w", res.Error)
 		}
-		if res.RowsAffected == 1 {
+		known := res.RowsAffected == 1
+		if known {
 			if prior.TenantID != l.TenantID || prior.PartitionID != l.PartitionID {
 				return fmt.Errorf("%w: job %s belongs to another workspace", ErrInvalidEmployerListing, l.JobID)
 			}
@@ -80,60 +213,203 @@ func (s *Store) ApplyEmployerListing(ctx context.Context, l eventsv1.EmployerLis
 				return nil
 			}
 		}
+		// The row is locked so a moderator's concurrent hide waits for this
+		// decision instead of being overwritten by it.
+		var rows []employerOpportunity
+		if err := tx.Raw(`SELECT slug, source_id, hidden, hidden_reason FROM opportunities WHERE canonical_id = ? FOR UPDATE`,
+			l.JobID).Scan(&rows).Error; err != nil {
+			return fmt.Errorf("read employer listing: %w", err)
+		}
+		var cur *employerOpportunity
+		if len(rows) == 1 {
+			cur = &rows[0]
+			if cur.SourceID == nil || *cur.SourceID != EmployerSourceID {
+				return fmt.Errorf("%w: id %s belongs to another source", ErrInvalidEmployerListing, l.JobID)
+			}
+		}
 		if l.Listed {
-			if err := upsertEmployerListing(tx, l); err != nil {
+			hidden, reason, err := s.employerVisibility(tx, l, prior, known, cur)
+			if err != nil {
 				return err
 			}
+			if err := upsertEmployerListing(tx, l, cur, hidden, reason, deadline); err != nil {
+				return err
+			}
+			out.Visible = !hidden
 		} else if err := hideEmployerListing(tx, l); err != nil {
 			return err
 		}
-		if err := tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "job_id"}},
-			DoUpdates: clause.Assignments(map[string]any{"revision": l.Revision, "listed": l.Listed, "updated_at": time.Now().UTC()}),
-		}).Create(&EmployerListingRecord{
-			JobID: l.JobID, TenantID: l.TenantID, PartitionID: l.PartitionID,
-			Revision: l.Revision, Listed: l.Listed,
-		}).Error; err != nil {
-			return fmt.Errorf("record employer listing: %w", err)
+		if err := recordEmployerListing(tx, l); err != nil {
+			return err
 		}
-		applied = true
+		out.Applied = true
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("apply employer listing %s rev %d: %w", l.JobID, l.Revision, err)
+		return EmployerListingResult{}, fmt.Errorf("apply employer listing %s rev %d: %w", l.JobID, l.Revision, err)
 	}
-	return applied, nil
+	return out, nil
 }
 
-func upsertEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1) error {
+// employerVisibility decides whether a listed revision is hidden, and why.
+func (s *Store) employerVisibility(tx *gorm.DB, l eventsv1.EmployerListingV1, prior EmployerListingRecord, known bool,
+	cur *employerOpportunity,
+) (hidden bool, reason string, err error) {
+	if l.Post == nil {
+		// A Hire job: a moderator's hide (or a hold) stays; the employer's
+		// own hide is lifted.
+		if cur != nil && cur.Hidden && !isEmployerHiddenReason(cur.reason()) {
+			return true, cur.reason(), nil
+		}
+		return false, "", nil
+	}
+	if cur.moderated() {
+		return true, cur.reason(), nil
+	}
+	isNew := cur == nil
+	held := cur.held()
+	changed := known && prior.ContentHash != l.Post.ContentHash
+	if l.Post.HoldReason != "" && (isNew || changed || held) {
+		return true, HeldHiddenReason(l.Post.HoldReason), nil
+	}
+	// A scam hold is released by a moderator only: editing the text that
+	// tripped it does not put the post up, whoever the poster is.
+	if held && cur.reason() != PostReviewHiddenReason {
+		return true, cur.reason(), nil
+	}
+	if isNew || held {
+		trusted, err := s.posterTrusted(tx, l.Post.PosterProfileID, l.JobID)
+		if err != nil {
+			return false, "", err
+		}
+		if !trusted {
+			return true, PostReviewHiddenReason, nil
+		}
+	}
+	return false, "", nil
+}
+
+// posterTrusted: at least the threshold of the poster's other posts were
+// approved by a moderator, and none of the poster's posts is currently
+// removed by one.
+func (s *Store) posterTrusted(tx *gorm.DB, posterID, jobID string) (bool, error) {
+	threshold := s.postTrustThreshold()
+	if threshold <= 0 {
+		return false, nil
+	}
+	var c struct {
+		Approved int64
+		Removed  int64
+	}
+	if err := tx.Raw(`SELECT
+			count(*) FILTER (WHERE el.approved_at IS NOT NULL AND el.job_id <> ?) AS approved,
+			count(*) FILTER (WHERE `+moderatedEmployerSQL("o")+`) AS removed
+		FROM employer_listings el LEFT JOIN opportunities o ON o.canonical_id = el.job_id
+		WHERE el.poster_profile_id = ?`, jobID, posterID).Scan(&c).Error; err != nil {
+		return false, fmt.Errorf("read poster history: %w", err)
+	}
+	return c.Approved >= int64(threshold) && c.Removed == 0, nil
+}
+
+// moderatedEmployerSQL is "a moderator hid this employer listing" for the
+// opportunities alias a (not a hold, not the employer's own hide).
+func moderatedEmployerSQL(a string) string {
+	quoted := make([]string, len(employerHiddenReasons))
+	for i, r := range employerHiddenReasons {
+		quoted[i] = "'" + r + "'"
+	}
+	return "(COALESCE(" + a + ".hidden, false) AND COALESCE(" + a + ".hidden_reason,'') NOT LIKE '" + heldReasonPrefix +
+		"%' AND COALESCE(" + a + ".hidden_reason,'') NOT IN (" + strings.Join(quoted, ",") + "))"
+}
+
+// recordEmployerListing stores the applied revision and, for a post, its
+// private fields. A listed revision is marked for embedding (its content
+// may have changed); the worker embeds it once it is visible.
+func recordEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1) error {
+	rec := EmployerListingRecord{
+		JobID: l.JobID, TenantID: l.TenantID, PartitionID: l.PartitionID,
+		Revision: l.Revision, Listed: l.Listed, EmbedPending: l.Listed,
+	}
+	updates := map[string]any{"revision": l.Revision, "listed": l.Listed, "embed_pending": l.Listed, "updated_at": time.Now().UTC()}
+	if p := l.Post; p != nil {
+		rec.PosterProfileID, rec.ContactPhone, rec.ContactMethod, rec.ContentHash = p.PosterProfileID, p.ContactPhone, p.ContactMethod, p.ContentHash
+		updates["poster_profile_id"] = p.PosterProfileID
+		updates["contact_phone"] = p.ContactPhone
+		updates["contact_method"] = p.ContactMethod
+		updates["content_hash"] = p.ContentHash
+	}
+	if err := tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "job_id"}},
+		DoUpdates: clause.Assignments(updates),
+	}).Create(&rec).Error; err != nil {
+		return fmt.Errorf("record employer listing: %w", err)
+	}
+	return nil
+}
+
+// postAttributeKeys are the attributes a post's revision owns: they are
+// removed before the new revision's are merged, so a dropped value (pay
+// period, start date) does not linger.
+var postAttributeKeys = []string{
+	"employer_verified", "apply_channel", "ats_job_id", "salary_period", "occupation",
+	"start_date", "contact_method", "poster", "categories",
+}
+
+func employerAttributes(l eventsv1.EmployerListingV1) (attrs map[string]any, replaced []string) {
+	p := l.Post
+	if p == nil {
+		return map[string]any{
+			"employer_verified": true,
+			"apply_channel":     "stawi_hire",
+			"ats_job_id":        l.JobID,
+		}, []string{}
+	}
+	attrs = map[string]any{
+		"employer_verified": false,
+		"apply_channel":     PostApplyChannel,
+		"ats_job_id":        l.JobID,
+		"contact_method":    p.ContactMethod,
+		"poster":            "business",
+	}
+	if strings.TrimSpace(l.EmployerName) == "" {
+		attrs["poster"] = "household"
+	}
+	if p.PayPeriod != "" && (p.PayMin > 0 || p.PayMax > 0) {
+		attrs["salary_period"] = p.PayPeriod
+	}
+	if v := strings.TrimSpace(p.Occupation); v != "" {
+		attrs["occupation"] = v
+	}
+	if v := strings.TrimSpace(p.StartDate); v != "" {
+		attrs["start_date"] = v
+	}
+	// The occupation the poster picked names the role best; the title
+	// (and what CategoryTexts adds) is the fallback.
+	texts := append([]string{strings.TrimSpace(p.Occupation)}, opportunity.CategoryTexts("job", strings.TrimSpace(l.Title), attrs)...)
+	if c := opportunity.ClassifyCategory("job", texts...); c != "" {
+		attrs["categories"] = []string{c}
+	}
+	return attrs, postAttributeKeys
+}
+
+func upsertEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1, cur *employerOpportunity, hidden bool, reason string,
+	deadline time.Time,
+) error {
 	const kind = "job"
 	id := l.JobID
 	// The slug (and so the public URL) is fixed when the listing is first
 	// created; a title edit does not move the page.
 	slug := makeSlug(kind, l.Title, l.EmployerName, id)
-	var existing []struct {
-		Slug     string
-		SourceID *string
-	}
-	if err := tx.Raw(`SELECT slug, source_id FROM opportunities WHERE canonical_id = ?`, id).Scan(&existing).Error; err != nil {
-		return fmt.Errorf("read employer listing: %w", err)
-	}
-	if len(existing) == 1 {
-		if existing[0].SourceID == nil || *existing[0].SourceID != EmployerSourceID {
-			return fmt.Errorf("%w: id %s belongs to another source", ErrInvalidEmployerListing, id)
-		}
-		slug = existing[0].Slug
+	if cur != nil {
+		slug = cur.Slug
 	}
 	applyURL := strings.ReplaceAll(l.ApplyURLTemplate, "{slug}", slug)
 	posted := time.Now().UTC()
 	if t, err := time.Parse(time.RFC3339, l.PublishedAt); err == nil {
 		posted = t.UTC()
 	}
-	attrs, err := json.Marshal(map[string]any{
-		"employer_verified": true,
-		"apply_channel":     "stawi_hire",
-		"ats_job_id":        l.JobID,
-	})
+	attrMap, replaced := employerAttributes(l)
+	attrs, err := json.Marshal(attrMap)
 	if err != nil {
 		return fmt.Errorf("marshal attributes: %w", err)
 	}
@@ -146,19 +422,24 @@ func upsertEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1) error {
 	if err := tx.Exec(`INSERT INTO opportunities (
 			canonical_id, slug, kind, source_id, title, description, issuing_entity, city, remote,
 			apply_url, posted_at, status, first_seen_at, last_seen_at, attributes, hidden, hidden_reason)
-		VALUES (?, ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), ?, ?, ?, 'active', NOW(), NOW(), ?::jsonb, false, NULL)
+		VALUES (?, ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), ?, ?, ?, 'active', NOW(), NOW(), ?::jsonb, ?, NULLIF(?,''))
 		ON CONFLICT (canonical_id) DO UPDATE SET
 			title=EXCLUDED.title, description=EXCLUDED.description,
 			issuing_entity=EXCLUDED.issuing_entity, city=EXCLUDED.city, remote=EXCLUDED.remote,
 			apply_url=EXCLUDED.apply_url, posted_at=COALESCE(opportunities.posted_at, EXCLUDED.posted_at),
-			status='active', last_seen_at=NOW(), attributes=opportunities.attributes || EXCLUDED.attributes,
-			hidden=CASE WHEN opportunities.hidden AND COALESCE(opportunities.hidden_reason,'') NOT IN (?, ?) THEN true ELSE false END,
-			hidden_reason=CASE WHEN opportunities.hidden AND COALESCE(opportunities.hidden_reason,'') NOT IN (?, ?) THEN opportunities.hidden_reason ELSE NULL END,
+			status='active', last_seen_at=NOW(),
+			attributes=(opportunities.attributes - ?::text[]) || EXCLUDED.attributes,
+			hidden=EXCLUDED.hidden, hidden_reason=EXCLUDED.hidden_reason,
 			updated_at=NOW()`,
 		id, slug, kind, EmployerSourceID, strings.TrimSpace(l.Title), publish.DescriptionHTML(l.Description),
-		strings.TrimSpace(l.EmployerName), location, remote, applyURL, posted, string(attrs),
-		HiddenEmployerUnlisted, HiddenEmployerClosed, HiddenEmployerUnlisted, HiddenEmployerClosed).Error; err != nil {
+		strings.TrimSpace(l.EmployerName), location, remote, applyURL, posted, string(attrs), hidden, reason,
+		pq.Array(replaced)).Error; err != nil {
 		return fmt.Errorf("upsert employer listing: %w", err)
+	}
+	if p := l.Post; p != nil {
+		if err := updatePostColumns(tx, id, p, deadline); err != nil {
+			return err
+		}
 	}
 	if err := tx.Exec(`INSERT INTO opportunity_sources
 			(canonical_id, source_id, external_id, apply_url, first_seen_at, last_seen_at, active)
@@ -171,17 +452,50 @@ func upsertEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1) error {
 	return nil
 }
 
+// updatePostColumns writes a post's structured public fields. The contact
+// number is never among them.
+func updatePostColumns(tx *gorm.DB, id string, p *eventsv1.PostListingV1, deadline time.Time) error {
+	var currency *string
+	var amountMin, amountMax *float64
+	if p.PayMin > 0 || p.PayMax > 0 {
+		if c := strings.ToUpper(strings.TrimSpace(p.PayCurrency)); c != "" {
+			currency = &c
+		}
+		if p.PayMin > 0 {
+			v := float64(p.PayMin)
+			amountMin = &v
+		}
+		if p.PayMax > 0 {
+			v := float64(p.PayMax)
+			amountMax = &v
+		}
+	}
+	if err := tx.Exec(`UPDATE opportunities SET
+			country=NULLIF(?,''), city=COALESCE(NULLIF(?,''), city), deadline=?,
+			currency=?, amount_min=?, amount_max=?, employment_type=NULLIF(?,'')
+		WHERE canonical_id = ?`,
+		strings.ToUpper(strings.TrimSpace(p.Country)), strings.TrimSpace(p.City), deadline,
+		currency, amountMin, amountMax, strings.TrimSpace(p.EmploymentType), id).Error; err != nil {
+		return fmt.Errorf("post listing fields: %w", err)
+	}
+	return nil
+}
+
 func hideEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1) error {
 	reason := HiddenEmployerUnlisted
-	if l.Reason == "closed" {
+	switch l.Reason {
+	case "closed":
 		reason = HiddenEmployerClosed
+	case "expired":
+		reason = HiddenEmployerExpired
 	}
-	// A moderator's hide keeps its reason; otherwise the employer's applies.
+	// A moderator's hide (or a hold) keeps its reason; otherwise the
+	// employer's applies.
 	if err := tx.Exec(`UPDATE opportunities SET hidden=true,
-			hidden_reason=CASE WHEN hidden AND COALESCE(hidden_reason,'') NOT IN (?, ?) THEN hidden_reason ELSE ? END,
+			hidden_reason=CASE WHEN hidden AND COALESCE(hidden_reason,'') NOT IN (?, ?, ?) THEN hidden_reason ELSE ? END,
 			updated_at=NOW()
 		WHERE canonical_id = ? AND source_id = ?`,
-		HiddenEmployerUnlisted, HiddenEmployerClosed, reason, l.JobID, EmployerSourceID).Error; err != nil {
+		HiddenEmployerUnlisted, HiddenEmployerClosed, HiddenEmployerExpired, reason, l.JobID, EmployerSourceID).Error; err != nil {
 		return fmt.Errorf("hide employer listing: %w", err)
 	}
 	if err := tx.Exec(`UPDATE opportunity_sources SET active=false WHERE canonical_id = ? AND source_id = ?`,

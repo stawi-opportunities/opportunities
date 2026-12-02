@@ -312,6 +312,50 @@ service AtsService {
   rpc ScreenSummary(ScreenSummaryRequest) returns (ScreenSummaryResponse) {
     option (common.v1.method_permissions) = {permissions: ["ats_ai_use"]};
   }
+
+  // --- Free job posts (households and small businesses; self-service) ---
+  //
+  // Any signed-in Stawi CV user can post a job for free; no workspace and
+  // no service_ats role. A post lives in the Stawi CV partition and these
+  // RPCs act only on the caller's own posts (others are NOT_FOUND). The
+  // contact phone must be one of the caller's verified phone numbers (a
+  // phone sign-in): PERMISSION_DENIED otherwise. Every post goes to the
+  // public board through the same listing path as Hire jobs; the catalog
+  // holds a first post (and any text that looks like a scam) for review.
+  // Posts take no in-site applications (ApplyToJob is NOT_FOUND for them).
+
+  // GetPostingConfig says whether posting is available to the caller and
+  // its limits. Clients show "Post a job" only when enabled is true.
+  rpc GetPostingConfig(GetPostingConfigRequest) returns (GetPostingConfigResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CreatePost posts a job. At most 3 new posts per poster per 24 hours and
+  // 10 open posts per poster, plus a site-wide daily cap
+  // (RESOURCE_EXHAUSTED). FAILED_PRECONDITION when posting is off.
+  rpc CreatePost(CreatePostRequest) returns (CreatePostResponse) {}
+  // ListMyPosts is the caller's posts, newest first.
+  rpc ListMyPosts(ListMyPostsRequest) returns (ListMyPostsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetMyPost(GetMyPostRequest) returns (GetMyPostResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // UpdateMyPost edits an open post (each field set replaces the stored
+  // one). The edit goes through the same review checks as a new post.
+  rpc UpdateMyPost(UpdateMyPostRequest) returns (UpdateMyPostResponse) {}
+  // CloseMyPost takes the post off the board for good (closing a closed
+  // post changes nothing).
+  rpc CloseMyPost(CloseMyPostRequest) returns (CloseMyPostResponse) {}
+  // RenewMyPost runs the post for duration_days more from now: an open post
+  // within its last 7 days, or an expired one up to 60 days after it
+  // expired (FAILED_PRECONDITION otherwise).
+  rpc RenewMyPost(RenewMyPostRequest) returns (RenewMyPostResponse) {}
+  // ClaimPostDraft opens a job post sent by WhatsApp or SMS (the one-time
+  // link the reply carried) to prefill the post form. The caller must be
+  // signed in with the phone number the message came from
+  // (PERMISSION_DENIED otherwise); an unknown, expired (24 hours) or
+  // someone else's link is NOT_FOUND. Nothing is posted until CreatePost.
+  rpc ClaimPostDraft(ClaimPostDraftRequest) returns (ClaimPostDraftResponse) {}
 }
 
 // --- Domain messages (unchanged contract) ---
@@ -763,3 +807,139 @@ message RemoveMemberRequest {
   string profile_id = 1;
 }
 message RemoveMemberResponse {}
+
+// --- Free job posts ---
+
+message Pay {
+  // Whole currency units; 0 when not given. min <= max when both set.
+  int64 min = 1;
+  int64 max = 2;
+  // ISO 4217 (KES, UGX, TZS, RWF, ...); defaults from the country.
+  string currency = 3;
+  // hour | day | week | month | job
+  string period = 4;
+}
+
+message Post {
+  // The post's id: also its listing's id on the public board.
+  string id = 1;
+  // The occupation the poster picked ("House help"), shown as the title
+  // unless title is set.
+  string occupation = 2;
+  string title = 3;
+  string description = 4;
+  string town = 5;
+  // ISO 3166-1 alpha-2.
+  string country = 6;
+  Pay pay = 7;
+  // full_time | part_time | temporary | casual
+  string employment_type = 8;
+  // YYYY-MM-DD; empty = as soon as possible.
+  string start_date = 9;
+  // E.164 phone number seekers reach the poster on.
+  string contact_phone = 10;
+  // call | whatsapp | both
+  string contact_method = 11;
+  // Optional: a small business's name (households leave it empty).
+  string business_name = 12;
+  // open | closed | expired
+  string status = 13;
+  string expires_at = 14;
+  string created_at = 15;
+  string updated_at = 16;
+  // Set when the text looked like a scam to the automatic check (fee, mlm,
+  // phone_only): the post waits for a moderator.
+  string hold_reason = 17;
+  // True when the post can be renewed now (RenewMyPost).
+  bool renewable = 18;
+}
+
+message PostInput {
+  string occupation = 1;
+  string title = 2;
+  string description = 3;
+  string town = 4;
+  string country = 5;
+  Pay pay = 6;
+  string employment_type = 7;
+  string start_date = 8;
+  string contact_phone = 9;
+  string contact_method = 10;
+  string business_name = 11;
+}
+
+message GetPostingConfigRequest {}
+message GetPostingConfigResponse {
+  // False when posting is unavailable here (not configured, or the caller's
+  // account is not a Stawi CV account).
+  bool enabled = 1;
+  // Why posting is not possible for the caller yet, when enabled:
+  // "phone_required" (sign in with a phone number to post), or "".
+  string blocker = 2;
+  // The caller's verified phone numbers (E.164): the allowed contact_phone.
+  repeated string verified_phones = 3;
+  repeated int32 duration_days = 4;
+  int32 default_duration_days = 5;
+  int32 posts_per_day = 6;
+  int32 open_posts_max = 7;
+  int32 description_min = 8;
+  int32 description_max = 9;
+}
+
+message CreatePostRequest {
+  PostInput post = 1;
+  // 14, 21 or 30 (0: the default, 21).
+  int32 duration_days = 2;
+}
+message CreatePostResponse {
+  Post post = 1;
+}
+
+message ListMyPostsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+message ListMyPostsResponse {
+  repeated Post posts = 1;
+  string next_page_token = 2;
+}
+
+message GetMyPostRequest {
+  string id = 1;
+}
+message GetMyPostResponse {
+  Post post = 1;
+}
+
+message UpdateMyPostRequest {
+  string id = 1;
+  // The new content (every field replaces the stored one).
+  PostInput post = 2;
+}
+message UpdateMyPostResponse {
+  Post post = 1;
+}
+
+message CloseMyPostRequest {
+  string id = 1;
+}
+message CloseMyPostResponse {
+  Post post = 1;
+}
+
+message RenewMyPostRequest {
+  string id = 1;
+  int32 duration_days = 2;
+}
+message RenewMyPostResponse {
+  Post post = 1;
+}
+
+message ClaimPostDraftRequest {
+  string token = 1;
+}
+message ClaimPostDraftResponse {
+  // The message's fields as a post form (contact_phone is the sender).
+  PostInput post = 1;
+  string expires_at = 2;
+}

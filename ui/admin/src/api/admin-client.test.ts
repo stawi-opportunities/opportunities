@@ -130,3 +130,28 @@ describe("closedReleaseHidden", () => {
     expect(closedReleaseHidden(undefined)).toBe(0);
   });
 });
+
+import { isHeld, isPost, moderationErrorText } from "./admin-client";
+
+describe("free posts in the Jobs page", () => {
+  it("knows a post by is_post or, on an older api, by its apply channel", () => {
+    expect(isPost({ is_post: true })).toBe(true);
+    expect(isPost({ attributes: { apply_channel: "stawi_post" } })).toBe(true);
+    expect(isPost({ is_post: false, attributes: { apply_channel: "stawi_hire" } })).toBe(false);
+  });
+
+  it("tells a review hold from a moderator's hide", () => {
+    expect(isHeld({ hidden: true, hidden_reason: "held: new poster review" })).toBe(true);
+    expect(isHeld({ hidden: true, hidden_reason: "rejected: fee" })).toBe(false);
+    expect(isHeld({ hidden: false, hidden_reason: "held: x" })).toBe(false);
+  });
+
+  it("explains an approve the poster's close blocked", () => {
+    expect(
+      moderationErrorText(
+        new Error('API 409: {"error":{"code":"employer_unlisted","message":"the employer has taken this listing down"}}'),
+      ),
+    ).toBe("The poster closed this listing, so it cannot be approved.");
+    expect(moderationErrorText(new Error('API 500: {"error":{"code":"x","message":"boom"}}'))).toBe("boom");
+  });
+});

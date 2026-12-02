@@ -43,7 +43,22 @@ var groups = []group{
 	{en: "mechanic", sw: "fundi magari", aliases: []string{"fundi wa magari"}},
 	{en: "tailor", sw: "fundi cherehani", aliases: []string{"fundi nguo"}},
 	{en: "carpenter", sw: "seremala", aliases: []string{"fundi seremala"}},
-	{en: "hairdresser", sw: "msusi", aliases: []string{"salonist", "fundi nywele"}},
+	{en: "hairdresser", sw: "msusi", aliases: []string{"salonist", "fundi nywele", "wasusi", "hair stylist", "braider", "hair braider"}},
+	{en: "barber", sw: "kinyozi", aliases: []string{"vinyozi"}},
+	{en: "teacher", sw: "mwalimu", aliases: []string{"walimu"}},
+	{en: "nurse", sw: "muuguzi", aliases: []string{"wauguzi"}},
+	{en: "doctor", sw: "daktari", aliases: []string{"madaktari"}},
+}
+
+// Occupations returns every occupation's names, its English name first
+// then its Swahili name and the rest. The job classifier
+// (pkg/opportunity) is tested to file each name under one category.
+func Occupations() [][]string {
+	out := make([][]string, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, g.terms())
+	}
+	return out
 }
 
 // terms is every name of g, English and Swahili first.
@@ -170,4 +185,23 @@ func Equivalents(title string) []string {
 		}
 	}
 	return out
+}
+
+// Canonical returns the usual English name of the occupation text names,
+// written as a title, when text is just that occupation in any of its
+// names ("mpishi" → "Cook", "Askari" → "Security guard"); ok is false for
+// anything else.
+func Canonical(text string) (string, bool) {
+	tw := strings.Join(words(text), " ")
+	if tw == "" {
+		return "", false
+	}
+	for _, g := range groups {
+		for _, t := range g.terms() {
+			if strings.Join(words(t), " ") == tw {
+				return strings.ToUpper(g.en[:1]) + g.en[1:], true
+			}
+		}
+	}
+	return "", false
 }

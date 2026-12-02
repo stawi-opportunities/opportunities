@@ -117,7 +117,7 @@ func TestFromPartition_EveryMethodRunsInTheProductPartition(t *testing.T) {
 			if err := Send(ctx, cli, Message{Template: DefaultTemplateATSInterviewScheduled, ProfileID: "cand-1"}); err != nil {
 				t.Fatalf("Send: %v", err)
 			}
-			if _, err := templateExists(ctx, cli, "x"); err != nil {
+			if _, err := templateExists(ctx, cli, "x", "en"); err != nil {
 				t.Fatalf("TemplateSearch: %v", err)
 			}
 			if _, err := cli.TemplateSave(ctx, &notificationv1.TemplateSaveRequest{Name: "x"}); err != nil {
@@ -235,12 +235,37 @@ func TestSend_EmailRecipient(t *testing.T) {
 	}
 }
 
+// A reply to a message goes to the number on the channel it came in on.
+func TestSend_PhoneRecipientOnItsChannel(t *testing.T) {
+	capture := &recipientCapture{}
+	server := connect.NewServer()
+	notificationv1connect.RegisterNotificationServiceHandler(server, capture)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, server)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	cli := notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
+	if err := Send(context.Background(), cli, Message{
+		Template: DefaultTemplatePostIntakeLink, Phone: "+254712345678", Channel: "whatsapp", Language: "sw",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if capture.got.GetDetail() != "+254712345678" || capture.got.GetProfileId() != "" {
+		t.Fatalf("recipient = %+v, want the phone detail", capture.got)
+	}
+	if capture.typ != "whatsapp" || capture.lang != "sw" {
+		t.Fatalf("type %q lang %q, want whatsapp sw", capture.typ, capture.lang)
+	}
+}
+
 type recipientCapture struct {
 	notificationv1connect.UnimplementedNotificationServiceHandler
-	got *commonv1.ContactLink
+	got       *commonv1.ContactLink
+	typ, lang string
 }
 
 func (r *recipientCapture) Send(_ context.Context, req *notificationv1.SendRequest, _ notificationv1connect.NotificationServiceSendServerStream) error {
 	r.got = req.GetData()[0].GetRecipient()
+	r.typ, r.lang = req.GetData()[0].GetType(), req.GetData()[0].GetLanguage()
 	return nil
 }

@@ -1,0 +1,100 @@
+{
+  "id": "dpsa-psvc",
+  "base_url": "https://www.dpsa.gov.za/newsroom/psvc/",
+  "employer": "South African Public Service",
+  "country": "ZA",
+  "time_zone": "Africa/Johannesburg",
+  "delay_ms": 5000,
+  "discover": [
+    {
+      "link_pattern": "^https://www\\.dpsa\\.gov\\.za/newsroom/psvc/circular-\\d{1,2}-of-\\d{4}/$",
+      "max": 4
+    },
+    {
+      "link_pattern": "^https://www\\.dpsa\\.gov\\.za/dpsa2g/documents/vacancies/\\d{4}/PSV CIRCULAR \\d{1,2} of \\d{4}\\.pdf$",
+      "max": 1
+    }
+  ],
+  "max_pages": 500,
+  "layout": "rows",
+  "drop_lines": [
+    "^\\s*\\d{1,3}\\s*$"
+  ],
+  "strip": [
+    "\\b(?:OTHER POSTS|MANAGEMENT ECHELON)\\b"
+  ],
+  "start": "(?m)^\\s*ANNEXURE A\\b",
+  "sections": [
+    {
+      "pattern": "(?m)^\\s*ANNEXURE [A-Z]{1,2}\\s+"
+    },
+    {
+      "pattern": "(?m)(?:^|\\.\\s{2,})[ \\t]*(?P<employer>(?:DEPARTMENT|OFFICE) OF )",
+      "sub": true,
+      "qualify": "^PROVINCIAL ADMINISTRATION:\\s*((?:[A-Z-]+ ){1,3}?)(?:DEPARTMENT|OFFICE)\\b"
+    },
+    {
+      "pattern": "(?m)^[ \\t]*(?P<employer>[A-Z][A-Z ,&]{0,60}(?:DEPARTMENT|OFFICE|PREMIER|TREASURY|OVERSIGHT)[A-Z ,&]{0,60}?)\\s{2,}APPLICATIONS\\s*:",
+      "sub": true,
+      "qualify": "^PROVINCIAL ADMINISTRATION:\\s*((?:[A-Z-]+ ){1,3}?)(?:DEPARTMENT|OFFICE)\\b"
+    }
+  ],
+  "post": {
+    "pattern": "\\bPOST (?P<number>\\d{1,2}\\s*/\\s*\\d{1,3})\\s*:?\\s*(?P<heading>[A-Z(])",
+    "title_cut": "(?i)REF(?:ERENCE)?\\s*(?:NO|NUMBER)\\b|\\bREF(?:ERENCE)?\\b|\\(\\s*X\\s*\\d|\\(\\s*\\d+\\s*(?:-\\s*)?months?\\b|\\(\\s*\\d+\\s*sessions|\\(\\s*(?:fixed|contract|term)|\\s(?:Chief Directorate|Directorate|Sub-Directorate|Component)\\s*:",
+    "positions": "(?i)\\(\\s*X\\s*(\\d{1,3})\\s*POSTS?\\s*\\)",
+    "grade": "(?i)\\b(Level\\s*\\d{1,2})\\b",
+    "reference": "(?i)(?:REF(?:ERENCE)?\\s*(?:NO|NUMBER)\\b|\\bREF(?:ERENCE)?\\b)\\s*[:.]?\\s*((?:[A-Z]{1,10}\\s?)?\\d[A-Z0-9 /._-]{0,40}?)\\s*(?:\\(|$)",
+    "contract": "(?i)\\bcontract\\b|\\b\\d+\\s*-?\\s*months?\\b",
+    "upper_title": true
+  },
+  "labels": [
+    {
+      "field": "salary",
+      "pattern": "\\b(?:SALARY|STIPEND|REMUNERATION)\\s*:"
+    },
+    {
+      "field": "location",
+      "pattern": "\\b(?:CENTRE|CENTER|CONTRE)\\s*:"
+    },
+    {
+      "field": "requirements",
+      "pattern": "\\b(?:REQUIREMENTS?|REQURIEMENTS)\\s*:"
+    },
+    {
+      "field": "duties",
+      "pattern": "\\bDUTIES\\s*:"
+    },
+    {
+      "field": "enquiries",
+      "pattern": "\\b(?:ENQUIRIES|ENQURIES)\\s*:"
+    },
+    {
+      "field": "apply",
+      "pattern": "\\b(?:APPLICATIONS|APLLICATIONS|FOR ATTENTION)\\s*:"
+    },
+    {
+      "field": "closing_date",
+      "pattern": "\\bCLOSING DATE\\s*:"
+    },
+    {
+      "field": "note",
+      "pattern": "\\bNOTE\\s*:"
+    }
+  ],
+  "advert_ref": "PUBLICATION NO\\s*(\\d{1,2})\\s*OF\\s*(\\d{4})",
+  "industry_rules": [
+    {
+      "pattern": "HEALTH|HOSPITAL",
+      "industry": "Healthcare"
+    },
+    {
+      "pattern": "EDUCATION|TVET|COLLEGE|SCHOOL",
+      "industry": "Education"
+    },
+    {
+      "pattern": "AGRICULTURE",
+      "industry": "Agriculture"
+    }
+  ]
+}

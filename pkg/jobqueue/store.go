@@ -41,6 +41,9 @@ type Store struct {
 	// without a restart).
 	unpeeledFn  func() UnpeeledMode
 	reconcileFn func() ReconcilePolicy
+	// postTrustedAfterApprovals is WithPostTrustedAfterApprovals; nil uses
+	// DefaultPostTrustedAfterApprovals.
+	postTrustedAfterApprovals *int
 }
 
 // lineageUpsertSQL upserts one opportunity_sources row; %[1]s and %[2]s

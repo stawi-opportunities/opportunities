@@ -96,6 +96,10 @@ export const XSS_SLUG = 'xss-description-at-evil-co-33333333';
 export const REMOTEOK_SLUG = 'remote-go-engineer-at-acme-55555555';
 export const REMOTEOK_LISTING_URL = 'https://remoteok.com/remote-jobs/remote-go-engineer-acme-1093';
 export const MALFORMED_SLUG = 'malformed-record-at-acme-44444444';
+/** A free post by a household (apply_channel stawi_post): no employer, no apply link. */
+export const POST_SLUG = 'house-help-kisumu-66666666';
+/** A free post by a small business. */
+export const BUSINESS_POST_SLUG = 'hairdresser-at-mama-njeri-salon-77777777';
 const XSS_DESCRIPTION =
   '<p>Real text &amp; more.</p><xmp><script>alert(1)</script></xmp><img src=x onerror=alert(2)><a href="javascript:alert(3)">x</a><noscript><p title="</noscript><img src=x onerror=alert(4)>"></noscript><script>alert(5)</script>';
 
@@ -148,6 +152,41 @@ export function opportunity(slug) {
       apply_url: 'https://careers.acme.example/jobs/42',
       remote: true,
       source_credit: { name: 'RemoteOK', url: REMOTEOK_LISTING_URL },
+    };
+  }
+  if (slug === POST_SLUG || slug === BUSINESS_POST_SLUG) {
+    const business = slug === BUSINESS_POST_SLUG;
+    return {
+      schema_version: 1,
+      id: business ? 'post-biz-1' : 'post-1',
+      slug,
+      kind: 'job',
+      title: business ? 'Hairdresser' : 'House help',
+      description: business
+        ? '<p>Braiding and styling at a busy salon. Tuesday to Sunday.</p>'
+        : '<p>Cooking, cleaning and caring for two children. Monday to Saturday, live out.</p>',
+      has_how_to_apply: false,
+      issuing_entity: business ? 'Mama Njeri Salon' : '',
+      // As the catalog writes it: the post's own page, contact section.
+      apply_url: `https://stawicv.com/jobs/${slug}/#contact`,
+      posted_at: iso(NOW - 1 * DAY),
+      deadline: iso(NOW + 20 * DAY),
+      anchor_location: { country: 'KE', region: '', city: 'Kisumu' },
+      remote: false,
+      geo_scope: '',
+      amount_min: 8000,
+      amount_max: 10000,
+      currency: 'KES',
+      attributes: {
+        apply_channel: 'stawi_post',
+        employer_verified: false,
+        poster: business ? 'business' : 'household',
+        occupation: business ? 'Hairdresser' : 'House help',
+        salary_period: 'month',
+        start_date: '2026-12-05',
+        contact_method: 'both',
+        employment_type: 'full_time',
+      },
     };
   }
   if (slug === MALFORMED_SLUG) {
@@ -309,6 +348,51 @@ export function search(params) {
   };
 }
 
+/**
+ * A live listing from a source whose terms forbid redistribution (Himalayas).
+ * It is served on its own page but never appears in the sitemap feed.
+ */
+export const NO_REDISTRIBUTION_LISTING = job({
+  slug: 'remote-react-developer-himalayas-0badc0de',
+  title: 'Remote React Developer',
+  company: 'Acme Remote',
+  apply_url: 'https://himalayas.app/companies/acme/jobs/react-developer',
+  attributes: { source_terms: 'no_redistribution' },
+});
+
+/** The feed's page cap (sitemapMaxLimit in apps/api/cmd/sitemap.go). */
+export const SITEMAP_FEED_MAX = 10000;
+
+/**
+ * GET /api/sitemap/opportunities: every live listing of every kind in keyset
+ * pages, without listings whose source forbids redistribution (the API's
+ * redistributablePred); `total` only on the first page; the applied page
+ * size and the cap on every page; opaque cursors.
+ */
+export function sitemapFeed(params) {
+  const asked = Number(params.get('limit'));
+  const limit = Math.min(Number.isInteger(asked) && asked > 0 ? asked : 5000, SITEMAP_FEED_MAX);
+  const cursor = params.get('cursor') ?? '';
+  const start = decodeCursor(cursor);
+  const all = [...JOBS, ...OTHER_KINDS, NO_REDISTRIBUTION_LISTING].filter(
+    (j) => j.attributes?.source_terms !== 'no_redistribution' && !/(^|\.)himalayas\.app$/.test(new URL(j.apply_url ?? 'https://x.invalid').hostname)
+  );
+  const items = all.slice(start, start + limit).map((j) => ({
+    slug: j.slug,
+    kind: j.kind ?? 'job',
+    lastmod: (j.posted_at ?? '').slice(0, 10),
+  }));
+  const next = start + items.length;
+  const body = {
+    items,
+    has_more: next < all.length,
+    cursor_next: next < all.length ? encodeCursor(next) : '',
+    limit,
+    max_limit: SITEMAP_FEED_MAX,
+  };
+  return cursor ? body : { ...body, total: all.length };
+}
+
 /** GET /api/categories: every kind, ?kind= narrows (backend #232 shape). */
 export function categories(params) {
   const kind = params.get('kind');
@@ -355,6 +439,13 @@ export function route(pathname, params) {
   }
   if (p === '/api/stats') return { status: 200, body: stats() };
   if (p === '/api/categories') return { status: 200, body: categories(params) };
+  if (p === '/api/sitemap/opportunities') {
+    try {
+      return { status: 200, body: sitemapFeed(params) };
+    } catch {
+      return { status: 400, body: { error: 'invalid cursor' } };
+    }
+  }
   if ((m = p.match(/^\/api\/categories\/([^/]+)\/(?:opportunities|jobs)$/))) {
     return { status: 200, body: categoryListings(decodeURIComponent(m[1]), params) };
   }

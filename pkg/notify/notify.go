@@ -70,8 +70,15 @@ type Message struct {
 	// Email addresses a recipient who may have no profile yet (an invite):
 	// ContactLink.Detail. Used when ProfileID is empty.
 	Email string
+	// Phone addresses a phone number (E.164) directly, for a reply to a
+	// message the number sent (ContactLink.Detail). Used when ProfileID and
+	// Email are empty.
+	Phone string
+	// Channel restricts delivery to one channel ("whatsapp", "sms"); empty
+	// lets service-notification route by the contact.
+	Channel string
 	// ProfileID is the recipient profile (ContactLink.ProfileId). Required
-	// unless Email is set.
+	// unless Email or Phone is set.
 	// Notify resolves delivery via the person profile's attached contacts only
 	// — not CV-derived standalone contact_ids.
 	ProfileID string
@@ -100,8 +107,8 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 	if msg.Template == "" {
 		return fmt.Errorf("notify: template required")
 	}
-	if msg.ProfileID == "" && msg.Email == "" {
-		return fmt.Errorf("notify: profile_id or email required")
+	if msg.ProfileID == "" && msg.Email == "" && msg.Phone == "" {
+		return fmt.Errorf("notify: profile_id, email or phone required")
 	}
 
 	vars := msg.Variables
@@ -124,9 +131,13 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		ProfileId:   msg.ProfileID,
 		ContactId:   msg.ContactID,
 	}
-	if msg.ProfileID == "" {
+	switch {
+	case msg.ProfileID != "":
+	case msg.Email != "":
 		// service-notification delivers to a ContactLink's Detail as is.
 		recipient = &commonv1.ContactLink{Detail: msg.Email}
+	default:
+		recipient = &commonv1.ContactLink{Detail: msg.Phone}
 	}
 
 	n := &notificationv1.Notification{
@@ -135,6 +146,7 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		Payload:     payload,
 		Language:    msg.Language,
 		Template:    msg.Template,
+		Type:        msg.Channel,
 		OutBound:    true,
 		AutoRelease: true,
 		Priority:    priority,

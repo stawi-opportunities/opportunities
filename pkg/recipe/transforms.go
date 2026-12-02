@@ -33,6 +33,8 @@ var moneyValidRe = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 var dateLayouts = []string{
 	time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02",
 	"02/01/2006", "01/02/2006", "02-01-2006", "January 2, 2006", "Jan 2, 2006", "2 January 2006",
+	// Recruitee's API ("2026-11-27 18:00:40 UTC").
+	"2006-01-02 15:04:05 MST",
 	// Java's Date.toString, which SAP SuccessFactors career sites print
 	// in their microdata ("Wed Nov 04 02:00:00 UTC 2026").
 	time.UnixDate,

@@ -39,6 +39,11 @@ type sitemapPage struct {
 	Total      *int   `json:"total,omitempty"`
 	HasMore    bool   `json:"has_more"`
 	CursorNext string `json:"cursor_next"`
+	// Limit is the page size applied to this request and MaxLimit the
+	// largest the feed serves, so a client sizing chunks by page never
+	// assumes more per page than it gets.
+	Limit    int `json:"limit"`
+	MaxLimit int `json:"max_limit"`
 }
 
 func sitemapLimit(s string) int {
@@ -156,7 +161,8 @@ func sitemapHandler(jm JobsBackend) http.HandlerFunc {
 			}
 			after = id
 		}
-		page, err := jm.SitemapPage(req.Context(), after, sitemapLimit(qs.Get("limit")), after == "")
+		limit := sitemapLimit(qs.Get("limit"))
+		page, err := jm.SitemapPage(req.Context(), after, limit, after == "")
 		if errors.Is(err, errBadCursor) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
 			return
@@ -165,6 +171,7 @@ func sitemapHandler(jm JobsBackend) http.HandlerFunc {
 			writeUpstreamError(req.Context(), w, "sitemap", err)
 			return
 		}
+		page.Limit, page.MaxLimit = limit, sitemapMaxLimit
 		w.Header().Set("Cache-Control", "public, max-age=3600, s-maxage=3600")
 		writeJSON(w, http.StatusOK, page)
 	}

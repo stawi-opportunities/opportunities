@@ -24,7 +24,10 @@ export function CountryPicker({
   describedBy,
   chooseLabel,
   onSearchingChange,
+  allowRemote = true,
 }: {
+  /** Offer "Remote (anywhere)" (a seeker's choice; a job post has a place). */
+  allowRemote?: boolean;
   /** The "other country" search is open (no country picked from it yet). */
   onSearchingChange?: (open: boolean) => void;
   id: string;
@@ -88,7 +91,7 @@ export function CountryPicker({
           ))}
         </optgroup>
         <optgroup label="More">
-          <option value={REMOTE_ONLY}>Remote (anywhere)</option>
+          {allowRemote && <option value={REMOTE_ONLY}>Remote (anywhere)</option>}
           <option value={OTHER}>
             {isOther ? `Other country: ${otherName}` : 'Other country…'}
           </option>

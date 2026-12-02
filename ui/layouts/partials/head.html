@@ -1,5 +1,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+{{- if eq .Type "post-job" }}
+{{- /* /post-job/?draft=<token> (WhatsApp/SMS intake): the token is a
+       credential. Before any request, script or analytics sees the URL,
+       move it to sessionStorage (carried across sign-in) and drop it from
+       the address bar. Mirrors ui/app/src/postjob/draft.ts. */}}
+<meta name="referrer" content="no-referrer">
+<script>
+  (function () {
+    try {
+      var u = new URL(location.href);
+      var t = u.searchParams.get('draft');
+      if (t === null) return;
+      if (/^[A-Za-z0-9_-]{8,256}$/.test(t)) sessionStorage.setItem('stawi.postDraft', t);
+      u.searchParams.delete('draft');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    } catch (e) {}
+  })();
+</script>
+{{- end }}
 {{- $brand := hugo.Data.brand }}
 {{- /* Title: front matter seoTitle (may use {brand}) when set, else
        "<Title> · <brand>". Every indexable page sets a seoTitle of at most
@@ -97,6 +116,9 @@
       var dark = v === 'dark' || (!v && window.matchMedia('(prefers-color-scheme: dark)').matches);
       if (dark) document.documentElement.classList.add('dark');
       if (localStorage.getItem('stawi.authed') === '1') document.documentElement.setAttribute('data-authed', '');
+      // "Post a job" links: shown once this session's probe said posting is on
+      // (ui/app/src/postjob/probe.ts).
+      if (sessionStorage.getItem('stawi.postJob') === '1') document.documentElement.setAttribute('data-post-job', '');
     } catch (e) {}
   })();
 </script>

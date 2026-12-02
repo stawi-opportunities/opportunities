@@ -9,6 +9,7 @@ import {
 import { Button } from '@/components/ui/Button';
 import { REMOTE_ONLY, isPickableCountry } from '@/constants/countries';
 import { CountryPicker } from './CountryPicker';
+import { OccupationPicker } from './OccupationPicker';
 import {
   AVAILABILITY,
   LANGUAGES,
@@ -327,38 +328,11 @@ export function BasicsForm({
                 </a>
               </p>
             </legend>
-            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label={c('job.title')}>
-              {OCCUPATIONS.map((o) => {
-                const on = a.occupations.includes(o.label);
-                return (
-                  <li key={o.label}>
-                    <button
-                      type="button"
-                      aria-pressed={on}
-                      data-occupation={o.label}
-                      onClick={() => togglePick(o.label)}
-                      className={`flex min-h-[3.25rem] w-full flex-col items-start justify-center rounded-xl border-[1.5px] px-3 py-2 text-left transition-colors ${
-                        on
-                          ? 'border-brand bg-brand-soft'
-                          : 'border-muted bg-surface active:bg-surface-muted'
-                      }`}
-                    >
-                      <span className="flex w-full items-center justify-between gap-1 font-semibold leading-tight text-main">
-                        {o.label}
-                        {on && (
-                          <span aria-hidden="true" className="text-brand-ink">
-                            ✓
-                          </span>
-                        )}
-                      </span>
-                      <span className="text-xs leading-tight text-secondary" lang="sw">
-                        {o.sw}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <OccupationPicker
+              selected={a.occupations}
+              onToggle={togglePick}
+              label={c('job.title')}
+            />
           </fieldset>
           <div>
             <label htmlFor={ids.other} className="field-label">

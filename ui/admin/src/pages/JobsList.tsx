@@ -7,6 +7,10 @@ import {
   listOpportunities,
   patchOpportunity,
   unhideOpportunity,
+  isHeld,
+  isPost,
+  STAWI_HIRE_SOURCE,
+  moderationErrorText as adminErrorText,
   type AdminOpportunity,
 } from "@/api/admin-client";
 import {
@@ -24,6 +28,8 @@ export function JobsList() {
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const hidden = (params.get("hidden") as "" | "true" | "false") || "";
+  // "Posts to review": free posts held for a moderator (held=true).
+  const review = params.get("review") === "posts";
   const page = Math.max(0, parseInt(params.get("page") || "0", 10) || 0);
   const [selected, setSelected] = useState<string | null>(null);
 
@@ -31,11 +37,13 @@ export function JobsList() {
   const { toast } = useToast();
 
   const list = useQuery({
-    queryKey: ["admin-jobs", q, hidden, page],
+    queryKey: ["admin-jobs", q, hidden, review, page],
     queryFn: () =>
       listOpportunities({
         q: q || undefined,
-        hidden: hidden || undefined,
+        ...(review
+          ? { hidden: "true" as const, held: "true" as const, source_id: STAWI_HIRE_SOURCE }
+          : { hidden: hidden || undefined }),
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
       }),
@@ -49,23 +57,26 @@ export function JobsList() {
   });
 
   const hideMut = useMutation({
-    mutationFn: (slug: string) => hideOpportunity(slug, "operator_removed"),
-    onSuccess: () => {
-      toast("Job hidden from public serving", { type: "success" });
+    mutationFn: ({ slug, reason }: { slug: string; reason?: string }) =>
+      hideOpportunity(slug, reason || "operator_removed"),
+    onSuccess: (_r, v) => {
+      toast(v.reason ? "Post rejected" : "Job hidden from public serving", { type: "success" });
       queryClient.invalidateQueries({ queryKey: ["admin-jobs"] });
       queryClient.invalidateQueries({ queryKey: ["admin-job"] });
     },
-    onError: (e: Error) => toast(e.message, { type: "error" }),
+    onError: (e: Error) => toast(adminErrorText(e), { type: "error" }),
   });
 
   const unhideMut = useMutation({
-    mutationFn: (slug: string) => unhideOpportunity(slug),
-    onSuccess: () => {
-      toast("Job restored to public serving", { type: "success" });
+    mutationFn: ({ slug }: { slug: string; approve?: boolean }) => unhideOpportunity(slug),
+    onSuccess: (_r, v) => {
+      toast(v.approve ? "Post approved: it is live" : "Job restored to public serving", {
+        type: "success",
+      });
       queryClient.invalidateQueries({ queryKey: ["admin-jobs"] });
       queryClient.invalidateQueries({ queryKey: ["admin-job"] });
     },
-    onError: (e: Error) => toast(e.message, { type: "error" }),
+    onError: (e: Error) => toast(adminErrorText(e), { type: "error" }),
   });
 
   const clearFieldMut = useMutation({
@@ -129,9 +140,17 @@ export function JobsList() {
               minWidth: 220,
             }}
           />
+          <Button
+            variant={review ? "primary" : "outline"}
+            aria-pressed={review}
+            onClick={() => setFilter("review", review ? "" : "posts")}
+          >
+            Posts to review
+          </Button>
           <select
             aria-label="Hidden filter"
             value={hidden}
+            disabled={review}
             onChange={(e) => setFilter("hidden", e.target.value)}
             style={{
               padding: "0.4rem 0.6rem",
@@ -186,6 +205,12 @@ export function JobsList() {
                     >
                       <td>
                         <strong>{j.title || j.slug}</strong>
+                        {isPost(j) && (
+                          <>
+                            {" "}
+                            <StatusBadge variant="info" label="Post" size="sm" />
+                          </>
+                        )}
                         <div
                           style={{
                             fontSize: "0.75rem",
@@ -201,7 +226,9 @@ export function JobsList() {
                         {new Date(j.last_seen_at).toLocaleString()}
                       </td>
                       <td>
-                        {j.hidden ? (
+                        {isHeld(j) ? (
+                          <StatusBadge variant="warning" label="in review" size="sm" />
+                        ) : j.hidden ? (
                           <StatusBadge
                             variant="warning"
                             label="hidden"
@@ -226,7 +253,7 @@ export function JobsList() {
                           color: "var(--c-text-secondary)",
                         }}
                       >
-                        No jobs match these filters.
+                        {review ? "No posts waiting for review." : "No jobs match these filters."}
                       </td>
                     </tr>
                   )}
@@ -273,8 +300,10 @@ export function JobsList() {
             loading={detail.isLoading}
             error={detail.error ? String(detail.error) : null}
             onClose={() => setSelected(null)}
-            onHide={() => hideMut.mutate(selected)}
-            onUnhide={() => unhideMut.mutate(selected)}
+            onHide={() => hideMut.mutate({ slug: selected })}
+            onUnhide={() => unhideMut.mutate({ slug: selected })}
+            onApprove={() => unhideMut.mutate({ slug: selected, approve: true })}
+            onReject={(reason) => hideMut.mutate({ slug: selected, reason })}
             onClearField={(field) =>
               clearFieldMut.mutate({
                 slug: selected,
@@ -307,10 +336,14 @@ function JobDetailPanel({
   onClose,
   onHide,
   onUnhide,
+  onApprove,
+  onReject,
   onClearField,
   onClearAttr,
   busy,
 }: {
+  onApprove: () => void;
+  onReject: (reason: string) => void;
   slug: string;
   job?: AdminOpportunity;
   loading: boolean;
@@ -379,8 +412,26 @@ function JobDetailPanel({
             ) : null}
           </p>
 
-          <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem" }}>
-            {job.hidden ? (
+          <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem", flexWrap: "wrap" }}>
+            {isPost(job) && isHeld(job) ? (
+              <>
+                <Button onClick={onApprove} disabled={busy}>
+                  Approve
+                </Button>
+                <Button
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => {
+                    const why = window.prompt(
+                      "Reject this post? Say why (for example: asks for a fee, not a real job).",
+                    );
+                    if (why && why.trim()) onReject(`rejected: ${why.trim()}`);
+                  }}
+                >
+                  Reject
+                </Button>
+              </>
+            ) : job.hidden ? (
               <Button onClick={onUnhide} disabled={busy}>
                 Unhide
               </Button>
