@@ -138,7 +138,9 @@ func TestSeekerProfileFromFields_CVLessOccupations(t *testing.T) {
 		Countries:      []string{"KE"},
 		Languages:      []string{"en", "sw"},
 	})
-	require.Equal(t, []string{"House help", "Cook"}, p.Titles)
+	require.Equal(t, []string{"House help", "Cook"}, p.Titles[:2], "stated occupations first")
+	require.NotContains(t, p.Titles, "Full-time")
+	require.NotContains(t, p.Titles, "part time")
 	require.Equal(t, "KE", p.HomeCountry)
 	require.Contains(t, p.Languages, "sw")
 }

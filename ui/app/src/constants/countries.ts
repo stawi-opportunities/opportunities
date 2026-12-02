@@ -1,6 +1,6 @@
 import { countryName } from '@/utils/countryName';
 
-/** Onboarding's "remote only" choice: no country, preferred_regions ["remote"]. */
+/** Onboarding's "Remote (anywhere)" choice: no country, preferred_regions ["remote"]. */
 export const REMOTE_ONLY = 'REMOTE';
 
 /** East Africa first: where most seekers are. */
@@ -93,7 +93,7 @@ export function otherCountries(): { code: string; name: string }[] {
 /** Name for any code the picker offers ("" for none). */
 export function onboardingCountryName(code: string): string {
   if (!code) return '';
-  if (code === REMOTE_ONLY) return 'Remote only';
+  if (code === REMOTE_ONLY) return 'Remote (anywhere)';
   return (
     [...EAST_AFRICA, ...REST_OF_AFRICA].find((c) => c.code === code)?.name ?? countryName(code)
   );

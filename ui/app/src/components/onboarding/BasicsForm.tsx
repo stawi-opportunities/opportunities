@@ -180,6 +180,8 @@ export function BasicsForm({
 }) {
   const [step, setStep] = useState<Step>(1);
   const [a, setA] = useState<BasicsAnswers>(() => answersFromFields(initial));
+  // While the "other country" search is open, Next waits for a pick from it.
+  const [countrySearch, setCountrySearch] = useState(false);
   const [langsTouched, setLangsTouched] = useState(Boolean(initial.preferred_languages?.length));
   const [errors, setErrors] = useState<{ job?: string; country?: string; phone?: string }>({});
   const [cv, setCv] = useState<CvUploadState>(
@@ -275,6 +277,7 @@ export function BasicsForm({
       return;
     }
     if (step === 2) {
+      if (countrySearch) return;
       if (!a.country) {
         setErrors({ country: c('place.countryError') });
         document.getElementById(ids.country)?.focus();
@@ -408,6 +411,7 @@ export function BasicsForm({
               value={a.country}
               onChange={setCountry}
               chooseLabel={c('place.countryChoose')}
+              onSearchingChange={setCountrySearch}
               invalid={Boolean(errors.country)}
               describedBy={errors.country ? `${ids.country}-err` : undefined}
             />
@@ -558,12 +562,17 @@ export function BasicsForm({
             size="lg"
             block
             loading={busy}
-            disabled={uploading || busy}
+            disabled={uploading || busy || (step === 2 && countrySearch)}
             data-testid={step === 3 ? 'basics-finish' : 'basics-next'}
           >
             {busy ? c('saving') : step === 3 ? c('finish') : c('next')}
           </Button>
         </div>
+        {step === 2 && countrySearch && (
+          <p className="text-center text-sm text-secondary" role="status">
+            {c('place.searchPick')}
+          </p>
+        )}
         {step === 1 && onPreferChat && (
           <button type="button" className="link self-center text-sm" onClick={onPreferChat}>
             {c('preferChat')}

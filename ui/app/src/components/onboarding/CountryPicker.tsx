@@ -23,7 +23,10 @@ export function CountryPicker({
   invalid,
   describedBy,
   chooseLabel,
+  onSearchingChange,
 }: {
+  /** The "other country" search is open (no country picked from it yet). */
+  onSearchingChange?: (open: boolean) => void;
   id: string;
   value: string;
   onChange: (code: string) => void;
@@ -33,7 +36,11 @@ export function CountryPicker({
 }) {
   const searchId = useId();
   const isOther = Boolean(value) && value !== REMOTE_ONLY && !AFRICA.has(value);
-  const [searching, setSearching] = useState(false);
+  const [searching, setSearchingState] = useState(false);
+  const setSearching = (open: boolean) => {
+    setSearchingState(open);
+    onSearchingChange?.(open);
+  };
   const [q, setQ] = useState('');
   const others = useMemo(() => otherCountries(), []);
   const results = useMemo(() => {
@@ -81,7 +88,7 @@ export function CountryPicker({
           ))}
         </optgroup>
         <optgroup label="More">
-          <option value={REMOTE_ONLY}>Remote only (any country)</option>
+          <option value={REMOTE_ONLY}>Remote (anywhere)</option>
           <option value={OTHER}>
             {isOther ? `Other country: ${otherName}` : 'Other country…'}
           </option>

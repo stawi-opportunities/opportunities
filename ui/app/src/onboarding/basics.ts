@@ -122,6 +122,7 @@ const EN = {
   'place.country': 'Country',
   'place.countryChoose': 'Choose a country',
   'place.countryError': 'Choose the country you want to work in.',
+  'place.searchPick': 'Pick your country from the search results to go on.',
   'place.town': 'Town or area',
   'place.townHint': 'For example: Kisumu, Westlands',
   'place.languages': 'Languages you can work in',

@@ -315,7 +315,7 @@ describe('onboarding minimum (no CV needed)', () => {
     expect(await screen.findByText('Where do you want to work?')).toBeVisible();
   });
 
-  it('a remote-only profile shows "Remote only" and keeps it on submit', async () => {
+  it('a remote-only profile shows "Remote (anywhere)" and keeps it on submit', async () => {
     fetchSaved.mockResolvedValue({
       target_job_title: 'Software developer',
       preferred_regions: ['remote'],
@@ -353,9 +353,12 @@ describe('onboarding minimum (no CV needed)', () => {
     ).toBeGreaterThan(40);
 
     fireEvent.change(select, { target: { value: '__other__' } });
+    // Next waits for a pick from the search, so it cannot submit a stale country.
+    expect(screen.getByTestId('basics-next')).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Search countries'), { target: { value: 'germ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Germany' }));
     expect(screen.getByRole('button', { name: 'Change country' })).toBeVisible();
+    expect(screen.getByTestId('basics-next')).toBeEnabled();
     next();
     await screen.findByText('When can you start?');
     fireEvent.click(screen.getByTestId('basics-finish'));
