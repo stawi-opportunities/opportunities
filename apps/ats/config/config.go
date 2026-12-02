@@ -57,7 +57,8 @@ type Config struct {
 	WorkspaceRegistryPartitionID string `env:"HIRE_WORKSPACE_REGISTRY_PARTITION_ID" envDefault:""`
 	// PostsEnabled turns free job posting on (posts live in the registry
 	// partition); false makes GetPostingConfig answer enabled=false.
-	PostsEnabled bool `env:"POSTS_ENABLED" envDefault:"true"`
+	// Off by default: turned on in the deploy once the catalog side ships.
+	PostsEnabled bool `env:"POSTS_ENABLED" envDefault:"false"`
 	// PostsPerPosterDaily, PostsOpenMax and PostsGlobalDaily bound new posts:
 	// per poster per day, running per poster, and site-wide per day.
 	PostsPerPosterDaily int64 `env:"POSTS_PER_POSTER_DAILY" envDefault:"3"`

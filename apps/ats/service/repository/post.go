@@ -43,7 +43,10 @@ type PostRepository interface {
 	// Save writes jobFields of the job and postFields of the post (each
 	// optimistically on its version) and records msg, in one transaction.
 	// ErrConflict when either changed since it was read.
-	Save(ctx context.Context, pj PostedJob, jobFields, postFields []string, msg *models.OutboxMessage) error
+	// When reopenLimit > 0 the post is being put back up (a renewal after
+	// expiry): the poster's other running posts are counted under the
+	// create lock first, and ErrRateLimited is returned at the limit.
+	Save(ctx context.Context, pj PostedJob, jobFields, postFields []string, msg *models.OutboxMessage, reopenLimit int64) error
 	// DueForExpiry is up to limit running posts whose expiry passed.
 	DueForExpiry(ctx context.Context, now time.Time, limit int) ([]PostedJob, error)
 	// Registry is the partition posts live in.
@@ -187,8 +190,21 @@ func (r *postRepository) withJobs(ctx context.Context, posts []*models.Post) ([]
 	return out, nil
 }
 
-func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, postFields []string, msg *models.OutboxMessage) error {
+func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, postFields []string, msg *models.OutboxMessage, reopenLimit int64) error {
 	return r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		if reopenLimit > 0 {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", postCreateLock).Error; err != nil {
+				return fmt.Errorf("ats: post create lock: %w", err)
+			}
+			var open int64
+			if err := tx.Model(&models.Post{}).Where("poster_profile_id = ? AND closed_reason = '' AND job_id <> ?",
+				pj.Post.PosterProfileID, pj.Post.JobID).Count(&open).Error; err != nil {
+				return fmt.Errorf("ats: count open posts: %w", err)
+			}
+			if open >= reopenLimit {
+				return fmt.Errorf("%w: at most %d posts running at once; close one first", models.ErrRateLimited, reopenLimit)
+			}
+		}
 		if len(jobFields) > 0 {
 			if err := updateVersioned(tx, pj.Job, jobFields); err != nil {
 				return err

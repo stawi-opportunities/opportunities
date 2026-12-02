@@ -96,6 +96,11 @@ type apiConfig struct {
 	// signed-in seeker can reveal the contact number of in 24 hours
 	// (GET /opportunities/{slug}/contact).
 	PostsContactRevealsPerDay int `env:"POSTS_CONTACT_REVEALS_PER_DAY" envDefault:"30"`
+	// PostsContactRevealsPerNetworkDay caps reveals from one network (an
+	// IPv4 address or IPv6 /64) across every account in 24 hours; mobile
+	// carriers put many people behind one address, so it is set high.
+	// 0 turns it off.
+	PostsContactRevealsPerNetworkDay int `env:"POSTS_CONTACT_REVEALS_PER_NETWORK_DAY" envDefault:"300"`
 
 	// SearchBackend selects how the q text matches:
 	//   tsvector — search_tsv @@ plainto_tsquery on the GIN index,
@@ -366,7 +371,7 @@ func main() {
 	}
 	svc.AddCleanupMethod(flagLimiter.Close)
 	registerFlagsAdmin(ctx, mux, jm, pool.DB, flagLimiter, svc.SecurityManager(), cfg.SourceAdminEnabled)
-	registerPostRoutes(ctx, mux, jobqueue.New(pool.DB), svc.SecurityManager(), cfg.PostsContactRevealsPerDay)
+	registerPostRoutes(ctx, mux, jobqueue.New(pool.DB), svc.SecurityManager(), cfg.PostsContactRevealsPerDay, cfg.PostsContactRevealsPerNetworkDay)
 
 	mux.HandleFunc("GET /admin/variants/rejected", requireAdmin(variantsRejectedHandler(pool.DB)))
 

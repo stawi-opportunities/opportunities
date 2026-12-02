@@ -21,11 +21,14 @@ type fakePostStore struct {
 
 	gotProfile, gotSlug string
 	gotLimit            int
+	gotNetwork          string
+	gotNetworkLimit     int
 	gotIDs              []string
 }
 
-func (f *fakePostStore) RevealPostContact(_ context.Context, profileID, slug string, perDayLimit int) (string, string, error) {
-	f.gotProfile, f.gotSlug, f.gotLimit = profileID, slug, perDayLimit
+func (f *fakePostStore) RevealPostContact(_ context.Context, req jobqueue.RevealRequest) (string, string, error) {
+	f.gotProfile, f.gotSlug, f.gotLimit = req.ProfileID, req.Slug, req.PerProfileDay
+	f.gotNetwork, f.gotNetworkLimit = req.NetworkKey, req.PerNetworkDay
 	return f.phone, f.method, f.err
 }
 
@@ -48,7 +51,7 @@ func servePosts(t *testing.T, store postStore, auth security.Authenticator, path
 	if auth != nil {
 		mgr = stubSecurityManager{auth: auth}
 	}
-	registerPostRoutes(context.Background(), mux, store, mgr, 30)
+	registerPostRoutes(context.Background(), mux, store, mgr, 30, 300)
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
@@ -107,6 +110,8 @@ func TestContactRoute(t *testing.T) {
 				require.Equal(t, "seeker-1", tc.store.gotProfile)
 				require.Equal(t, "house-help-abc", tc.store.gotSlug)
 				require.Equal(t, 30, tc.store.gotLimit)
+				require.Len(t, tc.store.gotNetwork, 64, "the caller's network, hashed")
+				require.Equal(t, 300, tc.store.gotNetworkLimit)
 			}
 			if tc.wantError != "" {
 				var got errorEnvelope

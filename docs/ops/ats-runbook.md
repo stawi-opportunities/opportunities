@@ -120,10 +120,10 @@ Design: `docs/superpowers/specs/2026-12-02-post-a-job-design.md`.
 
 - Self-service RPCs (no workspace, no `service_ats` role): `GetPostingConfig`, `CreatePost`, `ListMyPosts`, `GetMyPost`, `UpdateMyPost`, `CloseMyPost`, `RenewMyPost`. A post is an ATS job with `origin = 'post'` plus an `ats_posts` row, stored in the registry partition (`HIRE_WORKSPACE_REGISTRY_PARTITION_ID`, the Stawi CV partition). Only the poster reads or changes it.
 - The contact number must be one of the poster's verified phones (phone sign-in). Titles and descriptions may not contain phone numbers, emails or links.
-- Limits: `POSTS_PER_POSTER_DAILY` (3), `POSTS_OPEN_MAX` (10), `POSTS_GLOBAL_DAILY_CAP` (500). `POSTS_ENABLED=false` turns posting off (`GetPostingConfig.enabled=false`; the UI hides every entry point).
+- Limits: `POSTS_PER_POSTER_DAILY` (3), `POSTS_OPEN_MAX` (10), `POSTS_GLOBAL_DAILY_CAP` (500). Posting is **off by default**: set `POSTS_ENABLED=true` in the deploy. While it is off, `GetPostingConfig.enabled=false` and the UI hides every entry point. Edits are limited to 10 per post per day. Renewing an expired post counts against the running limit and re-checks the verified phone.
 - Every change goes to the catalog as an `EmployerListingV1` with a `post` object (the phone travels only on the internal queue). The catalog holds a first post (`held: new poster review`) or a post whose text looks like a scam (`held: suspected scam (fee|mlm|phone_only)`); moderators approve with **Unhide** and reject with **Hide** on the admin Jobs page.
 - The `post-expiry` loop closes posts past `expires_at` every 5 minutes (listing reason `expired`). Posters renew in the last 7 days or up to 60 days after expiry.
-- Posts are never applyable through `ApplyToJob`; seekers reveal the number on the job page (`apps/api`, signed in, rate-limited).
+- Posts are never applyable through `ApplyToJob`. Seekers reveal the number on the job page (`apps/api`, signed in). Reveals are capped at `POSTS_CONTACT_REVEALS_PER_DAY` (30) per account and `POSTS_CONTACT_REVEALS_PER_NETWORK_DAY` (300) per IPv4 address or IPv6 /64. The network is stored only as a hash.
 
 ## Makefile
 

@@ -423,33 +423,33 @@ func TestRevealPostContact(t *testing.T) {
 
 	t.Run("not available unless a visible, active post", func(t *testing.T) {
 		for name, s := range map[string]string{"held": slug(held), "hire job": slug(hire), "unknown": "nope"} {
-			_, _, err := d.store.RevealPostContact(d.ctx, "seeker-a", s, 30)
+			_, _, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: "seeker-a", Slug: s, PerProfileDay: 30})
 			require.ErrorIs(t, err, jobqueue.ErrContactNotAvailable, name)
 		}
 	})
 	t.Run("returns the number and method", func(t *testing.T) {
-		phone, method, err := d.store.RevealPostContact(d.ctx, "seeker-a", slug(live[0]), 30)
+		phone, method, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: "seeker-a", Slug: slug(live[0]), PerProfileDay: 30})
 		require.NoError(t, err)
 		require.Equal(t, testPhone, phone)
 		require.Equal(t, eventsv1.PostContactBoth, method)
 	})
 	t.Run("limit counts distinct listings; repeats are free", func(t *testing.T) {
 		seeker := "seeker-b"
-		_, _, err := d.store.RevealPostContact(d.ctx, seeker, slug(live[0]), 2)
+		_, _, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[0]), PerProfileDay: 2})
 		require.NoError(t, err)
-		_, _, err = d.store.RevealPostContact(d.ctx, seeker, slug(live[0]), 2)
+		_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[0]), PerProfileDay: 2})
 		require.NoError(t, err, "a repeat does not count")
-		_, _, err = d.store.RevealPostContact(d.ctx, seeker, slug(live[1]), 2)
+		_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[1]), PerProfileDay: 2})
 		require.NoError(t, err)
-		_, _, err = d.store.RevealPostContact(d.ctx, seeker, slug(live[2]), 2)
+		_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[2]), PerProfileDay: 2})
 		require.ErrorIs(t, err, jobqueue.ErrContactRevealLimit)
-		_, _, err = d.store.RevealPostContact(d.ctx, seeker, slug(live[1]), 2)
+		_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[1]), PerProfileDay: 2})
 		require.NoError(t, err, "an already revealed listing is still served at the limit")
 
 		// Reveals older than a day leave the window.
 		require.NoError(t, d.product.Exec(`UPDATE listing_contact_reveals SET revealed_at = now() - interval '25 hours'
 			WHERE profile_id = ?`, seeker).Error)
-		_, _, err = d.store.RevealPostContact(d.ctx, seeker, slug(live[2]), 2)
+		_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[2]), PerProfileDay: 2})
 		require.NoError(t, err)
 	})
 	t.Run("concurrent reveals never pass the limit", func(t *testing.T) {
@@ -460,7 +460,7 @@ func TestRevealPostContact(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, _, errs[i] = d.store.RevealPostContact(d.ctx, seeker, slug(l), 1)
+				_, _, errs[i] = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(l), PerProfileDay: 1})
 			}()
 		}
 		wg.Wait()
@@ -475,15 +475,31 @@ func TestRevealPostContact(t *testing.T) {
 		require.Equal(t, 1, ok)
 	})
 	t.Run("the poster's own reveal is not recorded", func(t *testing.T) {
-		_, _, err := d.store.RevealPostContact(d.ctx, poster, slug(live[0]), 0)
+		_, _, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: poster, Slug: slug(live[0]), PerProfileDay: 0})
 		require.NoError(t, err)
 		var n int64
 		require.NoError(t, d.product.Model(&jobqueue.ListingContactReveal{}).Where("profile_id = ?", poster).Count(&n).Error)
 		require.Zero(t, n)
 	})
+	t.Run("one network is capped across accounts", func(t *testing.T) {
+		net := jobqueue.NetworkKeyOf("2001:db8:1:2::5")
+		req := func(seeker string, l int) jobqueue.RevealRequest {
+			return jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[l]), NetworkKey: net, PerProfileDay: 30, PerNetworkDay: 2}
+		}
+		_, _, err := d.store.RevealPostContact(d.ctx, req("scraper-1", 0))
+		require.NoError(t, err)
+		_, _, err = d.store.RevealPostContact(d.ctx, req("scraper-2", 1))
+		require.NoError(t, err)
+		_, _, err = d.store.RevealPostContact(d.ctx, req("scraper-3", 2))
+		require.ErrorIs(t, err, jobqueue.ErrContactRevealNetworkLimit, "a third account on the same /64")
+		other := req("scraper-3", 2)
+		other.NetworkKey = jobqueue.NetworkKeyOf("2001:db8:1:3::5")
+		_, _, err = d.store.RevealPostContact(d.ctx, other)
+		require.NoError(t, err, "another /64 is another network")
+	})
 	t.Run("a moderator's removal stops reveals", func(t *testing.T) {
 		d.moderatorHide(t, live[2].JobID)
-		_, _, err := d.store.RevealPostContact(d.ctx, "seeker-d", slug(live[2]), 30)
+		_, _, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: "seeker-d", Slug: slug(live[2]), PerProfileDay: 30})
 		require.ErrorIs(t, err, jobqueue.ErrContactNotAvailable)
 	})
 }
@@ -506,9 +522,9 @@ func TestPosterPostStatuses(t *testing.T) {
 	d.apply(t, others)
 	pending := xid.New().String()
 
-	_, _, err := d.store.RevealPostContact(d.ctx, "seeker-1", d.row(t, live.JobID).Slug, 30)
+	_, _, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: "seeker-1", Slug: d.row(t, live.JobID).Slug, PerProfileDay: 30})
 	require.NoError(t, err)
-	_, _, err = d.store.RevealPostContact(d.ctx, "seeker-2", d.row(t, live.JobID).Slug, 30)
+	_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: "seeker-2", Slug: d.row(t, live.JobID).Slug, PerProfileDay: 30})
 	require.NoError(t, err)
 
 	ids := []string{inReview.JobID, live.JobID, removed.JobID, closed.JobID, expired.JobID, others.JobID, pending, live.JobID}

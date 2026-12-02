@@ -151,7 +151,8 @@ Swahili and English names. The phone travels only on the internal queue.
 
 - `GET /opportunities/{slug}/contact` (candidate JWT): the number and method
   only when the post is visible and active; 30 distinct listings per seeker per
-  24 h (`listing_contact_reveals`, logged); 404 otherwise. Response is
+  24 h per account and 300 per network (IPv4 address / IPv6 /64, hashed)
+  (`listing_contact_reveals`, logged); 404 otherwise. Response is
   `Cache-Control: no-store`.
 - `GET /posts/status?ids=…` (candidate JWT): for the caller's own posts — slug,
   state (`in_review`, `live`, `removed`, `closed`, `expired`, `pending` when the
@@ -230,8 +231,8 @@ Owner setup needed: see §8.
 
 ## 8. Owner actions (external)
 
-- None for the web flow beyond deploying: `HIRE_WORKSPACE_REGISTRY_PARTITION_ID`
-  is already required by the ATS.
+- Web flow: deploy, then set `POSTS_ENABLED=true` on the ATS (off by default).
+  `HIRE_WORKSPACE_REGISTRY_PARTITION_ID` is already required by the ATS.
 - WhatsApp intake: a WhatsApp Business Account + Meta app, a dedicated phone
   number, Meta business verification, a permanent system-user access token,
   phone number id, app secret, webhook verify token — stored on a

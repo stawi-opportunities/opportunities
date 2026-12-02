@@ -356,3 +356,36 @@ func withHeader(h hireServer, profile, name, value string) atsv1connect.AtsServi
 	})
 	return atsv1connect.NewAtsServiceClient(connect.NewClient(connecthttp.NewTransport(h.http, h.url), ic))
 }
+
+// Renewing an expired post counts against the running limit; edits are
+// limited per post per day.
+func (s *PostSuite) TestPost_RenewCapAndEditLimit() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	deps.Svc.PostLimits = repository.PostLimits{PerPosterPerDay: 5, OpenPerPoster: 2, GlobalPerDay: 100}
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, posterPhone)
+	me := srv.as(poster, "")
+
+	first, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	require.NoError(t, err)
+	s.setExpiry(ctx, deps, first.GetPost().GetId(), time.Now().Add(-time.Hour))
+	_, err = deps.Svc.ExpirePosts(ctx, 10)
+	require.NoError(t, err)
+	for range 2 {
+		_, err = me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+		require.NoError(t, err)
+	}
+	_, err = me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: first.GetPost().GetId()})
+	require.Equal(t, connect.CodeResourceExhausted, code(err), "two running already")
+
+	second, err := me.ListMyPosts(ctx, &atsv1.ListMyPostsRequest{})
+	require.NoError(t, err)
+	id := second.GetPosts()[0].GetId()
+	for i := range 10 {
+		_, err := me.UpdateMyPost(ctx, &atsv1.UpdateMyPostRequest{Id: id, Post: houseHelp()})
+		require.NoError(t, err, "edit %d", i+1)
+	}
+	_, err = me.UpdateMyPost(ctx, &atsv1.UpdateMyPostRequest{Id: id, Post: houseHelp()})
+	require.Equal(t, connect.CodeResourceExhausted, code(err), "10 edits a day per post")
+}

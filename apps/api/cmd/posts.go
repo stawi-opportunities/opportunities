@@ -25,23 +25,26 @@ import (
 
 // postStore is the slice of jobqueue.Store the post routes use.
 type postStore interface {
-	RevealPostContact(ctx context.Context, profileID, slug string, perDayLimit int) (phone, method string, err error)
+	RevealPostContact(ctx context.Context, req jobqueue.RevealRequest) (phone, method string, err error)
 	PosterPostStatuses(ctx context.Context, posterProfileID string, jobIDs []string) ([]jobqueue.PostStatus, error)
 }
 
 type postRoutes struct {
 	store         postStore
 	revealsPerDay int
+	// revealsPerNetworkDay caps reveals from one network (an IPv4 address
+	// or IPv6 /64) across every account; 0 turns the cap off.
+	revealsPerNetworkDay int
 }
 
 // registerPostRoutes wires the contact reveal and the poster's status view.
 // Without an authenticator both routes answer 503 (as the flag route does).
-func registerPostRoutes(ctx context.Context, mux *http.ServeMux, store postStore, secMgr security.Manager, revealsPerDay int) {
+func registerPostRoutes(ctx context.Context, mux *http.ServeMux, store postStore, secMgr security.Manager, revealsPerDay, revealsPerNetworkDay int) {
 	var authenticator security.Authenticator
 	if secMgr != nil {
 		authenticator = secMgr.GetAuthenticator(ctx)
 	}
-	p := &postRoutes{store: store, revealsPerDay: revealsPerDay}
+	p := &postRoutes{store: store, revealsPerDay: revealsPerDay, revealsPerNetworkDay: revealsPerNetworkDay}
 	mux.Handle("GET /opportunities/{slug}/contact", signedInRoute(authenticator, http.HandlerFunc(p.handleContact)))
 	mux.Handle("GET /posts/status", signedInRoute(authenticator, http.HandlerFunc(p.handleStatus)))
 	util.Log(ctx).WithField("reveals_per_day", revealsPerDay).
@@ -74,10 +77,17 @@ type postContactResponse struct {
 func (p *postRoutes) handleContact(w http.ResponseWriter, r *http.Request) {
 	profileID := httpmw.ProfileIDFromContext(r.Context())
 	slug := strings.TrimSpace(r.PathValue("slug"))
-	phone, method, err := p.store.RevealPostContact(r.Context(), profileID, slug, p.revealsPerDay)
+	phone, method, err := p.store.RevealPostContact(r.Context(), jobqueue.RevealRequest{
+		ProfileID: profileID, Slug: slug, NetworkKey: jobqueue.NetworkKeyOf(clientIP(r)),
+		PerProfileDay: p.revealsPerDay, PerNetworkDay: p.revealsPerNetworkDay,
+	})
 	switch {
 	case errors.Is(err, jobqueue.ErrContactNotAvailable):
 		writeError(w, http.StatusNotFound, "not_available", "this listing has no contact number to show")
+		return
+	case errors.Is(err, jobqueue.ErrContactRevealNetworkLimit):
+		util.Log(r.Context()).WithField("slug", slug).Warn("posts: network contact reveal cap reached")
+		writeError(w, http.StatusTooManyRequests, "reveal_limit", "too many contact numbers were seen from this network today; try again tomorrow")
 		return
 	case errors.Is(err, jobqueue.ErrContactRevealLimit):
 		writeError(w, http.StatusTooManyRequests, "reveal_limit", "you have seen the most contact numbers allowed today; try again tomorrow")

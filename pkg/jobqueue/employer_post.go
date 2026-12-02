@@ -2,8 +2,12 @@ package jobqueue
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/rs/xid"
@@ -114,8 +118,11 @@ type ListingContactReveal struct {
 	ID          string    `gorm:"primaryKey;type:varchar(20)"`
 	ProfileID   string    `gorm:"type:varchar(50);not null;uniqueIndex:listing_contact_reveals_profile_listing_idx,priority:1;index:listing_contact_reveals_profile_recent_idx,priority:1"`
 	CanonicalID string    `gorm:"type:varchar(20);not null;uniqueIndex:listing_contact_reveals_profile_listing_idx,priority:2;index"`
-	RevealedAt  time.Time `gorm:"not null;default:now();index:listing_contact_reveals_profile_recent_idx,priority:2"`
-	CreatedAt   time.Time `gorm:"not null;default:now()"`
+	RevealedAt  time.Time `gorm:"not null;default:now();index:listing_contact_reveals_profile_recent_idx,priority:2;index:listing_contact_reveals_network_recent_idx,priority:2"`
+	// NetworkKey is a one-way hash of the network the reveal came from (an
+	// IPv4 address, an IPv6 /64), for the per-network daily cap.
+	NetworkKey string    `gorm:"type:varchar(64);not null;default:'';index:listing_contact_reveals_network_recent_idx,priority:1"`
+	CreatedAt  time.Time `gorm:"not null;default:now()"`
 }
 
 func (ListingContactReveal) TableName() string { return "listing_contact_reveals" }
@@ -127,6 +134,9 @@ var (
 	// ErrContactRevealLimit: the seeker revealed the most listings allowed
 	// in the last 24 hours.
 	ErrContactRevealLimit = errors.New("jobqueue: contact reveal limit reached")
+	// ErrContactRevealNetworkLimit: the caller's network revealed the most
+	// numbers allowed in the last 24 hours (many accounts, one scraper).
+	ErrContactRevealNetworkLimit = errors.New("jobqueue: contact reveal limit reached for this network")
 )
 
 // contactRevealWindow is the window RevealPostContact's limit counts in.
@@ -138,7 +148,35 @@ const contactRevealWindow = 24 * time.Hour
 // reveal at most perDayLimit distinct listings in 24 hours
 // (ErrContactRevealLimit); revealing one again, or the poster's own post,
 // does not count.
-func (s *Store) RevealPostContact(ctx context.Context, profileID, slug string, perDayLimit int) (phone, method string, err error) {
+// RevealRequest is one seeker's request for a post's number.
+type RevealRequest struct {
+	ProfileID, Slug string
+	// NetworkKey is the caller's network, hashed (NetworkKeyOf).
+	NetworkKey string
+	// PerProfileDay and PerNetworkDay are the 24-hour caps (0: none for
+	// the network).
+	PerProfileDay, PerNetworkDay int
+}
+
+// NetworkKeyOf is the hashed network of an IP address: the address for
+// IPv4, its /64 for IPv6 (one subscriber's block), "" when ip is invalid.
+func NetworkKeyOf(ip string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return ""
+	}
+	key := addr.Unmap().String()
+	if addr.Unmap().Is6() {
+		if p, err := addr.Prefix(64); err == nil {
+			key = p.String()
+		}
+	}
+	sum := sha256.Sum256([]byte("contact-reveal:" + key))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Store) RevealPostContact(ctx context.Context, req RevealRequest) (phone, method string, err error) {
+	profileID, slug, perDayLimit := req.ProfileID, req.Slug, req.PerProfileDay
 	if profileID == "" || slug == "" {
 		return "", "", ErrContactNotAvailable
 	}
@@ -185,11 +223,28 @@ func (s *Store) RevealPostContact(ctx context.Context, profileID, slug string, p
 		if c.Recent >= int64(perDayLimit) {
 			return ErrContactRevealLimit
 		}
+		if req.NetworkKey != "" && req.PerNetworkDay > 0 {
+			// Many accounts on one network (a scraper rotating sign-ins):
+			// capped together. Mobile carriers share addresses (CGNAT), so
+			// the cap is set well above one person's use.
+			if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "contact_reveal_net:"+req.NetworkKey).Error; err != nil {
+				return fmt.Errorf("lock network reveals: %w", err)
+			}
+			var n int64
+			if err := tx.Raw(`SELECT count(*) FROM listing_contact_reveals WHERE network_key = ? AND revealed_at > ?`,
+				req.NetworkKey, since).Scan(&n).Error; err != nil {
+				return fmt.Errorf("count network reveals: %w", err)
+			}
+			if n >= int64(req.PerNetworkDay) {
+				return ErrContactRevealNetworkLimit
+			}
+		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "profile_id"}, {Name: "canonical_id"}},
-			DoUpdates: clause.Assignments(map[string]any{"revealed_at": time.Now().UTC()}),
+			DoUpdates: clause.Assignments(map[string]any{"revealed_at": time.Now().UTC(), "network_key": req.NetworkKey}),
 		}).Create(&ListingContactReveal{
 			ID: xid.New().String(), ProfileID: profileID, CanonicalID: r.CanonicalID, RevealedAt: time.Now().UTC(),
+			NetworkKey: req.NetworkKey,
 		}).Error; err != nil {
 			return fmt.Errorf("record contact reveal: %w", err)
 		}

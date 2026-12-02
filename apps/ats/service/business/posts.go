@@ -25,6 +25,9 @@ const (
 	DefaultPostsPerDay      = 3
 	DefaultOpenPostsMax     = 10
 	DefaultPostsGlobalDaily = 500
+	// PostEditsPerDay caps edits per post in 24 hours (each one republishes
+	// the listing and may re-run review).
+	PostEditsPerDay = 10
 )
 
 // PostingConfig is what a caller can do with posts.
@@ -90,7 +93,9 @@ func (s *Service) GetPostingConfig(ctx context.Context) (PostingConfig, error) {
 		}
 		return PostingConfig{}, err
 	}
-	phones, err := s.verifiedPhones(ctx, profileID, "KE")
+	// Verified numbers are international (E.164); a number stored the local
+	// way cannot be read without its country and is not offered here.
+	phones, err := s.verifiedPhones(ctx, profileID, "")
 	if err != nil {
 		return PostingConfig{}, err
 	}
@@ -226,6 +231,14 @@ func (s *Service) UpdateMyPost(ctx context.Context, id string, in PostInput) (*r
 	if pj.Post.ClosedReason != "" {
 		return nil, fmt.Errorf("%w: only a running post can be edited", models.ErrPrecondition)
 	}
+	now := time.Now().UTC()
+	if w := pj.Post.EditWindowStart; w == nil || now.Sub(*w) >= 24*time.Hour {
+		pj.Post.EditWindowStart, pj.Post.EditsInWindow = &now, 0
+	}
+	if pj.Post.EditsInWindow >= PostEditsPerDay {
+		return nil, fmt.Errorf("%w: at most %d edits a day per post; try again tomorrow", models.ErrRateLimited, PostEditsPerDay)
+	}
+	pj.Post.EditsInWindow++
 	c, err := ValidatePost(in, time.Now().UTC())
 	if err != nil {
 		return nil, err
@@ -239,7 +252,7 @@ func (s *Service) UpdateMyPost(ctx context.Context, id string, in PostInput) (*r
 	return s.savePost(ctx, *pj, c,
 		[]string{"title", "description", "location", "employer_name"},
 		[]string{"occupation", "country", "pay_min", "pay_max", "pay_currency", "pay_period", "employment_type",
-			"start_date", "contact_phone", "contact_method", "hold_reason"}, "")
+			"start_date", "contact_phone", "contact_method", "hold_reason", "edit_window_start", "edits_in_window"}, "", 0)
 }
 
 // CloseMyPost takes the caller's post off the board for good.
@@ -267,7 +280,7 @@ func (s *Service) closePost(ctx context.Context, pj repository.PostedJob, reason
 		listingReason = ""
 	}
 	return s.savePost(ctx, pj, contentOf(pj), []string{"status", "visibility"},
-		[]string{"closed_reason", "closed_at"}, listingReason)
+		[]string{"closed_reason", "closed_at"}, listingReason, 0)
 }
 
 // Renewable reports whether a post can be renewed at now: running in its
@@ -296,18 +309,27 @@ func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32
 	if !Renewable(pj.Post, now) {
 		return nil, fmt.Errorf("%w: a post can be renewed in its last 7 days or up to 60 days after it expired", models.ErrPrecondition)
 	}
+	// The number goes back up: it must still be one of the poster's.
+	if err := s.requireOwnPhone(ctx, pj.Post.PosterProfileID, contentOf(*pj)); err != nil {
+		return nil, err
+	}
+	// Putting an expired post back up counts against the running limit.
+	var reopenLimit int64
+	if pj.Post.ClosedReason != "" {
+		reopenLimit = s.postLimits().OpenPerPoster
+	}
 	pj.Post.ExpiresAt = now.AddDate(0, 0, days)
 	pj.Post.ClosedReason, pj.Post.ClosedAt = "", nil
 	pj.Post.Renewals++
 	pj.Job.Status, pj.Job.Visibility = models.JobStatusOpen, models.VisibilityPublished
 	return s.savePost(ctx, *pj, contentOf(*pj), []string{"status", "visibility"},
-		[]string{"expires_at", "closed_reason", "closed_at", "renewals"}, "")
+		[]string{"expires_at", "closed_reason", "closed_at", "renewals"}, "", reopenLimit)
 }
 
 // savePost writes the changed fields with the listing's new state: listed
 // while the post runs, else unlisted with unlistReason ("" and not running:
 // no listing change).
-func (s *Service) savePost(ctx context.Context, pj repository.PostedJob, c PostContent, jobFields, postFields []string, unlistReason string) (*repository.PostedJob, error) {
+func (s *Service) savePost(ctx context.Context, pj repository.PostedJob, c PostContent, jobFields, postFields []string, unlistReason string, reopenLimit int64) (*repository.PostedJob, error) {
 	listed := pj.Post.ClosedReason == ""
 	var msg *models.OutboxMessage
 	if listed || unlistReason != "" {
@@ -318,7 +340,7 @@ func (s *Service) savePost(ctx context.Context, pj repository.PostedJob, c PostC
 			return nil, err
 		}
 	}
-	if err := s.Posts.Save(ctx, pj, jobFields, postFields, msg); err != nil {
+	if err := s.Posts.Save(ctx, pj, jobFields, postFields, msg, reopenLimit); err != nil {
 		return nil, err
 	}
 	return &pj, nil

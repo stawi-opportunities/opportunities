@@ -36,6 +36,10 @@ type Post struct {
 	// (crawlaccept.HoldReason), "" when it passed.
 	HoldReason string `gorm:"type:varchar(20);not null;default:''" json:"hold_reason"`
 	Renewals   int    `gorm:"not null;default:0" json:"renewals"`
+	// EditWindowStart and EditsInWindow count the poster's edits in the
+	// current 24 hours (each edit republishes the listing).
+	EditWindowStart *time.Time `json:"-"`
+	EditsInWindow   int        `gorm:"not null;default:0" json:"-"`
 }
 
 func (Post) TableName() string { return "ats_posts" }
