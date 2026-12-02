@@ -69,6 +69,8 @@ type SeedEntry struct {
 	Recipe string `json:"recipe,omitempty"`
 	// ListingPath is the definite jobs listing relative to BaseURL.
 	ListingPath string `json:"listing_path,omitempty"`
+	// Informal marks a board of informal classifieds (domain.Source.Informal).
+	Informal bool `json:"informal,omitempty"`
 }
 
 // termsForbiddenHosts are boards whose terms of use forbid automated
@@ -193,6 +195,7 @@ func LoadAndInsertWithRecipes(ctx context.Context, seedsDir string, repo *reposi
 				Kinds:                    pq.StringArray(kinds),
 				RequiredAttributesByKind: reqByKind,
 				ListingPath:              e.ListingPath,
+				Informal:                 e.Informal,
 			}
 
 			inserted, err := repo.InsertIfAbsent(ctx, src)

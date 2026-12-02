@@ -418,6 +418,8 @@ type createSourceRequest struct {
 	// base_url ("" = base_url itself). Recipe generation learns the list
 	// rule from this exact page — it is never guessed.
 	ListingPath string `json:"listing_path"`
+	// Informal marks a board of informal classifieds (domain.Source.Informal).
+	Informal bool `json:"informal"`
 	// Recipe is a stock recipe name (definitions/stock-recipes/{name}.json).
 	// When set (or when base_url host matches a stock recipe), the recipe is
 	// activated after create so the source is crawl-ready without a deploy.
@@ -493,6 +495,7 @@ func (a *sourcesAdmin) handleCreate(w http.ResponseWriter, r *http.Request) {
 		RequiredAttributesByKind: req.RequiredAttributesByKind,
 		AutoApprove:              autoApprove,
 		ListingPath:              req.ListingPath,
+		Informal:                 req.Informal,
 	}
 	if src.RequiredAttributesByKind == nil {
 		src.RequiredAttributesByKind = map[string][]string{}
@@ -542,6 +545,9 @@ type updateSourceRequest struct {
 	AutoApprove               *bool                `json:"auto_approve"`
 	ExtractionPromptExtension *string              `json:"extraction_prompt_extension"`
 	ListingPath               *string              `json:"listing_path"`
+	// Informal marks a board of informal classifieds: its job ads are
+	// screened for scams even when they name an employer.
+	Informal *bool `json:"informal"`
 	// FrontierEnabled is the D2 opt-in flag — flips the source's
 	// crawl path to the URL-frontier model. Default (unset) leaves
 	// the existing source-level execution path unchanged.
@@ -603,6 +609,9 @@ func (a *sourcesAdmin) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ListingPath != nil {
 		updates["listing_path"] = *req.ListingPath
+	}
+	if req.Informal != nil {
+		updates["informal"] = *req.Informal
 	}
 	if req.AutoApprove != nil {
 		updates["auto_approve"] = *req.AutoApprove
