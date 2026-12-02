@@ -135,6 +135,15 @@
     display: none !important;
   }
 
+  /* "Post a job" entry points: hidden until the posting probe answers
+     enabled for a signed-in user (html[data-post-job], postjob/probe.ts). */
+  [data-post-job-link] {
+    display: none !important;
+  }
+  html[data-authed][data-post-job] [data-post-job-link] {
+    display: revert !important;
+  }
+
   /* Chat composers draw their own focus ring on the wrapper. */
   .preference-chat-input:focus,
   .preference-chat-input:focus-visible {

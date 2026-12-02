@@ -97,6 +97,9 @@
       var dark = v === 'dark' || (!v && window.matchMedia('(prefers-color-scheme: dark)').matches);
       if (dark) document.documentElement.classList.add('dark');
       if (localStorage.getItem('stawi.authed') === '1') document.documentElement.setAttribute('data-authed', '');
+      // "Post a job" links: shown once this session's probe said posting is on
+      // (ui/app/src/postjob/probe.ts).
+      if (sessionStorage.getItem('stawi.postJob') === '1') document.documentElement.setAttribute('data-post-job', '');
     } catch (e) {}
   })();
 </script>
