@@ -525,6 +525,14 @@ var africaFilteredBoards = map[string]bool{
 	"fhi/fhi_360_external_career_portal": true, // FHI 360
 	"maersk/maersk_careers":              true, // Maersk
 	"msd/searchjobs":                     true, // MSD
+	// Sources batch 4 (2026-11-30).
+	"diageo/diageo_careers":                       true, // Diageo and EABL
+	"astrazeneca/emerging-talent":                 true, // AstraZeneca
+	"astrazeneca/careers":                         true, // AstraZeneca
+	"pwc/global_experienced_careers":              true, // PwC
+	"pwc/global_campus_careers":                   true, // PwC
+	"unilever/unilever_experienced_professionals": true, // Unilever
+	"mastercard/corporatecareers":                 true, // Mastercard
 }
 
 // AfricaFiltered reports whether the board keeps only postings someone in

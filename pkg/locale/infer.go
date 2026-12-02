@@ -218,6 +218,7 @@ var inferRules = []inferRule{
 	mustRule("LR", `liberia`),
 	mustRule("TG", `lomé`, `lome`),
 	mustRule("BJ", `cotonou`),
+	mustRule("GA", `gabon`, `libreville`),
 	mustRule("AO", `angola`, `luanda`),
 	mustRule("LY", `libya`, `benghazi`),
 	mustRule("ER", `eritrea`, `asmara`),

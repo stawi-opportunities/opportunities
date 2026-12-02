@@ -13,6 +13,8 @@ import (
 
 	"github.com/andybalholm/cascadia"
 	"github.com/antchfx/xpath"
+
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // validFromSources are the data planes a FieldExtractor may read from, in the
@@ -210,10 +212,12 @@ type ListRule struct {
 	// plain JSON). PayloadZlibByteObject: the bytes of a zlib stream keyed
 	// by index under "_data_". api mode only.
 	Encoding string `json:"encoding,omitempty"`
-	// CollapseReposts keeps one listing per employer and title on a page:
-	// a board that republishes the same advert as a new post (a new URL
-	// each time) lists it once, under its oldest copy on the page, so a
-	// repost seen with the original does not become a second listing.
+	// CollapseReposts keeps one listing per advert on a page: a board that
+	// republishes the same advert as a new post (a new URL each time) lists
+	// it once, under its oldest copy on the page, so a repost seen with the
+	// original does not become a second listing. Copies are the same
+	// advert when employer, title and description all match; a new batch
+	// under a generic title is kept.
 	CollapseReposts bool       `json:"collapse_reposts,omitempty"`
 	Pagination      Pagination `json:"pagination"`
 }
@@ -364,6 +368,11 @@ func (r *Recipe) Validate() error {
 	}
 	if f := r.List.LocationFilter; f != "" && f != LocationFilterAfrica {
 		errs = append(errs, fmt.Errorf("list.location_filter %q is not one of: %s", f, LocationFilterAfrica))
+	}
+	if d := time.Duration(r.List.Pagination.DelayMs) * time.Millisecond; d > robots.MaxCrawlDelay {
+		// The run lease only has robots.MaxCrawlDelay of slack for a page
+		// waiting on its host; a longer wait would lose the lease mid-slice.
+		errs = append(errs, fmt.Errorf("list.pagination.delay_ms %d is over the %s the crawler can wait between requests", r.List.Pagination.DelayMs, robots.MaxCrawlDelay))
 	}
 	if enc := r.List.Encoding; enc != "" && (!validPayloadEncodings[enc] || r.Acquisition != "api") {
 		errs = append(errs, fmt.Errorf("list.encoding %q: only %q, in api acquisition", enc, PayloadZlibByteObject))

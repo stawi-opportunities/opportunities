@@ -68,7 +68,7 @@
       ],
       "json_path": "$.jobLocation.address.addressCountry",
       "transform": [
-        "trim"
+        "country_code"
       ]
     },
     "posted_at": {

@@ -40,11 +40,11 @@ type Rules struct {
 	crawlDelay time.Duration
 }
 
-// MaxCrawlDelay caps the Crawl-delay the crawler applies from robots.txt
-// on its own: a site asking for more than two minutes between requests is
-// still crawled two minutes apart, so a source seeded on such a site must
-// set its recipe's delay_ms to the full delay (which has no cap). The run
-// lease keeps this much slack over a slice (a page may wait this long).
+// MaxCrawlDelay is the longest wait between two requests to a host the
+// crawler supports: the run lease keeps this much slack over a slice (a
+// page may wait this long), and a recipe's delay_ms may not exceed it. A
+// site asking for a longer Crawl-delay is not seeded (the cap would crawl
+// it faster than it asks).
 const MaxCrawlDelay = 2 * time.Minute
 
 // CrawlDelay is the Crawl-delay the chosen group asks for (zero when none).

@@ -80,3 +80,17 @@ func TestEncodingValidatesOnlyInAPIMode(t *testing.T) {
 	r.List.Encoding, r.Acquisition, r.List.Mode = PayloadZlibByteObject, "selectors", "selector"
 	require.ErrorContains(t, r.Validate(), "list.encoding")
 }
+
+// A recipe cannot ask for a longer wait between requests than the run
+// lease leaves room for.
+func TestDelayAboveTheCrawlDelayCapIsInvalid(t *testing.T) {
+	r := Recipe{Acquisition: "api", Kind: KindRule{Mode: "fixed", Fixed: "job"},
+		List: ListRule{Mode: "api", Pagination: Pagination{Mode: "none", DelayMs: 120000}},
+		Detail: DetailRule{
+			Title: FieldExtractor{From: []string{"record"}, JSONPath: "$.t"}, Description: FieldExtractor{From: []string{"record"}, JSONPath: "$.d"},
+			IssuingEntity: FieldExtractor{From: []string{"record"}, JSONPath: "$.e"}, ApplyURL: FieldExtractor{From: []string{"record"}, JSONPath: "$.u"},
+		}}
+	require.NoError(t, r.Validate(), "120s is the cap")
+	r.List.Pagination.DelayMs = 120001
+	require.ErrorContains(t, r.Validate(), "delay_ms")
+}

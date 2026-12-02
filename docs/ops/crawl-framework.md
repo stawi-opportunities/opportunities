@@ -67,8 +67,9 @@ The crawler takes no shortcuts round a site's signals:
   `Crawl-delay` (applied up to 120s, `robots.MaxCrawlDelay`) from the
   request after the robots.txt read. A seed whose host asks for a
   Crawl-delay sets `delay_ms` to it, so even the first request is paced
-  (Jobweb Kenya 60s, Opportunities for Young Kenyans 120s); a host asking
-  for more than 120s is seeded only with a `delay_ms` covering it. The run
+  (Jobweb Kenya 60s, Opportunities for Young Kenyans 120s). A host asking
+  for more than 120s is not seeded: `delay_ms` above 120s fails recipe
+  validation, since the run lease has only that much slack for a wait. The run
   lease keeps 60s plus that 120s of slack over a slice, so a page waiting
   out a Crawl-delay never loses its lease.
 - **Rate limits.** A host answering 429 (robots.txt or a page, after the
@@ -337,9 +338,12 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   accept gate refuses it. The board republishes adverts as new posts (a
   new URL each time, "-2", "-11"), and the catalogue's identity treats two
   listings of one source with the same employer and title as two openings,
-  so the recipe collapses them (`list.collapse_reposts`): of the copies in
-  one response, only the oldest is listed, so a repost seen beside its
-  original never becomes a second listing. A repost published after the
+  so the recipe collapses them (`list.collapse_reposts`): copies in one
+  response with the same employer and title whose descriptions share at
+  least 90% of their words are one advert, and only the oldest is listed,
+  so a repost seen beside its original never becomes a second listing. A
+  new batch under a generic title ("4 Vacancies Open At Save the
+  Children" with other roles) is a listing of its own. A repost published after the
   original has left the 100-post window is a new listing; the original,
   no longer observed, ages out by MaxAge.
 - **Corporate Staffing categories** (drivers, security, hotel,
@@ -361,17 +365,20 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   list expires nothing. Adverts leave by MaxAge (they print no structured
   closing date).
 - **NGO Jobs in Africa**: Yoast sitemap index (`/sitemap_index.xml`, so a
-  renamed or split job sitemap is still found), job pages with microdata.
+  renamed or split job sitemap is still found; `sitemap_pattern: noo_job`
+  reads only the job sitemaps), job pages with microdata.
   The theme fills the address with placeholders ("Abc road", "CF",
   "3201"); only `addressLocality` (the country) is read.
 - **Keejob (TN)**: its job sitemap and JobPosting JSON-LD; the country is
-  the JSON-LD's own `addressCountry`. Its terms say the site's content and
+  the JSON-LD's own `addressCountry` (through `country_code`). Its terms say the site's content and
   database are protected by intellectual property law but forbid neither
   extraction nor reuse, and the site publishes its offers for machines
   (RSS, Markdown, llms.txt).
 - **Batch 4 employer boards** (2026-11-30): Diageo (EABL's Kenyan and
   Tanzanian roles), PwC (experienced and campus), Unilever, Mastercard
-  and AstraZeneca (careers and emerging talent) on Workday; Capitec and
+  and AstraZeneca (careers and emerging talent) on Workday, all
+  Africa-filtered (`africaFilteredBoards`: about 7,100 postings worldwide
+  that are never read in full); Capitec and
   Sappi on SuccessFactors; Talent Safari, thndr and Taptap Send on Ashby;
   Thunes and NewGlobe on Greenhouse. Their terms pages could not be read
   or say nothing on crawling. Not added: Citi (robots.txt closes its board

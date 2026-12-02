@@ -18,7 +18,8 @@
     },
     "location_keep_unknown": [
       "*"
-    ]
+    ],
+    "sitemap_pattern": "noo_job"
   },
   "detail": {
     "record_source": "microdata",

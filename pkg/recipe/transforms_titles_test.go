@@ -27,3 +27,22 @@ func TestEmployerFromTitle(t *testing.T) {
 		assert.Equal(t, want, employerFromTitle(title), title)
 	}
 }
+
+// Stock phrases are no employer: the company is the one after "at" or
+// before "is hiring", after any "Label:" prefix; a result of stop words
+// alone gives none.
+func TestEmployerFromTitleSkipsStockPhrases(t *testing.T) {
+	cases := map[string]string{
+		"We Are Hiring At KenGen":                   "KenGen",
+		"We Are Hiring":                             "",
+		"Urgent Hiring: Drivers Needed In Nairobi":  "",
+		"Now Hiring":                                "",
+		"Now Hiring!":                               "",
+		"Mega Recruitment: KDF Is Hiring":           "KDF",
+		"Urgent Hiring: Bidco Africa Is Recruiting": "Bidco Africa",
+		"Recruitment At Kenya Ports Authority":      "Kenya Ports Authority",
+	}
+	for title, want := range cases {
+		assert.Equal(t, want, employerFromTitle(title), title)
+	}
+}

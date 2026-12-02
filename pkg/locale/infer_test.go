@@ -38,6 +38,8 @@ func TestInferCountry(t *testing.T) {
 		{"Juba South Sudan", "SS"},
 		{"Gaborone", "BW"},
 		{"Lusaka, Zambia", "ZM"},
+		{"Libreville, Gabon", "GA"},
+		{"Libreville", "GA"},
 		{"Maputo", "MZ"},
 		{"Port Louis, Mauritius", "MU"},
 		{"Windhoek", "NA"},
