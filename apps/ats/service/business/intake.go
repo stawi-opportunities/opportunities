@@ -170,7 +170,7 @@ func (s *Service) ClaimPostDraft(ctx context.Context, token string) (PostInput, 
 	if d == nil {
 		return PostInput{}, time.Time{}, notFound
 	}
-	phones, err := s.verifiedPhones(ctx, profileID, "KE")
+	phones, err := s.verifiedPhones(ctx, profileID, CountryOfPhone(d.Phone))
 	if err != nil {
 		return PostInput{}, time.Time{}, err
 	}

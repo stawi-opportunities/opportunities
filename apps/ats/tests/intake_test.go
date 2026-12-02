@@ -198,3 +198,38 @@ func (s *PostSuite) TestIntake_DraftExpires() {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n)
 }
+
+// The reply goes to the sender's number on its channel, and once it is
+// delivered the stored outbox row no longer holds the link (a credential).
+func (s *PostSuite) TestIntake_ReplyDeliveredAndLinkRedacted() {
+	t := s.T()
+	fake, cli := newFakeNotification(t)
+	ctx, deps := s.CreateServiceWithNotify(t, cli)
+	phone := "+250788123456"
+	require.NoError(t, deps.Svc.HandleInbound(ctx, business.InboundMessage{
+		ID: util.IDString(), From: phone, Channel: "whatsapp",
+		Text: "JOB: Shop attendant\nTOWN: Kigali\nDETAILS: Serve customers in a small shop, 8am to 6pm.",
+	}))
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go (&business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond}).Run(runCtx)
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	var row models.OutboxMessage
+	require.Eventually(t, func() bool {
+		return pool.DB(repository.SystemScope(ctx, "test"), true).
+			Where("kind = ? AND payload_json LIKE ?", models.OutboxKindPostIntakeReply, "%"+phone+"%").
+			First(&row).Error == nil && row.Status == models.OutboxSent
+	}, 10*time.Second, 20*time.Millisecond)
+	require.NotContains(t, row.PayloadJSON, "draft=")
+	require.NotContains(t, row.PayloadJSON, `"link":`)
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	var delivered bool
+	for _, n := range fake.got {
+		if n.GetRecipient().GetDetail() == phone && n.GetType() == "whatsapp" &&
+			strings.Contains(n.GetPayload().AsMap()["link"].(string), "/post-job/?draft=") {
+			delivered = true
+		}
+	}
+	require.True(t, delivered, "the reply carried the link to the sender's number on WhatsApp")
+}

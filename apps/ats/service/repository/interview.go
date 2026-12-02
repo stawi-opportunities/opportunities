@@ -285,12 +285,13 @@ func (r *outboxRepository) MarkSent(ctx context.Context, id, claimToken string) 
 	}))
 }
 
-// redactInviteURL drops the invite link (a credential) from a workspace
-// invite's stored payload once its delivery is final (when is true):
-// sent, or failed for good. Other kinds keep their payload.
+// redactInviteURL drops the link (a credential) from a workspace invite's
+// or a post-intake reply's stored payload once its delivery is final (when
+// is true): sent, or failed for good. Other kinds keep their payload.
 func redactInviteURL(when clause.Expr) clause.Expr {
-	return gorm.Expr("CASE WHEN kind = ? AND (?) THEN (payload_json::jsonb - 'invite_url')::text ELSE payload_json END",
-		models.OutboxKindWorkspaceInvite, when)
+	return gorm.Expr("CASE WHEN kind = ? AND (?) THEN (payload_json::jsonb - 'invite_url')::text "+
+		"WHEN kind = ? AND (?) THEN (payload_json::jsonb - 'link')::text ELSE payload_json END",
+		models.OutboxKindWorkspaceInvite, when, models.OutboxKindPostIntakeReply, when)
 }
 
 // MarkFailed returns a held row to pending, due after retryAfter, or fails it
