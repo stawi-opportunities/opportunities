@@ -31,6 +31,10 @@ var oracleSitesForbidden = []OracleSite{
 		Terms: `mrpricegroup.com/terms-and-conditions 3.7.1: "any non-personal or commercial use of any robot, spider … without the prior written authority of Mr Price"`},
 	{Host: "fa-emqf-saasfaprod1.fa.ocs.oraclecloud.com", Employer: "Ecobank",
 		Terms: `Ecobank terms: "prohibited to reproduce, represent, commercially distribute or otherwise exploit any of the contents of the site"`},
+	// Hilton's own pod (its recruitingCESites lists only Hilton sites,
+	// 2026-12-02); jobs.hilton.com fronts CX_1.
+	{Host: "efet.fa.us2.oraclecloud.com", Employer: "Hilton",
+		Terms: `hilton.com/en/p/site-usage-agreement/ (read 2026-12-02): "No material from the Site or any Internet site owned, operated, licensed, or controlled by us … may be copied, “scraped,” reproduced, republished" and "You will not use any robot, spider … to monitor or copy the Site"`},
 	// estm also serves WMO (CX_5001), IARC (CX_10001) and ICAO (CX_3001),
 	// whose terms were not reviewed: deny by site.
 	{Host: "estm.fa.em2.oraclecloud.com", Site: "CX_1", Employer: "UNDP",

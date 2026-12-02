@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "/api/bc/job-vacancies",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "params": {
+      "$orderby": "startDate desc"
+    },
+    "items_path": "$.data",
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 2000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.fullTitle",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.jobPostingDetails",
+      "required": true,
+      "transform": [
+        "base64_decode",
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "const"
+      ],
+      "const": "Médecins Sans Frontières (MSF) Eastern Africa"
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.jobID",
+      "prefix": "/jobs/",
+      "required": true,
+      "transform": [
+        "absolute_url"
+      ]
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.location",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.location",
+      "transform": [
+        "infer_country"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.startDate",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.deadlineDate",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "attributes": {
+      "employment_type": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.vacancyContractType"
+      }
+    }
+  }
+}

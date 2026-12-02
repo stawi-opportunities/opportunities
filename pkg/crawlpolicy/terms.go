@@ -18,11 +18,14 @@ var ErrTermsForbidden = errors.New("site terms forbid automated collection")
 // copying and republishing of their content (One Acre Fund's terms of use),
 // and the East African boards whose terms clearly forbid crawling or reusing
 // their listings (Fuzu, ZoomTanzania, Great Uganda Jobs, Job in Rwanda,
-// Ethiojobs, GeezJobs; owner's list, 2026-11-30): every domain of the
-// brand, in every country.
+// Ethiojobs, GeezJobs; owner's list, 2026-11-30), and The Ugandan
+// Jobline, whose terms say its content "may not be copied or reused
+// without permission" (read 2026-12-02): every domain of the brand, in
+// every country.
 var termsForbiddenBrands = []string{
 	"jobberman", "brightermonday", "linkedin", "indeed", "oneacrefund",
 	"fuzu", "zoomtanzania", "greatugandajobs", "jobinrwanda", "ethiojobs", "geezjobs",
+	"theugandanjobline",
 }
 
 // TermsForbidden reports whether rawURL (or a bare host) belongs to a board

@@ -44,14 +44,15 @@ The crawler takes no shortcuts round a site's signals:
   copyright or database-rights notice that does not forbid extraction or
   reuse is not a prohibition. Sources whose terms clearly forbid stay
   excluded (Jobberman, BrighterMonday, LinkedIn, Indeed, Fuzu, ZoomTanzania,
-  Great Uganda Jobs, Job in Rwanda, Ethiojobs, GeezJobs, One Acre Fund and
+  Great Uganda Jobs, Job in Rwanda, Ethiojobs, GeezJobs, The Ugandan
+  Jobline, One Acre Fund and
   the employers listed under the boards below). Each seed's commit records
   the robots.txt and terms check it was added on.
 - **Terms.** Boards whose terms forbid automated collection are refused at
   the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
   BrighterMonday, LinkedIn and Indeed, every domain; and the Oracle
-  Recruiting Cloud career sites of IOM, Save the Children, Mr Price and
-  Ecobank by host, UNDP, UN Women and UNFPA by host and site), and their
+  Recruiting Cloud career sites of IOM, Save the Children, Mr Price,
+  Ecobank and Hilton by host, UNDP, UN Women and UNFPA by host and site), and their
   seeds insert paused. The admin create, verify and dry-run paths and source
   discovery refuse them too (`sourceverify.IsBlockedURL`). On a host denied
   by site, the path is decoded and cleaned (`//`, `.` and `..`) before the
@@ -433,6 +434,50 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   which would read as Somalia), DHL (a Phenom site: no engine, and about
   5,000 page reads of 1.2 MB for some 80 African roles) and Somali Jobs
   (its list loads only through a CSRF-token POST, with no sitemap).
+- **Sources batch 5** (2026-12-02). Each re-checked live with the
+  `opportunities-bot` UA: robots.txt for the exact URLs read, the terms
+  page, and the African jobs on offer.
+
+  | Source | robots.txt | Terms | Verdict |
+  |---|---|---|---|
+  | Mabumbe Jobs (`jobs.mabumbe.com`, TZ and pan-African) | `*` allowed (Cloudflare content signal `search=yes, ai-train=no`) | no terms page found | **Added**: `mabumbe-jobs` |
+  | KEMRI e-recruitment (`erecruitment.kemri.go.ke:7070`) | 404 (allow) | none found | **Added**: `kemri-erecruitment` (its pages carry `<meta name="robots" content="noindex, nofollow">`, a search-engine hint the crawl rule does not cover; flagged to the owner) |
+  | MSF Eastern Africa careers (`careers.msf.or.ke`) | 404 (allow) | msf.or.ke terms: cookies and privacy only | **Added**: `msf-eastern-africa` |
+  | MSF on Recruitee (`medecinssansfrontiereswaca`, `msf`) | allow | MSF terms silent | **Added**: `recruitee-africa`, Africa-filtered |
+  | Marriott (`careers.marriott.com`, Oracle pod `ejwl`, site `CX`) | allow (Oracle 404) | marriott.com terms answer 403 to the bot: unreadable, so crawl | **Added**: one `oracle_orc` source per market country (UG, KE, RW, NG, GH, ZA) |
+  | The Ugandan Jobline | allow | "content … may not be copied or reused without permission" | **Not added**: on the brand deny list |
+  | Hilton (`jobs.hilton.com`, Oracle pod `efet`) | allow | hilton.com site usage agreement: no material "may be copied, 'scraped' …", no robot or spider | **Not added**: pod on the Oracle deny list |
+  | MSF OCA Workday (`msfoca.wd103`) | robots.txt answers a Cloudflare challenge (429) | - | **Blocked** |
+  | MSF OCG HQ Workday (`msf.wd3`, `work-with-msf-ocg-hq-lhs`) | allow | - | not added: 9 postings, all in Geneva and Zurich |
+  | MSF India (Zoho Recruit), MSF Spain (SuccessFactors pools) | allow | - | not added: India only; pools managed from Europe and Latin America |
+  | Nairobi Hospital (`thenairobihosp.org`) | allow | none found | not added: a client-rendered site whose one career entry (closed) is a PDF advert |
+  | M.P. Shah Hospital (`mpshahhospital.org/jobs/`) | allow | not read | not added: "no vacancies listed", so no layout to build on |
+  | IEK careers (`iekenya.org`) | allow | none found | not added: no open IEK posts; the partner list's one entry is closed and its JD a PDF |
+  | KenGen careers (`career.kengen.co.ke`) | 404 (allow) | none found | not added: a client-rendered Firebase/Algolia app with no server-rendered jobs, sitemap or documented feed |
+  | Tanzania Ajira portal | - | - | not called (left for the owner) |
+
+  **Mabumbe Jobs**: a Yoast index whose job sitemaps
+  (`sitemap_pattern: mafvacancy-sitemap`) list some 9,500 posts, newest
+  first, about 500 a day, each page with JobPosting JSON-LD; the country
+  is its `addressCountry`. A pass reads the newest 1,000 (`max_pages` 40)
+  at 2s a page, a window (`list.window`) that is never reconciled: posts
+  leave by their `validThrough` or MaxAge. Titles drop the board's byline
+  (" at <employer> <Month> <Year>": `strip_title_byline`).
+  **KEMRI**: the landing page is a table of every open vacancy; one
+  unpaginated page, read as a window (it empties between rounds), so it
+  never takes listings down; vacancies leave by their closing date.
+  Its dates are month first with two-digit years (`parse_date_mdy`).
+  **MSF Eastern Africa**: the portal's own page reads
+  `/api/bc/job-vacancies` (no login); each posting's body is base64 HTML
+  (`base64_decode`); the response carries staff names, which the recipe
+  does not read. One unpaginated response is never a complete pass.
+  **Recruitee**: `{tenant}.recruitee.com/api/offers/` lists a board's
+  every published offer, so a pass over all tenants is complete.
+  **Marriott**: 12,389 requisitions worldwide, past the engine's 3,000
+  cap, so each market country is a source of its own on the site's
+  location facet (`?locationId=`), complete when its list and details
+  are read. Marriott's terms could not be read (403), so the owner's rule
+  says crawl; Hilton's, on the same platform, forbid scraping.
 - **SAP SuccessFactors career sites** (`successfactors-sitemap`, and
   `successfactors-sitemap-africa` with the Africa filter for global
   employers): the site's own sitemap and the microdata on each job page
@@ -540,7 +585,7 @@ lists only that location, server side). The host must be on
   career-site page, a script-only page with no structured data.
 - **Terms.** Seed every employer whose terms do not clearly forbid it
   (the rule under Politeness and honesty). IOM, Save the
-  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank forbid commercial
+  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank (and Hilton, read 2026-12-02) forbid commercial
   reuse or robots (read 2026-11-30): they are on the `crawlpolicy` deny list
   (`ForbiddenOracleSites`), so the shared client refuses them at fetch time
   and the admin refuses to create or verify them; the seed guard test
