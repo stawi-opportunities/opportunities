@@ -493,6 +493,12 @@ const ownsRowSQL = `(opportunities.source_id IS NULL OR opportunities.source_id 
 // misread no longer sticks), where other sources only raise them.
 const ownerStatesPaySQL = `(` + ownsRowSQL + ` AND (EXCLUDED.amount_min IS NOT NULL OR EXCLUDED.amount_max IS NOT NULL))`
 
+// ownerMaxSQL is the maximum an owner's sighting leaves: one that states
+// only a minimum keeps a stored maximum still at or above it and clears
+// one below it (never min > max).
+const ownerMaxSQL = `CASE WHEN EXCLUDED.amount_max IS NULL AND opportunities.amount_max >= EXCLUDED.amount_min
+	THEN opportunities.amount_max ELSE EXCLUDED.amount_max END`
+
 // staleRegionSQL is true when the stored region is a board's "no location"
 // placeholder (domain.PlaceholderCountryName) and the new observation has a
 // real country and no region of its own.
@@ -605,7 +611,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			deadline=`+keepDestination("deadline", "deadline", "CASE WHEN "+staleDeadline+" THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END")+`,
 			currency=`+keepDestination("salary", "currency", "COALESCE(EXCLUDED.currency,opportunities.currency)")+`,
 			amount_min=`+keepDestination("salary", "amount_min", "CASE WHEN "+ownerStatesPaySQL+" THEN EXCLUDED.amount_min ELSE GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0)) END")+`,
-			amount_max=`+keepDestination("salary", "amount_max", "CASE WHEN "+ownerStatesPaySQL+" THEN EXCLUDED.amount_max ELSE GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0)) END")+`,
+			amount_max=`+keepDestination("salary", "amount_max", "CASE WHEN "+ownerStatesPaySQL+" THEN "+ownerMaxSQL+" ELSE GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0)) END")+`,
 			employment_type=COALESCE(EXCLUDED.employment_type,opportunities.employment_type),
 			seniority=COALESCE(EXCLUDED.seniority,opportunities.seniority), geo_scope=COALESCE(EXCLUDED.geo_scope,opportunities.geo_scope),
 			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at),

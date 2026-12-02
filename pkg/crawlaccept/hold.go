@@ -22,20 +22,33 @@ const (
 const amount = `(?:ksh\.?|kes|kshs\.?|shs?\.?|tshs?|tzs|ushs?|ugx|usd|us\$|\$|shilingi|sh\.|\d)`
 
 var (
-	// feeRes: the seeker is told to pay. A fee a job handles ("compute
-	// loan processing fees", "collect school fees") or that an employer
-	// pays ("we pay your training fees") is no hold; only a payment
-	// addressed to the applicant, or one with its amount, is.
-	feeRes = []*regexp.Regexp{
-		// "you / applicants / candidates … pay / send / deposit / lipa"
-		regexp.MustCompile(`(?i)\b(?:you|applicants?|candidates?|job\s*seekers?|interested\s+(?:persons?|candidates?|applicants?)|wewe|waombaji|mwombaji)\b[^.!?\n]{0,40}?\b(?:pay|send|deposit|lipa|tuma|kulipa)\b`),
-		// "pay / send / deposit Ksh 500", "lipa 500", "tuma sh. 300"
-		regexp.MustCompile(`(?i)\b(?:pay|send|deposit|lipa|tuma)\s+(?:a\s+(?:fee\s+of\s+)?)?` + amount),
-		// "registration fee of Ksh 500", "processing fee: 1,000"
-		regexp.MustCompile(`(?i)\b(?:registration|application|processing|interview|training|uniform|placement|booking|commitment|clearance|medical)\s+fees?\s*(?:of|is|:|-)?\s*` + amount),
-		// "lipa ada" (pay the fee), "ada ya usajili ni Ksh 500"
-		regexp.MustCompile(`(?i)\blipa\s+ada\b|\bada\s+ya\s+(?:usajili|maombi|fomu)\s+(?:ni\s+)?` + amount),
-	}
+	// applicantPayRe: the applicant is the one who pays or sends
+	// ("Applicants will be required to pay a fee"); clause is what follows
+	// within the sentence.
+	applicantPayRe = regexp.MustCompile(`(?i)\b(?:you|applicants?|candidates?|job\s*seekers?|interested\s+(?:persons?|candidates?|applicants?)|wewe|waombaji|mwombaji)\b([^.!?\n]{0,40}?)\b(?:pay|send|deposit|lipa|tuma|kulipa)\b([^.!?\n]*)`)
+	// payAmountRe: a payment verb followed directly by an amount ("pay
+	// Ksh 500", "lipa 500", "send 300 to 07…").
+	payAmountRe = regexp.MustCompile(`(?i)\b(pay|send|deposit|lipa|tuma)\s+(?:a\s+(?:fee\s+of\s+)?)?(` + amount + `)`)
+	// feeAmountRe: a named fee with its amount ("registration fee of Ksh
+	// 500", "processing fee: 1,000"). It holds even beside a warning.
+	feeAmountRe = regexp.MustCompile(`(?i)\b(?:registration|application|processing|interview|training|uniform|placement|booking|commitment|clearance|medical)\s+fees?\s*(?:of|is|:|-)?\s*` + amount +
+		`|\bada\s+ya\s+(?:usajili|maombi|fomu)\s+(?:ni\s+)?` + amount)
+	// payTheFeeRe: "lipa ada" (pay the fee).
+	payTheFeeRe = regexp.MustCompile(`(?i)\blipa\s+ada\b`)
+	// moneyWordRe: the clause is about money, not attention or reports.
+	moneyWordRe = regexp.MustCompile(`(?i)\b(?:fees?|money|pesa|m-?pesa|ada|ksh|kes|kshs|shilingi|shs?|usd|charges?|malipo)\b|\$`)
+	// statementRe: M-Pesa statements are documents an applicant sends.
+	statementRe = regexp.MustCompile(`(?i)\bm-?pesa\s+statements?\b`)
+	// employerPaysRe ends the text before "pay" when the employer pays:
+	// "We pay", "will pay", "the company pays".
+	employerPaysRe = regexp.MustCompile(`(?i)\b(?:we|will|employer|company|they|i|shall)\s*$`)
+	// wageTailRe: what follows the amount says it is pay for the job.
+	wageTailRe = regexp.MustCompile(`(?i)^\s*(?:ksh\.?|kes|kshs\.?|shs?\.?|tshs?|tzs|ushs?|ugx|usd|us\$|\$|shilingi)?\s*[\d,.\s/=]*(?:k\b)?\s*(?:per\s+(?:month|day|week|hour|annum|year)|monthly|daily|weekly|a\s+(?:month|day|week)|p\.?m\b|kwa\s+(?:mwezi|siku|wiki)|salary|mshahara)`)
+	// wageLeadRe: what precedes "pay" names the job's pay ("Salary: pay").
+	wageLeadRe = regexp.MustCompile(`(?i)\b(?:salary|mshahara|wage|wages)\b[^.!?\n]{0,15}$`)
+	// sendMoneyTailRe: what follows "send <figure>" makes it money: a
+	// currency or money word, or a phone number to send it to.
+	sendMoneyTailRe = regexp.MustCompile(`(?i)^[\d,.\s]*(?:ksh|kes|kshs|shs?|shilingi|bob|pesa|m-?pesa|(?:via|kwa|through|on|by)\s+m-?pesa|to\s+\+?0?\d{6,}|to\s+07|to\s+01)`)
 	// warningRe marks a paragraph that warns about fees rather than asks
 	// for one: "we don't ask candidates to pay any money", "never pay",
 	// "registration fee scams are common", "Hakuna ada".
@@ -92,16 +105,50 @@ func holdReasonFor(kind string, src *domain.Source, company, title, description 
 	return HoldReason(title, description)
 }
 
-// asksFee reports whether a paragraph asks the seeker to pay. A paragraph
-// that warns about fees ("we never ask candidates to pay") asks nothing.
+// asksFee reports whether a paragraph asks the seeker to pay. A named fee
+// with its amount always does; otherwise a paragraph that warns about fees
+// ("we never ask candidates to pay") asks nothing.
 func asksFee(paragraph string) bool {
+	if feeAmountRe.MatchString(paragraph) {
+		return true
+	}
 	if warningRe.MatchString(paragraph) {
 		return false
 	}
-	for _, re := range feeRes {
-		if re.MatchString(paragraph) {
+	return payTheFeeRe.MatchString(paragraph) || applicantPays(paragraph) || paysAmount(paragraph)
+}
+
+// applicantPays: the applicant pays or sends, and the clause is about
+// money ("pay a small fee"), not attention, references or reports.
+func applicantPays(text string) bool {
+	text = statementRe.ReplaceAllString(text, " ")
+	for _, m := range applicantPayRe.FindAllStringSubmatch(text, -1) {
+		if moneyWordRe.MatchString(m[1]) || moneyWordRe.MatchString(m[2]) {
 			return true
 		}
+	}
+	return false
+}
+
+// paysAmount: a payment verb with an amount that the seeker pays: not
+// the employer's pay ("We pay 15,000 per month", "Salary: pay 12,000"),
+// and for send/tuma money, not a count ("Tuma 2 picha", "send 3
+// references").
+func paysAmount(text string) bool {
+	for _, m := range payAmountRe.FindAllStringSubmatchIndex(text, -1) {
+		verb := strings.ToLower(text[m[2]:m[3]])
+		before, after := text[:m[0]], text[m[4]:]
+		if employerPaysRe.MatchString(before) || wageLeadRe.MatchString(before) || wageTailRe.MatchString(after) {
+			continue
+		}
+		if verb == "send" || verb == "tuma" {
+			figure := text[m[4]:m[5]]
+			isCount := figure[0] >= '0' && figure[0] <= '9'
+			if isCount && !sendMoneyTailRe.MatchString(after) {
+				continue
+			}
+		}
+		return true
 	}
 	return false
 }

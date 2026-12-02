@@ -53,8 +53,15 @@ func TestComplete_OwnerReplacesStoredPay(t *testing.T) {
 	require.InDelta(t, 15000.0, lo, 1e-9, "a sighting without pay keeps the stored pay")
 	require.InDelta(t, 20000.0, hi, 1e-9)
 
-	// The owner now states only a minimum above the old maximum: the pair
-	// is replaced, never left with min > max.
+	// The owner states only a minimum still under the stored maximum: the
+	// maximum stays.
+	pay("e", 18000, 0)
+	lo, hi = stored()
+	require.InDelta(t, 18000.0, lo, 1e-9)
+	require.InDelta(t, 20000.0, hi, 1e-9, "a maximum at or above the new minimum stays")
+
+	// The owner now states only a minimum above the old maximum: the old
+	// maximum is cleared, never left with min > max.
 	pay("d", 30000, 0)
 	lo, hi = stored()
 	require.InDelta(t, 30000.0, lo, 1e-9)
