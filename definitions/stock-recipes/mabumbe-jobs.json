@@ -12,10 +12,6 @@
     "link_pattern": "/jobs/",
     "detail_pattern": "^https?://[^/]+/jobs/[^/?#]+/?$",
     "window": true,
-    "location_filter": "africa",
-    "location_keep_unknown": [
-      "*"
-    ],
     "pagination": {
       "mode": "none",
       "max_pages": 40,

@@ -52,7 +52,7 @@ The crawler takes no shortcuts round a site's signals:
   the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
   BrighterMonday, LinkedIn and Indeed, every domain; and the Oracle
   Recruiting Cloud career sites of IOM, Save the Children, Mr Price,
-  Ecobank and Hilton by host, UNDP, UN Women and UNFPA by host and site), and their
+  Ecobank, Hilton and Marriott by host, UNDP, UN Women and UNFPA by host and site), and their
   seeds insert paused. The admin create, verify and dry-run paths and source
   discovery refuse them too (`sourceverify.IsBlockedURL`). On a host denied
   by site, the path is decoded and cleaned (`//`, `.` and `..`) before the
@@ -440,11 +440,11 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 
   | Source | robots.txt | Terms | Verdict |
   |---|---|---|---|
-  | Mabumbe Jobs (`jobs.mabumbe.com`, TZ and pan-African) | `*` allowed (Cloudflare content signal `search=yes, ai-train=no`) | no terms page found | **Added**: `mabumbe-jobs` |
+  | Mabumbe Jobs (`jobs.mabumbe.com`, TZ and pan-African; no market filter, Africa first not only) | `*` allowed (Cloudflare content signal `search=yes, ai-train=no`) | no terms page found | **Added**: `mabumbe-jobs` |
   | KEMRI e-recruitment (`erecruitment.kemri.go.ke:7070`) | 404 (allow) | none found | **Added**: `kemri-erecruitment` (its pages carry `<meta name="robots" content="noindex, nofollow">`, a search-engine hint the crawl rule does not cover; flagged to the owner) |
   | MSF Eastern Africa careers (`careers.msf.or.ke`) | 404 (allow) | msf.or.ke terms: cookies and privacy only | **Added**: `msf-eastern-africa` |
   | MSF on Recruitee (`medecinssansfrontiereswaca`, `msf`) | allow | MSF terms silent | **Added**: `recruitee-africa`, Africa-filtered |
-  | Marriott (`careers.marriott.com`, Oracle pod `ejwl`, site `CX`) | allow (Oracle 404) | marriott.com terms answer 403 to the bot: unreadable, so crawl | **Added**: one `oracle_orc` source per market country (UG, KE, RW, NG, GH, ZA) |
+  | Marriott (`careers.marriott.com`, Oracle pod `ejwl`, site `CX`) | allow (Oracle 404) | marriott.com terms of use (403 to the bot; read in the owner's review): no robot, spider or other automatic device, other than standard search engines | **Not added**: pod on the Oracle deny list |
   | The Ugandan Jobline | allow | "content … may not be copied or reused without permission" | **Not added**: on the brand deny list |
   | Hilton (`jobs.hilton.com`, Oracle pod `efet`) | allow | hilton.com site usage agreement: no material "may be copied, 'scraped' …", no robot or spider | **Not added**: pod on the Oracle deny list |
   | MSF OCA Workday (`msfoca.wd103`) | robots.txt answers a Cloudflare challenge (429) | - | **Blocked** |
@@ -466,18 +466,21 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   **KEMRI**: the landing page is a table of every open vacancy; one
   unpaginated page, read as a window (it empties between rounds), so it
   never takes listings down; vacancies leave by their closing date.
-  Its dates are month first with two-digit years (`parse_date_mdy`).
+  Its dates are month first with two-digit years, in East Africa Time
+  (`parse_date_mdy_eat`).
   **MSF Eastern Africa**: the portal's own page reads
   `/api/bc/job-vacancies` (no login); each posting's body is base64 HTML
   (`base64_decode`); the response carries staff names, which the recipe
-  does not read. One unpaginated response is never a complete pass.
+  does not read. A title marked "(Internal Advert)" is refused
+  (`refuse_internal_advert`). One unpaginated response is never a
+  complete pass.
   **Recruitee**: `{tenant}.recruitee.com/api/offers/` lists a board's
   every published offer, so a pass over all tenants is complete.
-  **Marriott**: 12,389 requisitions worldwide, past the engine's 3,000
-  cap, so each market country is a source of its own on the site's
-  location facet (`?locationId=`), complete when its list and details
-  are read. Marriott's terms could not be read (403), so the owner's rule
-  says crawl; Hilton's, on the same platform, forbid scraping.
+  **NEAIMS** (Kenya's labour exchange, seeded in the government portals
+  batch) is marked `informal`: its adverts are mostly agencies recruiting
+  house helps and drivers for the Gulf, the kind of post scams use. A
+  seed edit only reaches new environments; set it on the live row through
+  the admin.
 - **SAP SuccessFactors career sites** (`successfactors-sitemap`, and
   `successfactors-sitemap-africa` with the Africa filter for global
   employers): the site's own sitemap and the microdata on each job page
@@ -585,7 +588,7 @@ lists only that location, server side). The host must be on
   career-site page, a script-only page with no structured data.
 - **Terms.** Seed every employer whose terms do not clearly forbid it
   (the rule under Politeness and honesty). IOM, Save the
-  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank (and Hilton, read 2026-12-02) forbid commercial
+  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank (and Hilton and Marriott, 2026-12-02) forbid commercial
   reuse or robots (read 2026-11-30): they are on the `crawlpolicy` deny list
   (`ForbiddenOracleSites`), so the shared client refuses them at fetch time
   and the admin refuses to create or verify them; the seed guard test

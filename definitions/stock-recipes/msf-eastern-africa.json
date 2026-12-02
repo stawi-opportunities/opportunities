@@ -30,7 +30,8 @@
       "json_path": "$.fullTitle",
       "required": true,
       "transform": [
-        "collapse_ws"
+        "collapse_ws",
+        "refuse_internal_advert"
       ]
     },
     "description": {

@@ -22,7 +22,7 @@ import (
 // its landing page is a table of the 30 open vacancies (contract posts and
 // internships), each linking to /Home/SingleJobView/{ref}. The list and
 // two vacancy pages are real. Dates are month first, two-digit years
-// ("12/06/26 12:00:00 PM"). The one unpaginated list is read as a window:
+// ("12/06/26 12:00:00 PM"), East Africa Time. The one unpaginated list is read as a window:
 // a pass never takes listings down (an empty list between recruitment
 // rounds expires nothing); vacancies leave by their closing date.
 func TestKEMRIRecipeOnRealPages(t *testing.T) {
@@ -88,14 +88,14 @@ func TestKEMRIRecipeOnRealPages(t *testing.T) {
 				require.NotNil(t, it.PostedAt, it.ApplyURL)
 				if strings.HasSuffix(it.ApplyURL, "/VN01047") {
 					assert.Equal(t, "BSc Information Technology/Computer Science/Computer Engineering Internship - Nairobi", it.Title)
-					assert.Equal(t, "2026-12-12T17:00:00Z", it.Deadline.UTC().Format(time.RFC3339))
+					assert.Equal(t, "2026-12-12T14:00:00Z", it.Deadline.UTC().Format(time.RFC3339))
 					assert.Equal(t, "Internship", it.Attributes["employment_type"])
 					continue
 				}
 				assert.Equal(t, "Laboratory Technologists - Kilifi", it.Title)
 				assert.Equal(t, "KEMRI Wellcome Trust Research Programme - Kilifi", it.LocationText)
-				assert.Equal(t, "2026-12-06T12:00:00Z", it.Deadline.UTC().Format(time.RFC3339))
-				assert.Equal(t, "2026-11-16", it.PostedAt.Format("2006-01-02"))
+				assert.Equal(t, "2026-12-06T09:00:00Z", it.Deadline.UTC().Format(time.RFC3339))
+				assert.Equal(t, "2026-11-15T21:00:00Z", it.PostedAt.UTC().Format(time.RFC3339), "midnight in Nairobi")
 				assert.Equal(t, "Contract", it.Attributes["employment_type"])
 				assert.Contains(t, it.Description, "KMLTTB")
 			}

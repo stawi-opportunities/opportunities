@@ -14,7 +14,13 @@ func init() {
 		return stripTitleByline(s), nil
 	}
 	transformRegistry["parse_date_mdy"] = func(s string, _ transformCtx) (string, error) {
-		return parseDateMDY(s)
+		return parseDateMDY(s, time.UTC)
+	}
+	transformRegistry["parse_date_mdy_eat"] = func(s string, _ transformCtx) (string, error) {
+		return parseDateMDY(s, eat)
+	}
+	transformRegistry["refuse_internal_advert"] = func(s string, _ transformCtx) (string, error) {
+		return refuseInternalAdvert(s)
 	}
 	transformRegistry["base64_decode"] = func(s string, _ transformCtx) (string, error) {
 		return base64Decode(s)
@@ -25,25 +31,37 @@ var (
 	// "WASH Officer-Wajir at Save the Children International December
 	// 2026": the board's byline, the employer and the month it was posted,
 	// after the role.
+	// A bare trailing "<Month> <Year>" is left alone: it can be the role's
+	// own ("Graduate Trainee Programme January 2027").
 	titleAtEmployerDated = regexp.MustCompile(`(?i)^(.+?)\s+at\s+\S.*\s(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{4}$`)
-	// "SafetySA Digital and Content Marketing Manager, Midrand December
-	// 2026": only the month byline.
-	titleDated = regexp.MustCompile(`(?i)^(.+?)\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{4}$`)
+	// "Learning Manager (Internal Advert)", "Internal Vacancy: …".
+	internalAdvertRe = regexp.MustCompile(`(?i)\binternal\s+(?:advert(?:isement)?|vacancy|applicants\s+only)\b`)
 )
 
-// stripTitleByline drops the byline a board appends to its job titles:
-// " at <employer> <Month> <Year>", or a bare " <Month> <Year>". A title
-// with neither is returned as it was (trimmed).
+// eat is East Africa Time (UTC+3, no daylight saving), fixed so the
+// crawler needs no time-zone database.
+var eat = time.FixedZone("EAT", 3*60*60)
+
+// stripTitleByline drops the byline a board appends to its job titles,
+// " at <employer> <Month> <Year>". Any other title is returned as it was
+// (trimmed).
 func stripTitleByline(title string) string {
 	title = strings.TrimSpace(wsRe.ReplaceAllString(title, " "))
-	for _, re := range []*regexp.Regexp{titleAtEmployerDated, titleDated} {
-		if m := re.FindStringSubmatch(title); m != nil {
-			if role := strings.Trim(m[1], " ,-–—|:"); role != "" {
-				return role
-			}
+	if m := titleAtEmployerDated.FindStringSubmatch(title); m != nil {
+		if role := strings.Trim(m[1], " ,-–—|:"); role != "" {
+			return role
 		}
 	}
 	return title
+}
+
+// refuseInternalAdvert fails on a title marked as an internal advert, so a
+// required title drops the posting: only staff may apply.
+func refuseInternalAdvert(title string) (string, error) {
+	if internalAdvertRe.MatchString(title) {
+		return "", fmt.Errorf("refuse_internal_advert: internal advert %q", title)
+	}
+	return title, nil
 }
 
 // mdyLayouts are month-first dates, as US-built portals print them
@@ -53,12 +71,13 @@ var mdyLayouts = []string{
 }
 
 // parseDateMDY reads a month-first date (parse_date reads "01/02/2006" day
-// first); out is RFC 3339 in UTC, as parse_date gives.
-func parseDateMDY(s string) (string, error) {
+// first) as a local time in loc; out is RFC 3339 in UTC, as parse_date
+// gives.
+func parseDateMDY(s string, loc *time.Location) (string, error) {
 	s = strings.TrimSpace(wsRe.ReplaceAllString(s, " "))
 	s = strings.Replace(s, ": ", ":", 1) // "12/12/26: 5:00:00 PM"
 	for _, layout := range mdyLayouts {
-		if t, err := time.Parse(layout, s); err == nil {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
 			return t.UTC().Format(time.RFC3339), nil
 		}
 	}

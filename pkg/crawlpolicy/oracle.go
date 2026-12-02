@@ -35,6 +35,9 @@ var oracleSitesForbidden = []OracleSite{
 	// 2026-12-02); jobs.hilton.com fronts CX_1.
 	{Host: "efet.fa.us2.oraclecloud.com", Employer: "Hilton",
 		Terms: `hilton.com/en/p/site-usage-agreement/ (read 2026-12-02): "No material from the Site or any Internet site owned, operated, licensed, or controlled by us … may be copied, “scraped,” reproduced, republished" and "You will not use any robot, spider … to monitor or copy the Site"`},
+	// Marriott's own pod; careers.marriott.com fronts CX.
+	{Host: "ejwl.fa.us2.oraclecloud.com", Employer: "Marriott International",
+		Terms: `marriott.com/about/terms-of-use.mi (owner's review, 2026-12-02; the page answers 403 to the bot): no robot, spider or other automatic device to access or copy the site, other than standard search engines`},
 	// estm also serves WMO (CX_5001), IARC (CX_10001) and ICAO (CX_3001),
 	// whose terms were not reviewed: deny by site.
 	{Host: "estm.fa.em2.oraclecloud.com", Site: "CX_1", Employer: "UNDP",

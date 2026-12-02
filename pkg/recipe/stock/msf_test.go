@@ -22,7 +22,8 @@ import (
 // login), each posting's body base64-encoded HTML. The fixture is the real
 // response (five vacancies, three past their deadline) with the staff
 // names it carries blanked. One unpaginated response is never vouched for
-// as the whole board; vacancies leave by their deadline.
+// as the whole board; vacancies leave by their deadline. An internal
+// advert is refused.
 func TestMSFEasternAfricaRecipeOnTheRealAPI(t *testing.T) {
 	body, err := os.ReadFile("testdata/msf-ea-job-vacancies.json")
 	require.NoError(t, err)
@@ -55,6 +56,10 @@ func TestMSFEasternAfricaRecipeOnTheRealAPI(t *testing.T) {
 		assert.NotContains(t, it.Description, "<span", "the HTML body is decoded to text")
 		assert.Greater(t, len(it.Description), 500)
 	}
+	// "(Internal Advert)": only staff may apply, so the posting has no
+	// title and the accept gate refuses it.
+	assert.Empty(t, by[srv.URL+"/jobs/JOB0328"].Title)
+	assert.Equal(t, "DEPLOYMENT OFFICER, SDE", by[srv.URL+"/jobs/JOB0318"].Title)
 	it, ok := by[srv.URL+"/jobs/JOB0341"]
 	require.True(t, ok, "listed under the portal's own job page")
 	assert.Equal(t, "Procurement Team Leader", it.Title)

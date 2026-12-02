@@ -72,7 +72,7 @@
       "xpath": "(//ul[contains(@class,'job-post-det')]/li[strong[contains(.,'Advertised Date')]]/span)[1]",
       "transform": [
         "collapse_ws",
-        "parse_date_mdy"
+        "parse_date_mdy_eat"
       ]
     },
     "deadline": {
@@ -82,7 +82,7 @@
       "xpath": "(//ul[contains(@class,'job-post-det')]/li[strong[contains(.,'Closing Date')]]/span)[1]",
       "transform": [
         "collapse_ws",
-        "parse_date_mdy"
+        "parse_date_mdy_eat"
       ]
     },
     "attributes": {

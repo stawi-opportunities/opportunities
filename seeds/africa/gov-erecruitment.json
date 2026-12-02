@@ -26,6 +26,7 @@
     "kinds": [
       "job"
     ],
+    "informal": true,
     "recipe": "neaims-ke",
     "status": "active"
   },
