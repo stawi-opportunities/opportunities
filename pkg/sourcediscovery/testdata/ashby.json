@@ -1,0 +1,27 @@
+{
+ "jobs": [
+  {
+   "title": "Nurse",
+   "location": "Kigali",
+   "jobUrl": "https://jobs.ashbyhq.com/acme/1",
+   "descriptionHtml": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "address": {
+    "postalAddress": {
+     "addressCountry": "Rwanda"
+    }
+   },
+   "publishedAt": "2026-11-01T00:00:00Z"
+  },
+  {
+   "title": "Designer",
+   "location": "London",
+   "jobUrl": "https://jobs.ashbyhq.com/acme/2",
+   "descriptionHtml": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "address": {
+    "postalAddress": {
+     "addressCountry": "United Kingdom"
+    }
+   }
+  }
+ ]
+}

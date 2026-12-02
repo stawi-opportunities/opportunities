@@ -1,0 +1,32 @@
+{
+ "jobs": [
+  {
+   "title": "Field Sales Agent",
+   "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/1",
+   "location": {
+    "name": "Nairobi, Kenya"
+   },
+   "content": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "company_name": "Acme",
+   "first_published": "2026-11-20T10:00:00Z"
+  },
+  {
+   "title": "Backend Engineer",
+   "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/2",
+   "location": {
+    "name": "Berlin, Germany"
+   },
+   "content": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "company_name": "Acme"
+  },
+  {
+   "title": "Warehouse Supervisor",
+   "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/3",
+   "location": {
+    "name": "Kampala"
+   },
+   "content": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "company_name": "Acme"
+  }
+ ]
+}

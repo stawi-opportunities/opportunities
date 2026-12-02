@@ -73,7 +73,10 @@ func InitCrawl() error {
 	if err != nil {
 		return err
 	}
-	return InitDestination()
+	if err := InitDestination(); err != nil {
+		return err
+	}
+	return InitDiscovery()
 }
 
 // RecordHowToApplyUnavailable counts one peel that failed because inference

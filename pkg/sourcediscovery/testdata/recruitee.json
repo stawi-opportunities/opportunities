@@ -1,0 +1,23 @@
+{
+ "offers": [
+  {
+   "title": "Farm Supervisor",
+   "location": "Eldoret, Kenya",
+   "country": "Kenya",
+   "country_code": "KE",
+   "careers_url": "https://acme.recruitee.com/o/farm-supervisor",
+   "description": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "company_name": "Acme Farms",
+   "published_at": "2026-11-02 10:00:00 UTC"
+  },
+  {
+   "title": "Product Manager",
+   "location": "Amsterdam, Netherlands",
+   "country": "Netherlands",
+   "country_code": "NL",
+   "careers_url": "https://acme.recruitee.com/o/pm",
+   "description": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "company_name": "Acme Farms"
+  }
+ ]
+}

@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "https://{tenant}.recruitee.com/api/offers/",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$.offers",
+    "location_filter": "africa",
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 1000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.description",
+      "required": true
+    },
+    "issuing_entity": {
+      "from": [
+        "record",
+        "const"
+      ],
+      "const": "{name}",
+      "required": true,
+      "json_path": "$.company_name"
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.careers_url",
+      "required": true
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.location"
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.country",
+      "transform": [
+        "infer_country"
+      ]
+    },
+    "attributes": {
+      "ats_platform": {
+        "from": [
+          "const"
+        ],
+        "const": "{platform}"
+      },
+      "ats_tenant": {
+        "from": [
+          "const"
+        ],
+        "const": "{tenant}"
+      }
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.published_at",
+      "transform": [
+        "parse_date"
+      ]
+    }
+  }
+}

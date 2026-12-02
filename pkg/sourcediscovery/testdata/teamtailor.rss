@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:tt="https://teamtailor.com/locations">
+<channel><title>Acme</title>
+<item><title>Mechanic</title><link>https://acme.teamtailor.com/jobs/1-mechanic</link>
+<tt:locations><tt:location><tt:name>Dar</tt:name><tt:city>Dar es Salaam</tt:city><tt:country>Tanzania</tt:country></tt:location></tt:locations></item>
+<item><title>Driver</title><link>https://acme.teamtailor.com/jobs/2-driver</link>
+<tt:locations><tt:location><tt:city>Mwanza</tt:city><tt:country>Tanzania</tt:country></tt:location></tt:locations></item>
+<item><title>Recruiter</title><link>https://acme.teamtailor.com/jobs/3-recruiter</link></item>
+</channel></rss>

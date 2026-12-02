@@ -601,6 +601,30 @@ Because an unchanged listing is never re-fanned, a change to the matching rules 
 - The content hash alone covers externalID, title, company, location and description; the extra fields in the key are what make a change of kind, country, amount_max or posted_at (by day) re-embed and re-fan-out.
 - The embedding model is not stored per row: switching `EMBEDDING_MODEL` needs `embed-backfill -force`.
 
+## Automatic source discovery
+
+`pkg/sourcediscovery` proposes new sources; it never activates them. Every proposal is inserted **paused** with `discovered_by` set and `discovery_review=pending`, together with its evidence: the jobs it sampled, how many of them are in Africa and in which countries, and the robots.txt and terms checks. It is reviewed in the admin **Sources → Discovered · pending review** tab. Approve makes the source active (`POST /admin/sources/{id}/approve`), and reject or stop keeps it out for good, because discovery never re-proposes a base URL that is already in `sources`.
+
+**ATS boards** (`discovered_by=ats:<platform>`). Board tokens come from the Common Crawl URL index (`CCIndex`). The index is read one request at a time, at least 3s apart, with backoff (10s, doubling, 5 attempts) on the 5xx and 429 it serves under load. Each new board's public job feed is then sampled through the crawler's HTTP client, so robots.txt is read for our user agent and a disallowed board is never read. The client also applies the terms deny list and a per-host limiter. A board qualifies when its sampled jobs are located in an African country; remote-only roles do not count. When the source it would become crawls every listing (sitemap, workday, generic_html), a majority of the sampled jobs must be in Africa. Boards that already exist as sources, or that an aggregate recipe already lists (`greenhouse-africa`, `ashby-africa`), are skipped. Each run samples at most `max-tenants` boards per platform, chosen at random. Candidates are ordered East Africa first, and boards with East African jobs get priority high.
+
+| Platform | Index pattern | Sampled feed | Proposed source |
+|---|---|---|---|
+| greenhouse | `boards.greenhouse.io/*` | boards-api `/v1/boards/{t}/jobs` | `api` + board recipe (Africa filter) |
+| lever | `jobs.lever.co/*` | `api.lever.co/v0/postings/{t}` | `api` + board recipe |
+| ashby | `jobs.ashbyhq.com/*` | posting-api job-board | `api` + board recipe |
+| workable | `apply.workable.com/*` | widget `/api/v1/widget/accounts/{t}` | `api` + board recipe |
+| recruitee | `*.recruitee.com` | `/api/offers/` | `api` + board recipe |
+| manatal | `www.careers-page.com/*` | `/api/v1.0/c/{t}/jobs/` | `api` + board recipe (paged) |
+| breezy | `*.breezy.hr` | `/json` | `sitemap` (JobPosting JSON-LD pages) |
+| teamtailor | `*.teamtailor.com` | `/jobs.rss` | `sitemap` |
+| bamboohr | `*.bamboohr.com` | `/careers/list` | `generic_html`, listing `/careers`; recipe generated after approval |
+| zoho_recruit | `*.zohorecruit.com` | `/jobs/Careers` (embedded jobs JSON) | `generic_html`, listing `/jobs/Careers`; recipe generated after approval |
+| workday | `*.myworkdayjobs.com` | CXS `POST …/jobs`, 3 pages | `workday` |
+
+Board recipes are templates in `pkg/sourcediscovery/recipes/`. The source gets its own copy, recorded as model `discovery:<platform>`, so a seed reload never replaces it. SmartRecruiters is deliberately absent, because the robots.txt of `api.smartrecruiters.com` disallows every agent except LinkedInBot.
+
+Run it by hand with `go run ./cmd/ats-tenants -platform workable,recruitee -out candidates.json`. That prints the candidates and their evidence; `-insert` with `DATABASE_URL` inserts them for review, and `-format tokens` prints the tenant tokens only.
+
 ## Admin
 
 Create source → choose engine → optional stock recipe → verify/approve → test extract → crawl.  

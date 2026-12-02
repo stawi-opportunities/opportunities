@@ -1,0 +1,20 @@
+[
+ {
+  "text": "Driver",
+  "hostedUrl": "https://jobs.lever.co/acme/1",
+  "country": "KE",
+  "categories": {
+   "location": "Mombasa"
+  },
+  "description": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>"
+ },
+ {
+  "text": "Accountant",
+  "hostedUrl": "https://jobs.lever.co/acme/2",
+  "country": "US",
+  "categories": {
+   "location": "Austin, TX"
+  },
+  "description": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>"
+ }
+]

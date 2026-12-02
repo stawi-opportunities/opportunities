@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "https://api.lever.co/v0/postings/{tenant}?mode=json",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$",
+    "location_filter": "africa",
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 1000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.text",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.description",
+      "required": true
+    },
+    "issuing_entity": {
+      "from": [
+        "const"
+      ],
+      "const": "{name}",
+      "required": true
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.hostedUrl",
+      "required": true
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.categories.location"
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.categories.location",
+      "transform": [
+        "infer_country"
+      ]
+    },
+    "attributes": {
+      "ats_platform": {
+        "from": [
+          "const"
+        ],
+        "const": "{platform}"
+      },
+      "ats_tenant": {
+        "from": [
+          "const"
+        ],
+        "const": "{tenant}"
+      }
+    }
+  }
+}

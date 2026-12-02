@@ -1,0 +1,41 @@
+[
+ {
+  "id": "1",
+  "name": "Electrician",
+  "url": "https://acme.breezy.hr/p/1-electrician",
+  "location": {
+   "country": {
+    "name": "Ethiopia",
+    "id": "ET"
+   },
+   "city": "Addis Ababa",
+   "name": "Addis Ababa, ET"
+  }
+ },
+ {
+  "id": "2",
+  "name": "Plumber",
+  "url": "https://acme.breezy.hr/p/2-plumber",
+  "location": {
+   "country": {
+    "name": "Ethiopia",
+    "id": "ET"
+   },
+   "city": "Adama",
+   "name": "Adama, ET"
+  }
+ },
+ {
+  "id": "3",
+  "name": "Analyst",
+  "url": "https://acme.breezy.hr/p/3-analyst",
+  "location": {
+   "country": {
+    "name": "India",
+    "id": "IN"
+   },
+   "city": "Pune",
+   "name": "Pune, IN"
+  }
+ }
+]
