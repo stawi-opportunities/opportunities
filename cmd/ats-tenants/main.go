@@ -96,8 +96,11 @@ func main() {
 		MaxPages:    *pages,
 	}
 	runCfg := sourcediscovery.ATSConfig{
-		Index:        cc,
-		Fetcher:      httpx.NewClient(30*time.Second, userAgent).RespectRobots(),
+		Index: cc,
+		// No redirects: robots.txt is checked on the requested URL only, so
+		// a redirect hop would be fetched unchecked (a feed that redirects
+		// is no board). The public client refuses private addresses.
+		Fetcher:      httpx.NewClientFromDoer(httpx.NewPublicNoRedirectClient(30*time.Second), userAgent).RespectRobots(),
 		Limiter:      httpx.NewHostLimiter(*hostInterval),
 		HostInterval: *hostInterval,
 		Concurrency:  *conc,

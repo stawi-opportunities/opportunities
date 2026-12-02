@@ -18,6 +18,9 @@ import (
 // *repository.SourceRepository satisfies it.
 type SourceInserter interface {
 	InsertIfAbsent(ctx context.Context, s *domain.Source) (bool, error)
+	// HardDelete removes a proposal whose recipe could not be installed, so
+	// a later run proposes it again whole.
+	HardDelete(ctx context.Context, id string) error
 }
 
 // RecipeActivator installs a recipe on a source.
@@ -53,7 +56,13 @@ func (s RepoSink) Propose(ctx context.Context, c Candidate) (bool, error) {
 		if err := s.Recipes.Activate(ctx, src.ID, c.Proposal.Recipe, 1.0, "discovery:"+c.Platform, map[string]any{
 			"source": "discovery", "platform": c.Platform, "tenant": c.Tenant,
 		}); err != nil {
-			return true, fmt.Errorf("propose %s: recipe: %w", src.BaseURL, err)
+			// A proposal without its recipe would crawl nothing once
+			// approved, and KnownBoards would never let a later run retry
+			// it: take the row back out.
+			if derr := s.Sources.HardDelete(ctx, src.ID); derr != nil {
+				return false, fmt.Errorf("propose %s: recipe: %w (removing the source: %w)", src.BaseURL, err, derr)
+			}
+			return false, fmt.Errorf("propose %s: recipe: %w", src.BaseURL, err)
 		}
 	}
 	telemetry.RecordDiscoveryProposed(src.DiscoveredBy)
