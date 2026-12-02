@@ -43,7 +43,22 @@ var groups = []group{
 	{en: "mechanic", sw: "fundi magari", aliases: []string{"fundi wa magari"}},
 	{en: "tailor", sw: "fundi cherehani", aliases: []string{"fundi nguo"}},
 	{en: "carpenter", sw: "seremala", aliases: []string{"fundi seremala"}},
-	{en: "hairdresser", sw: "msusi", aliases: []string{"salonist", "fundi nywele"}},
+	{en: "hairdresser", sw: "msusi", aliases: []string{"salonist", "fundi nywele", "wasusi", "hair stylist", "braider", "hair braider"}},
+	{en: "barber", sw: "kinyozi", aliases: []string{"vinyozi"}},
+	{en: "teacher", sw: "mwalimu", aliases: []string{"walimu"}},
+	{en: "nurse", sw: "muuguzi", aliases: []string{"wauguzi"}},
+	{en: "doctor", sw: "daktari", aliases: []string{"madaktari"}},
+}
+
+// Occupations returns every occupation's names, its English name first
+// then its Swahili name and the rest. The job classifier
+// (pkg/opportunity) is tested to file each name under one category.
+func Occupations() [][]string {
+	out := make([][]string, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, g.terms())
+	}
+	return out
 }
 
 // terms is every name of g, English and Swahili first.

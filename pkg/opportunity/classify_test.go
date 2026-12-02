@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/stawi-opportunities/opportunities/pkg/roles"
 )
 
 func kindsRegistry(t *testing.T) *Registry {
@@ -294,6 +296,105 @@ func TestClassifyCategory_InformalJobs(t *testing.T) {
 	} {
 		if got := ClassifyCategory("job", c.title); got != c.want {
 			t.Errorf("ClassifyCategory(%q) = %q, want %q", c.title, got, c.want)
+		}
+	}
+}
+
+// Engineers, architects, beauty workers and the health, teaching and trade
+// roles East African ads name get their own categories, while the IT
+// engineers and architects, and beauty marketing, stay where they were.
+func TestClassifyCategory_OccupationCategories(t *testing.T) {
+	for _, c := range []struct{ title, want string }{
+		// Engineering and architecture.
+		{"Civil Engineer", "engineering"},
+		{"Senior Structural Engineer - Nairobi", "engineering"},
+		{"Electrical Engineer (Power Distribution)", "engineering"},
+		{"Mechanical Engineers wanted", "engineering"},
+		{"Biomedical Engineer", "engineering"},
+		{"Architect", "engineering"},
+		{"Landscape Architect", "engineering"},
+		{"Quantity Surveyor", "engineering"},
+		{"Land Surveyor", "engineering"},
+		{"Draughtsman", "engineering"},
+		{"Mhandisi wa ujenzi", "engineering"},
+		{"Electrical Engineering Lead", "engineering"},
+		// IT engineers and architects stay in IT.
+		{"Software Engineer", "programming"},
+		{"Senior Software Engineer", "programming"},
+		{"Data Architect", "data"},
+		{"Senior Data Architect", "data"},
+		{"Solutions Architect", "programming"},
+		{"Enterprise Architect", "programming"},
+		{"Cloud Architect", "devops"},
+		{"Network Engineer", "devops"},
+		{"Data Engineer", "data"},
+		{"Sales Engineer", "sales"},
+		{"Engineering Manager", "management"},
+		// Beauty, split out of the trades.
+		{"Hairdresser", "beauty"},
+		{"Salonist needed in Kahawa", "beauty"},
+		{"Barber", "beauty"},
+		{"Nail Technician", "beauty"},
+		{"Hair braider wanted", "beauty"},
+		{"Makeup Artist", "beauty"},
+		{"Make-up artist", "beauty"},
+		{"Spa Therapist", "beauty"},
+		{"Massage Therapist", "beauty"},
+		{"Msusi anahitajika", "beauty"},
+		{"Kinyozi", "beauty"},
+		{"Fundi nywele", "beauty"},
+		{"Salon Manager", "beauty"},
+		{"Beauty Brand Manager", "marketing"},
+		{"Beauty Category Marketing Manager", "marketing"},
+		{"Beauty Advisor", ""},
+		// Healthcare.
+		{"Surgeon", "healthcare"},
+		{"Consultant General Surgeon", "healthcare"},
+		{"Radiographer", "healthcare"},
+		{"Anaesthetist", "healthcare"},
+		{"Community Health Promoter", "healthcare"},
+		{"CHP - Kibera", "healthcare"},
+		{"Clinical Officer", "healthcare"},
+		{"Pharmaceutical Technologist", "healthcare"},
+		{"Daktari", "healthcare"},
+		// Education.
+		{"ECDE Teacher", "education"},
+		{"Mwalimu wa hisabati", "education"},
+		{"Tutor", "education"},
+		{"Assistant Lecturer", "education"},
+		{"Deputy Principal", "education"},
+		{"Principal Software Engineer", "programming"},
+		// Trades.
+		{"Fundi bomba", "trades"},
+		{"Fundi umeme", "trades"},
+		{"Solar Technician", "trades"},
+		{"AC Technician", "trades"},
+		{"Refrigeration Technician", "trades"},
+		{"Electrical Technician", "trades"},
+		{"Plumber", "trades"},
+		{"Fundi wa mjengo", "construction"},
+		{"Bricklayer", "construction"},
+	} {
+		if got := ClassifyCategory("job", c.title); got != c.want {
+			t.Errorf("ClassifyCategory(%q) = %q, want %q", c.title, got, c.want)
+		}
+	}
+}
+
+// Every name pkg/roles knows for an occupation (English, Swahili, aliases)
+// classifies, and into the category of the occupation's English name, so
+// search and the classifier read the same vocabulary.
+func TestClassifyCategory_RolesVocabularyInSync(t *testing.T) {
+	for _, names := range roles.Occupations() {
+		want := ClassifyCategory("job", names[0])
+		if want == "" {
+			t.Errorf("occupation %q has no category", names[0])
+			continue
+		}
+		for _, n := range names[1:] {
+			if got := ClassifyCategory("job", n); got != want {
+				t.Errorf("%q (a name of %q) = %q, want %q", n, names[0], got, want)
+			}
 		}
 	}
 }
