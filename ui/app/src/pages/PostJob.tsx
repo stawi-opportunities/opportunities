@@ -49,9 +49,14 @@ export default function PostJob() {
 }
 
 function SignedInPostJob() {
+  const { state } = useAuth();
+  // Ask only once the session is restored (a hinted session may still be
+  // initializing; asking then would fail and read as "not available").
+  const live = state === 'authenticated' || state === 'refreshing';
   const cfgQ = useQuery({
     queryKey: ['posting-config'],
     queryFn: postsApi.getPostingConfig,
+    enabled: live,
     retry: false,
     staleTime: 5 * 60_000,
   });
@@ -59,7 +64,8 @@ function SignedInPostJob() {
     if (cfgQ.data) applyPostingFlag(cfgQ.data.enabled);
   }, [cfgQ.data]);
 
-  if (cfgQ.isLoading) return <PageSkeleton />;
+  if (state === 'error') return <Unavailable />;
+  if (!live || cfgQ.isLoading) return <PageSkeleton />;
   const cfg = cfgQ.data;
   if (!cfg || !cfg.enabled) return <Unavailable />;
   if (cfg.blocker === 'phone_required' || cfg.verifiedPhones.length === 0) return <PhoneRequired />;
