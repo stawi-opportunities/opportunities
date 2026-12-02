@@ -144,6 +144,9 @@ func TestMigrate_APIRoleHoldsExactlyItsGrants(t *testing.T) {
 	// Drift: privileges outside the list, granted by hand.
 	require.NoError(t, db.Exec(`CREATE SEQUENCE drift_seq`).Error)
 	require.NoError(t, db.Exec(`CREATE FUNCTION drift_fn() RETURNS int LANGUAGE sql AS 'SELECT 1'`).Error)
+	// A procedure (prokind 'p') must be revoked as a PROCEDURE: REVOKE ... ON
+	// FUNCTION fails on it with 42809, which once broke setup in production.
+	require.NoError(t, db.Exec(`CREATE PROCEDURE drift_proc(n int, payload jsonb) LANGUAGE sql AS 'SELECT 1'`).Error)
 	for _, q := range []string{
 		`GRANT TRUNCATE, REFERENCES, TRIGGER ON sources TO opportunities_api_crawl`,
 		`GRANT UPDATE, DELETE ON crawl_jobs TO opportunities_api_crawl`,
@@ -152,6 +155,7 @@ func TestMigrate_APIRoleHoldsExactlyItsGrants(t *testing.T) {
 		`GRANT SELECT (id) ON migrations TO opportunities_api_crawl`,
 		`GRANT USAGE, SELECT ON SEQUENCE drift_seq TO opportunities_api_crawl`,
 		`GRANT EXECUTE ON FUNCTION drift_fn() TO opportunities_api_crawl`,
+		`GRANT EXECUTE ON PROCEDURE drift_proc(int, jsonb) TO opportunities_api_crawl`,
 		`GRANT CREATE ON SCHEMA public TO opportunities_api_crawl`,
 		`GRANT CREATE ON DATABASE ` + currentDatabase(t, db) + ` TO opportunities_api_crawl`,
 	} {
@@ -187,6 +191,7 @@ func TestMigrate_APIRoleHoldsExactlyItsGrants(t *testing.T) {
 	for _, c := range []struct{ q, what string }{
 		{`SELECT has_sequence_privilege('opportunities_api_crawl', 'drift_seq', 'USAGE')`, "sequence USAGE"},
 		{`SELECT coalesce(array_to_string(proacl, ','), '') LIKE '%opportunities_api_crawl=%' FROM pg_proc WHERE proname = 'drift_fn'`, "function EXECUTE"},
+		{`SELECT coalesce(array_to_string(proacl, ','), '') LIKE '%opportunities_api_crawl=%' FROM pg_proc WHERE proname = 'drift_proc'`, "procedure EXECUTE"},
 		{`SELECT has_schema_privilege('opportunities_api_crawl', 'public', 'CREATE')`, "schema CREATE"},
 		{`SELECT has_database_privilege('opportunities_api_crawl', current_database(), 'CREATE')`, "database CREATE"},
 	} {
