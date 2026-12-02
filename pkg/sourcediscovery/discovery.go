@@ -16,7 +16,9 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/stawi-opportunities/opportunities/pkg/locale"
 	"github.com/stawi-opportunities/opportunities/pkg/market"
@@ -75,7 +77,37 @@ func (f httpFetcher) do(ctx context.Context, method, url string, body []byte, he
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("read %s: %w", url, err)
 	}
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+		if wait, ok := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); ok {
+			return b, resp.StatusCode, &RetryAfterError{Status: resp.StatusCode, Wait: wait}
+		}
+	}
 	return b, resp.StatusCode, nil
+}
+
+// RetryAfterError is a 429 or 503 answer that said how long to wait.
+type RetryAfterError struct {
+	Status int
+	Wait   time.Duration
+}
+
+func (e *RetryAfterError) Error() string {
+	return fmt.Sprintf("HTTP %d, retry after %s", e.Status, e.Wait)
+}
+
+// parseRetryAfter reads a Retry-After header: seconds or an HTTP date.
+func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		return max(time.Duration(secs)*time.Second, 0), true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(t.Sub(now), 0), true
+	}
+	return 0, false
 }
 
 // Job is one listing read while sampling a candidate source.
