@@ -59,5 +59,8 @@ COPY --from=builder /app/definitions/stock-recipes /etc/stock-recipes
 # Opportunity kinds registry (OPPORTUNITY_KINDS_DIR default); loaded before
 # migrate and at runtime.
 COPY ./definitions/opportunity-kinds /etc/opportunity-kinds
+# Curated employer hosts source discovery checks on every run
+# (SOURCE_DISCOVERY_EMPLOYERS_FILE default).
+COPY ./definitions/discovery /etc/source-discovery
 
 ENTRYPOINT ["/crawler"]

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -130,31 +131,63 @@ func (c *CCIndex) indexAPI(ctx context.Context) (string, error) {
 	return cols[0].API, nil
 }
 
+// QueryOpts narrows an index query.
+type QueryOpts struct {
+	// Filters are CDX filter expressions ("~url:.*/careers.*").
+	Filters []string
+	// RandomPages, when set and the query spans more pages, reads that many
+	// pages picked at random instead of the first MaxPages: a ccTLD spans
+	// hundreds of pages, and successive runs then cover all of it.
+	RandomPages int
+}
+
 // URLs returns the distinct URLs the latest index holds for a CDX url
 // pattern ("apply.workable.com/*", "*.breezy.hr"), reading at most MaxPages
 // index pages. A page the server will not serve ends the scan with the URLs
 // read so far and ErrCCUnavailable.
 func (c *CCIndex) URLs(ctx context.Context, pattern string) ([]string, error) {
+	return c.Query(ctx, pattern, QueryOpts{})
+}
+
+// Query is URLs with filters and page sampling.
+func (c *CCIndex) Query(ctx context.Context, pattern string, opts QueryOpts) ([]string, error) {
 	api, err := c.indexAPI(ctx)
 	if err != nil {
 		return nil, err
 	}
 	q := url.Values{"url": {pattern}, "output": {"json"}, "fl": {"url"}}
-	pages := c.MaxPages
+	for _, f := range opts.Filters {
+		q.Add("filter", f)
+	}
+	total := 0
 	if body, err := c.get(ctx, api+"?"+q.Encode()+"&showNumPages=true"); err == nil {
 		var n struct {
 			Pages int `json:"pages"`
 		}
-		if json.Unmarshal(body, &n) == nil && n.Pages > 0 {
-			pages = min(pages, n.Pages)
+		if json.Unmarshal(body, &n) == nil {
+			total = n.Pages
 		}
 	} else if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	pages := make([]int, 0, c.MaxPages)
+	switch {
+	case total == 0:
+		// Unknown page count: read from the first until a page is empty.
+		for p := range c.MaxPages {
+			pages = append(pages, p)
+		}
+	case opts.RandomPages > 0 && total > opts.RandomPages:
+		pages = rand.Perm(total)[:opts.RandomPages]
+	default:
+		for p := range min(total, c.MaxPages) {
+			pages = append(pages, p)
+		}
+	}
 
 	seen := map[string]struct{}{}
 	var out []string
-	for p := range pages {
+	for _, p := range pages {
 		body, err := c.get(ctx, api+"?"+q.Encode()+"&page="+strconv.Itoa(p))
 		if p > 0 && errors.Is(err, errBadRequest) {
 			// Past the last page the index answers 400.
@@ -179,7 +212,7 @@ func (c *CCIndex) URLs(ctx context.Context, pattern string) ([]string, error) {
 				out = append(out, row.URL)
 			}
 		}
-		if lines == 0 {
+		if lines == 0 && total == 0 {
 			break
 		}
 	}

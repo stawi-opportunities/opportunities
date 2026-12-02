@@ -16,6 +16,25 @@ type CrawlerConfig struct {
 
 	SeedsDir string `env:"SEEDS_DIR" envDefault:"/seeds"`
 
+	// Source discovery (pkg/sourcediscovery): POST /admin/sources/discovery/run
+	// (Trustage, definitions/trustage/sources-discovery.json) starts one
+	// bounded run that proposes ATS boards and employer career sites as
+	// paused sources pending review. Disabled: the endpoint answers skipped.
+	SourceDiscoveryEnabled bool `env:"SOURCE_DISCOVERY_ENABLED" envDefault:"true"`
+	// Per run: ATS platforms scanned, boards sampled per platform, African
+	// country domains searched (East Africa, then the rest) and employer
+	// sites checked.
+	SourceDiscoveryPlatformsPerRun int `env:"SOURCE_DISCOVERY_PLATFORMS_PER_RUN" envDefault:"3"`
+	SourceDiscoveryMaxTenants      int `env:"SOURCE_DISCOVERY_MAX_TENANTS" envDefault:"100"`
+	SourceDiscoveryEATLDsPerRun    int `env:"SOURCE_DISCOVERY_EA_TLDS_PER_RUN" envDefault:"2"`
+	SourceDiscoveryOtherTLDsPerRun int `env:"SOURCE_DISCOVERY_OTHER_TLDS_PER_RUN" envDefault:"1"`
+	SourceDiscoveryMaxSites        int `env:"SOURCE_DISCOVERY_MAX_SITES" envDefault:"150"`
+	// Politeness: Common Crawl index requests are spaced CCInterval apart
+	// (one at a time); requests to any other host HostInterval apart.
+	SourceDiscoveryCCInterval   time.Duration `env:"SOURCE_DISCOVERY_CC_INTERVAL" envDefault:"3s"`
+	SourceDiscoveryHostInterval time.Duration `env:"SOURCE_DISCOVERY_HOST_INTERVAL" envDefault:"2s"`
+	SourceDiscoveryEmployers    string        `env:"SOURCE_DISCOVERY_EMPLOYERS_FILE" envDefault:"/etc/source-discovery/employers.json"`
+
 	UserAgent      string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://stawicv.com)"`
 	HTTPTimeoutSec int    `env:"HTTP_TIMEOUT_SEC" envDefault:"20"`
 	// RespectRobots makes every outbound crawl fetch obey the host's

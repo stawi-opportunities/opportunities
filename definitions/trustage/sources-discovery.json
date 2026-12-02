@@ -1,0 +1,43 @@
+{
+  "version": "1.0",
+  "name": "opportunities.sources.discovery",
+  "description": "Daily — wakes automatic source discovery (pkg/sourcediscovery) on the crawler: a bounded run that finds ATS boards (Common Crawl index, then each board's public job feed) and African employer career sites (sitemaps whose job pages carry JobPosting JSON-LD) with jobs in Africa, East Africa first, checks robots.txt for our user agent and the site's terms, and inserts each as a PAUSED source pending operator review (admin Sources → Discovered · pending review). Nothing it finds is crawled until approved. The endpoint returns 202 at once; the run happens in the crawler's background loop, one at a time. No-op while SOURCE_DISCOVERY_ENABLED=false.",
+  "input": {},
+  "config": {},
+  "timeout": "5m",
+  "on_error": {
+    "action": "abort"
+  },
+  "steps": [
+    {
+      "id": "source_discovery",
+      "type": "call",
+      "name": "Start a source-discovery run",
+      "timeout": "2m",
+      "retry": {
+        "max_attempts": 3,
+        "backoff_strategy": "exponential",
+        "initial_backoff": "30s"
+      },
+      "call": {
+        "action": "http.request",
+        "input": {
+          "url": "http://opportunities-crawler.${NAMESPACE}.svc/admin/sources/discovery/run",
+          "method": "POST",
+          "auth": {"mode": "service"},
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {}
+        }
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "opportunities.sources.discovery.default",
+      "cron_expr": "37 1 * * *",
+      "timezone": "UTC"
+    }
+  ]
+}

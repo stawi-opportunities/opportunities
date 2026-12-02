@@ -810,6 +810,13 @@ func main() {
 			},
 		}))
 
+	// Admin: automatic source discovery. Trustage fires this daily (see
+	// definitions/trustage/sources-discovery.json); the endpoint only wakes
+	// the source-discovery background loop, which runs one bounded run at a
+	// time and inserts what it finds PAUSED, pending operator review.
+	sourceDiscovery := newSourceDiscovery(ctx, svc, cfg, sourceRepo, recipeRepo)
+	adminMux.HandleFunc("POST /admin/sources/discovery/run", sourceDiscovery.Handler())
+
 	// Admin: peel how_to_apply via NVIDIA Build (same INFERENCE_* as recipes).
 	// Trustage: definitions/trustage/how-to-apply-backfill.json every 15m.
 	// The opportunities table lives in the product database, not the crawl
@@ -922,6 +929,7 @@ func main() {
 		}})
 	}
 	loops = append(loops, background.Loop{Name: "crawl-settings", Run: settings.Run})
+	loops = append(loops, background.Loop{Name: "source-discovery", Run: sourceDiscovery.Loop})
 	if destinationRunner != nil {
 		loops = append(loops, background.Loop{Name: "destination-enrich", Run: destinationRunner.Run})
 	}

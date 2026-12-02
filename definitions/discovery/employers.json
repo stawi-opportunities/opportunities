@@ -1,0 +1,137 @@
+[
+  {
+    "host": "safaricom.co.ke",
+    "name": "Safaricom",
+    "country": "KE"
+  },
+  {
+    "host": "kcbgroup.com",
+    "name": "KCB Group",
+    "country": "KE"
+  },
+  {
+    "host": "equitygroupholdings.com",
+    "name": "Equity Group",
+    "country": "KE"
+  },
+  {
+    "host": "co-opbank.co.ke",
+    "name": "Co-operative Bank of Kenya",
+    "country": "KE"
+  },
+  {
+    "host": "kengen.co.ke",
+    "name": "KenGen",
+    "country": "KE"
+  },
+  {
+    "host": "kplc.co.ke",
+    "name": "Kenya Power",
+    "country": "KE"
+  },
+  {
+    "host": "eabl.com",
+    "name": "East African Breweries",
+    "country": "KE"
+  },
+  {
+    "host": "ncbagroup.com",
+    "name": "NCBA Group",
+    "country": "KE"
+  },
+  {
+    "host": "britam.com",
+    "name": "Britam",
+    "country": "KE"
+  },
+  {
+    "host": "jubileeinsurance.com",
+    "name": "Jubilee Insurance",
+    "country": "KE"
+  },
+  {
+    "host": "kenya-airways.com",
+    "name": "Kenya Airways",
+    "country": "KE"
+  },
+  {
+    "host": "bidcoafrica.com",
+    "name": "Bidco Africa",
+    "country": "KE"
+  },
+  {
+    "host": "nationmedia.com",
+    "name": "Nation Media Group",
+    "country": "KE"
+  },
+  {
+    "host": "aku.edu",
+    "name": "Aga Khan University",
+    "country": "KE"
+  },
+  {
+    "host": "amref.org",
+    "name": "Amref Health Africa",
+    "country": "KE"
+  },
+  {
+    "host": "kemri.go.ke",
+    "name": "KEMRI",
+    "country": "KE"
+  },
+  {
+    "host": "knh.or.ke",
+    "name": "Kenyatta National Hospital",
+    "country": "KE"
+  },
+  {
+    "host": "mtn.co.ug",
+    "name": "MTN Uganda",
+    "country": "UG"
+  },
+  {
+    "host": "stanbicbank.co.ug",
+    "name": "Stanbic Bank Uganda",
+    "country": "UG"
+  },
+  {
+    "host": "umeme.co.ug",
+    "name": "Umeme",
+    "country": "UG"
+  },
+  {
+    "host": "crdbbank.co.tz",
+    "name": "CRDB Bank",
+    "country": "TZ"
+  },
+  {
+    "host": "nmbbank.co.tz",
+    "name": "NMB Bank",
+    "country": "TZ"
+  },
+  {
+    "host": "vodacom.co.tz",
+    "name": "Vodacom Tanzania",
+    "country": "TZ"
+  },
+  {
+    "host": "bk.rw",
+    "name": "Bank of Kigali",
+    "country": "RW"
+  },
+  {
+    "host": "mtn.co.rw",
+    "name": "MTN Rwanda",
+    "country": "RW"
+  },
+  {
+    "host": "ethiotelecom.et",
+    "name": "Ethio Telecom",
+    "country": "ET"
+  },
+  {
+    "host": "ethiopianairlines.com",
+    "name": "Ethiopian Airlines",
+    "country": "ET"
+  }
+]
