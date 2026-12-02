@@ -57,7 +57,8 @@ var categoryRules = map[string][]categoryRule{
 			"sales officer", "sales associate", "salesperson", "telesales", "account executive", "account manager",
 			"key accounts", "key account", "accounts manager", "business development"}},
 		{"finance", []string{"accountant", "auditor", "bookkeeper", "cashier", "treasurer", "financial analyst", "credit analyst",
-			"finance manager", "finance officer", "accounts assistant", "accounts clerk"}},
+			"finance manager", "finance officer", "accounts assistant", "accounts clerk",
+			"insurance surveyor", "claims surveyor", "loss adjuster"}},
 		{"data", []string{"data scientist", "data engineer", "data analyst", "BI analyst", "reporting analyst", "statistician",
 			"machine learning engineer", "AI engineer", "data architect", "AI architect"}},
 		{"programming", []string{"developer", "programmer", "software engineer", "backend", "back end", "frontend", "front end",
@@ -108,7 +109,7 @@ var categoryRules = map[string][]categoryRule{
 			"farm labourer", "farm labourers", "farm laborer", "farm attendant", "farm manager", "farm assistant",
 			"shamba boy", "shamba", "gardener", "gardeners", "mtunza bustani", "groundsman", "herdsman", "herdsmen", "herder", "milker",
 			"dairy worker", "poultry attendant", "poultry worker", "tea picker", "tea pickers", "fruit picker", "pickers",
-			"agronomist", "agricultural officer", "extension officer", "tractor driver", "tractor operator",
+			"agronomist", "agricultural officer", "tree surgeon", "tree surgeons", "arborist", "extension officer", "tractor driver", "tractor operator",
 			"mkulima", "wakulima", "kibarua wa shamba"}},
 		{"domestic-work", []string{"house help", "house helps", "househelp", "househelps", "house girl", "housegirl",
 			"house maid", "housemaid", "housemaids", "maid", "maids", "nanny", "nannies", "babysitter", "au pair",
@@ -191,8 +192,8 @@ var categoryRules = map[string][]categoryRule{
 // role): they decide only when no role noun matches.
 var jobDomainRules = []categoryRule{
 	{"devops", []string{"devops", "dev ops", "infrastructure", "cybersecurity", "cloud"}},
-	{"data", []string{"AI", "BI", "machine learning", "data analytics", "business intelligence", "data science"}},
-	{"programming", []string{"software"}},
+	{"data", []string{"AI", "BI", "ML", "machine learning", "data analytics", "business intelligence", "data science"}},
+	{"programming", []string{"software", "java"}},
 	{"design", []string{"graphic", "graphics"}},
 	{"marketing", []string{"marketing", "growth", "seo", "content", "brand", "communications"}},
 	{"sales", []string{"sales", "revenue"}},
@@ -264,6 +265,10 @@ func ClassifyCategory(kind string, texts ...string) string {
 			continue
 		}
 		m := matcher{words: words, shouted: len(words) > 1 && isShouted(text), leadingAcronym: kind == "job"}
+		if kind == "job" {
+			m.words = blankNames(words, jobIgnoredNames)
+			m.phraseUnless = jobPhraseUnless
+		}
 		for _, tier := range ruleTiers(kind) {
 			best, bestPos := "", len(words)
 			for _, rule := range tier {
@@ -282,9 +287,59 @@ func ClassifyCategory(kind string, texts ...string) string {
 	return ""
 }
 
+// jobIgnoredNames are employer names that hold a role noun and appear in
+// job titles: "Doctors Without Borders Driver" is a driver.
+var jobIgnoredNames = []string{"doctors without borders", "medecins sans frontieres", "médecins sans frontières"}
+
+// itArchitectWords mark an architect in IT ("Java Architect", "Data
+// Platform Architect", "SAP Architect"): the bare architect rule of
+// engineering does not apply to a title holding one.
+var itArchitectWords = []string{"software", "data", "solution", "solutions", "enterprise", "cloud", "devops", "dev ops",
+	"security", "network", "networks", "system", "systems", "IT", "ICT", "ict", "information", "platform", "platforms",
+	"java", "SAP", "sap", "salesforce", "aws", "azure", "ML", "AI", "BI", "machine learning", "integration",
+	"application", "applications", "technical", "infrastructure", "database", "digital", "web", "technology",
+	"api", "microsoft", "oracle", "erp", "crm", "analytics", "frontend", "backend", "mobile", "ux", "ui"}
+
+// jobPhraseUnless rules one phrase out (not its whole category) where any
+// of the words given appears in the title.
+var jobPhraseUnless = map[string][]string{
+	"architect":  itArchitectWords,
+	"architects": itArchitectWords,
+}
+
+// blankNames returns words with every occurrence of names blanked (the
+// positions kept), so no rule phrase matches inside them.
+func blankNames(words []string, names []string) []string {
+	out, copied := words, false
+	for _, n := range names {
+		nw := strings.Fields(n)
+		for i := 0; i+len(nw) <= len(out); i++ {
+			match := true
+			for j, w := range nw {
+				if !strings.EqualFold(out[i+j], w) {
+					match = false
+					break
+				}
+			}
+			if !match {
+				continue
+			}
+			if !copied {
+				out, copied = append([]string(nil), words...), true
+			}
+			for j := range nw {
+				out[i+j] = ""
+			}
+		}
+	}
+	return out
+}
+
 // matcher finds rule phrases in the words of one text.
 type matcher struct {
 	words []string
+	// phraseUnless rules a phrase out where one of its words appears.
+	phraseUnless map[string][]string
 	// shouted: the text is all capitals, so a capital word is no sign of
 	// an acronym; one only counts where it reads as one
 	// (domain.AcronymContext: "IT EQUIPMENT", "HEAD OF IT", not "AS IT MAY
@@ -299,6 +354,13 @@ type matcher struct {
 func (m matcher) first(phrases []string) int {
 	best := -1
 	for _, p := range phrases {
+		if u := m.phraseUnless[p]; len(u) > 0 {
+			plain := m
+			plain.phraseUnless = nil
+			if plain.first(u) >= 0 {
+				continue
+			}
+		}
 		pw := strings.Fields(p)
 		for i := 0; i+len(pw) <= len(m.words) && (best < 0 || i < best); i++ {
 			if m.at(i, pw) {
