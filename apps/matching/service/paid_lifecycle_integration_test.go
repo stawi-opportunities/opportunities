@@ -44,7 +44,7 @@ func (g *lifecycleGateway) CreateCheckout(_ context.Context, _ billing.CheckoutR
 	defer g.mu.Unlock()
 	g.n++
 	id := fmt.Sprintf("chk_e2e_%d", g.n)
-	return billing.CheckoutResult{Status: billing.StatusRedirect, Route: billing.RouteFlutterwave,
+	return billing.CheckoutResult{Status: billing.StatusRedirect, Route: billing.RouteCheckout,
 		PromptID: id, RedirectURL: "https://pay.test/" + id}, nil
 }
 

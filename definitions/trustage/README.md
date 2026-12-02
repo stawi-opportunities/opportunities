@@ -102,7 +102,7 @@ Fire → `POST …/invoices/{id}/settle` (that invoice only).
 
 Dunning renew: `BILLING_RENEWAL_RETRY_DELAYS_HOURS` / `BILLING_RENEWAL_MAX_ATTEMPTS`.  
 Settle polls: `BILLING_SETTLEMENT_RETRY_DELAYS_MINUTES` / `BILLING_SETTLEMENT_MAX_ATTEMPTS`.  
-Flutterwave **v4 OAuth only** for COF renewals.
+Saved-card (COF) renewals need a card rail that charges saved cards; none is configured (Flutterwave is retired), so renewals send the payer to the hosted checkout page.
 
 The crawler migration job renders and synchronizes every top-level JSON
 definition in this directory through Trustage. Definitions and their schedules

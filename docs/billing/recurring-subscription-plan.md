@@ -1,5 +1,10 @@
 # Extensible plan: automatic recurring subscriptions via service-billing
 
+> **Superseded provider detail (2026-12):** Flutterwave and Stripe are retired
+> platform-wide. Payments go through the hosted checkout page; the card rail is
+> Fincra, which does not charge saved cards, so renewals send the payer to the
+> hosted page. The Flutterwave mentions below are the original design record.
+
 **Status:** implemented (core path)  
 **Goal:** Make recurrent payments **trivial for product services** (Opportunities, future products) by owning schedule + invoices in **service-billing**, charging through **checkout/payment/Flutterwave v4 only**, and treating product DBs as an **entitlement cache** only.
 

@@ -41,7 +41,7 @@ type billingPlansResponse struct {
 
 // PlansHandler serves GET /billing/plans. Public (no auth) — the UI fetches
 // it with credentials omitted. Returns the static plan catalog plus the
-// payment route (always Flutterwave). country is sniffed from CF-IPCountry
+// payment route (always the hosted checkout). country is sniffed from CF-IPCountry
 // for display only.
 func PlansHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -49,7 +49,7 @@ func PlansHandler() http.HandlerFunc {
 		plans := billing.Catalog()
 		out := billingPlansResponse{
 			Country: country,
-			Route:   string(billing.RouteFlutterwave),
+			Route:   string(billing.RouteCheckout),
 			Plans:   make([]billingPlan, 0, len(plans)),
 		}
 		for _, p := range plans {
@@ -99,7 +99,7 @@ type checkoutInput struct {
 }
 
 // checkoutResponse is the SPA envelope for POST /billing/checkout.
-// Happy path: status=redirect + redirect_url → browser goes to Flutterwave.
+// Happy path: status=redirect + redirect_url → browser goes to the hosted checkout page.
 type checkoutResponse struct {
 	Status         string `json:"status"`
 	Route          string `json:"route"`
@@ -114,7 +114,7 @@ type checkoutResponse struct {
 //
 // Required steps:
 //  1. Validate plan
-//  2. Gateway.CreateCheckout (Flutterwave prompt + short-poll URL)
+//  2. Gateway.CreateCheckout (hosted checkout session)
 //  3. Persist checkout ledger row (best-effort)
 //  4. Return {status, redirect_url, prompt_id} for the SPA
 func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {

@@ -40,7 +40,7 @@ func TestPlansHandler_ReturnsCatalogAndRoute(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, "KE", body.Country)
-	require.Equal(t, "FLUTTERWAVE", body.Route)
+	require.Equal(t, "CHECKOUT", body.Route)
 	require.Len(t, body.Plans, 2) // starter + managed
 }
 
@@ -78,7 +78,7 @@ func candReq(t *testing.T, method, target, candidateID, body string) *http.Reque
 func TestCheckoutHandler_NilStoreFailsClosed(t *testing.T) {
 	t.Parallel()
 	gw := &stubGateway{createResult: billing.CheckoutResult{
-		Status: billing.StatusRedirect, Route: billing.RouteFlutterwave,
+		Status: billing.StatusRedirect, Route: billing.RouteCheckout,
 		PromptID: "chk_1", RedirectURL: "https://pay/abc",
 	}}
 	h := httpmw.NewCandidateAuth(nil)(v1.CheckoutHandler(v1.CheckoutDeps{Gateway: gw}))

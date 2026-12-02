@@ -66,7 +66,12 @@ export interface BillingPlan {
   usd_cents: number;
 }
 
-export type BillingRoute = 'FLUTTERWAVE';
+/**
+ * Payment route of a checkout. New checkouts are always `CHECKOUT` (the hosted
+ * checkout page picks the method). `FLUTTERWAVE` is only read: older stored
+ * checkouts carry it, and Flutterwave is retired.
+ */
+export type BillingRoute = 'CHECKOUT' | 'FLUTTERWAVE';
 
 export interface BillingPlansResponse {
   country: string;

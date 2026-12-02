@@ -2,8 +2,8 @@ import type { PlanId } from '@/utils/plans';
 import { authRuntime } from '@/auth/runtime';
 import { passEnd, type LegacySubscriptionFields } from '@/api/candidates';
 
-// Billing API — Flutterwave-only checkout.
-// Happy path: createCheckout → redirect_url → Flutterwave →
+// Billing API — hosted checkout (pay.stawi.org).
+// Happy path: createCheckout → redirect_url → hosted checkout page →
 // /dashboard/?billing=success&prompt_id=… → activation + celebrate.
 
 // ── Plans ─────────────────────────────────────────────────────────
@@ -20,7 +20,12 @@ export interface BillingPlan {
   usd_cents: number;
 }
 
-export type BillingRoute = 'FLUTTERWAVE';
+/**
+ * Payment route of a checkout. New checkouts are always `CHECKOUT` (the hosted
+ * checkout page picks the method). `FLUTTERWAVE` is only read: older stored
+ * checkouts carry it, and Flutterwave is retired.
+ */
+export type BillingRoute = 'CHECKOUT' | 'FLUTTERWAVE';
 
 export interface BillingPlansResponse {
   country: string;

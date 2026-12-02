@@ -307,8 +307,8 @@ type CandidatesConfig struct {
 	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://stawicv.com"`
 	// CheckoutServiceURI is the base for checkout's internal session API
 	// (cluster DNS, e.g. http://service-payment-checkout.finance.svc:80).
-	// When set, CreateCheckout opens pay.stawi.org embedded card checkout
-	// (Stripe Link style) instead of a Flutterwave multipay redirect.
+	// When set, CreateCheckout opens the pay.stawi.org hosted checkout page;
+	// without it checkout is refused.
 	CheckoutServiceURI string `env:"CHECKOUT_SERVICE_URI" envDefault:""`
 	// CheckoutInternalToken authenticates POST /internal/v1/sessions on checkout.
 	// Must match CHECKOUT_INTERNAL_TOKEN or CHECKOUT_SIGNING_SECRET there.

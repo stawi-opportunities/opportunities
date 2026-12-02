@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"buf.build/gen/go/antinvestor/payment/connectrpc/go/v2/v1/paymentv1connect"
@@ -18,11 +17,10 @@ import (
 )
 
 // PaymentClient is the subset of the antinvestor PaymentServiceClient the
-// legacy direct-prompt path uses. Declaring it locally lets tests substitute a
-// fake without the full Connect client surface.
+// gateway uses. Declaring it locally lets tests substitute a fake without the
+// full Connect client surface.
 type PaymentClient interface {
 	CreatePaymentLink(ctx context.Context, req *paymentv1.CreatePaymentLinkRequest) (*paymentv1.CreatePaymentLinkResponse, error)
-	InitiatePrompt(ctx context.Context, req *paymentv1.InitiatePromptRequest) (*paymentv1.InitiatePromptResponse, error)
 	Status(ctx context.Context, req *commonv1.StatusRequest) (*commonv1.StatusResponse, error)
 }
 
@@ -37,8 +35,8 @@ type GatewayOptions struct {
 
 	// CheckoutServiceURI is the base URL for checkout's internal session API
 	// (e.g. http://service-payment-checkout.finance.svc:80).
-	// When set, CreateCheckout opens pay.stawi.org hosted checkout (embedded card)
-	// instead of a Flutterwave multipay redirect.
+	// Required: CreateCheckout opens the pay.stawi.org hosted checkout page and
+	// refuses without it.
 	CheckoutServiceURI string
 
 	// CheckoutInternalToken must match CHECKOUT_INTERNAL_TOKEN / signing secret
@@ -48,23 +46,11 @@ type GatewayOptions struct {
 	// CheckoutPublicBaseURL is optional override when the session response
 	// lacks pageUrl (normally checkout returns PublicBaseURL + /c/{ref}).
 	CheckoutPublicBaseURL string
-
-	// PreferCard restricts hosted methods to card (embedded) when true.
-	// Default true for opportunities subscriptions.
-	PreferCard *bool
-
-	// RedirectPollAttempts short-polls Status after InitiatePrompt for
-	// checkout_url (legacy path only). 0 uses default (~10s total).
-	RedirectPollAttempts int
-	// RedirectPollInterval is the sleep between short-polls. 0 uses default.
-	RedirectPollInterval time.Duration
 }
 
-// paymentGateway implements collection via:
-//
-//  1. Preferred: CheckoutService.CreateCheckoutSession → pay.stawi.org/c/{ref}
-//     (embedded Flutterwave v4 card on our domain; provider-switchable route)
-//  2. Fallback: InitiatePrompt(route=flutterwave) + short-poll for hosted URL
+// paymentGateway collects through the hosted checkout page:
+// CheckoutService.CreateCheckoutSession → pay.stawi.org/c/{ref}, which picks
+// the payment method and provider. Without a checkout service it refuses.
 //
 // On success the browser returns to PublicSiteURL/dashboard/?billing=success&session=…
 // and Activate still reconciles via prompt/session status.
@@ -75,14 +61,8 @@ type paymentGateway struct {
 }
 
 // NewPaymentGateway builds a Gateway. When opts.CheckoutServiceURI is set,
-// sessions are created on the hosted checkout page (Stripe Link style).
+// sessions are created on the hosted checkout page.
 func NewPaymentGateway(pay PaymentClient, opts GatewayOptions) Gateway {
-	if opts.RedirectPollAttempts <= 0 {
-		opts.RedirectPollAttempts = 40
-	}
-	if opts.RedirectPollInterval <= 0 {
-		opts.RedirectPollInterval = 250 * time.Millisecond
-	}
 	var co CheckoutSessionClient
 	if strings.TrimSpace(opts.CheckoutServiceURI) != "" {
 		co = NewHTTPCheckoutClient(
@@ -96,40 +76,20 @@ func NewPaymentGateway(pay PaymentClient, opts GatewayOptions) Gateway {
 
 // NewPaymentGatewayWithCheckout injects a custom checkout client (tests).
 func NewPaymentGatewayWithCheckout(pay PaymentClient, checkout CheckoutSessionClient, opts GatewayOptions) Gateway {
-	if opts.RedirectPollAttempts <= 0 {
-		opts.RedirectPollAttempts = 40
-	}
-	if opts.RedirectPollInterval <= 0 {
-		opts.RedirectPollInterval = 250 * time.Millisecond
-	}
 	return &paymentGateway{pay: pay, checkout: checkout, opts: opts}
 }
 
-func (g *paymentGateway) preferCard() bool {
-	if g.opts.PreferCard == nil {
-		return true
-	}
-	return *g.opts.PreferCard
-}
-
 func (g *paymentGateway) CreateCheckout(ctx context.Context, req CheckoutRequest) (CheckoutResult, error) {
-	// Card-first products must use hosted pay.* (embedded AES-GCM card → v4 OAuth).
-	// Direct InitiatePrompt without encrypted card fields cannot charge with
-	// OAuth-only credentials and must not fall back to FLWSECK multipay.
 	if g.checkout != nil {
 		return g.createHostedCheckout(ctx, req)
 	}
-	if g.preferCard() {
-		return CheckoutResult{
-			Status: StatusFailed,
-			Route:  RouteFlutterwave,
-			Error: "checkout is not configured: set CHECKOUT_SERVICE_URI so payers " +
-				"open pay.stawi.org (embedded card). OAuth-only Flutterwave cannot " +
-				"open Standard multipay without FLWSECK_*",
-		}, nil
-	}
-	// Non-card (e.g. MoMo-only) may still use direct prompts.
-	return g.createLegacyPromptCheckout(ctx, req)
+	// There is no direct-prompt fallback: card payments are only collected on
+	// the hosted checkout page.
+	return CheckoutResult{
+		Status: StatusFailed,
+		Route:  RouteCheckout,
+		Error:  "checkout is not configured: set CHECKOUT_SERVICE_URI so payers open the hosted checkout page",
+	}, nil
 }
 
 func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutRequest) (CheckoutResult, error) {
@@ -137,9 +97,6 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	amount := formatPlanAmount(req.Plan)
 
 	methods := []string{"card"}
-	if !g.preferCard() {
-		methods = nil // all methods for currency
-	}
 
 	// JWT sub === profile_id → ProfileService.GetById → contacts[].detail.
 	profileID := strings.TrimSpace(req.ProfileID)
@@ -199,8 +156,6 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 		Metadata:  meta,
 	})
 	if err != nil {
-		// Never fall back to naked card InitiatePrompt under OAuth — that path
-		// only works with FLWSECK multipay or encrypted card extras.
 		return CheckoutResult{}, fmt.Errorf("billing: create checkout session: %w", err)
 	}
 
@@ -211,7 +166,7 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	if pageURL == "" {
 		return CheckoutResult{
 			Status:   StatusFailed,
-			Route:    RouteFlutterwave,
+			Route:    RouteCheckout,
 			PromptID: sessionID,
 			Error:    "checkout page url missing",
 		}, nil
@@ -221,125 +176,13 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	// ledger, return URL, and webhook share one key.
 	return CheckoutResult{
 		Status:      StatusRedirect,
-		Route:       RouteFlutterwave,
+		Route:       RouteCheckout,
 		PromptID:    sessionID,
 		RedirectURL: pageURL,
 	}, nil
 }
 
-func (g *paymentGateway) createLegacyPromptCheckout(ctx context.Context, req CheckoutRequest) (CheckoutResult, error) {
-	res, err := g.initiateFlutterwave(ctx, req)
-	if err != nil {
-		return CheckoutResult{}, err
-	}
-	if res.RedirectURL != "" || res.Status == StatusPaid || res.Status == StatusFailed {
-		return res, nil
-	}
-	res, err = g.awaitRedirect(ctx, res)
-	if err != nil {
-		return res, err
-	}
-	if res.RedirectURL == "" && res.Status != StatusPaid && res.Status != StatusFailed {
-		res.Status = StatusFailed
-		if res.Error == "" {
-			res.Error = "payment page was not ready in time; please try again"
-		}
-	}
-	return res, nil
-}
-
-func (g *paymentGateway) initiateFlutterwave(ctx context.Context, req CheckoutRequest) (CheckoutResult, error) {
-	promptID := "chk_" + xid.New().String()
-	amount := commonv1.Money_builder{
-		CurrencyCode: req.Plan.Currency,
-		Units:        int64(req.Plan.USDCents / 100),
-		Nanos:        int32((req.Plan.USDCents % 100) * 10_000_000),
-	}.Build()
-
-	phone := strings.TrimSpace(req.Phone)
-	email := strings.TrimSpace(req.Email)
-	sourceDetail := email
-	if sourceDetail == "" {
-		sourceDetail = phone
-	}
-
-	success := g.successURL(promptID)
-	extras := map[string]any{
-		"plan_id":             string(req.Plan.ID),
-		"payment_method_type": "card",
-	}
-	if email != "" {
-		extras["customer_email"] = email
-		extras["email"] = email
-	}
-	if success != "" {
-		extras["success_url"] = success
-		extras["redirect_url"] = success
-	}
-	extraStruct, err := structpb.NewStruct(extras)
-	if err != nil {
-		return CheckoutResult{}, fmt.Errorf("billing: build prompt extras: %w", err)
-	}
-
-	profileID := strings.TrimSpace(req.ProfileID)
-	if profileID == "" {
-		profileID = strings.TrimSpace(req.CandidateID)
-	}
-	accountRef := "stawi-" + req.CandidateID
-	if len(accountRef) > 40 {
-		accountRef = accountRef[:40]
-	}
-
-	in := paymentv1.InitiatePromptRequest_builder{
-		Id:     promptID,
-		Route:  "flutterwave",
-		Amount: amount,
-		Source: commonv1.ContactLink_builder{
-			ProfileId: profileID,
-			ContactId: phone,
-			Detail:    sourceDetail,
-		}.Build(),
-		Recipient: commonv1.ContactLink_builder{
-			ProfileId: profileID,
-			ContactId: phone,
-			Detail:    sourceDetail,
-		}.Build(),
-		RecipientAccount: paymentv1.Account_builder{
-			AccountNumber: accountRef,
-			Name:          "stawi-opportunities",
-			CountryCode:   "US",
-		}.Build(),
-		Extra: extraStruct,
-	}.Build()
-
-	resp, err := g.pay.InitiatePrompt(ctx, in)
-	if err != nil {
-		return CheckoutResult{}, fmt.Errorf("billing: initiate prompt: %w", err)
-	}
-	data := resp.GetData()
-	if id := data.GetId(); id != "" {
-		promptID = id
-	}
-	st := mapStatus(data.GetStatus())
-	redirect := payURLFromExtras(data.GetExtras(), success)
-	errMsg := extraString(data.GetExtras(), "error")
-	if redirect != "" && st != StatusFailed && st != StatusPaid {
-		st = StatusRedirect
-	}
-	if st == StatusRedirect && redirect == "" {
-		st = StatusPending
-	}
-	return CheckoutResult{
-		Status:         st,
-		Route:          RouteFlutterwave,
-		PromptID:       promptID,
-		SubscriptionID: data.GetExternalId(),
-		RedirectURL:    redirect,
-		Error:          errMsg,
-	}, nil
-}
-
-// successURL is the fixed return target after payment (hosted checkout or FW).
+// successURL is the fixed return target after payment on the hosted checkout page.
 func (g *paymentGateway) successURL(promptID string) string {
 	site := strings.TrimRight(strings.TrimSpace(g.opts.PublicSiteURL), "/")
 	if site == "" {
@@ -413,33 +256,6 @@ func (g *paymentGateway) paymentStatus(ctx context.Context, promptID string) (St
 		SubscriptionID: msg.GetExternalId(),
 		Error:          errMsg,
 	}, nil
-}
-
-func (g *paymentGateway) awaitRedirect(ctx context.Context, res CheckoutResult) (CheckoutResult, error) {
-	for i := 0; i < g.opts.RedirectPollAttempts; i++ {
-		if err := ctx.Err(); err != nil {
-			return res, err
-		}
-		st, err := g.paymentStatus(ctx, res.PromptID)
-		if err != nil {
-			// Soft-fail polls; keep waiting.
-			time.Sleep(g.opts.RedirectPollInterval)
-			continue
-		}
-		if st.RedirectURL != "" {
-			res.Status = StatusRedirect
-			res.RedirectURL = st.RedirectURL
-			return res, nil
-		}
-		if st.Status == StatusPaid || st.Status == StatusFailed {
-			res.Status = st.Status
-			res.Error = st.Error
-			res.SubscriptionID = st.SubscriptionID
-			return res, nil
-		}
-		time.Sleep(g.opts.RedirectPollInterval)
-	}
-	return res, nil
 }
 
 func mapStatus(s commonv1.STATUS) Status {
