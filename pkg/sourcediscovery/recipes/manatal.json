@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "https://www.careers-page.com/api/v1.0/c/{tenant}/jobs/",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$.results",
+    "location_filter": "africa",
+    "pagination": {
+      "mode": "page_param",
+      "param": "page",
+      "max_pages": 50,
+      "delay_ms": 1000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.position_name",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.description",
+      "required": true
+    },
+    "issuing_entity": {
+      "from": [
+        "const"
+      ],
+      "const": "{name}",
+      "required": true
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.hash",
+      "required": true,
+      "prefix": "https://www.careers-page.com/{tenant}/job/"
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.location_display"
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.country",
+      "transform": [
+        "infer_country"
+      ]
+    },
+    "attributes": {
+      "ats_platform": {
+        "from": [
+          "const"
+        ],
+        "const": "{platform}"
+      },
+      "ats_tenant": {
+        "from": [
+          "const"
+        ],
+        "const": "{tenant}"
+      }
+    }
+  }
+}

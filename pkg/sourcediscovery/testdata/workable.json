@@ -1,0 +1,53 @@
+{
+ "name": "Acme",
+ "description": null,
+ "jobs": [
+  {
+   "title": "Cook",
+   "shortcode": "A1",
+   "url": "https://apply.workable.com/j/A1",
+   "country": "Tanzania",
+   "city": "Arusha",
+   "locations": [
+    {
+     "country": "Tanzania",
+     "countryCode": "TZ",
+     "city": "Arusha"
+    }
+   ],
+   "description": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "published_on": "2026-11-23"
+  },
+  {
+   "title": "Watchman",
+   "shortcode": "A2",
+   "url": "https://apply.workable.com/j/A2",
+   "country": "Kenya",
+   "city": "Nakuru",
+   "locations": [
+    {
+     "country": "Kenya",
+     "countryCode": "KE",
+     "city": "Nakuru"
+    }
+   ],
+   "description": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "published_on": "2026-11-22"
+  },
+  {
+   "title": "Box Truck Driver",
+   "shortcode": "A3",
+   "url": "https://apply.workable.com/j/A3",
+   "country": "United States",
+   "city": "Wellsburg",
+   "locations": [
+    {
+     "country": "United States",
+     "countryCode": "US",
+     "city": "Wellsburg"
+    }
+   ],
+   "description": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>"
+  }
+ ]
+}

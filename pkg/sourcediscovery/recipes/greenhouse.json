@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "https://boards-api.greenhouse.io/v1/boards/{tenant}/jobs?content=true",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$.jobs",
+    "location_filter": "africa",
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 1000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.content",
+      "required": true
+    },
+    "issuing_entity": {
+      "from": [
+        "record",
+        "const"
+      ],
+      "const": "{name}",
+      "required": true,
+      "json_path": "$.company_name"
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.absolute_url",
+      "required": true
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.location.name"
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.location.name",
+      "transform": [
+        "infer_country"
+      ]
+    },
+    "attributes": {
+      "ats_platform": {
+        "from": [
+          "const"
+        ],
+        "const": "{platform}"
+      },
+      "ats_tenant": {
+        "from": [
+          "const"
+        ],
+        "const": "{tenant}"
+      }
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.first_published",
+      "transform": [
+        "parse_date"
+      ]
+    }
+  }
+}

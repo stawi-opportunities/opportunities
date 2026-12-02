@@ -1,0 +1,31 @@
+{
+ "meta": {
+  "totalCount": 2
+ },
+ "result": [
+  {
+   "id": "12",
+   "jobOpeningName": "Security Guard",
+   "location": {
+    "city": "Lagos",
+    "state": null
+   },
+   "atsLocation": {
+    "country": "Nigeria",
+    "city": "Lagos"
+   }
+  },
+  {
+   "id": "13",
+   "jobOpeningName": "Cleaner",
+   "location": {
+    "city": "Abuja",
+    "state": null
+   },
+   "atsLocation": {
+    "country": "Nigeria",
+    "city": "Abuja"
+   }
+  }
+ ]
+}

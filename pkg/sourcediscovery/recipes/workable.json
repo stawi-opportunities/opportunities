@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "https://apply.workable.com/api/v1/widget/accounts/{tenant}?details=true",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$.jobs",
+    "location_filter": "africa",
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 1000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.description",
+      "required": true
+    },
+    "issuing_entity": {
+      "from": [
+        "const"
+      ],
+      "const": "{name}",
+      "required": true
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.url",
+      "required": true
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.city"
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.country",
+      "transform": [
+        "infer_country"
+      ]
+    },
+    "attributes": {
+      "ats_platform": {
+        "from": [
+          "const"
+        ],
+        "const": "{platform}"
+      },
+      "ats_tenant": {
+        "from": [
+          "const"
+        ],
+        "const": "{tenant}"
+      }
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.published_on",
+      "transform": [
+        "parse_date"
+      ]
+    }
+  }
+}

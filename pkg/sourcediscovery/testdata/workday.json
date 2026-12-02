@@ -1,0 +1,20 @@
+{
+ "total": 3,
+ "jobPostings": [
+  {
+   "title": "Branch Manager",
+   "externalPath": "/job/Nairobi/Branch-Manager_R1",
+   "locationsText": "Nairobi, Kenya"
+  },
+  {
+   "title": "Teller",
+   "externalPath": "/job/Kisumu/Teller_R2",
+   "locationsText": "Kisumu"
+  },
+  {
+   "title": "Risk Analyst",
+   "externalPath": "/job/Johannesburg/Risk_R3",
+   "locationsText": "2 Locations"
+  }
+ ]
+}

@@ -1,0 +1,25 @@
+{
+ "count": 2,
+ "next": null,
+ "previous": null,
+ "results": [
+  {
+   "id": 1,
+   "hash": "H1",
+   "position_name": "House Help",
+   "description": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "country": "Uganda",
+   "city": "Entebbe",
+   "location_display": "Entebbe, Uganda"
+  },
+  {
+   "id": 2,
+   "hash": "H2",
+   "position_name": "Chef",
+   "description": "<p>We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. We are hiring a dedicated professional to join our growing team and help us serve customers across the region. </p>",
+   "country": "",
+   "city": "",
+   "location_display": ""
+  }
+ ]
+}
