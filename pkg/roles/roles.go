@@ -16,6 +16,10 @@ import (
 type group struct {
 	en, sw  string
 	aliases []string
+	// unless are words whose presence means a name of the group was not
+	// meant: search tokenises "In-house Help Desk" as … house, help, so
+	// the phrase "house help" matches it.
+	unless []string
 }
 
 var groups = []group{
@@ -23,7 +27,8 @@ var groups = []group{
 	{en: "security guard", sw: "mlinzi", aliases: []string{"watchman", "askari", "walinzi", "night guard", "gateman"}},
 	{en: "driver", sw: "dereva", aliases: []string{"madereva", "chauffeur"}},
 	{en: "house help", sw: "mfanyakazi wa nyumbani", aliases: []string{"househelp", "housegirl", "house girl",
-		"house maid", "housemaid", "maid", "nanny", "domestic worker", "msichana wa kazi", "dada wa kazi", "yaya"}},
+		"house maid", "housemaid", "maid", "nanny", "domestic worker", "msichana wa kazi", "dada wa kazi", "yaya"},
+		unless: []string{"in-house"}},
 	{en: "farm worker", sw: "mkulima", aliases: []string{"farm hand", "farmhand", "shamba boy", "shamba", "farm labourer", "wakulima"}},
 	{en: "gardener", sw: "mtunza bustani", aliases: []string{"shamba boy", "groundsman"}},
 	{en: "cleaner", sw: "msafishaji", aliases: []string{"janitor", "wasafishaji", "cleaning staff"}},
@@ -72,9 +77,11 @@ func find(ws, phrase []string) int {
 // Alternative is q with the occupation it names called another way: Name
 // is that other name, Rest the rest of q's words, and Text the whole
 // rewritten query ("mpishi nairobi" → Name "cook", Rest "nairobi", Text
-// "cook nairobi").
+// "cook nairobi"). A listing holding any of Unless ("in-house") is not a
+// match for Name.
 type Alternative struct {
 	Name, Rest, Text string
+	Unless           []string
 }
 
 // Alternatives returns q with one occupation named another way, at most
@@ -110,7 +117,7 @@ func Alternatives(q string, limit int) []Alternative {
 				continue
 			}
 			seen[text] = true
-			out = append(out, Alternative{Name: name, Rest: rest, Text: text})
+			out = append(out, Alternative{Name: name, Rest: rest, Text: text, Unless: g.unless})
 			if len(out) == limit {
 				return out
 			}

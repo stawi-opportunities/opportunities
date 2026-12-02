@@ -67,4 +67,5 @@ func TestAlternatives_SplitTheNameFromTheRest(t *testing.T) {
 	alts := Alternatives("Mpishi Nairobi", 20)
 	require.Contains(t, alts, Alternative{Name: "cook", Rest: "nairobi", Text: "cook nairobi"})
 	require.Contains(t, Alternatives("askari", 20), Alternative{Name: "security guard", Text: "security guard"})
+	require.Contains(t, Alternatives("yaya", 20), Alternative{Name: "house help", Text: "house help", Unless: []string{"in-house"}})
 }

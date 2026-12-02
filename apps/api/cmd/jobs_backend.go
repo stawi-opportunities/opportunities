@@ -789,10 +789,12 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 			if !anyMode {
 				// Each other name of an occupation the query names is an
 				// alternative match (tsquery OR). The name is matched as a
-				// phrase, so "house help" needs those words together, not
-				// "in-house" anywhere and "help" anywhere else.
-				// The rest of the query (a town, say) still matches as
-				// plain words.
+				// phrase, so "house help" needs the two words next to each
+				// other, not "house" anywhere and "help" anywhere else. A
+				// hyphenated word still splits into its parts ("In-house
+				// Help Desk" lexes to in-hous, hous, help, …), so a name's
+				// Unless words ("in-house") rule such listings out. The rest
+				// of the query (a town, say) still matches as plain words.
 				if alts := roles.Alternatives(tsText, maxQueryVariants); len(alts) > 0 {
 					for _, a := range alts {
 						args = append(args, a.Name)
@@ -800,6 +802,10 @@ func (p *jobsPostgres) planSearch(ctx context.Context, db *sql.DB, r searchReque
 						if a.Rest != "" {
 							args = append(args, a.Rest)
 							alt = `(` + alt + ` && plainto_tsquery('english', $` + intToStr(len(args)) + `))`
+						}
+						for _, u := range a.Unless {
+							args = append(args, u)
+							alt = `(` + alt + ` && !!plainto_tsquery('english', $` + intToStr(len(args)) + `))`
 						}
 						tsq += ` || ` + alt
 					}
