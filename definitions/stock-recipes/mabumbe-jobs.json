@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "acquisition": "structured_data",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "sitemap",
+    "endpoint": "/sitemap_index.xml",
+    "sitemap_pattern": "mafvacancy-sitemap",
+    "link_pattern": "/jobs/",
+    "detail_pattern": "^https?://[^/]+/jobs/[^/?#]+/?$",
+    "window": true,
+    "pagination": {
+      "mode": "none",
+      "max_pages": 40,
+      "delay_ms": 2000
+    }
+  },
+  "detail": {
+    "record_source": "json_ld",
+    "title": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.title",
+      "required": true,
+      "transform": [
+        "html_to_text",
+        "strip_title_byline"
+      ]
+    },
+    "description": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.description",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.hiringOrganization.name",
+      "required": true,
+      "transform": [
+        "html_to_text",
+        "collapse_ws"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "location_text": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.jobLocation.address.addressLocality",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.jobLocation.address.addressCountry",
+      "transform": [
+        "country_code"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.datePosted",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.validThrough",
+      "transform": [
+        "parse_date"
+      ]
+    }
+  }
+}

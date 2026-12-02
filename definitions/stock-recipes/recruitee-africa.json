@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "https://{tenant}.recruitee.com/api/offers/",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$.offers",
+    "tenants": [
+      "medecinssansfrontiereswaca",
+      "msf"
+    ],
+    "location_filter": "africa",
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 1000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.description",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.company_name",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.careers_url",
+      "required": true
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.location",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.country_code",
+      "transform": [
+        "country_code"
+      ]
+    },
+    "remote": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.remote"
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.published_at",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.close_at",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "attributes": {
+      "employment_type": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.employment_type_code"
+      }
+    }
+  }
+}

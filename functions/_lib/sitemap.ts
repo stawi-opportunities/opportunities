@@ -2,56 +2,71 @@
 // sitemap (/sitemap-pages.xml) and N listing chunks (/sitemaps/jobs/<n>.xml,
 // every listing type, each URL under its own /<type>/ prefix).
 //
-// Chunks walk GET /api/search (newest first) with the API's opaque keyset
-// cursors; cursors are never parsed or computed. A chunk is a fixed number of
-// API pages (5 x 50 = 250 URLs: pages are walked one after another and each
-// costs ~2 s at the API today, so a chunk stays near 10 s); chunk n starts where chunk n-1 ended, so
-// the start cursor of each chunk is kept in the edge cache once seen. A request walks at most BUDGET pages (Workers subrequest
-// limit); a chunk whose start is not cached yet is reached from the nearest
-// cached earlier start, and if that takes more than the budget the request
-// answers 503 + Retry-After after caching the progress, so a crawler's retry
-// continues from there. Keyset positions are stable as new listings arrive,
-// unlike offsets.
+// Chunks come from the API's bulk sitemap feed:
+// GET /api/sitemap/opportunities?limit=&cursor= returns every live listing of
+// every kind as {slug, kind, lastmod} in keyset pages ordered by canonical id
+// (an xid, so roughly by first sighting). The feed already leaves out
+// listings whose source forbids redistribution (redistributablePred in
+// apps/api/cmd/sitemap.go), so no filter runs here. One feed page is one
+// chunk. The cursor is opaque; chunk n starts at the cursor_next that ended
+// chunk n-1, kept in the edge cache once seen. A chunk whose start is not
+// cached yet is reached from the nearest cached earlier start (one call per
+// chunk skipped); past the walk budget the request answers 503 + Retry-After
+// with its progress cached.
+//
+// Chunk contents are only roughly stable: new listings append to the last
+// chunk, but a listing that closes leaves its chunk one shorter, and once the
+// cached starts expire (START_TTL) the boundaries are re-walked and every later
+// listing moves forward by the number removed. That is far less churn than
+// the newest-first search walk, where every arrival shifted every chunk.
 
 import { apiGet, type Env } from './env';
-import { escapeHtml, redistributionForbidden } from './job-page';
+import { escapeHtml } from './job-page';
 import { opportunityHref } from '../../ui/app/src/utils/opportunityHref';
 
-const PAGE = 50;
-/** API pages one request may fetch (the free plan allows 50 subrequests). */
+/** Feed calls one request may make (the free plan allows 50 subrequests). */
 const BUDGET = 40;
 const START_TTL = 6 * 60 * 60;
+/** The feed's page cap when the API does not report one (apps/api/cmd/sitemap.go). */
+const FEED_MAX = 10000;
+const FEED = '/api/sitemap/opportunities';
 
-/** API pages per chunk; SITEMAP_PAGES_PER_CHUNK lets tests use tiny chunks. */
-export function pagesPerChunk(env: Env): number {
-  const n = Number(env.SITEMAP_PAGES_PER_CHUNK);
-  return Number.isInteger(n) && n > 0 ? n : 5;
+/** URLs per chunk asked of the feed; SITEMAP_FEED_LIMIT lets tests use tiny pages. */
+export function feedLimit(env: Env): number {
+  const n = Number(env.SITEMAP_FEED_LIMIT);
+  return Number.isInteger(n) && n > 0 ? n : 5000;
 }
 
-interface SearchPage {
-  total: number;
+interface FeedPage {
+  items: { slug: string; kind?: string; lastmod?: string }[];
+  /** Only on the first page. */
+  total?: number;
   has_more?: boolean;
   cursor_next?: string;
+  /** Page size the API applied, and the most it serves per page. */
   limit?: number;
-  results: {
-    slug: string;
-    kind?: string;
-    posted_at?: string;
-    apply_url?: string;
-    redistribution_forbidden?: boolean;
-  }[];
+  max_limit?: number;
 }
 
 export class BudgetExceeded extends Error {}
+/** The feed answered, but with nothing usable (no total, or no listings). */
+export class EmptyFeed extends Error {}
 
-/** Number of chunks: listings / page size actually served / pages per chunk. */
+/**
+ * Number of chunks, from the total the feed reports on its first page and
+ * the page size it will actually serve (it caps limit at max_limit). Throws
+ * EmptyFeed when the feed reports no listings: a live site always has some,
+ * so that answer is not trusted enough to cache an index on.
+ */
 export async function chunkTotal(env: Env): Promise<number> {
-  const res = await apiGet(env, `/api/search?sort=recent&limit=${PAGE}`);
-  if (!res.ok) throw new Error(`search total: HTTP ${res.status}`);
-  const body = (await res.json()) as SearchPage;
-  const total = Math.max(0, Number(body.total) || 0);
-  const perPage = Math.max(1, Number(body.limit) || PAGE); // the API may cap limit
-  return Math.max(1, Math.ceil(Math.ceil(total / perPage) / pagesPerChunk(env)));
+  const res = await apiGet(env, `${FEED}?limit=1`);
+  if (!res.ok) throw new Error(`sitemap feed total: HTTP ${res.status}`);
+  const body = (await res.json()) as FeedPage;
+  const total = Number(body.total);
+  if (!Number.isFinite(total)) throw new EmptyFeed('sitemap feed total: missing');
+  if (total <= 0) throw new EmptyFeed('sitemap feed total: 0');
+  const cap = Number(body.max_limit) > 0 ? Number(body.max_limit) : FEED_MAX;
+  return Math.ceil(total / Math.min(feedLimit(env), cap));
 }
 
 /** Small state store on the edge cache: chunk start cursors. */
@@ -77,27 +92,48 @@ export function cacheStartStore(origin: string, ns = ''): StartStore {
   };
 }
 
-async function page(env: Env, cursor: string): Promise<SearchPage> {
-  const q = new URLSearchParams({ sort: 'recent', limit: String(PAGE) });
+async function page(env: Env, cursor: string): Promise<string> {
+  const q = new URLSearchParams({ limit: String(feedLimit(env)) });
   if (cursor) q.set('cursor', cursor);
-  const res = await apiGet(env, `/api/search?${q}`);
-  if (!res.ok) throw new Error(`search page: HTTP ${res.status}`);
-  return (await res.json()) as SearchPage;
+  const res = await apiGet(env, `${FEED}?${q}`, 15_000);
+  if (!res.ok) throw new Error(`sitemap feed page: HTTP ${res.status}`);
+  return await res.text();
+}
+
+/**
+ * has_more and cursor_next of a feed page, without parsing its items. A
+ * chunk walk crosses whole pages it does not serve; parsing 5000 items costs
+ * ~5 ms of CPU each, which a Workers free-plan request (10 ms) cannot afford
+ * for even two. The API writes the items first and these fields after them;
+ * the key "has_more" cannot occur unescaped inside a string value, so its
+ * last occurrence is the key. Falls back to a full parse.
+ */
+export function pageLinks(text: string): Pick<FeedPage, 'has_more' | 'cursor_next'> {
+  const at = text.lastIndexOf('"has_more"');
+  if (at > 0) {
+    try {
+      return JSON.parse(`{${text.slice(at)}`) as FeedPage;
+    } catch {
+      // not the API's field order: parse it all
+    }
+  }
+  return JSON.parse(text) as FeedPage;
 }
 
 type Entry = { path: string; lastmod?: string };
 
 /**
- * Entries of chunk n (1-based): API pages (n-1)*P .. n*P-1. `budget` counts
- * API pages; each chunk start crossed on the way is stored.
+ * Entries of chunk n (1-based): feed page n, or null when the feed ends
+ * before chunk n. Chunk starts crossed on the way are stored. A page may be
+ * shorter than the limit while has_more is set; the next chunk still starts
+ * at its cursor_next, so nothing is skipped or repeated.
  */
 export async function chunkEntries(
   env: Env,
   n: number,
   store: StartStore,
   budget = BUDGET
-): Promise<Entry[]> {
-  const per = pagesPerChunk(env);
+): Promise<Entry[] | null> {
   // Nearest known start at or before chunk n ('' starts chunk 1).
   let k = n;
   let cursor: string | undefined = n === 1 ? '' : await store.get(n);
@@ -105,34 +141,29 @@ export async function chunkEntries(
     k--;
     cursor = k === 1 ? '' : await store.get(k);
   }
-  let pageNo = (k - 1) * per; // index of the page `cursor` starts
-  const first = (n - 1) * per;
-  const out: Entry[] = [];
-  const seen = new Set<string>();
-
-  while (pageNo < first + per) {
-    if (budget-- <= 0) throw new BudgetExceeded(`chunk ${n}: walk budget spent at page ${pageNo}`);
-    const p = await page(env, cursor ?? '');
-    if (pageNo >= first) {
-      for (const r of p.results ?? []) {
-        // A source whose terms forbid passing its listings on through feeds
-        // (Himalayas) stays out of the sitemap; the page itself is served.
-        if (redistributionForbidden(r)) continue;
-        const path = opportunityHref(r.kind, r.slug);
+  for (;;) {
+    if (budget-- <= 0) throw new BudgetExceeded(`chunk ${n}: walk budget spent at chunk ${k}`);
+    const text = await page(env, cursor ?? '');
+    const full = k === n ? (JSON.parse(text) as FeedPage) : undefined;
+    const p = full ?? pageLinks(text);
+    const next = p.has_more ? (p.cursor_next ?? '') : '';
+    if (next) await store.put(k + 1, next);
+    if (full) {
+      const out: Entry[] = [];
+      const seen = new Set<string>();
+      for (const it of full.items ?? []) {
+        const path = opportunityHref(it.kind, it.slug);
         if (!path || seen.has(path)) continue;
         seen.add(path);
-        const ok = r.posted_at && !Number.isNaN(Date.parse(r.posted_at));
-        out.push({ path, lastmod: ok ? r.posted_at!.slice(0, 10) : undefined });
+        const lastmod = it.lastmod && /^\d{4}-\d{2}-\d{2}/.test(it.lastmod) ? it.lastmod.slice(0, 10) : undefined;
+        out.push({ path, lastmod });
       }
+      return out;
     }
-    const next = p.has_more ? (p.cursor_next ?? '') : '';
-    if (!next) break;
-    pageNo++;
+    if (!next) return null; // the feed ended before chunk n
+    k++;
     cursor = next;
-    // Remember where each later chunk starts.
-    if (pageNo % per === 0) await store.put(pageNo / per + 1, next);
   }
-  return out;
 }
 
 export function urlsetXml(site: string, entries: Entry[]): string {

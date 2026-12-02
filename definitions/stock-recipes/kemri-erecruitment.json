@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "acquisition": "selectors",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "selector",
+    "endpoint": "/",
+    "link_pattern": "/Home/SingleJobView/",
+    "detail_pattern": "^https?://[^/]+/Home/SingleJobView/[A-Za-z0-9]+/?$",
+    "window": true,
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 3000
+    }
+  },
+  "detail": {
+    "record_source": "html",
+    "title": {
+      "from": [
+        "selector"
+      ],
+      "selector": "h3.job-title",
+      "required": true,
+      "transform": [
+        "html_to_text",
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "selector"
+      ],
+      "selector": "div.col-md-8",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "const"
+      ],
+      "const": "Kenya Medical Research Institute (KEMRI)"
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "location_text": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "(//div[contains(@class,'info-list')][h5[normalize-space(.)='Location']]/p)[1]",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "const"
+      ],
+      "const": "KE"
+    },
+    "posted_at": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "(//ul[contains(@class,'job-post-det')]/li[strong[contains(.,'Advertised Date')]]/span)[1]",
+      "transform": [
+        "collapse_ws",
+        "parse_date_mdy_eat"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "(//ul[contains(@class,'job-post-det')]/li[strong[contains(.,'Closing Date')]]/span)[1]",
+      "transform": [
+        "collapse_ws",
+        "parse_date_mdy_eat"
+      ]
+    },
+    "attributes": {
+      "employment_type": {
+        "from": [
+          "xpath"
+        ],
+        "xpath": "(//div[contains(@class,'info-list')][h5[normalize-space(.)='Job Type']]/p)[1]",
+        "transform": [
+          "collapse_ws"
+        ]
+      }
+    }
+  }
+}

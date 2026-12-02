@@ -39,7 +39,7 @@ export const OCCUPATIONS: Occupation[] = [
   { label: 'Plumber', sw: 'Fundi bomba', category: 'trades' },
   { label: 'Mechanic', sw: 'Fundi magari', category: 'trades' },
   { label: 'Tailor', sw: 'Fundi cherehani', category: 'trades' },
-  { label: 'Hairdresser', sw: 'Msusi', category: 'trades' },
+  { label: 'Hairdresser', sw: 'Msusi', category: 'beauty' },
   { label: 'Shop attendant', sw: 'Muuzaji dukani', category: 'retail' },
   { label: 'Sales agent', sw: 'Wakala wa mauzo', category: 'retail' },
   { label: 'Casual labourer', sw: 'Kibarua', category: 'casual-labour' },

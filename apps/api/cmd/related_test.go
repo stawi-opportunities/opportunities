@@ -133,6 +133,7 @@ func TestCategoryCompat(t *testing.T) {
 		{"", "", true, false},
 		{"domestic-work", "cleaning", true, true},
 		{"construction", "trades", true, true},
+		{"engineering", "construction", true, true},
 		{"security", "domestic-work", false, false},
 	}
 	for _, tc := range cases {
