@@ -68,6 +68,9 @@ func TestSourceDiscoveredUpsertsNewURL(t *testing.T) {
 	if saved.Status != domain.SourcePending {
 		t.Errorf("Status=%q want %q", saved.Status, domain.SourcePending)
 	}
+	if saved.DiscoveredBy != DiscoveredByCrawlLink || saved.DiscoveryReview != domain.DiscoveryReviewPending {
+		t.Errorf("discovery = %q/%q, want %q/pending", saved.DiscoveredBy, saved.DiscoveryReview, DiscoveredByCrawlLink)
+	}
 	if saved.AutoApprove {
 		t.Errorf("AutoApprove=true on a discovered source; should default to false")
 	}

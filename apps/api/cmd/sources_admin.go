@@ -73,9 +73,11 @@ type sourceAdminRepo interface {
 	StopSource(ctx context.Context, id, operator string, at time.Time) error
 	StartSource(ctx context.Context, id string) error
 	Approve(ctx context.Context, id, operator string, at time.Time) error
+	ApproveDiscovered(ctx context.Context, id, operator string, at time.Time) (bool, error)
 	Reject(ctx context.Context, id, reason string) error
 	ListWithFilters(ctx context.Context, f repository.ListFilter) ([]*domain.Source, int64, error)
 	ListByStatuses(ctx context.Context, statuses []domain.SourceStatus, limit int) ([]*domain.Source, error)
+	ListDiscoveryQueue(ctx context.Context, statuses []domain.SourceStatus, limit int) ([]*domain.Source, error)
 
 	// Adaptive recrawl surface (Plan D3). Used by the rescore handler
 	// to force-recompute a source's score without waiting for the next
@@ -347,16 +349,23 @@ func (a *sourcesAdmin) handleList(w http.ResponseWriter, r *http.Request) {
 	offset, _ := strconv.Atoi(q.Get("offset"))
 
 	filter := repository.ListFilter{
-		Status:  domain.SourceStatus(q.Get("status")),
-		Kind:    q.Get("kind"),
-		Type:    domain.SourceType(q.Get("type")),
-		Country: q.Get("country"),
-		Limit:   limit,
-		Offset:  offset,
+		Status:       domain.SourceStatus(q.Get("status")),
+		Kind:         q.Get("kind"),
+		Type:         domain.SourceType(q.Get("type")),
+		Country:      q.Get("country"),
+		Review:       domain.DiscoveryReview(q.Get("review")),
+		DiscoveredBy: strings.TrimSpace(q.Get("discovered_by")),
+		Limit:        limit,
+		Offset:       offset,
 	}
 	if filter.Status != "" && !domain.IsKnownSourceStatus(filter.Status) {
 		writeError(w, http.StatusBadRequest, "invalid_status",
 			fmt.Sprintf("unknown status %q", filter.Status))
+		return
+	}
+	if !domain.IsKnownDiscoveryReview(filter.Review) {
+		writeError(w, http.StatusBadRequest, "invalid_review",
+			fmt.Sprintf("unknown review %q (pending, accepted, dismissed)", filter.Review))
 		return
 	}
 
@@ -375,7 +384,9 @@ func (a *sourcesAdmin) handleList(w http.ResponseWriter, r *http.Request) {
 
 func (a *sourcesAdmin) handleListDiscovered(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	sources, err := a.repo.ListByStatuses(r.Context(),
+	// The verify lifecycle plus the paused sources automatic discovery
+	// proposed that wait for an operator review.
+	sources, err := a.repo.ListDiscoveryQueue(r.Context(),
 		[]domain.SourceStatus{domain.SourcePending, domain.SourceVerifying, domain.SourceVerified, domain.SourceRejected},
 		limit)
 	if err != nil {
@@ -723,17 +734,31 @@ func (a *sourcesAdmin) handleApprove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "source not found")
 		return
 	}
-	if src.Status != domain.SourceVerified {
-		writeError(w, http.StatusConflict, "invalid_transition",
-			fmt.Sprintf("source must be in %q to approve (current: %q)", domain.SourceVerified, src.Status))
-		return
-	}
 	operator := adminActor(r)
 	if operator == "" {
 		operator = "anonymous"
 	}
-	if err := a.repo.Approve(r.Context(), id, operator, time.Now().UTC()); err != nil {
-		writeError(w, http.StatusInternalServerError, "approve_failed", err.Error())
+	switch {
+	case src.Status == domain.SourcePaused && src.DiscoveryReview == domain.DiscoveryReviewPending:
+		// A source automatic discovery proposed: paused until reviewed.
+		ok, err := a.repo.ApproveDiscovered(r.Context(), id, operator, time.Now().UTC())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "approve_failed", err.Error())
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusConflict, "invalid_transition", "source changed while approving; reload it")
+			return
+		}
+	case src.Status == domain.SourceVerified:
+		if err := a.repo.Approve(r.Context(), id, operator, time.Now().UTC()); err != nil {
+			writeError(w, http.StatusInternalServerError, "approve_failed", err.Error())
+			return
+		}
+	default:
+		writeError(w, http.StatusConflict, "invalid_transition",
+			fmt.Sprintf("source must be %q, or a discovered source pending review, to approve (current: %q)",
+				domain.SourceVerified, src.Status))
 		return
 	}
 	a.notifyScheduling(r.Context(), id) // now active → crawler ensures schedule

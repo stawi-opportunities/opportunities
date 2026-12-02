@@ -241,7 +241,7 @@ Admin routes are in `apps/api/cmd/sources_admin.go`; the production api has `SOU
 | `extraction_prompt_extension` | PUT, at most 4096 bytes |
 | `listing_path` | PUT. This is the definite listing page that recipe generation learns from |
 | `frontier_enabled` | PUT. Moves the source to the URL-frontier path |
-| `status` | `POST .../verify`, `approve` (verified to active), `reject` (needs a reason), `pause`, `resume`, `stop` (sets disabled and records `last_stopped_at` and `last_stopped_by`), `start` (disabled to active), `DELETE` (soft-disables; `?hard=true` deletes). The crawler admin API also has `/admin/sources/pause`, `/enable` and `/stop` |
+| `status` | `POST .../verify`, `approve` (verified to active, or a paused discovered source pending review to active), `reject` (needs a reason), `pause`, `resume`, `stop` (sets disabled and records `last_stopped_at` and `last_stopped_by`), `start` (disabled to active), `DELETE` (soft-disables; `?hard=true` deletes). The crawler admin API also has `/admin/sources/pause`, `/enable` and `/stop` |
 | `approved_at`, `approved_by`, `rejection_reason`, `last_stopped_at`, `last_stopped_by` | Written by the lifecycle endpoints |
 | `extraction_recipe` | The recipe editor (section 6) |
 | Per-source rate limit | The recipe's `pagination.delay_ms`. It can only lengthen the global per-host spacing `CRAWL_HOST_INTERVAL` (`minInterval` in `pkg/recipe/politeness.go`) |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -170,23 +171,50 @@ func (r *SourceRepository) Approve(ctx context.Context, id, operator string, at 
 	// (operator approve, system auto-approve after verification) require
 	// verified; the guard keeps a concurrent operator stop from being undone.
 	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ? AND status = ?", id, domain.SourceVerified).
-		Updates(map[string]any{
+		Updates(withReview(map[string]any{
 			"status":      domain.SourceActive,
 			"approved_at": at,
 			"approved_by": operator,
 			// Clear any stale rejection reason so the row reflects the
 			// current decision unambiguously.
 			"rejection_reason": "",
-		}).Error
+		}, domain.DiscoveryReviewAccepted)).Error
+}
+
+// ApproveDiscovered activates a paused source an automatic discovery
+// proposed and records the operator. Compare-and-set on the pending review
+// and the paused status: a source an operator already decided on (or
+// stopped meanwhile) is left alone. Reports whether the row changed.
+func (r *SourceRepository) ApproveDiscovered(ctx context.Context, id, operator string, at time.Time) (bool, error) {
+	res := r.db(ctx, false).Model(&domain.Source{}).
+		Where("id = ? AND status = ? AND discovery_review = ?", id, domain.SourcePaused, domain.DiscoveryReviewPending).
+		Updates(withWaitCleared(map[string]any{
+			"status":               domain.SourceActive,
+			"discovery_review":     domain.DiscoveryReviewAccepted,
+			"approved_at":          at,
+			"approved_by":          operator,
+			"rejection_reason":     "",
+			"consecutive_failures": 0,
+		}))
+	return res.RowsAffected > 0, res.Error
+}
+
+// withReview moves a pending discovery review to `to` as part of an
+// operator decision on the source; a source with no pending review keeps
+// its review state.
+func withReview(fields map[string]any, to domain.DiscoveryReview) map[string]any {
+	fields["discovery_review"] = gorm.Expr("CASE WHEN discovery_review = ? THEN ? ELSE discovery_review END",
+		domain.DiscoveryReviewPending, to)
+	return fields
 }
 
 // Reject marks a source as rejected with a reason.
 func (r *SourceRepository) Reject(ctx context.Context, id, reason string) error {
 	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
-		Updates(map[string]any{
+		Updates(withReview(map[string]any{
 			"status":           domain.SourceRejected,
 			"rejection_reason": reason,
-		}).Error
+		}, domain.DiscoveryReviewDismissed)).Error
 }
 
 // ListFilter is the parameter bag for ListWithFilters. Empty fields are
@@ -196,8 +224,14 @@ type ListFilter struct {
 	Kind    string
 	Type    domain.SourceType
 	Country string
-	Limit   int
-	Offset  int
+	// Review filters on the discovery review state ("pending": discovered
+	// sources waiting for an operator).
+	Review domain.DiscoveryReview
+	// DiscoveredBy filters on the discovery that found the source; a value
+	// ending in ":" matches the prefix ("ats:" for every ATS platform).
+	DiscoveredBy string
+	Limit        int
+	Offset       int
 }
 
 // ListWithFilters returns a paginated slice of sources matching the
@@ -213,6 +247,16 @@ func (r *SourceRepository) ListWithFilters(ctx context.Context, f ListFilter) ([
 	}
 	if f.Country != "" {
 		q = q.Where("country = ?", f.Country)
+	}
+	if f.Review != "" {
+		q = q.Where("discovery_review = ?", f.Review)
+	}
+	if f.DiscoveredBy != "" {
+		if strings.HasSuffix(f.DiscoveredBy, ":") {
+			q = q.Where("discovered_by LIKE ?", escapeLike(f.DiscoveredBy)+"%")
+		} else {
+			q = q.Where("discovered_by = ?", f.DiscoveredBy)
+		}
 	}
 	if f.Kind != "" {
 		// kinds is a TEXT[] column; ANY(kinds) = ? selects rows where the
@@ -242,8 +286,24 @@ func (r *SourceRepository) ListWithFilters(ctx context.Context, f ListFilter) ([
 	return sources, total, nil
 }
 
-// ListByStatuses returns every source whose status is in statuses. Used
-// by the discovered-queue endpoint.
+// ListDiscoveryQueue returns the onboarding queue: sources in statuses
+// (the verify lifecycle) plus every source an automatic discovery proposed
+// that still waits for an operator review, newest first.
+func (r *SourceRepository) ListDiscoveryQueue(ctx context.Context, statuses []domain.SourceStatus, limit int) ([]*domain.Source, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	var sources []*domain.Source
+	err := r.db(ctx, true).
+		Where("status IN ? OR discovery_review = ?", statuses, domain.DiscoveryReviewPending).
+		Order("created_at DESC").Limit(limit).Find(&sources).Error
+	return sources, err
+}
+
+// ListByStatuses returns every source whose status is in statuses.
 func (r *SourceRepository) ListByStatuses(ctx context.Context, statuses []domain.SourceStatus, limit int) ([]*domain.Source, error) {
 	if limit <= 0 {
 		limit = 100
@@ -453,7 +513,8 @@ func (r *SourceRepository) PauseSource(ctx context.Context, id string) error {
 // EnableSource re-enables a paused or disabled source.
 func (r *SourceRepository) EnableSource(ctx context.Context, id string) error {
 	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
-		Updates(withWaitCleared(map[string]any{"status": domain.SourceActive, "consecutive_failures": 0})).Error
+		Updates(withReview(withWaitCleared(map[string]any{"status": domain.SourceActive, "consecutive_failures": 0}),
+			domain.DiscoveryReviewAccepted)).Error
 }
 
 // ListHealthReport returns all sources with health info ordered by worst first.
@@ -514,11 +575,11 @@ func (r *SourceRepository) DisableSource(ctx context.Context, id string) error {
 func (r *SourceRepository) StopSource(ctx context.Context, id, operator string, at time.Time) error {
 	return r.db(ctx, false).Model(&domain.Source{}).
 		Where("id = ?", id).
-		Updates(withWaitCleared(map[string]any{
+		Updates(withReview(withWaitCleared(map[string]any{
 			"status":          domain.SourceDisabled,
 			"last_stopped_at": at,
 			"last_stopped_by": operator,
-		})).Error
+		}), domain.DiscoveryReviewDismissed)).Error
 }
 
 // StartSource reverses a stop — flips a SourceDisabled row back to
@@ -636,4 +697,9 @@ func (r *SourceRepository) DecayHealth(ctx context.Context, step float64) (int64
 		Where("status = ? AND health_score < 1.0", domain.SourceActive).
 		Update("health_score", gorm.Expr("LEAST(1.0, health_score + ?)", step))
 	return res.RowsAffected, res.Error
+}
+
+// escapeLike escapes the LIKE wildcards in s.
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }

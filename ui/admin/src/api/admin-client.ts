@@ -178,8 +178,31 @@ export const SOURCE_STATUSES = [
   "disabled",
 ] as const;
 
+/** Why automatic discovery proposed a source (domain.DiscoveryEvidence). */
+export type DiscoveryEvidence = {
+  method: string;
+  platform?: string;
+  tenant?: string;
+  found_via?: string;
+  sampled_jobs: number;
+  african_jobs: number;
+  countries?: Record<string, number>;
+  sample_titles?: string[];
+  sample_urls?: string[];
+  robots_allowed: boolean;
+  terms_url?: string;
+  terms_verdict?: string;
+  discovered_at: string;
+};
+
+/** Operator review of a discovered source: "" when no discovery made it. */
+export type DiscoveryReview = "" | "pending" | "accepted" | "dismissed";
+
 export type SourceListItem = {
   id: string;
+  discovered_by?: string;
+  discovery_review?: DiscoveryReview;
+  discovery_evidence?: DiscoveryEvidence;
   type: string;
   name?: string;
   base_url?: string;
@@ -326,6 +349,10 @@ export type ListSourcesParams = {
   type?: string;
   country?: string;
   kind?: string;
+  /** Discovery review state; "pending" lists discovered sources awaiting review. */
+  review?: DiscoveryReview;
+  /** Discovery method; a trailing ":" matches a prefix ("ats:"). */
+  discoveredBy?: string;
 };
 
 export const listSources = async (
@@ -344,6 +371,8 @@ export const listSources = async (
   if (p.type) qs.set("type", p.type);
   if (p.country) qs.set("country", p.country);
   if (p.kind) qs.set("kind", p.kind);
+  if (p.review) qs.set("review", p.review);
+  if (p.discoveredBy) qs.set("discovered_by", p.discoveredBy);
   return fetchAdminJSON<SourceListResponse>(`/admin/sources?${qs.toString()}`);
 };
 

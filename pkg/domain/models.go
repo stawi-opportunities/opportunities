@@ -258,6 +258,68 @@ type Source struct {
 	// UnproductiveEvent is the crawl.page.completed event last counted in
 	// UnproductiveRuns, so a redelivered event is not counted twice.
 	UnproductiveEvent string `gorm:"column:unproductive_event;type:varchar(40);not null;default:''" json:"-"`
+
+	// DiscoveredBy names the automatic discovery that found the source
+	// ("ats:workable", "sitemap_jsonld", "crawl_link"); "" for a source an
+	// operator or a seed file created.
+	DiscoveredBy string `gorm:"column:discovered_by;type:varchar(64);not null;default:''" json:"discovered_by,omitempty"`
+	// DiscoveryReview is the operator review of a discovered source:
+	// pending until an operator approves (accepted) or rejects/stops it
+	// (dismissed). A discovered source is never crawled while pending.
+	DiscoveryReview DiscoveryReview `gorm:"column:discovery_review;type:varchar(16);not null;default:'';index" json:"discovery_review,omitempty"`
+	// DiscoveryEvidence is what the discovery saw: the sampled jobs and
+	// their countries, the robots.txt and terms checks.
+	DiscoveryEvidence *DiscoveryEvidence `gorm:"column:discovery_evidence;type:jsonb;serializer:json" json:"discovery_evidence,omitempty"`
+}
+
+// DiscoveryReview is the operator review state of a discovered source.
+type DiscoveryReview string
+
+const (
+	// DiscoveryReviewNone marks a source no discovery created.
+	DiscoveryReviewNone DiscoveryReview = ""
+	// DiscoveryReviewPending: discovered, waiting for an operator.
+	DiscoveryReviewPending DiscoveryReview = "pending"
+	// DiscoveryReviewAccepted: an operator approved or resumed it.
+	DiscoveryReviewAccepted DiscoveryReview = "accepted"
+	// DiscoveryReviewDismissed: an operator rejected or stopped it.
+	DiscoveryReviewDismissed DiscoveryReview = "dismissed"
+)
+
+// IsKnownDiscoveryReview reports whether r is one of the documented values.
+func IsKnownDiscoveryReview(r DiscoveryReview) bool {
+	switch r {
+	case DiscoveryReviewNone, DiscoveryReviewPending, DiscoveryReviewAccepted, DiscoveryReviewDismissed:
+		return true
+	}
+	return false
+}
+
+// DiscoveryEvidence records why an automatic discovery proposed a source,
+// for the operator who reviews it.
+type DiscoveryEvidence struct {
+	// Method is the discovery that ran: "ats" or "sitemap_jsonld".
+	Method string `json:"method"`
+	// Platform and Tenant name the ATS board ("workable", "acme").
+	Platform string `json:"platform,omitempty"`
+	Tenant   string `json:"tenant,omitempty"`
+	// FoundVia is where the candidate came from ("commoncrawl:CC-MAIN-2026-47").
+	FoundVia string `json:"found_via,omitempty"`
+	// SampledJobs is how many listings were read; AfricanJobs how many of
+	// them are located in an African country; Countries counts those by
+	// ISO country code.
+	SampledJobs  int            `json:"sampled_jobs"`
+	AfricanJobs  int            `json:"african_jobs"`
+	Countries    map[string]int `json:"countries,omitempty"`
+	SampleTitles []string       `json:"sample_titles,omitempty"`
+	SampleURLs   []string       `json:"sample_urls,omitempty"`
+	// RobotsAllowed: robots.txt lets our user agent read the job pages.
+	RobotsAllowed bool `json:"robots_allowed"`
+	// TermsURL is the terms page read, if one was found; TermsVerdict is
+	// "not_found", "no_restriction" or "forbidden" (never proposed).
+	TermsURL     string    `json:"terms_url,omitempty"`
+	TermsVerdict string    `json:"terms_verdict,omitempty"`
+	DiscoveredAt time.Time `json:"discovered_at"`
 }
 
 func (Source) TableName() string { return "sources" }

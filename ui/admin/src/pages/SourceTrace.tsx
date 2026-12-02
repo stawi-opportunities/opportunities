@@ -33,6 +33,7 @@ import { ReasonDialog } from "@/components/ReasonDialog";
 import { DryRunProgress, DryRunReport } from "@/components/DryRunReport";
 import { HealthCell } from "@/components/SourceHealth";
 import { PRIORITIES } from "@/pages/SourceCreate";
+import { countrySummary, discoveryLabel } from "@/components/DiscoveryReviewQueue";
 
 const fieldStyle: React.CSSProperties = {
   width: "100%",
@@ -263,7 +264,8 @@ export function SourceTrace() {
           >
             Verify
           </Button>
-          {s.status === "verified" && (
+          {(s.status === "verified" ||
+            (s.status === "paused" && s.discovery_review === "pending")) && (
             <Button
               disabled={!!busy}
               onClick={() => act("Approve", () => sourceLifecycle(id, "approve"))}
@@ -273,7 +275,8 @@ export function SourceTrace() {
           )}
           {(s.status === "pending" ||
             s.status === "verified" ||
-            s.status === "verifying") && (
+            s.status === "verifying" ||
+            s.discovery_review === "pending") && (
             <Button
               variant="outline"
               disabled={!!busy}
@@ -331,6 +334,12 @@ export function SourceTrace() {
             Audit
           </Link>
         </div>
+        {s.status === "paused" && s.discovery_review === "pending" && (
+          <p className="callout mt-3 max-w-2xl" role="status">
+            Found by automatic discovery ({discoveryLabel(s)}) and paused for review.{" "}
+            <strong>Dry run</strong> it, then <strong>Approve</strong> to start crawling or <strong>Reject</strong> to keep it out.
+          </p>
+        )}
         {(s.status === "pending" || s.status === "verified") && (
           <p className="callout mt-3 max-w-2xl" role="status">
             {s.status === "pending" ? (
@@ -478,6 +487,29 @@ export function SourceTrace() {
                   </ul>
                 </>
               )}
+            {s.discovery_evidence && (
+              <>
+                <h3 style={{ fontSize: "0.9rem" }}>Discovery</h3>
+                <p className="text-xs text-secondary" style={{ margin: "0 0 0.25rem" }}>
+                  {discoveryLabel(s)} · {s.discovery_evidence.african_jobs} of {s.discovery_evidence.sampled_jobs} sampled jobs in
+                  Africa ({countrySummary(s.discovery_evidence, 8)}) · robots {s.discovery_evidence.robots_allowed ? "allow" : "block"} ·
+                  terms {(s.discovery_evidence.terms_verdict || "unchecked").replace("_", " ")}
+                  {s.discovery_review ? ` · review ${s.discovery_review}` : ""}
+                </p>
+                <pre
+                  style={{
+                    fontSize: "0.75rem",
+                    overflow: "auto",
+                    maxHeight: 200,
+                    background: "var(--c-bg)",
+                    padding: "0.5rem",
+                    borderRadius: 4,
+                  }}
+                >
+                  {JSON.stringify(s.discovery_evidence, null, 2)}
+                </pre>
+              </>
+            )}
             {s.verification_report && (
               <>
                 <h3 style={{ fontSize: "0.9rem" }}>Last verification</h3>

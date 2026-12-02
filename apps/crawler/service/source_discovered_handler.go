@@ -17,6 +17,9 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/sourceverify"
 )
 
+// DiscoveredByCrawlLink marks a source minted from a link on a crawled page.
+const DiscoveredByCrawlLink = "crawl_link"
+
 // SourceInserter is the narrow slice of SourceRepository used by the
 // source-discovered handler. A re-discovered domain never changes the
 // existing source (operator edits, kinds and name survive).
@@ -178,6 +181,8 @@ func (h *SourceDiscoveredHandler) Execute(ctx context.Context, payload any) erro
 		Kinds:                    pq.StringArray(kinds),
 		RequiredAttributesByKind: map[string][]string{},
 		AutoApprove:              false,
+		DiscoveredBy:             DiscoveredByCrawlLink,
+		DiscoveryReview:          domain.DiscoveryReviewPending,
 	}
 	inserted, err := h.repo.InsertIfAbsent(ctx, newSrc)
 	if err != nil {
