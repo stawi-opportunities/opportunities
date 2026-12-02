@@ -47,13 +47,9 @@ export function Flow({
       }}
       className="space-y-6 max-w-xl"
     >
-      <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">
-        Tell us about your funding needs
-      </h2>
+      <h2 className="text-2xl font-semibold text-main">Tell us about your funding needs</h2>
       <label className="block text-sm">
-        <span className="block font-medium text-gray-700 dark:text-gray-300">
-          Organisation type
-        </span>
+        <span className="block font-medium text-main">Organisation type</span>
         <select
           className="input-field mt-1"
           value={p.organisation_type}

@@ -2,10 +2,13 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { expect, test } from '../support/test';
 import * as chromeLauncher from 'chrome-launcher';
 import lighthouse from 'lighthouse';
+import { MOBILE_THROTTLING, cpuSlowdownFor, judge, medians } from '../support/lighthouse-gate';
 
 // Performance budget gate (LIGHTHOUSE=1; CI runs it). Mobile emulation,
 // simulated slow 4G, against the same local build the e2e suite serves.
 // Budgets live in lighthouse-budget.json; reports go to lighthouse-report/.
+// The pass/fail rule (median of the runs against each budget) is in
+// support/lighthouse-gate.ts.
 const budget = JSON.parse(readFileSync(new URL('../lighthouse-budget.json', import.meta.url), 'utf8')) as {
   pages: Record<string, Record<string, number>>;
 };
@@ -17,13 +20,31 @@ test.describe('lighthouse budgets', () => {
 
   for (const [path, limits] of Object.entries(budget.pages)) {
     test(`${path} meets its budget`, async ({ baseURL }) => {
-      test.setTimeout(180_000);
+      test.setTimeout(300_000);
       const chrome = await chromeLauncher.launch({
         chromePath: process.env.CHROME || '/usr/bin/google-chrome',
         chromeFlags: ['--headless=new', '--no-sandbox'],
       });
       try {
-        const RUNS = 3;
+        // Warm up first: production serves these pages from the edge cache, but
+        // the first request here pays the Function's cold start and render
+        // (CI measured a 465 ms TTFB on it, which Lighthouse turned into a
+        // 2.6 s LCP). Measure the page as visitors get it.
+        for (let i = 0; i < 2; i++) await fetch(`${baseURL}${path}`).then((r) => r.text());
+        // Machine-independent CPU: Lighthouse's 4x slowdown assumes one
+        // speed of machine, so a fast laptop looked ~400 ms quicker than CI.
+        // Measure this machine's benchmarkIndex once and scale the slowdown
+        // so every machine simulates the same reference device.
+        const calibration = await lighthouse(`${baseURL}${path}`, {
+          port: chrome.port,
+          logLevel: 'error',
+          onlyCategories: ['performance'],
+          formFactor: 'mobile',
+        });
+        const benchmark = calibration!.lhr.environment.benchmarkIndex;
+        const cpuSlowdownMultiplier = cpuSlowdownFor(benchmark);
+        console.log(path, `benchmarkIndex ${Math.round(benchmark)} -> cpuSlowdownMultiplier ${cpuSlowdownMultiplier.toFixed(2)}`);
+        const RUNS = 5;
         const runs: Record<string, number>[] = [];
         let report = '';
         for (let i = 0; i < RUNS; i++) {
@@ -33,6 +54,7 @@ test.describe('lighthouse budgets', () => {
             logLevel: 'error',
             onlyCategories: ['performance'],
             formFactor: 'mobile',
+            throttling: { ...MOBILE_THROTTLING, cpuSlowdownMultiplier },
           });
           expect(result).toBeTruthy();
           const lhr = result!.lhr;
@@ -49,14 +71,11 @@ test.describe('lighthouse budgets', () => {
         mkdirSync(dir, { recursive: true });
         writeFileSync(`${dir}${path.replace(/\W+/g, '_') || 'home'}.html`, report);
 
-        // Median per metric: one noisy run neither fails nor passes the gate.
-        const median = (k: string) => runs.map((r) => r[k]!).sort((a, b) => a - b)[Math.floor(RUNS / 2)]!;
-        const measured = Object.fromEntries(Object.keys(runs[0]!).map((k) => [k, median(k)]));
+        // Median per metric: one or two noisy runs neither fail nor pass the gate.
+        const measured = medians(runs);
+        console.log(path, 'LCP per run', JSON.stringify(runs.map((r) => Math.round(r['largest-contentful-paint']!))));
         console.log(path, JSON.stringify(measured));
-        const over = Object.entries(limits).filter(([k, limit]) =>
-          k === 'performance' ? measured[k]! < limit : measured[k]! > limit
-        );
-        expect(over.map(([k, l]) => `${k}: ${measured[k]} vs budget ${l}`)).toEqual([]);
+        expect(judge(measured, limits)).toEqual([]);
       } finally {
         await chrome.kill();
       }

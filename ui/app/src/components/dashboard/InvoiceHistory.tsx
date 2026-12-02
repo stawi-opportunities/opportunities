@@ -8,9 +8,9 @@ const STATUS_LABEL: Record<string, StringKey> = {
 };
 
 const STATUS_BG: Record<string, string> = {
-  paid: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
-  pending: 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
-  failed: 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300',
+  paid: 'bg-success-soft text-success-ink',
+  pending: 'bg-warning-soft text-warning-ink',
+  failed: 'bg-danger-soft text-danger-ink',
 };
 
 export function InvoiceHistory({
@@ -44,15 +44,13 @@ export function InvoiceHistory({
           <tbody>
             {invoices.map((inv) => (
               <tr key={inv.id} className="border-b border-muted">
-                <td className="py-2.5 pr-4 text-gray-900 dark:text-white">
-                  {new Date(inv.date).toLocaleDateString()}
-                </td>
-                <td className="py-2.5 pr-4 font-medium text-gray-900 dark:text-white">
+                <td className="py-2.5 pr-4 text-main">{new Date(inv.date).toLocaleDateString()}</td>
+                <td className="py-2.5 pr-4 font-medium text-main">
                   {inv.currency} {inv.amount.toFixed(2)}
                 </td>
                 <td className="py-2.5 pr-4">
                   <span
-                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BG[inv.status] ?? 'bg-gray-100 text-gray-600'}`}
+                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BG[inv.status] ?? 'bg-surface-muted text-secondary'}`}
                   >
                     {t(STATUS_LABEL[inv.status] ?? 'common.loading')}
                   </span>
@@ -63,7 +61,7 @@ export function InvoiceHistory({
                       href={inv.pdf_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-sm font-medium text-accent-600 hover:text-accent-700"
+                      className="text-sm font-medium text-brand-ink hover:text-brand-ink"
                     >
                       {t('invoice.download')}
                     </a>
@@ -79,17 +77,15 @@ export function InvoiceHistory({
         {invoices.map((inv) => (
           <div key={inv.id} className="rounded-lg border border-muted bg-surface p-4">
             <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-900 dark:text-white">
-                {new Date(inv.date).toLocaleDateString()}
-              </span>
+              <span className="text-sm text-main">{new Date(inv.date).toLocaleDateString()}</span>
               <span
-                className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BG[inv.status] ?? 'bg-gray-100 text-gray-600'}`}
+                className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BG[inv.status] ?? 'bg-surface-muted text-secondary'}`}
               >
                 {t(STATUS_LABEL[inv.status] ?? 'common.loading')}
               </span>
             </div>
             <div className="mt-2 flex items-center justify-between">
-              <span className="font-medium text-gray-900 dark:text-white">
+              <span className="font-medium text-main">
                 {inv.currency} {inv.amount.toFixed(2)}
               </span>
               {inv.pdf_url ? (
@@ -97,7 +93,7 @@ export function InvoiceHistory({
                   href={inv.pdf_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-sm font-medium text-accent-600 hover:text-accent-700"
+                  className="text-sm font-medium text-brand-ink hover:text-brand-ink"
                 >
                   {t('invoice.download')}
                 </a>

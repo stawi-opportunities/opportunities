@@ -1,12 +1,13 @@
 ---
 title: "Privacy Policy"
-description: "How Stawi Opportunities collects, uses, and protects your data."
+seoTitle: "Privacy policy · {brand}"
+description: "What {brand} collects, why, how long we keep it and how to delete your account and data."
 ---
 
 _Last updated: April 2026._
 
-This policy explains what data Stawi Opportunities ("we", "us") collects when you
-use opportunities.stawi.org (and its alias jobs.stawi.org), why we collect it,
+This policy explains what data {{< brand >}} ("we", "us") collects when you
+use stawicv.com, why we collect it,
 and what we do with it.
 
 ## Data we collect
@@ -19,6 +20,9 @@ and what we do with it.
   regions and time zones, country.
 - **Usage data** — pages visited, jobs viewed, search queries, and saved
   jobs. Collected server-side from request logs.
+- **Match feedback** — when you mark a match "Good match" or "Not for me",
+  the vote, the reason you pick and any words you add. Only you can read
+  your votes.
 - **Payment data** — for Premium subscribers only. Processed by our
   payment partner. We store a reference to your subscription, never card
   numbers or mobile-money PINs.
@@ -50,6 +54,10 @@ application page, outside our control).
 - Account and profile data: kept while your account is active and for 30
   days after deletion, then permanently purged.
 - Usage logs: kept for 90 days, then aggregated and anonymised.
+- Match feedback: votes and reasons are kept while your account is active
+  and deleted with it; any words you added to "Not for me" are deleted
+  after 12 months. To improve matching we use votes only in anonymised
+  form, never with your name or contact details.
 - Payment records: kept as required by applicable tax law.
 
 ## Your rights
@@ -58,7 +66,7 @@ You can, at any time:
 
 - View and edit your profile from your dashboard.
 - Delete your account and all associated data from your dashboard, or by
-  emailing [jobs@stawi.org](mailto:jobs@stawi.org).
+  emailing [hello@stawicv.com](mailto:hello@stawicv.com).
 - Request an export of your data.
 - Object to processing or withdraw consent (where processing is based on
   consent).
@@ -74,7 +82,7 @@ may be processed in any country where Cloudflare operates.
 ## Contact
 
 Questions about this policy or your data:
-[jobs@stawi.org](mailto:jobs@stawi.org).
+[hello@stawicv.com](mailto:hello@stawicv.com).
 
 ## Changes
 

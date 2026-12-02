@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "/wp-json/wp/v2/posts",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "params": {
+      "per_page": "100",
+      "orderby": "date",
+      "order": "desc",
+      "categories_exclude": "48,59,62,67,71,75,76,80,83,84,85,109,110,122,140,141",
+      "_fields": "id,date_gmt,link,title,content,categories"
+    },
+    "items_path": "$",
+    "window": true,
+    "collapse_reposts": true,
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 120000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title.rendered",
+      "required": true,
+      "transform": [
+        "html_to_text",
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.content.rendered",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title.rendered",
+      "required": true,
+      "transform": [
+        "html_to_text",
+        "employer_from_title"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.link",
+      "required": true
+    },
+    "anchor_country": {
+      "from": [
+        "const"
+      ],
+      "const": "KE"
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.date_gmt",
+      "transform": [
+        "parse_date"
+      ]
+    }
+  }
+}

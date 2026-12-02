@@ -10,8 +10,8 @@ import (
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
-	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
 
@@ -44,6 +44,11 @@ type Service struct {
 	EmbedQueue string
 	// ModelVersion stamped on embedding events.
 	ModelVersion string
+	// SeekerQuery optional: the seeker match query for a candidate
+	// (candidatestore.SeekerProfile.QueryText), embedded when a rebuild's
+	// Fields carry no MatchQuery, so chat-driven rebuilds keep the same vector
+	// space as upload and refresh.
+	SeekerQuery func(ctx context.Context, candidateID string) string
 }
 
 // RebuildInput carries the latest chat fields; CV text is merged from CV store
@@ -83,7 +88,7 @@ func (s *Service) Rebuild(ctx context.Context, in RebuildInput) (*RebuildResult,
 		if prior, err := s.Store.Get(ctx, in.CandidateID); err == nil && prior != nil {
 			priorCV := stripQualHeader(prior.QualificationsText)
 			priorCV = strings.TrimSpace(priorCV)
-			if priorCV == "(CV not yet provided)" {
+			if priorCV == "(CV not yet provided)" || chatagentclient.IsListingText(priorCV) {
 				priorCV = ""
 			}
 			if looksLikeCV(priorCV) || (strings.TrimSpace(fields.ExtraInfo) == "" && priorCV != "") {
@@ -166,16 +171,26 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 		return &RebuildResult{Document: doc, Version: version, Embedded: false}, nil
 	}
 
-	text := extraction.EmbedQueryPrefix + doc.SummaryText
+	text := matching.SeekerQueryInstruction + doc.SummaryText
 	text = truncateRunes(text, cfg.MaxRunes)
+	if strings.TrimSpace(fields.MatchQuery) == "" && s.SeekerQuery != nil {
+		fields.MatchQuery = s.SeekerQuery(ctx, candidateID)
+	}
+	if q := strings.TrimSpace(fields.MatchQuery); q != "" {
+		text = q
+	}
 	// Skip re-embed when index already has this persona (stable rerank text).
 	// Never skip under StrictEmbed — used for match refresh and model migrations
-	// where the stored vector may be from an older embedder (e.g. English-only e5).
+	// where the stored vector may be from an older embedder (e.g. English-only e5),
+	// nor for a match query: the rerank text does not reflect it, nor when
+	// the stored vector predates CandidateEmbedVersion: reusing it would
+	// label an old-format vector current, and nothing would rebuild it.
 	skipEmbed := false
-	if !in.StrictEmbed && s.Index != nil {
+	if !in.StrictEmbed && s.Index != nil && strings.TrimSpace(fields.MatchQuery) == "" {
 		if existing, gErr := s.Index.Get(ctx, candidateID); gErr == nil && existing != nil &&
 			len(existing.Embedding) > 0 && existing.RerankText != "" &&
-			existing.RerankText == doc.RerankText {
+			existing.RerankText == doc.RerankText &&
+			existing.EmbeddingVersion == matching.CandidateEmbedVersion {
 			skipEmbed = true
 			embedded = true
 		}
@@ -221,6 +236,9 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 				RemoteOnly:     filters.RemoteOnly,
 				RerankText:     doc.RerankText,
 				Enabled:        true,
+				// The persona and match-query texts both carry the Qwen query
+				// instruction now.
+				EmbeddingVersion: matching.CandidateEmbedVersion,
 			}
 			existing, gErr := s.Index.Get(ctx, candidateID)
 			if gErr != nil && !errors.Is(gErr, matching.ErrNotFound) {
@@ -265,6 +283,7 @@ func (s *Service) finishRebuild(ctx context.Context, in RebuildInput, fields Fie
 				CVVersion:    version,
 				Vector:       vec,
 				ModelVersion: s.ModelVersion,
+				EmbedVersion: matching.CandidateEmbedVersion,
 				Source:       eventsv1.EmbeddingSourcePersona,
 			}
 			env := eventsv1.NewEnvelope(eventsv1.TopicCandidateEmbedding, out)

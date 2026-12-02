@@ -9,8 +9,8 @@ type Config struct {
 	AuthRequireJWT bool `env:"AUTH_REQUIRE_JWT" envDefault:"true"`
 	// CORSAllowedOrigins is the comma-separated list of browser origins
 	// allowed to call this API with credentials: exact origins
-	// ("https://opportunities.stawi.org") or wildcard subdomains
-	// ("https://*.stawi.org"). Empty sets no CORS headers (the edge owns CORS).
+	// ("https://stawicv.com") or wildcard subdomains
+	// ("https://*.stawicv.com"). Empty sets no CORS headers (the edge owns CORS).
 	CORSAllowedOrigins string `env:"CORS_ALLOWED_ORIGINS" envDefault:""`
 	MigrationPath      string `env:"CALENDAR_MIGRATION_PATH" envDefault:"apps/calendar/migrations/0001"`
 

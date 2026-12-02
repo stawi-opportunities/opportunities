@@ -57,7 +57,7 @@ export function FilterChips({ filters, onChange, t }: Props) {
         onClick={toggleRemote}
         className={`min-h-[40px] shrink-0 rounded-full px-3.5 py-2 text-xs font-medium transition-colors ${
           filters.remote !== null
-            ? 'bg-accent-500 text-navy-950'
+            ? 'bg-brand text-brand-on'
             : 'border border-muted-strong bg-surface text-secondary hover:bg-surface-hover'
         }`}
       >
@@ -81,7 +81,7 @@ export function FilterChips({ filters, onChange, t }: Props) {
             }}
             className={`inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3.5 py-2 text-xs font-medium transition-colors ${
               active
-                ? 'bg-accent-500 text-navy-950'
+                ? 'bg-brand text-brand-on'
                 : 'border border-muted-strong bg-surface text-secondary hover:bg-surface-hover'
             }`}
           >

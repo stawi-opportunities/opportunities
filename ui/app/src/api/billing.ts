@@ -1,8 +1,9 @@
 import type { PlanId } from '@/utils/plans';
 import { authRuntime } from '@/auth/runtime';
+import { passEnd, type LegacySubscriptionFields } from '@/api/candidates';
 
-// Billing API — Flutterwave-only checkout.
-// Happy path: createCheckout → redirect_url → Flutterwave →
+// Billing API — hosted checkout (pay.stawi.org).
+// Happy path: createCheckout → redirect_url → hosted checkout page →
 // /dashboard/?billing=success&prompt_id=… → activation + celebrate.
 
 // ── Plans ─────────────────────────────────────────────────────────
@@ -19,7 +20,12 @@ export interface BillingPlan {
   usd_cents: number;
 }
 
-export type BillingRoute = 'FLUTTERWAVE';
+/**
+ * Payment route of a checkout. New checkouts are always `CHECKOUT` (the hosted
+ * checkout page picks the method). `FLUTTERWAVE` is only read: older stored
+ * checkouts carry it, and Flutterwave is retired.
+ */
+export type BillingRoute = 'CHECKOUT' | 'FLUTTERWAVE';
 
 export interface BillingPlansResponse {
   country: string;
@@ -123,27 +129,33 @@ export interface ChangePlanResponse {
   new_plan: string;
   prorated_amount: number;
   prorated_credit: number;
-  next_billing: string;
+  /** When the current pass ends (changing plan does not extend it). */
+  access_until: string;
+}
+
+/** POST to /matching/billing/<path>, falling back to the legacy /billing/<path> on 404. */
+async function postBilling<T>(path: string, input: unknown): Promise<T> {
+  const init = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  };
+  try {
+    return await authRuntime().fetch<T>(`/matching/billing/${path}`, init);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/404|not found/i.test(msg)) throw err;
+    return authRuntime().fetch<T>(`/billing/${path}`, init);
+  }
 }
 
 /** POST /billing/change-plan — auth'd. */
 export async function changePlan(input: ChangePlanInput): Promise<ChangePlanResponse> {
-  const body = JSON.stringify(input);
-  try {
-    return await authRuntime().fetch('/matching/billing/change-plan', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!/404|not found/i.test(msg)) throw err;
-    return authRuntime().fetch('/billing/change-plan', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
-  }
+  const res = await postBilling<ChangePlanResponse & LegacySubscriptionFields>(
+    'change-plan',
+    input
+  );
+  return { ...res, access_until: passEnd(res) ?? '' };
 }
 
 // ── Cancellation ─────────────────────────────────────────────────
@@ -155,27 +167,17 @@ export interface CancelInput {
 
 export interface CancelResponse {
   success: boolean;
-  effective_date: string;
+  /** Pass end: access continues until then; only the reminders stop. */
+  access_until: string;
 }
 
-/** POST /billing/cancel — auth'd. Cancels at end of current period. */
+/**
+ * POST /billing/cancel — auth'd. Passes never renew, so this only stops the
+ * "buy another month" reminders; access continues to access_until.
+ */
 export async function cancelSubscription(input: CancelInput): Promise<CancelResponse> {
-  const body = JSON.stringify(input);
-  try {
-    return await authRuntime().fetch('/matching/billing/cancel', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!/404|not found/i.test(msg)) throw err;
-    return authRuntime().fetch('/billing/cancel', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
-  }
+  const res = await postBilling<CancelResponse & LegacySubscriptionFields>('cancel', input);
+  return { success: Boolean(res.success), access_until: passEnd(res) ?? '' };
 }
 
 // ── Invoice history ──────────────────────────────────────────────

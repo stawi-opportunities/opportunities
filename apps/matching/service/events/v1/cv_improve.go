@@ -10,6 +10,7 @@ import (
 	"github.com/pitabwire/util"
 
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 )
 
 // PriorityFix mirrors cv.PriorityFix.
@@ -67,7 +68,8 @@ func (h *CVImproveHandler) Handle(ctx context.Context, _ map[string]string, payl
 
 	log := util.Log(ctx).WithField("candidate_id", in.CandidateID).WithField("cv_version", in.CVVersion)
 
-	fixes, err := h.deps.Fixes.Generate(ctx, &in)
+	// Rewrite suggestions are enrichment nobody waits on.
+	fixes, err := h.deps.Fixes.Generate(extraction.WithChatPriority(ctx, extraction.PriorityBackground), &in)
 	if err != nil {
 		// Don't fail hard — an AI rewrite outage shouldn't block the
 		// pipeline. Emit an empty-fixes event so downstream sees a

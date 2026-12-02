@@ -17,4 +17,14 @@ describe('loginDestination', () => {
     expect(loginDestination('?next=https://evil.example/')).toBe('/dashboard/');
     expect(loginDestination('?next=/login/')).toBe('/dashboard/');
   });
+
+  it('keeps a section hash that landed on the login URL (unencoded next)', () => {
+    expect(loginDestination('?next=%2Fdashboard%2F', '#saved')).toBe('/dashboard/#saved');
+    expect(loginDestination('', '#saved')).toBe('/dashboard/#saved');
+    // next's own hash wins; odd fragments are ignored.
+    expect(loginDestination('?next=%2Fdashboard%2F%23matches', '#saved')).toBe(
+      '/dashboard/#matches'
+    );
+    expect(loginDestination('?next=%2Fdashboard%2F', '#a=b&c')).toBe('/dashboard/');
+  });
 });

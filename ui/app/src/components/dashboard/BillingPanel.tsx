@@ -1,30 +1,43 @@
 import { useEffect, useState } from 'react';
-import { planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { Button } from '@/components/ui/Button';
 import { Panel } from './Panel';
 import { InvoiceHistory } from './InvoiceHistory';
 import { fetchInvoices, type Invoice } from '@/api/billing';
 import type { StringKey } from '@/i18n/strings';
+import { passDate, renewalOpen } from '@/utils/pass';
+import type { RenewState } from '@/hooks/useRenewLink';
 
 /**
- * Subscription: current plan + change/cancel, plus invoices & receipts.
+ * The current one-month pass (passes never renew on their own), the way to
+ * buy the next month in its last week, and receipts.
  */
 export function BillingPanel({
   plan,
-  renewsAt,
+  accessUntil,
   cancelAtPeriodEnd,
+  renewState,
+  onRenew,
   onOpenPlanChange,
   onOpenCancel,
   t,
+  now = Date.now(),
 }: {
   plan: PlanId;
-  renewsAt?: string;
+  /** End of the current pass. */
+  accessUntil?: string;
+  /** The holder turned the "buy another month" reminders off. */
   cancelAtPeriodEnd?: boolean;
+  renewState?: RenewState;
+  onRenew: (plan: PlanId) => void;
   onOpenPlanChange: () => void;
   onOpenCancel: () => void;
   t: (k: StringKey, fallback?: string) => string;
+  now?: number;
 }) {
   const info = planById(plan);
+  // Only offer a plan change when another plan is actually on offer.
+  const canChangePlan = OFFERED_PLANS.some((p) => p.id !== plan);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
 
@@ -43,72 +56,78 @@ export function BillingPanel({
     };
   }, []);
 
-  const periodLabel = renewsAt
-    ? new Date(renewsAt).toLocaleDateString(undefined, {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      })
-    : null;
+  const until = passDate(accessUntil);
+  const canRenew = renewalOpen(accessUntil, now);
+  const starting = renewState?.kind === 'starting';
 
   return (
     <div className="space-y-6">
       <Panel title={t('settings.sectionSubscription')}>
-        {cancelAtPeriodEnd && (
-          <div
-            className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200"
-            role="status"
-          >
-            <p className="font-medium">Cancellation scheduled</p>
-            <p className="mt-0.5">
-              You keep full access
-              {periodLabel ? ` until ${periodLabel}` : ' until the end of your billing period'}. No
-              further charges after that.
-            </p>
-          </div>
-        )}
-
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
-            <p className="text-sm text-main">
-              <span className="font-medium">{info.name}</span>
-              <span className="text-secondary">
-                {' '}
-                · ${info.price}/{t('dash.perMonth')}
-              </span>
-              {' · '}
-              {cancelAtPeriodEnd ? (
-                <span className="font-medium text-amber-700 dark:text-amber-300">
-                  Ends {periodLabel ?? 'this period'}
-                </span>
+            <p className="text-main">
+              <span className="font-semibold">{info.name}</span>
+              <span className="text-secondary"> · {t('dash.onePass')}</span>
+            </p>
+            <p className="mt-1 text-sm text-secondary" data-testid="access-until">
+              {until ? (
+                <>
+                  {t('dash.accessUntil')} <b className="text-main">{until}</b>
+                </>
               ) : (
-                <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                  {t('dash.active')}
-                </span>
+                t('dash.active')
               )}
             </p>
-            {periodLabel && !cancelAtPeriodEnd && (
-              <p className="mt-1 text-xs text-secondary">
-                {t('dash.renewsOn')} {periodLabel}
-              </p>
-            )}
-            <p className="mt-2 text-xs leading-relaxed text-secondary">
-              Upgrade or downgrade anytime. Cancel keeps access until the period you already paid
-              for ends.
-            </p>
           </div>
-          <div className="text-right text-sm font-medium text-main">
-            <p className="text-2xl font-semibold">${info.price}</p>
-            <p className="text-xs font-normal text-secondary">{t('dash.perMonth')}</p>
-          </div>
+          <p className="text-right">
+            <span className="text-2xl font-semibold">${info.price}</span>
+            <span className="block text-xs text-secondary">{t('dash.perMonth')}</span>
+          </p>
         </div>
 
+        <p className="mt-3 text-sm text-secondary">
+          Passes do not renew on their own and you are never charged again. You can buy the next
+          month in the last week of this one; it starts when this pass ends.
+          {cancelAtPeriodEnd && ' Reminders are off.'}
+        </p>
+
+        {renewState?.kind === 'too_early' && (
+          <p className="callout mt-4" role="status">
+            Your pass runs until {until || 'the end of the month'}. The next month opens for
+            purchase in its last week{cancelAtPeriodEnd ? '' : ", and we'll remind you"}.
+          </p>
+        )}
+        {renewState?.kind === 'error' && (
+          <p className="callout-warn mt-4" role="alert">
+            {renewState.message}
+          </p>
+        )}
+
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="primary" size="sm" type="button" onClick={onOpenPlanChange}>
-            {t('dash.changePlan')}
-          </Button>
+          {canRenew && (
+            <Button
+              variant="primary"
+              size="sm"
+              type="button"
+              onClick={() => onRenew(plan)}
+              disabled={starting}
+              data-testid="buy-next-month"
+            >
+              {starting ? 'Opening checkout…' : t('dash.buyNextMonth')}
+            </Button>
+          )}
+          {canChangePlan && (
+            <Button
+              variant={canRenew ? 'secondary' : 'primary'}
+              size="sm"
+              type="button"
+              onClick={onOpenPlanChange}
+            >
+              {t('dash.changePlan')}
+            </Button>
+          )}
           {!cancelAtPeriodEnd && (
-            <Button variant="secondary" size="sm" type="button" onClick={onOpenCancel}>
+            <Button variant="ghost" size="sm" type="button" onClick={onOpenCancel}>
               {t('cancel.title')}
             </Button>
           )}

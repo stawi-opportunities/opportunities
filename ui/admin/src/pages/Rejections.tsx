@@ -4,8 +4,7 @@ import { listRejections } from "@/api/admin-client";
 import {
   Card,
   ErrorBlock,
-  LoadingSkeleton,
-} from "@/components/ui";
+  LoadingSkeleton, ScrollTable } from "@/components/ui";
 
 function reasonsFromDetails(details: unknown): string {
   if (!details) return "—";
@@ -57,7 +56,7 @@ export function Rejections() {
       </div>
 
       <Card padding={false}>
-        <table>
+        <ScrollTable>
           <thead>
             <tr>
               <th>When</th>
@@ -101,7 +100,7 @@ export function Rejections() {
               </tr>
             )}
           </tbody>
-        </table>
+        </ScrollTable>
       </Card>
     </div>
   );

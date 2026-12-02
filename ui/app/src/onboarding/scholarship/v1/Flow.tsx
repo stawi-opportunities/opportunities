@@ -49,19 +49,12 @@ export function Flow({
       }}
       className="space-y-6 max-w-xl"
     >
-      <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">
-        Find scholarships that fit you
-      </h2>
+      <h2 className="text-2xl font-semibold text-main">Find scholarships that fit you</h2>
       <fieldset>
-        <legend className="text-sm font-medium text-gray-700 dark:text-gray-300">
-          Degree level
-        </legend>
+        <legend className="text-sm font-medium text-main">Degree level</legend>
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
           {DEGREE_LEVELS.map((d) => (
-            <label
-              className="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
-              key={d}
-            >
+            <label className="inline-flex items-center gap-2 text-sm text-main" key={d}>
               <input
                 type="checkbox"
                 checked={p.degree_levels.includes(d)}
@@ -74,7 +67,7 @@ export function Flow({
                       : p.degree_levels.filter((x) => x !== d),
                   });
                 }}
-                className="h-4 w-4 rounded border-gray-300 text-navy-900 focus:ring-navy-900"
+                className="h-4 w-4 rounded border-muted-strong text-main focus:ring-focus"
               />
               {d}
             </label>
@@ -124,7 +117,7 @@ export function Flow({
         label="Where do you want to study?"
       />
       <label className="block text-sm">
-        <span className="block font-medium text-gray-700 dark:text-gray-300">
+        <span className="block font-medium text-main">
           Only show scholarships closing in the next…
         </span>
         <input
@@ -137,7 +130,7 @@ export function Flow({
           min="1"
           max="365"
         />
-        <span className="ml-2 text-gray-600 dark:text-gray-400">days</span>
+        <span className="ml-2 text-secondary">days</span>
       </label>
       <Button type="submit">Save preferences</Button>
     </form>

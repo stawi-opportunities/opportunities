@@ -18,20 +18,13 @@ type Config struct {
 	OpportunityKindsDir string `env:"OPPORTUNITY_KINDS_DIR" envDefault:"/etc/opportunity-kinds"`
 
 	// UserAgent for outbound HTTP. Mirrors crawler.
-	UserAgent string `env:"USER_AGENT" envDefault:"StawiBot/1.0 (+https://stawi.org)"`
+	UserAgent string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://stawicv.com)"`
+	// RespectRobots makes every outbound crawl fetch obey the host's
+	// robots.txt for UserAgent. Off only for tests against local fixtures.
+	RespectRobots bool `env:"CRAWL_RESPECT_ROBOTS" envDefault:"true"`
 
 	// HTTPTimeoutSec bounds the per-URL fetch. Default 20s.
 	HTTPTimeoutSec int `env:"HTTP_TIMEOUT_SEC" envDefault:"20"`
-
-	// Unblocker fallback — same contract as the crawler.
-	UnblockerProxyURL   string `env:"UNBLOCKER_PROXY_URL"`
-	UnblockerCACert     string `env:"UNBLOCKER_CA_CERT"`
-	UnblockerTimeoutSec int    `env:"UNBLOCKER_TIMEOUT_SEC" envDefault:"60"`
-
-	ScrapeDoToken   string `env:"SCRAPEDO_TOKEN"`
-	ScrapeDoRender  bool   `env:"SCRAPEDO_RENDER" envDefault:"false"`
-	ScrapeDoSuper   bool   `env:"SCRAPEDO_SUPER" envDefault:"false"`
-	ScrapeDoGeoCode string `env:"SCRAPEDO_GEOCODE"`
 
 	DequeueBatch       int           `env:"DEQUEUE_BATCH" envDefault:"5"`
 	MaxAttempts        int           `env:"MAX_ATTEMPTS" envDefault:"5"`
@@ -65,6 +58,14 @@ type Config struct {
 	// the cap wait for a slot (or their ctx) instead of queueing on the model
 	// server, where they would time out and waste GPU work. 0 disables.
 	InferenceMaxConcurrency int `env:"INFERENCE_MAX_CONCURRENCY" envDefault:"2"`
+	// InferencePriority is the vLLM scheduling priority of this process's
+	// chat calls (INFERENCE_PRIORITY; lower runs first). Crawling is
+	// background work, so user-facing matching calls overtake it.
+	InferencePriority int `env:"INFERENCE_PRIORITY" envDefault:"10"`
+	// InferencePriorityEnabled (INFERENCE_PRIORITY_ENABLED) sends
+	// InferencePriority to vLLM. Turn it on only once vLLM runs
+	// --scheduling-policy=priority.
+	InferencePriorityEnabled bool `env:"INFERENCE_PRIORITY_ENABLED" envDefault:"false"`
 }
 
 // Load parses env into Config using Frame's env loader.

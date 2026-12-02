@@ -113,7 +113,7 @@ export function DeadlineDate({
         'whitespace-nowrap tabular-nums',
         variant === 'short' ? 'text-xs' : 'text-sm',
         d.toneClass,
-        d.urgency === 'expired' && 'line-through decoration-gray-400',
+        d.urgency === 'expired' && 'line-through decoration-secondary',
         !secondary && className
       )}
       data-date-source={d.source}

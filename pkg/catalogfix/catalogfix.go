@@ -1,6 +1,7 @@
 // Package catalogfix repairs serving rows written before the ingest
 // normalisation learned to clean them: entity-escaped and shouted titles,
-// a board's placeholder country (Andorra for "no location"), a board's
+// countries stored as names or missing, a board's placeholder country
+// (Andorra for "no location"), a board's
 // synthetic deadline (crawl day + 30), and job rows with no category.
 //
 // Run is an idempotent data fixture. The product setup Job runs it after
@@ -18,6 +19,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
 
 // batchSize bounds each read and update transaction on the live table.
@@ -28,7 +30,9 @@ type Report struct {
 	Titles     int `json:"titles"`
 	Locations  int `json:"locations"`
 	Deadlines  int `json:"deadlines"`
+	Relabelled int `json:"relabelled"`
 	Categories int `json:"categories"`
+	Countries  int `json:"countries"`
 }
 
 // Run applies every repair to the opportunities table of db.
@@ -36,6 +40,19 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	db = db.WithContext(ctx)
 	var rep Report
 	var err error
+	// Categories first: a shouted title classifies on its original casing
+	// (an all-capitals "IT" is read in context), before fixTitles recases it.
+	if rep.Relabelled, err = fixCategoryLabels(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: category labels: %w", err)
+	}
+	if rep.Categories, err = fixCategories(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: categories: %w", err)
+	}
+	// Countries before placeholder countries: that repair takes a source's
+	// usual country from its other rows, which must be codes by then.
+	if rep.Countries, err = fixCountries(db); err != nil {
+		return rep, fmt.Errorf("catalogfix: countries: %w", err)
+	}
 	if rep.Titles, err = fixTitles(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: titles: %w", err)
 	}
@@ -44,9 +61,6 @@ func Run(ctx context.Context, db *gorm.DB) (Report, error) {
 	}
 	if rep.Deadlines, err = fixBoardDefaultDeadlines(db); err != nil {
 		return rep, fmt.Errorf("catalogfix: deadlines: %w", err)
-	}
-	if rep.Categories, err = fixCategories(db); err != nil {
-		return rep, fmt.Errorf("catalogfix: categories: %w", err)
 	}
 	return rep, nil
 }
@@ -248,20 +262,21 @@ const boardDefaultDeadlineSQL = `deadline IS NOT NULL
 
 type categoryRow struct {
 	CanonicalID string
+	Kind        string
 	Title       string
-	Industry    *string
+	Attributes  []byte
 }
 
-// fixCategories gives job rows without categories their derived functional
-// category, as ingest now does (domain.DeriveCategory).
-// A role with no functional match keeps no category (not "other"), so a
-// later, better classifier still finds it uncategorised.
+// fixCategories gives rows of every kind without categories the category
+// their kind's taxonomy derives, as ingest now does
+// (opportunity.ClassifyCategory). A listing no rule matches keeps no
+// category (not "other"), so a later, better classifier still finds it.
 func fixCategories(db *gorm.DB) (int, error) {
 	changed, after := 0, ""
 	for {
 		var rows []categoryRow
-		if err := db.Raw(`SELECT canonical_id, title, attributes->>'industry' AS industry FROM opportunities
-			WHERE canonical_id > ? AND kind = 'job' AND attributes->'categories' IS NULL
+		if err := db.Raw(`SELECT canonical_id, kind, title, attributes FROM opportunities
+			WHERE canonical_id > ? AND attributes->'categories' IS NULL
 			ORDER BY canonical_id LIMIT ?`, after, batchSize).Scan(&rows).Error; err != nil {
 			return changed, err
 		}
@@ -271,16 +286,109 @@ func fixCategories(db *gorm.DB) (int, error) {
 		after = rows[len(rows)-1].CanonicalID
 		err := db.Transaction(func(tx *gorm.DB) error {
 			for _, r := range rows {
-				industry := ""
-				if r.Industry != nil {
-					industry = *r.Industry
+				var attrs map[string]any
+				if len(r.Attributes) > 0 {
+					if err := json.Unmarshal(r.Attributes, &attrs); err != nil {
+						return fmt.Errorf("attributes of %s: %w", r.CanonicalID, err)
+					}
 				}
-				category := domain.DeriveCategory(r.Title, industry)
-				if category == domain.CategoryOther {
+				category := opportunity.ClassifyCategory(r.Kind, opportunity.CategoryTexts(r.Kind, r.Title, attrs)...)
+				if category == "" {
 					continue
 				}
-				patch := map[string]any{"categories": []string{string(category)}}
+				patch := map[string]any{"categories": []string{category}}
 				if err := updateRow(tx, r.CanonicalID, "", nil, patch, nil); err != nil {
+					return err
+				}
+				changed++
+			}
+			return nil
+		})
+		if err != nil {
+			return changed, err
+		}
+	}
+}
+
+type labelRow struct {
+	CanonicalID string
+	Kind        string
+	Categories  []byte
+	HasSource   bool
+}
+
+// onlyCaseChanged reports whether mapping changed nothing but case and
+// spacing ("Programming" → "programming"): no board label is lost then.
+func onlyCaseChanged(labels []any, mapped []string) bool {
+	if len(labels) != len(mapped) {
+		return false
+	}
+	for i, l := range labels {
+		s, _ := l.(string)
+		if opportunity.CategorySlug(s) != mapped[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// fixCategoryLabels maps stored category labels into the kind's taxonomy,
+// keeping the originals under source_categories
+// (opportunity.NormalizeCategory), as ingest now does: older ingest stored
+// the board's labels verbatim ("Customer Support", "IT & Telecoms"), which
+// split /api/categories into near-duplicate keys. Labels that fit no
+// category are dropped; a row left with none loses the key, so
+// fixCategories classifies its title.
+func fixCategoryLabels(db *gorm.DB) (int, error) {
+	changed, after := 0, ""
+	for {
+		var rows []labelRow
+		if err := db.Raw(`SELECT canonical_id, kind, attributes->'categories' AS categories,
+				(attributes->'source_categories') IS NOT NULL AS has_source FROM opportunities
+			WHERE canonical_id > ? AND jsonb_typeof(attributes->'categories') = 'array'
+			ORDER BY canonical_id LIMIT ?`, after, batchSize).Scan(&rows).Error; err != nil {
+			return changed, err
+		}
+		if len(rows) == 0 {
+			return changed, nil
+		}
+		after = rows[len(rows)-1].CanonicalID
+		err := db.Transaction(func(tx *gorm.DB) error {
+			for _, r := range rows {
+				var labels []any
+				if err := json.Unmarshal(r.Categories, &labels); err != nil {
+					return fmt.Errorf("categories of %s: %w", r.CanonicalID, err)
+				}
+				mapped, same := []string{}, true
+				seen := map[string]bool{}
+				for _, l := range labels {
+					s, _ := l.(string)
+					slug := opportunity.NormalizeCategory(r.Kind, s)
+					if slug != s {
+						same = false
+					}
+					if slug != "" && !seen[slug] {
+						seen[slug] = true
+						mapped = append(mapped, slug)
+					}
+				}
+				if same && len(mapped) == len(labels) {
+					continue
+				}
+				// Keep the original labels (unless an earlier run or ingest
+				// already did) so the mapping is never irreversible.
+				patch := map[string]any{}
+				if !r.HasSource && !onlyCaseChanged(labels, mapped) {
+					patch[opportunity.SourceCategoriesAttr] = labels
+				}
+				var err error
+				if len(mapped) == 0 {
+					err = updateRow(tx, r.CanonicalID, "", nil, patch, []string{"categories"})
+				} else {
+					patch["categories"] = mapped
+					err = updateRow(tx, r.CanonicalID, "", nil, patch, nil)
+				}
+				if err != nil {
 					return err
 				}
 				changed++

@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/pitabwire/util"
@@ -33,6 +35,31 @@ type FanOutDeps struct {
 	WeekCount weekMatchCounter
 	// EnforceWeeklyCap when true (default for production wiring) applies weekly remaining.
 	EnforceWeeklyCap bool
+	// Seekers optional: loads candidates' seeker profiles so the seeker fit
+	// rules (fit.go) apply to fan-out as they do to refresh. Needs
+	// FanOutInput.Job.
+	Seekers SeekerLookup
+	// Titles optional: listing title vs seeker titles (occupation gate).
+	Titles TitleSimilarity
+	// Fit optional calibration; nil uses DefaultFitCalibration.
+	Fit *FitCalibration
+	// ReplayOnly is an operator re-fan-out after a rule change: it only
+	// raises the score of existing 'new' matches. It inserts no rows, checks
+	// and consumes no daily or weekly cap, and writes no per-match events
+	// (the daily cap counts 'generated' events), so live budgets are untouched.
+	// It never retires matches that no longer fit. Store must be a
+	// MatchRefresher.
+	ReplayOnly bool
+}
+
+// MatchRefresher updates existing matches only (see FanOutDeps.ReplayOnly).
+type MatchRefresher interface {
+	RefreshMatches(ctx context.Context, ms []Match) error
+}
+
+// SeekerLookup loads seeker profiles by candidate id (missing ids absent).
+type SeekerLookup interface {
+	SeekerProfiles(ctx context.Context, candidateIDs []string) (map[string]*SeekerProfile, error)
 }
 
 type fanOutSearcher interface {
@@ -41,6 +68,22 @@ type fanOutSearcher interface {
 type matchUpserter interface {
 	UpsertMatches(ctx context.Context, ms []Match) error
 }
+
+// matchReviver is implemented by stores whose upsert can revive a retired
+// match (*Store); callers whose matches passed the fit rules use it.
+type matchReviver interface {
+	UpsertMatchesReviving(ctx context.Context, ms []Match) error
+}
+
+// upsertFitMatches writes matches that already passed the current fit rules
+// and floor, reviving retired rows where the store supports it.
+func upsertFitMatches(ctx context.Context, store matchUpserter, ms []Match) error {
+	if rv, ok := store.(matchReviver); ok {
+		return rv.UpsertMatchesReviving(ctx, ms)
+	}
+	return store.UpsertMatches(ctx, ms)
+}
+
 type matchEventWriter interface {
 	WriteMatchEvent(ctx context.Context, m MatchEvent) error
 	WriteMatchRunEvent(ctx context.Context, r MatchRunEvent) error
@@ -59,6 +102,9 @@ type FanOutInput struct {
 	// QueryText is the opportunity-side text (title + description) used as
 	// the cross-encoder query. Empty disables reranking for this run.
 	QueryText string
+	// Job carries the listing facts seeker fit rules read; nil keeps the
+	// semantic score for every candidate.
+	Job *JobFacts
 }
 
 // FanOutResult summarises a single fan-out execution.
@@ -76,6 +122,13 @@ type FanOutResult struct {
 
 // FanOut runs Path A end-to-end. Idempotent at the DB level (UpsertMatches
 // + ON CONFLICT). Returns a summary suitable for telemetry.
+func triggeredBy(deps FanOutDeps) string {
+	if deps.ReplayOnly {
+		return "refanout_replay"
+	}
+	return "canonical_upserted"
+}
+
 func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult, error) {
 	now := deps.Now
 	if now == nil {
@@ -92,7 +145,7 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 		RunID:       runID,
 		StartedAt:   startedAt,
 		Path:        PathFanout,
-		TriggeredBy: "canonical_upserted",
+		TriggeredBy: triggeredBy(deps),
 		CanonicalID: in.CanonicalID,
 	}
 	defer func() {
@@ -128,7 +181,15 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 		score Result
 	}
 	scoredHits := make([]scored, 0, len(hits))
+	seekerFits := seekerFitsForFanOut(ctx, in, hits, deps)
 	for _, h := range hits {
+		if f, ok := seekerFits[h.CandidateID]; ok {
+			if f.Blocked || f.Score < max(h.MinScore, fanOutShowFloor(deps)) {
+				continue
+			}
+			scoredHits = append(scoredHits, scored{hit: h, score: Result{Cosine: CosineFromPGDistance(h.Distance), Total: f.Score}})
+			continue
+		}
 		// We don't have the candidate's full feature bag in the hit; the
 		// hit carries only the filter columns (kinds/countries/salary
 		// floor). Score from those + the opportunity's signals.
@@ -188,7 +249,7 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 	for _, s := range scoredHits {
 		status := StatusNew
 		eventKind := EventKindGenerated
-		if deps.DailyCap != nil && s.hit.DailyCap > 0 {
+		if !deps.ReplayOnly && deps.DailyCap != nil && s.hit.DailyCap > 0 {
 			todayCount, err := deps.DailyCap.TodayCount(ctx, s.hit.CandidateID)
 			if err == nil && todayCount >= s.hit.DailyCap {
 				status = StatusOverflow
@@ -198,7 +259,7 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 			}
 		}
 		// Weekly remaining (parity with gap-fill) — honest free/starter caps under live fan-out.
-		if status == StatusNew && deps.EnforceWeeklyCap && deps.WeekCount != nil && s.hit.WeeklyCap > 0 {
+		if status == StatusNew && !deps.ReplayOnly && deps.EnforceWeeklyCap && deps.WeekCount != nil && s.hit.WeeklyCap > 0 {
 			used, ok := weekUsedCache[s.hit.CandidateID]
 			if !ok {
 				if n, wErr := deps.WeekCount.CountNonOverflowThisWeek(ctx, s.hit.CandidateID); wErr == nil {
@@ -231,16 +292,29 @@ func FanOut(ctx context.Context, in FanOutInput, deps FanOutDeps) (FanOutResult,
 			// a score for this specific candidate (`rerankPtr != nil`).
 			RerankerUsed: used && rerankPtr != nil,
 			LastEventID:  runID,
-			Metadata: map[string]any{
-				"path":         "fanout",
-				"canonical_id": in.CanonicalID,
-				"kind":         in.Kind,
-			},
+			Metadata:     fanOutMetadata(in, seekerFits, s.hit.CandidateID),
 		})
 	}
 
 	// 5. Bulk write.
-	if err := deps.Store.UpsertMatches(ctx, matches); err != nil {
+	if deps.ReplayOnly {
+		refresher, ok := deps.Store.(MatchRefresher)
+		if !ok {
+			return FanOutResult{RunID: runID}, fmt.Errorf("matching: fanout replay: store cannot refresh matches")
+		}
+		if err := refresher.RefreshMatches(ctx, matches); err != nil {
+			runEvt.Status = "error"
+			return FanOutResult{RunID: runID}, fmt.Errorf("matching: fanout refresh: %w", err)
+		}
+		runEvt.Status = "ok"
+		runEvt.MatchesWritten = len(matches)
+		runEvt.LatencyMS = int(time.Since(startedAt).Milliseconds())
+		finished := now()
+		runEvt.FinishedAt = &finished
+		return FanOutResult{RunID: runID, CandidatesScanned: len(hits), MatchesWritten: len(matches),
+			RerankerStatus: runEvt.RerankerStatus, LatencyMS: runEvt.LatencyMS}, nil
+	}
+	if err := upsertFitMatches(ctx, deps.Store, matches); err != nil {
 		runEvt.Status = "error"
 		runEvt.LatencyMS = int(time.Since(startedAt).Milliseconds())
 		return FanOutResult{RunID: runID}, fmt.Errorf("matching: fanout upsert: %w", err)
@@ -304,4 +378,131 @@ func newHexID() string {
 	var b [12]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// seekerFitsForFanOut applies the seeker fit rules to the candidates a new
+// listing reached, for those with a known seeker profile. Work is bounded per
+// listing: profiles are loaded only for candidates whose semantic similarity
+// can still clear the show floor, the location/language/seniority rules run
+// before any embedding, and only the survivors' distinct titles are embedded,
+// with the listing title once. Lookup failures soft-fail to the semantic score.
+func seekerFitsForFanOut(ctx context.Context, in FanOutInput, hits []CandidateHit, deps FanOutDeps) map[string]FitResult {
+	if in.Job == nil || deps.Seekers == nil || len(hits) == 0 {
+		return nil
+	}
+	cal := DefaultFitCalibration()
+	if deps.Fit != nil {
+		cal = *deps.Fit
+	}
+	ids := make([]string, 0, len(hits))
+	for _, h := range hits {
+		if 1-h.Distance >= cal.SemanticLo {
+			ids = append(ids, h.CandidateID)
+		}
+	}
+	out := make(map[string]FitResult, len(hits))
+	if len(ids) == 0 {
+		for _, h := range hits {
+			out[h.CandidateID] = FitResult{Blocked: true, Reason: "semantic"}
+		}
+		return out
+	}
+	seekers, err := deps.Seekers.SeekerProfiles(ctx, ids)
+	if err != nil {
+		util.Log(ctx).WithError(err).Warn("matching: fanout seeker profiles unavailable; semantic score only")
+		return nil
+	}
+	pass := make([]CandidateHit, 0, len(ids))
+	for _, h := range hits {
+		p := seekers[h.CandidateID]
+		if !p.Known() {
+			continue
+		}
+		r := Fit(p, FitInput{Job: *in.Job, Semantic: 1 - h.Distance}, cal)
+		if r.Blocked {
+			out[h.CandidateID] = r
+			continue
+		}
+		pass = append(pass, h)
+	}
+	for _, h := range hits {
+		// Too far from the listing to be a match whatever the title says
+		// (unrelated text scores ~0.2-0.35 on stawi-embed); profiles of these
+		// candidates are not loaded.
+		if 1-h.Distance < cal.SemanticLo {
+			out[h.CandidateID] = FitResult{Blocked: true, Reason: "semantic"}
+		}
+	}
+	titleSims := fanOutTitleSims(ctx, in.Job.Title, pass, seekers, deps.Titles)
+	for _, h := range pass {
+		fi := FitInput{Job: *in.Job, Semantic: 1 - h.Distance}
+		if tm, ok := titleSims[h.CandidateID]; ok {
+			fi.Title, fi.HasTitle, fi.SeekerTitle = tm.sim, true, tm.title
+		}
+		out[h.CandidateID] = Fit(seekers[h.CandidateID], fi, cal)
+	}
+	return out
+}
+
+// fanOutTitleSims scores the listing title against each candidate's titles
+// (best per candidate). Distinct titles are embedded once, within the
+// embedder's request limit.
+type candidateTitle struct {
+	sim   float64
+	title string
+}
+
+func fanOutTitleSims(ctx context.Context, jobTitle string, hits []CandidateHit, seekers map[string]*SeekerProfile, titles TitleSimilarity) map[string]candidateTitle {
+	if titles == nil || strings.TrimSpace(jobTitle) == "" || len(hits) == 0 {
+		return nil
+	}
+	index := map[string]int{}
+	var distinct []string
+	for _, h := range hits {
+		for _, t := range seekers[h.CandidateID].Titles {
+			k := strings.ToLower(strings.TrimSpace(t))
+			if _, ok := index[k]; !ok {
+				index[k] = len(distinct)
+				distinct = append(distinct, t)
+			}
+		}
+	}
+	sims := make([]float64, len(distinct))
+	for start := 0; start < len(distinct); start += maxTitleBatch - 1 {
+		end := min(start+maxTitleBatch-1, len(distinct))
+		got, err := titles.TitleSimilarity(ctx, []string{jobTitle}, distinct[start:end])
+		if err != nil || len(got) != end-start {
+			util.Log(ctx).WithError(err).Warn("matching: fanout title similarity unavailable")
+			return nil
+		}
+		copy(sims[start:end], got)
+	}
+	out := map[string]candidateTitle{}
+	for _, h := range hits {
+		for _, t := range seekers[h.CandidateID].Titles {
+			sim := sims[index[strings.ToLower(strings.TrimSpace(t))]]
+			if math.IsNaN(sim) {
+				continue
+			}
+			if v, ok := out[h.CandidateID]; !ok || sim > v.sim {
+				out[h.CandidateID] = candidateTitle{sim: sim, title: t}
+			}
+		}
+	}
+	return out
+}
+
+func fanOutShowFloor(deps FanOutDeps) float64 {
+	if deps.Fit != nil {
+		return deps.Fit.ShowFloor
+	}
+	return DefaultFitCalibration().ShowFloor
+}
+
+func fanOutMetadata(in FanOutInput, fits map[string]FitResult, candidateID string) map[string]any {
+	m := map[string]any{"path": "fanout", "canonical_id": in.CanonicalID, "kind": in.Kind}
+	if f, ok := fits[candidateID]; ok && !f.Blocked {
+		m["fit"] = matchMetadata(&f)["fit"]
+	}
+	return m
 }

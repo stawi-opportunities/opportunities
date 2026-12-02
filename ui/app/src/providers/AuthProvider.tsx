@@ -42,22 +42,41 @@ function writeAuthedHint(hasSession: boolean) {
   } catch {
     // private mode / storage blocked
   }
+  // Hugo chrome shows signed-in links / hides sign-up prompts off this
+  // attribute (see assets/css/main.css, data-auth).
+  document.documentElement.toggleAttribute('data-authed', hasSession);
 }
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+/** Sticky session from the sync localStorage hint, so returning users don't
+ *  flash "Sign in" before IndexedDB session restore finishes. */
+function seedHasSession(runtime: AuthRuntime): boolean {
+  if (isSessionPresent(runtime.getState())) return true;
+  try {
+    return localStorage.getItem('stawi.authed') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function AuthProvider({
+  children,
+  hydrating = false,
+}: {
+  children: ReactNode;
+  /**
+   * The island is hydrating server markup (ssr/mount.tsx): the first render
+   * must be ServerAuthProvider's (signed out, not ready) or React discards
+   * the server HTML. The real state is applied right after, on mount.
+   */
+  hydrating?: boolean;
+}) {
   const runtime = useMemo(() => authRuntime(), []);
-  const [state, setState] = useState<AuthState>(() => runtime.getState());
-  // Seed sticky session from the sync localStorage hint so returning users
-  // don't flash "Sign in" before IndexedDB session restore finishes.
-  const [hasSession, setHasSession] = useState<boolean>(() => {
-    const s = runtime.getState();
-    if (isSessionPresent(s)) return true;
-    try {
-      return localStorage.getItem('stawi.authed') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [state, setState] = useState<AuthState>(() =>
+    hydrating ? 'initializing' : runtime.getState()
+  );
+  const [hasSession, setHasSession] = useState<boolean>(() =>
+    hydrating ? false : seedHasSession(runtime)
+  );
   const hasSessionRef = useRef(hasSession);
   hasSessionRef.current = hasSession;
 
@@ -96,6 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
+    if (hydrating && seedHasSession(runtime)) setHasSession(true);
     // Sync immediately — onAuthStateChange only fires *future* transitions,
     // so if the worker already restored tokens before this island mounted we
     // would otherwise stay stuck on the useState() snapshot.
@@ -113,7 +133,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     return unsub;
-  }, [runtime, applyState]);
+  }, [runtime, applyState, hydrating]);
 
   const ready = state !== 'initializing';
 
@@ -124,7 +144,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ready,
       runtime,
       login: () => runtime.ensureAuthenticated(),
-      logout: () => runtime.logout(),
+      // Sign-out ends Hydra's session by navigating the page to its
+      // end-session endpoint. The site and oauth2 are different sites, so a
+      // background request would go without Hydra's cookie wherever
+      // third-party cookies are blocked, and the session would survive.
+      logout: () => runtime.logout({ redirectToIdP: true }),
     }),
     [state, hasSession, ready, runtime]
   );

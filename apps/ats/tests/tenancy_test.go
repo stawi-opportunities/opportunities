@@ -37,7 +37,7 @@ func (s *OutboxSuite) TestTenantSeesOnlyItsOwnRows() {
 
 	_, err = deps.Svc.GetJob(ClaimsContext(ctx, t2, "p1", "rec-2"), j.ID)
 	require.Error(t, err, "another tenant must not read the job")
-	jobs, err := deps.Svc.ListJobs(ClaimsContext(ctx, t2, "p1", "rec-2"), "")
+	jobs, _, err := deps.Svc.ListJobs(ClaimsContext(ctx, t2, "p1", "rec-2"), "", 0, "")
 	require.NoError(t, err)
 	require.Empty(t, jobs)
 
@@ -69,15 +69,19 @@ func (s *OutboxSuite) TestOutboxWorkerDrainsAllTenantsInHybridMode() {
 	w := &business.OutboxWorker{Outbox: deps.Outbox, Notify: cli, Interval: 5 * time.Millisecond, RetryBase: time.Millisecond}
 	go w.Run(runCtx)
 
+	// The drain marks a row sent right after the send: both conditions are
+	// awaited together (counting at the moment of the send raced MarkSent).
 	require.Eventually(t, func() bool {
-		return len(fake.sentTo("cand-hybrid-1")) == 1 && len(fake.sentTo("cand-hybrid-2")) == 1
-	}, 10*time.Second, 10*time.Millisecond)
-
-	var pending int64
-	require.NoError(t, deps.Outbox.Pool().DB(repository.SystemScope(ctx, "test"), true).
-		Model(&models.OutboxMessage{}).
-		Where("tenant_id IN ? AND status <> ?", []string{t1, t2}, "sent").Count(&pending).Error)
-	require.Zero(t, pending)
+		if len(fake.sentTo("cand-hybrid-1")) != 1 || len(fake.sentTo("cand-hybrid-2")) != 1 {
+			return false
+		}
+		var pending int64
+		err := deps.Outbox.Pool().DB(repository.SystemScope(ctx, "test"), true).
+			Model(&models.OutboxMessage{}).
+			Where("tenant_id IN ? AND kind = ? AND status <> ?", []string{t1, t2}, models.OutboxKindInterviewScheduled, "sent").
+			Count(&pending).Error
+		return err == nil && pending == 0
+	}, 10*time.Second, 10*time.Millisecond, "every tenant's interview email is delivered and its row closed")
 }
 
 // Every ats table carries exactly Frame's RLS policy, forced, and no other

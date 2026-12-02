@@ -8,6 +8,7 @@
     "noEmit": true,
     "skipLibCheck": true,
     "noUncheckedIndexedAccess": true,
+    "resolveJsonModule": true,
     "typeRoots": ["../ui/e2e/node_modules/@cloudflare", "../ui/e2e/node_modules/@types"],
     "types": ["workers-types"]
   },

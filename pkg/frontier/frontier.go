@@ -19,6 +19,9 @@ import (
 	"time"
 )
 
+// ErrNotClaimed: the URL is not in flight under the caller's claim.
+var ErrNotClaimed = errors.New("frontier: url is not claimed by this worker")
+
 // State enumerates the lifecycle of a queued URL.
 type State string
 
@@ -48,6 +51,25 @@ type URL struct {
 	ClaimedAt     *time.Time
 	NextAttemptAt *time.Time
 	Metadata      json.RawMessage
+}
+
+// Claim names one claim on a URL: the worker that dequeued it and when.
+// Complete, Fail and Defer act only while that exact claim holds, so a
+// worker whose claim was reaped and re-issued (to itself or another
+// worker) cannot finish the newer claim.
+type Claim struct {
+	URLID     string
+	WorkerID  string
+	ClaimedAt time.Time
+}
+
+// ClaimBy is the claim workerID holds on u, as Dequeue returned it.
+func (u URL) ClaimBy(workerID string) Claim {
+	c := Claim{URLID: u.URLID, WorkerID: workerID}
+	if u.ClaimedAt != nil {
+		c.ClaimedAt = *u.ClaimedAt
+	}
+	return c
 }
 
 // EnqueueResult is the per-row outcome from Enqueue. Inserted=false
@@ -83,14 +105,26 @@ type Frontier interface {
 
 	// Complete marks the URL done, decrements host_state.concurrency_now,
 	// and bumps host_state.ok_count_24h.
-	Complete(ctx context.Context, urlID string) error
+	Complete(ctx context.Context, c Claim) error
 
 	// Fail records the failure. When attempts < maxAttempts the URL
 	// returns to state='pending' with next_attempt_at set by
 	// exponential backoff (capped at 1h); otherwise transitions to
 	// state='failed'. Decrements concurrency_now and bumps
 	// host_state.err_count_24h either way.
-	Fail(ctx context.Context, urlID string, runErr error, maxAttempts int) error
+	Fail(ctx context.Context, c Claim, runErr error, maxAttempts int) error
+
+	// Defer puts a claimed URL back to pending until until, without
+	// spending an attempt or recording an error: the URL is fine, the
+	// crawler may just not fetch it now (its source is paused, or
+	// robots.txt closes it for the moment). It is never lost.
+	//
+	// Complete, Fail and Defer act only while the claim (the worker that
+	// dequeued the URL, and the claim's time) still holds (ErrNotClaimed
+	// otherwise), so a URL's host slot is never released twice. Defer
+	// reports whether the URL was dropped instead (deferred more than
+	// MaxDeferrals times).
+	Defer(ctx context.Context, c Claim, until time.Time, reason string) (dropped bool, err error)
 }
 
 // ErrInvalidURL is returned by Enqueue when a row carries a

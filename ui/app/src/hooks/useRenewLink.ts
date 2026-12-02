@@ -1,0 +1,62 @@
+import { useEffect, useRef, useState } from 'react';
+import type { MeSubscription } from '@/api/profile';
+import { startCheckoutAndNavigate } from '@/utils/checkout';
+import { offeredPlan, type PlanId } from '@/utils/plans';
+import { renewalOpen, renewPlanFrom, withoutRenew } from '@/utils/pass';
+
+export type RenewState =
+  | { kind: 'idle' }
+  | { kind: 'starting'; plan: PlanId }
+  | { kind: 'too_early'; plan: PlanId }
+  | { kind: 'error'; plan: PlanId; message: string };
+
+/**
+ * Handles the renew link from pass emails (/dashboard/?renew=<plan>#billing):
+ * once the subscription is known, opens checkout for that plan, or explains
+ * that the next month can only be bought in the last week of a pass. The
+ * param is removed first, so it acts once. `renew(plan)` is the same action
+ * for the "Buy next month" button.
+ */
+export function useRenewLink(sub: MeSubscription | undefined): {
+  state: RenewState;
+  renew: (plan: PlanId) => Promise<void>;
+  dismiss: () => void;
+} {
+  const [state, setState] = useState<RenewState>({ kind: 'idle' });
+  const done = useRef(false);
+
+  const renew = async (requested: PlanId) => {
+    const plan = offeredPlan(requested);
+    setState({ kind: 'starting', plan });
+    try {
+      await startCheckoutAndNavigate({ plan_id: plan });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '';
+      if (/already_subscribed/i.test(msg)) {
+        setState({ kind: 'too_early', plan });
+        return;
+      }
+      setState({
+        kind: 'error',
+        plan,
+        message: "We couldn't open checkout. You have not been charged.",
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (done.current || !sub || typeof window === 'undefined') return;
+    const plan = renewPlanFrom(window.location.search);
+    if (!plan) return;
+    done.current = true;
+    window.history.replaceState(window.history.state, '', withoutRenew(window.location.href));
+    const entitled = sub.status === 'active' || sub.status === 'past_due';
+    if (entitled && !renewalOpen(sub.access_until)) {
+      setState({ kind: 'too_early', plan });
+      return;
+    }
+    void renew(plan);
+  }, [sub]);
+
+  return { state, renew, dismiss: () => setState({ kind: 'idle' }) };
+}

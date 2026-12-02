@@ -1,47 +1,66 @@
-import { useI18n } from '@/i18n/I18nProvider';
+import { Button } from '@/components/ui/Button';
 
 /**
- * Free-tier lock: stands in for the matches an unpaid user cannot see yet.
- * Placeholder rows only (no titles or companies reach the DOM), then the
- * upgrade prompt. Structure only; the redesign styles it.
+ * Free-tier preview of the matches beyond the free shortlist. It renders
+ * placeholder shapes only: the locked jobs' titles and employers are never
+ * put in the page, so nothing readable sits under the blur.
  */
-export function LockedMatches({ count }: { count: number }) {
-  const { t } = useI18n();
-  const rows = Math.min(count, 3);
-  const title =
-    count === 1 ? t('free.lockedTitleOne') : t('free.lockedTitle').replace('{n}', String(count));
+export function LockedMatches({
+  count,
+  onUpgrade,
+}: {
+  /** locked_count from the matching API (already capped by the server). */
+  count: number;
+  onUpgrade?: () => void;
+}) {
+  if (count <= 0) return null;
+  const label = String(count);
+  const one = count === 1;
   return (
     <section
-      aria-labelledby="locked-matches-title"
+      aria-labelledby="locked-matches-h"
       data-testid="locked-matches"
-      className="relative overflow-hidden rounded-lg border border-muted bg-surface"
+      className="grid overflow-hidden rounded-xl border border-muted bg-surface"
     >
-      <ul aria-hidden="true" className="divide-y divide-muted">
-        {Array.from({ length: rows }).map((_, i) => (
-          <li key={i} className="flex items-center gap-3 p-4">
-            <span className="h-10 w-10 shrink-0 rounded bg-surface-muted" />
-            <span className="flex-1 space-y-2">
-              <span className="block h-3 w-2/3 rounded bg-surface-muted" />
-              <span className="block h-3 w-1/3 rounded bg-surface-muted" />
-            </span>
-            <svg className="h-4 w-4 text-secondary" viewBox="0 0 20 20" fill="currentColor">
-              <path
-                fillRule="evenodd"
-                d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z"
-                clipRule="evenodd"
+      {/* List and prompt share one grid cell: the section is as tall as the
+          taller of the two, so a short list (1-2 locked) never clips the prompt. */}
+      <ul aria-hidden="true" className="pointer-events-none select-none blur-[3px] [grid-area:1/1]">
+        {Array.from({ length: count }, (_, i) => (
+          <li
+            key={i}
+            data-testid="locked-match"
+            className="flex items-center gap-4 border-b border-muted px-4 py-5 last:border-b-0 sm:px-5"
+          >
+            <span className="h-11 w-11 shrink-0 rounded-leaf-sm bg-surface-muted" />
+            <span className="flex flex-1 flex-col gap-2">
+              <span
+                className="h-3.5 rounded-full bg-muted-strong/60"
+                style={{ width: `${70 - (i % 3) * 12}%` }}
               />
-            </svg>
+              <span className="h-3 w-2/5 rounded-full bg-surface-hover" />
+            </span>
+            <span className="hidden h-6 w-14 rounded-full bg-brand-soft sm:block" />
           </li>
         ))}
       </ul>
-      <div className="border-t border-muted p-5 text-center">
-        <h3 id="locked-matches-title" className="text-base font-semibold text-main">
-          {title}
-        </h3>
-        <p className="mx-auto mt-1 max-w-md text-sm text-secondary">{t('free.lockedBody')}</p>
-        <a href="/pricing/" className="btn-primary mt-4">
-          {t('free.upgrade')}
-        </a>
+      <div className="relative z-10 flex items-end justify-center bg-gradient-to-b from-surface/20 to-surface/70 p-4 [grid-area:1/1] sm:items-center">
+        <div className="max-w-sm rounded-xl bg-surface px-5 py-5 text-center shadow-pop">
+          <h3 id="locked-matches-h" className="text-xl font-bold">
+            {label} more {one ? 'job matches' : 'jobs match'} your CV
+          </h3>
+          <p className="mt-2 text-sm text-secondary">
+            Upgrade to see every match, get alerts the day they land, and apply in one tap.
+          </p>
+          {onUpgrade ? (
+            <Button className="mt-4" onClick={onUpgrade}>
+              Unlock all my matches
+            </Button>
+          ) : (
+            <Button as="a" href="/pricing/" className="mt-4">
+              Unlock all my matches
+            </Button>
+          )}
+        </div>
       </div>
     </section>
   );

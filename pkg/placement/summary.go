@@ -5,29 +5,36 @@ package placement
 
 import (
 	"fmt"
+	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
 	"strings"
 )
 
 // Fields is the structured preference/qualification snapshot used by chat
 // and matching. Mirrors onboarding chat fields without importing HTTP pkgs.
 type Fields struct {
-	TargetJobTitle     string
-	ExperienceLevel    string
-	JobSearchStatus    string
-	SalaryMin          *float64
-	SalaryMax          *float64
+	TargetJobTitle  string
+	ExperienceLevel string
+	JobSearchStatus string
+	SalaryMin       *float64
+	SalaryMax       *float64
 	// SalaryExpectation is AI free-text compensation preference (range or open/market).
-	SalaryExpectation string
-	Currency          string
+	SalaryExpectation  string
+	Currency           string
 	PreferredRegions   []string
 	PreferredCountries []string
 	PreferredTimezones []string
 	PreferredLanguages []string
 	JobTypes           []string
-	Country            string
-	LinkedIn           string
+	// WorkModes is where the seeker wants to work: remote, hybrid, onsite.
+	WorkModes []string
+	Country   string
+	LinkedIn  string
 	// ExtraInfo / CVText is qualifications corpus (CV plain text).
 	ExtraInfo string
+	// MatchQuery, when set, is the text embedded for matching instead of the
+	// persona summary: the seeker's occupation, level, field and skills with
+	// the embedding model's query instruction (matching.SeekerProfile.QueryText).
+	MatchQuery string
 }
 
 // Document is the stored placement profile / matching persona.
@@ -106,7 +113,10 @@ func MissingRequired(f Fields) []string {
 	if strings.TrimSpace(f.TargetJobTitle) == "" {
 		miss = append(miss, "target_job_title")
 	}
-	if !looksLikeCV(f.ExtraInfo) {
+	// A CV is optional: a concrete role title is enough to build the match
+	// vector, so seekers without a CV (cooks, watchmen, farm workers) are
+	// not held back. Without a title the CV is what we match on.
+	if strings.TrimSpace(f.TargetJobTitle) == "" && !looksLikeCV(f.ExtraInfo) {
 		miss = append(miss, "capabilities")
 	}
 	if len(nonEmpty(f.JobTypes)) == 0 {
@@ -192,6 +202,9 @@ func buildPreferences(f Fields) string {
 	}
 	if types := nonEmpty(f.JobTypes); len(types) > 0 {
 		lines = append(lines, "Job types: "+strings.Join(types, ", "))
+	}
+	if modes := nonEmpty(f.WorkModes); len(modes) > 0 {
+		lines = append(lines, "Work mode: "+strings.Join(modes, ", "))
 	}
 	if hasSalary(f) {
 		lines = append(lines, "Salary expectation: "+formatSalary(f))
@@ -396,7 +409,7 @@ func formatSalary(f Fields) string {
 
 func looksLikeCV(s string) bool {
 	s = strings.TrimSpace(s)
-	if len(s) < 80 {
+	if len(s) < 80 || IsGeneratedText(s) {
 		return false
 	}
 	low := strings.ToLower(s)
@@ -439,4 +452,40 @@ func truncateRunes(s string, max int) string {
 		return s
 	}
 	return string(r[:max])
+}
+
+// noCVPlaceholder is what buildQualifications writes when there is no CV.
+const noCVPlaceholder = "(CV not yet provided)"
+
+// LooksLikeCV reports whether s reads as CV text a seeker supplied.
+func LooksLikeCV(s string) bool { return looksLikeCV(s) }
+
+// IsGeneratedText reports whether s is text this service or the side-chat
+// generated, which must never be taken for a CV: a matching persona or a
+// placement section (text that starts with one of their headers), the no-CV
+// placeholder (with or without a LinkedIn line after it), or a job listing. A seeker's own Markdown CV may contain the
+// same headings further down and is not generated text.
+func IsGeneratedText(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	// The placeholder may carry a LinkedIn line after it.
+	if strings.HasPrefix(s, noCVPlaceholder) || chatagentclient.IsListingText(s) {
+		return true
+	}
+	for _, header := range []string{
+		"# Matching persona", "## Match headline", "## Preferences (what they want)",
+		"## Qualifications", "## Intent (conversation-grounded)", "## Still needed for quality matching",
+	} {
+		if strings.HasPrefix(s, header) {
+			// "## Qualifications" heads both a generated section and a
+			// seeker's own CV: generated only when what follows is generated.
+			if header == "## Qualifications" {
+				return IsGeneratedText(strings.TrimPrefix(s, header))
+			}
+			return true
+		}
+	}
+	return false
 }

@@ -22,18 +22,6 @@
     "priority": "hot",
     "region": "east_africa",
     "source_type": "sitemap",
-    "status": "active"
-  },
-  {
-    "base_url": "https://www.careerjet.ug",
-    "country": "UG",
-    "crawl_interval_sec": 43200,
-    "kinds": [
-      "job"
-    ],
-    "priority": "hot",
-    "region": "east_africa",
-    "source_type": "generic_html",
     "status": "paused"
   }
 ]

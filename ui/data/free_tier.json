@@ -1,0 +1,12 @@
+{
+  "_comment": "What a signed-in user who has not paid gets. Read by Hugo (hugo.Data.free_tier: pricing and FAQ copy) and the app (ui/design/brand.ts: dashboard shortlist, alerts, saved jobs). The UI only presents these limits; the matching API must enforce them server-side too.",
+  "visibleMatches": 3,
+  "lockedPreview": 6,
+  "alertDelayHours": 48,
+  "savedJobsLimit": 10,
+  "directApply": false,
+  "fitScore": false,
+  "atsReportFullMatches": false,
+  "_atsReportFullMatches": "The paid one-time ATS report: false gives an unpaid buyer only their free shortlist (no scores or apply links) plus the locked count; true gives them every matched job with scores. Pending the owner's decision.",
+  "_jobFitTool": "The job-fit tool (POST /me/tools/job-fit, a fit score for a job the user supplies) stays free for everyone: a deliberate free tool, not the match shortlist. There is no free CV ATS score; the ATS report is the paid one-time product (ats_report)."
+}

@@ -39,10 +39,7 @@ export default function PricingLoginCta() {
 
   if (!error) return null;
   return (
-    <p
-      className="mx-auto mt-4 max-w-md text-center text-sm text-red-700 dark:text-red-300"
-      role="alert"
-    >
+    <p className="mx-auto mt-4 max-w-md text-center text-sm text-danger-ink" role="alert">
       {error}
     </p>
   );

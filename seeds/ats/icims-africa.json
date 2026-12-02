@@ -1,0 +1,17 @@
+[
+  {
+    "source_type": "sitemap",
+    "base_url": "https://jobs-jhpiego.icims.com",
+    "name": "Jhpiego careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "icims-sitemap-africa",
+    "status": "active"
+  }
+]

@@ -9,4 +9,5 @@ export {
   renderCategory,
   shardNeeds,
   renderShard,
+  listingHeading,
 } from './render.tsx';

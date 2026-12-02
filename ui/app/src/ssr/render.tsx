@@ -16,20 +16,12 @@ import {
 } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { ServerAuthProvider } from '@/providers/AuthProvider';
-import { IslandProvider, type IslandEnv } from '@/ssr/island';
-import JobList, { listSearchParams } from '@/components/JobList';
-import CategoryPage, {
-  categoriesKey,
-  categoryJobsKey,
-  categoryRoute,
-} from '@/components/CategoryPage';
-import LocaleShard, { shardLanguages } from '@/components/LocaleShard';
-import { buildFeedParams, feedKey } from '@/components/Cascade';
+import { IslandProvider, ServerIslandFrame, type IslandEnv } from '@/ssr/island';
+import ListingIsland, { listingFirstRequest } from '@/components/listing/ListingBrowser';
 import { QUERY_KEYS } from '@/constants/queryKeys';
-import { kindRoute } from '@/utils/opportunityHref';
-import { trailFromSearch, currentCursor } from '@/utils/cursorTrail';
 
 export type { IslandEnv };
+export { listingHeading } from '@/components/listing/ListingBrowser';
 
 /** An API request the island will make on first render. */
 export interface Need {
@@ -63,7 +55,9 @@ function render(
     <QueryClientProvider client={client}>
       <ServerAuthProvider>
         <I18nProvider>
-          <IslandProvider value={env}>{node}</IslandProvider>
+          <IslandProvider value={env}>
+            <ServerIslandFrame>{node}</ServerIslandFrame>
+          </IslandProvider>
         </I18nProvider>
       </ServerAuthProvider>
     </QueryClientProvider>
@@ -71,11 +65,12 @@ function render(
   return { html, state: dehydrate(client) };
 }
 
-// ---- /jobs/, /scholarships/, /tenders/, /deals/, /funding/ (JobList) -------
+// ---- Every list page: /jobs/ and each listing type, /categories/<slug>/,
+// /l/<cc>/. One island (ListingBrowser, mount #mount-listing) and one first
+// request (/api/search), so all three specs share these two functions. ------
 
-export function jobListNeeds(env: IslandEnv): Need[] {
-  const kind = kindRoute(env.dataset.kind).kind;
-  const params = listSearchParams(kind, currentCursor(trailFromSearch(env.search)));
+export function listingNeeds(env: IslandEnv): Need[] {
+  const params = listingFirstRequest(env);
   return [
     {
       key: QUERY_KEYS.SEARCH(params as Record<string, unknown>),
@@ -85,59 +80,18 @@ export function jobListNeeds(env: IslandEnv): Need[] {
   ];
 }
 
-export function renderJobList(env: IslandEnv, data: unknown[]): Rendered {
+export function renderListing(env: IslandEnv, data: unknown[]): Rendered {
   return render(
     env,
-    <JobList />,
-    jobListNeeds(env).map((n, i) => [n.key, data[i]])
+    <ListingIsland />,
+    listingNeeds(env).map((n, i) => [n.key, data[i]])
   );
 }
 
-// ---- /categories/<slug>/ (CategoryPage) -----------------------------------
-
-export function categoryNeeds(env: IslandEnv): Need[] {
-  const { slug, kind } = categoryRoute(env.pathname, env.search);
-  if (!slug) return [];
-  return [
-    {
-      key: categoryJobsKey(slug, kind, undefined, 'recent'),
-      path: `/api/categories/${encodeURIComponent(slug)}/opportunities`,
-      params: strings({ limit: 25, sort: 'recent', kind }),
-    },
-    { key: categoriesKey(kind), path: '/api/categories', params: strings({ kind }) },
-  ];
-}
-
-export function renderCategory(env: IslandEnv, data: unknown[]): Rendered {
-  return render(
-    env,
-    <CategoryPage />,
-    categoryNeeds(env).map((n, i) => [n.key, data[i]])
-  );
-}
-
-// ---- /l/<cc>/ (LocaleShard -> Cascade), anonymous visitor -----------------
-
-export function shardNeeds(env: IslandEnv): Need[] {
-  const country = (env.dataset.localeCountry ?? '').toUpperCase();
-  if (!country) return [];
-  const params = buildFeedParams({
-    filters: { sort: 'recent' },
-    tierLimit: 25,
-    country,
-    languages: shardLanguages(env.dataset.localeLanguages ?? ''),
-    preferredCountries: [],
-    preferredLanguages: [],
-  });
-  return [
-    { key: feedKey(params), path: '/api/feed', params: strings(params as Record<string, unknown>) },
-  ];
-}
-
-export function renderShard(env: IslandEnv, data: unknown[]): Rendered {
-  return render(
-    env,
-    <LocaleShard />,
-    shardNeeds(env).map((n, i) => [n.key, data[i]])
-  );
-}
+// Names the Functions import (entry.d.ts): every list page renders the same island.
+export const jobListNeeds = listingNeeds;
+export const renderJobList = renderListing;
+export const categoryNeeds = listingNeeds;
+export const renderCategory = renderListing;
+export const shardNeeds = listingNeeds;
+export const renderShard = renderListing;

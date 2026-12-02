@@ -4,7 +4,12 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/icstext"
 )
+
+// DefaultOrganizerEmail is the ORGANIZER of interview invites.
+const DefaultOrganizerEmail = "hello@stawicv.com"
 
 // BuildICS returns a minimal VCALENDAR for a scheduled interview.
 func BuildICS(iv *Interview, jobTitle, candidateProfile, organizerEmail string) string {
@@ -19,7 +24,7 @@ func BuildICS(iv *Interview, jobTitle, candidateProfile, organizerEmail string) 
 	if jobTitle != "" {
 		summary = "Interview: " + jobTitle
 	}
-	desc := fmt.Sprintf("Application %s\\nCandidate profile %s\\nType %s",
+	desc := fmt.Sprintf("Application %s\nCandidate profile %s\nType %s",
 		iv.ApplicationID, candidateProfile, iv.Type)
 	loc := iv.Location
 	if iv.VideoURL != "" {
@@ -29,7 +34,7 @@ func BuildICS(iv *Interview, jobTitle, candidateProfile, organizerEmail string) 
 		loc += iv.VideoURL
 	}
 	if organizerEmail == "" {
-		organizerEmail = "noreply@stawi.local"
+		organizerEmail = DefaultOrganizerEmail
 	}
 	var b strings.Builder
 	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Stawi//ATS//EN\r\n")
@@ -52,10 +57,4 @@ func formatICSTime(t time.Time) string {
 	return t.UTC().Format("20060102T150405Z")
 }
 
-func icsEscape(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `;`, `\;`)
-	s = strings.ReplaceAll(s, `,`, `\,`)
-	s = strings.ReplaceAll(s, "\n", `\n`)
-	return s
-}
+func icsEscape(s string) string { return icstext.Escape(s) }

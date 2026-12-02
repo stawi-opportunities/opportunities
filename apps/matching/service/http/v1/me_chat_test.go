@@ -76,10 +76,10 @@ func TestMeChatHandler_DoesNotInventTitleFromActivelyLooking(t *testing.T) {
 	}
 }
 
-func TestMeChatHandler_RequiresCVAndSalary(t *testing.T) {
+func TestMeChatHandler_RequiresSalaryNotCVWhenTitled(t *testing.T) {
 	h := httpmw.NewCandidateAuth(nil)(v1.MeChatHandler(v1.MeChatDeps{}))
-	// Role + geo + job type but no CV and no salary → not ready.
-	// LinkedIn alone must NOT unlock capabilities.
+	// Role + geo + job type but no CV and no salary → not ready for the
+	// salary; a concrete role title makes the CV optional.
 	body := `{"message":"I am a senior software engineer in Kenya looking for full-time roles. LinkedIn linkedin.com/in/jane"}`
 	rec := chatPOST(t, h, body)
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -87,7 +87,7 @@ func TestMeChatHandler_RequiresCVAndSalary(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	require.Equal(t, false, out["ready"])
 	miss, _ := out["missing"].([]any)
-	require.Contains(t, miss, "capabilities")
+	require.NotContains(t, miss, "capabilities")
 	require.Contains(t, miss, "salary_expectation")
 }
 
@@ -195,8 +195,9 @@ func TestMeChatHandler_EmptyMessage(t *testing.T) {
 
 func TestMeChatHandler_LinkedInDoesNotSatisfyCapabilities(t *testing.T) {
 	h := httpmw.NewCandidateAuth(nil)(v1.MeChatHandler(v1.MeChatDeps{}))
-	// LinkedIn alone must not mark capabilities OK.
-	body := `{"message":"","linkedin":"linkedin.com/in/janedoe","draft":{"target_job_title":"Engineer"}}`
+	// LinkedIn alone must not mark capabilities OK (no title, so the CV is
+	// still what we would match on).
+	body := `{"message":"","linkedin":"linkedin.com/in/janedoe","draft":{}}`
 	rec := chatPOST(t, h, body)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var out map[string]any
@@ -249,7 +250,7 @@ func TestMeChatHandler_FollowUpWhenMissing(t *testing.T) {
 
 func TestMeChatHandler_ExtractsAndAsksForMissing(t *testing.T) {
 	h := httpmw.NewCandidateAuth(nil)(v1.MeChatHandler(v1.MeChatDeps{}))
-	body := `{"message":"I'm a senior software engineer looking for full-time remote roles. Salary USD 90k-120k. Opportunities from Kenya and Nigeria."}`
+	body := `{"message":"I'm a senior software engineer looking for full-time remote roles. Opportunities from Kenya and Nigeria."}`
 	rec := chatPOST(t, h, body)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var out map[string]any
@@ -259,13 +260,11 @@ func TestMeChatHandler_ExtractsAndAsksForMissing(t *testing.T) {
 	require.NotEmpty(t, fields["target_job_title"], "fields=%v", fields)
 	require.NotEmpty(t, fields["experience_level"], "fields=%v", fields)
 	miss, _ := out["missing"].([]any)
-	require.Contains(t, miss, "capabilities")
+	require.Contains(t, miss, "salary_expectation")
 	reply, _ := out["reply"].(string)
 	require.NotEmpty(t, reply)
 	low := strings.ToLower(reply)
-	require.True(t,
-		strings.Contains(low, "cv") || strings.Contains(low, "resume"),
-		"reply should ask for CV: %s", reply)
+	require.Contains(t, low, "salary", "reply should ask for the next missing field: %s", reply)
 	// Acknowledge what was extracted so the seeker knows we processed input.
 	require.True(t,
 		strings.Contains(low, "got it") || strings.Contains(low, "engineer") || strings.Contains(low, "senior"),

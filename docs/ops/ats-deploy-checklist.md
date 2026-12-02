@@ -37,7 +37,10 @@ Required env:
 - `DATABASE_URL` (Postgres primary; replicas via Frame config)
 - OIDC / security manager for JWT
 - `AUTH_REQUIRE_JWT=true` (default)
-- `ATS_ENFORCE_PERMISSIONS=true` unless debugging ReBAC (default on when JWT on)
+- `TENANCY_SERVICE_URI`, `PROFILE_SERVICE_URI`, `HIRE_WORKSPACE_TENANT_ID`,
+  `HIRE_WORKSPACE_CONTAINER_PARTITION_ID`, `HIRE_WORKSPACE_REGISTRY_PARTITION_ID`
+  (employer workspaces; see ats-runbook.md "Workspaces"). `ATS_ENFORCE_PERMISSIONS`
+  is ignored: workspace roles authorise employer RPCs.
 
 Required peer:
 

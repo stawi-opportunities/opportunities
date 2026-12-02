@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSubscription } from '@/hooks/useSubscription';
 import { useAuth } from '@/providers/AuthProvider';
 import { safeReplace } from '@/utils/safeNavigate';
+import { onboardingComplete } from '@/utils/onboardingGate';
 import {
   freeTierDashboardEnabled,
   isBillingReturnPath,
@@ -44,6 +45,13 @@ export function evaluateSubscriptionAccess(input: {
   error: boolean;
   /** Free-tier dashboard access; defaults to the site config flag. */
   freeTierDashboard?: boolean;
+  /** Server onboarding verdict; null/undefined = unknown (no gate). */
+  onboardingComplete?: boolean | null;
+  /**
+   * The dashboard route is one an incomplete seeker may still open
+   * (Settings, the subscription tab): render it instead of redirecting.
+   */
+  onboardingExempt?: boolean;
 }): SubscriptionAccess {
   const freeTierDashboard = input.freeTierDashboard ?? freeTierDashboardEnabled();
   // Auth not ready / signed out: do not block the shell (no flash of gate UI).
@@ -69,9 +77,31 @@ export function evaluateSubscriptionAccess(input: {
     profileLoading: false,
     profileReady: null,
     freeTierDashboard,
+    onboardingComplete: input.onboardingComplete,
   });
 
   switch (info.stage) {
+    case 'onboarding_required':
+      if (input.onboardingExempt) {
+        return {
+          allowed: true,
+          block: false,
+          error: false,
+          shouldRedirect: false,
+          confirmingPayment: false,
+          stage: info.stage,
+          redirectPath: info.homePath,
+        };
+      }
+      return {
+        allowed: false,
+        block: true,
+        error: false,
+        shouldRedirect: true,
+        confirmingPayment: false,
+        stage: info.stage,
+        redirectPath: info.homePath,
+      };
     case 'anonymous':
       return {
         allowed: false,
@@ -163,9 +193,13 @@ export function evaluateSubscriptionAccess(input: {
 
 /**
  * Dashboard product access from canonical user stage.
- * Unpaid → onboarding once. Never cycles with profile incompleteness.
+ * Onboarding incomplete (server verdict) or unpaid with the hard paywall →
+ * onboarding once. Onboarding only sends the seeker back after the server
+ * (or the just-completed marker) says complete, so the two cannot cycle.
  */
-export function useSubscriptionGate(): SubscriptionAccess & { checking: boolean } {
+export function useSubscriptionGate(
+  options: { onboardingExempt?: boolean } = {}
+): SubscriptionAccess & { checking: boolean } {
   const { hasSession, ready: authReady } = useAuth();
   const subQ = useSubscription();
   const [redirecting, setRedirecting] = useState(false);
@@ -177,6 +211,8 @@ export function useSubscriptionGate(): SubscriptionAccess & { checking: boolean 
     status: subQ.data?.status,
     loading: Boolean(subQ.data == null && (subQ.isLoading || subQ.isFetching || subQ.isPending)),
     error: Boolean(subQ.isError && subQ.data == null),
+    onboardingComplete: onboardingComplete(subQ.data),
+    onboardingExempt: options.onboardingExempt,
   });
 
   useEffect(() => {

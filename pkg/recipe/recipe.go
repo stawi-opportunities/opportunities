@@ -7,11 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/andybalholm/cascadia"
 	"github.com/antchfx/xpath"
+
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // validFromSources are the data planes a FieldExtractor may read from, in the
@@ -39,6 +43,18 @@ type FieldExtractor struct {
 	Prefix    string        `json:"prefix,omitempty"`
 	Transform TransformList `json:"transform,omitempty"`
 	Required  bool          `json:"required,omitempty"`
+	// Label, when set, drops a leading "<Label>:" (any case, spaces
+	// around the colon) from the resolved value, for boards that print
+	// their fields as labelled lines ("Employer: KCB Bank"). Only that
+	// label is removed: a value that does not start with it is kept whole.
+	Label string `json:"label,omitempty"`
+	// Join, when set, reads a "record" JSON path that resolves to a list
+	// of plain values as one value joined by Join (Himalayas'
+	// locationRestrictions: ["Kenya", "Uganda"] → "Kenya; Uganda"; a union
+	// path $["duties","requirements"] joins two fields). Without it a
+	// list resolves to nothing, as before. On an "xpath" source it joins
+	// the text of every node the expression matches (a row's cells).
+	Join string `json:"join,omitempty"`
 }
 
 // UnmarshalJSON accepts the canonical object form AND the bare-string shorthand
@@ -142,13 +158,92 @@ type ListRule struct {
 	// classes (data-cy, tailwind), so this is preferred over
 	// ItemSelector+Link for HTML boards.
 	LinkPattern string `json:"link_pattern,omitempty"`
+	// Window marks a listing endpoint that returns a window of the newest
+	// postings (RemoteOK's latest ~100, Jobicy's count=50), not every live
+	// listing: a pass over it never vouches for the whole board, so it is
+	// never reconciled. Known window feeds are treated so whatever a
+	// stored recipe says (Executor.windowFeed).
+	Window bool `json:"window,omitempty"`
+	// LocationFilter keeps only the listings a market can apply to.
+	// "africa": listings located in an African country (by their location
+	// or anchor country), or remote roles open to Africa ("Remote",
+	// "Anywhere", "Worldwide", "Remote - EMEA", "Remote, Africa"); a role
+	// tied to another country or region ("Remote, US", "Remote - Europe")
+	// or with no usable location is dropped. For global ATS boards whose
+	// employers hire mostly elsewhere (a US-only tenant would otherwise
+	// flood the catalogue). Empty: keep everything.
+	LocationFilter string `json:"location_filter,omitempty"`
+	// SitemapPattern (sitemap mode, optional) is a substring a nested
+	// sitemap's URL must contain to be read: a WordPress index lists page,
+	// post and taxonomy sitemaps beside the job ones, and the job
+	// sitemaps split into job_listing-sitemap2.xml and so on past 1,000
+	// entries, so pointing at the index with "job_listing-sitemap" reads
+	// every job sitemap and nothing else.
+	SitemapPattern string `json:"sitemap_pattern,omitempty"`
+	// LinkFilter pre-filters a sitemap's job URLs before their pages are
+	// fetched. "africa": only URLs whose path names an African country or
+	// town (locale.NamesAfricanPlace) are read; for global boards that put
+	// the place in the URL slug (Accor, Standard Chartered), where reading
+	// every page to keep a few dozen would cost thousands of requests. The
+	// pages read still go through LocationFilter. A pass reads every URL
+	// the filter keeps, so it stays complete for the listings the source
+	// holds. Sitemap mode only.
+	LinkFilter string `json:"link_filter,omitempty"`
+	// LocationKeepUnknown lists tenants (or "*" for the source) of African
+	// employers whose listings the location filter keeps when their
+	// location is not recognised at all (a small town, "Countries of
+	// Operations", none): such an employer hires where it operates.
+	LocationKeepUnknown []string `json:"location_keep_unknown,omitempty"`
+	// LocationFilterSkip lists tenants the location filter does not apply
+	// to: boards crawled before the filter was added, whose listings
+	// elsewhere are already live and stay crawled (Africa first, not
+	// only). The filter bounds what boards added for Africa bring in.
+	LocationFilterSkip []string `json:"location_filter_skip,omitempty"`
+	// DetailPattern (optional, a Go regular expression) matches the URL of
+	// a job-detail page. A page that gives no usable listing is reported
+	// to the crawl only when it matches; one that does not (a category or
+	// pagination page the link pattern also picked up) is skipped. Unset:
+	// the link pattern followed by more path, with no query string.
+	DetailPattern string `json:"detail_pattern,omitempty"`
 	// Tenants collapses a multi-tenant ATS platform (Greenhouse, Lever)
 	// into ONE source: list every board token here and put "{tenant}" in
 	// the api endpoint. The engine crawls each tenant in one pass
 	// (skipping dead boards), so 36 Greenhouse boards become a single
 	// source row whose tenant list is data, not code. api mode only.
-	Tenants    []string   `json:"tenants,omitempty"`
-	Pagination Pagination `json:"pagination"`
+	Tenants []string `json:"tenants,omitempty"`
+	// Encoding names how an api response wraps its JSON document ("":
+	// plain JSON). PayloadZlibByteObject: the bytes of a zlib stream keyed
+	// by index under "_data_". api mode only.
+	Encoding string `json:"encoding,omitempty"`
+	// CollapseReposts keeps one listing per advert on a page: a board that
+	// republishes the same advert as a new post (a new URL each time) lists
+	// it once, under its oldest copy on the page, so a repost seen with the
+	// original does not become a second listing. Copies are the same
+	// advert when employer, title and description all match; a new batch
+	// under a generic title is kept.
+	CollapseReposts bool `json:"collapse_reposts,omitempty"`
+	// Body is the JSON request body of an api listing read by POST
+	// (Method "POST"): a GraphQL query, or a search filter the board's own
+	// page posts. "{page}" in it is replaced with the page number in
+	// page_param mode (pagination.param is then unused). Only read-only
+	// queries belong here; the HTTP client retries a POST like a GET.
+	Body string `json:"body,omitempty"`
+	// CompleteResponse marks an unpaginated api endpoint whose one
+	// response lists every posting the board holds (Ajira's getVacancies),
+	// so a pass over it is complete and may reconcile. An empty response
+	// observes nothing and never reconciles, and a response that carries
+	// errors (a GraphQL "errors" list beside partial data) is truncated.
+	CompleteResponse bool `json:"complete_response,omitempty"`
+	// ExcludeRecords maps a record JSON path to a regular expression: an
+	// api record whose value at any of the paths matches is not a listing
+	// (a portal's own test postings). api mode only.
+	ExcludeRecords map[string]string `json:"exclude_records,omitempty"`
+	// InlineItems reads each list.item_selector match on the listing page
+	// as one listing, built from that element alone (a table row): for
+	// boards whose listing has no per-advert page to fetch. Each item's
+	// apply_url must be distinct, since it identifies the listing.
+	InlineItems bool       `json:"inline_items,omitempty"`
+	Pagination  Pagination `json:"pagination"`
 }
 
 type DetailRule struct {
@@ -196,7 +291,9 @@ var validPaginationMode = map[string]bool{"none": true, "page_param": true, "cur
 var validKindMode = map[string]bool{"source_default": true, "fixed": true, "by_path": true}
 
 // requiredEnvelopeFields are the fields EVERY opportunity kind requires
-// (job.yaml universal_required = title/description/issuing_entity/apply_url).
+// (title/description/apply_url). issuing_entity is not among them: jobs
+// may name no employer (a classifieds board's house-help ads), and the
+// kinds that do require one fail the per-sample Verify in ValidateRecipe.
 // anchor_country is NOT here: the job kind does not require it, and many
 // structured feeds (Greenhouse, Lever) carry free-text location that the
 // downstream normalizer geocodes into a country — so demanding a
@@ -204,10 +301,9 @@ var validKindMode = map[string]bool{"source_default": true, "fixed": true, "by_p
 // anchor_country is still validated when present (the optional check list).
 func (d DetailRule) requiredEnvelopeFields() map[string]FieldExtractor {
 	return map[string]FieldExtractor{
-		"title":          d.Title,
-		"description":    d.Description,
-		"issuing_entity": d.IssuingEntity,
-		"apply_url":      d.ApplyURL,
+		"title":       d.Title,
+		"description": d.Description,
+		"apply_url":   d.ApplyURL,
 	}
 }
 
@@ -291,6 +387,26 @@ func (r *Recipe) Validate() error {
 	if !validListMode[r.List.Mode] {
 		errs = append(errs, fmt.Errorf("list.mode %q is invalid", r.List.Mode))
 	}
+	if f := r.List.LinkFilter; f != "" && (f != LocationFilterAfrica || r.List.Mode != "sitemap") {
+		errs = append(errs, fmt.Errorf("list.link_filter %q: only %q, in sitemap mode", f, LocationFilterAfrica))
+	}
+	if f := r.List.LocationFilter; f != "" && f != LocationFilterAfrica {
+		errs = append(errs, fmt.Errorf("list.location_filter %q is not one of: %s", f, LocationFilterAfrica))
+	}
+	if d := time.Duration(r.List.Pagination.DelayMs) * time.Millisecond; d > robots.MaxCrawlDelay {
+		// The run lease only has robots.MaxCrawlDelay of slack for a page
+		// waiting on its host; a longer wait would lose the lease mid-slice.
+		errs = append(errs, fmt.Errorf("list.pagination.delay_ms %d is over the %s the crawler can wait between requests", r.List.Pagination.DelayMs, robots.MaxCrawlDelay))
+	}
+	if enc := r.List.Encoding; enc != "" && (!validPayloadEncodings[enc] || r.Acquisition != "api") {
+		errs = append(errs, fmt.Errorf("list.encoding %q: only %q, in api acquisition", enc, PayloadZlibByteObject))
+	}
+	errs = append(errs, r.List.validateRequestShape(r.Acquisition)...)
+	if r.List.DetailPattern != "" {
+		if _, err := regexp.Compile(r.List.DetailPattern); err != nil {
+			errs = append(errs, fmt.Errorf("list.detail_pattern: %w", err))
+		}
+	}
 	if !validPaginationMode[r.List.Pagination.Mode] {
 		errs = append(errs, fmt.Errorf("list.pagination.mode %q is invalid", r.List.Pagination.Mode))
 	}
@@ -333,6 +449,13 @@ func (r *Recipe) Validate() error {
 		}
 	}
 
+	for h := range r.List.Headers {
+		// The crawler identifies itself; a recipe cannot disguise it.
+		if n := strings.ToLower(strings.TrimSpace(h)); n == "user-agent" || strings.HasPrefix(n, "sec-") {
+			errs = append(errs, fmt.Errorf("list.headers: %q may not be set by a recipe (the crawler's identity is fixed)", h))
+		}
+	}
+
 	check("list.link", r.List.Link)
 	check("list.pagination.cursor", r.List.Pagination.Cursor)
 	check("list.pagination.next", r.List.Pagination.Next)
@@ -357,3 +480,60 @@ func (r *Recipe) Validate() error {
 
 	return errors.Join(errs...)
 }
+
+// validateRequestShape checks the list rule's POST body, completeness,
+// record exclusion and inline-item settings against the acquisition and
+// pagination they need.
+func (l ListRule) validateRequestShape(acquisition string) []error {
+	var errs []error
+	if l.Body != "" {
+		switch {
+		case acquisition != "api":
+			errs = append(errs, errors.New("list.body: only in api acquisition"))
+		case !strings.EqualFold(l.Method, http.MethodPost):
+			errs = append(errs, fmt.Errorf("list.body needs list.method POST, not %q", l.Method))
+		case len(l.Tenants) > 0:
+			errs = append(errs, errors.New("list.body: not with list.tenants"))
+		case l.Pagination.Mode == "cursor":
+			errs = append(errs, errors.New("list.body: cursor pagination is not supported"))
+		case l.Pagination.Mode == "page_param" && !strings.Contains(l.Body, bodyPagePlaceholder):
+			errs = append(errs, fmt.Errorf("list.body: page_param pagination needs %s in the body", bodyPagePlaceholder))
+		case l.Pagination.Mode == "page_param" && !json.Valid([]byte(strings.ReplaceAll(l.Body, bodyPagePlaceholder, "1"))),
+			l.Pagination.Mode != "page_param" && !json.Valid([]byte(l.Body)):
+			errs = append(errs, errors.New("list.body is not valid JSON"))
+		}
+	}
+	if l.CompleteResponse && (acquisition != "api" || l.Pagination.Mode != "none" || len(l.Tenants) > 0 || l.Window) {
+		errs = append(errs, errors.New("list.complete_response: only for one unpaginated api endpoint that is not a window feed"))
+	}
+	if len(l.ExcludeRecords) > 0 && acquisition != "api" {
+		errs = append(errs, errors.New("list.exclude_records: only in api acquisition"))
+	}
+	for path, expr := range l.ExcludeRecords {
+		if strings.TrimSpace(path) == "" {
+			errs = append(errs, errors.New("list.exclude_records: empty path"))
+		}
+		if _, err := regexp.Compile(expr); err != nil {
+			errs = append(errs, fmt.Errorf("list.exclude_records[%q]: %w", path, err))
+		}
+	}
+	if l.InlineItems {
+		switch {
+		case l.Mode != "selector" || acquisition != "selectors":
+			errs = append(errs, errors.New("list.inline_items: only in selector mode"))
+		case l.ItemSelector == "":
+			errs = append(errs, errors.New("list.inline_items needs list.item_selector"))
+		case l.LinkPattern != "":
+			errs = append(errs, errors.New("list.inline_items: not with list.link_pattern"))
+		}
+		if l.ItemSelector != "" {
+			if _, err := cascadia.Compile(l.ItemSelector); err != nil {
+				errs = append(errs, fmt.Errorf("list.item_selector: %w", err))
+			}
+		}
+	}
+	return errs
+}
+
+// bodyPagePlaceholder in list.body is replaced with the page number.
+const bodyPagePlaceholder = "{page}"

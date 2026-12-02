@@ -1,122 +1,120 @@
-import type { SearchResult } from '@/types/search';
-import { categoryLabel, fmtMoney } from '@/utils/format';
-import { useI18n } from '@/i18n/I18nProvider';
-import { DeadlineDate } from '@/components/ui/DeadlineDate';
-import { resolveDeadlineIso, urgencyForDeadline } from '@/utils/deadline';
-import { opportunityHref } from '@/utils/opportunityHref';
-import { remoteTypeLabel } from '@/utils/labels';
+import { useId } from 'react';
 import clsx from 'clsx';
+import type { SearchResult } from '@/types/search';
+import { fmtMoney } from '@/utils/format';
+import { opportunityHref } from '@/utils/opportunityHref';
+import { displayTitle, monogram, placeLabel, rowDate } from '@/utils/listing';
+import { remoteTypeLabel } from '@/utils/labels';
+import { kindMeta } from '@design/kinds';
 
-/** Shared row renderer used by search results, category lists, home feed. */
-export function JobRow({ result }: { result: SearchResult }) {
-  const { t } = useI18n();
-  const money = fmtMoney(result.salary_min, result.salary_max, result.currency);
-  const href = opportunityHref(result.kind, result.slug);
-  const hasSlug = !!href;
-
-  const deadlineIso = resolveDeadlineIso({ deadline: result.deadline });
-  const expired = urgencyForDeadline(deadlineIso) === 'expired';
-
-  const remoteLabel = (key: string) => {
-    switch (key) {
-      case 'remote':
-        return t('search.remote');
-      case 'hybrid':
-        return t('search.hybrid');
-      case 'onsite':
-      case 'on_site':
-        return t('search.onSite');
-      default:
-        return remoteTypeLabel(key);
-    }
-  };
-
-  const Inner = (
-    <div className={clsx('flex items-start gap-4', expired && 'opacity-70')}>
-      <CompanyAvatar company={result.company} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span
-            data-testid="job-row-title"
-            className={clsx(
-              'min-w-0 break-words text-base font-semibold [overflow-wrap:anywhere]',
-              expired ? 'text-secondary line-through decoration-muted-strong' : 'text-main'
-            )}
-          >
-            {result.title}
-          </span>
-          {expired && (
-            <span className="inline-flex shrink-0 items-center rounded-full bg-gray-500/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-gray-600 ring-1 ring-inset ring-gray-500/25 dark:text-gray-300">
-              {t('deadline.expired')}
-            </span>
-          )}
-          {result.is_featured && !expired && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-accent-500/10 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-accent-700 ring-1 ring-accent-500/40 dark:text-accent-400">
-              <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
-                <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-              </svg>
-              {t('common.featured')}
-            </span>
-          )}
-        </div>
-        <div className="mt-0.5 break-words text-sm text-secondary [overflow-wrap:anywhere]">
-          {result.company}
-          {result.location_text && (
-            <span className="text-secondary"> · {result.location_text}</span>
-          )}
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-secondary">
-          {result.category && <span>{categoryLabel(result.category)}</span>}
-          {result.remote_type && <span>· {remoteLabel(result.remote_type)}</span>}
-          {money && <span className="text-main">· {money}</span>}
-          {(result.views_24h ?? 0) > 0 && (
-            <span className="text-secondary">
-              · {result.views_24h} view{result.views_24h !== 1 ? 's' : ''}
-            </span>
-          )}
-          {(result.applies_24h ?? 0) > 0 && (
-            <span className="text-accent-700 dark:text-accent-400">
-              · {result.applies_24h} applied
-            </span>
-          )}
-        </div>
-      </div>
-      {/* Deadline only — never fall back to posted/created date on list rows. */}
-      <DeadlineDate
-        deadline={result.deadline}
-        kind={result.kind}
-        variant="short"
-        showPostedSecondary={false}
-        showNoDeadline
-        className="shrink-0"
-      />
-    </div>
-  );
-
-  return (
-    <li className={clsx('border-b border-muted last:border-b-0', expired && 'bg-surface-muted/40')}>
-      {hasSlug ? (
-        <a
-          href={href}
-          className="block px-4 py-4 transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none sm:px-6"
-        >
-          {Inner}
-        </a>
-      ) : (
-        <div className="block px-4 py-4 sm:px-6">{Inner}</div>
-      )}
-    </li>
-  );
+interface JobRowProps {
+  result: SearchResult;
+  /** Show a "Scholarship"/"Tender" tag (mixed-kind lists). */
+  showKind?: boolean;
+  /** Fixed clock for tests and visual baselines. */
+  now?: number;
 }
 
-function CompanyAvatar({ company }: { company: string }) {
-  const initial = (company || '?').trim().slice(0, 1).toUpperCase();
+/**
+ * One listing in every list (jobs, search, categories, countries, related,
+ * home). The whole row is a link whose accessible name is the title; the
+ * place and date are its description. Titles wrap, never truncate.
+ */
+export function JobRow({ result, showKind = false, now }: JobRowProps) {
+  const id = useId();
+  const href = opportunityHref(result.kind, result.slug);
+  const money = fmtMoney(result.salary_min, result.salary_max, result.currency, '');
+  const place = placeLabel(result.location_text, result.country);
+  const remote = result.remote_type === 'remote' || result.remote_type === 'hybrid';
+  const date = rowDate(result.deadline, result.posted_at, now);
+  const closed = date?.tone === 'closed';
+  const company = result.company || result.issuing_entity || '';
+  const kind = kindMeta(result.kind);
+  const titleId = `${id}-t`;
+  const metaId = `${id}-m`;
+
+  const body = (
+    <>
+      <span
+        className="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink"
+        aria-hidden="true"
+      >
+        {/* An informal ad may name no employer: the title's letter, not "?". */}
+        {monogram(company || result.title)}
+      </span>
+      <span className="min-w-0">
+        <span
+          id={titleId}
+          data-testid="job-row-title"
+          className={clsx(
+            'block break-words text-[1.0625rem] font-semibold leading-snug [overflow-wrap:anywhere] sm:text-lg',
+            closed
+              ? 'text-secondary'
+              : 'text-main group-hover:text-brand-ink group-hover:underline group-hover:underline-offset-[3px]'
+          )}
+        >
+          {displayTitle(result.title)}
+        </span>
+        <span className="mt-0.5 block break-words text-sm text-secondary [overflow-wrap:anywhere]">
+          {company}
+          {showKind && result.kind && result.kind !== 'job' && (
+            <span className="tag-brand ml-2 align-middle capitalize">{kind.singular}</span>
+          )}
+        </span>
+        {money && <span className="tag-pay mt-1.5">{money}</span>}
+      </span>
+      <span
+        id={metaId}
+        className="col-start-2 flex flex-wrap gap-x-3 text-sm text-secondary sm:col-start-3 sm:block sm:text-right"
+      >
+        {(place || remote) && (
+          <span className="block font-semibold text-main sm:whitespace-nowrap">
+            {place}
+            {remote && (
+              <span className="font-normal text-secondary">
+                {place ? ' · ' : ''}
+                {remoteTypeLabel(result.remote_type)}
+              </span>
+            )}
+          </span>
+        )}
+        {date && (
+          <span
+            className={clsx(
+              'block sm:whitespace-nowrap',
+              date.tone === 'urgent' && 'font-semibold text-warning-ink',
+              date.tone === 'closed' && 'font-semibold'
+            )}
+          >
+            <time
+              dateTime={(date.tone === 'posted' ? result.posted_at : result.deadline) ?? undefined}
+              data-date-source={date.tone === 'posted' ? 'posted' : 'deadline'}
+            >
+              {date.label}
+            </time>
+          </span>
+        )}
+      </span>
+    </>
+  );
+
+  const grid =
+    'grid grid-cols-[3rem_minmax(0,1fr)] items-start gap-x-4 gap-y-1 py-5 sm:grid-cols-[3rem_minmax(0,1fr)_auto]';
+
   return (
-    <div
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-surface-muted text-sm font-semibold text-main"
-      aria-hidden="true"
-    >
-      {initial}
-    </div>
+    <li className={clsx('border-b border-muted last:border-b-0', closed && 'opacity-75')}>
+      {href ? (
+        <a
+          href={href}
+          className={clsx(grid, 'group rounded-lg outline-offset-[-3px]')}
+          aria-labelledby={titleId}
+          aria-describedby={metaId}
+        >
+          {body}
+        </a>
+      ) : (
+        <div className={grid}>{body}</div>
+      )}
+    </li>
   );
 }

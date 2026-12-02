@@ -1,6 +1,6 @@
 # Candidate flow verification
 
-Step-by-step verification of the Stawi Opportunities **candidate journey**:
+Step-by-step verification of the Stawi CV **candidate journey**:
 onboarding → CV → subscription → matching → iterative updates.
 
 **Inventory source:** `{SCRATCH}/flow-inventory.md` (mirrors
@@ -134,7 +134,7 @@ relative to the matching service mux.
 | Checkout fail-closed (unknown plan / nil store / gateway) | **PASS** | subscription.log |
 | Cancel / change-plan nil store | **PASS** (503 fail-closed) | inventory-coverage.log |
 | Invoices empty + usage empty/with summary | **PASS** | inventory-coverage.log |
-| Hosted checkout + payment provider E2E | **ENV-BLOCKED** | needs OIDC candidate + Flutterwave/checkout secrets; residual: webhook HMAC unit tests cover activation signature path |
+| Hosted checkout + payment provider E2E | **ENV-BLOCKED** | needs OIDC candidate + checkout and card-rail (Fincra) secrets; residual: webhook HMAC unit tests cover activation signature path |
 
 ---
 

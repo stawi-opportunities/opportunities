@@ -6,7 +6,7 @@ import {
 } from './useSubscriptionGate';
 
 describe('isBillingReturnPath', () => {
-  it('allows Flutterwave / checkout recovery query params', () => {
+  it('allows checkout recovery query params', () => {
     expect(isBillingReturnPath('?billing=success')).toBe(true);
     expect(isBillingReturnPath('?billing=pending&prompt_id=abc')).toBe(true);
     expect(isBillingReturnPath('?billing=failed')).toBe(true);

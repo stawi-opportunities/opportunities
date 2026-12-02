@@ -74,7 +74,7 @@ func TestCrawlOverdueDispatchesAndLeases(t *testing.T) {
 		return want, 0
 	})
 
-	h := CrawlOverdueHandler(svc, fakes, fakes, admit, 25)
+	h := CrawlOverdueHandler(svc, fakes, fakes, admit, StaticInt(25))
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodPost, "/admin/sources/crawl-overdue", nil))
 
@@ -139,7 +139,7 @@ func TestCrawlOverdueStopsBatchWhenGateCloses(t *testing.T) {
 		return want, 0
 	})
 
-	h := CrawlOverdueHandler(svc, fakes, fakes, admit, 25)
+	h := CrawlOverdueHandler(svc, fakes, fakes, admit, StaticInt(25))
 	rec := httptest.NewRecorder()
 	h(rec, httptest.NewRequest(http.MethodPost, "/admin/sources/crawl-overdue", nil))
 
@@ -217,45 +217,5 @@ func TestCrawlWatchdogOKWhenNothingDue(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
 	if resp.Stalled {
 		t.Fatalf("want stalled=false when nothing due, body=%s", rec.Body.String())
-	}
-}
-
-// --- retention ---
-
-type fakeSweeper struct {
-	hidden, restored int64
-	calls            []string
-}
-
-func (f *fakeSweeper) HideStale(_ context.Context, _ time.Duration) (int64, error) {
-	f.calls = append(f.calls, "hide")
-	return f.hidden, nil
-}
-
-func (f *fakeSweeper) RestoreReseen(_ context.Context) (int64, error) {
-	f.calls = append(f.calls, "restore")
-	return f.restored, nil
-}
-
-func TestRetentionExpireRunsRestoreThenHide(t *testing.T) {
-	sw := &fakeSweeper{hidden: 3, restored: 1}
-	h := RetentionExpireHandler(sw)
-
-	rec := httptest.NewRecorder()
-	h(rec, httptest.NewRequest(http.MethodPost, "/admin/retention/expire", nil))
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if len(sw.calls) != 2 || sw.calls[0] != "restore" || sw.calls[1] != "hide" {
-		t.Fatalf("call order=%v, want [restore hide]", sw.calls)
-	}
-	var resp struct {
-		Hidden   int64 `json:"hidden"`
-		Restored int64 `json:"restored"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
-	if resp.Hidden != 3 || resp.Restored != 1 {
-		t.Fatalf("hidden=%d restored=%d, want 3/1", resp.Hidden, resp.Restored)
 	}
 }

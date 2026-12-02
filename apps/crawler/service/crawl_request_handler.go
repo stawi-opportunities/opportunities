@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"reflect"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/recipeconn"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
@@ -27,6 +29,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -55,7 +58,13 @@ type CrawlRunStore interface {
 	// return repository.ErrRunLeaseLost once another worker took the run over.
 	Progress(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration) error
 	Yield(ctx context.Context, id, owner string, failed bool, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration, dFound, dEmitted, dRejected int) error
-	Complete(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, dFound, dEmitted, dRejected int) error
+	// YieldRateLimited releases the run for a back-off without touching
+	// its attempt count or last progress.
+	YieldRateLimited(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, leaseTTL time.Duration, dFound, dEmitted, dRejected int) error
+	Complete(ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string, dFound, dEmitted, dRejected int, truncated string) error
+	// MarkFiltered records that the run skipped entries unchanged since the
+	// last crawl (crawl_runs.filtered).
+	MarkFiltered(ctx context.Context, id, owner string) error
 	Fail(ctx context.Context, id, owner, code, message string, dFound, dEmitted, dRejected int) error
 }
 
@@ -63,6 +72,13 @@ type CrawlRunStore interface {
 // listings (satisfied by *jobqueue.Store).
 type SourceReconciler interface {
 	RequestSourceReconcile(ctx context.Context, req jobqueue.ReconcileRequest) error
+}
+
+// UnobservedRecorder records, on the crawl database, listings a run saw but
+// could not store (satisfied by *jobqueue.Store). The reconcile of the run
+// matches them to the source's held listings so it does not take those down.
+type UnobservedRecorder interface {
+	RecordUnobserved(ctx context.Context, runID, sourceID string, items []jobqueue.UnobservedListing) error
 }
 
 // CrawlRequestDeps bundles the handler's collaborators so construction
@@ -76,6 +92,9 @@ type CrawlRequestDeps struct {
 	// did not observe on the product database (the crawler holds no product
 	// tables). Nil skips reconciliation.
 	Reconciler SourceReconciler
+	// Unobserved records listings a run saw but could not store. Nil: a
+	// pass with any such listing is not reconciled.
+	Unobserved UnobservedRecorder
 	Sources    SourceGetter
 	// StatusSetter (optional) pauses a source the handler can't crawl — no
 	// connector and no recipe (e.g. an individual ATS board whose connector was
@@ -120,6 +139,9 @@ type CrawlRequestDeps struct {
 	// self-re-enqueues. Zero falls back to 50 pages / 120s.
 	SliceMaxPages   int
 	SliceMaxSeconds int
+	// SliceMaxPagesFn, when set, is read per slice instead of SliceMaxPages
+	// (runtime settings: crawl.slice_max_pages).
+	SliceMaxPagesFn IntFn
 
 	// RunLeaseTTLSec is the per-source run lease, renewed every page. Zero
 	// falls back to 5 minutes.
@@ -532,7 +554,7 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		// the run's attempt count in the store (Progress).
 		progressed bool
 	)
-	sliceMaxPages := h.deps.SliceMaxPages
+	sliceMaxPages := h.deps.SliceMaxPagesFn.resolve(h.deps.SliceMaxPages)
 	if sliceMaxPages <= 0 {
 		sliceMaxPages = 50
 	}
@@ -570,6 +592,10 @@ func (h *CrawlRequestHandler) Execute(ctx context.Context, payload any) error {
 		return pagesSlice >= sliceMaxPages || time.Now().After(sliceDeadline)
 	}
 
+	frontierRun := src.FrontierEnabled && h.deps.Frontier != nil
+	// unrecorded: a listing this slice saw but could not store, with no
+	// recorder to hand it to the reconcile; the pass is then not reconciled.
+	unrecorded := false
 pages:
 	for iter.Next(ctx) {
 		status = iter.HTTPStatus()
@@ -583,7 +609,7 @@ pages:
 		// takes ownership from here under per-host politeness.
 		//
 		// Sources with FrontierEnabled=false use source-level extraction.
-		if src.FrontierEnabled && h.deps.Frontier != nil {
+		if frontierRun {
 			enqueued, skipped := h.enqueueFrontier(ctx, src, pageItems)
 			jobsFound += enqueued + skipped
 			jobsEmitted += enqueued
@@ -604,6 +630,12 @@ pages:
 		// schema.org JSON-LD). Incomplete items fail crawlaccept.Verify —
 		// there is no LLM stub enrichment path.
 
+		// Listings on this page the run saw but could not store: refused by
+		// the accept gate, or pages that answered with nothing usable.
+		var unobserved []jobqueue.UnobservedListing
+		for _, u := range connectors.UnusablePages(iter) {
+			unobserved = append(unobserved, jobqueue.UnobservedListing{SourceURL: u.URL, NotDetail: u.NotDetail, Reason: jobqueue.UnobservedUnusable})
+		}
 		for i := range pageItems {
 			extJob := pageItems[i]
 			jobsFound++
@@ -620,6 +652,10 @@ pages:
 			})
 			if accepted.Rejected != nil {
 				jobsRejected++
+				unobserved = append(unobserved, jobqueue.UnobservedListing{
+					ExternalID: extJob.ExternalID, ApplyURL: extJob.ApplyURL, SourceURL: extJob.SourceURL,
+					Reason: jobqueue.UnobservedRejected,
+				})
 				kind := accepted.Rejected.Kind
 				telemetry.RecordVerifyRejection(kind, accepted.Rejected.Reason)
 				if rerr := h.publishAcceptReject(ctx, src.ID, extJob, accepted.Rejected, crawlJob.ID); rerr != nil {
@@ -662,6 +698,25 @@ pages:
 			}
 			jobsEmitted++
 			telemetry.RecordOpportunityReady(kind)
+			telemetry.RecordAcceptedEmployer(src.ID, kind, eventPayload.IssuingEntity != "")
+			if eventPayload.HoldReason != "" {
+				telemetry.RecordHeld(kind, eventPayload.HoldReason)
+			}
+		}
+
+		// Record them before the page's progress is persisted, so a slice
+		// that crashes or loses its lease after this point loses none: the
+		// run's reconcile reads them back (jobqueue.Store.RecordUnobserved).
+		if len(unobserved) > 0 {
+			switch {
+			case run != nil && h.deps.Unobserved != nil:
+				if rErr := h.deps.Unobserved.RecordUnobserved(ctx, run.ID, src.ID, unobserved); rErr != nil {
+					iterErr = fmt.Errorf("record unobserved listings: %w", rErr)
+					break pages
+				}
+			default:
+				unrecorded = true
+			}
 		}
 
 		// Capture the connector's cursor on every successful page; the
@@ -684,7 +739,24 @@ pages:
 
 	if e := iter.Err(); e != nil {
 		iterErr = e
-		log.WithError(e).Warn("crawl.request: iterator failed")
+	}
+	// A source that is waiting on its provider (an API key or appname not
+	// yet authorised) or that robots.txt closes to the crawler is not
+	// failing: the run ends cleanly, health is untouched and the source is
+	// rechecked later (page-completed handler).
+	waitCode := waitingCode(iterErr)
+	// A host that answered 429 (robots.txt or a page, after the client's
+	// own retries) asked the crawler to slow down: the run backs off and
+	// resumes from its cursor later, as neither a failure nor a wait.
+	rateLimited := waitCode == "" && errors.Is(iterErr, crawlpolicy.ErrRateLimited)
+	switch {
+	case waitCode != "":
+		log.WithField("state", waitCode).WithField("recheck_after", SourceWaitRecheck.String()).
+			Info("crawl.request: source waiting; rechecking later")
+	case rateLimited:
+		log.WithError(iterErr).Info("crawl.request: host rate-limited the crawler; backing off")
+	case iterErr != nil:
+		log.WithError(iterErr).Warn("crawl.request: iterator failed")
 	}
 
 	// Finalize the run. Three outcomes:
@@ -696,11 +768,36 @@ pages:
 	//   - exhausted: the iterator reached the end — complete the run, freeing
 	//     the source for a fresh pass on its next scheduled tick.
 	//   - lease lost: another worker owns the run now; leave it alone.
+	passEnded := false
 	if run != nil && h.deps.RunRepo != nil {
 		owner := sliceOwner
 		switch {
 		case leaseLost:
 			log.WithField("run_id", run.ID).Warn("crawl.request: run lease lost to another worker; abandoning this slice")
+		case waitCode != "":
+			// Nothing to resume and nothing to retry soon: complete the run
+			// so the watchdog does not re-drive it every lease cycle.
+			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected, waitCode); e != nil {
+				log.WithError(e).Warn("crawl.request: run Complete (waiting source) failed")
+			}
+		case rateLimited && !progressed && time.Since(run.LastProgressAt) > rateLimitMaxRunAge:
+			// A host that has answered nothing but 429 for this long fails
+			// the run (rate_limited), so it does not stay "running" for ever
+			// and the next scheduled pass starts afresh. Measured from the
+			// run's last progress, so a slow board that is still moving is
+			// not failed on its first 429 after a day. Health stays
+			// untouched.
+			if e := h.deps.RunRepo.Fail(ctx, run.ID, owner, CodeRateLimited, iterErr.Error(), jobsFound, jobsEmitted, jobsRejected); e != nil {
+				log.WithError(e).Warn("crawl.request: run Fail (rate-limited too long) failed")
+			}
+		case rateLimited:
+			// Release the run with a jittered back-off as its lease: the
+			// watchdog re-drives it from its cursor once that lapses. Not a
+			// failed attempt, and not progress either (attempt and
+			// last_progress_at are left alone).
+			if e := h.deps.RunRepo.YieldRateLimited(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, rateLimitBackoff(), jobsFound, jobsEmitted, jobsRejected); e != nil {
+				log.WithError(e).Warn("crawl.request: run Yield (rate-limited) failed")
+			}
 		case iterErr != nil:
 			stuckMax := h.deps.RunStuckMaxAttempts
 			// run.Attempt was read at claim time; a persisted page has
@@ -724,14 +821,32 @@ pages:
 			h.emitContinuation(ctx, src, run.ID, req)
 		default:
 			complete, reason := connectors.Completeness(iter)
+			// The incremental cutoff follows the connector's pass: listings
+			// it saw but could not store are recorded for the reconcile,
+			// which keeps any held listing they match, and do not freeze
+			// the cutoff.
+			passEnded = complete || reason == connectors.Incremental
+			// Without a recorder they cannot be matched: no reconcile.
+			if complete && (unrecorded || (h.deps.Unobserved == nil && run.JobsRejected+jobsRejected > 0)) {
+				complete, reason = false, TruncatedItemsRejected
+			}
+			truncated := ""
 			if !complete {
+				if truncated = reason; truncated == "" {
+					truncated = connectors.NotReported
+				}
 				// The run reached its end without observing the whole
 				// board (a page cap, a skipped page, tenant or detail, or
 				// a connector that cannot tell).
 				log.WithField("run_id", run.ID).WithField("truncated", reason).
 					Info("crawl.request: run completed without a full pass of the board")
 			}
-			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected); e != nil {
+			if connectors.Filtered(iter) {
+				if e := h.deps.RunRepo.MarkFiltered(ctx, run.ID, owner); e != nil {
+					log.WithError(e).Warn("crawl.request: run MarkFiltered failed")
+				}
+			}
+			if e := h.deps.RunRepo.Complete(ctx, run.ID, owner, runCursor, runPageIdx, runLastURL, jobsFound, jobsEmitted, jobsRejected, truncated); e != nil {
 				log.WithError(e).Warn("crawl.request: run Complete failed")
 			} else if complete {
 				h.requestReconcile(ctx, src, run, run.JobsFound+jobsFound, run.JobsEmitted+jobsEmitted)
@@ -748,16 +863,29 @@ pages:
 		JobsEmitted:  jobsEmitted,
 		JobsRejected: jobsRejected,
 		Cursor:       lastCursor,
+		PassEnded:    passEnded,
 	}
-	if iterErr != nil {
-		completed.ErrorCode = "iterator_failed"
+	switch {
+	case waitCode != "":
+		completed.ErrorCode = waitCode
+		completed.ErrorMessage = iterErr.Error()
+	case rateLimited:
+		completed.ErrorCode = CodeRateLimited
+		completed.ErrorMessage = iterErr.Error()
+	case iterErr != nil:
+		completed.ErrorCode = failureCode(iterErr)
 		completed.ErrorMessage = iterErr.Error()
 	}
 	h.emitCompleted(ctx, completed)
 
-	if iterErr != nil {
+	switch {
+	case waitCode != "":
+		telemetry.RecordCrawlCompletion(waitCode)
+	case rateLimited:
+		telemetry.RecordCrawlCompletion(CodeRateLimited)
+	case iterErr != nil:
 		telemetry.RecordCrawlCompletion("failure")
-	} else {
+	default:
 		telemetry.RecordCrawlCompletion("success")
 	}
 
@@ -767,7 +895,13 @@ pages:
 		errorMessage := ""
 		if iterErr != nil {
 			finalStatus = domain.CrawlFailed
-			errorCode = "iterator_failed"
+			errorCode = failureCode(iterErr)
+			switch {
+			case waitCode != "":
+				errorCode = waitCode
+			case rateLimited:
+				errorCode = CodeRateLimited
+			}
 			errorMessage = iterErr.Error()
 		}
 		if finErr := h.deps.CrawlRepo.Finish(
@@ -945,4 +1079,76 @@ func (h *CrawlRequestHandler) enqueueFrontier(
 		WithField("skipped", skipped).
 		Info("crawl.request: enqueued URLs into frontier")
 	return enqueued, skipped
+}
+
+// Error codes of a source that waits rather than fails.
+// CodeRateLimited is the page-completed code of a slice the host rate-limited
+// (HTTP 429): no health, failure or waiting bookkeeping; the run resumes.
+const CodeRateLimited = "rate_limited"
+
+// rateLimitMaxRunAge bounds how long a run keeps backing off from a host
+// that rate-limits it, without progress, before it fails as rate_limited.
+const rateLimitMaxRunAge = 24 * time.Hour
+
+// rateLimitBase is the back-off before a rate-limited run is re-driven;
+// rateLimitBackoff adds up to the same again as jitter, so runs a host
+// rate-limited together are not retried together.
+const rateLimitBase = 5 * time.Minute
+
+func rateLimitBackoff() time.Duration {
+	return rateLimitBase + time.Duration(rand.Int64N(int64(rateLimitBase))) //nolint:gosec // jitter
+}
+
+// TruncatedItemsRejected is the truncation recorded on a run whose pass
+// otherwise ended complete but saw listings it could neither store nor
+// record for the reconcile (no UnobservedRecorder).
+const TruncatedItemsRejected = "items_rejected"
+
+const (
+	// CodeAuthorizationPending: the provider refused the source's API key
+	// or appname (401/403), e.g. a ReliefWeb appname not approved yet.
+	CodeAuthorizationPending = "authorization_pending"
+	// CodeRobotsDisallowed: robots.txt closes the source to the crawler.
+	CodeRobotsDisallowed = "robots_disallowed"
+	// CodeTermsForbidden: the board's terms forbid automated collection.
+	CodeTermsForbidden = "terms_forbidden"
+)
+
+// CodeRobotsUnreachable is a failure, not a wait: robots.txt could not be
+// read (5xx, 429, network), so nothing was fetched. It takes the normal
+// failure path (health decay, failure count, degrade).
+const CodeRobotsUnreachable = "robots_unreachable"
+
+// SourceWaitRecheck is how soon a waiting source is crawled again.
+const SourceWaitRecheck = 6 * time.Hour
+
+// waitingCode classifies a crawl error as a waiting state ("" otherwise).
+func waitingCode(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, recipe.ErrAuthorizationPending):
+		return CodeAuthorizationPending
+	case errors.Is(err, crawlpolicy.ErrTermsForbidden):
+		return CodeTermsForbidden
+	case errors.Is(err, robots.ErrDisallowed):
+		return CodeRobotsDisallowed
+	}
+	return ""
+}
+
+func isWaitingCode(code string) bool {
+	switch code {
+	case CodeAuthorizationPending, CodeRobotsDisallowed, CodeTermsForbidden:
+		return true
+	}
+	return false
+}
+
+// failureCode is the error code of a failed (not waiting) crawl.
+func failureCode(err error) string {
+	if errors.Is(err, robots.ErrUnreachable) {
+		return CodeRobotsUnreachable
+	}
+	return "iterator_failed"
 }

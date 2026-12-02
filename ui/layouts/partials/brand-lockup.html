@@ -1,0 +1,11 @@
+{{/* The product lockup: the Stawi leaf logo plus the accent word in green
+     caps ("Stawi" + "CV"), from data/brand.json. dict: size (sm|md|lg),
+     inverse (true on dark backgrounds). size "nav" is sm below 360 px and
+     md above, so the header fits a 320 px phone. */}}
+{{- $b := hugo.Data.brand -}}
+{{- $h := cond (eq .size "lg") "h-9" (cond (eq .size "sm") "h-6" (cond (eq .size "nav") "h-6 min-[360px]:h-7" "h-7")) -}}
+{{- $t := cond (eq .size "lg") "text-[2.05rem]" (cond (eq .size "sm") "text-[1.35rem]" (cond (eq .size "nav") "text-[1.35rem] min-[360px]:text-[1.6rem]" "text-[1.6rem]")) -}}
+<span class="inline-flex items-end gap-1.5 leading-none" aria-hidden="true">
+  {{- partial "brand-logo.html" (printf "%s w-auto %s" $h (cond .inverse "text-white" "text-main")) -}}
+  <span class="{{ $t }} font-extrabold tracking-tight {{ if .inverse }}text-mint{{ else }}text-brand dark:text-brand-ink{{ end }} -mb-[0.06em]">{{ index $b.wordmark 1 }}</span>
+</span>

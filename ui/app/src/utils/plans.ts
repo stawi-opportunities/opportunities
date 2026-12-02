@@ -1,6 +1,7 @@
 // Single source of truth for subscription tiers. The Hugo pricing cards,
 // the onboarding plan picker, and the dashboard tier-specific surfaces all
-// read from this file. Two paid tiers only — Starter (US$10) and Managed (US$200).
+// read from this file. Only Starter (US$10) is offered (OFFERED_PLANS); Managed stays defined for any
+// existing subscriber until auto-apply is real.
 // Server catalog: pkg/billing.Catalog (amount major units + usd_cents).
 
 export type PlanId = 'starter' | 'managed';
@@ -38,14 +39,16 @@ export const PLANS: Plan[] = [
     id: 'starter',
     name: 'Starter',
     price: 10,
-    tagline: 'AI-matched jobs and digests. You review and apply yourself.',
+    tagline: 'Every job that fits your CV, the day it appears.',
     matchesPerWeek: null,
+    // Same lines as ui/data/plans.json (the public pricing page).
     features: [
-      'AI matches scored at 70%+ fit',
-      'Unlimited matches in your dashboard feed (above quality floor)',
-      'Email digests daily, twice daily, or weekly — up to 3 top new fits',
-      'Find matches anytime (fair-use)',
-      'Dashboard match feed + external apply links',
+      'Every match above 70% fit, not just your top 3',
+      'A fit score on every match',
+      'How to apply: the email steps, contacts and portal notes',
+      'Instant match alerts, plus digests twice daily, daily or weekly',
+      'Unlimited saved jobs',
+      'Refresh your matches up to 30 times a day',
     ],
     meta: {
       queuePriority: 'standard',
@@ -60,15 +63,9 @@ export const PLANS: Plan[] = [
     id: 'managed',
     name: 'Managed',
     price: 200,
-    tagline: 'Priority alerts, higher Find-matches allowance, full uncapped feed.',
+    tagline: 'For a heavy search: far more match refreshes every day.',
     matchesPerWeek: null,
-    features: [
-      'Same 70%+ quality floor — full uncapped match feed',
-      'Higher Find-matches allowance',
-      'Priority digests when strong roles open',
-      'Faster gap-fill when you refresh matches',
-      'Email digests with your top fits',
-    ],
+    features: ['Everything in Starter', 'Refresh your matches up to 100 times a day'],
     meta: {
       queuePriority: 'agent',
       support: 'email',
@@ -80,6 +77,15 @@ export const PLANS: Plan[] = [
     ctaLabel: 'Choose Managed',
   },
 ];
+
+/** Plans a user can pick today. Owner decision (2026-11-29): Starter only until auto-apply is real and robust;
+ * Managed stays in PLANS so an existing subscriber still renders, but it is never offered. */
+export const OFFERED_PLANS: Plan[] = PLANS.filter((p) => p.id === 'starter');
+
+/** The plan to sell for a requested one: itself when offered, else Starter (never a hidden plan). */
+export function offeredPlan(id: PlanId | null | undefined): PlanId {
+  return OFFERED_PLANS.some((p) => p.id === id) ? (id as PlanId) : 'starter';
+}
 
 export function planById(id: PlanId): Plan {
   const p = PLANS.find((x) => x.id === id);

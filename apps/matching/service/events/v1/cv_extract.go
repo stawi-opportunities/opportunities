@@ -22,6 +22,7 @@ import (
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 )
@@ -62,6 +63,16 @@ type CVExtractDeps struct {
 	// emits to BOTH improve and embed; see Handle).
 	PublishImproveRef string
 	PublishEmbedRef   string
+	// Structurer sections uploads that carry a StructureJobID and merges
+	// the result into the profile (cvupload.Service). Envelopes without
+	// a job id, or a nil Structurer, use Extractor alone.
+	Structurer CVStructureRunner
+}
+
+// CVStructureRunner is cvupload.Service.
+type CVStructureRunner interface {
+	StructureCV(ctx context.Context, in cvupload.StructureInput) (*cvupload.StructureResult, error)
+	MarkPublished(ctx context.Context, jobID string) error
 }
 
 // CVExtractHandler consumes the cv-extract queue subject and publishes
@@ -102,11 +113,49 @@ func (h *CVExtractHandler) Handle(ctx context.Context, _ map[string]string, payl
 		return nil
 	}
 
-	fields, err := h.deps.Extractor.ExtractCV(ctx, in.ExtractedText)
+	var fields *extraction.CVFields
+	var err error
+	// published: an earlier delivery sectioned this job and published the
+	// downstream stages; only the idempotent embed is re-sent.
+	published := false
+	if in.StructureJobID != "" && h.deps.Structurer != nil {
+		var res *cvupload.StructureResult
+		res, err = h.deps.Structurer.StructureCV(ctx, cvupload.StructureInput{
+			JobID:       in.StructureJobID,
+			CandidateID: in.CandidateID,
+			Text:        in.ExtractedText,
+		})
+		if errors.Is(err, cvupload.ErrStructureRejected) {
+			// The job is failed and the candidate told; redelivery would
+			// only repeat the GPU work. cv-improve and cv-embed are skipped
+			// on purpose: both consume the sectioned fields, which do not
+			// exist. Matching is unaffected, because the upload already
+			// rebuilt and embedded the placement profile from the CV text.
+			// A fresh upload re-runs the whole chain.
+			log.WithError(err).Warn("cv-extract: CV not sectioned; job failed")
+			return nil
+		}
+		if err == nil {
+			fields, published = res.Fields, res.AlreadyDone && res.Published
+		}
+	} else {
+		fields, err = h.deps.Extractor.ExtractCV(ctx, in.ExtractedText)
+	}
 	if err != nil {
 		return fmt.Errorf("cv-extract: ExtractCV: %w", err)
 	}
-	sc := h.deps.Scorer.Score(ctx, in.ExtractedText, fields, "")
+	var sc *ScoreComponents
+	if published {
+		// A redelivery after the job finished and its downstream stages
+		// went out: improve already has the first delivery's scores.
+		// Re-send only the idempotent embed, from the full stored
+		// profile, with no LLM call. (Done but unpublished, say a failed
+		// improve publish, runs the full fan-out again.)
+		sc = &ScoreComponents{}
+	} else {
+		// Scoring is enrichment nobody waits on.
+		sc = h.deps.Scorer.Score(extraction.WithChatPriority(ctx, extraction.PriorityBackground), in.ExtractedText, fields, "")
+	}
 
 	out := eventsv1.CVExtractedV1{
 		CandidateID:         in.CandidateID,
@@ -150,11 +199,19 @@ func (h *CVExtractHandler) Handle(ctx context.Context, _ map[string]string, payl
 	// Fan out to both improve + embed. Each is its own durable
 	// consumer; failures in one don't block the other.
 	qm := h.deps.Svc.QueueManager()
-	if err := qm.Publish(ctx, h.deps.PublishImproveRef, body); err != nil {
-		return fmt.Errorf("cv-extract: publish improve: %w", err)
+	if !published {
+		if err := qm.Publish(ctx, h.deps.PublishImproveRef, body); err != nil {
+			return fmt.Errorf("cv-extract: publish improve: %w", err)
+		}
 	}
 	if err := qm.Publish(ctx, h.deps.PublishEmbedRef, body); err != nil {
 		return fmt.Errorf("cv-extract: publish embed: %w", err)
+	}
+	if in.StructureJobID != "" && h.deps.Structurer != nil && !published {
+		if err := h.deps.Structurer.MarkPublished(ctx, in.StructureJobID); err != nil {
+			// Redelivery re-sends improve and embed; both are idempotent.
+			return fmt.Errorf("cv-extract: mark published: %w", err)
+		}
 	}
 	log.WithField("score_overall", out.ScoreOverall).Info("cv-extract: done")
 	return nil

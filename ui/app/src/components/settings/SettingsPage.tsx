@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { StringKey } from '@/i18n/strings';
 import { SettingsNotifications } from './SettingsNotifications';
 import { SettingsAccount } from './SettingsAccount';
@@ -38,34 +38,50 @@ export function SettingsPage({
     }
   }, [active, t, subscriptionPanel]);
 
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    const i = TABS.findIndex((x) => x.id === active);
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = TABS[(i + step + TABS.length) % TABS.length]!.id;
+    setActive(next);
+    document.getElementById(`settings-tab-${next}`)?.focus();
+  }
+
   return (
     <div className="ds-stack">
       <div>
-        <h2 className="ds-section-title">Settings</h2>
-        <p className="ds-section-desc">Notifications, account, and subscription — one place.</p>
+        <h2 className="text-2xl font-bold">Settings</h2>
+        <p className="mt-1 text-secondary">Notifications, account and plan.</p>
       </div>
-      <div className="border-b border-muted">
-        <nav
-          className="-mb-px flex gap-1 overflow-x-auto overscroll-x-contain pb-px [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          aria-label="Settings sections"
-        >
-          {TABS.map((tab) => (
+      <div
+        role="tablist"
+        aria-label="Settings sections"
+        onKeyDown={onKeyDown}
+        className="flex gap-2 overflow-x-auto [scrollbar-width:none]"
+      >
+        {TABS.map((tab) => {
+          const selected = active === tab.id;
+          return (
             <button
               key={tab.id}
+              id={`settings-tab-${tab.id}`}
               type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls="settings-panel"
+              tabIndex={selected ? 0 : -1}
               onClick={() => setActive(tab.id)}
-              className={`min-h-[44px] shrink-0 border-b-2 px-3 text-sm font-medium transition-colors sm:px-4 ${
-                active === tab.id
-                  ? 'border-accent-600 text-main'
-                  : 'border-transparent text-secondary hover:text-main'
-              }`}
+              className={`chip shrink-0 ${selected ? 'border-brand bg-brand text-brand-on hover:border-brand' : ''}`}
             >
               {t(tab.key)}
             </button>
-          ))}
-        </nav>
+          );
+        })}
       </div>
-      {section}
+      <div id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${active}`}>
+        {section}
+      </div>
     </div>
   );
 }

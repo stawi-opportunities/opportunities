@@ -4,6 +4,7 @@
  */
 
 import { structuredCVToPlainText, type StructuredCV } from '@/utils/structuredCV';
+import { BRAND } from '@design/brand';
 
 export type CVTemplateId = 'classic' | 'modern' | 'compact';
 
@@ -191,7 +192,7 @@ export function buildCVHtmlDocument(input: CVExportInput): string {
     <h1>${name}</h1>
     ${role}
     ${contact ? `<p class="meta">${escapeHtml(contact)}</p>` : ''}
-    <p class="meta">Exported ${when} · Stawi · ${tpl}</p>
+    <p class="meta">Exported ${when} · ${BRAND.name} · ${tpl}</p>
   </header>
   <main>
     ${main}

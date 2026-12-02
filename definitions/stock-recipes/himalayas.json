@@ -4,16 +4,18 @@
   "kind": { "mode": "fixed", "fixed": "job" },
   "list": {
     "mode": "api",
+    "window": true,
     "endpoint": "https://himalayas.app/jobs/api",
     "method": "GET",
     "headers": { "Accept": "application/json" },
-    "params": { "limit": "50" },
+    "params": { "limit": "20" },
     "items_path": "$.jobs",
     "pagination": {
-      "mode": "page_param",
-      "param": "page",
+      "mode": "cursor",
+      "param": "cursor",
+      "cursor": { "from": ["record"], "json_path": "$.nextCursor" },
       "max_pages": 100,
-      "delay_ms": 250
+      "delay_ms": 1000
     }
   },
   "detail": {
@@ -27,7 +29,7 @@
       "required": true,
       "transform": ["absolute_url"]
     },
-    "location_text": { "from": ["record"], "json_path": "$.locationRestrictions" },
+    "location_text": { "from": ["record"], "json_path": "$.locationRestrictions", "join": "; " },
     "currency": { "from": ["record"], "json_path": "$.currency" },
     "amount_min": { "from": ["record"], "json_path": "$.minSalary" },
     "amount_max": { "from": ["record"], "json_path": "$.maxSalary" },

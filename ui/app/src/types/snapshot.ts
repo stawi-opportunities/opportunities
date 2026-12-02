@@ -46,6 +46,9 @@ export interface OpportunitySnapshot {
   // Kind-specific extension
   attributes?: Record<string, unknown>;
 
+  /** Credit the listing's source requires on its page (RemoteOK, Jobicy). */
+  source_credit?: { name: string; url: string };
+
   // Legacy alias; prefer `description` (HTML). Kept for older payloads.
   description_html?: string;
   expires_at?: string;

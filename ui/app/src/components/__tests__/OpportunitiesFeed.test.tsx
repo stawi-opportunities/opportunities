@@ -22,8 +22,10 @@ vi.mock('@/hooks/useSubscription', () => ({
   }),
 }));
 
-vi.mock('@/api/candidates', async () => {
+vi.mock('@/api/candidates', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/candidates')>();
   return {
+    SavedJobsLimitError: actual.SavedJobsLimitError,
     fetchOpportunities: vi.fn(),
     starOpportunity: vi.fn(),
     unstarOpportunity: vi.fn(),

@@ -3,13 +3,17 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -17,14 +21,35 @@ import (
 // GET /me/subscription. Field names match
 // ui/app/src/api/candidates.ts:fetchMeSubscription so the frontend can
 // drop the synchronous fallback once this ships.
+//
+// A paid plan is a one-month pass that does not renew automatically:
+// AccessUntil is when it ends, and CancelAtPeriodEnd means the holder
+// turned off the "buy another month" reminders.
 type MeSubscription struct {
 	Plan              *string  `json:"plan"`
 	Status            string   `json:"status"`
-	RenewsAt          *string  `json:"renews_at,omitempty"`
+	AccessUntil       *string  `json:"access_until,omitempty"`
 	CancelAtPeriodEnd bool     `json:"cancel_at_period_end,omitempty"`
 	Agent             *MeAgent `json:"agent,omitempty"`
 	QueuedMatches     int      `json:"queued_matches"`
 	DeliveredThisWeek int      `json:"delivered_this_week"`
+	// Onboarding is the server's answer to "has this seeker given the
+	// minimum we need to match them?" (domain.OnboardingMissing). The UI
+	// sends an incomplete seeker to /onboarding/ before the dashboard; an
+	// older backend omits it and the UI then does not force onboarding.
+	Onboarding MeOnboardingStatus `json:"onboarding"`
+}
+
+// MeOnboardingStatus says whether onboarding is complete and, if not,
+// which minimum answers are missing (domain.OnboardingNeed* keys).
+type MeOnboardingStatus struct {
+	Complete bool     `json:"complete"`
+	Missing  []string `json:"missing"`
+}
+
+func onboardingStatusOf(c *domain.CandidateProfile) MeOnboardingStatus {
+	missing := c.OnboardingMissing()
+	return MeOnboardingStatus{Complete: len(missing) == 0, Missing: missing}
 }
 
 // MeAgent is the human-recruiter card surfaced to "managed"-plan
@@ -34,16 +59,12 @@ type MeAgent struct {
 	Email string `json:"email"`
 }
 
-// CandidateProfileReader loads a candidate for the logged-in profile.
-// GetByID is kept for tests; production readers implement
-// CandidateByProfileID (profile_id = JWT sub).
+// CandidateProfileReader is the one resolver from the JWT sub (platform
+// profile_id) to the job-seeker row every /me and /billing handler uses.
+// The row's ID keys the checkout ledger; its MatchKey keys matches and
+// the match index. *repository.CandidateRepository implements it. A nil
+// row with a nil error means the profile has no job-seeker row yet.
 type CandidateProfileReader interface {
-	GetByID(ctx context.Context, id string) (*domain.CandidateProfile, error)
-}
-
-// CandidateByProfileID resolves a candidate by platform profile_id
-// (JWT sub). Preferred over GetByID for live traffic.
-type CandidateByProfileID interface {
 	ResolveByProfileID(ctx context.Context, profileID string) (*domain.CandidateProfile, error)
 }
 
@@ -93,18 +114,14 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 			Plan:              planValue(cand),
 			Status:            statusFromCandidate(cand),
 			CancelAtPeriodEnd: cand != nil && cand.CancelAtPeriodEnd,
+			Onboarding:        onboardingStatusOf(cand),
 		}
 		if cand != nil && cand.CurrentPeriodEnd != nil {
 			s := cand.CurrentPeriodEnd.UTC().Format(time.RFC3339)
-			resp.RenewsAt = &s
+			resp.AccessUntil = &s
 		}
 		if deps.Matches != nil {
-			// Match FKs use candidate row id (often equal to profile_id).
-			matchKey := profileID
-			if cand != nil && strings.TrimSpace(cand.ID) != "" {
-				matchKey = cand.ID
-			}
-			queued, delivered, sumErr := deps.Matches.SubscriptionSummary(ctx, matchKey)
+			queued, delivered, sumErr := deps.Matches.SubscriptionSummary(ctx, matchKeyOf(cand, profileID))
 			if sumErr != nil {
 				// Degrade to zeroes rather than 5xx. The dashboard
 				// already renders a graceful state when counts are 0
@@ -123,17 +140,40 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 	}
 }
 
-// loadCandidateByProfileID loads the job-seeker for a platform profile_id
-// (JWT sub). Prefer ResolveByProfileID; tests may only implement GetByID.
+// loadCandidateByProfileID resolves the job-seeker for a platform
+// profile_id (JWT sub). nil reader or no row: nil, nil.
 func loadCandidateByProfileID(ctx context.Context, r CandidateProfileReader, profileID string) (*domain.CandidateProfile, error) {
 	if r == nil {
 		return nil, nil
 	}
-	if byProfile, ok := r.(CandidateByProfileID); ok {
-		return byProfile.ResolveByProfileID(ctx, profileID)
+	cand, err := r.ResolveByProfileID(ctx, profileID)
+	if err != nil {
+		return nil, fmt.Errorf("resolve candidate for profile %s: %w", profileID, err)
 	}
-	// Fakes that key rows by profile_id for unit tests.
-	return r.GetByID(ctx, profileID)
+	return cand, nil
+}
+
+// matchKeyOf is the key the candidate's matches are stored under; the JWT
+// sub when the profile has no job-seeker row yet.
+func matchKeyOf(cand *domain.CandidateProfile, profileID string) string {
+	if k := cand.MatchKey(); k != "" {
+		return k
+	}
+	return profileID
+}
+
+// ledgerKeysOf is every candidate_id the candidate's checkout ledger rows
+// may carry: the product candidate id, and the profile id that rows
+// written before checkout keyed on the product id use.
+func ledgerKeysOf(cand *domain.CandidateProfile, profileID string) []string {
+	keys := []string{}
+	if cand != nil && strings.TrimSpace(cand.ID) != "" {
+		keys = append(keys, cand.ID)
+	}
+	if p := strings.TrimSpace(profileID); p != "" && !slices.Contains(keys, p) {
+		keys = append(keys, p)
+	}
+	return keys
 }
 
 // planValue maps the persisted PlanID to the dashboard's nullable
@@ -151,32 +191,36 @@ func planValue(c *domain.CandidateProfile) *string {
 	return &p
 }
 
-// statusFromCandidate flattens the candidate's SubscriptionTier (which
-// also encodes the trial vs. paid distinction) into the dashboard enum.
-//
-// Entitled (product access): paid, trial, past_due (dunning grace), and
-// legacy rows that stored "active" instead of "paid". Soft-cancel keeps
-// subscription=paid until period end, so cancel_at_period_end still maps
-// to "active" here.
+// statusFromCandidate is billing.DashboardStatus for a candidate row (nil:
+// "none").
 func statusFromCandidate(c *domain.CandidateProfile) string {
 	if c == nil {
 		return "none"
 	}
-	switch strings.ToLower(strings.TrimSpace(string(c.Subscription))) {
-	case string(domain.SubscriptionPaid), string(domain.SubscriptionTrial), "active":
-		return "active"
-	case string(domain.SubscriptionPastDue):
-		// Still entitled during dunning — dashboard shows update-payment UX.
-		return "past_due"
-	case string(domain.SubscriptionCancelled), "canceled":
-		// Hard-cancelled (period already ended). Soft-cancel keeps tier=paid.
-		return "cancelled"
-	default:
-		// Recovery: non-empty subscription_id after a webhook race still
-		// means billing activated them — never send them back to paywall.
-		if strings.TrimSpace(c.SubscriptionID) != "" {
-			return "active"
-		}
-		return "none"
+	return billing.DashboardStatus(string(c.Subscription))
+}
+
+// FreeTierSummaries caps an unpaid candidate's match counters at what the
+// free tier shows (visible + locked preview), so GET /me/subscription and
+// GET /billing/usage-history never reveal how many matches lie beyond it.
+type FreeTierSummaries struct {
+	Inner MatchSummarizer
+	Gate  *freetier.Gate
+}
+
+// SubscriptionSummary implements MatchSummarizer.
+func (f FreeTierSummaries) SubscriptionSummary(ctx context.Context, candidateID string) (queued, deliveredThisWeek int, err error) {
+	queued, deliveredThisWeek, err = f.Inner.SubscriptionSummary(ctx, candidateID)
+	if err != nil {
+		return 0, 0, err
 	}
+	paid, err := f.Gate.Paid(ctx, candidateID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !paid {
+		most := f.Gate.Lim().VisibleMatches + f.Gate.Lim().LockedPreview
+		queued, deliveredThisWeek = min(queued, most), min(deliveredThisWeek, most)
+	}
+	return queued, deliveredThisWeek, nil
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 )
 
 // transformCtx carries side data some transforms need (e.g. the page URL for
@@ -29,9 +31,15 @@ var moneyValidRe = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 // deliberate default; making it locale/recipe-configurable is a follow-up
 // (the recipe's source typically knows its locale).
 var dateLayouts = []string{
-	time.RFC3339, "2006-01-02T15:04:05", "2006-01-02",
-	"02/01/2006", "01/02/2006", "January 2, 2006", "Jan 2, 2006", "2 January 2006",
+	time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02",
+	"02/01/2006", "01/02/2006", "02-01-2006", "January 2, 2006", "Jan 2, 2006", "2 January 2006",
+	// Java's Date.toString, which SAP SuccessFactors career sites print
+	// in their microdata ("Wed Nov 04 02:00:00 UTC 2026").
+	time.UnixDate,
 }
+
+// titlePlaceRe reads the last " in <Place>" before the first "|".
+var titlePlaceRe = regexp.MustCompile(`^[^|]*\sin\s+([^|]+?)\s*\|`)
 
 var transformRegistry = map[string]transformFn{
 	"trim":  func(s string, _ transformCtx) (string, error) { return strings.TrimSpace(s), nil },
@@ -67,6 +75,54 @@ var transformRegistry = map[string]transformFn{
 			return "", fmt.Errorf("parse_money: cannot parse %q as a number", s)
 		}
 		return stripped, nil
+	},
+	// country_code reads an ISO 3166-1 alpha-2 code from a location field
+	// (locale.LocationCountry: "ZA", "National, ZA", "SOKOTO (SKT), NG,
+	// 34269", "Kenya"; "Boston, MA" is the US, not Morocco). An unknown
+	// place is an error, so the field falls back.
+	"country_code": func(s string, _ transformCtx) (string, error) {
+		if cc := locale.LocationCountry(s); cc != "" {
+			return cc, nil
+		}
+		return "", fmt.Errorf("country_code: no country in %q", s)
+	},
+	// african_country is the African country a free text, or a page URL's
+	// path, names first (a country or a known town: "/job/Nairobi-National-
+	// Project-Coordinator-NOA/1/" → KE); an error when it names none, so
+	// the field falls back.
+	"african_country": func(s string, _ transformCtx) (string, error) {
+		if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
+			// A page URL: read its decoded path ("/job/Yaound%C3%A9-…").
+			s = u.Path
+		}
+		if cc := locale.AfricanCountryIn(s); cc != "" {
+			return cc, nil
+		}
+		return "", fmt.Errorf("african_country: no African place in %q", s)
+	},
+	// title_place keeps the place of a careers-site page title written
+	// "<job> in <Place> | <site>" (iCIMS: "Consultant in Kigali | Careers
+	// at Rwanda" → "Kigali"), so a later country transform reads the place
+	// and not the job title ("Manager, HR" is not Croatia). A value with
+	// no "|" (a code or name from structured data) passes through; a title
+	// that names no place is an error, so the field falls back.
+	"title_place": func(s string, _ transformCtx) (string, error) {
+		if m := titlePlaceRe.FindStringSubmatch(s); m != nil {
+			return strings.TrimSpace(m[1]), nil
+		}
+		if !strings.Contains(s, "|") {
+			return strings.TrimSpace(s), nil
+		}
+		return "", fmt.Errorf("title_place: no \" in <place> |\" in %q", s)
+	},
+	// infer_country maps a free-text location ("Lagos, Nigeria", "Remote,
+	// Kenya") onto an ISO 3166-1 alpha-2 code; an unknown place is an
+	// error, so the field falls back to the source's country.
+	"infer_country": func(s string, _ transformCtx) (string, error) {
+		if cc := locale.InferCountry(s); cc != "" {
+			return cc, nil
+		}
+		return "", fmt.Errorf("infer_country: no country in %q", s)
 	},
 	"parse_date": func(s string, _ transformCtx) (string, error) {
 		s = strings.TrimSpace(s)

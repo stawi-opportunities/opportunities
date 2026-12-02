@@ -31,17 +31,12 @@ export function Flow({
   };
   return (
     <form onSubmit={submit} className="space-y-4 max-w-xl">
-      <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">
-        What kinds of deals interest you?
-      </h2>
+      <h2 className="text-2xl font-semibold text-main">What kinds of deals interest you?</h2>
       <fieldset>
-        <legend className="text-sm font-medium text-gray-700 dark:text-gray-300">Categories</legend>
+        <legend className="text-sm font-medium text-main">Categories</legend>
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
           {CATEGORIES.map((c) => (
-            <label
-              className="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
-              key={c}
-            >
+            <label className="inline-flex items-center gap-2 text-sm text-main" key={c}>
               <input
                 type="checkbox"
                 checked={p.interest_categories.includes(c)}
@@ -54,7 +49,7 @@ export function Flow({
                       : p.interest_categories.filter((x) => x !== c),
                   });
                 }}
-                className="h-4 w-4 rounded border-gray-300 text-navy-900 focus:ring-navy-900"
+                className="h-4 w-4 rounded border-muted-strong text-main focus:ring-focus"
               />
               {c}
             </label>

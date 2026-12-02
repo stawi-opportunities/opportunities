@@ -20,6 +20,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -193,6 +195,12 @@ func (a *definitionsAdmin) put(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
+	sum := sha256.Sum256(body)
+	planned := map[string]any{"bytes": len(body), "sha256": hex.EncodeToString(sum[:])}
+	finish, ok := beginAudit(w, r, "definition.put", "definition", string(t)+"/"+name, nil, planned)
+	if !ok {
+		return
+	}
 	key := a.objectKey(t, name)
 	if _, err := a.s3.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:      aws.String(a.bucket),
@@ -200,6 +208,7 @@ func (a *definitionsAdmin) put(w http.ResponseWriter, r *http.Request) {
 		Body:        bytes.NewReader(body),
 		ContentType: aws.String("application/x-yaml"),
 	}); err != nil {
+		finish(map[string]any{"error": "r2 put failed"})
 		writeError(w, http.StatusBadGateway, "r2_put_failed", err.Error())
 		return
 	}
@@ -209,6 +218,7 @@ func (a *definitionsAdmin) put(w http.ResponseWriter, r *http.Request) {
 		util.Log(ctx).WithError(err).Warn("definitions: invalidate after put failed")
 	}
 	a.broadcast(ctx, t, name, "upsert")
+	finish(planned)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -223,11 +233,16 @@ func (a *definitionsAdmin) delete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid", fmt.Sprintf("unknown type %q", t))
 		return
 	}
+	finish, ok := beginAudit(w, r, "definition.delete", "definition", string(t)+"/"+name, nil, nil)
+	if !ok {
+		return
+	}
 	key := a.objectKey(t, name)
 	if _, err := a.s3.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(a.bucket),
 		Key:    aws.String(key),
 	}); err != nil {
+		finish(map[string]any{"error": "r2 delete failed"})
 		writeError(w, http.StatusBadGateway, "r2_delete_failed", err.Error())
 		return
 	}
@@ -235,6 +250,7 @@ func (a *definitionsAdmin) delete(w http.ResponseWriter, r *http.Request) {
 		util.Log(ctx).WithError(err).Warn("definitions: invalidate after delete failed")
 	}
 	a.broadcast(ctx, t, name, "delete")
+	finish(map[string]any{"deleted": true})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -243,7 +259,12 @@ func (a *definitionsAdmin) delete(w http.ResponseWriter, r *http.Request) {
 // everything (used after a bulk seed-definitions run or when an
 // operator wants to flush the cache without poking individual keys).
 func (a *definitionsAdmin) reload(w http.ResponseWriter, r *http.Request) {
+	finish, ok := beginAudit(w, r, "definition.reload", "definition", "*", nil, nil)
+	if !ok {
+		return
+	}
 	a.broadcast(r.Context(), "*", "*", "reload")
+	finish(map[string]any{"broadcast": true})
 	w.WriteHeader(http.StatusAccepted)
 }
 

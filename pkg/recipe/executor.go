@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -21,8 +22,11 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
@@ -37,23 +41,83 @@ const (
 // Truncation reasons: why a crawl did not observe the whole board. The empty
 // reason means complete (pagination ended naturally, nothing was skipped).
 const (
-	TruncatedMaxPages      = "max_pages"
-	TruncatedTenantFailed  = "tenant_failed"
-	TruncatedDetailFetch   = "detail_fetch_failed"
-	TruncatedCrossHostNext = "cross_host_next"
-	TruncatedNextURL       = "next_url_invalid"
-	TruncatedUnpaginated   = "unpaginated_listing"
-	TruncatedSitemapFetch  = "sitemap_fetch_failed"
+	TruncatedMaxPages     = "max_pages"
+	TruncatedTenantFailed = "tenant_failed"
+	// TruncatedTenantsChanged: the tenant list changed between slices of a
+	// multi-tenant crawl.
+	TruncatedTenantsChanged = "tenants_changed"
+	TruncatedDetailFetch    = "detail_fetch_failed"
+	TruncatedCrossHostNext  = "cross_host_next"
+	TruncatedNextURL        = "next_url_invalid"
+	TruncatedUnpaginated    = "unpaginated_listing"
+	TruncatedSitemapFetch   = "sitemap_fetch_failed"
+	// TruncatedPageClosed: a page after the first is closed to the crawler
+	// by robots.txt or the site's terms; the pass stops there.
+	TruncatedPageClosed = "page_closed"
+	// TruncatedSitemapChanged: a resumed sitemap pass could not find the
+	// last URL it finished and fell back to a position.
+	TruncatedSitemapChanged = "sitemap_changed"
 	// TruncatedAmbiguousEnd: the crawl stopped on an empty page past the
 	// first, or on a repeat of the previous page; a block or challenge page
 	// looks the same, so the pass is not vouched for as complete.
 	TruncatedAmbiguousEnd = "ambiguous_end"
+	// TruncatedFeedWindow: the listing endpoint returns a window of the
+	// newest postings, not the whole board (list.window, or a known
+	// window feed).
+	TruncatedFeedWindow = "feed_window"
+	// TruncatedResponseErrors: a complete_response endpoint answered with
+	// errors beside its data (a GraphQL "errors" list), so the records it
+	// gave may be partial.
+	TruncatedResponseErrors = "response_errors"
+	// TruncatedInlineUnusable: a listing row (list.inline_items) gave no
+	// listing, and having no page of its own it cannot be reported for
+	// the reconcile to match, so the pass does not vouch for the board.
+	TruncatedInlineUnusable = "inline_item_unusable"
+	// TruncatedDetailUnusable is no longer set by the executor: a detail
+	// page that answered 2xx but yielded no usable listing is reported by
+	// UnusablePages instead, and the crawl records it for the reconcile.
+	// Kept for crawl runs recorded with it.
+	TruncatedDetailUnusable = "detail_unusable"
 )
 
 // ErrRateLimited is returned when a page answered 429 after the HTTP client's
 // own retries: the slice ends with an error and the run is retried later from
 // this page, instead of the crawl ending as if the board were done.
-var ErrRateLimited = errors.New("recipe: rate limited")
+// It wraps crawlpolicy.ErrRateLimited, so the crawl backs off rather than
+// failing.
+var ErrRateLimited = fmt.Errorf("recipe: rate limited: %w", crawlpolicy.ErrRateLimited)
+
+// ErrAuthorizationPending is an api page refused because the key or appname
+// the recipe sends is not (yet) authorised: a 401, or a 403 whose body says
+// so (authorizationPending). It is a state of the source, not a fault of
+// the recipe; the crawler rechecks later. Any other 403 (a WAF or block
+// page) is an ordinary failure.
+var ErrAuthorizationPending = errors.New("recipe: api authorisation pending")
+
+// authorizationMarkers are phrases API providers use in a 403 body when the
+// credential is the problem. ReliefWeb answers an unapproved appname with
+// "You are not using an approved appname".
+var authorizationMarkers = []string{
+	"approved appname", "appname", "api key", "api_key", "apikey", "access key",
+	"invalid key", "invalid token", "access token",
+}
+
+// authorizationPending reports whether an api response refuses the
+// recipe's credential (see ErrAuthorizationPending).
+func authorizationPending(status int, body []byte) bool {
+	switch status {
+	case http.StatusUnauthorized:
+		return true
+	case http.StatusForbidden:
+		b := strings.ToLower(string(body[:min(len(body), 4096)]))
+		for _, m := range authorizationMarkers {
+			if strings.Contains(b, m) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // effectiveMaxPages applies the default and the safety ceiling to a
 // recipe's max_pages.
@@ -67,6 +131,11 @@ func effectiveMaxPages(p Pagination) int {
 
 // pageFingerprint identifies a page by the records (or detail URLs) on it, so
 // an endpoint that ignores the page parameter is detected on its first repeat.
+// tenantsFingerprint identifies a multi-tenant recipe's tenant list.
+func tenantsFingerprint(tenants []string) string {
+	return pageFingerprint(append([]string{"tenants"}, tenants...))
+}
+
 func pageFingerprint(keys []string) string {
 	if len(keys) == 0 {
 		return ""
@@ -106,6 +175,74 @@ type Executor struct {
 	// board ("" while complete). Seeded from the resume state, so a skip in
 	// an earlier slice carries through to the run's end.
 	truncated string
+
+	// unusable lists the detail pages of the page just returned that
+	// answered 2xx but gave nothing usable (UnusablePages).
+	unusable []connectors.UnusablePage
+	// detailRE is the compiled list.detail_pattern (nil: none set).
+	detailRE      *regexp.Regexp
+	detailREReady bool
+	// exclude is the compiled list.exclude_records.
+	exclude      []recordExclusion
+	excludeReady bool
+	// pageRecords is how many records the last api page held before
+	// list.exclude_records: a page whose records were all excluded is
+	// not the end of the board.
+	pageRecords int
+}
+
+// recordExclusion is one list.exclude_records rule: a record whose value
+// at path matches re is not a listing.
+type recordExclusion struct {
+	path string
+	re   *regexp.Regexp
+}
+
+// excluded reports whether an api record matches one of the recipe's
+// list.exclude_records rules.
+func (e *Executor) excluded(rec map[string]any) bool {
+	if !e.excludeReady {
+		e.excludeReady = true
+		for path, expr := range e.recipe.List.ExcludeRecords {
+			if re, err := regexp.Compile(expr); err == nil { // Validate rejects a bad pattern
+				e.exclude = append(e.exclude, recordExclusion{path: path, re: re})
+			}
+		}
+	}
+	for _, x := range e.exclude {
+		if v := jsonPathScalar(x.path, rec); v != "" && x.re.MatchString(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// UnusablePages names the detail pages of the page Page just returned that
+// answered 2xx but gave nothing usable (a challenge page, a layout the
+// recipe no longer matches). They are not a reason to truncate the pass:
+// the crawl records every one, and the reconcile keeps a held listing it
+// matches. A page is marked NotDetail only when the recipe sets
+// list.detail_pattern and the URL does not match it.
+func (e *Executor) UnusablePages() []connectors.UnusablePage { return e.unusable }
+
+// noteUnusable reports a 2xx detail page that gave nothing usable.
+func (e *Executor) noteUnusable(pageURL string) {
+	telemetry.RecordCrawlSilentLoss("detail_unusable")
+	e.unusable = append(e.unusable, connectors.UnusablePage{URL: pageURL, NotDetail: e.notDetail(pageURL)})
+}
+
+// notDetail reports whether the recipe's explicit list.detail_pattern
+// rules pageURL out as a job-detail page. Without a pattern nothing is
+// ruled out: a detail URL may carry a query (/jobs?id=123) or tracking
+// parameters, so no shape is guessed.
+func (e *Executor) notDetail(pageURL string) bool {
+	if !e.detailREReady {
+		e.detailREReady = true
+		if p := e.recipe.List.DetailPattern; p != "" {
+			e.detailRE, _ = regexp.Compile(p) // Validate rejects a bad pattern
+		}
+	}
+	return e.detailRE != nil && !e.detailRE.MatchString(pageURL)
 }
 
 // Truncation reports why the crawl so far did not observe the whole board,
@@ -153,31 +290,80 @@ func (e *Executor) fetch(ctx context.Context, url string) ([]byte, int, error) {
 	return e.fetcher.Get(ctx, url)
 }
 
+// fetchAPI reads one api listing page: a GET, or a POST of body when the
+// recipe sets list.body. Paced like every other fetch.
+func (e *Executor) fetchAPI(ctx context.Context, url string, body []byte) ([]byte, int, error) {
+	if body == nil {
+		return e.fetch(ctx, url)
+	}
+	pf, ok := e.fetcher.(PostFetcher)
+	if !ok {
+		return nil, 0, fmt.Errorf("recipe: list.body needs a fetcher that can POST (%T cannot)", e.fetcher)
+	}
+	iv := minInterval(e.recipe.List.Pagination, 0)
+	if err := e.limiter.Wait(ctx, url, iv); err != nil {
+		return nil, 0, err
+	}
+	ctx = httpx.WithHostLimit(ctx, e.limiter, iv)
+	headers := map[string]string{"Content-Type": "application/json"}
+	for k, v := range e.recipe.List.Headers {
+		if strings.EqualFold(k, "Content-Type") {
+			delete(headers, "Content-Type") // the recipe's own spelling wins
+		}
+		headers[k] = v
+	}
+	return pf.PostH(ctx, url, body, headers)
+}
+
+// apiBody is the POST body for api page, or nil when the listing is read
+// by GET (no list.body).
+func (e *Executor) apiBody(page int) []byte {
+	if e.recipe.List.Body == "" {
+		return nil
+	}
+	if e.recipe.List.Pagination.Mode != "page_param" {
+		return []byte(e.recipe.List.Body)
+	}
+	return []byte(strings.ReplaceAll(e.recipe.List.Body, bodyPagePlaceholder, strconv.Itoa(page)))
+}
+
 // apiPage fetches one api-mode page from pageURL, parses the records under
 // List.ItemsPath, and builds an opportunity per record. It returns the page's
 // items, the raw body, the HTTP status, the root JSON (for cursor pagination),
 // and any error.
-func (e *Executor) apiPage(ctx context.Context, src domain.Source, pageURL, tenant string) (items []domain.ExternalOpportunity, raw []byte, status int, root any, err error) {
-	raw, status, err = e.fetch(ctx, pageURL)
+func (e *Executor) apiPage(ctx context.Context, src domain.Source, pageURL, tenant string, body []byte) (items []domain.ExternalOpportunity, raw []byte, status int, root any, err error) {
+	e.pageRecords = 0
+	raw, status, err = e.fetchAPI(ctx, pageURL, body)
 	if err != nil {
 		return nil, raw, status, nil, err
+	}
+	if authorizationPending(status, raw) {
+		return nil, raw, status, nil, fmt.Errorf("%w: api page %s returned status %d", ErrAuthorizationPending, pageURL, status)
 	}
 	if status < 200 || status >= 300 {
 		return nil, raw, status, nil, fmt.Errorf("api page %s returned status %d", pageURL, status)
 	}
-	if err = json.Unmarshal(raw, &root); err != nil {
+	doc, err := decodePayload(e.recipe.List.Encoding, raw)
+	if err != nil {
+		return nil, raw, status, nil, fmt.Errorf("api page %s: %w", pageURL, err)
+	}
+	if err = json.Unmarshal(doc, &root); err != nil {
 		return nil, raw, status, nil, fmt.Errorf("api page %s: invalid JSON: %w", pageURL, err)
 	}
 	recs, err := extractAPIRecords(root, e.recipe.List.ItemsPath)
 	if err != nil {
 		return nil, raw, status, root, fmt.Errorf("api page %s: items_path %q: %w", pageURL, e.recipe.List.ItemsPath, err)
 	}
+	if e.recipe.List.CompleteResponse && responseErrors(root) {
+		e.markTruncated(TruncatedResponseErrors)
+	}
+	e.pageRecords = len(recs)
 	if recs == nil {
 		return nil, raw, status, root, nil
 	}
 	for _, rv := range recs {
 		rec, ok := rv.(map[string]any)
-		if !ok {
+		if !ok || e.excluded(rec) {
 			continue
 		}
 		pc, perr := NewPageContext(pageURL, "", rec)
@@ -192,6 +378,17 @@ func (e *Executor) apiPage(ctx context.Context, src domain.Source, pageURL, tena
 		items = append(items, opp)
 	}
 	return items, raw, status, root, nil
+}
+
+// responseErrors reports whether an api response carries a non-empty
+// top-level "errors" list (GraphQL's partial-failure shape).
+func responseErrors(root any) bool {
+	m, ok := root.(map[string]any)
+	if !ok {
+		return false
+	}
+	errs, ok := m["errors"].([]any)
+	return ok && len(errs) > 0
 }
 
 // extractAPIRecords resolves list.items_path against a JSON root. Special-case
@@ -244,7 +441,12 @@ type htmlPageResult struct {
 
 // isRateLimited reports a 429, whether the fetcher returned it as an error
 // (after its own retries) or as a plain status.
-func isRateLimited(status int) bool { return status == 429 }
+//
+// A robots.txt the host answers with 429 counts too (the fetch fails with
+// crawlpolicy.ErrRateLimited before the page is asked for).
+func isRateLimited(status int, err error) bool {
+	return status == 429 || errors.Is(err, crawlpolicy.ErrRateLimited)
+}
 
 // htmlPage fetches one listing page, enumerates detail URLs via the recipe's
 // ItemSelector + Link, fetches each same-host detail page, and builds an
@@ -258,7 +460,7 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 	var r htmlPageResult
 	var err error
 	r.raw, r.status, err = e.fetch(ctx, listURL)
-	if isRateLimited(r.status) {
+	if isRateLimited(r.status, err) {
 		return r, fmt.Errorf("%w: listing %s", ErrRateLimited, listURL)
 	}
 	if err != nil {
@@ -269,6 +471,13 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 	}
 	if r.listPC, err = NewPageContext(listURL, string(r.raw), nil); err != nil {
 		return r, err
+	}
+	if e.recipe.List.InlineItems {
+		r.items, r.fp = e.inlineItems(src, r.listPC, listURL)
+		if r.fp != "" && r.fp == prevFP {
+			r.items, r.repeated = nil, true
+		}
+		return r, nil
 	}
 
 	detailURLs := e.collectDetailURLs(r.listPC, listURL)
@@ -295,7 +504,7 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 		}
 		attempted++
 		body, st, ferr := e.fetch(ctx, du)
-		if isRateLimited(st) {
+		if isRateLimited(st, ferr) {
 			return r, fmt.Errorf("%w: detail %s", ErrRateLimited, du)
 		}
 		if ferr != nil || st < 200 || st >= 300 {
@@ -303,13 +512,10 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 			telemetry.RecordCrawlSilentLoss("detail_fetch_skip")
 			continue // skip a detail page we can't fetch; keep crawling
 		}
-		pc, perr := NewPageContext(du, string(body), nil)
-		if perr != nil {
-			return r, perr
-		}
-		opp, berr := buildOpportunity(pc, src, e.recipe)
-		if berr != nil {
-			return r, berr
+		opp, ok := e.detailItem(src, du, body)
+		if !ok {
+			e.noteUnusable(du)
+			continue
 		}
 		r.items = append(r.items, opp)
 	}
@@ -323,6 +529,63 @@ func (e *Executor) htmlPage(ctx context.Context, src domain.Source, listURL, pre
 			Warn("recipe: detail pages skipped (fetch error or non-2xx)")
 	}
 	return r, nil
+}
+
+// inlineItems reads every list.item_selector match on the listing page as
+// one listing (list.inline_items), built from the element alone. A table
+// row is parsed inside a table, or the HTML parser would drop its cells.
+// An element that gives no title, no apply URL of its own (it would fall
+// back to the listing page's) or the apply URL of an earlier one is not a
+// listing of its own and truncates the pass: the rows cannot all be told
+// apart. fp fingerprints the listings' apply URLs.
+func (e *Executor) inlineItems(src domain.Source, listPC *PageContext, listURL string) (items []domain.ExternalOpportunity, fp string) {
+	if listPC.HTML == nil {
+		return nil, ""
+	}
+	seen := map[string]bool{}
+	var keys []string
+	listPC.HTML.Find(e.recipe.List.ItemSelector).Each(func(_ int, item *goquery.Selection) {
+		outer, err := goquery.OuterHtml(item)
+		if err != nil {
+			return
+		}
+		if goquery.NodeName(item) == "tr" {
+			outer = "<table><tbody>" + outer + "</tbody></table>"
+		}
+		pc, err := NewPageContext(listURL, outer, nil)
+		if err != nil {
+			return
+		}
+		opp, err := buildOpportunity(pc, src, e.recipe)
+		if err != nil || strings.TrimSpace(opp.Title) == "" {
+			e.markTruncated(TruncatedInlineUnusable)
+			return
+		}
+		if seen[opp.ApplyURL] || opp.ApplyURL == listURL {
+			e.markTruncated(TruncatedInlineUnusable)
+			return
+		}
+		seen[opp.ApplyURL] = true
+		keys = append(keys, opp.ApplyURL)
+		items = append(items, opp)
+	})
+	return items, pageFingerprint(keys)
+}
+
+// detailItem builds the listing on a fetched detail page. ok is false when
+// the page yields nothing usable: it does not parse, the recipe cannot
+// build from it, or the result has no title (what a challenge or
+// interstitial page gives). The caller truncates the pass.
+func (e *Executor) detailItem(src domain.Source, pageURL string, body []byte) (domain.ExternalOpportunity, bool) {
+	pc, err := NewPageContext(pageURL, string(body), nil)
+	if err != nil {
+		return domain.ExternalOpportunity{}, false
+	}
+	opp, err := buildOpportunity(pc, src, e.recipe)
+	if err != nil || strings.TrimSpace(opp.Title) == "" {
+		return domain.ExternalOpportunity{}, false
+	}
+	return opp, true
 }
 
 // collectDetailURLs returns the job-detail URLs on a listing page. The
@@ -427,6 +690,10 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 	if e.truncated == "" {
 		e.truncated = st.truncated
 	}
+	e.unusable = nil
+	if e.windowFeed(src) {
+		e.markTruncated(TruncatedFeedWindow)
+	}
 	switch {
 	case e.recipe.Acquisition == "api":
 		items, raw, status, next, done, err = e.apiPaged(ctx, src, st)
@@ -436,7 +703,103 @@ func (e *Executor) Page(ctx context.Context, src domain.Source, st PageState) (i
 		items, raw, status, next, done, err = e.htmlPaged(ctx, src, st)
 	}
 	next.truncated = e.truncated
+	if e.recipe.List.LocationFilter != "" && len(items) > 0 {
+		tenant := ""
+		if tenants := e.recipe.List.Tenants; len(tenants) > 0 {
+			// One page is one tenant: the page this call read.
+			if i := max(st.page, 1) - 1; i < len(tenants) {
+				tenant = tenants[i]
+			}
+		}
+		kept := items[:0]
+		for _, it := range items {
+			if e.recipe.keepForMarket(it, tenant) {
+				kept = append(kept, it)
+			}
+		}
+		items = kept
+	}
+	if e.recipe.List.CollapseReposts {
+		items = collapseReposts(items)
+	}
 	return items, raw, status, next, done, err
+}
+
+// windowFeedHosts are listing hosts known to return only the newest
+// postings (checked 2026-11-30): RemoteOK's API (remoteok.com, also served
+// as remoteok.io) answers the latest 100 (three days' worth), Jobicy's at
+// most count=50 (about an hour), and the ReliefWeb recipe asks for the
+// latest 500. A stored recipe for one of them (generated or edited, whatever
+// its pagination rule) is never complete.
+var windowFeedHosts = []string{
+	"remoteok.com",
+	"remoteok.io",
+	"himalayas.app",
+	"jobicy.com",
+	"api.reliefweb.int",
+}
+
+// windowFeed reports whether this crawl's listing endpoint is a window of
+// the newest postings (Recipe.WindowFeed).
+func (e *Executor) windowFeed(src domain.Source) bool { return e.recipe.WindowFeed(src.BaseURL) }
+
+// WindowFeed reports whether the recipe's listing endpoint returns a window
+// of the newest postings rather than the whole board: list.window is set,
+// or the endpoint (resolved against the source's base URL) or the source
+// itself is on a known window-feed host or one of its subdomains. A nil
+// recipe is classified by the base URL alone.
+func (r *Recipe) WindowFeed(baseURL string) bool {
+	if r != nil && r.List.Window {
+		return true
+	}
+	if windowFeedHost(baseURL) {
+		return true
+	}
+	if r == nil || r.List.Endpoint == "" {
+		return false
+	}
+	if u, err := resolveURL(withScheme(baseURL), r.List.Endpoint); err == nil {
+		return windowFeedHost(u.String())
+	}
+	return windowFeedHost(r.List.Endpoint)
+}
+
+// IsWindowSource classifies a stored source: its base URL and its stored
+// recipe JSON (empty or unreadable: the base URL alone).
+func IsWindowSource(baseURL, recipeJSON string) bool {
+	var r *Recipe
+	if s := strings.TrimSpace(recipeJSON); s != "" && s != "{}" && s != "null" {
+		var parsed Recipe
+		if json.Unmarshal([]byte(s), &parsed) == nil {
+			r = &parsed
+		}
+	}
+	return r.WindowFeed(baseURL)
+}
+
+// withScheme accepts a base URL stored without a scheme ("remoteok.com").
+func withScheme(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && !strings.Contains(raw, "://") {
+		return "https://" + raw
+	}
+	return raw
+}
+
+// windowFeedHost reports whether raw's host is a known window-feed host or
+// a subdomain of one (a trailing dot ignored).
+func windowFeedHost(raw string) bool {
+	u, err := url.Parse(withScheme(raw))
+	if err != nil {
+		return false
+	}
+	h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	for _, d := range windowFeedHosts {
+		if h == d || strings.HasSuffix(h, "."+d) {
+			return true
+		}
+	}
+	return false
 }
 
 // sitemapBatch is how many detail pages one sitemap page fetches+extracts.
@@ -457,51 +820,81 @@ func (e *Executor) sitemapPaged(ctx context.Context, src domain.Source, st PageS
 		e.sitemapURLs = urls
 		e.sitemapLoaded = true
 	}
+	// The position is the absolute index into the URL list (page*batch +
+	// detail). A later slice re-reads the sitemap, which may have gained
+	// URLs at the top (newest first), so it resumes after the last URL it
+	// finished (st.url) when that URL is still listed, and falls back to
+	// the index otherwise.
 	start := st.page*sitemapBatch + st.detail
+	if st.url != "" {
+		if idx := indexOf(e.sitemapURLs, st.url); idx >= 0 {
+			start = idx + 1
+		} else {
+			// The last URL finished is gone from the sitemap: the saved
+			// position may now skip or repeat URLs, so the pass cannot
+			// vouch for the whole board.
+			e.markTruncated(TruncatedSitemapChanged)
+		}
+	}
+	at := func(pos int) PageState {
+		ps := PageState{page: pos / sitemapBatch, detail: pos % sitemapBatch}
+		if pos > 0 && pos <= len(e.sitemapURLs) {
+			ps.url = e.sitemapURLs[pos-1]
+		}
+		return ps
+	}
 	if start >= len(e.sitemapURLs) {
 		return nil, nil, 200, PageState{}, true, nil
 	}
-	end := min(st.page*sitemapBatch+sitemapBatch, len(e.sitemapURLs))
+	end := min(start+sitemapBatch, len(e.sitemapURLs))
 
 	var items []domain.ExternalOpportunity
 	for k, u := range e.sitemapURLs[start:end] {
 		if k > 0 && e.pastDeadline() {
 			// The slice is over: deliver what we have; the next slice
-			// resumes at the first URL of the batch not yet fetched.
-			cut := st
-			cut.detail = st.detail + k
-			return items, nil, 200, cut, false, nil
+			// resumes after the last URL fetched.
+			return items, nil, 200, at(start + k), false, nil
 		}
 		body, status, ferr := e.fetch(ctx, u)
-		if isRateLimited(status) {
-			return items, nil, status, st, false, fmt.Errorf("%w: %s", ErrRateLimited, u)
+		if isRateLimited(status, ferr) {
+			return items, nil, status, at(start + k), false, fmt.Errorf("%w: %s", ErrRateLimited, u)
 		}
 		if ferr != nil || status < 200 || status >= 300 {
 			e.markTruncated(TruncatedDetailFetch)
 			continue
 		}
-		pc, perr := NewPageContext(u, string(body), nil)
-		if perr != nil {
+		opp, ok := e.detailItem(src, u, body)
+		if !ok {
+			// A 2xx page with no usable listing (a challenge page, a
+			// changed layout): reported for the reconcile to match.
+			e.noteUnusable(u)
 			continue
 		}
-		if opp, berr := buildOpportunity(pc, src, e.recipe); berr == nil {
-			items = append(items, opp)
-		}
+		items = append(items, opp)
 	}
-	nextPage := st.page + 1
 	maxPages := e.recipe.List.Pagination.MaxPages
 	if maxPages <= 0 {
 		maxPages = MaxPagesCeiling
 	}
 	maxPages = min(maxPages, MaxPagesCeiling)
+	next := at(end)
 	if end >= len(e.sitemapURLs) {
-		return items, nil, 200, PageState{page: nextPage}, true, nil
+		return items, nil, 200, next, true, nil
 	}
-	if nextPage >= maxPages {
+	if end >= maxPages*sitemapBatch {
 		e.markTruncated(TruncatedMaxPages)
-		return items, nil, 200, PageState{page: nextPage}, true, nil
+		return items, nil, 200, next, true, nil
 	}
-	return items, nil, 200, PageState{page: nextPage}, false, nil
+	return items, nil, 200, next, false, nil
+}
+
+func indexOf(xs []string, s string) int {
+	for i, x := range xs {
+		if x == s {
+			return i
+		}
+	}
+	return -1
 }
 
 // loadSitemapURLs fetches the sitemap (or sitemap index, recursing one
@@ -513,11 +906,16 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	pat := e.recipe.List.LinkPattern
 	seen := map[string]bool{}
 	var out []string
+	filteredOut := 0 // job URLs list.link_filter left out
 	add := func(u string) {
 		if u == "" || seen[u] || !sameHost(src.BaseURL, u) {
 			return
 		}
 		if pat != "" && !strings.Contains(u, pat) {
+			return
+		}
+		if !e.recipe.linkKept(u) {
+			filteredOut++
 			return
 		}
 		seen[u] = true
@@ -526,16 +924,52 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 	// One level of sitemap-index recursion: a <loc> that is itself a
 	// sitemap (.xml/.xml.gz, or contains "sitemap") is fetched and its
 	// <loc>s collected; everything else is a candidate job URL.
+	var firstErr error
+	// failed records a sitemap fetch failure. An unreadable robots.txt ends
+	// the crawl; the host is closed only when every root sitemap is
+	// disallowed or forbidden; a closed root among others, or a closed
+	// sub-sitemap, is skipped and only truncates the pass.
+	closedRoots := 0
+	var closedErr error
+	failed := func(err error, root bool) error {
+		// A host rate-limiting the crawler (robots.txt or a sitemap
+		// answering 429) ends the slice for a back-off; the pass resumes
+		// later rather than going on without those sitemaps.
+		if isRateLimited(0, err) {
+			return fmt.Errorf("%w: %w", ErrRateLimited, err)
+		}
+		e.markTruncated(TruncatedSitemapFetch)
+		if firstErr == nil {
+			firstErr = err
+		}
+		if errors.Is(err, robots.ErrUnreachable) {
+			return err
+		}
+		if root && hostClosed(err) {
+			closedRoots++
+			if closedErr == nil {
+				closedErr = err
+			}
+		}
+		return nil
+	}
 	for _, root := range roots {
-		locs, ok := e.fetchLocs(ctx, root)
-		if !ok {
-			e.markTruncated(TruncatedSitemapFetch)
+		locs, err := e.fetchLocs(ctx, root)
+		if err != nil {
+			if herr := failed(err, true); herr != nil {
+				return nil, herr
+			}
 		}
 		for _, loc := range locs {
 			if isSitemapURL(loc) {
-				subs, subOK := e.fetchLocs(ctx, loc)
-				if !subOK {
-					e.markTruncated(TruncatedSitemapFetch)
+				if sp := e.recipe.List.SitemapPattern; sp != "" && !strings.Contains(loc, sp) {
+					continue // another kind of sitemap (pages, posts, taxonomies)
+				}
+				subs, err := e.fetchLocs(ctx, loc)
+				if err != nil {
+					if herr := failed(err, false); herr != nil {
+						return nil, herr
+					}
 				}
 				for _, sub := range subs {
 					add(sub)
@@ -545,10 +979,37 @@ func (e *Executor) loadSitemapURLs(ctx context.Context, src domain.Source) ([]st
 			add(loc)
 		}
 	}
+	// The host is closed only when every root is.
+	if closedRoots > 0 && closedRoots == len(roots) {
+		return nil, fmt.Errorf("sitemap: every root sitemap: %w", closedErr)
+	}
+	if len(out) == 0 && filteredOut > 0 && firstErr == nil {
+		// Every sitemap was read and listed jobs, none of them in the
+		// market: an empty pass, not a failure. It observes nothing, so
+		// it never reconciles (jobqueue.ErrNothingObserved); the source's
+		// listings age out by their deadline or MaxAge.
+		return nil, nil
+	}
 	if len(out) == 0 {
+		if firstErr != nil {
+			return nil, fmt.Errorf("sitemap: no job URLs matching %q under %v: %w", pat, roots, firstErr)
+		}
 		return nil, fmt.Errorf("sitemap: no job URLs matching %q under %v", pat, roots)
 	}
 	return out, nil
+}
+
+// pageClosed reports whether err is one page closed to the crawler by
+// robots.txt or the site's terms (not an unreadable robots.txt).
+func pageClosed(err error) bool {
+	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, crawlpolicy.ErrTermsForbidden)
+}
+
+// hostClosed reports whether err closes the whole host to the crawler:
+// robots.txt disallows or cannot be read, or the site's terms forbid it.
+func hostClosed(err error) bool {
+	return errors.Is(err, robots.ErrDisallowed) || errors.Is(err, robots.ErrUnreachable) ||
+		errors.Is(err, crawlpolicy.ErrTermsForbidden)
 }
 
 func (e *Executor) sitemapRoots(ctx context.Context, src domain.Source) []string {
@@ -576,12 +1037,15 @@ func (e *Executor) sitemapRoots(ctx context.Context, src domain.Source) []string
 	return roots
 }
 
-// fetchLocs fetches a sitemap (gunzipping .gz) and returns its <loc> values;
-// ok is false when the sitemap could not be fetched.
-func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) (locs []string, ok bool) {
+// fetchLocs fetches a sitemap (gunzipping .gz) and returns its <loc>
+// values, or why it could not be fetched.
+func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) ([]string, error) {
 	body, status, err := e.fetch(ctx, sitemapURL)
-	if err != nil || status != 200 || len(body) == 0 {
-		return nil, false
+	if err != nil {
+		return nil, fmt.Errorf("sitemap %s: %w", sitemapURL, err)
+	}
+	if status != 200 || len(body) == 0 {
+		return nil, fmt.Errorf("sitemap %s: status %d", sitemapURL, status)
 	}
 	if strings.HasSuffix(sitemapURL, ".gz") {
 		if zr, zerr := gzip.NewReader(bytes.NewReader(body)); zerr == nil {
@@ -595,10 +1059,25 @@ func (e *Executor) fetchLocs(ctx context.Context, sitemapURL string) (locs []str
 	for _, m := range locRe.FindAllStringSubmatch(string(body), -1) {
 		out = append(out, strings.TrimSpace(html.UnescapeString(m[1])))
 	}
-	return out, true
+	if len(out) == 0 && rssRe.Match(body) {
+		// Some career sites serve their sitemap as an RSS feed of every
+		// open job (Nedbank's SuccessFactors /sitemap.xml): each item's
+		// <link> is a job page.
+		for _, item := range itemRe.FindAllSubmatch(body, -1) {
+			if m := linkRe.FindSubmatch(item[1]); m != nil {
+				out = append(out, strings.TrimSpace(html.UnescapeString(string(m[1]))))
+			}
+		}
+	}
+	return out, nil
 }
 
-var locRe = regexp.MustCompile(`(?s)<loc>\s*(.*?)\s*</loc>`)
+var (
+	locRe  = regexp.MustCompile(`(?s)<loc>\s*(.*?)\s*</loc>`)
+	rssRe  = regexp.MustCompile(`(?i)<rss[\s>]`)
+	itemRe = regexp.MustCompile(`(?s)<item>(.*?)</item>`)
+	linkRe = regexp.MustCompile(`(?s)<link>\s*(.*?)\s*</link>`)
+)
 
 func isSitemapURL(u string) bool {
 	l := strings.ToLower(u)
@@ -613,13 +1092,22 @@ func isSitemapURL(u string) bool {
 // recipes shipped that way and would have zero-yielded their boards).
 func (e *Executor) ListProbe(ctx context.Context, src domain.Source) (int, error) {
 	if e.recipe.Acquisition == "api" {
-		// Probe the first tenant for a multi-tenant source, else the single endpoint.
+		// Probe the first tenant the crawl may read for a multi-tenant
+		// source, else the single endpoint.
 		pageURL, tenant := "", ""
 		if t := e.recipe.List.Tenants; len(t) > 0 {
-			tenant = t[0]
-			pageURL = strings.ReplaceAll(e.recipe.List.Endpoint, "{tenant}", tenant)
-			if u, uerr := resolveURL(src.BaseURL, pageURL); uerr == nil {
-				pageURL = u.String()
+			for _, cand := range t {
+				u := strings.ReplaceAll(e.recipe.List.Endpoint, "{tenant}", cand)
+				if r, uerr := resolveURL(src.BaseURL, u); uerr == nil {
+					u = r.String()
+				}
+				if !crawlpolicy.TermsForbidden(u) {
+					pageURL, tenant = u, cand
+					break
+				}
+			}
+			if pageURL == "" {
+				return 0, fmt.Errorf("recipe: every tenant: %w", crawlpolicy.ErrTermsForbidden)
 			}
 		} else {
 			var err error
@@ -627,11 +1115,24 @@ func (e *Executor) ListProbe(ctx context.Context, src domain.Source) (int, error
 				return 0, err
 			}
 		}
-		items, _, _, _, err := e.apiPage(ctx, src, pageURL, tenant)
+		var body []byte
+		if tenant == "" {
+			body = e.apiBody(paginationFirstPage(e.recipe.List.Pagination))
+		}
+		items, _, _, _, err := e.apiPage(ctx, src, pageURL, tenant, body)
 		if err != nil {
 			return 0, err
 		}
 		return len(items), nil
+	}
+	if e.recipe.List.InlineItems {
+		// The listing's rows are the listings: count those it gives.
+		listURL, err := e.htmlListURL(src, 1)
+		if err != nil {
+			return 0, err
+		}
+		res, err := e.htmlPage(ctx, src, listURL, "", 0, "")
+		return len(res.items), err
 	}
 	urls, err := e.ListDetailURLs(ctx, src)
 	return len(urls), err
@@ -687,6 +1188,15 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 	// turn, skipping dead ones (a 404 board doesn't fail the whole
 	// platform source), until the tenant list is exhausted.
 	if tenants := e.recipe.List.Tenants; len(tenants) > 0 {
+		// The state names the tenant by its index: a list changed between
+		// slices (a stock recipe refreshed mid-run, tenants added or
+		// reordered) may skip or repeat tenants, so the pass cannot vouch
+		// for every board. A resumed state from before the fingerprint
+		// existed cannot tell either.
+		tfp := tenantsFingerprint(tenants)
+		if st.page > 1 && st.fp != tfp {
+			e.markTruncated(TruncatedTenantsChanged)
+		}
 		if pg > len(tenants) {
 			return nil, nil, 200, PageState{}, true, nil
 		}
@@ -695,15 +1205,24 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		if u, uerr := resolveURL(src.BaseURL, pageURL); uerr == nil {
 			pageURL = u.String()
 		}
-		items, raw, status, _, perr := e.apiPage(ctx, src, pageURL, tenant)
 		done := pg >= len(tenants)
+		if crawlpolicy.TermsForbidden(pageURL) {
+			// A board whose employer's terms forbid collection is left
+			// out by policy, not failed: the pass still covers every
+			// board it may crawl, so it is not truncated, and listings
+			// earlier crawls took from that board age out.
+			util.Log(ctx).WithField("tenant", tenant).
+				Info("recipe.api: tenant terms forbid collection; skipping")
+			return nil, nil, 0, PageState{page: pg + 1, fp: tfp}, done, nil
+		}
+		items, raw, status, _, perr := e.apiPage(ctx, src, pageURL, tenant, nil)
 		if perr != nil {
 			util.Log(ctx).WithError(perr).WithField("tenant", tenant).
 				Warn("recipe.api: tenant failed; skipping")
 			e.markTruncated(TruncatedTenantFailed)
-			return nil, raw, status, PageState{page: pg + 1}, done, nil
+			return nil, raw, status, PageState{page: pg + 1, fp: tfp}, done, nil
 		}
-		return items, raw, status, PageState{page: pg + 1}, done, nil
+		return items, raw, status, PageState{page: pg + 1, fp: tfp}, done, nil
 	}
 
 	// Politeness: every fetch waits on the per-host limiter (delay_ms is
@@ -714,12 +1233,18 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 	if err != nil {
 		return nil, nil, 0, PageState{}, true, err
 	}
-	items, raw, status, root, err := e.apiPage(ctx, src, pageURL, "")
+	items, raw, status, root, err := e.apiPage(ctx, src, pageURL, "", e.apiBody(pg))
+	if err != nil && pg > first && pageClosed(err) {
+		// A later page robots.txt or terms close ends the pass there: the
+		// pass is truncated, the source is not closed.
+		e.markTruncated(TruncatedPageClosed)
+		return nil, raw, status, PageState{}, true, nil
+	}
 	if err != nil {
 		// A 429 that survived the HTTP client's retries: end the slice with
 		// an error so the run is retried later from this page. Ending
 		// "done" would make the partial crawl look complete.
-		if status == 429 {
+		if isRateLimited(status, err) {
 			return nil, raw, status, PageState{}, false, fmt.Errorf("%w: %w", ErrRateLimited, err)
 		}
 		return nil, raw, status, PageState{}, true, err
@@ -729,8 +1254,12 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 	switch p.Mode {
 	case "page_param":
 		fp := itemsFingerprint(items)
+		if fp == "" && e.pageRecords > 0 {
+			// Every record was excluded: the page itself identifies it.
+			fp = pageFingerprint([]string{"records", string(raw)})
+		}
 		repeated := fp != "" && fp == st.fp
-		if len(items) == 0 || repeated {
+		if e.pageRecords == 0 || repeated {
 			// An empty page, or the previous page again (the endpoint
 			// ignores the page parameter): the crawl ends here. Past the
 			// first page that is ambiguous (a block or challenge page
@@ -751,8 +1280,13 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 			cur = jsonPathScalar(p.Cursor.JSONPath, root)
 		}
 		// The board ended: no cursor, no progress (it didn't advance), or an
-		// empty page.
-		if cur == "" || cur == st.cursor || len(items) == 0 {
+		// empty page. An empty page past the first, or a cursor that did not
+		// advance, is ambiguous (a block or challenge page looks the same),
+		// so it does not count as complete.
+		if cur == "" || cur == st.cursor || e.pageRecords == 0 {
+			if (e.pageRecords == 0 && pg > first) || (cur != "" && cur == st.cursor) {
+				e.markTruncated(TruncatedAmbiguousEnd)
+			}
 			return items, raw, status, PageState{}, true, nil
 		}
 		if pg >= maxPages {
@@ -761,6 +1295,15 @@ func (e *Executor) apiPaged(ctx context.Context, src domain.Source, st PageState
 		}
 		return items, raw, status, PageState{page: pg + 1, cursor: cur}, false, nil
 	default:
+		// One response with no pagination rule. Feed-style APIs answer with
+		// a window of the newest postings (Jobicy's count=50, RemoteOK), not
+		// the whole board, so a listing missing from it may still be live:
+		// the pass is not vouched for as complete and never reconciles,
+		// unless the recipe says the endpoint lists every posting
+		// (list.complete_response).
+		if !e.recipe.List.CompleteResponse {
+			e.markTruncated(TruncatedUnpaginated)
+		}
 		return items, raw, status, PageState{}, true, nil
 	}
 }
@@ -779,8 +1322,12 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 	}
 	res, err := e.htmlPage(ctx, src, listURL, st.fp, st.detail, st.detailFP)
 	items, raw, status, listPC, fp := res.items, res.raw, res.status, res.listPC, res.fp
+	if err != nil && pg > 1 && pageClosed(err) {
+		e.markTruncated(TruncatedPageClosed)
+		return nil, raw, status, PageState{}, true, nil
+	}
 	if err != nil {
-		if errors.Is(err, ErrRateLimited) {
+		if errors.Is(err, crawlpolicy.ErrRateLimited) {
 			return nil, raw, status, PageState{}, false, err
 		}
 		return nil, raw, status, PageState{}, true, err
@@ -808,6 +1355,11 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 			nextURL, _ = Evaluate(p.Next, listPC)
 		}
 		switch {
+		case nextURL == "" && fp == "" && pg > 1:
+			// Past page 1, a page with neither job links nor a next link
+			// is ambiguous (a block or challenge page looks the same).
+			e.markTruncated(TruncatedAmbiguousEnd)
+			return items, raw, status, PageState{}, true, nil
 		case nextURL == "":
 			return items, raw, status, PageState{}, true, nil
 		case !sameHost(src.BaseURL, nextURL):

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { authRuntime, getRoles } from "@/api/admin-client";
 import { Button, LoadingSkeleton } from "@/components/ui";
+import { BRAND } from "@design/brand";
 
 export function AppGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<
@@ -14,7 +15,7 @@ export function AppGate({ children }: { children: ReactNode }) {
     getRoles()
       .then((roles) => {
         if (cancelled) return;
-        setState(roles.includes("admin") ? "ok" : "denied");
+        setState(roles.includes("admin") || roles.includes("owner") ? "ok" : "denied");
       })
       .catch(() => {
         if (cancelled) return;
@@ -29,59 +30,69 @@ export function AppGate({ children }: { children: ReactNode }) {
     };
   }, [attempt]);
 
-  if (state === "checking") return <LoadingSkeleton type="card" />;
-  if (state === "error")
+  if (state === "checking")
     return (
-      <main style={{ padding: "2rem", textAlign: "center" }}>
-        <h1>Could not check your admin access</h1>
-        <p>The role check failed. Check your connection and try again.</p>
-        <Button
-          onClick={() => {
-            setState("checking");
-            setAttempt((n) => n + 1);
-          }}
-        >
-          Try again
-        </Button>
-      </main>
+      <div className="mx-auto max-w-md p-8">
+        <LoadingSkeleton type="card" />
+      </div>
     );
-  if (state === "signed-out")
-    return (
-      <main style={{ padding: "2rem", textAlign: "center" }}>
-        <h1>Sign in to Stawi Admin</h1>
-        <p>Admin tools need a signed-in account with the admin role.</p>
-        <Button
-          onClick={() => {
-            setSignInError("");
-            authRuntime()
-              .ensureAuthenticated()
-              .catch((e: unknown) =>
-                setSignInError(
-                  e instanceof Error && e.message
-                    ? e.message
-                    : "Could not start sign-in.",
-                ),
-              );
-          }}
-        >
-          Sign in
-        </Button>
-        {signInError && (
-          <p role="alert" style={{ color: "#991b1b", marginTop: "1rem" }}>
-            {signInError}
-          </p>
+  if (state === "ok") return <>{children}</>;
+
+  return (
+    <main id="main-content" className="grid min-h-screen place-items-center bg-surface-muted p-4">
+      <div className="w-full max-w-md rounded-xl bg-surface p-8 text-center shadow-pop">
+        <img src={BRAND.markSvg} alt="" width={40} height={40} className="mx-auto h-10 w-10" />
+        {state === "error" && (
+          <>
+            <h1 className="mt-4 text-2xl">Could not check your admin access</h1>
+            <p className="mt-2 text-secondary">The role check failed. Check your connection and try again.</p>
+            <Button
+              className="mt-6"
+              onClick={() => {
+                setState("checking");
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </Button>
+          </>
         )}
-      </main>
-    );
-  if (state === "denied")
-    return (
-      <main style={{ padding: "2rem", textAlign: "center" }}>
-        <h1>Access denied</h1>
-        <p>You do not have admin permissions.</p>
-        <p>
-          <a href="/">Back to Stawi Jobs</a>
+        {state === "signed-out" && (
+          <>
+            <h1 className="mt-4 text-2xl">Sign in to {BRAND.adminName}</h1>
+            <p className="mt-2 text-secondary">Admin tools need a signed-in owner or admin of the Stawi CV partition.</p>
+            <Button
+              className="mt-6"
+              onClick={() => {
+                setSignInError("");
+                authRuntime()
+                  .ensureAuthenticated()
+                  .catch((e: unknown) =>
+                    setSignInError(e instanceof Error && e.message ? e.message : "Could not start sign-in."),
+                  );
+              }}
+            >
+              Sign in
+            </Button>
+            {signInError && (
+              <p role="alert" className="mt-4 text-sm font-medium text-danger-ink">
+                {signInError}
+              </p>
+            )}
+          </>
+        )}
+        {state === "denied" && (
+          <>
+            <h1 className="mt-4 text-2xl">This account is not an admin</h1>
+            <p className="mt-2 text-secondary">Ask an owner of the Stawi CV partition to give you the admin role.</p>
+          </>
+        )}
+        <p className="mt-6 text-sm">
+          <a href="/" className="link">
+            Back to {BRAND.name}
+          </a>
         </p>
-      </main>
-    );
-  return <>{children}</>;
+      </div>
+    </main>
+  );
 }

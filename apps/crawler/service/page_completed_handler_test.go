@@ -18,6 +18,13 @@ type fakeSourceHealthRepo struct {
 	tuning   map[string]bool
 	nextSeen map[string]time.Time
 	statuses map[string]domain.SourceStatus
+	// lastSeen records UpdateNextCrawl (which moves last_seen_at);
+	// ScheduleNextCrawl only sets nextSeen.
+	lastSeen     map[string]time.Time
+	waiting      map[string]*time.Time
+	waitState    map[string]string
+	unproductive map[string]int
+	counted      map[string]string // source -> last counted event
 
 	// src, when set, is returned by GetByID (with the requested ID
 	// stamped) so tests can shape status / failure counters.
@@ -26,9 +33,14 @@ type fakeSourceHealthRepo struct {
 
 func newFakeHealthRepo() *fakeSourceHealthRepo {
 	return &fakeSourceHealthRepo{
-		tuning:   map[string]bool{},
-		nextSeen: map[string]time.Time{},
-		statuses: map[string]domain.SourceStatus{},
+		tuning:       map[string]bool{},
+		nextSeen:     map[string]time.Time{},
+		statuses:     map[string]domain.SourceStatus{},
+		lastSeen:     map[string]time.Time{},
+		waiting:      map[string]*time.Time{},
+		waitState:    map[string]string{},
+		unproductive: map[string]int{},
+		counted:      map[string]string{},
 	}
 }
 
@@ -71,9 +83,27 @@ func (r *fakeSourceHealthRepo) FlagNeedsTuning(_ context.Context, id string, fla
 	r.tuning[id] = flag
 	return nil
 }
-func (r *fakeSourceHealthRepo) UpdateNextCrawl(_ context.Context, id string, next, _ time.Time, _ float64) error {
+func (r *fakeSourceHealthRepo) UpdateNextCrawl(_ context.Context, id string, next, seen time.Time, _ float64) error {
+	r.nextSeen[id] = next
+	r.lastSeen[id] = seen
+	return nil
+}
+func (r *fakeSourceHealthRepo) ScheduleNextCrawl(_ context.Context, id string, next time.Time, _ float64) error {
 	r.nextSeen[id] = next
 	return nil
+}
+func (r *fakeSourceHealthRepo) SetWaiting(_ context.Context, id string, at *time.Time, state string) error {
+	r.waiting[id] = at
+	r.waitState[id] = state
+	return nil
+}
+func (r *fakeSourceHealthRepo) BumpUnproductive(_ context.Context, id, eventID string) (bool, error) {
+	if r.counted[id] == eventID {
+		return false, nil
+	}
+	r.counted[id] = eventID
+	r.unproductive[id]++
+	return true, nil
 }
 
 func TestPageCompletedSuccessRecordsSuccess(t *testing.T) {

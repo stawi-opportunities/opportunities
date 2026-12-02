@@ -8,8 +8,8 @@ HUGO_BIN     := $(CURDIR)/bin/hugo
 
 .PHONY: deps build test test-integration run-crawler run-api run-worker run-ats run-calendar test-calendar gen-calendar \
         crawl-once infra-up infra-down \
-        ui-deps ui-build ui-dev ui-ats-dev ui-e2e ui-lighthouse \
-        opportunity-kinds-link
+        ui-deps ui-build ui-dev ui-ats-dev ui-e2e ui-visual ui-visual-update ui-lighthouse ui-design-check \
+        opportunity-kinds-link eval-matching eval-matching-snapshot
 
 deps:
 	go mod tidy
@@ -26,6 +26,17 @@ test:
 # Slow — ~3-5 minutes for the matching+applications phase 1 suite.
 test-integration:
 	go test -tags integration -count=1 -timeout 10m ./tests/integration/...
+
+# CV-to-role matching eval (tests/eval/matching/README.md). Needs Docker, a
+# catalogue snapshot (eval-matching-snapshot) and the AI gateway root URL.
+EVAL_CATALOGUE ?= $(HOME)/.cache/stawi-eval/catalogue.csv.gz
+EVAL_FLAGS ?=
+eval-matching:
+	EVAL_CATALOGUE=$(EVAL_CATALOGUE) EVAL_AI_BASE_URL=$(EVAL_AI_BASE_URL) \
+		go test -tags 'integration eval' -count=1 -timeout 60m -run TestMatchingEval -v ./tests/eval/matching/ $(EVAL_FLAGS)
+
+eval-matching-snapshot:
+	scripts/eval-matching-snapshot.sh $(EVAL_CATALOGUE)
 
 run-crawler:
 	go run ./apps/crawler/cmd
@@ -117,9 +128,11 @@ ui-build: $(HUGO_BIN)
 	cd ui/ats   && VITE_OIDC_ISSUER=https://oauth2.stawi.org \
 		VITE_OIDC_CLIENT_ID=d7is2kspf2t7cl19qlp0 \
 		VITE_OIDC_INSTALLATION_ID=d7gi6lkpf2t67dlsqreg \
-		VITE_OIDC_REDIRECT_URI=https://opportunities.stawi.org/ats/auth/callback/ \
 		VITE_API_BASE_URL=https://api.stawi.org/ats \
 		npm run build
+	# The OIDC redirect is <origin>/ats/auth/callback/ (auth.ts), so sign-in
+	# completes on whichever host the employer is on; register each host's
+	# callback on the Hydra client.
 	# CF Pages serves existing files before _redirects. Nested /ats/* paths
 	# 404 unless a real file exists; OIDC lands on /ats/auth/callback/.
 	mkdir -p ui/static/ats/auth/callback
@@ -133,6 +146,18 @@ ui-build: $(HUGO_BIN)
 ui-e2e:
 	cd ui/e2e && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund
 	cd ui/e2e && npx playwright test
+
+# Visual regression (390 and 1440, light and dark) in the pinned Playwright
+# image; run `make ui-build` first. ui-visual-update rewrites the baselines.
+ui-visual:
+	ui/e2e/visual.sh
+
+ui-visual-update:
+	ui/e2e/visual.sh --update
+
+# Design-system checks: palette lock and token contrast.
+ui-design-check:
+	cd ui && node design/lint-colors.mjs && node --test design/*.test.mjs
 
 # Lighthouse budget gate (ui/e2e/lighthouse-budget.json) on the built site.
 ui-lighthouse:

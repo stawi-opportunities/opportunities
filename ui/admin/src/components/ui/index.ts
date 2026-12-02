@@ -5,3 +5,4 @@ export { ErrorBlock } from "./ErrorBlock";
 export { Card } from "./Card";
 export { ConfirmDialog } from "./ConfirmDialog";
 export { ToastProvider, useToast } from "./Toast";
+export { ScrollTable } from "./ScrollTable";

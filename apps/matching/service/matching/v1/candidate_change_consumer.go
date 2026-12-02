@@ -11,6 +11,7 @@ import (
 	util "github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 )
@@ -40,8 +41,8 @@ SELECT COALESCE(current_title,''),
        COALESCE(translate(preferred_roles, '{}"', ''),''),
        COALESCE(bio,'')
 FROM candidate_profiles
-WHERE id = $1
-`
+WHERE ` + domain.CandidateKeyWhere + `
+` + domain.CandidateKeyPick
 
 func (s *sqlCandidateText) QueryText(ctx context.Context, candidateID string) (string, error) {
 	if s == nil || s.db == nil {
@@ -185,6 +186,11 @@ func (c *CandidateChangeConsumer) handleOnce(ctx context.Context, payload []byte
 				WeeklyCap:   ent.WeeklyCap,
 				Kinds:       []string{"job"},
 				Enabled:     true,
+				// Only a vector its producer built the current way is
+				// current; an older event (no version, or an earlier one)
+				// is stored as stale so the candidate re-embed loop
+				// rebuilds it.
+				EmbeddingVersion: currentEmbedVersion(embEnv.Payload.EmbedVersion),
 			}
 			if existing != nil {
 				ci.Enabled = existing.Enabled
@@ -259,4 +265,14 @@ func decodeCandidateChange(topic string, payload []byte) (candidateID, triggered
 		return env.Payload.CandidateID, "cv_changed", env.Payload.Vector, nil
 	}
 	return "", "", nil, fmt.Errorf("matching: candidate change unknown topic %q", topic)
+}
+
+// currentEmbedVersion is the embedding_version to store for an incoming
+// vector built at version v: CandidateEmbedVersion when v is it, else 0
+// (stale: the candidate re-embed loop rebuilds it).
+func currentEmbedVersion(v int) int {
+	if v == matching.CandidateEmbedVersion {
+		return v
+	}
+	return 0
 }

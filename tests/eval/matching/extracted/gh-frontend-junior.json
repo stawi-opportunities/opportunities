@@ -1,0 +1,130 @@
+{
+  "name": "KWAME ASANTE BOATENG",
+  "email": "kwame.b@example.com",
+  "emails": [
+    "kwame.b@example.com"
+  ],
+  "phone": "+233 24 000 5512",
+  "phones": [
+    "+233 24 000 5512"
+  ],
+  "location": "Accra, Ghana",
+  "current_title": "Frontend Developer",
+  "bio": "Frontend developer with about 1.5 years of professional experience building responsive web applications with React, TypeScript and Tailwind CSS. I came into tech through a 6-month bootcamp after a degree in physics, and I have since shipped features in a production e-commerce dashboard. I care about accessibility, clean components and good UX. Looking for a junior or mid-level frontend role, remote or in Accra.",
+  "seniority": "junior",
+  "years_experience": 2,
+  "primary_industry": "E-commerce / software development",
+  "strong_skills": [
+    "React",
+    "TypeScript",
+    "JavaScript (ES2022)",
+    "Tailwind CSS",
+    "Responsive web application development",
+    "Component-based architecture",
+    "Accessibility (ARIA labels, keyboard navigation, contrast)",
+    "Performance optimization (Lighthouse)",
+    "Component testing",
+    "REST API integration"
+  ],
+  "working_skills": [
+    "Next.js",
+    "React Query",
+    "Redux Toolkit",
+    "Vue 3 (learning)",
+    "Basic Node.js/Express (learning)",
+    "Playwright (basic)",
+    "Figma (handoff)",
+    "Mapbox",
+    "Technical documentation / Storybook"
+  ],
+  "tools_frameworks": [
+    "JavaScript",
+    "TypeScript",
+    "HTML5",
+    "CSS3",
+    "React",
+    "Next.js",
+    "React Query",
+    "Redux Toolkit",
+    "Tailwind CSS",
+    "Jest",
+    "React Testing Library",
+    "Playwright",
+    "Git",
+    "GitHub",
+    "Vite",
+    "Figma",
+    "Vercel",
+    "Mapbox",
+    "Node.js",
+    "Express",
+    "MongoDB",
+    "Vue 3",
+    "Storybook"
+  ],
+  "certifications": null,
+  "preferred_roles": [
+    "junior or mid-level frontend role"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Twi (native)"
+  ],
+  "education": "Bootcamp in Full Stack Web Development — Accra Tech Academy (2023-05 to 2023-10)\nBSc in Physics — Kwame Nkrumah University of Science and Technology (KNUST) (2022)",
+  "education_history": [
+    {
+      "school": "Accra Tech Academy",
+      "degree": "Bootcamp",
+      "field": "Full Stack Web Development",
+      "start_date": "2023-05",
+      "end_date": "2023-10",
+      "notes": "6-month bootcamp"
+    },
+    {
+      "school": "Kwame Nkrumah University of Science and Technology (KNUST)",
+      "degree": "BSc",
+      "field": "Physics",
+      "start_date": "",
+      "end_date": "2022",
+      "notes": "Kumasi"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "MarketHub Ghana",
+      "title": "Frontend Developer",
+      "start_date": "2024-05",
+      "end_date": "present",
+      "summary": "Build and maintain the vendor dashboard in React 18, TypeScript, React Query and Tailwind\nImplemented the order management and product upload flows used by 1,200 vendors\nImproved Lighthouse performance score from 58 to 91 on key pages (code splitting, image optimisation)\nWrite component tests with Jest and React Testing Library; add Storybook stories\nPair with backend developers on REST API contracts"
+    },
+    {
+      "company": "Codeline Africa",
+      "title": "Frontend Intern",
+      "start_date": "2023-11",
+      "end_date": "2024-04",
+      "summary": "Built landing pages and small internal tools with Next.js\nFixed accessibility issues flagged in audits (ARIA labels, keyboard navigation, contrast)"
+    },
+    {
+      "company": "Accra Tech Academy",
+      "title": "Bootcamp — Full Stack Web Development",
+      "start_date": "2023-05",
+      "end_date": "2023-10",
+      "summary": "Capstone: a church events booking app (React, Node.js, MongoDB)"
+    },
+    {
+      "company": "Physics Department, KNUST",
+      "title": "Teaching Assistant (National Service)",
+      "start_date": "2022",
+      "end_date": "2023",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Accra",
+    "remote"
+  ],
+  "remote_preference": "remote",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

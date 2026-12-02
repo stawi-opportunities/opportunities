@@ -70,7 +70,7 @@ export default function FlagModal({ slug }: { slug: string }) {
           reset();
           setOpen(true);
         }}
-        className="mt-6 inline-flex items-center gap-1 text-sm text-secondary hover:text-red-600"
+        className="mt-6 inline-flex items-center gap-1 text-sm text-secondary hover:text-danger-ink"
       >
         <span aria-hidden>⚠</span>
         {t('flag.trigger')}
@@ -142,13 +142,13 @@ export default function FlagModal({ slug }: { slug: string }) {
             </div>
 
             {state.kind === 'duplicate' && (
-              <p className="text-sm text-amber-500">{t('flag.alreadyFlagged')}</p>
+              <p className="text-sm text-warning-ink">{t('flag.alreadyFlagged')}</p>
             )}
             {state.kind === 'unauthorized' && (
-              <p className="text-sm text-red-500">{t('flag.signInRequired')}</p>
+              <p className="text-sm text-danger-ink">{t('flag.signInRequired')}</p>
             )}
             {state.kind === 'error' && (
-              <p className="text-sm text-red-500">
+              <p className="text-sm text-danger-ink">
                 {t('error.submitFlag')} {state.message}
               </p>
             )}
@@ -164,7 +164,7 @@ export default function FlagModal({ slug }: { slug: string }) {
               <button
                 type="submit"
                 disabled={state.kind === 'submitting'}
-                className="rounded bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 hover:bg-red-700"
+                className="rounded bg-danger px-4 py-2 text-sm font-medium text-white disabled:opacity-50 hover:bg-danger"
               >
                 {state.kind === 'submitting' ? t('flag.submitting') : t('flag.submitButton')}
               </button>

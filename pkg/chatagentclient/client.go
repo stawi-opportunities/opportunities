@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 // Client talks to ChatAgentService.
@@ -24,10 +26,14 @@ type Client struct {
 	TokenSource func(ctx context.Context) (string, error)
 }
 
-// New returns a client. httpClient may be nil.
+// defaultTimeout bounds a chat-agent turn when the caller supplies no client.
+const defaultTimeout = 90 * time.Second
+
+// New returns a client. httpClient may be nil, which builds a Frame client
+// with defaultTimeout; production passes the service's manager client.
 func New(baseURL string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 90 * time.Second}
+		httpClient = outbound.NewClient(defaultTimeout)
 	}
 	return &Client{
 		BaseURL:    strings.TrimRight(baseURL, "/"),
@@ -214,6 +220,11 @@ type TurnRequest struct {
 	Message    string             `json:"message,omitempty"`
 	Structured map[string]any     `json:"structured,omitempty"`
 	Documents  []DocumentEvidence `json:"documents,omitempty"`
+	// ContextDocuments is page context for this turn only (the listing in
+	// view): the service shows it to the model but never stores it in the
+	// session or treats it as evidence about the subject. Documents, by
+	// contrast, are kept in the session for every later turn.
+	ContextDocuments []DocumentEvidence `json:"context_documents,omitempty"`
 }
 
 // TurnResponse is the turn outcome.
@@ -233,19 +244,24 @@ func (c *Client) Turn(ctx context.Context, req TurnRequest) (*TurnResponse, erro
 	return &out, nil
 }
 
+// EndSession closes a session; the service then refuses further turns on it.
+func (c *Client) EndSession(ctx context.Context, sessionID, reason string) error {
+	return c.call(ctx, "EndSession", map[string]any{"session_id": sessionID, "reason": reason}, nil)
+}
+
 // IngestMessageRequest maps an inbound message onto a Turn and replies via
 // NotificationService.Send using the same NotificationTarget.
 type IngestMessageRequest struct {
-	SessionID        string              `json:"session_id,omitempty"`
-	SubjectID        string              `json:"subject_id,omitempty"`
-	ContextKey       string              `json:"context_key,omitempty"`
-	Notification     NotificationTarget  `json:"notification"`
-	Message          string              `json:"message"`
-	CreateIfMissing  bool                `json:"create_if_missing,omitempty"`
-	InlineConfig     *ContextDefinition  `json:"inline_config,omitempty"`
-	SeedFields       map[string]any      `json:"seed_fields,omitempty"`
-	Runtime          map[string]any      `json:"runtime,omitempty"`
-	EvaluateEvidence bool                `json:"evaluate_evidence,omitempty"`
+	SessionID        string             `json:"session_id,omitempty"`
+	SubjectID        string             `json:"subject_id,omitempty"`
+	ContextKey       string             `json:"context_key,omitempty"`
+	Notification     NotificationTarget `json:"notification"`
+	Message          string             `json:"message"`
+	CreateIfMissing  bool               `json:"create_if_missing,omitempty"`
+	InlineConfig     *ContextDefinition `json:"inline_config,omitempty"`
+	SeedFields       map[string]any     `json:"seed_fields,omitempty"`
+	Runtime          map[string]any     `json:"runtime,omitempty"`
+	EvaluateEvidence bool               `json:"evaluate_evidence,omitempty"`
 }
 
 // IngestMessageResponse is the inbound message outcome.

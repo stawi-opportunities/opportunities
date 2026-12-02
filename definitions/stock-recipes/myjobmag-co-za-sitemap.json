@@ -1,0 +1,106 @@
+{
+  "acquisition": "structured_data",
+  "kind": {
+    "mode": "source_default"
+  },
+  "list": {
+    "mode": "sitemap",
+    "endpoint": "https://www.myjobmag.co.za/sitemap-sub-jobs.xml",
+    "link_pattern": "/job/",
+    "pagination": {
+      "mode": "none",
+      "max_pages": 100,
+      "delay_ms": 1000
+    }
+  },
+  "detail": {
+    "record_source": "json_ld",
+    "title": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.title",
+      "selector": "h1",
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.description",
+      "selector": ".job-details",
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "json_ld",
+        "selector"
+      ],
+      "json_path": "$.hiringOrganization.name",
+      "selector": ".company-name a, .job-company, h1",
+      "transform": [
+        "trim"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "json_ld",
+        "page_url"
+      ],
+      "json_path": "$.url"
+    },
+    "anchor_country": {
+      "from": [
+        "json_ld",
+        "const"
+      ],
+      "json_path": "$.jobLocation[0].address.addressCountry",
+      "const": "ZA"
+    },
+    "location_text": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.jobLocation[0].address.addressLocality"
+    },
+    "posted_at": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.datePosted",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.validThrough",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "attributes": {
+      "employment_type": {
+        "from": [
+          "json_ld"
+        ],
+        "json_path": "$.employmentType"
+      }
+    },
+    "categories": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.industry"
+    }
+  },
+  "version": 1
+}

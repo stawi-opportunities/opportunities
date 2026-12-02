@@ -1,11 +1,12 @@
 {{ define "main" }}
-<!-- Rendered by ui/app/src/pages/Dashboard.tsx. -->
+<!-- Rendered by ui/app/src/pages/Dashboard.tsx. The placeholder mirrors its
+     layout (title, section tabs, panel) so nothing jumps on hydration. -->
 <div id="mount-dashboard">
-  <div class="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-    <div class="h-8 w-48 animate-pulse rounded bg-surface-muted"></div>
-    <div class="mt-8 grid gap-8 lg:grid-cols-[320px_1fr]">
-      <div class="h-96 animate-pulse rounded-lg bg-surface-muted"></div>
-      <div class="h-96 animate-pulse rounded-lg bg-surface-muted"></div>
+  <div class="container-page py-6 sm:py-10" aria-busy="true" aria-label="Loading your dashboard">
+    <div class="skeleton h-9 w-56"></div>
+    <div class="mt-8 grid gap-6 lg:grid-cols-[15rem_1fr]">
+      <div class="skeleton h-11 lg:h-64"></div>
+      <div class="skeleton h-72"></div>
     </div>
   </div>
 </div>

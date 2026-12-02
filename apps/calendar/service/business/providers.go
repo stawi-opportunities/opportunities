@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/stawi-opportunities/opportunities/apps/calendar/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 // credentialsJSON is the expected shape stored on ExternalConnection.CredentialsJSON.
@@ -38,10 +40,29 @@ func parseCreds(raw string) (credentialsJSON, error) {
 	return c, nil
 }
 
-func httpDoJSON(ctx context.Context, client *http.Client, method, rawURL, bearer string, body any, out any) (int, error) {
-	if client == nil {
-		client = http.DefaultClient
+// ProviderHTTPTimeout bounds one request to a calendar provider (Google,
+// Microsoft, a CalDAV server). It is fixed on the client at construction.
+const ProviderHTTPTimeout = 30 * time.Second
+
+var (
+	fallbackClientOnce sync.Once
+	fallbackClient     *http.Client
+)
+
+// providerClient returns c, or, when none was injected, a shared Frame client
+// with ProviderHTTPTimeout. Calendar providers are third parties that take
+// the connection's own access token, so the client carries no service OAuth
+// bearer (outbound.Options).
+func providerClient(c *http.Client) *http.Client {
+	if c != nil {
+		return c
 	}
+	fallbackClientOnce.Do(func() { fallbackClient = outbound.NewClient(ProviderHTTPTimeout) })
+	return fallbackClient
+}
+
+func httpDoJSON(ctx context.Context, client *http.Client, method, rawURL, bearer string, body any, out any) (int, error) {
+	client = providerClient(client)
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -469,10 +490,7 @@ func (c CalDAVProvider) ImportBusy(ctx context.Context, conn *models.ExternalCon
 	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
 	req.Header.Set("Depth", "1")
 	c.applyAuth(req, creds)
-	client := c.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client := providerClient(c.HTTP)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, "", err
@@ -588,10 +606,7 @@ func (c CalDAVProvider) ExportBooking(ctx context.Context, conn *models.External
 	}
 	req.Header.Set("Content-Type", "text/calendar; charset=utf-8")
 	c.applyAuth(req, creds)
-	client := c.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client := providerClient(c.HTTP)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -626,10 +641,7 @@ func (c CalDAVProvider) DeleteExport(ctx context.Context, conn *models.ExternalC
 		return err
 	}
 	c.applyAuth(req, creds)
-	client := c.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client := providerClient(c.HTTP)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

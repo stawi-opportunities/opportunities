@@ -41,6 +41,23 @@ func encodeSourceColumn(col string, v any) (any, error) {
 			}
 			return jsonText(m)
 		}
+	case "discovery_evidence":
+		// Only http(s) URLs are stored (domain.SafeHTTPURL): the admin UI
+		// renders the evidence's URLs as links.
+		switch e := v.(type) {
+		case *domain.DiscoveryEvidence:
+			if e == nil {
+				return nil, nil
+			}
+			cp := *e
+			cp.SampleURLs = append([]string(nil), e.SampleURLs...)
+			cp.Sanitize()
+			return jsonText(cp)
+		case domain.DiscoveryEvidence:
+			e.SampleURLs = append([]string(nil), e.SampleURLs...)
+			e.Sanitize()
+			return jsonText(e)
+		}
 	case "verification_report":
 		switch r := v.(type) {
 		case *domain.VerificationReport:

@@ -2,6 +2,7 @@ package v1
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,24 +14,36 @@ import (
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // DigestAudienceMember is one entitled subscriber considered for a match digest.
 type DigestAudienceMember struct {
+	// ID is the product candidate id (page cursor, last_digest_at, profile
+	// lookup); MatchKey keys the match index, matches and receipts.
 	ID            string
+	MatchKey      string
 	EmailDigest   string
 	WeeklySummary bool
 	CommEmail     bool
+	LastDigestAt  *time.Time
 }
 
-// ActiveCandidateLister enumerates the candidate IDs (and digest prefs)
-// the match-digest sweep considers. Production wraps ListPaidActive.
+// ActiveCandidateLister pages through the entitled subscribers (and digest
+// prefs) the match-digest sweep considers, in ascending ID order: each call
+// returns up to limit members with ID > afterID; an empty page ends the
+// scan. Production wraps CandidateRepository.ListPaidActiveAfter.
 type ActiveCandidateLister interface {
-	ListActive(ctx context.Context) ([]DigestAudienceMember, error)
+	ListActivePage(ctx context.Context, afterID string, limit int) ([]DigestAudienceMember, error)
 }
+
+// digestPageSize is the audience page the sweep reads at a time.
+const digestPageSize = 200
 
 // CandidateIndexReader loads a candidate's match index (embedding +
 // per-kind / geo / salary prefs). *matching.IndexStore satisfies this.
@@ -38,9 +51,32 @@ type CandidateIndexReader interface {
 	Get(ctx context.Context, candidateID string) (*matching.CandidateIndex, error)
 }
 
-// DigestTouch records last_digest_at after a successful emit. Optional.
-type DigestTouch interface {
-	TouchLastDigestAt(ctx context.Context, candidateID string, at time.Time) error
+// DigestClaimer is the send gate both digests share: ClaimDigest stamps
+// last_digest_at before the email goes out, only when the previous digest
+// is at least minGap old, so an interrupted, retried or overlapping run
+// never sends twice. ReleaseDigest undoes a claim whose send failed.
+// *repository.CandidateRepository implements it.
+type DigestClaimer interface {
+	ClaimDigest(ctx context.Context, candidateID string, at time.Time, minGap time.Duration) (prev *time.Time, claimed bool, err error)
+	ReleaseDigest(ctx context.Context, candidateID string, at time.Time, prev *time.Time) error
+}
+
+// claimDigest takes the send gate for id; with no claimer every send is
+// allowed (tests and degraded wiring). release undoes the claim.
+func claimDigest(ctx context.Context, c DigestClaimer, id, emailDigest string, at time.Time) (ok bool, release func(), err error) {
+	if c == nil {
+		return true, func() {}, nil
+	}
+	prev, claimed, err := c.ClaimDigest(ctx, id, at, matching.MinDigestGap(emailDigest))
+	if err != nil || !claimed {
+		return false, func() {}, err
+	}
+	return true, func() {
+		if rErr := c.ReleaseDigest(ctx, id, at, prev); rErr != nil {
+			util.Log(ctx).WithError(rErr).WithField("candidate_id", id).
+				Error("digest: release claim failed; this digest is skipped until the gap passes")
+		}
+	}, nil
 }
 
 // DigestMatchSource lists top unseen matches and records notification receipts.
@@ -49,6 +85,10 @@ type DigestMatchSource interface {
 	ListTopUnseenMatchesForDigest(ctx context.Context, candidateID, channel string, limit int) ([]matching.DigestMatch, error)
 	InsertNotificationReceipts(ctx context.Context, candidateID, channel string, items []matching.DigestMatch) error
 }
+
+// recordFeedbackLookupFailed counts a failed vote lookup (a variable so
+// tests can observe it without the global meter provider).
+var recordFeedbackLookupFailed = telemetry.RecordFeedbackLookupFailed
 
 // MatchesWeeklyDigestDeps bundles the collaborators for the match-digest
 // sweep. KNN / Store / EventLog / Reranker / Weights are the same
@@ -81,8 +121,9 @@ type MatchesWeeklyDigestDeps struct {
 	WeeklyWeekday time.Weekday
 	// Location is the timezone for weekly weekday evaluation. Default UTC.
 	Location *time.Location
-	// Toucher optional — stamps last_digest_at after emit.
-	Toucher DigestTouch
+	// Claimer stamps last_digest_at before each send (see DigestClaimer);
+	// ShouldSendDigest also reads it back to skip early.
+	Claimer DigestClaimer
 	// NotificationCli is the platform notification service client.
 	NotificationCli notificationv1connect.NotificationServiceClient
 	Templates       notify.Templates
@@ -90,6 +131,12 @@ type MatchesWeeklyDigestDeps struct {
 	PublicSiteURL   string
 	// Now injectable for tests.
 	Now func() time.Time
+	// Seekers optional: profile DB + embedder so digests rank with the seeker
+	// fit rules like a refresh (candidatestore.SeekerForMatch). Nil DB keeps
+	// semantic matching on the stored vector.
+	SeekerDB       *sql.DB
+	SeekerEmbedder candidatestore.Embedder
+	Titles         matching.TitleSimilarity
 }
 
 func digestMinScore(indexScore, defaultScore float64) float64 {
@@ -126,8 +173,11 @@ type matchesWeeklyDigestResponse struct {
 //
 //	{"cadence":"auto"|"daily"|"twice_daily"|"weekly"}
 //
-// auto (default) sends daily users every run, twice_daily users in local
-// windows, and weekly users only on WeeklyWeekday in Location.
+// auto (default) sends daily users once a day, twice_daily users in local
+// windows, and weekly users only on WeeklyWeekday in Location; in every
+// mode last_digest_at bounds how often one user is emailed, so the hourly
+// cron and Trustage retries never resend. The audience is read in keyset
+// pages, so a run's memory does not grow with the subscriber count.
 func MatchesWeeklyDigestHandler(deps MatchesWeeklyDigestDeps) http.HandlerFunc {
 	since := deps.Since
 	if since <= 0 {
@@ -180,13 +230,6 @@ func MatchesWeeklyDigestHandler(deps MatchesWeeklyDigestDeps) http.HandlerFunc {
 			}
 		}
 
-		members, err := deps.Active.ListActive(ctx)
-		if err != nil {
-			log.WithError(err).Error("matches-digest: ListActive failed")
-			http.Error(w, `{"error":"list active failed"}`, http.StatusInternalServerError)
-			return
-		}
-
 		// Quality floor only — no DailyCap / WeekCount row caps on digest invokes.
 		gapDeps := matching.GapFillDeps{
 			KNN:      deps.KNN,
@@ -194,164 +237,33 @@ func MatchesWeeklyDigestHandler(deps MatchesWeeklyDigestDeps) http.HandlerFunc {
 			EventLog: deps.EventLog,
 			Reranker: reranker,
 			Weights:  weights,
+			Titles:   deps.Titles,
 		}
 		now := nowFn().UTC()
 		cutoff := now.Add(-since)
 
-		resp := matchesWeeklyDigestResponse{OK: true, Cadence: cadence, Audience: len(members)}
-		for _, m := range members {
-			prefs := matching.DigestPrefs{
-				EmailDigest:   m.EmailDigest,
-				WeeklySummary: m.WeeklySummary,
-				CommEmail:     m.CommEmail,
+		resp := matchesWeeklyDigestResponse{OK: true, Cadence: cadence}
+		after := ""
+		for {
+			if ctx.Err() != nil {
+				log.WithError(ctx.Err()).WithField("after", after).
+					Warn("matches-digest: run cancelled; the next run resumes (sent users are gated by last_digest_at)")
+				break
 			}
-			// Empty CommEmail column default: treat missing as true when zero-value from older rows.
-			// GORM default is true; zero-value false only when explicitly set.
-			if !matching.ShouldSendDigest(prefs, cadence, now, loc, weeklyDOW) {
-				resp.Skipped++
-				continue
+			members, err := deps.Active.ListActivePage(ctx, after, digestPageSize)
+			if err != nil {
+				log.WithError(err).WithField("after", after).Error("matches-digest: list audience page failed")
+				http.Error(w, `{"error":"list active failed"}`, http.StatusInternalServerError)
+				return
 			}
-
-			idx, idxErr := deps.Index.Get(ctx, m.ID)
-			if errors.Is(idxErr, matching.ErrNotFound) || (idxErr == nil && (idx == nil || len(idx.Embedding) == 0)) {
-				resp.Skipped++
-				continue
+			if len(members) == 0 {
+				break
 			}
-			if idxErr != nil {
-				log.WithError(idxErr).WithField("candidate_id", m.ID).
-					Warn("matches-digest: index lookup failed")
-				resp.Failed++
-				continue
+			after = members[len(members)-1].ID
+			resp.Audience += len(members)
+			for _, m := range members {
+				deps.sendOne(ctx, m, cadence, now, cutoff, loc, weeklyDOW, gapDeps, unseen, &resp)
 			}
-
-			var res matching.GapFillResult
-			// KNN/Store may be nil in unit tests that only exercise prefs/index skips
-			// or inject Unseen fakes for the send path.
-			if deps.KNN != nil && deps.Store != nil {
-				var runErr error
-				res, runErr = matching.MatchInvoke(ctx, matching.InvokeInput{
-					CandidateID:    m.ID,
-					Embedding:      idx.Embedding,
-					Countries:      idx.Countries,
-					Kinds:          idx.Kinds,
-					SalaryFloorUSD: idx.SalaryFloorUSD,
-					Since:          cutoff,
-					MinScore:       digestMinScore(idx.MinScore, deps.DefaultMinScore),
-					Reason:         matching.InvokeDigest,
-					InvokeLimit:    0,
-					SemanticRecall: deps.SemanticRecall,
-					MaxDistance:    deps.MaxDistance,
-					HardCountries:  deps.HardCountries,
-				}, matching.InvokeDeps{
-					GapFill: gapDeps,
-					Now:     nowFn,
-				})
-				if runErr != nil {
-					log.WithError(runErr).WithField("candidate_id", m.ID).
-						Warn("matches-digest: match invoke failed")
-					resp.Failed++
-					continue
-				}
-			}
-
-			var top []matching.DigestMatch
-			if unseen != nil {
-				var lErr error
-				top, lErr = unseen.ListTopUnseenMatchesForDigest(ctx, m.ID, "email", 3)
-				if lErr != nil {
-					log.WithError(lErr).WithField("candidate_id", m.ID).
-						Warn("matches-digest: list unseen matches failed")
-					resp.Failed++
-					continue
-				}
-			}
-			if len(top) == 0 {
-				resp.Skipped++
-				continue
-			}
-
-			rows := make([]eventsv1.MatchRow, 0, len(top))
-			for _, t := range top {
-				rows = append(rows, eventsv1.MatchRow{
-					CanonicalID: t.OpportunityID,
-					ApplyURL:    t.ApplyURL,
-					Score:       t.Score,
-					Title:       t.Title,
-					Company:     t.Company,
-					Slug:        t.Slug,
-				})
-			}
-
-			// Primary delivery: NotificationService.Send (profile-style).
-			sentOK := false
-			if deps.NotificationCli != nil {
-				profileID := m.ID
-				if deps.ProfileID != nil {
-					profileID = deps.ProfileID(ctx, m.ID)
-				}
-				matchVars := make([]any, 0, len(rows))
-				for _, r := range rows {
-					matchVars = append(matchVars, map[string]any{
-						"canonical_id": r.CanonicalID,
-						"title":        r.Title,
-						"company":      r.Company,
-						"apply_url":    r.ApplyURL,
-						"slug":         r.Slug,
-						"score":        r.Score,
-					})
-				}
-				site := strings.TrimRight(deps.PublicSiteURL, "/")
-				sendErr := notify.Send(ctx, deps.NotificationCli, notify.Message{
-					Template:  deps.Templates.Digest(),
-					ProfileID: profileID,
-					Variables: map[string]any{
-						"candidate_id":   m.ID,
-						"match_batch_id": res.RunID,
-						"count":          float64(len(matchVars)),
-						"dashboard_url":  site + "/dashboard/#matches",
-						"matches":        matchVars,
-					},
-				})
-				if sendErr != nil {
-					log.WithError(sendErr).WithField("candidate_id", m.ID).
-						Warn("matches-digest: notify send failed")
-					resp.Failed++
-					continue
-				}
-				sentOK = true
-				if unseen != nil {
-					if rErr := unseen.InsertNotificationReceipts(ctx, m.ID, "email", top); rErr != nil {
-						log.WithError(rErr).WithField("candidate_id", m.ID).
-							Warn("matches-digest: insert receipts failed")
-					}
-				}
-			} else {
-				log.WithField("candidate_id", m.ID).
-					Warn("matches-digest: notification client nil — digest not queued")
-			}
-
-			// Domain event for bus consumers / analytics (even if notify client nil).
-			if deps.Svc != nil {
-				env := eventsv1.NewEnvelope(
-					eventsv1.TopicCandidateMatchesReady,
-					eventsv1.MatchesReadyV1{
-						CandidateID:  m.ID,
-						MatchBatchID: res.RunID,
-						Matches:      rows,
-					},
-				)
-				if emitErr := deps.Svc.EventsManager().Emit(ctx, eventsv1.TopicCandidateMatchesReady, env); emitErr != nil {
-					log.WithError(emitErr).WithField("candidate_id", m.ID).
-						Debug("matches-digest: domain event emit failed")
-				}
-			}
-			if deps.Toucher != nil && (sentOK || deps.NotificationCli == nil) {
-				if tErr := deps.Toucher.TouchLastDigestAt(ctx, m.ID, now); tErr != nil {
-					log.WithError(tErr).WithField("candidate_id", m.ID).
-						Debug("matches-digest: touch last_digest_at failed")
-				}
-			}
-			resp.Matched++
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -359,22 +271,245 @@ func MatchesWeeklyDigestHandler(deps MatchesWeeklyDigestDeps) http.HandlerFunc {
 	}
 }
 
+// sendOne runs the digest for one audience member and tallies the outcome.
+func (deps MatchesWeeklyDigestDeps) sendOne(
+	ctx context.Context,
+	m DigestAudienceMember,
+	cadence string,
+	now, cutoff time.Time,
+	loc *time.Location,
+	weeklyDOW time.Weekday,
+	gapDeps matching.GapFillDeps,
+	unseen DigestMatchSource,
+	resp *matchesWeeklyDigestResponse,
+) {
+	log := util.Log(ctx)
+	nowFn := deps.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	key := m.MatchKey
+	if key == "" {
+		key = m.ID
+	}
+	prefs := matching.DigestPrefs{
+		EmailDigest:   m.EmailDigest,
+		WeeklySummary: m.WeeklySummary,
+		CommEmail:     m.CommEmail,
+		LastSentAt:    m.LastDigestAt,
+	}
+	// Empty CommEmail column default: treat missing as true when zero-value from older rows.
+	// GORM default is true; zero-value false only when explicitly set.
+	if !matching.ShouldSendDigest(prefs, cadence, now, loc, weeklyDOW) {
+		resp.Skipped++
+		return
+	}
+
+	idx, idxErr := deps.Index.Get(ctx, key)
+	if errors.Is(idxErr, matching.ErrNotFound) || (idxErr == nil && (idx == nil || len(idx.Embedding) == 0)) {
+		resp.Skipped++
+		return
+	}
+	if idxErr != nil {
+		log.WithError(idxErr).WithField("candidate_id", m.ID).
+			Warn("matches-digest: index lookup failed")
+		resp.Failed++
+		return
+	}
+
+	var res matching.GapFillResult
+	// KNN/Store may be nil in unit tests that only exercise prefs/index skips
+	// or inject Unseen fakes for the send path.
+	if deps.KNN != nil && deps.Store != nil {
+		var runErr error
+		seeker, embedding := candidatestore.SeekerForMatch(ctx, deps.SeekerDB, deps.SeekerEmbedder, idx.Embedding, key, m.ID)
+		res, runErr = matching.MatchInvoke(ctx, matching.InvokeInput{
+			CandidateID:    key,
+			Embedding:      embedding,
+			Seeker:         seeker,
+			Countries:      idx.Countries,
+			Kinds:          idx.Kinds,
+			SalaryFloorUSD: idx.SalaryFloorUSD,
+			Since:          cutoff,
+			MinScore:       digestMinScore(idx.MinScore, deps.DefaultMinScore),
+			Reason:         matching.InvokeDigest,
+			InvokeLimit:    0,
+			SemanticRecall: deps.SemanticRecall,
+			MaxDistance:    deps.MaxDistance,
+			HardCountries:  deps.HardCountries,
+		}, matching.InvokeDeps{
+			GapFill: gapDeps,
+			Now:     nowFn,
+		})
+		if runErr != nil {
+			log.WithError(runErr).WithField("candidate_id", m.ID).
+				Warn("matches-digest: match invoke failed")
+			resp.Failed++
+			return
+		}
+	}
+
+	var top []matching.DigestMatch
+	if unseen != nil {
+		var lErr error
+		top, lErr = unseen.ListTopUnseenMatchesForDigest(ctx, key, "email", 3)
+		if lErr != nil {
+			// Any failure holds the digest back; only a failed vote lookup
+			// (fail closed) is counted with the other feedback lookups.
+			if errors.Is(lErr, matching.ErrFeedbackLookup) {
+				recordFeedbackLookupFailed(telemetry.FeedbackPathMatchesDigest)
+			}
+			log.WithError(lErr).WithField("candidate_id", m.ID).
+				Warn("matches-digest: list unseen matches failed")
+			resp.Failed++
+			return
+		}
+	}
+	if len(top) == 0 {
+		resp.Skipped++
+		return
+	}
+
+	rows := make([]eventsv1.MatchRow, 0, len(top))
+	for _, t := range top {
+		rows = append(rows, eventsv1.MatchRow{
+			CanonicalID: t.OpportunityID,
+			ApplyURL:    t.ApplyURL,
+			Score:       t.Score,
+			Title:       t.Title,
+			Company:     t.Company,
+			Slug:        t.Slug,
+		})
+	}
+
+	// Claim the send before it happens: a run cut short after the send
+	// cannot leave the gate open for the next hourly fire.
+	ok, release, cErr := claimDigest(ctx, deps.Claimer, m.ID, m.EmailDigest, now)
+	if cErr != nil {
+		log.WithError(cErr).WithField("candidate_id", m.ID).Warn("matches-digest: claim failed")
+		resp.Failed++
+		return
+	}
+	if !ok {
+		resp.Skipped++ // another run sent or claimed it within the gap
+		return
+	}
+
+	// Primary delivery: NotificationService.Send (profile-style).
+	if deps.NotificationCli != nil {
+		profileID := m.ID
+		if deps.ProfileID != nil {
+			profileID = deps.ProfileID(ctx, m.ID)
+		}
+		matchVars := make([]any, 0, len(rows))
+		for _, r := range rows {
+			matchVars = append(matchVars, map[string]any{
+				"canonical_id": r.CanonicalID,
+				"title":        r.Title,
+				"company":      r.Company,
+				"apply_url":    r.ApplyURL,
+				"slug":         r.Slug,
+				"score":        r.Score,
+			})
+		}
+		site := strings.TrimRight(deps.PublicSiteURL, "/")
+		sendErr := notify.Send(ctx, deps.NotificationCli, notify.Message{
+			Template:  deps.Templates.Digest(),
+			ProfileID: profileID,
+			Variables: map[string]any{
+				"candidate_id":   key,
+				"match_batch_id": res.RunID,
+				"count":          float64(len(matchVars)),
+				"dashboard_url":  site + "/dashboard/#matches",
+				"matches":        matchVars,
+			},
+		})
+		if sendErr != nil {
+			log.WithError(sendErr).WithField("candidate_id", m.ID).
+				Warn("matches-digest: notify send failed")
+			release()
+			resp.Failed++
+			return
+		}
+		if unseen != nil {
+			if rErr := unseen.InsertNotificationReceipts(ctx, key, "email", top); rErr != nil {
+				log.WithError(rErr).WithField("candidate_id", m.ID).
+					Warn("matches-digest: insert receipts failed")
+			}
+		}
+		// The digest went out: when their shortlist has a match, it kept
+		// any empty-state promise and no first-match email is owed. Only
+		// after a successful send, so a failed digest leaves the promise.
+		if deps.SeekerDB != nil && deps.Store != nil {
+			if sErr := candidatestore.SettleFirstMatchPromise(ctx, deps.SeekerDB, deps.Store, key,
+				0, matching.ShortlistFloor(deps.DefaultMinScore)); sErr != nil {
+				log.WithError(sErr).WithField("candidate_id", m.ID).
+					Warn("matches-digest: could not settle the first-match promise")
+			}
+		}
+	} else {
+		log.WithField("candidate_id", m.ID).
+			Warn("matches-digest: notification client nil — digest not queued")
+	}
+
+	// Domain event for bus consumers / analytics (even if notify client nil).
+	if deps.Svc != nil {
+		env := eventsv1.NewEnvelope(
+			eventsv1.TopicCandidateMatchesReady,
+			eventsv1.MatchesReadyV1{
+				CandidateID:  key,
+				MatchBatchID: res.RunID,
+				Matches:      rows,
+			},
+		)
+		if emitErr := deps.Svc.EventsManager().Emit(ctx, eventsv1.TopicCandidateMatchesReady, env); emitErr != nil {
+			log.WithError(emitErr).WithField("candidate_id", m.ID).
+				Debug("matches-digest: domain event emit failed")
+		}
+	}
+	resp.Matched++
+}
+
 // ── Production adapter ──────────────────────────────────────────────
 
-// RepoActiveCandidateLister adapts a list of profiles into DigestAudienceMembers.
+// PaidActivePager is the subset of repository.CandidateRepository the
+// audience lister needs.
+type PaidActivePager interface {
+	ListPaidActiveAfter(ctx context.Context, afterID string, limit int) ([]*domain.CandidateProfile, error)
+}
+
+// RepoActiveCandidateLister adapts the repository's keyset pages of
+// entitled candidates into DigestAudienceMembers.
 type RepoActiveCandidateLister struct {
-	list  func(ctx context.Context, limit int) ([]DigestAudienceMember, error)
-	limit int
+	repo PaidActivePager
 }
 
-// NewRepoActiveCandidateLister wires the adapter. `limit` caps audience size.
-func NewRepoActiveCandidateLister(list func(ctx context.Context, limit int) ([]DigestAudienceMember, error), limit int) *RepoActiveCandidateLister {
-	if limit <= 0 {
-		limit = 5000
+// NewRepoActiveCandidateLister wires the adapter.
+func NewRepoActiveCandidateLister(repo PaidActivePager) *RepoActiveCandidateLister {
+	return &RepoActiveCandidateLister{repo: repo}
+}
+
+// ListActivePage implements ActiveCandidateLister.
+func (l *RepoActiveCandidateLister) ListActivePage(ctx context.Context, afterID string, limit int) ([]DigestAudienceMember, error) {
+	rows, err := l.repo.ListPaidActiveAfter(ctx, afterID, limit)
+	if err != nil {
+		return nil, err
 	}
-	return &RepoActiveCandidateLister{list: list, limit: limit}
-}
-
-func (l *RepoActiveCandidateLister) ListActive(ctx context.Context) ([]DigestAudienceMember, error) {
-	return l.list(ctx, l.limit)
+	out := make([]DigestAudienceMember, 0, len(rows))
+	for _, c := range rows {
+		ws, ce := c.WeeklySummary, c.CommEmail
+		if strings.TrimSpace(c.EmailDigest) == "" {
+			// Pre-preference row: product defaults.
+			ws, ce = true, true
+		}
+		out = append(out, DigestAudienceMember{
+			ID:            c.ID,
+			MatchKey:      c.MatchKey(),
+			EmailDigest:   matching.NormalizeDigestCadence(c.EmailDigest),
+			WeeklySummary: ws,
+			CommEmail:     ce,
+			LastDigestAt:  c.LastDigestAt,
+		})
+	}
+	return out, nil
 }

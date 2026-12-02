@@ -10,9 +10,38 @@ function hugoManifestPlugin() {
     name: 'hugo-manifest',
     writeBundle(
       _options: unknown,
-      bundle: Record<string, { type: string; isEntry?: boolean; fileName: string }>
+      bundle: Record<
+        string,
+        {
+          type: string;
+          isEntry?: boolean;
+          fileName: string;
+          facadeModuleId?: string | null;
+          name?: string;
+          imports?: string[];
+        }
+      >
     ) {
-      const manifest: Record<string, string> = {};
+      const manifest: Record<string, string | string[]> = {};
+      // Islands whose chunks a page can preload (modulepreload) so the
+      // browser fetches them alongside main.js instead of after it.
+      const PRELOAD: Record<string, string> = {
+        OpportunityDetail: '/src/components/OpportunityDetail.tsx',
+        ListingBrowser: '/src/components/listing/ListingBrowser.tsx',
+      };
+      const entry = Object.values(bundle).find((c) => c.type === 'chunk' && c.isEntry);
+      const deps = (file: string, seen = new Set<string>()): string[] => {
+        if (seen.has(file) || file === entry?.fileName) return [];
+        seen.add(file);
+        const c = bundle[file];
+        return [file, ...(c?.imports ?? []).flatMap((i) => deps(i, seen))];
+      };
+      for (const [name, src] of Object.entries(PRELOAD)) {
+        const chunk = Object.values(bundle).find(
+          (c) => c.type === 'chunk' && (c.facadeModuleId?.endsWith(src) || c.name === name)
+        );
+        if (chunk) manifest[`island:${name}`] = deps(chunk.fileName).map((f) => 'app/' + f);
+      }
       // Vite emits to ui/static/app/assets/<file>, which Hugo then copies
       // into ui/public/app/assets/<file> and serves at /app/assets/<file>.
       // We record the /app/-prefixed path so head.html can drop it directly
@@ -43,6 +72,8 @@ export default defineConfig(({ command }) => ({
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),
+      // Shared design system + brand config (ui/design, ui/data).
+      '@design': resolve(__dirname, '../design'),
     },
   },
   build: {
@@ -50,7 +81,7 @@ export default defineConfig(({ command }) => ({
     outDir: resolve(__dirname, '../static/app'),
     emptyOutDir: true,
     manifest: false,
-    sourcemap: true,
+    sourcemap: false,
     rollupOptions: {
       input: resolve(__dirname, 'src/main.tsx'),
       output: {
@@ -67,6 +98,7 @@ export default defineConfig(({ command }) => ({
     strictPort: true,
     cors: true,
     origin: 'http://localhost:5173',
+    fs: { allow: ['..'] },
     // Proxy API requests to the production backend so the browser never
     // makes a cross-origin fetch ΓÇö CORS is bypassed entirely in dev.
     // Start Hugo with HUGO_PARAMS_apiURL=http://localhost:5173/jobs-api

@@ -22,8 +22,8 @@ func (d *dualDB) crawlStore() *jobqueue.Store {
 	return jobqueue.NewProducer(func(context.Context, bool) *gorm.DB { return d.crawl }, 0)
 }
 
-// enforce switches the worker's store to enforcing reconciliation (the
-// default is dry-run).
+// enforce sets an enforcing reconcile policy with the given limits (zero
+// limits take the defaults).
 func (d *dualDB) enforce(p jobqueue.ReconcilePolicy) {
 	p.Mode = jobqueue.ReconcileEnforce
 	d.store.WithReconcilePolicy(p)
@@ -151,11 +151,12 @@ func TestReconcileSource_Enforce_DeactivatesListingsGoneLongerThanGrace(t *testi
 	require.False(t, h)
 }
 
-// The default policy is dry-run: the reconcile reports what it would
-// deactivate and changes nothing.
-func TestReconcileSource_DefaultDryRunChangesNothing(t *testing.T) {
+// Dry-run mode: the reconcile reports what it would deactivate and changes
+// nothing.
+func TestReconcileSource_DryRunChangesNothing(t *testing.T) {
 	d := newDualDB(t)
 	d.addSource(t, "s1", domain.SourceActive)
+	d.store.WithReconcilePolicy(jobqueue.ReconcilePolicy{Mode: jobqueue.ReconcileDryRun})
 	d.fleet(t, 5, time.Now().UTC().Add(-30*24*time.Hour))
 	d.previousPass(t, time.Now().UTC().Add(-time.Hour))
 	runStartedAt := time.Now().UTC()
@@ -172,6 +173,49 @@ func TestReconcileSource_DefaultDryRunChangesNothing(t *testing.T) {
 	require.EqualValues(t, 9, active, "dry-run deactivates no lineage")
 	require.Equal(t, "done", d.commandStatus(t))
 	require.Contains(t, d.commandError(t), "dry-run: would deactivate 1 of 5")
+}
+
+// H7: with no policy configured (RECONCILE_MODE unset) the worker enforces:
+// a listing that vanished from its source is hidden, within the default
+// breaker, and listings the crawl observed stay. Dry-run used to be the
+// default, so closed listings were never taken down in production.
+func TestReconcileSource_DefaultPolicyEnforces(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.fleet(t, 10, time.Now().UTC().Add(-30*24*time.Hour))
+	d.previousPass(t, time.Now().UTC().Add(-time.Hour))
+	runStartedAt := time.Now().UTC()
+	for i := 1; i < 10; i++ { // the crawl re-observes all but c-0
+		d.ingest(t, "r1", fmt.Sprintf("new-%d", i), fmt.Sprintf("hk-%d", i), fmt.Sprintf("c-%d", i), time.Now().UTC())
+	}
+	d.requestReconcile(t, "r1", runStartedAt, 9, 9)
+
+	require.Equal(t, jobqueue.CommandApplied, d.runNextCommand(t))
+	h, reason := d.hidden(t, "c-0")
+	require.True(t, h, "the vanished listing is taken down")
+	require.Equal(t, "not observed in latest full crawl", reason)
+	for i := 1; i < 10; i++ {
+		h, _ = d.hidden(t, fmt.Sprintf("c-%d", i))
+		require.False(t, h, "observed listings stay public")
+	}
+}
+
+// H7: under the default policy the breaker still parks a mass deactivation
+// (9 of 10 listings gone looks like a blocked or half-rendered crawl).
+func TestReconcileSource_DefaultPolicyBreakerParksMassHide(t *testing.T) {
+	d := newDualDB(t)
+	d.addSource(t, "s1", domain.SourceActive)
+	d.fleet(t, 10, time.Now().UTC().Add(-30*24*time.Hour))
+	d.previousPass(t, time.Now().UTC().Add(-time.Hour))
+	runStartedAt := time.Now().UTC()
+	d.ingest(t, "r1", "new-0", "hk-0", "c-0", time.Now().UTC())
+	d.requestReconcile(t, "r1", runStartedAt, 1, 1)
+
+	require.Equal(t, jobqueue.CommandParked, d.runNextCommand(t))
+	require.Equal(t, "dead", d.commandStatus(t))
+	var hidden int64
+	require.NoError(t, d.product.Raw(`SELECT count(*) FROM opportunities WHERE hidden`).Scan(&hidden).Error)
+	require.Zero(t, hidden, "a parked reconcile hides nothing")
 }
 
 // Blast-radius breaker: a reconcile that would deactivate more than the
@@ -333,7 +377,7 @@ func TestReconcileSource_BreakerFloorLetsSmallSourcesReconcile(t *testing.T) {
 func TestReconcileSource_DryRunRecordsWouldParkAsDone(t *testing.T) {
 	d := newDualDB(t)
 	d.addSource(t, "s1", domain.SourceActive)
-	d.store.WithReconcilePolicy(jobqueue.ReconcilePolicy{MaxFraction: 0.3, MaxRows: 500})
+	d.store.WithReconcilePolicy(jobqueue.ReconcilePolicy{Mode: jobqueue.ReconcileDryRun, MaxFraction: 0.3, MaxRows: 500})
 	d.fleet(t, 10, time.Now().UTC().Add(-30*24*time.Hour))
 	d.previousPass(t, time.Now().UTC().Add(-time.Hour))
 	runStartedAt := time.Now().UTC()

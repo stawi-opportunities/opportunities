@@ -26,5 +26,6 @@ func TestAllMatchStatuses(t *testing.T) {
 		matching.StatusApplying,
 		matching.StatusApplied,
 		matching.StatusOverflow,
+		matching.StatusRetired,
 	}, got)
 }

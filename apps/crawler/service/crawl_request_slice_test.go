@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/connectors"
 	"github.com/stawi-opportunities/opportunities/pkg/content"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frametest"
@@ -64,6 +66,7 @@ type recordingRuns struct {
 	yields    int
 	completes int
 	fails     int
+	filtered  int
 	// progressErr is returned by Progress (e.g. repository.ErrRunLeaseLost).
 	progressErr error
 	// startAttempt is the attempt count of the run StartRun returns.
@@ -71,14 +74,27 @@ type recordingRuns struct {
 	startedAt    time.Time
 	// startFound / startEmitted are the totals of the run's earlier slices.
 	startFound, startEmitted int
+	// startRejected is the rejected total of the run's earlier slices.
+	startRejected int
+	// truncated is the truncation the last Complete recorded.
+	truncated string
+	// lastYieldFailed / lastYieldLease: the last Yield's failed flag and lease.
+	lastYieldFailed bool
+	lastYieldLease  time.Duration
+	// rateLimitedYields counts YieldRateLimited calls; startedAgo backdates
+	// the run StartRun returns.
+	rateLimitedYields int
+	startedAgo        time.Duration
+	progressAgo       time.Duration
+	failCode          string
 	// startCursor is the run's persisted cursor when the slice claims it.
 	startCursor json.RawMessage
 }
 
 func (r *recordingRuns) StartRun(_ context.Context, sourceID string, _ time.Time, _ string, _ time.Duration) (*domain.CrawlRun, bool, error) {
-	r.startedAt = time.Now().UTC()
-	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: r.startedAt, Attempt: r.startAttempt,
-		JobsFound: r.startFound, JobsEmitted: r.startEmitted, Cursor: r.startCursor}
+	r.startedAt = time.Now().UTC().Add(-r.startedAgo)
+	run := &domain.CrawlRun{SourceID: sourceID, StartedAt: r.startedAt, LastProgressAt: time.Now().UTC().Add(-r.progressAgo), Attempt: r.startAttempt,
+		JobsFound: r.startFound, JobsEmitted: r.startEmitted, JobsRejected: r.startRejected, Cursor: r.startCursor}
 	run.ID = "run-1"
 	return run, true, nil
 }
@@ -88,21 +104,37 @@ func (r *recordingRuns) Claim(context.Context, string, string, time.Duration) (*
 func (r *recordingRuns) Progress(context.Context, string, string, json.RawMessage, int, string, time.Duration) error {
 	return r.progressErr
 }
-func (r *recordingRuns) Yield(context.Context, string, string, bool, json.RawMessage, int, string, time.Duration, int, int, int) error {
+func (r *recordingRuns) Yield(_ context.Context, _, _ string, failed bool, _ json.RawMessage, _ int, _ string, lease time.Duration, _, _, _ int) error {
 	r.mu.Lock()
 	r.yields++
+	r.lastYieldFailed, r.lastYieldLease = failed, lease
 	r.mu.Unlock()
 	return nil
 }
-func (r *recordingRuns) Complete(context.Context, string, string, json.RawMessage, int, string, int, int, int) error {
+func (r *recordingRuns) YieldRateLimited(_ context.Context, _, _ string, _ json.RawMessage, _ int, _ string, lease time.Duration, _, _, _ int) error {
+	r.mu.Lock()
+	r.rateLimitedYields++
+	r.lastYieldLease = lease
+	r.mu.Unlock()
+	return nil
+}
+func (r *recordingRuns) MarkFiltered(context.Context, string, string) error {
+	r.mu.Lock()
+	r.filtered++
+	r.mu.Unlock()
+	return nil
+}
+func (r *recordingRuns) Complete(_ context.Context, _, _ string, _ json.RawMessage, _ int, _ string, _, _, _ int, truncated string) error {
 	r.mu.Lock()
 	r.completes++
+	r.truncated = truncated
 	r.mu.Unlock()
 	return nil
 }
-func (r *recordingRuns) Fail(context.Context, string, string, string, string, int, int, int) error {
+func (r *recordingRuns) Fail(_ context.Context, _, _, code, _ string, _, _, _ int) error {
 	r.mu.Lock()
 	r.fails++
+	r.failCode = code
 	r.mu.Unlock()
 	return nil
 }
@@ -344,4 +376,103 @@ func TestCrawlRequest_UnchangedCursorIsNotProgress(t *testing.T) {
 	require.NoError(t, h.Execute(ctx, &raw))
 	require.Equal(t, 1, runs.fails, "no cursor movement: the ceiling is reached")
 	require.Zero(t, runs.yields)
+}
+
+type filteredIterator struct{ exhaustibleIterator }
+
+func (it *filteredIterator) Filtered() bool { return true }
+
+// A run whose iterator skipped unchanged entries is marked filtered before
+// it completes (crawl_runs.filtered, read by the MaxAge exemption).
+func TestCrawlRequest_FilteredRunIsMarked(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-filtered-test"), frametests.WithNoopDriver())
+	defer svc.Stop(ctx)
+	go func() { _ = svc.Run(ctx, "") }()
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCrawlRequests, 2*time.Second)
+
+	src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+	src.ID = "src-1"
+	reg := connectors.NewRegistry()
+	reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator {
+		return &filteredIterator{exhaustibleIterator{pagedIterator{pages: 1}}}
+	}})
+	runs := &recordingRuns{}
+	h := NewCrawlRequestHandler(CrawlRequestDeps{
+		Svc: svc, Sources: &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+		Registry: reg, RunRepo: runs, SliceMaxPages: 50,
+	})
+	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+		RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+	}))
+	require.NoError(t, err)
+	raw := json.RawMessage(body)
+	require.NoError(t, h.Execute(ctx, &raw))
+	require.Equal(t, 1, runs.completes)
+	require.Equal(t, 1, runs.filtered)
+}
+
+// rateLimitedIterator serves one page, then the host answers 429.
+type rateLimitedIterator struct{ pagedIterator }
+
+func (it *rateLimitedIterator) Err() error {
+	if it.served >= it.pages {
+		return fmt.Errorf("workday list: %w", crawlpolicy.ErrRateLimited)
+	}
+	return nil
+}
+
+// A host answering 429 (after the client's retries) asks the crawler to slow
+// down: the run is released for a jittered back-off without touching its
+// attempt count or last progress (YieldRateLimited), and never failed, even
+// at its last attempt. A run with no progress for more than a day (a host
+// answering only 429) fails as rate_limited, so it does not stay "running"
+// for ever; a long run that is still progressing keeps backing off.
+func TestCrawlRequest_RateLimitedBacksOff(t *testing.T) {
+	run := func(t *testing.T, startedAgo, progressAgo time.Duration) *recordingRuns {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		ctx, svc := frame.NewServiceWithContext(ctx, frame.WithName("crawl-ratelimit-test"), frametests.WithNoopDriver())
+		defer svc.Stop(ctx)
+
+		src := &domain.Source{Type: domain.SourceSchemaOrg, Status: domain.SourceActive, BaseURL: "https://jobs.example.test", Kinds: []string{"job"}}
+		src.ID = "src-1"
+		reg := connectors.NewRegistry()
+		reg.Register(fakeConnector{typ: domain.SourceSchemaOrg, iter: func() connectors.CrawlIterator {
+			return &rateLimitedIterator{pagedIterator{pages: 0}}
+		}})
+		runs := &recordingRuns{startAttempt: 4, startedAgo: startedAgo, progressAgo: progressAgo}
+		h := NewCrawlRequestHandler(CrawlRequestDeps{
+			Svc: svc, Sources: &fakeSourceGetter{rows: map[string]*domain.Source{src.ID: src}},
+			Registry: reg, RunRepo: runs, SliceMaxPages: 50, RunStuckMaxAttempts: 5,
+		})
+		body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicCrawlRequests, eventsv1.CrawlRequestV1{
+			RequestID: "req-1", SourceID: src.ID, ScheduledAt: time.Now().UTC(),
+		}))
+		require.NoError(t, err)
+		raw := json.RawMessage(body)
+		require.NoError(t, h.Execute(ctx, &raw))
+		return runs
+	}
+	t.Run("backs off", func(t *testing.T) {
+		runs := run(t, time.Hour, time.Hour)
+		require.Zero(t, runs.fails, "never failed, even at the last attempt")
+		require.Zero(t, runs.completes)
+		require.Zero(t, runs.yields, "not an ordinary yield (that resets attempt and progress)")
+		require.Equal(t, 1, runs.rateLimitedYields)
+		require.GreaterOrEqual(t, runs.lastYieldLease, rateLimitBase)
+		require.Less(t, runs.lastYieldLease, 2*rateLimitBase)
+	})
+	t.Run("no progress for more than a day: failed", func(t *testing.T) {
+		runs := run(t, 3*rateLimitMaxRunAge, rateLimitMaxRunAge+time.Hour)
+		require.Equal(t, 1, runs.fails)
+		require.Equal(t, CodeRateLimited, runs.failCode)
+		require.Zero(t, runs.rateLimitedYields)
+	})
+	t.Run("a long run still progressing backs off", func(t *testing.T) {
+		runs := run(t, 3*rateLimitMaxRunAge, time.Hour)
+		require.Zero(t, runs.fails, "a slow board is not failed on its first 429 after a day")
+		require.Equal(t, 1, runs.rateLimitedYields)
+	})
 }

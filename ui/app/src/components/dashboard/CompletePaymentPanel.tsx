@@ -1,9 +1,23 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
-import { planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 
-export function CompletePaymentPanel({ plan, status }: { plan: PlanId | null; status: string }) {
+export function CompletePaymentPanel({
+  plan: serverPlan,
+  status,
+}: {
+  plan: PlanId | null;
+  status: string;
+}) {
+  // A pending signup for a plan that is no longer offered (e.g. an abandoned Managed checkout) is
+  // finished on Starter; a past_due subscriber keeps their plan.
+  const plan: PlanId | null =
+    serverPlan && status !== 'past_due' && !OFFERED_PLANS.some((p) => p.id === serverPlan)
+      ? 'starter'
+      : serverPlan;
+  // A free user is not in trouble: offer the plans calmly.
+  if (!plan && (status === 'none' || !status)) return <FreePlanPanel />;
   const headline =
     status === 'past_due'
       ? "Your last payment didn't go through"
@@ -21,12 +35,12 @@ export function CompletePaymentPanel({ plan, status }: { plan: PlanId | null; st
           ? 'Complete checkout to unlock matches, digests, and your plan caps.'
           : 'Choose a plan to get AI matches and digests. Matching requires an active subscription.';
   return (
-    <div className="rounded-lg border border-amber-300 bg-amber-50 p-6 dark:border-amber-700 dark:bg-amber-900/20">
-      <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+    <div className="rounded-lg border border-warning/30 bg-warning-soft p-6">
+      <p className="text-xs font-semibold uppercase tracking-wide text-warning-ink">
         Action needed
       </p>
-      <h2 className="mt-2 text-xl font-bold text-gray-900 dark:text-white">{headline}</h2>
-      <p className="mt-1 text-sm text-gray-700 dark:text-gray-300">{body}</p>
+      <h2 className="mt-2 text-xl font-bold text-main">{headline}</h2>
+      <p className="mt-1 text-sm text-main">{body}</p>
       <div className="mt-4 flex flex-wrap gap-3">
         {plan && status !== 'cancelled' ? (
           <RetryCheckoutButton plan={plan} />
@@ -68,7 +82,28 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
       <Button variant="primary" size="sm" type="button" onClick={() => void go()} disabled={busy}>
         {busy ? 'Opening payment…' : `Pay $${info.price}/mo`}
       </Button>
-      {err && <p className="mt-2 text-xs text-red-700 dark:text-red-400">{err}</p>}
+      {err && <p className="mt-2 text-xs text-danger-ink">{err}</p>}
+    </div>
+  );
+}
+
+/** Settings → Subscription for someone on the free shortlist. */
+function FreePlanPanel() {
+  return (
+    <div className="well" data-testid="free-plan-panel">
+      <h2 className="text-xl font-bold">You're on the free plan</h2>
+      <p className="mt-1 text-sm text-secondary">
+        You see your top matches in full. A plan shows every match the morning it appears, with
+        one-tap apply and fit scores.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <a className="btn-primary btn-sm" href="/onboarding/?plan=starter">
+          Choose a plan
+        </a>
+        <a className="btn-secondary btn-sm" href="/pricing/">
+          Compare plans
+        </a>
+      </div>
     </div>
   );
 }

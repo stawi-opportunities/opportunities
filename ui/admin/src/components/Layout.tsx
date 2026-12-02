@@ -9,6 +9,11 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { authRuntime } from "@/api/admin-client";
 import { useToast } from "@/components/ui/Toast";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { BRAND } from "@design/brand";
+import { Lockup } from "@/components/Lockup";
+
+/** "Admin": the app name without the parent brand. */
+const ADMIN_WORD = BRAND.adminName.replace(BRAND.parentName, "").trim();
 
 interface Breadcrumb {
   label: string;
@@ -28,6 +33,9 @@ function useBreadcrumbs(): Breadcrumb[] {
     digest: "Digest",
     jobs: "Jobs",
     rejections: "Rejections",
+    settings: "Crawl settings",
+    operations: "Operations",
+    audit: "Audit log",
   };
 
   const crumbs: Breadcrumb[] = [{ label: "Ops", path: "/" }];
@@ -50,6 +58,11 @@ function useBreadcrumbs(): Breadcrumb[] {
 
   if (segs[0] === "jobs") {
     crumbs.push({ label: "Jobs", path: "/jobs" });
+    return crumbs;
+  }
+
+  if (segs[0] === "settings" || segs[0] === "operations" || segs[0] === "audit") {
+    crumbs.push({ label: labelMap[segs[0]] ?? segs[0] });
     return crumbs;
   }
 
@@ -107,48 +120,16 @@ function useAuthUser() {
   return email;
 }
 
-const navLinkStyle = (active: boolean): React.CSSProperties => ({
-  display: "flex",
-  alignItems: "center",
-  gap: "0.4rem",
-  padding: "0.4rem 0.75rem",
-  borderRadius: "var(--radius-md)",
-  fontSize: "0.88rem",
-  fontWeight: active ? 600 : 400,
-  color: active ? "var(--c-primary)" : "var(--c-text)",
-  background: active ? "#eef2ff" : "transparent",
-  textDecoration: "none",
-  transition: "background 0.15s",
-});
-
-const sidebarSection: React.CSSProperties = {
-  padding: "0 0.75rem",
-  marginBottom: "1.5rem",
-};
-
-const formInput: React.CSSProperties = {
-  width: "100%",
-  padding: "0.35rem 0.5rem",
-  fontSize: "0.82rem",
-  border: "1px solid var(--c-border)",
-  borderRadius: "var(--radius-sm)",
-  outline: "none",
-  boxSizing: "border-box",
-};
-
-const sidebarStyle: React.CSSProperties = {
-  position: "fixed",
-  top: 0,
-  left: 0,
-  bottom: 0,
-  width: "var(--sidebar-width)",
-  background: "var(--c-surface)",
-  borderRight: "1px solid var(--c-border)",
-  display: "flex",
-  flexDirection: "column",
-  overflowY: "auto",
-  zIndex: 100,
-};
+const NAV: { to: string; label: string; match: (p: string) => boolean }[] = [
+  { to: "/", label: "Ops", match: (p) => p === "/" },
+  { to: "/sources", label: "Sources", match: (p) => p.startsWith("/sources") },
+  { to: "/jobs", label: "Jobs", match: (p) => p.startsWith("/jobs") },
+  { to: "/rejections", label: "Rejections", match: (p) => p.startsWith("/rejections") },
+  { to: "/definitions", label: "Definitions", match: (p) => p.startsWith("/definitions") },
+  { to: "/settings", label: "Crawl settings", match: (p) => p.startsWith("/settings") },
+  { to: "/operations", label: "Operations", match: (p) => p.startsWith("/operations") },
+  { to: "/audit", label: "Audit log", match: (p) => p.startsWith("/audit") },
+];
 
 export function Layout() {
   const navigate = useNavigate();
@@ -159,7 +140,10 @@ export function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
 
-  useFocusTrap(sidebarRef, sidebarOpen, () => setSidebarOpen(false));
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // The toggle sits outside the drawer; keep it in the Tab cycle so the
+  // drawer can be closed without a pointer.
+  useFocusTrap(sidebarRef, sidebarOpen, () => setSidebarOpen(false), [toggleRef]);
 
   const goSlug = useCallback(
     (e: FormEvent<HTMLFormElement>) => {
@@ -189,7 +173,10 @@ export function Layout() {
 
   const handleLogout = useCallback(async () => {
     try {
-      await authRuntime().logout();
+      // Top-level navigation to Hydra's end-session endpoint: a background
+      // request would go without Hydra's cookie where third-party cookies
+      // are blocked.
+      await authRuntime().logout({ redirectToIdP: true });
     } catch {
       toast("Logout failed", { type: "error" });
     }
@@ -216,278 +203,133 @@ export function Layout() {
     return () => document.removeEventListener("keydown", handler);
   }, []);
 
+  // Close the phone drawer after navigating.
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [location.pathname]);
+
   return (
     <>
-      {/* Mobile sidebar overlay */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[300] focus:rounded-full focus:bg-main focus:px-5 focus:py-3 focus:text-page"
+      >
+        Skip to main content
+      </a>
+
+      {/* Phone top bar: brand + drawer toggle. Hidden from 768px up. */}
+      <div className="sticky top-0 z-[90] flex h-14 items-center justify-between border-b border-muted bg-surface px-3 md:hidden">
+        <Link to="/" className="flex items-center rounded-full text-main" aria-label={`${BRAND.adminName} home`}>
+          <Lockup product={ADMIN_WORD} size="sm" />
+        </Link>
+        <button
+          ref={toggleRef}
+          type="button"
+          onClick={() => setSidebarOpen((o) => !o)}
+          className="nav-toggle grid h-11 w-11 place-items-center rounded-full hover:bg-surface-muted"
+          aria-label={sidebarOpen ? "Close menu" : "Menu"}
+          aria-expanded={sidebarOpen}
+          aria-controls="sidebar"
+        >
+          <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            {sidebarOpen ? <path d="M6 6l12 12M18 6 6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
+          </svg>
+        </button>
+      </div>
+
       {sidebarOpen && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.3)",
-            zIndex: 99,
-          }}
-          onClick={() => setSidebarOpen(false)}
-        />
+        <div className="fixed inset-0 z-[99] bg-black/30 md:hidden" onClick={() => setSidebarOpen(false)} />
       )}
 
-      {/* Sidebar */}
-      <aside ref={sidebarRef} id="sidebar" style={sidebarStyle}>
-        <div
-          style={{
-            padding: "1rem 0.75rem",
-            borderBottom: "1px solid var(--c-border)",
-          }}
-        >
-          <Link
-            to="/"
-            style={{
-              fontWeight: 700,
-              fontSize: "1rem",
-              color: "var(--c-text)",
-              textDecoration: "none",
-            }}
-          >
-            Stawi Admin
+      <aside
+        ref={sidebarRef}
+        id="sidebar"
+        aria-label="Admin"
+        className={`fixed inset-y-0 left-0 z-[100] flex w-[var(--sidebar-width)] flex-col overflow-y-auto border-r border-muted bg-surface transition-transform md:translate-x-0 ${
+          sidebarOpen ? "translate-x-0 shadow-lift" : "-translate-x-full"
+        } ${sidebarOpen ? "" : "invisible md:visible"}`}
+      >
+        <div className="border-b border-muted px-4 py-4">
+          <Link to="/" className="flex items-center rounded-full text-main" aria-label={`${BRAND.adminName} home`}>
+            <Lockup product={ADMIN_WORD} size="sm" />
           </Link>
         </div>
 
-        <nav style={{ flex: 1, paddingTop: "1rem" }}>
-          <div style={sidebarSection}>
-            <Link
-              to="/"
-              style={navLinkStyle(location.pathname === "/")}
-              aria-current={location.pathname === "/" ? "page" : undefined}
-            >
-              Ops
-            </Link>
-            <Link
-              to="/sources"
-              style={navLinkStyle(
-                location.pathname === "/sources" ||
-                  location.pathname.startsWith("/sources/"),
-              )}
-              aria-current={
-                location.pathname.startsWith("/sources") ? "page" : undefined
-              }
-            >
-              Sources
-            </Link>
-            <Link
-              to="/jobs"
-              style={navLinkStyle(location.pathname.startsWith("/jobs"))}
-              aria-current={
-                location.pathname.startsWith("/jobs") ? "page" : undefined
-              }
-            >
-              Jobs
-            </Link>
-            <Link
-              to="/rejections"
-              style={navLinkStyle(location.pathname.startsWith("/rejections"))}
-              aria-current={
-                location.pathname.startsWith("/rejections")
-                  ? "page"
-                  : undefined
-              }
-            >
-              Rejections
-            </Link>
-            <Link
-              to="/definitions"
-              style={navLinkStyle(location.pathname.startsWith("/definitions"))}
-              aria-current={
-                location.pathname.startsWith("/definitions")
-                  ? "page"
-                  : undefined
-              }
-            >
-              Definitions
-            </Link>
-          </div>
+        <nav aria-label="Admin sections" className="flex-1 px-3 pt-4">
+          <ul className="flex flex-col gap-0.5">
+            {NAV.map((n) => {
+              const active = n.match(location.pathname);
+              return (
+                <li key={n.to}>
+                  <Link
+                    to={n.to}
+                    aria-current={active ? "page" : undefined}
+                    className={`flex min-h-[40px] items-center rounded-full px-3.5 text-sm ${
+                      active ? "bg-brand-soft font-semibold text-brand-ink" : "text-main hover:bg-surface-muted"
+                    }`}
+                  >
+                    {n.label}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
 
-          <div
-            style={{
-              borderTop: "1px solid var(--c-border)",
-              paddingTop: "0.75rem",
-              ...sidebarSection,
-            }}
-          >
-            <div
-              style={{
-                fontSize: "0.75rem",
-                fontWeight: 600,
-                textTransform: "uppercase",
-                letterSpacing: "0.04em",
-                color: "var(--c-text-secondary)",
-                marginBottom: "0.5rem",
-              }}
-            >
-              Quick jump
-            </div>
-            <form onSubmit={goSlug} style={{ marginBottom: "0.5rem" }}>
-              <label
-                htmlFor="quick-slug"
-                style={{
-                  position: "absolute",
-                  width: 1,
-                  height: 1,
-                  overflow: "hidden",
-                  clip: "rect(0,0,0,0)",
-                }}
-              >
+          <div className="mt-6 border-t border-muted pt-4">
+            <p className="mb-2 px-1 text-xs font-semibold text-secondary">Quick jump</p>
+            <form onSubmit={goSlug} className="mb-2">
+              <label htmlFor="quick-slug" className="sr-only">
                 Opportunity slug
               </label>
-              <input
-                id="quick-slug"
-                name="slug"
-                placeholder="Opportunity slug…"
-                style={formInput}
-              />
+              <input id="quick-slug" name="slug" placeholder="Opportunity slug…" className="input-field !min-h-[40px] !px-3 text-sm" />
             </form>
             <form onSubmit={goVariant}>
-              <label
-                htmlFor="quick-variant"
-                style={{
-                  position: "absolute",
-                  width: 1,
-                  height: 1,
-                  overflow: "hidden",
-                  clip: "rect(0,0,0,0)",
-                }}
-              >
+              <label htmlFor="quick-variant" className="sr-only">
                 Variant ID
               </label>
-              <input
-                id="quick-variant"
-                name="variant"
-                placeholder="Variant id…"
-                style={formInput}
-              />
+              <input id="quick-variant" name="variant" placeholder="Variant id…" className="input-field !min-h-[40px] !px-3 text-sm" />
             </form>
           </div>
         </nav>
 
-        {userEmail && (
-          <div
-            style={{
-              padding: "0.75rem",
-              borderTop: "1px solid var(--c-border)",
-              fontSize: "0.8rem",
-              color: "var(--c-text-secondary)",
-            }}
-          >
-            <div
-              style={{
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {userEmail}
-            </div>
-          </div>
-        )}
+        <div className="border-t border-muted p-4 text-sm text-secondary">
+          {userEmail && <p className="truncate">{userEmail}</p>}
+          <a href="/" className="link mt-1 inline-block text-sm">
+            Back to {BRAND.name}
+          </a>
+        </div>
       </aside>
 
-      {/* Mobile hamburger */}
-      <button
-        type="button"
-        onClick={() => setSidebarOpen((o) => !o)}
-        style={{
-          position: "fixed",
-          top: "0.5rem",
-          left: "0.5rem",
-          zIndex: 110,
-          background: sidebarOpen ? "transparent" : "var(--c-surface)",
-          border: sidebarOpen ? "none" : "1px solid var(--c-border)",
-          borderRadius: "var(--radius-md)",
-          padding: "0.35rem 0.5rem",
-          cursor: "pointer",
-          fontSize: "1.1rem",
-          lineHeight: 1,
-          display: "none",
-        }}
-        className="sidebar-toggle"
-        aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
-        aria-expanded={sidebarOpen}
-        aria-controls="sidebar"
-      >
-        {sidebarOpen ? "×" : "☰"}
-      </button>
-
-      {/* Main area */}
-      <div
-        style={{
-          marginLeft: "var(--sidebar-width)",
-          minHeight: "100vh",
-        }}
-        className="main-area"
-      >
-        {/* Breadcrumbs */}
-        <div
-          style={{
-            padding: "0.75rem 2rem",
-            borderBottom: "1px solid var(--c-border)",
-            background: "var(--c-surface)",
-            fontSize: "0.85rem",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
-          <nav aria-label="Breadcrumb">
-            {crumbs.map((c, i) => (
-              <span key={i}>
-                {i > 0 && (
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      margin: "0 0.35rem",
-                      color: "var(--c-text-secondary)",
-                    }}
-                  >
-                    /
-                  </span>
-                )}
-                {c.path ? (
-                  <Link
-                    to={c.path}
-                    style={{ color: "var(--c-text-secondary)" }}
-                  >
-                    {c.label}
-                  </Link>
-                ) : (
-                  <span
-                    style={{ color: "var(--c-text)", fontWeight: 500 }}
-                    aria-current={i === crumbs.length - 1 ? "page" : undefined}
-                  >
-                    {c.label}
-                  </span>
-                )}
-              </span>
-            ))}
+      <div className="min-h-screen md:ml-[var(--sidebar-width)]">
+        <div className="flex items-center justify-between gap-3 border-b border-muted bg-surface px-4 py-2.5 text-sm md:px-8">
+          <nav aria-label="Breadcrumb" className="min-w-0">
+            <ol className="flex flex-wrap items-center gap-1.5">
+              {crumbs.map((c, i) => (
+                <li key={i} className="flex min-w-0 items-center gap-1.5">
+                  {i > 0 && (
+                    <span aria-hidden="true" className="text-secondary">
+                      /
+                    </span>
+                  )}
+                  {c.path ? (
+                    <Link to={c.path} className="text-secondary underline-offset-2 hover:text-main hover:underline">
+                      {c.label}
+                    </Link>
+                  ) : (
+                    <span className="truncate font-semibold" aria-current={i === crumbs.length - 1 ? "page" : undefined}>
+                      {c.label}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ol>
           </nav>
-          <button
-            type="button"
-            onClick={handleLogout}
-            style={{
-              background: "none",
-              border: "none",
-              cursor: "pointer",
-              fontSize: "0.82rem",
-              color: "var(--c-text-secondary)",
-              padding: "0.2rem 0.5rem",
-              borderRadius: "var(--radius-sm)",
-            }}
-            aria-label="Logout"
-          >
-            Logout
+          <button type="button" onClick={handleLogout} className="btn-ghost btn-sm !min-h-[36px] shrink-0">
+            Sign out
           </button>
         </div>
 
-        {/* Page content */}
-        <main id="main-content" style={{ padding: "1.5rem 2rem" }}>
+        <main id="main-content" tabIndex={-1} className="px-4 py-6 md:px-8">
           <Outlet />
         </main>
       </div>

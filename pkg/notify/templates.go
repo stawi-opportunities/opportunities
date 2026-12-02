@@ -4,6 +4,7 @@ package notify
 // Same idea as profile's MessageTemplateContactVerification env field.
 type Templates struct {
 	MatchesReady     string
+	MatchesFree      string
 	MatchesDigest    string
 	WeeklyJobsDigest string
 	CVStaleNudge     string
@@ -11,11 +12,28 @@ type Templates struct {
 	// ATSInterviewScheduled must match the ATS app's
 	// MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED.
 	ATSInterviewScheduled string
+	// PassEndingSoon / PassEnded are the one-month pass reminder and
+	// expiry emails, each with a link to buy the next month.
+	PassEndingSoon string
+	PassEnded      string
+	// ATSApplicationUpdated must match the ATS app's
+	// MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED.
+	ATSApplicationUpdated string
+	// ATSWorkspaceInvite must match MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE.
+	ATSWorkspaceInvite string
+	// ATSInterviewProposed must match MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED.
+	ATSInterviewProposed string
 }
 
 // Ready returns the matches-ready template (every-match alert).
 func (t Templates) Ready() string {
 	return OrDefault(t.MatchesReady, DefaultTemplateMatchesReady)
+}
+
+// Free returns the free-tier match alert template (unlocked matches plus a
+// teaser for the locked ones).
+func (t Templates) Free() string {
+	return OrDefault(t.MatchesFree, DefaultTemplateMatchesFree)
 }
 
 // Digest returns the paid-subscriber match digest template.
@@ -41,4 +59,29 @@ func (t Templates) ATSReportEmail() string {
 // ATSInterviewScheduledTemplate returns the ATS interview-booked template.
 func (t Templates) ATSInterviewScheduledTemplate() string {
 	return OrDefault(t.ATSInterviewScheduled, DefaultTemplateATSInterviewScheduled)
+}
+
+// PassEndingSoonTemplate returns the "your pass ends in 3 days" template.
+func (t Templates) PassEndingSoonTemplate() string {
+	return OrDefault(t.PassEndingSoon, DefaultTemplatePassEndingSoon)
+}
+
+// PassEndedTemplate returns the "your pass has ended" template.
+func (t Templates) PassEndedTemplate() string {
+	return OrDefault(t.PassEnded, DefaultTemplatePassEnded)
+}
+
+// ATSApplicationUpdatedTemplate returns the ATS application-status template.
+func (t Templates) ATSApplicationUpdatedTemplate() string {
+	return OrDefault(t.ATSApplicationUpdated, DefaultTemplateATSApplicationUpdated)
+}
+
+// ATSInterviewProposedTemplate returns the "pick an interview time" template.
+func (t Templates) ATSInterviewProposedTemplate() string {
+	return OrDefault(t.ATSInterviewProposed, DefaultTemplateATSInterviewProposed)
+}
+
+// ATSWorkspaceInviteTemplate returns the Hire workspace invitation template.
+func (t Templates) ATSWorkspaceInviteTemplate() string {
+	return OrDefault(t.ATSWorkspaceInvite, DefaultTemplateATSWorkspaceInvite)
 }

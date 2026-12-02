@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { PLANS, planById, type PlanId } from '@/utils/plans';
+import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { changePlan } from '@/api/billing';
+import { passDate } from '@/utils/pass';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import type { StringKey } from '@/i18n/strings';
 
@@ -45,7 +46,7 @@ export function PlanChangeModal({
     try {
       const res = await changePlan({ plan_id: selected });
       setProrated(res.prorated_amount);
-      setNextBilling(res.next_billing);
+      setNextBilling(res.access_until);
       setStep('success');
       onSuccess();
     } catch {
@@ -59,22 +60,20 @@ export function PlanChangeModal({
       case 'select':
         return (
           <div className="space-y-4">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-              {t('plan.changeTitle')}
-            </h2>
-            <p className="text-sm text-gray-600 dark:text-gray-400">
+            <h2 className="text-lg font-semibold text-main">{t('plan.changeTitle')}</h2>
+            <p className="text-sm text-secondary">
               {t('plan.currentPlan')}:{' '}
               <span className="font-medium">
                 {currentInfo.name} — ${currentInfo.price}/mo
               </span>
             </p>
             {currentPlan === 'managed' ? (
-              <div className="rounded-md bg-amber-50 p-4 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+              <div className="rounded-md bg-warning-soft p-4 text-sm text-warning-ink">
                 {t('plan.managedChangeHint')}
               </div>
             ) : (
               <div className="mt-4 space-y-3">
-                {PLANS.filter((p) => p.id !== currentPlan).map((p) => {
+                {OFFERED_PLANS.filter((p) => p.id !== currentPlan).map((p) => {
                   const isCurrent = p.id === currentPlan;
                   const isSelected = p.id === selected;
                   return (
@@ -85,20 +84,20 @@ export function PlanChangeModal({
                       onClick={() => setSelected(p.id)}
                       className={`flex w-full items-center justify-between rounded-lg border p-4 text-left transition-colors ${
                         isCurrent
-                          ? 'cursor-not-allowed border-gray-200 bg-gray-50 opacity-60 dark:border-navy-600 dark:bg-navy-800'
+                          ? 'cursor-not-allowed border-muted bg-surface-muted opacity-60'
                           : isSelected
-                            ? 'border-accent-500 bg-accent-50 ring-1 ring-accent-500 dark:border-accent-600 dark:bg-accent-900/20'
+                            ? 'border-brand bg-brand-soft ring-1 ring-brand'
                             : 'border-muted hover:border-muted-strong hover:bg-surface-hover'
                       }`}
                     >
                       <div>
-                        <p className="font-medium text-gray-900 dark:text-white">{p.name}</p>
-                        <p className="text-sm text-gray-500 dark:text-gray-400">{p.tagline}</p>
+                        <p className="font-medium text-main">{p.name}</p>
+                        <p className="text-sm text-secondary">{p.tagline}</p>
                         <div className="mt-1 flex flex-wrap gap-1">
                           {p.features.slice(0, 3).map((f) => (
                             <span
                               key={f}
-                              className="inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700 dark:bg-navy-700 dark:text-gray-300"
+                              className="inline-flex items-center rounded-full bg-surface-muted px-2 py-0.5 text-xs text-main"
                             >
                               {f}
                             </span>
@@ -106,10 +105,8 @@ export function PlanChangeModal({
                         </div>
                       </div>
                       <div className="ml-4 text-right">
-                        <p className="text-lg font-bold text-gray-900 dark:text-white">
-                          ${p.price}
-                        </p>
-                        <p className="text-xs text-gray-500 dark:text-gray-400">/mo</p>
+                        <p className="text-lg font-bold text-main">${p.price}</p>
+                        <p className="text-xs text-secondary">/mo</p>
                       </div>
                     </button>
                   );
@@ -138,19 +135,17 @@ export function PlanChangeModal({
       case 'confirm':
         return (
           <div className="space-y-4">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-              {t('plan.confirmChange')}
-            </h2>
+            <h2 className="text-lg font-semibold text-main">{t('plan.confirmChange')}</h2>
             <div className="rounded-lg border border-muted bg-surface-muted p-4">
               <div className="flex items-center justify-between text-sm">
-                <span className="text-gray-600 dark:text-gray-400">{t('plan.currentPlan')}</span>
-                <span className="font-medium text-gray-900 dark:text-white">
+                <span className="text-secondary">{t('plan.currentPlan')}</span>
+                <span className="font-medium text-main">
                   {currentInfo.name} — ${currentInfo.price}/mo
                 </span>
               </div>
               <div className="mt-2 flex items-center justify-between text-sm">
-                <span className="text-gray-600 dark:text-gray-400">{t('plan.newPlan')}</span>
-                <span className="font-medium text-accent-700 dark:text-accent-300">
+                <span className="text-secondary">{t('plan.newPlan')}</span>
+                <span className="font-medium text-brand-ink">
                   {planById(selected).name} — ${planById(selected).price}/mo
                 </span>
               </div>
@@ -174,9 +169,9 @@ export function PlanChangeModal({
       case 'success':
         return (
           <div className="space-y-4 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-900/30">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-success-soft">
               <svg
-                className="h-6 w-6 text-emerald-600 dark:text-emerald-400"
+                className="h-6 w-6 text-success-ink"
                 fill="none"
                 viewBox="0 0 24 24"
                 strokeWidth={2}
@@ -185,17 +180,17 @@ export function PlanChangeModal({
                 <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
               </svg>
             </div>
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+            <h2 className="text-lg font-semibold text-main">
               {t('plan.changeSuccess').replace('{plan}', planById(selected).name)}
             </h2>
             {prorated > 0 && (
-              <p className="text-sm text-gray-500 dark:text-gray-400">
+              <p className="text-sm text-secondary">
                 {t('plan.proratedAmount')}: ${(prorated / 100).toFixed(2)}
               </p>
             )}
             {nextBilling && (
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                {t('plan.nextBilling')}: {new Date(nextBilling).toLocaleDateString()}
+              <p className="text-sm text-secondary">
+                {t('plan.nextBilling')} {passDate(nextBilling) || nextBilling}
               </p>
             )}
             <Button variant="primary" size="md" type="button" onClick={onClose}>
@@ -207,9 +202,9 @@ export function PlanChangeModal({
       case 'error':
         return (
           <div className="space-y-4 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-danger-soft">
               <svg
-                className="h-6 w-6 text-red-600 dark:text-red-400"
+                className="h-6 w-6 text-danger-ink"
                 fill="none"
                 viewBox="0 0 24 24"
                 strokeWidth={2}
@@ -218,10 +213,8 @@ export function PlanChangeModal({
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
               </svg>
             </div>
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-              {t('plan.changeError')}
-            </h2>
-            {errorMsg && <p className="text-sm text-red-600 dark:text-red-400">{errorMsg}</p>}
+            <h2 className="text-lg font-semibold text-main">{t('plan.changeError')}</h2>
+            {errorMsg && <p className="text-sm text-danger-ink">{errorMsg}</p>}
             <div className="flex justify-center gap-3">
               <Button variant="primary" size="md" type="button" onClick={() => setStep('select')}>
                 {t('cta.retry')}

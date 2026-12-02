@@ -1,0 +1,330 @@
+/*
+ * Shared component classes, built on the tokens via Tailwind @apply.
+ * Used by Hugo templates (which cannot import React components), the
+ * candidate app, Hire and admin. React primitives in app/src/components/ui
+ * wrap these so markup stays identical before and after hydration.
+ */
+
+@layer base {
+  html {
+    font-family: var(--sw-font);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    scroll-padding-top: calc(var(--sw-nav-h) + 1.5rem);
+  }
+  body {
+    @apply bg-page text-main antialiased;
+    font-size: 1rem;
+    line-height: 1.6;
+    overflow-x: clip;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply text-main;
+    font-weight: 700;
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  :focus-visible {
+    outline: 3px solid rgb(var(--sw-focus));
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+  ::selection {
+    background: rgb(var(--sw-brand-tint));
+    color: rgb(var(--sw-main));
+  }
+  a:not([class]) {
+    @apply font-medium text-brand-ink underline underline-offset-[3px];
+  }
+  a:not([class]):hover {
+    text-decoration-thickness: 2px;
+  }
+  hr {
+    @apply border-muted;
+  }
+  /* Phones: 16px+ inputs avoid iOS zoom; 44px+ controls. */
+  @media (max-width: 767px) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    select,
+    textarea {
+      font-size: 16px;
+      min-height: 44px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* ── Layout ─────────────────────────────────────────────────── */
+  .container-page {
+    @apply mx-auto w-full max-w-container px-gutter;
+  }
+  .container-narrow {
+    @apply mx-auto w-full max-w-3xl px-gutter;
+  }
+  /* Inset colour block (stawi.org): sits in the page gutter, big radius. */
+  .block-inset {
+    @apply relative mx-2 overflow-hidden rounded-block sm:mx-3 lg:mx-4;
+  }
+  .block-brand {
+    @apply bg-brand text-white;
+  }
+  .block-brand :where(h1, h2, h3) {
+    @apply text-white;
+  }
+  .block-forest {
+    @apply bg-inverse text-inverse-on-2;
+  }
+  .block-forest :where(h1, h2, h3) {
+    @apply text-inverse-on;
+  }
+  .block-mint {
+    @apply bg-brand-soft;
+  }
+  /* Two-tone headline: light first line, bold second (stawi.org). */
+  .tone-light {
+    font-weight: 400;
+  }
+  .tone-mint {
+    @apply text-mint;
+  }
+
+  /* ── Type ───────────────────────────────────────────────────── */
+  .eyebrow {
+    @apply inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1 text-sm font-semibold text-brand-ink;
+  }
+  .block-brand .eyebrow {
+    @apply bg-brand-deep text-white;
+  }
+  .block-forest .eyebrow {
+    @apply bg-inverse-2 text-inverse-on;
+  }
+  .lead {
+    @apply text-lg text-secondary sm:text-xl;
+    line-height: 1.55;
+  }
+  .meta {
+    @apply text-sm tabular-nums text-secondary;
+  }
+  .link {
+    @apply font-semibold text-brand-ink underline underline-offset-[3px] hover:decoration-2;
+  }
+
+  /* ── Buttons: pills, one primary per screen ──────────────────── */
+  .btn {
+    @apply inline-flex min-h-control select-none items-center justify-center gap-2 whitespace-nowrap rounded-full border-[1.5px] border-transparent px-6 text-base font-semibold leading-none transition-colors;
+    letter-spacing: -0.01em;
+  }
+  .btn:active {
+    transform: translateY(1px);
+  }
+  .btn:disabled,
+  .btn[aria-disabled='true'] {
+    @apply cursor-not-allowed border-muted bg-surface-muted text-secondary;
+    transform: none;
+  }
+  .btn-primary {
+    @apply btn bg-brand text-brand-on hover:bg-brand-deep;
+  }
+  .btn-secondary {
+    @apply btn border-muted bg-surface text-main hover:border-main;
+  }
+  .btn-ghost {
+    @apply btn px-4 text-main hover:bg-surface-muted;
+  }
+  .btn-danger {
+    @apply btn bg-danger text-white hover:bg-danger/90;
+  }
+  .btn-light {
+    @apply btn bg-white text-brand hover:bg-mint;
+  }
+  .btn-outline-light {
+    @apply btn border-white/50 bg-transparent text-white hover:border-white hover:bg-white/10;
+  }
+  .btn-sm {
+    @apply min-h-[40px] px-4 text-sm;
+  }
+  .btn-lg {
+    @apply min-h-[54px] px-7 text-lg;
+  }
+  .btn-block {
+    @apply w-full;
+  }
+
+  /* ── Chips, tags ───────────────────────────────────────────── */
+  .chip {
+    @apply inline-flex min-h-[40px] items-center gap-1.5 rounded-full border-[1.5px] border-muted bg-surface px-4 text-sm font-semibold text-main transition-colors hover:border-main;
+  }
+  .chip[aria-pressed='true'],
+  .chip[aria-current='page'],
+  .chip[aria-checked='true'] {
+    @apply border-brand bg-brand text-brand-on;
+  }
+  .tag {
+    @apply inline-flex items-center gap-1 rounded-full bg-surface-muted px-2.5 py-0.5 text-xs font-semibold text-main;
+  }
+  .tag-brand {
+    @apply tag bg-brand-soft text-brand-ink;
+  }
+  .tag-pay {
+    @apply inline-flex items-center rounded-xs bg-warning-soft px-2 py-0.5 text-xs font-semibold text-warning-ink;
+  }
+  .tag-warn {
+    @apply tag bg-warning-soft text-warning-ink;
+  }
+  .tag-danger {
+    @apply tag bg-danger-soft text-danger-ink;
+  }
+  /* Legacy names kept so older markup renders on-system. */
+  .badge-type {
+    @apply tag-brand;
+  }
+  .badge-featured {
+    @apply tag-brand;
+  }
+
+  /* ── Surfaces ──────────────────────────────────────────────── */
+  .card {
+    @apply rounded-xl border border-muted bg-surface transition-colors;
+  }
+  a.card:hover,
+  .card-link:hover {
+    @apply border-muted-strong;
+  }
+  .panel {
+    @apply rounded-xl border border-muted bg-surface p-5 sm:p-6;
+  }
+  .well {
+    @apply rounded-xl bg-surface-muted p-5 sm:p-6;
+  }
+  .leaf {
+    border-radius: var(--sw-radius-leaf);
+  }
+
+  /* ── Forms ─────────────────────────────────────────────────── */
+  .field-label {
+    @apply mb-1.5 block text-sm font-semibold text-main;
+  }
+  .field-hint {
+    @apply mt-1.5 text-sm text-secondary;
+  }
+  .field-error {
+    @apply mt-1.5 text-sm font-medium text-danger-ink;
+  }
+  .input-field {
+    @apply block min-h-control w-full rounded-lg border-[1.5px] border-muted bg-surface px-4 text-base text-main placeholder:text-secondary transition-colors;
+  }
+  textarea.input-field {
+    @apply py-3;
+  }
+  .input-field:hover {
+    @apply border-muted-strong;
+  }
+  .input-field:focus {
+    @apply border-brand outline-none ring-0;
+    box-shadow: 0 0 0 3px rgb(var(--sw-brand) / 0.2);
+  }
+  .input-field[aria-invalid='true'] {
+    @apply border-danger;
+  }
+
+  /* ── Lists ─────────────────────────────────────────────────── */
+  .list-rows > li + li {
+    @apply border-t border-muted;
+  }
+
+  /* ── States ────────────────────────────────────────────────── */
+  .skeleton {
+    @apply animate-pulse rounded bg-surface-muted;
+  }
+  .callout {
+    @apply rounded-lg bg-surface-muted px-4 py-3 text-sm text-main;
+  }
+  .callout-warn {
+    @apply rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning-ink;
+  }
+  .callout-danger {
+    @apply rounded-lg bg-danger-soft px-4 py-3 text-sm text-danger-ink;
+  }
+
+  /* Legacy "ds-" helpers (kept so older markup renders on-system). */
+  .ds-stack {
+    @apply flex flex-col gap-6;
+  }
+  .ds-section-title {
+    @apply text-xl font-bold text-main;
+  }
+  .ds-section-desc {
+    @apply mt-1 max-w-2xl text-sm text-secondary;
+  }
+  .ds-meta {
+    @apply meta;
+  }
+  .ds-callout {
+    @apply callout;
+  }
+  .ds-callout-warn {
+    @apply callout-warn;
+  }
+  .ds-list {
+    @apply divide-y divide-muted overflow-hidden rounded-xl border border-muted bg-surface;
+  }
+  .ds-list-item {
+    @apply bg-surface p-4 transition-colors hover:bg-surface-hover;
+  }
+
+  /* ── Job description prose ─────────────────────────────────── */
+  .prose-job {
+    @apply max-w-measure text-base text-main sm:text-[1.0625rem];
+    line-height: 1.7;
+  }
+  .prose-job :where(p, ul, ol) {
+    @apply my-4;
+  }
+  .prose-job :where(h2, h3, h4) {
+    @apply mb-3 mt-8 font-bold text-main;
+  }
+  .prose-job :where(h2) {
+    @apply text-2xl;
+  }
+  .prose-job :where(h3, h4) {
+    @apply text-xl;
+  }
+  .prose-job :where(ul) {
+    @apply list-disc pl-6;
+  }
+  .prose-job :where(ol) {
+    @apply list-decimal pl-6;
+  }
+  .prose-job :where(li) {
+    @apply my-1.5 pl-1;
+  }
+  .prose-job :where(li)::marker {
+    @apply text-brand;
+  }
+  .prose-job :where(a) {
+    @apply link font-medium;
+  }
+  .prose-job :where(strong) {
+    @apply font-semibold;
+  }
+  .prose-job > :first-child {
+    @apply mt-0;
+  }
+}

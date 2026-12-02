@@ -10,6 +10,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -52,7 +53,7 @@ func ApplyDetailsHandler(deps ApplyDetailsDeps) http.HandlerFunc {
 		}
 		ctx := r.Context()
 		log := util.Log(ctx)
-		candidateID := httpmw.CandidateFromContext(ctx)
+		profileID := httpmw.ProfileIDFromContext(ctx)
 		idOrSlug := strings.TrimSpace(r.PathValue("id"))
 		if idOrSlug == "" {
 			httpmw.ProblemJSON(w, http.StatusBadRequest, "id_required", "opportunity id or slug is required")
@@ -63,9 +64,9 @@ func ApplyDetailsHandler(deps ApplyDetailsDeps) http.HandlerFunc {
 			return
 		}
 
-		cand, err := deps.Candidates.GetByID(ctx, candidateID)
+		cand, err := loadCandidateByProfileID(ctx, deps.Candidates, profileID)
 		if err != nil {
-			log.WithError(err).WithField("candidate_id", candidateID).
+			log.WithError(err).WithField("profile_id", profileID).
 				Error("me/apply: candidate lookup failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "candidate_lookup_failed", "could not load candidate profile")
 			return
@@ -87,7 +88,7 @@ func ApplyDetailsHandler(deps ApplyDetailsDeps) http.HandlerFunc {
 			Slug:          slug,
 			ApplyURL:      applyURL,
 		}
-		if statusFromCandidate(cand) == "active" {
+		if cand != nil && billing.Entitled(string(cand.Subscription)) {
 			out.HowToApply = howToApply
 		} else {
 			out.Locked = true

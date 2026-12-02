@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,10 +54,10 @@ func TestMeCVGetHandler_ReturnsPresentRefAndQuals(t *testing.T) {
 		Ready:              true,
 		QualificationsText: "## Qualifications\nGo, Postgres, Kubernetes",
 	}}
-	h := httpmw.NewCandidateAuth(nil)(v1.MeCVGetHandler(v1.UploadDeps{
+	h := httpmw.NewCandidateAuth(nil)(v1.MeCVGetHandler(v1.UploadDeps{CV: &cvupload.Service{
 		Profiles:  profiles,
 		Placement: &placement.Service{Store: store},
-	}))
+	}}))
 	req := httptest.NewRequest(http.MethodGet, "/me/cv", nil)
 	req.Header.Set("X-Candidate-ID", "cand_cvget")
 	rec := httptest.NewRecorder()
@@ -106,12 +107,17 @@ type invFakeCandReader struct {
 	err error
 }
 
-func (f *invFakeCandReader) GetByID(_ context.Context, _ string) (*domain.CandidateProfile, error) {
+// ResolveByProfileID returns a row whose product id differs from the
+// profile id, as every row created since they were separated does.
+func (f *invFakeCandReader) ResolveByProfileID(_ context.Context, profileID string) (*domain.CandidateProfile, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	c := &domain.CandidateProfile{Subscription: f.sub}
-	c.ID = "c"
+	if profileID != "c" {
+		return nil, nil
+	}
+	c := &domain.CandidateProfile{Subscription: f.sub, ProfileID: profileID}
+	c.ID = "xid_for_c"
 	return c, nil
 }
 
@@ -246,4 +252,31 @@ func TestUsageHistoryHandler_WithSummary(t *testing.T) {
 	require.Len(t, out, 1)
 	require.Equal(t, float64(7), out[0]["delivered"])
 	require.Equal(t, float64(3), out[0]["queued"])
+}
+
+// Apply details follow billing.Entitled: past_due (dunning grace) is paid,
+// a demoted subscriber is not.
+func TestApplyDetailsHandler_FollowsEntitlement(t *testing.T) {
+	t.Parallel()
+	for sub, locked := range map[domain.SubscriptionTier]bool{
+		domain.SubscriptionPastDue:   false,
+		domain.SubscriptionTrial:     false,
+		domain.SubscriptionCancelled: true,
+		domain.SubscriptionFree:      true,
+	} {
+		h := httpmw.NewCandidateAuth(nil)(v1.ApplyDetailsHandler(v1.ApplyDetailsDeps{
+			Candidates: &invFakeCandReader{sub: sub},
+			Store:      &invFakeApplyStore{id: "opp1", slug: "s1", url: "https://x", how: "Email hr@x"},
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/me/opportunities/opp1/apply", nil)
+		req.SetPathValue("id", "opp1")
+		req.Header.Set("X-Candidate-ID", "c")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+		require.Equal(t, locked, out["locked"] == true, sub)
+		require.Equal(t, !locked, out["how_to_apply"] == "Email hr@x", sub)
+	}
 }

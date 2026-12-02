@@ -1,40 +1,44 @@
-// Free tier shortlist: an unpaid user sees the first N matches in full and
-// the rest as locked rows with an upgrade prompt. Owner decision; N comes from
-// site-params freeShortlistSize (hugo.toml), the switch from freeTierDashboard.
+// Free-tier presentation rules for the signed-in, unpaid candidate. The
+// limits come from ui/data/free_tier.json (FREE_TIER), which the matching
+// API reads too: the server enforces them (it sends only the unlocked
+// matches plus locked_count, no fit score or apply URL, and answers 402
+// past the saved-jobs cap). These helpers only decide what to draw.
+import { FREE_TIER, type FreeTier } from '@design/brand';
 
-import { getConfig } from '@/utils/config';
-import { isPaidSubscriptionStatus } from '@/utils/userStage';
-
-/** Number of matches an unpaid user may see, or Infinity when nothing is locked. */
-export function matchAllowance(subscriptionStatus: string | null | undefined): number {
-  if (isPaidSubscriptionStatus(subscriptionStatus)) return Infinity;
-  const cfg = getConfig();
-  if (!cfg.freeTierDashboard) return Infinity; // hard paywall: unpaid users never get here
-  return cfg.freeShortlistSize;
+export interface TierAccess {
+  /** True when the user has an entitled (paid / past-due / trial) subscription. */
+  paid: boolean;
+  limits: FreeTier;
 }
 
-/**
- * Split feed rows into what is shown and how many matches are locked.
- * Only scored matches count against the allowance; saved/applied rows the
- * user created themselves always show. Order is preserved.
- */
-export function splitShortlist<T extends { score?: number }>(
-  items: T[],
-  allowance: number
-): { visible: T[]; locked: number } {
-  if (!Number.isFinite(allowance)) return { visible: items, locked: 0 };
-  const visible: T[] = [];
-  let matches = 0;
-  let locked = 0;
-  for (const it of items) {
-    if ((it.score ?? 0) > 0) {
-      matches++;
-      if (matches > allowance) {
-        locked++;
-        continue;
-      }
-    }
-    visible.push(it);
-  }
-  return { visible, locked };
+export function tierAccess(
+  status: string | null | undefined,
+  limits: FreeTier = FREE_TIER
+): TierAccess {
+  return { paid: status === 'active' || status === 'past_due' || status === 'trial', limits };
+}
+
+/** May this user use the one-tap apply shortcut on a match? */
+export function canDirectApply(access: TierAccess): boolean {
+  return access.paid || access.limits.directApply;
+}
+
+/** May this user see per-job fit scores? */
+export function canSeeFitScore(access: TierAccess): boolean {
+  return access.paid || access.limits.fitScore;
+}
+
+/** Saved-job allowance: null means unlimited. */
+export function savedJobsRemaining(savedCount: number, access: TierAccess): number | null {
+  if (access.paid) return null;
+  return Math.max(0, access.limits.savedJobsLimit - savedCount);
+}
+
+/** Plain-language alert timing for the dashboard. */
+export function alertTimingText(access: TierAccess): string {
+  if (access.paid) return 'New matches reach you as soon as we find them.';
+  const h = access.limits.alertDelayHours;
+  if (h <= 0) return 'New matches reach you as soon as we find them.';
+  const when = h % 24 === 0 ? `${h / 24} day${h === 24 ? '' : 's'}` : `${h} hours`;
+  return `On the free plan, new-match alerts arrive ${when} after paid members get them.`;
 }

@@ -84,7 +84,8 @@ export function evaluateProfileReadiness(
   // Server placement_ready is authoritative. Also accept chat-complete + CV
   // so a user who just finished chat is not stuck if placement rebuild lags.
   const ready = placementReady || (chatReady && cvPresent);
-  // Matches can run once we have a CV/capabilities signal — incomplete salary
+  // Matches can run once we have a CV/capabilities signal or a target role
+  // (capabilities is never missing once a title is set) — incomplete salary
   // or countries must not force “upload CV” on the Matches page.
   const matchCapable = placementReady || cvPresent || !capabilitiesMissing;
 

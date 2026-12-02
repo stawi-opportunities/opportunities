@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pitabwire/util"
 
@@ -24,7 +26,14 @@ type WebhookDeps struct {
 	// handler refuses every request (500) — and main.go declines to register
 	// the route at all (and fails boot when billing is otherwise enabled).
 	Secret string
+	// Now is the clock for the replay window (nil: time.Now).
+	Now func() time.Time
 }
+
+// WebhookReplayWindow is how far X-Payment-Timestamp may be from our clock.
+// A captured request stops verifying once it is older than this, so a
+// replay cannot re-drive activation later.
+const WebhookReplayWindow = 5 * time.Minute
 
 // webhookPayload is the minimal shape we read from a service-payment
 // completion callback. service-payment's webhook contract isn't pinned in
@@ -44,8 +53,12 @@ type webhookPayload struct {
 
 // WebhookHandler serves POST /billing/webhook — the unauthenticated
 // endpoint service-payment calls when a payment completes. It is NOT
-// JWT-gated (the provider has no candidate token); instead it verifies an
-// optional HMAC signature over the body. On a confirmed payment it drives
+// JWT-gated (the provider has no candidate token); instead it requires
+//
+//	X-Payment-Timestamp: <unix seconds>
+//	X-Payment-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<body>")>
+//
+// and rejects a timestamp outside WebhookReplayWindow of our clock. On a confirmed payment it drives
 // the same idempotent Activator the status poller and reconciler use, so
 // double-delivery is safe.
 func WebhookHandler(deps WebhookDeps) http.HandlerFunc {
@@ -71,7 +84,17 @@ func WebhookHandler(deps WebhookDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusInternalServerError, "webhook_not_configured", "webhook is not configured")
 			return
 		}
-		if !validSignature(deps.Secret, r.Header.Get("X-Payment-Signature"), body) {
+		now := time.Now
+		if deps.Now != nil {
+			now = deps.Now
+		}
+		ts, ok := freshTimestamp(r.Header.Get("X-Payment-Timestamp"), now())
+		if !ok {
+			log.Warn("billing/webhook: missing or stale timestamp")
+			httpmw.ProblemJSON(w, http.StatusUnauthorized, "invalid_signature", "signature verification failed")
+			return
+		}
+		if !validSignature(deps.Secret, r.Header.Get("X-Payment-Signature"), ts, body) {
 			log.Warn("billing/webhook: signature verification failed")
 			httpmw.ProblemJSON(w, http.StatusUnauthorized, "invalid_signature", "signature verification failed")
 			return
@@ -123,15 +146,32 @@ func normalizeWebhookStatus(status, state string) billing.Status {
 	}
 }
 
-// validSignature checks an HMAC-SHA256 hex signature over body. The header
-// may be "sha256=<hex>" or the bare hex digest.
-func validSignature(secret, header string, body []byte) bool {
+// freshTimestamp parses the unix-seconds timestamp header and reports
+// whether it lies within WebhookReplayWindow of now. It returns the header
+// text as signed.
+func freshTimestamp(header string, now time.Time) (string, bool) {
+	ts := strings.TrimSpace(header)
+	secs, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil {
+		return "", false
+	}
+	skew := now.Sub(time.Unix(secs, 0))
+	if skew < 0 {
+		skew = -skew
+	}
+	return ts, skew <= WebhookReplayWindow
+}
+
+// validSignature checks an HMAC-SHA256 hex signature over "<ts>.<body>".
+// The header may be "sha256=<hex>" or the bare hex digest.
+func validSignature(secret, header, ts string, body []byte) bool {
 	got := strings.TrimSpace(header)
 	got = strings.TrimPrefix(got, "sha256=")
 	if got == "" {
 		return false
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(ts + "."))
 	_, _ = mac.Write(body)
 	want := hex.EncodeToString(mac.Sum(nil))
 	return hmac.Equal([]byte(strings.ToLower(got)), []byte(want))

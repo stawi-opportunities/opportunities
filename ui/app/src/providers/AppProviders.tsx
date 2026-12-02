@@ -27,9 +27,12 @@ function ensureAnalyticsInitOnce() {
 export function AppProviders({
   children,
   initialState,
+  hydrating = false,
 }: {
   children: ReactNode;
   initialState?: DehydratedState;
+  /** Hydrating server markup: providers start from the server's view. */
+  hydrating?: boolean;
 }) {
   // Run once on first mount. Inside an effect so SSR/static HTML
   // generation (Hugo + prerender paths) doesn't touch window.
@@ -39,7 +42,7 @@ export function AppProviders({
 
   return (
     <ThemeProvider>
-      <AuthProvider>
+      <AuthProvider hydrating={hydrating}>
         <QueryProvider initialState={initialState}>
           <ToastProvider>
             <I18nProvider>{children}</I18nProvider>

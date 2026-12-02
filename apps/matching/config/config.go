@@ -1,6 +1,8 @@
 package config
 
 import (
+	"time"
+
 	fconfig "github.com/pitabwire/frame/v3/config"
 )
 
@@ -30,6 +32,32 @@ type CandidatesConfig struct {
 	// max_tokens is lowered so prompt plus output fit, and prompts that
 	// cannot fit fail fast instead of the model answering 400. 0 disables.
 	InferenceContextTokens int `env:"INFERENCE_CONTEXT_TOKENS" envDefault:"0"`
+	// InferenceMaxConcurrency caps simultaneous chat calls from this process
+	// (INFERENCE_MAX_CONCURRENCY). Callers beyond it wait for a slot instead
+	// of queueing on the GPU. 0 disables.
+	InferenceMaxConcurrency int `env:"INFERENCE_MAX_CONCURRENCY" envDefault:"4"`
+	// InferencePriority is the vLLM scheduling priority of chat calls made
+	// on behalf of a user (INFERENCE_PRIORITY; lower runs first). Matching's
+	// own enrichment calls are sent at extraction.PriorityBackground.
+	InferencePriority int `env:"INFERENCE_PRIORITY" envDefault:"0"`
+	// InferencePriorityEnabled (INFERENCE_PRIORITY_ENABLED) sends
+	// InferencePriority to vLLM. Turn it on only once vLLM runs
+	// --scheduling-policy=priority.
+	InferencePriorityEnabled bool `env:"INFERENCE_PRIORITY_ENABLED" envDefault:"false"`
+	// InferenceTimeoutSec is the chat client's timeout. CV sectioning
+	// generates thousands of tokens; Frame's 30 s default cut it off.
+	InferenceTimeoutSec int `env:"INFERENCE_TIMEOUT_SEC" envDefault:"180"`
+	// EmbeddingTimeoutSec is the embedding and rerank client's timeout.
+	EmbeddingTimeoutSec int `env:"EMBEDDING_TIMEOUT_SEC" envDefault:"30"`
+
+	// CVUploadRateLimit caps CV uploads per candidate within
+	// CVUploadRateWindow (each one queues an LLM sectioning job). 0 disables.
+	CVUploadRateLimit  int           `env:"CV_UPLOAD_RATE_LIMIT"  envDefault:"5"`
+	CVUploadRateWindow time.Duration `env:"CV_UPLOAD_RATE_WINDOW" envDefault:"10m"`
+	// CVUploadAttemptLimit caps upload attempts per candidate within the
+	// same window, counted before parsing (unreadable and hostile files
+	// included). 0 disables it.
+	CVUploadAttemptLimit int `env:"CV_UPLOAD_ATTEMPT_LIMIT" envDefault:"20"`
 
 	// Embeddings — optional, graceful no-op when empty.
 	// EmbeddingProvider: nvidia | google | custom.
@@ -99,6 +127,21 @@ type CandidatesConfig struct {
 	// MatchingFanOutEnabled defaults OFF (product: invoke-only matching).
 	// Set true to re-enable live Path A fan-out as jobs arrive.
 	MatchingFanOutEnabled bool `env:"MATCHING_FANOUT_ENABLED" envDefault:"false"`
+	// POST /_admin/matches/refanout re-publishes fan-out for live listings
+	// after a matching rule change. Batch caps one call; rate bounds publishes
+	// per second so the consumer is not flooded.
+	MatchingRefanOutMaxBatch   int     `env:"MATCHING_REFANOUT_MAX_BATCH"    envDefault:"500"`
+	MatchingRefanOutRatePerSec float64 `env:"MATCHING_REFANOUT_RATE_PER_SEC" envDefault:"50"`
+	// Retire pass (refanout?retire=true): listings evaluated per call and the
+	// safety breaker on matches retired per call.
+	MatchingRetireMaxBatch   int `env:"MATCHING_RETIRE_MAX_BATCH"    envDefault:"50"`
+	MatchingRetireMaxPerCall int `env:"MATCHING_RETIRE_MAX_PER_CALL" envDefault:"1000"`
+	// MatchingRetireMaxCallSeconds is the in-process time budget of one retire call.
+	MatchingRetireMaxCallSeconds int `env:"MATCHING_RETIRE_MAX_CALL_SECONDS" envDefault:"20"`
+	// MatchingRefanOutPublishURI is the queue URI re-fan-out publishes to
+	// (default: OPPORTUNITY_FANOUT_QUEUE_URI). Set it when that is a pull
+	// subscription URI that cannot be used for publishing.
+	MatchingRefanOutPublishURI string `env:"MATCHING_REFANOUT_PUBLISH_URI" envDefault:""`
 
 	// PlansURL is embedded into the weekly-jobs-digest event so the
 	// notification service's email template doesn't have to assume the
@@ -132,6 +175,14 @@ type CandidatesConfig struct {
 	// product default is index-only gap-fill (skip of GapFill is a later task).
 	// Set MATCHING_CANDIDATE_CHANGE_ENABLED=false to disable in emergency.
 	MatchingCandidateChangeEnabled bool `env:"MATCHING_CANDIDATE_CHANGE_ENABLED" envDefault:"true"`
+	// Candidate re-embed loop: rebuilds seeker vectors from before the Qwen
+	// query instruction (candidate_match_indexes.embedding_version < 2),
+	// CANDIDATE_REEMBED_BATCH per CANDIDATE_REEMBED_INTERVAL. Off by default:
+	// turn it on once every matching pod runs this release
+	// (docs/ops/matching-pipeline.md).
+	CandidateReembedEnabled  bool          `env:"CANDIDATE_REEMBED_ENABLED" envDefault:"false"`
+	CandidateReembedBatch    int           `env:"CANDIDATE_REEMBED_BATCH" envDefault:"32"`
+	CandidateReembedInterval time.Duration `env:"CANDIDATE_REEMBED_INTERVAL" envDefault:"30s"`
 	// MatchingMinScore is the default cosine-combined score floor for new
 	// candidate_match_indexes rows (0–1). Default 0.70 quality floor.
 	// Only opportunities scoring at or above this threshold become matches.
@@ -185,6 +236,10 @@ type CandidatesConfig struct {
 	// account is named "service_trustage", which the token hook emits as
 	// service_name. Empty allows no service callers.
 	AdminServiceCallers string `env:"ADMIN_SERVICE_CALLERS" envDefault:"service_trustage"`
+	// TalentServiceCallers lists the service_name claims allowed to list
+	// consented talent (GET /_internal/talent*): the Stawi CV Hire ATS.
+	// The token must carry the internal role and this app's audience.
+	TalentServiceCallers string `env:"TALENT_SERVICE_CALLERS" envDefault:"service_ats"`
 
 	// Billing / payments. BillingServiceURI points at the co-deployed
 	// service-payment + service-billing pod (set live to
@@ -206,9 +261,17 @@ type CandidatesConfig struct {
 	// NotificationServiceWorkloadAPITargetPath is the SPIFFE workload API
 	// target for service-notification (profile/fintech use the same pattern).
 	NotificationServiceWorkloadAPITargetPath string `env:"NOTIFICATION_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:"/ns/notifications/sa/service-notification"`
+	// NotificationSenderTenantID / NotificationSenderPartitionID name the
+	// Stawi CV product partition that candidate mail is sent under and its
+	// templates are kept in: its support_contacts.email (hello@stawicv.com)
+	// is the From address. Unset sends under this service account's own
+	// partition (the platform's sender).
+	NotificationSenderTenantID    string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
+	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
 	// Message templates registered in service-notification (profile-style
 	// MESSAGE_TEMPLATE_* config; override without code changes).
 	MessageTemplateMatchesReady     string `env:"MESSAGE_TEMPLATE_MATCHES_READY" envDefault:"template.opportunities.matches.ready"`
+	MessageTemplateMatchesFree      string `env:"MESSAGE_TEMPLATE_MATCHES_FREE" envDefault:"template.opportunities.matches.free"`
 	MessageTemplateMatchesDigest    string `env:"MESSAGE_TEMPLATE_MATCHES_DIGEST" envDefault:"template.opportunities.matches.digest"`
 	MessageTemplateWeeklyJobsDigest string `env:"MESSAGE_TEMPLATE_WEEKLY_JOBS_DIGEST" envDefault:"template.opportunities.weekly_jobs.digest"`
 	MessageTemplateCVStaleNudge     string `env:"MESSAGE_TEMPLATE_CV_STALE_NUDGE" envDefault:"template.opportunities.cv.stale_nudge"`
@@ -217,20 +280,35 @@ type CandidatesConfig struct {
 	// MessageTemplateATSInterviewScheduled is created by this setup Job for
 	// the ATS app, which sends it; keep it equal to the ATS app's value.
 	MessageTemplateATSInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
-	// BillingWebhookSecret enables HMAC-SHA256 verification of the
-	// service-payment completion webhook (X-Payment-Signature header over
-	// the raw body). Empty disables verification (dev/test only).
+	// MessageTemplatePassEndingSoon / MessageTemplatePassEnded are the
+	// one-month pass reminder (3 days before) and expiry emails.
+	MessageTemplatePassEndingSoon string `env:"MESSAGE_TEMPLATE_PASS_ENDING_SOON" envDefault:"template.opportunities.pass.ending_soon"`
+	MessageTemplatePassEnded      string `env:"MESSAGE_TEMPLATE_PASS_ENDED" envDefault:"template.opportunities.pass.ended"`
+	// MessageTemplateATSApplicationUpdated is created by this setup Job for
+	// the ATS app's application-status mail (received, rejected, hired).
+	MessageTemplateATSApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`
+	// MessageTemplateATSWorkspaceInvite is created by this setup Job for the
+	// ATS app's workspace invitation.
+	MessageTemplateATSWorkspaceInvite string `env:"MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE" envDefault:"template.opportunities.ats.workspace.invite"`
+	// MessageTemplateATSInterviewProposed is created by this setup Job for
+	// the ATS app's "pick an interview time" email.
+	MessageTemplateATSInterviewProposed string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED" envDefault:"template.opportunities.ats.interview.proposed"`
+	// BillingWebhookSecret is the HMAC-SHA256 key of the payment completion
+	// webhook: X-Payment-Signature = sha256=hex(HMAC(secret,
+	// "<X-Payment-Timestamp>.<raw body>")), timestamp within 5 minutes.
+	// Empty leaves the webhook route unregistered.
 	BillingWebhookSecret string `env:"BILLING_WEBHOOK_SECRET" envDefault:""`
 	// BillingReconcileBatch bounds how many pending checkouts one
 	// POST /_admin/billing/reconcile sweep examines.
 	BillingReconcileBatch int `env:"BILLING_RECONCILE_BATCH" envDefault:"200"`
-	// PublicSiteURL is the candidate SPA origin used as return_url after
-	// hosted checkout (…/dashboard/?billing=success).
-	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://opportunities.stawi.org"`
+	// PublicSiteURL is the public site origin, the one place this service
+	// takes it from: checkout return and cancel URLs
+	// (…/dashboard/?billing=success), e-mail links and the pricing link.
+	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://stawicv.com"`
 	// CheckoutServiceURI is the base for checkout's internal session API
 	// (cluster DNS, e.g. http://service-payment-checkout.finance.svc:80).
-	// When set, CreateCheckout opens pay.stawi.org embedded card checkout
-	// (Stripe Link style) instead of a Flutterwave multipay redirect.
+	// When set, CreateCheckout opens the pay.stawi.org hosted checkout page;
+	// without it checkout is refused.
 	CheckoutServiceURI string `env:"CHECKOUT_SERVICE_URI" envDefault:""`
 	// CheckoutInternalToken authenticates POST /internal/v1/sessions on checkout.
 	// Must match CHECKOUT_INTERNAL_TOKEN or CHECKOUT_SIGNING_SECRET there.

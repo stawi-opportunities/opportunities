@@ -16,9 +16,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 // LLM is the minimal text-completion interface the extractor needs.
@@ -91,9 +93,18 @@ type Extractor struct {
 	rerankDialect string
 
 	client HTTPDoer
+	// embedClient carries embedding and rerank calls (Config.EmbeddingHTTPClient).
+	embedClient HTTPDoer
+	// chatPriority is Config.ChatPriority; sent only when
+	// chatPriorityEnabled.
+	chatPriority        int
+	chatPriorityEnabled bool
 	// chatSlots bounds in-flight chat calls (Config.ChatMaxConcurrency);
 	// nil means unlimited.
 	chatSlots chan struct{}
+	// backgroundSlots caps background-priority calls at
+	// ChatMaxConcurrency-1, reserving a slot for interactive ones.
+	backgroundSlots chan struct{}
 
 	maxOutputTokens     int
 	contextWindowTokens int
@@ -113,18 +124,30 @@ type Extractor struct {
 func New(cfg Config) *Extractor {
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: extractionTimeout}
+		// API-key auth and its own 429/5xx retries: no bearer, no Frame retry.
+		hc = outbound.NewClient(extractionTimeout)
+	}
+	embedHC := cfg.EmbeddingHTTPClient
+	if embedHC == nil {
+		embedHC = hc
 	}
 	var embeddingSlots chan struct{}
 	if cfg.EmbeddingMaxConcurrency > 0 {
 		embeddingSlots = make(chan struct{}, cfg.EmbeddingMaxConcurrency)
 	}
-	var chatSlots chan struct{}
+	var chatSlots, backgroundSlots chan struct{}
 	if cfg.ChatMaxConcurrency > 0 {
 		chatSlots = make(chan struct{}, cfg.ChatMaxConcurrency)
 	}
+	if cfg.ChatMaxConcurrency > 1 && cfg.ChatPriority <= PriorityInteractive {
+		// A process that serves people keeps one slot for interactive
+		// calls; its background calls share the rest. A background-only
+		// process (crawler) has nobody to reserve for.
+		backgroundSlots = make(chan struct{}, cfg.ChatMaxConcurrency-1)
+	}
 	e := &Extractor{
 		chatSlots:            chatSlots,
+		backgroundSlots:      backgroundSlots,
 		baseURL:              strings.TrimRight(cfg.BaseURL, "/"),
 		apiKey:               cfg.APIKey,
 		model:                cfg.Model,
@@ -140,6 +163,9 @@ func New(cfg Config) *Extractor {
 		rerankModel:          cfg.RerankModel,
 		rerankDialect:        strings.ToLower(strings.TrimSpace(cfg.RerankDialect)),
 		client:               hc,
+		embedClient:          embedHC,
+		chatPriority:         cfg.ChatPriority,
+		chatPriorityEnabled:  cfg.ChatPriorityEnabled,
 		maxOutputTokens:      cfg.MaxOutputTokens,
 		contextWindowTokens:  cfg.ContextWindowTokens,
 		registry:             cfg.Registry,
@@ -170,6 +196,17 @@ type chatLLM struct{ e *Extractor }
 
 func (c chatLLM) Complete(ctx context.Context, prompt string) (string, error) {
 	return c.e.chat(ctx, prompt, true)
+}
+
+// CompleteCapped is Complete with max_tokens capped (see cappedLLM).
+func (c chatLLM) CompleteCapped(ctx context.Context, prompt string, maxTokens int64) (string, error) {
+	return c.e.chatCapped(ctx, prompt, true, maxTokens)
+}
+
+// cappedLLM is an LLM that can bound the length of one answer. Prompts with
+// a short, structured answer use it when the LLM offers it.
+type cappedLLM interface {
+	CompleteCapped(ctx context.Context, prompt string, maxTokens int64) (string, error)
 }
 
 // scriptContentRe matches <script type="application/ld+json">...</script>.
@@ -307,10 +344,20 @@ Output ONLY the classification string.`, strings.Join(sourceKinds, ", "))
 	if err != nil {
 		return "", fmt.Errorf("extraction classify: %w", err)
 	}
+	// Small models answer loosely ("Scholarship.", "**tender**", "Kind:
+	// deal"): punctuation and a leading "kind" label are ignored, and what
+	// is left must be exactly one allowed kind. A sentence ("This is not a
+	// tender") is an error, never a guess.
 	pick := strings.TrimSpace(strings.ToLower(out))
-	for _, k := range sourceKinds {
-		if pick == k {
-			return k, nil
+	words := strings.FieldsFunc(pick, func(r rune) bool { return !unicode.IsLetter(r) })
+	if len(words) == 2 && words[0] == "kind" {
+		words = words[1:]
+	}
+	if len(words) == 1 {
+		for _, k := range sourceKinds {
+			if words[0] == k {
+				return k, nil
+			}
 		}
 	}
 	return "", fmt.Errorf("classifier returned unknown kind %q (allowed: %v)", pick, sourceKinds)
@@ -531,38 +578,28 @@ func stripAllTags(s string) string {
 	return tagRe.ReplaceAllString(s, " ")
 }
 
-// maxEmbedChars keeps the passage under asymmetric-E5's 512-token window
-// (NVIDIA nv-embedqa-e5-v5 rejects longer input with HTTP 400). ~1200
-// runes ≈ safe headroom including the "passage: " prefix.
+// maxEmbedChars bounds embedding input (runes): the title, employer and the
+// start of the description, which carry the occupation and level.
 const maxEmbedChars = 1200
 
-// e5 retrieval prefixes. The intfloat/multilingual-e5-* models are trained
-// with asymmetric "query: " / "passage: " instructions. We index the
-// corpus items (opportunities) as passages and embed the search side
-// (candidate CVs, see apps/matching .../cv_embed.go) as queries. Cosine
-// similarity is symmetric, so a single stored vector per item is correct
-// in BOTH match directions: reverse-KNN (candidate query → opportunity
-// passages) and forward fan-out (opportunity → candidate-query passages)
-// both rank by cos(query_candidate, passage_opportunity).
-const (
-	EmbedPassagePrefix = "passage: "
-	EmbedQueryPrefix   = "query: "
-)
+// DocumentEmbedVersion identifies how listing vectors are built; a stored
+// vector with a lower opportunities.embedding_version is re-embedded by the
+// worker's backfill loop. 1: E5 "passage: " prefix. 2: no prefix, as
+// Qwen3-Embedding (stawi-embed) expects for documents (docs/ai.md: queries
+// carry an instruction, documents none).
+const DocumentEmbedVersion = 2
 
-// EmbedInput builds the canonical passage text fed to the embedding model
+// EmbedInput builds the canonical document text fed to the embedding model
 // from an opportunity's salient fields. Centralised so the live embed
-// handler (apps/worker/service/embed.go) and the offline backfill
-// (cmd/embed-backfill) produce byte-identical inputs — and therefore
-// directly comparable vectors — for the same row. The "passage: " prefix
-// is part of the input the model was trained on; it must be present
-// consistently for every indexed opportunity. Truncation to the model's
-// token window (TEI --auto-truncate enforces the 512-token cap
-// server-side) happens inside Embed.
+// handler (apps/worker/service/embed.go), the worker's re-embed loop and the
+// offline backfill (cmd/embed-backfill) produce byte-identical inputs — and
+// therefore directly comparable vectors — for the same row. No prefix: the
+// model takes documents as is (DocumentEmbedVersion 2).
 func EmbedInput(title, issuingEntity, description string) string {
 	// Descriptions are stored as HTML; strip tags so the embedding model
 	// sees prose, not markup noise.
 	plain := stripHTML(description)
-	return EmbedPassagePrefix + strings.Join([]string{title, issuingEntity, plain}, " · ")
+	return strings.Join([]string{title, issuingEntity, plain}, " · ")
 }
 
 // Embed generates an embedding vector for the given text via the OpenAI-
@@ -571,14 +608,11 @@ func EmbedInput(title, issuingEntity, description string) string {
 // configured so callers can skip storing the vector without treating the
 // pipeline step as failed.
 func (e *Extractor) Embed(ctx context.Context, text string) ([]float32, error) {
-	// 30s cap (was 5m): a hung or overloaded TEI call must not occupy a
-	// queue slot for minutes and starve embedding throughput. A genuinely
-	// slow embed will time out and (per EmbedHandler) be retried with
-	// backoff rather than block the worker.
-	embedCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+	// The embedding client's own timeout (Config.EmbeddingHTTPClient)
+	// bounds a hung TEI call; a slow embed fails and is retried by its
+	// queue consumer rather than holding a slot.
 	text = truncateText(text, maxEmbedChars)
-	return e.embed(embedCtx, text)
+	return e.embed(ctx, text)
 }
 
 // Complete sends prompt directly to the chat completions endpoint and returns

@@ -14,6 +14,7 @@ import (
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 )
 
 type fakeOnboardStore struct {
@@ -135,7 +136,7 @@ func TestCandidatesOnboardHandler_EmptyTargetJobTitleAccepted(t *testing.T) {
 	  "preferred_regions": [],
 	  "preferred_timezones": [],
 	  "preferred_languages": [],
-	  "job_types": ["job"],
+	  "job_types": [],
 	  "country": "KE",
 	  "plan": "starter",
 	  "agree_terms": true
@@ -148,7 +149,9 @@ func TestCandidatesOnboardHandler_EmptyTargetJobTitleAccepted(t *testing.T) {
 	require.NotNil(t, store.updatedCand)
 	require.Empty(t, store.updatedCand.TargetJobTitle)
 	require.True(t, trigger.called, "initial match trigger must fire after a successful onboard")
-	require.Equal(t, "cand_cand_onboard_1", trigger.candidateID)
+	// Matches and the match index are keyed by the profile id, not the
+	// product candidate id the store returns.
+	require.Equal(t, "cand_onboard_1", trigger.candidateID)
 	require.Equal(t, []string{"job"}, trigger.kinds)
 }
 
@@ -189,6 +192,35 @@ func TestCandidatesOnboardHandler_DoesNotDowngradePaidSubscription(t *testing.T)
 	require.Equal(t, "Backend Engineer", store.updatedCand.TargetJobTitle)
 }
 
+// Every entitled tier keeps the tier and plan it holds; only an unentitled
+// candidate takes the plan picked in the wizard. The handler never sets the
+// tier itself (the store does not write it either).
+func TestCandidatesOnboardHandler_EntitledTiersKeepPlan(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		tier     domain.SubscriptionTier
+		wantPlan string
+	}{
+		{domain.SubscriptionPaid, "managed"},
+		{domain.SubscriptionTrial, "managed"},
+		{domain.SubscriptionPastDue, "managed"},
+		{"active", "managed"}, // legacy entitled value
+		{domain.SubscriptionFree, "starter"},
+		{domain.SubscriptionCancelled, "starter"},
+	} {
+		t.Run(string(tc.tier), func(t *testing.T) {
+			t.Parallel()
+			store := &fakeOnboardStore{seed: &domain.CandidateProfile{Subscription: tc.tier, PlanID: "managed"}}
+			h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, reqOnboard(t, validBody)) // plan: starter
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, tc.tier, store.updatedCand.Subscription, "tier is never rewritten")
+			require.Equal(t, tc.wantPlan, store.updatedCand.PlanID)
+		})
+	}
+}
+
 func TestCandidatesOnboardHandler_StoreErrorReturnsProblemJSON(t *testing.T) {
 	t.Parallel()
 	store := &fakeOnboardStore{txErr: errors.New("db wedged")}
@@ -212,4 +244,183 @@ func TestCandidatesOnboardHandler_MethodOther(t *testing.T) {
 	r.Header.Set("X-Candidate-ID", "cand_x")
 	h.ServeHTTP(rec, r)
 	require.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+}
+
+type fakeOnboardContacts struct {
+	got []string
+	ids []string
+	err error
+}
+
+func (f *fakeOnboardContacts) EnsureDetails(_ context.Context, details []string, _ []string) ([]profilecontacts.Ref, error) {
+	f.got = append(f.got, details...)
+	refs := make([]profilecontacts.Ref, 0, len(f.ids))
+	for _, id := range f.ids {
+		refs = append(refs, profilecontacts.Ref{ID: id})
+	}
+	return refs, f.err
+}
+
+// A seeker without a CV picks occupations, a country and a town. The first
+// occupation becomes the target title, every occupation is stored as a
+// comma-separated preferred role (the form the matcher reads as titles),
+// languages are comma-separated too, and the initial match opts in to jobs.
+func TestCandidatesOnboardHandler_CVLessSeeker(t *testing.T) {
+	t.Parallel()
+	store := &fakeOnboardStore{}
+	trigger := &fakeOnboardMatchTrigger{}
+	contacts := &fakeOnboardContacts{ids: []string{"contact_1"}}
+	h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{
+		Store: store, Match: trigger, Contacts: contacts,
+	}))
+
+	const body = `{
+	  "target_job_title": "",
+	  "job_types": ["House help", " Cook ", ""],
+	  "preferred_languages": ["en", "sw"],
+	  "country": "KE",
+	  "town": " Kisumu ",
+	  "phone": "+254 700 000000",
+	  "whatsapp_alerts": true,
+	  "job_search_status": "actively_looking",
+	  "plan": "starter",
+	  "agree_terms": true
+	}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqOnboard(t, body))
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	c := store.updatedCand
+	require.NotNil(t, c)
+	require.Equal(t, "House help", c.TargetJobTitle)
+	require.Equal(t, "House help, Cook", c.PreferredRoles)
+	require.Equal(t, "en, sw", c.Languages)
+	require.Equal(t, "KE", c.PreferredCountries)
+	require.Equal(t, "Kisumu", c.PreferredLocations)
+	require.True(t, c.CommWhatsapp)
+	require.Equal(t, []string{"+254 700 000000"}, contacts.got)
+	require.Equal(t, []string{"contact_1"}, []string(c.CVContactIDs))
+	require.True(t, c.OnboardingComplete(), "title + country is the onboarding minimum")
+	require.Equal(t, []string{"job"}, trigger.kinds, "occupations are not opportunity kinds")
+}
+
+func TestCandidatesOnboardHandler_PhoneIsBestEffort(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		phone    string
+		contacts *fakeOnboardContacts
+		wantSent bool
+	}{
+		"profile service down": {phone: "0700000000", contacts: &fakeOnboardContacts{err: errors.New("unavailable")}, wantSent: true},
+		"oversized number":     {phone: "0700000000 0700000000 0700000000 07", contacts: &fakeOnboardContacts{ids: []string{"x"}}},
+		"blank number":         {phone: "  ", contacts: &fakeOnboardContacts{ids: []string{"x"}}},
+		"known id kept once":   {phone: "0700000000", contacts: &fakeOnboardContacts{ids: []string{"seed_contact"}}, wantSent: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := &fakeOnboardStore{seed: &domain.CandidateProfile{CVContactIDs: []string{"seed_contact"}}}
+			h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{
+				Store: store, Contacts: tc.contacts,
+			}))
+			body, err := json.Marshal(map[string]any{
+				"target_job_title": "Watchman", "country": "UG", "phone": tc.phone,
+				"plan": "starter", "agree_terms": true,
+			})
+			require.NoError(t, err)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, reqOnboard(t, string(body)))
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, tc.wantSent, len(tc.contacts.got) > 0)
+			require.Equal(t, []string{"seed_contact"}, []string(store.updatedCand.CVContactIDs),
+				"no new contact id on failure, and a known id is not duplicated")
+		})
+	}
+}
+
+// A seeker whose CV filled the profile is sent back to onboarding for the
+// one answer missing (the country). Submitting it must not wipe what the CV
+// and profile hub stored: blank answers keep the row's values, occupations
+// and the town go in front of the stored lists, and the currency changes
+// only together with a salary.
+func TestCandidatesOnboardHandler_ReonboardingKeepsRicherProfile(t *testing.T) {
+	t.Parallel()
+	store := &fakeOnboardStore{seed: &domain.CandidateProfile{
+		TargetJobTitle:     "Senior Accountant",
+		ExperienceLevel:    "senior",
+		JobSearchStatus:    "open_to_offers",
+		PreferredRoles:     "Accountant, Auditor",
+		PreferredRegions:   "Africa",
+		PreferredTimezones: "EAT",
+		Languages:          "en, fr",
+		PreferredLocations: "Nairobi, Mombasa",
+		SalaryMin:          100000,
+		SalaryMax:          150000,
+		Currency:           "KES",
+		WantsATSReport:     true,
+	}}
+	h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+
+	// What the onboarding form sends: its answers, blanks for the rest,
+	// the default USD currency without a salary.
+	const body = `{
+	  "target_job_title": "", "experience_level": "", "job_search_status": "",
+	  "job_types": ["Cook"], "preferred_regions": [], "preferred_timezones": [],
+	  "preferred_languages": [], "country": "KE", "town": "Kisumu",
+	  "currency": "USD", "wants_ats_report": false, "plan": "starter", "agree_terms": true
+	}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqOnboard(t, body))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	c := store.updatedCand
+	require.Equal(t, "Senior Accountant", c.TargetJobTitle, "a pick never replaces a stored title")
+	require.Equal(t, "senior", c.ExperienceLevel)
+	require.Equal(t, "open_to_offers", c.JobSearchStatus)
+	require.Equal(t, "Cook, Accountant, Auditor", c.PreferredRoles)
+	require.Equal(t, "Africa", c.PreferredRegions)
+	require.Equal(t, "EAT", c.PreferredTimezones)
+	require.Equal(t, "en, fr", c.Languages)
+	require.Equal(t, "Kisumu, Nairobi, Mombasa", c.PreferredLocations)
+	require.Equal(t, "KE", c.PreferredCountries)
+	require.Equal(t, "KES", c.Currency, "no salary submitted: currency unchanged")
+	require.EqualValues(t, 100000, c.SalaryMin)
+	require.True(t, c.WantsATSReport)
+	require.True(t, c.OnboardingComplete())
+}
+
+func TestCandidatesOnboardHandler_SubmittedAnswersReplaceAndSalarySetsCurrency(t *testing.T) {
+	t.Parallel()
+	store := &fakeOnboardStore{seed: &domain.CandidateProfile{
+		TargetJobTitle: "Accountant", Languages: "en", Currency: "KES", SalaryMin: 1,
+		PreferredLocations: "Kisumu, Nairobi",
+	}}
+	h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+	const body = `{"target_job_title":"Driver","preferred_languages":["en","sw"],"country":"UG",
+	  "town":"kisumu","salary_min":500,"currency":"USD","plan":"starter","agree_terms":true}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqOnboard(t, body))
+	require.Equal(t, http.StatusOK, rec.Code)
+	c := store.updatedCand
+	require.Equal(t, "Driver", c.TargetJobTitle)
+	require.Equal(t, "en, sw", c.Languages)
+	require.Equal(t, "UG", c.PreferredCountries)
+	require.Equal(t, "kisumu, Nairobi", c.PreferredLocations, "the town is not listed twice")
+	require.EqualValues(t, 500, c.SalaryMin)
+	require.Equal(t, "USD", c.Currency)
+}
+
+// Employment types are not jobs: they never become the target title.
+func TestCandidatesOnboardHandler_EmploymentTypesAreNotTheJob(t *testing.T) {
+	t.Parallel()
+	store := &fakeOnboardStore{}
+	h := httpmw.NewCandidateAuth(nil)(v1.CandidatesOnboardHandler(v1.CandidatesOnboardDeps{Store: store}))
+	const body = `{"target_job_title":"Internship","job_types":["Full-time","Nurse"],"country":"KE",
+	  "plan":"starter","agree_terms":true}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, reqOnboard(t, body))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "Nurse", store.updatedCand.TargetJobTitle)
+	require.True(t, store.updatedCand.OnboardingComplete())
 }

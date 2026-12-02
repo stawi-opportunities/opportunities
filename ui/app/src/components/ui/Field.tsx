@@ -14,17 +14,17 @@ export function Field({ label, error, hint, children, className }: FieldProps) {
   return (
     <div className={clsx('min-w-0', className)}>
       {label && (
-        <label htmlFor={id} className="block text-sm font-medium text-main">
+        <label htmlFor={id} className="field-label">
           {label}
         </label>
       )}
-      <div className={label ? 'mt-1.5' : ''}>{children(id)}</div>
+      <div>{children(id)}</div>
       {error ? (
-        <p className="mt-1.5 text-sm text-red-600 dark:text-red-400" role="alert">
+        <p className="field-error" role="alert">
           {error}
         </p>
       ) : hint ? (
-        <p className="mt-1.5 text-xs leading-relaxed text-secondary">{hint}</p>
+        <p className="field-hint">{hint}</p>
       ) : null}
     </div>
   );

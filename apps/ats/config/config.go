@@ -20,21 +20,69 @@ type Config struct {
 	NotificationServiceURI string `env:"NOTIFICATION_SERVICE_URI" envDefault:""`
 	// NotificationServiceWorkloadAPITargetPath optional SPIFFE path.
 	NotificationServiceWorkloadAPITargetPath string `env:"NOTIFICATION_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:"/ns/notifications/sa/service-notification"`
+	// NotificationSenderTenantID / NotificationSenderPartitionID name the
+	// Stawi CV product partition (not the employer's) that candidate mail is
+	// sent under: service-notification takes the From address from that
+	// partition's support_contacts.email (hello@stawicv.com) and looks the
+	// templates up there. Required with NOTIFICATION_SERVICE_URI.
+	NotificationSenderTenantID    string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
+	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
 	// MessageTemplateInterviewScheduled is the notification template name.
 	MessageTemplateInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
+	// MessageTemplateApplicationUpdated is the application-status template
+	// (received, rejected, hired).
+	MessageTemplateApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`
+	// MessageTemplateInterviewProposed asks the candidate to pick a time.
+	MessageTemplateInterviewProposed string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED" envDefault:"template.opportunities.ats.interview.proposed"`
+	// MessageTemplateWorkspaceInvite is the workspace invitation template.
+	MessageTemplateWorkspaceInvite string `env:"MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE" envDefault:"template.opportunities.ats.workspace.invite"`
+
+	// TenancyServiceURI dials service-tenancy to create workspace partitions
+	// (CreatePartition as this service account). Required with JWT.
+	TenancyServiceURI string `env:"TENANCY_SERVICE_URI" envDefault:""`
+	// TenancyServiceWorkloadAPITargetPath optional SPIFFE path.
+	TenancyServiceWorkloadAPITargetPath string `env:"TENANCY_SERVICE_WORKLOAD_API_TARGET_PATH" envDefault:""`
+	// WorkspaceTenantID is the tenant employer workspaces are created in
+	// (the Stawi CV tenant), each a child of the Stawi CV Hire container
+	// partition; never chosen by a request.
+	WorkspaceTenantID string `env:"HIRE_WORKSPACE_TENANT_ID" envDefault:""`
+	// WorkspaceContainerPartitionID is the "Stawi CV Hire" container
+	// partition of the workspace tenant: every workspace partition is its
+	// child (and service_ats's grants are anchored on it). Required with
+	// TENANCY_SERVICE_URI.
+	WorkspaceContainerPartitionID string `env:"HIRE_WORKSPACE_CONTAINER_PARTITION_ID" envDefault:""`
+	// WorkspaceRegistryPartitionID is the partition of the Stawi CV tenant
+	// the workspace registry (workspaces, members, invites) lives in: the
+	// Stawi CV partition. Required with JWT. Profile lookups act in it too.
+	WorkspaceRegistryPartitionID string `env:"HIRE_WORKSPACE_REGISTRY_PARTITION_ID" envDefault:""`
+	// WorkspaceDailyCap caps new workspaces a day across all employers.
+	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
+
+	// ProfileServiceURI is service-profile, called with the caller's own
+	// token to read the caller's verified email addresses (creating a
+	// workspace, accepting an invite). Required with JWT.
+	ProfileServiceURI string `env:"PROFILE_SERVICE_URI" envDefault:""`
 
 	// CORSAllowedOrigins is the comma-separated list of browser origins
 	// allowed to call this API with credentials: exact origins
-	// ("https://opportunities.stawi.org") or wildcard subdomains
-	// ("https://*.stawi.org"). Empty sets no CORS headers (the edge owns CORS).
+	// ("https://stawicv.com") or wildcard subdomains
+	// ("https://*.stawicv.com"). Empty sets no CORS headers (the edge owns CORS).
 	CORSAllowedOrigins string `env:"CORS_ALLOWED_ORIGINS" envDefault:""`
 
-	// PublicSiteURL is used for deep links in interview emails.
-	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://opportunities.stawi.org"`
+	// PublicSiteURL is the public site origin, the one place this service
+	// takes it from (deep links in interview emails).
+	PublicSiteURL string `env:"PUBLIC_SITE_URL" envDefault:"https://stawicv.com"`
 
-	// MatchingDatabaseURL optional separate read DB for candidate_profiles shortlist.
-	// When empty, matching uses the primary ATS datastore (no-op if tables absent).
-	MatchingDatabaseURL string `env:"ATS_MATCHING_DATABASE_URL" envDefault:""`
+	// MatchingServiceURI is opportunities-matching, the consented talent
+	// pool (GET /_internal/talent with this app's token; the requested
+	// audiences must include /matching). Empty: no suggested candidates.
+	MatchingServiceURI string `env:"MATCHING_SERVICE_URI" envDefault:""`
+
+	// EmployerListingQueueURL publishes job listing changes to the catalog
+	// (subject svc.opportunities.catalog.employer_listing.v1; the worker
+	// consumes it). Required with AUTH_REQUIRE_JWT=true: without it a
+	// published job never reaches the public board.
+	EmployerListingQueueURL string `env:"EMPLOYER_LISTING_QUEUE_URL" envDefault:""`
 
 	// OutboxPollIntervalSeconds between outbox drain cycles (default 15).
 	OutboxPollIntervalSeconds int `env:"ATS_OUTBOX_POLL_SECONDS" envDefault:"15"`

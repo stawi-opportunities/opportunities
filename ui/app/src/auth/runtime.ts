@@ -10,6 +10,16 @@ let instance: AuthRuntime | null = null;
 
 export const opportunitiesAuthScopes = ['openid', 'profile', 'offline_access'] as const;
 
+/**
+ * Where Hydra sends the browser after sign-out: the site root, the one
+ * post-logout URI registered on the client (deployment repo,
+ * opportunities-client-uris). The library default is the current page,
+ * which Hydra rejects anywhere but "/".
+ */
+export function logoutRedirectURI(): string {
+  return typeof window !== 'undefined' ? `${window.location.origin}/` : '/';
+}
+
 export function authRuntime(): AuthRuntime {
   if (instance) return instance;
   const cfg = getConfig();
@@ -19,6 +29,7 @@ export function authRuntime(): AuthRuntime {
     idpBaseUrl: cfg.oidcIssuer,
     apiBaseUrl: cfg.candidatesAPIURL,
     redirectUri: cfg.oidcRedirectURI,
+    logoutRedirectUri: logoutRedirectURI(),
     scopes: [...opportunitiesAuthScopes],
     skipFedCM: true,
   });

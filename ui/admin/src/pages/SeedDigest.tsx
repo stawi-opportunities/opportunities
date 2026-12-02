@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { getSeedDigest, type SeedDigestResponse } from "@/api/admin-client";
 import { RejectionChart } from "@/components/RejectionChart";
+import { ScrollTable } from "@/components/ui/ScrollTable";
 
 // SeedDigest renders GET /admin/trace/seeds/{id}/digest?date=YYYY-MM-DD:
 // a one-day rollup of crawl jobs, variants emitted/published/rejected
@@ -29,7 +30,7 @@ export function SeedDigest() {
       <header>
         <h1>
           Digest{" "}
-          <small style={{ fontWeight: "normal", color: "#666" }}>
+          <small style={{ fontWeight: "normal", color: "var(--c-text-secondary)" }}>
             for{" "}
             <Link to={`/sources/${encodeURIComponent(id ?? "")}`}>{id}</Link> on{" "}
             {date}
@@ -52,7 +53,7 @@ export function SeedDigest() {
         <>
           <section>
             <h2>Counts</h2>
-            <table>
+            <ScrollTable>
               <tbody>
                 {data.crawl_jobs != null && (
                   <tr>
@@ -73,7 +74,7 @@ export function SeedDigest() {
                   <td>{data.variants_rejected}</td>
                 </tr>
               </tbody>
-            </table>
+            </ScrollTable>
             <p style={{ marginTop: "0.5rem" }}>
               <small>
                 data source: <code>{data.data_source}</code>

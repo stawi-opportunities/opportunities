@@ -3,7 +3,15 @@ package jobqueue
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
+
+// SmokeTestSourceID is the designated source of synthetic listings that
+// platform smoke tests write. Such a listing is never public: the schema
+// (opportunities_smoke_source_hidden) refuses it unless it is hidden, and
+// every public read already excludes hidden rows.
+const SmokeTestSourceID = "zz-smoke-test"
 
 // QueueRecord is mutable leased work. It deliberately remains an ordinary
 // PostgreSQL table because workers update claims, attempts, and terminal state.
@@ -30,10 +38,13 @@ type QueueRecord struct {
 func (QueueRecord) TableName() string { return "job_ingest_queue" }
 
 type OpportunityRecord struct {
-	CanonicalID string  `gorm:"primaryKey;type:varchar(20)"`
-	Slug        string  `gorm:"type:text;not null;uniqueIndex"`
-	Kind        string  `gorm:"type:text;not null;index;index:opportunities_kind_country_idx,priority:1,where:hidden=false AND status='active'"`
-	SourceID    *string `gorm:"type:varchar(20);index"`
+	// opportunities_sitemap_idx covers the sitemap feed's keyset scan of
+	// live listings (canonical_id order; slug, kind, posted_at,
+	// first_seen_at and deadline read from the index).
+	CanonicalID string  `gorm:"primaryKey;type:varchar(20);index:opportunities_sitemap_idx,priority:1,where:hidden=false AND status='active'"`
+	Slug        string  `gorm:"type:text;not null;uniqueIndex;index:opportunities_sitemap_idx,priority:2"`
+	Kind        string  `gorm:"type:text;not null;index;index:opportunities_kind_country_idx,priority:1,where:hidden=false AND status='active';index:opportunities_sitemap_idx,priority:3"`
+	SourceID    *string `gorm:"type:varchar(20);index;check:opportunities_smoke_source_hidden,source_id IS DISTINCT FROM 'zz-smoke-test' OR hidden"`
 	Title       string  `gorm:"type:text;not null"`
 	Description *string `gorm:"type:text"`
 	// HowToApply holds paywalled application instructions (sanitized HTML).
@@ -48,8 +59,8 @@ type OpportunityRecord struct {
 	City           *string    `gorm:"type:text"`
 	Remote         bool       `gorm:"not null;default:false"`
 	ApplyURL       string     `gorm:"type:text;not null;check:opportunities_apply_url_required,btrim(apply_url) <> ''"`
-	PostedAt       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:2,sort:desc nulls last"`
-	Deadline       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:1,where:hidden=false AND status='active'"`
+	PostedAt       *time.Time `gorm:"index;index:opportunities_company_idx,priority:2,sort:desc nulls last;index:opportunities_active_closing_soon_idx,priority:2,sort:desc nulls last;index:opportunities_sitemap_idx,priority:4"`
+	Deadline       *time.Time `gorm:"index;index:opportunities_active_closing_soon_idx,priority:1,where:hidden=false AND status='active';index:opportunities_sitemap_idx,priority:6"`
 	Currency       *string    `gorm:"type:text"`
 	AmountMin      *float64
 	AmountMax      *float64
@@ -57,18 +68,39 @@ type OpportunityRecord struct {
 	Seniority      *string   `gorm:"type:text;index:opportunities_seniority_idx,where:hidden=false AND status='active' AND seniority IS NOT NULL"`
 	GeoScope       *string   `gorm:"type:text;index:opportunities_geo_scope_idx,where:hidden=false AND status='active' AND geo_scope IS NOT NULL"`
 	Status         string    `gorm:"type:text;not null;default:active;index"`
-	FirstSeenAt    time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_idx,priority:2,sort:desc"`
+	FirstSeenAt    time.Time `gorm:"not null;default:now();index:opportunities_peel_backlog_v2_idx,priority:2,sort:desc;index:opportunities_sitemap_idx,priority:5"`
 	LastSeenAt     time.Time `gorm:"not null;default:now();index;index:opportunities_active_recent_idx,sort:desc,where:hidden=false AND status='active';index:opportunities_kind_country_idx,priority:3,sort:desc"`
-	// Attributes carries the peel marker; opportunities_peel_backlog_idx serves
+	// Attributes carries the peel marker; opportunities_peel_backlog_v2_idx serves
 	// howtoapply.FetchBatch, whose predicate (backlogPredicate) it repeats.
-	Attributes json.RawMessage `gorm:"type:jsonb;not null;default:'{}';index:opportunities_peel_backlog_idx,priority:1,expression:(COALESCE(attributes->>'how_to_apply_peel'\\,'') = 'stale') DESC,where:hidden=false AND status='active' AND COALESCE(attributes->>'how_to_apply_peel'\\,'') <> 'failed' AND (description_raw IS NOT NULL OR (COALESCE(attributes->>'how_to_apply_peel'\\,'') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)='')))"`
+	Attributes json.RawMessage `gorm:"type:jsonb;not null;default:'{}';index:opportunities_peel_backlog_v2_idx,priority:1,expression:(COALESCE(attributes->>'how_to_apply_peel'\\,'') = 'stale') DESC,where:hidden=false AND status='active' AND COALESCE(attributes->>'how_to_apply_peel'\\,'') <> 'failed' AND (description_raw IS NOT NULL OR (COALESCE(attributes->>'how_to_apply_peel'\\,'') = '' AND (how_to_apply IS NULL OR btrim(how_to_apply)='')) OR (attributes->>'how_to_apply_peel' IN ('ok'\\,'none') AND COALESCE(attributes->>'how_to_apply_peel_src'\\,'') <> '' AND attributes->>'how_to_apply_peel_src' NOT LIKE 'v2:%'))"`
 	// Embedding is the pgvector column the worker writes and matching reads
 	// with raw SQL; gorm only creates it (no read or write permission).
 	Embedding *string `gorm:"type:vector(1024);->:false;<-:false;index:opportunities_embedding_hnsw,type:hnsw,expression:embedding vector_cosine_ops,where:embedding IS NOT NULL AND hidden=false AND status='active'"`
+	// EmbeddedContentHash is the FreshnessKey of the input the stored embedding
+	// was last written for (SetEmbedding). Re-observations skip the embed and
+	// fan-out only while it matches the observation's key; NULL until the
+	// first embed written after this column existed.
+	EmbeddedContentHash *string `gorm:"type:text"`
+	// EmbeddingVersion is the extraction.DocumentEmbedVersion the stored
+	// vector was built with (0: none or before versioning); the worker's
+	// re-embed loop brings older rows up to date.
+	EmbeddingVersion int `gorm:"not null;default:0;index:opportunities_embedding_version_idx,where:hidden=false AND status='active'"`
+	// EmbeddingAttempts counts failed re-embeds of this row; the loop skips a
+	// row after reembedMaxAttempts so one bad listing never stalls the rest.
+	EmbeddingAttempts int `gorm:"not null;default:0"`
+	// EmbeddingLeaseUntil: a worker replica re-embedding this row holds it
+	// until then (ClaimStaleEmbeddings), so replicas never embed the same row.
+	EmbeddingLeaseUntil *time.Time
 	// SearchTSV is the generated full-text column the jobs API searches
-	// (search_tsv @@ websearch_to_tsquery), served by a GIN index; gorm only
+	// (search_tsv @@ plainto_tsquery), served by a GIN index; gorm only
 	// creates it.
-	SearchTSV    *string `gorm:"column:search_tsv;index:opportunities_search_tsv_gin,type:gin;type:tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(issuing_entity, '') || ' ' || coalesce(city, '') || ' ' || coalesce(region, '') || ' ' || coalesce(country, '') || ' ' || coalesce(employment_type, '') || ' ' || coalesce(seniority, '') || ' ' || coalesce(slug, ''))) STORED;->:false;<-:false"`
+	SearchTSV *string `gorm:"column:search_tsv;index:opportunities_search_tsv_gin,type:gin;type:tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(issuing_entity, '') || ' ' || coalesce(city, '') || ' ' || coalesce(region, '') || ' ' || coalesce(country, '') || ' ' || coalesce(employment_type, '') || ' ' || coalesce(seniority, '') || ' ' || coalesce(slug, ''))) STORED;->:false;<-:false"`
+	// CompanyKey is the employer name folded for grouping (domain.EmployerKey:
+	// case, punctuation, a leading "the" and trailing legal forms like Ltd or
+	// GmbH dropped). opportunities_company_idx serves the related endpoint's
+	// "more from this employer" list: live rows of one key, newest first. gorm
+	// only creates it.
+	CompanyKey   *string `gorm:"column:company_key;type:text GENERATED ALWAYS AS (NULLIF(regexp_replace(regexp_replace(btrim(regexp_replace(replace(regexp_replace(replace(replace(replace(replace(replace(replace(translate(coalesce(issuing_entity, ''), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '&amp', '&'), '&quot', ' '), '&nbsp', ' '), '&apos', ' '), '&lt', ' '), '&gt', ' '), '&#[0-9]+', ' ', 'g'), '&', ' and '), '[^a-z0-9\\u00c0-\\u1fff\\u2070-\\u2fff\\u3040-\\U0010ffff]+', ' ', 'g')), '^the (?=.)', ''), '(?<=.)( (ltd|limited|plc|inc|incorporated|llc|gmbh|ag|pty|corp|corporation|co|sa|sas|bv|nv|llp|kg|se))+$', ''), '')) STORED;->:false;<-:false;index:opportunities_company_idx,priority:1,where:company_key IS NOT NULL AND hidden=false AND status='active'"`
 	QualityScore *float64
 	Hidden       bool                      `gorm:"not null;default:false;index"`
 	HiddenReason *string                   `gorm:"type:text"`
@@ -79,19 +111,48 @@ type OpportunityRecord struct {
 
 func (OpportunityRecord) TableName() string { return "opportunities" }
 
+// OpportunityIdentityRecord maps a board posting's hard key to its
+// canonical. One canonical has several hard keys when boards list the same
+// opportunity (see OpportunityDedupeKeyRecord).
 type OpportunityIdentityRecord struct {
 	HardKey     string    `gorm:"primaryKey;type:text"`
-	CanonicalID string    `gorm:"type:varchar(20);not null;uniqueIndex"`
+	CanonicalID string    `gorm:"type:varchar(20);not null;index:opportunity_identities_canonical_idx"`
 	CreatedAt   time.Time `gorm:"not null;default:now()"`
 }
 
 func (OpportunityIdentityRecord) TableName() string { return "opportunity_identities" }
 
+// OpportunityDedupeKeyRecord maps a cross-source identity
+// (domain.BuildDedupeKey: kind, employer, title, place, country) to the
+// canonical that owns it, so a listing first seen on another board joins
+// that canonical instead of becoming a duplicate. opportunity_identities
+// stays the within-source identity (one hard key per board posting).
+type OpportunityDedupeKeyRecord struct {
+	DedupeKey   string `gorm:"primaryKey;type:varchar(64)"`
+	CanonicalID string `gorm:"type:varchar(20);not null;index"`
+	// HardKey is the board posting whose sighting registered the key, so a
+	// posting whose title or place changed can retire the key it left behind.
+	// Null on rows written before the column existed; they register it when
+	// their canonical is next sighted.
+	HardKey   *string   `gorm:"type:text;index"`
+	CreatedAt time.Time `gorm:"not null;default:now()"`
+	UpdatedAt time.Time `gorm:"not null;default:now()"`
+}
+
+func (OpportunityDedupeKeyRecord) TableName() string { return "opportunity_dedupe_keys" }
+
 type OpportunitySourceRecord struct {
-	CanonicalID    string    `gorm:"primaryKey;type:varchar(20);not null;index"`
-	SourceID       string    `gorm:"primaryKey;type:varchar(20);not null;index;index:opportunity_sources_source_idx,priority:1"`
-	ExternalID     string    `gorm:"primaryKey;type:text;not null;default:''"`
-	ApplyURL       string    `gorm:"type:text;not null;check:opportunity_sources_apply_url_required,btrim(apply_url) <> ''"`
+	CanonicalID string `gorm:"primaryKey;type:varchar(20);not null;index"`
+	SourceID    string `gorm:"primaryKey;type:varchar(20);not null;index;index:opportunity_sources_source_idx,priority:1"`
+	ExternalID  string `gorm:"primaryKey;type:text;not null;default:''"`
+	ApplyURL    string `gorm:"type:text;not null;check:opportunity_sources_apply_url_required,btrim(apply_url) <> ''"`
+	// SourceURL is the board page the listing was last read from. Null on
+	// rows written before the column existed; set on their next sighting.
+	// Its (source_id, source_url) index is deliberately not declared here:
+	// AutoMigrate would build it with a plain CREATE INDEX, blocking writes
+	// on a large table. The product setup step builds it CONCURRENTLY
+	// (apps/matching/service/migrate: OpportunitySourcesSourceURLIndex).
+	SourceURL      *string   `gorm:"type:text"`
 	ContentHash    *string   `gorm:"type:varchar(64)"`
 	FirstSeenAt    time.Time `gorm:"not null;default:now()"`
 	LastSeenAt     time.Time `gorm:"not null;default:now();index;index:opportunity_sources_source_idx,priority:2,sort:desc"`
@@ -150,3 +211,52 @@ type CatalogCommandRecord struct {
 }
 
 func (CatalogCommandRecord) TableName() string { return "catalog_commands" }
+
+// ClosedSourceParkRecord is a source the expiry sweep parked because
+// robots.txt or its terms have closed it to the crawler past the grace
+// period (see ExpiryPolicy.ClosedGrace). Nothing of the source is hidden
+// automatically: an operator reviews it and releases it (ReleaseClosedSource)
+// or lets it be. One row per source; the sweep refreshes the counts.
+type ClosedSourceParkRecord struct {
+	domain.BaseModel `gorm:"embedded"`
+	SourceID         string    `gorm:"type:varchar(20);not null;uniqueIndex"`
+	WaitingState     string    `gorm:"type:varchar(32);not null"`
+	WaitingSince     time.Time `gorm:"type:timestamptz;not null"`
+	// Active and WouldHide: the source's active listings, and how many a
+	// release would hide (last seen before WaitingSince, carried by no
+	// other source).
+	Active     int64      `gorm:"not null;default:0"`
+	WouldHide  int64      `gorm:"not null;default:0"`
+	ParkedAt   time.Time  `gorm:"type:timestamptz;not null;default:now()"`
+	ReleasedAt *time.Time `gorm:"type:timestamptz"`
+	ReleasedBy string     `gorm:"type:varchar(64);not null;default:''"`
+	// Released is how many listings the release hid.
+	Released int64 `gorm:"not null;default:0"`
+}
+
+func (ClosedSourceParkRecord) TableName() string { return "closed_source_parks" }
+
+// UnobservedListingRecord is a listing a crawl run saw on the board but
+// could not store: the accept gate refused it, or its page answered but
+// yielded nothing usable (a challenge page). The run did not observe it,
+// yet it may be a listing the source already holds. When the run's pass
+// reconciles, the worker treats a held lineage matching it (external_id,
+// apply_url or source_url) as observed rather than taking it down, and
+// refuses the reconcile when it cannot rule out that it is one
+// (Store.RecordUnobserved, runReconcile). Rows are written as the run's
+// pages are read, so a slice that crashes or loses its lease loses none.
+type UnobservedListingRecord struct {
+	domain.BaseModel `gorm:"embedded"`
+	RunID            string `gorm:"type:varchar(20);not null;uniqueIndex:unobserved_listings_identity_idx,priority:1"`
+	SourceID         string `gorm:"type:varchar(20);not null;index"`
+	ExternalID       string `gorm:"type:text;not null;default:'';uniqueIndex:unobserved_listings_identity_idx,priority:2"`
+	ApplyURL         string `gorm:"type:text;not null;default:'';uniqueIndex:unobserved_listings_identity_idx,priority:3"`
+	SourceURL        string `gorm:"type:text;not null;default:'';uniqueIndex:unobserved_listings_identity_idx,priority:4"`
+	// Reason: rejected (the accept gate) or unusable (the page).
+	Reason string `gorm:"type:varchar(16);not null"`
+	// NotDetail: the source's explicit detail-URL pattern rules the page
+	// out as a job-detail page, so it cannot be a held listing.
+	NotDetail bool `gorm:"not null;default:false"`
+}
+
+func (UnobservedListingRecord) TableName() string { return "unobserved_listings" }

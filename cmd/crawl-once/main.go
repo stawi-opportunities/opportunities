@@ -81,7 +81,7 @@ func main() {
 	recipeRepo := repository.NewRecipeRepository(db)
 	queue := jobqueue.NewProducer(db, 100_000)
 
-	client := httpx.NewClient(30*time.Second, "stawi-crawl-once/1.0 (+https://opportunities.stawi.org)")
+	client := httpx.NewClient(30*time.Second, "stawi-crawl-once/1.0 (+https://stawicv.com)")
 	connReg := service.BuildRegistry(ctx, client, nil, nil)
 
 	var sources []*domain.Source

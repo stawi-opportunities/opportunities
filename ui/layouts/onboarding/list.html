@@ -1,8 +1,12 @@
 {{ define "main" }}
-<!-- Rendered by ui/app/src/pages/Onboarding.tsx. Footer remains in baseof. -->
-<div id="mount-onboarding" class="min-h-[min(100dvh,40rem)]">
-  <div class="flex min-h-[40vh] items-center justify-center">
-    <div class="h-8 w-8 animate-pulse rounded-full bg-surface-muted"></div>
+<!-- Rendered by ui/app/src/pages/Onboarding.tsx. -->
+<div id="mount-onboarding">
+  <div class="container-narrow py-8 sm:py-14" aria-busy="true" aria-label="Loading">
+    <div class="mx-auto flex max-w-xl flex-col gap-6">
+      <div class="skeleton h-5 w-48"></div>
+      <div class="skeleton h-12 w-4/5"></div>
+      <div class="skeleton h-48"></div>
+    </div>
   </div>
 </div>
 {{ end }}

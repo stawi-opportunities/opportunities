@@ -1,0 +1,10 @@
+{{/* A big, simple link tile. dict: href, title, sub */}}
+<li>
+  <a href="{{ .href }}" class="group flex min-h-[72px] items-center justify-between gap-4 rounded-xl bg-surface-muted px-5 py-4 transition-colors hover:bg-brand-soft">
+    <span>
+      <span class="block text-lg font-semibold text-main group-hover:text-brand-ink">{{ .title }}</span>
+      {{ with .sub }}<span class="mt-0.5 block text-sm text-secondary">{{ . }}</span>{{ end }}
+    </span>
+    <svg class="h-5 w-5 shrink-0 text-secondary group-hover:text-brand-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+  </a>
+</li>

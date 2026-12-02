@@ -1,0 +1,106 @@
+{
+  "name": "NAKATO PROSSY NAMUBIRU",
+  "email": "prossy.n@example.com",
+  "emails": [
+    "prossy.n@example.com",
+    "j.ssemwanga@example.com"
+  ],
+  "phone": "+256 772 000 418",
+  "phones": [
+    "+256 772 000 418",
+    "+256 701 000 334"
+  ],
+  "location": "Mukono, Uganda",
+  "current_title": "Community Health Nurse",
+  "bio": "Registered nurse (Diploma in Nursing) with 2 years of experience in community health, outreach immunisation, antenatal care and HIV care at health centre level. Registered with the Uganda Nurses and Midwives Council. I enjoy working directly with communities and village health teams (VHTs). Looking for a Community Health Nurse, Staff Nurse or Public Health Nurse post at a health centre, hospital or NGO health project in Uganda.",
+  "seniority": "junior",
+  "years_experience": 2,
+  "primary_industry": "Healthcare / Community Health",
+  "strong_skills": [
+    "Immunisation",
+    "Antenatal and postnatal care",
+    "HIV counselling and testing",
+    "Health education",
+    "Community mobilisation",
+    "Record keeping (HMIS, DHIS2)",
+    "Working with VHTs"
+  ],
+  "working_skills": [
+    "Outreach immunisation and growth monitoring",
+    "Family planning counselling",
+    "ART adherence follow-up",
+    "Supervising and training Village Health Team members",
+    "Mobile clinic nursing",
+    "Health talks (nutrition, malaria prevention, hygiene)",
+    "Supervising and training VHTs on referral and data reporting"
+  ],
+  "tools_frameworks": [
+    "DHIS2",
+    "HMIS 105"
+  ],
+  "certifications": [
+    "Uganda Nurses and Midwives Council — Registered Comprehensive Nurse (2023, active practising licence)",
+    "Integrated Management of Newborn and Childhood Illness (IMNCI), 2024",
+    "HIV Testing Services (Ministry of Health), 2024",
+    "Basic Life Support, 2023"
+  ],
+  "preferred_roles": [
+    "Community Health Nurse",
+    "Staff Nurse",
+    "Public Health Nurse"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Luganda (native)",
+    "Kiswahili (basic)"
+  ],
+  "education": "Diploma in Nursing (Registered Comprehensive Nurse) — Mengo School of Nursing and Midwifery (2023)\nUganda Advanced Certificate of Education (UACE) — Mukono High School (2019)",
+  "education_history": [
+    {
+      "school": "Mengo School of Nursing and Midwifery",
+      "degree": "Diploma in Nursing",
+      "field": "Nursing",
+      "start_date": "",
+      "end_date": "2023",
+      "notes": "Registered Comprehensive Nurse"
+    },
+    {
+      "school": "Mukono High School",
+      "degree": "Uganda Advanced Certificate of Education",
+      "field": "",
+      "start_date": "",
+      "end_date": "2019",
+      "notes": ""
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Mukono Health Centre IV",
+      "title": "Community Health Nurse",
+      "start_date": "2024-07",
+      "end_date": "present",
+      "summary": "- Conduct outreach immunisation and growth monitoring in 9 parishes\n- Antenatal and postnatal visits, family planning counselling\n- HIV testing, counselling and ART adherence follow-up with the expert clients\n- Supervise and train 25 Village Health Team members on referral and data reporting\n- Enter monthly data into DHIS2 / HMIS 105 reports"
+    },
+    {
+      "company": "Hope Village Health Project, Buikwe district",
+      "title": "Nurse (Contract)",
+      "start_date": "2024-01",
+      "end_date": "2024-06",
+      "summary": "- Mobile clinic nurse for a 6-month NGO maternal health project\n- Health talks on nutrition, malaria prevention and hygiene"
+    },
+    {
+      "company": "Mengo Hospital and Kawempe National Referral Hospital",
+      "title": "Student Nurse Placements",
+      "start_date": "2021",
+      "end_date": "2023",
+      "summary": "- Medical, surgical, paediatric and maternity rotations"
+    }
+  ],
+  "preferred_locations": [
+    "Uganda"
+  ],
+  "remote_preference": "",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

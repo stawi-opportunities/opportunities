@@ -4,15 +4,14 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	env "github.com/caarlos0/env/v11"
@@ -28,6 +27,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
+	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
 
@@ -58,11 +58,56 @@ type apiConfig struct {
 	// the source-management surface. Cloud Run product deploys keep this false.
 	SourceAdminEnabled bool `env:"SOURCE_ADMIN_ENABLED" envDefault:"false"`
 
-	// SearchBackend selects full-text ranking implementation:
-	//   lakebase_text — tsvector + lakebase_bm25 ranking when available; ts_rank otherwise
-	//   plain         — filter/browse only (ILIKE fallback for non-empty q)
-	// pg_search / ParadeDB is removed; all environments use search_tsv.
-	SearchBackend string `env:"SEARCH_BACKEND" envDefault:"lakebase_text"`
+	// CrawlDatabaseURL is the crawl database for the admin surface in the
+	// split deployment (DATABASE_URL is then the product database). Empty:
+	// one database holds both (dev).
+	CrawlDatabaseURL string `env:"CRAWL_DATABASE_URL" envDefault:""`
+
+	// MatchingAdminURL is the in-cluster matching service root the admin
+	// re-fan/retire tool calls with the operator's JWT, e.g.
+	// http://opportunities-matching.<ns>.svc. Empty disables the tool.
+	MatchingAdminURL string `env:"MATCHING_ADMIN_URL" envDefault:""`
+
+	// AdminTenantID and AdminPartitionID are the operator tenancy: only a
+	// verified admin token issued for this tenancy may use the admin surface
+	// (an admin of any other partition, e.g. a Hire workspace, may not).
+	// Required when SOURCE_ADMIN_ENABLED=true.
+	AdminTenantID    string `env:"ADMIN_TENANT_ID" envDefault:""`
+	AdminPartitionID string `env:"ADMIN_PARTITION_ID" envDefault:""`
+
+	// AdminKetoNamespace and AdminKetoPermission are the mandatory
+	// crawl-operator check: the operator's profile must hold the permission
+	// on the operator tenancy (service_opportunities:
+	// <ADMIN_TENANT_ID>/<ADMIN_PARTITION_ID>#crawl_operate). Tenancy
+	// registers the namespace and maps crawl_operate to the partition's
+	// owner and admin roles, so access is managed through the partition's
+	// access records. ADMIN_KETO_OBJECT is optional and, when set, must be
+	// that same path. The api will not start with the admin surface on and
+	// no Keto authorizer (AUTHORIZATION_SERVICE_READ_URI).
+	AdminKetoNamespace  string `env:"ADMIN_KETO_NAMESPACE" envDefault:"service_opportunities"`
+	AdminKetoObject     string `env:"ADMIN_KETO_OBJECT" envDefault:""`
+	AdminKetoPermission string `env:"ADMIN_KETO_PERMISSION" envDefault:"crawl_operate"`
+
+	// FlagRateLimitPerMinute caps POST /opportunities/{slug}/flag per client
+	// IP per minute on each replica. 0 disables the limit.
+	FlagRateLimitPerMinute int `env:"FLAG_RATE_LIMIT_PER_MINUTE" envDefault:"10"`
+
+	// SearchBackend selects how the q text matches:
+	//   tsvector — search_tsv @@ plainto_tsquery on the GIN index,
+	//              ranked by lakebase_bm25 when installed, ts_rank otherwise
+	//              (default; "lakebase_text" is its old name)
+	//   plain    — ILIKE substrings: a sequential scan of the live rows
+	// pg_search / ParadeDB is removed.
+	SearchBackend string `env:"SEARCH_BACKEND" envDefault:"tsvector"`
+
+	// AggregateCacheTTL is how long a search's match count and the facets
+	// of a kind are reused before they are counted again. 0 disables.
+	AggregateCacheTTL time.Duration `env:"AGGREGATE_CACHE_TTL" envDefault:"60s"`
+
+	// RelatedMinSimilarity is the cosine similarity (0..1) a listing needs to
+	// appear among a listing's similar ones: raise it to show fewer, closer
+	// matches. Calibrated on the fixture catalogue (see related_test).
+	RelatedMinSimilarity float64 `env:"RELATED_MIN_SIMILARITY" envDefault:"0.55"`
 
 	// HTTPTimeoutSec controls outbound HTTP timeout for the
 	// source-verifier (reachability + robots probes). Sane default of
@@ -91,9 +136,17 @@ func main() {
 	ctx := context.Background()
 	log := util.Log(ctx)
 
-	var cfg apiConfig
-	if err := env.Parse(&cfg); err != nil {
-		log.WithError(err).Fatal("api: parse config failed")
+	// Load the config with OIDC discovery and the JWKS so the main Frame
+	// service's SecurityManager can verify tokens (the flag route needs it).
+	// A discovery outage must not take the public read surface down: fall
+	// back to the plain env parse, which leaves the flag route answering 503.
+	cfg, err := oidcboot.Load[apiConfig](ctx)
+	if err != nil {
+		log.WithError(err).Error("api: OIDC discovery failed; POST /opportunities/{slug}/flag will answer 503")
+		cfg = apiConfig{}
+		if perr := env.Parse(&cfg); perr != nil {
+			log.WithError(perr).Fatal("api: parse config failed")
+		}
 	}
 
 	// Load the opportunity-kinds registry. Prefer the R2-backed
@@ -124,9 +177,8 @@ func main() {
 	}
 
 	// Frame service — pulls in DatastoreManager which gives us the
-	// CNPG pool the rest of the platform uses. HTTP serving
-	// stays in the existing http.Server below; Frame's HTTP handler is
-	// not registered because the api owns its own mux + middleware.
+	// CNPG pool the rest of the platform uses, and serves the mux below
+	// (svc.Run) with the /livez, /readyz and /healthz probes beside it.
 	ctx, svc := frame.NewServiceWithContext(ctx,
 		frame.WithConfig(&cfg),
 		frame.WithDatastore(),
@@ -159,7 +211,18 @@ func main() {
 		log.Fatal("api: DATABASE_URL required")
 	}
 	jm := newJobsPostgres(pool.DB).withSearchBackend(cfg.SearchBackend)
-	log.WithField("search_backend", cfg.SearchBackend).Info("api: opportunities backend = postgres")
+	if cfg.AggregateCacheTTL > 0 {
+		aggs := newAggregateCache(cfg.AggregateCacheTTL)
+		svc.AddCleanupMethod(func(context.Context) { _ = aggs.Close() })
+		jm.withAggregateCache(aggs)
+	}
+	log.WithField("search_backend", jm.searchBackend).
+		WithField("aggregate_cache_ttl", cfg.AggregateCacheTTL.String()).
+		Info("api: opportunities backend = postgres")
+
+	// Readiness pings the pool; liveness checks nothing external, so a
+	// database outage drains replicas instead of restarting them.
+	svc.AddHealthCheck(newDBReadiness(func(ctx context.Context) (*sql.DB, error) { return jm.sqlDB(ctx, true) }))
 
 	// Frame-managed HTTP client (OTEL trace propagation + retry policy)
 	// for analytics.
@@ -174,6 +237,8 @@ func main() {
 		Password:   cfg.AnalyticsPassword,
 		HTTPClient: frameHTTPClient,
 	})
+	// Ship what is still buffered when the service stops.
+	svc.AddCleanupMethod(func(ctx context.Context) { closeWithin(ctx, analyticsClient, analyticsCloseBound) })
 
 	// Counters (Valkey-backed view + apply counts). nil when ValkeyURL
 	// is empty — every counter call becomes a no-op so the api still
@@ -189,43 +254,14 @@ func main() {
 
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, req *http.Request) {
-		total, err := jm.Count(req.Context(), nil)
-		status := "ok"
-		if err != nil {
-			status = "degraded"
-			total = -1
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":     status,
-			"total_jobs": total,
-		})
-	})
-
 	// Flat /api/* endpoints. Search results are post-decorated
 	// with view/apply counters when Valkey is configured.
 	// Canonical public gateway prefix is /opportunities (not /jobs).
 	// Handler paths remain under /api/* after strip_prefix.
-	mux.HandleFunc("GET /api/search", searchHandler(jm, reg, countersClient))
-	// Canonical opportunity detail/list paths.
-	mux.HandleFunc("GET /api/opportunities/{id}", jobByIDHandler(jm))
-	mux.HandleFunc("GET /api/opportunities/{id}/related", relatedHandler(jm))
-	mux.HandleFunc("GET /api/opportunities/top", topHandler(jm))
-	mux.HandleFunc("GET /api/opportunities/latest", latestHandler(jm))
-
-	mux.HandleFunc("GET /api/categories/{slug}/opportunities", categoryJobsHandler(jm))
-	// Legacy /api/jobs/* aliases (compat during SPA cutover).
-	mux.HandleFunc("GET /api/jobs/{id}", jobByIDHandler(jm))
-	mux.HandleFunc("GET /api/jobs/{id}/related", relatedHandler(jm))
-	mux.HandleFunc("GET /api/jobs/top", topHandler(jm))
-	mux.HandleFunc("GET /api/jobs/latest", latestHandler(jm))
-
-	mux.HandleFunc("GET /api/categories", categoriesHandler(jm))
-	mux.HandleFunc("GET /api/categories/{slug}/jobs", categoryJobsHandler(jm))
-	mux.HandleFunc("GET /api/stats", jobStatsHandler(jm))
-	mux.HandleFunc("GET /api/feed", feedHandler(jm))
-	mux.HandleFunc("GET /api/feed/tier", feedTierHandler(jm))
+	//
+	// Every anonymous public read carries Cache-Control with s-maxage, so
+	// Cloudflare answers repeats of a URL without reaching the api.
+	registerPublicReads(mux, jm, reg, countersClient, withRelatedMinSimilarity(cfg.RelatedMinSimilarity))
 
 	// Per-slug stats — Valkey-backed view + apply counters. Public,
 	// no auth. When Valkey is not configured the response is the
@@ -237,10 +273,18 @@ func main() {
 	// supplies Frame's database config (POSTGRES_*). The handlers run
 	// the source-level verifier (reachability + robots + sample
 	// extraction) and own the pending → verified → active lifecycle.
-	//
-	// Flag-admin shares the same toggle: both surfaces need the api's
-	// own Postgres connection, so wiring them together keeps the
-	// "should the api own a DB?" decision a single env var.
+	// The flag-triage routes follow the same toggle (see below).
+	if err := configureAdminGate(ctx, svc.SecurityManager(), &cfg.ConfigurationDefault, adminGateOptions{
+		Enabled: cfg.SourceAdminEnabled, TenantID: cfg.AdminTenantID, PartitionID: cfg.AdminPartitionID,
+		KetoNamespace: cfg.AdminKetoNamespace, KetoObject: cfg.AdminKetoObject, KetoPermission: cfg.AdminKetoPermission,
+	}); err != nil {
+		log.WithError(err).Fatal("api: admin gate")
+	}
+
+	if cfg.SourceAdminEnabled && strings.TrimSpace(cfg.CrawlDatabaseURL) == "" {
+		log.Warn("api: CRAWL_DATABASE_URL unset; the admin surface uses DATABASE_URL for crawl tables (single-database mode). In the split deployment settings written here would never reach the crawl workers")
+	}
+
 	if cfg.SourceAdminEnabled {
 		// Source lifecycle mutations emit sources.scheduling.changed.v1 so the
 		// crawler creates/archives the per-source Trustage crawl schedule. The
@@ -307,8 +351,16 @@ func main() {
 			return mgr.Emit(emitCtx, eventsv1.TopicRecipeGenerate, env)
 		}
 		registerSourcesAdmin(ctx, mux, &cfg, reg, loader, emitSchedulingChanged, dispatchCrawl, generateRecipe)
-		registerFlagsAdmin(ctx, mux, jm)
 	}
+
+	// Report-a-listing is public on every api; only its triage routes
+	// follow SOURCE_ADMIN_ENABLED.
+	flagLimiter, err := newFlagRateLimiter(cfg.FlagRateLimitPerMinute, time.Minute)
+	if err != nil {
+		log.WithError(err).Fatal("api: flag rate limiter")
+	}
+	svc.AddCleanupMethod(flagLimiter.Close)
+	registerFlagsAdmin(ctx, mux, jm, pool.DB, flagLimiter, svc.SecurityManager(), cfg.SourceAdminEnabled)
 
 	mux.HandleFunc("GET /admin/variants/rejected", requireAdmin(variantsRejectedHandler(pool.DB)))
 
@@ -317,11 +369,12 @@ func main() {
 	// OpenObserve event so analytics queries can dedup by profile_id
 	// downstream. Both writes are best-effort; the response is always
 	// 204 so a slow Valkey can't add user-facing latency.
+	beaconCt := newBeaconCounters(ctx, countersClient, svc.WorkManager())
 	mux.HandleFunc("OPTIONS /opportunities/{slug}/view", corsBeaconPreflight)
-	mux.HandleFunc("POST /opportunities/{slug}/view", viewBeaconHandler(analyticsClient, countersClient))
+	mux.HandleFunc("POST /opportunities/{slug}/view", viewBeaconHandler(analyticsClient, beaconCt))
 	// Legacy beacons.
 	mux.HandleFunc("OPTIONS /jobs/{slug}/view", corsBeaconPreflight)
-	mux.HandleFunc("POST /jobs/{slug}/view", viewBeaconHandler(analyticsClient, countersClient))
+	mux.HandleFunc("POST /jobs/{slug}/view", viewBeaconHandler(analyticsClient, beaconCt))
 
 	// Mirror beacon for the apply surface. The redirect service
 	// (or the UI when it owns the apply click) fires this on every
@@ -329,49 +382,69 @@ func main() {
 	// count. Auth is optional; the JWT (when present) attributes the
 	// apply to a profile_id in OpenObserve.
 	mux.HandleFunc("OPTIONS /opportunities/{slug}/apply", corsBeaconPreflight)
-	mux.HandleFunc("POST /opportunities/{slug}/apply", applyBeaconHandler(analyticsClient, countersClient))
+	mux.HandleFunc("POST /opportunities/{slug}/apply", applyBeaconHandler(analyticsClient, beaconCt))
 
-	// Bound slow clients (slowloris). No WriteTimeout: some admin handlers
-	// run long and Cloud Run already caps request duration.
-	srv := &http.Server{
-		Addr:              cfg.ServerPort,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    1 << 20,
+	// Frame owns the server: its timeouts (HTTP_SERVER_*: read-header 5s,
+	// read 30s, idle 90s, no write timeout so long admin handlers finish),
+	// SIGTERM drain (readiness fails first, in-flight requests complete) and
+	// the probe endpoints.
+	svc.Init(ctx, frame.WithHTTPHandler(mux))
+	log.WithField("port", cfg.ServerPort).Info("API server listening")
+	if err := svc.Run(ctx, cfg.ServerPort); err != nil && !errors.Is(err, context.Canceled) {
+		log.WithError(err).Fatal("api: server exited")
 	}
-	go func() {
-		log.WithField("port", cfg.ServerPort).Info("API server listening")
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.WithError(err).Fatal("http server exited")
-		}
-	}()
-
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
-	log.Info("shutting down API")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(shutdownCtx)
-	log.Info("API stopped")
 }
 
-// hashIP returns an opaque, one-way hash of the client IP.
+// registerPublicReads mounts the anonymous public read endpoints, each with
+// its cache policy.
+func registerPublicReads(mux *http.ServeMux, jm *jobsPostgres, reg *opportunity.Registry, ct *counters.Counters, relatedOpts ...relatedOption) {
+	mux.HandleFunc("GET /api/search", publicCache(listingCache, searchHandler(jm, reg, ct)))
+	// Canonical opportunity detail/list paths.
+	mux.HandleFunc("GET /api/opportunities/{id}", publicCache(detailCache, jobByIDHandler(jm)))
+	mux.HandleFunc("GET /api/opportunities/{id}/related", publicCache(detailCache, relatedHandler(jm, relatedOpts...)))
+	mux.HandleFunc("GET /api/opportunities/top", publicCache(listingCache, topHandler(jm)))
+	mux.HandleFunc("GET /api/opportunities/latest", publicCache(listingCache, latestHandler(jm)))
+
+	mux.HandleFunc("GET /api/categories/{slug}/opportunities", publicCache(listingCache, categoryJobsHandler(jm)))
+	// Legacy /api/jobs/* aliases (compat during SPA cutover).
+	mux.HandleFunc("GET /api/jobs/{id}", publicCache(detailCache, jobByIDHandler(jm)))
+	mux.HandleFunc("GET /api/jobs/{id}/related", publicCache(detailCache, relatedHandler(jm, relatedOpts...)))
+	mux.HandleFunc("GET /api/jobs/top", publicCache(listingCache, topHandler(jm)))
+	mux.HandleFunc("GET /api/jobs/latest", publicCache(listingCache, latestHandler(jm)))
+
+	mux.HandleFunc("GET /api/categories", publicCache(listingCache, categoriesHandler(jm, reg)))
+	mux.HandleFunc("GET /api/categories/{slug}/jobs", publicCache(listingCache, categoryJobsHandler(jm)))
+	mux.HandleFunc("GET /api/stats", publicCache(statsCache, jobStatsHandler(jm)))
+	// The sitemap sets its own hour-long policy.
+	mux.HandleFunc("GET /api/sitemap/opportunities", sitemapHandler(jm))
+	mux.HandleFunc("GET /api/feed", countryKeyedCache(listingCache, feedHandler(jm)))
+	mux.HandleFunc("GET /api/feed/tier", publicCache(listingCache, feedTierHandler(jm)))
+}
+
+// analyticsCloseBound caps the final analytics flush on shutdown. Frame hands
+// cleanup methods a context with no deadline, so without this a hung ingest
+// endpoint would stall service stop until the orchestrator kills the pod. It
+// is an in-process shutdown cap, not a peer-call budget.
+const analyticsCloseBound = 5 * time.Second
+
+// flushCloser is what closeWithin needs from the analytics client.
+type flushCloser interface{ Close(context.Context) error }
+
+// closeWithin closes c with ctx's deadline or bound, whichever is sooner, and
+// logs a failure instead of returning it (shutdown carries on regardless).
+func closeWithin(ctx context.Context, c flushCloser, bound time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	if err := c.Close(ctx); err != nil {
+		util.Log(ctx).WithError(err).Warn("api: closing analytics on shutdown failed; buffered events lost")
+	}
+}
+
+// hashIP returns an opaque, one-way hash of the client IP (see clientIP),
+// or "" when the address is unknown.
 func hashIP(req *http.Request) string {
-	ip := req.Header.Get("CF-Connecting-IP")
-	if ip == "" {
-		ip = req.Header.Get("X-Forwarded-For")
-		if i := strings.IndexByte(ip, ','); i >= 0 {
-			ip = ip[:i]
-		}
-		ip = strings.TrimSpace(ip)
-	}
-	if ip == "" {
-		ip = req.RemoteAddr
-	}
-	if ip == "" {
+	ip := clientIP(req)
+	if ip == unknownClient {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(ip))

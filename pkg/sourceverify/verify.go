@@ -94,8 +94,8 @@ func (v *Verifier) Run(ctx context.Context, src *domain.Source) *domain.Verifica
 	}
 
 	// 2. Blocklist.
-	if rep.URLValid && IsBlockedHost(u.Hostname()) {
-		rep.Errors = append(rep.Errors, fmt.Sprintf("host %q is on blocklist", u.Hostname()))
+	if rep.URLValid && IsBlockedURL(src.BaseURL) {
+		rep.Errors = append(rep.Errors, fmt.Sprintf("base_url %q is on blocklist", src.BaseURL))
 	} else if rep.URLValid {
 		rep.BlocklistClean = true
 	}
@@ -187,10 +187,11 @@ func (v *Verifier) checkRobots(ctx context.Context, rawURL string, rep *domain.V
 	}
 	allowed, err := v.robots.Allowed(ctx, rawURL, v.userAgent)
 	if err != nil {
+		// An unreadable robots.txt is not a permission: the crawler would
+		// refuse the host too (pkg/robots), so the source is not approved
+		// until robots.txt can be read. Re-run verification later.
 		rep.Errors = append(rep.Errors, fmt.Sprintf("robots check: %v", err))
-		// On error, default to allow — robots.txt unavailability should
-		// not block onboarding. The operator sees the error in the report.
-		rep.RobotsAllowed = true
+		rep.RobotsAllowed = false
 		return
 	}
 	rep.RobotsAllowed = allowed
@@ -276,3 +277,6 @@ func (v *Verifier) finalize(rep *domain.VerificationReport) {
 // ErrNotConfigured is returned when the verifier is asked to run but
 // required dependencies (connectors, registry) are missing.
 var ErrNotConfigured = errors.New("sourceverify: dependencies not configured")
+
+// ErrSourceNotFound is returned when the source to verify does not exist.
+var ErrSourceNotFound = errors.New("sourceverify: source not found")

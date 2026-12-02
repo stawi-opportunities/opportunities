@@ -4,12 +4,12 @@ import { islandReady, mockBackends } from '../support/mock';
 import { OTHER_KINDS } from '../fixtures/data.mjs';
 
 // Scholarships, tenders, deals and funding are listing types like jobs: each
-// has a working list page and detail pages built from the same templates.
+// has a list page and detail pages built from the same templates and filters.
 const TYPES = [
-  { kind: 'scholarship', path: '/scholarships/', heading: 'All scholarships' },
-  { kind: 'tender', path: '/tenders/', heading: 'All tenders' },
-  { kind: 'deal', path: '/deals/', heading: 'All deals' },
-  { kind: 'funding', path: '/funding/', heading: 'All funding' },
+  { kind: 'scholarship', path: '/scholarships/', heading: 'Scholarships' },
+  { kind: 'tender', path: '/tenders/', heading: 'Tenders' },
+  { kind: 'deal', path: '/deals/', heading: 'Deals' },
+  { kind: 'funding', path: '/funding/', heading: 'Funding' },
 ] as const;
 
 for (const t of TYPES) {
@@ -19,58 +19,53 @@ for (const t of TYPES) {
     const res = await request.get(t.path, { maxRedirects: 0 });
     expect(res.status()).toBe(200);
 
-    const calls = await mockBackends(page);
+    await mockBackends(page);
     await page.goto(t.path);
     await expect(page.getByRole('heading', { level: 1, name: t.heading })).toBeVisible();
-    const row = page.getByRole('link', { name: new RegExp(item.title) });
+    // Server-rendered with kind=<type>: the row is in the HTML.
+    const row = page.getByRole('link', { name: item.title });
     await expect(row).toHaveAttribute('href', `${t.path}${item.slug}/`);
-    void calls; // first page is server-rendered with ?kind=; no client request
+    await islandReady(page, 'mount-listing');
     // Only this type is listed.
     await expect(page.getByTestId('job-row-title')).toHaveCount(1);
 
-    await islandReady(page, 'mount-job-list');
     await row.click();
     await expect(page).toHaveURL(new RegExp(`${t.path}${item.slug}/$`));
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(item.title);
     await expect(
-      page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: /^[A-Z]/ }).nth(1)
+      page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: t.heading })
     ).toHaveAttribute('href', t.path);
+  });
+
+  test(`${t.path} with no match shows a calm empty state with a way out`, async ({ page }) => {
+    await mockBackends(page);
+    await page.goto(`${t.path}?q=zzqxqzzqx`);
+    const empty = page.getByTestId('search-no-results');
+    await expect(empty).toContainText('Nothing matches “zzqxqzzqx” yet');
+    await expect(empty.getByRole('link', { name: `Browse all ${t.heading.toLowerCase()}` })).toHaveAttribute('href', t.path);
   });
 }
 
-test('/jobs/ lists jobs only', async ({ page }) => {
-  await mockBackends(page);
-  await page.goto('/jobs/');
-  await expect(page.getByTestId('job-row-title').first()).toBeVisible();
-  const hrefs = await page.locator('#mount-job-list li a').evaluateAll((as) => as.map((a) => a.getAttribute('href')!));
-  expect(hrefs.length).toBeGreaterThan(0);
-  expect(hrefs.every((h) => h.startsWith('/jobs/'))).toBe(true);
-});
-
-test('category pages for any slug load the category shell, not the index', async ({ request }) => {
-  const res = await request.get('/categories/healthcare/', { maxRedirects: 0 });
-  expect(res.status()).toBe(200);
-  const html = await res.text();
-  expect(html).toMatch(/id="?mount-category-page"?[ >]/);
-  expect(html).not.toMatch(/id="?mount-category-index"?[ >]/);
-});
-
-test('curated category pages keep their own page (rules run before static files)', async ({ request }) => {
-  const res = await request.get('/categories/programming/', { maxRedirects: 0 });
-  expect(res.status()).toBe(200);
-  const html = await res.text();
-  expect(html).toMatch(/<link rel="?canonical"? href="?https:\/\/opportunities\.stawi\.org\/categories\/programming\/"?/);
-});
-
-test('the first list page needs no API request (server-rendered) and has no stray preload', async ({ page }) => {
+test('/jobs/ lists jobs only, server-rendered, with no first-page request or stray preload', async ({ page }) => {
   const warnings: string[] = [];
   page.on('console', (m) => {
     if (/preload/i.test(m.text())) warnings.push(m.text());
   });
   const calls = await mockBackends(page);
   await page.goto('/jobs/');
-  await expect(page.getByTestId('job-row-title').first()).toBeVisible();
+  await islandReady(page, 'mount-listing');
   await page.waitForLoadState('networkidle');
+  const hrefs = await page.locator('[data-testid="listing-results"] a').evaluateAll((as) => as.map((a) => a.getAttribute('href')!));
+  expect(hrefs.length).toBeGreaterThan(0);
+  expect(hrefs.every((h) => h.startsWith('/jobs/'))).toBe(true);
   expect(calls.filter((c) => c.startsWith('/opportunities/api/search?'))).toEqual([]);
   expect(warnings).toEqual([]);
+});
+
+test('category pages for any slug load the listing shell, curated ones keep their own page', async ({ request }) => {
+  const shell = await (await request.get('/categories/healthcare-but-not-curated/', { maxRedirects: 0 })).text();
+  expect(shell).toMatch(/data-category-from-path/);
+  const curated = await (await request.get('/categories/programming/', { maxRedirects: 0 })).text();
+  expect(curated).toMatch(/<link rel="?canonical"? href="?https:\/\/stawicv\.com\/categories\/programming\/"?/);
+  expect(curated).toMatch(/data-category="?programming"?/);
 });

@@ -10,46 +10,12 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   children: ReactNode;
 }
 
-const base: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: "0.4rem",
-  fontWeight: 500,
-  fontSize: "0.85rem",
-  lineHeight: 1.4,
-  cursor: "pointer",
-  border: "1px solid transparent",
-  borderRadius: "var(--radius-md)",
-  transition: "background 0.15s, border-color 0.15s, opacity 0.15s",
-};
-
-const variants: Record<Variant, React.CSSProperties> = {
-  primary: {
-    backgroundColor: "var(--c-primary)",
-    color: "#fff",
-    borderColor: "var(--c-primary)",
-  },
-  danger: {
-    backgroundColor: "var(--c-danger)",
-    color: "#fff",
-    borderColor: "var(--c-danger)",
-  },
-  ghost: {
-    backgroundColor: "transparent",
-    color: "var(--c-text)",
-    borderColor: "transparent",
-  },
-  outline: {
-    backgroundColor: "transparent",
-    color: "var(--c-text)",
-    borderColor: "var(--c-border)",
-  },
-};
-
-const sizes: Record<Size, React.CSSProperties> = {
-  sm: { padding: "0.2rem 0.5rem", fontSize: "0.8rem" },
-  md: { padding: "0.35rem 0.8rem" },
+// Shared pill buttons from ui/design/components.css.
+const variantClass: Record<Variant, string> = {
+  primary: "btn-primary",
+  danger: "btn-danger",
+  ghost: "btn-ghost",
+  outline: "btn-secondary",
 };
 
 export function Button({
@@ -58,7 +24,7 @@ export function Button({
   loading = false,
   disabled,
   children,
-  style,
+  className,
   ...rest
 }: ButtonProps) {
   return (
@@ -66,35 +32,20 @@ export function Button({
       data-variant={variant}
       data-size={size}
       data-loading={loading || undefined}
-      style={{
-        ...base,
-        ...variants[variant],
-        ...sizes[size],
-        opacity: disabled || loading ? 0.55 : undefined,
-        pointerEvents: disabled || loading ? "none" : undefined,
-        ...style,
-      }}
+      aria-busy={loading || undefined}
+      className={[variantClass[variant], "btn-sm", size === "sm" ? "!min-h-[36px] !px-3" : "", className]
+        .filter(Boolean)
+        .join(" ")}
       disabled={disabled || loading}
       {...rest}
     >
-      {loading && <Spinner />}
+      {loading && (
+        <span
+          aria-hidden="true"
+          className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent"
+        />
+      )}
       {children}
     </button>
-  );
-}
-
-function Spinner() {
-  return (
-    <span
-      style={{
-        display: "inline-block",
-        width: "0.75em",
-        height: "0.75em",
-        border: "2px solid currentColor",
-        borderTopColor: "transparent",
-        borderRadius: "50%",
-        animation: "spin 0.5s linear infinite",
-      }}
-    />
   );
 }

@@ -2,33 +2,22 @@
 <html lang="en">
 <head>
   {{ partial "head.html" . }}
+  <script src="/js/site.js" defer></script>
 </head>
-<body class="min-h-screen flex flex-col bg-page text-main">
+<body class="flex min-h-screen flex-col">
   {{ partial "skip-nav.html" . }}
   {{ partial "navbar.html" . }}
 
-  <main id="main-content" class="flex-1" role="main">
+  <main id="main-content" class="flex-1">
     {{ block "main" . }}{{ end }}
   </main>
 
-  {{/* Homepage is a single CTA landing; skip banner + keep footer light.
-        No sign-up band on dead ends or the sign-in flow itself (404, auth
-        callback, login), where it would be the biggest thing on screen. */}}
-  {{ if and (not .IsHome) (ne .Kind "404") (not (in (slice "onboarding" "auth" "login" "dashboard") .Section)) }}
+  {{/* One sign-up prompt, only where it helps: list pages. Never on dead
+        ends, auth, the app itself, or the home page (which has its own). */}}
+  {{ if and (not .IsHome) (ne .Kind "404") (in (slice "jobs" "search" "categories" "l" "scholarships" "tenders" "deals" "funding") .Section) }}
     {{ partial "get-started-cta.html" . }}
   {{ end }}
-  {{ if not .IsHome }}
-    {{ partial "footer.html" . }}
-  {{ else }}
-    <footer class="bg-page py-6 text-center text-xs text-secondary" role="contentinfo">
-      <a href="/search/" class="hover:text-main">Browse jobs</a>
-      <span class="mx-2">·</span>
-      <a href="/pricing/" class="hover:text-main">Pricing</a>
-      <span class="mx-2">·</span>
-      <a href="/privacy/" class="hover:text-main">Privacy</a>
-    </footer>
-  {{ end }}
-  <div id="mount-scroll-top"></div>
+  {{ partial "footer.html" . }}
   {{ block "scripts" . }}{{ end }}
 </body>
 </html>

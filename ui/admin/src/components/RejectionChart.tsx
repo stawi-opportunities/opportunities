@@ -1,3 +1,4 @@
+import { ScrollTable } from "@/components/ui/ScrollTable";
 // RejectionChart renders a Record<reason, count> as a horizontal bar
 // chart using pure CSS — no external chart library so the admin bundle
 // stays small and CSP-safe. Sorted descending by count so the most
@@ -17,7 +18,7 @@ export function RejectionChart({
   }
   const max = Math.max(1, ...entries.map(([, n]) => n));
   return (
-    <table style={{ tableLayout: "fixed" }}>
+    <ScrollTable label="Rejection reasons" style={{ tableLayout: "fixed" }}>
       <tbody>
         {entries.map(([reason, count]) => (
           <tr key={reason}>
@@ -27,7 +28,7 @@ export function RejectionChart({
             <td>
               <div
                 style={{
-                  background: "var(--c-danger)",
+                  background: "rgb(var(--sw-danger))",
                   width: `${(count / max) * 100}%`,
                   minWidth: "2rem",
                   padding: "0.2rem 0.4rem",
@@ -42,6 +43,6 @@ export function RejectionChart({
           </tr>
         ))}
       </tbody>
-    </table>
+    </ScrollTable>
   );
 }

@@ -1,9 +1,9 @@
 ---
 title: "Marketing"
-description: "Content, SEO, performance marketing, brand, and growth roles from companies hiring worldwide."
+seoTitle: "Marketing and communications jobs in Africa · {brand}"
+description: "Marketing, digital marketing, communications, PR and brand jobs in Africa and remote, newest first, with closed adverts removed."
 params:
   slug: "marketing"
 ---
 
-Content, SEO, performance marketing, brand, and growth roles. Filter
-by remote, seniority, or salary.
+Marketing, digital and social media marketing, communications, PR and brand roles. Put numbers on your results: audience growth, leads, sales or campaign reach.

@@ -3,21 +3,45 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/datastore/pool"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/schemafix"
 )
 
 // Migrate applies ATS schema via Frame datastore manager (setup Job only).
 func Migrate(ctx context.Context, dbManager datastore.Manager, migrationPath string) error {
-	pool := dbManager.GetPool(ctx, datastore.DefaultMigrationPoolName)
-	if pool == nil {
+	p := dbManager.GetPool(ctx, datastore.DefaultMigrationPoolName)
+	if p == nil {
 		// Fall back to default pool when migration pool is not configured (tests).
-		pool = dbManager.GetPool(ctx, datastore.DefaultPoolName)
+		p = dbManager.GetPool(ctx, datastore.DefaultPoolName)
 	}
-	if pool == nil {
+	if p == nil {
 		return errors.New("ats: datastore pool is not initialized")
 	}
-	return dbManager.Migrate(ctx, pool, migrationPath, models.Schema()...)
+	if err := prepareSchema(ctx, p); err != nil {
+		return err
+	}
+	return dbManager.Migrate(ctx, p, migrationPath, models.Schema()...)
+}
+
+// prepareSchema retires indexes the models no longer declare (AutoMigrate
+// never drops one): the application index that made a profile unable to
+// re-apply after a rejection, and the idempotency and availability indexes
+// that were global across tenants.
+func prepareSchema(ctx context.Context, p pool.Pool) error {
+	db := p.DB(SystemScope(ctx, "ats schema migration"), false)
+	if err := schemafix.DropIndexes(db, &models.Application{}, "ats_app_job_profile_active"); err != nil {
+		return fmt.Errorf("ats: %w", err)
+	}
+	if err := schemafix.DropIndexes(db, &models.IdempotencyRecord{}, "ats_idem_key"); err != nil {
+		return fmt.Errorf("ats: %w", err)
+	}
+	if err := schemafix.DropIndexes(db, &models.Availability{}, "ats_avail_profile"); err != nil {
+		return fmt.Errorf("ats: %w", err)
+	}
+	return nil
 }

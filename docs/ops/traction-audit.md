@@ -18,7 +18,7 @@ Users pay for **ranked shortlists + digests + honest apply handoff**. They do no
 | Match dismiss + feed match_id | Real (v8.0.191) |
 | Vector+keyword job-fit tools | Real (v8.0.191+) |
 | Refresh empty reasons | Real (this release) |
-| Billing Flutterwave/checkout | Real (ledger persist hard-fail) |
+| Billing hosted checkout | Real (ledger persist hard-fail) |
 | Apply | Opens employer URL then tracks |
 | Auto-apply / interview prep / 1:1 agent | **Not offered** — marketing honest |
 

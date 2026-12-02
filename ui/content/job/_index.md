@@ -1,6 +1,6 @@
 ---
 title: "Job"
-description: "Browse this role on Stawi Jobs."
+description: "Browse this role on {brand}."
 type: job
 layout: single
 sitemap:

@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "acquisition": "structured_data",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "sitemap",
+    "endpoint": "/sitemap_index.xml",
+    "link_pattern": "/job/",
+    "detail_pattern": "^https?://[^/]+/job/[^/?#]+/?$",
+    "location_filter": "africa",
+    "pagination": {
+      "mode": "none",
+      "max_pages": 40,
+      "delay_ms": 2000
+    },
+    "location_keep_unknown": [
+      "*"
+    ],
+    "sitemap_pattern": "noo_job"
+  },
+  "detail": {
+    "record_source": "microdata",
+    "title": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "(//h1[@itemprop='title']/text())[1]",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "selector"
+      ],
+      "selector": "[itemprop=description]",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "(//*[@itemprop='hiringOrganization']//*[@itemprop='name'])[1]",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "location_text": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "(//*[@itemprop='addressLocality'])[1]",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "(//*[@itemprop='addressLocality'])[1]",
+      "transform": [
+        "african_country"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "(//*[@itemprop='datePosted'])[1]",
+      "transform": [
+        "collapse_ws",
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "xpath"
+      ],
+      "xpath": "(//*[@itemprop='validThrough'])[1]",
+      "transform": [
+        "trim",
+        "parse_date"
+      ]
+    }
+  }
+}

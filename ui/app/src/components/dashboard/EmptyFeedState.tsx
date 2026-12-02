@@ -14,7 +14,7 @@ export function EmptyFeedState({ filter, t, onShowAll }: Props) {
   return (
     <div className="rounded-lg border border-muted bg-surface p-6 text-center">
       <svg
-        className="mx-auto h-24 w-24 text-gray-300 dark:text-navy-600"
+        className="mx-auto h-24 w-24 text-secondary"
         fill="none"
         stroke="currentColor"
         viewBox="0 0 120 120"
@@ -25,13 +25,11 @@ export function EmptyFeedState({ filter, t, onShowAll }: Props) {
         <rect x="44" y="72" width="32" height="20" rx="3" strokeWidth="1.5" strokeDasharray="3 2" />
       </svg>
 
-      <h3 className="mt-4 text-base font-semibold text-gray-900 dark:text-white">
-        {t('dash.emptyFeedTitle')}
-      </h3>
-      <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">{t('dash.emptyFeedHint')}</p>
+      <h3 className="mt-4 text-base font-semibold text-main">{t('dash.emptyFeedTitle')}</h3>
+      <p className="mt-1 text-sm text-secondary">{t('dash.emptyFeedHint')}</p>
 
       {showTryAll && (
-        <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+        <p className="mt-2 text-xs text-secondary">
           <a
             href="/dashboard/#matches"
             onClick={(e) => {
@@ -39,15 +37,12 @@ export function EmptyFeedState({ filter, t, onShowAll }: Props) {
               e.preventDefault();
               onShowAll();
             }}
-            className="font-medium text-accent-600 hover:text-accent-700 dark:text-accent-400 dark:hover:text-accent-300"
+            className="font-medium text-brand-ink hover:text-brand-ink"
           >
             {t('feed.tryAllFilter')}
           </a>
           {' · '}
-          <a
-            href="/dashboard/#matches"
-            className="font-medium text-accent-600 hover:text-accent-700 dark:text-accent-400 dark:hover:text-accent-300"
-          >
+          <a href="/dashboard/#matches" className="font-medium text-brand-ink hover:text-brand-ink">
             Find matches now
           </a>
         </p>
@@ -60,9 +55,9 @@ export function EmptyFeedState({ filter, t, onShowAll }: Props) {
             e.preventDefault();
             window.location.hash = 'cv';
           }}
-          className="rounded-lg border border-muted p-4 text-left transition-colors hover:border-accent-500/40 hover:bg-surface-hover"
+          className="rounded-lg border border-muted p-4 text-left transition-colors hover:border-brand/40 hover:bg-surface-hover"
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-info-soft text-brand-ink">
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path
                 strokeLinecap="round"
@@ -72,10 +67,8 @@ export function EmptyFeedState({ filter, t, onShowAll }: Props) {
               />
             </svg>
           </div>
-          <p className="mt-2 text-sm font-medium text-gray-900 dark:text-white">
-            {t('dash.emptyFeedCompleteProfile')}
-          </p>
-          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+          <p className="mt-2 text-sm font-medium text-main">{t('dash.emptyFeedCompleteProfile')}</p>
+          <p className="mt-0.5 text-xs text-secondary">
             Manage your resume and profile on the CV tab — matching stays on this page.
           </p>
         </a>
@@ -86,9 +79,9 @@ export function EmptyFeedState({ filter, t, onShowAll }: Props) {
             e.preventDefault();
             window.location.hash = 'cv';
           }}
-          className="rounded-lg border border-muted p-4 text-left transition-colors hover:border-accent-500/40 hover:bg-surface-hover"
+          className="rounded-lg border border-muted p-4 text-left transition-colors hover:border-brand/40 hover:bg-surface-hover"
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-success-soft text-success-ink">
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path
                 strokeLinecap="round"
@@ -104,19 +97,15 @@ export function EmptyFeedState({ filter, t, onShowAll }: Props) {
               />
             </svg>
           </div>
-          <p className="mt-2 text-sm font-medium text-gray-900 dark:text-white">
-            {t('dash.emptyFeedSetPreferences')}
-          </p>
-          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-            {t('dash.matchPreferencesHint')}
-          </p>
+          <p className="mt-2 text-sm font-medium text-main">{t('dash.emptyFeedSetPreferences')}</p>
+          <p className="mt-0.5 text-xs text-secondary">{t('dash.matchPreferencesHint')}</p>
         </a>
 
         <a
           href="/jobs/"
-          className="rounded-lg border border-muted p-4 text-left transition-colors hover:border-accent-500/40 hover:bg-surface-hover"
+          className="rounded-lg border border-muted p-4 text-left transition-colors hover:border-brand/40 hover:bg-surface-hover"
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300">
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-info-soft text-info-ink">
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path
                 strokeLinecap="round"
@@ -126,10 +115,8 @@ export function EmptyFeedState({ filter, t, onShowAll }: Props) {
               />
             </svg>
           </div>
-          <p className="mt-2 text-sm font-medium text-gray-900 dark:text-white">
-            {t('dash.emptyFeedBrowseAll')}
-          </p>
-          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{t('cta.browseAll')}</p>
+          <p className="mt-2 text-sm font-medium text-main">{t('dash.emptyFeedBrowseAll')}</p>
+          <p className="mt-0.5 text-xs text-secondary">{t('cta.browseAll')}</p>
         </a>
       </div>
     </div>

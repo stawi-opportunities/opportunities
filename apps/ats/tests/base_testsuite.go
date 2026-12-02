@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/pitabwire/frame/v3/frametests/rlstest"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/tenancy"
+	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
@@ -46,9 +48,13 @@ func (s *ATSBaseTestSuite) SetupSuite() {
 type Deps struct {
 	Svc         *business.Service
 	Frame       *frame.Service
-	Projections repository.JobProjectionRepository
 	Outbox      repository.OutboxRepository
 	Idempotency repository.IdempotencyRepository
+	Talent      *FakeTalent
+	Partitions  *FakePartitions
+	Emails      *FakeEmails
+	// cfg is the service config, reused by OwnerDatastore.
+	cfg atsconfig.Config
 }
 
 // CreateService builds a Frame service against an isolated randomised Postgres DS.
@@ -75,6 +81,34 @@ func (s *ATSBaseTestSuite) CreateServiceInMode(
 	mode tenancy.SecurityMode,
 ) (context.Context, *Deps) {
 	t.Helper()
+	return s.CreateServiceWith(t, ServiceOptions{Notify: notifyClient, Mode: mode})
+}
+
+// ServiceOptions configures CreateServiceWith.
+type ServiceOptions struct {
+	Notify notificationv1connect.NotificationServiceClient
+	Mode   tenancy.SecurityMode
+	// Calendar replaces the in-process fake (a real service_calendar).
+	Calendar business.InterviewCalendar
+}
+
+// RandomDatabase is another empty database on the suite's Postgres.
+func (s *ATSBaseTestSuite) RandomDatabase(t *testing.T, prefix string) string {
+	t.Helper()
+	ctx := t.Context()
+	depOpts := definition.NewDependancyOption(prefix, prefix+"_", s.Resources())
+	res := depOpts.ByIsDatabase(ctx)
+	require.NotNil(t, res)
+	ds, cleanup, err := res.GetRandomisedDS(ctx, depOpts.Prefix())
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanup(ctx) })
+	return ds.String()
+}
+
+// CreateServiceWith builds the ATS against an isolated database.
+func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) (context.Context, *Deps) {
+	t.Helper()
+	notifyClient, mode := opts.Notify, opts.Mode
 	ctx := t.Context()
 	t.Setenv("OTEL_TRACES_EXPORTER", "none")
 	t.Setenv("AUTH_REQUIRE_JWT", "false")
@@ -126,11 +160,16 @@ func (s *ATSBaseTestSuite) CreateServiceInMode(
 	require.NotNil(t, dbPool)
 	workMan := svc.WorkManager()
 
-	projections := repository.NewJobProjectionRepository(ctx, dbPool, workMan)
 	outbox := repository.NewOutboxRepository(ctx, dbPool, workMan)
 	idem := repository.NewIdempotencyRepository(ctx, dbPool, workMan)
 
+	talent := NewFakeTalent()
+	partitions := &FakePartitions{TenantID: "stawicv-tenant"}
+	emails := &FakeEmails{}
 	biz := business.NewService(business.Deps{
+		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
+		Partitions:   partitions,
+		Emails:       emails,
 		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
 		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
 		StageEvents:  repository.NewStageEventRepository(ctx, dbPool, workMan),
@@ -139,23 +178,60 @@ func (s *ATSBaseTestSuite) CreateServiceInMode(
 		Hires:        repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
 		Outbox:       outbox,
 		AiRuns:       repository.NewAiRunRepository(ctx, dbPool, workMan),
-		Projections:  projections,
 		Idempotency:  idem,
-		Matching:     business.EmptyTalent{},
-		Publisher:    business.ProjectionPublisher{Projections: projections},
+		Matching:     talent,
 		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
-		Notify:       business.NotificationNotifier{Outbox: outbox, Notify: notifyClient, RetryBase: time.Millisecond},
-		// Calendar is required — use in-process fake that implements the same port as service_calendar.
-		Calendar: NewFakeInterviewCalendar(),
+		Notify: business.NotificationNotifier{
+			Outbox: outbox, Notify: notifyClient, RetryBase: time.Millisecond,
+			SiteBaseURL: "https://stawicv.test",
+		},
+		SiteBaseURL: "https://stawicv.test",
+		Calendar:    calendarOr(opts.Calendar),
 	})
 
 	return ctx, &Deps{
 		Svc:         biz,
 		Frame:       svc,
-		Projections: projections,
 		Outbox:      outbox,
 		Idempotency: idem,
+		Talent:      talent,
+		Partitions:  partitions,
+		Emails:      emails,
+		cfg:         cfg,
 	}
+}
+
+// TestRegistry is the workspace registry partition in tests.
+var TestRegistry = repository.Registry{TenantID: "stawicv-tenant", PartitionID: "stawicv-registry"}
+
+// calendarOr is cal, or the in-process fake of service_calendar's port.
+func calendarOr(cal business.InterviewCalendar) business.InterviewCalendar {
+	if cal != nil {
+		return cal
+	}
+	return NewFakeInterviewCalendar()
+}
+
+// OwnerDatastore is a datastore manager on the test database as its owner
+// (the service pool runs as a plain role under RLS and cannot run DDL).
+func (s *ATSBaseTestSuite) OwnerDatastore(t *testing.T, deps *Deps) datastore.Manager {
+	t.Helper()
+	cfg := deps.cfg
+	ctx, svc := frame.NewServiceWithContext(t.Context(),
+		frame.WithName("ats owner"),
+		frame.WithConfig(&cfg),
+		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
+		frame.WithDatastore(),
+		frametests.WithNoopDriver(),
+	)
+	t.Cleanup(func() { svc.Stop(ctx) })
+	return svc.DatastoreManager()
+}
+
+// CandidateContext is a signed-in job seeker: their own (non-employer)
+// tenancy, no role in any employer workspace.
+func CandidateContext(ctx context.Context, profile string) context.Context {
+	return ClaimsContext(ctx, "stawicv-tenant", "stawicv-partition", profile)
 }
 
 // ClaimsContext returns a context with tenancy claims for a recruiter.
@@ -173,3 +249,96 @@ func ClaimsContext(ctx context.Context, tenant, partition, profile string) conte
 
 // Ensure suite embedding works with testify.
 var _ suite.SetupAllSuite = (*ATSBaseTestSuite)(nil)
+
+// FakePartitions stands in for tenancy CreatePartition (an external
+// platform service): each call returns a fresh child partition id and is
+// recorded.
+type FakePartitions struct {
+	TenantID string
+	mu       sync.Mutex
+	Created  []string
+	Live     []string
+	Removed  []string
+	Fail     error
+	// OnCreate runs after the partition is created, before it is returned.
+	OnCreate func()
+}
+
+func (f *FakePartitions) CreateWorkspacePartition(_ context.Context, _, name, _ string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Fail != nil {
+		return "", "", f.Fail
+	}
+	id := util.IDString()
+	f.Created = append(f.Created, name)
+	f.Live = append(f.Live, id)
+	if f.OnCreate != nil {
+		f.OnCreate()
+	}
+	return f.TenantID, id, nil
+}
+
+// RemoveWorkspacePartition records an orphan removal.
+func (f *FakePartitions) RemoveWorkspacePartition(_ context.Context, partitionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Removed = append(f.Removed, partitionID)
+	return nil
+}
+
+// FakeEmails is the verified emails of each profile (service-profile).
+type FakeEmails struct {
+	mu     sync.Mutex
+	emails map[string][]string
+	phones map[string][]string
+}
+
+// Verify records email as a verified address of profileID.
+func (f *FakeEmails) Verify(profileID, email string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.emails == nil {
+		f.emails = map[string][]string{}
+	}
+	f.emails[profileID] = append(f.emails[profileID], email)
+}
+
+// Unverified makes profileID one with no verified email.
+func (f *FakeEmails) Unverified(profileID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.emails == nil {
+		f.emails = map[string][]string{}
+	}
+	f.emails[profileID] = []string{}
+}
+
+// VerifiedContacts is what Verify/VerifyPhone/Unverified set; a profile
+// never mentioned has one verified email of its own (<profile>@verified.test).
+func (f *FakeEmails) VerifiedContacts(_ context.Context, profileID string) (business.VerifiedContacts, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	got, ok := f.emails[profileID]
+	phones := append([]string(nil), f.phones[profileID]...)
+	if !ok && len(phones) == 0 {
+		return business.VerifiedContacts{Emails: []string{profileID + "@verified.test"}}, nil
+	}
+	return business.VerifiedContacts{Emails: append([]string(nil), got...), Phones: phones}, nil
+}
+
+// VerifyPhone records phone as a verified phone (and no email) of profileID.
+func (f *FakeEmails) VerifyPhone(profileID, phone string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.emails == nil {
+		f.emails = map[string][]string{}
+	}
+	if f.phones == nil {
+		f.phones = map[string][]string{}
+	}
+	if _, ok := f.emails[profileID]; !ok {
+		f.emails[profileID] = []string{}
+	}
+	f.phones[profileID] = append(f.phones[profileID], phone)
+}

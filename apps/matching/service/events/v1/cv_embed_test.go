@@ -52,6 +52,7 @@ func TestCVEmbedHandlerEmitsEmbedding(t *testing.T) {
 
 	go func() { _ = svc.Run(ctx, "") }()
 	frametest.WaitPublisherReady(t, svc, queueName, 2*time.Second)
+	frametest.WaitSubscriberReady(t, svc, queueName, 2*time.Second)
 
 	inEnv := eventsv1.NewEnvelope(eventsv1.TopicCVExtracted, eventsv1.CVExtractedV1{
 		CandidateID: "cnd_1", CVVersion: 1, Bio: "seasoned backend engineer in Nairobi",

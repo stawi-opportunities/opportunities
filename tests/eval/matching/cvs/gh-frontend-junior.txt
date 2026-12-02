@@ -1,0 +1,43 @@
+KWAME ASANTE BOATENG
+Junior Frontend Developer
+kwame.b@example.com | +233 24 000 5512 | Accra, Ghana | github.com/kboateng-example | portfolio: kwameb.example.com
+
+PROFILE
+Frontend developer with about 1.5 years of professional experience building responsive web applications with React, TypeScript and Tailwind CSS. I came into tech through a 6-month bootcamp after a degree in physics, and I have since shipped features in a production e-commerce dashboard. I care about accessibility, clean components and good UX. Looking for a junior or mid-level frontend role, remote or in Accra.
+
+EXPERIENCE
+
+Frontend Developer — MarketHub Ghana (e-commerce startup), Accra | May 2024 – present
+- Build and maintain the vendor dashboard in React 18, TypeScript, React Query and Tailwind
+- Implemented the order management and product upload flows used by 1,200 vendors
+- Improved Lighthouse performance score from 58 to 91 on key pages (code splitting, image optimisation)
+- Write component tests with Jest and React Testing Library; add Storybook stories
+- Pair with backend developers on REST API contracts
+
+Frontend Intern — Codeline Africa, Accra | Nov 2023 – Apr 2024
+- Built landing pages and small internal tools with Next.js
+- Fixed accessibility issues flagged in audits (ARIA labels, keyboard navigation, contrast)
+
+Bootcamp — Full Stack Web Development, Accra Tech Academy | May 2023 – Oct 2023
+- Capstone: a church events booking app (React, Node.js, MongoDB)
+
+Teaching Assistant (National Service) — Physics Department, KNUST | 2022 – 2023
+
+EDUCATION
+BSc Physics — Kwame Nkrumah University of Science and Technology (KNUST), Kumasi, 2022
+
+TECHNICAL SKILLS
+- Languages: JavaScript (ES2022), TypeScript, HTML5, CSS3
+- Frameworks/libraries: React, Next.js, React Query, Redux Toolkit, Tailwind CSS
+- Testing: Jest, React Testing Library, Playwright (basic)
+- Tools: Git, GitHub, Vite, Figma (handoff), Vercel
+- Learning: Vue 3, basic Node.js/Express
+
+PROJECTS
+- TroTro Finder: map of Accra trotro routes (Next.js + Mapbox), ~2k monthly users
+- Open-source: small fixes to a React date-picker library
+
+LANGUAGES
+English (fluent), Twi (native)
+
+References available on request.

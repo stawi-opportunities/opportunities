@@ -199,7 +199,7 @@ export function PendingCheckoutPoller() {
   }
   if (phase === 'failed') {
     return (
-      <div className="mt-4 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-300">
+      <div className="mt-4 rounded-md border border-warning/30 bg-warning-soft p-4 text-sm text-warning-ink">
         <p>{error ?? "Payment didn't complete."}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button
@@ -225,11 +225,11 @@ export function PendingCheckoutPoller() {
   }
   return (
     <div
-      className="mt-4 flex items-center gap-3 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-300"
+      className="mt-4 flex items-center gap-3 rounded-md border border-info/30 bg-info-soft p-4 text-sm text-info-ink"
       role="status"
       aria-live="polite"
     >
-      <div className="h-4 w-4 animate-spin rounded-full border-2 border-blue-600 border-t-transparent dark:border-blue-300 dark:border-t-transparent" />
+      <div className="h-4 w-4 animate-spin rounded-full border-2 border-brand border-t-transparent dark:border-t-transparent" />
       Confirming payment with billing — the dashboard opens only when your subscription is active.
     </div>
   );

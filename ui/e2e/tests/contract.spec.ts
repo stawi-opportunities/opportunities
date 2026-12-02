@@ -8,10 +8,10 @@ import { request as httpsRequest } from 'node:https';
 import { type APIRequestContext } from '@playwright/test';
 import { expect, test } from '../support/test';
 // @ts-ignore -- plain ESM fixture module
-import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
+import { BOOM_SLUG, EXPIRED_SLUG, GONE_SLUG, JOBS, MALFORMED_SLUG, MISSING_SLUG, OTHER_KINDS, SCHOLARSHIP_SLUG, XSS_SLUG } from '../fixtures/data.mjs';
 
 const LIVE = !!process.env.CONTRACT_LIVE;
-const SITE = 'https://opportunities.stawi.org';
+const SITE = 'https://stawicv.com';
 const EMPLOYMENT = new Set(['FULL_TIME', 'PART_TIME', 'CONTRACTOR', 'TEMPORARY', 'INTERN', 'VOLUNTEER', 'PER_DIEM', 'OTHER']);
 
 test.skip(({ viewport }) => (viewport?.width ?? 0) < 768, 'HTTP only: once per run');
@@ -60,7 +60,7 @@ test.describe('sitemaps', () => {
     expect(index).toContain(`${SITE}/sitemap-pages.xml`);
     expect(index).toMatch(new RegExp(`${SITE}/sitemaps/jobs/1\\.xml`));
     expect(listings.length).toBeGreaterThan(0);
-    expect(listings.every((u) => /^https:\/\/opportunities\.stawi\.org\/(jobs|scholarships|tenders|deals|funding)\/[^/]+\/$/.test(u))).toBe(true);
+    expect(listings.every((u) => /^https:\/\/stawicv\.com\/(jobs|scholarships|tenders|deals|funding)\/[^/]+\/$/.test(u))).toBe(true);
     const bad = pages.filter((u) => /\/(auth|dashboard|onboarding|admin|login|job|scholarship|tender|deal|funding-detail|tags|category)\//.test(new URL(u).pathname));
     expect(bad).toEqual([]);
   });
@@ -220,6 +220,13 @@ test.describe('fixture-only status cases', () => {
     expect(html).toMatch(/id="?mount-job-detail"?/);
   });
 
+  test('a malformed API record is 503 with the client shell, never a 500', async ({ request }) => {
+    test.skip(LIVE, 'fixture record');
+    const { res, html } = await get(request, `/jobs/${MALFORMED_SLUG}/`);
+    expect(res.status()).toBe(503);
+    expect(html).toMatch(/id="?mount-job-detail"?/);
+  });
+
   test('canonical id and wrong type prefix 301 to the one canonical URL', async ({ request }) => {
     const job = JOBS[0];
     let res = await request.get(`/jobs/canon-${job.slug.slice(-8)}/`, { maxRedirects: 0 });
@@ -235,7 +242,8 @@ test.describe('fixture-only status cases', () => {
     expect(res.status()).toBe(200);
     expect(canonicalOf(html)).toBe(`${SITE}/scholarships/${SCHOLARSHIP_SLUG}/`);
     expect(html).toMatch(/<h1[^>]*>DAAD Masters Scholarship 2027<\/h1>/);
-    expect(ldBlocks(html).map((b) => b['@type'])).toEqual(['WebSite', 'Organization', 'BreadcrumbList']);
+    // WebSite and Organization are on the home page only.
+    expect(ldBlocks(html).map((b) => b['@type'])).toEqual(['BreadcrumbList']);
   });
 
   test('scraped XSS in the description or title never reaches the page as markup', async ({ request }) => {
@@ -252,5 +260,12 @@ test.describe('fixture-only status cases', () => {
     expect(String(posting.description)).not.toMatch(/<script|onerror|javascript:/i);
     const embedded = html.match(/<script type="?application\/json"? id="?opportunity-snapshot"?>([\s\S]*?)<\/script>/)![1]!;
     expect(JSON.parse(embedded).description).not.toMatch(/<script|onerror|javascript:/i);
+  });
+
+  test('a non-http apply link gets no apply button', async ({ request }) => {
+    const { html } = await get(request, `/jobs/${XSS_SLUG}/`);
+    const body = html.slice(html.indexOf('data-ssr="job"'));
+    expect(body).not.toMatch(/data-testid="?apply-button"?/);
+    expect(body).toMatch(/Browse open jobs/);
   });
 });

@@ -1,0 +1,97 @@
+package business
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+)
+
+// MatchingClient is the consented talent pool from opportunities-matching
+// (GET /_internal/talent, GET /_internal/talent/consent). It calls with this
+// service's own token: the HTTP client must be Frame's, which attaches the
+// app's OAuth2 token for its requested audiences (they include /matching).
+// Matching returns only candidates who opted in to employer discovery.
+type MatchingClient struct {
+	HTTP    *http.Client
+	BaseURL string
+}
+
+// maxTalentResponse bounds a matching response body.
+const maxTalentResponse = 1 << 20
+
+func (m MatchingClient) get(ctx context.Context, path string, q url.Values, out any) error {
+	if m.HTTP == nil || m.BaseURL == "" {
+		return fmt.Errorf("%w: matching client not configured", models.ErrUnavailable)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(m.BaseURL, "/")+path+"?"+q.Encode(), nil)
+	if err != nil {
+		return fmt.Errorf("ats: matching request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := m.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: matching: %w", models.ErrUnavailable, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTalentResponse))
+	if err != nil {
+		return fmt.Errorf("%w: matching: read: %w", models.ErrUnavailable, err)
+	}
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode >= 500:
+		return fmt.Errorf("%w: matching answered %d", models.ErrUnavailable, resp.StatusCode)
+	default:
+		// 401/403: this service is not an allowed talent caller (config).
+		return fmt.Errorf("ats: matching %s answered %d", path, resp.StatusCode)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("ats: matching %s: decode: %w", path, err)
+	}
+	return nil
+}
+
+func (m MatchingClient) ListForJob(ctx context.Context, _, _, _, title, description string, limit int) ([]models.TalentHit, error) {
+	var resp struct {
+		Talent []struct {
+			ProfileID   string  `json:"profile_id"`
+			CandidateID string  `json:"candidate_id"`
+			Score       float32 `json:"score"`
+			Summary     string  `json:"summary"`
+		} `json:"talent"`
+	}
+	q := url.Values{"q": {title + "\n" + trimRunes(description, 4000)}, "limit": {strconv.Itoa(limit)}}
+	if err := m.get(ctx, "/_internal/talent", q, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]models.TalentHit, 0, len(resp.Talent))
+	for _, t := range resp.Talent {
+		if t.ProfileID == "" {
+			continue
+		}
+		out = append(out, models.TalentHit{ProfileID: t.ProfileID, CandidateID: t.CandidateID, Score: t.Score, Summary: t.Summary})
+	}
+	return out, nil
+}
+
+func (m MatchingClient) ConsentedAt(ctx context.Context, profileID string) (*time.Time, error) {
+	var resp struct {
+		Discoverable bool       `json:"discoverable"`
+		Since        *time.Time `json:"since"`
+	}
+	if err := m.get(ctx, "/_internal/talent/consent", url.Values{"profile_id": {profileID}}, &resp); err != nil {
+		return nil, err
+	}
+	if !resp.Discoverable || resp.Since == nil {
+		return nil, nil
+	}
+	return resp.Since, nil
+}

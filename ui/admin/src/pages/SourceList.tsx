@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  getSourcesHealth,
   listDiscoveredSources,
   listSources,
   rescoreSource,
@@ -16,8 +17,9 @@ import {
   ErrorBlock,
   LoadingSkeleton,
   StatusBadge,
-  useToast,
-} from "@/components/ui";
+  useToast, ScrollTable } from "@/components/ui";
+import { HealthCell } from "@/components/SourceHealth";
+import { DiscoveryReviewQueue } from "@/components/DiscoveryReviewQueue";
 
 const PAGE_SIZE = 25;
 
@@ -48,7 +50,7 @@ function statusBadge(status: string) {
   }
 }
 
-type Tab = "all" | "discovered";
+type Tab = "all" | "discovered" | "review";
 
 export function SourceList() {
   const queryClient = useQueryClient();
@@ -91,6 +93,7 @@ export function SourceList() {
   });
 
   const rows: Array<SourceListItem | AdminSource> = useMemo(() => {
+    if (tab === "review") return [];
     if (tab === "discovered") return discovered.data?.sources ?? [];
     return list.data?.sources ?? [];
   }, [tab, list.data, discovered.data]);
@@ -108,13 +111,21 @@ export function SourceList() {
     );
   }, [rows, search]);
 
+  const ids = useMemo(() => rows.map((r) => r.id).sort(), [rows]);
+  const health = useQuery({
+    queryKey: ["sources-health", ids],
+    queryFn: () => getSourcesHealth(ids),
+    enabled: ids.length > 0,
+    refetchInterval: 60_000,
+  });
+
   const totalPages =
     tab === "all" && list.data
       ? Math.ceil(list.data.total / PAGE_SIZE)
       : 1;
 
-  const isLoading = tab === "all" ? list.isLoading : discovered.isLoading;
-  const error = tab === "all" ? list.error : discovered.error;
+  const isLoading = tab === "all" ? list.isLoading : tab === "discovered" ? discovered.isLoading : false;
+  const error = tab === "all" ? list.error : tab === "discovered" ? discovered.error : null;
 
   if (isLoading) return <LoadingSkeleton type="table-row" rows={10} />;
   if (error)
@@ -176,6 +187,13 @@ export function SourceList() {
           {discovered.data
             ? ` (${discovered.data.count})`
             : ""}
+        </Button>
+        <Button
+          variant={tab === "review" ? "primary" : "outline"}
+          size="sm"
+          onClick={() => setTab("review")}
+        >
+          Discovered · pending review
         </Button>
         {tab === "all" && (
           <>
@@ -241,7 +259,9 @@ export function SourceList() {
         />
       </div>
 
-      {filtered.length === 0 ? (
+      {tab === "review" ? (
+        <DiscoveryReviewQueue search={search} />
+      ) : filtered.length === 0 ? (
         <Card>
           <p role="status" style={{ color: "var(--c-text-secondary)", margin: 0 }}>
             No sources match.{" "}
@@ -250,7 +270,7 @@ export function SourceList() {
         </Card>
       ) : (
         <Card padding={false}>
-          <table>
+          <ScrollTable>
             <thead>
               <tr>
                 <th>Source</th>
@@ -258,6 +278,7 @@ export function SourceList() {
                 <th>Status</th>
                 <th>Country</th>
                 <th>Health</th>
+                <th>Last run · 7 days</th>
                 <th>Score</th>
                 <th>Next crawl</th>
                 <th></th>
@@ -297,6 +318,13 @@ export function SourceList() {
                   <td>{s.country || "—"}</td>
                   <td>{healthBadge(s.health_score ?? 0)}</td>
                   <td>
+                    {health.isLoading ? (
+                      <span className="text-xs text-secondary">…</span>
+                    ) : (
+                      <HealthCell h={health.data?.health[s.id]} listingsAvailable={!!health.data?.listings_available} />
+                    )}
+                  </td>
+                  <td>
                     {typeof s.score === "number" ? s.score.toFixed(2) : "—"}
                   </td>
                   <td style={{ whiteSpace: "nowrap", fontSize: "0.82rem" }}>
@@ -317,7 +345,7 @@ export function SourceList() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ScrollTable>
           {tab === "all" && (
             <div
               style={{

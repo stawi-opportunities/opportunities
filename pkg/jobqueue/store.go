@@ -7,11 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/backoff"
+	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 )
 
 type DBFunc func(context.Context, bool) *gorm.DB
@@ -27,8 +31,66 @@ type Store struct {
 	// empty means UnpeeledHold.
 	unpeeled UnpeeledMode
 	// reconcile is the source-reconciliation policy (WithReconcilePolicy);
-	// nil uses DefaultReconcilePolicy (dry-run).
+	// nil uses DefaultReconcilePolicy (enforce).
 	reconcile *ReconcilePolicy
+	// lineageNoSourceURL: the product database has no
+	// opportunity_sources.source_url yet (DetectLineageColumns).
+	lineageNoSourceURL bool
+	// unpeeledFn and reconcileFn, when set, are read on every use instead of
+	// the fixed values above (runtime settings: an admin change applies
+	// without a restart).
+	unpeeledFn  func() UnpeeledMode
+	reconcileFn func() ReconcilePolicy
+}
+
+// lineageUpsertSQL upserts one opportunity_sources row; %[1]s and %[2]s
+// carry the source_url column, value and update (empty when the column is
+// absent).
+const lineageUpsertSQL = `INSERT INTO opportunity_sources
+	(canonical_id, source_id, external_id, apply_url%[1]s, content_hash, first_seen_at, last_seen_at, last_crawl_run_id, inactive_after, active)
+	VALUES (?, ?, ?, ?%[2]s, NULLIF(?,''), ?, ?, NULLIF(?,''), NULL, true)
+	ON CONFLICT (canonical_id,source_id,external_id) DO UPDATE SET
+	apply_url=EXCLUDED.apply_url,%[3]s
+	content_hash=COALESCE(EXCLUDED.content_hash,opportunity_sources.content_hash),
+	last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunity_sources.last_seen_at),
+	last_crawl_run_id=CASE WHEN EXCLUDED.last_seen_at >= opportunity_sources.last_seen_at THEN EXCLUDED.last_crawl_run_id ELSE opportunity_sources.last_crawl_run_id END,
+	active=CASE WHEN EXCLUDED.last_seen_at >= COALESCE(opportunity_sources.inactive_after,'-infinity'::timestamptz) THEN true ELSE opportunity_sources.active END,
+	inactive_after=CASE WHEN EXCLUDED.last_seen_at >= COALESCE(opportunity_sources.inactive_after,'-infinity'::timestamptz) THEN NULL ELSE opportunity_sources.inactive_after END`
+
+var (
+	lineageWithSourceURL    = fmt.Sprintf(lineageUpsertSQL, ", source_url", ", NULLIF(?,'')", "\n\tsource_url=COALESCE(EXCLUDED.source_url,opportunity_sources.source_url),")
+	lineageWithoutSourceURL = fmt.Sprintf(lineageUpsertSQL, "", "", "")
+)
+
+// lineageUpsert is the lineage upsert and its arguments. While the product
+// database lacks opportunity_sources.source_url (a worker rolled out before
+// the matching setup Job added it; DetectLineageColumns), the page URL is
+// not written rather than every ingest failing.
+func (s *Store) lineageUpsert(canonicalID string, c Canonical, contentHash, runID string) (string, []any) {
+	if s.lineageNoSourceURL {
+		return lineageWithoutSourceURL, []any{canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, contentHash, c.SeenAt, c.SeenAt, runID}
+	}
+	return lineageWithSourceURL, []any{canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, strings.TrimSpace(c.SourceURL),
+		contentHash, c.SeenAt, c.SeenAt, runID}
+}
+
+// DetectLineageColumns checks, once at worker start, whether the product
+// database has opportunity_sources.source_url. Without it (the setup Job
+// that adds it has not finished) the lineage upsert leaves it out, so
+// ingest does not fail. Transitional: remove once every environment runs
+// the release that adds the column. A failed check is treated as absent.
+func (s *Store) DetectLineageColumns(ctx context.Context) (hasSourceURL bool, err error) {
+	if s == nil {
+		return false, errors.New("jobqueue: store is not configured")
+	}
+	var n int64
+	err = s.product()(ctx, true).WithContext(ctx).Raw(`SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'opportunity_sources' AND column_name = 'source_url'`).Scan(&n).Error
+	s.lineageNoSourceURL = err != nil || n == 0
+	if err != nil {
+		return false, fmt.Errorf("check opportunity_sources.source_url: %w", err)
+	}
+	return n > 0, nil
 }
 
 // WithUnpeeledMode sets what the public description shows for a listing
@@ -40,11 +102,27 @@ func (s *Store) WithUnpeeledMode(m UnpeeledMode) *Store {
 	return s
 }
 
+// WithUnpeeledModeFunc makes the store read the unpeeled mode from fn on
+// every ingest (runtime settings). It takes precedence over WithUnpeeledMode.
+func (s *Store) WithUnpeeledModeFunc(fn func() UnpeeledMode) *Store {
+	if s != nil {
+		s.unpeeledFn = fn
+	}
+	return s
+}
+
 func (s *Store) unpeeledMode() UnpeeledMode {
-	if s == nil || s.unpeeled == "" {
+	if s == nil {
 		return UnpeeledHold
 	}
-	return s.unpeeled
+	m := s.unpeeled
+	if s.unpeeledFn != nil {
+		m = s.unpeeledFn()
+	}
+	if m == "" {
+		return UnpeeledHold
+	}
+	return m
 }
 
 func New(db DBFunc) *Store { return &Store{db: db} }
@@ -216,28 +294,71 @@ func (s *Store) DeactivateSource(ctx context.Context, sourceID, reason string) e
 	})
 }
 
+// systemHiddenReasons are the hidden_reason values the catalogue itself
+// writes (lineage-derived hides, recomputed from the lineage on every
+// ingest). Any other reason on a hidden listing is a moderator's (admin
+// hide, flag resolution, operator removal) and survives re-crawls.
+var systemHiddenReasons = []string{"smoke-test source", reconcileHiddenReason, expiredHiddenReason}
+
+// systemHiddenReasonPrefix: DeactivateSource reasons ("source stopped: ...").
+const systemHiddenReasonPrefix = "source stopped"
+
+// HeldHiddenReason is the hidden_reason of a listing held as a suspected
+// scam for reason (crawlaccept hold reasons), "" for none. It is not a
+// system reason, so crawls keep the listing hidden and an admin unhide
+// releases it for good.
+func HeldHiddenReason(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	return "held: suspected scam (" + reason + ")"
+}
+
+// moderatedSQL is the predicate "this row is hidden by a moderator" for the
+// opportunities table or alias a.
+func moderatedSQL(a string) string {
+	quoted := make([]string, len(systemHiddenReasons))
+	for i, r := range systemHiddenReasons {
+		quoted[i] = "'" + r + "'"
+	}
+	return "(" + a + ".hidden AND COALESCE(" + a + ".hidden_reason,'') NOT IN (" + strings.Join(quoted, ",") +
+		") AND COALESCE(" + a + ".hidden_reason,'') NOT LIKE '" + systemHiddenReasonPrefix + "%')"
+}
+
 type Canonical struct {
 	CandidateID, HardKey, Kind, SourceID, ExternalID, Title string
 	Description, HowToApply, IssuingEntity                  string
 	Country, Region, City                                   string
 	ApplyURL, Currency, EmploymentType, Seniority, GeoScope string
-	Remote                                                  bool
-	AmountMin, AmountMax                                    float64
-	PostedAt, Deadline                                      *time.Time
-	SeenAt                                                  time.Time
-	Attributes                                              map[string]any
+	// SourceURL is the board page the listing was read from (lineage).
+	SourceURL            string
+	Remote               bool
+	AmountMin, AmountMax float64
+	PostedAt, Deadline   *time.Time
+	SeenAt               time.Time
+	Attributes           map[string]any
 	// BoardDefaultDeadline marks a source that stamps a crawl-day + 30
 	// deadline on listings stating none (domain.StampsBoardDefaultDeadline):
 	// when this observation carries no deadline, a stored one matching that
 	// default is cleared rather than kept.
 	BoardDefaultDeadline bool
+	// HoldReason, when set, keeps a new listing off the site as a suspected
+	// scam (crawlaccept.HoldReason): it is stored hidden with this as its
+	// hidden_reason, which a crawl never clears, until a moderator unhides
+	// it. A listing already in the catalogue is not held again.
+	HoldReason string
 }
 
 // SetEmbedding writes a pgvector embedding for an opportunity. Fail-open
 // callers should log and continue when this returns an error — a missing
 // vector degrades search to non-ANN paths rather than blocking ingest.
 // vec must match the column width (vector(1024)).
-func (s *Store) SetEmbedding(ctx context.Context, canonicalID string, vec []float32) error {
+//
+// contentHash is the FreshnessKey carried by the embed job; it is stored as
+// embedded_content_hash so a later observation of the same input is known to
+// be embedded already. Empty (an old payload, a backfill) leaves the stored
+// key unchanged, which at worst costs one extra re-embed.
+func (s *Store) SetEmbedding(ctx context.Context, canonicalID string, vec []float32, contentHash string) error {
 	if s == nil || s.db == nil {
 		return errors.New("jobqueue: database is not configured")
 	}
@@ -246,9 +367,93 @@ func (s *Store) SetEmbedding(ctx context.Context, canonicalID string, vec []floa
 	}
 	lit := vectorLiteral(vec)
 	return s.product()(ctx, false).WithContext(ctx).Exec(
-		`UPDATE opportunities SET embedding = ?::vector, updated_at = now()
+		`UPDATE opportunities SET embedding = ?::vector, embedding_version = ?,
+		   embedded_content_hash = COALESCE(NULLIF(?, ''), embedded_content_hash), updated_at = now()
 		 WHERE canonical_id = ?`,
-		lit, canonicalID,
+		lit, extraction.DocumentEmbedVersion, contentHash, canonicalID,
+	).Error
+}
+
+// StaleEmbedding is a live listing whose vector predates
+// extraction.DocumentEmbedVersion.
+type StaleEmbedding struct {
+	CanonicalID   string
+	Title         string
+	IssuingEntity string
+	Description   string
+}
+
+// ClaimStaleEmbeddings leases up to limit live listings whose stored vector
+// was built with an older document format (or is missing), oldest version
+// first, for lease. One statement on the primary: concurrent replicas get
+// disjoint rows (SKIP LOCKED) and no transaction stays open while they embed.
+func (s *Store) ClaimStaleEmbeddings(ctx context.Context, limit int, lease time.Duration) ([]StaleEmbedding, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("jobqueue: database is not configured")
+	}
+	var rows []StaleEmbedding
+	err := s.product()(ctx, false).WithContext(ctx).Raw(
+		`UPDATE opportunities o SET embedding_lease_until = now() + make_interval(secs => ?)
+		  WHERE o.canonical_id IN (
+		        SELECT canonical_id FROM opportunities
+		         WHERE hidden = false AND status = 'active' AND embedding_version < ? AND embedding_attempts < ?
+		           AND (embedding_lease_until IS NULL OR embedding_lease_until < now())
+		         ORDER BY embedding_attempts, embedding_version, canonical_id
+		         LIMIT ?
+		         FOR UPDATE SKIP LOCKED)
+		 RETURNING o.canonical_id, o.title, COALESCE(o.issuing_entity, '') AS issuing_entity,
+		           COALESCE(o.description, '') AS description`,
+		lease.Seconds(), extraction.DocumentEmbedVersion, ReembedMaxAttempts, limit,
+	).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("jobqueue: claim stale embeddings: %w", err)
+	}
+	return rows, nil
+}
+
+// CountStaleEmbeddings is how many live listings still wait for the current
+// document format (rows given up on excluded).
+func (s *Store) CountStaleEmbeddings(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.product()(ctx, false).WithContext(ctx).Raw(
+		`SELECT count(*) FROM opportunities WHERE hidden = false AND status = 'active'
+		   AND embedding_version < ? AND embedding_attempts < ?`, extraction.DocumentEmbedVersion, ReembedMaxAttempts,
+	).Scan(&n).Error
+	if err != nil {
+		return 0, fmt.Errorf("jobqueue: count stale embeddings: %w", err)
+	}
+	return n, nil
+}
+
+// ReembedMaxAttempts is how many failed re-embeds a listing gets before the
+// loop leaves it (its old vector stays in place).
+const ReembedMaxAttempts = 5
+
+// FailEmbedding records that the embedding service rejected one listing's
+// input (not an outage: those are never counted).
+func (s *Store) FailEmbedding(ctx context.Context, canonicalID string) error {
+	if s == nil || s.db == nil {
+		return errors.New("jobqueue: database is not configured")
+	}
+	return s.product()(ctx, false).WithContext(ctx).Exec(
+		`UPDATE opportunities SET embedding_attempts = embedding_attempts + 1, embedding_lease_until = NULL
+		 WHERE canonical_id = ?`, canonicalID,
+	).Error
+}
+
+// SetEmbeddingVersioned stores a re-embedded vector unless the row was
+// re-embedded at the current version meanwhile (the live embed handler).
+func (s *Store) SetEmbeddingVersioned(ctx context.Context, canonicalID string, vec []float32) error {
+	if s == nil || s.db == nil {
+		return errors.New("jobqueue: database is not configured")
+	}
+	if canonicalID == "" || len(vec) == 0 {
+		return errors.New("jobqueue: invalid embedding write")
+	}
+	return s.product()(ctx, false).WithContext(ctx).Exec(
+		`UPDATE opportunities SET embedding = ?::vector, embedding_version = ?, embedding_lease_until = NULL
+		 WHERE canonical_id = ? AND embedding_version < ?`,
+		vectorLiteral(vec), extraction.DocumentEmbedVersion, canonicalID, extraction.DocumentEmbedVersion,
 	).Error
 }
 
@@ -276,6 +481,24 @@ const staleDeadlineSQL = `(EXCLUDED.deadline IS NULL AND opportunities.deadline 
 	AND opportunities.deadline >= date_trunc('day', opportunities.last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '29 days 12 hours'
 	AND opportunities.deadline <  date_trunc('day', opportunities.last_seen_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' + interval '31 days 12 hours')`
 
+// ownsRowSQL is true when the sighting's source (the bound parameter) is the
+// one that created the canonical row. A board that joined the canonical
+// through the cross-source dedupe key must not rewrite its title, country
+// or apply link on every sighting, or two boards would flip-flop them; it
+// only fills what the creator left empty.
+const ownsRowSQL = `(opportunities.source_id IS NULL OR opportunities.source_id = ?)`
+
+// ownerStatesPaySQL is true when the sighting comes from the source that
+// owns the row and states pay: its figures replace the stored ones (a
+// misread no longer sticks), where other sources only raise them.
+const ownerStatesPaySQL = `(` + ownsRowSQL + ` AND (EXCLUDED.amount_min IS NOT NULL OR EXCLUDED.amount_max IS NOT NULL))`
+
+// ownerMaxSQL is the maximum an owner's sighting leaves: one that states
+// only a minimum keeps a stored maximum still at or above it and clears
+// one below it (never min > max).
+const ownerMaxSQL = `CASE WHEN EXCLUDED.amount_max IS NULL AND opportunities.amount_max >= EXCLUDED.amount_min
+	THEN opportunities.amount_max ELSE EXCLUDED.amount_max END`
+
 // staleRegionSQL is true when the stored region is a board's "no location"
 // placeholder (domain.PlaceholderCountryName) and the new observation has a
 // real country and no region of its own.
@@ -288,23 +511,31 @@ const staleRegionSQL = `(EXCLUDED.region IS NULL AND EXCLUDED.country IS NOT NUL
 // never ack on crawl before product commit. Product upserts are idempotent so
 // redelivery after a failed crawl ack is safe.
 func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, error) {
+	res, err := s.CompleteIngest(ctx, item, c)
+	return res.CanonicalID, err
+}
+
+// CompleteIngest is Complete that also reports whether the stored embedding
+// is still current for this observation (CompleteResult.EmbeddingCurrent).
+func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (CompleteResult, error) {
 	if c.CandidateID == "" || c.HardKey == "" || c.Kind == "" || c.Title == "" || c.ApplyURL == "" {
-		return "", errors.New("jobqueue: canonical record misses required fields")
+		return CompleteResult{}, errors.New("jobqueue: canonical record misses required fields")
 	}
 	attrs, err := json.Marshal(c.Attributes)
 	if err != nil {
-		return "", fmt.Errorf("marshal attributes: %w", err)
+		return CompleteResult{}, fmt.Errorf("marshal attributes: %w", err)
 	}
 	if c.SeenAt.IsZero() {
 		c.SeenAt = time.Now().UTC()
 	}
+	normalizeCountry(&c)
 	// Drop any leaked paywalled body from attributes before persist —
 	// attributes are returned on the public opportunities API.
 	if c.Attributes != nil {
 		delete(c.Attributes, "how_to_apply")
 		attrs, err = json.Marshal(c.Attributes)
 		if err != nil {
-			return "", fmt.Errorf("marshal attributes: %w", err)
+			return CompleteResult{}, fmt.Errorf("marshal attributes: %w", err)
 		}
 	}
 
@@ -313,18 +544,36 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 	// the public description (HOW_TO_APPLY_UNPEELED_MODE), a peeled row keeps
 	// its peeled description, and a source edit is queued for a re-peel.
 	contentHash, _ := c.Attributes["content_hash"].(string)
+	key := dedupeKey(c)
 	var canonicalID string
+	var embedCurrent, hiddenAfter bool
 	productWrite := func(tx *gorm.DB) error {
-		if err := tx.Raw(`INSERT INTO opportunity_identities (hard_key, canonical_id) VALUES (?, ?)
-			ON CONFLICT (hard_key) DO UPDATE SET hard_key=EXCLUDED.hard_key
-			RETURNING canonical_id`, c.HardKey, c.CandidateID).Scan(&canonicalID).Error; err != nil {
-			return fmt.Errorf("resolve identity: %w", err)
+		id, idErr := resolveIdentity(tx, c, key)
+		if idErr != nil {
+			return idErr
 		}
+		canonicalID = id
 		prior, err := loadPeelPrior(tx, canonicalID, c.SourceID, c.ExternalID)
 		if err != nil {
 			return err
 		}
+		ePrior, err := loadEmbedPrior(tx, canonicalID, c.SourceID, c.ExternalID)
+		if err != nil {
+			return err
+		}
+		embedCurrent = ePrior.current(FreshnessKey(c))
 		plan, override := planPeel(s.unpeeledMode(), prior, c.Description, c.HowToApply, contentHash)
+		if prior.Exists {
+			held, herr := destinationHoldsDescription(tx, canonicalID, c.ApplyURL)
+			if herr != nil {
+				return herr
+			}
+			if held {
+				// The destination's text (public, or waiting for its peel)
+				// stays; the board's copy is not re-peeled over it.
+				plan, override = peelPlan{Description: prior.Description, Raw: prior.Raw, Mark: prior.Mark}, true
+			}
+		}
 		description, rowAttrs := c.Description, attrs
 		if override {
 			description = plan.Description
@@ -341,12 +590,12 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 			canonical_id, slug, kind, source_id, title, description, how_to_apply, issuing_entity,
 			country, region, city, remote, apply_url, posted_at, deadline, currency,
 			amount_min, amount_max, employment_type, seniority, geo_scope, status,
-			first_seen_at, last_seen_at, attributes, hidden)
+			first_seen_at, last_seen_at, attributes, hidden, hidden_reason)
 		VALUES (?, ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), NULLIF(?,''),
 			NULLIF(?,''), ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,0), NULLIF(?,0),
-			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, false)
+			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, ?, NULLIF(?,''))
 		ON CONFLICT (canonical_id) DO UPDATE SET
-			title=COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title),
+			title=CASE WHEN `+ownsRowSQL+` THEN COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title) ELSE opportunities.title END,
 			description=CASE WHEN length(COALESCE(EXCLUDED.description,'')) > length(COALESCE(opportunities.description,'')) THEN EXCLUDED.description ELSE opportunities.description END,
 			how_to_apply=CASE
 				WHEN length(COALESCE(EXCLUDED.how_to_apply,'')) > length(COALESCE(opportunities.how_to_apply,''))
@@ -354,25 +603,30 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 				ELSE COALESCE(NULLIF(EXCLUDED.how_to_apply,''), opportunities.how_to_apply)
 			END,
 			issuing_entity=COALESCE(EXCLUDED.issuing_entity,opportunities.issuing_entity),
-			country=COALESCE(EXCLUDED.country,opportunities.country),
-			region=CASE WHEN `+staleRegionSQL+` THEN NULL ELSE COALESCE(EXCLUDED.region,opportunities.region) END,
-			city=COALESCE(EXCLUDED.city,opportunities.city), remote=EXCLUDED.remote,
-			apply_url=COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url),
+			country=`+keepDestination("location", "country", "CASE WHEN "+ownsRowSQL+" THEN COALESCE(EXCLUDED.country,opportunities.country) ELSE COALESCE(opportunities.country,EXCLUDED.country) END")+`,
+			region=`+keepDestination("location", "region", "CASE WHEN "+staleRegionSQL+" THEN NULL ELSE COALESCE(EXCLUDED.region,opportunities.region) END")+`,
+			city=`+keepDestination("location", "city", "COALESCE(EXCLUDED.city,opportunities.city)")+`, remote=EXCLUDED.remote,
+			apply_url=`+keepDestination("apply_url", "apply_url", "CASE WHEN "+ownsRowSQL+" THEN COALESCE(NULLIF(EXCLUDED.apply_url,''),opportunities.apply_url) ELSE COALESCE(NULLIF(opportunities.apply_url,''),EXCLUDED.apply_url) END")+`,
 			posted_at=COALESCE(EXCLUDED.posted_at,opportunities.posted_at),
-			deadline=CASE WHEN `+staleDeadline+` THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END,
-			currency=COALESCE(EXCLUDED.currency,opportunities.currency),
-			amount_min=GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0)),
-			amount_max=GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0)),
+			deadline=`+keepDestination("deadline", "deadline", "CASE WHEN "+staleDeadline+" THEN NULL ELSE COALESCE(EXCLUDED.deadline,opportunities.deadline) END")+`,
+			currency=`+keepDestination("salary", "currency", "COALESCE(EXCLUDED.currency,opportunities.currency)")+`,
+			amount_min=`+keepDestination("salary", "amount_min", "CASE WHEN "+ownerStatesPaySQL+" THEN EXCLUDED.amount_min ELSE GREATEST(COALESCE(EXCLUDED.amount_min,0),COALESCE(opportunities.amount_min,0)) END")+`,
+			amount_max=`+keepDestination("salary", "amount_max", "CASE WHEN "+ownerStatesPaySQL+" THEN "+ownerMaxSQL+" ELSE GREATEST(COALESCE(EXCLUDED.amount_max,0),COALESCE(opportunities.amount_max,0)) END")+`,
 			employment_type=COALESCE(EXCLUDED.employment_type,opportunities.employment_type),
 			seniority=COALESCE(EXCLUDED.seniority,opportunities.seniority), geo_scope=COALESCE(EXCLUDED.geo_scope,opportunities.geo_scope),
-			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at), status='active',
+			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunities.last_seen_at),
+			status='active',
 			attributes=(opportunities.attributes
 				- CASE WHEN `+staleDeadline+` THEN 'deadline' ELSE '' END
-				- CASE WHEN `+staleRegionSQL+` THEN 'region' ELSE '' END) || EXCLUDED.attributes, hidden=false, hidden_reason=NULL, updated_at=now()`,
+				- CASE WHEN `+staleRegionSQL+` THEN 'region' ELSE '' END) || EXCLUDED.attributes,
+			hidden=(opportunities.source_id IS NOT DISTINCT FROM ?) OR `+moderatedSQL("opportunities")+`,
+			hidden_reason=CASE WHEN `+moderatedSQL("opportunities")+` THEN opportunities.hidden_reason ELSE NULL END,
+			updated_at=now()`,
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,
-			c.SeenAt, c.SeenAt, string(rowAttrs)).Error; err != nil {
+			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID || c.HoldReason != "", c.HoldReason,
+			c.SourceID, c.SourceID, c.SourceID, c.SourceID, c.SourceID, SmokeTestSourceID).Error; err != nil {
 			return fmt.Errorf("upsert opportunity: %w", err)
 		}
 		if override {
@@ -380,27 +634,26 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 				return err
 			}
 		}
-		if err := tx.Exec(`INSERT INTO opportunity_sources
-			(canonical_id, source_id, external_id, apply_url, content_hash, first_seen_at, last_seen_at, last_crawl_run_id, inactive_after, active)
-			VALUES (?, ?, ?, ?, NULLIF(?,''), ?, ?, NULLIF(?,''), NULL, true)
-			ON CONFLICT (canonical_id,source_id,external_id) DO UPDATE SET
-			apply_url=EXCLUDED.apply_url,
-			content_hash=COALESCE(EXCLUDED.content_hash,opportunity_sources.content_hash),
-			last_seen_at=GREATEST(EXCLUDED.last_seen_at,opportunity_sources.last_seen_at),
-			last_crawl_run_id=CASE WHEN EXCLUDED.last_seen_at >= opportunity_sources.last_seen_at THEN EXCLUDED.last_crawl_run_id ELSE opportunity_sources.last_crawl_run_id END,
-			active=CASE WHEN EXCLUDED.last_seen_at >= COALESCE(opportunity_sources.inactive_after,'-infinity'::timestamptz) THEN true ELSE opportunity_sources.active END,
-			inactive_after=CASE WHEN EXCLUDED.last_seen_at >= COALESCE(opportunity_sources.inactive_after,'-infinity'::timestamptz) THEN NULL ELSE opportunity_sources.inactive_after END`,
-			canonicalID, c.SourceID, c.ExternalID, c.ApplyURL, contentHash, c.SeenAt, c.SeenAt, item.CrawlRunID).Error; err != nil {
+		lineageSQL, lineageArgs := s.lineageUpsert(canonicalID, c, contentHash, item.CrawlRunID)
+		if err := tx.Exec(lineageSQL, lineageArgs...).Error; err != nil {
 			return fmt.Errorf("upsert source lineage: %w", err)
 		}
-		if err := tx.Exec(`UPDATE opportunities o SET
-			hidden=NOT EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true),
-			hidden_reason=CASE WHEN EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true)
-				THEN NULL ELSE 'not observed in latest full crawl' END
-			WHERE o.canonical_id=?`, canonicalID).Error; err != nil {
+		// A smoke-test listing stays hidden whatever its lineage says, and a
+		// moderator's hide (an admin or flag takedown) is never undone by a
+		// crawl: only lineage-derived hides are recomputed here.
+		if err := tx.Raw(`UPDATE opportunities o SET
+			hidden=(o.source_id IS NOT DISTINCT FROM @smoke) OR `+moderatedSQL("o")+`
+				OR NOT EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true),
+			hidden_reason=CASE
+				WHEN o.source_id IS NOT DISTINCT FROM @smoke THEN 'smoke-test source'
+				WHEN `+moderatedSQL("o")+` THEN o.hidden_reason
+				WHEN EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.active=true) THEN NULL
+				ELSE 'not observed in latest full crawl' END
+			WHERE o.canonical_id=@id RETURNING o.hidden`, map[string]any{"smoke": SmokeTestSourceID, "id": canonicalID}).
+			Scan(&hiddenAfter).Error; err != nil {
 			return fmt.Errorf("refresh opportunity visibility: %w", err)
 		}
-		return nil
+		return registerDedupeKey(tx, key, legacyDedupeKey(c, key), canonicalID, c.HardKey)
 	}
 
 	ackCrawl := func(tx *gorm.DB) error {
@@ -416,12 +669,12 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 
 	if s.dualDB() {
 		if err := s.product()(ctx, false).WithContext(ctx).Transaction(productWrite); err != nil {
-			return "", err
+			return CompleteResult{}, err
 		}
 		if err := s.db(ctx, false).WithContext(ctx).Transaction(ackCrawl); err != nil {
-			return canonicalID, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
+			return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, fmt.Errorf("product committed; crawl ack failed (safe to retry): %w", err)
 		}
-		return canonicalID, nil
+		return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, nil
 	}
 
 	err = s.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -430,7 +683,10 @@ func (s *Store) Complete(ctx context.Context, item Item, c Canonical) (string, e
 		}
 		return ackCrawl(tx)
 	})
-	return canonicalID, err
+	if err != nil {
+		return CompleteResult{CanonicalID: canonicalID}, err
+	}
+	return CompleteResult{CanonicalID: canonicalID, EmbeddingCurrent: embedCurrent, Hidden: hiddenAfter, Committed: true}, nil
 }
 
 // ReconcileSource marks listings not observed in a completed full crawl as
@@ -454,18 +710,46 @@ func (s *Store) ReconcileSource(ctx context.Context, sourceID string, crawlStart
 }
 
 func reconcileWrites(tx *gorm.DB, sourceID string, crawlStartedAt, staleBefore time.Time) error {
-	if err := tx.Exec(`UPDATE opportunity_sources SET active=false, inactive_after=?
-		WHERE source_id=? AND active AND last_seen_at < ?`, crawlStartedAt, sourceID, staleBefore).Error; err != nil {
-		return fmt.Errorf("deactivate unseen lineage: %w", err)
+	_, err := deactivateStaleLineage(tx, sourceID, crawlStartedAt, staleBefore, reconcileHiddenReason)
+	return err
+}
+
+// deactivateStaleLineage deactivates the source's lineage last seen before
+// staleBefore (inactive_after = inactiveAfter, so a later observation
+// re-activates it) and hides, with reason, the visible listings of the
+// source left with no active lineage. It returns how many it hid.
+func deactivateStaleLineage(tx *gorm.DB, sourceID string, inactiveAfter, staleBefore time.Time, reason string) (int64, error) {
+	return deactivateStaleLineageOf(tx, sourceID, inactiveAfter, staleBefore, reason, nil)
+}
+
+// deactivateStaleLineageOf is deactivateStaleLineage limited, when only is
+// non-nil, to the lineage of those canonicals (a retired source's drain
+// chunk).
+func deactivateStaleLineageOf(tx *gorm.DB, sourceID string, inactiveAfter, staleBefore time.Time, reason string, only []string) (int64, error) {
+	// Only the canonicals whose lineage was just deactivated are candidates:
+	// the hide count then equals what measureStaleLineage measured, and the
+	// statement does not scan the source's whole catalogue.
+	var deactivated []string
+	q, args := `UPDATE opportunity_sources SET active=false, inactive_after=?
+		WHERE source_id=? AND active AND last_seen_at < ?`, []any{inactiveAfter, sourceID, staleBefore}
+	if only != nil {
+		q += ` AND canonical_id = ANY(?)`
+		args = append(args, pq.Array(only))
 	}
-	if err := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
-		WHERE o.hidden = false
-		AND EXISTS (SELECT 1 FROM opportunity_sources os WHERE os.canonical_id=o.canonical_id AND os.source_id=?)
+	if err := tx.Raw(q+` RETURNING canonical_id`, args...).Scan(&deactivated).Error; err != nil {
+		return 0, fmt.Errorf("deactivate unseen lineage: %w", err)
+	}
+	if len(deactivated) == 0 {
+		return 0, nil
+	}
+	res := tx.Exec(`UPDATE opportunities o SET hidden=true, hidden_reason=?, updated_at=now()
+		WHERE o.canonical_id = ANY(?) AND o.hidden = false
 		AND NOT EXISTS (SELECT 1 FROM opportunity_sources active WHERE active.canonical_id=o.canonical_id AND active.active=true)`,
-		reconcileHiddenReason, sourceID).Error; err != nil {
-		return fmt.Errorf("hide unobserved listings: %w", err)
+		reason, pq.Array(deactivated))
+	if res.Error != nil {
+		return 0, fmt.Errorf("hide unobserved listings: %w", res.Error)
 	}
-	return nil
+	return res.RowsAffected, nil
 }
 
 func (s *Store) Retry(ctx context.Context, item Item, cause error, maxAttempts int) error {
@@ -476,7 +760,7 @@ func (s *Store) Retry(ctx context.Context, item Item, cause error, maxAttempts i
 	if item.Attempt >= maxAttempts {
 		state, event = "dead", "dead"
 	}
-	delay := math.Min(math.Pow(2, float64(item.Attempt)), 900)
+	delay := backoff.Jittered(2*time.Second, 15*time.Minute, item.Attempt).Seconds()
 	msg := cause.Error()
 	if len(msg) > 2000 {
 		msg = msg[:2000]

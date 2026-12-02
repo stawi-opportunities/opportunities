@@ -1,5 +1,5 @@
 import { createAuthRuntime, type AuthRuntime } from "@stawi/auth-runtime";
-import { getConfig } from "@/utils/config";
+import { adminAPIBase, getConfig } from "@/utils/config";
 
 // Module-level singleton — same pattern as ui/app/src/auth/runtime.ts.
 // One auth runtime across the SPA so React components and any
@@ -19,12 +19,13 @@ export function authRuntime(): AuthRuntime {
     clientId: cfg.oidcClientID,
     installationId: cfg.oidcInstallationID,
     idpBaseUrl: cfg.oidcIssuer,
-    // Admin /admin/trace/* is served by the
-    // api service at the bare api.stawi.org root (alongside /jobs/*).
-    // candidatesAPIURL is the bare root by convention; the matching
-    // service's /matching/* prefix is added inline by call sites.
-    apiBaseUrl: cfg.candidatesAPIURL,
+    // Every call this SPA makes is an /admin/* call on the opportunities api,
+    // which the gateway serves at <apiURL>/admin/* (/opportunities/admin/* →
+    // the api's /admin/*). The bare api.stawi.org root does not route there.
+    apiBaseUrl: adminAPIBase(cfg),
     redirectUri: cfg.oidcRedirectURI,
+    // The one post-logout URI registered on the client is the site root.
+    logoutRedirectUri: `${window.location.origin}/`,
     scopes: [...opportunitiesAdminAuthScopes],
     skipFedCM: true,
   });
@@ -151,6 +152,7 @@ export const SOURCE_TYPES = [
   "generic_html",
   "workday",
   "smartrecruiters_api",
+  "oracle_orc",
 ] as const;
 
 /** Bundled stock recipes (definitions/stock-recipes) for common public APIs. */
@@ -176,8 +178,31 @@ export const SOURCE_STATUSES = [
   "disabled",
 ] as const;
 
+/** Why automatic discovery proposed a source (domain.DiscoveryEvidence). */
+export type DiscoveryEvidence = {
+  method: string;
+  platform?: string;
+  tenant?: string;
+  found_via?: string;
+  sampled_jobs: number;
+  african_jobs: number;
+  countries?: Record<string, number>;
+  sample_titles?: string[];
+  sample_urls?: string[];
+  robots_allowed: boolean;
+  terms_url?: string;
+  terms_verdict?: string;
+  discovered_at: string;
+};
+
+/** Operator review of a discovered source: "" when no discovery made it. */
+export type DiscoveryReview = "" | "pending" | "accepted" | "dismissed";
+
 export type SourceListItem = {
   id: string;
+  discovered_by?: string;
+  discovery_review?: DiscoveryReview;
+  discovery_evidence?: DiscoveryEvidence;
   type: string;
   name?: string;
   base_url?: string;
@@ -324,6 +349,10 @@ export type ListSourcesParams = {
   type?: string;
   country?: string;
   kind?: string;
+  /** Discovery review state; "pending" lists discovered sources awaiting review. */
+  review?: DiscoveryReview;
+  /** Discovery method; a trailing ":" matches a prefix ("ats:"). */
+  discoveredBy?: string;
 };
 
 export const listSources = async (
@@ -342,6 +371,8 @@ export const listSources = async (
   if (p.type) qs.set("type", p.type);
   if (p.country) qs.set("country", p.country);
   if (p.kind) qs.set("kind", p.kind);
+  if (p.review) qs.set("review", p.review);
+  if (p.discoveredBy) qs.set("discovered_by", p.discoveredBy);
   return fetchAdminJSON<SourceListResponse>(`/admin/sources?${qs.toString()}`);
 };
 
@@ -391,12 +422,9 @@ export type UpdateSourceRequest = {
 export const updateSource = (
   id: string,
   body: UpdateSourceRequest,
+  reason?: string,
 ): Promise<AdminSource> =>
-  authRuntime().fetch<AdminSource>(`/admin/sources/${encodeURIComponent(id)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  adminSend<AdminSource>(`/admin/sources/${encodeURIComponent(id)}`, "PUT", body, { reason });
 
 export const deleteSource = (
   id: string,
@@ -810,3 +838,569 @@ export const listRejections = (limit = 100): Promise<RejectionListResponse> =>
   fetchAdminJSON<RejectionListResponse>(
     `/admin/variants/rejected?limit=${limit}`,
   );
+
+// =====================================================================
+// Crawl control: runtime settings, source health, dry runs, crawl limits,
+// catalogue operations and the audit log (apps/api/cmd/crawl_control_admin.go,
+// audit_admin.go).
+// =====================================================================
+
+/** A failed admin call, decoded from the api's {error:{code,message}} body. */
+export class AdminApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "AdminApiError";
+  }
+}
+
+/**
+ * parseAdminError turns the auth runtime's "API <status>: <body>" error into
+ * status, code and the server's own message. The runtime keeps only the
+ * first 200 characters of the body, so a long message may arrive as
+ * truncated JSON; the code and message are then read with a pattern.
+ */
+export function parseAdminError(e: unknown): AdminApiError {
+  if (e instanceof AdminApiError) return e;
+  const raw = e instanceof Error ? e.message : String(e);
+  const m = /^API (\d{3}): ?([\s\S]*)$/.exec(raw);
+  if (!m) return new AdminApiError(0, "", raw);
+  const status = Number(m[1]);
+  const body = m[2] ?? "";
+  try {
+    const j = JSON.parse(body) as { error?: { code?: string; message?: string } | string; message?: string };
+    if (j && typeof j.error === "object" && j.error) {
+      return new AdminApiError(status, j.error.code ?? "", j.error.message || body);
+    }
+    if (typeof j.error === "string") return new AdminApiError(status, "", j.message || j.error);
+  } catch {
+    // truncated JSON: fall through to the pattern below
+  }
+  const code = /"code"\s*:\s*"([^"]*)"/.exec(body)?.[1] ?? "";
+  const msg = /"message"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(body)?.[1];
+  const text = msg !== undefined ? msg.replace(/\\"/g, '"') + (body.endsWith("}") ? "" : "…") : body || `HTTP ${status}`;
+  return new AdminApiError(status, code, text);
+}
+
+/**
+ * withReason places the optional audit reason where the api reads it: a
+ * DELETE carries it as `?reason=`, every other method as a top-level
+ * `reason` field of the JSON body. A reason already in the body wins.
+ */
+export function withReason(
+  path: string,
+  method: string,
+  body: unknown,
+  reason?: string,
+): { path: string; body: unknown } {
+  const r = reason?.trim();
+  if (!r) return { path, body };
+  if (method.toUpperCase() === "DELETE") {
+    const sep = path.includes("?") ? "&" : "?";
+    return { path: `${path}${sep}reason=${encodeURIComponent(r)}`, body };
+  }
+  if (body === undefined || body === null) return { path, body: { reason: r } };
+  if (typeof body === "object" && !Array.isArray(body)) {
+    const b = body as Record<string, unknown>;
+    return { path, body: typeof b.reason === "string" && b.reason.trim() ? b : { ...b, reason: r } };
+  }
+  return { path, body };
+}
+
+/** Sends a mutating admin call; the optional reason lands in the audit log. */
+async function adminSend<T>(
+  rawPath: string,
+  method: string,
+  rawBody?: unknown,
+  opts: { reason?: string; timeoutMs?: number } = {},
+): Promise<T> {
+  const { path, body } = withReason(rawPath, method, rawBody, opts.reason);
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  try {
+    return await authRuntime().fetch<T>(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      timeoutMs: opts.timeoutMs,
+    });
+  } catch (e) {
+    throw parseAdminError(e);
+  }
+}
+
+async function adminGet<T>(path: string): Promise<T> {
+  try {
+    return await authRuntime().fetch<T>(path);
+  } catch (e) {
+    throw parseAdminError(e);
+  }
+}
+
+// ── Runtime settings ───────────────────────────────────────────────────
+
+export type SettingType = "enum" | "int" | "float" | "duration" | "bool";
+
+/** Mirrors crawlsettings.Def. */
+export type SettingDef = {
+  key: string;
+  group: string;
+  label: string;
+  description: string;
+  type: SettingType;
+  default: string;
+  env: string;
+  enum?: string[];
+  min?: string;
+  max?: string;
+  consumers: string[];
+  apply: "live" | "restart";
+  confirm: boolean;
+};
+
+/** One component's report of the value it runs with, across its pods. */
+export type EffectiveReport = {
+  value: string;
+  reported_at: string;
+  stale: boolean;
+  /** Pods of this component that reported recently. */
+  instances?: number;
+  /** Fresh reports from this component's pods carry different values. */
+  disagree?: boolean;
+  /** The distinct values its pods report. */
+  values?: string[];
+};
+
+/** Mirrors crawlsettings.View: the Def plus its admin override, if any. */
+export type SettingView = SettingDef & {
+  override: string | null;
+  version: number;
+  updated_by?: string;
+  updated_at?: string;
+  /**
+   * What each consumer last reported it runs with. For a live setting that is
+   * what it resolved on its last refresh (override, its env, or the default);
+   * for a restart setting it is the value the process loaded at start-up.
+   */
+  effective?: Record<string, EffectiveReport>;
+  /**
+   * When a write needs confirm=true even though the setting is not a bulk
+   * switch: "below the default", "above the default" or "0 (no limit)" for a
+   * breaker the server will not let be loosened silently. The server decides;
+   * this is only a hint.
+   */
+  confirm_when?: string;
+};
+
+export type SettingsResponse = { settings: SettingView[]; refresh_interval: string };
+
+export type SettingRow = {
+  id: string;
+  key: string;
+  value: string;
+  version: number;
+  updated_by: string;
+  updated_at: string;
+};
+
+export const listSettings = () => adminGet<SettingsResponse>(`/admin/settings`);
+
+export const setSetting = (
+  key: string,
+  body: { value: string; expected_version: number; confirm?: boolean; reason?: string },
+) => adminSend<SettingRow>(`/admin/settings/${encodeURIComponent(key)}`, "PUT", body);
+
+export const resetSetting = (
+  key: string,
+  opts: { expected_version: number; confirm?: boolean; reason?: string },
+) => {
+  const qs = new URLSearchParams({ expected_version: String(opts.expected_version) });
+  if (opts.confirm) qs.set("confirm", "true");
+  if (opts.reason?.trim()) qs.set("reason", opts.reason.trim());
+  return adminSend<{ ok: boolean; key: string }>(
+    `/admin/settings/${encodeURIComponent(key)}?${qs.toString()}`,
+    "DELETE",
+  );
+};
+
+// ── Source health ──────────────────────────────────────────────────────
+
+export type SourceHealth = {
+  source_id: string;
+  last_run_id?: string;
+  last_run_status: string;
+  last_run_at: string | null;
+  last_completed_at?: string | null;
+  last_error_code: string;
+  last_error_message: string;
+  last_truncated: string;
+  last_found: number;
+  last_emitted: number;
+  last_rejected?: number;
+  runs_7d: number;
+  failed_7d: number;
+  found_7d: number;
+  emitted_7d: number;
+  active_listings: number | null;
+};
+
+export type SourcesHealthResponse = {
+  health: Record<string, SourceHealth>;
+  listings_available: boolean;
+};
+
+export const getSourcesHealth = (ids: string[]) =>
+  adminGet<SourcesHealthResponse>(
+    `/admin/sources/health?ids=${ids.map(encodeURIComponent).join(",")}`,
+  );
+
+// ── Dry-run verify ─────────────────────────────────────────────────────
+
+export type DryRunVerdict = "ok" | "no_listings" | "refused" | "failed";
+
+export type DryRunReport = {
+  mode: "recipe" | "connector" | string;
+  verdict: DryRunVerdict;
+  refused?: string;
+  detail?: string;
+  robots: Array<{ url: string; allowed: boolean; error?: string }>;
+  pages: Array<{ index: number; status?: number; items: number; error?: string }>;
+  found: number;
+  accepted: number;
+  rejected: number;
+  reject_reasons: Record<string, number>;
+  completeness: Record<string, number>;
+  truncated?: string;
+  samples: Array<{
+    kind: string;
+    title: string;
+    issuing_entity: string;
+    country: string;
+    location: string;
+    remote: boolean;
+    posted_at?: string;
+    deadline?: string;
+    apply_url: string;
+    description: string;
+  }>;
+};
+
+export type DryRunOptions = {
+  pages: number;
+  /** A JSON recipe to try instead of the active one. */
+  recipe?: unknown;
+  stock_recipe?: string;
+};
+
+export type DryRunNewRequest = DryRunOptions & {
+  type: string;
+  base_url: string;
+  listing_path?: string;
+  country?: string;
+  language?: string;
+  kinds?: string[];
+};
+
+/** One dry run can take up to the server's 100s budget. */
+const DRY_RUN_TIMEOUT_MS = 115_000;
+
+export const dryRunNewSource = (body: DryRunNewRequest) =>
+  adminSend<DryRunReport>(`/admin/sources/dry-run`, "POST", body, { timeoutMs: DRY_RUN_TIMEOUT_MS });
+
+export const dryRunSource = (id: string, body: DryRunOptions) =>
+  adminSend<DryRunReport>(`/admin/sources/${encodeURIComponent(id)}/dry-run`, "POST", body, {
+    timeoutMs: DRY_RUN_TIMEOUT_MS,
+  });
+
+// ── Crawl limits ───────────────────────────────────────────────────────
+
+export type CrawlLimits = { delay_ms: number; max_pages: number };
+
+export const setCrawlLimits = (
+  id: string,
+  body: { delay_ms?: number; max_pages?: number },
+  reason?: string,
+) =>
+  adminSend<{ ok: boolean; source_id: string; crawl_limits: CrawlLimits }>(
+    `/admin/sources/${encodeURIComponent(id)}/crawl-limits`,
+    "PUT",
+    body,
+    { reason },
+  );
+
+/** Lifecycle actions that take an optional audit reason. */
+export type SourceLifecycleAction = "pause" | "resume" | "stop" | "start" | "approve" | "verify" | "crawl";
+
+export const sourceLifecycle = (id: string, action: SourceLifecycleAction, reason?: string) =>
+  adminSend<SourceActionResponse | VerificationReport>(
+    `/admin/sources/${encodeURIComponent(id)}/${action}`,
+    "POST",
+    undefined,
+    { reason },
+  );
+
+export const rejectSourceWithReason = (id: string, reason: string) =>
+  adminSend<SourceActionResponse>(`/admin/sources/${encodeURIComponent(id)}/reject`, "POST", {
+    reason: reason.trim() || "rejected via admin",
+  });
+
+/** Soft delete only: the admin UI never offers a hard delete. */
+export const softDeleteSource = (id: string, reason?: string) =>
+  adminSend<{ ok: boolean; id: string; hard: boolean }>(
+    `/admin/sources/${encodeURIComponent(id)}`,
+    "DELETE",
+    undefined,
+    { reason },
+  );
+
+/** PUT the recipe with activate=false: the server validates and stores nothing. */
+export const validateRecipe = (id: string, recipe: unknown) =>
+  adminSend<{ ok: boolean; validated: boolean; activated: boolean; recipe?: unknown }>(
+    `/admin/sources/${encodeURIComponent(id)}/recipe`,
+    "PUT",
+    { recipe, activate: false },
+  );
+
+export const activateRecipe = (id: string, recipe: unknown, reason?: string) =>
+  adminSend<{ ok: boolean; activated: boolean; recipe?: unknown }>(
+    `/admin/sources/${encodeURIComponent(id)}/recipe`,
+    "PUT",
+    { recipe, activate: true },
+    { reason },
+  );
+
+export const rollbackRecipeTo = (id: string, version: number, reason?: string) =>
+  adminSend<{ ok: boolean; version: number; recipe?: unknown }>(
+    `/admin/sources/${encodeURIComponent(id)}/recipe/rollback`,
+    "POST",
+    { version },
+    { reason },
+  );
+
+// ── Catalogue operations ───────────────────────────────────────────────
+
+/** Mirrors jobqueue.CatalogCommandView. */
+export type CatalogCommand = {
+  id: string;
+  kind: string;
+  source_id: string;
+  status: string;
+  outcome: string;
+  reason: string;
+  run_id: string;
+  jobs_emitted: number;
+  force: boolean;
+  attempt: number;
+  last_error: string | null;
+  cutoff_at: string | null;
+  created_at: string;
+  processed_at: string | null;
+};
+
+export const listCatalogCommands = (status = "dead", kind = "reconcile_source", limit = 100) =>
+  adminGet<{ commands: CatalogCommand[] }>(
+    `/admin/ops/catalog-commands?${new URLSearchParams({ status, kind, limit: String(limit) }).toString()}`,
+  );
+
+export const releaseCatalogCommand = (id: string, reason: string) =>
+  adminSend<{ ok: boolean; command: CatalogCommand }>(
+    `/admin/ops/catalog-commands/${encodeURIComponent(id)}/release`,
+    "POST",
+    { confirm: true, reason },
+  );
+
+export type ExpiryPreview = {
+  mode: string;
+  /** jobqueue.ExpiryPolicy: Go field names, durations in nanoseconds. */
+  policy: Record<string, string | number>;
+  sources: Array<{
+    source_id: string;
+    stale_before: string;
+    active: number;
+    would_expire: number;
+    parked: boolean;
+    skipped: boolean;
+  }>;
+  partial_error?: string;
+};
+
+export const getExpiryPreview = () => adminGet<ExpiryPreview>(`/admin/ops/expiry/preview`);
+
+export const releaseExpiry = (sourceID: string, reason: string) =>
+  adminSend<{ ok: boolean; result: Record<string, unknown> }>(
+    `/admin/ops/expiry/${encodeURIComponent(sourceID)}/release`,
+    "POST",
+    { confirm: true, reason },
+  );
+
+/**
+ * A source robots.txt or its terms closed to the crawler past the
+ * closed-source grace (expiry.closed_grace). Its listings stay public until
+ * an operator releases the park.
+ */
+export type ClosedPark = {
+  source_id: string;
+  /** Why the source is closed, e.g. robots_disallowed or authorization_pending. */
+  waiting_state: string;
+  waiting_since: string;
+  active: number;
+  would_hide: number;
+  parked_at: string;
+};
+
+export const listClosedParks = () => adminGet<{ parks: ClosedPark[] }>(`/admin/ops/expiry/closed`);
+
+/** jobqueue.SourceExpiry, encoded in snake_case by the api. */
+export type ClosedReleaseResult = {
+  expired?: number;
+  stale_before?: string;
+  [k: string]: unknown;
+};
+
+export const releaseClosedSource = (sourceID: string, reason: string) =>
+  adminSend<{ ok: boolean; result: ClosedReleaseResult }>(
+    `/admin/ops/expiry/closed/${encodeURIComponent(sourceID)}/release`,
+    "POST",
+    { confirm: true, reason },
+  );
+
+/** How many listings a closed-source release hid. */
+export const closedReleaseHidden = (r: ClosedReleaseResult | undefined): number => Number(r?.expired ?? 0);
+
+const CLOSED_RELEASE_REFUSALS: Record<string, string> = {
+  release_busy: "An expiry sweep is running on this source; nothing was released. Retry in a minute.",
+  release_too_large: "This source has more than 10000 stale listings; nothing was released. Contact engineering.",
+  park_stale: "The source's latest crawl is no longer closed; nothing was released.",
+  not_parked: "This source was already released or is not parked.",
+};
+
+const CLOSED_RELEASE_FALLBACKS: Record<string, string> = {
+  worker_policy_unknown: "The worker has not reported its expiry settings recently; nothing was released. Check that the worker is running.",
+  worker_policy_disagrees: "Worker pods report different expiry settings; nothing was released. Retry once the rollout settles.",
+  audit_unavailable: "The audit record could not be written, so nothing was released. Retry.",
+};
+
+/**
+ * closedReleaseMessage explains a failed closed-source release. The four
+ * release refusals have fixed wording; the worker-policy and audit refusals
+ * keep the server's own message, which names the cause.
+ */
+export function closedReleaseMessage(e: unknown): string {
+  const err = parseAdminError(e);
+  const refusal = CLOSED_RELEASE_REFUSALS[err.code];
+  if (refusal) return refusal;
+  // parseAdminError falls back to the raw body (or "HTTP <status>") when the
+  // envelope carries no message; neither is worth showing.
+  const m = err.message.trim();
+  const server = m && m !== `HTTP ${err.status}` && !m.startsWith("{") ? m : "";
+  return server || CLOSED_RELEASE_FALLBACKS[err.code] || "The release failed; nothing was released.";
+}
+
+export type HowToApplyBacklog = {
+  backlog: { pending: number; stale: number; legacy: number };
+  total: number;
+  given_up: number;
+};
+
+export const getHowToApply = () => adminGet<HowToApplyBacklog>(`/admin/ops/how-to-apply`);
+
+export const retryGivenUp = (limit: number, reason: string) =>
+  adminSend<{ ok: boolean; requeued: number }>(`/admin/ops/how-to-apply/retry-given-up`, "POST", {
+    limit,
+    confirm: true,
+    reason,
+  });
+
+export type RefanoutMode = "refanout" | "retire" | "unretire";
+
+export type RefanoutParams = {
+  mode: RefanoutMode;
+  kind?: string;
+  limit?: number;
+  posted_since?: string;
+  seen_since?: string;
+  after_id?: string;
+};
+
+/** Mirrors matching's refanOutResponse. */
+export type RefanoutResponse = {
+  ok: boolean;
+  dry_run: boolean;
+  scanned: number;
+  published: number;
+  next_after_id: string;
+  done: boolean;
+  cancelled?: boolean;
+  error?: string;
+  retire?: boolean;
+  evaluated?: number;
+  retired?: number;
+  would_retire?: number;
+  skipped?: number;
+  cap_hit?: boolean;
+  truncated?: boolean;
+  time_budget_hit?: boolean;
+  unretire?: boolean;
+  unretired?: number;
+  would_unretire?: number;
+  parked_overflow?: number;
+  would_park_overflow?: number;
+};
+
+/** The query string for one re-fan call (dry run or confirmed apply). */
+export function refanoutQuery(p: RefanoutParams, dryRun: boolean): string {
+  const qs = new URLSearchParams();
+  if (p.kind?.trim()) qs.set("kind", p.kind.trim());
+  if (p.limit && p.limit > 0) qs.set("limit", String(p.limit));
+  if (p.posted_since?.trim()) qs.set("posted_since", p.posted_since.trim());
+  if (p.seen_since?.trim()) qs.set("seen_since", p.seen_since.trim());
+  if (p.after_id?.trim()) qs.set("after_id", p.after_id.trim());
+  if (p.mode === "retire") qs.set("retire", "true");
+  if (p.mode === "unretire") qs.set("unretire", "true");
+  if (dryRun) qs.set("dry_run", "true");
+  else qs.set("confirm", "true");
+  return qs.toString();
+}
+
+export const refanout = (p: RefanoutParams, dryRun: boolean) =>
+  adminSend<RefanoutResponse>(`/admin/ops/refanout?${refanoutQuery(p, dryRun)}`, "POST", undefined, {
+    timeoutMs: 45_000,
+  });
+
+// ── Audit log ──────────────────────────────────────────────────────────
+
+/** Mirrors adminaudit.Entry. */
+export type AuditEntry = {
+  id: string;
+  created_at: string;
+  actor_id: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  before?: unknown;
+  after?: unknown;
+  reason: string;
+};
+
+export type AuditFilter = {
+  resource_type?: string;
+  resource_id?: string;
+  actor?: string;
+  action?: string;
+  before?: string;
+  before_id?: string;
+  limit?: number;
+};
+
+export const listAudit = (f: AuditFilter = {}) => {
+  const qs = new URLSearchParams();
+  for (const k of ["resource_type", "resource_id", "actor", "action", "before", "before_id"] as const) {
+    const v = f[k]?.trim();
+    if (v) qs.set(k, v);
+  }
+  qs.set("limit", String(f.limit ?? 50));
+  return adminGet<{ entries: AuditEntry[]; next_before: string; next_before_id?: string }>(`/admin/audit?${qs.toString()}`);
+};

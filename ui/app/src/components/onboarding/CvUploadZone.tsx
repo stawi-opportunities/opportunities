@@ -1,165 +1,116 @@
-import { useCallback, useId, useRef, useState } from 'react';
-import type { StringKey } from '@/i18n/strings';
+import { useId, useRef, useState } from 'react';
+import { Spinner } from '@/components/ui/Spinner';
 
 const ALLOWED_EXTS = /\.(pdf|docx?|rtf|txt)$/i;
 const MAX_SIZE = 10 * 1024 * 1024;
 
-interface Props {
-  value: File | undefined;
-  onChange: (file: File | undefined) => void;
-  error?: string;
-  t: (k: StringKey, fallback?: string) => string;
+export type CvUploadState =
+  | { kind: 'idle' }
+  | { kind: 'uploading'; name: string }
+  | { kind: 'done'; name: string }
+  | { kind: 'error'; message: string };
+
+/** Validates a CV file before upload. Returns an error message or null. */
+export function validateCvFile(f: { name: string; size: number }): string | null {
+  if (!ALLOWED_EXTS.test(f.name)) return 'Use a PDF, Word (.doc, .docx), RTF or text file.';
+  if (f.size > MAX_SIZE) return 'That file is over 10 MB. Try a smaller copy.';
+  if (f.size === 0) return 'That file is empty.';
+  return null;
 }
 
-export function CvUploadZone({ value, onChange, error, t }: Props) {
+/**
+ * CV picker that uploads as soon as a file is chosen, with real progress and
+ * error states. A labelled file input does the work, so it is keyboard and
+ * screen-reader friendly; the drop area is an enhancement.
+ */
+export function CvUploadZone({
+  state,
+  onFile,
+  optionalNote,
+}: {
+  state: CvUploadState;
+  onFile: (file: File) => void;
+  optionalNote?: string;
+}) {
   const id = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
-
-  const displayError = error ?? localError;
-
-  const validateAndSet = useCallback(
-    (f: File) => {
-      setLocalError(null);
-      if (!ALLOWED_EXTS.test(f.name)) {
-        setLocalError(t('onboard.validationCVFormat'));
-        return;
-      }
-      if (f.size > MAX_SIZE) {
-        setLocalError(t('onboard.validationCVSize'));
-        return;
-      }
-      onChange(f);
-    },
-    [onChange, t]
-  );
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      setDragging(false);
-      const f = e.dataTransfer.files?.[0];
-      if (f) validateAndSet(f);
-    },
-    [validateAndSet]
-  );
+  const busy = state.kind === 'uploading';
 
   return (
     <div>
+      <label htmlFor={id} className="field-label">
+        Your CV{' '}
+        {optionalNote && <span className="font-normal text-secondary">({optionalNote})</span>}
+      </label>
       <div
         onDragOver={(e) => {
           e.preventDefault();
           setDragging(true);
         }}
         onDragLeave={() => setDragging(false)}
-        onDrop={handleDrop}
-        onClick={() => inputRef.current?.click()}
-        className={`cursor-pointer rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
-          value
-            ? 'border-emerald-300 bg-emerald-50 dark:border-emerald-700 dark:bg-emerald-900/20'
-            : dragging
-              ? 'border-accent-500 bg-accent-50 dark:bg-accent-900/20'
-              : displayError
-                ? 'border-red-300 bg-red-50 dark:border-red-700 dark:bg-red-900/20'
-                : 'border-gray-300 bg-gray-50 hover:border-gray-400 dark:border-navy-600 dark:bg-navy-800 dark:hover:border-navy-500'
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          const f = e.dataTransfer.files?.[0];
+          if (f && !busy) onFile(f);
+        }}
+        className={`flex flex-col items-start gap-3 rounded-xl border-[1.5px] border-dashed p-4 sm:flex-row sm:items-center sm:justify-between ${
+          dragging
+            ? 'border-brand bg-brand-soft'
+            : state.kind === 'error'
+              ? 'border-danger bg-danger-soft'
+              : state.kind === 'done'
+                ? 'border-brand bg-brand-soft'
+                : 'border-muted-strong bg-surface-muted'
         }`}
       >
-        {value ? (
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <svg
-                className="h-8 w-8 shrink-0 text-emerald-600"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                />
-              </svg>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-gray-900 dark:text-white">
-                  {value.name}
-                </p>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  {(value.size / 1024).toFixed(1)} KB · {t('onboard.readyToUpload')}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onChange(undefined);
-              }}
-              className="shrink-0 text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
-            >
-              {t('onboard.remove')}
-            </button>
-          </div>
-        ) : dragging ? (
-          <div>
-            <svg
-              className="mx-auto h-8 w-8 text-accent-500"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M7 16a4 4 0 01-.88-7.903A5 5 0 0115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-              />
-            </svg>
-            <p className="mt-2 text-sm font-medium text-accent-700">{t('onboard.cvDropHere')}</p>
-          </div>
-        ) : (
-          <div>
-            <svg
-              className="mx-auto h-8 w-8 text-gray-400"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M7 16a4 4 0 01-.88-7.903A5 5 0 0115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-              />
-            </svg>
-            <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
-              {t('onboard.cvDragPrompt')}
+        <div className="min-w-0 text-sm" aria-live="polite">
+          {state.kind === 'idle' && (
+            <p className="text-main">
+              PDF or Word, up to 10 MB. We read your skills so matches fit.
             </p>
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {t('onboard.cvFormats')}
+          )}
+          {state.kind === 'uploading' && (
+            <p className="flex items-center gap-2 font-semibold text-main">
+              <Spinner size={16} /> Reading {state.name}…
             </p>
-          </div>
-        )}
+          )}
+          {state.kind === 'done' && (
+            <p className="font-semibold text-brand-ink">✓ {state.name} added</p>
+          )}
+          {state.kind === 'error' && (
+            <p className="font-semibold text-danger-ink" role="alert">
+              {state.message}
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          className="btn-secondary btn-sm shrink-0"
+          disabled={busy}
+          onClick={() => inputRef.current?.click()}
+        >
+          {state.kind === 'done'
+            ? 'Replace file'
+            : state.kind === 'error'
+              ? 'Try another file'
+              : 'Choose file'}
+        </button>
       </div>
-
       <input
         ref={inputRef}
         id={id}
         type="file"
         accept=".pdf,.doc,.docx,.rtf,.txt"
         className="sr-only"
+        disabled={busy}
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) validateAndSet(f);
+          e.target.value = '';
+          if (f) onFile(f);
         }}
       />
-
-      {displayError && (
-        <p className="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">
-          {displayError}
-        </p>
-      )}
     </div>
   );
 }

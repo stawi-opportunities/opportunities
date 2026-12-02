@@ -2,7 +2,11 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -11,6 +15,8 @@ import (
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
@@ -21,18 +27,35 @@ var idempotentProcedures = map[string]struct{}{
 	"CreateJob":          {},
 	"PublishJob":         {},
 	"UnpublishJob":       {},
+	"CloseJob":           {},
+	"UpdateJob":          {},
 	"CreateApplication":  {},
+	"ApplyToJob":         {},
 	"AdvanceApplication": {},
 	"HireApplication":    {},
 	"BookInterview":      {},
 	"ProposeInterview":   {},
 	"AddTalent":          {},
 	"SetMyAvailability":  {},
+	"CreateWorkspace":    {},
 }
 
-// IdempotencyInterceptor replays stored responses for Idempotency-Key headers
-// on side-effecting RPCs. Missing key is allowed (not required) so agents and
-// browsers work; when present, keys are tenant-scoped and durable.
+// maxIdempotencyKey bounds the header (the column is varchar(160)).
+const maxIdempotencyKey = 160
+
+// IdempotencyInterceptor makes a side-effecting unary RPC with an
+// Idempotency-Key header run once per (tenant, key, procedure):
+//
+//   - the first request claims the key, runs, and stores its response;
+//   - a retry with the same request body gets the stored response replayed,
+//     without running again;
+//   - a retry while the first is still running gets ABORTED (retry later);
+//   - reusing the key for a different request gets INVALID_ARGUMENT;
+//   - a failed first request releases the key, so the client can retry.
+//
+// The key is scoped by the caller (tenant, partition and profile), so two
+// callers can never see each other's responses.
+// Requests without the header run normally.
 type IdempotencyInterceptor struct {
 	Store repository.IdempotencyRepository
 }
@@ -44,8 +67,8 @@ func (i IdempotencyInterceptor) Interceptor() connect.ServerInterceptor {
 			if i.Store == nil || spec.StreamType != connect.StreamTypeUnary {
 				return next(ctx, spec, stream)
 			}
-			proc := procedureName(spec.Procedure)
-			if _, ok := idempotentProcedures[proc]; !ok {
+			route := procedureName(spec.Procedure)
+			if _, ok := idempotentProcedures[route]; !ok {
 				return next(ctx, spec, stream)
 			}
 			info, ok := connect.CallInfoForServerContext(ctx)
@@ -56,64 +79,138 @@ func (i IdempotencyInterceptor) Interceptor() connect.ServerInterceptor {
 			if key == "" {
 				return next(ctx, spec, stream)
 			}
-			claims := security.ClaimsFromContext(ctx)
-			tenantID := ""
-			if claims != nil {
-				tenantID = claims.GetTenantID()
+			if len(key) > maxIdempotencyKey {
+				return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("Idempotency-Key longer than %d", maxIdempotencyKey))
 			}
-			if tenantID == "" {
+			md, ok := spec.Schema.(protoreflect.MethodDescriptor)
+			if !ok {
 				return next(ctx, spec, stream)
 			}
-			route := proc
-			if existing, err := i.Store.Get(ctx, tenantID, key, route); err == nil && existing != nil && existing.Response != "" {
-				// Best-effort: re-run is safe for hire/book (domain idempotent).
-				// The store records the logical outcome for retries and audit.
-				util.Log(ctx).WithField("idempotency_key", key).WithField("route", route).
-					Debug("ats: idempotency key seen before; domain methods are idempotent")
+			claims := security.ClaimsFromContext(ctx)
+			if claims == nil {
+				return next(ctx, spec, stream)
 			}
-			rec := &recordingStream{ServerStream: stream}
-			if err := next(ctx, spec, rec); err != nil {
-				return err
+			// Scope: the caller in their workspace (tenant, partition and
+			// profile), so a key can only ever replay the same caller's own
+			// response; a candidate (any tenant) is scoped by profile alone.
+			scope := claims.GetTenantID() + "/" + claims.GetPartitionID() + "/" + claims.GetProfileID()
+			if route == "ApplyToJob" || route == "CreateWorkspace" || claims.GetTenantID() == "" {
+				scope = "profile:" + claims.GetProfileID()
 			}
-			i.save(ctx, claims, tenantID, key, route, rec.sent)
-			return nil
+			scope = scopeKey(scope)
+			return i.serve(ctx, spec, stream, next, md, claims, scope, key, route)
 		}
 	}
 }
 
-// save persists the successful response snapshot for audit/replay diagnostics.
-func (i IdempotencyInterceptor) save(
-	ctx context.Context, claims *security.AuthenticationClaims, tenantID, key, route string, sent any,
-) {
-	var raw []byte
-	var err error
-	if msg, ok := sent.(proto.Message); ok {
-		raw, err = protojson.Marshal(msg)
-	} else {
-		raw, err = json.Marshal(sent)
-	}
+func (i IdempotencyInterceptor) serve(
+	ctx context.Context, spec connect.Spec, stream connect.ServerStream, next connect.ServerFunc,
+	md protoreflect.MethodDescriptor, claims *security.AuthenticationClaims, scope, key, route string,
+) error {
+	reqType, err := protoregistry.GlobalTypes.FindMessageByName(md.Input().FullName())
 	if err != nil {
-		return
+		return next(ctx, spec, stream)
 	}
-	rec := &models.IdempotencyRecord{Key: key, Route: route, Response: string(raw), StatusCode: http.StatusOK}
-	rec.TenantID = tenantID
-	if claims != nil {
-		rec.PartitionID = claims.GetPartitionID()
+	req := reqType.New().Interface()
+	if err := stream.Receive(req); err != nil {
+		return err
 	}
-	if sErr := i.Store.Save(ctx, rec); sErr != nil {
-		util.Log(ctx).WithError(sErr).Warn("ats: idempotency save failed")
+	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	if err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, "ats: unreadable request")
 	}
+	sum := sha256.Sum256(raw)
+	hash := hex.EncodeToString(sum[:])
+
+	rec := &models.IdempotencyRecord{Key: key, Route: route, RequestHash: hash}
+	rec.TenantID = scope
+	rec.PartitionID = claims.GetPartitionID()
+	existing, err := i.Store.Claim(ctx, rec)
+	if err != nil {
+		util.Log(ctx).WithError(err).Error("ats: idempotency claim")
+		return connect.NewError(connect.CodeUnavailable, "ats: idempotency store unavailable")
+	}
+	if existing != nil {
+		return replay(ctx, stream, md, existing, hash)
+	}
+
+	rs := &replayStream{ServerStream: stream, req: req}
+	if err := next(ctx, spec, rs); err != nil {
+		if relErr := i.Store.Release(ctx, rec); relErr != nil {
+			util.Log(ctx).WithError(relErr).WithField("idempotency_key", key).
+				Warn("ats: idempotency key not released after a failed request")
+		}
+		return err
+	}
+	if msg, ok := rs.sent.(proto.Message); ok {
+		if out, mErr := protojson.Marshal(msg); mErr == nil {
+			rec.Response = string(out)
+			rec.StatusCode = http.StatusOK
+			if cErr := i.Store.Complete(ctx, rec); cErr != nil {
+				util.Log(ctx).WithError(cErr).WithField("idempotency_key", key).Warn("ats: idempotency response not stored")
+			}
+		}
+	}
+	return nil
 }
 
-// recordingStream keeps the last response message the handler sent.
-type recordingStream struct {
+// replay answers a repeated key from its stored record.
+func replay(ctx context.Context, stream connect.ServerStream, md protoreflect.MethodDescriptor, rec *models.IdempotencyRecord, hash string) error {
+	if rec.RequestHash != "" && rec.RequestHash != hash {
+		return connect.NewError(connect.CodeInvalidArgument,
+			"ats: Idempotency-Key was already used for a different request")
+	}
+	if rec.StatusCode == 0 || rec.Response == "" {
+		return connect.NewError(connect.CodeAborted,
+			"ats: a request with this Idempotency-Key is still in progress; retry shortly")
+	}
+	respType, err := protoregistry.GlobalTypes.FindMessageByName(md.Output().FullName())
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, errInternal.Error())
+	}
+	resp := respType.New().Interface()
+	if err := protojson.Unmarshal([]byte(rec.Response), resp); err != nil {
+		return connect.NewError(connect.CodeInternal, errInternal.Error())
+	}
+	if info, ok := connect.CallInfoForServerContext(ctx); ok {
+		info.ResponseHeader().Set("Idempotent-Replayed", "true")
+	}
+	return stream.Send(resp)
+}
+
+// replayStream hands the handler the request the interceptor already read
+// and keeps the response the handler sent.
+type replayStream struct {
 	connect.ServerStream
+	req  proto.Message
+	used bool
 	sent any
 }
 
-func (r *recordingStream) Send(msg any) error {
+func (r *replayStream) Receive(msg any) error {
+	if r.used {
+		return io.EOF
+	}
+	dst, ok := msg.(proto.Message)
+	if !ok {
+		return errors.New("ats: idempotency: non-proto request")
+	}
+	proto.Reset(dst)
+	proto.Merge(dst, r.req)
+	r.used = true
+	return nil
+}
+
+func (r *replayStream) Send(msg any) error {
 	r.sent = msg
 	return r.ServerStream.Send(msg)
+}
+
+// scopeKey is a fixed-width form of a caller scope (it is stored in the
+// 50-character tenant_id column).
+func scopeKey(scope string) string {
+	sum := sha256.Sum256([]byte(scope))
+	return "idem:" + hex.EncodeToString(sum[:20])
 }
 
 func procedureName(full string) string {

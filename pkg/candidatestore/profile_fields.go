@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // ErrProfileNotFound surfaces when no candidate_profile row exists.
@@ -96,8 +98,8 @@ SELECT COALESCE(name,''),
        COALESCE(cv_contact_ids, ARRAY[]::text[]),
        updated_at,
        cv_scored_at
-  FROM candidate_profiles WHERE id = $1 OR profile_id = $1
-`
+  FROM candidate_profiles WHERE ` + domain.CandidateKeyWhere + `
+` + domain.CandidateKeyPick
 	var (
 		pf            ProfileFields
 		certsRaw      string
@@ -235,7 +237,7 @@ UPDATE candidate_profiles SET
   needs_sponsorship = $29,
   work_history = $30::jsonb,
   updated_at = NOW()
-WHERE id = $1 OR profile_id = $1`,
+WHERE `+domain.CandidateKeyWhere,
 		candidateID,
 		pf.Name,
 		pf.CurrentTitle,
@@ -291,18 +293,14 @@ func joinCSV(parts []string) string {
 	return strings.Join(out, ", ")
 }
 
+// splitCSV reads a list column. Rows the onboarding submit wrote before it
+// switched to comma-separated text hold JSON arrays; domain.SplitList reads
+// both, so those rows' roles and languages are not read as `["Cook"`.
 func splitCSV(s string) []string {
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
+	parts := domain.SplitList(s)
 	out := make([]string, 0, len(parts))
 	seen := map[string]struct{}{}
 	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
 		if _, ok := seen[p]; ok {
 			continue
 		}

@@ -75,9 +75,39 @@ const (
 	// AtsServiceSetMyAvailabilityProcedure is the procedure name of the AtsService's SetMyAvailability
 	// RPC.
 	AtsServiceSetMyAvailabilityProcedure = "/ats.v1.AtsService/SetMyAvailability"
+	// AtsServiceCreateWorkspaceProcedure is the procedure name of the AtsService's CreateWorkspace RPC.
+	AtsServiceCreateWorkspaceProcedure = "/ats.v1.AtsService/CreateWorkspace"
+	// AtsServiceListMyWorkspacesProcedure is the procedure name of the AtsService's ListMyWorkspaces
+	// RPC.
+	AtsServiceListMyWorkspacesProcedure = "/ats.v1.AtsService/ListMyWorkspaces"
+	// AtsServiceAcceptInviteProcedure is the procedure name of the AtsService's AcceptInvite RPC.
+	AtsServiceAcceptInviteProcedure = "/ats.v1.AtsService/AcceptInvite"
+	// AtsServiceListMembersProcedure is the procedure name of the AtsService's ListMembers RPC.
+	AtsServiceListMembersProcedure = "/ats.v1.AtsService/ListMembers"
+	// AtsServiceInviteMemberProcedure is the procedure name of the AtsService's InviteMember RPC.
+	AtsServiceInviteMemberProcedure = "/ats.v1.AtsService/InviteMember"
+	// AtsServiceListInvitesProcedure is the procedure name of the AtsService's ListInvites RPC.
+	AtsServiceListInvitesProcedure = "/ats.v1.AtsService/ListInvites"
+	// AtsServiceRevokeInviteProcedure is the procedure name of the AtsService's RevokeInvite RPC.
+	AtsServiceRevokeInviteProcedure = "/ats.v1.AtsService/RevokeInvite"
+	// AtsServiceChangeMemberRoleProcedure is the procedure name of the AtsService's ChangeMemberRole
+	// RPC.
+	AtsServiceChangeMemberRoleProcedure = "/ats.v1.AtsService/ChangeMemberRole"
+	// AtsServiceRemoveMemberProcedure is the procedure name of the AtsService's RemoveMember RPC.
+	AtsServiceRemoveMemberProcedure = "/ats.v1.AtsService/RemoveMember"
+	// AtsServiceApplyToJobProcedure is the procedure name of the AtsService's ApplyToJob RPC.
+	AtsServiceApplyToJobProcedure = "/ats.v1.AtsService/ApplyToJob"
 	// AtsServiceListMyApplicationsProcedure is the procedure name of the AtsService's
 	// ListMyApplications RPC.
 	AtsServiceListMyApplicationsProcedure = "/ats.v1.AtsService/ListMyApplications"
+	// AtsServiceListMyInterviewsProcedure is the procedure name of the AtsService's ListMyInterviews
+	// RPC.
+	AtsServiceListMyInterviewsProcedure = "/ats.v1.AtsService/ListMyInterviews"
+	// AtsServiceListMyInterviewSlotsProcedure is the procedure name of the AtsService's
+	// ListMyInterviewSlots RPC.
+	AtsServiceListMyInterviewSlotsProcedure = "/ats.v1.AtsService/ListMyInterviewSlots"
+	// AtsServiceBookMyInterviewProcedure is the procedure name of the AtsService's BookMyInterview RPC.
+	AtsServiceBookMyInterviewProcedure = "/ats.v1.AtsService/BookMyInterview"
 	// AtsServiceScreenSummaryProcedure is the procedure name of the AtsService's ScreenSummary RPC.
 	AtsServiceScreenSummaryProcedure = "/ats.v1.AtsService/ScreenSummary"
 )
@@ -247,12 +277,108 @@ var (
 			Procedure:  AtsServiceSetMyAvailabilityProcedure,
 		}
 	})
+	atsServiceCreateWorkspaceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("CreateWorkspace"),
+			Procedure:  AtsServiceCreateWorkspaceProcedure,
+		}
+	})
+	atsServiceListMyWorkspacesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListMyWorkspaces"),
+			Procedure:        AtsServiceListMyWorkspacesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceAcceptInviteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("AcceptInvite"),
+			Procedure:  AtsServiceAcceptInviteProcedure,
+		}
+	})
+	atsServiceListMembersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListMembers"),
+			Procedure:        AtsServiceListMembersProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceInviteMemberSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("InviteMember"),
+			Procedure:  AtsServiceInviteMemberProcedure,
+		}
+	})
+	atsServiceListInvitesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListInvites"),
+			Procedure:        AtsServiceListInvitesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceRevokeInviteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("RevokeInvite"),
+			Procedure:  AtsServiceRevokeInviteProcedure,
+		}
+	})
+	atsServiceChangeMemberRoleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ChangeMemberRole"),
+			Procedure:  AtsServiceChangeMemberRoleProcedure,
+		}
+	})
+	atsServiceRemoveMemberSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("RemoveMember"),
+			Procedure:  AtsServiceRemoveMemberProcedure,
+		}
+	})
+	atsServiceApplyToJobSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ApplyToJob"),
+			Procedure:  AtsServiceApplyToJobProcedure,
+		}
+	})
 	atsServiceListMyApplicationsSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
 			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListMyApplications"),
 			Procedure:        AtsServiceListMyApplicationsProcedure,
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceListMyInterviewsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListMyInterviews"),
+			Procedure:        AtsServiceListMyInterviewsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceListMyInterviewSlotsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("ListMyInterviewSlots"),
+			Procedure:        AtsServiceListMyInterviewSlotsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceBookMyInterviewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("BookMyInterview"),
+			Procedure:  AtsServiceBookMyInterviewProcedure,
 		}
 	})
 	atsServiceScreenSummarySpec = sync.OnceValue(func() connect.Spec {
@@ -288,8 +414,49 @@ type AtsServiceClient interface {
 	GetInterviewICS(context.Context, *v1.GetInterviewICSRequest) (*v1.GetInterviewICSResponse, error)
 	GetMyAvailability(context.Context, *v1.GetMyAvailabilityRequest) (*v1.GetMyAvailabilityResponse, error)
 	SetMyAvailability(context.Context, *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error)
-	// Candidate self-view of applications (same permission as application view).
+	// CreateWorkspace creates a company workspace with the caller as owner.
+	// The caller needs a verified email (PERMISSION_DENIED otherwise). The
+	// same name again (same owner) returns the existing workspace. At most 3
+	// new workspaces per user per day, 10 owned and a global daily cap
+	// (RESOURCE_EXHAUSTED).
+	CreateWorkspace(context.Context, *v1.CreateWorkspaceRequest) (*v1.CreateWorkspaceResponse, error)
+	// ListMyWorkspaces is the caller's workspaces and role in each.
+	ListMyWorkspaces(context.Context, *v1.ListMyWorkspacesRequest) (*v1.ListMyWorkspacesResponse, error)
+	// AcceptInvite joins the caller to the invite's workspace with its role.
+	// The token is single-use, expires 7 days after the invite, and works only
+	// for the invited address: one of the caller's verified emails must be
+	// it. Any other case is NOT_FOUND.
+	AcceptInvite(context.Context, *v1.AcceptInviteRequest) (*v1.AcceptInviteResponse, error)
+	ListMembers(context.Context, *v1.ListMembersRequest) (*v1.ListMembersResponse, error)
+	// InviteMember emails an invite link to email (owner only), as recruiter or
+	// interviewer (an owner promotes a member with ChangeMemberRole). The link
+	// is also returned once; only the invited address can use it. At most 20
+	// per workspace and 40 per inviting person a day (RESOURCE_EXHAUSTED); a
+	// pending invite to the same address is ALREADY_EXISTS until revoked.
+	InviteMember(context.Context, *v1.InviteMemberRequest) (*v1.InviteMemberResponse, error)
+	ListInvites(context.Context, *v1.ListInvitesRequest) (*v1.ListInvitesResponse, error)
+	RevokeInvite(context.Context, *v1.RevokeInviteRequest) (*v1.RevokeInviteResponse, error)
+	// ChangeMemberRole and RemoveMember never leave a workspace without an owner.
+	ChangeMemberRole(context.Context, *v1.ChangeMemberRoleRequest) (*v1.ChangeMemberRoleResponse, error)
+	RemoveMember(context.Context, *v1.RemoveMemberRequest) (*v1.RemoveMemberResponse, error)
+	// ApplyToJob applies the caller to a job that is open and published on
+	// the public board. consent must be true. Applying again while the
+	// application is active returns it with created=false (idempotent); a
+	// candidate can apply again after a rejection. At most 20 applications
+	// per candidate per hour (RESOURCE_EXHAUSTED beyond). NOT_FOUND when the
+	// job is not listed (never published, unlisted or closed).
+	ApplyToJob(context.Context, *v1.ApplyToJobRequest) (*v1.ApplyToJobResponse, error)
+	// ListMyApplications is the caller's applications across every employer,
+	// newest first. Employer notes (summary, score) are not included.
 	ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error)
+	// Candidate side (self-service, no workspace): the interviews an employer
+	// proposed on one of the caller's own applications, their open times,
+	// and booking one. The application must be the caller's (one they made
+	// or consented to); anyone else's is NOT_FOUND. Interview panels are not
+	// shown to the candidate.
+	ListMyInterviews(context.Context, *v1.ListMyInterviewsRequest) (*v1.ListMyInterviewsResponse, error)
+	ListMyInterviewSlots(context.Context, *v1.ListMyInterviewSlotsRequest) (*v1.ListMyInterviewSlotsResponse, error)
+	BookMyInterview(context.Context, *v1.BookMyInterviewRequest) (*v1.BookMyInterviewResponse, error)
 	ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error)
 }
 
@@ -323,8 +490,49 @@ type AtsServiceHandler interface {
 	GetInterviewICS(context.Context, *v1.GetInterviewICSRequest) (*v1.GetInterviewICSResponse, error)
 	GetMyAvailability(context.Context, *v1.GetMyAvailabilityRequest) (*v1.GetMyAvailabilityResponse, error)
 	SetMyAvailability(context.Context, *v1.SetMyAvailabilityRequest) (*v1.SetMyAvailabilityResponse, error)
-	// Candidate self-view of applications (same permission as application view).
+	// CreateWorkspace creates a company workspace with the caller as owner.
+	// The caller needs a verified email (PERMISSION_DENIED otherwise). The
+	// same name again (same owner) returns the existing workspace. At most 3
+	// new workspaces per user per day, 10 owned and a global daily cap
+	// (RESOURCE_EXHAUSTED).
+	CreateWorkspace(context.Context, *v1.CreateWorkspaceRequest) (*v1.CreateWorkspaceResponse, error)
+	// ListMyWorkspaces is the caller's workspaces and role in each.
+	ListMyWorkspaces(context.Context, *v1.ListMyWorkspacesRequest) (*v1.ListMyWorkspacesResponse, error)
+	// AcceptInvite joins the caller to the invite's workspace with its role.
+	// The token is single-use, expires 7 days after the invite, and works only
+	// for the invited address: one of the caller's verified emails must be
+	// it. Any other case is NOT_FOUND.
+	AcceptInvite(context.Context, *v1.AcceptInviteRequest) (*v1.AcceptInviteResponse, error)
+	ListMembers(context.Context, *v1.ListMembersRequest) (*v1.ListMembersResponse, error)
+	// InviteMember emails an invite link to email (owner only), as recruiter or
+	// interviewer (an owner promotes a member with ChangeMemberRole). The link
+	// is also returned once; only the invited address can use it. At most 20
+	// per workspace and 40 per inviting person a day (RESOURCE_EXHAUSTED); a
+	// pending invite to the same address is ALREADY_EXISTS until revoked.
+	InviteMember(context.Context, *v1.InviteMemberRequest) (*v1.InviteMemberResponse, error)
+	ListInvites(context.Context, *v1.ListInvitesRequest) (*v1.ListInvitesResponse, error)
+	RevokeInvite(context.Context, *v1.RevokeInviteRequest) (*v1.RevokeInviteResponse, error)
+	// ChangeMemberRole and RemoveMember never leave a workspace without an owner.
+	ChangeMemberRole(context.Context, *v1.ChangeMemberRoleRequest) (*v1.ChangeMemberRoleResponse, error)
+	RemoveMember(context.Context, *v1.RemoveMemberRequest) (*v1.RemoveMemberResponse, error)
+	// ApplyToJob applies the caller to a job that is open and published on
+	// the public board. consent must be true. Applying again while the
+	// application is active returns it with created=false (idempotent); a
+	// candidate can apply again after a rejection. At most 20 applications
+	// per candidate per hour (RESOURCE_EXHAUSTED beyond). NOT_FOUND when the
+	// job is not listed (never published, unlisted or closed).
+	ApplyToJob(context.Context, *v1.ApplyToJobRequest) (*v1.ApplyToJobResponse, error)
+	// ListMyApplications is the caller's applications across every employer,
+	// newest first. Employer notes (summary, score) are not included.
 	ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error)
+	// Candidate side (self-service, no workspace): the interviews an employer
+	// proposed on one of the caller's own applications, their open times,
+	// and booking one. The application must be the caller's (one they made
+	// or consented to); anyone else's is NOT_FOUND. Interview panels are not
+	// shown to the candidate.
+	ListMyInterviews(context.Context, *v1.ListMyInterviewsRequest) (*v1.ListMyInterviewsResponse, error)
+	ListMyInterviewSlots(context.Context, *v1.ListMyInterviewSlotsRequest) (*v1.ListMyInterviewSlotsResponse, error)
+	BookMyInterview(context.Context, *v1.BookMyInterviewRequest) (*v1.BookMyInterviewResponse, error)
 	ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error)
 }
 
@@ -354,7 +562,20 @@ func RegisterAtsServiceHandler(server *connect.Server, svc AtsServiceHandler) {
 		connect.Method{Spec: atsServiceGetInterviewICSSpec(), Handler: adapter.getInterviewICS},
 		connect.Method{Spec: atsServiceGetMyAvailabilitySpec(), Handler: adapter.getMyAvailability},
 		connect.Method{Spec: atsServiceSetMyAvailabilitySpec(), Handler: adapter.setMyAvailability},
+		connect.Method{Spec: atsServiceCreateWorkspaceSpec(), Handler: adapter.createWorkspace},
+		connect.Method{Spec: atsServiceListMyWorkspacesSpec(), Handler: adapter.listMyWorkspaces},
+		connect.Method{Spec: atsServiceAcceptInviteSpec(), Handler: adapter.acceptInvite},
+		connect.Method{Spec: atsServiceListMembersSpec(), Handler: adapter.listMembers},
+		connect.Method{Spec: atsServiceInviteMemberSpec(), Handler: adapter.inviteMember},
+		connect.Method{Spec: atsServiceListInvitesSpec(), Handler: adapter.listInvites},
+		connect.Method{Spec: atsServiceRevokeInviteSpec(), Handler: adapter.revokeInvite},
+		connect.Method{Spec: atsServiceChangeMemberRoleSpec(), Handler: adapter.changeMemberRole},
+		connect.Method{Spec: atsServiceRemoveMemberSpec(), Handler: adapter.removeMember},
+		connect.Method{Spec: atsServiceApplyToJobSpec(), Handler: adapter.applyToJob},
 		connect.Method{Spec: atsServiceListMyApplicationsSpec(), Handler: adapter.listMyApplications},
+		connect.Method{Spec: atsServiceListMyInterviewsSpec(), Handler: adapter.listMyInterviews},
+		connect.Method{Spec: atsServiceListMyInterviewSlotsSpec(), Handler: adapter.listMyInterviewSlots},
+		connect.Method{Spec: atsServiceBookMyInterviewSpec(), Handler: adapter.bookMyInterview},
 		connect.Method{Spec: atsServiceScreenSummarySpec(), Handler: adapter.screenSummary},
 	)
 }
@@ -450,8 +671,60 @@ func (UnimplementedAtsServiceHandler) SetMyAvailability(context.Context, *v1.Set
 	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.SetMyAvailability is not implemented")
 }
 
+func (UnimplementedAtsServiceHandler) CreateWorkspace(context.Context, *v1.CreateWorkspaceRequest) (*v1.CreateWorkspaceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.CreateWorkspace is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ListMyWorkspaces(context.Context, *v1.ListMyWorkspacesRequest) (*v1.ListMyWorkspacesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMyWorkspaces is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) AcceptInvite(context.Context, *v1.AcceptInviteRequest) (*v1.AcceptInviteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.AcceptInvite is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ListMembers(context.Context, *v1.ListMembersRequest) (*v1.ListMembersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMembers is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) InviteMember(context.Context, *v1.InviteMemberRequest) (*v1.InviteMemberResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.InviteMember is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ListInvites(context.Context, *v1.ListInvitesRequest) (*v1.ListInvitesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListInvites is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) RevokeInvite(context.Context, *v1.RevokeInviteRequest) (*v1.RevokeInviteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.RevokeInvite is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ChangeMemberRole(context.Context, *v1.ChangeMemberRoleRequest) (*v1.ChangeMemberRoleResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ChangeMemberRole is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) RemoveMember(context.Context, *v1.RemoveMemberRequest) (*v1.RemoveMemberResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.RemoveMember is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ApplyToJob(context.Context, *v1.ApplyToJobRequest) (*v1.ApplyToJobResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ApplyToJob is not implemented")
+}
+
 func (UnimplementedAtsServiceHandler) ListMyApplications(context.Context, *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMyApplications is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ListMyInterviews(context.Context, *v1.ListMyInterviewsRequest) (*v1.ListMyInterviewsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMyInterviews is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) ListMyInterviewSlots(context.Context, *v1.ListMyInterviewSlotsRequest) (*v1.ListMyInterviewSlotsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.ListMyInterviewSlots is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) BookMyInterview(context.Context, *v1.BookMyInterviewRequest) (*v1.BookMyInterviewResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.BookMyInterview is not implemented")
 }
 
 func (UnimplementedAtsServiceHandler) ScreenSummary(context.Context, *v1.ScreenSummaryRequest) (*v1.ScreenSummaryResponse, error) {
@@ -638,9 +911,113 @@ func (c *atsServiceClient) SetMyAvailability(ctx context.Context, req *v1.SetMyA
 	return &res, nil
 }
 
+func (c *atsServiceClient) CreateWorkspace(ctx context.Context, req *v1.CreateWorkspaceRequest) (*v1.CreateWorkspaceResponse, error) {
+	var res v1.CreateWorkspaceResponse
+	if err := c.client.CallUnary(ctx, atsServiceCreateWorkspaceSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListMyWorkspaces(ctx context.Context, req *v1.ListMyWorkspacesRequest) (*v1.ListMyWorkspacesResponse, error) {
+	var res v1.ListMyWorkspacesResponse
+	if err := c.client.CallUnary(ctx, atsServiceListMyWorkspacesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) AcceptInvite(ctx context.Context, req *v1.AcceptInviteRequest) (*v1.AcceptInviteResponse, error) {
+	var res v1.AcceptInviteResponse
+	if err := c.client.CallUnary(ctx, atsServiceAcceptInviteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListMembers(ctx context.Context, req *v1.ListMembersRequest) (*v1.ListMembersResponse, error) {
+	var res v1.ListMembersResponse
+	if err := c.client.CallUnary(ctx, atsServiceListMembersSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) InviteMember(ctx context.Context, req *v1.InviteMemberRequest) (*v1.InviteMemberResponse, error) {
+	var res v1.InviteMemberResponse
+	if err := c.client.CallUnary(ctx, atsServiceInviteMemberSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListInvites(ctx context.Context, req *v1.ListInvitesRequest) (*v1.ListInvitesResponse, error) {
+	var res v1.ListInvitesResponse
+	if err := c.client.CallUnary(ctx, atsServiceListInvitesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) RevokeInvite(ctx context.Context, req *v1.RevokeInviteRequest) (*v1.RevokeInviteResponse, error) {
+	var res v1.RevokeInviteResponse
+	if err := c.client.CallUnary(ctx, atsServiceRevokeInviteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ChangeMemberRole(ctx context.Context, req *v1.ChangeMemberRoleRequest) (*v1.ChangeMemberRoleResponse, error) {
+	var res v1.ChangeMemberRoleResponse
+	if err := c.client.CallUnary(ctx, atsServiceChangeMemberRoleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) RemoveMember(ctx context.Context, req *v1.RemoveMemberRequest) (*v1.RemoveMemberResponse, error) {
+	var res v1.RemoveMemberResponse
+	if err := c.client.CallUnary(ctx, atsServiceRemoveMemberSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ApplyToJob(ctx context.Context, req *v1.ApplyToJobRequest) (*v1.ApplyToJobResponse, error) {
+	var res v1.ApplyToJobResponse
+	if err := c.client.CallUnary(ctx, atsServiceApplyToJobSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *atsServiceClient) ListMyApplications(ctx context.Context, req *v1.ListMyApplicationsRequest) (*v1.ListMyApplicationsResponse, error) {
 	var res v1.ListMyApplicationsResponse
 	if err := c.client.CallUnary(ctx, atsServiceListMyApplicationsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListMyInterviews(ctx context.Context, req *v1.ListMyInterviewsRequest) (*v1.ListMyInterviewsResponse, error) {
+	var res v1.ListMyInterviewsResponse
+	if err := c.client.CallUnary(ctx, atsServiceListMyInterviewsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) ListMyInterviewSlots(ctx context.Context, req *v1.ListMyInterviewSlotsRequest) (*v1.ListMyInterviewSlotsResponse, error) {
+	var res v1.ListMyInterviewSlotsResponse
+	if err := c.client.CallUnary(ctx, atsServiceListMyInterviewSlotsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) BookMyInterview(ctx context.Context, req *v1.BookMyInterviewRequest) (*v1.BookMyInterviewResponse, error) {
+	var res v1.BookMyInterviewResponse
+	if err := c.client.CallUnary(ctx, atsServiceBookMyInterviewSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -920,12 +1297,168 @@ func (h atsServiceHandler) setMyAvailability(ctx context.Context, _ connect.Spec
 	return stream.Send(res)
 }
 
+func (h atsServiceHandler) createWorkspace(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateWorkspaceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateWorkspace(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listMyWorkspaces(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListMyWorkspacesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListMyWorkspaces(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) acceptInvite(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AcceptInviteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AcceptInvite(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listMembers(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListMembersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListMembers(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) inviteMember(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.InviteMemberRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.InviteMember(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listInvites(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListInvitesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListInvites(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) revokeInvite(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RevokeInviteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RevokeInvite(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) changeMemberRole(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ChangeMemberRoleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ChangeMemberRole(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) removeMember(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RemoveMemberRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RemoveMember(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) applyToJob(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ApplyToJobRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ApplyToJob(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h atsServiceHandler) listMyApplications(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.ListMyApplicationsRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
 	res, err := h.svc.ListMyApplications(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listMyInterviews(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListMyInterviewsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListMyInterviews(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) listMyInterviewSlots(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListMyInterviewSlotsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListMyInterviewSlots(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) bookMyInterview(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BookMyInterviewRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.BookMyInterview(ctx, &req)
 	if err != nil {
 		return err
 	}

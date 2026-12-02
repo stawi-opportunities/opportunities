@@ -1,4 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
+// @ts-ignore -- plain ESM fixture module
+import { NOW } from './fixtures/data.mjs';
 
 // Browser e2e against the built site (ui/public, `make ui-build`) served by
 // `wrangler pages dev`, so _redirects, _headers and Pages Functions behave
@@ -6,6 +8,9 @@ import { defineConfig, devices } from '@playwright/test';
 // Playwright routes (support/mock.ts), server-side with fixture-api.mjs.
 // Chrome is the system install (CHROME=/path overrides), as in
 // deployment.manifests-platform/tests/e2e; no browser download.
+// The fixtures' clock: the job page renders its dates at this time, as the
+// tests fix the browser's clock to it (page.clock).
+const FIXTURE_NOW: number = NOW;
 const PORT = Number(process.env.E2E_PORT || 8788);
 const API_PORT = Number(process.env.FIXTURE_API_PORT || 8790);
 // wrangler's inspector defaults to 9229, which parallel checkouts also grab.
@@ -16,7 +21,11 @@ const external = Boolean(process.env.BASE_URL);
 export default defineConfig({
   testDir: './tests',
   timeout: 30_000,
-  expect: { timeout: 10_000 },
+  expect: {
+    timeout: 10_000,
+    toHaveScreenshot: { maxDiffPixelRatio: 0.001, animations: 'disabled', caret: 'hide' },
+  },
+  snapshotPathTemplate: '{testDir}/../visual-baseline/{projectName}/{arg}{ext}',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   // Locally, Chrome aborts in-flight requests with ERR_NETWORK_CHANGED whenever a
@@ -28,7 +37,11 @@ export default defineConfig({
   use: {
     baseURL: BASE_URL,
     trace: 'retain-on-failure',
-    launchOptions: { executablePath: process.env.CHROME || '/usr/bin/google-chrome' },
+    // VISUAL=1 runs inside the pinned Playwright image (make ui-visual), whose
+    // bundled Chromium renders identically on every machine.
+    launchOptions: process.env.VISUAL
+      ? {}
+      : { executablePath: process.env.CHROME || '/usr/bin/google-chrome' },
   },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },
@@ -56,7 +69,7 @@ export default defineConfig({
           // From the repo root, where Pages looks for functions/.
           // Fresh state every run: the Functions' edge cache (Cache API) persists
           // in wrangler's state dir, and a stale cached page would hide a change.
-          command: `node -e "require('fs').rmSync('ui/e2e/.wrangler-state',{recursive:true,force:true})" && ui/e2e/node_modules/.bin/wrangler pages dev ui/public --persist-to ui/e2e/.wrangler-state --port ${PORT} --inspector-port ${INSPECTOR_PORT} --ip 127.0.0.1 --binding JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities --binding SITE_URL=https://opportunities.stawi.org --binding SITEMAP_FEED_LIMIT=2 --binding E2E_CACHE_NS_HEADER=x-e2e-cache-ns --compatibility-date=2026-11-01`,
+          command: `node -e "require('fs').rmSync('ui/e2e/.wrangler-state',{recursive:true,force:true})" && ui/e2e/node_modules/.bin/wrangler pages dev ui/public --persist-to ui/e2e/.wrangler-state --port ${PORT} --inspector-port ${INSPECTOR_PORT} --ip 127.0.0.1 --binding JOBS_API_URL=http://127.0.0.1:${API_PORT}/opportunities --binding SITE_URL=https://stawicv.com --binding SITEMAP_FEED_LIMIT=2 --binding E2E_CACHE_NS_HEADER=x-e2e-cache-ns --binding E2E_NOW=${FIXTURE_NOW} --compatibility-date=2026-11-01`,
           url: `${BASE_URL}/`,
           cwd: '../..',
           env: { WRANGLER_SEND_METRICS: 'false' },

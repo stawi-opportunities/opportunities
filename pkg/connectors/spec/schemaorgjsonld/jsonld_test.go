@@ -311,3 +311,32 @@ fields:
 		t.Error("Next: true on second call; want false")
 	}
 }
+
+// Boards write pay as text in JobPosting markup: "15,000" is fifteen
+// thousand (fmt.Sscanf read 15), and a bare string value is a figure too.
+func TestMapJobPosting_SalaryAsText(t *testing.T) {
+	tests := []struct {
+		name     string
+		salary   string
+		min, max float64
+	}{
+		{"grouped min and max", `{"currency":"KES","value":{"minValue":"15,000","maxValue":"20,000"}}`, 15000, 20000},
+		{"scalar string value", `{"currency":"KES","value":"15,000"}`, 15000, 15000},
+		{"nested string value", `{"currency":"KES","value":{"value":"Ksh 18,500 per month"}}`, 18500, 18500},
+		{"scalar string range", `{"currency":"KES","value":"15,000 - 20,000"}`, 15000, 20000},
+		{"range in the max field", `{"currency":"KES","value":{"minValue":"15,000","maxValue":"KES 15,000 - 20,000"}}`, 15000, 20000},
+		{"phone number is not pay", `{"currency":"KES","value":"Call 0712345678"}`, 0, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := json.RawMessage(`{"@type":"JobPosting","title":"Cook","description":"Cook needed in Nairobi for a busy restaurant.","baseSalary":` + tc.salary + `}`)
+			opp, err := schemaorgjsonld.MapJobPosting(raw)
+			if err != nil {
+				t.Fatalf("MapJobPosting: %v", err)
+			}
+			if opp.AmountMin != tc.min || opp.AmountMax != tc.max {
+				t.Errorf("amount = %v..%v; want %v..%v", opp.AmountMin, opp.AmountMax, tc.min, tc.max)
+			}
+		})
+	}
+}

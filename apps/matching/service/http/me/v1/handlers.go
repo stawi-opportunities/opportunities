@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -18,6 +19,8 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
@@ -55,6 +58,18 @@ type Deps struct {
 	// Placement rebuilds persona + embedding when the match index has no vector
 	// (CV upload may have completed structure but embed lagged/failed).
 	Placement *placement.Service
+	// Titles compares seeker and listing titles (occupation gate); nil
+	// ranks by profile similarity alone.
+	Titles matching.TitleSimilarity
+	// FreeTier limits what an unpaid candidate sees of their matches (nil
+	// fails closed: everyone gets the free tier).
+	FreeTier *freetier.Gate
+	// EmptyStates caches computed empty states (NewEmptyStateCache); nil
+	// recomputes every time.
+	EmptyStates *EmptyStateCache
+	// Feedback reads and resets the location nudge (match feedback); nil
+	// leaves /me/location-nudge unavailable (503).
+	Feedback *matching.FeedbackStore
 
 	Now   func() time.Time
 	NewID func() string
@@ -106,7 +121,7 @@ func meHandler(d *Deps) http.HandlerFunc {
 		if !auto && d.DB != nil {
 			var profileAuto bool
 			if err := d.DB.QueryRowContext(r.Context(),
-				`SELECT COALESCE(auto_apply, false) FROM candidate_profiles WHERE id = $1`, cand,
+				`SELECT COALESCE(auto_apply, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, cand,
 			).Scan(&profileAuto); err == nil {
 				auto = profileAuto
 			}
@@ -121,9 +136,9 @@ func meHandler(d *Deps) http.HandlerFunc {
 type matchResp struct {
 	MatchID       string         `json:"match_id"`
 	OpportunityID string         `json:"opportunity_id"`
-	ApplyURL      string         `json:"apply_url"`
+	ApplyURL      string         `json:"apply_url,omitempty"`
 	Status        string         `json:"status"`
-	Score         float64        `json:"score"`
+	Score         *float64       `json:"score,omitempty"`
 	RerankScore   *float64       `json:"rerank_score,omitempty"`
 	ViewedAt      *time.Time     `json:"viewed_at,omitempty"`
 	DismissedAt   *time.Time     `json:"dismissed_at,omitempty"`
@@ -132,38 +147,89 @@ type matchResp struct {
 	CreatedAt     time.Time      `json:"created_at"`
 }
 
-func toMatchResp(m matching.Match) matchResp {
-	return matchResp{
-		MatchID: m.MatchID, OpportunityID: m.OpportunityID, ApplyURL: m.ApplyURL,
-		Status: string(m.Status), Score: m.Score, RerankScore: m.RerankScore,
+// toMatchResp renders a match the view may see: without the fit score or
+// the apply URL when the free tier withholds them.
+func toMatchResp(m matching.Match, view freetier.View) matchResp {
+	out := matchResp{
+		MatchID: m.MatchID, OpportunityID: m.OpportunityID,
+		Status:   string(m.Status),
 		ViewedAt: m.ViewedAt, DismissedAt: m.DismissedAt, AppliedAt: m.AppliedAt,
 		Metadata: m.Metadata, CreatedAt: m.CreatedAt,
 	}
+	if view.ShowFitScore() {
+		score := m.Score
+		out.Score, out.RerankScore = &score, m.RerankScore
+	}
+	if view.ShowDirectApply() {
+		out.ApplyURL = m.ApplyURL
+	}
+	return out
+}
+
+// matchView resolves what the authenticated candidate may see; on failure it
+// writes the problem and returns false.
+func matchView(w http.ResponseWriter, r *http.Request, d *Deps, cand string) (freetier.View, bool) {
+	view, err := d.FreeTier.View(r.Context(), cand, cand)
+	if err != nil {
+		util.Log(r.Context()).WithError(err).WithField("candidate_id", cand).Error("me/matches: free tier lookup failed")
+		httpmw.ProblemJSON(w, http.StatusBadGateway, "tier_lookup_failed", "could not load your plan")
+		return freetier.View{}, false
+	}
+	return view, true
+}
+
+// loadVisibleMatch is loadOwnedMatch limited to the matches the view may
+// see: a locked match answers like a missing one.
+func loadVisibleMatch(ctx context.Context, d *Deps, view freetier.View, candidateID, matchID string) (*matching.Match, error) {
+	m, err := loadOwnedMatch(ctx, d, candidateID, matchID)
+	if err != nil {
+		return nil, err
+	}
+	// A retired match answers like a missing one.
+	if !view.Allows(m.OpportunityID) || m.Status == matching.StatusRetired {
+		return nil, matching.ErrNotFound
+	}
+	return m, nil
 }
 
 func listMatches(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cand := httpmw.CandidateFromContext(r.Context())
+		view, ok := matchView(w, r, d, cand)
+		if !ok {
+			return
+		}
 		statuses := parseStatuses(r.URL.Query().Get("status"))
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		page, err := d.Matches.ListByCandidate(r.Context(), matching.ListByCandidateParams{
+		params := matching.ListByCandidateParams{
 			CandidateID: cand,
 			Statuses:    statuses,
 			Cursor:      r.URL.Query().Get("cursor"),
 			Limit:       limit,
-		})
+		}
+		if !view.Paid {
+			// Only the unlocked matches are read, in one page: a cursor would
+			// carry a score.
+			params.OnlyOpportunities, params.Cursor, params.Limit = view.Unlocked(), "", 200
+		}
+		page, err := d.Matches.ListByCandidate(r.Context(), params)
 		if err != nil {
 			ProblemFromError(w, err)
 			return
 		}
 		items := make([]matchResp, 0, len(page.Items))
 		for _, m := range page.Items {
-			items = append(items, toMatchResp(m))
+			if view.Allows(m.OpportunityID) {
+				items = append(items, toMatchResp(m, view))
+			}
+		}
+		body := map[string]any{"items": items, "next_cursor": page.NextCursor, "has_more": page.HasMore}
+		if !view.Paid {
+			body["next_cursor"], body["has_more"] = "", false
+			body["locked_count"] = view.LockedCount
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"items": items, "next_cursor": page.NextCursor, "has_more": page.HasMore,
-		})
+		_ = json.NewEncoder(w).Encode(body)
 	}
 }
 
@@ -186,14 +252,18 @@ func parseStatuses(raw string) []matching.MatchStatus {
 func getMatch(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cand := httpmw.CandidateFromContext(r.Context())
+		view, ok := matchView(w, r, d, cand)
+		if !ok {
+			return
+		}
 		id := r.PathValue("match_id")
-		m, err := loadOwnedMatch(r.Context(), d, cand, id)
+		m, err := loadVisibleMatch(r.Context(), d, view, cand, id)
 		if err != nil {
 			ProblemFromError(w, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(toMatchResp(*m))
+		_ = json.NewEncoder(w).Encode(toMatchResp(*m, view))
 	}
 }
 
@@ -263,8 +333,12 @@ func DismissMatchHandler(d *Deps) http.HandlerFunc {
 func dismissMatch(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cand := httpmw.CandidateFromContext(r.Context())
+		view, ok := matchView(w, r, d, cand)
+		if !ok {
+			return
+		}
 		id := r.PathValue("match_id")
-		m, err := loadOwnedMatch(r.Context(), d, cand, id)
+		m, err := loadVisibleMatch(r.Context(), d, view, cand, id)
 		if err != nil {
 			ProblemFromError(w, err)
 			return
@@ -272,7 +346,7 @@ func dismissMatch(d *Deps) http.HandlerFunc {
 		// Idempotent: if already dismissed, return the row unchanged.
 		if m.Status == matching.StatusDismissed {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(toMatchResp(*m))
+			_ = json.NewEncoder(w).Encode(toMatchResp(*m, view))
 			return
 		}
 		_, err = d.DB.ExecContext(r.Context(),
@@ -295,9 +369,13 @@ func dismissMatch(d *Deps) http.HandlerFunc {
 			Data:          map[string]any{"match_id": id, "source": "user"},
 		})
 		// Re-read so the response reflects the new state.
-		m2, _ := loadOwnedMatch(r.Context(), d, cand, id)
+		m2, err := loadOwnedMatch(r.Context(), d, cand, id)
+		if err != nil {
+			ProblemFromError(w, err)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(toMatchResp(*m2))
+		_ = json.NewEncoder(w).Encode(toMatchResp(*m2, view))
 	}
 }
 
@@ -306,8 +384,12 @@ func dismissMatch(d *Deps) http.HandlerFunc {
 func viewMatch(d *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cand := httpmw.CandidateFromContext(r.Context())
+		view, ok := matchView(w, r, d, cand)
+		if !ok {
+			return
+		}
 		id := r.PathValue("match_id")
-		m, err := loadOwnedMatch(r.Context(), d, cand, id)
+		m, err := loadVisibleMatch(r.Context(), d, view, cand, id)
 		if err != nil {
 			ProblemFromError(w, err)
 			return
@@ -315,7 +397,7 @@ func viewMatch(d *Deps) http.HandlerFunc {
 		_, _ = d.DB.ExecContext(r.Context(),
 			`UPDATE candidate_matches
 			    SET viewed_at = COALESCE(viewed_at, now()), updated_at = now()
-			  WHERE match_id = $1 AND candidate_id = $2`, id, cand)
+			  WHERE match_id = $1 AND candidate_id = $2 AND status <> 'retired'`, id, cand)
 		// engagement_events beacon
 		evtID := d.newID()
 		_, _ = d.DB.ExecContext(r.Context(), `
@@ -373,7 +455,7 @@ func putRules(d *Deps) http.HandlerFunc {
 		if rules.Autoapply.Enabled && d.DB != nil {
 			var autoOK bool
 			_ = d.DB.QueryRowContext(r.Context(),
-				`SELECT COALESCE(auto_apply, false) FROM candidate_profiles WHERE id = $1`, cand,
+				`SELECT COALESCE(auto_apply, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, cand,
 			).Scan(&autoOK)
 			if !autoOK {
 				httpmw.ProblemJSON(w, http.StatusPaymentRequired, "autoapply_not_entitled",
@@ -390,9 +472,11 @@ func putRules(d *Deps) http.HandlerFunc {
 		// the rules write succeeded and the change is committed.
 		if d.IndexStore != nil && d.Debouncer != nil && d.KNN != nil {
 			if idx, ierr := d.IndexStore.Get(r.Context(), cand); ierr == nil {
+				seeker, embedding := seekerForRefresh(r.Context(), d, idx.Embedding, cand)
 				_, _ = matching.RunCandidateChange(r.Context(), matching.CandidateChange{
 					CandidateID:    cand,
-					Embedding:      idx.Embedding,
+					Embedding:      embedding,
+					Seeker:         seeker,
 					Countries:      idx.Countries,
 					Kinds:          idx.Kinds,
 					SalaryFloorUSD: idx.SalaryFloorUSD,
@@ -402,7 +486,7 @@ func putRules(d *Deps) http.HandlerFunc {
 					Debouncer: d.Debouncer,
 					GapFill: matching.GapFillDeps{
 						KNN: d.KNN, Store: d.Matches, EventLog: d.MatchEvents,
-						Reranker: d.Reranker, Weights: d.Weights,
+						Reranker: d.Reranker, Weights: d.Weights, Titles: d.Titles,
 					},
 				})
 			}
@@ -447,10 +531,10 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, err)
 			return
 		}
-		paid := false
-		switch strings.ToLower(strings.TrimSpace(sub)) {
-		case "paid", "past_due", "trial":
-			paid = true
+		paid, err := d.FreeTier.Paid(ctx, profileID)
+		if err != nil {
+			ProblemFromError(w, err)
+			return
 		}
 
 		idx, err := loadMatchIndex(ctx, d.IndexStore, profileID, matchKey)
@@ -471,7 +555,7 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 					Warn("matches/refresh: ensure embedding failed")
 				if errors.Is(bErr, errNoMatchMaterial) {
 					httpmw.ProblemJSON(w, http.StatusConflict, "no_embedding",
-						"no CV embedding available — upload a CV under Dashboard → CV, then try again")
+						noMatchMaterialDetail)
 					return
 				}
 				httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "embedding_unavailable",
@@ -481,7 +565,7 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 		}
 		if idx == nil || len(idx.Embedding) == 0 {
 			httpmw.ProblemJSON(w, http.StatusConflict, "no_embedding",
-				"no CV embedding available — upload a CV under Dashboard → CV, then try again")
+				noMatchMaterialDetail)
 			return
 		}
 		// Prefer the index's stored candidate key for match writes.
@@ -503,9 +587,11 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			minScore = d.DefaultMinScore
 		}
 
+		seeker, embedding := seekerForRefresh(ctx, d, idx.Embedding, profileID, matchKey)
 		res, runErr := matching.MatchInvoke(ctx, matching.InvokeInput{
 			CandidateID:    gapKey,
-			Embedding:      idx.Embedding,
+			Embedding:      embedding,
+			Seeker:         seeker,
 			Countries:      idx.Countries,
 			Kinds:          idx.Kinds,
 			SalaryFloorUSD: idx.SalaryFloorUSD,
@@ -523,6 +609,7 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 				EventLog: d.MatchEvents,
 				Reranker: d.Reranker,
 				Weights:  d.Weights,
+				Titles:   d.Titles,
 			},
 			Invokes: d.InvokeCounter,
 		})
@@ -530,12 +617,21 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 			ProblemFromError(w, runErr)
 			return
 		}
+		if res.MatchesWritten > 0 {
+			d.settleFirstMatch(ctx, matchKey)
+		}
+		written, above := res.MatchesWritten, res.ScoredAboveMin
+		if !paid {
+			// The free tier never learns how many matches lie beyond it.
+			most := d.FreeTier.Lim().VisibleMatches + d.FreeTier.Lim().LockedPreview
+			written, above = min(written, most), min(above, most)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":               true,
-			"matches_written":  res.MatchesWritten,
+			"matches_written":  written,
 			"opps_scanned":     res.OppsScanned,
-			"scored_above_min": res.ScoredAboveMin,
+			"scored_above_min": above,
 			"run_id":           res.RunID,
 			"min_score":        minScore,
 			"reason":           res.Reason,
@@ -545,28 +641,37 @@ func refreshMatches(d *Deps) http.HandlerFunc {
 	}
 }
 
-// resolveMatchIdentity maps JWT profile_id → product candidate id + subscription.
+// seekerForRefresh ranks a refresh with the current seeker profile
+// (candidatestore.SeekerForMatch).
+func seekerForRefresh(ctx context.Context, d *Deps, stored []float32, keys ...string) (*matching.SeekerProfile, []float32) {
+	var emb candidatestore.Embedder
+	if d.Placement != nil && d.Placement.Embedder != nil {
+		emb = d.Placement.Embedder
+	}
+	return candidatestore.SeekerForMatch(ctx, d.DB, emb, stored, uniqueNonEmpty(keys...)...)
+}
+
+// resolveMatchIdentity maps the JWT sub (profile_id) to the job-seeker's
+// match key and subscription. Same rule as the repository resolver behind
+// the /billing and /me/subscription handlers: profile_id first, then a
+// legacy row whose id is the profile id; the match key is
+// domain.MatchKeyFor — the profile_id matches and the index are stored
+// under, never the product-local id.
 func resolveMatchIdentity(ctx context.Context, db *sql.DB, profileID string) (matchKey, sub, planID string, err error) {
 	profileID = strings.TrimSpace(profileID)
 	if profileID == "" {
 		return "", "", "", sql.ErrNoRows
 	}
-	var id string
+	var id, pid string
 	err = db.QueryRowContext(ctx, `
-SELECT id, COALESCE(subscription,''), COALESCE(plan_id,'')
+SELECT id, COALESCE(profile_id,''), COALESCE(subscription,''), COALESCE(plan_id,'')
   FROM candidate_profiles
- WHERE profile_id = $1 OR id = $1
- ORDER BY CASE WHEN profile_id = $1 THEN 0 ELSE 1 END
- LIMIT 1`, profileID).Scan(&id, &sub, &planID)
+ WHERE `+domain.CandidateKeyWhere+`
+ `+domain.CandidateKeyPick, profileID).Scan(&id, &pid, &sub, &planID)
 	if err != nil {
 		return "", "", "", err
 	}
-	// Prefer product-local candidate id for match FKs; fall back to profile_id.
-	matchKey = strings.TrimSpace(id)
-	if matchKey == "" {
-		matchKey = profileID
-	}
-	return matchKey, sub, planID, nil
+	return domain.MatchKeyFor(id, pid), sub, planID, nil
 }
 
 // loadMatchIndex tries profile_id then candidate id (dual-key safety).
@@ -601,6 +706,142 @@ func loadMatchIndex(ctx context.Context, store *matching.IndexStore, profileID, 
 
 // errNoMatchMaterial means the profile has no CV/role text to embed (user action).
 var errNoMatchMaterial = errors.New("no CV or target role to embed")
+
+// noMatchMaterialDetail is the 409 no_embedding detail: a job title alone is
+// enough to match on (ensureMatchEmbedding), so a CV is one way, not the way.
+const noMatchMaterialDetail = "tell us the job you want (for example Cook, Driver or Security Guard) under Dashboard → CV and preferences, or add a CV, then try again"
+
+// ReembedCandidate rebuilds a candidate's placement persona and match
+// vector from the seeker's own stored data, even when a vector exists. It
+// backs the placement re-embed outbox.
+//
+// It never feeds generated text back in as a CV: qualifications come only
+// from real CV text (never the persona summary or the no-CV placeholder),
+// and preferences from the onboarding draft and profile columns. With
+// neither a CV nor a target role there is nothing to embed: the candidate's
+// match-index row is removed, so a vector built from text that is gone stops
+// matching, and placement.ErrNothingToEmbed is returned.
+func ReembedCandidate(ctx context.Context, d *Deps, candidateID string) error {
+	if d == nil || d.Placement == nil {
+		return errors.New("matching: placement service not configured")
+	}
+	fields, err := loadPlacementFieldsForReembed(ctx, d, candidateID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(fields.ExtraInfo) == "" && strings.TrimSpace(fields.TargetJobTitle) == "" {
+		if d.DB != nil {
+			if _, dErr := d.DB.ExecContext(ctx,
+				`DELETE FROM candidate_match_indexes WHERE candidate_id = $1`, candidateID); dErr != nil {
+				return fmt.Errorf("matching: clear stale vector %s: %w", candidateID, dErr)
+			}
+		}
+		return placement.ErrNothingToEmbed
+	}
+	if _, err := d.Placement.Rebuild(ctx, placement.RebuildInput{
+		CandidateID: candidateID,
+		Fields:      fields,
+		StrictEmbed: true,
+	}); err != nil {
+		return fmt.Errorf("matching: re-embed %s: %w", candidateID, err)
+	}
+	return nil
+}
+
+// draftFields mirrors the onboarding draft's chat fields (JSON names).
+type draftFields struct {
+	TargetJobTitle     string   `json:"target_job_title"`
+	ExperienceLevel    string   `json:"experience_level"`
+	JobSearchStatus    string   `json:"job_search_status"`
+	SalaryMin          *float64 `json:"salary_min"`
+	SalaryMax          *float64 `json:"salary_max"`
+	SalaryExpectation  string   `json:"salary_expectation"`
+	Currency           string   `json:"currency"`
+	PreferredRegions   []string `json:"preferred_regions"`
+	PreferredCountries []string `json:"preferred_countries"`
+	PreferredTimezones []string `json:"preferred_timezones"`
+	PreferredLanguages []string `json:"preferred_languages"`
+	JobTypes           []string `json:"job_types"`
+	WorkModes          []string `json:"work_modes"`
+	Country            string   `json:"country"`
+	LinkedIn           string   `json:"linkedin"`
+	ExtraInfo          string   `json:"extra_info"`
+}
+
+// loadPlacementFieldsForReembed gathers the seeker's own data: CV text from
+// placement qualifications or the draft (only when it reads as a CV), then
+// preferences from the draft, then profile columns for what is still empty.
+func loadPlacementFieldsForReembed(ctx context.Context, d *Deps, candidateID string) (placement.Fields, error) {
+	var f placement.Fields
+	if d.Placement.Store != nil {
+		doc, err := d.Placement.Store.Get(ctx, candidateID)
+		if err != nil {
+			return f, fmt.Errorf("matching: load placement %s: %w", candidateID, err)
+		}
+		if doc != nil {
+			q := strings.TrimSpace(strings.TrimPrefix(doc.QualificationsText, "## Qualifications"))
+			if placement.LooksLikeCV(q) {
+				f.ExtraInfo = q
+			}
+		}
+	}
+	if d.DB == nil {
+		return f, nil
+	}
+	var raw []byte
+	err := d.DB.QueryRowContext(ctx, `SELECT onboarding_draft->'fields' FROM candidate_profiles
+		WHERE id = $1 OR profile_id = $1 LIMIT 1`, candidateID).Scan(&raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return f, fmt.Errorf("matching: load draft %s: %w", candidateID, err)
+	}
+	var df draftFields
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &df)
+	}
+	if f.ExtraInfo == "" && placement.LooksLikeCV(df.ExtraInfo) {
+		f.ExtraInfo = strings.TrimSpace(df.ExtraInfo)
+	}
+	f.TargetJobTitle, f.ExperienceLevel, f.JobSearchStatus = df.TargetJobTitle, df.ExperienceLevel, df.JobSearchStatus
+	f.SalaryMin, f.SalaryMax, f.SalaryExpectation, f.Currency = df.SalaryMin, df.SalaryMax, df.SalaryExpectation, df.Currency
+	f.PreferredRegions, f.PreferredCountries = df.PreferredRegions, df.PreferredCountries
+	f.PreferredTimezones, f.PreferredLanguages = df.PreferredTimezones, df.PreferredLanguages
+	f.JobTypes, f.WorkModes, f.Country, f.LinkedIn = df.JobTypes, df.WorkModes, df.Country, df.LinkedIn
+
+	pf, _, err := candidatestore.GetProfileFields(ctx, d.DB, candidateID)
+	if err != nil && !errors.Is(err, candidatestore.ErrProfileNotFound) {
+		return f, fmt.Errorf("matching: load profile %s: %w", candidateID, err)
+	}
+	seeker := &candidatestore.ProfileFields{}
+	if pf != nil {
+		cp := *pf
+		seeker = &cp
+		if f.TargetJobTitle == "" {
+			f.TargetJobTitle = firstNonEmpty(pf.TargetJobTitle, pf.CurrentTitle)
+		}
+		if f.ExperienceLevel == "" {
+			f.ExperienceLevel = firstNonEmpty(pf.ExperienceLevel, pf.Seniority)
+		}
+		if len(f.PreferredCountries) == 0 {
+			f.PreferredCountries = append([]string(nil), pf.Countries...)
+		}
+		if len(f.PreferredRegions) == 0 {
+			f.PreferredRegions = append([]string(nil), pf.Regions...)
+		}
+	}
+	// The vector is the seeker match query (#268), the same embedding upload
+	// and refresh write; the draft fills what the profile columns lack.
+	if seeker.TargetJobTitle == "" {
+		seeker.TargetJobTitle = f.TargetJobTitle
+	}
+	if seeker.ExperienceLevel == "" {
+		seeker.ExperienceLevel = f.ExperienceLevel
+	}
+	if len(seeker.Countries) == 0 {
+		seeker.Countries = append([]string(nil), f.PreferredCountries...)
+	}
+	f.MatchQuery = candidatestore.SeekerProfileFromFields(seeker).QueryText()
+	return f, nil
+}
 
 // ensureMatchEmbedding rebuilds placement persona + vector when missing.
 // Uses CV/placement text already on the profile.
@@ -656,14 +897,10 @@ func loadPlacementFieldsForMatch(ctx context.Context, d *Deps, profileID, matchK
 			}
 			q := strings.TrimSpace(strings.TrimPrefix(doc.QualificationsText, "## Qualifications"))
 			q = strings.TrimSpace(q)
-			if q != "" && q != "(CV not yet provided)" {
+			// Never the persona summary or the no-CV placeholder: fed back
+			// as ExtraInfo they would be stored as the seeker's CV.
+			if q != "" && !placement.IsGeneratedText(q) {
 				f.ExtraInfo = q
-			}
-			// Summary is already the vectorizable persona when quals were empty.
-			if f.ExtraInfo == "" {
-				if s := strings.TrimSpace(doc.SummaryText); s != "" {
-					f.ExtraInfo = s
-				}
 			}
 			if f.ExtraInfo != "" {
 				break
@@ -692,6 +929,7 @@ func loadPlacementFieldsForMatch(ctx context.Context, d *Deps, profileID, matchK
 			if len(f.JobTypes) == 0 && len(pf.PreferredRoles) > 0 {
 				f.JobTypes = append([]string(nil), pf.PreferredRoles...)
 			}
+			f.MatchQuery = candidatestore.SeekerProfileFromFields(pf).QueryText()
 			if f.ExtraInfo == "" {
 				// Synthesize a short corpus from skills/title when no CV text.
 				var parts []string
@@ -785,7 +1023,7 @@ SELECT COALESCE(email_digest, 'weekly'),
        COALESCE(weekly_summary, true),
        COALESCE(marketing_emails, false),
        COALESCE(comm_email, true)
-FROM candidate_profiles WHERE id = $1`, cand).Scan(&digest, &matchAl, &weekly, &market, &commMail)
+FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, cand).Scan(&digest, &matchAl, &weekly, &market, &commMail)
 		if errors.Is(err, sql.ErrNoRows) {
 			// New account defaults — still return a valid prefs object.
 			w.Header().Set("Content-Type", "application/json")
@@ -837,7 +1075,7 @@ UPDATE candidate_profiles SET
   weekly_summary = $4,
   marketing_emails = $5,
   updated_at = NOW()
-WHERE id = $1`, cand, digest, body.MatchAlerts, body.WeeklySummary, body.MarketingEmails)
+WHERE `+domain.CandidateKeyWhere, cand, digest, body.MatchAlerts, body.WeeklySummary, body.MarketingEmails)
 		if err != nil {
 			ProblemFromError(w, err)
 			return

@@ -17,10 +17,11 @@ package leasedoutbox
 import (
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/backoff"
 )
 
 // Status values.
@@ -39,6 +40,11 @@ var ErrNotHeld = errors.New("outbox row is not held by this sender")
 type Table struct {
 	Name        string
 	MaxAttempts int
+	// OnExhausted are extra column updates for a row the claim fails
+	// because its holder died after the last attempt (e.g. dropping a
+	// credential from the payload once delivery is final). MarkSent and
+	// MarkFailed take theirs from the caller.
+	OnExhausted map[string]any
 }
 
 func seconds(d time.Duration) float64 { return d.Seconds() }
@@ -47,12 +53,16 @@ func seconds(d time.Duration) float64 { return d.Seconds() }
 // with an expired lease) to token and scans them into dest. Expired rows
 // that already used the attempt ceiling are failed instead.
 func (t Table) Claim(db *gorm.DB, token string, lease time.Duration, limit int, dest any) error {
-	failExhausted := fmt.Sprintf(`
-UPDATE %[1]s SET status = '%[2]s', claim_token = '', lease_until = NULL,
-	modified_at = now(), version = version + 1
-WHERE deleted_at IS NULL AND status = '%[3]s' AND lease_until < now() AND attempts >= @max`,
-		t.Name, Failed, Sending)
-	if err := db.Exec(failExhausted, map[string]any{"max": t.MaxAttempts}).Error; err != nil {
+	exhausted := map[string]any{
+		"status": Failed, "claim_token": "", "lease_until": nil,
+		"modified_at": gorm.Expr("now()"), "version": gorm.Expr("version + 1"),
+	}
+	for k, v := range t.OnExhausted {
+		exhausted[k] = v
+	}
+	if err := db.Table(t.Name).
+		Where("deleted_at IS NULL AND status = ? AND lease_until < now() AND attempts >= ?", Sending, t.MaxAttempts).
+		Updates(exhausted).Error; err != nil {
 		return fmt.Errorf("outbox %s: fail exhausted leases: %w", t.Name, err)
 	}
 	claim := fmt.Sprintf(`
@@ -122,16 +132,12 @@ func (t Table) MarkFailed(db *gorm.DB, id, token string, retryAfter time.Duratio
 	return t.release(db, id, token, values)
 }
 
-// Backoff is base * 2^(attempts-1), capped at limit.
+// Backoff is the delay before the retry that follows attempts: about
+// base * 2^(attempts-1), capped at limit, with jitter so rows that failed
+// together (one peer outage) do not come due together. It waits at least
+// half the exponential delay and never longer than limit.
 func Backoff(base, limit time.Duration, attempts int) time.Duration {
-	if attempts < 1 {
-		attempts = 1
-	}
-	d := time.Duration(float64(base) * math.Pow(2, float64(attempts-1)))
-	if d <= 0 || d > limit {
-		return limit
-	}
-	return d
+	return backoff.Jittered(base, limit, attempts)
 }
 
 // release updates a held row through Table, never Model(&Struct{}): Frame's

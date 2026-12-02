@@ -4,19 +4,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lib/pq"
-	"github.com/pitabwire/frame/v3/security"
+	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/sourceverify"
 )
 
 // fakeSourceRepo is an in-memory sourceAdminRepo for handler tests.
@@ -143,12 +148,40 @@ func (f *fakeSourceRepo) Approve(_ context.Context, id, operator string, at time
 	return nil
 }
 
+func (f *fakeSourceRepo) ApproveDiscovered(_ context.Context, id, operator string, at time.Time) (bool, error) {
+	s, ok := f.rows[id]
+	if !ok || s.Status != domain.SourcePaused || s.DiscoveryReview != domain.DiscoveryReviewPending {
+		return false, nil
+	}
+	s.Status = domain.SourceActive
+	s.DiscoveryReview = domain.DiscoveryReviewAccepted
+	s.ApprovedAt = &at
+	s.ApprovedBy = operator
+	return true, nil
+}
+
 func (f *fakeSourceRepo) Reject(_ context.Context, id, reason string) error {
 	if s, ok := f.rows[id]; ok {
 		s.Status = domain.SourceRejected
 		s.RejectionReason = reason
+		if s.DiscoveryReview == domain.DiscoveryReviewPending {
+			s.DiscoveryReview = domain.DiscoveryReviewDismissed
+		}
 	}
 	return nil
+}
+
+func (f *fakeSourceRepo) ListDiscoveryQueue(ctx context.Context, statuses []domain.SourceStatus, limit int) ([]*domain.Source, error) {
+	out, err := f.ListByStatuses(ctx, statuses, limit)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range f.rows {
+		if s.DiscoveryReview == domain.DiscoveryReviewPending && !slices.Contains(statuses, s.Status) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeSourceRepo) ListWithFilters(_ context.Context, fl repository.ListFilter) ([]*domain.Source, int64, error) {
@@ -161,6 +194,9 @@ func (f *fakeSourceRepo) ListWithFilters(_ context.Context, fl repository.ListFi
 			continue
 		}
 		if fl.Country != "" && s.Country != fl.Country {
+			continue
+		}
+		if fl.Review != "" && s.DiscoveryReview != fl.Review {
 			continue
 		}
 		if fl.Kind != "" {
@@ -221,7 +257,7 @@ type fakeDispatcher struct {
 	persistFail bool
 }
 
-func (f *fakeDispatcher) VerifyAndPersist(_ context.Context, id string) (*domain.VerificationReport, error) {
+func (f *fakeDispatcher) Verify(_ context.Context, id string) (*domain.Source, *domain.VerificationReport, error) {
 	f.calls = append(f.calls, id)
 	rep := f.report
 	if rep == nil {
@@ -237,10 +273,17 @@ func (f *fakeDispatcher) VerifyAndPersist(_ context.Context, id string) (*domain
 			OverallPass:    true,
 		}
 	}
-	if f.persistFail {
-		return rep, f.err
+	if f.err != nil && !f.persistFail {
+		return nil, nil, f.err
 	}
-	return rep, f.err
+	return &domain.Source{BaseModel: domain.BaseModel{ID: id}}, rep, nil
+}
+
+func (f *fakeDispatcher) Persist(_ context.Context, _ *domain.Source, _ *domain.VerificationReport) error {
+	if f.persistFail {
+		return f.err
+	}
+	return nil
 }
 
 // adminTestHarness builds a sourcesAdmin with fakes and registers the
@@ -289,18 +332,12 @@ extraction_prompt: ""
 	return a, repo, disp, mux
 }
 
-func authHeader() string {
-	return "Bearer fake.jwt.token"
-}
-
 // setAdminAuth attaches an admin Bearer header AND admin-role claims
 // to the request context, matching what Frame's security middleware
 // would do upstream in production. Required by requireAdmin, which
 // gates on both the header and the 'admin' role in claims.
 func setAdminAuth(req *http.Request) {
-	req.Header.Set("Authorization", authHeader())
-	claims := &security.AuthenticationClaims{Roles: []string{"admin"}}
-	*req = *req.WithContext(claims.ClaimsToContext(req.Context()))
+	*req = *asVerified(req, operatorClaims("admin"))
 }
 
 func TestSourcesAdmin_RequireAdmin(t *testing.T) {
@@ -421,6 +458,31 @@ func TestSourcesAdmin_Verify(t *testing.T) {
 	}
 	if len(disp.calls) != 1 {
 		t.Errorf("dispatcher not invoked: %v", disp.calls)
+	}
+}
+
+func TestSourcesAdmin_VerifyErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+		want string
+	}{
+		{"missing source", fmt.Errorf("load: %w", sourceverify.ErrSourceNotFound), http.StatusNotFound, "not_found"},
+		{"not configured", sourceverify.ErrNotConfigured, http.StatusServiceUnavailable, "not_configured"},
+		{"other failure", errors.New("db down"), http.StatusInternalServerError, "verify_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, disp, mux := adminTestHarness(t)
+			disp.err = tc.err
+			req := httptest.NewRequest("POST", "/admin/sources/nope/verify", nil)
+			setAdminAuth(req)
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, req)
+			if rr.Code != tc.code || !strings.Contains(rr.Body.String(), `"`+tc.want+`"`) {
+				t.Fatalf("got %d %s, want %d %s", rr.Code, rr.Body.String(), tc.code, tc.want)
+			}
+		})
 	}
 }
 
@@ -648,6 +710,106 @@ func TestSourcesAdmin_ListDiscovered(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &resp)
 	if resp.Count != 2 {
 		t.Errorf("count=%d want 2", resp.Count)
+	}
+}
+
+// The onboarding queue holds the paused sources automatic discovery
+// proposed, beside the verify lifecycle; a decided discovery leaves it.
+func TestSourcesAdmin_ListDiscoveredIncludesPausedPendingReview(t *testing.T) {
+	_, repo, _, mux := adminTestHarness(t)
+	repo.rows["proposed"] = &domain.Source{BaseModel: domain.BaseModel{ID: "proposed"}, Status: domain.SourcePaused,
+		DiscoveredBy: "ats:workable", DiscoveryReview: domain.DiscoveryReviewPending}
+	repo.rows["accepted"] = &domain.Source{BaseModel: domain.BaseModel{ID: "accepted"}, Status: domain.SourceActive,
+		DiscoveredBy: "ats:workable", DiscoveryReview: domain.DiscoveryReviewAccepted}
+	repo.rows["operator-paused"] = &domain.Source{BaseModel: domain.BaseModel{ID: "operator-paused"}, Status: domain.SourcePaused}
+	repo.rows["pending"] = &domain.Source{BaseModel: domain.BaseModel{ID: "pending"}, Status: domain.SourcePending}
+
+	req := httptest.NewRequest("GET", "/admin/sources/discovered", nil)
+	setAdminAuth(req)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var resp struct {
+		Sources []*domain.Source `json:"sources"`
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+	var ids []string
+	for _, s := range resp.Sources {
+		ids = append(ids, s.ID)
+	}
+	require.ElementsMatch(t, []string{"proposed", "pending"}, ids)
+}
+
+func TestSourcesAdmin_ListFiltersOnReview(t *testing.T) {
+	_, repo, _, mux := adminTestHarness(t)
+	repo.rows["proposed"] = &domain.Source{BaseModel: domain.BaseModel{ID: "proposed"}, Status: domain.SourcePaused,
+		DiscoveryReview: domain.DiscoveryReviewPending}
+	repo.rows["plain"] = &domain.Source{BaseModel: domain.BaseModel{ID: "plain"}, Status: domain.SourcePaused}
+
+	cases := []struct {
+		name     string
+		query    string
+		wantCode int
+		wantIDs  []string
+	}{
+		{"pending review only", "review=pending", http.StatusOK, []string{"proposed"}},
+		{"no filter", "", http.StatusOK, []string{"proposed", "plain"}},
+		{"unknown review", "review=maybe", http.StatusBadRequest, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/admin/sources?"+tc.query, nil)
+			setAdminAuth(req)
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, req)
+			require.Equal(t, tc.wantCode, rr.Code, rr.Body.String())
+			if tc.wantIDs == nil {
+				return
+			}
+			var resp struct {
+				Sources []*domain.Source `json:"sources"`
+			}
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+			var ids []string
+			for _, s := range resp.Sources {
+				ids = append(ids, s.ID)
+			}
+			require.ElementsMatch(t, tc.wantIDs, ids)
+		})
+	}
+}
+
+// Approve activates a discovered source pending review straight from
+// paused, and still refuses an operator-paused source.
+func TestSourcesAdmin_ApproveDiscovered(t *testing.T) {
+	cases := []struct {
+		name       string
+		src        domain.Source
+		wantCode   int
+		wantStatus domain.SourceStatus
+		wantReview domain.DiscoveryReview
+	}{
+		{"discovered pending review", domain.Source{Status: domain.SourcePaused, DiscoveryReview: domain.DiscoveryReviewPending},
+			http.StatusOK, domain.SourceActive, domain.DiscoveryReviewAccepted},
+		{"operator paused", domain.Source{Status: domain.SourcePaused},
+			http.StatusConflict, domain.SourcePaused, domain.DiscoveryReviewNone},
+		{"discovered but already dismissed", domain.Source{Status: domain.SourceDisabled, DiscoveryReview: domain.DiscoveryReviewDismissed},
+			http.StatusConflict, domain.SourceDisabled, domain.DiscoveryReviewDismissed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, repo, _, mux := adminTestHarness(t)
+			src := tc.src
+			src.ID = "s1"
+			repo.rows["s1"] = &src
+			req := httptest.NewRequest("POST", "/admin/sources/s1/approve", nil)
+			setAdminAuth(req)
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, req)
+			require.Equal(t, tc.wantCode, rr.Code, rr.Body.String())
+			require.Equal(t, tc.wantStatus, repo.rows["s1"].Status)
+			require.Equal(t, tc.wantReview, repo.rows["s1"].DiscoveryReview)
+		})
 	}
 }
 

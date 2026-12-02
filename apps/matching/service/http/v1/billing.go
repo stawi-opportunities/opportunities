@@ -1,15 +1,19 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
@@ -37,7 +41,7 @@ type billingPlansResponse struct {
 
 // PlansHandler serves GET /billing/plans. Public (no auth) — the UI fetches
 // it with credentials omitted. Returns the static plan catalog plus the
-// payment route (always Flutterwave). country is sniffed from CF-IPCountry
+// payment route (always the hosted checkout). country is sniffed from CF-IPCountry
 // for display only.
 func PlansHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +49,7 @@ func PlansHandler() http.HandlerFunc {
 		plans := billing.Catalog()
 		out := billingPlansResponse{
 			Country: country,
-			Route:   string(billing.RouteFlutterwave),
+			Route:   string(billing.RouteCheckout),
 			Plans:   make([]billingPlan, 0, len(plans)),
 		}
 		for _, p := range plans {
@@ -73,9 +77,18 @@ type CheckoutDeps struct {
 	// the gateway but skips persistence (degraded: the reconciler/poller
 	// can't see the checkout). Production always wires it.
 	Store *billing.Store
-	// Candidates is optional; when set, already-paid users are refused a
-	// new checkout so the dashboard never re-prompts payment after success.
-	Candidates CandidateProfileReader
+	// Candidates resolves (creating when missing) the caller's job-seeker
+	// row, whose id keys the ledger and activation. Holders of a pass that
+	// does not end within billing.RenewalOpensBefore are refused a new
+	// checkout so the dashboard never re-prompts payment after success.
+	// nil: the ledger is keyed by the profile id (tests only).
+	Candidates CandidateEnsurer
+}
+
+// CandidateEnsurer returns the job-seeker row for a profile, creating it
+// when missing. *repository.CandidateRepository implements it.
+type CandidateEnsurer interface {
+	EnsureByProfileID(ctx context.Context, profileID string) (*domain.CandidateProfile, error)
 }
 
 // checkoutInput is the SPA body for POST /billing/checkout.
@@ -86,7 +99,7 @@ type checkoutInput struct {
 }
 
 // checkoutResponse is the SPA envelope for POST /billing/checkout.
-// Happy path: status=redirect + redirect_url → browser goes to Flutterwave.
+// Happy path: status=redirect + redirect_url → browser goes to the hosted checkout page.
 type checkoutResponse struct {
 	Status         string `json:"status"`
 	Route          string `json:"route"`
@@ -101,7 +114,7 @@ type checkoutResponse struct {
 //
 // Required steps:
 //  1. Validate plan
-//  2. Gateway.CreateCheckout (Flutterwave prompt + short-poll URL)
+//  2. Gateway.CreateCheckout (hosted checkout session)
 //  3. Persist checkout ledger row (best-effort)
 //  4. Return {status, redirect_url, prompt_id} for the SPA
 func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
@@ -119,16 +132,18 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 		// Product-local job-seeker id for ledger/activation (not the profile).
 		candidateID := profileID
 		if deps.Candidates != nil {
-			if cand, cerr := loadCandidateByProfileID(ctx, deps.Candidates, profileID); cerr == nil && cand != nil {
-				if cand.ID != "" {
-					candidateID = cand.ID
-				}
-				switch statusFromCandidate(cand) {
-				case "active", "past_due":
-					httpmw.ProblemJSON(w, http.StatusConflict, "already_subscribed",
-						"you already have an active subscription; manage it under Billing")
-					return
-				}
+			cand, cerr := deps.Candidates.EnsureByProfileID(ctx, profileID)
+			if cerr != nil || cand == nil {
+				log.WithError(cerr).WithField("profile_id", profileID).
+					Error("billing/checkout: candidate lookup failed")
+				httpmw.ProblemJSON(w, http.StatusBadGateway, "candidate_lookup_failed", "could not load candidate")
+				return
+			}
+			candidateID = cand.ID
+			if billing.Entitled(string(cand.Subscription)) && !billing.RenewalOpen(cand.CurrentPeriodEnd, time.Now()) {
+				httpmw.ProblemJSON(w, http.StatusConflict, "already_subscribed",
+					"your pass is active; you can buy the next month in the last week of this one")
+				return
 			}
 		}
 
@@ -229,6 +244,10 @@ type CheckoutStatusDeps struct {
 	// state drives activation inline, so a candidate who never receives a
 	// webhook is activated the moment the dashboard polls a paid status.
 	Activator *billing.Activator
+	// Candidates resolves the caller's job-seeker row: a checkout belongs
+	// to the caller when its candidate_id is that row's id or, for older
+	// ledger rows, the caller's profile id. nil: profile id only.
+	Candidates CandidateProfileReader
 }
 
 // checkoutStatusResponse mirrors ui/app/src/api/billing.ts CheckoutStatusResponse.
@@ -248,7 +267,7 @@ func CheckoutStatusHandler(deps CheckoutStatusDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		log := util.Log(ctx)
-		candidateID := httpmw.CandidateFromContext(ctx)
+		profileID := httpmw.ProfileIDFromContext(ctx)
 
 		promptID := strings.TrimSpace(r.URL.Query().Get("prompt_id"))
 		if promptID == "" {
@@ -281,7 +300,13 @@ func CheckoutStatusHandler(deps CheckoutStatusDeps) http.HandlerFunc {
 				httpmw.ProblemJSON(w, http.StatusBadGateway, "checkout_lookup_failed", "could not load checkout")
 				return
 			}
-			if c.CandidateID != candidateID {
+			cand, cerr := loadCandidateByProfileID(ctx, deps.Candidates, profileID)
+			if cerr != nil {
+				log.WithError(cerr).WithField("profile_id", profileID).Error("billing/status: candidate lookup failed")
+				httpmw.ProblemJSON(w, http.StatusBadGateway, "candidate_lookup_failed", "could not load candidate")
+				return
+			}
+			if !slices.Contains(ledgerKeysOf(cand, profileID), c.CandidateID) {
 				// Don't leak existence to other candidates.
 				httpmw.ProblemJSON(w, http.StatusNotFound, "checkout_not_found", "no checkout for that prompt_id")
 				return

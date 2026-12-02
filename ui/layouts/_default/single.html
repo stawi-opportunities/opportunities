@@ -1,11 +1,9 @@
 {{ define "main" }}
-{{ partial "breadcrumbs.html" . }}
-<article class="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
-  <div class="rounded-[2rem] bg-surface p-8 shadow-sm ring-1 ring-muted sm:p-10">
-    <h1 class="text-3xl font-bold text-main">{{ .Title }}</h1>
-    <div class="prose mt-8 max-w-none prose-a:text-accent-700 dark:prose-a:text-accent-300 prose-a:font-semibold prose-blockquote:border-accent-500/40 prose-blockquote:bg-accent-500/10 prose-img:rounded-3xl dark:prose-invert">
-      {{ .Content }}
-    </div>
+<article class="container-narrow py-10 sm:py-16">
+  <h1 class="text-4xl sm:text-5xl">{{ partial "brandify.html" .Title }}</h1>
+  {{ with .Description }}<p class="lead mt-3">{{ partial "brandify.html" . }}</p>{{ end }}
+  <div class="prose mt-10 max-w-measure">
+    {{ .Content }}
   </div>
 </article>
 {{ end }}

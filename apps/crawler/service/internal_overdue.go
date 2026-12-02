@@ -25,18 +25,21 @@ func RunInternalOverdueLoop(
 	lister CrawlOverdueLister,
 	bumper NextCrawlBumper,
 	admit Admitter,
-	batch int,
+	batch IntFn,
 	interval time.Duration,
 ) error {
 	if interval <= 0 {
 		util.Log(ctx).Info("internal-overdue: disabled")
 		return nil
 	}
-	if batch <= 0 {
-		batch = 25
+	batchSize := func() int {
+		if n := batch.resolve(25); n > 0 {
+			return n
+		}
+		return 25
 	}
 	log := util.Log(ctx)
-	log.WithField("interval", interval.String()).WithField("batch", batch).
+	log.WithField("interval", interval.String()).WithField("batch", batchSize()).
 		Info("internal-overdue: loop started")
 
 	// Fire once after boot (2m) so newly seeded sources (next_crawl_at≈now)
@@ -49,7 +52,7 @@ func RunInternalOverdueLoop(
 	runOnce := func(slack time.Duration) {
 		tctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
-		res, err := DispatchOverdue(tctx, svc, lister, bumper, admit, batch, slack)
+		res, err := DispatchOverdue(tctx, svc, lister, bumper, admit, batchSize(), slack)
 		if err != nil {
 			log.WithError(err).Warn("internal-overdue: sweep failed")
 			return

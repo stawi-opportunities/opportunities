@@ -1,0 +1,429 @@
+{
+ "offset": 0,
+ "limit": 20,
+ "totalCount": 118989,
+ "nextCursor": null,
+ "jobs": [
+  {
+   "title": "Brazil TT Game & Code 3",
+   "companyName": "Kodland",
+   "applicationLink": "https://himalayas.app/companies/kodland/jobs/brazil-tt-game-code-3?utm_source=api",
+   "locationRestrictions": [
+    "Brazil"
+   ],
+   "employmentType": "Contractor",
+   "seniority": [
+    "Entry-level"
+   ],
+   "currency": null,
+   "minSalary": null,
+   "maxSalary": null,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Legal Expert (Property Law)",
+   "companyName": "Wintermeyer Ventures",
+   "applicationLink": "https://himalayas.app/companies/wintermeyer-ventures/jobs/legal-expert-property-law?utm_source=api",
+   "locationRestrictions": [
+    "United States"
+   ],
+   "employmentType": "Full Time",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": "USD",
+   "minSalary": 80,
+   "maxSalary": 130,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Senior Full-Stack Software Engineer",
+   "companyName": "Dorbe Leit Consulting",
+   "applicationLink": "https://himalayas.app/companies/dorbe-leit-consulting/jobs/senior-full-stack-software-engineer?utm_source=api",
+   "locationRestrictions": [
+    "Kenya"
+   ],
+   "employmentType": "Full Time",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": null,
+   "minSalary": null,
+   "maxSalary": null,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Senior Platform Engineer, Human Data",
+   "companyName": "Anyone AI",
+   "applicationLink": "https://himalayas.app/companies/anyone-ai/jobs/senior-platform-engineer-human-data?utm_source=api",
+   "locationRestrictions": [
+    "Anguilla",
+    "Antigua and Barbuda",
+    "Argentina",
+    "Aruba",
+    "Bahamas",
+    "Barbados",
+    "Belize",
+    "Bermuda",
+    "Bolivia",
+    "Bonaire, Sint Eustatius and Saba",
+    "Brazil",
+    "Cayman Islands",
+    "Chile",
+    "Colombia",
+    "Costa Rica",
+    "Cuba",
+    "Dominica",
+    "Dominican Republic",
+    "Ecuador",
+    "El Salvador",
+    "Falkland Islands (Malvinas)",
+    "Grenada",
+    "Guatemala",
+    "Guyana",
+    "Haiti",
+    "Honduras",
+    "Jamaica",
+    "Mexico",
+    "Montserrat",
+    "Nicaragua",
+    "Panama",
+    "Paraguay",
+    "Peru",
+    "Puerto Rico",
+    "Saint Kitts and Nevis",
+    "Saint Lucia",
+    "Saint Vincent and the Grenadines",
+    "South Georgia and the South Sandwich Islands",
+    "Suriname",
+    "Trinidad and Tobago",
+    "Turks and Caicos Islands",
+    "United States",
+    "Uruguay",
+    "Venezuela",
+    "Virgin Islands, British",
+    "Virgin Islands, U.S."
+   ],
+   "employmentType": "Full Time",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": null,
+   "minSalary": null,
+   "maxSalary": null,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Senior Product Manager",
+   "companyName": "Somnio Software",
+   "applicationLink": "https://himalayas.app/companies/somnio-software/jobs/senior-product-manager?utm_source=api",
+   "locationRestrictions": [
+    "Anguilla",
+    "Antigua and Barbuda",
+    "Argentina",
+    "Aruba",
+    "Bahamas",
+    "Barbados",
+    "Belize",
+    "Bermuda",
+    "Bolivia",
+    "Bonaire, Sint Eustatius and Saba",
+    "Brazil",
+    "Cayman Islands",
+    "Chile",
+    "Colombia",
+    "Costa Rica",
+    "Cuba",
+    "Dominica",
+    "Dominican Republic",
+    "Ecuador",
+    "El Salvador",
+    "Falkland Islands (Malvinas)",
+    "Grenada",
+    "Guatemala",
+    "Guyana",
+    "Haiti",
+    "Honduras",
+    "Jamaica",
+    "Mexico",
+    "Montserrat",
+    "Nicaragua",
+    "Panama",
+    "Paraguay",
+    "Peru",
+    "Puerto Rico",
+    "Saint Kitts and Nevis",
+    "Saint Lucia",
+    "Saint Vincent and the Grenadines",
+    "South Georgia and the South Sandwich Islands",
+    "Suriname",
+    "Trinidad and Tobago",
+    "Turks and Caicos Islands",
+    "Uruguay",
+    "Venezuela",
+    "Virgin Islands, British",
+    "Virgin Islands, U.S."
+   ],
+   "employmentType": "Full Time",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": null,
+   "minSalary": null,
+   "maxSalary": null,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Backend Developer",
+   "companyName": "Inetum",
+   "applicationLink": "https://himalayas.app/companies/inetum/jobs/backend-developer?utm_source=api",
+   "locationRestrictions": [
+    "Peru"
+   ],
+   "employmentType": "Full Time",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": null,
+   "minSalary": null,
+   "maxSalary": null,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Imagery Analyst (Drone & Maritime)",
+   "companyName": "micro1",
+   "applicationLink": "https://himalayas.app/companies/micro1/jobs/imagery-analyst-drone-maritime-7596707295?utm_source=api",
+   "locationRestrictions": [
+    "United States"
+   ],
+   "employmentType": "Contractor",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": "USD",
+   "minSalary": 35,
+   "maxSalary": 85,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Optomechanical Design Engineer \u2014 Precision CNC Parts",
+   "companyName": "micro1",
+   "applicationLink": "https://himalayas.app/companies/micro1/jobs/optomechanical-design-engineer-precision-cnc-parts?utm_source=api",
+   "locationRestrictions": [],
+   "employmentType": "Contractor",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": "USD",
+   "minSalary": 90,
+   "maxSalary": 155,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Mechanical Design Engineer \u2014 Semiconductor & Vacuum Hardware",
+   "companyName": "micro1",
+   "applicationLink": "https://himalayas.app/companies/micro1/jobs/mechanical-design-engineer-semiconductor-vacuum-hardware?utm_source=api",
+   "locationRestrictions": [],
+   "employmentType": "Contractor",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": "USD",
+   "minSalary": 90,
+   "maxSalary": 155,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Mechanical Design Engineer \u2014 Aerospace CNC Parts",
+   "companyName": "micro1",
+   "applicationLink": "https://himalayas.app/companies/micro1/jobs/mechanical-design-engineer-aerospace-cnc-parts?utm_source=api",
+   "locationRestrictions": [],
+   "employmentType": "Contractor",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": "USD",
+   "minSalary": 90,
+   "maxSalary": 155,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Autodesk Fusion CAM Expert",
+   "companyName": "micro1",
+   "applicationLink": "https://himalayas.app/companies/micro1/jobs/autodesk-fusion-cam-expert?utm_source=api",
+   "locationRestrictions": [],
+   "employmentType": "Contractor",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": "USD",
+   "minSalary": 60,
+   "maxSalary": 120,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Clinical Psychologist",
+   "companyName": "micro1",
+   "applicationLink": "https://himalayas.app/companies/micro1/jobs/clinical-psychologist?utm_source=api",
+   "locationRestrictions": [
+    "United States"
+   ],
+   "employmentType": "Contractor",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": "USD",
+   "minSalary": 50,
+   "maxSalary": 70,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Arabic-Speaking Mathematics AI Training Specialist",
+   "companyName": "Rise Data Labs",
+   "applicationLink": "https://himalayas.app/companies/rise-data-labs/jobs/arabic-speaking-mathematics-ai-training-specialist?utm_source=api",
+   "locationRestrictions": [
+    "Algeria",
+    "Bahrain",
+    "Comoros",
+    "Djibouti",
+    "Egypt",
+    "Iraq",
+    "Jordan",
+    "Kuwait",
+    "Lebanon",
+    "Libya",
+    "Mauritania",
+    "Morocco",
+    "Oman",
+    "Qatar",
+    "Saudi Arabia",
+    "Somalia",
+    "Sudan",
+    "Syrian Arab Republic",
+    "Tunisia",
+    "United Arab Emirates",
+    "Yemen"
+   ],
+   "employmentType": "Contractor",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": null,
+   "minSalary": null,
+   "maxSalary": null,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Revenue Systems Analyst",
+   "companyName": "New Castle Hotels & Resorts",
+   "applicationLink": "https://himalayas.app/companies/new-castle-hotels-resorts/jobs/revenue-systems-analyst?utm_source=api",
+   "locationRestrictions": [
+    "United States"
+   ],
+   "employmentType": "Full Time",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": "USD",
+   "minSalary": 65000,
+   "maxSalary": 80000,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Director, Production Engineering",
+   "companyName": "Carson Group",
+   "applicationLink": "https://himalayas.app/companies/carson-group/jobs/director-production-engineering?utm_source=api",
+   "locationRestrictions": [
+    "United States"
+   ],
+   "employmentType": "Full Time",
+   "seniority": [
+    "Director"
+   ],
+   "currency": "USD",
+   "minSalary": 127000,
+   "maxSalary": 167000,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Strategic Product Manager",
+   "companyName": "Surge AI",
+   "applicationLink": "https://himalayas.app/companies/surge-ai/jobs/strategic-product-manager?utm_source=api",
+   "locationRestrictions": [
+    "United States"
+   ],
+   "employmentType": "Full Time",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": null,
+   "minSalary": null,
+   "maxSalary": null,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Remote Life Insurance Agent | Plano",
+   "companyName": "Kimbrell Agency",
+   "applicationLink": "https://himalayas.app/companies/kimbrell-agency/jobs/remote-life-insurance-agent-plano?utm_source=api",
+   "locationRestrictions": [
+    "United States"
+   ],
+   "employmentType": "Contractor",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": "USD",
+   "minSalary": 50000,
+   "maxSalary": 100000,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Analista de Proyectos",
+   "companyName": "GomezLee Marketing",
+   "applicationLink": "https://himalayas.app/companies/gomezlee-marketing/jobs/analista-de-proyectos?utm_source=api",
+   "locationRestrictions": [
+    "Colombia"
+   ],
+   "employmentType": "Full Time",
+   "seniority": [
+    "Entry-level"
+   ],
+   "currency": null,
+   "minSalary": null,
+   "maxSalary": null,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Research Engineer",
+   "companyName": "Wintermeyer Ventures",
+   "applicationLink": "https://himalayas.app/companies/wintermeyer-ventures/jobs/research-engineer?utm_source=api",
+   "locationRestrictions": [
+    "United States"
+   ],
+   "employmentType": "Full Time",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": "USD",
+   "minSalary": 250000,
+   "maxSalary": 400000,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "title": "Chemistry Expert (Netherlands)",
+   "companyName": "Anyone AI",
+   "applicationLink": "https://himalayas.app/companies/anyone-ai/jobs/chemistry-expert-netherlands?utm_source=api",
+   "locationRestrictions": [
+    "Netherlands"
+   ],
+   "employmentType": "Contractor",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": "USD",
+   "minSalary": 40,
+   "maxSalary": 40,
+   "excerpt": "A remote role. (Excerpt trimmed for the test fixture.) xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+ ]
+}

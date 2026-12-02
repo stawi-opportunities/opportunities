@@ -33,8 +33,9 @@ func jobProto(j *models.Job) *atsv1.Job {
 		Id: j.ID, TenantId: j.TenantID, PartitionId: j.PartitionID,
 		Title: j.Title, Description: j.Description, Location: j.Location,
 		Status: j.Status, Visibility: j.Visibility, OpportunityId: j.OpportunityID,
-		PublishedAt: fmtTimePtr(j.PublishedAt),
-		CreatedAt:   fmtTime(j.CreatedAt), UpdatedAt: fmtTime(j.ModifiedAt),
+		EmployerName: j.EmployerName,
+		PublishedAt:  fmtTimePtr(j.PublishedAt),
+		CreatedAt:    fmtTime(j.CreatedAt), UpdatedAt: fmtTime(j.ModifiedAt),
 	}
 }
 
@@ -45,7 +46,7 @@ func appProto(a *models.Application) *atsv1.Application {
 	return &atsv1.Application{
 		Id: a.ID, JobId: a.JobID, ProfileId: a.ProfileID, CandidateId: a.CandidateID,
 		Stage: a.Stage, Source: a.Source, SourceRef: a.SourceRef, Status: a.Status,
-		Summary: a.Summary, Score: a.Score,
+		Summary: a.Summary, Score: a.Score, CoverNote: a.CoverNote, ConsentAt: fmtTimePtr(a.ConsentAt),
 		CreatedAt: fmtTime(a.CreatedAt), UpdatedAt: fmtTime(a.ModifiedAt),
 	}
 }
@@ -55,6 +56,7 @@ func appDTOProto(a models.ApplicationDTO) *atsv1.Application {
 		Id: a.ID, JobId: a.JobID, ProfileId: a.ProfileID, CandidateId: a.CandidateID,
 		Stage: a.Stage, Source: a.Source, SourceRef: a.SourceRef, Status: a.Status,
 		Summary: a.Summary, Score: a.Score, JobTitle: a.JobTitle,
+		EmployerName: a.EmployerName, CoverNote: a.CoverNote, ConsentAt: fmtTimePtr(a.ConsentAt),
 		CreatedAt: fmtTime(a.CreatedAt), UpdatedAt: fmtTime(a.UpdatedAt),
 	}
 }
@@ -123,5 +125,31 @@ func availabilityProto(a *models.Availability) *atsv1.Availability {
 func talentProto(h models.TalentHit) *atsv1.TalentHit {
 	return &atsv1.TalentHit{
 		ProfileId: h.ProfileID, CandidateId: h.CandidateID, Score: h.Score, Summary: h.Summary,
+	}
+}
+
+func workspaceProto(ws *models.Workspace, role string) *atsv1.Workspace {
+	if ws == nil {
+		return nil
+	}
+	return &atsv1.Workspace{
+		Id: ws.ID, Name: ws.Name, PartitionId: ws.DataPartitionID, Role: role, CreatedAt: fmtTime(ws.CreatedAt),
+	}
+}
+
+func memberProto(m *models.WorkspaceMember) *atsv1.Member {
+	if m == nil {
+		return nil
+	}
+	return &atsv1.Member{ProfileId: m.ProfileID, Role: m.Role, CreatedAt: fmtTime(m.CreatedAt)}
+}
+
+func inviteProto(inv *models.WorkspaceInvite) *atsv1.Invite {
+	if inv == nil {
+		return nil
+	}
+	return &atsv1.Invite{
+		Id: inv.ID, Email: inv.Email, Role: inv.Role, Status: inv.Status,
+		ExpiresAt: fmtTime(inv.ExpiresAt), CreatedAt: fmtTime(inv.CreatedAt), AcceptedBy: inv.AcceptedBy,
 	}
 }

@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -61,14 +62,12 @@ func TestPlanByID_And_Normalize(t *testing.T) {
 
 // --- route selection ---------------------------------------------------
 
-func TestRouteForCountry_AlwaysFlutterwave(t *testing.T) {
+func TestRouteLabels(t *testing.T) {
 	t.Parallel()
-	// No geo-routing / multi-rail evaluation — always Flutterwave.
-	for _, country := range []string{"", "KE", "UG", "US", "GH"} {
-		require.Equal(t, billing.RouteFlutterwave, billing.RouteForCountry(country, ""))
-		require.Equal(t, billing.RouteFlutterwave, billing.RouteForCountry(country, "MTN"))
-		require.Equal(t, billing.RouteFlutterwave, billing.RouteForCountry(country, "POLAR"))
-	}
+	// New checkouts name no provider; the retired Flutterwave label stays
+	// readable for stored rows.
+	require.Equal(t, billing.Route("CHECKOUT"), billing.RouteCheckout)
+	require.Equal(t, billing.Route("FLUTTERWAVE"), billing.RouteFlutterwave)
 }
 
 // --- payment gateway adapter ------------------------------------------
@@ -129,18 +128,13 @@ func proPlan(t *testing.T) billing.Plan {
 	return p
 }
 
-func preferCardFalse() *bool {
-	f := false
-	return &f
-}
-
 func TestPaymentGateway_CardRequiresHostedCheckout(t *testing.T) {
 	t.Parallel()
-	// PreferCard (default) without CheckoutService must not InitiatePrompt —
-	// OAuth-only Flutterwave cannot multipay without FLWSECK / encrypted card.
+	// Without the checkout service there is no fallback: nothing is
+	// prompted directly and the checkout is refused.
 	fp := &fakePayment{}
 	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL: "https://opportunities.stawi.org",
+		PublicSiteURL: "https://stawicv.com",
 	})
 	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
 		CandidateID: "cand_1", Plan: proPlan(t), Email: "a@b.co",
@@ -148,99 +142,8 @@ func TestPaymentGateway_CardRequiresHostedCheckout(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, fp.sawPrompt)
 	require.Equal(t, billing.StatusFailed, res.Status)
+	require.Equal(t, billing.RouteCheckout, res.Route)
 	require.Contains(t, res.Error, "CHECKOUT_SERVICE_URI")
-}
-
-func TestPaymentGateway_LegacyPromptWhenPreferCardDisabled(t *testing.T) {
-	t.Parallel()
-	queued := commonv1.StatusResponse_builder{
-		Id:     "chk_fw_1",
-		Status: commonv1.STATUS_QUEUED,
-	}.Build()
-	urlFields, err := structFields(map[string]string{"checkout_url": "https://checkout.flutterwave.com/v3/hosted/pay/abc"})
-	require.NoError(t, err)
-	ready := commonv1.StatusResponse_builder{
-		Id:     "chk_fw_1",
-		Status: commonv1.STATUS_IN_PROCESS,
-		Extras: urlFields,
-	}.Build()
-	fp := &fakePayment{
-		promptResp:     queued,
-		statusSequence: []*commonv1.StatusResponse{queued, ready},
-	}
-	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL:        "https://opportunities.stawi.org",
-		PreferCard:           preferCardFalse(),
-		RedirectPollAttempts: 5,
-		RedirectPollInterval: time.Millisecond,
-	})
-
-	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
-		CandidateID: "cand_1", Plan: proPlan(t), Country: "KE",
-		Email: "a@b.co",
-	})
-	require.NoError(t, err)
-	require.True(t, fp.sawPrompt)
-	require.Equal(t, "flutterwave", fp.lastPrompt.GetRoute())
-	require.Equal(t, billing.StatusRedirect, res.Status)
-	require.Equal(t, "https://checkout.flutterwave.com/v3/hosted/pay/abc", res.RedirectURL)
-	require.Equal(t, "chk_fw_1", res.PromptID)
-}
-
-func TestPaymentGateway_NoPayURLBecomesFailed(t *testing.T) {
-	t.Parallel()
-	// Worker never materialises checkout_url → fail closed so the SPA
-	// does not land on a stranded pending poller with nowhere to go.
-	fp := &fakePayment{
-		promptResp: commonv1.StatusResponse_builder{
-			Id: "chk_stuck", Status: commonv1.STATUS_QUEUED,
-		}.Build(),
-		statusResp: commonv1.StatusResponse_builder{
-			Id: "chk_stuck", Status: commonv1.STATUS_IN_PROCESS,
-		}.Build(),
-	}
-	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL:        "https://opportunities.stawi.org",
-		PreferCard:           preferCardFalse(),
-		RedirectPollAttempts: 3,
-		RedirectPollInterval: time.Millisecond,
-	})
-	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
-		CandidateID: "cand_x", Plan: proPlan(t), Email: "a@b.co",
-	})
-	require.NoError(t, err)
-	require.Equal(t, billing.StatusFailed, res.Status)
-	require.Empty(t, res.RedirectURL)
-	require.Contains(t, res.Error, "not ready")
-}
-
-func TestPaymentGateway_DoesNotTreatSuccessURLAsPayURL(t *testing.T) {
-	t.Parallel()
-	// Provider echoes our success_url under redirect_url — must not navigate there.
-	successFields, err := structFields(map[string]string{
-		"redirect_url": "https://opportunities.stawi.org/dashboard/?billing=success&prompt_id=chk_echo",
-	})
-	require.NoError(t, err)
-	fp := &fakePayment{
-		promptResp: commonv1.StatusResponse_builder{
-			Id: "chk_echo", Status: commonv1.STATUS_QUEUED,
-		}.Build(),
-		statusResp: commonv1.StatusResponse_builder{
-			Id: "chk_echo", Status: commonv1.STATUS_IN_PROCESS, Extras: successFields,
-		}.Build(),
-	}
-	g := billing.NewPaymentGateway(fp, billing.GatewayOptions{
-		PublicSiteURL:        "https://opportunities.stawi.org",
-		PreferCard:           preferCardFalse(),
-		RedirectPollAttempts: 2,
-		RedirectPollInterval: time.Millisecond,
-	})
-	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
-		CandidateID: "cand_e", Plan: proPlan(t), Email: "a@b.co",
-	})
-	require.NoError(t, err)
-	require.Empty(t, res.RedirectURL)
-	require.Equal(t, billing.StatusFailed, res.Status)
 }
 
 func TestPaymentGateway_StatusMapping(t *testing.T) {
@@ -293,7 +196,7 @@ func TestPaymentGateway_HostedCheckoutPreferred(t *testing.T) {
 	}
 	fp := &fakePayment{}
 	g := billing.NewPaymentGatewayWithCheckout(fp, fc, billing.GatewayOptions{
-		PublicSiteURL: "https://opportunities.stawi.org",
+		PublicSiteURL: "https://stawicv.com",
 	})
 	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
 		CandidateID: "cand_h",
@@ -305,13 +208,21 @@ func TestPaymentGateway_HostedCheckoutPreferred(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, fp.sawPrompt, "must not InitiatePrompt when hosted checkout succeeds")
 	require.Equal(t, billing.StatusRedirect, res.Status)
+	require.Equal(t, billing.RouteCheckout, res.Route, "a new checkout names no provider")
 	require.Equal(t, "https://pay.stawi.org/c/sess_abc", res.RedirectURL)
 	require.True(t, strings.HasPrefix(res.PromptID, "chk_"), "ledger/return/poll key must be minted chk_* order_ref")
 	require.Equal(t, fc.last.OrderRef, res.PromptID, "OrderRef and PromptID must match")
 	require.Equal(t, []string{"card"}, fc.last.Methods)
 	// Platform profile id is what checkout uses for GetById (contacts + au_name).
 	require.Equal(t, "prof_platform_1", fc.last.ProfileID)
-	require.Contains(t, fc.last.ReturnURL, "billing=success")
+	// The browser comes back to the public site (PUBLIC_SITE_URL), not to pay.
+	ret, err := url.Parse(fc.last.ReturnURL)
+	require.NoError(t, err)
+	require.Equal(t, "https", ret.Scheme)
+	require.Equal(t, "stawicv.com", ret.Host)
+	require.Equal(t, "/dashboard/", ret.Path)
+	require.Equal(t, "success", ret.Query().Get("billing"))
+	require.Equal(t, res.PromptID, ret.Query().Get("prompt_id"))
 }
 
 func TestPaymentGateway_HostedCheckout_ProfileIDFallsBackToCandidate(t *testing.T) {
@@ -321,7 +232,7 @@ func TestPaymentGateway_HostedCheckout_ProfileIDFallsBackToCandidate(t *testing.
 		},
 	}
 	g := billing.NewPaymentGatewayWithCheckout(&fakePayment{}, fc, billing.GatewayOptions{
-		PublicSiteURL: "https://opportunities.stawi.org",
+		PublicSiteURL: "https://stawicv.com",
 	})
 	_, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
 		CandidateID: "jwt_sub_as_profile", Plan: proPlan(t),
@@ -501,6 +412,19 @@ func (s *fakeStore) ListPaidUnactivated(_ context.Context, limit int) ([]billing
 	}), nil
 }
 
+func (s *fakeStore) ListRecentlyFailed(_ context.Context, since time.Time, limit int) ([]billing.Checkout, error) {
+	return s.list(limit, func(c billing.Checkout) bool {
+		return c.Status == billing.StatusFailed && !c.CreatedAt.Before(since)
+	}), nil
+}
+
+func (s *fakeStore) TouchChecked(_ context.Context, id string) error {
+	c := s.rows[id]
+	c.UpdatedAt = time.Now()
+	s.rows[id] = c
+	return nil
+}
+
 func (s *fakeStore) list(limit int, keep func(billing.Checkout) bool) []billing.Checkout {
 	out := []billing.Checkout{}
 	for _, c := range s.rows {
@@ -515,20 +439,22 @@ func (s *fakeStore) list(limit int, keep func(billing.Checkout) bool) []billing.
 }
 
 type fakeActivator struct {
-	holds   string // subscription id the candidate already holds
-	calls   int
-	changed bool
-	lastSub string
-	lastCID string
-	err     error
+	holds    string // subscription id the candidate already holds
+	calls    int
+	changed  bool
+	lastSub  string
+	lastCID  string
+	lastPlan string
+	err      error
 }
 
 func (a *fakeActivator) HoldsSubscription(_ context.Context, _ string, subID string) (bool, error) {
 	return subID != "" && subID == a.holds, nil
 }
 
-func (a *fakeActivator) ActivateSubscription(_ context.Context, candidateID, subID, _ string) (bool, error) {
+func (a *fakeActivator) ActivateSubscription(_ context.Context, candidateID, subID, planID string) (bool, error) {
 	a.calls++
+	a.lastPlan = planID
 	a.lastCID = candidateID
 	a.lastSub = subID
 	if a.err != nil {
@@ -551,7 +477,7 @@ func TestActivator_PaidFlipsCandidateOnce(t *testing.T) {
 	require.Equal(t, billing.StatusPaid, store.rows["chk_1"].Status)
 	require.Equal(t, 1, subs.calls)
 	require.Equal(t, "cand_x", subs.lastCID)
-	require.Equal(t, "sub-77", subs.lastSub)
+	require.Equal(t, "chk_1", subs.lastSub, "the prompt id keys the grant, not the provider id")
 
 	require.NotNil(t, store.rows["chk_1"].ActivatedAt)
 
@@ -639,9 +565,13 @@ func TestActivator_OlderCheckoutDoesNotDowngradeNewerPlan(t *testing.T) {
 	act := billing.NewActivator(store, subs)
 
 	require.NoError(t, act.Activate(context.Background(), "old", billing.StatusPaid, "sub-old", ""))
-	require.Equal(t, 0, subs.calls, "starter must not overwrite the pro plan bought after it")
-	require.NotNil(t, store.rows["old"].ActivatedAt, "handled; not retried forever")
-	require.Equal(t, billing.OutcomeSuperseded, store.outcomes["old"], "visible for refund review")
+	// Passes stack: the older payment still buys its month, but must not
+	// switch the plan back from the pro bought after it.
+	require.Equal(t, 1, subs.calls)
+	require.Equal(t, "", subs.lastPlan, "plan left as the newer purchase set it")
+	require.Equal(t, "old", subs.lastSub)
+	require.NotNil(t, store.rows["old"].ActivatedAt)
+	require.Equal(t, billing.OutcomeApplied, store.outcomes["old"])
 }
 
 // Reviewer scenario: the user abandons a Pro checkout, buys Starter, then pays
@@ -853,4 +783,80 @@ func TestReconciler_GatewayErrorCountsButContinues(t *testing.T) {
 	require.Equal(t, 1, res.Examined)
 	require.Equal(t, 1, res.Errors)
 	require.Equal(t, 0, res.Activated)
+}
+
+// A hosted session that expired on our side (checkout marked failed) can
+// still settle at the provider. The reconciler re-polls failed checkouts for
+// LatePaymentWindow and grants the pass when the payment turns up.
+func TestReconciler_GrantsLatePaymentOnFailedCheckout(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	store := newFakeStore()
+	store.rows["late"] = billing.Checkout{PromptID: "late", CandidateID: "c1", PlanID: "starter", Status: billing.StatusFailed, CreatedAt: now.Add(-3 * time.Hour)}
+	store.rows["dead"] = billing.Checkout{PromptID: "dead", CandidateID: "c2", PlanID: "starter", Status: billing.StatusFailed, CreatedAt: now.Add(-time.Hour)}
+	store.rows["old"] = billing.Checkout{PromptID: "old", CandidateID: "c3", PlanID: "starter", Status: billing.StatusFailed, CreatedAt: now.Add(-billing.LatePaymentWindow - time.Minute)}
+	subs := &fakeActivator{changed: true}
+	gw := &fakeGateway{statuses: map[string]billing.StatusResult{
+		"late": {Status: billing.StatusPaid, SubscriptionID: "s-late"},
+		"dead": {Status: billing.StatusFailed},
+		"old":  {Status: billing.StatusPaid, SubscriptionID: "s-old"},
+	}}
+	rec := billing.NewReconciler(store, gw, billing.NewActivator(store, subs), 100)
+
+	res, err := rec.Run(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, res.LatePaid)
+	require.Equal(t, 1, res.Activated)
+	require.Equal(t, billing.StatusPaid, store.rows["late"].Status)
+	require.NotNil(t, store.rows["late"].ActivatedAt)
+	require.Equal(t, "c1", subs.lastCID)
+	require.Equal(t, "late", subs.lastSub, "the prompt id keys the grant")
+	require.Equal(t, billing.StatusFailed, store.rows["dead"].Status)
+	require.False(t, store.rows["dead"].UpdatedAt.IsZero(), "a still-failed checkout is touched so polling rotates")
+	require.Equal(t, billing.StatusFailed, store.rows["old"].Status, "outside the window: not re-polled")
+
+	// The next sweep does not grant again.
+	res, err = rec.Run(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 0, res.LatePaid)
+	require.Equal(t, 1, subs.calls)
+}
+
+// A checkout the pending sweep just found failed is not polled twice in one run.
+func TestReconciler_DoesNotRepollJustFailedCheckout(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.rows["a"] = billing.Checkout{PromptID: "a", CandidateID: "c1", Status: billing.StatusPending, CreatedAt: time.Now()}
+	gw := &countingGateway{status: billing.StatusResult{Status: billing.StatusFailed}}
+	rec := billing.NewReconciler(store, gw, billing.NewActivator(store, &fakeActivator{}), 100)
+	res, err := rec.Run(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, res.Failed)
+	require.Equal(t, 1, gw.calls)
+}
+
+type countingGateway struct {
+	status billing.StatusResult
+	calls  int
+}
+
+func (g *countingGateway) CreateCheckout(context.Context, billing.CheckoutRequest) (billing.CheckoutResult, error) {
+	return billing.CheckoutResult{}, nil
+}
+
+func (g *countingGateway) CheckoutStatus(context.Context, string) (billing.StatusResult, error) {
+	g.calls++
+	return g.status, nil
+}
+
+// Activation is idempotent per subscription id. When the provider reports
+// none, the checkout's prompt id stands in, so a second purchase is never
+// taken for a replay of the first.
+func TestActivator_PromptIDKeysGrantWithoutProviderID(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.rows["chk_9"] = billing.Checkout{PromptID: "chk_9", CandidateID: "cand_x", PlanID: "starter", Status: billing.StatusPending}
+	subs := &fakeActivator{changed: true}
+	require.NoError(t, billing.NewActivator(store, subs).Activate(context.Background(), "chk_9", billing.StatusPaid, "", ""))
+	require.Equal(t, "chk_9", subs.lastSub)
 }

@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/pitabwire/frame/v3/security"
 )
 
 func TestRequireAdmin_NoBearer_Returns401(t *testing.T) {
@@ -27,10 +25,7 @@ func TestRequireAdmin_BearerButNoAdminRole_Returns403(t *testing.T) {
 	h := requireAdmin(func(w http.ResponseWriter, r *http.Request) { called = true })
 	req := httptest.NewRequest("GET", "/admin/test", nil)
 	req.Header.Set("Authorization", "Bearer fake-token")
-	claims := &security.AuthenticationClaims{}
-	claims.Roles = []string{"candidate"} // any non-admin role
-	ctx := claims.ClaimsToContext(req.Context())
-	req = req.WithContext(ctx)
+	req = asVerified(req, operatorClaims("candidate")) // any non-admin role
 	rec := httptest.NewRecorder()
 	h(rec, req)
 	if rec.Code != http.StatusForbidden {
@@ -49,10 +44,7 @@ func TestRequireAdmin_BearerAndAdminRole_PassesThrough(t *testing.T) {
 	})
 	req := httptest.NewRequest("GET", "/admin/test", nil)
 	req.Header.Set("Authorization", "Bearer fake-token")
-	claims := &security.AuthenticationClaims{}
-	claims.Roles = []string{"admin", "candidate"}
-	ctx := claims.ClaimsToContext(req.Context())
-	req = req.WithContext(ctx)
+	req = asVerified(req, operatorClaims("admin", "candidate"))
 	rec := httptest.NewRecorder()
 	h(rec, req)
 	if rec.Code != http.StatusOK {

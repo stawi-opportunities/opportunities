@@ -216,13 +216,14 @@ func DispatchOverdue(ctx context.Context, svc *frame.Service, lister CrawlOverdu
 	return res, nil
 }
 
-func CrawlOverdueHandler(svc *frame.Service, lister CrawlOverdueLister, bumper NextCrawlBumper, admit Admitter, batch int) http.HandlerFunc {
+// batch is read on every call (runtime settings: crawl.overdue_batch).
+func CrawlOverdueHandler(svc *frame.Service, lister CrawlOverdueLister, bumper NextCrawlBumper, admit Admitter, batch IntFn) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
 			return
 		}
-		res, err := DispatchOverdue(r.Context(), svc, lister, bumper, admit, batch, OverdueSlack)
+		res, err := DispatchOverdue(r.Context(), svc, lister, bumper, admit, batch.resolve(25), OverdueSlack)
 		if err != nil {
 			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
 			return

@@ -1,14 +1,12 @@
 {{ define "main" }}
-<section class="mx-auto flex min-h-[60vh] max-w-xl flex-col items-center justify-center px-4 py-16 text-center">
-  <p class="text-6xl font-bold tracking-tight text-accent-500">404</p>
-  <h1 class="mt-4 text-2xl font-bold text-main">Page not found</h1>
-  <p class="mt-2 text-secondary">
-    The page you're looking for doesn't exist — or the job it described has
-    expired.
-  </p>
-  <div class="mt-8 flex flex-col gap-3 sm:flex-row">
-    <a href="/" class="btn-primary">Back to home</a>
-    <a href="/jobs/" class="btn-secondary">Browse all jobs</a>
-  </div>
+<section class="container-narrow py-16 sm:py-24">
+  <span class="eyebrow">Page not found</span>
+  <h1 class="mt-4 text-4xl sm:text-5xl"><span class="tone-light">This page has</span> moved on.</h1>
+  <p class="lead mt-3">The link may be old, or the listing it pointed to has closed. Try a search instead.</p>
+  <form action="/search/" method="get" role="search" aria-label="Search jobs" class="search-bar mt-8">
+    <div class="search-field"><label for="nf-q">What work?</label><input id="nf-q" type="search" name="q" placeholder="Job title, skill or company" autocomplete="off"></div>
+    <button type="submit" class="btn-primary search-submit">Search jobs</button>
+  </form>
+  <p class="mt-6 text-secondary">Or go to <a href="/jobs/">all jobs</a>, <a href="/categories/">categories</a> or the <a href="/">home page</a>.</p>
 </section>
 {{ end }}

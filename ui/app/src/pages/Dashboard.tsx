@@ -12,8 +12,17 @@ import { CompletePaymentPanel } from '@/components/dashboard/CompletePaymentPane
 import { PendingCheckoutPoller } from '@/components/dashboard/PendingCheckoutPoller';
 import { MatchesPanel } from '@/components/dashboard/MatchesPanel';
 import { CVPanel } from '@/components/dashboard/CVPanel';
-import { DashboardSidebar, type SectionId } from '@/components/dashboard/DashboardSidebar';
-import { DashboardMobileNav } from '@/components/dashboard/DashboardMobileNav';
+import {
+  DashboardNav,
+  PANEL_ID,
+  tabId,
+  type CanonicalSection,
+  type SectionId,
+} from '@/components/dashboard/DashboardNav';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { tierAccess } from '@/utils/freeTier';
+import { Spinner } from '@/components/ui/Spinner';
+import { ErrorState } from '@/components/ui/States';
 import { PlanChangeModal } from '@/components/dashboard/PlanChangeModal';
 import { CancelSubscriptionModal } from '@/components/dashboard/CancelSubscriptionModal';
 import { SettingsPage, type SettingsTab } from '@/components/settings/SettingsPage';
@@ -24,14 +33,28 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useMatchingProfileGate } from '@/hooks/useMatchingProfileGate';
 import { useSubscriptionGate } from '@/hooks/useSubscriptionGate';
 import { useUserContext } from '@/hooks/useUserContext';
+import { useRenewLink } from '@/hooks/useRenewLink';
+import { WhatsAppCard } from '@/components/whatsapp/WhatsAppJoin';
 import { UserStageBanner } from '@/components/UserStageBanner';
+import { BRAND } from '@design/brand';
+import { onboardingComplete } from '@/utils/onboardingGate';
 
-/** Map legacy hashes and query to canonical section + optional settings tab. */
-function resolveRoute(): { section: SectionId; settingsTab?: SettingsTab } {
-  const hash = window.location.hash.replace('#', '').split('?')[0] ?? '';
-  const params = new URLSearchParams(window.location.search);
+/**
+ * Map legacy hashes and query to canonical section + optional settings tab.
+ * The hash wins: ?tab=subscription (from emails) only applies when the hash
+ * does not name another section, so it can never trap the user in Settings.
+ */
+export function resolveRoute(
+  hashIn = window.location.hash,
+  search = window.location.search
+): { section: SectionId; settingsTab?: SettingsTab } {
+  const hash = hashIn.replace('#', '').split('?')[0] ?? '';
+  const params = new URLSearchParams(search);
 
-  if (hash === 'billing' || params.get('tab') === 'subscription') {
+  if (
+    hash === 'billing' ||
+    (params.get('tab') === 'subscription' && (!hash || hash === 'settings'))
+  ) {
     return { section: 'settings', settingsTab: 'subscription' };
   }
   if (hash === 'tools' || hash === 'preferences') {
@@ -56,23 +79,27 @@ export default function Dashboard() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(initial.settingsTab);
   const [showPlanChange, setShowPlanChange] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const wide = useMediaQuery('(min-width: 1024px)');
 
   const subQ = useSubscription();
+  // Renew links from pass emails (?renew=<plan>) and the "Buy next month" button.
+  const renewal = useRenewLink(subQ.data);
   // Subscription first: never paint product UI or load profile until allowed.
-  const subscriptionGate = useSubscriptionGate();
+  // Onboarding minimum (server verdict) gates everything but Settings and
+  // the subscription tab, which an incomplete seeker may still open.
+  const subscriptionGate = useSubscriptionGate({ onboardingExempt: activeSection === 'settings' });
   const profileGate = useMatchingProfileGate({ enabled: subscriptionGate.allowed });
   // Full journey stage (subscription + readiness) for banners / data attributes.
   const userCtx = useUserContext({ loadProfile: subscriptionGate.allowed });
 
   const sectionLabels: Record<string, string> = {
-    matches: 'Matches',
-    cv: 'CV',
+    matches: 'Shortlist',
+    cv: 'CV and preferences',
     saved: 'Saved',
     applications: 'Applications',
     settings: 'Settings',
   };
-  useDocumentTitle(`${sectionLabels[activeSection] ?? 'Dashboard'} | Stawi`);
+  useDocumentTitle(`${sectionLabels[activeSection] ?? 'Dashboard'} · ${BRAND.name}`);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -96,12 +123,17 @@ export default function Dashboard() {
     } else if (next !== 'settings') {
       setSettingsTab(undefined);
     }
+    // Drop a one-off ?tab= (email link) or ?welcome= (end of onboarding)
+    // once the user moves on.
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('tab') || params.has('welcome')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('tab');
+      url.searchParams.delete('welcome');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    }
     window.location.hash = next;
     setActiveSection(next);
-    // Mobile: jump to content top after tab change (bottom nav).
-    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
   };
 
   const handlePlanChangeSuccess = useCallback(() => {
@@ -109,8 +141,8 @@ export default function Dashboard() {
     subQ.refetch();
   }, [subQ]);
 
+  // The modal stays open on its success step (what happens next); it closes itself.
   const handleCancelSuccess = useCallback(() => {
-    setShowCancel(false);
     subQ.refetch();
   }, [subQ]);
 
@@ -149,8 +181,10 @@ export default function Dashboard() {
     isActive && plan ? (
       <BillingPanel
         plan={plan}
-        renewsAt={sub?.renews_at}
+        accessUntil={sub?.access_until}
         cancelAtPeriodEnd={sub?.cancel_at_period_end}
+        renewState={renewal.state}
+        onRenew={(p) => void renewal.renew(p)}
         onOpenPlanChange={() => setShowPlanChange(true)}
         onOpenCancel={() => setShowCancel(true)}
         t={t}
@@ -159,52 +193,113 @@ export default function Dashboard() {
       <CompletePaymentPanel plan={plan} status={subscription} />
     );
 
+  const tier = tierAccess(sub?.status);
+  const welcome =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('welcome') === '1';
+  const onboardingIncomplete = onboardingComplete(sub) === false;
+  const unpaidStage =
+    userCtx.stage === 'onboarding_paywall' || userCtx.stage === 'onboarding_intake';
+  const section = activeSection as CanonicalSection;
+  const nav = (
+    <DashboardNav
+      active={section}
+      onNavigate={navigate}
+      orientation={wide ? 'vertical' : 'horizontal'}
+      badges={{ matches: sub?.queued_matches }}
+    />
+  );
+  // #billing resolves to Settings → Subscription (see resolveRoute), so the
+  // hashchange that follows keeps the subscription tab instead of resetting it.
+  const goToPlans = () => {
+    setActiveSection('settings');
+    setSettingsTab('subscription');
+    window.location.hash = 'billing';
+  };
+
   return (
     <PreferenceChatHost>
-      <div
-        className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-8 md:pb-10 lg:px-8"
-        data-user-stage={userCtx.stage}
-      >
+      <div className="container-page py-6 sm:py-10" data-user-stage={userCtx.stage}>
         <DashboardHeader
           plan={plan}
           status={subscription}
-          stageLabel={userCtx.label}
+          stageLabel={unpaidStage ? undefined : userCtx.label}
           stageId={userCtx.stage}
-          onOpenMenu={() => setMenuOpen(true)}
         />
-        <div className="mt-4 empty:hidden">
-          <UserStageBanner stage={userCtx} />
-        </div>
+        {/* Free users already see one calm plan note on the shortlist; the
+            onboarding-stage banner would repeat it. */}
+        {!unpaidStage && (
+          <div className="mt-4 empty:hidden">
+            <UserStageBanner stage={userCtx} />
+          </div>
+        )}
+        {onboardingIncomplete && (
+          <p className="callout-warn mt-4" role="status" data-testid="finish-onboarding">
+            Tell us the job you want and where, so we can start matching you.{' '}
+            <a href="/onboarding/" className="link font-semibold">
+              Finish setting up
+            </a>
+          </p>
+        )}
         <PendingCheckoutPoller />
-        <div className="mt-6 grid gap-8 lg:grid-cols-[13.5rem_1fr] lg:gap-10">
-          <aside className="hidden md:block">
-            <DashboardSidebar
-              active={activeSection}
-              onNavigate={navigate}
-              t={t}
-              matchCount={sub?.queued_matches}
-            />
-          </aside>
-          <section className="min-w-0">
+        {/* Renew link for someone without an active pass: the billing panel
+            is not shown to them, so say what is happening here. */}
+        {!isActive && renewal.state.kind === 'starting' && (
+          <p className="callout mt-4" role="status" data-testid="renew-status">
+            Opening checkout for another month…
+          </p>
+        )}
+        {!isActive && renewal.state.kind === 'error' && (
+          <p className="callout-warn mt-4" role="alert" data-testid="renew-status">
+            {renewal.state.message}{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                if (renewal.state.kind === 'error') void renewal.renew(renewal.state.plan);
+              }}
+            >
+              Try again
+            </button>
+          </p>
+        )}
+        <div className="mt-6 grid gap-6 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-10">
+          <nav
+            aria-label="Dashboard sections"
+            className="min-w-0 lg:sticky lg:top-28 lg:self-start"
+          >
+            {nav}
+          </nav>
+          <section
+            id={PANEL_ID}
+            role="tabpanel"
+            aria-labelledby={tabId(section)}
+            className="min-w-0"
+          >
             {activeSection === 'matches' && (
               <ErrorBoundary>
                 {plan === 'managed' && sub?.agent?.email && <AgentCard agent={sub.agent} />}
                 <MatchesPanel
                   plan={plan ?? 'starter'}
                   freeProof={!isActive}
+                  tier={tier}
                   queued={sub?.queued_matches ?? null}
                   delivered={sub?.delivered_this_week ?? null}
                   subQueryError={subQ.isError}
                   subLoading={subQ.isLoading && sub == null}
                   // Matches is match-only: CV upload probes only when no CV.
                   // Preference gaps (salary, countries) stay on the CV hub.
-                  cvPresent={userCtx.readiness?.matchCapable ?? true}
+                  // A target role is enough to match on (seekers without a
+                  // CV); the server's onboarding verdict says one is set.
+                  cvPresent={
+                    sub?.onboarding?.complete === true || (userCtx.readiness?.matchCapable ?? true)
+                  }
+                  welcome={welcome}
                   preferenceMissing={userCtx.readiness?.preferenceMissing ?? []}
-                  onUpgrade={() => {
-                    setSettingsTab('subscription');
-                    navigate('settings');
-                  }}
+                  onUpgrade={goToPlans}
                 />
+                {/* Below the matches, so it never competes with the main task. */}
+                <WhatsAppCard />
               </ErrorBoundary>
             )}
             {activeSection === 'cv' && (
@@ -214,7 +309,7 @@ export default function Dashboard() {
             )}
             {activeSection === 'saved' && (
               <ErrorBoundary>
-                <SavedJobsPanel />
+                <SavedJobsPanel tier={tier} onUpgrade={goToPlans} />
               </ErrorBoundary>
             )}
             {activeSection === 'applications' && (
@@ -246,16 +341,9 @@ export default function Dashboard() {
             onClose={() => setShowCancel(false)}
             t={t}
             onSuccess={handleCancelSuccess}
+            accessUntil={sub?.access_until}
           />
         )}
-        <DashboardMobileNav
-          open={menuOpen}
-          onClose={() => setMenuOpen(false)}
-          active={activeSection}
-          onNavigate={navigate}
-          t={t}
-          matchCount={sub?.queued_matches}
-        />
       </div>
     </PreferenceChatHost>
   );
@@ -263,80 +351,81 @@ export default function Dashboard() {
 
 function SignedOut({ onSignIn }: { onSignIn: () => Promise<void> }) {
   return (
-    <div className="mx-auto max-w-sm px-4 py-20 text-center">
-      <h1 className="text-2xl font-semibold tracking-tight text-main">Sign in</h1>
-      <p className="mt-2 text-sm leading-relaxed text-secondary">
-        Access your matches, CV tools, and application tracker.
-      </p>
-      <Button className="mt-8" variant="primary" onClick={() => void onSignIn()}>
-        Sign in
-      </Button>
+    <div className="container-narrow py-16 sm:py-24">
+      <div className="well mx-auto max-w-md text-center">
+        <h1 className="text-3xl">Sign in to see your shortlist</h1>
+        <p className="mt-3 text-secondary">
+          Your matches, saved jobs and applications are waiting.
+        </p>
+        <Button className="mt-6" size="lg" onClick={() => void onSignIn()}>
+          Sign in
+        </Button>
+      </div>
     </div>
   );
 }
 
 function Skeleton() {
   return (
-    <div className="mx-auto max-w-6xl animate-pulse px-4 py-8">
-      <div className="h-8 w-40 rounded bg-surface-hover" />
-      <div className="mt-8 h-64 rounded bg-surface-hover" />
+    <div className="container-page py-10" aria-busy="true" aria-label="Loading your dashboard">
+      <div className="skeleton h-9 w-56" />
+      <div className="mt-8 grid gap-6 lg:grid-cols-[15rem_1fr]">
+        <div className="skeleton h-12 lg:h-64" />
+        <div className="skeleton h-72" />
+      </div>
     </div>
   );
 }
 
 function ProfileGateSkeleton() {
   return (
-    <div className="mx-auto max-w-sm px-4 py-16 text-center">
-      <div className="mx-auto h-8 w-48 animate-pulse rounded bg-surface-hover" />
-      <p className="mt-4 text-sm text-secondary">Checking access…</p>
-      <p className="mt-2 text-xs text-secondary">
-        Confirming your subscription with billing before opening the dashboard.
-      </p>
+    <div className="container-narrow flex flex-col items-center py-20 text-center" role="status">
+      <Spinner size={28} />
+      <p className="mt-4 font-semibold">Opening your dashboard…</p>
     </div>
   );
 }
 
-/** Checkout return only — polls billing until /me/subscription is active. */
+/** Checkout return only: polls billing until /me/subscription is active. */
 function PaymentConfirmingShell() {
   return (
-    <div className="mx-auto max-w-md px-4 py-16 text-center" data-user-stage="confirming_payment">
-      <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-accent-500 border-t-transparent" />
-      <p className="mt-6 text-xs font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
-        Confirming payment
-      </p>
-      <h1 className="mt-1 text-lg font-semibold text-main">Activating your subscription</h1>
-      <p className="mt-2 text-sm text-secondary">
-        Waiting for billing to activate your plan. This usually takes under a minute. The dashboard
-        opens only after confirmation.
-      </p>
-      <div className="mt-6 text-left">
-        <PendingCheckoutPoller />
+    <div className="container-narrow py-16 text-center" data-user-stage="confirming_payment">
+      <div className="mx-auto max-w-md">
+        <Spinner size={36} className="mx-auto" />
+        <h1 className="mt-6 text-3xl">Confirming your payment</h1>
+        <p className="mt-3 text-secondary">
+          This usually takes under a minute. Your dashboard opens as soon as your plan is active.
+        </p>
+        <div className="mt-6 text-left">
+          <PendingCheckoutPoller />
+        </div>
+        <p className="mt-8 text-sm">
+          <a href="/onboarding/" className="link">
+            Back to setup
+          </a>
+        </p>
       </div>
-      <p className="mt-8 text-xs text-secondary">
-        <a href="/onboarding/" className="underline underline-offset-2">
-          Back to setup
-        </a>
-      </p>
     </div>
   );
 }
 
 function SubscriptionVerifyError({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="mx-auto max-w-sm px-4 py-16 text-center">
-      <h1 className="text-lg font-semibold text-main">Couldn&apos;t verify subscription</h1>
-      <p className="mt-2 text-sm text-secondary">
-        The dashboard only opens after billing confirms an active subscription. Check your
-        connection and try again.
-      </p>
-      <Button className="mt-6" variant="primary" onClick={onRetry}>
-        Retry
-      </Button>
-      <p className="mt-4 text-xs text-secondary">
-        <a href="/onboarding/" className="underline underline-offset-2">
-          Continue setup / subscribe
-        </a>
-      </p>
+    <div className="container-narrow py-16">
+      <ErrorState
+        className="mx-auto max-w-md"
+        title="We couldn't check your plan"
+        action={
+          <>
+            <Button onClick={onRetry}>Try again</Button>
+            <Button as="a" href="/jobs/" variant="secondary">
+              Browse jobs
+            </Button>
+          </>
+        }
+      >
+        This is usually a connection problem. Your account and saved jobs are safe.
+      </ErrorState>
     </div>
   );
 }

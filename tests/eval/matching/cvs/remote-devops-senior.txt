@@ -1,0 +1,48 @@
+DAVID MWENDA KIMANI
+Senior DevOps / Platform Engineer — REMOTE ONLY
+
+david.k@example.com | +254 720 000 199 | Based in Nanyuki, Kenya (UTC+3) | github.com/dkimani-example
+
+SUMMARY
+Platform engineer with 10 years in infrastructure and operations, 7 of them fully remote for companies in Europe and the US. I build and run Kubernetes platforms, CI/CD pipelines and observability stacks, and I care about reliability, cost and developer experience. I am only looking for fully remote roles (contract or permanent); I am not able to relocate or work on-site. Happy to overlap with EU hours and part of US East.
+
+EXPERIENCE
+
+Senior Platform Engineer — Nordlicht Health GmbH (Berlin, fully remote) | 2022 – present
+- Run 6 production Kubernetes clusters (EKS + self-managed k3s at edge) for a healthtech platform
+- Terraform + Terragrunt for all AWS infrastructure (~1,200 resources); GitOps with Argo CD
+- Built the internal developer platform: golden-path templates, preview environments per PR
+- Observability: Prometheus, Grafana, Loki, Tempo, OpenTelemetry; defined SLOs with product teams
+- Cut AWS spend 31% via rightsizing, spot nodes and Karpenter
+- On-call lead, incident commander; wrote the postmortem process
+- Mentor 3 engineers; interview for the platform team
+
+DevOps Engineer — Brightwave Analytics (London, remote) | 2019 – 2022
+- Migrated monolith deployments from VMs to Kubernetes (GKE) with Helm
+- GitLab CI pipelines, container scanning, secrets in Vault
+- PostgreSQL operations: replication, backups, PITR, upgrades
+
+Systems Administrator → DevOps Engineer — Safiri Telecom Solutions, Nairobi | 2016 – 2019
+- Linux server administration, Ansible automation, Nagios → Prometheus migration
+
+IT Support / Junior Sysadmin — Mount Kenya University | 2015 – 2016
+
+EDUCATION
+BSc Computer Science — Dedan Kimathi University of Technology, 2015
+
+CERTIFICATIONS
+Certified Kubernetes Administrator (CKA), 2021
+Certified Kubernetes Security Specialist (CKS), 2023
+AWS Certified Solutions Architect – Professional, 2022
+HashiCorp Certified: Terraform Associate, 2020
+
+TECH
+Kubernetes, Helm, Argo CD, Flux, Terraform, Ansible, AWS, GCP, Docker, Linux, GitHub Actions, GitLab CI, Prometheus, Grafana, OpenTelemetry, Vault, PostgreSQL, Redis, NATS, Go and Bash scripting, Python
+
+WORKING STYLE
+Async-first, strong written communication, documented runbooks, starlink + fibre backup and solar power at home office.
+
+LANGUAGES
+English (fluent), Kiswahili (fluent), Kikuyu (native)
+
+References on request.

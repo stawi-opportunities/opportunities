@@ -1,6 +1,7 @@
-baseURL = "https://opportunities.stawi.org/"
+baseURL = "https://stawicv.com/"
 languageCode = "en"
-title = "Stawi Jobs"
+# Product name, tagline and logo live in data/brand.json (one place to rename).
+title = "Stawi CV"
 
 [params]
   description = "Sign in for personalized job matches and connect with employers looking for candidates like you."
@@ -55,13 +56,12 @@ title = "Stawi Jobs"
   posthogHost        = ""
 
   # Free tier (owner decision, 2026-11-29): signed-in users who have not paid
-  # land on the dashboard (never the paywall) and see a free shortlist: the
-  # first freeShortlistSize matches in full, the rest locked behind an
-  # upgrade prompt. freeTierDashboard = false restores the hard paywall
-  # (unpaid users are sent to /onboarding/). Override at build time with
-  # HUGO_PARAMS_freeTierDashboard / HUGO_PARAMS_freeShortlistSize.
+  # land on the dashboard (never the paywall) and see a free shortlist. What
+  # the free plan gets lives in data/free_tier.json, which the matching API
+  # reads too (it enforces the limits). freeTierDashboard = false restores
+  # the hard paywall (unpaid users are sent to /onboarding/); override at
+  # build time with HUGO_PARAMS_freeTierDashboard.
   freeTierDashboard  = true
-  freeShortlistSize  = 3
 
 [params.nav]
   logo = "/images/logo.svg"
@@ -77,8 +77,17 @@ title = "Stawi Jobs"
 
 # No section RSS: /<section>/index.xml sat under the listing splats in
 # static/_redirects and was served as HTML. Home keeps its feed.
+[mediaTypes."application/manifest+json"]
+  suffixes = ["webmanifest"]
+
+[outputFormats.webappmanifest]
+  mediaType = "application/manifest+json"
+  baseName = "site"
+  isPlainText = true
+  notAlternative = true
+
 [outputs]
-  home = ["HTML", "RSS"]
+  home = ["HTML", "RSS", "webappmanifest"]
   section = ["HTML"]
   taxonomy = ["HTML"]
   term = ["HTML"]

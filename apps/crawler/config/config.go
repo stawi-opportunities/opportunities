@@ -4,6 +4,8 @@ import (
 	"time"
 
 	fconfig "github.com/pitabwire/frame/v3/config"
+
+	"github.com/stawi-opportunities/opportunities/pkg/robots"
 )
 
 // CrawlerConfig embeds Frame's ConfigurationDefault to get database, logging,
@@ -14,8 +16,11 @@ type CrawlerConfig struct {
 
 	SeedsDir string `env:"SEEDS_DIR" envDefault:"/seeds"`
 
-	UserAgent      string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://opportunities.stawi.org)"`
+	UserAgent      string `env:"USER_AGENT" envDefault:"opportunities-bot/2.0 (+https://stawicv.com)"`
 	HTTPTimeoutSec int    `env:"HTTP_TIMEOUT_SEC" envDefault:"20"`
+	// RespectRobots makes every outbound crawl fetch obey the host's
+	// robots.txt for UserAgent. Off only for tests against local fixtures.
+	RespectRobots bool `env:"CRAWL_RESPECT_ROBOTS" envDefault:"true"`
 
 	// InferenceTimeoutSec bounds a single LLM call (extraction / recipe
 	// synthesis). It must be far larger than HTTPTimeoutSec: page fetches want
@@ -34,7 +39,19 @@ type CrawlerConfig struct {
 	// to the inference back-end (INFERENCE_MAX_CONCURRENCY). Callers beyond
 	// the cap wait for a slot (or their ctx) instead of queueing on the model
 	// server, where they would time out and waste GPU work. 0 disables.
+	// The in-cluster vLLM runs 8 sequences at once (--max-num-seqs=8) and
+	// is shared with user-facing matching (#260), so the default stays 2;
+	// segment peels are short (~20 output tokens), so a deployment may raise
+	// it once INFERENCE_PRIORITY_ENABLED lets matching overtake crawling.
 	InferenceMaxConcurrency int `env:"INFERENCE_MAX_CONCURRENCY" envDefault:"2"`
+	// InferencePriority is the vLLM scheduling priority of this process's
+	// chat calls (INFERENCE_PRIORITY; lower runs first). Crawling is
+	// background work, so user-facing matching calls overtake it.
+	InferencePriority int `env:"INFERENCE_PRIORITY" envDefault:"10"`
+	// InferencePriorityEnabled (INFERENCE_PRIORITY_ENABLED) sends
+	// InferencePriority to vLLM. Turn it on only once vLLM runs
+	// --scheduling-policy=priority.
+	InferencePriorityEnabled bool `env:"INFERENCE_PRIORITY_ENABLED" envDefault:"false"`
 
 	// RecipeBackfillLimit caps how many recipe-less sources the backfill cron
 	// enqueues for generation per run. Each generation makes several LLM calls,
@@ -46,13 +63,14 @@ type CrawlerConfig struct {
 
 	// HowToApplyBackfillLimit caps rows peeled per backfill tick, whether the
 	// Trustage tick (POST /admin/how-to-apply/backfill) or the in-process
-	// loop. Each row is one chat call.
-	HowToApplyBackfillLimit int `env:"HOW_TO_APPLY_BACKFILL_LIMIT" envDefault:"25"`
+	// loop. Each row is at most one short chat call (the model answers with
+	// segment numbers; text with no sign of instructions needs none).
+	HowToApplyBackfillLimit int `env:"HOW_TO_APPLY_BACKFILL_LIMIT" envDefault:"50"`
 	// HowToApplyBackfillConcurrency is how many rows a tick peels at once.
-	// The default matches INFERENCE_MAX_CONCURRENCY, so a draining backfill
-	// can use every inference slot of this process (recipe generation then
-	// waits for a slot); lower it to leave GPU room for user-facing chat.
-	HowToApplyBackfillConcurrency int `env:"HOW_TO_APPLY_BACKFILL_CONCURRENCY" envDefault:"2"`
+	// The default is one below INFERENCE_MAX_CONCURRENCY, so a draining
+	// backfill leaves a slot of this process to recipe generation; lower it
+	// to leave GPU room for user-facing chat.
+	HowToApplyBackfillConcurrency int `env:"HOW_TO_APPLY_BACKFILL_CONCURRENCY" envDefault:"1"`
 	// HowToApplyBackfillInterval runs the backfill inside the crawler: a full
 	// tick starts the next one at once (draining the backlog), otherwise the
 	// loop waits this long. 0 disables it, leaving only the Trustage tick.
@@ -81,6 +99,49 @@ type CrawlerConfig struct {
 	// A recipe's pagination.delay_ms can only slow a host further.
 	CrawlHostInterval time.Duration `env:"CRAWL_HOST_INTERVAL" envDefault:"1s"`
 
+	// Destination enrichment (pkg/destination): read each live job listing's
+	// final destination (the employer's page or ATS posting its board links
+	// to) and prefer its description, deadline, location, salary and apply
+	// URL. Runs inside the crawler on the product database
+	// (PRODUCT_DATABASE_URL), with the crawler's user agent, the shared
+	// per-host limiter and robots.txt. DESTINATION_ENRICH_INTERVAL=0 turns
+	// it off.
+	DestinationEnrichInterval time.Duration `env:"DESTINATION_ENRICH_INTERVAL" envDefault:"1m"`
+	// DestinationEnrichBatch listings are claimed per tick, enriched
+	// DestinationEnrichConcurrency at a time.
+	DestinationEnrichBatch       int `env:"DESTINATION_ENRICH_BATCH" envDefault:"20"`
+	DestinationEnrichConcurrency int `env:"DESTINATION_ENRICH_CONCURRENCY" envDefault:"4"`
+	// DestinationBackfillPerTick bounds how many never-enriched listings
+	// (new ones first, then the existing catalogue) join the queue per tick.
+	DestinationBackfillPerTick int `env:"DESTINATION_BACKFILL_PER_TICK" envDefault:"20"`
+	// DestinationRequeuePerTick bounds re-queues of listings whose boards
+	// changed them since they were read.
+	DestinationRequeuePerTick int `env:"DESTINATION_REQUEUE_PER_TICK" envDefault:"100"`
+	// DestinationPerHostPerTick caps the listings of one board host enriched
+	// per tick (each starts with a request on the board's host slot, which
+	// the crawl shares); DestinationBacklogPause spaces ticks while a
+	// backlog drains.
+	DestinationPerHostPerTick int           `env:"DESTINATION_PER_HOST_PER_TICK" envDefault:"2"`
+	DestinationBacklogPause   time.Duration `env:"DESTINATION_BACKLOG_PAUSE" envDefault:"10s"`
+	// DestinationRecheck re-reads a merged destination (expiry, edits).
+	DestinationRecheck time.Duration `env:"DESTINATION_RECHECK" envDefault:"72h"`
+	// DestinationHTTPTimeoutSec bounds each hop (one request).
+	DestinationHTTPTimeoutSec int `env:"DESTINATION_HTTP_TIMEOUT_SEC" envDefault:"15"`
+	// DestinationMaxHops caps redirects (HTTP and meta refresh) per fetch;
+	// DestinationMaxShorteners caps URL shorteners in one chain.
+	DestinationMaxHops       int `env:"DESTINATION_MAX_HOPS" envDefault:"5"`
+	DestinationMaxShorteners int `env:"DESTINATION_MAX_SHORTENERS" envDefault:"2"`
+	// DestinationHostInterval is the minimum spacing between two requests to
+	// one destination host (0: CRAWL_HOST_INTERVAL). robots.txt Crawl-delay
+	// can only lengthen it.
+	DestinationHostInterval time.Duration `env:"DESTINATION_HOST_INTERVAL" envDefault:"0s"`
+	// DestinationLLMMaxPerTick caps LLM extractions per tick for pages with
+	// no structured data and no readable main content (0 disables them).
+	DestinationLLMMaxPerTick int `env:"DESTINATION_LLM_MAX_PER_TICK" envDefault:"2"`
+	// DestinationRewriteApplyURL makes the clean destination URL the public
+	// apply URL, so users land on the employer's page.
+	DestinationRewriteApplyURL bool `env:"DESTINATION_REWRITE_APPLY_URL" envDefault:"true"`
+
 	// CrawlRunLeaseTTLSec is the per-source run lease. Renewed every page so a
 	// slow page never expires a live slice; a crashed owner's lease lapses
 	// within one TTL and the watchdog reclaims the run. Keep ≥
@@ -98,27 +159,8 @@ type CrawlerConfig struct {
 	// per tick (each emit is backpressure-gated).
 	CrawlRunWatchdogBatch int `env:"CRAWL_RUN_WATCHDOG_BATCH" envDefault:"50"`
 
-	// Unblocker fallback: when a direct fetch is blocked (403/429/451/503 or a
-	// transport error), the request is retried through this proxy — a Bright
-	// Data Web Unlocker / Oxylabs / similar endpoint, e.g.
-	// http://brd-customer-<id>-zone-<zone>:<pass>@brd.superproxy.io:33335
-	// Empty disables the fallback (direct-only, current behaviour). Pin the
-	// provider's CA via UnblockerCACert to verify the proxy's re-signed TLS;
-	// without it, verification on the proxy transport is skipped.
-	UnblockerProxyURL   string `env:"UNBLOCKER_PROXY_URL"`
-	UnblockerCACert     string `env:"UNBLOCKER_CA_CERT"`
-	UnblockerTimeoutSec int    `env:"UNBLOCKER_TIMEOUT_SEC" envDefault:"60"`
-
-	// scrape.do unblocker (API mode). Takes precedence over the generic
-	// proxy above. Render runs a headless browser (JS/Cloudflare
-	// challenges); Super uses the residential pool (harder IP blocks);
-	// both cost more credits, so default off — plain mode already
-	// unblocks Cloudflare boards like libyanjobs. GeoCode pins egress
-	// country (e.g. "us"). Empty token disables.
-	ScrapeDoToken   string `env:"SCRAPEDO_TOKEN"`
-	ScrapeDoRender  bool   `env:"SCRAPEDO_RENDER" envDefault:"false"`
-	ScrapeDoSuper   bool   `env:"SCRAPEDO_SUPER" envDefault:"false"`
-	ScrapeDoGeoCode string `env:"SCRAPEDO_GEOCODE"`
+	// There is no unblocker or proxy fallback: a site that blocks or
+	// challenges the crawler is not crawled (no challenge bypasses).
 
 	// Inference back-end (OpenAI-compatible). Used for recipe generation
 	// and for peeling how_to_apply from opportunity descriptions after
@@ -237,13 +279,12 @@ type CrawlerConfig struct {
 	// extraction recipes (structured, deterministic) are preferred over
 	// connectors when present. Generation still requires an LLM for
 	// synthesising new recipes; execution does not.
-	RecipeEnabled          bool    `env:"RECIPE_ENABLED"            envDefault:"true"`
-	RecipeSampleCount      int     `env:"RECIPE_SAMPLE_COUNT"       envDefault:"4"` // reserved for Plan 5 backfill sampling
-	RecipePassThreshold    float64 `env:"RECIPE_PASS_THRESHOLD"     envDefault:"0.8"`
-	RecipeMaxGenAttempts   int     `env:"RECIPE_MAX_GEN_ATTEMPTS"   envDefault:"3"`
-	RecipeRegenRejectRate  float64 `env:"RECIPE_REGEN_REJECT_RATE"  envDefault:"0.5"`
-	RecipeRegenMinPages    int     `env:"RECIPE_REGEN_MIN_PAGES"    envDefault:"20"`
-	RecipeMaxRegenFailures int     `env:"RECIPE_MAX_REGEN_FAILURES" envDefault:"3"`
+	RecipeEnabled         bool    `env:"RECIPE_ENABLED"            envDefault:"true"`
+	RecipeSampleCount     int     `env:"RECIPE_SAMPLE_COUNT"       envDefault:"4"` // reserved for Plan 5 backfill sampling
+	RecipePassThreshold   float64 `env:"RECIPE_PASS_THRESHOLD"     envDefault:"0.8"`
+	RecipeMaxGenAttempts  int     `env:"RECIPE_MAX_GEN_ATTEMPTS"   envDefault:"3"`
+	RecipeRegenRejectRate float64 `env:"RECIPE_REGEN_REJECT_RATE"  envDefault:"0.5"`
+	RecipeRegenMinPages   int     `env:"RECIPE_REGEN_MIN_PAGES"    envDefault:"20"`
 
 	// Analytics (OpenObserve) — shared across every opportunities service.
 	AnalyticsBaseURL  string `env:"ANALYTICS_BASE_URL" envDefault:""`
@@ -267,8 +308,10 @@ type CrawlerConfig struct {
 }
 
 // leaseSliceMarginSec is the slack the run lease keeps over a slice: a slice
-// can overrun its budget by the fetch in flight when the deadline passes.
-const leaseSliceMarginSec = 60
+// can overrun its budget by the fetch in flight when the deadline passes,
+// and that fetch may first wait out the host's Crawl-delay (up to
+// robots.MaxCrawlDelay).
+const leaseSliceMarginSec = 60 + int(robots.MaxCrawlDelay/time.Second)
 
 // EffectiveRunLeaseTTLSec is CrawlRunLeaseTTLSec, raised to at least
 // CrawlSliceMaxSeconds plus a margin: a shorter lease lets the watchdog take

@@ -34,11 +34,23 @@ function applyTheme(theme: Theme) {
   document.documentElement.classList.toggle('dark', r === 'dark');
 }
 
-const initialTheme = getStored();
-applyTheme(initialTheme);
+/** Fired by the footer switch (static/js/site.js) so every island follows. */
+export const THEME_EVENT = 'stawi-theme-change';
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(initialTheme);
+  // Read at mount, not module load: islands mount at different times and the
+  // footer switch may have changed the stored theme in between.
+  const [theme, setThemeState] = useState<Theme>(getStored);
+
+  useEffect(() => {
+    const sync = () => setThemeState(getStored());
+    window.addEventListener(THEME_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(THEME_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   const setTheme = (t: Theme) => {
     setThemeState(t);

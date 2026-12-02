@@ -29,7 +29,8 @@ How data is stored, why each shape exists, and whether it is fit for production.
 │  CRAWL          sources, source_recipes, crawl_runs, crawl_jobs  │
 │                 url_frontier, host_state                         │
 │  INGEST         job_ingest_queue ──► job_ingest_events (AO)      │
-│  SERVE          opportunity_identities, opportunities,           │
+│  SERVE          opportunity_identities, opportunity_dedupe_keys, │
+│                 opportunities,                                   │
 │                 opportunity_sources, companies, flags            │
 │  CANDIDATE      candidate_profiles, preferences, match_rules     │
 │  MATCH          candidate_match_indexes (HNSW), candidate_matches│
@@ -84,7 +85,8 @@ How data is stored, why each shape exists, and whether it is fit for production.
 
 | Store | Type | Role | Robustness | Efficiency |
 |-------|------|------|------------|------------|
-| **`opportunity_identities`** | OLTP | `hard_key` → `canonical_id` | PK hard_key; UK canonical | O(1) merge |
+| **`opportunity_identities`** | OLTP | `hard_key` (one board posting) → `canonical_id` | PK hard_key; index canonical (several boards' postings share one) | O(1) merge |
+| **`opportunity_dedupe_keys`** | OLTP | Cross-source key (kind, employer, title, place, country) → owning `canonical_id` | PK dedupe_key; `hard_key` of the registering posting (retired when its listing changes) | First sighting on a second board joins a live canonical |
 | **`opportunities`** | OLTP + vector | Serving row | Apply URL CHECK; partial facet indexes; **HNSW on embedding** (gorm model) | HNSW required for KNN scale |
 | **`opportunity_sources`** | OLTP | Lineage / multi-source | PK `(canonical, source, external)`; active flag | Full-crawl recon hides stale |
 | **`companies`** | OLTP | Issuer rollup | UK slug | Lightweight |
@@ -93,7 +95,7 @@ How data is stored, why each shape exists, and whether it is fit for production.
 **Identity:** `BuildHardKey(company, title, location, postingID)` with postingID preferring board external_id + apply-URL identity.
 
 **Verdict:** Correct “current state + lineage” model.  
-**Growth:** No hard delete of hidden jobs — intentional soft retention; rely on hide + periodic expire admin. At multi-million rows, plan archival of long-hidden opportunities.
+**Growth:** No hard delete of hidden jobs — intentional soft retention; listings are hidden by reconciliation and the worker's hourly retention expiry sweep (`docs/ops/crawl-pipeline.md`, "Taking closed listings down"). At multi-million rows, plan archival of long-hidden opportunities.
 
 ---
 
@@ -120,6 +122,7 @@ How data is stored, why each shape exists, and whether it is fit for production.
 | **`match_run_events`** | Append-only | Run telemetry | Trigger-guarded; no automatic retention | Ops only |
 | **`engagement_events`** | Append-only | Beacons | Trigger-guarded; no automatic retention | Good |
 | **`candidate_saved_jobs`** | OLTP | Stars | Composite PK | Fine |
+| **`candidate_match_feedback`** | OLTP | Good / not-for-me votes (last wins) | Composite PK; **forced RLS** per candidate ([matching pipeline](matching-pipeline.md#match-feedback)); `reason_text` cleared after 12 months (hourly sweep) | Small; `updated_at` index for metrics/export windows |
 
 **Valkey debounce** (`matching:debounce:{id}`): multi-pod; SETNX preferred over Exists+Set when tightening races.
 
@@ -172,7 +175,7 @@ External payment/billing services are SoT for rails; local row is product entitl
 |-------|-------|---------|
 | Ingest queue + worker TX | **Excellent** | Lease, SKIP LOCKED, idempotent, single TX merge |
 | Append-only event tables | **Good** | Append-only guards; no automatic retention — revisit pg_partman if volume warrants |
-| Identity merge | **Good** | hard_key; apply-URL identity reduces collisions |
+| Identity merge | **Good** | hard_key per board posting; apply-URL identity reduces collisions; cross-source dedupe key joins the same listing from other boards |
 | Opportunity serving indexes | **Good** | Facet partials + HNSW for embeddings |
 | Candidate match index | **Excellent** | HNSW + caps denormalized |
 | Recipe dual-write | **OK** | TX-protected; document as intentional |
@@ -218,3 +221,27 @@ The capability SQL is idempotent (`CREATE OR REPLACE`, `IF NOT EXISTS`).
 7. **Money** — checkouts + profile subscription fields  
 
 Each level uses the right durability class. The main efficiency wins left are **ANN on jobs** (done in migration), **event-table retention** (janitor or pg_partman when volume warrants), and **janitors** for legacy tables / blobs / counters.
+
+---
+
+## Candidate erasure scope
+
+Deleting a job seeker's data (account erasure) must cover every row keyed
+by their match key (platform profile id) or candidate id:
+
+| Store | Key | How |
+|-------|-----|-----|
+| `candidate_profiles` | `id` / `profile_id` | Delete the row (CV file in the files service and contacts in ProfileService go with it) |
+| `candidate_match_indexes`, `candidate_preferences`, `match_rules`, `candidate_placement_profiles` | `candidate_id` | Delete |
+| `candidate_matches`, `match_notification_receipts`, `match_alert_outbox` | `candidate_id` | Delete |
+| `candidate_saved_jobs` | `candidate_id` | Delete |
+| **`candidate_match_feedback`** | `candidate_id` | `matching.FeedbackStore.EraseCandidate` — it binds the candidate (forced RLS: the read-only service scope cannot delete, and an unbound DELETE removes nothing) |
+| `applications`, `application_events` | `candidate_id` | Delete the applications; the append-only audit is kept only as long as the legal hold requires |
+| `candidate_match_events`, `engagement_events` | `candidate_id` | Append-only ledgers: no automatic retention today; erasure needs a guarded delete like the crawl retention sweep's |
+
+**Feedback retention.** A vote and its reason are kept while the account
+exists (they drive the shortlist, the location nudge and the eval set). The
+seeker's own words (`reason_text`, "Other", ≤140 chars) are cleared 12
+months after the vote last changed (`matching.ReasonTextRetention`, by the
+hourly `POST /_admin/matches/feedback/sweep`); the eval export never reads
+them.

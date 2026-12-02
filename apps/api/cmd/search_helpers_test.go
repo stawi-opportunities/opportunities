@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -49,5 +50,70 @@ func TestOrderByClauseClosingSoon(t *testing.T) {
 	got = orderByClause("recent")
 	if !strings.Contains(got, "posted_at DESC") {
 		t.Fatalf("recent order = %q, want posted_at DESC", got)
+	}
+}
+
+func TestPublicAttributes(t *testing.T) {
+	in := map[string]any{
+		"description":                   "raw",
+		"title":                         "raw title",
+		"content_hash":                  "h",
+		"how_to_apply":                  "secret",
+		"how_to_apply_peel":             "pending",
+		"how_to_apply_peel_attempts":    2,
+		"how_to_apply_peel_lease_owner": "w",
+		"employment_type":               "full_time",
+		"categories":                    []any{"nursing"},
+		"field_of_study":                "medicine",
+	}
+	got := publicAttributes(in)
+	want := map[string]any{
+		"employment_type": "full_time",
+		"categories":      []any{"nursing"},
+		"field_of_study":  "medicine",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("publicAttributes = %v, want %v", got, want)
+	}
+	if len(in) != 10 {
+		t.Fatalf("input map was mutated: %v", in)
+	}
+	if publicAttributes(nil) != nil {
+		t.Fatal("nil in, nil out")
+	}
+	if got := publicAttributes(map[string]any{}); got == nil || len(got) != 0 {
+		t.Fatalf("empty in, empty out: %v", got)
+	}
+}
+
+// A search hit says when its source forbids redistribution, from the
+// source's stamp (whatever the apply URL) or, for an unstamped row, an apply
+// URL on that source, so the SSR sitemap can leave it out.
+func TestToSearchResult_FlagsNoRedistributionSources(t *testing.T) {
+	cases := []struct {
+		name     string
+		attrs    map[string]any
+		applyURL string
+		want     bool
+	}{
+		{"stamped, enriched apply url", map[string]any{"source_terms": "no_redistribution"}, "https://careers.acme.example/jobs/1", true},
+		{"unstamped row on the source", nil, "https://himalayas.app/companies/acme/jobs/1", true},
+		{"link-back source", map[string]any{"source_terms": "link_back"}, "https://remoteok.com/remote-jobs/1", false},
+		{"ordinary listing", nil, "https://careers.acme.example/jobs/1", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := toSearchResult(job{Slug: "s", Title: "T", ApplyURL: tc.applyURL, Attributes: tc.attrs}, nil)
+			if got.RedistributionForbidden != tc.want {
+				t.Fatalf("redistribution_forbidden = %v, want %v", got.RedistributionForbidden, tc.want)
+			}
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if has := strings.Contains(string(raw), `"redistribution_forbidden":true`); has != tc.want {
+				t.Fatalf("wire flag present = %v, want %v: %s", has, tc.want, raw)
+			}
+		})
 	}
 }

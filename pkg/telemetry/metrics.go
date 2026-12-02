@@ -17,6 +17,14 @@ var (
 	AIExtractions           metric.Int64Counter
 	AIFailures              metric.Int64Counter
 	PreferenceTriggeredRuns metric.Int64Counter
+	MatchSideEffectsDropped metric.Int64Counter
+	ChatSessionEndsDropped  metric.Int64Counter
+	MatchFeedbackVotes      metric.Int64Counter
+	MatchFeedbackUndos      metric.Int64Counter
+	ShortlistItemsServed    metric.Int64Counter
+	FeedbackLookupFailed    metric.Int64Counter
+	AcceptedByEmployer      metric.Int64Counter
+	HeldListings            metric.Int64Counter
 )
 
 // Init registers all pipeline metrics with the global OTel meter provider.
@@ -26,6 +34,20 @@ func Init() error {
 
 	OpportunitiesReady, err = meter.Int64Counter("pipeline.opportunities.ready",
 		metric.WithDescription("Opportunities that reached ready stage (per kind)"),
+	)
+	if err != nil {
+		return err
+	}
+
+	AcceptedByEmployer, err = meter.Int64Counter("pipeline.accepted.by_employer",
+		metric.WithDescription("Accepted listings per source and whether they name an employer; a jump in the missing share on a board that names employers is a broken company selector"),
+	)
+	if err != nil {
+		return err
+	}
+
+	HeldListings, err = meter.Int64Counter("pipeline.accepted.held",
+		metric.WithDescription("Accepted listings held from publishing as suspected scams (per kind/reason)"),
 	)
 	if err != nil {
 		return err
@@ -61,6 +83,50 @@ func Init() error {
 
 	PreferenceTriggeredRuns, err = meter.Int64Counter("pipeline.matching.preference_triggered_runs",
 		metric.WithDescription("Match runs triggered by a preferences-updated event, labelled by kind"),
+	)
+	if err != nil {
+		return err
+	}
+
+	MatchSideEffectsDropped, err = meter.Int64Counter("pipeline.matching.side_effects_dropped",
+		metric.WithDescription("Matches-ready events and alerts dropped because the worker pool refused them"),
+	)
+	if err != nil {
+		return err
+	}
+
+	ChatSessionEndsDropped, err = meter.Int64Counter("matching.chat.session_ends_dropped",
+		metric.WithDescription("Retired chat-agent sessions not ended because the end queue was full"),
+	)
+	if err != nil {
+		return err
+	}
+
+	MatchFeedbackVotes, err = meter.Int64Counter("matching.feedback.votes",
+		metric.WithDescription("Match feedback votes recorded, by vote (good|not_for_me), reason and source; "+
+			"feedback rate = votes / matching.shortlist.items_served, not-for-me rate by reason = votes{vote=not_for_me,reason} / votes"),
+	)
+	if err != nil {
+		return err
+	}
+
+	MatchFeedbackUndos, err = meter.Int64Counter("matching.feedback.undos",
+		metric.WithDescription("Match feedback votes cleared (undo)"),
+	)
+	if err != nil {
+		return err
+	}
+
+	ShortlistItemsServed, err = meter.Int64Counter("matching.shortlist.items_served",
+		metric.WithDescription("Matches served on the shortlist feed (the denominator of the feedback rate)"),
+	)
+	if err != nil {
+		return err
+	}
+
+	FeedbackLookupFailed, err = meter.Int64Counter("matching.feedback.lookup_failed",
+		metric.WithDescription("Match feedback lookups that failed, by path (alerts|fanout|weekly_jobs_digest|matches_digest); "+
+			"each one held a notification back (fail closed)"),
 	)
 	if err != nil {
 		return err
@@ -117,4 +183,106 @@ func RecordPreferenceTriggeredRun(kind string) {
 	}
 	PreferenceTriggeredRuns.Add(context.Background(), 1,
 		metric.WithAttributes(attribute.String("kind", kind)))
+}
+
+// RecordMatchSideEffectsDropped counts matches-ready side effects the
+// worker pool refused.
+func RecordMatchSideEffectsDropped() {
+	if MatchSideEffectsDropped == nil {
+		return
+	}
+	MatchSideEffectsDropped.Add(context.Background(), 1)
+}
+
+// RecordChatSessionEndsDropped counts retired chat-agent sessions dropped
+// from the full end queue (they are left to the agent's own lifecycle).
+func RecordChatSessionEndsDropped(n int) {
+	if ChatSessionEndsDropped == nil || n <= 0 {
+		return
+	}
+	ChatSessionEndsDropped.Add(context.Background(), int64(n))
+}
+
+// RecordMatchFeedback counts one recorded vote. reason is "" for a good
+// match or a not-for-me without a reason ("none" is recorded then).
+func RecordMatchFeedback(vote, reason, source string) {
+	if MatchFeedbackVotes == nil {
+		return
+	}
+	if reason == "" {
+		reason = "none"
+	}
+	if source == "" {
+		source = "unknown"
+	}
+	MatchFeedbackVotes.Add(context.Background(), 1,
+		metric.WithAttributes(
+			attribute.String("vote", vote),
+			attribute.String("reason", reason),
+			attribute.String("source", source),
+		))
+}
+
+// RecordMatchFeedbackUndo counts one cleared vote.
+func RecordMatchFeedbackUndo() {
+	if MatchFeedbackUndos == nil {
+		return
+	}
+	MatchFeedbackUndos.Add(context.Background(), 1)
+}
+
+// RecordShortlistItemsServed counts matches served on the shortlist feed.
+func RecordShortlistItemsServed(n int) {
+	if ShortlistItemsServed == nil || n <= 0 {
+		return
+	}
+	ShortlistItemsServed.Add(context.Background(), int64(n))
+}
+
+// Feedback lookup paths (RecordFeedbackLookupFailed).
+const (
+	FeedbackPathAlerts           = "alerts"
+	FeedbackPathFanout           = "fanout"
+	FeedbackPathWeeklyJobsDigest = "weekly_jobs_digest"
+	FeedbackPathMatchesDigest    = "matches_digest"
+)
+
+// RecordFeedbackLookupFailed counts one failed vote lookup on a notification
+// path; the notification was held back (fail closed).
+func RecordFeedbackLookupFailed(path string) {
+	if FeedbackLookupFailed == nil {
+		return
+	}
+	FeedbackLookupFailed.Add(context.Background(), 1, metric.WithAttributes(attribute.String("path", path)))
+}
+
+// RecordAcceptedEmployer counts one accepted listing of a source by whether
+// it names an employer ("present" / "missing"). Informal ads legitimately
+// name none; a board of professional jobs whose missing share jumps has a
+// broken company extractor.
+func RecordAcceptedEmployer(sourceID, kind string, hasEmployer bool) {
+	if AcceptedByEmployer == nil {
+		return
+	}
+	employer := "present"
+	if !hasEmployer {
+		employer = "missing"
+	}
+	AcceptedByEmployer.Add(context.Background(), 1, metric.WithAttributes(
+		attribute.String("source_id", sourceID),
+		attribute.String("kind", kind),
+		attribute.String("employer", employer),
+	))
+}
+
+// RecordHeld counts one listing held from publishing (crawlaccept hold
+// reasons: "fee", "mlm", "phone_only").
+func RecordHeld(kind, reason string) {
+	if HeldListings == nil {
+		return
+	}
+	HeldListings.Add(context.Background(), 1, metric.WithAttributes(
+		attribute.String("kind", kind),
+		attribute.String("reason", reason),
+	))
 }

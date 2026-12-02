@@ -3,6 +3,7 @@ package business
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
@@ -14,11 +15,26 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
-// OutboxWorker drains pending notification intents to service-notification.
+// ListingPublisher carries one listing change (an EmployerListingV1 JSON
+// body) to the catalog's queue.
+type ListingPublisher interface {
+	PublishListing(ctx context.Context, body []byte) error
+}
+
+// OutboxWorker drains the outbox: candidate email to service-notification
+// and listing changes to the catalog queue.
 type OutboxWorker struct {
 	Outbox   repository.OutboxRepository
 	Notify   notificationv1connect.NotificationServiceClient
 	Template string
+	// ApplicationTemplate is the application-status email template.
+	ApplicationTemplate string
+	// InviteTemplate is the workspace invitation template.
+	InviteTemplate string
+	// ProposedTemplate is the "pick an interview time" template.
+	ProposedTemplate string
+	// Listings publishes listing changes; nil leaves them pending.
+	Listings ListingPublisher
 	// Interval between drain cycles.
 	Interval time.Duration
 	// Batch size per cycle.
@@ -113,6 +129,13 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 	if msg == nil {
 		return nil
 	}
+	if msg.Kind == models.OutboxKindListing {
+		if w.Listings == nil {
+			// Leave it pending: marking it sent would drop the change.
+			return errListingsUnavailable
+		}
+		return w.Listings.PublishListing(ctx, []byte(msg.PayloadJSON))
+	}
 	if w.Notify == nil {
 		// No client configured: leave pending so a future deploy can drain.
 		// Returning nil would mark sent and drop the intent.
@@ -122,12 +145,22 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 	if err := json.Unmarshal([]byte(msg.PayloadJSON), &payload); err != nil {
 		return err
 	}
-	msgOut := interviewMessage(w.Template, msg.ID, payload)
-	if msgOut.ProfileID == "" {
+	var out notify.Message
+	switch msg.Kind {
+	case models.OutboxKindApplicationUpdated:
+		out = applicationMessage(w.ApplicationTemplate, msg.ID, payload)
+	case models.OutboxKindWorkspaceInvite:
+		out = inviteMessage(w.InviteTemplate, msg.ID, payload)
+	case models.OutboxKindInterviewProposed:
+		out = proposedMessage(w.ProposedTemplate, msg.ID, payload)
+	default:
+		out = interviewMessage(w.Template, msg.ID, payload)
+	}
+	if out.ProfileID == "" && out.Email == "" {
 		// Nothing to deliver; treat as done.
 		return nil
 	}
-	return notify.Send(ctx, w.Notify, msgOut)
+	return notify.Send(ctx, w.Notify, out)
 }
 
 type notifyUnavailableError struct{}
@@ -135,3 +168,5 @@ type notifyUnavailableError struct{}
 func (notifyUnavailableError) Error() string { return "ats: notification client not configured" }
 
 var errNotifyUnavailable = notifyUnavailableError{}
+
+var errListingsUnavailable = errors.New("ats: listing queue not configured")

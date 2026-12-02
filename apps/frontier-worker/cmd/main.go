@@ -12,7 +12,6 @@ package main
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/pitabwire/frame/v3"
@@ -25,6 +24,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
@@ -33,6 +33,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
@@ -89,6 +90,11 @@ func main() {
 		log.WithField("kinds", reg.Known()).Info("opportunity registry: loaded from disk")
 	}
 
+	// Runtime crawl settings (admin UI) overlay env before anything is sized.
+	settingsRepo := crawlsettings.NewRepository(dbFn)
+	settings := crawlsettings.NewProvider(settingsRepo, crawlsettings.WithReport(crawlsettings.ComponentFrontier, settingsRepo))
+	applySettings(ctx, &cfg, settings)
+
 	// Repositories.
 	sourceRepo := repository.NewSourceRepository(dbFn)
 
@@ -103,31 +109,12 @@ func main() {
 	// Public-only: crawl URLs come from scraped/third-party data, so the
 	// client refuses loopback, private and metadata addresses (SSRF).
 	httpDoer := httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec) * time.Second)
-	// Unblocker fallback — identical wiring to apps/crawler: blocked
-	// requests retry through scrape.do / the proxy, direct successes
-	// never pay for it.
-	var doer httpx.HTTPDoer = httpDoer
-	unblocker, desc, insecure, uerr := httpx.NewUnblocker(httpx.UnblockerConfig{
-		ScrapeDoToken:   cfg.ScrapeDoToken,
-		ScrapeDoRender:  cfg.ScrapeDoRender,
-		ScrapeDoSuper:   cfg.ScrapeDoSuper,
-		ScrapeDoGeoCode: cfg.ScrapeDoGeoCode,
-		ProxyURL:        cfg.UnblockerProxyURL,
-		ProxyCACert:     cfg.UnblockerCACert,
-		Timeout:         time.Duration(cfg.UnblockerTimeoutSec) * time.Second,
-	}, httpDoer)
-	switch {
-	case uerr != nil:
-		log.WithError(uerr).Warn("unblocker fallback disabled: invalid configuration")
-	case unblocker != nil:
-		doer = httpx.NewFallbackDoer(httpDoer, unblocker)
-		if insecure {
-			log.WithField("via", desc).Warn("unblocker fallback enabled WITHOUT a pinned CA — proxy TLS is not verified")
-		} else {
-			log.WithField("via", desc).Info("unblocker fallback enabled for blocked requests")
-		}
+	httpClient := httpx.NewClientFromDoer(httpDoer, cfg.UserAgent)
+	if cfg.RespectRobots {
+		// Every fetch checks the host's robots.txt (cached per host) for
+		// the crawler's User-Agent; a disallowed URL is never requested.
+		httpClient.RespectRobots()
 	}
-	httpClient := httpx.NewClientFromDoer(doer, cfg.UserAgent)
 
 	// Geocoder + normalizer.
 	geocoder := geocode.New()
@@ -148,7 +135,12 @@ func main() {
 			MaxOutputTokens:     cfg.InferenceMaxOutputTokens,
 			ContextWindowTokens: cfg.InferenceContextTokens,
 			ChatMaxConcurrency:  cfg.InferenceMaxConcurrency,
-			HTTPClient:          &http.Client{Timeout: time.Duration(cfg.InferenceTimeoutSec) * time.Second},
+			ChatPriority:        cfg.InferencePriority,
+			ChatPriorityEnabled: cfg.InferencePriorityEnabled,
+			// API-key auth and the extractor's own retries: no service
+			// bearer, no Frame retry underneath (outbound.Options).
+			HTTPClient: svc.HTTPClientManager().Client(ctx,
+				outbound.Options(time.Duration(cfg.InferenceTimeoutSec)*time.Second)...),
 		})
 		log.WithField("url", redact.URL(infBase)).WithField("model", infModel).
 			WithField("max_concurrency", cfg.InferenceMaxConcurrency).
@@ -214,7 +206,11 @@ func main() {
 					handler.Tick(bgCtx)
 				}
 			}
-		}}),
+		}},
+			// Keeps this worker's effective-values report fresh (the admin
+			// surface shows it; its knobs apply at the next start).
+			background.Loop{Name: "crawl-settings", Run: settings.Run},
+		),
 	)
 
 	// Loose mode — the worker subscribes to the catch-all

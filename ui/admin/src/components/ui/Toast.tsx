@@ -28,14 +28,11 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 let nextId = 1;
 const MAX_VISIBLE = 5;
 
-const typeColors: Record<
-  ToastType,
-  { bg: string; border: string; text: string }
-> = {
-  success: { bg: "#e6f7ed", border: "#b7ebc8", text: "#166534" },
-  error: { bg: "#fef2f2", border: "#fecaca", text: "#991b1b" },
-  info: { bg: "#e0f5f3", border: "#b3e0db", text: "#115e59" },
-  warning: { bg: "#fef4e2", border: "#fde68a", text: "#92400e" },
+const typeClass: Record<ToastType, string> = {
+  success: "bg-success-soft text-success-ink",
+  error: "bg-danger-soft text-danger-ink",
+  info: "bg-info-soft text-info-ink",
+  warning: "bg-warning-soft text-warning-ink",
 };
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -80,46 +77,28 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         aria-live="polite"
         aria-relevant="additions"
-        style={{
-          position: "fixed",
-          top: "0.75rem",
-          right: "0.75rem",
-          zIndex: 2000,
-          display: "flex",
-          flexDirection: "column",
-          gap: "0.5rem",
-          maxWidth: 360,
-        }}
+        className="fixed bottom-3 right-3 z-[2000] flex max-w-sm flex-col gap-2 sm:bottom-auto sm:top-3"
       >
-        {items.map((item) => {
-          const c = typeColors[item.type];
-          return (
-            <div
-              key={item.id}
-              role="alert"
-              style={{
-                background: c.bg,
-                border: `1px solid ${c.border}`,
-                borderRadius: "var(--radius-md)",
-                padding: "0.6rem 1rem",
-                color: c.text,
-                fontSize: "0.85rem",
-                boxShadow: "var(--shadow-md)",
-                animation: item.leaving
-                  ? "toast-out 0.2s ease-in forwards"
-                  : "toast-in 0.25s ease-out",
-                display: "flex",
-                alignItems: "center",
-                gap: "0.5rem",
-                cursor: "pointer",
-              }}
+        {items.map((item) => (
+          <div
+            key={item.id}
+            role={item.type === "error" ? "alert" : "status"}
+            className={`flex items-center gap-3 rounded-lg px-4 py-3 text-sm font-medium shadow-pop ${typeClass[item.type]}`}
+            style={{
+              animation: item.leaving ? "toast-out 0.2s ease-in forwards" : "toast-in 0.2s ease-out",
+            }}
+          >
+            <span className="flex-1">{item.message}</span>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              className="-m-1 grid h-8 w-8 place-items-center rounded-full hover:bg-black/5"
               onClick={() => remove(item.id)}
             >
-              <span style={{ flex: 1 }}>{item.message}</span>
-              <span style={{ opacity: 0.5, fontSize: "0.8rem" }}>×</span>
-            </div>
-          );
-        })}
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
+        ))}
       </div>
     </ToastContext.Provider>
   );

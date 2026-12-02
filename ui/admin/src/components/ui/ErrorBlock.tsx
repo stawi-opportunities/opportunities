@@ -10,35 +10,11 @@ export function ErrorBlock({ message, detail, onRetry }: ErrorBlockProps) {
   const [expanded, setExpanded] = useState(false);
 
   return (
-    <div
-      role="alert"
-      aria-live="assertive"
-      style={{
-        background: "#fef2f2",
-        border: "1px solid #fecaca",
-        borderRadius: "var(--radius-md)",
-        padding: "0.75rem 1rem",
-        color: "#991b1b",
-        fontSize: "0.9rem",
-        animation: "fadeIn 0.25s ease-in",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-        <span style={{ fontWeight: 600, flex: 1 }}>{message}</span>
+    <div role="alert" className="rounded-lg bg-danger-soft px-4 py-3 text-sm text-danger-ink">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex-1 font-semibold">{message}</span>
         {onRetry && (
-          <button
-            type="button"
-            onClick={onRetry}
-            style={{
-              background: "none",
-              border: "1px solid #fecaca",
-              borderRadius: "var(--radius-sm)",
-              padding: "0.2rem 0.6rem",
-              cursor: "pointer",
-              fontSize: "0.8rem",
-              color: "#991b1b",
-            }}
-          >
+          <button type="button" onClick={onRetry} className="btn-secondary btn-sm !min-h-[36px]">
             Retry
           </button>
         )}
@@ -47,32 +23,14 @@ export function ErrorBlock({ message, detail, onRetry }: ErrorBlockProps) {
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
-            style={{
-              background: "none",
-              border: "none",
-              cursor: "pointer",
-              fontSize: "0.8rem",
-              color: "#991b1b",
-              textDecoration: "underline",
-            }}
+            className="min-h-[36px] font-semibold underline underline-offset-2"
           >
             {expanded ? "Hide details" : "Details"}
           </button>
         )}
       </div>
       {expanded && detail && (
-        <pre
-          style={{
-            marginTop: "0.5rem",
-            fontSize: "0.8rem",
-            whiteSpace: "pre-wrap",
-            background: "#fff",
-            padding: "0.5rem",
-            borderRadius: "var(--radius-sm)",
-            border: "1px solid #fecaca",
-            overflowX: "auto",
-          }}
-        >
+        <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded bg-surface p-2 text-xs text-main">
           {detail}
         </pre>
       )}

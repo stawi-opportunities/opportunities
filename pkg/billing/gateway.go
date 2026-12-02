@@ -6,7 +6,7 @@ import "context"
 type Status string
 
 const (
-	// StatusRedirect — hosted Flutterwave URL ready; SPA navigates to RedirectURL.
+	// StatusRedirect — hosted checkout page ready; SPA navigates to RedirectURL.
 	StatusRedirect Status = "redirect"
 	// StatusPending — URL not ready yet, or payment in flight. SPA polls status.
 	StatusPending Status = "pending"
@@ -16,12 +16,20 @@ const (
 	StatusFailed Status = "failed"
 )
 
-// Route is always Flutterwave for opportunities.
+// Route labels how a checkout is collected. Opportunities always sends the
+// payer to the hosted checkout page (pay.stawi.org), which offers the
+// payment methods; the label names no provider.
 type Route string
 
-const RouteFlutterwave Route = "FLUTTERWAVE"
+const (
+	// RouteCheckout is the route every new checkout carries.
+	RouteCheckout Route = "CHECKOUT"
+	// RouteFlutterwave is the label older stored checkouts carry. It is read,
+	// never written: Flutterwave is retired.
+	RouteFlutterwave Route = "FLUTTERWAVE"
+)
 
-// CheckoutRequest is the input to start a Flutterwave payment.
+// CheckoutRequest is the input to start a hosted checkout.
 type CheckoutRequest struct {
 	// CandidateID is the opportunities candidate row / JWT subject used in the ledger.
 	CandidateID string
@@ -43,7 +51,7 @@ type CheckoutResult struct {
 	Route          Route
 	PromptID       string
 	SubscriptionID string
-	// RedirectURL is the Flutterwave hosted pay page (StatusRedirect).
+	// RedirectURL is the hosted checkout page (StatusRedirect).
 	RedirectURL string
 	Error       string
 }

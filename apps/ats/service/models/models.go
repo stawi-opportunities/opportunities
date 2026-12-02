@@ -12,15 +12,23 @@ import (
 type Job struct {
 	data.BaseModel `gorm:"embedded"`
 
-	Title         string     `gorm:"type:text;not null" json:"title"`
-	Description   string     `gorm:"type:text;not null;default:''" json:"description"`
-	Location      string     `gorm:"type:text;not null;default:''" json:"location"`
+	Title       string `gorm:"type:text;not null" json:"title"`
+	Description string `gorm:"type:text;not null;default:''" json:"description"`
+	Location    string `gorm:"type:text;not null;default:''" json:"location"`
+	// EmployerName is the hiring company as shown on the public listing.
+	EmployerName  string     `gorm:"type:text;not null;default:''" json:"employer_name"`
 	Status        string     `gorm:"type:varchar(20);not null;default:'draft';index" json:"status"`
 	Visibility    string     `gorm:"type:varchar(20);not null;default:'private'" json:"visibility"`
 	OpportunityID string     `gorm:"type:varchar(50);not null;default:''" json:"opportunity_id"`
 	PublishedAt   *time.Time `json:"published_at,omitempty"`
 	StageTemplate string     `gorm:"type:text;not null;default:''" json:"stage_template"`
 	MetadataJSON  string     `gorm:"type:text;not null;default:'{}'" json:"metadata_json"`
+	// ListingRevision counts the job's public-listing changes (publish,
+	// unpublish, close, an edit while listed). Each change records an
+	// outbox row carrying the revision; the catalog applies a revision only
+	// when it is newer than the one it holds, so out-of-order delivery
+	// never resurrects an old state.
+	ListingRevision int64 `gorm:"not null;default:0" json:"listing_revision"`
 }
 
 func (Job) TableName() string { return "ats_jobs" }
@@ -38,15 +46,25 @@ const (
 type Application struct {
 	data.BaseModel `gorm:"embedded"`
 
-	JobID       string  `gorm:"type:varchar(50);not null;uniqueIndex:ats_app_job_profile_active,priority:1" json:"job_id"`
-	ProfileID   string  `gorm:"type:varchar(50);not null;uniqueIndex:ats_app_job_profile_active,priority:2;index" json:"profile_id"`
+	JobID string `gorm:"type:varchar(50);not null;index" json:"job_id"`
+	// ProfileID has at most one active application per job and partition
+	// (ats_app_active_unique); rejected, withdrawn and hired ones stay as
+	// history, so a profile can re-apply after a rejection.
+	ProfileID   string  `gorm:"type:varchar(50);not null;index;uniqueIndex:ats_app_active_unique,expression:tenant_id\\,partition_id\\,job_id\\,profile_id,where:status = 'active' AND deleted_at IS NULL" json:"profile_id"`
 	CandidateID string  `gorm:"type:varchar(50);not null;default:''" json:"candidate_id"`
 	Stage       string  `gorm:"type:varchar(40);not null;index" json:"stage"`
 	Source      string  `gorm:"type:varchar(40);not null;default:'manual'" json:"source"`
 	SourceRef   string  `gorm:"type:text;not null;default:''" json:"source_ref"`
-	Status      string  `gorm:"type:varchar(20);not null;default:'active';uniqueIndex:ats_app_job_profile_active,priority:3" json:"status"`
+	Status      string  `gorm:"type:varchar(20);not null;default:'active';index" json:"status"`
 	Summary     string  `gorm:"type:text;not null;default:''" json:"summary"`
 	Score       float32 `gorm:"type:real;not null;default:0" json:"score"`
+	// ConsentAt is when the candidate agreed to share their profile with
+	// this employer (candidate-initiated applications and consented talent).
+	ConsentAt *time.Time `json:"consent_at,omitempty"`
+	// ConsentText is the exact consent statement the candidate accepted.
+	ConsentText string `gorm:"type:text;not null;default:''" json:"consent_text"`
+	// CoverNote is the candidate's message to the employer, if any.
+	CoverNote string `gorm:"type:text;not null;default:''" json:"cover_note"`
 }
 
 func (Application) TableName() string { return "ats_applications" }
@@ -81,7 +99,9 @@ func (StageEvent) TableName() string { return "ats_stage_events" }
 type Availability struct {
 	data.BaseModel `gorm:"embedded"`
 
-	ProfileID      string `gorm:"type:varchar(50);not null;uniqueIndex:ats_avail_profile,priority:1" json:"profile_id"`
+	// ProfileID has one availability per workspace (ats_avail_tenant_profile):
+	// an interviewer can work for several employers.
+	ProfileID      string `gorm:"type:varchar(50);not null;uniqueIndex:ats_avail_tenant_profile,expression:tenant_id\\,partition_id\\,profile_id,where:deleted_at IS NULL" json:"profile_id"`
 	Timezone       string `gorm:"type:varchar(80);not null;default:'UTC'" json:"timezone"`
 	RulesJSON      string `gorm:"type:text;not null;default:'[]'" json:"rules_json"`
 	ExceptionsJSON string `gorm:"type:text;not null;default:'[]'" json:"exceptions_json"`
@@ -174,29 +194,19 @@ type AiRun struct {
 
 func (AiRun) TableName() string { return "ats_ai_runs" }
 
-// JobProjection is the published board projection for an ATS job.
-type JobProjection struct {
-	data.BaseModel `gorm:"embedded"`
-
-	JobID         string     `gorm:"type:varchar(50);not null;uniqueIndex:ats_proj_job,priority:1" json:"job_id"`
-	OpportunityID string     `gorm:"type:varchar(80);not null;uniqueIndex" json:"opportunity_id"`
-	Title         string     `gorm:"type:text;not null" json:"title"`
-	Description   string     `gorm:"type:text;not null;default:''" json:"description"`
-	Location      string     `gorm:"type:text;not null;default:''" json:"location"`
-	Status        string     `gorm:"type:varchar(20);not null;default:'published';index" json:"status"` // published|unpublished
-	PublishedAt   *time.Time `json:"published_at,omitempty"`
-}
-
-func (JobProjection) TableName() string { return "ats_job_projections" }
-
 // IdempotencyRecord stores Connect/API idempotency keys.
 type IdempotencyRecord struct {
 	data.BaseModel `gorm:"embedded"`
 
-	Key        string `gorm:"type:varchar(160);not null;uniqueIndex:ats_idem_key,priority:1" json:"key"`
-	Route      string `gorm:"type:varchar(120);not null;uniqueIndex:ats_idem_key,priority:2" json:"route"`
+	Key string `gorm:"type:varchar(160);not null" json:"key"`
+	// Route is unique with the tenant and key (ats_idem_tenant_key): two
+	// tenants may use the same key.
+	Route      string `gorm:"type:varchar(120);not null;uniqueIndex:ats_idem_tenant_key,expression:tenant_id\\,key\\,route" json:"route"`
 	Response   string `gorm:"type:text;not null;default:''" json:"response"`
 	StatusCode int    `gorm:"not null;default:0" json:"status_code"`
+	// RequestHash fingerprints the request the key was first used with; a
+	// replay with a different request is refused.
+	RequestHash string `gorm:"type:varchar(64);not null;default:''" json:"request_hash"`
 }
 
 func (IdempotencyRecord) TableName() string { return "ats_idempotency_keys" }
@@ -207,6 +217,18 @@ const (
 	OutboxSent                   = "sent"
 	OutboxFailed                 = "failed"
 	OutboxKindInterviewScheduled = "interview.scheduled"
+	// OutboxKindListing carries a job's public-listing state to the catalog.
+	OutboxKindListing = "listing.sync"
+	// OutboxKindApplicationUpdated is a candidate's application-status email.
+	OutboxKindApplicationUpdated = "application.updated"
+	// OutboxKindWorkspaceInvite is a workspace invitation email.
+	OutboxKindWorkspaceInvite = "workspace.invite"
+	// OutboxKindInterviewProposed asks a candidate to pick an interview time.
+	OutboxKindInterviewProposed = "interview.proposed"
+
+	// Why a job left the public board (EmployerListingV1.Reason).
+	ListingReasonUnpublished = "unpublished"
+	ListingReasonClosed      = "closed"
 )
 
 // Schema returns all ATS models for Frame Migrate / AutoMigrate.
@@ -220,7 +242,9 @@ func Schema() []any {
 		&OutboxMessage{},
 		&HireOutcome{},
 		&AiRun{},
-		&JobProjection{},
 		&IdempotencyRecord{},
+		&Workspace{},
+		&WorkspaceMember{},
+		&WorkspaceInvite{},
 	}
 }

@@ -19,11 +19,19 @@ type VariantIngestedV1 struct {
 
 	// Universal envelope fields (denormalised for analytics queries that
 	// don't want to JSON-decode Attributes).
-	Title         string `json:"title"`
-	ApplyURL      string `json:"apply_url"`
+	Title    string `json:"title"`
+	ApplyURL string `json:"apply_url"`
+	// SourceURL is the board page the listing was read from (a detail
+	// page), when the connector knows it. The source's lineage keeps it so
+	// a later pass can match a page it could not read to the listing.
+	SourceURL string `json:"source_url,omitempty"`
 	// HowToApply is paywalled application instructions. Carried on the
 	// envelope (not Attributes) so public attribute dumps cannot leak it.
-	HowToApply    string `json:"how_to_apply,omitempty"`
+	HowToApply string `json:"how_to_apply,omitempty"`
+	// HoldReason, when set, keeps the listing off the site as a suspected
+	// scam until a moderator releases it (crawlaccept.HoldReason: "fee",
+	// "mlm", "phone_only").
+	HoldReason    string `json:"hold_reason,omitempty"`
 	IssuingEntity string `json:"issuing_entity,omitempty"`
 	AnchorCountry string `json:"anchor_country,omitempty"` // ISO 3166-1 alpha-2
 	AnchorRegion  string `json:"anchor_region,omitempty"`

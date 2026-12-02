@@ -1,3 +1,10 @@
 {{ define "main" }}
-{{ partial "opportunity-list.html" (dict "kind" "funding" "title" "All funding" "noun" "funding opportunities") }}
+{{- $meta := index (where hugo.Data.kinds.kinds "path" .Section) 0 -}}
+{{ partial "listing-page.html" (dict
+  "page" .
+  "kind" $meta.kind
+  "title" $meta.label
+  "lead" $meta.intro
+  "crumbs" (slice (dict "href" "/categories/" "label" "Categories") (dict "label" $meta.label))
+) }}
 {{ end }}

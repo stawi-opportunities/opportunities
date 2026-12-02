@@ -7,7 +7,12 @@ interface Props {
   onDismiss: () => void;
 }
 
-const CONFETTI_COLORS = ['#10b981', '#f59e0b', '#3b82f6', '#8b5cf6', '#ef4444'];
+const CONFETTI_COLORS = [
+  'rgb(var(--sw-brand))',
+  'rgb(var(--sw-millet))',
+  'rgb(var(--sw-brand-tint))',
+  'rgb(var(--sw-brand-deep))',
+];
 
 export function CelebrationOverlay({ t, onDismiss }: Props) {
   useEffect(() => {
@@ -38,9 +43,9 @@ export function CelebrationOverlay({ t, onDismiss }: Props) {
         </div>
 
         <div className="relative">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-900/30">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-success-soft">
             <svg
-              className="h-8 w-8 text-emerald-600 dark:text-emerald-400"
+              className="h-8 w-8 text-success-ink"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
@@ -53,16 +58,12 @@ export function CelebrationOverlay({ t, onDismiss }: Props) {
               />
             </svg>
           </div>
-          <h2 className="mt-4 text-xl font-bold text-gray-900 dark:text-white">
-            {t('dash.celebrationTitle')}
-          </h2>
-          <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-            {t('dash.celebrationBody')}
-          </p>
-          <ul className="mt-4 space-y-2 text-left text-sm text-gray-700 dark:text-gray-300">
+          <h2 className="mt-4 text-xl font-bold text-main">{t('dash.celebrationTitle')}</h2>
+          <p className="mt-2 text-sm text-secondary">{t('dash.celebrationBody')}</p>
+          <ul className="mt-4 space-y-2 text-left text-sm text-main">
             <li className="flex items-center gap-2">
               <svg
-                className="h-4 w-4 shrink-0 text-emerald-500"
+                className="h-4 w-4 shrink-0 text-success-ink"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -78,7 +79,7 @@ export function CelebrationOverlay({ t, onDismiss }: Props) {
             </li>
             <li className="flex items-center gap-2">
               <svg
-                className="h-4 w-4 shrink-0 text-emerald-500"
+                className="h-4 w-4 shrink-0 text-success-ink"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -94,7 +95,7 @@ export function CelebrationOverlay({ t, onDismiss }: Props) {
             </li>
             <li className="flex items-center gap-2">
               <svg
-                className="h-4 w-4 shrink-0 text-emerald-500"
+                className="h-4 w-4 shrink-0 text-success-ink"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"

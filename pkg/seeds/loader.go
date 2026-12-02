@@ -13,8 +13,10 @@ import (
 	"github.com/lib/pq"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 )
@@ -67,25 +69,45 @@ type SeedEntry struct {
 	Recipe string `json:"recipe,omitempty"`
 	// ListingPath is the definite jobs listing relative to BaseURL.
 	ListingPath string `json:"listing_path,omitempty"`
+	// Informal marks a board of informal classifieds (domain.Source.Informal).
+	Informal bool `json:"informal,omitempty"`
 }
 
-// LoadAndUpsert walks seedsDir recursively, reads every .json file, unmarshals
-// the entries into []SeedEntry, and upserts each one as a domain.Source.
-// It returns the total number of entries processed (not unique inserts).
+// termsForbiddenHosts are boards whose terms of use forbid automated
+// collection (owner decision, 2026-11-30). Their seeds always insert paused,
+// whatever the seed file says, so a fresh setup never crawls them. Existing
+// rows are not touched (seeds are insert-only): pause those through the
+// crawler admin API (POST /admin/sources/pause?id=...).
+// TermsForbidCrawling reports whether baseURL belongs to a board whose terms
+// forbid scraping (crawlpolicy.TermsForbidden: every domain of the brand).
+func TermsForbidCrawling(baseURL string) bool { return crawlpolicy.TermsForbidden(baseURL) }
+
+// Report counts what a seed load did.
+type Report struct {
+	// Entries is the number of seed entries read and validated.
+	Entries int
+	// Inserted is the number of sources that did not exist yet.
+	Inserted int
+}
+
+// LoadAndInsert walks seedsDir recursively, reads every .json file, unmarshals
+// the entries into []SeedEntry, and inserts each one as a domain.Source unless
+// a source with the same (type, base_url) already exists. Existing sources are
+// never changed, so operator edits survive every reload. It runs in the
+// crawler's setup Job, not at service start.
 //
 // reg may be nil — when nil, kind validation is skipped (useful for tests
 // that don't load the opportunity registry). In production reg should
-// always be non-nil so seeds with unknown kinds are caught at boot.
-//
-// recipes may be nil; when non-nil, stock recipes named in the seed (or
-// matched by base_url host) are activated onto the source.
-func LoadAndUpsert(ctx context.Context, seedsDir string, repo *repository.SourceRepository, reg *opportunity.Registry) (int, error) {
-	return LoadAndUpsertWithRecipes(ctx, seedsDir, repo, reg, nil)
+// always be non-nil so seeds with unknown kinds fail the setup Job.
+func LoadAndInsert(ctx context.Context, seedsDir string, repo *repository.SourceRepository, reg *opportunity.Registry) (Report, error) {
+	return LoadAndInsertWithRecipes(ctx, seedsDir, repo, reg, nil)
 }
 
-// LoadAndUpsertWithRecipes is LoadAndUpsert plus optional stock-recipe attach.
-func LoadAndUpsertWithRecipes(ctx context.Context, seedsDir string, repo *repository.SourceRepository, reg *opportunity.Registry, recipes *repository.RecipeRepository) (int, error) {
-	total := 0
+// LoadAndInsertWithRecipes is LoadAndInsert plus stock-recipe attach: when
+// recipes is non-nil, a source that has never had a recipe gets the stock
+// recipe the seed names (or that matches its base_url host).
+func LoadAndInsertWithRecipes(ctx context.Context, seedsDir string, repo *repository.SourceRepository, reg *opportunity.Registry, recipes *repository.RecipeRepository) (Report, error) {
+	var rep Report
 
 	err := filepath.WalkDir(seedsDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -145,6 +167,9 @@ func LoadAndUpsertWithRecipes(ctx context.Context, seedsDir string, repo *reposi
 			case "active", "":
 				status = domain.SourceActive
 			}
+			if TermsForbidCrawling(e.BaseURL) {
+				status = domain.SourcePaused
+			}
 			// Cap seed intervals to the production min crawl floor (12h)
 			// so overdue sweeps and Trustage schedules stay aligned.
 			interval := e.CrawlIntervalSec
@@ -170,52 +195,70 @@ func LoadAndUpsertWithRecipes(ctx context.Context, seedsDir string, repo *reposi
 				Kinds:                    pq.StringArray(kinds),
 				RequiredAttributesByKind: reqByKind,
 				ListingPath:              e.ListingPath,
+				Informal:                 e.Informal,
 			}
 
-			if err := repo.Upsert(ctx, src); err != nil {
-				return fmt.Errorf("upsert %s entry %d (%s %s): %w",
-					path, i, e.SourceType, e.BaseURL, err)
+			inserted, err := repo.InsertIfAbsent(ctx, src)
+			if err != nil {
+				return fmt.Errorf("%s entry %d: %w", path, i, err)
 			}
-			if recipes != nil {
-				if err := attachSeedRecipe(ctx, recipes, repo, src, e.Recipe); err != nil {
+			rep.Entries++
+			row := src
+			if inserted {
+				rep.Inserted++
+			} else if row, err = repo.GetByTypeAndURL(ctx, src.Type, src.BaseURL); err != nil {
+				return fmt.Errorf("%s entry %d: %w", path, i, err)
+			}
+			if recipes != nil && row != nil {
+				if err := attachSeedRecipe(ctx, recipes, row, e.Recipe); err != nil {
 					return fmt.Errorf("%s entry %d recipe: %w", path, i, err)
 				}
 			}
-			total++
 		}
 		return nil
 	})
 
 	if err != nil {
-		return total, err
+		return rep, err
 	}
-	return total, nil
+	return rep, nil
 }
 
-// attachSeedRecipe installs a stock recipe when the source has none yet.
-// Recipe name comes from the seed field, then host lookup.
-func attachSeedRecipe(ctx context.Context, recipes *repository.RecipeRepository, sources *repository.SourceRepository, seed *domain.Source, recipeName string) error {
-	// Resolve the row id after upsert (unique on type+base_url).
-	row, err := sources.GetByTypeAndURL(ctx, seed.Type, seed.BaseURL)
-	if err != nil {
-		return err
-	}
-	if row == nil {
-		return nil
-	}
+// attachSeedRecipe installs a stock recipe on a source that has never had a
+// recipe: no active recipe and no recipe history. A source with either keeps
+// what it has, so an operator who set, replaced or removed a recipe is not
+// overridden. A retried setup Job still attaches a recipe the previous
+// attempt failed to write. Recipe name comes from the seed field, then host
+// lookup.
+//
+// A source whose active recipe is still the stock recipe as installed by a
+// setup Job (model "stock:<name>", nobody replaced it since) follows that
+// stock recipe: when the bundled version changed (new tenants, a pagination
+// fix, list.window), the new version is activated.
+func attachSeedRecipe(ctx context.Context, recipes *repository.RecipeRepository, row *domain.Source, recipeName string) error {
 	active, err := recipes.Active(ctx, row.ID)
 	if err != nil {
-		return err
+		return fmt.Errorf("active recipe: %w", err)
 	}
-	if active != nil {
-		return nil
+	history, err := recipes.History(ctx, row.ID)
+	if err != nil {
+		return fmt.Errorf("recipe history: %w", err)
 	}
 	name := strings.TrimSpace(recipeName)
 	var rec = stock.Get(name)
 	if rec == nil {
-		name, rec = stock.LookupByBaseURL(seed.BaseURL)
+		name, rec = stock.LookupByBaseURL(row.BaseURL)
 	}
 	if rec == nil {
+		return nil
+	}
+	switch {
+	case active == nil && len(history) == 0:
+		// Never had a recipe: install the stock one.
+	case active != nil && len(history) > 0 && history[0].Status == "active" &&
+		history[0].Model == "stock:"+name && !sameRecipe(active, rec):
+		// Still on an older version of the same stock recipe: refresh.
+	default:
 		return nil
 	}
 	if err := recipes.Activate(ctx, row.ID, rec, 1.0, "stock:"+name, map[string]any{
@@ -226,4 +269,13 @@ func attachSeedRecipe(ctx context.Context, recipes *repository.RecipeRepository,
 	util.Log(ctx).WithField("source_id", row.ID).WithField("stock", name).
 		Info("seeds: stock recipe activated")
 	return nil
+}
+
+// sameRecipe compares two recipes ignoring the version Activate stamps.
+func sameRecipe(a, b *recipe.Recipe) bool {
+	ca, cb := *a, *b
+	ca.Version, cb.Version = 0, 0
+	ja, errA := json.Marshal(ca)
+	jb, errB := json.Marshal(cb)
+	return errA == nil && errB == nil && string(ja) == string(jb)
 }

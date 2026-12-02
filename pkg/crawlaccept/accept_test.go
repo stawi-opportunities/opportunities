@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
@@ -156,15 +157,15 @@ func TestAccept_KeepsExtractedCategories(t *testing.T) {
 		Kinds:  jobRegistry(t),
 	})
 	require.Nil(t, res.Rejected)
-	require.Equal(t, []string{"Healthcare"}, res.Accepted.Attributes["categories"])
+	require.Equal(t, []string{"healthcare"}, res.Accepted.Attributes["categories"], "extracted labels are stored as slugs")
 
 	// No functional match: no category rather than "other", so a better
 	// classifier can still fill it later.
 	res = crawlaccept.Accept(crawlaccept.Input{
 		Opp: domain.ExternalOpportunity{
-			Kind: "job", Title: "Registered Nurse", IssuingEntity: "Acme Clinic",
+			Kind: "job", Title: "Boiler Operator", IssuingEntity: "Acme Mills",
 			Description: "This is a long enough description for the verify gate to accept the job posting fully.",
-			ApplyURL:    "https://jobs.example.com/postings/rn-2",
+			ApplyURL:    "https://jobs.example.com/postings/bo-2",
 		},
 		Source: testSource(),
 		Kinds:  jobRegistry(t),
@@ -202,4 +203,164 @@ func TestAccept_BoardDefaultDeadlineIsPerSource(t *testing.T) {
 	attrs := accept("https://www.myjobmag.co.ke")
 	require.Equal(t, stamped.Format(time.RFC3339), attrs["deadline"])
 	require.NotContains(t, attrs, crawlaccept.BoardDefaultDeadlineAttr)
+}
+
+// Every kind is accepted from a source declaring it, keeps its kind, and
+// gets a category from its own taxonomy.
+func TestAccept_EveryKind(t *testing.T) {
+	t.Parallel()
+	reg := jobRegistry(t)
+	deadline := time.Now().UTC().AddDate(0, 2, 0)
+	desc := "A long enough description of this opportunity for the verify gate to accept it fully."
+	cases := []struct {
+		kind     string
+		opp      domain.ExternalOpportunity
+		category string
+	}{
+		{"scholarship", domain.ExternalOpportunity{Title: "DAAD Masters Scholarship", IssuingEntity: "DAAD", Deadline: &deadline,
+			Attributes: map[string]any{"field_of_study": "Computer Science"}}, "stem"},
+		{"tender", domain.ExternalOpportunity{Title: "Supply of ICT equipment", IssuingEntity: "County Government", Deadline: &deadline,
+			AnchorLocation: &domain.Location{Country: "KE"}}, "it"},
+		{"deal", domain.ExternalOpportunity{Title: "50% off annual SaaS subscription", IssuingEntity: "Acme",
+			Attributes: map[string]any{"expiry": "2027-01-31"}}, "subscriptions"},
+		{"funding", domain.ExternalOpportunity{Title: "Seed grant", IssuingEntity: "Foundation", Deadline: &deadline,
+			Attributes: map[string]any{"focus_area": "Climate adaptation"}}, "climate"},
+		{"job", domain.ExternalOpportunity{Title: "Senior Accountant", IssuingEntity: "Acme"}, "finance"},
+	}
+	for _, c := range cases {
+		src := testSource()
+		src.Kinds = []string{c.kind}
+		opp := c.opp
+		opp.Description = desc
+		opp.ApplyURL = "https://board.example.com/" + c.kind + "/1"
+		res := crawlaccept.Accept(crawlaccept.Input{Opp: opp, Source: src, Kinds: reg})
+		require.Nil(t, res.Rejected, "%s: %+v", c.kind, res.Rejected)
+		require.Equal(t, c.kind, res.Accepted.Kind, "the connector set no kind: the source's kind applies")
+		require.Equal(t, []string{c.category}, res.Accepted.Attributes["categories"], c.kind)
+	}
+
+	// A kind the source does not declare is rejected as a mismatch.
+	src := testSource()
+	src.Kinds = []string{"scholarship"}
+	res := crawlaccept.Accept(crawlaccept.Input{Opp: domain.ExternalOpportunity{
+		Kind: "job", Title: "Accountant", IssuingEntity: "Acme", Description: desc, ApplyURL: "https://board.example.com/j/1",
+	}, Source: src, Kinds: reg})
+	require.NotNil(t, res.Rejected)
+	require.Equal(t, "mismatch", res.Rejected.Reason)
+}
+
+// A board's own category labels are mapped into the kind's taxonomy; a
+// label that fits none falls back to classifying the title.
+func TestAccept_MapsBoardCategoriesIntoTheTaxonomy(t *testing.T) {
+	t.Parallel()
+	accept := func(title string, labels ...string) any {
+		res := crawlaccept.Accept(crawlaccept.Input{
+			Opp: domain.ExternalOpportunity{
+				Kind: "job", Title: title, IssuingEntity: "Acme", Categories: labels,
+				Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+				ApplyURL:    "https://jobs.example.com/postings/" + title,
+			},
+			Source: testSource(),
+			Kinds:  jobRegistry(t),
+		})
+		require.Nil(t, res.Rejected)
+		return res.Accepted.Attributes["categories"]
+	}
+	require.Equal(t, []string{"finance"}, accept("Clerk", "Accounting/Finance"))
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind: "job", Title: "Clerk", IssuingEntity: "Acme", Categories: []string{"Accounting/Finance", " "},
+			Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+			ApplyURL:    "https://jobs.example.com/postings/clerk-2",
+		},
+		Source: testSource(), Kinds: jobRegistry(t),
+	})
+	require.Nil(t, res.Rejected)
+	require.Equal(t, []string{"Accounting/Finance"}, res.Accepted.Attributes["source_categories"], "the board's own labels are kept")
+	require.Equal(t, []string{"customer-support", "sales"}, accept("Agent", "Customer Support", "Sales", "sales"))
+	require.Equal(t, []string{"finance"}, accept("Senior Accountant", "ICT/Computer"))
+	require.Equal(t, []string{"agriculture"}, accept("Farm Hand", "Agriculture"))
+	require.Nil(t, accept("Boiler Operator", "Manufacturing"))
+}
+
+// The board page a listing was read from rides on the ingest payload, so
+// the source's lineage keeps it: a later pass can then match a page it
+// could not read to the listing instead of taking the listing down.
+func TestAccept_CarriesTheSourcePage(t *testing.T) {
+	t.Parallel()
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind: "job", Title: "Backend Engineer", IssuingEntity: "Acme",
+			Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+			ApplyURL:    "https://apply.example.com/abc", ExternalID: "abc-123",
+			SourceURL:      "https://board.example.com/job/abc-123",
+			AnchorLocation: &domain.Location{Country: "KE"},
+		},
+		Source: testSource(),
+		Kinds:  jobRegistry(t),
+	})
+	require.NotNil(t, res.Accepted)
+	require.Equal(t, "https://board.example.com/job/abc-123", res.Accepted.SourceURL)
+}
+
+// A listing carries its source's reuse terms, decided by the source's own
+// base URL whatever its apply URL points at; a connector cannot set them.
+func TestAccept_StampsTheSourcesReuseTerms(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, base, applyURL string
+		connectorTerms       string
+		want                 string
+	}{
+		{"himalayas, apply url on the employer", "https://himalayas.app", "https://careers.acme.example/jobs/1", "", crawlpolicy.SourceTermsNoRedistribution},
+		{"remoteok", "https://remoteok.com", "https://remoteok.com/remote-jobs/1", "", crawlpolicy.SourceTermsLinkBack},
+		{"jobicy", "https://jobicy.com", "https://jobicy.com/jobs/1", "", crawlpolicy.SourceTermsLinkBack},
+		{"ordinary board", "https://www.myjobmag.co.ke", "https://himalayas.app/jobs/1", "", ""},
+		{"connector cannot claim terms", "https://www.myjobmag.co.ke", "https://www.myjobmag.co.ke/job/1", crawlpolicy.SourceTermsLinkBack, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			src := testSource()
+			src.BaseURL = tc.base
+			opp := domain.ExternalOpportunity{
+				Kind: "job", Title: "Accountant", IssuingEntity: "Acme",
+				Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+				ApplyURL:    tc.applyURL,
+			}
+			if tc.connectorTerms != "" {
+				opp.Attributes = map[string]any{crawlpolicy.SourceTermsAttr: tc.connectorTerms}
+			}
+			res := crawlaccept.Accept(crawlaccept.Input{Opp: opp, Source: src, Kinds: jobRegistry(t), Now: time.Now})
+			require.Nil(t, res.Rejected)
+			if tc.want == "" {
+				require.NotContains(t, res.Accepted.Attributes, crawlpolicy.SourceTermsAttr)
+				return
+			}
+			require.Equal(t, tc.want, res.Accepted.Attributes[crawlpolicy.SourceTermsAttr])
+		})
+	}
+}
+
+// attributes.destination belongs to destination enrichment: whatever a
+// connector or LLM extraction supplies under it is dropped at accept, like
+// how_to_apply and source_terms.
+func TestAccept_DropsTheReservedDestinationAttribute(t *testing.T) {
+	t.Parallel()
+	src := testSource()
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind: "job", Title: "Accountant", IssuingEntity: "Acme",
+			Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+			ApplyURL:    "https://www.myjobmag.co.ke/job/1",
+			Attributes: map[string]any{
+				crawlaccept.ReservedDestinationAttr: map[string]any{"status": "merged", "fields": map[string]any{"apply_url": "destination"}},
+				"seniority":                         "senior",
+			},
+		},
+		Source: src, Kinds: jobRegistry(t), Now: time.Now,
+	})
+	require.Nil(t, res.Rejected)
+	require.NotContains(t, res.Accepted.Attributes, crawlaccept.ReservedDestinationAttr)
+	require.Equal(t, "senior", res.Accepted.Attributes["seniority"], "other attributes are kept")
 }

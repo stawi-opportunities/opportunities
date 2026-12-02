@@ -18,14 +18,21 @@ import (
 	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/servicecatalog"
 	"github.com/pitabwire/frame/v3"
-	frameclient "github.com/pitabwire/frame/v3/client"
+	"github.com/pitabwire/frame/v3/cache"
+	framevalkey "github.com/pitabwire/frame/v3/cache/valkey"
+	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/setup"
+	"github.com/pitabwire/frame/v3/workerpool"
 	"github.com/pitabwire/util"
 	"github.com/rs/xid"
+	"gorm.io/gorm"
 
 	candidatesconfig "github.com/stawi-opportunities/opportunities/apps/matching/config"
 	adminv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/admin/v1"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/business/cvupload"
 	eventv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/events/v1"
 	meV1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
 	httpv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
@@ -39,20 +46,24 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/migrate"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/archive"
+	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	"github.com/stawi-opportunities/opportunities/pkg/catalogfix"
 	"github.com/stawi-opportunities/opportunities/pkg/chatagentclient"
+	"github.com/stawi-opportunities/opportunities/pkg/chatfix"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
@@ -63,6 +74,38 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/setupmode"
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
+
+// runCatalogFixture repairs catalog rows older ingest code left uncleaned
+// (entity and shouted titles, placeholder countries, board-default deadlines,
+// missing categories). It is an idempotent data fixture of the setup Job: a
+// failure is logged and does not hold back the release; the next setup Job
+// retries it.
+func runCatalogFixture(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) {
+	fixCtx := migrate.SystemScope(ctx, "catalog data fixture")
+	rep, err := catalogfix.Run(fixCtx, dbFn(fixCtx, false))
+	if err != nil {
+		util.Log(ctx).WithError(err).Error("catalog data fixture failed")
+		return
+	}
+	util.Log(ctx).WithField("titles", rep.Titles).WithField("locations", rep.Locations).
+		WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).WithField("countries", rep.Countries).
+		Info("catalog data fixture complete")
+}
+
+// runChatFixture removes what older job side-chat left in candidate data:
+// a listing folded into the CV (draft and placement profile) and the
+// "You're viewing" turns added on every listing view. Idempotent; a failure
+// is logged and the next setup Job retries it.
+func runChatFixture(ctx context.Context, dbFn func(context.Context, bool) *gorm.DB) {
+	chatCtx := migrate.SystemScope(ctx, "chat data fixture")
+	rep, err := chatfix.Run(chatCtx, dbFn(chatCtx, false))
+	if err != nil {
+		util.Log(ctx).WithError(err).Error("chat data fixture failed")
+		return
+	}
+	util.Log(ctx).WithField("drafts", rep.Drafts).WithField("placements", rep.Placements).
+		Info("chat data fixture complete")
+}
 
 func main() {
 	ctx := context.Background()
@@ -130,35 +173,29 @@ func main() {
 	pool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	dbFn := pool.DB
 
-	// Handle database migration in setup mode (argv setup/migrate, DO_SETUP,
-	// DO_MIGRATION, or legacy DO_DATABASE_MIGRATE — see pkg/setupmode). The gorm
-	// models own the schema; capability SQL adds triggers. The job exits after
-	// migration instead of starting the service.
-	if setupmode.ShouldMigrate(&cfg) {
+	// Setup Job only (argv setup/migrate, DO_SETUP, DO_MIGRATION, or legacy
+	// DO_DATABASE_MIGRATE — see pkg/setupmode), then exit. The gorm models own
+	// the schema; capability SQL adds triggers. Both steps carry well-known
+	// names, so the legacy migrate argv runs them too.
+	svc.Setup().RegisterFunc(setup.NameMigrate, func(sctx context.Context) error {
 		// Product schema: catalog serving tables + candidate/matching/billing,
 		// applied on Frame's migration pool (see migrate.Run).
-		if err := migrate.Run(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()); err != nil {
-			log.WithError(err).Fatal("migrate failed")
-		}
-		log.Info("migration complete")
-
-		// Repair catalog rows older ingest code left uncleaned (entity and
-		// shouted titles, placeholder countries, board-default deadlines,
-		// missing categories). Idempotent; a failure is logged and does not
-		// hold back the release, the next setup Job retries it.
-		fixCtx := migrate.SystemScope(ctx, "catalog data fixture")
-		if rep, fixErr := catalogfix.Run(fixCtx, dbFn(fixCtx, false)); fixErr != nil {
-			log.WithError(fixErr).Error("catalog data fixture failed")
-		} else {
-			log.WithField("titles", rep.Titles).WithField("locations", rep.Locations).
-				WithField("deadlines", rep.Deadlines).WithField("categories", rep.Categories).
-				Info("catalog data fixture complete")
-		}
-
+		return migrate.Run(sctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath())
+	})
+	svc.Setup().RegisterFunc(setup.NameBootstrap, func(sctx context.Context) error {
+		runCatalogFixture(sctx, dbFn)
+		runChatFixture(sctx, dbFn)
 		// Ensure service-notification templates exist for this product.
-		// Same setup Job as migrate. Requires
-		// NOTIFICATION_SERVICE_URI so TemplateSave can run against the platform.
-		ensureNotificationTemplates(ctx, &cfg)
+		// Requires NOTIFICATION_SERVICE_URI so TemplateSave can run against
+		// the platform.
+		ensureNotificationTemplates(sctx, &cfg)
+		return nil
+	})
+	if setupmode.ShouldMigrate(&cfg) {
+		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
+			log.WithError(err).Fatal("matching: setup failed")
+		}
+		log.Info("matching: setup complete")
 		return
 	}
 
@@ -181,6 +218,8 @@ func main() {
 		log.WithError(err).Fatal("candidates: unwrap PostgreSQL pool")
 	}
 	candStore := candidatestore.NewReader(sqlDB)
+	// Match feedback (good / not for me): RLS-scoped per candidate.
+	feedbackStore := matching.NewFeedbackStore(sqlDB)
 
 	// --- AI extractor ---
 	var extractor *extraction.Extractor
@@ -214,14 +253,19 @@ func main() {
 			RerankModel:         cfg.RerankModel,
 			RerankDialect:       cfg.RerankDialect,
 			Registry:            reg,
-			// External inference (SiliconFlow) authenticates with its own API
-			// key in the Authorization header. The manager normally auto-attaches
-			// this service's OAuth bearer, which would clobber that header ΓåÆ SF
-			// 401. client.WithHTTPNoAuth() (frame v1.97.8+) hands us the full
-			// manager client ΓÇö OTEL spans, retry, connection pooling ΓÇö but with
-			// NO bearer, so the SF key survives. Per-call context deadlines
-			// (PooledReranker, Embed/Prompt) bound each request.
-			HTTPClient: svc.HTTPClientManager().Client(ctx, frameclient.WithHTTPNoAuth()),
+			// API-key auth and the extractor's own retries: no service
+			// bearer, no Frame retry underneath (outbound.Options). Each peer
+			// class gets its timeout at construction: chat generation runs
+			// for minutes, embeddings and rerank for seconds.
+			HTTPClient: svc.HTTPClientManager().Client(ctx,
+				outbound.Options(time.Duration(cfg.InferenceTimeoutSec)*time.Second)...),
+			EmbeddingHTTPClient: svc.HTTPClientManager().Client(ctx,
+				outbound.Options(time.Duration(cfg.EmbeddingTimeoutSec)*time.Second)...),
+			// One process-wide bound on chat calls; user-facing calls run at
+			// INFERENCE_PRIORITY, enrichment at extraction.PriorityBackground.
+			ChatMaxConcurrency:  cfg.InferenceMaxConcurrency,
+			ChatPriority:        cfg.InferencePriority,
+			ChatPriorityEnabled: cfg.InferencePriorityEnabled,
 		})
 		log.WithField("url", redact.URL(infBase)).Info("AI extraction enabled")
 	}
@@ -263,20 +307,28 @@ func main() {
 	if uri := strings.TrimSpace(cfg.NotificationServiceURI); uri != "" {
 		cli, nErr := setupNotificationClient(ctx, &cfg)
 		if nErr != nil {
-			log.WithError(nErr).Warn("notify: notification client init failed; user mail degraded until fixed")
-		} else {
-			notificationCli = cli
-			log.WithField("uri", redact.URL(uri)).Info("notify: service-notification client enabled")
+			log.WithError(nErr).Fatal("notify: notification client")
 		}
+		notificationCli = cli
+		if transient, perr := notify.ProbeSender(ctx, cli, notify.RequiredTemplateNamesFor(notifyTemplatesFromConfig(&cfg))...); perr != nil {
+			if !transient {
+				log.WithError(perr).Fatal("notify: sender partition not ready (run the setup Job)")
+			}
+			log.WithError(perr).Warn("notify: notification unreachable at boot; sends retry")
+		}
+		log.WithField("uri", redact.URL(uri)).Info("notify: service-notification client enabled")
 	} else {
 		log.Warn("notify: NOTIFICATION_SERVICE_URI unset ΓÇö candidate notifications will not be queued")
 	}
 	notifyTemplates := notify.Templates{
 		MatchesReady:     cfg.MessageTemplateMatchesReady,
+		MatchesFree:      cfg.MessageTemplateMatchesFree,
 		MatchesDigest:    cfg.MessageTemplateMatchesDigest,
 		WeeklyJobsDigest: cfg.MessageTemplateWeeklyJobsDigest,
 		CVStaleNudge:     cfg.MessageTemplateCVStaleNudge,
 		ATSReport:        cfg.MessageTemplateATSReport,
+		PassEndingSoon:   cfg.MessageTemplatePassEndingSoon,
+		PassEnded:        cfg.MessageTemplatePassEnded,
 	}
 	// Soft ensure at runtime so a missed setup Job can self-heal without
 	// blocking boot. Setup path still fails hard if ensure fails.
@@ -295,7 +347,7 @@ func main() {
 		}
 		var alerts bool
 		err := sqlDB.QueryRowContext(ctx,
-			`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE id = $1`,
+			`SELECT COALESCE(match_alerts, false) FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
 			candidateID,
 		).Scan(&alerts)
 		return err == nil && alerts
@@ -309,6 +361,36 @@ func main() {
 			return billing.EntitlementsFor("")
 		}
 		return billing.EntitlementsForProfile(sub, planID)
+	}
+	// Free tier (ui/data/free_tier.json), enforced server-side for unpaid
+	// candidates: shortlist + locked count, no fit score / direct apply,
+	// saved-jobs cap, delayed match alerts.
+	freeGate := &freetier.Gate{
+		Limits:    freetier.Default(),
+		Tier:      freetier.SQLTier{DB: sqlDB},
+		Shortlist: matching.NewStore(sqlDB),
+		MinScore:  cfg.MatchingMinScore,
+	}
+	matchAlerts := &alerts.Dispatcher{
+		Notify:      notificationCli,
+		Templates:   notifyTemplates,
+		ProfileID:   profileIDForCandidate,
+		SiteURL:     cfg.PublicSiteURL,
+		UpgradeURL:  adminv1.ResolvePlansURL(cfg.PlansURL, cfg.PublicSiteURL),
+		FreeTier:    freeGate,
+		DB:          dbFn,
+		WantsAlerts: wantsMatchAlerts,
+		Hidden:      feedbackStore.HiddenOpportunityIDs,
+		RestoreFirstMatch: func(ctx context.Context, candidateID string) error {
+			return candidatestore.RestoreFirstMatchAlert(ctx, sqlDB, candidateID)
+		},
+		WantsFirstMatch: func(ctx context.Context, candidateID string) bool {
+			if sqlDB == nil {
+				return false
+			}
+			ok, err := candidatestore.AcceptsEmail(ctx, sqlDB, candidateID)
+			return err == nil && ok
+		},
 	}
 	var weekCounter httpv1.WeekCounter
 	if persistStore != nil {
@@ -327,15 +409,32 @@ func main() {
 		Templates:       notifyTemplates,
 		ProfileID:       profileIDForCandidate,
 		PublicSiteURL:   cfg.PublicSiteURL,
+		Alerts:          matchAlerts,
 	})
 	// CV scorer is free tools + pipeline (works when embedding/inference is configured).
 	var cvScorer *cv.Scorer
 	if extractor != nil {
 		cvScorer = cv.NewScorer(extractor)
 	}
+	// cvService is the CV upload business layer: the upload handlers and
+	// the queued sectioning share it. Its collaborators are assembled
+	// further down; the queue consumers only start with svc.Run.
+	cvJobs := candidatestore.NewCVJobRepository(dbFn)
+	cvService := &cvupload.Service{
+		Jobs: cvJobs,
+		Enqueue: func(ctx context.Context, envelope []byte) error {
+			return svc.QueueManager().Publish(ctx, eventsv1.SubjectCVExtract, envelope)
+		},
+		// Each upload queues an LLM sectioning job.
+		RateLimit:    cfg.CVUploadRateLimit,
+		RateWindow:   cfg.CVUploadRateWindow,
+		AttemptLimit: cfg.CVUploadAttemptLimit,
+		Workers:      svc.WorkManager(),
+	}
 	if extractor != nil {
 		extractH := eventv1.NewCVExtractHandler(eventv1.CVExtractDeps{
 			Svc:                   svc,
+			Structurer:            cvService,
 			Extractor:             cvExtractorAdapter{extractor},
 			Scorer:                cvScorerAdapter{cvScorer},
 			ExtractorModelVersion: cfg.InferenceModel,
@@ -412,9 +511,26 @@ func main() {
 		}
 	}
 
+	// Empty-state cache: Valkey when configured, so every replica sees a
+	// widening's invalidation; else Frame's bounded in-memory cache.
+	emptyStateRaw := cache.NewInMemoryCache()
+	if cfg.ValkeyURL != "" {
+		raw, rawErr := framevalkey.New(cache.WithDSN(data.DSN(cfg.ValkeyURL)))
+		if rawErr != nil {
+			log.WithError(rawErr).Fatal("matching: valkey empty-state cache init failed")
+		}
+		emptyStateRaw = raw
+	}
+	svc.Init(ctx, frame.WithCache(meV1.EmptyStateCacheName, emptyStateRaw))
+
 	// --- Continuous matching pipeline (Path A fan-out + Path C gap-fill) ---
 	// Path A and Path C are independent flags so killing Path C does not stop live fan-out.
 	needMatchPipeline := cfg.MatchingCandidateChangeEnabled || cfg.MatchingFanOutEnabled
+	var (
+		refanOutRef     string
+		refanOutKNN     *matching.KNN
+		refanOutRetirer *matching.Retirer
+	)
 	if needMatchPipeline {
 		gdb := dbFn(ctx, false)
 		sqlDBPipe, err := gdb.DB()
@@ -480,6 +596,10 @@ func main() {
 				if foRef == "" {
 					foRef = eventsv1.SubjectOpportunityFanOut
 				}
+				var fanOutTitles matching.TitleSimilarity
+				if extractor != nil {
+					fanOutTitles = matching.EmbeddingTitleSimilarity{Embedder: extractor}
+				}
 				foConsumer := matchingv1.NewOpportunityFanOutConsumer(matchingv1.OpportunityFanOutConsumerDeps{
 					KNN:             matchKNN,
 					Store:           matchStore,
@@ -493,8 +613,24 @@ func main() {
 					Templates:       notifyTemplates,
 					PublicSiteURL:   cfg.PublicSiteURL,
 					DefaultMinScore: cfg.MatchingMinScore,
+					Alerts:          matchAlerts,
+					Facts:           matchKNN,
+					Seekers:         candidatestore.SeekerStore{DB: sqlDBPipe},
+					Titles:          fanOutTitles,
+					Feedback:        matching.NewFeedbackStore(sqlDBPipe),
 				})
 				svc.Init(ctx, frame.WithRegisterSubscriber(foRef, foURI, foConsumer))
+				// Operator re-fan-out publishes onto the queue this consumer drains.
+				refanOutRef = foRef + ".refanout"
+				refanOutURI := strings.TrimSpace(cfg.MatchingRefanOutPublishURI)
+				if refanOutURI == "" {
+					refanOutURI = foURI
+				}
+				svc.Init(ctx, queueurl.RegisterPublisher(refanOutRef, refanOutURI))
+				refanOutKNN = matchKNN
+				refanOutRetirer = &matching.Retirer{
+					DB: sqlDBPipe, Facts: matchKNN, Seekers: candidatestore.SeekerStore{DB: sqlDBPipe}, Titles: fanOutTitles,
+				}
 				log.WithField("queue", foRef).WithField("uri", redact.URL(foURI)).
 					Info("matching: Path A fan-out LIVE ΓÇö new jobs ΓåÆ conversation-grounded candidate_matches (weekly+daily caps)")
 			}
@@ -584,8 +720,11 @@ func main() {
 		matchIndexStore = matching.NewIndexStore(sqlDB)
 	}
 	var placementEmbedder placement.Embedder
+	// titleSim compares seeker and listing titles for the occupation gate.
+	var titleSim matching.TitleSimilarity
 	if extractor != nil {
 		placementEmbedder = extractor
+		titleSim = matching.EmbeddingTitleSimilarity{Embedder: extractor}
 	}
 	placementSvc := &placement.Service{
 		Store:        placementStore,
@@ -596,26 +735,35 @@ func main() {
 		EmbedQueue:   cfg.CandidateEmbeddingQueueName,
 		ModelVersion: cfg.EmbeddingModel,
 	}
+	if sqlDB != nil {
+		placementSvc.SeekerQuery = func(ctx context.Context, candidateID string) string {
+			p, err := candidatestore.LoadSeekerProfile(ctx, sqlDB, candidateID)
+			if err != nil {
+				util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).
+					Warn("placement: seeker profile unavailable; embedding the persona summary")
+				return ""
+			}
+			return p.QueryText()
+		}
+	}
 	if matchIndexStore != nil {
 		// Assign only a real store: a nil *IndexStore in the interface
 		// field would pass placement's nil checks and panic on use.
 		placementSvc.Index = matchIndexStore
 	}
 
-	uploadDeps := httpv1.UploadDeps{
-		Svc:       svc,
-		Archive:   arch,
-		Text:      textExtractor{},
-		Files:     cvFiles,
-		Profiles:  profileCV,
-		Placement: placementSvc,
-		Drafts:    candidateRepo,
-		DB:        sqlDB,
-		Contacts:  contactDir,
-	}
+	cvService.Archive = arch
+	cvService.Text = textExtractor{}
+	cvService.Files = cvFiles
+	cvService.Profiles = profileCV
+	cvService.Placement = placementSvc
+	cvService.Drafts = httpv1.CVDraftAdapter{Drafts: candidateRepo}
+	cvService.DB = sqlDB
+	cvService.Contacts = contactDir
 	if extractor != nil {
-		uploadDeps.Structure = cvExtractorAdapter{extractor}
+		cvService.Structure = cvExtractorAdapter{extractor}
 	}
+	uploadDeps := httpv1.UploadDeps{CV: cvService}
 	// Legacy upload/preferences/match paths require auth ΓÇö identity from JWT
 	// subject (or X-Candidate-ID only when OIDC is unset in dev).
 	mux.Handle("POST /candidates/cv/upload", authMW(httpv1.UploadHandler(uploadDeps)))
@@ -629,6 +777,7 @@ func main() {
 	mux.Handle("POST /candidates/preferences", authMW(httpv1.PreferencesHandler(svc, sqlDB)))
 	mux.Handle("GET /candidates/match", authMW(httpv1.MatchHandler(httpv1.MatchDeps{
 		Svc:             svc,
+		ServiceCtx:      ctx,
 		Store:           candStore,
 		Search:          search,
 		Persist:         persistStore,
@@ -639,6 +788,8 @@ func main() {
 		Templates:       notifyTemplates,
 		ProfileID:       profileIDForCandidate,
 		PublicSiteURL:   cfg.PublicSiteURL,
+		FreeTier:        freeGate,
+		Alerts:          matchAlerts,
 	})))
 
 	// --- /me/subscription (dashboard summary) ---
@@ -650,7 +801,7 @@ func main() {
 	var meSubMatches httpv1.MatchSummarizer
 	if gdb := dbFn(ctx, true); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
-			meSubMatches = matching.NewStore(sqlDB)
+			meSubMatches = httpv1.FreeTierSummaries{Inner: matching.NewStore(sqlDB), Gate: freeGate}
 		} else {
 			log.WithError(dbErr).Warn("me/subscription: sql.DB unwrap failed; counts will be zero")
 		}
@@ -689,6 +840,8 @@ func main() {
 	mux.Handle("PUT /me/onboarding", onboardingHandler)
 	// POST /me/chat — shared preference / intake + opportunity side-chat.
 	// Always platform chat-agent; no local LLM/heuristic fallback.
+	// Background loops registered once, at the end, through background.Option.
+	var backgroundLoops []background.Loop
 	var chatHandler http.HandlerFunc
 	if cfg.ChatAgentEnabled && strings.TrimSpace(cfg.ChatAgentServiceURI) != "" {
 		agentClient := chatagentclient.New(
@@ -726,12 +879,15 @@ func main() {
 				}
 			}
 		}
+		chatSessions := httpv1.NewChatSessionStore()
 		chatHandler = httpv1.MeChatAgentHandler(&httpv1.MeChatAgentDeps{
 			Client:    agentClient,
 			Drafts:    candidateRepo,
 			Placement: placementSvc,
 			Profiles:  profileCV,
+			Sessions:  chatSessions,
 		})
+		backgroundLoops = append(backgroundLoops, httpv1.SessionEndLoop(chatSessions, agentClient))
 		util.Log(ctx).WithField("uri", redact.URL(cfg.ChatAgentServiceURI)).Info("me/chat: using platform chat-agent")
 	} else {
 		util.Log(ctx).Error("me/chat: CHAT_AGENT_ENABLED and CHAT_AGENT_SERVICE_URI are required — no local fallback")
@@ -752,6 +908,8 @@ func main() {
 			// so the PreferenceMatchHandler gives a freshly-onboarded
 			// candidate gap-fill matches even before/without a CV.
 			Match: &onboardMatchTrigger{svc: svc},
+			// Optional phone number → ProfileService contact (id on the row).
+			Contacts: contactDir,
 		}),
 	))
 
@@ -766,10 +924,42 @@ func main() {
 		}
 	}
 	savedJobsHandler := authMW(httpv1.SavedJobsHandler(httpv1.SavedJobsDeps{
-		Store: savedJobsStore,
+		Store:    savedJobsStore,
+		FreeTier: freeGate,
 	}))
 	mux.Handle("POST /me/saved-jobs", savedJobsHandler)
 	mux.Handle("DELETE /me/saved-jobs/{opportunity_id}", savedJobsHandler)
+
+	// /me/match-feedback — "Good match" / "Not for me" on a match. A
+	// not-for-me vote hides the listing from the shortlist and digests.
+	// nudgeRematch (set with the /api/me deps below) matches a seeker again
+	// after their location nudge changed; a vote runs it on the worker pool.
+	var nudgeRematch func(ctx context.Context, key string) error
+	matchFeedbackHandler := authMW(httpv1.MatchFeedbackHandler(httpv1.MatchFeedbackDeps{
+		Store: feedbackStore,
+		Seekers: func(ctx context.Context, candidateID string) (*matching.SeekerProfile, error) {
+			return candidatestore.LoadSeekerProfile(ctx, sqlDB, candidateID)
+		},
+		Rematch: func(reqCtx context.Context, candidateID string) {
+			if nudgeRematch == nil {
+				return
+			}
+			job := workerpool.NewJob(func(jobCtx context.Context, _ workerpool.JobResultPipe[struct{}]) error {
+				if err := nudgeRematch(jobCtx, candidateID); err != nil {
+					util.Log(jobCtx).WithError(err).WithField("candidate_id", candidateID).
+						Warn("me/match-feedback: re-match after the location nudge changed failed")
+				}
+				return nil
+			})
+			if err := frame.SubmitJob(ctx, svc, job); err != nil {
+				util.Log(reqCtx).WithError(err).WithField("candidate_id", candidateID).
+					Warn("me/match-feedback: worker pool refused the re-match; the next refresh applies the nudge")
+			}
+		},
+	}))
+	mux.Handle("GET /me/match-feedback", matchFeedbackHandler)
+	mux.Handle("PUT /me/match-feedback/{opportunity_id}", matchFeedbackHandler)
+	mux.Handle("DELETE /me/match-feedback/{opportunity_id}", matchFeedbackHandler)
 
 	// /me/opportunities ΓÇö unified feed (joins matches + saved + applications).
 	// Constructs a fresh *matching.Store from the same pool the subscription
@@ -786,7 +976,7 @@ func main() {
 				}),
 			))
 			mux.Handle("GET /me/opportunities", authMW(
-				httpv1.OpportunitiesHandler(httpv1.OpportunitiesDeps{Store: oppFeedStore}),
+				httpv1.OpportunitiesHandler(httpv1.OpportunitiesDeps{Store: oppFeedStore, FreeTier: freeGate}),
 			))
 		} else {
 			log.WithError(dbErr).Warn("me/opportunities: sql.DB unwrap failed; GET /me/opportunities not registered")
@@ -885,6 +1075,7 @@ func main() {
 				Notify:        notificationCli,
 				Template:      cfg.MessageTemplateATSReport,
 				PublicSiteURL: cfg.PublicSiteURL,
+				FreeTier:      freeGate,
 			}
 			billingActivator = billingActivator.WithOneTimeFulfiller(&httpv1.ATSReportFulfiller{Deps: atsReportDeps})
 			mux.Handle("POST /me/tools/ats-report", authMW(httpv1.ATSReportCheckoutHandler(atsReportDeps)))
@@ -915,9 +1106,10 @@ func main() {
 	if checkoutStore != nil {
 		mux.Handle("GET /billing/checkout/status", authMW(
 			httpv1.CheckoutStatusHandler(httpv1.CheckoutStatusDeps{
-				Gateway:   billingGateway,
-				Store:     checkoutStore,
-				Activator: billingActivator,
+				Gateway:    billingGateway,
+				Store:      checkoutStore,
+				Activator:  billingActivator,
+				Candidates: candidateRepo,
 			}),
 		))
 	} else {
@@ -964,6 +1156,66 @@ func main() {
 		log.Warn("_admin/billing/reconcile: store/activator unavailable; reconcile route not registered")
 	}
 
+	// One-month passes never renew on their own: Trustage fires this hourly
+	// to email holders 3 days before and after their pass ends.
+	mux.Handle("POST /_admin/billing/pass_reminders", httpmw.RequireAdmin(adminAuth,
+		adminv1.PassRemindersHandler(adminv1.PassRemindersDeps{
+			Store:         candidateRepo,
+			Send:          adminv1.NotifySender(notificationCli),
+			Templates:     notifyTemplates,
+			PublicSiteURL: cfg.PublicSiteURL,
+		})))
+
+	// POST /_admin/matches/refanout — operator re-fan-out of the live
+	// catalogue after a matching rule change (docs/ops/matching-pipeline.md).
+	if refanOutKNN != nil {
+		mux.Handle("POST /_admin/matches/refanout",
+			httpmw.RequireAdmin(adminAuth, adminv1.RefanOutHandler(adminv1.RefanOutDeps{
+				Lister:           refanOutKNN,
+				Publisher:        adminv1.NewQueueFanOutPublisher(svc, refanOutRef),
+				MaxBatch:         cfg.MatchingRefanOutMaxBatch,
+				RatePerSec:       cfg.MatchingRefanOutRatePerSec,
+				Retirer:          refanOutRetirer,
+				MaxRetireBatch:   cfg.MatchingRetireMaxBatch,
+				MaxRetirePerCall: cfg.MatchingRetireMaxPerCall,
+				MaxRetireCall:    time.Duration(cfg.MatchingRetireMaxCallSeconds) * time.Second,
+			})))
+	}
+
+	// Match feedback for operators: aggregate metrics, the anonymised eval
+	// export (make eval-matching EVAL_FEEDBACK_CASES=…) and the supply-gap
+	// report (empty or thin shortlists by occupation and country).
+	feedbackAdmin := adminv1.MatchFeedbackAdminDeps{
+		Store: feedbackStore,
+		Seekers: func(ctx context.Context, candidateID string) (*matching.SeekerProfile, error) {
+			return candidatestore.LoadSeekerProfile(ctx, sqlDB, candidateID)
+		},
+		ShortlistFloor: matching.ShortlistFloor(cfg.MatchingMinScore),
+	}
+	mux.Handle("GET /_admin/matches/feedback/metrics",
+		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackMetricsHandler(feedbackAdmin)))
+	mux.Handle("GET /_admin/matches/feedback/export",
+		httpmw.RequireAdmin(adminAuth, adminv1.MatchFeedbackExportHandler(feedbackAdmin)))
+	mux.Handle("POST /_admin/matches/feedback/sweep",
+		httpmw.RequireAdmin(adminAuth, adminv1.FeedbackSweepHandler(adminv1.FeedbackSweepDeps{
+			ExpireAvoid: feedbackStore.ExpireAvoid,
+			DirtyAvoid:  feedbackStore.DirtyAvoidKeys,
+			Rematch: func(ctx context.Context, key string) error {
+				if nudgeRematch == nil {
+					return nil
+				}
+				return nudgeRematch(ctx, key)
+			},
+			ClearOldReasonText: feedbackStore.ClearOldReasonText,
+		})))
+	mux.Handle("GET /_admin/matches/supply-gaps",
+		httpmw.RequireAdmin(adminAuth, adminv1.SupplyGapsHandler(adminv1.SupplyGapsDeps{
+			Gaps: func(ctx context.Context, opt matching.SupplyGapOptions) ([]matching.SupplyGap, error) {
+				return matching.SupplyGaps(ctx, sqlDB, opt)
+			},
+			ShortlistFloor: matching.ShortlistFloor(cfg.MatchingMinScore),
+		})))
+
 	// --- Trustage admin endpoints (shared secret or admin JWT) ---
 	mux.Handle("POST /_admin/cv/stale_nudge",
 		httpmw.RequireAdmin(adminAuth, adminv1.CVStaleNudgeHandler(adminv1.CVStaleNudgeDeps{
@@ -981,6 +1233,7 @@ func main() {
 		httpmw.RequireAdmin(adminAuth, adminv1.WeeklyJobsDigestHandler(adminv1.WeeklyJobsDigestDeps{
 			Svc:             svc,
 			Lister:          unpaidLister,
+			Claimer:         candidateRepo,
 			Jobs:            newJobsLister,
 			Stats:           weeklyStats,
 			PlansURL:        cfg.PlansURL,
@@ -993,6 +1246,7 @@ func main() {
 			Templates:       notifyTemplates,
 			ProfileID:       profileIDForCandidate,
 			PublicSiteURL:   cfg.PublicSiteURL,
+			Hidden:          feedbackStore,
 		})))
 
 	// POST /_admin/matches/weekly_digest ΓÇö Trustage digest cron (schedule
@@ -1001,28 +1255,7 @@ func main() {
 	// and DIGEST_* env (weekday + timezone). Free/unpaid ΓåÆ weekly_jobs_digest.
 	if gdb := dbFn(ctx, false); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
-			activeLister := adminv1.NewRepoActiveCandidateLister(
-				func(ctx context.Context, limit int) ([]adminv1.DigestAudienceMember, error) {
-					rows, lErr := candidateRepo.ListPaidActive(ctx, limit)
-					if lErr != nil {
-						return nil, lErr
-					}
-					out := make([]adminv1.DigestAudienceMember, 0, len(rows))
-					for _, c := range rows {
-						digest := matching.NormalizeDigestCadence(c.EmailDigest)
-						ws, ce := c.WeeklySummary, c.CommEmail
-						if strings.TrimSpace(c.EmailDigest) == "" {
-							ws, ce = true, true
-						}
-						out = append(out, adminv1.DigestAudienceMember{
-							ID:            c.ID,
-							EmailDigest:   digest,
-							WeeklySummary: ws,
-							CommEmail:     ce,
-						})
-					}
-					return out, nil
-				}, 5000)
+			activeLister := adminv1.NewRepoActiveCandidateLister(candidateRepo)
 			matchStoreAdmin := matching.NewStore(sqlDB)
 			mux.Handle("POST /_admin/matches/weekly_digest",
 				httpmw.RequireAdmin(adminAuth, adminv1.MatchesWeeklyDigestHandler(adminv1.MatchesWeeklyDigestDeps{
@@ -1042,11 +1275,14 @@ func main() {
 					DefaultCadence:  cfg.DigestDefaultCadence,
 					WeeklyWeekday:   digestWeekday,
 					Location:        digestLoc,
-					Toucher:         candidateRepo,
+					Claimer:         candidateRepo,
 					NotificationCli: notificationCli,
 					Templates:       notifyTemplates,
 					ProfileID:       profileIDForCandidate,
 					PublicSiteURL:   cfg.PublicSiteURL,
+					SeekerDB:        sqlDB,
+					SeekerEmbedder:  placementEmbedder,
+					Titles:          titleSim,
 				})))
 		} else {
 			log.WithError(dbErr).Warn("_admin/matches/weekly_digest: sql.DB unwrap failed; route not registered")
@@ -1084,12 +1320,22 @@ func main() {
 			Contacts:         contactDir, // platform ProfileService — sole contact store
 			// Rebuild embedding on-demand when match refresh finds no vector
 			// (async embed after CV upload can lag or fail silently).
-			Placement: placementSvc,
+			Placement:   placementSvc,
+			Titles:      titleSim,
+			FreeTier:    freeGate,
+			EmptyStates: meV1.NewEmptyStateCache(svc.CacheManager(), meV1.EmptyStateCacheName),
+			Feedback:    feedbackStore,
 		}
 		meV1.Mount(mux, extDeps, authMW)
+		nudgeRematch = extDeps.RematchAfterNudge
+		locationNudge := authMW(meV1.LocationNudgeHandler(extDeps))
+		mux.Handle("GET /me/location-nudge", locationNudge)
+		mux.Handle("DELETE /me/location-nudge", locationNudge)
 		// Gateway-visible aliases: SPA calls /matching/me/* (same shape as
 		// /me/subscription, /me/opportunities).
 		mux.Handle("POST /me/matches/refresh", authMW(meV1.RefreshMatchesHandler(extDeps)))
+		mux.Handle("GET /me/matches/empty-state", authMW(meV1.EmptyStateHandler(extDeps)))
+		mux.Handle("POST /me/matches/widen", authMW(meV1.WidenHandler(extDeps)))
 		mux.Handle("POST /me/matches/{match_id}/dismiss", authMW(meV1.DismissMatchHandler(extDeps)))
 		mux.Handle("GET /me/notifications", authMW(meV1.NotificationsHandler(extDeps)))
 		mux.Handle("PUT /me/notifications", authMW(meV1.NotificationsHandler(extDeps)))
@@ -1097,6 +1343,18 @@ func main() {
 		mux.Handle("PUT /me/profile-fields", authMW(meV1.ProfileFieldsHandler(extDeps)))
 		log.Info("matching: /api/me/* routes + /me/matches/refresh|dismiss + /me/notifications + /me/profile-fields")
 	}
+
+	// Consented talent (Stawi CV Hire). The candidate opts in or out with
+	// /me/employer-discovery; the ATS lists opted-in candidates with its
+	// own service token (internal role, this app's audience, a listed
+	// service_name), never a user or admin token.
+	mux.Handle("GET /me/employer-discovery", authMW(httpv1.EmployerDiscoveryHandler(sqlDB)))
+	mux.Handle("PUT /me/employer-discovery", authMW(httpv1.EmployerDiscoveryHandler(sqlDB)))
+	talentCallers := httpmw.ParseServiceCallers(cfg.TalentServiceCallers)
+	mux.Handle("GET /_internal/talent", httpmw.RequireServiceCaller(authenticator, talentCallers,
+		cfg.GetResourceAudience(), httpv1.TalentSearchHandler(sqlDB)))
+	mux.Handle("GET /_internal/talent/consent", httpmw.RequireServiceCaller(authenticator, talentCallers,
+		cfg.GetResourceAudience(), httpv1.TalentConsentHandler(sqlDB)))
 
 	// definitions.changed.v1 broadcast ΓÇö invalidates the loader cache
 	// and live-rebuilds the kind registry on admin edits. Registered as
@@ -1119,6 +1377,41 @@ func main() {
 	}
 
 	svc.Init(ctx, frame.WithHTTPHandler(mux))
+	// The service's only background consumer (pkg/background): delayed
+	// free-tier match alerts fall due here, and queued placement re-embeds.
+	// Placement personas rewritten outside a rebuild (setup data fixtures)
+	// get their match vector rebuilt here.
+	reembedDeps := &meV1.Deps{DB: sqlDB, Placement: placementSvc}
+	placementReembed := &placement.ReembedWorker{
+		DB: dbFn,
+		Reembed: func(ctx context.Context, candidateID string) error {
+			return meV1.ReembedCandidate(ctx, reembedDeps, candidateID)
+		},
+	}
+	loops := append(backgroundLoops,
+		matchAlerts.Loop(time.Minute),
+		placementReembed.Loop(time.Minute),
+		// CV sectioning jobs whose queue retries ran out stay processing;
+		// fail them so the candidate is told and can upload again.
+		cvupload.Reaper(cvJobs, 5*time.Minute),
+	)
+	if cfg.CandidateReembedEnabled && extractor != nil && sqlDB != nil {
+		loops = append(loops, (&matchingv1.CandidateReembedder{
+			DB: sqlDB, Index: matching.NewIndexStore(sqlDB), Embedder: extractor,
+			// Persona-owned vectors are rebuilt by the placement re-embed
+			// worker above, from the persona.
+			QueuePersona: func(ctx context.Context, candidateID string) error {
+				// A fresh reason per claim: a candidate whose vector goes
+				// stale again is queued again, not deduped against an
+				// earlier, settled rebuild (the claim lease already stops
+				// duplicates).
+				return placement.EnqueueReembed(dbFn(ctx, false).WithContext(ctx), candidateID,
+					fmt.Sprintf("embed-version-%d-%s", matching.CandidateEmbedVersion, util.IDString()))
+			},
+			Batch: cfg.CandidateReembedBatch, Interval: cfg.CandidateReembedInterval,
+		}).Loop())
+	}
+	svc.Init(ctx, background.Option(loops...))
 
 	if err := svc.Run(ctx, ""); err != nil {
 		log.WithError(err).Error("candidates: service run failed")
@@ -1174,8 +1467,12 @@ func (t *onboardMatchTrigger) TriggerInitialMatch(ctx context.Context, candidate
 
 type textExtractor struct{}
 
-func (textExtractor) FromPDF(b []byte) (string, error)  { return extraction.ExtractTextFromPDF(b) }
-func (textExtractor) FromDOCX(b []byte) (string, error) { return extraction.ExtractTextFromDOCX(b) }
+func (textExtractor) FromPDF(ctx context.Context, b []byte) (string, error) {
+	return extraction.ExtractTextFromPDFContext(ctx, b)
+}
+func (textExtractor) FromDOCX(_ context.Context, b []byte) (string, error) {
+	return extraction.ExtractTextFromDOCX(b)
+}
 
 // firstCSVToken returns the first non-empty comma-separated token (for
 // multi-key inference secrets shared with chat-agent).
@@ -1308,7 +1605,9 @@ func (a *candidateOnboardAdapter) OnboardAtomically(ctx context.Context, profile
 			return fmt.Errorf("job seeker ensure: %w", err)
 		}
 		mutate(cand)
-		if err := txRepo.Update(ctx, cand); err != nil {
+		// Named columns only: a full-row save would write back the billing
+		// columns read above and undo a payment activated meanwhile.
+		if err := txRepo.SaveOnboarding(ctx, cand); err != nil {
 			return fmt.Errorf("candidate update: %w", err)
 		}
 		// Keep the preference-chat transcript available for later refine.
@@ -1465,15 +1764,27 @@ func setupNotificationClient(
 	ctx context.Context,
 	cfg *candidatesconfig.CandidatesConfig,
 ) (notificationv1connect.NotificationServiceClient, error) {
-	return connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+	// Without the sender partition mail goes out under this service
+	// account's own (root) partition, From the platform address instead of
+	// hello@stawicv.com.
+	sender := notify.SenderPartition{TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID}
+	if err := notify.RequireSender(cfg.NotificationServiceURI, sender); err != nil {
+		return nil, err
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
 		Endpoint:              cfg.NotificationServiceURI,
 		WorkloadAPITargetPath: cfg.NotificationServiceWorkloadAPITargetPath,
 		ServiceID:             servicecatalog.ServiceNotification,
 	}, notificationv1connect.NewNotificationServiceClient)
+	if err != nil {
+		return nil, err
+	}
+	return notify.FromPartition(cli, sender)
 }
 
-// ensureNotificationTemplates creates the opportunities product templates in
-// service-notification if missing. Called from the setup/migrate Job.
+// ensureNotificationTemplates saves the opportunities product templates in
+// service-notification from the catalog, replacing stored copies, so wording
+// changes ship with a release. Called from the setup/migrate Job.
 // Fatals when NOTIFICATION_SERVICE_URI is set but ensure fails so digests
 // cannot silently drop. Skips with a warning when URI is empty (local/dev).
 func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.CandidatesConfig) {
@@ -1487,18 +1798,30 @@ func ensureNotificationTemplates(ctx context.Context, cfg *candidatesconfig.Cand
 	if err != nil {
 		log.WithError(err).Fatal("setup: notification client for templates")
 	}
-	tpls := notify.Templates{
+	tpls := notifyTemplatesFromConfig(cfg)
+	if err := notify.SyncFromConfig(ctx, cli, tpls); err != nil {
+		log.WithError(err).Fatal("setup: sync notification templates")
+	}
+	log.WithField("templates", notify.RequiredTemplateNames()).
+		Info("setup: notification templates synced")
+}
+
+// notifyTemplatesFromConfig is the product's template names (config
+// overrides included).
+func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Templates {
+	return notify.Templates{
 		MatchesReady:     cfg.MessageTemplateMatchesReady,
+		MatchesFree:      cfg.MessageTemplateMatchesFree,
 		MatchesDigest:    cfg.MessageTemplateMatchesDigest,
 		WeeklyJobsDigest: cfg.MessageTemplateWeeklyJobsDigest,
 		CVStaleNudge:     cfg.MessageTemplateCVStaleNudge,
 		ATSReport:        cfg.MessageTemplateATSReport,
 
 		ATSInterviewScheduled: cfg.MessageTemplateATSInterviewScheduled,
+		PassEndingSoon:        cfg.MessageTemplatePassEndingSoon,
+		PassEnded:             cfg.MessageTemplatePassEnded,
+		ATSApplicationUpdated: cfg.MessageTemplateATSApplicationUpdated,
+		ATSWorkspaceInvite:    cfg.MessageTemplateATSWorkspaceInvite,
+		ATSInterviewProposed:  cfg.MessageTemplateATSInterviewProposed,
 	}
-	if err := notify.EnsureFromConfig(ctx, cli, tpls); err != nil {
-		log.WithError(err).Fatal("setup: ensure notification templates")
-	}
-	log.WithField("templates", notify.RequiredTemplateNames()).
-		Info("setup: notification templates ensured")
 }

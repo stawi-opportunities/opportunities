@@ -2,6 +2,11 @@
 // (crawl_jobs -> job_ingest_queue -> opportunities) for
 // the admin /admin/trace/* endpoints.
 //
+// The chain spans two databases in the split deployment: crawl_jobs,
+// job_ingest_queue and sources live in the crawl database, opportunities and
+// opportunity_identities in the product database. No query joins across
+// them; the two sides are read separately and merged by hard key in Go.
+//
 // Read-only. The repo soft-fails on Postgres misses (returns nil + nil)
 // so the handler can emit 404 without inspecting GORM error types.
 package repository
@@ -83,7 +88,8 @@ type OpportunityVariant struct {
 
 // TraceRepository wraps the read queries that walk the audit chain.
 type TraceRepository struct {
-	db func(ctx context.Context, readOnly bool) *gorm.DB
+	db        func(ctx context.Context, readOnly bool) *gorm.DB
+	productDB func(ctx context.Context, readOnly bool) *gorm.DB
 }
 
 // NewTraceRepository wires the repo. The db factory is the same
@@ -91,6 +97,43 @@ type TraceRepository struct {
 // (frame.DatastoreManager().Pool…DB).
 func NewTraceRepository(db func(ctx context.Context, readOnly bool) *gorm.DB) *TraceRepository {
 	return &TraceRepository{db: db}
+}
+
+// WithProductDB sets the product database (opportunities,
+// opportunity_identities). Without it both sides read db (single-DB mode).
+func (r *TraceRepository) WithProductDB(db func(ctx context.Context, readOnly bool) *gorm.DB) *TraceRepository {
+	r.productDB = db
+	return r
+}
+
+func (r *TraceRepository) product(ctx context.Context) *gorm.DB {
+	if r.productDB != nil {
+		return r.productDB(ctx, true)
+	}
+	return r.db(ctx, true)
+}
+
+// slugForHardKey resolves a hard key to its canonical's slug in the product
+// database; "" when the hard key has no canonical (yet).
+func (r *TraceRepository) slugForHardKey(ctx context.Context, hardKey string) (string, error) {
+	if hardKey == "" {
+		return "", nil
+	}
+	var slugs []string
+	err := r.product(ctx).Raw(`
+		SELECT o.slug
+		  FROM opportunity_identities oi
+		  JOIN opportunities o ON o.canonical_id = oi.canonical_id
+		 WHERE oi.hard_key = ?
+		 LIMIT 1
+	`, hardKey).Scan(&slugs).Error
+	if err != nil {
+		return "", fmt.Errorf("slug for hard key: %w", err)
+	}
+	if len(slugs) == 0 {
+		return "", nil
+	}
+	return slugs[0], nil
 }
 
 // SourceSummary returns aggregate metrics for a source over a window.
@@ -223,8 +266,6 @@ func (r *TraceRepository) VariantTimeline(ctx context.Context, variantID string)
 		CurrentStage string
 		StageAt      time.Time
 		IngestedAt   time.Time
-		CanonicalID  *string
-		Slug         *string
 		LastError    *string
 	}
 	err := r.db(ctx, true).Raw(`
@@ -233,20 +274,17 @@ func (r *TraceRepository) VariantTimeline(ctx context.Context, variantID string)
 		       q.crawl_job_id,
 		       cj.scheduled_at, cj.started_at, cj.finished_at,
 		       cj.status AS crawl_status, cj.jobs_found, cj.jobs_stored,
-		       q.status, q.updated_at, q.created_at,
-		       oi.canonical_id, o.slug, q.last_error
+		       q.status, q.updated_at, q.created_at, q.last_error
 		  FROM job_ingest_queue q
 	 LEFT JOIN sources s        ON s.id  = q.source_id
 	 LEFT JOIN crawl_jobs cj    ON cj.id = q.crawl_job_id
-	 LEFT JOIN opportunity_identities oi ON oi.hard_key = q.payload->'payload'->>'hard_key'
-	 LEFT JOIN opportunities o  ON o.canonical_id = oi.canonical_id
 		 WHERE q.variant_id = ?
 		 ORDER BY q.created_at DESC
 		 LIMIT 1
 	`, variantID).Row().Scan(
 		&row.VariantID, &row.HardKey, &row.SourceID, &row.SourceType,
 		&row.CrawlJobID, &row.ScheduledAt, &row.StartedAt, &row.FinishedAt, &row.CrawlStatus, &row.JobsFound, &row.JobsStored,
-		&row.CurrentStage, &row.StageAt, &row.IngestedAt, &row.CanonicalID, &row.Slug, &row.LastError,
+		&row.CurrentStage, &row.StageAt, &row.IngestedAt, &row.LastError,
 	)
 	if err != nil {
 		// Row().Scan returns sql.ErrNoRows on miss (not gorm.ErrRecordNotFound
@@ -281,18 +319,36 @@ func (r *TraceRepository) VariantTimeline(ctx context.Context, variantID string)
 			out.CrawlJob.JobsStored = *row.JobsStored
 		}
 	}
-	if row.Slug != nil {
-		out.OpportunitySlug = *row.Slug
+	slug, err := r.slugForHardKey(ctx, row.HardKey)
+	if err != nil {
+		return nil, fmt.Errorf("VariantTimeline: %w", err)
 	}
+	out.OpportunitySlug = slug
 	if row.LastError != nil {
 		out.LastError = *row.LastError
 	}
 	return out, nil
 }
 
-// OpportunityVariants returns every processed ingestion row joined to a
-// canonical (by slug). Used for the canonical-lineage view.
+// OpportunityVariants returns every ingestion row whose hard key belongs to
+// the canonical with this slug. Used for the canonical-lineage view. The
+// canonical's hard keys come from the product database, the rows from the
+// crawl database.
 func (r *TraceRepository) OpportunityVariants(ctx context.Context, slug string) ([]OpportunityVariant, error) {
+	var hardKeys []string
+	err := r.product(ctx).Raw(`
+		SELECT oi.hard_key
+		  FROM opportunities o
+		  JOIN opportunity_identities oi ON oi.canonical_id = o.canonical_id
+		 WHERE o.slug = ?
+	`, slug).Scan(&hardKeys).Error
+	if err != nil {
+		return nil, fmt.Errorf("OpportunityVariants: hard keys: %w", err)
+	}
+	out := []OpportunityVariant{}
+	if len(hardKeys) == 0 {
+		return out, nil
+	}
 	type row struct {
 		VariantID  string    `gorm:"column:variant_id"`
 		SourceID   string    `gorm:"column:source_id"`
@@ -301,22 +357,19 @@ func (r *TraceRepository) OpportunityVariants(ctx context.Context, slug string) 
 		JoinedAt   time.Time `gorm:"column:joined_at"`
 	}
 	raw := []row{}
-	err := r.db(ctx, true).Raw(`
+	err = r.db(ctx, true).Raw(`
 		SELECT q.variant_id,
 		       q.source_id      AS source_id,
 		       COALESCE(s.type::text,'') AS source_type,
 		       q.created_at AS ingested_at, q.processed_at AS joined_at
 		  FROM job_ingest_queue q
-		  JOIN opportunity_identities oi ON oi.hard_key = q.payload->'payload'->>'hard_key'
-		  JOIN opportunities o ON o.canonical_id = oi.canonical_id
 	 LEFT JOIN sources s        ON s.id = q.source_id
-		 WHERE o.slug = ?
+		 WHERE q.payload->'payload'->>'hard_key' IN ?
 		 ORDER BY q.processed_at ASC
-	`, slug).Scan(&raw).Error
+	`, hardKeys).Scan(&raw).Error
 	if err != nil {
 		return nil, fmt.Errorf("OpportunityVariants: %w", err)
 	}
-	out := make([]OpportunityVariant, 0, len(raw))
 	for _, r := range raw {
 		out = append(out, OpportunityVariant{
 			VariantID:  r.VariantID,

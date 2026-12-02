@@ -253,9 +253,16 @@ message ListResourcesRequest {
   string type = 1;
   string subject_kind = 2;
   string subject_id = 3;
+  // Page size (default 50, max 200).
   int32 limit = 4;
+  // Opaque token from a previous response's next_page_token.
+  string page_token = 5;
 }
-message ListResourcesResponse { repeated Resource resources = 1; }
+message ListResourcesResponse {
+  repeated Resource resources = 1;
+  // Set when more resources follow; pass it back as page_token.
+  string next_page_token = 2;
+}
 
 // --- Availability ---
 

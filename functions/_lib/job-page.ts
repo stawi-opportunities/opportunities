@@ -2,18 +2,35 @@
 // listing types): head tags, JobPosting
 // JSON-LD and the article markup. No Workers APIs here, so the unit tests
 // (ui/e2e/unit) run them under Node. The article markup mirrors what
-// ui/app/src/components/OpportunityDetail.tsx renders for a job, so the React
-// island takes over without moving anything (no layout shift).
+// ui/app/src/components/OpportunityDetail.tsx renders for a job. For a job
+// the island keeps it and only fills its data-slot elements (enhance mode,
+// ui/app/src/ssr/mount.tsx), so keep the two in step; other listing types'
+// islands replace it without moving anything (no layout shift).
 
-import { primaryDate, resolveDeadlineIso, urgencyForDeadline } from '../../ui/app/src/utils/deadline';
+import { resolveDeadlineIso, urgencyForDeadline } from '../../ui/app/src/utils/deadline';
 import {
   employmentTypeLabel,
   schemaOrgEmploymentType,
   seniorityLabel,
 } from '../../ui/app/src/utils/labels';
 import { kindRoute } from '../../ui/app/src/utils/opportunityHref';
+import {
+  applyHost,
+  countryName as listingCountryName,
+  displayTitle,
+  monogram,
+  rowDate,
+  safeExternalUrl,
+  shortDate,
+  sourceCredit,
+} from '../../ui/app/src/utils/listing';
+import { categoryLabel } from '../../ui/app/src/utils/format';
+import { daysUntil } from '../../ui/app/src/utils/deadline';
 
-export const SITE_NAME = 'Stawi Jobs';
+import brand from '../../ui/data/brand.json';
+
+/** Product name, from the one brand config (ui/data/brand.json). */
+export const SITE_NAME: string = brand.name;
 
 export interface JobSnapshot {
   schema_version?: number;
@@ -35,6 +52,8 @@ export interface JobSnapshot {
   currency?: string;
   categories?: string[];
   attributes?: Record<string, unknown>;
+  /** Credit the listing's source requires on its page (RemoteOK, Jobicy). */
+  source_credit?: { name: string; url: string };
 }
 
 // ---------------------------------------------------------------------------
@@ -207,6 +226,26 @@ export interface PageMeta {
   description: string;
   canonical: string;
   ogTitle: string;
+  /** Absolute URL of the share image (brand.ogImage on the canonical origin). */
+  image: string;
+}
+
+/** Search results cut titles at about 60 characters; keep ours inside that. */
+export const TITLE_MAX = 60;
+/** And descriptions at about 155. */
+export const DESCRIPTION_MAX = 155;
+
+/**
+ * "<title> at <company> · <brand>" when it fits, else without the company,
+ * else the title shortened on a word boundary. Never cut the brand.
+ */
+export function seoTitle(title: string, company: string, kind: string): string {
+  const suffix = ` · ${SITE_NAME}`;
+  const full = (kind || 'job') === 'job' && company ? `${title} at ${company}` : title;
+  for (const head of [full, title]) {
+    if (head && head.length + suffix.length <= TITLE_MAX) return head + suffix;
+  }
+  return truncate(title, TITLE_MAX - suffix.length) + suffix;
 }
 
 export function buildMeta(snap: JobSnapshot, canonical: string): PageMeta {
@@ -226,12 +265,19 @@ export function buildMeta(snap: JobSnapshot, canonical: string): PageMeta {
       : [`${kindRoute(snap.kind).singular}: ${title}`, company ? `from ${company}` : '', place ? `in ${place}` : '']
           .filter(Boolean)
           .join(' ');
-  const body = plainText(snap.description_html ?? snap.description ?? '');
+  const body = plainText(snap.description_html || snap.description || '');
+  let origin = '';
+  try {
+    origin = new URL(canonical).origin;
+  } catch {
+    /* relative canonical in tests: image stays root-relative */
+  }
   return {
-    title: `${heading} — ${SITE_NAME}`,
-    ogTitle: `${heading} · Stawi`,
-    description: truncate(body ? `${lead}. ${body}` : `${lead}.`, 160),
+    title: seoTitle(title, company, snap.kind),
+    ogTitle: `${heading} · ${SITE_NAME}`,
+    description: truncate(body ? `${lead}. ${body}` : `${lead}.`, DESCRIPTION_MAX),
     canonical,
+    image: `${origin}${brand.ogImage}`,
   };
 }
 
@@ -241,16 +287,21 @@ export function headTags(meta: PageMeta, opts: { noindex: boolean }): string {
   return [
     `<title>${e(meta.title)}</title>`,
     `<meta name="description" content="${e(meta.description)}">`,
-    `<link rel="canonical" href="${e(meta.canonical)}">`,
-    opts.noindex ? '<meta name="robots" content="noindex">' : '',
+    // A closed listing (410) is not canonical anywhere: noindex alone.
+    opts.noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${e(meta.canonical)}">`,
     `<meta property="og:type" content="website">`,
-    `<meta property="og:site_name" content="${SITE_NAME}">`,
+    `<meta property="og:site_name" content="${e(SITE_NAME)}">`,
     `<meta property="og:title" content="${e(meta.ogTitle)}">`,
     `<meta property="og:description" content="${e(meta.description)}">`,
     `<meta property="og:url" content="${e(meta.canonical)}">`,
-    `<meta name="twitter:card" content="summary">`,
+    `<meta property="og:image" content="${e(meta.image)}">`,
+    '<meta property="og:image:width" content="1200">',
+    '<meta property="og:image:height" content="630">',
+    `<meta property="og:image:alt" content="${e(`${SITE_NAME}: ${brand.tagline}`)}">`,
+    `<meta name="twitter:card" content="summary_large_image">`,
     `<meta name="twitter:title" content="${e(meta.ogTitle)}">`,
     `<meta name="twitter:description" content="${e(meta.description)}">`,
+    `<meta name="twitter:image" content="${e(meta.image)}">`,
   ]
     .filter(Boolean)
     .join('');
@@ -276,6 +327,42 @@ const SALARY_UNIT: Record<string, string> = {
 };
 
 /**
+ * Sources whose terms forbid passing their listings on to other boards and
+ * search engines "including through feeds or JobPosting structured data"
+ * (Himalayas' API terms). Their listings are shown and link back, but carry
+ * no JobPosting JSON-LD and stay out of the sitemap feed (the API's
+ * redistributablePred in apps/api/cmd/sitemap.go).
+ *
+ * The source stamps its terms on the listing at ingest, from its own base
+ * URL (attributes.source_terms = "no_redistribution",
+ * pkg/crawlpolicy/source_terms.go), so the guard does not depend on where the
+ * apply URL points. Rows ingested before the stamp are recognised by an
+ * apply URL on the source until a re-crawl stamps them.
+ */
+export const NO_REDISTRIBUTION_HOSTS: readonly string[] = ['himalayas.app'];
+
+/** The source-terms value that forbids redistribution. */
+export const SOURCE_TERMS_NO_REDISTRIBUTION = 'no_redistribution';
+
+/** Whether the listing's source forbids redistributing it as structured data. */
+export function redistributionForbidden(snap: {
+  apply_url?: string;
+  attributes?: Record<string, unknown>;
+  redistribution_forbidden?: boolean;
+}): boolean {
+  if (snap.redistribution_forbidden === true) return true;
+  if (snap.attributes?.source_terms === SOURCE_TERMS_NO_REDISTRIBUTION) return true;
+  if (typeof snap.apply_url !== 'string' || !snap.apply_url) return false;
+  let host: string;
+  try {
+    host = new URL(snap.apply_url).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return false;
+  }
+  return NO_REDISTRIBUTION_HOSTS.some((d) => host === d || host.endsWith('.' + d));
+}
+
+/**
  * schema.org JobPosting per Google's job-posting guidelines, or null when a
  * required property (title, description, datePosted, hiringOrganization) is
  * missing. validThrough only when the source gave a future deadline.
@@ -284,13 +371,15 @@ export function buildJobPosting(
   snap: JobSnapshot,
   opts: { url: string; descriptionHtml: string; now: number; siteUrl: string }
 ): Record<string, unknown> | null {
+  if (redistributionForbidden(snap)) return null;
   const title = cleanTitle(snap);
   const company = cleanCompany(snap);
   const posted = snap.posted_at ? isoInstant(snap.posted_at) : null;
   if (!title || !company || !posted || !opts.descriptionHtml.trim()) return null;
   const { city, region, country, countryName: cName } = locationParts(snap);
-  // Google requires jobLocation unless the job is fully remote.
-  if (!city && !region && !country && !snap.remote) return null;
+  // Google requires jobLocation, or for a fully remote job
+  // applicantLocationRequirements (a country). With neither, no JobPosting.
+  if (!city && !region && !country) return null;
 
   const ld: Record<string, unknown> = {
     '@context': 'https://schema.org',
@@ -333,8 +422,9 @@ export function buildJobPosting(
   const min = Number(snap.amount_min) || 0;
   const max = Number(snap.amount_max) || 0;
   const currency = (snap.currency || '').trim().toUpperCase();
-  if ((min > 0 || max > 0) && /^[A-Z]{3}$/.test(currency)) {
-    const unit = SALARY_UNIT[(attr(snap, 'salary_period') ?? 'year').toLowerCase()] ?? 'YEAR';
+  // unitText is required inside the value: no salary when the period is unknown.
+  const unit = SALARY_UNIT[(attr(snap, 'salary_period') ?? '').toLowerCase()];
+  if ((min > 0 || max > 0) && /^[A-Z]{3}$/.test(currency) && unit) {
     const value: Record<string, unknown> = { '@type': 'QuantitativeValue', unitText: unit };
     if (min > 0 && max > 0 && max !== min) {
       value.minValue = Math.min(min, max);
@@ -377,34 +467,7 @@ export function buildBreadcrumbs(
 // Article markup (mirrors OpportunityDetail for kind=job, signed out)
 // ---------------------------------------------------------------------------
 
-const BRIEFCASE =
-  '<span class="inline-flex items-center justify-center" aria-hidden="true"><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" width="12" height="12"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 14.15v4.25c0 1.094-.787 2.036-1.872 2.18-2.087.277-4.216.42-6.378.42s-4.291-.143-6.378-.42c-1.085-.144-1.872-1.086-1.872-2.18v-4.25m16.5 0a2.18 2.18 0 0 0 .75-1.661V8.706c0-1.081-.768-2.015-1.837-2.175a48.114 48.114 0 0 0-3.413-.387m4.5 8.006c-.194.165-.42.295-.673.38A23.978 23.978 0 0 1 12 15.75c-2.648 0-5.195-.429-7.577-1.22a2.016 2.016 0 0 1-.673-.38m0 0A2.18 2.18 0 0 1 3 12.489V8.706c0-1.081.768-2.015 1.837-2.175a48.111 48.111 0 0 1 3.413-.387m0 0V5.25A2.25 2.25 0 0 1 10.5 3h3a2.25 2.25 0 0 1 2.25 2.25v.894m0 0a47.65 47.65 0 0 0-4.5 0"/></svg></span>';
-
-const KIND_ICON_PATHS: Record<string, string[]> = {
-  scholarship: [
-    'M4.26 10.147a60.438 60.438 0 0 0-.491 6.347A48.62 48.62 0 0 1 12 20.904a48.62 48.62 0 0 1 8.232-4.41 60.46 60.46 0 0 0-.491-6.347m-15.482 0a50.636 50.636 0 0 0-2.658-.813A59.906 59.906 0 0 1 12 3.493a59.903 59.903 0 0 1 10.399 5.84c-.896.248-1.783.52-2.658.814m-15.482 0A50.717 50.717 0 0 1 12 13.489a50.702 50.702 0 0 1 7.74-3.342',
-  ],
-  tender: [
-    'M9 12h6m-6 4h6m2 5H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5.586a1 1 0 0 1 .707.293l5.414 5.414a1 1 0 0 1 .293.707V19a2 2 0 0 1-2 2Z',
-  ],
-  deal: [
-    'M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z',
-    'M6 6h.008v.008H6V6Z',
-  ],
-  funding: [
-    'M12 6v12m-3-2.818.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
-  ],
-};
-
-function kindIcon(kind: string): string {
-  const paths = KIND_ICON_PATHS[kind];
-  if (!paths) return BRIEFCASE;
-  return `<span class="inline-flex items-center justify-center" aria-hidden="true"><svg fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" width="12" height="12">${paths
-    .map((d) => `<path stroke-linecap="round" stroke-linejoin="round" d="${d}"/>`)
-    .join('')}</svg></span>`;
-}
-
-const APPLY_LABEL: Record<string, string> = { deal: 'Redeem now', tender: 'Submit bid' };
+const APPLY_VERB: Record<string, string> = { deal: 'Get the deal', tender: 'Bid' };
 const EXPIRED_TEXT: Record<string, string> = {
   job: 'This job is no longer accepting applications.',
   scholarship: 'This scholarship is closed.',
@@ -412,12 +475,6 @@ const EXPIRED_TEXT: Record<string, string> = {
   deal: 'This deal has expired.',
   funding: 'This funding call is closed.',
 };
-
-const SHARE_ICON =
-  '<svg class="mr-1.5 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>';
-
-const EXTERNAL_ICON =
-  '<svg class="ml-1.5 h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M11 3a1 1 0 100 2h2.586l-6.293 6.293a1 1 0 101.414 1.414L15 6.414V9a1 1 0 102 0V4a1 1 0 00-1-1h-5z"/><path d="M5 5a2 2 0 00-2 2v8a2 2 0 002 2h8a2 2 0 002-2v-3a1 1 0 10-2 0v3H5V7h3a1 1 0 100-2H5z"/></svg>';
 
 function money(snap: JobSnapshot): string {
   const min = Number(snap.amount_min) || 0;
@@ -434,87 +491,213 @@ function money(snap: JobSnapshot): string {
  * The job article, wrapped like OpportunityDetail's root. `descriptionHtml`
  * must already be sanitised (sanitizeDescription).
  */
+/**
+ * The article the job page island renders first (OpportunityDetail.tsx),
+ * as static HTML: same boxes and classes, so React replacing it moves
+ * nothing (CLS) and crawlers read the whole listing without JS.
+ */
 export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: number): string {
   const e = escapeHtml;
-  const title = cleanTitle(snap);
+  const title = displayTitle(cleanTitle(snap));
   const company = cleanCompany(snap);
   const { city, region, countryName: cName } = locationParts(snap);
   const expired = isExpired(snap, now);
-  const date = primaryDate({
-    deadline: snap.deadline,
-    expires_at: snap.expires_at,
-    posted_at: snap.posted_at,
-    kind: snap.kind,
-    attributes: snap.attributes ?? null,
-    now,
-  });
   const route = kindRoute(snap.kind);
   const loginHref = `/login/?next=${encodeURIComponent(`/${route.prefix}/${snap.slug}/?apply=1`)}`;
   const emp = employmentTypeLabel(attr(snap, 'employment_type'));
   const sen = seniorityLabel(attr(snap, 'seniority'));
   const pay = money(snap);
   const logo = attr(snap, 'logo_url');
-  const initial = (company || '?').slice(0, 1).toUpperCase();
+  const host = applyHost(snap.apply_url);
+  const verb = APPLY_VERB[route.kind] ?? 'Apply';
+  const applyLabel = host ? `${verb} on ${host}` : 'Apply now';
+  const place = [city, region, cName].filter(Boolean).join(', ');
+  const deadline = sourceDeadline(snap);
 
-  const postedOk = !!snap.posted_at && !Number.isNaN(Date.parse(snap.posted_at));
-  // Mirrors DeadlineDate with showNoDeadline: no deadline → say so.
-  const dateHtml = date.source !== 'deadline'
-    ? `<span class="inline-flex flex-col items-start gap-0.5 text-sm"><span class="whitespace-nowrap text-sm text-secondary" data-date-source="none">No deadline listed</span>${
-        postedOk ? `<span class="text-xs text-secondary">Posted ${e(ago(snap.posted_at!, now))}</span>` : ''
-      }</span>`
-    : date.iso
-    ? (() => {
-        const primary = `<time datetime="${e(date.iso.slice(0, 10))}" title="${e(date.title)}" class="whitespace-nowrap tabular-nums text-sm ${e(date.toneClass)}" data-date-source="${date.source}">${e(date.label)}</time>`;
-        if (date.source === 'deadline' && snap.posted_at && !Number.isNaN(Date.parse(snap.posted_at))) {
-          return `<span class="inline-flex flex-col items-start gap-0.5 text-sm">${primary}<span class="text-xs text-secondary">Posted ${e(ago(snap.posted_at, now))}</span></span>`;
-        }
-        return primary;
-      })()
-    : '';
+  const facts: [string, string][] = [];
+  const where = [place, snap.remote ? 'Remote' : ''].filter(Boolean).join(' · ');
+  if (where) facts.push(['Location', where]);
+  if (route.kind === 'job') {
+    if (emp) facts.push(['Job type', emp]);
+    if (sen) facts.push(['Level', sen]);
+    facts.push(['Pay', pay || 'Not stated']);
+  } else if (pay) {
+    facts.push(['Value', pay]);
+  }
+
+  const posted = rowDate(null, snap.posted_at ?? null, now)?.label ?? '';
+  let timeline = posted ? `<p class="meta mt-6">${e(posted)}</p>` : '';
+  if (deadline) {
+    const left = daysUntil(deadline, now);
+    if (left !== null) {
+      const leftText = left < 0 ? 'Closed' : left === 0 ? 'Closes today' : `${left} ${left === 1 ? 'day' : 'days'} left`;
+      // How much of the posted → closes window is gone (OpportunityDetail's Timeline).
+      const start = snap.posted_at ? Date.parse(snap.posted_at) : NaN;
+      const end = Date.parse(deadline);
+      const pct =
+        Number.isFinite(start) && end > start ? Math.min(100, Math.max(2, ((now - start) / (end - start)) * 100)) : null;
+      timeline =
+        `<div class="mt-7 max-w-xl" role="group" aria-label="${e([posted, leftText, `closes ${shortDate(deadline, now)}`].filter(Boolean).join(', '))}">` +
+        (pct === null
+          ? ''
+          : '<div class="relative h-2.5 rounded-full bg-surface-muted ring-1 ring-inset ring-muted" aria-hidden="true">' +
+            `<div class="absolute inset-y-0 left-0 rounded-full bg-brand" style="width:${pct}%"></div>` +
+            `<div class="absolute -top-[7px] h-6 w-6 -translate-x-1/2 rounded-leaf-sm bg-millet ring-[3px] ring-page" style="left:${pct}%"></div>` +
+            '</div>') +
+        `<div class="mt-3 flex justify-between gap-3 text-sm text-secondary" aria-hidden="true"><span>${e(posted)}</span>` +
+        `<span class="${left <= 3 ? 'font-semibold text-warning-ink' : 'font-semibold text-main'}">${e(leftText)}</span>` +
+        `<span>Closes <b class="text-main">${e(shortDate(deadline, now))}</b></span></div></div>`;
+    }
+  }
+
+  const applyBtn = (cls: string) =>
+    !expired && safeExternalUrl(snap.apply_url)
+      ? `<a href="${e(loginHref)}" class="${cls}" rel="nofollow" data-testid="apply-button"><span class="min-w-0 break-words">${e(applyLabel)}</span></a>`
+      : `<a href="/${route.prefix}/" class="${cls}">Browse open ${e(route.plural.toLowerCase())}</a>`;
 
   return [
-    '<div class="mx-auto min-h-[100svh] max-w-7xl px-4 py-8 sm:px-6 lg:px-8" data-ssr="job">',
-    '<div class="flex flex-col gap-8 xl:flex-row xl:items-start xl:gap-8 xl:gap-x-12">',
-    '<article class="min-w-0 flex-1 xl:max-w-3xl xl:pr-2">',
-    `<nav aria-label="Breadcrumb" class="text-sm text-secondary"><a href="/" class="hover:text-main">Home</a><span class="mx-1.5">/</span><a href="/${route.prefix}/" class="hover:text-main">${route.plural}</a></nav>`,
-    expired
-      ? `<div class="mt-4 rounded-md border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900" role="status">${e(EXPIRED_TEXT[route.kind] ?? EXPIRED_TEXT.job!)}</div>`
+    // data-enhance: the job island keeps this article (the LCP heading is
+    // never repainted) and only adds the interactive parts into the slots.
+    // Other listing types' islands render richer bodies and replace it.
+    `<div class="container-page min-h-screen pb-32 pt-6 sm:pt-10 lg:pb-10" data-ssr="job"${route.kind === 'job' ? ' data-enhance' : ''}>`,
+    '<div class="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-16">',
+    '<article class="min-w-0">',
+    breadcrumbsHtml(snap, route),
+    expired ? `<p class="callout-warn mt-5" role="status">${e(EXPIRED_TEXT[route.kind] ?? EXPIRED_TEXT.job!)}</p>` : '',
+    '<header class="mt-6">',
+    // An informal ad may name no employer: no "?" tile, no empty name.
+    company
+      ? [
+          '<div class="flex items-center gap-3 text-lg font-semibold text-main">',
+          logo && /^https:\/\//.test(logo)
+            ? `<img src="${e(logo)}" alt="" width="48" height="48" class="h-12 w-12 shrink-0 rounded-leaf-sm border border-muted bg-surface object-contain">`
+            : `<span class="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink" aria-hidden="true">${e(monogram(company))}</span>`,
+          `<span class="min-w-0 break-words">${e(company)}</span>`,
+          '</div>',
+        ].join('')
       : '',
-    '<header class="mt-4 flex items-start gap-4">',
-    logo && /^https:\/\//.test(logo)
-      ? `<img src="${e(logo)}" alt="${e(company)} logo" class="h-14 w-14 shrink-0 rounded-lg border border-muted object-contain bg-surface" width="56" height="56">`
-      : `<div class="flex h-14 w-14 shrink-0 items-center justify-center rounded bg-surface-muted text-xl font-semibold text-main" aria-hidden="true">${e(initial)}</div>`,
-    '<div class="min-w-0 flex-1">',
-    '<div class="flex flex-wrap items-center gap-x-3 gap-y-1">',
-    `<h1 class="break-words text-2xl font-bold text-main [overflow-wrap:anywhere] sm:text-3xl">${e(title)}</h1>`,
-    `<span class="inline-flex items-center gap-1.5 rounded-full bg-surface-muted px-3 py-1 text-xs font-medium text-secondary">${kindIcon(route.kind)}${route.plural}</span>`,
-    '</div>',
-    `<p class="mt-1 text-sm text-main"><span class="font-medium">${e(company)}</span></p>`,
-    '<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-secondary">',
-    city ? `<span>${e(city)}</span>` : '',
-    region ? `<span>${e(region)}</span>` : '',
-    cName ? `<span>${e(cName)}</span>` : '',
-    snap.remote ? '<span class="rounded-full bg-surface-muted px-2 py-0.5 text-xs">Remote</span>' : '',
-    dateHtml,
-    '</div>',
-    '<div class="mt-4 flex flex-wrap items-center gap-3">',
-    !expired && snap.apply_url
-      ? `<a href="${e(loginHref)}" class="btn-primary" rel="nofollow">${APPLY_LABEL[route.kind] ?? 'Apply now'}${EXTERNAL_ICON}</a>`
+    `<h1 class="mt-4 break-words text-4xl [overflow-wrap:anywhere] sm:text-5xl">${e(title)}</h1>`,
+    facts.length
+      ? `<dl class="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 sm:flex sm:flex-wrap sm:gap-x-10" data-testid="job-facts">${facts
+          .map(([k, v]) => `<div class="min-w-0"><dt class="text-sm font-semibold text-secondary">${e(k)}</dt><dd class="mt-0.5 break-words font-semibold text-main">${e(v)}</dd></div>`)
+          .join('')}</dl>`
       : '',
-    `<button type="button" class="inline-flex items-center rounded-md border border-muted bg-surface px-4 py-2 text-sm font-medium text-secondary hover:bg-surface-muted">${SHARE_ICON}Copy link</button>`,
-    '</div>',
-    '</div>',
+    timeline,
     '</header>',
-    // JobBody always renders this row (even empty), so the SSR does too.
-    '<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-secondary">',
-    emp ? `<span class="rounded-full bg-surface-muted px-2 py-0.5 text-xs">${e(emp)}</span>` : '',
-    sen ? `<span class="rounded-full bg-surface-muted px-2 py-0.5 text-xs">${e(sen)}</span>` : '',
-    pay ? `<span class="font-medium text-accent-700 dark:text-accent-400">${e(pay)}</span>` : '',
-    '</div>',
-    `<section class="prose prose-slate mt-8 max-w-none dark:prose-invert" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${descriptionHtml}</section>`,
+    route.kind === 'job' ? skillsHtml(snap) : '',
+    `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${promoteSectionHeadingsHtml(descriptionHtml)}</section>`,
+    // Slots the job island fills (OpportunityDetail, enhance mode): the
+    // article above is kept, the interactive parts are added around it.
+    '<div data-slot="after-description"></div>',
+    sourceCreditHtml(snap),
+    '<div data-slot="after-article"></div>',
     '</article>',
+    '<aside class="hidden lg:block" aria-label="Apply"><div class="sticky top-24 flex flex-col gap-6"><div data-slot="apply-card"><div class="flex flex-col gap-3 rounded-leaf bg-surface-muted p-6">',
+    applyBtn('btn-primary btn-block btn-lg h-auto whitespace-normal py-3 text-center leading-snug'),
+    '</div></div><div data-slot="aside-extra"></div></div></aside>',
     '</div>',
+    '<div class="fixed inset-x-0 bottom-0 z-30 border-t border-muted bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 shadow-sticky backdrop-blur lg:hidden"><div class="mx-auto flex max-w-container items-center gap-2" data-slot="apply-bar">',
+    applyBtn('btn-primary min-w-0 flex-1 whitespace-normal text-center leading-tight'),
+    '</div></div>',
     '</div>',
+  ].join('');
+}
+
+/**
+ * DescriptionBody's outline pass (ui/app/src/utils/html.ts
+ * promoteSectionHeadings) on the sanitised description: a short top-level
+ * paragraph with no sentence punctuation, directly followed by a list,
+ * becomes an h2 ("Key responsibilities:" → "Key responsibilities"). Done
+ * here so the island's pass over the kept article finds nothing to change
+ * and the description does not shift after the bundle runs. The input is
+ * sanitizeDescription output: well-formed, br/hr the only void elements.
+ */
+export function promoteSectionHeadingsHtml(html: string): string {
+  const tags = [...html.matchAll(/<(\/?)([a-zA-Z0-9]+)\b[^>]*?(\/?)>/g)];
+  let depth = 0;
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < tags.length; i++) {
+    const t = tags[i]!;
+    const [, close, rawName, selfClose] = t;
+    const name = rawName!.toLowerCase();
+    const isVoid = name === 'br' || name === 'hr' || selfClose === '/';
+    if (!close && name === 'p' && depth === 0) {
+      // Find this paragraph's end and the tag after it.
+      let d = 0;
+      let j = i;
+      for (; j < tags.length; j++) {
+        const [, c, n, sc] = tags[j]!;
+        const nm = n!.toLowerCase();
+        if (nm === 'br' || nm === 'hr' || sc === '/') continue;
+        d += c ? -1 : 1;
+        if (d === 0) break;
+      }
+      const end = tags[j];
+      const next = tags[j + 1];
+      if (end && next && !next[1] && /^(ul|ol)$/i.test(next[2]!)) {
+        const pEnd = end.index! + end[0].length;
+        const between = html.slice(pEnd, next.index!);
+        const text = plainText(html.slice(t.index!, pEnd));
+        if (!between.trim() && text && text.length <= 70 && !/[.!?]\s/.test(text) && !/[.!?]$/.test(text)) {
+          out += html.slice(last, t.index!) + `<h2>${escapeHtml(text.replace(/\s*:\s*$/, ''))}</h2>`;
+          last = pEnd;
+          i = j;
+          continue;
+        }
+      }
+    }
+    if (isVoid) continue;
+    depth += close ? -1 : 1;
+  }
+  return out + html.slice(last);
+}
+
+/** Kind, then (jobs) country and category: OpportunityDetail's Breadcrumbs. */
+function breadcrumbsHtml(snap: JobSnapshot, route: ReturnType<typeof kindRoute>): string {
+  const e = escapeHtml;
+  const crumbs: [string, string][] = [[`/${route.prefix}/`, route.plural]];
+  const country = snap.anchor_location?.country;
+  const category = snap.categories?.[0];
+  if (route.kind === 'job' && country && /^[A-Za-z]{2}$/.test(country)) {
+    crumbs.push([`/l/${country.toLowerCase()}/`, listingCountryName(country)]);
+  }
+  if (route.kind === 'job' && category) {
+    crumbs.push([`/categories/${encodeURIComponent(category)}/`, categoryLabel(category)]);
+  }
+  const items = crumbs
+    .map(
+      ([href, label], i) =>
+        `<li class="flex items-center gap-1.5">${i > 0 ? '<span aria-hidden="true">/</span>' : ''}<a href="${e(href)}" class="rounded underline-offset-[3px] hover:text-main hover:underline">${e(label)}</a></li>`
+    )
+    .join('');
+  return `<nav aria-label="Breadcrumb" class="text-sm text-secondary"><ol class="flex flex-wrap items-center gap-1.5">${items}</ol></nav>`;
+}
+
+function stringList(snap: JobSnapshot, key: string): string[] {
+  const v = snap.attributes?.[key];
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
+}
+
+/** Required and nice-to-have skills: JobBody's skills section. */
+function skillsHtml(snap: JobSnapshot): string {
+  const e = escapeHtml;
+  const req = stringList(snap, 'skills');
+  const nice = stringList(snap, 'skills_nice_to_have');
+  if (!req.length && !nice.length) return '';
+  return [
+    '<section class="mt-8" aria-labelledby="skills-heading"><h2 id="skills-heading" class="sr-only">Skills</h2>',
+    req.length
+      ? `<h3 class="text-sm font-semibold text-main">Required skills</h3><ul class="mt-2 flex flex-wrap gap-2">${req
+          .map((x) => `<li class="rounded border border-muted bg-surface-muted px-3 py-1 text-sm text-main">${e(x)}</li>`)
+          .join('')}</ul>`
+      : '',
+    nice.length
+      ? `<h3 class="mt-4 text-sm font-semibold text-main">Nice to have</h3><ul class="mt-2 flex flex-wrap gap-2">${nice
+          .map((x) => `<li class="rounded-full bg-surface-muted px-3 py-1 text-sm text-secondary">${e(x)}</li>`)
+          .join('')}</ul>`
+      : '',
+    '</section>',
   ].join('');
 }
 
@@ -528,4 +711,16 @@ function ago(iso: string, now: number): string {
   const days = Math.floor(hrs / 24);
   if (days < 30) return `${days}d ago`;
   return new Date(iso).toLocaleDateString('en-US');
+}
+
+/**
+ * The credit a source's terms require (API source_credit): "Source: RemoteOK"
+ * with a plain, followed link to the listing on the source's site, shown to
+ * every visitor. Mirrors SourceCredit in OpportunityDetail.tsx.
+ */
+export function sourceCreditHtml(snap: { source_credit?: unknown }): string {
+  const c = sourceCredit(snap);
+  if (!c) return '';
+  const e = escapeHtml;
+  return `<p class="mt-8 text-sm text-secondary" data-testid="source-credit">Source: <a href="${e(c.url)}" class="font-semibold text-main underline underline-offset-[3px] hover:text-brand-ink">${e(c.name)}</a></p>`;
 }

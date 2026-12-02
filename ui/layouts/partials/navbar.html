@@ -1,28 +1,67 @@
-{{/* Pre-hydration header. Must match ui/app/src/components/Nav.tsx (signed-out
-     state) so the island swaps in without moving anything. The phone menu
-     button only works once React mounts; without JS the links are still in
-     the footer. */}}
-{{ $path := .RelPermalink }}
-<div id="mount-nav">
-  <header class="sticky top-0 z-40 border-b border-muted bg-nav-bg/95 backdrop-blur-xl">
-    <div class="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-      <div class="flex min-w-0 items-center gap-6">
-        <a href="/" class="flex-shrink-0" aria-label="Stawi home">
-          <img src="/images/logo.svg" alt="Stawi" width="80" height="32" class="h-8 w-auto"/>
-        </a>
-        <nav aria-label="Main" class="hidden md:block">
-          <ul class="flex items-center gap-1">
-            {{ range slice (dict "href" "/jobs/" "label" "Jobs") (dict "href" "/search/" "label" "Search") (dict "href" "/pricing/" "label" "Pricing") (dict "href" "/faq/" "label" "FAQ") }}
-            <li><a href="{{ .href }}"{{ if hasPrefix $path .href }} aria-current="page"{{ end }} class="rounded-md px-3 py-2 text-sm font-medium text-secondary hover:bg-surface-hover hover:text-main aria-[current=page]:text-main">{{ .label }}</a></li>
-            {{ end }}
-          </ul>
-        </nav>
-      </div>
-      <div class="flex items-center gap-2">
-        {{/* StawiAuth (React) replaces this placeholder with Sign in / avatar */}}
-        <div class="min-h-9 min-w-[5rem]" aria-hidden="true"></div>
-        <span class="inline-flex h-11 w-11 md:hidden" aria-hidden="true"></span>
-      </div>
+{{/*
+  Site header: a floating pill (stawi.org) with the brand, the main links and
+  the account control. Plain HTML; the phone menu is static/js/site.js (no
+  framework) and only the account control is a React island (#mount-account).
+  Signed-in links show when <html data-authed> is set (head.html sets it from
+  the session flag before first paint, AuthProvider keeps it current).
+*/}}
+{{- $path := .RelPermalink -}}
+{{- $brand := hugo.Data.brand -}}
+{{- $public := slice
+  (dict "href" "/jobs/" "label" "Jobs")
+  (dict "href" "/categories/" "label" "Categories")
+  (dict "href" "/pricing/" "label" "Pricing")
+  (dict "href" "/ats/" "label" "For employers")
+-}}
+{{- $private := slice
+  (dict "href" "/dashboard/" "label" "My shortlist")
+  (dict "href" "/dashboard/#saved" "label" "Saved")
+-}}
+<header class="site-header sticky top-0 z-40 px-2 pt-2 sm:px-3 sm:pt-3" id="site-header">
+  {{/* Fits from 320 px: below 360 px the lockup is smaller and search moves into the menu. */}}
+  <div class="mx-auto flex min-h-[60px] max-w-container items-center justify-between gap-2 rounded-full bg-nav-bg/95 py-2 pl-3 pr-1.5 shadow-nav backdrop-blur-xl sm:gap-3 sm:pl-5 sm:pr-2">
+    <a href="/" class="flex shrink-0 items-center rounded-full py-1 sm:px-1" aria-label="{{ $brand.name }} home">
+      {{ partial "brand-lockup.html" (dict "size" "nav") }}
+    </a>
+    <nav aria-label="Main" class="hidden lg:block">
+      <ul class="flex items-center gap-0.5">
+        {{- range $public }}
+        <li><a href="{{ .href }}"{{ if hasPrefix $path .href }} aria-current="page"{{ end }} class="nav-link">{{ .label }}</a></li>
+        {{- end }}
+        {{- range $private }}
+        <li data-auth="in"><a href="{{ .href }}"{{ if and (eq $path .href) (not (in .href "#")) }} aria-current="page"{{ end }} class="nav-link">{{ .label }}</a></li>
+        {{- end }}
+      </ul>
+    </nav>
+    <div class="flex min-w-0 items-center gap-1 sm:gap-1.5">
+      <a href="/search/" class="nav-icon max-[359px]:hidden" aria-label="Search jobs">
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      </a>
+      {{/* @stawi/profile renders Sign in / the avatar here. Height reserved; the width follows the control. */}}
+      <div id="mount-account" class="flex min-h-[40px] items-center justify-end"></div>
+      <button type="button" class="nav-icon lg:hidden" data-menu-toggle aria-expanded="false" aria-controls="mobile-nav" aria-label="Menu">
+        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path data-icon-open d="M4 7h16M4 12h16M4 17h16"/><path data-icon-close d="M6 6l12 12M18 6 6 18" hidden/></svg>
+      </button>
     </div>
-  </header>
-</div>
+  </div>
+
+  {{/* Phone menu: floats under the pill, so the page never moves. */}}
+  <div id="mobile-nav" class="mobile-nav lg:hidden" hidden>
+    <nav aria-label="Main" class="mx-auto mt-2 max-w-container rounded-xl bg-surface p-2 shadow-lift">
+      <ul>
+        {{- range $private }}
+        <li data-auth="in"><a href="{{ .href }}" class="mobile-nav-link">{{ .label }}</a></li>
+        {{- end }}
+        {{- range $public }}
+        <li><a href="{{ .href }}"{{ if hasPrefix $path .href }} aria-current="page"{{ end }} class="mobile-nav-link">{{ .label }}</a></li>
+        {{- end }}
+        <li><a href="/search/" class="mobile-nav-link">Search jobs</a></li>
+        <li><a href="/faq/" class="mobile-nav-link">Help and FAQ</a></li>
+      </ul>
+      <div class="mt-2 border-t border-muted p-2" data-auth="out">
+        <a href="/onboarding/" class="btn-primary btn-block">Create a free profile</a>
+      </div>
+    </nav>
+  </div>
+  <div class="mobile-nav-scrim lg:hidden" data-menu-scrim hidden></div>
+</header>

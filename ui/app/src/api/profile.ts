@@ -1,6 +1,7 @@
 import type { PlanId } from '@/utils/plans';
 import { authRuntime } from '@/auth/runtime';
 import type { ProfileFieldsPayload } from '@/utils/structuredCV';
+import { passEnd, type LegacySubscriptionFields } from '@/api/candidates';
 
 export type { ProfileFieldsPayload };
 
@@ -31,6 +32,12 @@ export interface OnboardingPayload {
   us_work_auth?: boolean | null;
   needs_sponsorship?: boolean | null;
   currency?: string;
+  /** Free-text town ("Kisumu"); older backends ignore it. */
+  town?: string;
+  /** Optional phone; stored as a ProfileService contact, never on the row. */
+  phone?: string;
+  /** Opt in to match alerts on WhatsApp. */
+  whatsapp_alerts?: boolean;
 }
 
 /**
@@ -57,11 +64,16 @@ export async function submitOnboarding(
   });
 }
 
+/** AI sectioning state of the latest upload (GET /me/cv, PUT /me/cv 202). */
+export type CVStructureStatus = 'processing' | 'done' | 'failed';
+
 /**
  * PUT /me/cv — uploads the CV via multipart `file`.
- * Server: extract text → files service (or archive) → local CV index →
- * async extract/embed for matching. Response includes extracted_text
- * for immediate chat inference plus file_id when files service stored it.
+ * Server: extract text → files service (or archive) → placement summary,
+ * then queues AI sectioning and answers 202 with structure_status
+ * "processing". Poll GET /me/cv (waitForCVStructure) until it is "done"
+ * (profile_fields + filled_fields) or "failed" (structure_error).
+ * Response includes extracted_text for immediate chat inference.
  */
 export interface UploadCVResult {
   ok: boolean;
@@ -93,8 +105,12 @@ export interface UploadCVResult {
   platform_contacts?: { id: string; detail: string }[];
   /** Stored contact ids on the candidate row. */
   cv_contact_ids?: string[];
-  /** True only after required sync AI sectioning + profile merge. */
+  /** True only after AI sectioning + profile merge (never on the 202). */
   fully_processed?: boolean;
+  /** "processing" on the 202; GET /me/cv reports the outcome. */
+  structure_status?: CVStructureStatus;
+  /** The queued sectioning job. */
+  structure_job_id?: string;
   /** Platform profile id used as files accessor_id. */
   profile_id?: string;
 }
@@ -115,6 +131,16 @@ export interface MeCVDocument {
   extracted_text?: string;
   /** Placement summary is complete enough for matching. */
   placement_ready?: boolean;
+  /** Latest upload's AI sectioning; absent before any async upload. */
+  structure_status?: CVStructureStatus;
+  structure_job_id?: string;
+  /** structure_failed | profile_missing | superseded | timeout */
+  structure_error?: string;
+  /** Profile field keys the merge filled (done). */
+  filled_fields?: string[];
+  /** Merged hub fields (done only). */
+  profile_fields?: ProfileFieldsPayload;
+  fully_processed?: boolean;
 }
 
 export async function fetchMeCV(): Promise<MeCVDocument | null> {
@@ -319,12 +345,37 @@ export async function deleteAccount(reason?: string): Promise<{ ok: boolean }> {
 export interface MeSubscription {
   plan: string | null;
   status: 'none' | 'active' | 'past_due' | 'cancelled' | 'trial';
-  renews_at?: string;
-  /** True when user cancelled; access remains until renews_at / period end. */
+  /** End of the current one-month pass (passes do not renew automatically). */
+  access_until?: string;
+  /** The holder turned off the "buy another month" reminders; access still runs to access_until. */
   cancel_at_period_end?: boolean;
   agent?: { name: string; email: string } | null;
   queued_matches: number;
   delivered_this_week: number;
+  /**
+   * Server verdict on the onboarding minimum (job wanted + country).
+   * Undefined when the backend predates it: the UI then never forces
+   * onboarding (see utils/onboardingGate.ts).
+   */
+  onboarding?: OnboardingStatus;
+}
+
+/** GET /me/subscription `onboarding`: complete, or which answers are missing. */
+export interface OnboardingStatus {
+  complete: boolean;
+  /** Server keys: "target_job_title", "country". */
+  missing: string[];
+}
+
+/** Accept only a well-formed `onboarding` object; anything else is "unknown". */
+export function parseOnboardingStatus(raw: unknown): OnboardingStatus | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as { complete?: unknown; missing?: unknown };
+  if (typeof o.complete !== 'boolean') return undefined;
+  const missing = Array.isArray(o.missing)
+    ? o.missing.filter((m): m is string => typeof m === 'string')
+    : [];
+  return { complete: o.complete, missing };
 }
 
 /**
@@ -335,14 +386,15 @@ export interface MeSubscription {
  * invents status "none" from a 5xx (that re-prompted paid users).
  */
 export async function fetchMeSubscription(): Promise<MeSubscription> {
-  const normalize = (body: MeSubscription): MeSubscription => ({
+  const normalize = (body: MeSubscription & LegacySubscriptionFields): MeSubscription => ({
     plan: body.plan ?? null,
     status: body.status ?? 'none',
-    renews_at: body.renews_at,
+    access_until: passEnd(body),
     cancel_at_period_end: Boolean(body.cancel_at_period_end),
     agent: body.agent ?? null,
     queued_matches: body.queued_matches ?? 0,
     delivered_this_week: body.delivered_this_week ?? 0,
+    onboarding: parseOnboardingStatus(body.onboarding),
   });
 
   const paths = ['/matching/me/subscription', '/matching/api/me/subscription'];
@@ -363,4 +415,124 @@ export async function fetchMeSubscription(): Promise<MeSubscription> {
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('subscription lookup failed');
+}
+
+/**
+ * Polls GET /me/cv until the sectioning job jobId (from the upload's 202)
+ * is no longer processing. A GET that still reports an older job (or a
+ * stale read) keeps polling. Resolves with the final document, or null
+ * when it is still processing after timeoutMs or signal aborts.
+ */
+export async function waitForCVStructure(
+  jobId: string,
+  opts: {
+    intervalMs?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    fetchDoc?: () => Promise<MeCVDocument | null>;
+  } = {}
+): Promise<MeCVDocument | null> {
+  const fetchDoc = opts.fetchDoc ?? fetchMeCV;
+  const deadline = Date.now() + (opts.timeoutMs ?? 180_000);
+  let interval = opts.intervalMs ?? 2_000;
+  while (Date.now() < deadline && !opts.signal?.aborted) {
+    const doc = await fetchDoc();
+    if (opts.signal?.aborted) return null;
+    if (
+      doc?.structure_job_id === jobId &&
+      doc.structure_status &&
+      doc.structure_status !== 'processing'
+    ) {
+      return doc;
+    }
+    await sleep(interval, opts.signal);
+    interval = Math.min(interval * 1.5, 10_000);
+  }
+  return null;
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
+/** HTTP details of a failed CV upload (the runtime throws "API <status>: <body>"). */
+export interface UploadErrorInfo {
+  status?: number;
+  code?: string;
+  retryAfterSeconds?: number;
+}
+
+export function uploadErrorInfo(err: unknown): UploadErrorInfo {
+  const msg = err instanceof Error ? err.message : String(err);
+  const m = /API (\d{3}):\s*([\s\S]*)$/.exec(msg);
+  if (!m) return {};
+  // The runtime truncates the body, so read fields by pattern, not JSON.
+  const out: UploadErrorInfo = { status: Number(m[1]) };
+  const body = m[2] ?? '';
+  const code = /"(?:title|code)"\s*:\s*"([a-z_]+)"/.exec(body);
+  if (code) out.code = code[1];
+  const retry = /"retry_after_seconds"\s*:\s*(\d+)/.exec(body);
+  if (retry) out.retryAfterSeconds = Number(retry[1]);
+  return out;
+}
+
+/**
+ * What to tell the person when a CV upload fails, from the problem code and
+ * status (one wording for the CV tab and onboarding).
+ */
+export function uploadErrorMessage(err: unknown): { text: string; kind: 'error' | 'info' } {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const info = uploadErrorInfo(err);
+  if (info.status === 429 || info.code === 'rate_limited') {
+    const mins = Math.max(1, Math.ceil((info.retryAfterSeconds ?? 600) / 60));
+    return {
+      text: `You have uploaded several CVs in a short time. Try again in about ${mins} minute${mins === 1 ? '' : 's'}.`,
+      kind: 'info',
+    };
+  }
+  if (info.status === 413 || info.code === 'document_too_large') {
+    return {
+      text: 'That file is too large or too complex to read. Try a smaller PDF or DOCX (under 10 MB, text not scans).',
+      kind: 'error',
+    };
+  }
+  if (/text_extraction|empty_cv|unsupported/i.test(msg)) {
+    return {
+      text: 'We could not read that file. Try a text-based PDF, DOCX, or TXT (not a scanned image).',
+      kind: 'error',
+    };
+  }
+  if (info.code === 'parser_busy') {
+    return { text: "We're busy reading CVs right now. Try again in a minute.", kind: 'info' };
+  }
+  if (info.code === 'enqueue_failed' || info.code === 'structure_unavailable') {
+    return {
+      text: 'We could not start reading your CV. Please try again in a few minutes.',
+      kind: 'error',
+    };
+  }
+  if (/structure_failed/i.test(msg)) {
+    return {
+      text: 'AI could not finish sectioning your CV. Please retry — we do not leave a half-imported profile for you to complete by hand.',
+      kind: 'error',
+    };
+  }
+  if (/store_failed|502|503|504/i.test(msg)) {
+    return {
+      text: 'Upload hit a storage issue. Please retry in a moment — if it persists, contact support.',
+      kind: 'error',
+    };
+  }
+  if (/not authenticated|TOKEN|401/i.test(msg)) {
+    return { text: 'Session expired — sign in again, then re-upload your CV.', kind: 'error' };
+  }
+  return { text: 'Could not upload your CV. Please try again.', kind: 'error' };
 }

@@ -9,6 +9,8 @@ import (
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/adminaudit"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
@@ -42,10 +44,17 @@ func Models() []any {
 		&domain.Source{},
 		&domain.CrawlJob{},
 		&SourceRecipe{},
+		&SeedRetirement{},
 		&domain.CrawlRun{},
 		&jobqueue.QueueRecord{},
 		&jobqueue.IngestEventRecord{},
 		&jobqueue.CatalogCommandRecord{},
+		&jobqueue.ClosedSourceParkRecord{},
+		&jobqueue.UnobservedListingRecord{},
+		// Admin runtime settings and the audit log of every admin change.
+		&crawlsettings.Setting{},
+		&crawlsettings.EffectiveReport{},
+		&adminaudit.Entry{},
 	}
 	return append(models, frontier.Schema()...)
 }
@@ -58,6 +67,7 @@ func migratePool(ctx context.Context, dbPool pool.Pool, migrationsDirPath string
 	if err := dbPool.Migrate(ctx, migrationsDirPath, Models()...); err != nil {
 		return fmt.Errorf("pool migrate: %w", err)
 	}
-
-	return nil
+	// Every setup run, not a one-shot migration file: a role created after
+	// an earlier run still gets its grants (ApplyAPIRoleGrants).
+	return ApplyAPIRoleGrants(ctx, dbPool)
 }

@@ -1,6 +1,8 @@
 package jobqueue
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -56,6 +58,9 @@ const (
 	// PeelFailed: the peel kept failing and the backfill gave up.
 	PeelFailed = "failed"
 
+	// PeelSourceKey holds PeelSourceFingerprint of the text the stored peel
+	// result was made from.
+	PeelSourceKey = "how_to_apply_peel_src"
 	// PeelAttemptsKey and PeelFailedAtKey track backfill failures.
 	PeelAttemptsKey = "how_to_apply_peel_attempts"
 	PeelFailedAtKey = "how_to_apply_peel_failed_at"
@@ -78,6 +83,26 @@ func TrimPeelText(s string) string { return strings.Trim(s, PeelSpaceChars) }
 // runes after TrimPeelText (SQL: length(btrim(text, PeelSpaceChars))).
 func PeelTextLen(s string) int { return utf8.RuneCountInString(TrimPeelText(s)) }
 
+// PeelAlgoVersion is the version of the peel algorithm, the prefix of every
+// PeelSourceFingerprint. Bump it whenever a change to the peel could move
+// text the previous one kept public (or marked as having no instructions):
+// rows whose stored fingerprint carries another version are queued for a
+// re-peel by the backfill (howtoapply.backlogPredicate) and no recrawl
+// treats their text as already peeled.
+//
+// v2: contact-detail pre-check in every spelling, markup-only link segments,
+// deterministic backstop for e-mail, mailto, tel and phone numbers.
+const PeelAlgoVersion = "v2"
+
+// PeelSourceFingerprint identifies the text a peel read (trimmed like
+// TrimPeelText) and the algorithm version that read it: "v2:<hex>". A
+// recrawl whose text has this fingerprint brings nothing new to peel, even
+// when other fields changed the listing's content hash.
+func PeelSourceFingerprint(s string) string {
+	sum := sha256.Sum256([]byte(TrimPeelText(s)))
+	return PeelAlgoVersion + ":" + hex.EncodeToString(sum[:16])
+}
+
 // MinPeelRunes is the shortest text the how-to-apply peel processes; it
 // matches the backfill's default minimum.
 const MinPeelRunes = 80
@@ -96,6 +121,9 @@ type peelPrior struct {
 	// HasSource is false when this source has not delivered it before.
 	SourceHash string
 	HasSource  bool
+	// PeeledFrom is the stored PeelSourceKey: the fingerprint of the text
+	// the current peel result was made from ("" when unknown).
+	PeeledFrom string
 }
 
 // peeled: the public description is a peel result. A row with raw text
@@ -143,6 +171,12 @@ func planPeel(mode UnpeeledMode, prior peelPrior, desc, how, hash string) (peelP
 		return peelPlan{}, false
 	}
 	changed := prior.HasSource && hash != "" && hash != prior.SourceHash
+	if changed && prior.Mark != PeelStale && prior.PeeledFrom != "" && prior.PeeledFrom == PeelSourceFingerprint(desc) {
+		// The content hash moved for another field (title, location, dates):
+		// the text is the one already peeled, so the result stands. A stale
+		// row keeps the usual path; its raw text is newer than the peel.
+		changed = false
+	}
 
 	// Text too short to peel (the backfill skips it) is published as is:
 	// holding it would leave the placeholder up for good.
@@ -248,11 +282,12 @@ func excerpt(s string, n int) string {
 // this source last delivered for it.
 func loadPeelPrior(tx *gorm.DB, canonicalID, sourceID, externalID string) (peelPrior, error) {
 	var rows []struct {
-		Description, HowToApply, Raw, Mark string
-		SourceHash                         *string
+		Description, HowToApply, Raw, Mark, PeeledFrom string
+		SourceHash                                     *string
 	}
 	if err := tx.Raw(`SELECT COALESCE(o.description,'') AS description, COALESCE(o.how_to_apply,'') AS how_to_apply,
 			COALESCE(o.description_raw,'') AS raw, COALESCE(o.attributes->>'how_to_apply_peel','') AS mark,
+			COALESCE(o.attributes->>'how_to_apply_peel_src','') AS peeled_from,
 			os.content_hash AS source_hash
 		FROM opportunities o
 		LEFT JOIN opportunity_sources os
@@ -265,7 +300,7 @@ func loadPeelPrior(tx *gorm.DB, canonicalID, sourceID, externalID string) (peelP
 		return peelPrior{}, nil
 	}
 	r := rows[0]
-	p := peelPrior{Exists: true, Description: r.Description, HowToApply: r.HowToApply, Raw: r.Raw, Mark: r.Mark}
+	p := peelPrior{Exists: true, Description: r.Description, HowToApply: r.HowToApply, Raw: r.Raw, Mark: r.Mark, PeeledFrom: r.PeeledFrom}
 	if r.SourceHash != nil && *r.SourceHash != "" {
 		p.SourceHash, p.HasSource = *r.SourceHash, true
 	}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SITE_NAME,
   buildJobPosting,
   buildMeta,
   escapeHtml,
@@ -8,13 +9,17 @@ import {
   jsonForScript,
   locationParts,
   plainText,
+  promoteSectionHeadingsHtml,
+  redistributionForbidden,
   renderArticle,
+  seoTitle,
+  sourceCreditHtml,
   truncate,
   type JobSnapshot,
 } from '../../../functions/_lib/job-page';
 
 const NOW = Date.parse('2026-11-29T09:00:00Z');
-const URL_ = 'https://opportunities.stawi.org/jobs/data-analyst-1/';
+const URL_ = 'https://stawicv.com/jobs/data-analyst-1/';
 
 function snap(over: Partial<JobSnapshot> = {}): JobSnapshot {
   return {
@@ -55,7 +60,7 @@ describe('buildJobPosting', () => {
       datePosted: '2026-11-27T00:00:00Z',
       validThrough: '2026-12-27T23:59:59Z',
       url: URL_,
-      identifier: { '@type': 'PropertyValue', name: 'Stawi Jobs', value: 'canon-1' },
+      identifier: { '@type': 'PropertyValue', name: SITE_NAME, value: 'canon-1' },
       hiringOrganization: { '@type': 'Organization', name: 'Safaricom' },
       directApply: false,
       employmentType: 'FULL_TIME',
@@ -84,9 +89,13 @@ describe('buildJobPosting', () => {
     expect(timed.validThrough).toBe('2026-12-27T15:30:00Z');
   });
 
-  it('has no JobPosting without a location unless the job is remote', () => {
+  it('has no JobPosting without a location, remote or not (Google needs a place or an applicant country)', () => {
     expect(ld(snap({ anchor_location: {} }))).toBeNull();
-    expect(ld(snap({ anchor_location: {}, remote: true }))!.jobLocationType).toBe('TELECOMMUTE');
+    expect(ld(snap({ anchor_location: {}, remote: true }))).toBeNull();
+    expect(ld(snap({ anchor_location: { country: 'NG' }, remote: true }))).toMatchObject({
+      jobLocationType: 'TELECOMMUTE',
+      applicantLocationRequirements: { '@type': 'Country', name: 'Nigeria' },
+    });
   });
 
   it('omits employmentType values schema.org does not define', () => {
@@ -109,6 +118,11 @@ describe('buildJobPosting', () => {
       value: { '@type': 'QuantitativeValue', unitText: 'MONTH', minValue: 120000, maxValue: 180000 },
     });
     expect(ld(snap({ amount_min: 5, currency: '' }))).not.toHaveProperty('baseSalary');
+    // unitText is required: an unknown pay period means no baseSalary rather than a guess.
+    expect(ld(snap({ amount_min: 90000, currency: 'KES' }))).not.toHaveProperty('baseSalary');
+    expect(
+      ld(snap({ amount_min: 90000, currency: 'KES', attributes: { salary_period: 'fortnight' } }))
+    ).not.toHaveProperty('baseSalary');
   });
 
   it('is null when a required field is missing', () => {
@@ -127,23 +141,45 @@ describe('buildJobPosting', () => {
 describe('meta and head', () => {
   it('title, description and canonical describe the job', () => {
     const m = buildMeta(snap(), URL_);
-    expect(m.title).toBe('Data Analyst at Safaricom — Stawi Jobs');
+    expect(m.title).toBe(`Data Analyst at Safaricom · ${SITE_NAME}`);
+    expect(m.image).toBe('https://stawicv.com/images/og-default.png');
     expect(m.description).toBe('Safaricom is hiring a Data Analyst in Nairobi, Kenya. Analyse data.');
     expect(m.canonical).toBe(URL_);
   });
 
   it('decodes entities in scraped titles and escapes everything it emits', () => {
     const m = buildMeta(snap({ title: 'IT &amp; Ops "<b>"' }), URL_);
-    expect(m.title).toBe('IT & Ops "<b>" at Safaricom — Stawi Jobs');
+    expect(m.title).toBe(`IT & Ops "<b>" at Safaricom · ${SITE_NAME}`);
     const head = headTags(m, { noindex: true });
-    expect(head).toContain('<title>IT &amp; Ops &quot;&lt;b&gt;&quot; at Safaricom — Stawi Jobs</title>');
+    expect(head).toContain(`<title>IT &amp; Ops &quot;&lt;b&gt;&quot; at Safaricom · ${SITE_NAME}</title>`);
     expect(head).toContain('<meta name="robots" content="noindex">');
-    expect(headTags(m, { noindex: false })).not.toContain('robots');
+    expect(head).not.toContain('rel="canonical"');
+    const open = headTags(m, { noindex: false });
+    expect(open).not.toContain('robots');
+    expect(open).toContain(`<link rel="canonical" href="${URL_}">`);
+    expect(open).toContain('<meta name="twitter:card" content="summary_large_image">');
+    expect(open).toContain('<meta property="og:image" content="https://stawicv.com/images/og-default.png">');
   });
 
-  it('keeps descriptions under 160 characters on a word boundary', () => {
+  it('titles stay within 60 characters and always end with the brand', () => {
+    const long = 'Senior Monitoring, Evaluation, Accountability and Learning Officer';
+    const t = buildMeta(snap({ title: long, issuing_entity: 'International Rescue Committee' }), URL_).title;
+    expect(t.length).toBeLessThanOrEqual(60);
+    expect(t.endsWith(` · ${SITE_NAME}`)).toBe(true);
+    expect(t).toContain('…');
+    // The company is dropped before the title is cut.
+    expect(seoTitle('Accountant', 'A Very Long Company Name Limited Of East Africa', 'job')).toBe(
+      `Accountant · ${SITE_NAME}`
+    );
+    // Other kinds never say "at".
+    expect(seoTitle('Mastercard Scholars Program', 'Uni', 'scholarship')).toBe(
+      `Mastercard Scholars Program · ${SITE_NAME}`
+    );
+  });
+
+  it('keeps descriptions within 155 characters on a word boundary', () => {
     const d = buildMeta(snap({ description: `<p>${'word '.repeat(80)}</p>` }), URL_).description;
-    expect(d.length).toBeLessThanOrEqual(160);
+    expect(d.length).toBeLessThanOrEqual(155);
     expect(d.endsWith('…')).toBe(true);
     expect(truncate('short', 160)).toBe('short');
   });
@@ -182,9 +218,263 @@ describe('article and status inputs', () => {
 
   it('renders an escaped h1 without the kind badge inside it', () => {
     const html = renderArticle(snap({ title: '<img src=x onerror=alert(1)>' }), '<p>d</p>', NOW);
-    expect(html).toContain(`<h1 class="break-words text-2xl font-bold text-main [overflow-wrap:anywhere] sm:text-3xl">${escapeHtml('<img src=x onerror=alert(1)>')}</h1>`);
+    expect(html).toContain(`<h1 class="mt-4 break-words text-4xl [overflow-wrap:anywhere] sm:text-5xl">${escapeHtml('<img src=x onerror=alert(1)>')}</h1>`);
     expect(html).not.toContain('<img src=x');
     expect(html).toContain('Full-time');
     expect(html).not.toContain('full_time');
+  });
+
+  it('mirrors the island: facts, the destination on the apply button, a phone apply bar', () => {
+    const html = renderArticle(snap(), '<p>d</p>', NOW);
+    expect(html).toContain('data-testid="job-facts"');
+    expect(html.match(/data-testid="apply-button"/g)).toHaveLength(2);
+    expect(html).toMatch(/Apply on [a-z0-9.-]+\./);
+    expect(html).toContain('lg:hidden');
+  });
+
+  it('shows no employer tile or name for an informal ad without an employer', () => {
+    const html = renderArticle(snap({ title: 'Watchman', issuing_entity: '' }), '<p>Watchman needed, night shift, Kisumu</p>', NOW);
+    expect(html).toContain('>Watchman</h1>');
+    expect(html).not.toContain('>?</span>');
+    expect(html).not.toContain('<span class="min-w-0 break-words"></span>');
+    expect(renderArticle(snap(), '<p>d</p>', NOW)).toContain('>Safaricom</span>');
+  });
+});
+
+describe('renderArticle: the article the job island keeps (enhance mode)', () => {
+  it('marks job articles for enhancing and carries every slot the island fills', () => {
+    const html = renderArticle(snap(), '<p>d</p>', NOW);
+    expect(html).toMatch(/data-ssr="job" data-enhance>/);
+    for (const slot of ['after-description', 'after-article', 'apply-card', 'aside-extra', 'apply-bar']) {
+      expect(html.match(new RegExp(`data-slot="${slot}"`, 'g'))).toHaveLength(1);
+    }
+    // Slots sit after the description, and the apply links live inside theirs.
+    expect(html.indexOf('data-slot="after-description"')).toBeGreaterThan(html.indexOf('prose-job'));
+    expect(html).toMatch(/data-slot="apply-card"><div[^>]*><a [^>]*data-testid="apply-button"/);
+    expect(html).toMatch(/data-slot="apply-bar"><a [^>]*data-testid="apply-button"/);
+  });
+
+  it('other listing types are not enhanced (their island renders a richer body)', () => {
+    const html = renderArticle(snap({ kind: 'scholarship' }), '<p>d</p>', NOW);
+    expect(html).toContain('data-ssr="job"');
+    expect(html).not.toContain('data-enhance');
+  });
+
+  it('breadcrumbs name the country and category, as the island did', () => {
+    const html = renderArticle(snap({ categories: ['data_science'] }), '<p>d</p>', NOW);
+    const nav = html.slice(html.indexOf('<nav aria-label="Breadcrumb"'), html.indexOf('</nav>'));
+    expect(nav).toContain('href="/jobs/"');
+    expect(nav).toContain('<a href="/l/ke/" class="rounded underline-offset-[3px] hover:text-main hover:underline">Kenya</a>');
+    expect(nav).toContain('href="/categories/data_science/"');
+    expect(nav).toContain('>Data Science &amp; Analytics</a>');
+    expect(nav.match(/<span aria-hidden="true">\/<\/span>/g)).toHaveLength(2);
+    // Not a two-letter code: no country crumb. No category: none either.
+    const bare = renderArticle(snap({ anchor_location: { country: 'Kenya' } }), '<p>d</p>', NOW);
+    expect(bare.slice(bare.indexOf('<nav'), bare.indexOf('</nav>'))).not.toContain('/l/');
+    expect(bare.slice(bare.indexOf('<nav'), bare.indexOf('</nav>'))).not.toContain('/categories/');
+  });
+
+  it('lists required and nice-to-have skills, escaped', () => {
+    const html = renderArticle(
+      snap({ attributes: { employment_type: 'full_time', skills: ['SQL', '<b>Excel</b>', 7], skills_nice_to_have: ['Python'] } }),
+      '<p>d</p>',
+      NOW
+    );
+    expect(html).toContain('>Required skills</h3>');
+    expect(html).toContain('>SQL</li>');
+    expect(html).toContain('>&lt;b&gt;Excel&lt;/b&gt;</li>');
+    expect(html).not.toContain('>7</li>');
+    expect(html).toContain('>Python</li>');
+    expect(html.indexOf('skills-heading')).toBeLessThan(html.indexOf('prose-job'));
+    expect(renderArticle(snap(), '<p>d</p>', NOW)).not.toContain('skills-heading');
+  });
+
+  it('draws how much of the posted → closes window is gone', () => {
+    // Posted 27 Nov, closes 27 Dec, now 29 Nov 09:00: 2.375 of 30 days.
+    const html = renderArticle(snap(), '<p>d</p>', NOW);
+    const pct = Number(html.match(/rounded-full bg-brand" style="width:([\d.]+)%"/)![1]);
+    expect(pct).toBeCloseTo((2.375 / 30) * 100, 1);
+    expect(html).toContain(`style="left:${pct}%"`);
+    // No posted date: words only, no bar.
+    const noPosted = renderArticle(snap({ posted_at: undefined }), '<p>d</p>', NOW);
+    expect(noPosted).toContain('role="group"');
+    expect(noPosted).not.toContain('bg-brand');
+  });
+});
+
+describe('promoteSectionHeadingsHtml (DescriptionBody\'s outline pass, on the server)', () => {
+  it('turns a short label paragraph before a list into an h2, dropping the colon', () => {
+    expect(promoteSectionHeadingsHtml('<p>Key responsibilities:</p>\n<ul><li>a</li></ul>')).toBe(
+      '<h2>Key responsibilities</h2>\n<ul><li>a</li></ul>'
+    );
+    expect(promoteSectionHeadingsHtml('<p><strong>What we offer</strong></p><ol><li>a</li></ol>')).toBe(
+      '<h2>What we offer</h2><ol><li>a</li></ol>'
+    );
+  });
+
+  it('leaves sentences, long text, paragraphs not followed by a list, and nested paragraphs alone', () => {
+    for (const html of [
+      '<p>You will lead the team. Apply now</p><ul><li>a</li></ul>',
+      '<p>Done.</p><ul><li>a</li></ul>',
+      `<p>${'x'.repeat(71)}</p><ul><li>a</li></ul>`,
+      '<p>Benefits</p><p>Good pay</p>',
+      '<ul><li><p>Nested label</p><ul><li>a</li></ul></li></ul>',
+      '<p>Label</p>text<ul><li>a</li></ul>',
+    ]) {
+      expect(promoteSectionHeadingsHtml(html)).toBe(html);
+    }
+  });
+
+  it('escapes the heading text and copes with br inside', () => {
+    expect(promoteSectionHeadingsHtml('<p>R&amp;D <br>team</p><ul><li>a</li></ul>')).toBe(
+      '<h2>R&amp;D team</h2><ul><li>a</li></ul>'
+    );
+  });
+
+  it('renderArticle applies it to the description', () => {
+    expect(renderArticle(snap(), '<p>The role entails</p><ul><li>a</li></ul>', NOW)).toContain(
+      '<section class="prose-job mt-8" aria-label="Job description"><h2>The role entails</h2><ul>'
+    );
+  });
+});
+
+describe('sources that forbid redistribution', () => {
+  it('carry no JobPosting JSON-LD (Himalayas terms), while other boards do', () => {
+    const himalayas = snap({ apply_url: 'https://himalayas.app/companies/acme/jobs/dev?utm_source=api' });
+    expect(redistributionForbidden(himalayas)).toBe(true);
+    expect(redistributionForbidden(snap({ apply_url: 'https://www.himalayas.app/x' }))).toBe(true);
+    expect(buildJobPosting(himalayas, { url: URL_, descriptionHtml: '<p>Analyse data.</p>', now: NOW, siteUrl: 'x' })).toBeNull();
+    expect(redistributionForbidden(snap({ apply_url: 'https://nothimalayas.app/x' }))).toBe(false);
+    expect(redistributionForbidden(snap())).toBe(false);
+    expect(ld(snap())).not.toBeNull();
+  });
+
+  it('are recognised by the source stamp, not by where the apply URL points', () => {
+    const enriched = snap({
+      apply_url: 'https://careers.acme.example/jobs/dev',
+      attributes: { source_terms: 'no_redistribution' },
+    });
+    expect(redistributionForbidden(enriched)).toBe(true);
+    expect(buildJobPosting(enriched, { url: URL_, descriptionHtml: '<p>Analyse data.</p>', now: NOW, siteUrl: 'x' })).toBeNull();
+    const linkBack = snap({ apply_url: 'https://remoteok.com/remote-jobs/1', attributes: { source_terms: 'link_back' } });
+    expect(redistributionForbidden(linkBack)).toBe(false);
+  });
+});
+
+/**
+ * Google's required JobPosting properties
+ * (developers.google.com/search/docs/appearance/structured-data/job-posting):
+ * title, description, datePosted, hiringOrganization.name, and jobLocation
+ * with an address, or, for a fully remote job (jobLocationType TELECOMMUTE),
+ * applicantLocationRequirements. Returns the violations.
+ */
+function googleJobPostingErrors(ld: Record<string, unknown>): string[] {
+  const errs: string[] = [];
+  const str = (v: unknown) => typeof v === 'string' && v.trim() !== '';
+  const iso = (v: unknown) => str(v) && !Number.isNaN(Date.parse(v as string)) && /^\d{4}-\d{2}-\d{2}T/.test(v as string);
+  if (ld['@context'] !== 'https://schema.org' || ld['@type'] !== 'JobPosting') errs.push('@context/@type');
+  if (!str(ld.title)) errs.push('title');
+  if (!str(ld.description)) errs.push('description');
+  if (!iso(ld.datePosted)) errs.push('datePosted');
+  const org = ld.hiringOrganization as Record<string, unknown> | undefined;
+  if (!org || org['@type'] !== 'Organization' || !str(org.name)) errs.push('hiringOrganization.name');
+  const place = ld.jobLocation as { '@type'?: string; address?: Record<string, unknown> } | undefined;
+  const hasPlace =
+    place?.['@type'] === 'Place' &&
+    place.address?.['@type'] === 'PostalAddress' &&
+    ['addressLocality', 'addressRegion', 'addressCountry'].some((k) => str(place.address?.[k]));
+  const remote = ld.jobLocationType === 'TELECOMMUTE';
+  const applicant = ld.applicantLocationRequirements as Record<string, unknown> | undefined;
+  if (!hasPlace && !(remote && applicant && str(applicant.name))) errs.push('jobLocation or applicantLocationRequirements');
+  if ('validThrough' in ld && (!iso(ld.validThrough) || Date.parse(ld.validThrough as string) <= Date.parse(ld.datePosted as string))) {
+    errs.push('validThrough');
+  }
+  if ('employmentType' in ld) {
+    const ok = ['FULL_TIME', 'PART_TIME', 'CONTRACTOR', 'TEMPORARY', 'INTERN', 'VOLUNTEER', 'PER_DIEM', 'OTHER'];
+    const v = ld.employmentType;
+    if (!(Array.isArray(v) ? v : [v]).every((x) => ok.includes(x as string))) errs.push('employmentType');
+  }
+  if ('baseSalary' in ld) {
+    const s = ld.baseSalary as { '@type'?: string; currency?: string; value?: Record<string, unknown> };
+    const v = s.value ?? {};
+    const units = ['HOUR', 'DAY', 'WEEK', 'MONTH', 'YEAR'];
+    if (s['@type'] !== 'MonetaryAmount' || !/^[A-Z]{3}$/.test(s.currency ?? '') || v['@type'] !== 'QuantitativeValue' ||
+      !units.includes(v.unitText as string) || !(typeof v.value === 'number' || (typeof v.minValue === 'number' && typeof v.maxValue === 'number'))) {
+      errs.push('baseSalary');
+    }
+  }
+  return errs;
+}
+
+describe('JobPosting passes Google’s required-field rules', () => {
+  const cases: Array<[string, Partial<JobSnapshot>]> = [
+    ['on-site with city, region and country', {}],
+    ['country only', { anchor_location: { country: 'NG' } }],
+    ['city only', { anchor_location: { city: 'Kampala' } }],
+    ['remote with an applicant country', { remote: true, anchor_location: { country: 'GH' } }],
+    ['remote with a city but no country', { remote: true, anchor_location: { city: 'Kigali' } }],
+    ['no deadline', { deadline: undefined }],
+    ['date-only deadline', { deadline: '2026-12-31' }],
+    ['salary range per month', { amount_min: 50000, amount_max: 90000, currency: 'kes', attributes: { employment_type: 'full_time', salary_period: 'monthly' } }],
+    ['single salary per year', { amount_min: 12000, currency: 'USD', attributes: { employment_type: 'contract', salary_period: 'annual' } }],
+    ['unknown employment type', { attributes: { employment_type: 'seasonal' } }],
+  ];
+  for (const [name, over] of cases) {
+    it(name, () => {
+      const out = ld(snap(over));
+      expect(out, 'a listing with every required input gets a JobPosting').not.toBeNull();
+      expect(googleJobPostingErrors(out!)).toEqual([]);
+    });
+  }
+
+  it('emits nothing rather than an invalid JobPosting', () => {
+    const invalid: Array<Partial<JobSnapshot>> = [
+      { title: '' },
+      { issuing_entity: '' },
+      { posted_at: undefined },
+      { posted_at: 'not a date' },
+      { anchor_location: {} },
+      { remote: true, anchor_location: {} },
+    ];
+    for (const over of invalid) expect(ld(snap(over)), JSON.stringify(over)).toBeNull();
+  });
+});
+
+describe('source credit (RemoteOK and Jobicy terms)', () => {
+  const remoteok = { name: 'RemoteOK', url: 'https://remoteok.com/remote-jobs/remote-go-engineer-acme-1093' };
+
+  it('shows "Source: RemoteOK" with a followed link to the listing on remoteok.com', () => {
+    const html = renderArticle(snap({ source_credit: remoteok, apply_url: 'https://careers.acme.example/jobs/42' }), '<p>d</p>', NOW);
+    const credit = html.match(/<p [^>]*data-testid="source-credit"[^>]*>.*?<\/p>/)?.[0] ?? '';
+    expect(credit).toContain('Source: <a href="https://remoteok.com/remote-jobs/remote-go-engineer-acme-1093"');
+    expect(credit).toContain('>RemoteOK</a>');
+    expect(credit).not.toMatch(/nofollow|ugc|sponsored|noreferrer/);
+    // After the description, before the apply aside (the island's order).
+    expect(html.indexOf('data-testid="source-credit"')).toBeGreaterThan(html.indexOf('prose-job'));
+    expect(html.indexOf('data-testid="source-credit"')).toBeLessThan(html.indexOf('aria-label="Apply"'));
+  });
+
+  it('credits Jobicy the same way', () => {
+    const html = sourceCreditHtml({ source_credit: { name: 'Jobicy', url: 'https://jobicy.com/jobs/12345-backend-engineer' } });
+    expect(html).toContain('Source: <a href="https://jobicy.com/jobs/12345-backend-engineer"');
+    expect(html).toContain('>Jobicy</a>');
+  });
+
+  it('shows nothing without a usable credit, and escapes what it shows', () => {
+    expect(renderArticle(snap(), '<p>d</p>', NOW)).not.toContain('source-credit');
+    expect(sourceCreditHtml({})).toBe('');
+    expect(sourceCreditHtml({ source_credit: { name: 'X', url: 'javascript:alert(1)' } })).toBe('');
+    expect(sourceCreditHtml({ source_credit: { name: '', url: 'https://remoteok.com/x' } })).toBe('');
+    expect(sourceCreditHtml({ source_credit: 'RemoteOK' })).toBe('');
+    const html = sourceCreditHtml({ source_credit: { name: '<b>Evil</b>', url: 'https://remoteok.com/x?a=1&b="2"' } });
+    expect(html).not.toContain('<b>');
+    expect(html).toContain('&lt;b&gt;Evil&lt;/b&gt;');
+    expect(html).toContain('href="https://remoteok.com/x?a=1&amp;b=%222%22"');
+  });
+
+  it('leaves the no-redistribution guard keyed as before (Himalayas)', () => {
+    const himalayas = snap({ apply_url: 'https://himalayas.app/companies/acme/jobs/dev' });
+    expect(redistributionForbidden(himalayas)).toBe(true);
+    expect(redistributionForbidden(snap({ source_credit: remoteok }))).toBe(false);
   });
 });

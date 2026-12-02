@@ -15,10 +15,14 @@ import (
 // yields a non-empty value after fx.Transform is applied. Returns "" (no error)
 // when nothing resolves — required-ness is enforced later by opportunity.Verify.
 func Evaluate(fx FieldExtractor, pc *PageContext) (string, error) {
+	var transformErr error
 	for _, src := range fx.From {
 		raw, err := resolveRaw(src, fx, pc)
 		if err != nil {
 			return "", err
+		}
+		if fx.Label != "" {
+			raw = stripLabel(raw, fx.Label)
 		}
 		if raw == "" {
 			continue
@@ -28,13 +32,30 @@ func Evaluate(fx FieldExtractor, pc *PageContext) (string, error) {
 		}
 		out, err := applyTransforms(raw, fx.Transform, transformCtx{BaseURL: pc.URL})
 		if err != nil {
-			return "", err
+			// This source's value does not fit (a placeholder such as
+			// "UNAVAILABLE" for a country): try the next source.
+			transformErr = err
+			continue
 		}
 		if out != "" {
 			return out, nil
 		}
 	}
-	return "", nil
+	return "", transformErr
+}
+
+// stripLabel drops a leading "<label>:" from v, ignoring case and the
+// spaces around the colon; v is returned trimmed and otherwise whole.
+func stripLabel(v, label string) string {
+	v = strings.TrimSpace(v)
+	if len(v) < len(label) || !strings.EqualFold(v[:len(label)], label) {
+		return v
+	}
+	rest := strings.TrimLeft(v[len(label):], " \t")
+	if !strings.HasPrefix(rest, ":") {
+		return v
+	}
+	return strings.TrimSpace(rest[1:])
 }
 
 // EvaluateList resolves a multi-valued field (e.g. categories/skills). For
@@ -104,6 +125,9 @@ func resolveRaw(src string, fx FieldExtractor, pc *PageContext) (string, error) 
 		}
 		return strings.TrimSpace(sel.Text()), nil
 	case "xpath":
+		if fx.Join != "" {
+			return xpathJoined(pc, fx.XPath, fx.Join), nil
+		}
 		return xpathScalar(pc, fx.XPath, fx.Attr), nil
 	case "microdata":
 		if pc.HTML == nil || fx.Microdata == "" {
@@ -127,6 +151,9 @@ func resolveRaw(src string, fx FieldExtractor, pc *PageContext) (string, error) 
 	case "next_data":
 		return jsonPathScalar(fx.JSONPath, pc.NextData), nil
 	case "record":
+		if fx.Join != "" {
+			return jsonPathJoined(fx.JSONPath, pc.Record, fx.Join), nil
+		}
 		return jsonPathScalar(fx.JSONPath, pc.Record), nil
 	default:
 		return "", fmt.Errorf("unknown From source %q", src)
@@ -157,6 +184,30 @@ func xpathScalar(pc *PageContext, expr, attr string) string {
 	return strings.TrimSpace(htmlquery.InnerText(node))
 }
 
+// xpathJoined evaluates an XPath expression and joins the inner text of
+// every node it matches with sep, skipping empty ones (FieldExtractor.Join:
+// a table row's cells read as one value). A malformed expression yields "".
+func xpathJoined(pc *PageContext, expr, sep string) string {
+	if pc == nil || pc.HTML == nil || expr == "" {
+		return ""
+	}
+	root := pc.HTML.Get(0)
+	if root == nil {
+		return ""
+	}
+	nodes, err := htmlquery.QueryAll(root, expr)
+	if err != nil {
+		return ""
+	}
+	parts := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		if t := strings.TrimSpace(wsRe.ReplaceAllString(htmlquery.InnerText(n), " ")); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return strings.Join(parts, sep)
+}
+
 // jsonPathScalar evaluates path against root and renders a scalar result. A
 // missing path or non-scalar result yields "".
 func jsonPathScalar(path string, root any) string {
@@ -179,12 +230,48 @@ func jsonPathScalar(path string, root any) string {
 	}
 }
 
+// jsonPathJoined resolves path like jsonPathScalar, except that a list of
+// plain values reads as one value joined by sep (FieldExtractor.Join).
+func jsonPathJoined(path string, root any, sep string) string {
+	if path == "" || root == nil {
+		return ""
+	}
+	v, err := jsonpath.Get(path, root)
+	if err != nil || v == nil {
+		return ""
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return jsonPathScalar(path, root)
+	}
+	parts := make([]string, 0, len(list))
+	for _, e := range list {
+		switch ev := e.(type) {
+		case string:
+			if ev = strings.TrimSpace(ev); ev != "" {
+				parts = append(parts, ev)
+			}
+		case float64:
+			parts = append(parts, strconv.FormatFloat(ev, 'f', -1, 64))
+		}
+	}
+	return strings.Join(parts, sep)
+}
+
 func jsonPathList(path string, root any) []string {
 	if path == "" || root == nil {
 		return nil
 	}
 	v, err := jsonpath.Get(path, root)
 	if err != nil {
+		return nil
+	}
+	// A list field whose path resolves to one string (JSON-LD "industry":
+	// "Health", a single keyword) is a one-item list, not an absent field.
+	if s, ok := v.(string); ok {
+		if s = strings.TrimSpace(s); s != "" {
+			return []string{s}
+		}
 		return nil
 	}
 	arr, ok := v.([]any)

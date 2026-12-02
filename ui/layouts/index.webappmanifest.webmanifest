@@ -1,0 +1,11 @@
+{{- $b := hugo.Data.brand -}}
+{{- dict
+  "name" $b.name
+  "short_name" $b.shortName
+  "description" $b.description
+  "start_url" "/"
+  "display" "standalone"
+  "background_color" "#ffffff"
+  "theme_color" $b.themeColor
+  "icons" (slice (dict "src" "/favicon.svg" "sizes" "any" "type" "image/svg+xml" "purpose" "any maskable"))
+| jsonify (dict "indent" "  ") -}}

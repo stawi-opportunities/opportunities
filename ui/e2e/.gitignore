@@ -4,3 +4,6 @@ playwright-report/
 .wrangler/
 lighthouse-report/
 .wrangler-state/
+lighthouse/
+.lh-public/
+.lh-wrangler-state/

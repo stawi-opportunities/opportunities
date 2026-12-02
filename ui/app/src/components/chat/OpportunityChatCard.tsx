@@ -4,6 +4,7 @@
  */
 
 import { useAuth } from '@/providers/AuthProvider';
+import { safeExternalUrl } from '@/utils/listing';
 
 export type OpportunityChatCardData = {
   title: string;
@@ -58,7 +59,7 @@ type Props = {
 
 export function OpportunityChatCard({ card, className = '' }: Props) {
   const { hasSession, login } = useAuth();
-  const applyURL = card.apply_url?.trim();
+  const applyURL = safeExternalUrl(card.apply_url);
   const href =
     hasSession && applyURL
       ? applyURL
@@ -83,18 +84,14 @@ export function OpportunityChatCard({ card, className = '' }: Props) {
         }
         void login();
       }}
-      className={`block rounded-xl border border-stone-200 bg-white px-3.5 py-3 shadow-sm transition hover:border-blue-300 hover:shadow dark:border-navy-700 dark:bg-navy-950 ${className}`}
+      className={`block rounded-xl border border-muted bg-surface px-3.5 py-3 shadow-sm transition hover:border-info/30 hover:shadow ${className}`}
     >
-      <p className="text-sm font-semibold text-stone-900 dark:text-stone-100">{card.title}</p>
-      {card.subtitle ? (
-        <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">{card.subtitle}</p>
-      ) : null}
+      <p className="text-sm font-semibold text-main">{card.title}</p>
+      {card.subtitle ? <p className="mt-0.5 text-xs text-secondary">{card.subtitle}</p> : null}
       {applyURL ? (
-        <p className="mt-1.5 text-xs font-medium text-blue-700 dark:text-blue-300">Apply →</p>
+        <p className="mt-1.5 text-xs font-medium text-brand-ink">Apply →</p>
       ) : (
-        <p className="mt-1.5 text-xs font-medium text-blue-700 dark:text-blue-300">
-          View listing →
-        </p>
+        <p className="mt-1.5 text-xs font-medium text-brand-ink">View listing →</p>
       )}
     </a>
   );

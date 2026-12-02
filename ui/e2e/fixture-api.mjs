@@ -8,15 +8,29 @@ import { route } from './fixtures/data.mjs';
 
 const PORT = Number(process.env.FIXTURE_API_PORT || 8790);
 let hits = 0;
+/** Path+query of every hit, so a test can count only its own requests. */
+const log = [];
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host}`);
+  // Browsers call this directly in the Lighthouse run (cross-origin).
+  res.setHeader('access-control-allow-origin', '*');
+  res.setHeader('access-control-allow-headers', '*');
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
   if (url.pathname === '/__hits') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ hits }));
+    // ?match=a&match=b counts only hits whose path+query contains every match.
+    const want = url.searchParams.getAll('match');
+    const n = want.length ? log.filter((u) => want.every((m) => u.includes(m))).length : hits;
+    res.end(JSON.stringify({ hits: n }));
     return;
   }
   hits++;
+  log.push(decodeURIComponent(url.pathname + url.search));
   const { status, body } = route(url.pathname, url.searchParams);
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(body));

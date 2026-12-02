@@ -163,3 +163,44 @@ func TestOutageLogEscalatesAfterAnHour(t *testing.T) {
 	require.False(t, outageEscalated(start, start.Add(59*time.Minute)))
 	require.True(t, outageEscalated(start, start.Add(61*time.Minute)))
 }
+
+// A "none" verdict is model work too: a tick full of rows the model found no
+// instructions in re-runs at once (those rows left the backlog).
+func TestHowToApplyBackfillLoop_NoneVerdictsReRun(t *testing.T) {
+	const limit = 4
+	ticks := &scriptedTicks{results: []howtoapply.Result{
+		{Scanned: limit, Peeled: 1, None: 3}, {Scanned: 2, None: 2},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = runHowToApplyBackfillLoop(ctx, ticks.run, limit, time.Hour, 0, time.Hour) }()
+	require.Eventually(t, func() bool { return ticks.count() == 2 }, time.Second, 5*time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
+	require.Equal(t, 2, ticks.count(), "a partial tick waits the interval")
+}
+
+// With a runtime interval of 0 the loop is paused (no tick); setting it
+// back resumes it without a restart, and the limit is re-read per tick.
+func TestHowToApplyBackfillLoop_RuntimePauseAndResume(t *testing.T) {
+	prev := pausedRecheck
+	pausedRecheck = 5 * time.Millisecond
+	t.Cleanup(func() { pausedRecheck = prev })
+	var mu sync.Mutex
+	interval := time.Duration(0)
+	limit := 10
+	get := func() (time.Duration, int) { mu.Lock(); defer mu.Unlock(); return interval, limit }
+	ticks := &scriptedTicks{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = runHowToApplyBackfillLoopFn(ctx, ticks.run,
+			func() int { _, l := get(); return l },
+			func() time.Duration { i, _ := get(); return i }, 0, time.Hour)
+	}()
+	time.Sleep(60 * time.Millisecond)
+	require.Zero(t, ticks.count(), "interval 0 pauses the loop")
+	mu.Lock()
+	interval = 10 * time.Millisecond
+	mu.Unlock()
+	require.Eventually(t, func() bool { return ticks.count() >= 2 }, 2*time.Second, 5*time.Millisecond)
+}

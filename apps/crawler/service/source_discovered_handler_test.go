@@ -26,10 +26,13 @@ func (r *fakeSourceUpserter) GetByID(_ context.Context, id string) (*domain.Sour
 	cp := *s
 	return &cp, nil
 }
-func (r *fakeSourceUpserter) Upsert(_ context.Context, s *domain.Source) error {
+func (r *fakeSourceUpserter) InsertIfAbsent(_ context.Context, s *domain.Source) (bool, error) {
 	r.upserts = append(r.upserts, s.BaseURL)
+	if _, ok := r.rows[s.BaseURL]; ok {
+		return false, nil
+	}
 	r.rows[s.BaseURL] = s
-	return nil
+	return true, nil
 }
 
 func TestSourceDiscoveredUpsertsNewURL(t *testing.T) {
@@ -64,6 +67,9 @@ func TestSourceDiscoveredUpsertsNewURL(t *testing.T) {
 	}
 	if saved.Status != domain.SourcePending {
 		t.Errorf("Status=%q want %q", saved.Status, domain.SourcePending)
+	}
+	if saved.DiscoveredBy != DiscoveredByCrawlLink || saved.DiscoveryReview != domain.DiscoveryReviewPending {
+		t.Errorf("discovery = %q/%q, want %q/pending", saved.DiscoveredBy, saved.DiscoveryReview, DiscoveredByCrawlLink)
 	}
 	if saved.AutoApprove {
 		t.Errorf("AutoApprove=true on a discovered source; should default to false")
@@ -225,5 +231,60 @@ func TestSourceDiscoveredDropsEventIfOriginMissing(t *testing.T) {
 	}
 	if len(repo.upserts) != 0 {
 		t.Fatalf("missing origin must not upsert, got upserts=%v", repo.upserts)
+	}
+}
+
+// Re-discovering a known domain must not touch the existing source: the
+// operator's name, kinds and status stay.
+func TestSourceDiscoveredKeepsExistingSource(t *testing.T) {
+	repo := newFakeUpserter()
+	repo.rows["s-origin"] = &domain.Source{
+		BaseModel: domain.BaseModel{ID: "s-origin"},
+		BaseURL:   "https://example.com",
+		Status:    domain.SourceActive,
+	}
+	existing := &domain.Source{BaseURL: "https://anotherboard.example", Name: "Operator name", Status: domain.SourceActive}
+	repo.rows["https://anotherboard.example"] = existing
+	h := NewSourceDiscoveredHandler(repo, nil)
+
+	raw, _ := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicSourcesDiscovered, eventsv1.SourceDiscoveredV1{
+		DiscoveredURL: "https://anotherboard.example/careers", SourceID: "s-origin", Country: "KE",
+	}))
+	rm := json.RawMessage(raw)
+	if err := h.Execute(context.Background(), &rm); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got := repo.rows["https://anotherboard.example"]; got != existing || got.Name != "Operator name" || got.Status != domain.SourceActive {
+		t.Fatalf("existing source changed: %+v", got)
+	}
+}
+
+// A discovered link to a career site whose employer's terms forbid crawling
+// mints no source, even on a host other employers share; another employer's
+// site on that host still does.
+func TestSourceDiscoveredSkipsTermsForbiddenOracleSite(t *testing.T) {
+	for u, want := range map[string]int{
+		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/38332": 0,
+		"https://estm.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_5001/job/12": 1,
+	} {
+		repo := newFakeUpserter()
+		repo.rows["s-origin"] = &domain.Source{
+			BaseModel: domain.BaseModel{ID: "s-origin"},
+			BaseURL:   "https://example.com",
+			Status:    domain.SourceActive,
+		}
+		h := NewSourceDiscoveredHandler(repo, nil)
+		env := eventsv1.NewEnvelope(eventsv1.TopicSourcesDiscovered, eventsv1.SourceDiscoveredV1{
+			DiscoveredURL: u,
+			SourceID:      "s-origin",
+		})
+		raw, _ := json.Marshal(env)
+		rm := json.RawMessage(raw)
+		if err := h.Execute(context.Background(), &rm); err != nil {
+			t.Fatalf("%s: %v", u, err)
+		}
+		if len(repo.upserts) != want {
+			t.Errorf("%s: upserts=%v, want %d", u, repo.upserts, want)
+		}
 	}
 }

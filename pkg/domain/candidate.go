@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"time"
 
 	"github.com/lib/pq"
@@ -43,7 +44,11 @@ const (
 // CandidateProfile stores all data for a registered job seeker.
 type CandidateProfile struct {
 	BaseModel
-	ProfileID    string           `gorm:"type:varchar(255);index" json:"profile_id"`
+	// ProfileID is the platform person (JWT sub). One live job-seeker row
+	// per profile: the partial unique index lets EnsureByProfileID insert
+	// with ON CONFLICT DO NOTHING instead of racing a read-then-insert.
+	// Legacy rows with an empty profile_id and soft-deleted rows are exempt.
+	ProfileID    string           `gorm:"type:varchar(255);index;uniqueIndex:uq_candidate_profiles_profile_id,where:profile_id <> '' AND deleted_at IS NULL" json:"profile_id"`
 	Status       CandidateStatus  `gorm:"type:varchar(20);not null;default:'unverified'" json:"status"`
 	Subscription SubscriptionTier `gorm:"type:varchar(20);not null;default:'free'" json:"subscription"`
 	AutoApply    bool             `gorm:"not null;default:false" json:"auto_apply"`
@@ -101,10 +106,18 @@ type CandidateProfile struct {
 	// Subscription billing (links to service-payment / product ledger)
 	SubscriptionID string `gorm:"type:varchar(255)" json:"subscription_id"`
 	PlanID         string `gorm:"type:varchar(100)" json:"plan_id"`
-	// CurrentPeriodEnd is when the paid period ends (renewal or cancel effective).
+	// CurrentPeriodEnd is when the paid pass ends. Passes are one-month,
+	// one-off purchases: nothing renews automatically, a new checkout
+	// extends this from max(now, CurrentPeriodEnd).
 	CurrentPeriodEnd *time.Time `json:"current_period_end,omitempty"`
-	// CancelAtPeriodEnd means the user cancelled; stay paid until CurrentPeriodEnd.
+	// CancelAtPeriodEnd means the user opted out of renewal reminders; the
+	// pass stays active until CurrentPeriodEnd.
 	CancelAtPeriodEnd bool `gorm:"not null;default:false" json:"cancel_at_period_end"`
+	// PassReminderFor is the CurrentPeriodEnd the "pass ends soon" email
+	// was sent for, and PassExpiredNoticeFor the one the "pass ended"
+	// email was sent for: one of each per pass period.
+	PassReminderFor      *time.Time `json:"-"`
+	PassExpiredNoticeFor *time.Time `json:"-"`
 
 	// Additional profile fields
 	Languages   string `gorm:"type:text" json:"languages"`
@@ -127,6 +140,40 @@ type CandidateProfile struct {
 	WeeklySummary   bool       `gorm:"not null;default:true" json:"weekly_summary"`
 	MarketingEmails bool       `gorm:"not null;default:false" json:"marketing_emails"`
 	LastDigestAt    *time.Time `json:"last_digest_at,omitempty"`
+
+	// EmployerDiscoverable is the candidate's opt-in to being suggested to
+	// employers in Stawi CV Hire (consented talent); EmployerDiscoverableAt
+	// is when they opted in (nil while not discoverable). Default off.
+	EmployerDiscoverable   bool       `gorm:"not null;default:false;index:candidate_profiles_discoverable_idx,where:employer_discoverable" json:"employer_discoverable"`
+	EmployerDiscoverableAt *time.Time `json:"employer_discoverable_at,omitempty"`
+
+	// MatchSeniorityWiden is the seeker's "include roles one level
+	// below/above" choice from the empty shortlist: "", "below", "above" or
+	// "both" (matching.SeekerProfile.AcceptBelow/AcceptAbove).
+	MatchSeniorityWiden string `gorm:"type:varchar(10);not null;default:''" json:"match_seniority_widen,omitempty"`
+	// MatchAvoidCountries are countries whose on-site listings the seeker
+	// keeps rejecting as "wrong location" (matching.FeedbackAvoidCountries
+	// derives it from their feedback; matching.SeekerProfile.AvoidCountries).
+	// Never edited by hand; stated preferences always win over it.
+	MatchAvoidCountries pq.StringArray `gorm:"type:text[];not null;default:'{}'" json:"-"`
+	// MatchAvoidUntil is when MatchAvoidCountries stops holding (its votes
+	// leave the window); readers ignore the list after it.
+	MatchAvoidUntil *time.Time `json:"-"`
+	// MatchAvoidResetAt is when the seeker last reset the nudge; only
+	// wrong-location votes cast after it count again.
+	MatchAvoidResetAt *time.Time `json:"-"`
+	// MatchAvoidDirtyAt is set whenever the nudge changes and cleared once
+	// the seeker's matches follow it (matching.Store.ApplyAvoidToMatches);
+	// the hourly feedback sweep re-applies any left set (a failed rematch).
+	MatchAvoidDirtyAt *time.Time `gorm:"index:candidate_profiles_avoid_dirty_idx,where:match_avoid_dirty_at IS NOT NULL" json:"-"`
+	// FirstMatchOwedAt is set when the seeker saw the empty shortlist and was
+	// promised an email for their first match; fan-out clears it when it
+	// sends that email. NULL (the default, and every pre-existing row) means
+	// no first-match email is owed.
+	FirstMatchOwedAt *time.Time `json:"first_match_owed_at,omitempty"`
+	// FirstMatchAlertedAt is when fan-out last claimed a promised
+	// first-match email for sending (audit only; FirstMatchOwedAt decides).
+	FirstMatchAlertedAt *time.Time `json:"first_match_alerted_at,omitempty"`
 
 	// Matching metadata
 	MatchesSent     int        `gorm:"not null;default:0" json:"matches_sent"`
@@ -151,6 +198,43 @@ type CandidateProfile struct {
 }
 
 func (CandidateProfile) TableName() string { return "candidate_profiles" }
+
+// PassNotice is one "pass ends soon" or "pass ended" email that is due for
+// a candidate's pass period.
+type PassNotice struct {
+	CandidateID string    `gorm:"column:id"`
+	ProfileID   string    `gorm:"column:profile_id"`
+	PlanID      string    `gorm:"column:plan_id"`
+	PeriodEnd   time.Time `gorm:"column:current_period_end"`
+}
+
+// MatchKey is the key the candidate's match index, matches and receipts
+// are stored under: the platform profile_id (what upload, fan-out and the
+// /me feeds write with). Legacy rows created before id and profile_id were
+// separated carry the profile id in id and leave profile_id empty.
+func (c *CandidateProfile) MatchKey() string {
+	if c == nil {
+		return ""
+	}
+	return MatchKeyFor(c.ID, c.ProfileID)
+}
+
+// CandidateKeyWhere is the raw-SQL predicate selecting the candidate_profiles
+// row for the key in $1, which may be the platform profile_id (JWT sub,
+// match key) or the product candidate id. Single-row reads append
+// CandidateKeyPick so a profile_id match wins over a legacy id match.
+const (
+	CandidateKeyWhere = "(profile_id = $1 OR id = $1) AND deleted_at IS NULL"
+	CandidateKeyPick  = "ORDER BY CASE WHEN profile_id = $1 THEN 0 ELSE 1 END LIMIT 1"
+)
+
+// MatchKeyFor is MatchKey for callers holding the two columns.
+func MatchKeyFor(id, profileID string) string {
+	if p := strings.TrimSpace(profileID); p != "" {
+		return p
+	}
+	return strings.TrimSpace(id)
+}
 
 // CandidateApplication records a job application submitted by or on behalf of a candidate.
 type CandidateApplication struct {

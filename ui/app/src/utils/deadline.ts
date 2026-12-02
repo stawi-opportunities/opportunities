@@ -124,17 +124,17 @@ export function formatDeadlineShort(iso: string, now = Date.now()): string {
 export function urgencyToneClass(urgency: DeadlineUrgency): string {
   switch (urgency) {
     case 'expired':
-      return 'text-gray-400 dark:text-gray-500';
+      return 'text-secondary';
     case 'today':
-      return 'text-red-700 font-semibold dark:text-red-400';
+      return 'text-danger-ink font-semibold';
     case 'urgent':
-      return 'text-orange-700 font-semibold dark:text-orange-400';
+      return 'text-warning-ink font-semibold';
     case 'soon':
-      return 'text-orange-600 dark:text-orange-400';
+      return 'text-warning-ink';
     case 'later':
-      return 'text-gray-700 dark:text-gray-300';
+      return 'text-main';
     default:
-      return 'text-gray-500 dark:text-gray-400';
+      return 'text-secondary';
   }
 }
 

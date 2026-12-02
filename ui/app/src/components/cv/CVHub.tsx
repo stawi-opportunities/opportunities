@@ -40,7 +40,7 @@ export function CVHub() {
             onClick={() => setTab(t.id)}
             className={`min-h-[44px] shrink-0 border-b-2 px-3 text-sm font-medium transition-colors sm:px-4 ${
               tab === t.id
-                ? 'border-accent-600 text-accent-700'
+                ? 'border-brand text-brand-ink'
                 : 'border-transparent text-secondary hover:border-muted hover:text-main'
             }`}
             title={t.hint}

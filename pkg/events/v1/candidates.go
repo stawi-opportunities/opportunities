@@ -36,6 +36,11 @@ type CVUploadedV1 struct {
 	// ExtractedText is the plain-text conversion of the uploaded PDF/DOCX.
 	ExtractedText string `json:"extracted_text"`
 
+	// StructureJobID names the cv_structure_jobs row the cv-extract
+	// consumer finishes after AI sectioning and the profile merge. Empty
+	// on envelopes from before asynchronous sectioning.
+	StructureJobID string `json:"structure_job_id,omitempty"`
+
 	EventID    string    `json:"-"`
 	OccurredAt time.Time `json:"-"`
 }
@@ -133,6 +138,10 @@ type CandidateEmbeddingV1 struct {
 	CVVersion    int       `json:"cv_version"  `
 	Vector       []float32 `json:"vector"      `
 	ModelVersion string    `json:"model_version,omitempty"`
+	// EmbedVersion is how Vector was built (matching.CandidateEmbedVersion
+	// at the producer); 0 on events from before it was set, whose vectors
+	// the candidate re-embed loop rebuilds.
+	EmbedVersion int `json:"embed_version,omitempty"`
 	// Source is "persona" | "cv_fields" | empty (legacy).
 	Source string `json:"source,omitempty"`
 

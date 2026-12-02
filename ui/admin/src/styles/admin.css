@@ -1,141 +1,94 @@
+/* Admin: the shared tokens and components (ui/design) plus a few
+   admin-only rules. Internal tool, so styling stays light. */
+@import '../../../design/tokens.css';
+@import 'tailwindcss/base';
+@import 'tailwindcss/components';
+@import '../../../design/components.css';
+@import 'tailwindcss/utilities';
+
+/* Legacy variables used by page-level inline styles, mapped onto tokens so
+   every page follows the theme. New code should use classes instead. */
 :root {
-  --c-bg: #f8f9fa;
-  --c-surface: #ffffff;
-  --c-border: #dde1e5;
-  --c-text: #1a1d21;
-  --c-text-secondary: #5d666f;
-  --c-primary: #2563eb;
-  --c-primary-hover: #1d4ed8;
-  --c-success: #16a34a;
-  --c-warning: #d97706;
-  --c-danger: #dc2626;
-  --c-danger-hover: #b91c1c;
-  --c-info: #0d9488;
-  --c-neutral: #6b7280;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --shadow-sm: 0 1px 2px rgba(0,0,0,0.06);
-  --shadow-md: 0 2px 6px rgba(0,0,0,0.08);
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --sidebar-width: 220px;
+  --c-bg: rgb(var(--sw-surface-muted));
+  --c-surface: rgb(var(--sw-surface));
+  --c-border: rgb(var(--sw-muted));
+  --c-text: rgb(var(--sw-main));
+  --c-text-secondary: rgb(var(--sw-secondary));
+  --c-primary: rgb(var(--sw-brand-ink));
+  --c-primary-hover: rgb(var(--sw-brand-deep));
+  --c-success: rgb(var(--sw-success-ink));
+  --c-warning: rgb(var(--sw-warning-ink));
+  --c-danger: rgb(var(--sw-danger-ink));
+  --c-danger-hover: rgb(var(--sw-danger));
+  --c-info: rgb(var(--sw-info-ink));
+  --c-neutral: rgb(var(--sw-secondary));
+  --radius-sm: var(--sw-radius-xs);
+  --radius-md: var(--sw-radius-sm);
+  --radius-lg: var(--sw-radius);
+  --shadow-sm: none;
+  --shadow-md: var(--sw-shadow-pop);
+  --font-mono: var(--sw-font-mono);
+  --sidebar-width: 232px;
 }
 
-*, *::before, *::after {
-  box-sizing: border-box;
-}
-
-body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  margin: 0;
-  background: var(--c-bg);
-  color: var(--c-text);
-  line-height: 1.5;
-}
-
-@media (max-width: 768px) {
-  .sidebar-toggle {
-    display: block !important;
+@layer base {
+  body {
+    @apply bg-surface-muted;
   }
-  .main-area {
-    margin-left: 0 !important;
+  h1 {
+    @apply mb-1 text-2xl;
   }
-}
-
-a {
-  color: var(--c-primary);
-  text-decoration: none;
-}
-a:hover {
-  text-decoration: underline;
-}
-
-table {
-  border-collapse: collapse;
-  width: 100%;
-}
-th, td {
-  border: 1px solid var(--c-border);
-  padding: 0.4rem 0.6rem;
-  text-align: left;
-  font-size: 0.9rem;
-}
-th {
-  background: #f3f3f3;
-}
-code {
-  background: #f0f1f3;
-  padding: 0.1rem 0.3rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.85em;
-  font-family: var(--font-mono);
-}
-small {
-  color: var(--c-text-secondary);
-}
-
-h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
-h2 { font-size: 1.15rem; margin: 0 0 0.25rem; }
-h3 { font-size: 1rem; margin: 0 0 0.25rem; }
-
-@keyframes skeleton-pulse {
-  0%, 100% { opacity: 0.4; }
-  50% { opacity: 0.8; }
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes slideUp {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes toast-in {
-  from { opacity: 0; transform: translateX(100%); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
-@keyframes toast-out {
-  from { opacity: 1; transform: translateX(0); }
-  to { opacity: 0; transform: translateX(100%); }
+  h2 {
+    @apply mb-1 text-xl;
+  }
+  h3 {
+    @apply mb-1 text-lg;
+  }
+  small {
+    @apply text-secondary;
+  }
+  code {
+    @apply rounded-xs bg-surface-muted px-1 py-0.5 font-mono text-[0.85em];
+  }
+  /* Wide tables scroll inside ScrollTable on phones, not the page. */
+  table {
+    @apply w-full border-collapse text-sm;
+  }
+  th,
+  td {
+    @apply border border-muted px-2.5 py-1.5 text-left align-top;
+  }
+  th {
+    @apply bg-surface-muted font-semibold;
+  }
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    @apply rounded-lg border border-muted bg-surface text-main;
+  }
 }
 
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
-
-/* Button hover & focus-visible states (set via data-variant attribute) */
-button[data-variant="primary"]:hover:not(:disabled):not([data-loading]) {
-  background: var(--c-primary-hover) !important;
-  border-color: var(--c-primary-hover) !important;
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 0.8; }
 }
-button[data-variant="primary"]:focus-visible {
-  outline: 2px solid var(--c-primary);
-  outline-offset: 2px;
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
-button[data-variant="danger"]:hover:not(:disabled):not([data-loading]) {
-  background: var(--c-danger-hover) !important;
-  border-color: var(--c-danger-hover) !important;
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
-button[data-variant="danger"]:focus-visible {
-  outline: 2px solid var(--c-danger);
-  outline-offset: 2px;
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
 }
-button[data-variant="ghost"]:hover:not(:disabled):not([data-loading]) {
-  background: rgba(0,0,0,0.05) !important;
-}
-button[data-variant="ghost"]:focus-visible {
-  outline: 2px solid var(--c-primary);
-  outline-offset: 2px;
-}
-button[data-variant="outline"]:hover:not(:disabled):not([data-loading]) {
-  background: rgba(0,0,0,0.03) !important;
-}
-button[data-variant="outline"]:focus-visible {
-  outline: 2px solid var(--c-primary);
-  outline-offset: 2px;
+@keyframes toast-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }

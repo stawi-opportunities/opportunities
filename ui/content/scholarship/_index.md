@@ -1,6 +1,6 @@
 ---
 title: "Scholarship"
-description: "Browse this Scholarship on Stawi Opportunities."
+description: "Browse this Scholarship on {brand}."
 type: scholarship
 layout: single
 sitemap:

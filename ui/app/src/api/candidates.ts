@@ -66,7 +66,12 @@ export interface BillingPlan {
   usd_cents: number;
 }
 
-export type BillingRoute = 'FLUTTERWAVE';
+/**
+ * Payment route of a checkout. New checkouts are always `CHECKOUT` (the hosted
+ * checkout page picks the method). `FLUTTERWAVE` is only read: older stored
+ * checkouts carry it, and Flutterwave is retired.
+ */
+export type BillingRoute = 'CHECKOUT' | 'FLUTTERWAVE';
 
 export interface BillingPlansResponse {
   country: string;
@@ -133,47 +138,25 @@ export async function pollCheckoutStatus(promptId: string): Promise<CheckoutStat
 
 // ΓöÇΓöÇ /me/subscription ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
-export interface MeSubscription {
-  plan: string | null;
-  status: 'none' | 'active' | 'past_due' | 'cancelled' | 'trial';
+/** Fields older backends sent before one-month passes (PR 259); read as fallbacks during rollout. */
+export interface LegacySubscriptionFields {
   renews_at?: string;
-  agent?: { name: string; email: string } | null;
-  queued_matches: number;
-  delivered_this_week: number;
+  next_billing?: string;
+  effective_date?: string;
 }
 
-/**
- * GET /me/subscription — auth'd.
- * Throws on failure so callers can distinguish unpaid from network errors
- * (mapping errors to status "none" re-prompted paid users to pay again).
- */
-export async function fetchMeSubscription(): Promise<MeSubscription> {
-  const normalize = (body: MeSubscription): MeSubscription => ({
-    plan: body.plan ?? null,
-    status: body.status ?? 'none',
-    renews_at: body.renews_at,
-    agent: body.agent ?? null,
-    queued_matches: body.queued_matches ?? 0,
-    delivered_this_week: body.delivered_this_week ?? 0,
-  });
-  const paths = ['/matching/me/subscription', '/matching/api/me/subscription'];
-  let lastErr: unknown;
-  for (const path of paths) {
-    try {
-      return normalize(await authRuntime().fetch<MeSubscription>(path));
-    } catch (err) {
-      lastErr = err;
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code: unknown }).code)
-          : '';
-      const msg = err instanceof Error ? err.message : String(err);
-      if (code === 'API_NOT_FOUND' || /404|not found/i.test(msg)) continue;
-      throw err;
-    }
-  }
-  throw lastErr instanceof Error ? lastErr : new Error('subscription lookup failed');
+/** When the pass ends: access_until, else what older backends called it. */
+export function passEnd(
+  body: { access_until?: string | null } & LegacySubscriptionFields
+): string | undefined {
+  return (
+    body.access_until || body.renews_at || body.next_billing || body.effective_date || undefined
+  );
 }
+
+// GET /me/subscription lives in api/profile.ts (one normaliser for every
+// caller, including the onboarding verdict).
+export { fetchMeSubscription, type MeSubscription } from '@/api/profile';
 
 // ΓöÇΓöÇ /me/onboarding ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
@@ -196,6 +179,8 @@ export interface OnboardingDraftFields {
   preferred_languages?: string[];
   job_types?: string[];
   country?: string;
+  /** Free-text town from the onboarding form ("Kisumu"). */
+  town?: string;
   linkedin?: string;
   extra_info?: string;
   plan?: 'starter' | 'managed';
@@ -279,7 +264,11 @@ export interface OnboardingChatFields {
   preferred_languages?: string[];
   /** Kinds of jobs to notify about (Full-time, Contract, …). */
   job_types?: string[];
+  /** Where the seeker wants to work: remote, hybrid, onsite. */
+  work_modes?: string[];
   country?: string;
+  /** Free-text town from the onboarding form ("Kisumu"). */
+  town?: string;
   /** LinkedIn URL or handle — optional only; does not unlock readiness. */
   linkedin?: string;
   /** CV paste / skills summary (required for capabilities). */
@@ -335,6 +324,12 @@ export type SendMeChatInput = {
   context?: 'placement' | 'opportunity';
   /** When context=opportunity, the listing currently in view. */
   opportunity?: OpportunityChatContext;
+  /**
+   * Preference fields the seeker confirmed with an explicit action this turn.
+   * In opportunity side-chat other preference changes are kept only when the
+   * seeker's own message states them.
+   */
+  confirm_fields?: string[];
 };
 
 /**
@@ -421,6 +416,8 @@ export interface FeedItem {
   opportunity_id: string;
   apply_url?: string;
   score?: number;
+  /** One-line "why this matches" from the matcher (scored matches only). */
+  reason?: string;
   starred: boolean;
   application?: ApplicationSummary;
   created_at: string;
@@ -444,6 +441,12 @@ export interface FeedItem {
 export interface FeedPage {
   items: FeedItem[];
   next_cursor?: string;
+  /**
+   * Unpaid candidates only: how many further matches exist (capped by the
+   * server at free_tier.json lockedPreview). Locked matches themselves are
+   * never sent, so the UI can only draw placeholders.
+   */
+  locked_count?: number;
 }
 
 export async function fetchOpportunities(
@@ -489,12 +492,30 @@ export async function fetchApplyDetails(idOrSlug: string): Promise<ApplyDetails>
   );
 }
 
+/** The free plan's saved-jobs cap was reached (HTTP 402 saved_jobs_limit). */
+export class SavedJobsLimitError extends Error {
+  constructor() {
+    super('saved_jobs_limit');
+    this.name = 'SavedJobsLimitError';
+  }
+}
+
+/** True for the matching API's 402 answer (auth-runtime puts the status in the message). */
+export function isPaymentRequired(err: unknown): boolean {
+  return err instanceof Error && /^API 402\b/.test(err.message);
+}
+
 export async function starOpportunity(opportunityId: string): Promise<void> {
-  await authRuntime().fetch('/matching/me/saved-jobs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ opportunity_id: opportunityId }),
-  });
+  try {
+    await authRuntime().fetch('/matching/me/saved-jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ opportunity_id: opportunityId }),
+    });
+  } catch (err) {
+    if (isPaymentRequired(err)) throw new SavedJobsLimitError();
+    throw err;
+  }
 }
 
 export async function unstarOpportunity(opportunityId: string): Promise<void> {
@@ -573,6 +594,44 @@ export async function refreshMyMatches(): Promise<MatchRefreshResult> {
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('match refresh unavailable');
+}
+
+/** A way to see more roles, offered only when it adds matches above the floor. */
+export interface MatchWidening {
+  kind: 'remote' | 'onsite' | 'nearby' | 'level_below' | 'level_above' | string;
+  label: string;
+  /** How many more matches it would show. */
+  count: number;
+  /** Count is a floor ("3+"): capped for the free tier. */
+  count_capped?: boolean;
+  countries?: string[];
+}
+
+/** What the matches page shows when nothing fits yet. */
+export interface MatchesEmptyState {
+  empty: boolean;
+  alerts: { email: boolean; delay_hours: number };
+  suggestions: MatchWidening[];
+  /** Location nudge in force (ISO-2): offered with a Reset. */
+  avoid_countries?: string[];
+}
+
+export async function fetchMatchesEmptyState(): Promise<MatchesEmptyState> {
+  return authRuntime().fetch<MatchesEmptyState>('/matching/me/matches/empty-state', {
+    method: 'GET',
+  });
+}
+
+/** Applies one offered widening to the seeker's preferences and re-matches. */
+export async function widenMatches(
+  kind: string
+): Promise<{ ok: boolean; kind: string; reason?: string }> {
+  return authRuntime().fetch('/matching/me/matches/widen', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind }),
+    timeoutMs: 60_000,
+  });
 }
 
 /** 409 no_embedding — user must upload a CV. Other 409s and all 5xx rethrow. */

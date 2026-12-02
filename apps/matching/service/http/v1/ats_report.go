@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -13,6 +14,8 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/cv"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
@@ -31,6 +34,9 @@ type ATSReportDeps struct {
 	Template string
 	// PublicSiteURL for return links in email.
 	PublicSiteURL string
+	// FreeTier limits an unpaid buyer's report to their free shortlist
+	// unless free_tier.json atsReportFullMatches is true (nil fails closed).
+	FreeTier *freetier.Gate
 }
 
 // DefaultTemplateATSReport is the notification template id for the paid report.
@@ -150,7 +156,7 @@ func (f *ATSReportFulfiller) FulfillOneTime(ctx context.Context, candidateID, pr
 	if deps.DB != nil {
 		var tt, ct string
 		if err := deps.DB.QueryRowContext(ctx,
-			`SELECT COALESCE(target_job_title,''), COALESCE(current_title,'') FROM candidate_profiles WHERE id = $1`,
+			`SELECT COALESCE(target_job_title,''), COALESCE(current_title,'') FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick,
 			candidateID,
 		).Scan(&tt, &ct); err == nil {
 			if strings.TrimSpace(tt) != "" {
@@ -163,8 +169,14 @@ func (f *ATSReportFulfiller) FulfillOneTime(ctx context.Context, candidateID, pr
 
 	overall := deps.Scorer.Score(ctx, cvText, fields, targetRole)
 
-	jobs := loadMatchedJobs(ctx, deps, candidateID, 15)
+	jobs, limited, locked, err := ATSReportJobs(ctx, deps, candidateID, 15)
+	if err != nil {
+		return err
+	}
 	report := cv.BuildMatchAwareReport(overall, cvText, jobs)
+	if limited {
+		report.LimitToFreeTier(locked)
+	}
 	htmlDoc := cv.RenderMatchAwareHTML(report)
 
 	// Persist last report score on profile for UI badge.
@@ -177,7 +189,7 @@ UPDATE candidate_profiles SET
   cv_scored_at = NOW(),
   cv_scored_version = $4,
   updated_at = NOW()
-WHERE id = $1`,
+WHERE `+domain.CandidateKeyWhere,
 			candidateID, overall.OverallScore, string(raw), overall.CVVersion)
 	}
 
@@ -194,19 +206,27 @@ WHERE id = $1`,
 	// attachment body + summary fields. If the template only supports body
 	// vars, operators map report_html / report_attachment_html accordingly.
 	vars := map[string]any{
-		"overall_score":          overall.OverallScore,
-		"avg_match_fit":          report.AvgMatchFit,
-		"jobs_scored":            report.JobsScored,
-		"target_role":            overall.TargetRole,
-		"report_html":            htmlDoc,
+		"overall_score": overall.OverallScore,
+		"jobs_scored":   report.JobsScored,
+		"target_role":   overall.TargetRole,
+		// A trusted (_html) variable: rendered as markup, so sanitised here
+		// (the report is built from CV and AI output). The email variant
+		// carries inline styles the sanitiser keeps; the attachment is the
+		// full document.
+		"report_html":            notify.SanitizeHTML(cv.RenderMatchAwareEmailHTML(report)),
 		"report_attachment_html": htmlDoc,
-		"attachment_filename":    "stawi-ats-report.html",
+		"attachment_filename":    "stawicv-ats-report.html",
 		"prompt_id":              promptID,
+	}
+	if limited {
+		vars["locked_count"] = locked
+	} else {
+		vars["avg_match_fit"] = report.AvgMatchFit
 	}
 	if deps.PublicSiteURL != "" {
 		vars["dashboard_url"] = strings.TrimRight(deps.PublicSiteURL, "/") + "/dashboard/#cv"
 	}
-	err := notify.Send(ctx, deps.Notify, notify.Message{
+	err = notify.Send(ctx, deps.Notify, notify.Message{
 		Template:    tpl,
 		ProfileID:   profileID,
 		Variables:   vars,
@@ -222,12 +242,37 @@ WHERE id = $1`,
 	return nil
 }
 
-func loadMatchedJobs(ctx context.Context, deps ATSReportDeps, candidateID string, limit int) []cv.MatchedJob {
+// ATSReportJobs loads the matched jobs the ATS report covers. For an unpaid
+// buyer (unless atsReportFullMatches) that is only their free shortlist,
+// without scores or apply links (limited), plus how many are locked.
+func ATSReportJobs(ctx context.Context, deps ATSReportDeps, candidateID string, limit int) (jobs []cv.MatchedJob, limited bool, locked int, err error) {
+	view, err := deps.FreeTier.View(ctx, candidateID, candidateID)
+	if err != nil {
+		return nil, false, 0, fmt.Errorf("ats report: free tier: %w", err)
+	}
+	if view.Paid || view.Limits.ATSReportFullMatches {
+		return loadMatchedJobs(ctx, deps, candidateID, limit, nil), false, 0, nil
+	}
+	jobs = loadMatchedJobs(ctx, deps, candidateID, limit, view.Unlocked())
+	kept := jobs[:0]
+	for _, j := range jobs {
+		if view.Allows(j.OpportunityID) {
+			j.Score, j.ApplyURL = 0, ""
+			kept = append(kept, j)
+		}
+	}
+	return kept, true, view.LockedCount, nil
+}
+
+// loadMatchedJobs reads the candidate's top matches; only, when non-nil,
+// limits them to those opportunities.
+func loadMatchedJobs(ctx context.Context, deps ATSReportDeps, candidateID string, limit int, only []string) []cv.MatchedJob {
 	out := make([]cv.MatchedJob, 0, limit)
 	if deps.Matches != nil {
 		page, err := deps.Matches.ListByCandidate(ctx, matching.ListByCandidateParams{
-			CandidateID: candidateID,
-			Limit:       limit,
+			CandidateID:       candidateID,
+			Limit:             limit,
+			OnlyOpportunities: only,
 		})
 		if err == nil {
 			n := 0
@@ -249,37 +294,45 @@ func loadMatchedJobs(ctx context.Context, deps ATSReportDeps, candidateID string
 			return out
 		}
 	}
-	// Fallback SQL if Match store unavailable.
+	// Fallback SQL if Match store unavailable. Like ListByCandidate, it
+	// leaves out listings the candidate marked "not for me" (the filter
+	// needs the candidate bound: feedback RLS).
 	if deps.DB == nil {
 		return out
 	}
-	rows, err := deps.DB.QueryContext(ctx, `
+	err := matching.InCandidateFeedbackScope(ctx, deps.DB, candidateID, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `
 SELECT m.opportunity_id, m.score,
        COALESCE(o.title,''), COALESCE(o.issuing_entity,''), COALESCE(o.apply_url,''),
        COALESCE(o.description,'')
 FROM candidate_matches m
 LEFT JOIN opportunities o ON o.canonical_id = m.opportunity_id
-WHERE m.candidate_id = $1 AND m.status NOT IN ('dismissed')
+WHERE m.candidate_id = $1 AND m.status NOT IN ('dismissed', 'retired')`+matching.NotForMeFilter("$1", "m.opportunity_id")+`
 ORDER BY m.score DESC
 LIMIT $2`, candidateID, limit)
-	if err != nil {
-		return out
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id, title, company, apply, desc string
-		var score float64
-		if err := rows.Scan(&id, &score, &title, &company, &apply, &desc); err != nil {
-			continue
+		if err != nil {
+			return err
 		}
-		out = append(out, cv.MatchedJob{
-			OpportunityID: id,
-			Title:         title,
-			Company:       company,
-			Score:         score,
-			ApplyURL:      apply,
-			Snippet:       title + "\n" + stripHTMLLite(desc),
-		})
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var id, title, company, apply, desc string
+			var score float64
+			if err := rows.Scan(&id, &score, &title, &company, &apply, &desc); err != nil {
+				continue
+			}
+			out = append(out, cv.MatchedJob{
+				OpportunityID: id,
+				Title:         title,
+				Company:       company,
+				Score:         score,
+				ApplyURL:      apply,
+				Snippet:       title + "\n" + stripHTMLLite(desc),
+			})
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("candidate_id", candidateID).Warn("ats-report: matched jobs unavailable")
 	}
 	return out
 }

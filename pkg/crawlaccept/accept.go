@@ -12,6 +12,7 @@ import (
 
 	"github.com/rs/xid"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
@@ -22,6 +23,10 @@ import (
 // a board that stamps crawl-day + 30 deadlines. The worker moves it onto
 // jobqueue.Canonical; it is never stored.
 const BoardDefaultDeadlineAttr = "board_default_deadline"
+
+// ReservedDestinationAttr is the attribute destination enrichment owns
+// (pkg/destination); ingest never carries it.
+const ReservedDestinationAttr = "destination"
 
 // Input is one extracted record plus the source context needed to gate it.
 type Input struct {
@@ -105,32 +110,48 @@ func Accept(in Input) Result {
 	// Never put how_to_apply into Attributes — attributes are returned on the
 	// public jobs API. The paywalled body rides on the envelope field only.
 	delete(attrs, "how_to_apply")
+	// attributes.destination is the destination enrichment's provenance and
+	// field hold (pkg/destination). The catalogue upsert merges attributes
+	// with ||, so a connector (or LLM extraction) supplying the key would
+	// overwrite the hold, or forge one: it is reserved.
+	delete(attrs, ReservedDestinationAttr)
 	attrs["language"] = variant.Language
 	attrs["remote_type"] = variant.RemoteType
 	attrs["employment_type"] = variant.EmploymentType
 	attrs["location_text"] = variant.LocationText
 	attrs["content_hash"] = variant.ContentHash
-	if len(opp.Categories) > 0 {
-		// Persist human category labels so the public facet/filter path
-		// can query attributes->'categories' without a separate table.
-		cats := make([]string, 0, len(opp.Categories))
-		for _, c := range opp.Categories {
-			if s := strings.TrimSpace(c); s != "" {
-				cats = append(cats, s)
-			}
+	// Categories are stored as slugs of the kind's taxonomy
+	// (opportunity.CategorySlug), the keys the public category pages,
+	// filters and facets use. Extracted labels (often the board's own) are
+	// mapped into the taxonomy (opportunity.NormalizeCategory); a listing
+	// with none that fits is classified from its title and the kind's
+	// descriptive attributes. A
+	// listing no rule matches gets none, not "other", so the key stays absent
+	// for a better classifier to fill.
+	cats := make([]string, 0, len(opp.Categories))
+	seen := map[string]bool{}
+	var labels []string
+	for _, c := range opp.Categories {
+		if l := strings.TrimSpace(c); l != "" {
+			labels = append(labels, l)
 		}
-		if len(cats) > 0 {
-			attrs["categories"] = cats
+		if s := opportunity.NormalizeCategory(kind, c); s != "" && !seen[s] {
+			seen[s] = true
+			cats = append(cats, s)
 		}
 	}
-	// Jobs without extracted categories get the functional category the
-	// public /categories pages browse by (domain.JobCategory slugs).
-	// A role with no functional match gets none, not "other", so the key
-	// stays absent for a better classifier to fill.
-	if _, ok := attrs["categories"]; !ok && kind == "job" {
-		if c := domain.DeriveCategory(variant.Title, opp.AttrString("industry")); c != domain.CategoryOther {
-			attrs["categories"] = []string{string(c)}
+	// The board's own labels are kept beside the taxonomy, so the mapping
+	// can be revisited without a re-crawl.
+	if len(labels) > 0 {
+		attrs[opportunity.SourceCategoriesAttr] = labels
+	}
+	if len(cats) == 0 {
+		if c := opportunity.ClassifyCategory(kind, opportunity.CategoryTexts(kind, domain.DecodeEntities(opp.Title), opp.Attributes)...); c != "" {
+			cats = append(cats, c)
 		}
+	}
+	if len(cats) > 0 {
+		attrs["categories"] = cats
 	}
 	if variant.Region != "" {
 		attrs["region"] = variant.Region
@@ -154,6 +175,14 @@ func Accept(in Input) Result {
 	if deadline != "" {
 		attrs["deadline"] = deadline
 	}
+	// The source's reuse terms (no redistribution, link-back), by the
+	// source's own base URL: what the listing's apply URL points at never
+	// decides them.
+	if terms := crawlpolicy.SourceTerms(in.Source.BaseURL); terms != "" {
+		attrs[crawlpolicy.SourceTermsAttr] = terms
+	} else {
+		delete(attrs, crawlpolicy.SourceTermsAttr) // a connector cannot claim terms
+	}
 	if variant.Seniority != "" {
 		attrs["seniority"] = variant.Seniority
 	}
@@ -167,6 +196,7 @@ func Accept(in Input) Result {
 		Stage:         string(domain.StageRaw),
 		Title:         variant.Title,
 		ApplyURL:      variant.ApplyURL,
+		SourceURL:     variant.SourceURL,
 		HowToApply:    variant.HowToApply,
 		IssuingEntity: variant.Company,
 		AnchorCountry: variant.Country,
@@ -178,6 +208,7 @@ func Accept(in Input) Result {
 		AmountMax:     variant.SalaryMax,
 		Attributes:    attrs,
 		ScrapedAt:     now,
+		HoldReason:    holdReasonFor(kind, in.Source, variant.Company, opp.Title, variant.Description),
 	}
 	return Result{Accepted: payload}
 }
@@ -200,7 +231,15 @@ func Prepare(opp *domain.ExternalOpportunity, src *domain.Source) {
 	if strings.TrimSpace(opp.Kind) == "" {
 		opp.Kind = "job"
 	}
-	// Country: extracted city/country preferred; fill blanks from source.
+	// Country, as ISO-3166 alpha-2: the extracted country, else one the
+	// location text names, else the source's (normalize.ResolveCountry).
+	// Resolved before the source fill below, so the source's country does
+	// not pass for an extracted one.
+	country := normalize.ResolveCountry(opp.AnchorLocation, opp.LocationText, src.Country)
+	// Fill a blank country from the source and build a blank location text
+	// from the structured location, with the values as extracted: that text
+	// is part of the listing's hard key, so normalising the country must not
+	// change it (it would fork every such listing into a new canonical).
 	if src.Country != "" {
 		if opp.AnchorLocation == nil {
 			opp.AnchorLocation = &domain.Location{Country: src.Country}
@@ -208,7 +247,6 @@ func Prepare(opp *domain.ExternalOpportunity, src *domain.Source) {
 			opp.AnchorLocation.Country = src.Country
 		}
 	}
-	// Location text from structured location when free-text blank.
 	if strings.TrimSpace(opp.LocationText) == "" && opp.AnchorLocation != nil {
 		parts := make([]string, 0, 3)
 		for _, p := range []string{opp.AnchorLocation.City, opp.AnchorLocation.Region, opp.AnchorLocation.Country} {
@@ -217,6 +255,12 @@ func Prepare(opp *domain.ExternalOpportunity, src *domain.Source) {
 			}
 		}
 		opp.LocationText = strings.Join(parts, ", ")
+	}
+	if country != "" {
+		if opp.AnchorLocation == nil {
+			opp.AnchorLocation = &domain.Location{}
+		}
+		opp.AnchorLocation.Country = country
 	}
 }
 

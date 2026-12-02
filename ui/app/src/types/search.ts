@@ -88,13 +88,12 @@ export interface StatsSummary {
   countries: number;
 }
 
-/** GET /api/categories: one entry per category, across every listing type. */
+/** One category of GET /api/categories, across every listing type. */
 export interface CategoryEntry {
   key: string;
-  /** Display label from the kind definitions (fall back to the key). */
-  label?: string;
+  label: string;
   count: number;
-  /** Live listings per type, e.g. { job: 120, scholarship: 4 }. */
+  /** Live listings per kind: { job: 120, scholarship: 4 }. */
   kinds?: Record<string, number>;
 }
 

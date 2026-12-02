@@ -13,8 +13,8 @@ import {
   ErrorBlock,
   LoadingSkeleton,
   StatusBadge,
-  useToast,
-} from "@/components/ui";
+  useToast, ScrollTable } from "@/components/ui";
+import { safeExternalUrl } from "@/utils/safeUrl";
 
 type SortKey = "ingested_at" | "joined_at" | "source";
 type SortDir = "asc" | "desc";
@@ -144,8 +144,8 @@ export function OpportunityTrace() {
               Hide job
             </Button>
           )}
-          {job.data?.apply_url && (
-            <a href={job.data.apply_url} target="_blank" rel="noreferrer">
+          {safeExternalUrl(job.data?.apply_url) && (
+            <a href={safeExternalUrl(job.data?.apply_url)} target="_blank" rel="noopener noreferrer">
               <Button variant="outline">Open apply URL</Button>
             </a>
           )}
@@ -160,7 +160,7 @@ export function OpportunityTrace() {
         </Card>
       ) : (
         <Card padding={false}>
-          <table>
+          <ScrollTable>
             <thead>
               <tr>
                 <th>Variant</th>
@@ -257,7 +257,7 @@ export function OpportunityTrace() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ScrollTable>
         </Card>
       )}
     </div>

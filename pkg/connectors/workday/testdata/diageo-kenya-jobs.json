@@ -1,0 +1,263 @@
+{
+ "total": 1,
+ "jobPostings": [
+  {
+   "title": "Join Our 2027 Internship Program (Opportunities from January \u2013 March)",
+   "externalPath": "/job/Nairobi-Kenya/Join-Our-2027-Internship-Program--Opportunities-from-January---March-_JR1132640",
+   "locationsText": "Nairobi, Kenya",
+   "postedOn": "Posted 6 Days Ago",
+   "bulletFields": [
+    "JR1132640"
+   ]
+  }
+ ],
+ "facets": [
+  {
+   "facetParameter": "Location_Country",
+   "descriptor": "Country/Territory",
+   "values": [
+    {
+     "descriptor": "India",
+     "id": "c4f78be1a8f14da0ab49ce1162348a5e",
+     "count": 44
+    },
+    {
+     "descriptor": "United States of America",
+     "id": "bc33aa3152ec42d4995f4791a106ed09",
+     "count": 36
+    },
+    {
+     "descriptor": "United Kingdom",
+     "id": "29247e57dbaf46fb855b224e03170bc7",
+     "count": 28
+    },
+    {
+     "descriptor": "Hungary",
+     "id": "9db257f5937e4421b2fac64eec6832f8",
+     "count": 22
+    },
+    {
+     "descriptor": "Australia",
+     "id": "d903bb3fedad45039383f6de334ad4db",
+     "count": 17
+    },
+    {
+     "descriptor": "Indonesia",
+     "id": "b31234dbcdda4da9ba8fa073c5944e36",
+     "count": 12
+    },
+    {
+     "descriptor": "Canada",
+     "id": "a30a87ed25634629aa6c3958aa2b91ea",
+     "count": 11
+    },
+    {
+     "descriptor": "Mexico",
+     "id": "e2adff9272454660ac4fdb56fc70bb51",
+     "count": 11
+    },
+    {
+     "descriptor": "Ireland",
+     "id": "04a05835925f45b3a59406a2a6b72c8a",
+     "count": 10
+    },
+    {
+     "descriptor": "South Africa",
+     "id": "4db3c26940b944919b83612cc1193eed",
+     "count": 8
+    },
+    {
+     "descriptor": "T\u00fcrkiye",
+     "id": "c2e3bac5bbbb47b29dfc6e8b56a1586e",
+     "count": 8
+    },
+    {
+     "descriptor": "Colombia",
+     "id": "e8106cd6a3534f2dba6fdee2d41db89d",
+     "count": 8
+    },
+    {
+     "descriptor": "Germany",
+     "id": "dcc5b7608d8644b3a93716604e78e995",
+     "count": 7
+    },
+    {
+     "descriptor": "Brazil",
+     "id": "1a29bb1357b240ab99a2fa755cc87c0e",
+     "count": 5
+    },
+    {
+     "descriptor": "Greece",
+     "id": "566388c1eb974c42bd9e3da4c2f57d60",
+     "count": 4
+    },
+    {
+     "descriptor": "Netherlands",
+     "id": "9696868b09c64d52a62ee13b052383cc",
+     "count": 4
+    },
+    {
+     "descriptor": "Japan",
+     "id": "8b705da2becf43cfaccc091da0988ab2",
+     "count": 4
+    },
+    {
+     "descriptor": "Spain",
+     "id": "bd34c524a6a04ae6915f5d96fa086199",
+     "count": 3
+    },
+    {
+     "descriptor": "Thailand",
+     "id": "873d0f604e3b458c990cb4d83a5c0f14",
+     "count": 2
+    },
+    {
+     "descriptor": "United Arab Emirates",
+     "id": "7b4fa1f369bd4604ba3692682fcbe345",
+     "count": 2
+    },
+    {
+     "descriptor": "China",
+     "id": "6cb77610a8a543aea2d6bc10457e35d4",
+     "count": 2
+    },
+    {
+     "descriptor": "Singapore",
+     "id": "80938777cac5440fab50d729f9634969",
+     "count": 2
+    },
+    {
+     "descriptor": "Tanzania",
+     "id": "db69e332446c11de98360015c5e6daf6",
+     "count": 2
+    },
+    {
+     "descriptor": "Kenya",
+     "id": "9e684fd7be1e469d9ee955a4c3b754be",
+     "count": 1
+    },
+    {
+     "descriptor": "Peru",
+     "id": "0eb156ca580c4db786a7894bdaa77450",
+     "count": 1
+    },
+    {
+     "descriptor": "Chile",
+     "id": "53fe09ef12b9408682a1d2439823f2e0",
+     "count": 1
+    },
+    {
+     "descriptor": "France",
+     "id": "54c5b6971ffb4bf0b116fe7651ec789a",
+     "count": 1
+    },
+    {
+     "descriptor": "Taiwan",
+     "id": "a4e08b475d6a4176853c9d1cb9854e02",
+     "count": 1
+    },
+    {
+     "descriptor": "Venezuela",
+     "id": "635d2e106177441f9100b9d8688fbb39",
+     "count": 1
+    },
+    {
+     "descriptor": "Lebanon",
+     "id": "6dfdb00cf8554fb9aab9f4ef39f830e0",
+     "count": 1
+    },
+    {
+     "descriptor": "Nigeria",
+     "id": "db69d536446c11de98360015c5e6daf6",
+     "count": 1
+    },
+    {
+     "descriptor": "Korea, Republic of",
+     "id": "7a5a2aadf9d34086a2bfbfd408bc28da",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "facetParameter": "jobFamilyGroup",
+   "descriptor": "Job Category",
+   "values": [
+    {
+     "descriptor": "Business Operations Support",
+     "id": "e6904250d9ae10018397b8bde4290000",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "facetParameter": "workerSubType",
+   "descriptor": "Job Type",
+   "values": [
+    {
+     "descriptor": "Graduate",
+     "id": "833e2fc49968105ae89db79624e99c84",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "facetParameter": "timeType",
+   "descriptor": "Time Type",
+   "values": [
+    {
+     "descriptor": "Full time",
+     "id": "1e827f311b1410562d05355d0711e165",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "facetParameter": "locationMainGroup",
+   "values": [
+    {
+     "facetParameter": "locations",
+     "descriptor": "Locations",
+     "values": [
+      {
+       "descriptor": "Nairobi, Kenya",
+       "id": "ce314b15e11d0196b605a09b3a7883ab",
+       "count": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "facetParameter": "distance",
+   "descriptor": "Distance",
+   "values": [
+    {
+     "descriptor": "10 miles",
+     "id": "a538cdb60a631000078a2c60ed1700f3",
+     "count": 1
+    },
+    {
+     "descriptor": "25 miles",
+     "id": "a538cdb60a631000078a2c6a410300f4",
+     "count": 1
+    },
+    {
+     "descriptor": "50 miles",
+     "id": "a538cdb60a631000078a2c6eadd300f5",
+     "count": 1
+    },
+    {
+     "descriptor": "100 miles",
+     "id": "a538cdb60a631000078a2c71efcc00f6",
+     "count": 1
+    },
+    {
+     "descriptor": "Any Distance",
+     "id": "a538cdb60a631000078a2c74f73b00f7",
+     "count": 1
+    }
+   ]
+  }
+ ],
+ "userAuthenticated": false
+}

@@ -26,9 +26,7 @@ export default function ScholarshipBody({ snap }: { snap: OpportunitySnapshot })
         {field && (
           <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs">{field}</span>
         )}
-        {stipend && (
-          <span className="font-medium text-accent-700 dark:text-accent-400">{stipend}</span>
-        )}
+        {stipend && <span className="font-medium text-brand-ink">{stipend}</span>}
       </div>
 
       <dl className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">

@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/freshness"
 )
@@ -22,54 +25,37 @@ func NewSourceRepository(db func(ctx context.Context, readOnly bool) *gorm.DB) *
 	return &SourceRepository{db: db}
 }
 
-// Upsert inserts a new source, or refreshes seed metadata when
-// (type, base_url) already exists.
-//
-// On conflict, status / health_score / next_crawl_at / last_seen_at are
-// preserved so operator pauses and crawl schedules survive pod restarts.
-// Exception: when the seed explicitly sets Status=paused (or pending),
-// that intentional seed policy is applied — hostile boards stay off.
-func (r *SourceRepository) Upsert(ctx context.Context, s *domain.Source) error {
-	existing, err := r.GetByTypeAndURL(ctx, s.Type, s.BaseURL)
-	if err != nil {
-		return err
+// InsertIfAbsent inserts a source unless one with the same (type, base_url)
+// already exists, soft-deleted rows included. An existing row is never
+// changed: operator edits (name, kinds, priority, interval, status, a
+// deletion) survive seed reloads and source re-discovery. It reports whether
+// the row was inserted.
+func (r *SourceRepository) InsertIfAbsent(ctx context.Context, s *domain.Source) (bool, error) {
+	s.DiscoveryEvidence.Sanitize()
+	res := r.db(ctx, false).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "type"}, {Name: "base_url"}},
+		DoNothing: true,
+	}).Create(s)
+	if res.Error != nil {
+		return false, fmt.Errorf("insert source %s %s: %w", s.Type, s.BaseURL, res.Error)
 	}
-	if existing == nil {
-		return r.db(ctx, false).Create(s).Error
-	}
-	// Existing row: metadata only. Preserve operator/crawler state.
-	fields := map[string]any{
-		"name":                        s.Name,
-		"country":                     s.Country,
-		"language":                    s.Language,
-		"priority":                    s.Priority,
-		"crawl_interval_sec":          s.CrawlIntervalSec,
-		"kinds":                       s.Kinds,
-		"required_attributes_by_kind": s.RequiredAttributesByKind,
-		"auto_approve":                s.AutoApprove,
-		"listing_path":                s.ListingPath,
-		"updated_at":                  time.Now().UTC(),
-	}
-	// Seed-declared pause/pending is authoritative (hostile boards, etc.).
-	// Never force status back to active from seeds.
-	// An operator stop always wins over seed state.
-	if (s.Status == domain.SourcePaused || s.Status == domain.SourcePending) &&
-		existing.Status != domain.SourceDisabled {
-		fields["status"] = s.Status
-	}
-	return r.updateColumns(ctx, existing.ID, fields)
+	return res.RowsAffected == 1, nil
 }
 
 // Create inserts a new source row. Unlike Upsert this returns an error on
 // conflict — use it for operator-driven creation where a duplicate should
 // surface rather than silently merge.
 func (r *SourceRepository) Create(ctx context.Context, s *domain.Source) error {
+	s.DiscoveryEvidence.Sanitize()
 	return r.db(ctx, false).Create(s).Error
 }
 
 // Update applies a partial update to a source. The map is passed through
 // to GORM's Updates so callers can update arbitrary subsets safely.
 func (r *SourceRepository) Update(ctx context.Context, id string, fields map[string]any) error {
+	if _, ok := fields["status"]; ok {
+		fields = withStatusChange(fields)
+	}
 	return r.updateColumns(ctx, id, fields)
 }
 
@@ -92,11 +78,24 @@ func (r *SourceRepository) HardDelete(ctx context.Context, id string) error {
 // SaveVerificationReport persists the report and stamps LastVerifiedAt.
 // Status transitions (Verifying → Verified/Rejected) are caller-driven so
 // the verifier can compose the persisted state with auto-approve logic.
+//
+// A verification never changes a paused or disabled source's status (an
+// operator stop, or a board paused because its terms forbid crawling, is
+// not undone by a check), and a source on a terms-forbidden board is not
+// touched at all.
 func (r *SourceRepository) SaveVerificationReport(ctx context.Context, id string, report *domain.VerificationReport, status domain.SourceStatus, at time.Time) error {
+	src, err := r.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if src == nil || crawlpolicy.TermsForbidden(src.BaseURL) {
+		return nil
+	}
 	updates := map[string]any{
 		"verification_report": report,
 		"last_verified_at":    at,
-		"status":              gorm.Expr("CASE WHEN status = ? THEN status ELSE ? END", domain.SourceDisabled, status),
+		"status": gorm.Expr("CASE WHEN status IN (?, ?) THEN status ELSE ? END",
+			domain.SourceDisabled, domain.SourcePaused, status),
 	}
 	return r.updateColumns(ctx, id, updates)
 }
@@ -104,7 +103,39 @@ func (r *SourceRepository) SaveVerificationReport(ctx context.Context, id string
 // SetStatus is a narrow helper for lifecycle transitions that touch only
 // the status column.
 func (r *SourceRepository) SetStatus(ctx context.Context, id string, status domain.SourceStatus) error {
-	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Update("status", status).Error
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		Updates(withWaitCleared(map[string]any{"status": status})).Error
+}
+
+// withWaitCleared adds the reset of the waiting state (waiting_since,
+// waiting_state) to a status change: a wait describes the crawls since the
+// source last changed state, so after a pause, resume, stop or start the
+// old wait (and its grace clock) never counts.
+func withWaitCleared(fields map[string]any) map[string]any {
+	fields["waiting_since"] = nil
+	fields["waiting_state"] = ""
+	return withStatusChange(fields)
+}
+
+// withStatusChange ends a seed retirement's hold on the source: the
+// retirement marker in last_stopped_by ("seed-retire:<id>") is cleared by
+// any later status change (an operator's enable, start, pause or stop, a
+// health transition), so a source brought back and paused again for
+// another reason is no longer treated as retired (its listings are kept,
+// not drained). A change that sets last_stopped_by itself (a stop, the
+// retirement) keeps its own value.
+func withStatusChange(fields map[string]any) map[string]any {
+	if _, ok := fields["last_stopped_by"]; !ok {
+		fields["last_stopped_by"] = gorm.Expr("CASE WHEN last_stopped_by LIKE 'seed-retire:%' THEN '' ELSE last_stopped_by END")
+	}
+	return fields
+}
+
+// operatorStatus reports whether a transition into or out of st is an
+// operator decision (pause, stop) rather than the crawler's own health
+// bookkeeping (active and degraded).
+func operatorStatus(st domain.SourceStatus) bool {
+	return st != domain.SourceActive && st != domain.SourceDegraded
 }
 
 // TransitionStatus moves a source to `to` only if its current status is one
@@ -115,9 +146,23 @@ func (r *SourceRepository) TransitionStatus(ctx context.Context, id string, from
 	if len(from) == 0 {
 		return false, nil
 	}
+	fields := map[string]any{"status": to}
+	// Pausing, stopping or resuming clears the waiting state; the crawler's
+	// own active/degraded moves keep it.
+	clear := operatorStatus(to)
+	for _, f := range from {
+		if operatorStatus(f) {
+			clear = true
+		}
+	}
+	if clear {
+		fields = withWaitCleared(fields)
+	} else {
+		fields = withStatusChange(fields)
+	}
 	res := r.db(ctx, false).Model(&domain.Source{}).
 		Where("id = ? AND status IN ?", id, from).
-		Update("status", to)
+		Updates(fields)
 	return res.RowsAffected > 0, res.Error
 }
 
@@ -128,23 +173,50 @@ func (r *SourceRepository) Approve(ctx context.Context, id, operator string, at 
 	// (operator approve, system auto-approve after verification) require
 	// verified; the guard keeps a concurrent operator stop from being undone.
 	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ? AND status = ?", id, domain.SourceVerified).
-		Updates(map[string]any{
+		Updates(withReview(map[string]any{
 			"status":      domain.SourceActive,
 			"approved_at": at,
 			"approved_by": operator,
 			// Clear any stale rejection reason so the row reflects the
 			// current decision unambiguously.
 			"rejection_reason": "",
-		}).Error
+		}, domain.DiscoveryReviewAccepted)).Error
+}
+
+// ApproveDiscovered activates a paused source an automatic discovery
+// proposed and records the operator. Compare-and-set on the pending review
+// and the paused status: a source an operator already decided on (or
+// stopped meanwhile) is left alone. Reports whether the row changed.
+func (r *SourceRepository) ApproveDiscovered(ctx context.Context, id, operator string, at time.Time) (bool, error) {
+	res := r.db(ctx, false).Model(&domain.Source{}).
+		Where("id = ? AND status = ? AND discovery_review = ?", id, domain.SourcePaused, domain.DiscoveryReviewPending).
+		Updates(withWaitCleared(map[string]any{
+			"status":               domain.SourceActive,
+			"discovery_review":     domain.DiscoveryReviewAccepted,
+			"approved_at":          at,
+			"approved_by":          operator,
+			"rejection_reason":     "",
+			"consecutive_failures": 0,
+		}))
+	return res.RowsAffected > 0, res.Error
+}
+
+// withReview moves a pending discovery review to `to` as part of an
+// operator decision on the source; a source with no pending review keeps
+// its review state.
+func withReview(fields map[string]any, to domain.DiscoveryReview) map[string]any {
+	fields["discovery_review"] = gorm.Expr("CASE WHEN discovery_review = ? THEN ? ELSE discovery_review END",
+		domain.DiscoveryReviewPending, to)
+	return fields
 }
 
 // Reject marks a source as rejected with a reason.
 func (r *SourceRepository) Reject(ctx context.Context, id, reason string) error {
 	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
-		Updates(map[string]any{
+		Updates(withReview(map[string]any{
 			"status":           domain.SourceRejected,
 			"rejection_reason": reason,
-		}).Error
+		}, domain.DiscoveryReviewDismissed)).Error
 }
 
 // ListFilter is the parameter bag for ListWithFilters. Empty fields are
@@ -154,8 +226,14 @@ type ListFilter struct {
 	Kind    string
 	Type    domain.SourceType
 	Country string
-	Limit   int
-	Offset  int
+	// Review filters on the discovery review state ("pending": discovered
+	// sources waiting for an operator).
+	Review domain.DiscoveryReview
+	// DiscoveredBy filters on the discovery that found the source; a value
+	// ending in ":" matches the prefix ("ats:" for every ATS platform).
+	DiscoveredBy string
+	Limit        int
+	Offset       int
 }
 
 // ListWithFilters returns a paginated slice of sources matching the
@@ -171,6 +249,16 @@ func (r *SourceRepository) ListWithFilters(ctx context.Context, f ListFilter) ([
 	}
 	if f.Country != "" {
 		q = q.Where("country = ?", f.Country)
+	}
+	if f.Review != "" {
+		q = q.Where("discovery_review = ?", f.Review)
+	}
+	if f.DiscoveredBy != "" {
+		if strings.HasSuffix(f.DiscoveredBy, ":") {
+			q = q.Where("discovered_by LIKE ?", escapeLike(f.DiscoveredBy)+"%")
+		} else {
+			q = q.Where("discovered_by = ?", f.DiscoveredBy)
+		}
 	}
 	if f.Kind != "" {
 		// kinds is a TEXT[] column; ANY(kinds) = ? selects rows where the
@@ -200,8 +288,24 @@ func (r *SourceRepository) ListWithFilters(ctx context.Context, f ListFilter) ([
 	return sources, total, nil
 }
 
-// ListByStatuses returns every source whose status is in statuses. Used
-// by the discovered-queue endpoint.
+// ListDiscoveryQueue returns the onboarding queue: sources in statuses
+// (the verify lifecycle) plus every source an automatic discovery proposed
+// that still waits for an operator review, newest first.
+func (r *SourceRepository) ListDiscoveryQueue(ctx context.Context, statuses []domain.SourceStatus, limit int) ([]*domain.Source, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	var sources []*domain.Source
+	err := r.db(ctx, true).
+		Where("status IN ? OR discovery_review = ?", statuses, domain.DiscoveryReviewPending).
+		Order("created_at DESC").Limit(limit).Find(&sources).Error
+	return sources, err
+}
+
+// ListByStatuses returns every source whose status is in statuses.
 func (r *SourceRepository) ListByStatuses(ctx context.Context, statuses []domain.SourceStatus, limit int) ([]*domain.Source, error) {
 	if limit <= 0 {
 		limit = 100
@@ -280,6 +384,37 @@ func (r *SourceRepository) UpdateNextCrawl(ctx context.Context, id string, nextC
 		}).Error
 }
 
+// ScheduleNextCrawl sets next_crawl_at and health_score without touching
+// last_seen_at, which feeds incremental crawls (sitemap lastmod cutoffs):
+// a run that observed nothing (waiting, failed, zero coverage) must not
+// move it.
+func (r *SourceRepository) ScheduleNextCrawl(ctx context.Context, id string, nextCrawlAt time.Time, healthScore float64) error {
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		Updates(map[string]any{"next_crawl_at": nextCrawlAt, "health_score": healthScore}).Error
+}
+
+// SetWaiting records (since nil and state "" clear) when the source started
+// waiting and in which state.
+func (r *SourceRepository) SetWaiting(ctx context.Context, id string, since *time.Time, state string) error {
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		Updates(map[string]any{"waiting_since": since, "waiting_state": state}).Error
+}
+
+// BumpUnproductive counts one more consecutive crawl that was not a
+// success, once per event: a redelivered event (the same eventID) changes
+// nothing and reports bumped false.
+func (r *SourceRepository) BumpUnproductive(ctx context.Context, id, eventID string) (bool, error) {
+	res := r.db(ctx, false).Model(&domain.Source{}).Where("id = ? AND unproductive_event <> ?", id, eventID).
+		UpdateColumns(map[string]any{
+			"unproductive_runs":  gorm.Expr("unproductive_runs + 1"),
+			"unproductive_event": eventID,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // UpdateCrawlCursor stores an opaque cursor string used by paginated crawlers.
 func (r *SourceRepository) UpdateCrawlCursor(ctx context.Context, id string, cursor string) error {
 	return r.db(ctx, false).
@@ -293,10 +428,10 @@ func (r *SourceRepository) MarkBlocked(ctx context.Context, id string) error {
 	return r.db(ctx, false).
 		Model(&domain.Source{}).
 		Where("id = ? AND status <> ?", id, domain.SourceDisabled).
-		Updates(map[string]interface{}{
+		Updates(withStatusChange(map[string]any{
 			"status":       domain.SourceBlocked,
 			"health_score": 0.0,
-		}).Error
+		})).Error
 }
 
 // Count returns the number of active (non-deleted) sources.
@@ -328,8 +463,13 @@ func (r *SourceRepository) RecordSuccess(ctx context.Context, id string, healthS
 		Updates(map[string]any{
 			"health_score":         healthScore,
 			"consecutive_failures": 0,
+			"unproductive_runs":    0,
+			"waiting_since":        nil,
+			"waiting_state":        "",
 			"status":               statusExpr,
-			"last_seen_at":         time.Now(),
+			// last_seen_at is not touched here: it is the incremental
+			// crawl cutoff and moves only after a finished pass
+			// (UpdateNextCrawl from the page-completed handler).
 		}).Error
 }
 
@@ -352,6 +492,7 @@ func (r *SourceRepository) RecordFailure(ctx context.Context, id string, healthS
 	if target != "" {
 		updates["status"] = gorm.Expr("CASE WHEN status IN (?, ?) THEN ? ELSE status END",
 			domain.SourceActive, domain.SourceDegraded, target)
+		updates = withStatusChange(updates)
 	}
 	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Updates(updates).Error
 }
@@ -367,13 +508,15 @@ func (r *SourceRepository) FlagNeedsTuning(ctx context.Context, id string, needs
 
 // PauseSource manually pauses a source.
 func (r *SourceRepository) PauseSource(ctx context.Context, id string) error {
-	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).Update("status", domain.SourcePaused).Error
+	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
+		Updates(withWaitCleared(map[string]any{"status": domain.SourcePaused})).Error
 }
 
 // EnableSource re-enables a paused or disabled source.
 func (r *SourceRepository) EnableSource(ctx context.Context, id string) error {
 	return r.db(ctx, false).Model(&domain.Source{}).Where("id = ?", id).
-		Updates(map[string]any{"status": domain.SourceActive, "consecutive_failures": 0}).Error
+		Updates(withReview(withWaitCleared(map[string]any{"status": domain.SourceActive, "consecutive_failures": 0}),
+			domain.DiscoveryReviewAccepted)).Error
 }
 
 // ListHealthReport returns all sources with health info ordered by worst first.
@@ -381,13 +524,6 @@ func (r *SourceRepository) ListHealthReport(ctx context.Context) ([]domain.Sourc
 	var sources []domain.Source
 	err := r.db(ctx, true).Order("health_score ASC, consecutive_failures DESC").Find(&sources).Error
 	return sources, err
-}
-
-// CountByStatus returns the number of sources with the given status.
-func (r *SourceRepository) CountByStatus(ctx context.Context, status domain.SourceStatus) (int64, error) {
-	var count int64
-	err := r.db(ctx, true).Model(&domain.Source{}).Where("status = ?", status).Count(&count).Error
-	return count, err
 }
 
 // IncrementQualityValidated increments the validated count in the quality window.
@@ -430,7 +566,7 @@ func (r *SourceRepository) ReduceCrawlFrequency(ctx context.Context, id string) 
 func (r *SourceRepository) DisableSource(ctx context.Context, id string) error {
 	return r.db(ctx, false).Model(&domain.Source{}).
 		Where("id = ?", id).
-		Update("status", domain.SourceDisabled).Error
+		Updates(withWaitCleared(map[string]any{"status": domain.SourceDisabled})).Error
 }
 
 // StopSource is the operator-driven "kill switch" — flips a source to
@@ -441,11 +577,11 @@ func (r *SourceRepository) DisableSource(ctx context.Context, id string) error {
 func (r *SourceRepository) StopSource(ctx context.Context, id, operator string, at time.Time) error {
 	return r.db(ctx, false).Model(&domain.Source{}).
 		Where("id = ?", id).
-		Updates(map[string]any{
+		Updates(withReview(withWaitCleared(map[string]any{
 			"status":          domain.SourceDisabled,
 			"last_stopped_at": at,
 			"last_stopped_by": operator,
-		}).Error
+		}), domain.DiscoveryReviewDismissed)).Error
 }
 
 // StartSource reverses a stop — flips a SourceDisabled row back to
@@ -456,10 +592,10 @@ func (r *SourceRepository) StopSource(ctx context.Context, id, operator string, 
 func (r *SourceRepository) StartSource(ctx context.Context, id string) error {
 	return r.db(ctx, false).Model(&domain.Source{}).
 		Where("id = ?", id).
-		Updates(map[string]any{
+		Updates(withWaitCleared(map[string]any{
 			"status":               domain.SourceActive,
 			"consecutive_failures": 0,
-		}).Error
+		})).Error
 }
 
 // RecordVerifyResult stores the outcome of a pre-crawl reachability probe.
@@ -563,4 +699,9 @@ func (r *SourceRepository) DecayHealth(ctx context.Context, step float64) (int64
 		Where("status = ? AND health_score < 1.0", domain.SourceActive).
 		Update("health_score", gorm.Expr("LEAST(1.0, health_score + ?)", step))
 	return res.RowsAffected, res.Error
+}
+
+// escapeLike escapes the LIKE wildcards in s.
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }

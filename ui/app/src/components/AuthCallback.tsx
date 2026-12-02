@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { AuthError, type AuthRuntime } from '@stawi/auth-runtime';
 import { authRuntime } from '@/auth/runtime';
 import { resolvePostLoginPath } from '@/auth/postLoginRedirect';
-import { fetchMeSubscription } from '@/api/candidates';
+import { fetchMeSubscription } from '@/api/profile';
+import { onboardingComplete } from '@/utils/onboardingGate';
 import { useAuth } from '@/providers/AuthProvider';
+import { returnToWithHash, withReturnHash } from '@/auth/returnHash';
 
 /**
  * /auth/callback/ — landing page for the OIDC full-page redirect.
@@ -11,8 +13,9 @@ import { useAuth } from '@/providers/AuthProvider';
  * Flow:
  *  1. `completeRedirect()` exchanges ?code=&state= and returns the path the
  *     user was on when they clicked Sign in (`returnTo`).
- *  2. We load subscription status once and route via `resolvePostLoginPath`
- *     (active → /dashboard/; otherwise → /onboarding/).
+ *  2. We load subscription status once and route via `resolvePostLoginPath`:
+ *     onboarding minimum missing (server verdict) → /onboarding/; else the
+ *     stage home (dashboard, or the paywall when the free tier is off).
  *  3. `location.replace` so Back does not re-run the exchange.
  *
  * Strict Mode / remount safety: completion is a module-level singleton so the
@@ -86,7 +89,14 @@ async function runCompletion(): Promise<CompletionResult> {
     }
 
     const sub = await fetchMeSubscription();
-    const target = resolvePostLoginPath(returnTo, sub.status);
+    const target = withReturnHash(
+      resolvePostLoginPath(
+        returnToWithHash(returnTo),
+        sub.status,
+        undefined,
+        onboardingComplete(sub)
+      )
+    );
     window.location.replace(target);
     return { ok: true };
   } catch (err) {
@@ -94,7 +104,9 @@ async function runCompletion(): Promise<CompletionResult> {
     if (rt.getState() === 'authenticated') {
       try {
         const sub = await fetchMeSubscription();
-        window.location.replace(resolvePostLoginPath('/', sub.status));
+        window.location.replace(
+          resolvePostLoginPath('/', sub.status, undefined, onboardingComplete(sub))
+        );
         return { ok: true };
       } catch {
         // Do not force paywall when subscription lookup fails.
@@ -139,7 +151,9 @@ export default function AuthCallback() {
     void (async () => {
       try {
         const sub = await fetchMeSubscription();
-        window.location.replace(resolvePostLoginPath('/', sub.status));
+        window.location.replace(
+          resolvePostLoginPath('/', sub.status, undefined, onboardingComplete(sub))
+        );
       } catch {
         // Subscription API flaky — never bounce a signed-in user to paywall.
         window.location.replace('/dashboard/');
@@ -189,7 +203,7 @@ export default function AuthCallback() {
     <div className="flex min-h-[60vh] items-center justify-center px-4 py-16">
       <div className="w-full max-w-md text-center">
         <div
-          className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-accent-500 border-t-transparent"
+          className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-brand border-t-transparent"
           aria-label="Completing sign in"
         />
         <p className="mt-4 text-secondary">Completing sign in…</p>

@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- Source of static/images/og-default.png (1200x630). Re-render with
+     design/og/render.sh after a brand change. -->
+<html><head><meta charset="utf-8">
+<style>
+@font-face { font-family: 'PJS'; font-weight: 200 800; src: url('../../static/fonts/plus-jakarta-sans-latin.woff2') format('woff2'); }
+* { box-sizing: border-box; margin: 0; }
+body { width: 1200px; height: 630px; background: #ffffff; font-family: 'PJS', sans-serif; color: #10160f; position: relative; overflow: hidden; }
+.lock { position: absolute; left: 80px; top: 66px; display: flex; align-items: flex-end; gap: 12px; }
+.lock img { height: 70px; }
+.lock span { font-weight: 800; font-size: 64px; line-height: .86; color: #0f8534; letter-spacing: -.02em; margin-bottom: -2px; }
+h1 { position: absolute; left: 80px; top: 196px; font-size: 88px; line-height: 1; letter-spacing: -.045em; font-weight: 700; width: 640px; }
+h1 em { font-style: normal; font-weight: 400; color: #0a5c26; display: block; }
+p { position: absolute; left: 80px; top: 410px; font-size: 29px; color: #525c57; width: 600px; line-height: 1.35; }
+.url { position: absolute; left: 80px; bottom: 58px; font-size: 26px; font-weight: 700; color: #0f8534; }
+.block { position: absolute; right: 22px; top: 22px; bottom: 22px; width: 420px; border-radius: 36px; background: #0f8534; overflow: hidden; }
+.block::before { content: ""; position: absolute; inset: 0; opacity: .35; background-image: linear-gradient(rgba(255,255,255,.12) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.12) 1px, transparent 1px); background-size: 48px 48px; }
+.card { position: absolute; left: 36px; right: 36px; top: 150px; border-radius: 28px 6px 28px 6px; background: #072a19; padding: 30px 28px 26px; color: #fff; }
+.card b { display: block; font-size: 24px; margin-bottom: 16px; }
+.row { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 12px; margin-top: 15px; font-size: 19px; color: #b9d3c3; }
+.bar { height: 12px; border-radius: 6px; background: rgba(255,255,255,.1); }
+.bar i { display: block; height: 100%; border-radius: 6px; background: #c9f4d6; }
+</style></head>
+<body>
+<div class="lock"><img src="../../static/images/logo-stawi.svg" alt=""><span id="accent">CV</span></div>
+  <h1><em>Good work,</em>close to home.</h1>
+  <p id="tag">Jobs across Africa, checked every morning. Free to browse and apply.</p>
+<div class="block">
+  <div class="card"><b>Open jobs by country</b>
+    <div class="row"><span>Nigeria</span><span class="bar"><i style="width:96%"></i></span></div>
+    <div class="row"><span>Kenya</span><span class="bar"><i style="width:62%"></i></span></div>
+    <div class="row"><span>Uganda</span><span class="bar"><i style="width:44%"></i></span></div>
+    <div class="row"><span>Ghana</span><span class="bar"><i style="width:30%"></i></span></div>
+  </div>
+</div>
+<div class="url" id="url">stawicv.com</div>
+<script>
+  // Text from the brand config, so a rename only needs a re-render.
+  fetch('../../data/brand.json').then(r => r.json()).then(b => {
+    document.getElementById('accent').textContent = b.wordmark[1];
+    document.getElementById('tag').textContent = b.tagline + ' Free to browse and apply.';
+    document.getElementById('url').textContent = b.siteUrl.replace(/^https?:\/\//, '');
+  }).catch(() => {}).finally(() => document.body.setAttribute('data-ready', ''));
+</script>
+</body></html>

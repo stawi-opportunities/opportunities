@@ -1,0 +1,55 @@
+{
+  "_comment": "Listing types. Each is a category of the same board: one list template, one detail template, the same filters. List at /<path>/, detail at /<path>/<slug>/ (rewritten to the /<detailShell>/ page in static/_redirects). Hugo reads this as hugo.Data.kinds; the app via ui/design/kinds.ts.",
+  "kinds": [
+    {
+      "kind": "job",
+      "label": "Jobs",
+      "singular": "job",
+      "path": "jobs",
+      "detailShell": "job",
+      "applyVerb": "Apply",
+      "intro": "Every open role we found this morning, duplicates and expired listings removed.",
+      "empty": "No jobs match these filters yet."
+    },
+    {
+      "kind": "scholarship",
+      "label": "Scholarships",
+      "singular": "scholarship",
+      "path": "scholarships",
+      "detailShell": "scholarship",
+      "applyVerb": "Apply",
+      "intro": "Scholarships and fellowships open to applicants from Africa, with real closing dates.",
+      "empty": "No open scholarships match right now. New ones are added every morning."
+    },
+    {
+      "kind": "tender",
+      "label": "Tenders",
+      "singular": "tender",
+      "path": "tenders",
+      "detailShell": "tender",
+      "applyVerb": "Bid",
+      "intro": "Public and private tenders and requests for proposals, with the closing date up front.",
+      "empty": "No open tenders match right now. New ones are added every morning."
+    },
+    {
+      "kind": "funding",
+      "label": "Funding",
+      "singular": "funding call",
+      "path": "funding",
+      "detailShell": "funding-detail",
+      "applyVerb": "Apply",
+      "intro": "Grants, accelerators and funding calls for founders and organisations.",
+      "empty": "No open funding calls match right now. New ones are added every morning."
+    },
+    {
+      "kind": "deal",
+      "label": "Deals",
+      "singular": "deal",
+      "path": "deals",
+      "detailShell": "deal",
+      "applyVerb": "Get the deal",
+      "intro": "Discounts and offers on tools and services for job seekers and small businesses.",
+      "empty": "No live deals match right now. New ones are added every morning."
+    }
+  ]
+}

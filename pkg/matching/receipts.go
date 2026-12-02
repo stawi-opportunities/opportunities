@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 // ListTopUnseenMatchesForDigest returns the highest-scoring non-overflow,
@@ -17,6 +19,17 @@ func (s *Store) ListTopUnseenMatchesForDigest(ctx context.Context, candidateID, 
 	if channel == "" {
 		channel = "email"
 	}
+	// Listings the candidate marked "not for me" are left out. The votes are
+	// read first, on their own, so a failure there is reported as
+	// ErrFeedbackLookup (the digest is held back: fail closed).
+	hidden, err := NewFeedbackStore(s.db).HiddenOpportunityIDs(ctx, candidateID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrFeedbackLookup, err)
+	}
+	skip := make([]string, 0, len(hidden))
+	for id := range hidden {
+		skip = append(skip, id)
+	}
 	const q = `
 SELECT m.match_id,
        m.opportunity_id,
@@ -28,16 +41,17 @@ SELECT m.match_id,
 FROM candidate_matches m
 JOIN opportunities o ON o.canonical_id = m.opportunity_id
 WHERE m.candidate_id = $1
-  AND m.status NOT IN ('overflow', 'dismissed')
+  AND m.status NOT IN ('overflow', 'dismissed', 'retired')
   AND NOT EXISTS (
     SELECT 1 FROM match_notification_receipts r
      WHERE r.candidate_id = m.candidate_id
        AND r.match_id = m.match_id
        AND r.channel = $2
   )
+  AND m.opportunity_id <> ALL($4)
 ORDER BY m.score DESC, m.created_at DESC
 LIMIT $3`
-	rows, err := s.db.QueryContext(ctx, q, candidateID, channel, limit)
+	rows, err := s.db.QueryContext(ctx, q, candidateID, channel, limit, pq.StringArray(skip))
 	if err != nil {
 		return nil, fmt.Errorf("matching: list unseen digest matches: %w", err)
 	}
@@ -50,7 +64,10 @@ LIMIT $3`
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("matching: list unseen digest matches: %w", err)
+	}
+	return out, nil
 }
 
 // InsertNotificationReceipts upserts receipt rows for each digest match so

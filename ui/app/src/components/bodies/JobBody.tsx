@@ -1,6 +1,4 @@
-import { jobEmploymentType, jobSeniority, type OpportunitySnapshot } from '@/types/snapshot';
-import { fmtMoney } from '@/utils/format';
-import { employmentTypeLabel, seniorityLabel } from '@/utils/labels';
+import type { OpportunitySnapshot } from '@/types/snapshot';
 import { useI18n } from '@/i18n/I18nProvider';
 import FlagModal from '@/components/FlagModal';
 import StatsLine from '@/components/StatsLine';
@@ -16,37 +14,15 @@ import DescriptionBody from '@/components/common/DescriptionBody';
 export default function JobBody({ snap }: { snap: OpportunitySnapshot }) {
   const { t } = useI18n();
 
-  const employmentType = jobEmploymentType(snap);
-  const seniority = jobSeniority(snap);
-
   const skillsRequired = stringArrayAttr(snap, 'skills');
   const skillsNice = stringArrayAttr(snap, 'skills_nice_to_have');
 
-  const period =
-    typeof snap.attributes?.salary_period === 'string'
-      ? (snap.attributes.salary_period as string)
-      : 'year';
-  const money = fmtMoney(snap.amount_min, snap.amount_max, snap.currency, period);
-
   // Prefer description (HTML stored at normalize); description_html is legacy.
-  const descriptionHTML = snap.description_html ?? snap.description;
+  // || not ??: an empty description_html falls back to the description.
+  const descriptionHTML = snap.description_html || snap.description;
 
   return (
     <>
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-secondary">
-        {employmentType && (
-          <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs">
-            {employmentTypeLabel(employmentType)}
-          </span>
-        )}
-        {seniority && (
-          <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs">
-            {seniorityLabel(seniority)}
-          </span>
-        )}
-        {money && <span className="font-medium text-accent-700 dark:text-accent-400">{money}</span>}
-      </div>
-
       {(skillsRequired.length > 0 || skillsNice.length > 0) && (
         <section className="mt-8" aria-labelledby="skills-heading">
           <h2 id="skills-heading" className="sr-only">

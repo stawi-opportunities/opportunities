@@ -1,8 +1,25 @@
 {{ define "main" }}
-<!-- Rendered by ui/app/src/components/CategoryPage.tsx. -->
-<div id="mount-category-page">
-  <div class="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
-    <div class="mt-6 h-40 animate-pulse rounded-lg bg-surface-muted"></div>
-  </div>
-</div>
+{{- if eq .Section "category" -}}
+{{/* Shell for /categories/<any-slug>/ from /api/categories (static/_redirects
+     sends unknown slugs here): the slug and optional ?kind= come from the URL. */}}
+{{ partial "listing-page.html" (dict
+  "page" .
+  "kind" "job"
+  "title" "Category"
+  "lead" "Open listings in this category, newest first."
+  "categoryFromPath" true
+  "crumbs" (slice (dict "href" "/categories/" "label" "Categories") (dict "label" "Category"))
+) }}
+{{- else -}}
+{{ partial "listing-page.html" (dict
+  "page" .
+  "kind" "job"
+  "title" (printf "%s jobs" .Title)
+  "lead" .Description
+  "category" (.Params.slug | default .File.ContentBaseName)
+  "kindFromQuery" true
+  "crumbs" (slice (dict "href" "/jobs/" "label" "Jobs") (dict "href" "/categories/" "label" "Categories") (dict "label" .Title))
+) }}
+{{ partial "page-intro.html" . }}
+{{- end -}}
 {{ end }}

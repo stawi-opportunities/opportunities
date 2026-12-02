@@ -61,16 +61,16 @@ export function RequiredDataPanel({
 
   return (
     <section
-      className={`rounded-2xl border border-gray-200/80 bg-white/90 shadow-sm dark:border-navy-700 dark:bg-navy-900/80 ${
+      className={`rounded-2xl border border-muted/80 bg-surface/90 shadow-sm ${
         compact ? 'p-3' : 'p-4'
       }`}
       aria-label="Required matching data"
     >
       <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-secondary">
           Required for matching
         </h3>
-        <span className="text-xs font-medium text-gray-600 dark:text-gray-300">
+        <span className="text-xs font-medium text-secondary">
           {done}/{REQUIRED_ORDER.length}
         </span>
       </div>
@@ -83,10 +83,8 @@ export function RequiredDataPanel({
           return (
             <li key={key} className="flex items-start gap-2 text-sm">
               <span
-                className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
-                  ok
-                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300'
-                    : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
+                className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                  ok ? 'bg-success-soft text-success-ink' : 'bg-warning-soft text-warning-ink'
                 }`}
                 aria-hidden
               >
@@ -94,17 +92,13 @@ export function RequiredDataPanel({
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-medium text-gray-800 dark:text-gray-100">
-                    {FIELD_LABELS[key] ?? key}
-                  </span>
+                  <span className="font-medium text-main">{FIELD_LABELS[key] ?? key}</span>
                   {ok && value ? (
-                    <span className="truncate text-gray-600 dark:text-gray-300" title={value}>
+                    <span className="truncate text-secondary" title={value}>
                       {value}
                     </span>
                   ) : (
-                    <span className="text-xs text-amber-800/90 dark:text-amber-300/90">
-                      {reason || 'Still needed'}
-                    </span>
+                    <span className="text-xs text-warning-ink/90">{reason || 'Still needed'}</span>
                   )}
                 </div>
               </div>

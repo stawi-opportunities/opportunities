@@ -1,0 +1,39 @@
+{{/* Detail page shell for every listing type. The island (OpportunityDetail)
+     replaces it; the skeleton has the same boxes so nothing shifts. dict: id
+
+     The inline script starts the listing request while the app bundle is
+     still downloading (app/src/api/snapshot.ts picks it up), so the title
+     paints one round trip sooner. */}}
+<script>
+  (function () {
+    try {
+      // Server-rendered page (functions/_lib/detail.ts): the listing is
+      // already embedded, so there is nothing to fetch early.
+      if (document.getElementById('opportunity-snapshot')) return;
+      var m = location.pathname.match(/^\/[^/]+\/([^/]+)\/?$/);
+      var meta = document.querySelector('meta[name="site-params"]');
+      var api = meta && JSON.parse(meta.content).apiURL;
+      if (!m || !api) return;
+      var slug = decodeURIComponent(m[1]);
+      window.__earlySnapshot = {
+        slug: slug,
+        res: fetch(api.replace(/\/$/, '') + '/api/opportunities/' + encodeURIComponent(slug), { credentials: 'omit' })
+      };
+    } catch (e) {}
+  })();
+</script>
+<div id="{{ .id }}">
+  <div class="container-page min-h-screen pb-32 pt-6 sm:pt-10 lg:pb-10" aria-busy="true" aria-label="Loading listing">
+    <div class="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-16" aria-hidden="true">
+      <div>
+        <div class="skeleton h-4 w-40"></div>
+        <div class="mt-6 flex items-center gap-3"><span class="skeleton h-12 w-12 rounded-leaf-sm"></span><span class="skeleton h-5 w-40"></span></div>
+        <div class="skeleton mt-4 h-11 w-4/5"></div>
+        <div class="skeleton mt-3 h-11 w-1/2"></div>
+        <div class="mt-6 flex gap-10">{{ range seq 3 }}<div><div class="skeleton h-3.5 w-16"></div><div class="skeleton mt-2 h-4 w-24"></div></div>{{ end }}</div>
+        <div class="mt-10 space-y-3">{{ range slice 100 92 96 70 88 }}<div class="skeleton h-4" style="width:{{ . }}%"></div>{{ end }}</div>
+      </div>
+      <div class="hidden lg:block"><div class="skeleton h-56 rounded-leaf"></div></div>
+    </div>
+  </div>
+</div>

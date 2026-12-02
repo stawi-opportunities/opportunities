@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"gorm.io/gorm"
 )
 
 // CandidateMatchIndexRecord is mutable candidate matching configuration.
@@ -21,9 +22,20 @@ type CandidateMatchIndexRecord struct {
 	RerankText string    `gorm:"type:text;not null;default:''"`
 	Enabled    bool      `gorm:"not null;default:true"`
 	UpdatedAt  time.Time `gorm:"not null;default:now()"`
+	// EmbeddedAt is when the embedding last changed (new CV or new
+	// preferences). Matches not found since then belong to the old profile;
+	// the free shortlist ignores them.
+	EmbeddedAt *time.Time
 	// Embedding is the candidate's pgvector, written and read with raw SQL;
 	// gorm only creates it (no read or write permission).
 	Embedding *string `gorm:"type:vector(1024);not null;->:false;<-:false;index:candidate_match_indexes_embedding_hnsw,type:hnsw,expression:embedding vector_cosine_ops,where:enabled=true"`
+	// EmbeddingVersion is the CandidateEmbedVersion the vector was built with
+	// (0: before versioning, the E5 "query:" era; -1: no seeker profile to
+	// rebuild it from). The candidate re-embed loop brings 0/1 rows up.
+	EmbeddingVersion int `gorm:"not null;default:0"`
+	// ReembedLeasedUntil reserves a stale vector for one replica's re-embed
+	// batch (IndexStore.ClaimStaleCandidateVectors); NULL or past: free.
+	ReembedLeasedUntil *time.Time
 }
 
 func (CandidateMatchIndexRecord) TableName() string { return "candidate_match_indexes" }
@@ -63,6 +75,9 @@ type CandidateMatchRecord struct {
 	Metadata     json.RawMessage `gorm:"type:jsonb;not null;default:'{}'"`
 	CreatedAt    time.Time       `gorm:"not null;default:now();index:candidate_matches_candidate_status_score_idx,priority:4,sort:desc;index:candidate_matches_candidate_created_idx,priority:2,sort:desc;index:candidate_matches_active_score_idx,priority:3,sort:desc"`
 	UpdatedAt    time.Time       `gorm:"not null;default:now()"`
+	// LastMatchedAt is when a match run last found this pair, whether or
+	// not it raised the score (see upsertOneSQL).
+	LastMatchedAt time.Time `gorm:"not null;default:now()"`
 }
 
 func (CandidateMatchRecord) TableName() string { return "candidate_matches" }
@@ -145,6 +160,81 @@ type MatchNotificationReceiptRecord struct {
 
 func (MatchNotificationReceiptRecord) TableName() string { return "match_notification_receipts" }
 
+// MatchAlertOutboxRecord is a match alert waiting for its delivery time: an
+// unpaid candidate's alerts arrive the free tier's alert delay after the
+// match (ui/data/free_tier.json alertDelayHours). NextAttemptAt is the due
+// time; the delivery lease columns are pkg/leasedoutbox's.
+type MatchAlertOutboxRecord struct {
+	ID          string `gorm:"primaryKey;type:varchar(20)"`
+	CandidateID string `gorm:"type:text;not null;index"`
+	// DedupeKey (candidate|match batch) enqueues one alert per candidate and
+	// match run; a rerun with a new batch id is a new alert.
+	DedupeKey     string          `gorm:"type:text;not null;uniqueIndex"`
+	Payload       json.RawMessage `gorm:"type:jsonb;not null"`
+	Status        string          `gorm:"type:varchar(20);not null;default:pending;index:match_alert_outbox_due_idx,priority:1"`
+	Attempts      int             `gorm:"not null;default:0"`
+	ClaimToken    string          `gorm:"type:varchar(40);not null;default:''"`
+	LeaseUntil    *time.Time
+	NextAttemptAt *time.Time     `gorm:"index:match_alert_outbox_due_idx,priority:2"`
+	CreatedAt     time.Time      `gorm:"not null;default:now()"`
+	ModifiedAt    time.Time      `gorm:"not null;default:now()"`
+	Version       int            `gorm:"not null;default:0"`
+	DeletedAt     gorm.DeletedAt `gorm:"index"`
+}
+
+func (MatchAlertOutboxRecord) TableName() string { return "match_alert_outbox" }
+
+// PlacementReembedOutboxRecord queues a rebuild of a candidate's placement
+// persona and match vector (for example after a data fixture rewrote the
+// persona text). Delivery uses pkg/leasedoutbox.
+type PlacementReembedOutboxRecord struct {
+	ID          string `gorm:"primaryKey;type:varchar(20)"`
+	CandidateID string `gorm:"type:text;not null;index"`
+	// DedupeKey (candidate|reason) queues one rebuild per candidate and cause.
+	DedupeKey     string `gorm:"type:text;not null;uniqueIndex"`
+	Reason        string `gorm:"type:text;not null;default:''"`
+	Status        string `gorm:"type:varchar(20);not null;default:pending;index:placement_reembed_outbox_due_idx,priority:1"`
+	Attempts      int    `gorm:"not null;default:0"`
+	ClaimToken    string `gorm:"type:varchar(40);not null;default:''"`
+	LeaseUntil    *time.Time
+	NextAttemptAt *time.Time     `gorm:"index:placement_reembed_outbox_due_idx,priority:2"`
+	CreatedAt     time.Time      `gorm:"not null;default:now()"`
+	ModifiedAt    time.Time      `gorm:"not null;default:now()"`
+	Version       int            `gorm:"not null;default:0"`
+	DeletedAt     gorm.DeletedAt `gorm:"index"`
+}
+
+func (PlacementReembedOutboxRecord) TableName() string { return "placement_reembed_outbox" }
+
+// MatchFeedbackRecord is one seeker's verdict on one listing: "good" or
+// "not_for_me" with an optional reason. One row per (candidate,
+// opportunity); a new vote replaces the old one (last vote wins). Row-level
+// security limits every read and write to the candidate bound to the
+// transaction (see feedback.go and the matching capability SQL).
+type MatchFeedbackRecord struct {
+	CandidateID   string `gorm:"primaryKey;type:text"`
+	OpportunityID string `gorm:"primaryKey;type:text"`
+	// MatchID and MatchScore are the match the vote was cast on, when the
+	// listing was a match ("" / NULL when voted from a listing page with no
+	// match row).
+	MatchID    string   `gorm:"type:text;not null;default:''"`
+	MatchScore *float64 `gorm:"type:double precision"`
+	Vote       string   `gorm:"type:text;not null;check:candidate_match_feedback_vote_valid,vote IN ('good','not_for_me')"`
+	Reason     string   `gorm:"type:text;not null;default:'';check:candidate_match_feedback_reason_valid,reason IN ('','wrong_level','wrong_field','wrong_location','pay','already_applied','other')"`
+	// ReasonText is the seeker's own words for reason "other" (short).
+	ReasonText string `gorm:"type:text;not null;default:'';check:candidate_match_feedback_reason_text_len,char_length(reason_text) <= 140"`
+	// Source is where the vote was cast: shortlist or listing.
+	Source string `gorm:"type:text;not null;default:''"`
+	// ListingCountry is the ISO-2 country of an on-site listing when the
+	// vote was cast ("" for remote or unresolved), so a location reason can
+	// nudge the seeker's preferences without re-reading the listing.
+	ListingCountry string    `gorm:"type:text;not null;default:''"`
+	CreatedAt      time.Time `gorm:"not null;default:now()"`
+	UpdatedAt      time.Time `gorm:"not null;default:now();index:candidate_match_feedback_updated_idx"`
+}
+
+func (MatchFeedbackRecord) TableName() string { return "candidate_match_feedback" }
+
 // Schema returns the ordinary matching tables owned by GORM.
 func Schema() []any {
 	return []any{
@@ -157,5 +247,8 @@ func Schema() []any {
 		&EngagementEventRecord{},
 		&CandidatePlacementProfileRecord{},
 		&MatchNotificationReceiptRecord{},
+		&MatchAlertOutboxRecord{},
+		&PlacementReembedOutboxRecord{},
+		&MatchFeedbackRecord{},
 	}
 }

@@ -15,6 +15,8 @@ package sourceverify
 import (
 	"net/url"
 	"strings"
+
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 // BlockedHosts is the canonical list of hostnames the platform refuses to
@@ -41,6 +43,7 @@ var BlockedHosts = map[string]bool{
 	"stawi.org":               true,
 	"opportunities.stawi.org": true,
 	"jobs.stawi.org":          true, // CNAME alias of opportunities.stawi.org
+	"stawicv.com":             true, // the product's own site
 	"pages.dev":               true,
 }
 
@@ -48,7 +51,13 @@ var BlockedHosts = map[string]bool{
 // suffix) is on the blocklist. host should already be lowercase and
 // stripped of any "www." prefix; the helper is conservative and
 // re-applies the lower/trim to be safe.
+//
+// Boards whose terms forbid automated collection (crawlpolicy) are blocked
+// too, so they can be neither registered nor verified.
 func IsBlockedHost(host string) bool {
+	if crawlpolicy.TermsForbidden(host) {
+		return true
+	}
 	host = strings.ToLower(strings.TrimPrefix(host, "www."))
 	if BlockedHosts[host] {
 		return true
@@ -61,13 +70,15 @@ func IsBlockedHost(host string) bool {
 	return false
 }
 
-// IsBlockedURL parses the URL and runs IsBlockedHost on the host. Returns
-// true if the URL fails to parse — an unparseable URL is never safe to
-// register as a source.
+// IsBlockedURL parses the URL and runs IsBlockedHost on the host, and
+// refuses a URL whose terms forbid crawling below the host level (an Oracle
+// career site on a host shared with other employers). Returns true if the
+// URL fails to parse — an unparseable URL is never safe to register as a
+// source.
 func IsBlockedURL(rawURL string) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
 		return true
 	}
-	return IsBlockedHost(u.Hostname())
+	return IsBlockedHost(u.Hostname()) || crawlpolicy.TermsForbidden(rawURL)
 }

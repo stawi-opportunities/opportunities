@@ -1,0 +1,57 @@
+// During the PR 259 rollout the backend may send either shape: access_until
+// (one-month passes) or the old renews_at / next_billing / effective_date.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const fetchMock = vi.fn();
+vi.mock('@/auth/runtime', () => ({ authRuntime: () => ({ fetch: fetchMock }) }));
+
+import { fetchMeSubscription } from '@/api/profile';
+import { cancelSubscription, changePlan } from '@/api/billing';
+import { passEnd } from '@/api/candidates';
+
+beforeEach(() => fetchMock.mockReset());
+
+describe('pass end during rollout', () => {
+  it('prefers access_until, falls back to the old fields', () => {
+    expect(passEnd({ access_until: 'A', renews_at: 'B' })).toBe('A');
+    expect(passEnd({ renews_at: 'B' })).toBe('B');
+    expect(passEnd({ next_billing: 'C' })).toBe('C');
+    expect(passEnd({ effective_date: 'D' })).toBe('D');
+    expect(passEnd({})).toBeUndefined();
+  });
+
+  it.each([
+    [{ plan: 'starter', status: 'active', access_until: '2026-12-29T00:00:00Z' }],
+    [{ plan: 'starter', status: 'active', renews_at: '2026-12-29T00:00:00Z' }],
+  ])('/me/subscription %j', async (body) => {
+    fetchMock.mockResolvedValue(body);
+    const sub = await fetchMeSubscription();
+    expect(sub.access_until).toBe('2026-12-29T00:00:00Z');
+    expect(sub).not.toHaveProperty('renews_at');
+  });
+
+  it.each([
+    [
+      {
+        success: true,
+        access_until: '2026-12-29T00:00:00Z',
+        effective_date: '2026-12-29T00:00:00Z',
+      },
+    ],
+    [{ success: true, effective_date: '2026-12-29T00:00:00Z' }],
+  ])('cancel %j', async (body) => {
+    fetchMock.mockResolvedValue(body);
+    expect(await cancelSubscription({ reason: 'pausing' })).toEqual({
+      success: true,
+      access_until: '2026-12-29T00:00:00Z',
+    });
+  });
+
+  it.each([
+    [{ success: true, new_plan: 'managed', access_until: 'X' }],
+    [{ success: true, new_plan: 'managed', next_billing: 'X' }],
+  ])('change plan %j', async (body) => {
+    fetchMock.mockResolvedValue(body);
+    expect((await changePlan({ plan_id: 'managed' })).access_until).toBe('X');
+  });
+});

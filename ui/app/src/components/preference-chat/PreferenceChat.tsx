@@ -164,7 +164,7 @@ function PetalMark({ size = 'lg' }: { size?: 'sm' | 'lg' }) {
       aria-hidden
     >
       <div
-        className={`absolute inset-0 rounded-full bg-gradient-to-br from-violet-300/40 via-blue-300/30 to-transparent blur-2xl ${size === 'sm' ? 'scale-125' : ''}`}
+        className={`absolute inset-0 rounded-full bg-gradient-to-br from-info-soft/40 via-info-soft/30 to-transparent blur-2xl ${size === 'sm' ? 'scale-125' : ''}`}
       />
       <svg width={px} height={px} viewBox="0 0 64 64" className="relative drop-shadow-sm">
         {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
@@ -181,9 +181,9 @@ function PetalMark({ size = 'lg' }: { size?: 'sm' | 'lg' }) {
         ))}
         <defs>
           <linearGradient id="petalGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#a78bfa" />
-            <stop offset="55%" stopColor="#6366f1" />
-            <stop offset="100%" stopColor="#3b82f6" />
+            <stop offset="0%" style={{ stopColor: 'rgb(var(--sw-brand-tint))' }} />
+            <stop offset="55%" style={{ stopColor: 'rgb(var(--sw-brand))' }} />
+            <stop offset="100%" style={{ stopColor: 'rgb(var(--sw-brand-deep))' }} />
           </linearGradient>
         </defs>
       </svg>
@@ -194,8 +194,13 @@ function PetalMark({ size = 'lg' }: { size?: 'sm' | 'lg' }) {
 function SendSpinner({ className = 'h-10 w-10' }: { className?: string }) {
   return (
     <svg className={`animate-spin ${className}`} viewBox="0 0 40 40" fill="none" aria-hidden>
-      <circle cx="20" cy="20" r="14" stroke="#bfdbfe" strokeWidth="3" />
-      <path d="M20 6a14 14 0 0 1 14 14" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="20" cy="20" r="14" className="stroke-brand-tint" strokeWidth="3" />
+      <path
+        d="M20 6a14 14 0 0 1 14 14"
+        className="stroke-brand"
+        strokeWidth="3"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -668,7 +673,7 @@ export function PreferenceChat({
     <button
       type="button"
       disabled
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-200 shadow-sm dark:bg-blue-800/60"
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-info-soft shadow-sm"
       aria-label="Waiting for response"
       aria-busy="true"
     >
@@ -678,7 +683,7 @@ export function PreferenceChat({
     <button
       type="submit"
       disabled={!canSend}
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white shadow-sm transition hover:bg-blue-500 disabled:bg-stone-200 disabled:text-stone-400 dark:disabled:bg-navy-700 dark:disabled:text-navy-500"
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-white shadow-sm transition hover:bg-brand-deep disabled:bg-surface-hover disabled:text-secondary"
       aria-label="Send"
     >
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -697,11 +702,11 @@ export function PreferenceChat({
   const landingComposer = (
     <form onSubmit={onSubmit} className="mx-auto w-full max-w-xl">
       {error && (
-        <p className="mb-2 text-center text-xs text-red-600" role="alert">
+        <p className="mb-2 text-center text-xs text-danger-ink" role="alert">
           {error}
         </p>
       )}
-      <div className="rounded-2xl border border-stone-200 bg-white px-4 pb-3 pt-3.5 shadow-[0_4px_24px_rgba(15,23,42,0.06)] outline-none dark:border-navy-600 dark:bg-navy-900">
+      <div className="rounded-2xl border-[1.5px] border-muted bg-surface px-4 pb-3 pt-3.5 shadow-pop transition-colors focus-within:border-brand focus-within:ring-[3px] focus-within:ring-brand/20">
         <textarea
           ref={textareaRef}
           value={waitingText ?? input}
@@ -714,19 +719,19 @@ export function PreferenceChat({
           placeholder="Share what you are looking for…"
           disabled={isWaiting || completing}
           readOnly={isWaiting}
-          className="preference-chat-input w-full resize-none border-0 bg-transparent px-1 text-[16px] leading-relaxed text-stone-900 placeholder:text-stone-400 shadow-none outline-none ring-0 focus:border-transparent focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0 dark:text-white dark:placeholder:text-stone-500"
+          className="preference-chat-input w-full resize-none border-0 bg-transparent px-1 text-[16px] leading-relaxed text-main placeholder:text-secondary shadow-none outline-none ring-0 focus:border-transparent focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0"
           aria-label="Describe what you want"
           aria-busy={isWaiting}
         />
         {pendingCV && !isWaiting && (
-          <div className="mb-2 flex items-center gap-2 px-1 text-xs text-blue-600">
+          <div className="mb-2 flex items-center gap-2 px-1 text-xs text-brand-ink">
             <span className="truncate">{pendingCV.name}</span>
             <button type="button" className="underline" onClick={() => setPendingCV(null)}>
               Remove
             </button>
           </div>
         )}
-        <div className="mt-1 flex items-center justify-between gap-3 border-t border-stone-100 pt-2.5 dark:border-navy-700">
+        <div className="mt-1 flex items-center justify-between gap-3 border-t border-muted pt-2.5">
           <input
             ref={fileRef}
             type="file"
@@ -738,7 +743,7 @@ export function PreferenceChat({
             type="button"
             onClick={() => fileRef.current?.click()}
             disabled={isWaiting}
-            className="inline-flex items-center gap-1.5 rounded-full border border-blue-100 bg-blue-50 px-3.5 py-1.5 text-sm font-medium text-blue-600 transition hover:bg-blue-100 disabled:opacity-50 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
+            className="inline-flex items-center gap-1.5 rounded-full border border-info/30 bg-info-soft px-3.5 py-1.5 text-sm font-medium text-brand-ink transition hover:bg-info-soft disabled:opacity-50"
             aria-label="Upload resume"
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -765,11 +770,11 @@ export function PreferenceChat({
       className="mx-auto w-full max-w-2xl px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2"
     >
       {error && (
-        <p className="mb-2 text-center text-xs text-red-600" role="alert">
+        <p className="mb-2 text-center text-xs text-danger-ink" role="alert">
           {error}
         </p>
       )}
-      <div className="flex items-center gap-2 rounded-full border border-stone-200 bg-white px-2 py-1.5 shadow-[0_4px_24px_rgba(15,23,42,0.06)] outline-none dark:border-navy-600 dark:bg-navy-900 dark:shadow-black/40">
+      <div className="flex items-center gap-2 rounded-full border-[1.5px] border-muted bg-surface px-2 py-1.5 shadow-pop transition-colors focus-within:border-brand focus-within:ring-[3px] focus-within:ring-brand/20">
         <input
           ref={fileRef}
           type="file"
@@ -781,7 +786,7 @@ export function PreferenceChat({
           type="button"
           onClick={() => fileRef.current?.click()}
           disabled={isWaiting}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition hover:bg-stone-50 hover:text-blue-600 disabled:opacity-40"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-secondary transition hover:bg-surface-hover hover:text-brand-ink disabled:opacity-40"
           aria-label="Upload resume"
           title="Upload resume"
         >
@@ -815,14 +820,14 @@ export function PreferenceChat({
           placeholder={missingPlaceholder(missing, mode)}
           disabled={isWaiting || completing}
           readOnly={isWaiting}
-          className="preference-chat-input min-w-0 flex-1 border-0 bg-transparent py-2 text-[16px] text-stone-900 placeholder:text-stone-400 shadow-none outline-none ring-0 focus:border-transparent focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0 dark:text-white dark:placeholder:text-stone-500"
+          className="preference-chat-input min-w-0 flex-1 border-0 bg-transparent py-2 text-[16px] text-main placeholder:text-secondary shadow-none outline-none ring-0 focus:border-transparent focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0"
           aria-label="Describe what you want"
           aria-busy={isWaiting}
         />
         {sendControl}
       </div>
       {pendingCV && !isWaiting && (
-        <p className="mt-1.5 text-center text-xs text-blue-600">
+        <p className="mt-1.5 text-center text-xs text-brand-ink">
           Ready: {pendingCV.name}{' '}
           <button type="button" className="underline" onClick={() => setPendingCV(null)}>
             Remove
@@ -835,7 +840,7 @@ export function PreferenceChat({
             type="button"
             onClick={() => void handleComplete()}
             disabled={completing}
-            className="w-full max-w-md rounded-full bg-navy-900 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-navy-800 disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
+            className="w-full max-w-md rounded-full bg-brand px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-brand-deep disabled:opacity-50"
           >
             {completing ? 'Saving…' : `${ctaLabel} →`}
           </button>
@@ -848,20 +853,20 @@ export function PreferenceChat({
   if (!hasConversation) {
     return (
       <div
-        className={`relative flex h-full min-h-[min(100dvh,40rem)] flex-1 flex-col items-center justify-center overflow-y-auto bg-stone-50/80 px-4 py-8 sm:px-6 sm:py-10 dark:bg-navy-950 ${className}`}
+        className={`relative flex h-full min-h-[min(100dvh,40rem)] flex-1 flex-col items-center justify-center overflow-y-auto bg-surface-muted/80 px-4 py-8 sm:px-6 sm:py-10 ${className}`}
       >
         <div
-          className="pointer-events-none absolute left-1/2 top-[22%] h-72 w-72 -translate-x-1/2 rounded-full bg-gradient-to-b from-violet-200/45 via-blue-100/35 to-transparent blur-3xl dark:from-violet-900/30 dark:via-blue-900/20"
+          className="pointer-events-none absolute left-1/2 top-[22%] h-72 w-72 -translate-x-1/2 rounded-full bg-gradient-to-b from-info-soft/45 via-info-soft/35 to-transparent blur-3xl"
           aria-hidden
         />
         {/* Framed chat card: top padding for petal, generous bottom padding under chips */}
-        <div className="relative mx-auto w-full max-w-2xl rounded-3xl border border-stone-200/90 bg-white px-5 pt-12 pb-14 shadow-[0_8px_40px_rgba(15,23,42,0.05)] sm:px-10 sm:pt-14 sm:pb-16 dark:border-navy-700 dark:bg-navy-900 dark:shadow-black/20">
+        <div className="relative mx-auto w-full max-w-2xl rounded-3xl border border-muted/90 bg-surface px-5 pt-12 pb-14 shadow-pop sm:px-10 sm:pt-14 sm:pb-16">
           <div className="flex w-full flex-col items-center pb-2">
             <PetalMark />
-            <h2 className="max-w-lg text-center text-[1.65rem] font-semibold tracking-tight text-stone-900 dark:text-white sm:text-[1.85rem]">
+            <h2 className="max-w-lg text-center text-[1.65rem] font-semibold tracking-tight text-main sm:text-[1.85rem]">
               {greeting}
             </h2>
-            <p className="mt-2 max-w-md text-center text-sm leading-relaxed text-stone-500 dark:text-stone-400">
+            <p className="mt-2 max-w-md text-center text-sm leading-relaxed text-secondary">
               {mode === 'refine'
                 ? 'Update role, CV, salary, or countries — then apply.'
                 : 'Share what you are looking for and be exact enough to avoid missing great opportunities out there.'}
@@ -878,9 +883,9 @@ export function PreferenceChat({
                     setInput(s.text);
                     textareaRef.current?.focus();
                   }}
-                  className="flex items-start gap-2.5 rounded-2xl border border-stone-100 bg-stone-50/80 px-3.5 py-3 text-left text-sm text-stone-600 transition hover:border-stone-200 hover:bg-white hover:shadow-sm dark:border-navy-700 dark:bg-navy-950/50 dark:text-stone-300 dark:hover:bg-navy-800"
+                  className="flex items-start gap-2.5 rounded-2xl border border-muted bg-surface-muted/80 px-3.5 py-3 text-left text-sm text-secondary transition hover:border-muted hover:bg-surface hover:shadow-sm"
                 >
-                  <span className="mt-0.5 shrink-0 text-stone-400">
+                  <span className="mt-0.5 shrink-0 text-secondary">
                     <ChipIcon kind={s.icon} />
                   </span>
                   <span className="leading-snug">{s.label}</span>
@@ -896,7 +901,7 @@ export function PreferenceChat({
   // ── Active conversation: scrollable thread + composer (page footer remains below)
   return (
     <div
-      className={`relative flex min-h-[32rem] flex-1 flex-col bg-white outline-none dark:bg-navy-950 ${className}`}
+      className={`relative flex min-h-[32rem] flex-1 flex-col bg-surface outline-none ${className}`}
     >
       {/* Minimal header — no box outline */}
       <div className="mx-auto flex w-full max-w-2xl shrink-0 items-center justify-between gap-3 px-4 pb-2 pt-5">
@@ -905,7 +910,7 @@ export function PreferenceChat({
           <button
             type="button"
             onClick={() => setShowDetails((v) => !v)}
-            className="truncate text-left text-xs text-stone-500 hover:text-stone-700 dark:text-stone-400"
+            className="truncate text-left text-xs text-secondary hover:text-main"
             aria-expanded={showDetails}
           >
             Matching profile {doneCount}/{REQUIRED_KEYS.length}
@@ -922,7 +927,7 @@ export function PreferenceChat({
             type="button"
             onClick={() => void handleComplete()}
             disabled={completing}
-            className="shrink-0 text-xs font-semibold text-blue-600 hover:text-blue-700 disabled:opacity-50"
+            className="shrink-0 text-xs font-semibold text-brand-ink hover:text-brand-ink disabled:opacity-50"
           >
             {completing ? 'Saving…' : ctaLabel}
           </button>
@@ -939,22 +944,22 @@ export function PreferenceChat({
               const value = valueForRequired(key, fields, st);
               return (
                 <li key={key} className="flex items-baseline gap-2">
-                  <span className={ok ? 'text-emerald-600' : 'text-amber-600'}>
+                  <span className={ok ? 'text-success-ink' : 'text-warning-ink'}>
                     {ok ? '✓' : '○'}
                   </span>
-                  <span className="text-stone-500">{FIELD_LABELS[key] ?? key}</span>
+                  <span className="text-secondary">{FIELD_LABELS[key] ?? key}</span>
                   {ok && value ? (
-                    <span className="truncate text-stone-800 dark:text-stone-200">{value}</span>
+                    <span className="truncate text-main">{value}</span>
                   ) : (
-                    <span className="text-stone-400">{st?.reason || 'needed'}</span>
+                    <span className="text-secondary">{st?.reason || 'needed'}</span>
                   )}
                 </li>
               );
             })}
           </ul>
           {placementSummary && (
-            <div className="rounded-xl bg-[#f0f2f5] px-3 py-2 text-[11px] leading-relaxed text-stone-600 dark:bg-navy-800 dark:text-stone-300">
-              <p className="mb-1 font-semibold uppercase tracking-wide text-stone-500">
+            <div className="rounded-xl bg-surface-muted px-3 py-2 text-xs leading-relaxed text-secondary">
+              <p className="mb-1 font-semibold uppercase tracking-wide text-secondary">
                 Placement summary
               </p>
               <p className="line-clamp-6 whitespace-pre-wrap">{placementSummary}</p>
@@ -964,7 +969,7 @@ export function PreferenceChat({
       )}
 
       <div
-        className="mx-auto flex w-full max-w-2xl min-h-0 flex-1 flex-col overflow-y-auto bg-white px-4 pb-4 pt-4 dark:bg-navy-950"
+        className="mx-auto flex w-full max-w-2xl min-h-0 flex-1 flex-col overflow-y-auto bg-surface px-4 pb-4 pt-4"
         role="log"
         aria-live="polite"
         aria-label="Preference conversation"
@@ -978,13 +983,13 @@ export function PreferenceChat({
                 <div key={`u-${i}`} className="flex justify-end">
                   {/* Soft rounded rect — not rounded-full (avoids oval pills). */}
                   <div
-                    className={`max-w-[min(85%,28rem)] rounded-xl bg-[#f0f2f5] px-3.5 py-2 text-[15px] leading-relaxed text-stone-900 dark:bg-navy-800 dark:text-stone-100 ${
+                    className={`max-w-[min(85%,28rem)] rounded-xl bg-surface-muted px-3.5 py-2 text-sm leading-relaxed text-main ${
                       text.includes('\n') ? 'whitespace-pre-wrap' : ''
                     } ${cvName ? 'font-medium' : ''}`}
                   >
                     {cvName ? (
                       <span className="inline-flex items-center gap-2">
-                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-stone-500 dark:bg-navy-700">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface text-secondary">
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden>
                             <path
                               d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
@@ -1006,14 +1011,14 @@ export function PreferenceChat({
             return (
               <div key={`a-${i}`} className="flex justify-start">
                 {/* Meta-style: plain dark prose, no bubble */}
-                <div className="max-w-[min(100%,36rem)] whitespace-pre-wrap text-[15px] leading-[1.65] text-stone-900 dark:text-stone-100">
+                <div className="max-w-[min(100%,36rem)] whitespace-pre-wrap text-sm leading-[1.65] text-main">
                   {m.content}
                 </div>
               </div>
             );
           })}
           {sending && (
-            <div className="flex items-center gap-2 text-sm text-stone-400" aria-live="polite">
+            <div className="flex items-center gap-2 text-sm text-secondary" aria-live="polite">
               <SendSpinner className="h-5 w-5" />
               <span>Matching…</span>
             </div>
@@ -1023,9 +1028,7 @@ export function PreferenceChat({
       </div>
 
       {/* Pinned to bottom of the chat shell (not a framed mid-page box) */}
-      <div className="shrink-0 bg-white/95 px-0 pb-4 pt-2 backdrop-blur-sm dark:bg-navy-950/95">
-        {threadComposer}
-      </div>
+      <div className="shrink-0 bg-surface/95 px-0 pb-4 pt-2 backdrop-blur-sm">{threadComposer}</div>
     </div>
   );
 }

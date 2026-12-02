@@ -44,44 +44,44 @@ function toneFor(stage: UserStageInfo['stage']): { box: string; chip: string; te
   switch (stage) {
     case 'onboarding_intake':
       return {
-        box: 'border-sky-200/80 bg-sky-50 dark:border-sky-800/50 dark:bg-sky-950/30',
-        chip: 'bg-sky-700 text-white',
-        text: 'text-sky-950 dark:text-sky-100',
+        box: 'border-info/80 bg-info-soft',
+        chip: 'bg-brand text-white',
+        text: 'text-info-ink',
       };
     case 'onboarding_paywall':
       return {
-        box: 'border-violet-200/80 bg-violet-50 dark:border-violet-800/50 dark:bg-violet-950/30',
-        chip: 'bg-violet-700 text-white',
-        text: 'text-violet-950 dark:text-violet-100',
+        box: 'border-info/80 bg-info-soft',
+        chip: 'bg-brand text-white',
+        text: 'text-info-ink',
       };
     case 'confirming_payment':
       return {
-        box: 'border-blue-200/80 bg-blue-50 dark:border-blue-800/50 dark:bg-blue-950/30',
-        chip: 'bg-blue-700 text-white',
-        text: 'text-blue-950 dark:text-blue-100',
+        box: 'border-info/80 bg-info-soft',
+        chip: 'bg-brand text-white',
+        text: 'text-info-ink',
       };
     case 'dashboard_setup':
       return {
-        box: 'border-amber-200/80 bg-amber-50 dark:border-amber-800/50 dark:bg-amber-950/30',
-        chip: 'bg-amber-700 text-white',
-        text: 'text-amber-950 dark:text-amber-50',
+        box: 'border-warning/80 bg-warning-soft',
+        chip: 'bg-warning text-white',
+        text: 'text-warning-ink',
       };
     case 'dashboard_past_due':
       return {
-        box: 'border-orange-200/80 bg-orange-50 dark:border-orange-800/50 dark:bg-orange-950/30',
-        chip: 'bg-orange-700 text-white',
-        text: 'text-orange-950 dark:text-orange-50',
+        box: 'border-warning/80 bg-warning-soft',
+        chip: 'bg-warning text-white',
+        text: 'text-warning-ink',
       };
     case 'subscription_error':
       return {
-        box: 'border-red-200/80 bg-red-50 dark:border-red-800/50 dark:bg-red-950/30',
-        chip: 'bg-red-700 text-white',
-        text: 'text-red-950 dark:text-red-50',
+        box: 'border-danger/80 bg-danger-soft',
+        chip: 'bg-danger text-white',
+        text: 'text-danger-ink',
       };
     default:
       return {
         box: 'border-muted bg-surface-muted',
-        chip: 'bg-navy-800 text-white',
+        chip: 'bg-brand text-white',
         text: 'text-secondary',
       };
   }

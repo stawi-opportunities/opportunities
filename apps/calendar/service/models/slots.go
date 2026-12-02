@@ -22,6 +22,27 @@ func ParseClock(s string) (hour, min int, err error) {
 	return h, m, nil
 }
 
+// MaxSlotWindowDays bounds a slot or busy query window: slot search walks
+// every day of the window, so an unbounded window is unbounded work.
+const MaxSlotWindowDays = 62
+
+// MaxSlotWindow is MaxSlotWindowDays as a duration.
+const MaxSlotWindow = MaxSlotWindowDays * 24 * time.Hour
+
+// MaxSlotDurationMin bounds one slot (a working day).
+const MaxSlotDurationMin = 24 * 60
+
+// ClampWindow validates [start, end) and shortens it to MaxSlotWindow.
+func ClampWindow(start, end time.Time) (time.Time, time.Time, error) {
+	if !end.After(start) {
+		return start, end, fmt.Errorf("%w: window end must be after start", ErrInvalid)
+	}
+	if end.Sub(start) > MaxSlotWindow {
+		end = start.Add(MaxSlotWindow)
+	}
+	return start, end, nil
+}
+
 // ResourceDemand is capacity needed on a resource for slot search.
 type ResourceDemand struct {
 	ResourceID string
@@ -40,8 +61,12 @@ func ComputeSlots(
 	windowStart, windowEnd time.Time,
 	durationMin int,
 ) ([]Slot, error) {
-	if durationMin <= 0 {
-		return nil, fmt.Errorf("%w: duration must be positive", ErrInvalid)
+	if durationMin <= 0 || durationMin > MaxSlotDurationMin {
+		return nil, fmt.Errorf("%w: duration must be 1..%d minutes", ErrInvalid, MaxSlotDurationMin)
+	}
+	windowStart, windowEnd, err := ClampWindow(windowStart, windowEnd)
+	if err != nil {
+		return nil, err
 	}
 	if len(demands) == 0 {
 		return nil, fmt.Errorf("%w: no resources", ErrInvalid)

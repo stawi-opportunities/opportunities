@@ -1,0 +1,190 @@
+/*
+ * Design tokens: the one source for colour, type, shape, elevation and
+ * motion across the site (Hugo), the candidate app, Hire (ATS) and admin.
+ *
+ * Built from the stawi.org system (Plus Jakarta Sans, green #0f8534,
+ * mint, forest, ink greys, pill buttons, block radius) with the Shamba
+ * layout ideas layered on top (leaf corner, country stems, posted→closes
+ * timeline). Tailwind reads these through design/tailwind-preset.cjs; plain
+ * CSS uses them directly: `color: rgb(var(--sw-main))`.
+ *
+ * Colours are space-separated RGB channels so Tailwind's opacity modifier
+ * works (`bg-brand/10`). Dark mode is the `.dark` class on <html>, set
+ * before first paint by head.html and kept in sync by ThemeProvider.
+ *
+ * Every text/background pair used by components is AA (4.5:1) in both
+ * themes; design/contrast.test.mjs enforces it.
+ */
+
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('/fonts/plus-jakarta-sans-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('/fonts/plus-jakarta-sans-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308,
+    U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113,
+    U+2C60-2C7F, U+A720-A7FF;
+}
+/* Metric-matched fallback so the swap to the web font does not move text. */
+@font-face {
+  font-family: 'Plus Jakarta Sans Fallback';
+  src: local('Arial'), local('Helvetica'), local('Liberation Sans');
+  size-adjust: 104%;
+  ascent-override: 98%;
+  descent-override: 21%;
+  line-gap-override: 0%;
+}
+
+:root {
+  color-scheme: light;
+
+  /* ── Colour: surfaces ─────────────────────────────────────────── */
+  --sw-page: 255 255 255;
+  --sw-surface: 255 255 255;
+  --sw-surface-muted: 243 246 244; /* stawi.org --cloud: wells, skeletons, inputs */
+  --sw-surface-hover: 234 240 236;
+  --sw-nav-bg: 255 255 255;
+
+  /* ── Colour: text ─────────────────────────────────────────────── */
+  --sw-main: 16 22 15; /* --ink */
+  --sw-secondary: 82 92 87; /* between --ink-3 and --ink-4: 6.6:1 on white, 6.0:1 on cloud */
+
+  /* ── Colour: lines ────────────────────────────────────────────── */
+  --sw-muted: 227 232 229; /* --line */
+  --sw-muted-strong: 196 206 200;
+
+  /* ── Colour: brand (stawi.org greens) ─────────────────────────── */
+  --sw-brand: 15 133 52; /* #0f8534 buttons and blocks, white text 4.6:1 */
+  --sw-brand-deep: 11 106 41; /* #0b6a29 hover, pressed */
+  --sw-brand-ink: 10 92 38; /* #0a5c26 green text on white/mint */
+  --sw-brand-soft: 232 248 238; /* #e8f8ee tinted panels */
+  --sw-brand-tint: 201 244 214; /* #c9f4d6 two-tone headline, selection */
+  --sw-on-brand: 255 255 255;
+  --sw-mint: 201 244 214; /* #c9f4d6 on the green block, both themes */
+
+  /* ── Colour: inverse (forest) blocks and footer ───────────────── */
+  --sw-inverse: 7 42 25; /* #072a19 */
+  --sw-inverse-2: 11 59 35; /* #0b3b23 cards on forest */
+  --sw-on-inverse: 255 255 255;
+  --sw-on-inverse-2: 185 211 195; /* 9.3:1 on forest */
+
+  /* ── Colour: Shamba accent, decorative only (today's stem, focus halo) ── */
+  --sw-millet: 232 181 48;
+
+  /* ── Colour: status (stawi.org pairs) ─────────────────────────── */
+  --sw-success: 15 133 52;
+  --sw-success-ink: 10 92 38;
+  --sw-success-soft: 232 248 238;
+  --sw-warning: 196 125 14;
+  --sw-warning-ink: 138 83 0; /* #8a5300 */
+  --sw-warning-soft: 255 241 214; /* #fff1d6 */
+  --sw-danger: 180 35 24; /* #b42318 */
+  --sw-danger-ink: 180 35 24;
+  --sw-danger-soft: 253 233 231; /* #fde9e7 */
+  --sw-info: 68 81 93;
+  --sw-info-ink: 68 81 93; /* #44515d */
+  --sw-info-soft: 233 237 241; /* #e9edf1 */
+
+  --sw-focus: 15 133 52;
+
+  /* ── Type ─────────────────────────────────────────────────────── */
+  --sw-font: 'Plus Jakarta Sans', 'Plus Jakarta Sans Fallback', ui-sans-serif, system-ui,
+    -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --sw-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sw-measure: 68ch;
+
+  /* ── Shape ────────────────────────────────────────────────────── */
+  --sw-radius-xs: 4px; /* pay pills, tags */
+  --sw-radius-sm: 8px; /* inputs, small controls */
+  --sw-radius: 12px; /* lists, menus (stawi --radius-sm) */
+  --sw-radius-lg: 18px; /* cards, panels (stawi --radius) */
+  --sw-radius-block: clamp(20px, 2.5vw, 32px); /* inset colour blocks */
+  --sw-radius-leaf: 22px 4px 22px 4px; /* Shamba signature: apply card, hero search */
+  --sw-radius-leaf-sm: 12px 3px 12px 3px; /* company monograms */
+  --sw-pill: 999px; /* buttons, chips, nav */
+
+  /* ── Elevation: flat by default, shadows only for floating layers ── */
+  --sw-shadow-nav: 0 10px 30px rgb(16 22 15 / 0.1), 0 1px 2px rgb(16 22 15 / 0.06);
+  --sw-shadow-pop: 0 12px 32px rgb(16 22 15 / 0.12), 0 1px 3px rgb(16 22 15 / 0.08);
+  --sw-shadow-lift: 0 24px 60px rgb(16 22 15 / 0.14);
+  --sw-shadow-sticky: 0 -1px 0 rgb(var(--sw-muted)), 0 -8px 24px rgb(16 22 15 / 0.06);
+
+  /* ── Motion ───────────────────────────────────────────────────── */
+  --sw-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --sw-dur: 160ms;
+
+  /* ── Layout ───────────────────────────────────────────────────── */
+  --sw-gutter: 1rem;
+  --sw-container: 1180px;
+  --sw-nav-h: 64px;
+  --sw-control-h: 48px;
+}
+
+@media (min-width: 640px) {
+  :root {
+    --sw-gutter: 1.5rem;
+  }
+}
+
+html.dark {
+  color-scheme: dark;
+
+  --sw-page: 6 22 14;
+  --sw-surface: 10 31 20;
+  --sw-surface-muted: 14 40 26;
+  --sw-surface-hover: 19 50 33;
+  --sw-nav-bg: 10 31 20;
+
+  --sw-main: 233 241 235;
+  --sw-secondary: 168 190 177;
+
+  --sw-muted: 31 58 43;
+  --sw-muted-strong: 52 86 67;
+
+  /* Buttons keep the stawi.org green (white text 4.6:1); text greens lift. */
+  --sw-brand: 15 133 52;
+  --sw-brand-deep: 11 106 41;
+  --sw-brand-ink: 125 220 152;
+  --sw-brand-soft: 15 51 32;
+  --sw-brand-tint: 22 74 44;
+  --sw-on-brand: 255 255 255;
+
+  --sw-inverse: 3 15 9;
+  --sw-inverse-2: 9 36 22;
+  --sw-on-inverse: 255 255 255;
+  --sw-on-inverse-2: 168 190 177;
+
+  --sw-success-ink: 125 220 152;
+  --sw-success-soft: 15 51 32;
+  --sw-warning-ink: 245 200 122;
+  --sw-warning-soft: 51 41 15;
+  --sw-danger: 196 48 36;
+  --sw-danger-ink: 255 150 140;
+  --sw-danger-soft: 58 26 24;
+  --sw-info: 184 196 207;
+  --sw-info-ink: 184 196 207;
+  --sw-info-soft: 28 38 48;
+
+  --sw-focus: 125 220 152;
+
+  --sw-shadow-nav: 0 10px 30px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(var(--sw-muted));
+  --sw-shadow-pop: 0 12px 32px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(var(--sw-muted));
+  --sw-shadow-lift: 0 24px 60px rgb(0 0 0 / 0.55);
+  --sw-shadow-sticky: 0 -1px 0 rgb(var(--sw-muted)), 0 -8px 24px rgb(0 0 0 / 0.4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --sw-dur: 0ms;
+  }
+}

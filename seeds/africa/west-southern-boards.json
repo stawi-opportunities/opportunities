@@ -1,0 +1,41 @@
+[
+  {
+    "source_type": "sitemap",
+    "base_url": "https://gozambiajobs.com",
+    "name": "Go Zambia Jobs",
+    "country": "ZM",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "gozambiajobs",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://jobwebghana.com",
+    "name": "Jobweb Ghana",
+    "country": "GH",
+    "language": "en",
+    "region": "west_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "jobwebghana",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://jobsearchmalawi.com",
+    "name": "Job Search Malawi",
+    "country": "MW",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "jobsearchmalawi",
+    "status": "active"
+  }
+]

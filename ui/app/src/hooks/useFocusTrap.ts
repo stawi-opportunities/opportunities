@@ -9,6 +9,10 @@ export function useFocusTrap(
   onClose?: () => void
 ) {
   const prevRef = useRef<Element | null>(null);
+  // Latest onClose without re-running the trap: an inline callback would
+  // otherwise re-focus the first control on every parent render.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!active || !ref.current) return;
@@ -27,7 +31,7 @@ export function useFocusTrap(
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose?.();
+        onCloseRef.current?.();
         return;
       }
       if (e.key !== 'Tab') return;
@@ -57,5 +61,5 @@ export function useFocusTrap(
       document.removeEventListener('keydown', onKeyDown);
       (prevRef.current as HTMLElement)?.focus?.();
     };
-  }, [active, ref, onClose]);
+  }, [active, ref]);
 }

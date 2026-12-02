@@ -20,3 +20,5 @@ export declare function categoryNeeds(env: IslandEnv): Need[];
 export declare function renderCategory(env: IslandEnv, data: unknown[]): Rendered;
 export declare function shardNeeds(env: IslandEnv): Need[];
 export declare function renderShard(env: IslandEnv, data: unknown[]): Rendered;
+/** Category/type heading for a list page, or null when the static one stands. */
+export declare function listingHeading(env: IslandEnv): { title: string; crumb: string } | null;

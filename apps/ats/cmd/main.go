@@ -2,17 +2,22 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	frameclient "github.com/pitabwire/frame/v3/client"
+
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
+	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
+	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	apis "github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/servicecatalog"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/security"
@@ -26,8 +31,11 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
+	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
+	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 )
 
 func main() {
@@ -110,32 +118,51 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	}
 	workMan := svc.WorkManager()
 
-	projections := repository.NewJobProjectionRepository(ctx, dbPool, workMan)
 	outbox := repository.NewOutboxRepository(ctx, dbPool, workMan)
 	idem := repository.NewIdempotencyRepository(ctx, dbPool, workMan)
 
-	// Matching talent: optional separate DB, else primary pool SQL (graceful empty).
+	// Suggested candidates: the consented talent pool in matching (S2S,
+	// this app's token). No raw access to matching's database.
 	var matching business.MatchingTalent = business.EmptyTalent{}
-	if matchDB, err := openOptionalSQL(ctx, cfg.MatchingDatabaseURL); err != nil {
-		log.WithError(err).Warn("ats: matching DB open failed; talent shortlist empty")
-	} else if matchDB != nil {
-		matching = business.SQLMatchingTalent{DB: matchDB}
-		log.Info("ats: matching talent via ATS_MATCHING_DATABASE_URL")
-	} else if gdb := dbPool.DB(ctx, true); gdb != nil {
-		if sqlDB, err := gdb.DB(); err == nil && sqlDB != nil {
-			matching = business.SQLMatchingTalent{DB: sqlDB}
-			log.Info("ats: matching talent via primary datastore (candidate_profiles when present)")
+	if cfg.MatchingServiceURI != "" {
+		matching = business.MatchingClient{HTTP: svc.HTTPClientManager().Client(ctx), BaseURL: cfg.MatchingServiceURI}
+		log.Info("ats: consented talent via opportunities-matching")
+	} else {
+		log.Warn("ats: MATCHING_SERVICE_URI unset — no suggested candidates")
+	}
+	for _, legacy := range []string{"ATS_MATCHING_DATABASE_URL", "ATS_PRODUCT_DATABASE_URL"} {
+		if os.Getenv(legacy) != "" {
+			log.Warn("ats: " + legacy + " is ignored (talent comes from matching's API; listings go through the catalog queue)")
 		}
 	}
 
-	if os.Getenv("ATS_PRODUCT_DATABASE_URL") != "" {
-		log.Warn("ats: ATS_PRODUCT_DATABASE_URL is ignored; the product catalog dual-write was removed (its SQL never matched the product schema)")
+	// Listing changes go to the catalog through the outbox and this queue.
+	var listings business.ListingPublisher
+	var queueOpts []frame.Option
+	if u := strings.TrimSpace(cfg.EmployerListingQueueURL); u != "" {
+		queueOpts = append(queueOpts, queueurl.RegisterPublisher(eventsv1.SubjectEmployerListing, u))
+		listings = business.FrameListingPublisher{Svc: svc}
+	} else if cfg.AuthRequireJWT {
+		return nil, errors.New("ats: EMPLOYER_LISTING_QUEUE_URL is required: published jobs reach the public board through it")
+	} else {
+		log.Warn("ats: EMPLOYER_LISTING_QUEUE_URL unset — listing changes stay in the outbox")
 	}
-	publisher := business.ProjectionPublisher{Projections: projections}
 
 	notifyClient, err := setupNotificationClient(ctx, cfg)
 	if err != nil {
-		log.WithError(err).Warn("ats: notification client unavailable; outbox will retry")
+		return nil, fmt.Errorf("ats: notification client: %w", err)
+	}
+	if notifyClient != nil {
+		// Fail at boot, not on every email, when the sender partition
+		// refuses this service or lacks the template.
+		transient, perr := notify.ProbeSender(ctx, notifyClient,
+			notify.OrDefault(cfg.MessageTemplateInterviewScheduled, notify.DefaultTemplateATSInterviewScheduled))
+		switch {
+		case perr != nil && transient:
+			log.WithError(perr).Warn("ats: notification unreachable at boot; the outbox retries delivery")
+		case perr != nil:
+			return nil, fmt.Errorf("ats: notification sender: %w", perr)
+		}
 	}
 
 	if cfg.CalendarServiceURI == "" {
@@ -151,27 +178,44 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	interviewCal := &business.RemoteInterviewCalendar{Client: calCli}
 	log.Info("ats: service_calendar required and wired for all interview scheduling")
 
+	partitions, err := setupWorkspacePartitions(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	emails, err := setupProfileEmails(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := workspaceRegistry(cfg)
+	if err != nil {
+		return nil, err
+	}
 	biz := business.NewService(business.Deps{
-		Jobs:         repository.NewJobRepository(ctx, dbPool, workMan),
-		Applications: repository.NewApplicationRepository(ctx, dbPool, workMan),
-		StageEvents:  repository.NewStageEventRepository(ctx, dbPool, workMan),
-		Availability: repository.NewAvailabilityRepository(ctx, dbPool, workMan),
-		Interviews:   repository.NewInterviewRepository(ctx, dbPool, workMan),
-		Hires:        repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
-		Outbox:       outbox,
-		AiRuns:       repository.NewAiRunRepository(ctx, dbPool, workMan),
-		Projections:  projections,
-		Idempotency:  idem,
-		Matching:     matching,
-		Publisher:    publisher,
-		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
+		Workspaces:        repository.NewWorkspaceRepository(dbPool, registry),
+		Partitions:        partitions,
+		Emails:            emails,
+		WorkspaceDailyCap: cfg.WorkspaceDailyCap,
+		Jobs:              repository.NewJobRepository(ctx, dbPool, workMan),
+		Applications:      repository.NewApplicationRepository(ctx, dbPool, workMan),
+		StageEvents:       repository.NewStageEventRepository(ctx, dbPool, workMan),
+		Availability:      repository.NewAvailabilityRepository(ctx, dbPool, workMan),
+		Interviews:        repository.NewInterviewRepository(ctx, dbPool, workMan),
+		Hires:             repository.NewHireOutcomeRepository(ctx, dbPool, workMan),
+		Outbox:            outbox,
+		AiRuns:            repository.NewAiRunRepository(ctx, dbPool, workMan),
+		Idempotency:       idem,
+		Matching:          matching,
+		Billing:           business.LedgerBillingEmitter{Prefix: "result_hire"},
 		Notify: business.NotificationNotifier{
-			Outbox:      outbox,
-			Notify:      notifyClient,
-			Template:    cfg.MessageTemplateInterviewScheduled,
-			SiteBaseURL: cfg.PublicSiteURL,
+			Outbox:              outbox,
+			Notify:              notifyClient,
+			Template:            cfg.MessageTemplateInterviewScheduled,
+			ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
+			InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
+			SiteBaseURL:         cfg.PublicSiteURL,
 		},
-		Calendar: interviewCal,
+		Calendar:    interviewCal,
+		SiteBaseURL: cfg.PublicSiteURL,
 	})
 
 	// Background outbox drain (email/ICS).
@@ -180,43 +224,60 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		poll = 15 * time.Second
 	}
 	worker := &business.OutboxWorker{
-		Outbox:   outbox,
-		Notify:   notifyClient,
-		Template: cfg.MessageTemplateInterviewScheduled,
-		Interval: poll,
+		Outbox:              outbox,
+		Notify:              notifyClient,
+		Template:            cfg.MessageTemplateInterviewScheduled,
+		ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
+		InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
+		ProposedTemplate:    cfg.MessageTemplateInterviewProposed,
+		Listings:            listings,
+		Interval:            poll,
 	}
 	// Frame owns the drain goroutine (one background consumer per service).
 	outboxLoop := background.Loop{Name: "notification-outbox", Run: func(bgCtx context.Context) error {
 		worker.Run(bgCtx)
 		return nil
 	}}
+	// Abandoned workspace creates: remove the partition they left, then the
+	// reservation (every few minutes; each replica may sweep, which is
+	// idempotent: tenancy's NotFound counts as removed).
+	sweepLoop := background.Loop{Name: "workspace-sweeper", Run: func(bgCtx context.Context) error {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return nil
+			case <-t.C:
+				if n, err := biz.SweepAbandonedWorkspaces(bgCtx); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: workspace sweep failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("cleared", n).Info("ats: abandoned workspace creates cleared")
+				}
+			}
+		}
+	}}
 
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
-	var authz security.Authorizer
-	enforcePerms := false
-
 	if cfg.AuthRequireJWT {
 		sec := svc.SecurityManager()
 		if sec == nil || sec.GetAuthenticator(ctx) == nil {
 			return nil, errors.New("ats: OIDC authenticator required when AUTH_REQUIRE_JWT=true")
 		}
 		authenticator = sec.GetAuthenticator(ctx)
-		authz = sec.GetAuthorizer(ctx)
-		enforcePerms = os.Getenv("ATS_ENFORCE_PERMISSIONS") != "false" &&
-			os.Getenv("ATS_ENFORCE_PERMISSIONS") != "0"
-		if enforcePerms && authz == nil {
-			log.Warn("ats: authorizer nil — function permissions disabled")
-			enforcePerms = false
-		}
+	}
+	// Authorization: workspace membership and role (handlers.WorkspaceInterceptor),
+	// not Keto: a Hire user's token is for the Stawi CV partition, where they
+	// hold no employer role; their role lives with the workspace.
+	if v := os.Getenv("ATS_ENFORCE_PERMISSIONS"); v != "" {
+		log.Warn("ats: ATS_ENFORCE_PERMISSIONS is ignored; workspace roles authorise employer RPCs")
 	}
 
 	mux, err := handlers.NewConnectMux(ctx, biz, handlers.ConnectOptions{
-		Authenticator:      authenticator,
-		Authorizer:         authz,
-		AllowDevHeaders:    allowDev,
-		EnforcePermissions: enforcePerms,
-		Idempotency:        idem,
+		Authenticator:   authenticator,
+		AllowDevHeaders: allowDev,
+		Idempotency:     idem,
 	})
 	if err != nil {
 		return nil, err
@@ -226,10 +287,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	if err != nil {
 		return nil, err
 	}
-	return []frame.Option{
+	return append(queueOpts,
 		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
-		background.Option(outboxLoop),
-	}, nil
+		background.Option(outboxLoop, sweepLoop),
+	), nil
 }
 
 func setupCalendarClient(
@@ -240,16 +301,21 @@ func setupCalendarClient(
 	if cfg.CalendarServiceURI == "" {
 		return nil, nil
 	}
-	// Direct: plain dial over Frame's HTTP client (local/dev, or explicitly
-	// requested). With OAuth2 configured that client attaches the app's
-	// token for its OAUTH2_REQUESTED_AUDIENCES, which must include /calendar.
+	// Direct: Frame's HTTP client (which attaches this app's OAuth2 token for
+	// its requested audiences, /calendar included) plus the partition
+	// interceptor, so each call acts in the employer's workspace. Used for
+	// local/dev and while the service catalog has no calendar entry.
+	httpClient := svc.HTTPClientManager().Client(ctx)
+	if httpClient == nil {
+		return nil, errors.New("ats: Frame HTTP client unavailable")
+	}
 	if cfg.CalendarDirect || !cfg.AuthRequireJWT {
-		return calendarclient.NewDirectClient(svc.HTTPClientManager().Client(ctx), cfg.CalendarServiceURI), nil
+		return calendarclient.NewDirectClient(httpClient, cfg.CalendarServiceURI)
 	}
 	cli, err := calendarclient.NewClient(ctx, cfg, cfg.CalendarServiceURI, cfg.CalendarServiceWorkloadAPITargetPath)
 	if errors.Is(err, calendarclient.ErrNotInCatalog) {
 		util.Log(ctx).Info("ats: service catalog has no calendar entry; dialling calendar with the Frame client (requested audiences must include /calendar)")
-		return calendarclient.NewDirectClient(svc.HTTPClientManager().Client(ctx), cfg.CalendarServiceURI), nil
+		return calendarclient.NewDirectClient(httpClient, cfg.CalendarServiceURI)
 	}
 	if err != nil {
 		return nil, err
@@ -264,27 +330,79 @@ func setupNotificationClient(
 	if cfg.NotificationServiceURI == "" {
 		return nil, nil
 	}
-	return connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+	// Without the sender partition mail goes out under the ATS service
+	// account's own (root) partition, From the platform address instead of
+	// hello@stawicv.com.
+	sender := notify.SenderPartition{TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID}
+	if err := notify.RequireSender(cfg.NotificationServiceURI, sender); err != nil {
+		return nil, err
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
 		Endpoint:              cfg.NotificationServiceURI,
 		WorkloadAPITargetPath: cfg.NotificationServiceWorkloadAPITargetPath,
 		ServiceID:             servicecatalog.ServiceNotification,
 	}, notificationv1connect.NewNotificationServiceClient)
-}
-
-func openOptionalSQL(ctx context.Context, dsn string) (*sql.DB, error) {
-	if dsn == "" {
-		return nil, nil
-	}
-	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(5)
-	db.SetMaxIdleConns(2)
-	db.SetConnMaxLifetime(30 * time.Minute)
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, err
+	return notify.FromPartition(cli, sender)
+}
+
+// setupWorkspacePartitions dials tenancy to create workspace partitions:
+// children of the Stawi CV Hire container partition of HIRE_WORKSPACE_TENANT_ID (fixed by config,
+// never chosen by a request). Required with JWT; local/dev without tenancy
+// gets in-process partition ids.
+func setupWorkspacePartitions(ctx context.Context, cfg *atsconfig.Config) (business.PartitionProvisioner, error) {
+	if cfg.TenancyServiceURI == "" {
+		if cfg.AuthRequireJWT {
+			return nil, errors.New("ats: TENANCY_SERVICE_URI is required (employer workspaces are tenancy partitions)")
+		}
+		util.Log(ctx).Warn("ats: TENANCY_SERVICE_URI unset — dev workspaces get local partition ids")
+		return business.LocalPartitions{TenantID: cfg.WorkspaceTenantID}, nil
 	}
-	return db, nil
+	if cfg.WorkspaceTenantID == "" || cfg.WorkspaceContainerPartitionID == "" {
+		return nil, errors.New("ats: HIRE_WORKSPACE_TENANT_ID and HIRE_WORKSPACE_CONTAINER_PARTITION_ID are required with TENANCY_SERVICE_URI")
+	}
+	cli, err := connection.NewServiceClient(ctx, cfg, apis.ServiceTarget{
+		Endpoint:              cfg.TenancyServiceURI,
+		WorkloadAPITargetPath: cfg.TenancyServiceWorkloadAPITargetPath,
+		ServiceID:             servicecatalog.ServiceTenancy,
+	}, tenancyv1connect.NewTenancyServiceClient)
+	if err != nil {
+		return nil, fmt.Errorf("ats: tenancy client: %w", err)
+	}
+	return business.TenancyPartitions{
+		Client: cli, TenantID: cfg.WorkspaceTenantID, ContainerID: cfg.WorkspaceContainerPartitionID,
+	}, nil
+}
+
+// workspaceRegistry is the partition the workspace registry lives in (the
+// Stawi CV partition of the workspace tenant).
+func workspaceRegistry(cfg *atsconfig.Config) (repository.Registry, error) {
+	reg := repository.Registry{TenantID: cfg.WorkspaceTenantID, PartitionID: cfg.WorkspaceRegistryPartitionID}
+	if reg.TenantID == "" || reg.PartitionID == "" {
+		if cfg.AuthRequireJWT {
+			return reg, errors.New("ats: HIRE_WORKSPACE_TENANT_ID and HIRE_WORKSPACE_REGISTRY_PARTITION_ID are required")
+		}
+		return repository.Registry{TenantID: "dev-tenant", PartitionID: "dev-registry"}, nil
+	}
+	return reg, nil
+}
+
+// setupProfileEmails dials service-profile for an invitee's verified
+// emails. Required with JWT; without it (dev) invites cannot be accepted.
+func setupProfileEmails(ctx context.Context, cfg *atsconfig.Config) (business.EmailVerifier, error) {
+	if cfg.ProfileServiceURI == "" {
+		if cfg.AuthRequireJWT {
+			return nil, errors.New("ats: PROFILE_SERVICE_URI is required (an invite is accepted only by its addressee)")
+		}
+		util.Log(ctx).Warn("ats: PROFILE_SERVICE_URI unset — invites cannot be accepted")
+		return nil, nil
+	}
+	// The caller's own token reads the caller's own profile (see
+	// business.ProfileEmails): no service-account credentials, no tenancy
+	// headers on this client.
+	httpClient := frameclient.NewHTTPClient(ctx, frameclient.WithHTTPTimeout(15*time.Second), frameclient.WithHTTPNoAuth())
+	cli := profilev1connect.NewProfileServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, cfg.ProfileServiceURI)))
+	return business.ProfileEmails{Client: cli}, nil
 }

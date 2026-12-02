@@ -1,0 +1,40 @@
+[
+  {
+    "id": "myjobmag-page1-2026-11",
+    "reason": "replaced by the MyJobMag job-sitemap sources (seeds/africa/myjobmag-sitemaps.json); the listing-page rows read page 1 only",
+    "sources": [
+      { "source_type": "generic_html", "base_url": "https://www.myjobmag.co.ke" },
+      { "source_type": "generic_html", "base_url": "https://www.myjobmag.com" },
+      { "source_type": "generic_html", "base_url": "https://www.myjobmag.co.za" }
+    ]
+  },
+  {
+    "id": "themuse-arbeitnow-2026-11",
+    "dropped": true,
+    "reason": "The Muse's public API is gone (404); Arbeitnow's API terms ask a commercial fee (owner 2026-12-01: keep it retired)",
+    "sources": [
+      { "source_type": "api", "base_url": "https://www.themuse.com" },
+      { "source_type": "api", "base_url": "https://arbeitnow.com" }
+    ]
+  },
+  {
+    "id": "smartrecruiters-robots-2026-11",
+    "dropped": true,
+    "reason": "api.smartrecruiters.com robots.txt allows only LinkedInBot (User-agent: * Disallow: /): the smartrecruiters_api engine cannot crawl honestly",
+    "sources": [],
+    "source_types": ["smartrecruiters_api"]
+    },
+  {
+    "id": "oneacrefund-terms-2026-11",
+    "dropped": true,
+    "reason": "One Acre Fund's terms of use forbid copying, republishing or commercially exploiting its content; its Greenhouse boards (oneacrefund, oafkenya) leave the greenhouse-africa tenant list and are on the crawlpolicy deny list. These rows are standalone sources an earlier release may have minted for its boards or site; their listings age out",
+    "sources": [
+      { "source_type": "generic_html", "base_url": "https://boards.greenhouse.io/oneacrefund" },
+      { "source_type": "generic_html", "base_url": "https://boards.greenhouse.io/oafkenya" },
+      { "source_type": "generic_html", "base_url": "https://job-boards.greenhouse.io/oneacrefund" },
+      { "source_type": "generic_html", "base_url": "https://job-boards.greenhouse.io/oafkenya" },
+      { "source_type": "generic_html", "base_url": "https://oneacrefund.org" },
+      { "source_type": "generic_html", "base_url": "https://www.oneacrefund.org" }
+    ]
+  }
+]

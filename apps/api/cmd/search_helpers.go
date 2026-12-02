@@ -5,12 +5,17 @@
 package main
 
 import (
+	"context"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/pitabwire/util"
+
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
@@ -49,7 +54,11 @@ func listingFilters(qs url.Values) []map[string]any {
 	// case-insensitively, so the lower-case slug works.
 	equals("categories", qs.Get("category"))
 	equals("seniority", qs.Get("seniority"))
-	equals("kind", qs.Get("kind"))
+	equals("kind", strings.ToLower(qs.Get("kind")))
+	// The descriptive attributes of the non-job kinds.
+	for _, key := range []string{"field_of_study", "degree_level", "procurement_domain", "focus_area"} {
+		equals(key, qs.Get(key))
+	}
 	// salary_min / salary_max map onto the universal amount columns.
 	if n, err := strconv.Atoi(strings.TrimSpace(qs.Get("salary_min"))); err == nil {
 		filter = append(filter, map[string]any{"range": map[string]any{"amount_min": map[string]any{"gte": n}}})
@@ -58,6 +67,19 @@ func listingFilters(qs url.Values) []map[string]any {
 		filter = append(filter, map[string]any{"range": map[string]any{"amount_max": map[string]any{"lte": n}}})
 	}
 	return filter
+}
+
+// maxPageOffset caps offset paging: a deep offset makes PostgreSQL walk and
+// discard every earlier row. Past it, clients page with cursors.
+const maxPageOffset = 10000
+
+// offsetTooDeep answers 400 for an offset past maxPageOffset.
+func offsetTooDeep(w http.ResponseWriter, offset int) bool {
+	if offset <= maxPageOffset {
+		return false
+	}
+	writeJSON(w, http.StatusBadRequest, map[string]string{"error": "offset too deep; page with cursor_next"})
+	return true
 }
 
 // pageParams reads where a page starts: cursor, the opaque keyset cursor
@@ -92,13 +114,18 @@ func activeFilter() []map[string]any {
 //	category      ← first categories[] entry resolved via Registry; "" otherwise
 //	quality_score ← 0 (no proxy in the polymorphic schema)
 //	snippet       ← first 280 chars of description, on a word boundary
+//
+// List rows never carry the description itself: twenty full bodies made a
+// search page ~218 KB. The job page reads it from GET /api/opportunities/{id}.
+// The snippet comes from the description column: public-only for a peeled
+// row, and whatever HOW_TO_APPLY_UNPEELED_MODE publishes before the peel
+// (see privateAttributeKeys).
 type searchResult struct {
 	ID             string     `json:"id"`
 	Slug           string     `json:"slug"`
 	Title          string     `json:"title"`
 	ApplyURL       string     `json:"apply_url"`
 	Company        string     `json:"company"`
-	Description    string     `json:"description,omitempty"`
 	LocationText   string     `json:"location_text"`
 	Country        string     `json:"country"`
 	RemoteType     string     `json:"remote_type"`
@@ -115,6 +142,10 @@ type searchResult struct {
 	Snippet      string     `json:"snippet"`
 	IsFeatured   bool       `json:"is_featured"`
 	Kind         string     `json:"kind,omitempty"`
+	// RedistributionForbidden: the listing's source forbids passing it on
+	// through feeds or structured data (crawlpolicy.RedistributionForbidden);
+	// the SSR sitemap leaves it out.
+	RedistributionForbidden bool `json:"redistribution_forbidden,omitempty"`
 }
 
 // toSearchResult converts an internal job into the SPA-facing wire shape.
@@ -126,7 +157,6 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 		Title:          domain.CleanTitle(j.Title),
 		ApplyURL:       j.ApplyURL,
 		Company:        domain.DecodeEntities(j.IssuingEntity),
-		Description:    j.Description,
 		LocationText:   buildLocationText(j),
 		Country:        j.Country,
 		RemoteType:     deriveRemoteType(j),
@@ -139,6 +169,8 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 		Deadline:       j.Deadline,
 		Snippet:        buildSnippet(j.Description),
 		Kind:           j.Kind,
+
+		RedistributionForbidden: crawlpolicy.RedistributionForbidden(j.Attributes, j.ApplyURL),
 	}
 	if len(j.Categories) > 0 && categoryLabel != nil {
 		out.Category = categoryLabel(j.Categories[0])
@@ -245,5 +277,20 @@ func shapeFacetsForSPA(raw map[string]map[string]int) map[string][]facetEntry {
 		"employment_type": toFacetEntries(raw["employment_type"]),
 		"seniority":       toFacetEntries(raw["seniority"]),
 		"country":         toFacetEntries(raw["country"]),
+		// Every kind is a category of opportunity: the kind facet counts
+		// them, and each kind's descriptive attributes are facets too.
+		"kind":               toFacetEntries(raw["kind"]),
+		"field_of_study":     toFacetEntries(raw["field_of_study"]),
+		"degree_level":       toFacetEntries(raw["degree_level"]),
+		"procurement_domain": toFacetEntries(raw["procurement_domain"]),
+		"focus_area":         toFacetEntries(raw["focus_area"]),
 	}
+}
+
+// writeUpstreamError answers a failed backend call with 502 and a generic
+// JSON message. The cause is logged, never sent: it can carry SQL, hosts or
+// the caller's own input echoed back.
+func writeUpstreamError(ctx context.Context, w http.ResponseWriter, op string, err error) {
+	util.Log(ctx).WithError(err).WithField("op", op).Error("api: backend call failed")
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": op + " failed"})
 }

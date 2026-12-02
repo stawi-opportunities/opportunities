@@ -56,14 +56,63 @@ Production SPA: `VITE_OIDC_*` + `@stawi/auth-runtime` Bearer via `runtime.fetch`
 |-----|---------|
 | `NOTIFICATION_SERVICE_URI` | Interview email/ICS delivery |
 | `MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED` | Notify template name |
-| `PUBLIC_SITE_URL` | Deep links in invites |
-| `ATS_MATCHING_DATABASE_URL` | Optional `candidate_profiles` read DB |
-| `ATS_PRODUCT_DATABASE_URL` | Optional dual-write to product opportunities |
+| `NOTIFICATION_SENDER_TENANT_ID` / `NOTIFICATION_SENDER_PARTITION_ID` | **Required with `NOTIFICATION_SERVICE_URI`.** The Stawi CV product partition candidate mail is sent under; its `support_contacts.email` (hello@stawicv.com) is the From address |
+| `MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED` | Application-status template (received, rejected, hired) |
+| `PUBLIC_SITE_URL` | Deep links in email (`/dashboard/#applications`) and the listing apply link (`/jobs/<slug>/#apply`) |
+| `EMPLOYER_LISTING_QUEUE_URL` | **Required with JWT.** Publishes job listing changes (subject `svc.opportunities.catalog.employer_listing.v1`); the worker consumes the same stream and applies them to the public catalog |
+| `MATCHING_SERVICE_URI` | opportunities-matching: consented talent (`GET /_internal/talent`) with this app's token (requested audiences include `/matching`) |
+| `ATS_MATCHING_DATABASE_URL`, `ATS_PRODUCT_DATABASE_URL` | Ignored (warned): no direct access to matching's or the catalog's database |
 | `ATS_OUTBOX_POLL_SECONDS` | Outbox drain interval (default 15) |
 | `CALENDAR_SERVICE_URI` | **Required** — `service_calendar` base URL (only scheduling plane) |
 | `CALENDAR_SERVICE_DIRECT` | `true` for local HTTP without OAuth mesh |
 
 There is **no** SeedDemo RPC or auto-seed. Create jobs and candidates through the real API.
+
+## Workspaces
+
+Every employer works in a **workspace**: its own tenancy partition in the Stawi CV tenant (`HIRE_WORKSPACE_TENANT_ID`), a child of the **Stawi CV Hire container** partition (`HIRE_WORKSPACE_CONTAINER_PARTITION_ID`: no parent, no members, no auto access). The ATS service account creates it with tenancy `CreatePartition`, acting in the container; service_ats's tenancy, calendar and notification grants cover the container's descendants only (service-authentication #979). Membership and roles live in the ATS registry tables `ats_workspaces`, `ats_workspace_members` and `ats_workspace_invites`, in the Stawi CV partition (`HIRE_WORKSPACE_REGISTRY_PARTITION_ID`); a workspace's own data lives in its partition.
+- **Roles:** owner, recruiter and interviewer. Each maps onto a proto role binding: ROLE_OWNER, ROLE_OPERATOR and ROLE_MEMBER.
+- **Calls:** every employer RPC sends `X-Workspace-Id`. `handlers.WorkspaceInterceptor` then:
+  1. checks the caller's membership server-side;
+  2. checks the role against the RPC's `method_permissions`;
+  3. binds the request to the workspace's partition (security claims, Frame tenancy/RLS claims and context tenancy).
+
+  Keto is not consulted: a Hire user's token is for the Stawi CV partition.
+- **Self-service RPCs (no header):** `CreateWorkspace` (needs a verified email; 3 a day, 10 owned, `HIRE_WORKSPACE_DAILY_CAP` across everyone), `ListMyWorkspaces`, `AcceptInvite`, and the candidate's `ApplyToJob`, `ListMyApplications`, `ListMyInterviews`, `ListMyInterviewSlots`, `BookMyInterview`. Any other RPC without `method_permissions` is refused.
+- **Invites:** a single-use 256-bit token with a 7-day expiry. Only its sha256 is stored. The link is `{PUBLIC_SITE_URL}/ats/invite?token=…`, emailed to the address under the Stawi CV partition, and works only for that address (a verified email of the person accepting, read from service-profile). Invites grant recruiter or interviewer; owners are promoted from the team list. 20 a day per workspace, 40 per inviting person; one pending invite per address. The link is removed from the outbox row once the email is delivered.
+- **Abandoned creates:** a background sweeper (every 5 minutes) removes the partition of a create that never finished, then its reservation.
+- **Data from before workspaces:** rows written before workspaces (all employers shared the Stawi CV partition) are not reachable from any workspace. Before deploying, count them read-only (below); prod was reported to have none.
+
+  ```sql
+  BEGIN READ ONLY; <RLS bind, tests/lib/rls.sh>;
+  SELECT 'jobs', count(*), count(*) FILTER (WHERE visibility = 'published') FROM ats_jobs WHERE partition_id = 'd7gi6lkpf2t67dlsqreg' AND deleted_at IS NULL;
+  SELECT 'applications', count(*) FROM ats_applications WHERE partition_id = 'd7gi6lkpf2t67dlsqreg' AND deleted_at IS NULL;
+  SELECT 'interviews', count(*) FROM ats_interviews WHERE partition_id = 'd7gi6lkpf2t67dlsqreg' AND deleted_at IS NULL;
+  COMMIT;
+  ```
+
+| Env | Purpose |
+|-----|---------|
+| `TENANCY_SERVICE_URI` | **Required with JWT.** service-tenancy for `CreatePartition`/`RemovePartition` (`service_tenancy` `partition_manage` on the container's descendants) |
+| `PROFILE_SERVICE_URI` | **Required with JWT.** service-profile, read with the **caller's own token** (no service-account grant, no tenancy headers: a person's profile lives where authentication created it, usually the platform root, and service-profile lifts tenancy only for its subject). The verified emails are the token's sign-in contact (`contact_id`, OTP- or provider-verified) plus contacts reported verified |
+| `HIRE_WORKSPACE_TENANT_ID` | Tenant of the workspace partitions (prod `d7gi6lkpf2t67dlsqre0`, dev `d7gi6lkpf2t67dlsqrh0`) |
+| `HIRE_WORKSPACE_CONTAINER_PARTITION_ID` | The Stawi CV Hire container (prod `dc6fbhjfukkp5dr673hg`, dev `dc6g9mbfukksmegu491g`) |
+| `HIRE_WORKSPACE_REGISTRY_PARTITION_ID` | The Stawi CV partition: workspace registry, profile lookups (prod `d7gi6lkpf2t67dlsqreg`, dev `d7gi6lkpf2t67dlsqrhg`) |
+| `HIRE_WORKSPACE_DAILY_CAP` | New workspaces a day across everyone (default 200) |
+| `MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE` | Invite template (ensured by matching's setup) |
+| `MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED` | "Pick a time" template (ensured by matching's setup) |
+
+## Employer path
+
+1. **Publish.** `PublishJob` marks the job published and writes, in the same transaction, an outbox row holding the job's full listing state at a new `listing_revision`. The drain publishes it (`EmployerListingV1`). The worker applies it with `jobqueue.Store.ApplyEmployerListing`:
+   - The row is in `opportunities` with `canonical_id` = job id, source `stawi-hire`, and attributes `employer_verified`, `apply_channel: stawi_hire` and `ats_job_id`.
+   - Only a newer revision is applied, so redelivery and reordering are harmless.
+   - A moderator's hide survives a republish.
+2. **Unlist or close.** `UnpublishJob`, `CloseJob`, or an `UpdateJob` that closes or drafts a published job records an unlisted state. The listing is hidden (reason `employer unlisted` or `employer closed the job`) and leaves public search.
+3. **Apply.** The candidate calls `ApplyToJob(job_id = listing id, consent: true)` with their own Stawi CV token. This is self-service, with no `service_ats` role. The application is written in the employer's partition, idempotently: one active application per profile and job. The limit is 20 applications per candidate per hour. `ListMyApplications` lists the caller's applications across every employer.
+4. **Suggested candidates.** `ListTalent` and `AddTalent` call matching, which returns only profiles opted in through `PUT /me/employer-discovery`. `AddTalent` re-checks the consent.
+5. **Mail.** Candidate mail is the interview invite and the application received, rejected and hired updates. All of it goes through the outbox under the Stawi CV partition (`NOTIFICATION_SENDER_*`).
+6. **Calendar.** Calls to service_calendar carry the employer's tenancy (`X-Tenant-Id` / `X-Partition-Id`), so each employer's resources and bookings stay in its workspace.
 
 ## Makefile
 
@@ -78,7 +127,7 @@ go test ./apps/ats/... -count=1   # testcontainers Postgres
    - Migrates schema  
    - Registers **`service_ats`** permission namespace from proto (`frame.WithPermissionRegistration`)  
 2. Runtime: Postgres only, `AUTH_REQUIRE_JWT=true`, OIDC  
-   - Connect interceptors: JWT + claims + **FunctionAccess** (`ATS_ENFORCE_PERMISSIONS` default on)  
+   - Connect interceptors: JWT + claims + **WorkspaceInterceptor** (workspace membership and role from the ATS registry; Keto is not consulted). `ATS_ENFORCE_PERMISSIONS` is ignored.  
    - **ProjectionPublisher** (ATS board + optional product dual-write)  
    - **SQLMatchingTalent** (or empty when tables absent)  
    - **LedgerBillingEmitter** (`result_hire_{job}_{app}`)  

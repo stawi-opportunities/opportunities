@@ -10,6 +10,12 @@ const (
 	InvokeUserRefresh = "user_refresh"
 	InvokeDigest      = "digest"
 	InvokeOnboardSeed = "onboard_seed"
+	// InvokeWiden re-ranks after the seeker accepted a widening the empty
+	// shortlist offered (not counted against the daily refresh budget).
+	InvokeWiden = "widen"
+	// InvokeNudge re-ranks after the location nudge changed (a vote, a
+	// reset or its expiry); not counted against the daily refresh budget.
+	InvokeNudge = "location_nudge"
 )
 
 // InvokeInput is one explicit match generation request.
@@ -32,6 +38,8 @@ type InvokeInput struct {
 	SemanticRecall int
 	MaxDistance    float64
 	HardCountries  bool
+	// Seeker switches scoring to the seeker fit rules (GapFillInput.Seeker).
+	Seeker *SeekerProfile
 }
 
 // InvokeDeps extends GapFill with optional invoke counting.
@@ -102,5 +110,6 @@ func MatchInvoke(ctx context.Context, in InvokeInput, deps InvokeDeps) (GapFillR
 		SemanticRecall: in.SemanticRecall,
 		MaxDistance:    in.MaxDistance,
 		HardCountries:  in.HardCountries,
+		Seeker:         in.Seeker,
 	}, deps.GapFill)
 }

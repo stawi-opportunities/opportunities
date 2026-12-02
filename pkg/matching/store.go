@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // Store owns reads and writes against candidate_matches.
@@ -26,12 +28,24 @@ var ErrNotFound = errors.New("matching: not found")
 
 // upsertOneSQL is intentionally a single statement: the UNIQUE constraint
 // on (candidate_id, opportunity_id) collides, and ON CONFLICT branches
-// into the score-monotonic, status='new'-guarded update.
+// into the update. Every hit stamps last_matched_at (the free shortlist
+// uses it to tell current matches from ones only an older CV produced);
+// the match fields change only on a status='new' row with a strictly
+// higher score (score-monotonic; terminal states are protected).
 //
 // RETURNING (xmax = 0) AS inserted distinguishes a fresh INSERT (xmax=0)
-// from an UPDATE (xmax holds the old row's transaction ID). When the
-// conflict fires but the WHERE guard prevents the update, no row is
-// returned — the caller treats sql.ErrNoRows as inserted=false.
+// from an UPDATE (xmax holds the old row's transaction ID).
+// Conflict-branch conditions of upsertOneSQL. A 'retired' row is revived to
+// 'new' only by a caller that passes $10 = true (live fan-out and gap-fill,
+// which write a match only when it passes the current fit rules and the show
+// floor) with an incoming 'new' match. Replay/refresh (RefreshMatches) never
+// revives, so a retire pass is not undone in the same sweep.
+const (
+	raises          = `(candidate_matches.status = 'new' AND EXCLUDED.score > candidate_matches.score)`
+	revives         = `(candidate_matches.status = 'retired' AND $10::boolean AND EXCLUDED.status = 'new')`
+	revivesOrRaises = `(` + raises + ` OR ` + revives + `)`
+)
+
 const upsertOneSQL = `
 INSERT INTO candidate_matches (
     match_id, candidate_id, opportunity_id, status,
@@ -39,14 +53,25 @@ INSERT INTO candidate_matches (
     last_event_id, metadata
 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
 ON CONFLICT (candidate_id, opportunity_id) DO UPDATE
-   SET score         = GREATEST(candidate_matches.score, EXCLUDED.score),
-       rerank_score  = COALESCE(EXCLUDED.rerank_score, candidate_matches.rerank_score),
-       reranker_used = candidate_matches.reranker_used OR EXCLUDED.reranker_used,
-       last_event_id = EXCLUDED.last_event_id,
-       metadata      = candidate_matches.metadata || EXCLUDED.metadata,
-       updated_at    = now()
-   WHERE candidate_matches.status = 'new'
-     AND EXCLUDED.score > candidate_matches.score
+   SET last_matched_at = now(),
+       status        = CASE WHEN ` + revives + ` THEN 'new' ELSE candidate_matches.status END,
+       score         = CASE WHEN ` + revivesOrRaises + ` THEN EXCLUDED.score ELSE candidate_matches.score END,
+       rerank_score  = CASE WHEN ` + revives + ` THEN EXCLUDED.rerank_score
+                            WHEN ` + raises + `
+                            THEN COALESCE(EXCLUDED.rerank_score, candidate_matches.rerank_score)
+                            ELSE candidate_matches.rerank_score END,
+       reranker_used = CASE WHEN ` + revives + ` THEN EXCLUDED.reranker_used
+                            WHEN ` + raises + `
+                            THEN candidate_matches.reranker_used OR EXCLUDED.reranker_used
+                            ELSE candidate_matches.reranker_used END,
+       last_event_id = CASE WHEN ` + revivesOrRaises + ` THEN EXCLUDED.last_event_id ELSE candidate_matches.last_event_id END,
+       metadata      = CASE WHEN ` + revives + `
+                            THEN (candidate_matches.metadata - 'retired_by') || EXCLUDED.metadata || jsonb_build_object('revived',
+                                 jsonb_build_object('at', to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                                                    'was_score', candidate_matches.score))
+                            WHEN ` + raises + `
+                            THEN candidate_matches.metadata || EXCLUDED.metadata ELSE candidate_matches.metadata END,
+       updated_at    = CASE WHEN ` + revivesOrRaises + ` THEN now() ELSE candidate_matches.updated_at END
 RETURNING (xmax = 0) AS inserted
 `
 
@@ -55,7 +80,7 @@ RETURNING (xmax = 0) AS inserted
 //   - the incoming score is strictly greater (score-monotonic).
 //
 // Returns inserted=true when a brand-new row was created, false when an
-// existing row was updated or when the conflict guard prevented any change.
+// existing row was hit (its last_matched_at is stamped either way).
 // This is a best-effort telemetry signal; correctness does not depend on it.
 func (s *Store) UpsertMatch(ctx context.Context, m Match) (bool, error) {
 	if m.Status == "" {
@@ -69,12 +94,8 @@ func (s *Store) UpsertMatch(ctx context.Context, m Match) (bool, error) {
 	err := s.db.QueryRowContext(ctx, upsertOneSQL,
 		m.MatchID, m.CandidateID, m.OpportunityID,
 		string(m.Status), m.Score, nullableF64(m.RerankScore),
-		m.RerankerUsed, m.LastEventID, mustEncodeJSON(md),
+		m.RerankerUsed, m.LastEventID, mustEncodeJSON(md), false,
 	).Scan(&inserted)
-	if errors.Is(err, sql.ErrNoRows) {
-		// Conflict fired but WHERE guard blocked the update — row unchanged.
-		return false, nil
-	}
 	if err != nil {
 		return false, fmt.Errorf("matching: upsert: %w", err)
 	}
@@ -86,7 +107,7 @@ SELECT match_id, candidate_id, opportunity_id,
        COALESCE((SELECT o.apply_url FROM opportunities o WHERE o.canonical_id=candidate_matches.opportunity_id), ''), status,
        score, rerank_score, reranker_used,
        viewed_at, applied_at, dismissed_at,
-       last_event_id, metadata, created_at, updated_at
+       COALESCE(last_event_id, ''), metadata, created_at, updated_at
 FROM candidate_matches
 WHERE candidate_id = $1 AND opportunity_id = $2
 `
@@ -178,6 +199,19 @@ func scanMatch(scan func(...any) error) (*Match, error) {
 // array parameter, so we fall back to the tx-loop implementation which
 // reuses the well-tested upsertOneSQL and enforces the same invariants.
 func (s *Store) UpsertMatches(ctx context.Context, ms []Match) error {
+	return s.upsertMany(ctx, ms, false)
+}
+
+// UpsertMatchesReviving is UpsertMatches for callers whose matches have
+// already passed the current fit rules and show floor (live fan-out,
+// gap-fill): an incoming 'new' match also revives a 'retired' row to 'new'
+// (metadata.retired is kept, metadata.revived records when and the old score),
+// so a candidate whose CV or preferences changed sees the listing again.
+func (s *Store) UpsertMatchesReviving(ctx context.Context, ms []Match) error {
+	return s.upsertMany(ctx, ms, true)
+}
+
+func (s *Store) upsertMany(ctx context.Context, ms []Match, revive bool) error {
 	if len(ms) == 0 {
 		return nil
 	}
@@ -197,9 +231,47 @@ func (s *Store) UpsertMatches(ctx context.Context, ms []Match) error {
 		if _, err := tx.ExecContext(ctx, upsertOneSQL,
 			m.MatchID, m.CandidateID, m.OpportunityID,
 			string(m.Status), m.Score, nullableF64(m.RerankScore),
-			m.RerankerUsed, m.LastEventID, mustEncodeJSON(md),
+			m.RerankerUsed, m.LastEventID, mustEncodeJSON(md), revive,
 		); err != nil {
 			return fmt.Errorf("matching: bulk row %s: %w", m.MatchID, err)
+		}
+	}
+	return tx.Commit()
+}
+
+const refreshOneSQL = `
+UPDATE candidate_matches
+   SET last_matched_at = now(),
+       score         = $7::float8,
+       rerank_score  = COALESCE($3, rerank_score),
+       reranker_used = reranker_used OR $4,
+       last_event_id = $5,
+       metadata      = metadata || $6::jsonb,
+       updated_at    = now()
+ WHERE candidate_id = $1 AND opportunity_id = $2
+   AND status = 'new' AND $7::float8 > score
+`
+
+// RefreshMatches raises the score of existing 'new' matches (score-monotonic,
+// terminal states untouched). It never inserts. Used by replayed fan-out.
+func (s *Store) RefreshMatches(ctx context.Context, ms []Match) error {
+	if len(ms) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("matching: begin refresh: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, m := range ms {
+		md := m.Metadata
+		if md == nil {
+			md = map[string]any{}
+		}
+		if _, err := tx.ExecContext(ctx, refreshOneSQL, m.CandidateID, m.OpportunityID,
+			nullableF64(m.RerankScore), m.RerankerUsed, m.LastEventID, mustEncodeJSON(md), m.Score,
+		); err != nil {
+			return fmt.Errorf("matching: refresh %s/%s: %w", m.CandidateID, m.OpportunityID, err)
 		}
 	}
 	return tx.Commit()
@@ -211,6 +283,9 @@ type ListByCandidateParams struct {
 	Statuses    []MatchStatus // empty defaults to [new, viewed, applying]
 	Cursor      string        // opaque; returned by the previous page as NextCursor
 	Limit       int           // default 50, max 200
+	// OnlyOpportunities, when non-nil, limits the page to matches on these
+	// opportunities (an unpaid candidate's unlocked shortlist).
+	OnlyOpportunities []string
 }
 
 // ListByCandidatePage is the result envelope.
@@ -239,22 +314,32 @@ func (s *Store) ListByCandidate(ctx context.Context, p ListByCandidateParams) (L
 	if len(statuses) == 0 {
 		statuses = []MatchStatus{StatusNew, StatusViewed, StatusApplying}
 	}
-	statusStrs := make([]string, len(statuses))
-	for i, st := range statuses {
-		statusStrs[i] = string(st)
+	// Retired matches are never candidate-visible, whatever was asked for.
+	statusStrs := make([]string, 0, len(statuses))
+	for _, st := range statuses {
+		if st != StatusRetired {
+			statusStrs = append(statusStrs, string(st))
+		}
 	}
 
 	args := []any{p.CandidateID, statusStrs}
-	where := "candidate_id = $1 AND status = ANY($2)"
+	// A listing the candidate marked "not for me" is never listed (the
+	// filter needs the candidate bound: feedback RLS).
+	where := "candidate_id = $1 AND status = ANY($2)" + notForMeFilter("$1", "candidate_matches.opportunity_id")
+	if p.OnlyOpportunities != nil {
+		args = append(args, pq.StringArray(p.OnlyOpportunities))
+		where += fmt.Sprintf(" AND opportunity_id = ANY($%d)", len(args))
+	}
 	if p.Cursor != "" {
 		cur, err := decodeCursor(p.Cursor)
 		if err != nil {
 			return ListByCandidatePage{}, fmt.Errorf("matching: cursor: %w", err)
 		}
+		n := len(args)
 		args = append(args, cur.Score, cur.CreatedAt, cur.MatchID)
-		where += ` AND (
-            (score, created_at, match_id) < ($3, $4::timestamptz, $5)
-        )`
+		where += fmt.Sprintf(` AND (
+            (score, created_at, match_id) < ($%d, $%d::timestamptz, $%d)
+        )`, n+1, n+2, n+3)
 	}
 	args = append(args, limit+1)
 	q := `
@@ -262,28 +347,33 @@ SELECT match_id, candidate_id, opportunity_id,
        COALESCE((SELECT o.apply_url FROM opportunities o WHERE o.canonical_id=candidate_matches.opportunity_id), ''), status,
        score, rerank_score, reranker_used,
        viewed_at, applied_at, dismissed_at,
-       last_event_id, metadata, created_at, updated_at
+       COALESCE(last_event_id, ''), metadata, created_at, updated_at
 FROM candidate_matches
 WHERE ` + where + `
 ORDER BY score DESC, created_at DESC, match_id ASC
 LIMIT $` + fmt.Sprint(len(args))
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return ListByCandidatePage{}, fmt.Errorf("matching: list: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
 	out := make([]Match, 0, limit)
-	for rows.Next() {
-		m, err := scanMatch(rows.Scan)
+	err := inCandidateTx(ctx, s.db, p.CandidateID, true, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, q, args...)
 		if err != nil {
-			return ListByCandidatePage{}, err
+			return fmt.Errorf("matching: list: %w", err)
 		}
-		out = append(out, *m)
-	}
-	if err := rows.Err(); err != nil {
-		return ListByCandidatePage{}, fmt.Errorf("matching: list rows: %w", err)
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			m, err := scanMatch(rows.Scan)
+			if err != nil {
+				return err
+			}
+			out = append(out, *m)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("matching: list rows: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return ListByCandidatePage{}, err
 	}
 
 	hasMore := len(out) > limit
@@ -332,7 +422,7 @@ SELECT m.opportunity_id,
 FROM candidate_matches m
 JOIN opportunities o ON o.canonical_id = m.opportunity_id
 WHERE m.candidate_id = $1
-  AND m.status NOT IN ('overflow', 'dismissed')
+  AND m.status NOT IN ('overflow', 'dismissed', 'retired')
 ORDER BY m.score DESC, m.created_at DESC
 LIMIT $2`
 	rows, err := s.db.QueryContext(ctx, q, candidateID, limit)
@@ -401,7 +491,7 @@ func (s *Store) CountNonOverflowThisWeek(ctx context.Context, candidateID string
 SELECT COUNT(*)
 FROM candidate_matches
 WHERE candidate_id = $1
-  AND status <> 'overflow'
+  AND status NOT IN ('overflow', 'retired')
   AND created_at > NOW() - INTERVAL '7 days'
 `
 	var n int
@@ -500,6 +590,9 @@ type OpportunityFeedItem struct {
 	AmountMax     *float64
 	Currency      string
 	HasHowToApply bool
+	// Reason is the match's one-line "why this matches"
+	// (candidate_matches.metadata.fit.why); empty without a seeker fit.
+	Reason string
 }
 
 // ListOpportunitiesParams configures the unified opportunities feed query.
@@ -511,6 +604,12 @@ type ListOpportunitiesParams struct {
 	// MinScore floors FilterMatches rows (effective score). 0 → 0.70 for matches.
 	// Ignored for starred/applied/all (those surfaces are not score-first shortlists).
 	MinScore float64
+	// Free, for an unpaid candidate, serves matches only on the Unlocked
+	// opportunities: other matches are left out, a saved or applied row
+	// loses its link to them, and scores are 0 outside FilterMatches so the
+	// cursor carries no fit score.
+	Free     bool
+	Unlocked []string
 }
 
 // ListOpportunitiesPage is the result envelope for the unified feed.
@@ -544,7 +643,7 @@ func (s *Store) ListOpportunitiesForCandidate(ctx context.Context, p ListOpportu
 	}
 
 	// Active matches exclude overflow (cap) and dismissed (user hide).
-	const matchActive = `status NOT IN ('overflow','dismissed')`
+	const matchActive = `status NOT IN ('overflow','dismissed','retired')`
 	// Effective fit score prefers cross-encoder rerank when present.
 	const effScore = `COALESCE(rerank_score, score)`
 
@@ -554,35 +653,52 @@ func (s *Store) ListOpportunitiesForCandidate(ctx context.Context, p ListOpportu
 	}
 
 	var baseCTE string
-	// args always start with candidate_id; matches also binds min_score as $2.
 	args := []any{p.CandidateID}
+	bind := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	// Free tier: matches only on the unlocked opportunities, and no scores
+	// outside the matches shortlist.
+	onlyUnlocked, onlyUnlockedM, rowScore := "", "", effScore
+	if p.Free {
+		ph := bind(pq.StringArray(p.Unlocked))
+		onlyUnlocked = " AND opportunity_id = ANY(" + ph + ")"
+		onlyUnlockedM = " AND m.opportunity_id = ANY(" + ph + ")"
+		if p.Filter != FilterMatches {
+			rowScore = "0"
+		}
+	}
+	mScore := "COALESCE(m.rerank_score, m.score, 0)"
+	if rowScore == "0" {
+		mScore = "0"
+	}
 	switch p.Filter {
 	case FilterMatches:
-		args = append(args, minScore)
 		baseCTE = `
 WITH base AS (
-  SELECT match_id, opportunity_id, ` + effScore + ` AS score, created_at
+  SELECT match_id, opportunity_id, ` + rowScore + ` AS score, created_at
   FROM candidate_matches
   WHERE candidate_id = $1
-    AND ` + matchActive + `
-    AND ` + effScore + ` >= $2
+    AND ` + matchActive + onlyUnlocked + notForMeFilter("$1", "candidate_matches.opportunity_id") + `
+    AND ` + effScore + ` >= ` + bind(minScore) + `
 )`
 	case FilterStarred:
 		baseCTE = `
 WITH base AS (
-  SELECT m.match_id, s.opportunity_id, COALESCE(m.rerank_score, m.score, 0) AS score, s.created_at
+  SELECT m.match_id, s.opportunity_id, ` + mScore + ` AS score, s.created_at
   FROM candidate_saved_jobs s
   LEFT JOIN candidate_matches m
-    ON m.candidate_id = s.candidate_id AND m.opportunity_id = s.opportunity_id AND m.` + matchActive + `
+    ON m.candidate_id = s.candidate_id AND m.opportunity_id = s.opportunity_id AND m.` + matchActive + onlyUnlockedM + `
   WHERE s.candidate_id = $1
 )`
 	case FilterApplied:
 		baseCTE = `
 WITH base AS (
-  SELECT m.match_id, a.opportunity_id, COALESCE(m.rerank_score, m.score, 0) AS score, COALESCE(a.submitted_at, a.created_at) AS created_at
+  SELECT m.match_id, a.opportunity_id, ` + mScore + ` AS score, COALESCE(a.submitted_at, a.created_at) AS created_at
   FROM applications a
   LEFT JOIN candidate_matches m
-    ON m.candidate_id = a.candidate_id AND m.opportunity_id = a.opportunity_id AND m.` + matchActive + `
+    ON m.candidate_id = a.candidate_id AND m.opportunity_id = a.opportunity_id AND m.` + matchActive + onlyUnlockedM + `
   WHERE a.candidate_id = $1
 )`
 	default: // FilterAll
@@ -590,19 +706,19 @@ WITH base AS (
 WITH base AS (
   SELECT DISTINCT ON (opportunity_id) match_id, opportunity_id, score, created_at
   FROM (
-    SELECT match_id, opportunity_id, ` + effScore + ` AS score, created_at FROM candidate_matches
-      WHERE candidate_id = $1 AND ` + matchActive + `
+    SELECT match_id, opportunity_id, ` + rowScore + ` AS score, created_at FROM candidate_matches
+      WHERE candidate_id = $1 AND ` + matchActive + onlyUnlocked + notForMeFilter("$1", "candidate_matches.opportunity_id") + `
     UNION ALL
     SELECT m.match_id, s.opportunity_id, 0 AS score, s.created_at
       FROM candidate_saved_jobs s
       LEFT JOIN candidate_matches m
-        ON m.candidate_id = s.candidate_id AND m.opportunity_id = s.opportunity_id AND m.` + matchActive + `
+        ON m.candidate_id = s.candidate_id AND m.opportunity_id = s.opportunity_id AND m.` + matchActive + onlyUnlockedM + `
       WHERE s.candidate_id = $1
     UNION ALL
     SELECT m.match_id, a.opportunity_id, 0 AS score, COALESCE(a.submitted_at, a.created_at) AS created_at
       FROM applications a
       LEFT JOIN candidate_matches m
-        ON m.candidate_id = a.candidate_id AND m.opportunity_id = a.opportunity_id AND m.` + matchActive + `
+        ON m.candidate_id = a.candidate_id AND m.opportunity_id = a.opportunity_id AND m.` + matchActive + onlyUnlockedM + `
       WHERE a.candidate_id = $1
   ) combined
   ORDER BY opportunity_id, score DESC, match_id ASC NULLS LAST
@@ -615,16 +731,8 @@ WITH base AS (
 		if err != nil {
 			return ListOpportunitiesPage{}, fmt.Errorf("matching: cursor: %w", err)
 		}
-		args = append(args, cur.Score, cur.CreatedAt, cur.MatchID)
-		// Matches bind min_score as $2 → cursor starts at $3; otherwise $2.
-		scorePH, createdPH, idPH := 2, 3, 4
-		if p.Filter == FilterMatches {
-			scorePH, createdPH, idPH = 3, 4, 5
-		}
-		cursorWhere = fmt.Sprintf(
-			" AND (b.score, b.created_at, b.opportunity_id) < ($%d, $%d::timestamptz, $%d)",
-			scorePH, createdPH, idPH,
-		)
+		cursorWhere = " AND (b.score, b.created_at, b.opportunity_id) < (" +
+			bind(cur.Score) + ", " + bind(cur.CreatedAt) + "::timestamptz, " + bind(cur.MatchID) + ")"
 	}
 	args = append(args, limit+1)
 
@@ -639,7 +747,8 @@ SELECT b.match_id, b.opportunity_id, b.score, b.created_at,
        COALESCE(o.country, ''), COALESCE(o.region, ''), COALESCE(o.city, ''),
        COALESCE(o.remote, false),
        o.posted_at, o.deadline, o.amount_min, o.amount_max, COALESCE(o.currency, ''),
-       (COALESCE(o.how_to_apply, '') <> '') AS has_how_to_apply
+       (COALESCE(o.how_to_apply, '') <> '') AS has_how_to_apply,
+       COALESCE(cm.metadata->'fit'->>'why', '') AS reason
 FROM base b
 JOIN opportunities o ON o.canonical_id = b.opportunity_id
   AND COALESCE(o.status, 'active') = 'active'
@@ -648,74 +757,83 @@ LEFT JOIN candidate_saved_jobs s
   ON s.candidate_id = $1 AND s.opportunity_id = b.opportunity_id
 LEFT JOIN applications a
   ON a.candidate_id = $1 AND a.opportunity_id = b.opportunity_id
+LEFT JOIN candidate_matches cm ON cm.match_id = b.match_id
 WHERE 1=1` + cursorWhere + `
 ORDER BY b.score DESC, b.created_at DESC, b.opportunity_id ASC
 LIMIT $` + fmt.Sprint(len(args))
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return ListOpportunitiesPage{}, fmt.Errorf("matching: list opportunities: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
+	// The not-for-me filter reads candidate_match_feedback, whose policy
+	// needs the candidate bound to the transaction.
 	out := make([]OpportunityFeedItem, 0, limit)
-	for rows.Next() {
-		var (
-			item       OpportunityFeedItem
-			matchID    sql.NullString
-			appStatus  sql.NullString
-			appAt      sql.NullTime
-			appUpdated sql.NullTime
-			appMethod  sql.NullString
-			postedAt   sql.NullTime
-			deadline   sql.NullTime
-			amtMin     sql.NullFloat64
-			amtMax     sql.NullFloat64
-		)
-		if err := rows.Scan(
-			&matchID, &item.OpportunityID, &item.Score, &item.CreatedAt, &item.ApplyURL,
-			&item.Starred, &appStatus, &appAt, &appUpdated, &appMethod,
-			&item.Slug, &item.Title, &item.Kind, &item.IssuingEntity,
-			&item.Country, &item.Region, &item.City, &item.Remote,
-			&postedAt, &deadline, &amtMin, &amtMax, &item.Currency, &item.HasHowToApply,
-		); err != nil {
-			return ListOpportunitiesPage{}, fmt.Errorf("matching: scan opportunity feed: %w", err)
+	err := inCandidateTx(ctx, s.db, p.CandidateID, true, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, q, args...)
+		if err != nil {
+			return fmt.Errorf("matching: list opportunities: %w", err)
 		}
-		if matchID.Valid {
-			item.MatchID = matchID.String
-		}
-		if postedAt.Valid {
-			t := postedAt.Time
-			item.PostedAt = &t
-		}
-		if deadline.Valid {
-			t := deadline.Time
-			item.Deadline = &t
-		}
-		if amtMin.Valid {
-			v := amtMin.Float64
-			item.AmountMin = &v
-		}
-		if amtMax.Valid {
-			v := amtMax.Float64
-			item.AmountMax = &v
-		}
-		if appStatus.Valid {
-			method := "manual"
-			if appMethod.Valid && appMethod.String != "" {
-				method = appMethod.String
+		defer func() { _ = rows.Close() }()
+
+		for rows.Next() {
+			var (
+				item       OpportunityFeedItem
+				matchID    sql.NullString
+				appStatus  sql.NullString
+				appAt      sql.NullTime
+				appUpdated sql.NullTime
+				appMethod  sql.NullString
+				postedAt   sql.NullTime
+				deadline   sql.NullTime
+				amtMin     sql.NullFloat64
+				amtMax     sql.NullFloat64
+			)
+			if err := rows.Scan(
+				&matchID, &item.OpportunityID, &item.Score, &item.CreatedAt, &item.ApplyURL,
+				&item.Starred, &appStatus, &appAt, &appUpdated, &appMethod,
+				&item.Slug, &item.Title, &item.Kind, &item.IssuingEntity,
+				&item.Country, &item.Region, &item.City, &item.Remote,
+				&postedAt, &deadline, &amtMin, &amtMax, &item.Currency, &item.HasHowToApply, &item.Reason,
+			); err != nil {
+				return fmt.Errorf("matching: scan opportunity feed: %w", err)
 			}
-			item.Application = &ApplicationSummary{
-				Status:      appStatus.String,
-				AppliedAt:   appAt.Time,
-				LastEventAt: appUpdated.Time,
-				Method:      method,
+			if matchID.Valid {
+				item.MatchID = matchID.String
 			}
+			if postedAt.Valid {
+				t := postedAt.Time
+				item.PostedAt = &t
+			}
+			if deadline.Valid {
+				t := deadline.Time
+				item.Deadline = &t
+			}
+			if amtMin.Valid {
+				v := amtMin.Float64
+				item.AmountMin = &v
+			}
+			if amtMax.Valid {
+				v := amtMax.Float64
+				item.AmountMax = &v
+			}
+			if appStatus.Valid {
+				method := "manual"
+				if appMethod.Valid && appMethod.String != "" {
+					method = appMethod.String
+				}
+				item.Application = &ApplicationSummary{
+					Status:      appStatus.String,
+					AppliedAt:   appAt.Time,
+					LastEventAt: appUpdated.Time,
+					Method:      method,
+				}
+			}
+			out = append(out, item)
 		}
-		out = append(out, item)
-	}
-	if err := rows.Err(); err != nil {
-		return ListOpportunitiesPage{}, fmt.Errorf("matching: list opportunities rows: %w", err)
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("matching: list opportunities rows: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return ListOpportunitiesPage{}, err
 	}
 
 	hasMore := len(out) > limit

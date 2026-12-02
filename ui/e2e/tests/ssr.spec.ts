@@ -1,7 +1,7 @@
 import { expect, test } from '../support/test';
 import { mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { JOBS } from '../fixtures/data.mjs';
+import { JOBS, REMOTEOK_LISTING_URL, REMOTEOK_SLUG } from '../fixtures/data.mjs';
 
 const JOB = JOBS[3]; // Data Analyst: salary + contract chips
 
@@ -36,4 +36,35 @@ test('React takes over the server-rendered page without moving it (CLS)', async 
   expect(calls.filter((c) => c === `/opportunities/api/opportunities/${JOB.slug}`)).toEqual([]);
   // One JobPosting only (the client no longer injects its own).
   expect(await page.locator('script[type="application/ld+json"]').evaluateAll((s) => s.map((x) => JSON.parse(x.textContent || '{}')['@type']).filter((t) => t === 'JobPosting').length)).toBe(1);
+});
+
+test('a RemoteOK listing credits RemoteOK with a followed link, signed out, with and without JavaScript', async ({ browser, page }) => {
+  const expectCredit = async (p: typeof page) => {
+    const credit = p.getByTestId('source-credit');
+    await expect(credit).toHaveCount(1);
+    await expect(credit).toBeVisible();
+    await expect(credit).toHaveText('Source: RemoteOK');
+    const link = credit.getByRole('link', { name: 'RemoteOK' });
+    await expect(link).toHaveAttribute('href', REMOTEOK_LISTING_URL);
+    // Followed: no nofollow, ugc, sponsored (or noreferrer) on the credit link.
+    expect((await link.getAttribute('rel')) ?? '').not.toMatch(/nofollow|ugc|sponsored|noreferrer/);
+  };
+
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  const noJs = await ctx.newPage();
+  await noJs.goto(`/jobs/${REMOTEOK_SLUG}/`);
+  await expectCredit(noJs);
+  await ctx.close();
+
+  await mockBackends(page);
+  await page.goto(`/jobs/${REMOTEOK_SLUG}/`);
+  await expect(page.getByRole('region', { name: 'Similar jobs' })).toBeVisible();
+  await expectCredit(page);
+});
+
+test('a listing without a source credit shows none', async ({ page }) => {
+  await mockBackends(page);
+  await page.goto(`/jobs/${JOB.slug}/`);
+  await expect(page.getByRole('region', { name: 'Similar jobs' })).toBeVisible();
+  await expect(page.getByTestId('source-credit')).toHaveCount(0);
 });

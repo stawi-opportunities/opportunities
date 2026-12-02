@@ -61,7 +61,7 @@ export function PreferenceChatDialog({
   return (
     <Dialog open={open} onClose={onClose} title={title} description={description} size="xl">
       {applyError && (
-        <p className="mb-3 text-sm text-red-600 dark:text-red-400" role="alert">
+        <p className="mb-3 text-sm text-danger-ink" role="alert">
           {applyError}
         </p>
       )}

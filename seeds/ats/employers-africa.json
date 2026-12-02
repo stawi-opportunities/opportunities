@@ -1,0 +1,17 @@
+[
+  {
+    "source_type": "sitemap",
+    "base_url": "https://careers.accor.com",
+    "name": "Accor careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "accor-careers",
+    "status": "active"
+  }
+]

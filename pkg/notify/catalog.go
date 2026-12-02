@@ -1,5 +1,12 @@
 package notify
 
+import (
+	"regexp"
+	"strings"
+
+	"github.com/stawi-opportunities/opportunities/pkg/brand"
+)
+
 // Definition is one service-notification template the opportunities product owns.
 // Name is the template id used in Notification.Template (and MESSAGE_TEMPLATE_* env).
 // Data keys become TemplateData.Type (email channel uses "subject", "html", "text").
@@ -19,13 +26,43 @@ type Definition struct {
 // Catalog returns every opportunities template that must exist in service-notification.
 // Names come from cfg (resolved via Templates helpers) so env overrides stay consistent.
 func Catalog(cfg Templates) []Definition {
+	defs := catalog(cfg)
+	for i := range defs {
+		if h, ok := defs[i].Data["html"]; ok {
+			defs[i].Data["html"] = escapeHTMLVars(h)
+		}
+	}
+	return defs
+}
+
+// htmlVar is a bare variable output in a template: {{.name}} or {{.a.b}}.
+var htmlVar = regexp.MustCompile(`\{\{\s*(\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\s*\}\}`)
+
+// escapeHTMLVars HTML-escapes every variable an html body outputs
+// ({{.x}} becomes {{html .x}}): payload values (company names, titles)
+// are text, never markup, whichever template engine service-notification
+// runs (text/template's html function; html/template treats it as its own
+// escaper and does not escape twice). Conditions ({{if .x}}) are untouched.
+// A trusted variable (name ending in TrustedHTMLSuffix, sanitised by the
+// sender with SanitizeHTML) is output as markup.
+func escapeHTMLVars(body string) string {
+	return htmlVar.ReplaceAllStringFunc(body, func(m string) string {
+		path := htmlVar.FindStringSubmatch(m)[1]
+		if strings.HasSuffix(path, TrustedHTMLSuffix) {
+			return m
+		}
+		return "{{html " + path + "}}"
+	})
+}
+
+func catalog(cfg Templates) []Definition {
 	return []Definition{
 		{
 			Name:         cfg.Ready(),
 			LanguageCode: "en",
 			Description:  "Per-match alert when match_alerts is enabled (Path A / preference rematch).",
 			Data: map[string]string{
-				"subject": "New match: {{if .title}}{{.title}}{{else}}a role for you{{end}}",
+				"subject": "A new job matches your CV{{if .title}}: {{.title}}{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>We found a strong fit for your profile.</p>
@@ -33,9 +70,31 @@ func Catalog(cfg Templates) []Definition {
   {{if .company}}<p style="color:#64748b">{{.company}}</p>{{end}}
   {{if .score}}<p>Match score: <strong>{{.score}}</strong></p>{{end}}
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">View matches</a></p>
-  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities</p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
 </body></html>`,
 				"text": "New match{{if .title}}: {{.title}}{{end}}{{if .company}} at {{.company}}{{end}}.\nOpen: {{.dashboard_url}}\n",
+			},
+		},
+		{
+			Name:         cfg.Free(),
+			LanguageCode: "en",
+			Description:  "Free-tier match alert (after the free-tier delay): unlocked matches, then a teaser count of the locked ones with an upgrade link.",
+			Data: map[string]string{
+				"subject": "{{if .matches}}New jobs that match your CV{{else}}{{.teaser}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  {{if .matches}}<p>New matches for your profile:</p>
+  <ul style="padding-left:18px">
+  {{range .matches}}
+    <li style="margin-bottom:10px"><strong>{{.title}}</strong>{{if .company}} — {{.company}}{{end}}</li>
+  {{end}}
+  </ul>
+  <p><a href="{{.dashboard_url}}">View them on your dashboard</a></p>{{end}}
+  {{if .teaser}}<p style="font-size:16px;font-weight:600">{{.teaser}}</p>
+  <p><a href="{{.upgrade_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Upgrade</a></p>{{end}}
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
+</body></html>`,
+				"text": "{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}{{if .matches}}Dashboard: {{.dashboard_url}}\n{{end}}{{if .teaser}}{{.teaser}}: {{.upgrade_url}}\n{{end}}",
 			},
 		},
 		{
@@ -43,7 +102,7 @@ func Catalog(cfg Templates) []Definition {
 			LanguageCode: "en",
 			Description:  "Paid/trial match digest: up to 3 highest-scoring unseen matches.",
 			Data: map[string]string{
-				"subject": "Your top matches ({{if .count}}{{printf \"%.0f\" .count}}{{else}}new{{end}})",
+				"subject": "{{if .count}}{{printf \"%.0f\" .count}} new jobs that fit your CV{{else}}New jobs that fit your CV{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>Here are your highest-fit roles right now.</p>
@@ -59,7 +118,7 @@ func Catalog(cfg Templates) []Definition {
   {{end}}
   </ul>
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open dashboard</a></p>
-  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities · You can change digest frequency in Settings</p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You can change digest frequency in Settings</p>
 </body></html>`,
 				"text": "Your top matches ({{if .count}}{{printf \"%.0f\" .count}}{{end}}):\n{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}\nDashboard: {{.dashboard_url}}\n",
 			},
@@ -69,7 +128,7 @@ func Catalog(cfg Templates) []Definition {
 			LanguageCode: "en",
 			Description:  "Unpaid re-engagement: sample of new jobs (not personalised match scores).",
 			Data: map[string]string{
-				"subject": "New roles this week{{if .country}} in {{.country}}{{end}}",
+				"subject": "New jobs this week{{if .country}} in {{.country}}{{end}}. See which fit your CV",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>Fresh openings you might like{{if .country}} ({{.country}}){{end}}.</p>
@@ -94,10 +153,10 @@ func Catalog(cfg Templates) []Definition {
 			LanguageCode: "en",
 			Description:  "Nudge when CV has not been updated for a long period.",
 			Data: map[string]string{
-				"subject": "Keep your CV fresh for better matches",
+				"subject": "Is your CV up to date? An old CV gets weaker matches",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>Your CV on Stawi looks out of date{{if .days_since_upload}} (about {{printf "%.0f" .days_since_upload}} days){{end}}.</p>
+  <p>Your CV on ` + brand.Name + ` looks out of date{{if .days_since_upload}} (about {{printf "%.0f" .days_since_upload}} days){{end}}.</p>
   <p>Updating skills and recent roles improves match quality.</p>
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Update CV</a></p>
 </body></html>`,
@@ -109,7 +168,7 @@ func Catalog(cfg Templates) []Definition {
 			LanguageCode: "en",
 			Description:  "One-time paid CV ATS report delivery.",
 			Data: map[string]string{
-				"subject": "Your Stawi ATS report (score {{if .overall_score}}{{printf \"%.0f\" .overall_score}}{{end}})",
+				"subject": "Your " + brand.Name + " ATS report (score {{if .overall_score}}{{printf \"%.0f\" .overall_score}}{{end}})",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
   <p>Your ATS report is ready.</p>
@@ -134,9 +193,89 @@ func Catalog(cfg Templates) []Definition {
   <p>Your interview{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}} is booked.</p>
   {{if .slot_start}}<p>When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}</p>{{end}}
   {{if .book_url}}<p><a href="{{.book_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">View or reschedule</a></p>{{end}}
-  <p style="font-size:12px;color:#94a3b8">Stawi Opportunities · A calendar invite is attached when your email client supports it.</p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · A calendar invite is attached when your email client supports it.</p>
 </body></html>`,
 				"text": "Your interview{{if .job_title}} for {{.job_title}}{{end}} is booked.\n{{if .slot_start}}When: {{.slot_start}}{{if .slot_end}} to {{.slot_end}}{{end}}\n{{end}}{{if .book_url}}Details: {{.book_url}}\n{{end}}",
+			},
+		},
+		{
+			Name:         cfg.ATSInterviewProposedTemplate(),
+			LanguageCode: "en",
+			Description:  "ATS: an employer proposed an interview; the candidate picks a time (variables job_title, employer_name, duration_min, book_url).",
+			Data: map[string]string{
+				"subject": "Pick a time for your interview{{if .job_title}}: {{.job_title}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>{{if .employer_name}}{{.employer_name}}{{else}}An employer{{end}} would like to interview you{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}.</p>
+  <p>Choose a time that suits you{{if .duration_min}} (about {{.duration_min}} minutes){{end}}. You get a calendar invite once it is booked.</p>
+  {{if .book_url}}<p><a href="{{.book_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Choose a time</a></p>{{end}}
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
+</body></html>`,
+				"text": "{{if .employer_name}}{{.employer_name}}{{else}}An employer{{end}} would like to interview you{{if .job_title}} for {{.job_title}}{{end}}.\nChoose a time{{if .duration_min}} (about {{.duration_min}} minutes){{end}}: {{.book_url}}\n",
+			},
+		},
+		{
+			Name:         cfg.PassEndingSoonTemplate(),
+			LanguageCode: "en",
+			Description:  "Paid pass ends in 3 days (passes do not renew automatically); variables plan_name, access_until, renew_url, dashboard_url.",
+			Data: map[string]string{
+				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}pass ends on <strong>{{.access_until}}</strong>.</p>
+  <p>Passes do not renew automatically and you will not be charged. To keep your matches and apply details after that date, buy another month — it starts when this one ends.</p>
+  <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Renew for another month</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Turn these reminders off under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
+</body></html>`,
+				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}. Passes do not renew automatically and you will not be charged.\nRenew for another month: {{.renew_url}}\n",
+			},
+		},
+		{
+			Name:         cfg.PassEndedTemplate(),
+			LanguageCode: "en",
+			Description:  "Paid pass has ended; variables plan_name, access_until, renew_url, dashboard_url.",
+			Data: map[string]string{
+				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass has ended",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}pass ended on <strong>{{.access_until}}</strong>, and your account is back on the free plan.</p>
+  <p>Buy another month to get your full matches and apply details back.</p>
+  <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Renew for another month</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
+</body></html>`,
+				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ended on {{.access_until}}; your account is back on the free plan.\nRenew for another month: {{.renew_url}}\n",
+			},
+		},
+		{
+			Name:         cfg.ATSApplicationUpdatedTemplate(),
+			LanguageCode: "en",
+			Description:  "ATS: a candidate's application changed (variables status: received|rejected|hired, job_title, employer_name, applications_url).",
+			Data: map[string]string{
+				"subject": "{{if eq .status \"received\"}}Application received{{else if eq .status \"hired\"}}Congratulations{{else}}Update on your application{{end}}{{if .job_title}}: {{.job_title}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  {{if eq .status "received"}}<p>Your application{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}{{if .employer_name}} at {{.employer_name}}{{end}} was received. The employer will be in touch.</p>
+  {{else if eq .status "hired"}}<p>Congratulations: {{if .employer_name}}{{.employer_name}}{{else}}the employer{{end}} has marked you as hired{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}.</p>
+  {{else}}<p>Thank you for applying{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}. The employer has decided not to move forward with your application.</p>{{end}}
+  {{if .applications_url}}<p><a href="{{.applications_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Your applications</a></p>{{end}}
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
+</body></html>`,
+				"text": "{{if eq .status \"received\"}}Your application{{if .job_title}} for {{.job_title}}{{end}} was received.{{else if eq .status \"hired\"}}Congratulations, you were hired{{if .job_title}} for {{.job_title}}{{end}}.{{else}}The employer has decided not to move forward with your application{{if .job_title}} for {{.job_title}}{{end}}.{{end}}\n{{if .applications_url}}Your applications: {{.applications_url}}\n{{end}}",
+			},
+		},
+		{
+			Name:         cfg.ATSWorkspaceInviteTemplate(),
+			LanguageCode: "en",
+			Description:  "ATS: invitation to a company workspace in Stawi CV Hire (variables workspace_name, role, invite_url, expires_at).",
+			Data: map[string]string{
+				"subject": "You're invited to {{if .workspace_name}}{{.workspace_name}} on {{end}}Stawi CV Hire",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>You have been invited to join {{if .workspace_name}}<strong>{{.workspace_name}}</strong>{{else}}a company workspace{{end}} on Stawi CV Hire{{if .role}} as {{.role}}{{end}}.</p>
+  <p><a href="{{.invite_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Accept the invitation</a></p>
+  <p style="font-size:12px;color:#94a3b8">The link works once{{if .expires_at}} and expires on {{.expires_at}}{{end}}. If you did not expect it, ignore this email. ` + brand.Name + `</p>
+</body></html>`,
+				"text": "You have been invited to join {{if .workspace_name}}{{.workspace_name}}{{else}}a company workspace{{end}} on Stawi CV Hire{{if .role}} as {{.role}}{{end}}.\nAccept: {{.invite_url}}\nThe link works once{{if .expires_at}} and expires on {{.expires_at}}{{end}}.\n",
 			},
 		},
 	}
@@ -144,9 +283,15 @@ func Catalog(cfg Templates) []Definition {
 
 // RequiredTemplateNames is the default set of template ids (no env overrides).
 func RequiredTemplateNames() []string {
-	empty := Templates{}
-	out := make([]string, 0, 6)
-	for _, d := range Catalog(empty) {
+	return RequiredTemplateNamesFor(Templates{})
+}
+
+// RequiredTemplateNamesFor is the template ids for cfg (env overrides
+// applied).
+func RequiredTemplateNamesFor(cfg Templates) []string {
+	defs := Catalog(cfg)
+	out := make([]string, 0, len(defs))
+	for _, d := range defs {
 		out = append(out, d.Name)
 	}
 	return out

@@ -1,0 +1,212 @@
+[
+  {
+    "source_type": "workday",
+    "base_url": "https://absa.wd3.myworkdayjobs.com/ABSAcareersite",
+    "name": "Absa Group careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://oldmutual.wd3.myworkdayjobs.com/Old_Mutual_Careers",
+    "name": "Old Mutual careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://oldmutual.wd3.myworkdayjobs.com/Old_Mutual_Early_Careers",
+    "name": "Old Mutual early careers (graduates)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://firstrand.wd3.myworkdayjobs.com/FRB",
+    "name": "FirstRand (FNB, RMB, WesBank) careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://wd1.myworkdaysite.com/recruiting/abinbev/SAB",
+    "name": "South African Breweries (AB InBev) careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://wd1.myworkdaysite.com/recruiting/abinbev/NGA",
+    "name": "International Breweries Nigeria (AB InBev) careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://wd1.myworkdaysite.com/recruiting/abinbev/UGA",
+    "name": "Nile Breweries Uganda (AB InBev) careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://wd3.myworkdaysite.com/recruiting/wfp/job_openings",
+    "name": "World Food Programme job openings",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://path.wd1.myworkdayjobs.com/External",
+    "name": "PATH careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://worldvision.wd1.myworkdayjobs.com/WorldVisionInternational",
+    "name": "World Vision International careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://unhcr.wd3.myworkdayjobs.com/External",
+    "name": "UNHCR careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://theirc.wd1.myworkdayjobs.com/External_Careers",
+    "name": "International Rescue Committee careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://fhi.wd1.myworkdayjobs.com/FHI_360_External_Career_Portal",
+    "name": "FHI 360 careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://maersk.wd3.myworkdayjobs.com/Maersk_Careers",
+    "name": "Maersk careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  },
+  {
+    "source_type": "workday",
+    "base_url": "https://msd.wd5.myworkdayjobs.com/SearchJobs",
+    "name": "MSD careers (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "status": "active"
+  }
+]

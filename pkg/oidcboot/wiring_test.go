@@ -19,7 +19,7 @@ func TestAppsVerifyingJWTsLoadConfigWithOIDC(t *testing.T) {
 		"apps/ats/cmd/main.go",
 		"apps/crawler/cmd/main.go",
 		"apps/calendar/cmd/main.go",
-		"apps/api/cmd/flags_admin.go",
+		"apps/api/cmd/main.go", // the flag route verifies with the main service's security manager
 		"apps/api/cmd/sources_admin.go",
 	}
 	for _, f := range files {

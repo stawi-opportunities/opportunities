@@ -1,0 +1,28 @@
+[
+  {
+    "source_type": "sitemap",
+    "base_url": "https://ngojobsinafrica.com",
+    "name": "NGO Jobs in Africa",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "ngojobsinafrica",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://www.keejob.com",
+    "name": "Keejob (Tunisia)",
+    "country": "TN",
+    "language": "fr",
+    "region": "north_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "keejob-tn",
+    "status": "active"
+  }
+]

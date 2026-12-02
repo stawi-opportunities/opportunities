@@ -1,0 +1,75 @@
+{{/*
+  One list page for every listing type and filter: jobs, search, a country,
+  a category, scholarships, tenders, funding, deals. The header is static
+  (fast LCP, no JS needed to read it); the search form works without JS
+  (plain GET); the React island (#mount-listing, ListingBrowser) takes over
+  the same box and renders filters and results.
+
+  dict:
+    page      the Hugo page
+    kind      job | scholarship | tender | deal | funding
+    title     h1 (two-tone: titleLight + title)
+    lead      intro sentence
+    country   fixed ISO country (country pages)
+    category  fixed category slug (category pages)
+    crumbs    slice of (dict "href" "label")
+*/}}
+{{- $kind := .kind | default "job" -}}
+{{- $meta := index (where hugo.Data.kinds.kinds "kind" $kind) 0 -}}
+<div class="container-page pb-6 pt-6 sm:pt-10">
+  {{ with .crumbs }}
+  {{ partial "jsonld-breadcrumbs.html" . }}
+  <nav aria-label="Breadcrumb" class="mb-5 text-sm text-secondary">
+    <ol class="flex flex-wrap items-center gap-1.5">
+      {{ range $i, $c := . }}
+        {{ if $i }}<li aria-hidden="true">/</li>{{ end }}
+        {{ if $c.href }}<li><a class="rounded underline-offset-[3px] hover:text-main hover:underline" href="{{ $c.href }}">{{ $c.label }}</a></li>
+        {{ else }}<li aria-current="page" class="font-semibold text-main">{{ $c.label }}</li>{{ end }}
+      {{ end }}
+    </ol>
+  </nav>
+  {{ end }}
+  <header class="max-w-3xl">
+    <h1 class="text-4xl sm:text-5xl" data-listing-title>{{ with .titleLight }}<span class="tone-light">{{ . }}</span> {{ end }}{{ .title }}</h1>
+    {{ with .lead }}<p class="lead mt-3">{{ . }}</p>{{ end }}
+  </header>
+
+  <div id="mount-listing" class="mt-8"
+       data-kind="{{ $kind }}"
+       {{ with .country }}data-country="{{ . }}"{{ end }}
+       {{ with .category }}data-category="{{ . }}"{{ end }}
+       {{ if .categoryFromPath }}data-category-from-path="1" data-kind-from-query="1"{{ end }}
+       {{ if .kindFromQuery }}data-kind-from-query="1"{{ end }}>
+    {{/* Pre-hydration copy of the island's first render: same boxes, so nothing moves. */}}
+    <div class="grid gap-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-12">
+      <aside class="hidden lg:block" aria-hidden="true">
+        <div class="flex flex-col gap-6">
+          {{ range seq 3 }}
+          <div><div class="skeleton h-4 w-20"></div><div class="mt-3 flex flex-wrap gap-2"><span class="skeleton h-10 w-24 rounded-full"></span><span class="skeleton h-10 w-20 rounded-full"></span><span class="skeleton h-10 w-28 rounded-full"></span></div></div>
+          {{ end }}
+        </div>
+      </aside>
+      <div class="min-w-0">
+        <form role="search" aria-label="Search {{ lower $meta.label }}" class="search-bar" method="get">
+          <div class="search-field"><label for="ssr-q">What</label><input id="ssr-q" type="search" name="q" placeholder="Job title, skill or company" autocomplete="off"></div>
+          <div class="search-field"><label for="ssr-l">Where</label><input id="ssr-l" type="text" name="l" placeholder="Town or region"></div>
+          <button type="submit" class="btn-primary search-submit">Search</button>
+        </form>
+        <div class="mt-5 flex min-h-[40px] items-center gap-2" aria-hidden="true">
+          <span class="skeleton h-10 w-24 rounded-full lg:hidden"></span>
+          <span class="skeleton ml-auto h-10 w-32 rounded-full"></span>
+        </div>
+        <p class="meta mt-5 min-h-[1.5rem]">Loading {{ lower $meta.label }}…</p>
+        <ul class="list-rows mt-2" aria-hidden="true">
+          {{ range seq 8 }}
+          <li class="flex gap-4 py-5"><span class="skeleton h-12 w-12 shrink-0 rounded-leaf-sm"></span><span class="flex flex-1 flex-col gap-2.5 pt-1"><span class="skeleton h-4 w-3/5"></span><span class="skeleton h-3.5 w-2/5"></span></span><span class="skeleton hidden h-3.5 w-20 sm:block"></span></li>
+          {{ end }}
+        </ul>
+      </div>
+    </div>
+  </div>
+  {{/* Removed by the list Function when it server-renders the rows. */}}
+  <noscript data-nojs-note>
+    <p class="callout mt-6">The live list needs JavaScript. You can still search with the form above, or browse by <a href="/categories/">category</a> or <a href="/l/">country</a>.</p>
+  </noscript>
+</div>

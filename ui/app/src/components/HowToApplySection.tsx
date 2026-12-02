@@ -77,15 +77,13 @@ export default function HowToApplySection({
         <p className="mt-3 text-sm text-secondary">{t('common.loading')}</p>
       ) : q.isError ? (
         <div className="mt-3 space-y-2">
-          <p className="text-sm text-red-500">{t('howToApply.fetchError')}</p>
+          <p className="text-sm text-danger-ink">{t('howToApply.fetchError')}</p>
           <button type="button" onClick={() => q.refetch()} className="btn-primary px-4">
             {t('howToApply.retry')}
           </button>
         </div>
       ) : body ? (
-        <div className="prose prose-slate mt-3 max-w-none whitespace-pre-line text-sm text-main dark:prose-invert">
-          {body}
-        </div>
+        <div className="prose-job mt-3 whitespace-pre-line text-sm">{body}</div>
       ) : (
         <p className="mt-3 text-sm text-secondary">{t('job.howToApplyEmpty')}</p>
       )}

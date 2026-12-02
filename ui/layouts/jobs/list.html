@@ -1,3 +1,9 @@
 {{ define "main" }}
-{{ partial "opportunity-list.html" (dict "kind" "job" "title" "All jobs" "noun" "jobs") }}
+{{ partial "listing-page.html" (dict
+  "page" .
+  "kind" "job"
+  "titleLight" "Every open job,"
+  "title" "checked this morning."
+  "lead" "Jobs from employers and job boards across Africa, with the duplicates and expired listings removed."
+) }}
 {{ end }}

@@ -1,0 +1,14 @@
+{{ define "main" }}
+{{ partial "jsonld-breadcrumbs.html" (slice (dict "label" .Title)) }}
+<section class="container-narrow py-10 sm:py-16">
+  <header>
+    <h1 class="text-4xl sm:text-5xl">{{ partial "brandify.html" .Title }}</h1>
+    {{ with .Description }}<p class="lead mt-3">{{ partial "brandify.html" . }}</p>{{ end }}
+  </header>
+  <ul class="mt-10 grid gap-3">
+    {{ range .Pages.ByWeight }}
+      {{ partial "tile-link.html" (dict "href" .RelPermalink "title" .Title "sub" (partial "brandify.html" .Description)) }}
+    {{ end }}
+  </ul>
+</section>
+{{ end }}

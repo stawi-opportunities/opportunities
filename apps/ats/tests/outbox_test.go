@@ -20,6 +20,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
 // fakeNotification is an in-process service-notification: it records every
@@ -62,12 +63,18 @@ func (f *fakeNotification) setFail(code connect.Code) {
 
 // sentTo returns the notifications addressed to profileID. The test database
 // is shared between suites, so a drain also sees other tests' pending rows.
+// sentTo is the interview-booked emails delivered to profileID (what these
+// tests count); sentToTemplate is any template.
 func (f *fakeNotification) sentTo(profileID string) []*notificationv1.Notification {
+	return f.sentToTemplate(profileID, notify.DefaultTemplateATSInterviewScheduled)
+}
+
+func (f *fakeNotification) sentToTemplate(profileID, template string) []*notificationv1.Notification {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []*notificationv1.Notification
 	for _, n := range f.got {
-		if n.GetRecipient().GetProfileId() == profileID {
+		if n.GetRecipient().GetProfileId() == profileID && n.GetTemplate() == template {
 			out = append(out, n)
 		}
 	}

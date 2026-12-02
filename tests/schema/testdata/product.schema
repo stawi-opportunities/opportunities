@@ -86,13 +86,27 @@ col candidate_match_events.path text not null
 col candidate_match_events.rerank_score numeric
 col candidate_match_events.reranker_used boolean not null default false
 col candidate_match_events.score numeric
+col candidate_match_feedback.candidate_id text not null
+col candidate_match_feedback.created_at timestamp with time zone not null default now()
+col candidate_match_feedback.listing_country text not null default ''::text
+col candidate_match_feedback.match_id text not null default ''::text
+col candidate_match_feedback.match_score double precision
+col candidate_match_feedback.opportunity_id text not null
+col candidate_match_feedback.reason text not null default ''::text
+col candidate_match_feedback.reason_text text not null default ''::text
+col candidate_match_feedback.source text not null default ''::text
+col candidate_match_feedback.updated_at timestamp with time zone not null default now()
+col candidate_match_feedback.vote text not null
 col candidate_match_indexes.candidate_id text not null
 col candidate_match_indexes.countries text[] not null default '{}'::text[]
 col candidate_match_indexes.daily_cap bigint not null default 25
+col candidate_match_indexes.embedded_at timestamp with time zone
 col candidate_match_indexes.embedding vector(1024) not null
+col candidate_match_indexes.embedding_version bigint not null default 0
 col candidate_match_indexes.enabled boolean not null default true
 col candidate_match_indexes.kinds text[] not null default '{job}'::text[]
 col candidate_match_indexes.min_score numeric not null default 0.5
+col candidate_match_indexes.reembed_leased_until timestamp with time zone
 col candidate_match_indexes.remote_only boolean not null default false
 col candidate_match_indexes.rerank_text text not null default ''::text
 col candidate_match_indexes.salary_floor_usd bigint
@@ -103,6 +117,7 @@ col candidate_matches.candidate_id text not null
 col candidate_matches.created_at timestamp with time zone not null default now()
 col candidate_matches.dismissed_at timestamp with time zone
 col candidate_matches.last_event_id text
+col candidate_matches.last_matched_at timestamp with time zone not null default now()
 col candidate_matches.match_id text not null
 col candidate_matches.metadata jsonb not null default '{}'::jsonb
 col candidate_matches.opportunity_id text not null
@@ -148,7 +163,11 @@ col candidate_profiles.deleted_at timestamp with time zone
 col candidate_profiles.education text
 col candidate_profiles.education_history jsonb default '[]'::jsonb
 col candidate_profiles.email_digest character varying(20) not null default 'weekly'::character varying
+col candidate_profiles.employer_discoverable boolean not null default false
+col candidate_profiles.employer_discoverable_at timestamp with time zone
 col candidate_profiles.experience_level character varying(30)
+col candidate_profiles.first_match_alerted_at timestamp with time zone
+col candidate_profiles.first_match_owed_at timestamp with time zone
 col candidate_profiles.id character varying(20) not null
 col candidate_profiles.industries text
 col candidate_profiles.job_search_status character varying(30)
@@ -158,10 +177,17 @@ col candidate_profiles.last_digest_at timestamp with time zone
 col candidate_profiles.last_matched_at timestamp with time zone
 col candidate_profiles.marketing_emails boolean not null default false
 col candidate_profiles.match_alerts boolean not null default false
+col candidate_profiles.match_avoid_countries text[] not null default '{}'::text[]
+col candidate_profiles.match_avoid_dirty_at timestamp with time zone
+col candidate_profiles.match_avoid_reset_at timestamp with time zone
+col candidate_profiles.match_avoid_until timestamp with time zone
+col candidate_profiles.match_seniority_widen character varying(10) not null default ''::character varying
 col candidate_profiles.matches_sent bigint not null default 0
 col candidate_profiles.name character varying(255)
 col candidate_profiles.needs_sponsorship boolean
 col candidate_profiles.onboarding_draft jsonb not null default '{}'::jsonb
+col candidate_profiles.pass_expired_notice_for timestamp with time zone
+col candidate_profiles.pass_reminder_for timestamp with time zone
 col candidate_profiles.plan_id character varying(100)
 col candidate_profiles.preferred_countries text
 col candidate_profiles.preferred_locations text
@@ -190,6 +216,30 @@ col candidate_profiles.years_experience bigint
 col candidate_saved_jobs.candidate_id text not null
 col candidate_saved_jobs.created_at timestamp with time zone not null default now()
 col candidate_saved_jobs.opportunity_id text not null
+col cv_structure_jobs.attempts bigint not null default 0
+col cv_structure_jobs.candidate_id text not null
+col cv_structure_jobs.created_at timestamp with time zone not null default now()
+col cv_structure_jobs.cv_version bigint not null default 0
+col cv_structure_jobs.deleted_at timestamp with time zone
+col cv_structure_jobs.error_code text not null default ''::text
+col cv_structure_jobs.filled_fields text[] not null default '{}'::text[]
+col cv_structure_jobs.id character varying(20) not null
+col cv_structure_jobs.published_at timestamp with time zone
+col cv_structure_jobs.started_at timestamp with time zone
+col cv_structure_jobs.status character varying(16) not null default 'reserved'::character varying
+col cv_structure_jobs.updated_at timestamp with time zone not null default now()
+col cv_upload_attempts.candidate_id text not null
+col cv_upload_attempts.created_at timestamp with time zone not null default now()
+col cv_upload_attempts.deleted_at timestamp with time zone
+col cv_upload_attempts.id character varying(20) not null
+col cv_upload_attempts.updated_at timestamp with time zone not null default now()
+col employer_listings.created_at timestamp with time zone not null default now()
+col employer_listings.job_id character varying(20) not null
+col employer_listings.listed boolean not null
+col employer_listings.partition_id character varying(50) not null
+col employer_listings.revision bigint not null
+col employer_listings.tenant_id character varying(50) not null
+col employer_listings.updated_at timestamp with time zone not null default now()
 col engagement_events.candidate_id text
 col engagement_events.data jsonb not null default '{}'::jsonb
 col engagement_events.event_id text not null
@@ -205,6 +255,19 @@ col idempotency_keys.response_body jsonb not null
 col idempotency_keys.response_headers jsonb not null default '{}'::jsonb
 col idempotency_keys.route_group text not null
 col idempotency_keys.status_code bigint not null
+col match_alert_outbox.attempts bigint not null default 0
+col match_alert_outbox.candidate_id text not null
+col match_alert_outbox.claim_token character varying(40) not null default ''::character varying
+col match_alert_outbox.created_at timestamp with time zone not null default now()
+col match_alert_outbox.dedupe_key text not null
+col match_alert_outbox.deleted_at timestamp with time zone
+col match_alert_outbox.id character varying(20) not null
+col match_alert_outbox.lease_until timestamp with time zone
+col match_alert_outbox.modified_at timestamp with time zone not null default now()
+col match_alert_outbox.next_attempt_at timestamp with time zone
+col match_alert_outbox.payload jsonb not null
+col match_alert_outbox.status character varying(20) not null default 'pending'::character varying
+col match_alert_outbox.version bigint not null default 0
 col match_notification_receipts.candidate_id text not null
 col match_notification_receipts.channel text not null default 'email'::text
 col match_notification_receipts.match_id text not null
@@ -235,13 +298,18 @@ col opportunities.apply_url text not null
 col opportunities.attributes jsonb not null default '{}'::jsonb
 col opportunities.canonical_id character varying(20) not null
 col opportunities.city text
+col opportunities.company_key text default NULLIF(regexp_replace(regexp_replace(btrim(regexp_replace(replace(regexp_replace(replace(replace(replace(replace(replace(replace(translate(COALESCE(issuing_entity, ''::text), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'::text, 'abcdefghijklmnopqrstuvwxyz'::text), '&amp'::text, '&'::text), '&quot'::text, ' '::text), '&nbsp'::text, ' '::text), '&apos'::text, ' '::text), '&lt'::text, ' '::text), '&gt'::text, ' '::text), '&#[0-9]+'::text, ' '::text, 'g'::text), '&'::text, ' and '::text), '[^a-z0-9\u00c0-\u1fff\u2070-\u2fff\u3040-\U0010ffff]+'::text, ' '::text, 'g'::text)), '^the (?=.)'::text, ''::text), '(?<=.)( (ltd|limited|plc|inc|incorporated|llc|gmbh|ag|pty|corp|corporation|co|sa|sas|bv|nv|llp|kg|se))+$'::text, ''::text), ''::text)
 col opportunities.country text
 col opportunities.created_at timestamp with time zone not null default now()
 col opportunities.currency text
 col opportunities.deadline timestamp with time zone
 col opportunities.description text
 col opportunities.description_raw text
+col opportunities.embedded_content_hash text
 col opportunities.embedding vector(1024)
+col opportunities.embedding_attempts bigint not null default 0
+col opportunities.embedding_lease_until timestamp with time zone
+col opportunities.embedding_version bigint not null default 0
 col opportunities.employment_type text
 col opportunities.first_seen_at timestamp with time zone not null default now()
 col opportunities.geo_scope text
@@ -262,6 +330,35 @@ col opportunities.source_id character varying(20)
 col opportunities.status text not null default 'active'::text
 col opportunities.title text not null
 col opportunities.updated_at timestamp with time zone not null default now()
+col opportunity_dedupe_keys.canonical_id character varying(20) not null
+col opportunity_dedupe_keys.created_at timestamp with time zone not null default now()
+col opportunity_dedupe_keys.dedupe_key character varying(64) not null
+col opportunity_dedupe_keys.hard_key text
+col opportunity_dedupe_keys.updated_at timestamp with time zone not null default now()
+col opportunity_destinations.apply_url text not null default ''::text
+col opportunity_destinations.attempts bigint not null default 0
+col opportunity_destinations.canonical_id character varying(20) not null
+col opportunity_destinations.closed_at timestamp with time zone
+col opportunity_destinations.closed_sightings bigint not null default 0
+col opportunity_destinations.created_at timestamp with time zone not null default now()
+col opportunity_destinations.description_hash character varying(64) not null default ''::character varying
+col opportunity_destinations.destination_chars bigint not null default 0
+col opportunity_destinations.destination_domain text not null default ''::text
+col opportunity_destinations.destination_fetched_at timestamp with time zone
+col opportunity_destinations.destination_url text not null default ''::text
+col opportunity_destinations.field_sources jsonb not null default '{}'::jsonb
+col opportunity_destinations.last_error text
+col opportunity_destinations.lease_expires_at timestamp with time zone
+col opportunity_destinations.lease_owner character varying(32)
+col opportunity_destinations.listing_chars bigint not null default 0
+col opportunity_destinations.listing_key character varying(32) not null default ''::character varying
+col opportunity_destinations.listing_url text not null default ''::text
+col opportunity_destinations.merged_at timestamp with time zone
+col opportunity_destinations.method character varying(32) not null default ''::character varying
+col opportunity_destinations.next_check_at timestamp with time zone not null default now()
+col opportunity_destinations.reason text not null default ''::text
+col opportunity_destinations.status character varying(24) not null default 'pending'::character varying
+col opportunity_destinations.updated_at timestamp with time zone not null default now()
 col opportunity_flags.created_at timestamp with time zone not null default now()
 col opportunity_flags.deleted_at timestamp with time zone
 col opportunity_flags.description text
@@ -287,6 +384,20 @@ col opportunity_sources.inactive_after timestamp with time zone
 col opportunity_sources.last_crawl_run_id character varying(20)
 col opportunity_sources.last_seen_at timestamp with time zone not null default now()
 col opportunity_sources.source_id character varying(20) not null
+col opportunity_sources.source_url text
+col placement_reembed_outbox.attempts bigint not null default 0
+col placement_reembed_outbox.candidate_id text not null
+col placement_reembed_outbox.claim_token character varying(40) not null default ''::character varying
+col placement_reembed_outbox.created_at timestamp with time zone not null default now()
+col placement_reembed_outbox.dedupe_key text not null
+col placement_reembed_outbox.deleted_at timestamp with time zone
+col placement_reembed_outbox.id character varying(20) not null
+col placement_reembed_outbox.lease_until timestamp with time zone
+col placement_reembed_outbox.modified_at timestamp with time zone not null default now()
+col placement_reembed_outbox.next_attempt_at timestamp with time zone
+col placement_reembed_outbox.reason text not null default ''::text
+col placement_reembed_outbox.status character varying(20) not null default 'pending'::character varying
+col placement_reembed_outbox.version bigint not null default 0
 con application_attachments application_attachments_pkey PRIMARY KEY (attachment_id)
 con application_events application_events_pkey PRIMARY KEY (event_id, occurred_at)
 con application_notes application_notes_pkey PRIMARY KEY (note_id)
@@ -295,24 +406,36 @@ con applications applications_pkey PRIMARY KEY (application_id)
 con candidate_applications candidate_applications_pkey PRIMARY KEY (id)
 con candidate_checkouts candidate_checkouts_pkey PRIMARY KEY (prompt_id)
 con candidate_match_events candidate_match_events_pkey PRIMARY KEY (event_id, occurred_at)
+con candidate_match_feedback candidate_match_feedback_pkey PRIMARY KEY (candidate_id, opportunity_id)
+con candidate_match_feedback candidate_match_feedback_reason_text_len CHECK ((char_length(reason_text) <= 140))
+con candidate_match_feedback candidate_match_feedback_reason_valid CHECK ((reason = ANY (ARRAY[''::text, 'wrong_level'::text, 'wrong_field'::text, 'wrong_location'::text, 'pay'::text, 'already_applied'::text, 'other'::text])))
+con candidate_match_feedback candidate_match_feedback_vote_valid CHECK ((vote = ANY (ARRAY['good'::text, 'not_for_me'::text])))
 con candidate_match_indexes candidate_match_indexes_pkey PRIMARY KEY (candidate_id)
 con candidate_matches candidate_matches_pkey PRIMARY KEY (match_id)
 con candidate_placement_profiles candidate_placement_profiles_pkey PRIMARY KEY (candidate_id)
 con candidate_preferences candidate_preferences_pkey PRIMARY KEY (candidate_id)
 con candidate_profiles candidate_profiles_pkey PRIMARY KEY (id)
 con candidate_saved_jobs candidate_saved_jobs_pkey PRIMARY KEY (candidate_id, opportunity_id)
+con cv_structure_jobs cv_structure_jobs_pkey PRIMARY KEY (id)
+con cv_upload_attempts cv_upload_attempts_pkey PRIMARY KEY (id)
+con employer_listings employer_listings_pkey PRIMARY KEY (job_id)
 con engagement_events engagement_events_pkey PRIMARY KEY (event_id, occurred_at)
 con idempotency_keys idempotency_keys_pkey PRIMARY KEY (candidate_id, key, route_group)
+con match_alert_outbox match_alert_outbox_pkey PRIMARY KEY (id)
 con match_notification_receipts match_notification_receipts_pkey PRIMARY KEY (candidate_id, match_id, channel)
 con match_rules match_rules_pkey PRIMARY KEY (candidate_id)
 con match_run_events match_run_events_pkey PRIMARY KEY (run_id, started_at)
 con opportunities opportunities_apply_url_required CHECK ((btrim(apply_url) <> ''::text))
 con opportunities opportunities_pkey PRIMARY KEY (canonical_id)
+con opportunities opportunities_smoke_source_hidden CHECK ((((source_id)::text IS DISTINCT FROM 'zz-smoke-test'::text) OR hidden))
+con opportunity_dedupe_keys opportunity_dedupe_keys_pkey PRIMARY KEY (dedupe_key)
+con opportunity_destinations opportunity_destinations_pkey PRIMARY KEY (canonical_id)
 con opportunity_flags opportunity_flags_pkey PRIMARY KEY (id)
 con opportunity_identities opportunity_identities_pkey PRIMARY KEY (hard_key)
 con opportunity_sources fk_opportunities_sources FOREIGN KEY (canonical_id) REFERENCES opportunities(canonical_id) ON DELETE CASCADE
 con opportunity_sources opportunity_sources_apply_url_required CHECK ((btrim(apply_url) <> ''::text))
 con opportunity_sources opportunity_sources_pkey PRIMARY KEY (canonical_id, source_id, external_id)
+con placement_reembed_outbox placement_reembed_outbox_pkey PRIMARY KEY (id)
 ext vector
 fn app_tenancy_bound() 4a203355b4daddf1548361875bd633ac
 fn app_tenancy_matches(row_tenant_id text, row_partition_id text) 8c1bb6fe843548547f6c2c428de1a5be
@@ -334,6 +457,8 @@ idx candidate_applications_pkey CREATE UNIQUE INDEX candidate_applications_pkey 
 idx candidate_checkouts_pkey CREATE UNIQUE INDEX candidate_checkouts_pkey ON public.candidate_checkouts USING btree (prompt_id)
 idx candidate_match_events_candidate_time_idx CREATE INDEX candidate_match_events_candidate_time_idx ON public.candidate_match_events USING btree (candidate_id, occurred_at DESC)
 idx candidate_match_events_pkey CREATE UNIQUE INDEX candidate_match_events_pkey ON public.candidate_match_events USING btree (event_id, occurred_at)
+idx candidate_match_feedback_pkey CREATE UNIQUE INDEX candidate_match_feedback_pkey ON public.candidate_match_feedback USING btree (candidate_id, opportunity_id)
+idx candidate_match_feedback_updated_idx CREATE INDEX candidate_match_feedback_updated_idx ON public.candidate_match_feedback USING btree (updated_at)
 idx candidate_match_indexes_embedding_hnsw CREATE INDEX candidate_match_indexes_embedding_hnsw ON public.candidate_match_indexes USING hnsw (embedding vector_cosine_ops) WHERE (enabled = true)
 idx candidate_match_indexes_pkey CREATE UNIQUE INDEX candidate_match_indexes_pkey ON public.candidate_match_indexes USING btree (candidate_id)
 idx candidate_matches_active_score_idx CREATE INDEX candidate_matches_active_score_idx ON public.candidate_matches USING btree (candidate_id, COALESCE(rerank_score, score) DESC, created_at DESC, opportunity_id) WHERE (status <> ALL (ARRAY['overflow'::text, 'dismissed'::text]))
@@ -344,8 +469,16 @@ idx candidate_matches_pair_uniq CREATE UNIQUE INDEX candidate_matches_pair_uniq 
 idx candidate_matches_pkey CREATE UNIQUE INDEX candidate_matches_pkey ON public.candidate_matches USING btree (match_id)
 idx candidate_placement_profiles_pkey CREATE UNIQUE INDEX candidate_placement_profiles_pkey ON public.candidate_placement_profiles USING btree (candidate_id)
 idx candidate_preferences_pkey CREATE UNIQUE INDEX candidate_preferences_pkey ON public.candidate_preferences USING btree (candidate_id)
+idx candidate_profiles_avoid_dirty_idx CREATE INDEX candidate_profiles_avoid_dirty_idx ON public.candidate_profiles USING btree (match_avoid_dirty_at) WHERE (match_avoid_dirty_at IS NOT NULL)
+idx candidate_profiles_discoverable_idx CREATE INDEX candidate_profiles_discoverable_idx ON public.candidate_profiles USING btree (employer_discoverable) WHERE employer_discoverable
 idx candidate_profiles_pkey CREATE UNIQUE INDEX candidate_profiles_pkey ON public.candidate_profiles USING btree (id)
 idx candidate_saved_jobs_pkey CREATE UNIQUE INDEX candidate_saved_jobs_pkey ON public.candidate_saved_jobs USING btree (candidate_id, opportunity_id)
+idx cv_structure_jobs_candidate_created_idx CREATE INDEX cv_structure_jobs_candidate_created_idx ON public.cv_structure_jobs USING btree (candidate_id, created_at DESC)
+idx cv_structure_jobs_open_idx CREATE INDEX cv_structure_jobs_open_idx ON public.cv_structure_jobs USING btree (status) WHERE ((status)::text = ANY ((ARRAY['reserved'::character varying, 'processing'::character varying, 'running'::character varying])::text[]))
+idx cv_structure_jobs_pkey CREATE UNIQUE INDEX cv_structure_jobs_pkey ON public.cv_structure_jobs USING btree (id)
+idx cv_upload_attempts_candidate_created_idx CREATE INDEX cv_upload_attempts_candidate_created_idx ON public.cv_upload_attempts USING btree (candidate_id, created_at DESC)
+idx cv_upload_attempts_pkey CREATE UNIQUE INDEX cv_upload_attempts_pkey ON public.cv_upload_attempts USING btree (id)
+idx employer_listings_pkey CREATE UNIQUE INDEX employer_listings_pkey ON public.employer_listings USING btree (job_id)
 idx engagement_events_candidate_time_idx CREATE INDEX engagement_events_candidate_time_idx ON public.engagement_events USING btree (candidate_id, occurred_at DESC) WHERE (candidate_id IS NOT NULL)
 idx engagement_events_opp_time_idx CREATE INDEX engagement_events_opp_time_idx ON public.engagement_events USING btree (opportunity_id, occurred_at DESC)
 idx engagement_events_pkey CREATE UNIQUE INDEX engagement_events_pkey ON public.engagement_events USING btree (event_id, occurred_at)
@@ -360,8 +493,14 @@ idx idx_candidate_checkouts_status CREATE INDEX idx_candidate_checkouts_status O
 idx idx_candidate_profiles_deleted_at CREATE INDEX idx_candidate_profiles_deleted_at ON public.candidate_profiles USING btree (deleted_at)
 idx idx_candidate_profiles_profile_id CREATE INDEX idx_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id)
 idx idx_candidate_saved_jobs_candidate_created CREATE INDEX idx_candidate_saved_jobs_candidate_created ON public.candidate_saved_jobs USING btree (candidate_id, created_at DESC)
+idx idx_cv_structure_jobs_deleted_at CREATE INDEX idx_cv_structure_jobs_deleted_at ON public.cv_structure_jobs USING btree (deleted_at)
+idx idx_cv_upload_attempts_deleted_at CREATE INDEX idx_cv_upload_attempts_deleted_at ON public.cv_upload_attempts USING btree (deleted_at)
+idx idx_employer_listings_tenant_id CREATE INDEX idx_employer_listings_tenant_id ON public.employer_listings USING btree (tenant_id)
 idx idx_flag_slug_user CREATE UNIQUE INDEX idx_flag_slug_user ON public.opportunity_flags USING btree (opportunity_slug, submitted_by)
 idx idx_idempotency_keys_expires_at CREATE INDEX idx_idempotency_keys_expires_at ON public.idempotency_keys USING btree (expires_at)
+idx idx_match_alert_outbox_candidate_id CREATE INDEX idx_match_alert_outbox_candidate_id ON public.match_alert_outbox USING btree (candidate_id)
+idx idx_match_alert_outbox_dedupe_key CREATE UNIQUE INDEX idx_match_alert_outbox_dedupe_key ON public.match_alert_outbox USING btree (dedupe_key)
+idx idx_match_alert_outbox_deleted_at CREATE INDEX idx_match_alert_outbox_deleted_at ON public.match_alert_outbox USING btree (deleted_at)
 idx idx_opportunities_country CREATE INDEX idx_opportunities_country ON public.opportunities USING btree (country)
 idx idx_opportunities_deadline CREATE INDEX idx_opportunities_deadline ON public.opportunities USING btree (deadline)
 idx idx_opportunities_hidden CREATE INDEX idx_opportunities_hidden ON public.opportunities USING btree (hidden)
@@ -371,33 +510,57 @@ idx idx_opportunities_posted_at CREATE INDEX idx_opportunities_posted_at ON publ
 idx idx_opportunities_slug CREATE UNIQUE INDEX idx_opportunities_slug ON public.opportunities USING btree (slug)
 idx idx_opportunities_source_id CREATE INDEX idx_opportunities_source_id ON public.opportunities USING btree (source_id)
 idx idx_opportunities_status CREATE INDEX idx_opportunities_status ON public.opportunities USING btree (status)
+idx idx_opportunity_dedupe_keys_canonical_id CREATE INDEX idx_opportunity_dedupe_keys_canonical_id ON public.opportunity_dedupe_keys USING btree (canonical_id)
+idx idx_opportunity_dedupe_keys_hard_key CREATE INDEX idx_opportunity_dedupe_keys_hard_key ON public.opportunity_dedupe_keys USING btree (hard_key)
+idx idx_opportunity_destinations_destination_domain CREATE INDEX idx_opportunity_destinations_destination_domain ON public.opportunity_destinations USING btree (destination_domain)
+idx idx_opportunity_destinations_status CREATE INDEX idx_opportunity_destinations_status ON public.opportunity_destinations USING btree (status)
 idx idx_opportunity_flags_deleted_at CREATE INDEX idx_opportunity_flags_deleted_at ON public.opportunity_flags USING btree (deleted_at)
 idx idx_opportunity_flags_opportunity_slug CREATE INDEX idx_opportunity_flags_opportunity_slug ON public.opportunity_flags USING btree (opportunity_slug)
 idx idx_opportunity_flags_reason CREATE INDEX idx_opportunity_flags_reason ON public.opportunity_flags USING btree (reason)
 idx idx_opportunity_flags_submitted_by CREATE INDEX idx_opportunity_flags_submitted_by ON public.opportunity_flags USING btree (submitted_by)
-idx idx_opportunity_identities_canonical_id CREATE UNIQUE INDEX idx_opportunity_identities_canonical_id ON public.opportunity_identities USING btree (canonical_id)
 idx idx_opportunity_sources_active CREATE INDEX idx_opportunity_sources_active ON public.opportunity_sources USING btree (active)
 idx idx_opportunity_sources_canonical_id CREATE INDEX idx_opportunity_sources_canonical_id ON public.opportunity_sources USING btree (canonical_id)
 idx idx_opportunity_sources_last_seen_at CREATE INDEX idx_opportunity_sources_last_seen_at ON public.opportunity_sources USING btree (last_seen_at)
 idx idx_opportunity_sources_source_id CREATE INDEX idx_opportunity_sources_source_id ON public.opportunity_sources USING btree (source_id)
+idx idx_placement_reembed_outbox_candidate_id CREATE INDEX idx_placement_reembed_outbox_candidate_id ON public.placement_reembed_outbox USING btree (candidate_id)
+idx idx_placement_reembed_outbox_dedupe_key CREATE UNIQUE INDEX idx_placement_reembed_outbox_dedupe_key ON public.placement_reembed_outbox USING btree (dedupe_key)
+idx idx_placement_reembed_outbox_deleted_at CREATE INDEX idx_placement_reembed_outbox_deleted_at ON public.placement_reembed_outbox USING btree (deleted_at)
+idx match_alert_outbox_due_idx CREATE INDEX match_alert_outbox_due_idx ON public.match_alert_outbox USING btree (status, next_attempt_at)
+idx match_alert_outbox_pkey CREATE UNIQUE INDEX match_alert_outbox_pkey ON public.match_alert_outbox USING btree (id)
 idx match_notification_receipts_cand_sent_idx CREATE INDEX match_notification_receipts_cand_sent_idx ON public.match_notification_receipts USING btree (candidate_id, sent_at DESC)
 idx match_notification_receipts_pkey CREATE UNIQUE INDEX match_notification_receipts_pkey ON public.match_notification_receipts USING btree (candidate_id, match_id, channel)
 idx match_rules_pkey CREATE UNIQUE INDEX match_rules_pkey ON public.match_rules USING btree (candidate_id)
 idx match_run_events_pkey CREATE UNIQUE INDEX match_run_events_pkey ON public.match_run_events USING btree (run_id, started_at)
 idx opportunities_active_closing_soon_idx CREATE INDEX opportunities_active_closing_soon_idx ON public.opportunities USING btree (deadline, posted_at DESC NULLS LAST) WHERE ((hidden = false) AND (status = 'active'::text))
 idx opportunities_active_recent_idx CREATE INDEX opportunities_active_recent_idx ON public.opportunities USING btree (last_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text))
+idx opportunities_company_idx CREATE INDEX opportunities_company_idx ON public.opportunities USING btree (company_key, posted_at DESC NULLS LAST) WHERE ((company_key IS NOT NULL) AND (hidden = false) AND (status = 'active'::text))
 idx opportunities_embedding_hnsw CREATE INDEX opportunities_embedding_hnsw ON public.opportunities USING hnsw (embedding vector_cosine_ops) WHERE ((embedding IS NOT NULL) AND (hidden = false) AND (status = 'active'::text))
+idx opportunities_embedding_version_idx CREATE INDEX opportunities_embedding_version_idx ON public.opportunities USING btree (embedding_version) WHERE ((hidden = false) AND (status = 'active'::text))
 idx opportunities_employment_type_idx CREATE INDEX opportunities_employment_type_idx ON public.opportunities USING btree (employment_type) WHERE ((hidden = false) AND (status = 'active'::text) AND (employment_type IS NOT NULL))
 idx opportunities_geo_scope_idx CREATE INDEX opportunities_geo_scope_idx ON public.opportunities USING btree (geo_scope) WHERE ((hidden = false) AND (status = 'active'::text) AND (geo_scope IS NOT NULL))
 idx opportunities_kind_country_idx CREATE INDEX opportunities_kind_country_idx ON public.opportunities USING btree (kind, country, last_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text))
-idx opportunities_peel_backlog_idx CREATE INDEX opportunities_peel_backlog_idx ON public.opportunities USING btree (((COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) = 'stale'::text)) DESC, first_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text) AND (COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) <> 'failed'::text) AND ((description_raw IS NOT NULL) OR ((COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) = ''::text) AND ((how_to_apply IS NULL) OR (btrim(how_to_apply) = ''::text)))))
+idx opportunities_peel_backlog_v2_idx CREATE INDEX opportunities_peel_backlog_v2_idx ON public.opportunities USING btree (((COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) = 'stale'::text)) DESC, first_seen_at DESC) WHERE ((hidden = false) AND (status = 'active'::text) AND (COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) <> 'failed'::text) AND ((description_raw IS NOT NULL) OR ((COALESCE((attributes ->> 'how_to_apply_peel'::text), ''::text) = ''::text) AND ((how_to_apply IS NULL) OR (btrim(how_to_apply) = ''::text))) OR (((attributes ->> 'how_to_apply_peel'::text) = ANY (ARRAY['ok'::text, 'none'::text])) AND (COALESCE((attributes ->> 'how_to_apply_peel_src'::text), ''::text) <> ''::text) AND ((attributes ->> 'how_to_apply_peel_src'::text) !~~ 'v2:%'::text))))
 idx opportunities_pkey CREATE UNIQUE INDEX opportunities_pkey ON public.opportunities USING btree (canonical_id)
 idx opportunities_search_tsv_gin CREATE INDEX opportunities_search_tsv_gin ON public.opportunities USING gin (search_tsv)
 idx opportunities_seniority_idx CREATE INDEX opportunities_seniority_idx ON public.opportunities USING btree (seniority) WHERE ((hidden = false) AND (status = 'active'::text) AND (seniority IS NOT NULL))
+idx opportunities_sitemap_idx CREATE INDEX opportunities_sitemap_idx ON public.opportunities USING btree (canonical_id, slug, kind, posted_at, first_seen_at, deadline) WHERE ((hidden = false) AND (status = 'active'::text))
+idx opportunity_dedupe_keys_pkey CREATE UNIQUE INDEX opportunity_dedupe_keys_pkey ON public.opportunity_dedupe_keys USING btree (dedupe_key)
+idx opportunity_destinations_due_idx CREATE INDEX opportunity_destinations_due_idx ON public.opportunity_destinations USING btree (next_check_at)
+idx opportunity_destinations_pkey CREATE UNIQUE INDEX opportunity_destinations_pkey ON public.opportunity_destinations USING btree (canonical_id)
 idx opportunity_flags_pkey CREATE UNIQUE INDEX opportunity_flags_pkey ON public.opportunity_flags USING btree (id)
+idx opportunity_identities_canonical_idx CREATE INDEX opportunity_identities_canonical_idx ON public.opportunity_identities USING btree (canonical_id)
 idx opportunity_identities_pkey CREATE UNIQUE INDEX opportunity_identities_pkey ON public.opportunity_identities USING btree (hard_key)
 idx opportunity_sources_pkey CREATE UNIQUE INDEX opportunity_sources_pkey ON public.opportunity_sources USING btree (canonical_id, source_id, external_id)
 idx opportunity_sources_source_idx CREATE INDEX opportunity_sources_source_idx ON public.opportunity_sources USING btree (source_id, last_seen_at DESC)
+idx opportunity_sources_source_url_idx CREATE INDEX opportunity_sources_source_url_idx ON public.opportunity_sources USING btree (source_id, source_url)
+idx placement_reembed_outbox_due_idx CREATE INDEX placement_reembed_outbox_due_idx ON public.placement_reembed_outbox USING btree (status, next_attempt_at)
+idx placement_reembed_outbox_pkey CREATE UNIQUE INDEX placement_reembed_outbox_pkey ON public.placement_reembed_outbox USING btree (id)
+idx uq_candidate_profiles_profile_id CREATE UNIQUE INDEX uq_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id) WHERE (((profile_id)::text <> ''::text) AND (deleted_at IS NULL))
+pol candidate_match_feedback candidate_match_feedback_delete PERMISSIVE DELETE public USING (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif")) CHECK 
+pol candidate_match_feedback candidate_match_feedback_insert PERMISSIVE INSERT public USING  CHECK (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif"))
+pol candidate_match_feedback candidate_match_feedback_read PERMISSIVE SELECT public USING ((candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif")) OR ( SELECT (COALESCE(current_setting('stawi.feedback_scope'::text, true), ''::text) = 'service'::text))) CHECK 
+pol candidate_match_feedback candidate_match_feedback_update PERMISSIVE UPDATE public USING (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif")) CHECK (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif"))
+rls candidate_match_feedback force
 trg CREATE TRIGGER application_events_append_only BEFORE DELETE OR UPDATE ON public.application_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER application_events_no_truncate BEFORE TRUNCATE ON public.application_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER candidate_match_events_append_only BEFORE DELETE OR UPDATE ON public.candidate_match_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()

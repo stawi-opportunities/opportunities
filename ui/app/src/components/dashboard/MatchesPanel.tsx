@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PlanId } from '@/utils/plans';
 import { preferenceMissingLabels } from '@/utils/profileReadiness';
-import { Panel } from './Panel';
 import { OpportunitiesFeed } from '@/components/OpportunitiesFeed';
 import { FitThresholdSlider } from '@/components/dashboard/FitThresholdSlider';
 import { refreshMyMatches, type MatchRefreshResult } from '@/api/candidates';
 import { useToast } from '@/hooks/useToast';
+import { SubscribePrompt } from '@/components/dashboard/SubscribePrompt';
 import { Button } from '@/components/ui/Button';
+import { EmptyState, SkeletonRows } from '@/components/ui/States';
+import { EmptyShortlist } from './EmptyShortlist';
+import { LocationNudgeNotice } from '@/components/feedback/LocationNudgeNotice';
+import { MatchesBoardLinks } from '@/components/external/MatchesBoardLinks';
+import { alertTimingText, type TierAccess } from '@/utils/freeTier';
 import {
   DEFAULT_MIN_FIT_PERCENT,
   readStoredMinFitPercent,
@@ -69,7 +74,13 @@ export function MatchesPanel({
   cvPresent = true,
   /** Preference gaps (salary, countries, …) — soft tip only, never “upload CV”. */
   preferenceMissing = [] as string[],
+  tier,
+  welcome = false,
 }: {
+  /** Just finished onboarding: greet them with their first matches. */
+  welcome?: boolean;
+  /** Subscription access + free-tier limits; omit for unrestricted. */
+  tier?: TierAccess;
   /** Kept for parent API compatibility; feed is uncapped for paid plans. */
   plan: PlanId;
   freeProof?: boolean;
@@ -100,6 +111,9 @@ export function MatchesPanel({
   const delivered = deliveredProp ?? 0;
 
   const [lastReason, setLastReason] = useState<string | null>(null);
+  // Matches arrived (e.g. after a widening) before the parent's count did.
+  const [shortlistFilled, setShortlistFilled] = useState(false);
+  const onEmptyChange = useCallback((empty: boolean) => setShortlistFilled(!empty), []);
   const [autoKickDone, setAutoKickDone] = useState(false);
 
   // Only treat as “need CV” when we truly lack a CV — not incomplete preferences.
@@ -154,17 +168,15 @@ export function MatchesPanel({
     void runRefresh(true);
   }, [subLoading, queued, runRefresh, autoKickDone, cvPresent]);
 
+  const limited = tier && !tier.paid;
+  const freePageSize = tier ? tier.limits.visibleMatches + tier.limits.lockedPreview + 1 : 15;
+
   if (subLoading && queuedProp === null && deliveredProp === null) {
     return (
       <div className="ds-stack">
-        <div>
-          <h2 className="ds-section-title">Matches</h2>
-          <p className="ds-section-desc">Loading your shortlist…</p>
-        </div>
-        <div className="animate-pulse space-y-3">
-          <div className="h-20 rounded-xl border border-muted bg-surface" />
-          <div className="h-28 rounded-xl border border-muted bg-surface" />
-          <div className="h-28 rounded-xl border border-muted bg-surface" />
+        <PanelHeading />
+        <div className="rounded-xl border border-muted bg-surface px-4 sm:px-5">
+          <SkeletonRows count={3} label="Loading your shortlist" />
         </div>
       </div>
     );
@@ -172,149 +184,130 @@ export function MatchesPanel({
 
   return (
     <div className="ds-stack">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="ds-section-title">Matches</h2>
-          <p className="ds-section-desc">
-            Active job matches ranked by fit score (best first). Raise the minimum fit to tighten
-            the shortlist; load more when you need the next page.
+      {welcome && (
+        <div
+          className="rounded-xl bg-brand-soft px-4 py-4 sm:px-5"
+          role="status"
+          data-testid="welcome-matches"
+        >
+          <p className="text-lg font-bold text-main">
+            You&apos;re all set. Here are your first matches.
+          </p>
+          <p className="mt-0.5 text-sm text-main">
+            {limited
+              ? 'Look through them, then subscribe below to keep getting matches.'
+              : 'New matches appear here as we find them.'}
           </p>
         </div>
+      )}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <PanelHeading />
         <Button
           type="button"
           variant="primary"
-          disabled={refreshing}
+          loading={refreshing}
           onClick={() => void runRefresh(false)}
         >
-          {refreshing ? 'Searching…' : 'Find matches'}
+          {refreshing ? 'Searching…' : 'Find new matches'}
         </Button>
       </div>
 
-      <p className="ds-meta -mt-2">
-        {queued} ready
-        <span className="mx-1.5 text-secondary/50">·</span>
-        {delivered} delivered
-        <span className="mx-1.5 text-secondary/50">·</span>
-        <span className="text-accent-700 dark:text-accent-400">{minFitPercent}%+ fit</span>
+      <p className="meta -mt-3">
+        {queued} ready · {delivered} sent to you
+        {!limited && <> · {minFitPercent}%+ fit</>}
       </p>
 
-      <FitThresholdSlider value={minFitPercent} onChange={onMinFitChange} />
+      {limited && tier && (
+        <div
+          className="flex flex-col gap-3 rounded-xl bg-brand-soft px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+          data-testid="free-plan-note"
+        >
+          <div>
+            <p className="font-semibold text-main">
+              You&apos;re on the free plan: your top {tier.limits.visibleMatches} matches.
+            </p>
+            <p className="mt-0.5 text-sm text-main">{alertTimingText(tier)}</p>
+          </div>
+          {onUpgrade ? (
+            <Button type="button" variant="secondary" size="sm" onClick={onUpgrade}>
+              Compare plans
+            </Button>
+          ) : (
+            <Button as="a" href="/pricing/" variant="secondary" size="sm">
+              Compare plans
+            </Button>
+          )}
+        </div>
+      )}
+
+      {!limited && <FitThresholdSlider value={minFitPercent} onChange={onMinFitChange} />}
+
+      {(queued > 0 || shortlistFilled) && (
+        <LocationNudgeNotice onReset={() => setRefreshKey((k) => k + 1)} />
+      )}
 
       {needsCvUpload && (
-        <div role="status" className="ds-callout-warn">
-          <p className="font-semibold text-main">CV needed for scored matches</p>
-          <p className="mt-1 leading-relaxed">
-            Upload a resume under CV so we can rank roles. Preferences (location, salary) live there
-            too.
+        <div role="status" className="callout-warn">
+          <p className="font-semibold">Add your CV to get scored matches</p>
+          <p className="mt-1">
+            We rank jobs against your CV. Upload it once; you can update it any time.
           </p>
           <Button as="a" href="/dashboard/#cv" size="sm" className="mt-3">
-            Open CV
+            Upload CV
           </Button>
         </div>
       )}
 
       {!needsCvUpload && prefLabels.length > 0 && queued === 0 && (
-        <p role="status" className="ds-callout">
-          Optional: add {prefLabels.slice(0, 3).join(', ')}
+        <p role="status" className="callout">
+          Tip: add {prefLabels.slice(0, 3).join(', ')}
           {prefLabels.length > 3 ? '…' : ''} under{' '}
-          <a
-            href="/dashboard/#cv"
-            className="font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-400"
-          >
-            CV → Preferences
-          </a>
-          .
+          <a href="/dashboard/#cv" className="link">
+            CV and preferences
+          </a>{' '}
+          for sharper matches.
         </p>
       )}
 
       {subQueryError && (
-        <p role="status" className="ds-callout">
-          Couldn&apos;t refresh plan status. You can still use this page.
+        <p role="status" className="callout">
+          We couldn&apos;t check your plan just now. Your shortlist still works.
         </p>
       )}
 
-      {freeProof && (
-        <p className="ds-callout">
-          Free shortlist (limited Find matches).{' '}
-          {onUpgrade ? (
-            <button
-              type="button"
-              onClick={onUpgrade}
-              className="font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-400"
-            >
-              Upgrade
-            </button>
-          ) : (
-            <a
-              href="/pricing/"
-              className="font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-400"
-            >
-              Upgrade
-            </a>
-          )}{' '}
-          for full feed and more searches.
-        </p>
-      )}
-
-      {queued === 0 && (
-        <Panel title={needsCvUpload ? 'Add a CV to get scored matches' : 'No matches yet'}>
-          <p className="text-sm leading-relaxed text-secondary">
-            {needsCvUpload ? (
-              <>
-                Upload a resume under{' '}
-                <a
-                  href="/dashboard/#cv"
-                  className="font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-400"
-                >
-                  CV
-                </a>
-                , then hit Find matches.
-              </>
-            ) : lastReason === 'error' ? (
-              <>Match search hit a temporary problem. Try Find matches again.</>
-            ) : lastReason && lastReason !== 'need_cv' ? (
-              emptyReasonMessage({
-                ok: true,
-                matches_written: 0,
-                opps_scanned: 0,
-                reason: lastReason,
-                proof: freeProof,
-              })
-            ) : (
-              <>
-                Press Find matches to score recent roles. Refine filters anytime under{' '}
-                <a
-                  href="/dashboard/#cv"
-                  className="font-medium text-accent-700 underline-offset-2 hover:underline dark:text-accent-400"
-                >
-                  CV → Preferences
-                </a>
-                .
-              </>
-            )}
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            {needsCvUpload ? (
-              <Button as="a" href="/dashboard/#cv" size="sm">
-                Go to CV
-              </Button>
-            ) : null}
+      {queued === 0 && !needsCvUpload && !shortlistFilled && (
+        <EmptyState
+          title="No matches yet"
+          action={
             <Button
               type="button"
-              variant={needsCvUpload ? 'secondary' : 'primary'}
               size="sm"
-              disabled={refreshing}
+              loading={refreshing}
               onClick={() => void runRefresh(false)}
             >
-              {refreshing ? 'Searching…' : 'Find matches'}
+              {refreshing ? 'Searching…' : 'Find new matches'}
             </Button>
-            {freeProof && onUpgrade && (
-              <Button type="button" variant="secondary" size="sm" onClick={onUpgrade}>
-                View plans
-              </Button>
-            )}
-          </div>
-        </Panel>
+          }
+        >
+          {lastReason === 'error'
+            ? 'The match search hit a temporary problem. Try again.'
+            : lastReason === 'rate_limited'
+              ? emptyReasonMessage({
+                  ok: true,
+                  matches_written: 0,
+                  opps_scanned: 0,
+                  reason: lastReason,
+                  proof: freeProof,
+                })
+              : null}
+          {lastReason !== 'error' && (
+            <EmptyShortlist
+              reloadToken={refreshKey}
+              onEmptyChange={onEmptyChange}
+              onWidened={() => setRefreshKey((k) => k + 1)}
+            />
+          )}
+        </EmptyState>
       )}
 
       <OpportunitiesFeed
@@ -322,9 +315,29 @@ export function MatchesPanel({
         initialFilter="matches"
         preferScoreSort
         hideFilterChips
-        pageSize={15}
-        minFitPercent={minFitPercent}
+        pageSize={limited ? freePageSize : 15}
+        minFitPercent={limited ? DEFAULT_MIN_FIT_PERCENT : minFitPercent}
+        tier={tier}
+        onUpgrade={onUpgrade}
       />
+
+      {/* After the first matches: the subscription step (free seekers only). */}
+      {limited && tier && (
+        <SubscribePrompt tier={tier} welcome={welcome} onComparePlans={onUpgrade} />
+      )}
+
+      <MatchesBoardLinks />
+    </div>
+  );
+}
+
+function PanelHeading() {
+  return (
+    <div className="min-w-0">
+      <h2 className="text-2xl font-bold">Your shortlist</h2>
+      <p className="mt-1 max-w-2xl text-secondary">
+        Jobs that fit your CV and preferences, best fit first.
+      </p>
     </div>
   );
 }

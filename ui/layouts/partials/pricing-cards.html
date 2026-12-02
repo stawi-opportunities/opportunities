@@ -1,65 +1,62 @@
 {{/*
-  Pricing cards — two paid tiers only. Mirrors ui/app/src/utils/plans.ts.
-  USD defaults; optional /billing/plans fetch localizes currency labels.
+  Pricing: the plans on sale (data/plans.json, which pkg/billing tests
+  against billing.OfferedPlans(): Starter only today, a one-month pass that
+  never renews on its own), what stays free (data/free_tier.json) and the
+  one-time ATS report. The first plan is featured and centred. USD; the
+  /billing/plans fetch below refreshes the amounts from the server.
 */}}
-<div class="mx-auto grid max-w-4xl grid-cols-2 gap-4 sm:gap-6">
-
-  <article class="flex flex-col rounded-2xl border border-muted bg-surface p-5 shadow-sm sm:p-8" data-plan="starter">
-    <header class="pb-5">
-      <h3 class="text-sm font-semibold uppercase tracking-wider text-secondary">Starter</h3>
-      <p class="mt-4 flex flex-wrap items-baseline gap-x-1" data-role="price">
-        <span class="text-3xl font-bold tracking-tight text-main sm:text-4xl" data-role="amount">US$10</span>
-        <span class="text-sm text-secondary">/month</span>
-      </p>
-      <p class="mt-1 hidden text-xs text-secondary" data-role="usd-note"></p>
-    </header>
-    <ul class="flex-1 space-y-2 border-t border-muted pt-5 text-sm text-secondary" role="list">
-      {{ range slice
-        "Up to 5 matches / week"
-        "Email digests"
-        "Match scores + apply links"
-      }}
-      <li class="flex items-start gap-2.5">
-        <svg class="mt-0.5 h-4 w-4 shrink-0 text-accent-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-        <span>{{ . }}</span>
-      </li>
-      {{ end }}
+{{- $free := hugo.Data.free_tier -}}
+{{- define "partials/inline/plan-feature.html" -}}
+<li class="flex items-start gap-2.5">
+  <svg class="mt-1 h-4 w-4 shrink-0 text-brand-ink" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+  <span>{{ . }}</span>
+</li>
+{{- end -}}
+<div class="mx-auto flex max-w-3xl flex-col gap-5">
+  {{ range $i, $p := hugo.Data.plans.plans }}
+  {{- $featured := eq $i 0 }}
+  <article class="mx-auto flex w-full max-w-md flex-col rounded-xl {{ if $featured }}border-2 border-brand shadow-sm{{ else }}border border-muted{{ end }} bg-surface p-6 sm:p-8" data-plan="{{ $p.id }}">
+    <h2 class="text-xl">{{ $p.name }}</h2>
+    <p class="mt-3 flex flex-wrap items-baseline gap-x-1.5" data-role="price">
+      <span class="text-4xl font-bold text-main" data-role="amount">US${{ $p.price }}</span>
+      <span class="text-sm text-secondary">{{ if eq $p.interval "month" }}one-month pass{{ else }}/{{ $p.interval }}{{ end }}</span>
+    </p>
+    <p class="mt-1 hidden text-sm text-secondary" data-role="usd-note"></p>
+    <p class="mt-2 text-sm text-secondary">{{ $p.summary }}{{ if eq $p.interval "month" }} No automatic renewal.{{ end }}</p>
+    <ul class="mt-6 flex-1 space-y-2.5 border-t border-muted pt-6 text-[0.9375rem]" role="list">
+      {{ range $p.features }}{{ partial "inline/plan-feature.html" . }}{{ end }}
     </ul>
-    <a href="/onboarding/?plan=starter" data-login-cta data-plan="starter"
-       class="btn-secondary mt-8 block">
-      Get Starter
-    </a>
+    <a href="/onboarding/?plan={{ $p.id }}" data-login-cta data-plan="{{ $p.id }}" class="{{ if $featured }}btn-primary{{ else }}btn-secondary{{ end }} btn-block mt-8">Choose {{ $p.name }}</a>
   </article>
+  {{ end }}
 
-  <article class="relative flex flex-col rounded-2xl border-2 border-accent-500 bg-surface p-5 shadow-md sm:p-8" data-plan="managed">
-    <header class="pb-5">
-      <h3 class="text-sm font-semibold uppercase tracking-wider text-secondary">Managed</h3>
-      <p class="mt-4 flex flex-wrap items-baseline gap-x-1" data-role="price">
-        <span class="text-3xl font-bold tracking-tight text-main sm:text-4xl" data-role="amount">US$200</span>
-        <span class="text-sm text-secondary">/month</span>
-      </p>
-      <p class="mt-1 hidden text-xs text-secondary" data-role="usd-note"></p>
-    </header>
-    <ul class="flex-1 space-y-2 border-t border-muted pt-5 text-sm text-secondary" role="list">
-      {{ range slice
-        "Unlimited matches"
-        "Priority alerts"
-        "Email digests"
-      }}
-      <li class="flex items-start gap-2.5">
-        <svg class="mt-0.5 h-4 w-4 shrink-0 text-accent-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-        <span>{{ . }}</span>
-      </li>
-      {{ end }}
-    </ul>
-    <a href="/onboarding/?plan=managed" data-login-cta data-plan="managed"
-       class="btn-primary mt-8 block">
-      Get Managed
-    </a>
-  </article>
+  <div class="grid gap-4 sm:grid-cols-2">
+    <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="free">
+      <h2 class="text-lg">Free, always <span class="font-normal text-secondary">· US$0</span></h2>
+      <p class="mt-1 text-sm text-secondary">See that it works for you.</p>
+      <ul class="mt-3 flex-1 space-y-2 text-sm" role="list">
+        {{ partial "inline/plan-feature.html" "Browse, search and apply to every listing" }}
+        {{ partial "inline/plan-feature.html" (printf "Your top %d matches in full, and a count of the rest" (int $free.visibleMatches)) }}
+        {{ partial "inline/plan-feature.html" (printf "Match alerts %d hours after members get them" (int $free.alertDelayHours)) }}
+        {{ partial "inline/plan-feature.html" (printf "Save up to %d jobs" (int $free.savedJobsLimit)) }}
+        {{ partial "inline/plan-feature.html" "Free job-fit check: paste any job advert" }}
+      </ul>
+      <a href="/login/?next=/onboarding/" class="btn-secondary btn-block mt-5">Get my free matches</a>
+    </article>
+    {{ with hugo.Data.plans.atsReport }}
+    <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="{{ .id }}" aria-labelledby="ats-report-h">
+      <h2 id="ats-report-h" class="text-lg">{{ .name }} <span class="font-normal text-secondary">· US${{ .price }} once</span></h2>
+      <p class="mt-1 text-sm text-secondary">{{ .summary }} Most large employers screen CVs by software before a person reads them.</p>
+      <ul class="mt-3 flex-1 space-y-2 text-sm" role="list">
+        {{ range .features }}{{ partial "inline/plan-feature.html" . }}{{ end }}
+      </ul>
+      <a href="/login/?next=%2Fdashboard%2F%23cv" class="btn-secondary btn-block mt-5">Get my ATS report</a>
+    </article>
+    {{ end }}
+  </div>
 </div>
 
-<p id="pricing-provider-hint" class="mx-auto mt-6 max-w-4xl text-center text-sm text-secondary"></p>
+<p id="pricing-provider-hint" class="mt-6 text-center text-sm text-secondary"></p>
 
 <script>
 (function () {
@@ -71,7 +68,7 @@
   })();
   var hint = document.getElementById("pricing-provider-hint");
   if (hint) {
-    hint.textContent = "Pay securely with card or mobile money via Flutterwave.";
+    hint.textContent = "Pay by card on a secure hosted checkout. Each payment covers one month and does not renew on its own.";
   }
   if (!base) return;
   var url = base.replace(/\/$/, "") + "/billing/plans";
@@ -105,11 +102,11 @@
         }
         amountEl.textContent = formatted;
         if (currency !== "USD" && note && typeof p.usd_cents === "number") {
-          note.textContent = "\u2248 US$" + (p.usd_cents / 100).toFixed(0) + " / month";
+          note.textContent = "\u2248 US$" + (p.usd_cents / 100).toFixed(0) + " for one month";
           note.classList.remove("hidden");
         }
       });
     })
-    .catch(function () { /* keep USD defaults $10 / $200 */ });
+    .catch(function () { /* keep the USD prices from data/plans.json */ });
 })();
 </script>

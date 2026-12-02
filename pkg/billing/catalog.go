@@ -70,6 +70,24 @@ var oneTimeProducts = []Plan{
 	},
 }
 
+// offered lists the plans the public pages sell today, in display order.
+// Owner decision (2026-11-29): Starter only until auto-apply is real.
+// Managed stays in catalog so existing holders still resolve and renew.
+// Mirrors OFFERED_PLANS in ui/app/src/utils/plans.ts.
+var offered = []PlanID{PlanStarter}
+
+// OfferedPlans returns the plans on sale today, in display order (the
+// public pages and ui/data/plans.json list exactly these).
+func OfferedPlans() []Plan {
+	out := make([]Plan, 0, len(offered))
+	for _, id := range offered {
+		if p, ok := PlanByID(id); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // IsOneTimeProduct reports whether id is a one-shot purchase (not a subscription).
 func IsOneTimeProduct(id PlanID) bool {
 	for _, p := range oneTimeProducts {
@@ -163,13 +181,11 @@ func EntitlementsFor(plan PlanID) Entitlements {
 // Free/cancelled/empty subscription always get free-proof caps even if
 // onboard stored a sellable plan_id (value-before-pay honesty).
 func EntitlementsForProfile(subscription, planID string) Entitlements {
-	switch strings.ToLower(strings.TrimSpace(subscription)) {
-	case "paid", "past_due", "trial":
-		if strings.TrimSpace(planID) == "" {
-			return EntitlementsFor(PlanStarter)
-		}
-		return EntitlementsFor(PlanID(planID))
-	default:
+	if !Entitled(subscription) {
 		return EntitlementsFor("")
 	}
+	if strings.TrimSpace(planID) == "" {
+		return EntitlementsFor(PlanStarter)
+	}
+	return EntitlementsFor(PlanID(planID))
 }

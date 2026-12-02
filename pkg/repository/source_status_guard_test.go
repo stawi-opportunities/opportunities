@@ -57,12 +57,14 @@ func TestSourceStatus_AutomaticWritersNeverOverwriteStop(t *testing.T) {
 	// Seed reload declaring the source paused, and source discovery
 	// re-finding its domain (status pending): neither may un-stop it.
 	for _, st := range []domain.SourceStatus{domain.SourcePaused, domain.SourcePending} {
-		require.NoError(t, repo.Upsert(ctx, &domain.Source{
+		inserted, err := repo.InsertIfAbsent(ctx, &domain.Source{
 			Type: domain.SourceGenericHTML, BaseURL: "https://stopped.example.com", Status: st, Name: "renamed",
 			Kinds: pq.StringArray{"job"}, RequiredAttributesByKind: map[string][]string{},
 			Language: "en", Priority: 1, CrawlIntervalSec: 3600,
-		}))
-		require.Equal(t, domain.SourceDisabled, statusOf(t, g, "stopped"), "upsert with %s", st)
+		})
+		require.NoError(t, err)
+		require.False(t, inserted)
+		require.Equal(t, domain.SourceDisabled, statusOf(t, g, "stopped"), "insert with %s", st)
 	}
 
 	// System auto-approve after verification (and operator approve) only

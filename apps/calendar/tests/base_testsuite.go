@@ -43,6 +43,25 @@ type Deps struct {
 	Memory *business.MemoryProvider
 	// SyncOutbox is the export outbox the service drains.
 	SyncOutbox repository.SyncOutboxRepository
+	// cfg is the service config, reused by OwnerDatastore.
+	cfg calconfig.Config
+}
+
+// OwnerDatastore is a datastore manager on the test database as its owner,
+// for schema-migration tests (the service's own pool runs as a plain role
+// that cannot run DDL).
+func (s *CalendarBaseTestSuite) OwnerDatastore(t *testing.T, deps *Deps) datastore.Manager {
+	t.Helper()
+	cfg := deps.cfg
+	ctx, svc := frame.NewServiceWithContext(t.Context(),
+		frame.WithName("calendar owner"),
+		frame.WithConfig(&cfg),
+		frame.WithSystemPrincipalAllowGlobal(repository.SystemPrincipalService),
+		frame.WithDatastore(),
+		frametests.WithNoopDriver(),
+	)
+	t.Cleanup(func() { svc.Stop(ctx) })
+	return svc.DatastoreManager()
 }
 
 func (s *CalendarBaseTestSuite) CreateService(t *testing.T) (context.Context, *Deps) {
@@ -119,7 +138,7 @@ func (s *CalendarBaseTestSuite) CreateServiceInMode(t *testing.T, mode tenancy.S
 		Providers:    providers,
 	})
 
-	return ctx, &Deps{Svc: biz, Frame: svc, Memory: mem, SyncOutbox: syncOutbox}
+	return ctx, &Deps{Svc: biz, Frame: svc, Memory: mem, SyncOutbox: syncOutbox, cfg: cfg}
 }
 
 func ClaimsContext(ctx context.Context, tenant, partition, profile string) context.Context {

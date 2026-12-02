@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/lib/pq"
 )
@@ -21,6 +20,7 @@ const (
 	SourceGenericHTML        SourceType = "generic_html" // HTML list+detail via recipe
 	SourceWorkday            SourceType = "workday"      // Workday ATS engine
 	SourceSmartRecruitersAPI SourceType = "smartrecruiters_api"
+	SourceOracleORC          SourceType = "oracle_orc" // Oracle Recruiting Cloud (HCM Candidate Experience) engine
 )
 
 // KnownEngineTypes is the closed set of valid SourceType values.
@@ -31,13 +31,14 @@ var KnownEngineTypes = []SourceType{
 	SourceGenericHTML,
 	SourceWorkday,
 	SourceSmartRecruitersAPI,
+	SourceOracleORC,
 }
 
 // IsKnownSourceType reports whether t is a registered crawl engine.
 func IsKnownSourceType(t SourceType) bool {
 	switch t {
 	case SourceAPI, SourceSchemaOrg, SourceSitemap, SourceGenericHTML,
-		SourceWorkday, SourceSmartRecruitersAPI:
+		SourceWorkday, SourceSmartRecruitersAPI, SourceOracleORC:
 		return true
 	}
 	return false
@@ -143,6 +144,10 @@ type Source struct {
 	HealthScore         float64      `gorm:"type:real;not null;default:1" json:"health_score"`
 	ConsecutiveFailures int          `gorm:"not null;default:0" json:"consecutive_failures"`
 	NeedsTuning         bool         `gorm:"not null;default:false" json:"needs_tuning"`
+	// Informal marks a board of informal classifieds (house help, watchman,
+	// casual ads): every job ad from it is screened for scams, whether or
+	// not it names an employer (crawlaccept hold).
+	Informal bool `gorm:"not null;default:false" json:"informal"`
 	// NeedsTuningAt stamps when needs_tuning was last raised, so the
 	// recipe backfill can re-admit stuck sources after a cooldown instead
 	// of skipping them forever. NULL on sources flagged before the column
@@ -237,6 +242,84 @@ type Source struct {
 	// per-host politeness windows. Operator-toggled via PUT
 	// /admin/sources/{id}.
 	FrontierEnabled bool `gorm:"not null;default:false" json:"frontier_enabled"`
+
+	// WaitingSince is when the source entered its current waiting state
+	// (WaitingState: authorization_pending, robots_disallowed or
+	// terms_forbidden); nil and "" when the latest crawl was not a wait.
+	// Any other crawl outcome (failure, tuning, success) and any operator
+	// status change (pause, resume, stop, start) clear them; entering a
+	// different waiting state restarts the clock.
+	WaitingSince *time.Time `gorm:"column:waiting_since" json:"waiting_since,omitempty"`
+	WaitingState string     `gorm:"column:waiting_state;type:varchar(32);not null;default:''" json:"waiting_state,omitempty"`
+	// UnproductiveRuns counts consecutive crawls that were not a success
+	// (waiting or failed); a success resets it. A waiting source is demoted
+	// to degraded after about a week of them.
+	UnproductiveRuns int `gorm:"column:unproductive_runs;not null;default:0" json:"unproductive_runs"`
+	// UnproductiveEvent is the crawl.page.completed event last counted in
+	// UnproductiveRuns, so a redelivered event is not counted twice.
+	UnproductiveEvent string `gorm:"column:unproductive_event;type:varchar(40);not null;default:''" json:"-"`
+
+	// DiscoveredBy names the automatic discovery that found the source
+	// ("ats:workable", "sitemap_jsonld", "crawl_link"); "" for a source an
+	// operator or a seed file created.
+	DiscoveredBy string `gorm:"column:discovered_by;type:varchar(64);not null;default:''" json:"discovered_by,omitempty"`
+	// DiscoveryReview is the operator review of a discovered source:
+	// pending until an operator approves (accepted) or rejects/stops it
+	// (dismissed). A discovered source is never crawled while pending.
+	DiscoveryReview DiscoveryReview `gorm:"column:discovery_review;type:varchar(16);not null;default:'';index" json:"discovery_review,omitempty"`
+	// DiscoveryEvidence is what the discovery saw: the sampled jobs and
+	// their countries, the robots.txt and terms checks.
+	DiscoveryEvidence *DiscoveryEvidence `gorm:"column:discovery_evidence;type:jsonb;serializer:json" json:"discovery_evidence,omitempty"`
+}
+
+// DiscoveryReview is the operator review state of a discovered source.
+type DiscoveryReview string
+
+const (
+	// DiscoveryReviewNone marks a source no discovery created.
+	DiscoveryReviewNone DiscoveryReview = ""
+	// DiscoveryReviewPending: discovered, waiting for an operator.
+	DiscoveryReviewPending DiscoveryReview = "pending"
+	// DiscoveryReviewAccepted: an operator approved or resumed it.
+	DiscoveryReviewAccepted DiscoveryReview = "accepted"
+	// DiscoveryReviewDismissed: an operator rejected or stopped it.
+	DiscoveryReviewDismissed DiscoveryReview = "dismissed"
+)
+
+// IsKnownDiscoveryReview reports whether r is one of the documented values.
+func IsKnownDiscoveryReview(r DiscoveryReview) bool {
+	switch r {
+	case DiscoveryReviewNone, DiscoveryReviewPending, DiscoveryReviewAccepted, DiscoveryReviewDismissed:
+		return true
+	}
+	return false
+}
+
+// DiscoveryEvidence records why an automatic discovery proposed a source,
+// for the operator who reviews it.
+type DiscoveryEvidence struct {
+	// Method is the discovery that ran: "ats" or "sitemap_jsonld".
+	Method string `json:"method"`
+	// Platform and Tenant name the ATS board ("workable", "acme").
+	Platform string `json:"platform,omitempty"`
+	Tenant   string `json:"tenant,omitempty"`
+	// FoundVia is where the candidate came from ("commoncrawl:CC-MAIN-2026-47").
+	FoundVia string `json:"found_via,omitempty"`
+	// SampledJobs is how many listings were read; AfricanJobs how many of
+	// them are located in an African country; Countries counts those by
+	// ISO country code.
+	SampledJobs  int            `json:"sampled_jobs"`
+	AfricanJobs  int            `json:"african_jobs"`
+	Countries    map[string]int `json:"countries,omitempty"`
+	SampleTitles []string       `json:"sample_titles,omitempty"`
+	SampleURLs   []string       `json:"sample_urls,omitempty"`
+	// RobotsAllowed: robots.txt lets our user agent read the job pages.
+	RobotsAllowed bool `json:"robots_allowed"`
+	// TermsURL is the terms page read, if one was found; TermsVerdict is
+	// "not_found", "no_restriction" or "forbidden" (never proposed).
+	TermsURL     string    `json:"terms_url,omitempty"`
+	TermsVerdict string    `json:"terms_verdict,omitempty"`
+	DiscoveredAt time.Time `json:"discovered_at"`
 }
 
 func (Source) TableName() string { return "sources" }
@@ -385,57 +468,6 @@ type CrawlRequest struct {
 	Priority     Priority   `json:"priority"`
 }
 
-// JobCategory classifies a job into a broad functional area.
-type JobCategory string
-
-const (
-	CategoryProgramming     JobCategory = "programming"
-	CategoryDesign          JobCategory = "design"
-	CategoryCustomerSupport JobCategory = "customer-support"
-	CategoryMarketing       JobCategory = "marketing"
-	CategorySales           JobCategory = "sales"
-	CategoryDevOps          JobCategory = "devops"
-	CategoryProduct         JobCategory = "product"
-	CategoryData            JobCategory = "data"
-	CategoryManagement      JobCategory = "management"
-	CategoryOther           JobCategory = "other"
-)
-
-// categoryRules classify a role by whole words or phrases, most specific
-// function first. Management is the fallback for leadership titles with no
-// functional match, so "Sales Manager" is sales and "Operations Manager"
-// is management.
-var categoryRules = []struct {
-	category JobCategory
-	phrases  []string
-}{
-	{CategoryProduct, []string{"product manager", "product owner", "product lead", "head of product"}},
-	{CategoryDevOps, []string{"devops", "dev ops", "sre", "site reliability", "infrastructure", "platform engineer", "cloud engineer", "systems administrator", "sysadmin", "network engineer", "cybersecurity", "security engineer"}},
-	{CategoryData, []string{"data scientist", "data engineer", "data analyst", "data analytics", "analyst", "machine learning", "ai", "statistician", "business intelligence", "bi"}},
-	{CategoryProgramming, []string{"developer", "engineer", "programmer", "software", "backend", "back end", "frontend", "front end", "full stack", "fullstack", "mobile developer", "qa"}},
-	{CategoryDesign, []string{"designer", "ux", "ui", "graphic", "graphics", "illustrator", "creative director"}},
-	{CategoryCustomerSupport, []string{"customer support", "customer success", "customer service", "customer care", "customer experience", "help desk", "helpdesk", "call centre", "call center", "contact centre", "contact center", "support agent", "technical support"}},
-	{CategoryMarketing, []string{"marketing", "growth", "seo", "content", "social media", "brand", "communications", "digital marketing"}},
-	{CategorySales, []string{"sales", "account executive", "account manager", "business development", "revenue", "salesperson", "sales representative", "telesales"}},
-	{CategoryManagement, []string{"manager", "director", "vp", "vice president", "head of", "chief", "team lead", "tech lead", "lead engineer", "supervisor"}},
-}
-
-// DeriveCategory infers a JobCategory from role and industry text by whole
-// words: "ai" matches "AI Engineer" but not "Plain text".
-func DeriveCategory(roles, industry string) JobCategory {
-	words := " " + strings.Join(strings.FieldsFunc(strings.ToLower(roles+" "+industry), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
-	}), " ") + " "
-	for _, rule := range categoryRules {
-		for _, p := range rule.phrases {
-			if strings.Contains(words, " "+p+" ") {
-				return rule.category
-			}
-		}
-	}
-	return CategoryOther
-}
-
 // Slugify converts a string into a URL-safe slug.
 func Slugify(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
@@ -465,6 +497,11 @@ func BuildSlug(kind, title, issuer, hash string) string {
 		connector = "from"
 	}
 	slug := Slugify(title) + "-" + connector + "-" + Slugify(issuer) + "-" + hash
+	if Slugify(issuer) == "" {
+		// A job with no employer (an informal ad): "cook-<hash>", not
+		// "cook-at--<hash>".
+		slug = Slugify(title) + "-" + hash
+	}
 	if len(slug) > 250 {
 		slug = slug[:250]
 	}

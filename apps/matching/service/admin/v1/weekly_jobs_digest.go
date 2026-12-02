@@ -16,15 +16,19 @@ import (
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // UnpaidCandidate is the projection of a CandidateProfile that the
 // weekly jobs digest cares about. Kept narrow so test fakes don't
 // have to construct full domain rows.
 type UnpaidCandidate struct {
-	ID      string
-	Country string
-	Locale  string
+	ID string
+	// MatchKey is the key the candidate's matches and match feedback are
+	// stored under (the platform profile id; "" falls back to ID).
+	MatchKey string
+	Country  string
+	Locale   string
 	// Kinds is the set of opportunity-kind IDs the candidate opted
 	// into (e.g. ["job", "scholarship"]). When empty, the handler
 	// falls back to []string{"job"} so the digest still has
@@ -34,6 +38,8 @@ type UnpaidCandidate struct {
 	EmailDigest   string
 	WeeklySummary bool
 	CommEmail     bool
+	// LastDigestAt is candidate_profiles.last_digest_at (nil: never sent).
+	LastDigestAt *time.Time
 }
 
 // UnpaidCandidateLister enumerates the candidates targeted by the
@@ -82,6 +88,34 @@ type WeeklyJobsDigestDeps struct {
 	Templates       notify.Templates
 	ProfileID       func(ctx context.Context, candidateID string) string
 	PublicSiteURL   string
+	// Claimer stamps last_digest_at before each send, the same gate as the
+	// matches digest, so a retried or interrupted run never sends twice.
+	Claimer DigestClaimer
+	// Hidden lists the listings each candidate marked "not for me"; they
+	// are left out of the digest. Nil hides nothing.
+	Hidden HiddenListingLister
+}
+
+// HiddenListingLister returns the listings a candidate marked "not for me"
+// (matching.FeedbackStore).
+type HiddenListingLister interface {
+	HiddenOpportunityIDs(ctx context.Context, candidateID string) (map[string]struct{}, error)
+}
+
+// withoutHidden drops the listings the candidate marked "not for me" and
+// keeps at most limit jobs.
+func withoutHidden(jobs []eventsv1.DigestJob, hidden map[string]struct{}, limit int) []eventsv1.DigestJob {
+	out := jobs[:0:0]
+	for _, j := range jobs {
+		if _, h := hidden[j.CanonicalID]; h {
+			continue
+		}
+		out = append(out, j)
+		if len(out) == limit {
+			break
+		}
+	}
+	return out
 }
 
 type weeklyJobsDigestResponse struct {
@@ -169,6 +203,7 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 				EmailDigest:   c.EmailDigest,
 				WeeklySummary: c.WeeklySummary,
 				CommEmail:     c.CommEmail,
+				LastSentAt:    c.LastDigestAt,
 			}
 			// Unset WeeklySummary on zero-value older rows: default true via GORM.
 			// For rows where WeeklySummary is false zero because not selected,
@@ -181,12 +216,31 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 			if len(kinds) == 0 {
 				kinds = []string{"job"}
 			}
-			jobs, jobErr := deps.Jobs.ListNewJobs(ctx, since, c.Country, kinds, jobLimit)
+			var hidden map[string]struct{}
+			if deps.Hidden != nil {
+				key := c.MatchKey
+				if key == "" {
+					key = c.ID
+				}
+				h, hErr := deps.Hidden.HiddenOpportunityIDs(ctx, key)
+				if hErr != nil {
+					telemetry.RecordFeedbackLookupFailed(telemetry.FeedbackPathWeeklyJobsDigest)
+					log.WithError(hErr).WithField("candidate_id", c.ID).Warn("weekly-jobs-digest: hidden listings lookup failed")
+					resp.Failed++
+					continue
+				}
+				hidden = h
+			}
+			// Ask for enough extra rows to fill the list after the hidden
+			// ones are dropped (bounded).
+			fetch := jobLimit + min(len(hidden), 2*jobLimit)
+			jobs, jobErr := deps.Jobs.ListNewJobs(ctx, since, c.Country, kinds, fetch)
 			if jobErr != nil {
 				log.WithError(jobErr).WithField("candidate_id", c.ID).Warn("weekly-jobs-digest: ListNewJobs failed")
 				resp.Failed++
 				continue
 			}
+			jobs = withoutHidden(jobs, hidden, jobLimit)
 			if len(jobs) == 0 {
 				// No new jobs to surface — skip rather than send an
 				// empty digest the user will read as spam.
@@ -201,42 +255,11 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 				Stats:       stats,
 				PlansURL:    plansURL,
 			}
-			// Primary: NotificationService.Send (profile-style template + payload).
-			if deps.NotificationCli != nil {
-				profileID := c.ID
-				if deps.ProfileID != nil {
-					profileID = deps.ProfileID(ctx, c.ID)
-				}
-				jobVars := make([]any, 0, len(jobs))
-				for _, j := range jobs {
-					jobVars = append(jobVars, map[string]any{
-						"canonical_id": j.CanonicalID,
-						"title":        j.Title,
-						"company":      j.Company,
-						"apply_url":    j.ApplyURL,
-						"slug":         j.Slug,
-					})
-				}
-				site := strings.TrimRight(deps.PublicSiteURL, "/")
-				plans := plansURL
-				if plans == "" && site != "" {
-					plans = site + "/pricing/"
-				}
-				_ = notify.Send(ctx, deps.NotificationCli, notify.Message{
-					Template:  deps.Templates.WeeklyJobs(),
-					ProfileID: profileID,
-					Language:  c.Locale,
-					Variables: map[string]any{
-						"candidate_id": c.ID,
-						"country":      c.Country,
-						"jobs":         jobVars,
-						"plans_url":    plans,
-						"count":        float64(len(jobVars)),
-					},
-				})
-			} else {
+			if deps.NotificationCli == nil {
 				log.WithField("candidate_id", c.ID).
 					Warn("weekly-jobs-digest: notification client nil — not queued")
+			} else if !sendWeeklyJobs(ctx, deps, c, jobs, plansURL, now, &resp) {
+				continue
 			}
 			// Domain event for bus/analytics.
 			if deps.Svc != nil {
@@ -251,6 +274,62 @@ func WeeklyJobsDigestHandler(deps WeeklyJobsDigestDeps) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}
+}
+
+// sendWeeklyJobs claims the digest gate, sends the email and releases the
+// claim when the send fails. It reports whether the digest went out; when
+// not, it has counted the candidate as skipped or failed.
+func sendWeeklyJobs(ctx context.Context, deps WeeklyJobsDigestDeps, c UnpaidCandidate, jobs []eventsv1.DigestJob,
+	plansURL string, now time.Time, resp *weeklyJobsDigestResponse) bool {
+	log := util.Log(ctx)
+	ok, release, cErr := claimDigest(ctx, deps.Claimer, c.ID, c.EmailDigest, now)
+	if cErr != nil {
+		log.WithError(cErr).WithField("candidate_id", c.ID).Warn("weekly-jobs-digest: claim failed")
+		resp.Failed++
+		return false
+	}
+	if !ok {
+		resp.Skipped++ // sent or claimed by another run within the gap
+		return false
+	}
+	profileID := c.ID
+	if deps.ProfileID != nil {
+		profileID = deps.ProfileID(ctx, c.ID)
+	}
+	jobVars := make([]any, 0, len(jobs))
+	for _, j := range jobs {
+		jobVars = append(jobVars, map[string]any{
+			"canonical_id": j.CanonicalID,
+			"title":        j.Title,
+			"company":      j.Company,
+			"apply_url":    j.ApplyURL,
+			"slug":         j.Slug,
+		})
+	}
+	site := strings.TrimRight(deps.PublicSiteURL, "/")
+	plans := plansURL
+	if plans == "" && site != "" {
+		plans = site + "/pricing/"
+	}
+	if sendErr := notify.Send(ctx, deps.NotificationCli, notify.Message{
+		Template:  deps.Templates.WeeklyJobs(),
+		ProfileID: profileID,
+		Language:  c.Locale,
+		Variables: map[string]any{
+			"candidate_id": c.ID,
+			"country":      c.Country,
+			"jobs":         jobVars,
+			"plans_url":    plans,
+			"count":        float64(len(jobVars)),
+		},
+	}); sendErr != nil {
+		log.WithError(sendErr).WithField("candidate_id", c.ID).
+			Warn("weekly-jobs-digest: notify send failed")
+		release()
+		resp.Failed++
+		return false
+	}
+	return true
 }
 
 // ── Production adapters ─────────────────────────────────────────────
@@ -297,12 +376,14 @@ func (l *RepoUnpaidCandidateLister) ListUnpaid(ctx context.Context) ([]UnpaidCan
 		}
 		out = append(out, UnpaidCandidate{
 			ID:            r.ID,
+			MatchKey:      r.MatchKey(),
 			Country:       country,
 			Locale:        deriveLocale(r),
 			Kinds:         inferKinds(r),
 			EmailDigest:   digest,
 			WeeklySummary: ws,
 			CommEmail:     ce,
+			LastDigestAt:  r.LastDigestAt,
 		})
 	}
 	return out, nil
@@ -313,26 +394,22 @@ func (l *RepoUnpaidCandidateLister) ListUnpaid(ctx context.Context) ([]UnpaidCan
 // onboarding. Empty means "global" — the jobs lister applies no
 // country filter.
 func primaryCountry(r *domain.CandidateProfile) string {
-	if r.PreferredCountries == "" {
-		return ""
+	// SplitList reads both the comma-separated form and the JSON arrays
+	// older onboarding submits stored.
+	if parts := domain.SplitList(r.PreferredCountries); len(parts) > 0 {
+		return parts[0]
 	}
-	parts := strings.SplitN(r.PreferredCountries, ",", 2)
-	return strings.TrimSpace(parts[0])
+	return ""
 }
 
 // deriveLocale falls back to "en" when the profile carries no
 // language signal. service_notification uses this to pick the
 // template variant.
 func deriveLocale(r *domain.CandidateProfile) string {
-	if r.Languages == "" {
-		return "en"
+	if parts := domain.SplitList(r.Languages); len(parts) > 0 {
+		return parts[0]
 	}
-	parts := strings.SplitN(r.Languages, ",", 2)
-	loc := strings.TrimSpace(parts[0])
-	if loc == "" {
-		return "en"
-	}
-	return loc
+	return "en"
 }
 
 // inferKinds derives the candidate's opted-in opportunity kinds from
@@ -362,11 +439,9 @@ func inferKinds(r *domain.CandidateProfile) []string {
 	return kinds
 }
 
-// defaultPlansURL is used only when neither PLANS_URL nor PUBLIC_SITE_URL is set.
-const defaultPlansURL = "https://opportunities.stawi.org/pricing/"
-
-// ResolvePlansURL returns plansURL when set, else <publicSiteURL>/pricing/,
-// else the opportunities site's pricing page.
+// ResolvePlansURL returns plansURL when set, else <publicSiteURL>/pricing/.
+// The site host has one source, PUBLIC_SITE_URL (config.go), so there is no
+// host fallback here: with neither set the link is empty.
 func ResolvePlansURL(plansURL, publicSiteURL string) string {
 	if p := strings.TrimSpace(plansURL); p != "" {
 		return p
@@ -374,5 +449,5 @@ func ResolvePlansURL(plansURL, publicSiteURL string) string {
 	if site := strings.TrimRight(strings.TrimSpace(publicSiteURL), "/"); site != "" {
 		return site + "/pricing/"
 	}
-	return defaultPlansURL
+	return ""
 }

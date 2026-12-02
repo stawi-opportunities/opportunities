@@ -46,8 +46,8 @@ type ClientConfig struct {
 
 	// HTTPClient overrides the http.Client backing the redirect REST
 	// client. Production callers should pass
-	// svc.HTTPClientManager().Client(ctx); nil falls back to
-	// http.DefaultClient.
+	// svc.HTTPClientManager().Client(ctx); nil falls back to an
+	// unauthenticated Frame client (see NewRedirectClient).
 	HTTPClient HTTPDoer
 }
 

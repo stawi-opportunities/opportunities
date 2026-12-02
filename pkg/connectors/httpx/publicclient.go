@@ -9,6 +9,11 @@ import (
 	"net/netip"
 	"syscall"
 	"time"
+
+	"github.com/pitabwire/frame/v3/client"
+
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 // ErrNonPublicAddress is returned when a crawl request would connect to a
@@ -22,6 +27,23 @@ var (
 	cgnatPrefix    = netip.MustParsePrefix("100.64.0.0/10")
 	thisNetPrefix  = netip.MustParsePrefix("0.0.0.0/8")
 	benchmarkRange = netip.MustParsePrefix("198.18.0.0/15")
+	// nonPublicPrefixes are further ranges that are not the public
+	// internet, or that translate to an address the other checks would
+	// refuse: NAT64 (64:ff9b::/96 embeds an IPv4 address, e.g. 127.0.0.1),
+	// 6to4 (2002::/16) and Teredo (2001::/32) embed one too, the documentation TEST-NETs, the
+	// reserved class E (240.0.0.0/4) and IETF protocol assignments.
+	nonPublicPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("64:ff9b::/96"),
+		netip.MustParsePrefix("64:ff9b:1::/48"),
+		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("2001::/32"), // Teredo: embeds an IPv4 address too
+		netip.MustParsePrefix("2001:db8::/32"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("192.0.2.0/24"),
+		netip.MustParsePrefix("198.51.100.0/24"),
+		netip.MustParsePrefix("203.0.113.0/24"),
+		netip.MustParsePrefix("240.0.0.0/4"),
+	}
 )
 
 // isPublicAddr reports whether addr is safe for the crawler to connect to.
@@ -40,6 +62,11 @@ func isPublicAddr(addr netip.Addr) bool {
 		thisNetPrefix.Contains(addr),
 		benchmarkRange.Contains(addr):
 		return false
+	}
+	for _, p := range nonPublicPrefixes {
+		if p.Contains(addr) {
+			return false
+		}
 	}
 	return true
 }
@@ -62,6 +89,10 @@ func publicOnlyControl(_, address string, _ syscall.RawConn) error {
 // source-supplied data, so the client only connects to public addresses,
 // ignores proxy environment variables, follows at most 10 redirects and
 // only over http/https.
+//
+// It is a Frame client (OTEL spans with credential redaction, timeout set
+// here) with no service bearer, no Frame retry (Client retries with its own
+// policy) and no trace-context headers sent to the third-party site.
 func NewPublicClient(timeout time.Duration) *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   30 * time.Second,
@@ -80,17 +111,46 @@ func NewPublicClient(timeout time.Duration) *http.Client {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxPublicRedirects {
-				return fmt.Errorf("httpx: stopped after %d redirects", maxPublicRedirects)
-			}
-			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return fmt.Errorf("httpx: refusing redirect to scheme %q", req.URL.Scheme)
-			}
-			return nil
-		},
+	return thirdPartyClient(timeout, transport, client.WithHTTPCheckRedirect(publicRedirectPolicy))
+}
+
+func publicRedirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxPublicRedirects {
+		return fmt.Errorf("httpx: stopped after %d redirects", maxPublicRedirects)
 	}
+	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		return fmt.Errorf("httpx: refusing redirect to scheme %q", req.URL.Scheme)
+	}
+	// A redirect cannot carry the crawler onto a board whose terms forbid
+	// automated collection.
+	if crawlpolicy.TermsForbidden(req.URL.String()) {
+		return fmt.Errorf("httpx: redirect to %s: %w", req.URL.Host, crawlpolicy.ErrTermsForbidden)
+	}
+	// The robots.txt exemption covers the exempt URL itself: a redirect
+	// would carry the crawler past robots.txt onto another host or path.
+	if len(via) > 0 && robotsExempt(via[0].URL.String()) && !robotsExempt(req.URL.String()) {
+		return fmt.Errorf("httpx: redirect of a robots-exempt request to %s refused: %w", req.URL.Redacted(), ErrExemptRedirect)
+	}
+	return nil
+}
+
+// ErrExemptRedirect is a robots-exempt request (robotsExempt) that the
+// server redirected somewhere the exemption does not cover.
+var ErrExemptRedirect = errors.New("httpx: redirect out of a robots.txt exemption")
+
+// defaultThirdPartyTransport is the one shared transport for every
+// thirdPartyClient built without its own: a clone of http.DefaultTransport,
+// so all such clients share one connection pool.
+var defaultThirdPartyTransport = http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // stdlib guarantees the type
+
+// thirdPartyClient is the Frame client every httpx path uses to reach a
+// third-party host: outbound.Options (timeout, no bearer, no Frame retry)
+// over transport, with trace-context headers stripped. A nil transport uses
+// the shared defaultThirdPartyTransport.
+func thirdPartyClient(timeout time.Duration, transport *http.Transport, extra ...client.HTTPOption) *http.Client {
+	if transport == nil {
+		transport = defaultThirdPartyTransport
+	}
+	opts := append([]client.HTTPOption{client.WithHTTPTransport(outbound.WithoutTracePropagation(transport))}, extra...)
+	return outbound.NewClient(timeout, opts...)
 }

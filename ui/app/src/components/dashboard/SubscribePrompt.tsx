@@ -1,0 +1,89 @@
+import { useState } from 'react';
+import { Button } from '@/components/ui/Button';
+import { startCheckoutAndNavigate } from '@/utils/checkout';
+import { OFFERED_PLANS } from '@/utils/plans';
+import type { TierAccess } from '@/utils/freeTier';
+
+/**
+ * The subscription step after onboarding: a free seeker has seen their top
+ * matches; to keep using Stawi CV fully they subscribe. Price and plan come
+ * from the plan catalog (utils/plans.ts mirrors pkg/billing.Catalog);
+ * checkout is the existing hosted checkout (startCheckoutAndNavigate).
+ * Paid seekers never see it.
+ */
+export function SubscribePrompt({
+  tier,
+  welcome = false,
+  onComparePlans,
+}: {
+  tier: TierAccess;
+  /** Just finished onboarding: these were their first matches. */
+  welcome?: boolean;
+  onComparePlans?: () => void;
+}) {
+  const plan = OFFERED_PLANS[0];
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (tier.paid || !plan) return null;
+
+  async function subscribe() {
+    if (!plan || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await startCheckoutAndNavigate({ plan_id: plan.id });
+    } catch (e) {
+      setError(
+        `We couldn't open checkout (${e instanceof Error && e.message ? e.message : 'network error'}). You have not been charged.`
+      );
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      aria-labelledby="subscribe-prompt-h"
+      data-testid="subscribe-prompt"
+      className={`rounded-xl border-[1.5px] px-4 py-5 sm:px-6 ${
+        welcome ? 'border-brand bg-brand-soft' : 'border-muted bg-surface'
+      }`}
+    >
+      <h3 id="subscribe-prompt-h" className="text-xl font-bold text-main">
+        {welcome ? 'Keep getting matches like these' : 'Subscribe to keep using Stawi CV fully'}
+      </h3>
+      <p className="mt-2 text-main">
+        You are on the free plan: your top {tier.limits.visibleMatches} matches. Subscribe to see
+        every match, get alerts the day jobs land, and save as many jobs as you like.
+      </p>
+      <ul className="mt-3 flex flex-col gap-1 text-sm text-secondary">
+        {plan.features.slice(0, 3).map((f) => (
+          <li key={f}>· {f}</li>
+        ))}
+      </ul>
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <Button
+          onClick={() => void subscribe()}
+          loading={busy}
+          disabled={busy}
+          data-testid="subscribe-now"
+        >
+          {busy ? 'Opening checkout…' : `Subscribe for US$${plan.price}`}
+        </Button>
+        {onComparePlans && (
+          <button type="button" className="link text-sm" onClick={onComparePlans}>
+            See plan details
+          </button>
+        )}
+      </div>
+      <p className="mt-3 text-xs text-secondary">
+        {plan.name} plan: one month of access, no automatic renewal. Card or mobile money. You are
+        only charged after you confirm on the payment page.
+      </p>
+      {error && (
+        <p className="callout-danger mt-3" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}

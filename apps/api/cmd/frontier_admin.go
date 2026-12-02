@@ -31,8 +31,8 @@ func registerFrontierAdmin(mux *http.ServeMux, repo *frontier.AdminRepository) {
 	a := &frontierAdmin{repo: repo}
 	mux.HandleFunc("GET /admin/frontier", requireAdmin(a.list))
 	mux.HandleFunc("GET /admin/frontier/{url_id}", requireAdmin(a.get))
-	mux.HandleFunc("POST /admin/frontier/{url_id}/requeue", requireAdmin(a.requeue))
-	mux.HandleFunc("DELETE /admin/frontier/{url_id}", requireAdmin(a.delete))
+	mux.HandleFunc("POST /admin/frontier/{url_id}/requeue", requireAdminTx(a.requeue))
+	mux.HandleFunc("DELETE /admin/frontier/{url_id}", requireAdminTx(a.delete))
 }
 
 // list answers GET /admin/frontier with filtering by state, host,

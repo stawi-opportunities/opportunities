@@ -1,0 +1,25 @@
+{
+  "_comment": "Product identity. The ONLY place the product name, wordmark, site URL, tagline and logo live: Hugo reads it as hugo.Data.brand, the React apps via ui/design/brand.ts, the Pages Functions import it directly. 'wordmark' is the name split for the lockup: the second part is set in green caps. 'whatsappGroupUrl' is the community group shown to signed-in users; empty hides it everywhere.",
+  "name": "Stawi CV",
+  "shortName": "Stawi CV",
+  "wordmark": [
+    "Stawi",
+    "CV"
+  ],
+  "siteUrl": "https://stawicv.com",
+  "tagline": "Jobs across Africa, checked every morning.",
+  "description": "Stawi CV gathers jobs from employers and job boards across Africa, removes the duplicates and the expired, and sends you the ones that fit.",
+  "hireName": "Stawi Hire",
+  "adminName": "Stawi Admin",
+  "legalEntity": "Stawi Labs Limited",
+  "parentName": "Stawi",
+  "parentUrl": "https://stawi.org",
+  "supportEmail": "hello@stawicv.com",
+  "whatsappGroupUrl": "https://chat.whatsapp.com/ETddB9rjX0O44VBbQOEir4",
+  "logo": "/images/logo-stawi.svg",
+  "logoDark": "/images/logo-stawi-white.svg",
+  "markSvg": "/images/leaf-mark.svg",
+  "ogImage": "/images/og-default.png",
+  "themeColor": "#0f8534",
+  "themeColorDark": "#06160e"
+}

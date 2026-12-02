@@ -18,6 +18,11 @@ RUN go mod download
 
 COPY ./apps/matching ./apps/matching
 COPY ./pkg ./pkg
+# package ui embeds the free-tier limits and the plan catalog the UI renders
+# (ui/freetier.go: data/free_tier.json and data/plans.json, one shared file each).
+COPY ./ui/freetier.go ./ui/freetier.go
+COPY ./ui/data/free_tier.json ./ui/data/free_tier.json
+COPY ./ui/data/plans.json ./ui/data/plans.json
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath \
@@ -39,7 +44,7 @@ ARG REPOSITORY
 ARG VERSION
 ARG REVISION
 ARG BUILDTIME
-LABEL org.opencontainers.image.title="Stawi Jobs Matching"
+LABEL org.opencontainers.image.title="Stawi CV Matching"
 LABEL org.opencontainers.image.version=$VERSION
 LABEL org.opencontainers.image.revision=$REVISION
 LABEL org.opencontainers.image.created=$BUILDTIME

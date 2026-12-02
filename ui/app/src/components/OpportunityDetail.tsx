@@ -1,10 +1,28 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { fetchSnapshot } from '@/api/snapshot';
 import { pingApply, pingJobView } from '@/api/views';
-import { categoryLabel, isoInPast } from '@/utils/format';
-import { resolveDeadlineIso } from '@/utils/deadline';
-import { DeadlineDate } from '@/components/ui/DeadlineDate';
+import { categoryLabel, fmtMoney, isoInPast } from '@/utils/format';
+import {
+  applyHost,
+  countryName,
+  displayTitle,
+  monogram,
+  placeLabel,
+  rowDate,
+  shortDate,
+  safeExternalUrl,
+  sourceCredit,
+} from '@/utils/listing';
+import { employmentTypeLabel, seniorityLabel } from '@/utils/labels';
+import { starOpportunity, unstarOpportunity } from '@/api/candidates';
+import { useToast } from '@/hooks/useToast';
+import { Sheet } from '@/components/ui/Sheet';
+import { ErrorState } from '@/components/ui/States';
+import { kindMeta, type KindMeta } from '@design/kinds';
+import { BRAND, FREE_TIER } from '@design/brand';
+import { daysUntil, resolveDeadlineIso } from '@/utils/deadline';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { StringKey } from '@/i18n/strings';
 import {
@@ -19,25 +37,30 @@ import {
   isJob,
   isScholarship,
   isTender,
+  jobEmploymentType,
+  jobSeniority,
   type OpportunityKind,
   type OpportunitySnapshot,
 } from '@/types/snapshot';
-import { Icon } from '@/components/ui/Icon';
-import { getTypeMeta } from '@/constants/opportunityTypes';
 import HowToApplySection from '@/components/HowToApplySection';
+// Jobs are most of the traffic: their body ships with the page, not as a second request.
+import JobBody from '@/components/bodies/JobBody';
 import { OpportunitySideChat } from '@/components/OpportunitySideChat';
 import { RelatedOpportunities } from '@/components/RelatedOpportunities';
 import { JobFitPanel } from '@/components/JobFitPanel';
 import { useAuth } from '@/providers/AuthProvider';
-import { listHref, routeForPrefix } from '@/utils/opportunityHref';
 
 // Bodies are static imports: a lazy body would render a fallback first and
 // then shift the page under the server-rendered article (CLS).
-import JobBody from '@/components/bodies/JobBody';
 import ScholarshipBody from '@/components/bodies/ScholarshipBody';
 import TenderBody from '@/components/bodies/TenderBody';
 import DealBody from '@/components/bodies/DealBody';
 import FundingBody from '@/components/bodies/FundingBody';
+import { decodeEntities } from '@/utils/entities';
+import { useServerArticle } from '@/ssr/island';
+import { promoteSectionHeadings } from '@/utils/html';
+import StatsLine from '@/components/StatsLine';
+import FlagModal from '@/components/FlagModal';
 
 /**
  * The listing the Pages Function rendered into this page (functions/_lib/
@@ -60,6 +83,7 @@ export default function OpportunityDetail() {
   const { lang, t } = useI18n();
   const { hasSession } = useAuth();
   const autoApplyDone = useRef(false);
+  const serverArticle = useServerArticle();
 
   const route = (() => {
     if (typeof window === 'undefined') return null;
@@ -84,12 +108,13 @@ export default function OpportunityDetail() {
 
   // After login-to-apply (?apply=1), open the employer URL once for signed-in users.
   useEffect(() => {
-    if (!hasSession || !q.data?.apply_url || autoApplyDone.current) return;
+    const snap = q.data;
+    const applyUrl = safeExternalUrl(snap?.apply_url);
+    if (!hasSession || !snap || !applyUrl || autoApplyDone.current) return;
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     if (params.get('apply') !== '1') return;
     autoApplyDone.current = true;
-    const snap = q.data;
     trackApplyClick({
       canonical_job_id: snap.id,
       slug: snap.slug,
@@ -98,7 +123,7 @@ export default function OpportunityDetail() {
       dwell_ms: 0,
     });
     pingApply(snap.slug);
-    window.open(snap.apply_url, '_blank', 'noopener,noreferrer');
+    window.open(applyUrl, '_blank', 'noopener,noreferrer');
     params.delete('apply');
     const clean =
       window.location.pathname +
@@ -149,83 +174,83 @@ export default function OpportunityDetail() {
     return () => clearTimeout(engagedAt);
   }, [q.data, lang]);
 
-  if (!route) return <NotFound kind={undefined} t={t} />;
-  if (q.isLoading) return <Skeleton />;
-  if (q.isError) return <LoadError onRetry={() => q.refetch()} t={t} />;
-  if (!q.data) return <NotFound kind={inferKindFromPrefix(route.prefix)} t={t} />;
+  if (serverArticle) {
+    // The server's article is on screen (and is the LCP): keep it while the
+    // listing loads, enhance it for a job, replace it only when there is
+    // something else to show.
+    if (q.isLoading) return null;
+    if (q.data && q.data.kind === 'job') {
+      return (
+        <EnhancedJob article={serverArticle} snap={q.data} mountedAtRef={mountedAtRef} t={t} />
+      );
+    }
+  }
+  const full = (() => {
+    if (!route) return <NotFound kind={undefined} t={t} />;
+    if (q.isLoading) return <Skeleton />;
+    if (q.isError) return <LoadError onRetry={() => q.refetch()} t={t} />;
+    if (!q.data) return <NotFound kind={inferKindFromPrefix(route.prefix)} t={t} />;
+    return <FullDetail snap={q.data} mountedAtRef={mountedAtRef} t={t} />;
+  })();
+  return serverArticle ? <ReplaceArticle article={serverArticle}>{full}</ReplaceArticle> : full;
+}
 
-  const snap = q.data;
+function FullDetail({
+  snap,
+  mountedAtRef,
+  t,
+}: {
+  snap: OpportunitySnapshot;
+  mountedAtRef: { current: number };
+  t: (k: StringKey, fallback?: string) => string;
+}) {
+  const meta = kindMeta(snap.kind);
   const actionDeadline = resolveDeadlineIso({
     deadline: snap.deadline,
     expires_at: snap.expires_at,
     attributes: snap.attributes,
   });
   const expired = isoInPast(actionDeadline);
-  const canApply = !!snap.apply_url && !expired;
-
+  const applyUrl = safeExternalUrl(snap.apply_url);
+  const canApply = !!applyUrl && !expired;
   const primaryCategory = snap.categories?.[0];
+  const place = placeLabel(
+    [snap.anchor_location?.city, snap.anchor_location?.region].filter(Boolean).join(', '),
+    snap.anchor_location?.country
+  );
 
-  // min-h keeps the footer below the fold while the client-only parts (fit
-  // panel, related rail, chat) fill in under the server-rendered article, so
-  // short listings do not shift the page (CLS). Mirrored in functions/_lib.
   return (
-    <div className="mx-auto min-h-[100svh] max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-      {/* Meta-style split: listing left, outlined chat rail right (xl+) */}
-      <div className="flex flex-col gap-8 xl:flex-row xl:items-start xl:gap-8 xl:gap-x-12">
-        <article className="min-w-0 flex-1 xl:max-w-3xl xl:pr-2">
-          <Breadcrumbs prefix={route.prefix} category={primaryCategory} t={t} />
+    <div className="container-page min-h-screen pb-32 pt-6 sm:pt-10 lg:pb-10">
+      {/* JobPosting JSON-LD is server-rendered (functions/_lib/job-page.ts). */}
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-16">
+        <article className="min-w-0">
+          <Breadcrumbs
+            meta={meta}
+            country={snap.anchor_location?.country}
+            category={primaryCategory}
+          />
 
           {expired && (
-            <div
-              className="mt-4 rounded-md border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900"
-              role="status"
-            >
+            <p className="callout-warn mt-5" role="status">
               {expiredMessage(snap.kind, t)}
-            </div>
+            </p>
           )}
 
-          <header className="mt-4 flex items-start gap-4">
-            <IssuingEntityAvatar snap={snap} />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <h1 className="break-words text-2xl font-bold text-main [overflow-wrap:anywhere] sm:text-3xl">
-                  {snap.title}
-                </h1>
-                {snap.kind && getTypeMeta(snap.kind) && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-muted px-3 py-1 text-xs font-medium text-secondary">
-                    <Icon name={getTypeMeta(snap.kind)!.iconName} size={12} />
-                    {t(getTypeMeta(snap.kind)!.labelKey)}
-                  </span>
-                )}
+          <header className="mt-6">
+            {/* An informal ad may name no employer: no "?" tile, no empty name. */}
+            {decodeEntities(snap.issuing_entity ?? '').trim() && (
+              <div className="flex items-center gap-3 text-lg font-semibold text-main">
+                <IssuingEntityAvatar snap={snap} />
+                <span className="min-w-0 break-words">
+                  {decodeEntities(snap.issuing_entity ?? '')}
+                </span>
               </div>
-              <p className="mt-1 text-sm text-main">
-                <span className="font-medium">{snap.issuing_entity}</span>
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-secondary">
-                {snap.anchor_location?.city && <span>{snap.anchor_location.city}</span>}
-                {snap.anchor_location?.region && <span>{snap.anchor_location.region}</span>}
-                {snap.anchor_location?.country && <span>{snap.anchor_location.country}</span>}
-                {snap.remote && (
-                  <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs">
-                    {t('job.remote')}
-                  </span>
-                )}
-                <DeadlineDate
-                  deadline={snap.deadline}
-                  expires_at={snap.expires_at}
-                  posted_at={snap.posted_at}
-                  kind={snap.kind}
-                  attributes={snap.attributes}
-                  variant="full"
-                  showNoDeadline
-                  className="text-sm"
-                />
-              </div>
-              <div className="mt-4 flex flex-wrap items-center gap-3">
-                {canApply && <ApplyLink snap={snap} mountedAtRef={mountedAtRef} t={t} />}
-                <ShareButton title={snap.title} subtitle={snap.issuing_entity} t={t} />
-              </div>
-            </div>
+            )}
+            <h1 className="mt-4 break-words text-4xl [overflow-wrap:anywhere] sm:text-5xl">
+              {displayTitle(snap.title)}
+            </h1>
+            <Facts snap={snap} place={place} />
+            <Timeline postedAt={snap.posted_at} deadline={actionDeadline} />
           </header>
 
           {isJob(snap) && <JobBody snap={snap} />}
@@ -233,27 +258,199 @@ export default function OpportunityDetail() {
           {isTender(snap) && <TenderBody snap={snap} />}
           {isDeal(snap) && <DealBody snap={snap} />}
           {isFunding(snap) && <FundingBody snap={snap} />}
-
+          <SourceCredit snap={snap} />
+          {/* Inside the boundary: nothing renders under a body that is still
+                loading, so nothing gets pushed down. */}
           <HowToApplySection
             opportunityId={snap.id}
             slug={snap.slug}
             hasHowToApply={snap.has_how_to_apply}
           />
 
-          <JobFitPanel opportunityId={snap.id} title={snap.title} description={snap.description} />
-
-          {canApply && (
-            <div className="mt-12 flex justify-center">
-              <ApplyLink snap={snap} mountedAtRef={mountedAtRef} t={t} large />
-            </div>
-          )}
+          <div className="lg:hidden">
+            <JobFitPanel
+              opportunityId={snap.id}
+              title={snap.title}
+              description={snap.description}
+            />
+          </div>
 
           <RelatedOpportunities snap={snap} />
         </article>
 
-        <OpportunitySideChat snap={snap} />
+        <aside className="hidden lg:block" aria-label="Apply">
+          <div className="sticky top-24 flex flex-col gap-6">
+            <ApplyCard snap={snap} canApply={canApply} mountedAtRef={mountedAtRef} t={t} />
+            <JobFitPanel
+              opportunityId={snap.id}
+              title={snap.title}
+              description={snap.description}
+            />
+          </div>
+        </aside>
+      </div>
+
+      {/* Phone: the apply action is always in reach. */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-muted bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 shadow-sticky backdrop-blur lg:hidden">
+        <div className="mx-auto flex max-w-container items-center gap-2">
+          <ApplyBarActions snap={snap} canApply={canApply} mountedAtRef={mountedAtRef} t={t} />
+        </div>
       </div>
     </div>
+  );
+}
+
+/** Whether the listing has a safe apply link and has not closed. */
+function applyState(snap: OpportunitySnapshot): { canApply: boolean } {
+  const actionDeadline = resolveDeadlineIso({
+    deadline: snap.deadline,
+    expires_at: snap.expires_at,
+    attributes: snap.attributes,
+  });
+  return { canApply: !!safeExternalUrl(snap.apply_url) && !isoInPast(actionDeadline) };
+}
+
+/**
+ * A slot in the server article (functions/_lib/job-page.ts, data-slot=…):
+ * its server content (a plain apply link, or nothing) gives way to a host
+ * element the island portals into. Swapped in a layout effect, before the
+ * browser paints, so nothing flashes; the rest of the article is untouched.
+ */
+function useSlot(article: HTMLElement, name: string): HTMLElement {
+  const [host] = useState(() => {
+    const el = document.createElement('div');
+    el.style.display = 'contents';
+    return el;
+  });
+  useLayoutEffect(() => {
+    const slot = article.querySelector<HTMLElement>(`[data-slot="${name}"]`);
+    if (!slot) return;
+    const before = Array.from(slot.childNodes);
+    slot.replaceChildren(host);
+    return () => slot.replaceChildren(...before);
+  }, [article, name, host]);
+  return host;
+}
+
+/**
+ * Job page with the server's article on screen: keep the article (company,
+ * heading, facts, description: the LCP) and add only what needs the
+ * browser: apply and save actions, the ask sheet, stats, the flag form, how
+ * to apply, job fit and related listings. createRoot over the article would
+ * replace the heading with an identical new node after the bundle runs,
+ * which the browser reports as a new, later LCP.
+ */
+function EnhancedJob({
+  article,
+  snap,
+  mountedAtRef,
+  t,
+}: {
+  article: HTMLElement;
+  snap: OpportunitySnapshot;
+  mountedAtRef: { current: number };
+  t: (k: StringKey, fallback?: string) => string;
+}) {
+  const afterDescription = useSlot(article, 'after-description');
+  const afterArticle = useSlot(article, 'after-article');
+  const applyCard = useSlot(article, 'apply-card');
+  const asideExtra = useSlot(article, 'aside-extra');
+  const applyBar = useSlot(article, 'apply-bar');
+  const { canApply } = applyState(snap);
+
+  // DescriptionBody's outline pass, on the server's description in place.
+  useLayoutEffect(() => {
+    const body = article.querySelector('.prose-job');
+    if (body) promoteSectionHeadings(body);
+  }, [article]);
+
+  return (
+    <>
+      {createPortal(
+        <>
+          <StatsLine slug={snap.slug} />
+          <FlagModal slug={snap.slug} />
+        </>,
+        afterDescription
+      )}
+      {createPortal(
+        <>
+          <HowToApplySection
+            opportunityId={snap.id}
+            slug={snap.slug}
+            hasHowToApply={snap.has_how_to_apply}
+          />
+          <div className="lg:hidden">
+            <JobFitPanel
+              opportunityId={snap.id}
+              title={snap.title}
+              description={snap.description}
+            />
+          </div>
+          <RelatedOpportunities snap={snap} />
+        </>,
+        afterArticle
+      )}
+      {createPortal(
+        <ApplyCard snap={snap} canApply={canApply} mountedAtRef={mountedAtRef} t={t} />,
+        applyCard
+      )}
+      {createPortal(
+        <JobFitPanel opportunityId={snap.id} title={snap.title} description={snap.description} />,
+        asideExtra
+      )}
+      {createPortal(
+        <ApplyBarActions snap={snap} canApply={canApply} mountedAtRef={mountedAtRef} t={t} />,
+        applyBar
+      )}
+    </>
+  );
+}
+
+/**
+ * The server article cannot be kept (another listing type, not found, an
+ * error): render the island's own view in the mount in its place.
+ */
+function ReplaceArticle({ article, children }: { article: HTMLElement; children: ReactNode }) {
+  const mount = article.parentElement;
+  useLayoutEffect(() => {
+    article.hidden = true;
+    return () => {
+      article.hidden = false;
+    };
+  }, [article]);
+  return mount ? createPortal(children, mount) : null;
+}
+
+function ApplyBarActions({
+  snap,
+  canApply,
+  mountedAtRef,
+  t,
+}: {
+  snap: OpportunitySnapshot;
+  canApply: boolean;
+  mountedAtRef: { current: number };
+  t: (k: StringKey, fallback?: string) => string;
+}) {
+  const meta = kindMeta(snap.kind);
+  return (
+    <>
+      {canApply ? (
+        <ApplyLink
+          snap={snap}
+          mountedAtRef={mountedAtRef}
+          t={t}
+          className="btn-primary min-w-0 flex-1 whitespace-normal text-center leading-tight"
+        />
+      ) : (
+        <a href={`/${meta.path}/`} className="btn-primary flex-1">
+          Browse open {meta.label.toLowerCase()}
+        </a>
+      )}
+      <SaveButton snap={snap} compact />
+      <AskButton snap={snap} compact />
+    </>
   );
 }
 
@@ -265,17 +462,16 @@ function ApplyLink({
   snap,
   mountedAtRef,
   t,
-  large = false,
+  className = 'btn-primary btn-block btn-lg h-auto whitespace-normal py-3 text-center leading-snug',
 }: {
   snap: OpportunitySnapshot;
   mountedAtRef: { current: number };
   t: (k: StringKey, fallback?: string) => string;
-  large?: boolean;
+  className?: string;
 }) {
   const { hasSession, ready, login } = useAuth();
-  const className = large ? 'btn-primary px-8 py-3 text-base' : 'btn-primary';
-  // Same label for everyone; anonymous users are sent through sign-in first.
-  const label = applyCtaLabel(snap.kind, t);
+  const label = applyCtaLabel(snap, t);
+  const applyUrl = safeExternalUrl(snap.apply_url);
 
   const track = () => {
     trackApplyClick({
@@ -292,8 +488,8 @@ function ApplyLink({
   const openEmployer = () => {
     track();
     pingApply(snap.slug);
-    if (snap.apply_url) {
-      window.open(snap.apply_url, '_blank', 'noopener,noreferrer');
+    if (applyUrl) {
+      window.open(applyUrl, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -318,42 +514,28 @@ function ApplyLink({
   };
 
   // Wait for auth resolve so we don't start OIDC mid-session-restore.
-  if (!ready) {
-    return (
-      <span className={`${className} pointer-events-none opacity-60`} aria-busy="true">
-        {label}
-      </span>
-    );
-  }
-
   return (
-    <button type="button" onClick={onClick} className={className}>
-      {label}
-      {!large && (
-        <svg className="ml-1.5 h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-          <path d="M11 3a1 1 0 100 2h2.586l-6.293 6.293a1 1 0 101.414 1.414L15 6.414V9a1 1 0 102 0V4a1 1 0 00-1-1h-5z" />
-          <path d="M5 5a2 2 0 00-2 2v8a2 2 0 002 2h8a2 2 0 002-2v-3a1 1 0 10-2 0v3H5V7h3a1 1 0 100-2H5z" />
-        </svg>
-      )}
+    <button
+      type="button"
+      onClick={onClick}
+      className={className}
+      disabled={!ready}
+      aria-busy={!ready || undefined}
+      data-testid="apply-button"
+    >
+      <span className="min-w-0 break-words">{label}</span>
     </button>
   );
 }
 
+/** "Apply on brightermonday.co.ke", "Bid on …"; the destination is always named. */
 function applyCtaLabel(
-  kind: OpportunityKind,
+  snap: OpportunitySnapshot,
   t: (k: StringKey, fallback?: string) => string
 ): string {
-  switch (kind) {
-    case 'deal':
-      return t('cta.redeemNow');
-    case 'tender':
-      return t('cta.submitBid');
-    case 'scholarship':
-    case 'funding':
-    case 'job':
-    default:
-      return t('cta.applyNow');
-  }
+  const verb = kindMeta(snap.kind).applyVerb;
+  const host = applyHost(snap.apply_url);
+  return host ? `${verb} on ${host}` : t('cta.applyNow');
 }
 
 function expiredMessage(
@@ -393,35 +575,41 @@ function inferKindFromPrefix(prefix: string): OpportunityKind | undefined {
 }
 
 function Breadcrumbs({
-  prefix,
+  meta,
+  country,
   category,
-  t,
 }: {
-  prefix: string;
+  meta: KindMeta;
+  country?: string;
   category?: string;
-  t: (k: StringKey, fallback?: string) => string;
 }) {
+  const crumbs: { href?: string; label: string }[] = [
+    { href: `/${meta.path}/`, label: meta.label },
+  ];
+  if (meta.kind === 'job' && country && /^[A-Za-z]{2}$/.test(country)) {
+    crumbs.push({ href: `/l/${country.toLowerCase()}/`, label: countryName(country) });
+  }
+  if (meta.kind === 'job' && category) {
+    crumbs.push({
+      href: `/categories/${encodeURIComponent(category)}/`,
+      label: categoryLabel(category),
+    });
+  }
   return (
     <nav aria-label="Breadcrumb" className="text-sm text-secondary">
-      <a href="/" className="hover:text-main">
-        {t('common.home')}
-      </a>
-      <span className="mx-1.5">/</span>
-      {routeForPrefix(prefix) ? (
-        <a href={`/${prefix}/`} className="hover:text-main">
-          {routeForPrefix(prefix)!.plural}
-        </a>
-      ) : (
-        <span className="capitalize">{prefix}</span>
-      )}
-      {category && (
-        <>
-          <span className="mx-1.5">/</span>
-          <a href={`/categories/${encodeURIComponent(category)}/`} className="hover:text-main">
-            {categoryLabel(category)}
-          </a>
-        </>
-      )}
+      <ol className="flex flex-wrap items-center gap-1.5">
+        {crumbs.map((c, i) => (
+          <li key={c.label} className="flex items-center gap-1.5">
+            {i > 0 && <span aria-hidden="true">/</span>}
+            <a
+              href={c.href}
+              className="rounded underline-offset-[3px] hover:text-main hover:underline"
+            >
+              {c.label}
+            </a>
+          </li>
+        ))}
+      </ol>
     </nav>
   );
 }
@@ -435,21 +623,242 @@ function IssuingEntityAvatar({ snap }: { snap: OpportunitySnapshot }) {
     return (
       <img
         src={logo}
-        alt={`${snap.issuing_entity} logo`}
-        className="h-14 w-14 shrink-0 rounded-lg border border-muted object-contain bg-surface"
-        width={56}
-        height={56}
+        alt=""
+        width={48}
+        height={48}
+        className="h-12 w-12 shrink-0 rounded-leaf-sm border border-muted bg-surface object-contain"
       />
     );
   }
-  const initial = (snap.issuing_entity || '?').trim().slice(0, 1).toUpperCase();
   return (
-    <div
-      className="flex h-14 w-14 shrink-0 items-center justify-center rounded bg-surface-muted text-xl font-semibold text-main"
+    <span
+      className="grid h-12 w-12 shrink-0 place-items-center rounded-leaf-sm bg-surface-muted text-lg font-bold text-brand-ink"
       aria-hidden="true"
     >
-      {initial}
+      {monogram(snap.issuing_entity)}
+    </span>
+  );
+}
+
+/** Facts as a definition list: place, job type, level, pay (only what is known). */
+function Facts({ snap, place }: { snap: OpportunitySnapshot; place: string }) {
+  const period =
+    typeof snap.attributes?.salary_period === 'string'
+      ? (snap.attributes.salary_period as string)
+      : '';
+  const money = fmtMoney(snap.amount_min, snap.amount_max, snap.currency, period);
+  const facts: [string, string][] = [];
+  const where = [place, snap.remote ? 'Remote' : ''].filter(Boolean).join(' · ');
+  if (where) facts.push(['Location', where]);
+  if (isJob(snap)) {
+    const type = employmentTypeLabel(jobEmploymentType(snap));
+    if (type) facts.push(['Job type', type]);
+    const level = seniorityLabel(jobSeniority(snap));
+    if (level) facts.push(['Level', level]);
+    facts.push(['Pay', money || 'Not stated']);
+  } else if (money) {
+    facts.push(['Value', money]);
+  }
+  if (!facts.length) return null;
+  return (
+    <dl
+      className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 sm:flex sm:flex-wrap sm:gap-x-10"
+      data-testid="job-facts"
+    >
+      {facts.map(([k, v]) => (
+        <div key={k} className="min-w-0">
+          <dt className="text-sm font-semibold text-secondary">{k}</dt>
+          <dd className="mt-0.5 break-words font-semibold text-main">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * Posted → closes (Shamba): how much of the window is gone, in words first.
+ * Only drawn when both dates are real; otherwise a single line.
+ */
+function Timeline({ postedAt, deadline }: { postedAt?: string | null; deadline?: string | null }) {
+  const now = Date.now();
+  const posted = rowDate(null, postedAt, now)?.label;
+  if (!deadline) {
+    return posted ? <p className="meta mt-6">{posted}</p> : null;
+  }
+  const left = daysUntil(deadline, now);
+  if (left === null) return null;
+  const start = postedAt ? Date.parse(postedAt) : NaN;
+  const end = Date.parse(deadline);
+  const pct =
+    Number.isFinite(start) && end > start
+      ? Math.min(100, Math.max(2, ((now - start) / (end - start)) * 100))
+      : null;
+  const leftText =
+    left < 0
+      ? 'Closed'
+      : left === 0
+        ? 'Closes today'
+        : `${left} ${left === 1 ? 'day' : 'days'} left`;
+  const summary = [posted, leftText, `closes ${shortDate(deadline, now)}`]
+    .filter(Boolean)
+    .join(', ');
+  return (
+    <div className="mt-7 max-w-xl" role="group" aria-label={summary}>
+      {pct !== null && (
+        <div
+          className="relative h-2.5 rounded-full bg-surface-muted ring-1 ring-inset ring-muted"
+          aria-hidden="true"
+        >
+          <div
+            className="absolute inset-y-0 left-0 rounded-full bg-brand"
+            style={{ width: `${pct}%` }}
+          />
+          <div
+            className="absolute -top-[7px] h-6 w-6 -translate-x-1/2 rounded-leaf-sm bg-millet ring-[3px] ring-page"
+            style={{ left: `${pct}%` }}
+          />
+        </div>
+      )}
+      <div className="mt-3 flex justify-between gap-3 text-sm text-secondary" aria-hidden="true">
+        <span>{posted ?? ''}</span>
+        <span className={left <= 3 ? 'font-semibold text-warning-ink' : 'font-semibold text-main'}>
+          {leftText}
+        </span>
+        <span>
+          Closes <b className="text-main">{shortDate(deadline, now)}</b>
+        </span>
+      </div>
     </div>
+  );
+}
+
+function ApplyCard({
+  snap,
+  canApply,
+  mountedAtRef,
+  t,
+}: {
+  snap: OpportunitySnapshot;
+  canApply: boolean;
+  mountedAtRef: { current: number };
+  t: (k: StringKey, fallback?: string) => string;
+}) {
+  const meta = kindMeta(snap.kind);
+  return (
+    <div className="flex flex-col gap-3 rounded-leaf bg-surface-muted p-6">
+      {canApply ? (
+        <ApplyLink snap={snap} mountedAtRef={mountedAtRef} t={t} />
+      ) : (
+        <a href={`/${meta.path}/`} className="btn-primary btn-block btn-lg">
+          Browse open {meta.label.toLowerCase()}
+        </a>
+      )}
+      <div className="flex gap-2">
+        <SaveButton snap={snap} />
+        <ShareButton title={snap.title} subtitle={snap.issuing_entity} t={t} />
+      </div>
+      <AskButton snap={snap} />
+      <p className="text-sm text-secondary">
+        You apply on the {meta.kind === 'job' ? "employer's" : 'original'} listing. {BRAND.name}{' '}
+        never charges you to apply.
+      </p>
+    </div>
+  );
+}
+
+function SaveButton({ snap, compact = false }: { snap: OpportunitySnapshot; compact?: boolean }) {
+  const { hasSession, login } = useAuth();
+  const { push: toast } = useToast();
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const onClick = async () => {
+    if (!hasSession) {
+      void login();
+      return;
+    }
+    setBusy(true);
+    try {
+      if (saved) await unstarOpportunity(snap.id);
+      else await starOpportunity(snap.id);
+      setSaved(!saved);
+      toast(saved ? 'Removed from saved' : 'Saved. Find it under Saved.', 'success');
+    } catch (err) {
+      // 402 saved_jobs_limit: the free plan's cap (ui/data/free_tier.json).
+      if (err instanceof Error && /^API 402\b/.test(err.message)) {
+        toast(
+          `You've saved ${FREE_TIER.savedJobsLimit} jobs, the free plan's limit. Remove one in Saved, or see plans to save more.`,
+          'info'
+        );
+      } else {
+        toast('Could not save just now. Try again.', 'error');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={() => void onClick()}
+      aria-pressed={saved}
+      disabled={busy}
+      aria-label={compact ? (saved ? 'Saved' : 'Save') : undefined}
+      className={compact ? 'nav-icon shrink-0 border-[1.5px] border-muted' : 'btn-secondary flex-1'}
+    >
+      <svg
+        className="h-5 w-5"
+        viewBox="0 0 24 24"
+        fill={saved ? 'currentColor' : 'none'}
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M6 3h12v18l-6-4-6 4z" />
+      </svg>
+      {!compact && (saved ? 'Saved' : 'Save')}
+    </button>
+  );
+}
+
+function AskButton({ snap, compact = false }: { snap: OpportunitySnapshot; compact?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
+        aria-label={compact ? 'Ask about this job' : undefined}
+        className={
+          compact ? 'nav-icon shrink-0 border-[1.5px] border-muted' : 'btn-ghost btn-block'
+        }
+      >
+        <svg
+          className="h-5 w-5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" />
+        </svg>
+        {!compact && 'Ask about this job'}
+      </button>
+      <Sheet
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Ask about this job"
+        className="md:w-[30rem]"
+      >
+        <div className="-mx-5 -my-4 h-[70vh] md:h-full">
+          <OpportunitySideChat snap={snap} />
+        </div>
+      </Sheet>
+    </>
   );
 }
 
@@ -462,12 +871,13 @@ function ShareButton({
   subtitle: string;
   t: (k: StringKey, fallback?: string) => string;
 }) {
+  const { push: toast } = useToast();
   const canShare = typeof navigator !== 'undefined' && 'share' in navigator;
   async function onClick() {
     const url = window.location.href;
     if (canShare) {
       try {
-        await navigator.share({ title, text: `${title} — ${subtitle}`, url });
+        await navigator.share({ title, text: `${title}, ${subtitle}`, url });
         return;
       } catch {
         // fall through to clipboard fallback
@@ -475,43 +885,64 @@ function ShareButton({
     }
     try {
       await navigator.clipboard.writeText(url);
+      toast('Link copied', 'success');
     } catch {
-      // clipboard blocked — noop
+      // clipboard blocked: noop
     }
   }
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="inline-flex items-center rounded-md border border-muted bg-surface px-4 py-2 text-sm font-medium text-secondary hover:bg-surface-muted"
-    >
+    <button type="button" onClick={() => void onClick()} className="btn-secondary flex-1">
       <svg
-        className="mr-1.5 h-4 w-4"
+        className="h-5 w-5"
+        viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        viewBox="0 0 24 24"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
         aria-hidden="true"
       >
-        <path
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth="2"
-          d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"
-        />
+        <path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13" />
       </svg>
       {canShare ? t('cta.share') : t('cta.copyLink')}
     </button>
   );
 }
 
+/** Same boxes as the loaded page, so nothing jumps when data lands. */
 function Skeleton() {
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">
-      <div className="animate-pulse space-y-3">
-        <div className="h-5 w-32 rounded bg-surface-muted" />
-        <div className="h-8 w-2/3 rounded bg-surface-muted" />
-        <div className="h-4 w-1/2 rounded bg-surface-muted" />
-        <div className="mt-6 h-40 rounded-lg bg-surface-muted" />
+    <div
+      className="container-page min-h-screen pb-32 pt-6 sm:pt-10 lg:pb-10"
+      aria-busy="true"
+      aria-label="Loading listing"
+    >
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-16" aria-hidden="true">
+        <div>
+          <div className="skeleton h-4 w-40" />
+          <div className="mt-6 flex items-center gap-3">
+            <span className="skeleton h-12 w-12 rounded-leaf-sm" />
+            <span className="skeleton h-5 w-40" />
+          </div>
+          <div className="skeleton mt-4 h-11 w-4/5" />
+          <div className="skeleton mt-3 h-11 w-1/2" />
+          <div className="mt-6 flex gap-10">
+            {[0, 1, 2].map((i) => (
+              <div key={i}>
+                <div className="skeleton h-3.5 w-16" />
+                <div className="skeleton mt-2 h-4 w-24" />
+              </div>
+            ))}
+          </div>
+          <div className="mt-10 space-y-3">
+            {[100, 92, 96, 70, 88].map((w) => (
+              <div key={w} className="skeleton h-4" style={{ width: `${w}%` }} />
+            ))}
+          </div>
+        </div>
+        <div className="hidden lg:block">
+          <div className="skeleton h-56 rounded-leaf" />
+        </div>
       </div>
     </div>
   );
@@ -524,17 +955,20 @@ function NotFound({
   kind: OpportunityKind | undefined;
   t: (k: StringKey, fallback?: string) => string;
 }) {
-  const label = kind ?? 'opportunity';
-  const browseHref = listHref(kind);
+  const meta = kindMeta(kind);
   return (
-    <div className="mx-auto max-w-md py-16 text-center">
-      <h1 className="text-2xl font-semibold text-main capitalize">
-        {label} {t('error.notFound')}
-      </h1>
-      <p className="mt-2 text-secondary">{t('error.listingRemoved')}</p>
-      <a href={browseHref} className="btn-primary mt-6">
-        {t('cta.browseAll')}
-      </a>
+    <div className="container-narrow py-16 sm:py-24">
+      <span className="eyebrow">Not found</span>
+      <h1 className="mt-4 text-4xl">This {meta.singular} has closed or moved.</h1>
+      <p className="lead mt-3">{t('error.listingRemoved')}</p>
+      <div className="mt-8 flex flex-wrap gap-3">
+        <a href={`/${meta.path}/`} className="btn-primary">
+          Browse open {meta.label.toLowerCase()}
+        </a>
+        <a href="/search/" className="btn-secondary">
+          Search
+        </a>
+      </div>
     </div>
   );
 }
@@ -547,12 +981,38 @@ function LoadError({
   t: (k: StringKey, fallback?: string) => string;
 }) {
   return (
-    <div className="mx-auto max-w-md py-16 text-center">
-      <h1 className="text-xl font-semibold text-main">{t('error.somethingWrong')}</h1>
-      <p className="mt-2 text-secondary">{t('error.couldNotLoad')}</p>
-      <button type="button" onClick={onRetry} className="btn-primary mt-6">
-        {t('cta.tryAgain')}
-      </button>
+    <div className="container-narrow py-16 sm:py-24">
+      <ErrorState
+        title={t('error.somethingWrong')}
+        action={
+          <button type="button" onClick={onRetry} className="btn-primary">
+            {t('cta.tryAgain')}
+          </button>
+        }
+      >
+        {t('error.couldNotLoad')}
+      </ErrorState>
     </div>
+  );
+}
+
+/**
+ * The credit a source's terms require (API source_credit): "Source: RemoteOK"
+ * with a plain, followed link to the listing on the source's site, shown to
+ * every visitor. Mirrors sourceCreditHtml in functions/_lib/job-page.ts.
+ */
+function SourceCredit({ snap }: { snap: OpportunitySnapshot }) {
+  const credit = sourceCredit(snap);
+  if (!credit) return null;
+  return (
+    <p className="mt-8 text-sm text-secondary" data-testid="source-credit">
+      Source:{' '}
+      <a
+        href={credit.url}
+        className="font-semibold text-main underline underline-offset-[3px] hover:text-brand-ink"
+      >
+        {credit.name}
+      </a>
+    </p>
   );
 }

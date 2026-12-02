@@ -33,50 +33,34 @@ const base: SearchResult = {
 describe('JobRow', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-07-15T12:00:00Z'));
+    vi.setSystemTime(new Date('2026-11-20T12:00:00Z'));
   });
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('shows deadline remaining time, not posted date', () => {
+  it('shows the days left to a real deadline, not the posting date', () => {
     wrap(<JobRow result={base} />);
-    // short form for future deadline within 14 days of July 15 → Dec 1 is later
-    // so absolute date
+    expect(screen.getByText('11 days left')).toBeInTheDocument();
     expect(screen.queryByText(/posted/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/ago/i)).not.toBeInTheDocument();
-    // Has a time element for the deadline
-    expect(document.querySelector('time[data-date-source="deadline"]')).toBeTruthy();
-  });
-
-  it('marks past-due jobs as Expired', () => {
-    wrap(
-      <JobRow
-        result={{
-          ...base,
-          deadline: '2026-07-01T00:00:00Z',
-        }}
-      />
+    expect(document.querySelector('time[data-date-source="deadline"]')).toHaveAttribute(
+      'datetime',
+      base.deadline!
     );
-    expect(screen.getAllByText(/expired/i).length).toBeGreaterThan(0);
-    expect(screen.getByRole('link', { name: /expired/i })).toBeInTheDocument();
   });
 
-  it('does not show a date chip when there is no deadline', () => {
-    wrap(
-      <JobRow
-        result={{
-          ...base,
-          deadline: null,
-          posted_at: '2026-07-01T00:00:00Z',
-        }}
-      />
-    );
-    expect(document.querySelector('time')).toBeNull();
-    expect(screen.queryByText(/posted/i)).not.toBeInTheDocument();
+  it('marks a past deadline as closed', () => {
+    wrap(<JobRow result={{ ...base, deadline: '2026-11-01T00:00:00Z' }} />);
+    expect(screen.getByText('Closed')).toBeInTheDocument();
   });
 
-  it('links a job row to /jobs/<slug>/ and names the link by its visible text', () => {
+  it('falls back to the posting age when the source gave no deadline', () => {
+    wrap(<JobRow result={{ ...base, deadline: null, posted_at: '2026-11-17T08:00:00Z' }} />);
+    expect(screen.getByText('Posted 3 days ago')).toBeInTheDocument();
+    expect(document.querySelector('time[data-date-source="posted"]')).toBeTruthy();
+  });
+
+  it('links a job row to /jobs/<slug>/ and names the link by its title', () => {
     wrap(
       <ul>
         <JobRow result={base} />
@@ -85,7 +69,29 @@ describe('JobRow', () => {
     const link = screen.getByRole('link');
     expect(link).toHaveAttribute('href', '/jobs/senior-engineer-acme/');
     expect(link).not.toHaveAttribute('aria-label');
-    expect(link).toHaveAccessibleName(/Senior Engineer/);
+    expect(link).toHaveAccessibleName('Senior Engineer');
+    expect(link).toHaveAccessibleDescription(/Nairobi, Kenya/);
+  });
+
+  it('shows a readable place, salary and remote label', () => {
+    wrap(
+      <JobRow
+        result={{
+          ...base,
+          location_text: 'Nairobi, Nairobi, KE',
+          salary_min: 1000,
+          salary_max: 2000,
+        }}
+      />
+    );
+    expect(screen.getByText(/Nairobi, Kenya/)).toBeInTheDocument();
+    expect(screen.getByText('USD 1,000–2,000')).toBeInTheDocument();
+    expect(screen.getByText(/Remote/)).toBeInTheDocument();
+  });
+
+  it('calms a shouting title', () => {
+    wrap(<JobRow result={{ ...base, title: 'SENIOR ACCOUNTANT' }} />);
+    expect(screen.getByTestId('job-row-title')).toHaveTextContent('Senior Accountant');
   });
 
   it.each([
@@ -93,10 +99,10 @@ describe('JobRow', () => {
     ['tender', '/tenders/senior-engineer-acme/'],
     ['deal', '/deals/senior-engineer-acme/'],
     ['funding', '/funding/senior-engineer-acme/'],
-  ] as const)('links a %s row to its own detail page', (kind, href) => {
+  ] as const)('links a %s row to its own section', (kind, href) => {
     wrap(
       <ul>
-        <JobRow result={{ ...base, kind }} />
+        <JobRow result={{ ...base, kind }} showKind />
       </ul>
     );
     expect(screen.getByRole('link')).toHaveAttribute('href', href);

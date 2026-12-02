@@ -1,3 +1,4 @@
+import { BRAND } from '@design/brand';
 // UI string catalog. English is the canonical and only shipped language.
 // Keep this flat so missing-key fallbacks are a single lookup.
 
@@ -272,6 +273,9 @@ export interface Strings {
   'dash.billing': string;
   'dash.active': string;
   'dash.renewsOn': string;
+  'dash.accessUntil': string;
+  'dash.onePass': string;
+  'dash.buyNextMonth': string;
   'dash.changePlanOrCancel': string;
   'dash.signInTitle': string;
   'dash.signInHint': string;
@@ -431,7 +435,6 @@ export interface Strings {
   'onboard.countryPlaceholder': string;
   'onboard.planUpgradeHint': string;
   'onboard.matchesPerWeek': string;
-  'onboard.includesAgent': string;
   'onboard.agreeTermsLabel': string;
   'onboard.agreeTermsAnd': string;
   'onboard.paymentRedirectHint': string;
@@ -650,7 +653,7 @@ const en: Strings = {
   'job.translatedNotice': 'Automatically translated from the original posting.',
   'job.howToApply': 'How to apply',
   'job.howToApplyLocked':
-    'Application instructions are available to members. Subscribe to unlock email steps, contacts, and portal notes for this listing.',
+    'This advert has its own steps to apply. Members see them here: the email steps, contacts and portal notes, so the application is not rejected for missing them.',
   'job.howToApplyEmpty': 'No extra application steps on file — use the Apply button above.',
   'howToApply.retry': 'Retry',
   'howToApply.fetchError': 'Failed to load application instructions.',
@@ -709,7 +712,7 @@ const en: Strings = {
   'free.lockedTitle': '{n} more matches are waiting',
   'free.lockedTitleOne': '1 more match is waiting',
   'free.lockedBody':
-    'Your free plan shows your top matches. Upgrade to see every match, get weekly digests and higher caps.',
+    'Free shows your top matches. Starter unlocks every one, with a fit score and the steps to apply, and alerts you the day new matches appear instead of 2 days later.',
   'free.upgrade': 'See plans and upgrade',
   'deadline.none': 'No deadline listed',
   'nav.searchShort': 'Search',
@@ -830,7 +833,7 @@ const en: Strings = {
     "Tell us what you're looking for so we can surface the most relevant roles.",
   'onboard.preferencesHint': "We'll filter out roles that don't match your location and timezone.",
   'onboard.choosePlanHint':
-    'You can upgrade or cancel any time. All plans include AI matches at 70%+ fit and email digests.',
+    'Each payment covers one month and does not renew on its own. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.targetJobTitle': 'Target job title',
   'onboard.targetJobTitlePlaceholder': 'e.g. Senior Software Engineer',
   'onboard.experienceLevel': 'Experience level',
@@ -875,9 +878,8 @@ const en: Strings = {
   'onboard.country': 'Country',
   'onboard.countryPlaceholder': 'e.g. Kenya',
   'onboard.planUpgradeHint':
-    'You can upgrade or cancel any time. All plans include AI matches at 70%+ fit and email digests.',
+    'Each payment covers one month and does not renew on its own. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.matchesPerWeek': 'Up to {count} matches per week',
-  'onboard.includesAgent': 'Includes a dedicated agent',
   'onboard.agreeTermsLabel': 'I agree to the',
   'onboard.agreeTermsAnd': 'and',
   'onboard.paymentRedirectHint':
@@ -927,7 +929,10 @@ const en: Strings = {
   'dash.preferencesFailed': "Couldn't save preferences.",
   'dash.billing': 'Billing',
   'dash.active': 'Active',
-  'dash.renewsOn': 'Renews on',
+  'dash.renewsOn': 'Access until',
+  'dash.accessUntil': 'Access until',
+  'dash.onePass': 'one-month pass',
+  'dash.buyNextMonth': 'Buy next month',
   'dash.changePlanOrCancel': 'Change plan or cancel →',
   'dash.signInTitle': 'Sign in to continue',
   'dash.signInHint': 'Your dashboard shows your plan, matches, and saved jobs.',
@@ -945,8 +950,8 @@ const en: Strings = {
     "We'll only run our matching engine on your CV once a plan is active. It takes two minutes.",
   'dash.openingPayment': 'Opening payment…',
   'dash.payPerMonth': 'Pay',
-  'dash.perMonth': '/month',
-  'dash.welcomeTitle': 'Welcome to Stawi Jobs!',
+  'dash.perMonth': 'for one month',
+  'dash.welcomeTitle': `Welcome to ${BRAND.name}`,
   'dash.welcomeBody':
     'We match you with the best opportunities across Africa. Start by completing your profile and setting your preferences.',
   'dash.welcomeDismiss': 'Dismiss',
@@ -992,28 +997,28 @@ const en: Strings = {
   'plan.currentPlan': 'Current plan',
   'plan.newPlan': 'New plan',
   'plan.proratedAmount': 'Prorated amount',
-  'plan.nextBilling': 'Next billing date',
+  'plan.nextBilling': 'Your pass runs until',
   'plan.confirmChange': 'Confirm change',
   'plan.changeSuccess': 'Plan changed to {plan}!',
   'plan.changeError': "Couldn't change plan. Try again.",
   'plan.managedChangeHint': 'Contact your agent to change plans.',
 
-  'cancel.title': 'Cancel subscription',
-  'cancel.reason': "What's the main reason?",
+  'cancel.title': 'Stop reminders',
+  'cancel.reason': "What's the main reason? (optional)",
   'cancel.foundJob': 'I found a job already',
   'cancel.tooExpensive': 'Too expensive',
   'cancel.notEnoughMatches': 'Not enough matches',
   'cancel.justPausing': 'Just taking a break',
   'cancel.other': 'Other',
   'cancel.foundJobMessage': "Congratulations! We'll keep your profile in case things change.",
-  'cancel.tooExpensiveHint': 'Did you know Pro is 5× the matches?',
-  'cancel.pauseHint': 'You can pause instead. Matches resume when you return.',
-  'cancel.confirmTitle': 'Are you sure?',
+  'cancel.tooExpensiveHint': 'You can stay on the free plan and buy a month only when you need it.',
+  'cancel.pauseHint': 'Your matches stay here. Buy another month whenever you are ready.',
+  'cancel.confirmTitle': 'Stop the reminders?',
   'cancel.confirmBody':
-    "Your subscription will end on {date}. You'll lose access to matching and your profile will be paused.",
-  'cancel.confirmCheckbox': 'I understand my subscription will be cancelled',
-  'cancel.confirmButton': 'Cancel subscription',
-  'cancel.success': 'Your subscription has been cancelled.',
+    "Your pass does not renew and you will not be charged again. We'll stop reminding you to buy another month. Your access continues until {date}.",
+  'cancel.confirmCheckbox': 'I understand my access continues until the pass ends',
+  'cancel.confirmButton': 'Stop reminders',
+  'cancel.success': 'Reminders stopped',
 
   'usage.title': 'Usage history',
   'usage.week': 'Week',

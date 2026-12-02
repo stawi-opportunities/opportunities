@@ -1,0 +1,9 @@
+{{- /* Fill placeholders in content strings: {brand} with the product name,
+       and the free-plan limits from data/free_tier.json ({freeMatches},
+       {alertDelayHours}, {savedJobsLimit}), so copy never drifts from them. */ -}}
+{{- $free := hugo.Data.free_tier -}}
+{{- $s := replace (string .) "{brand}" hugo.Data.brand.name -}}
+{{- $s = replace $s "{freeMatches}" (string $free.visibleMatches) -}}
+{{- $s = replace $s "{alertDelayHours}" (string $free.alertDelayHours) -}}
+{{- $s = replace $s "{savedJobsLimit}" (string $free.savedJobsLimit) -}}
+{{- return $s -}}

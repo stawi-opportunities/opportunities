@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@/components/ui";
 import { AppGate } from "@/components/AppGate";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Layout } from "@/components/Layout";
 import { SourceList } from "@/pages/SourceList";
 import { SourceTrace } from "@/pages/SourceTrace";
@@ -16,6 +17,9 @@ import { DefinitionEditor } from "@/pages/DefinitionEditor";
 import { OpsOverview } from "@/pages/OpsOverview";
 import { JobsList } from "@/pages/JobsList";
 import { Rejections } from "@/pages/Rejections";
+import { Settings } from "@/pages/Settings";
+import { Operations } from "@/pages/Operations";
+import { AuditLog } from "@/pages/AuditLog";
 import "@/styles/admin.css";
 
 // Pages call useQuery/useToast; without these providers they throw and the
@@ -29,35 +33,40 @@ if (!container) throw new Error("admin-root element missing");
 
 createRoot(container).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <BrowserRouter basename="/admin">
-          <AppGate>
-            <Routes>
-              <Route path="/" element={<Layout />}>
-                <Route index element={<OpsOverview />} />
-                <Route path="sources" element={<SourceList />} />
-                <Route path="sources/new" element={<SourceCreate />} />
-                <Route path="sources/:id" element={<SourceTrace />} />
-                <Route path="jobs" element={<JobsList />} />
-                <Route path="rejections" element={<Rejections />} />
-                <Route path="variants/:id" element={<VariantTrace />} />
-                <Route
-                  path="opportunities/:slug"
-                  element={<OpportunityTrace />}
-                />
-                <Route path="seeds/:id/digest" element={<SeedDigest />} />
-                <Route path="definitions" element={<DefinitionsList />} />
-                <Route
-                  path="definitions/:type/:name"
-                  element={<DefinitionEditor />}
-                />
-              </Route>
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </AppGate>
-        </BrowserRouter>
-      </ToastProvider>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <BrowserRouter basename="/admin">
+            <AppGate>
+              <Routes>
+                <Route path="/" element={<Layout />}>
+                  <Route index element={<OpsOverview />} />
+                  <Route path="sources" element={<SourceList />} />
+                  <Route path="sources/new" element={<SourceCreate />} />
+                  <Route path="sources/:id" element={<SourceTrace />} />
+                  <Route path="jobs" element={<JobsList />} />
+                  <Route path="rejections" element={<Rejections />} />
+                  <Route path="settings" element={<Settings />} />
+                  <Route path="operations" element={<Operations />} />
+                  <Route path="audit" element={<AuditLog />} />
+                  <Route path="variants/:id" element={<VariantTrace />} />
+                  <Route
+                    path="opportunities/:slug"
+                    element={<OpportunityTrace />}
+                  />
+                  <Route path="seeds/:id/digest" element={<SeedDigest />} />
+                  <Route path="definitions" element={<DefinitionsList />} />
+                  <Route
+                    path="definitions/:type/:name"
+                    element={<DefinitionEditor />}
+                  />
+                </Route>
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </AppGate>
+          </BrowserRouter>
+        </ToastProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   </StrictMode>,
 );

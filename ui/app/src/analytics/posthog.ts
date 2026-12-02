@@ -12,11 +12,32 @@
 // per-callsite branching, matching the OpenObserve / GA4 shape this
 // module replaced.
 
-import posthog from 'posthog-js';
+import type { PostHog } from 'posthog-js';
 
 import { getConfig } from '@/utils/config';
 
+// posthog-js is ~60 KB gzipped, so it is loaded after the page is idle
+// instead of on the critical path. Calls made before it arrives are queued
+// and replayed in order; nothing is lost.
 let initialised = false;
+let client: PostHog | null = null;
+const queue: Array<(p: PostHog) => void> = [];
+
+function withClient(fn: (p: PostHog) => void): void {
+  if (!initialised) return;
+  if (client) fn(client);
+  else queue.push(fn);
+}
+
+function whenIdle(cb: () => void): void {
+  const w = window as Window & {
+    requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number;
+  };
+  const run = () =>
+    w.requestIdleCallback ? w.requestIdleCallback(cb, { timeout: 4000 }) : setTimeout(cb, 1500);
+  if (document.readyState === 'complete') run();
+  else window.addEventListener('load', run, { once: true });
+}
 
 /**
  * Initialise PostHog. Returns true when init ran (or already had run),
@@ -32,30 +53,33 @@ export function initPostHog(): boolean {
     }
     return false;
   }
-  posthog.init(posthogApiKey, {
-    api_host: posthogHost || 'https://us.i.posthog.com',
-    // Autocapture covers pageviews + clicks + form submits across every
-    // React island without per-component instrumentation. The custom
-    // `capture` events below are layered on top for funnel queries.
-    capture_pageview: true,
-    autocapture: true,
-    // Web vitals (LCP, CLS, INP) — these used to live in OpenObserve
-    // RUM. PostHog ships them as performance events in 1.137+.
-    capture_performance: true,
-    // Session replay is sampled server-side per the project's
-    // recording settings; the flag here just enables eligibility.
-    // Mask user input fields by default — GDPR-pragmatic default;
-    // structural DOM + navigations are captured.
-    session_recording: {
-      maskAllInputs: true,
-    },
-    // Suppress posthog-js's own console banner in dev so it doesn't
-    // get noisy on hot reload.
-    loaded: () => {
-      initialised = true;
-    },
-  });
   initialised = true;
+  whenIdle(() => {
+    void import('posthog-js').then(({ default: posthog }) => {
+      posthog.init(posthogApiKey, {
+        api_host: posthogHost || 'https://us.i.posthog.com',
+        // Autocapture covers pageviews + clicks + form submits across every
+        // React island without per-component instrumentation. The custom
+        // `capture` events below are layered on top for funnel queries.
+        capture_pageview: true,
+        autocapture: true,
+        // Web vitals (LCP, CLS, INP) — these used to live in OpenObserve
+        // RUM. PostHog ships them as performance events in 1.137+.
+        capture_performance: true,
+        // Session replay is sampled server-side per the project's
+        // recording settings; the flag here just enables eligibility.
+        // Mask user input fields by default — GDPR-pragmatic default;
+        // structural DOM + navigations are captured.
+        session_recording: {
+          maskAllInputs: true,
+        },
+        // Suppress posthog-js's own console banner in dev so it doesn't
+        // get noisy on hot reload.
+      });
+      client = posthog;
+      for (const fn of queue.splice(0)) fn(posthog);
+    });
+  });
   return true;
 }
 
@@ -73,22 +97,23 @@ export function setAnalyticsUser(
     plan?: string;
   } | null
 ): void {
-  if (!initialised) return;
   if (!user || !user.id) {
     // reset() detaches the distinct_id from the device and starts a
     // fresh anonymous session — the right behaviour when the user
     // signs out.
-    posthog.reset();
+    withClient((p) => p.reset());
     return;
   }
-  posthog.identify(user.id, {
-    // PostHog stores these as `person properties` keyed off
-    // distinct_id, so re-identifying with the same id updates the
-    // existing person.
-    email: user.email,
-    name: user.name,
-    plan: user.plan,
-  });
+  withClient((p) =>
+    p.identify(user.id, {
+      // PostHog stores these as `person properties` keyed off
+      // distinct_id, so re-identifying with the same id updates the
+      // existing person.
+      email: user.email,
+      name: user.name,
+      plan: user.plan,
+    })
+  );
 }
 
 /**
@@ -96,8 +121,7 @@ export function setAnalyticsUser(
  * current person via PostHog's person properties.
  */
 export function setAnalyticsContext(key: string, value: unknown): void {
-  if (!initialised) return;
-  posthog.setPersonProperties({ [key]: value });
+  withClient((p) => p.setPersonProperties({ [key]: value }));
 }
 
 // ---- Event helpers --------------------------------------------------
@@ -117,8 +141,7 @@ export interface JobViewAttrs {
 }
 
 export function trackJobView(attrs: JobViewAttrs): void {
-  if (!initialised) return;
-  posthog.capture('job_view', { ...attrs });
+  withClient((p) => p.capture('job_view', { ...attrs }));
 }
 
 export interface JobViewEngagedAttrs {
@@ -129,8 +152,7 @@ export interface JobViewEngagedAttrs {
 }
 
 export function trackJobViewEngaged(attrs: JobViewEngagedAttrs): void {
-  if (!initialised) return;
-  posthog.capture('job_view_engaged', { ...attrs });
+  withClient((p) => p.capture('job_view_engaged', { ...attrs }));
 }
 
 export interface ApplyClickAttrs {
@@ -142,6 +164,27 @@ export interface ApplyClickAttrs {
 }
 
 export function trackApplyClick(attrs: ApplyClickAttrs): void {
-  if (!initialised) return;
-  posthog.capture('apply_click', { ...attrs });
+  withClient((p) => p.capture('apply_click', { ...attrs }));
+}
+
+/** Where a WhatsApp group link was shown. */
+export type WhatsAppPlacement = 'dashboard_card' | 'onboarding' | 'settings_help';
+
+export function trackWhatsAppJoin(placement: WhatsAppPlacement): void {
+  withClient((p) => p.capture('whatsapp_join_click', { placement }));
+}
+
+/** Where an outbound link to another job board was shown. */
+export type ExternalBoardPlacement = 'search_results' | 'search_empty' | 'matches';
+
+export interface ExternalBoardClickAttrs {
+  board: string;
+  placement: ExternalBoardPlacement;
+  country?: string;
+  has_query: boolean;
+}
+
+/** A seeker followed a link-out to another job board (the URL itself is not sent). */
+export function trackExternalBoardClick(attrs: ExternalBoardClickAttrs): void {
+  withClient((p) => p.capture('external_board_click', { ...attrs }));
 }

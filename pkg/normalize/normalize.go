@@ -12,6 +12,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/content"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/geocode"
+	"github.com/stawi-opportunities/opportunities/pkg/locale"
 	"github.com/stawi-opportunities/opportunities/pkg/publish"
 )
 
@@ -37,9 +38,77 @@ func New(geocoder *geocode.Geocoder) *Normalizer {
 // normalisation.
 func (n *Normalizer) Normalize(ext *domain.ExternalOpportunity, sourceID, country, sourceBoard, language string, scrapedAt time.Time) JobVariant {
 	if n != nil && n.geocoder != nil {
+		n.cityFromLocationText(ext, country)
 		n.geocoder.Enrich(ext)
 	}
 	return ExternalToVariant(*ext, sourceID, country, sourceBoard, language, scrapedAt)
+}
+
+// cityFromLocationText fills a blank extracted city from the location
+// text's first segment when the gazetteer knows that city in the listing's
+// country ("London", "Berlin, Germany"). Many boards send only free text,
+// which left every listing without a city. With no country known the city
+// is taken only when no other country has one of that name, and the country
+// with it.
+func (n *Normalizer) cityFromLocationText(ext *domain.ExternalOpportunity, sourceCountry string) {
+	if ext.AnchorLocation != nil && strings.TrimSpace(ext.AnchorLocation.City) != "" {
+		return
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(ext.LocationText), ",")
+	first = strings.TrimSpace(first)
+	if first == "" {
+		return
+	}
+	country := ResolveCountry(ext.AnchorLocation, ext.LocationText, sourceCountry)
+	var loc domain.Location
+	var ok bool
+	if country != "" {
+		loc, ok = n.geocoder.Lookup(first, country)
+	} else {
+		loc, ok = n.geocoder.LookupUnique(first)
+	}
+	if !ok {
+		return
+	}
+	if ext.AnchorLocation == nil {
+		ext.AnchorLocation = &domain.Location{}
+	}
+	ext.AnchorLocation.City = loc.City
+	if strings.TrimSpace(ext.AnchorLocation.Country) == "" || locale.CountryCode(ext.AnchorLocation.Country) == "" {
+		ext.AnchorLocation.Country = loc.Country
+	}
+}
+
+// ResolveCountry returns the listing's ISO-3166 alpha-2 country, trusting
+// the most explicit evidence first: the extracted country when it names one,
+// a country the extracted city/region/location text names outright ("Paris,
+// France"), the source's own country, and only then a single-country
+// inference from a city or state ("London", "Austin, TX"), which is a guess
+// and so never overrides the source. Values arrive as codes, alpha-3 codes
+// or names in any case ("SOUTH AFRICA"); all are stored as the alpha-2 code.
+// Empty when none is known.
+func ResolveCountry(anchor *domain.Location, locationText, sourceCountry string) string {
+	var city, region string
+	if anchor != nil {
+		if c := locale.CountryCode(anchor.Country); c != "" {
+			return c
+		}
+		city, region = strings.TrimSpace(anchor.City), strings.TrimSpace(anchor.Region)
+	}
+	parts := make([]string, 0, 3)
+	for _, p := range []string{city, region, strings.TrimSpace(locationText)} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	text := strings.Join(parts, ", ")
+	if c := locale.ExplicitCountry(text); c != "" {
+		return c
+	}
+	if c := locale.CountryCode(sourceCountry); c != "" {
+		return c
+	}
+	return locale.InferCountry(text)
 }
 
 // JobVariant is the normalised, pipeline-ready representation of one observed
@@ -275,20 +344,26 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	// quality bug (every job from a multi-country board looked local).
 	city := ""
 	region := ""
-	resolvedCountry := strings.ToUpper(strings.TrimSpace(country))
+	resolvedCountry := ResolveCountry(ext.AnchorLocation, location, country)
+	// legacyCountry is the country as extracted (else the source's), which a
+	// location text built from the structured location carries: that text is
+	// part of the hard key, so normalising the country must not change it.
+	legacyCountry := strings.ToUpper(strings.TrimSpace(country))
 	if ext.AnchorLocation != nil {
 		if c := strings.ToUpper(strings.TrimSpace(ext.AnchorLocation.Country)); c != "" {
-			resolvedCountry = c
+			legacyCountry = c
 		}
 		region = strings.TrimSpace(ext.AnchorLocation.Region)
 		city = strings.TrimSpace(ext.AnchorLocation.City)
 	}
+	legacyRegion := region
 	if region == "" {
 		region = DetectRegion(resolvedCountry)
+		legacyRegion = DetectRegion(legacyCountry)
 	}
-	if location == "" && (city != "" || region != "" || resolvedCountry != "") {
+	if location == "" && (city != "" || legacyRegion != "" || legacyCountry != "") {
 		parts := make([]string, 0, 3)
-		for _, p := range []string{city, region, resolvedCountry} {
+		for _, p := range []string{city, legacyRegion, legacyCountry} {
 			if p != "" {
 				parts = append(parts, p)
 			}
@@ -296,7 +371,7 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 		location = strings.Join(parts, ", ")
 	}
 
-	currency := strings.ToUpper(ext.Currency)
+	currency := domain.NormalizeCurrencyIn(ext.Currency, resolvedCountry)
 	remoteType := strings.ToLower(ext.AttrString("remote_type"))
 	if remoteType == "" && ext.Remote {
 		remoteType = "remote"
@@ -335,7 +410,7 @@ func ExternalToVariant(ext domain.ExternalOpportunity, sourceID string, country,
 	// at most the country's own name as region and no town, from a source
 	// in another country. A listing naming an Andorran town or region, or
 	// from a source with no other country, keeps its location.
-	fallback := strings.ToUpper(strings.TrimSpace(country))
+	fallback := locale.CountryCode(country)
 	placeholderName := domain.PlaceholderCountryName(resolvedCountry)
 	if domain.IsPlaceholderCountry(resolvedCountry) && fallback != "" && !domain.IsPlaceholderCountry(fallback) &&
 		(region == "" || strings.EqualFold(region, placeholderName)) &&

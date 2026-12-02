@@ -66,7 +66,7 @@ export function VariantTrace() {
           <pre
             style={{
               color: "crimson",
-              background: "#fee",
+              background: "rgb(var(--sw-danger-soft))",
               padding: "0.5rem",
               whiteSpace: "pre-wrap",
             }}

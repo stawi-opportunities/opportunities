@@ -102,7 +102,15 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 		// Already clean, categorised, and a non-job: untouched.
 		{id: "ok", source: "other", kind: "job", title: "Senior QA Engineer (AWS)", issuer: "Beta", country: "NG",
 			attrs: map[string]any{"categories": []string{"Programming"}}},
-		{id: "sch", source: "other", kind: "scholarship", title: "MASTERS SCHOLARSHIP", country: "NG"},
+		// Labels stored verbatim by older ingest are mapped into the taxonomy.
+		{id: "legacy-label", source: "other", kind: "job", title: "Agent", issuer: "Acme", country: "KE",
+			attrs: map[string]any{"categories": []string{"Customer Support", "customer-support"}}},
+		{id: "legacy-board", source: "other", kind: "job", title: "Senior Accountant", issuer: "Acme", country: "KE",
+			attrs: map[string]any{"categories": []string{"IT & Telecoms"}}},
+		// Every kind gets a category from its own taxonomy.
+		{id: "sch", source: "other", kind: "scholarship", title: "MASTERS SCHOLARSHIP", country: "NG",
+			attrs: map[string]any{"field_of_study": "Mechanical Engineering"}},
+		{id: "tdr", source: "other", kind: "tender", title: "SUPPLY OF ICT EQUIPMENT", country: "KE"},
 	})
 
 	_, err = db.ExecContext(ctx, `UPDATE opportunities SET city = 'Andorra la Vella' WHERE canonical_id = 'andorra'`)
@@ -123,7 +131,7 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 	require.Equal(t, "KE", bm1.LocationText)
 	require.Nil(t, bm1.Deadline, "crawl day + 30 is the board's default")
 	require.NotContains(t, bm1.Attrs, "deadline")
-	require.Equal(t, []any{"programming"}, bm1.Attrs["categories"])
+	require.Equal(t, []any{"devops"}, bm1.Attrs["categories"])
 
 	bm2 := load(t, ctx, db, "bm-2")
 	require.NotNil(t, bm2.Deadline, "a real deadline stays")
@@ -147,15 +155,29 @@ func TestRun_RepairsExistingCatalogRows(t *testing.T) {
 
 	ok := load(t, ctx, db, "ok")
 	require.Equal(t, "Senior QA Engineer (AWS)", ok.Title)
-	require.Equal(t, []any{"Programming"}, ok.Attrs["categories"])
+	require.Equal(t, []any{"programming"}, ok.Attrs["categories"], "stored as the taxonomy slug")
+	legacyLabel := load(t, ctx, db, "legacy-label")
+	require.Equal(t, []any{"customer-support"}, legacyLabel.Attrs["categories"])
+	require.Equal(t, []any{"Customer Support", "customer-support"}, legacyLabel.Attrs["source_categories"],
+		"the board's own labels are kept, not lost")
+	require.Equal(t, []any{"IT & Telecoms"}, load(t, ctx, db, "legacy-board").Attrs["source_categories"])
+	require.NotContains(t, ok.Attrs, "source_categories", "nothing to keep when only the case changed")
+	require.Equal(t, []any{"finance"}, load(t, ctx, db, "legacy-board").Attrs["categories"],
+		"a label outside the taxonomy is dropped and the title classified")
 	sch := load(t, ctx, db, "sch")
 	require.Equal(t, "Masters Scholarship", sch.Title)
-	require.NotContains(t, sch.Attrs, "categories", "only jobs use the job categories")
+	require.Equal(t, []any{"stem"}, sch.Attrs["categories"], "a scholarship classifies by its field of study")
+	tdr := load(t, ctx, db, "tdr")
+	require.Equal(t, "Supply of ICT Equipment", tdr.Title)
+	require.Equal(t, []any{"it"}, tdr.Attrs["categories"])
+	require.Equal(t, []any{"education"}, load(t, ctx, db, "lone").Attrs["categories"])
 
-	require.Equal(t, 2, rep.Titles)
+	require.Equal(t, 3, rep.Titles)
 	require.Equal(t, 2, rep.Locations)
 	require.Equal(t, 1, rep.Deadlines)
-	require.Equal(t, 3, rep.Categories)
+	require.Equal(t, 3, rep.Relabelled)
+	require.Equal(t, []any{"hospitality"}, load(t, ctx, db, "otherboard").Attrs["categories"], "a cook is hospitality work")
+	require.Equal(t, 11, rep.Categories)
 
 	// Idempotent: a second run changes nothing.
 	again, err := catalogfix.Run(ctx, g)

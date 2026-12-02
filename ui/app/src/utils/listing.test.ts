@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyHost,
+  countryName,
+  displayTitle,
+  monogram,
+  placeLabel,
+  rowDate,
+  safeExternalUrl,
+  shortDate,
+  sourceCredit,
+} from './listing';
+
+const NOW = Date.parse('2026-11-29T09:00:00Z');
+const day = (n: number) => new Date(NOW + n * 86_400_000).toISOString();
+
+describe('placeLabel', () => {
+  it.each([
+    ['Nairobi, Kenya', 'KE', 'Nairobi, Kenya'],
+    ['Nairobi, Nairobi, KE', 'KE', 'Nairobi, Kenya'],
+    ['Kenya, KE', 'KE', 'Kenya'],
+    ['Uganda, UG', '', 'Uganda'],
+    ['', 'NG', 'Nigeria'],
+    ['Remote', '', 'Remote'],
+    ['', '', ''],
+  ])('%s + %s → %s', (text, cc, want) => {
+    expect(placeLabel(text, cc)).toBe(want);
+  });
+
+  it('keeps non-ISO countries readable', () => {
+    expect(countryName('SOUTH AFRICA')).toBe('South Africa');
+  });
+});
+
+describe('rowDate', () => {
+  it('prefers a real deadline', () => {
+    expect(rowDate(day(11), day(-2), NOW)).toEqual({ label: '11 days left', tone: 'normal' });
+    expect(rowDate(day(2), null, NOW)).toEqual({ label: '2 days left', tone: 'urgent' });
+    expect(rowDate(day(1), null, NOW)).toEqual({ label: '1 day left', tone: 'urgent' });
+    expect(rowDate(day(0), null, NOW)).toEqual({ label: 'Closes today', tone: 'urgent' });
+    expect(rowDate(day(-1), null, NOW)).toEqual({ label: 'Closed', tone: 'closed' });
+    expect(rowDate(day(90), null, NOW)?.label).toBe(`Closes ${shortDate(day(90), NOW)}`);
+  });
+
+  it('falls back to posting age, never inventing a deadline', () => {
+    expect(rowDate(null, day(0), NOW)).toEqual({ label: 'Posted today', tone: 'posted' });
+    expect(rowDate(null, day(-1), NOW)?.label).toBe('Posted yesterday');
+    expect(rowDate(null, day(-5), NOW)?.label).toBe('Posted 5 days ago');
+    expect(rowDate(null, null, NOW)).toBeNull();
+    expect(rowDate('not a date', null, NOW)).toBeNull();
+  });
+});
+
+describe('small helpers', () => {
+  it('applyHost', () => {
+    expect(applyHost('https://www.brightermonday.co.ke/listings/x')).toBe('brightermonday.co.ke');
+    expect(applyHost('nope')).toBe('');
+    expect(applyHost(undefined)).toBe('');
+    expect(applyHost('javascript://evil.com/%0aalert(1)')).toBe('');
+  });
+
+  it.each([
+    'javascript:alert(1)',
+    ' JavaScript:alert(1)',
+    'javascript://evil.com/%0aalert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    '/relative/apply',
+    '//evil.com/apply',
+    'mailto:jobs@example.com',
+    '',
+    undefined,
+  ])('safeExternalUrl refuses %s', (u) => expect(safeExternalUrl(u)).toBe(''));
+
+  it('safeExternalUrl keeps http(s) links', () => {
+    expect(safeExternalUrl(' https://jobs.example.com/a?b=1 ')).toBe(
+      'https://jobs.example.com/a?b=1'
+    );
+    expect(safeExternalUrl('HTTP://example.com')).toBe('http://example.com/');
+  });
+
+  it('monogram', () => {
+    expect(monogram(' canonical')).toBe('C');
+    expect(monogram('(KCB) Group')).toBe('K');
+    expect(monogram('')).toBe('?');
+  });
+
+  it('displayTitle calms shouting titles and keeps acronyms', () => {
+    expect(displayTitle('IT OFFICER – SOFTWARE DEVELOPMENT & DIGITAL TRANSFORMATION')).toBe(
+      'IT Officer – Software Development & Digital Transformation'
+    );
+    expect(displayTitle('HEAD OF HR AND ADMINISTRATION')).toBe('Head of HR and Administration');
+    expect(displayTitle('QA Automation Engineer')).toBe('QA Automation Engineer');
+    expect(displayTitle('CEO')).toBe('CEO');
+  });
+});
+
+describe('sourceCredit', () => {
+  it('reads a name and an http(s) link', () => {
+    expect(
+      sourceCredit({
+        source_credit: { name: ' RemoteOK ', url: 'https://remoteok.com/remote-jobs/1' },
+      })
+    ).toEqual({
+      name: 'RemoteOK',
+      url: 'https://remoteok.com/remote-jobs/1',
+    });
+  });
+  it('is null for anything else', () => {
+    expect(sourceCredit({})).toBeNull();
+    expect(sourceCredit({ source_credit: null })).toBeNull();
+    expect(sourceCredit({ source_credit: 'RemoteOK' })).toBeNull();
+    expect(sourceCredit({ source_credit: { name: 'X', url: 'javascript:alert(1)' } })).toBeNull();
+    expect(sourceCredit({ source_credit: { name: '', url: 'https://remoteok.com/1' } })).toBeNull();
+    expect(sourceCredit({ source_credit: { name: 'X', url: 7 } })).toBeNull();
+  });
+});

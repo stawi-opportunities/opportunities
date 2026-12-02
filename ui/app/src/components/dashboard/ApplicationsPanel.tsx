@@ -216,7 +216,7 @@ export function ApplicationsPanel() {
     return (
       <div
         role="alert"
-        className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
+        className="rounded-md border border-warning/30 bg-warning-soft p-4 text-sm text-warning-ink"
       >
         {t('feed.loadError')}
       </div>
@@ -244,7 +244,7 @@ export function ApplicationsPanel() {
         </p>
         <a
           href="/dashboard/#matches"
-          className="mt-4 inline-block text-sm font-medium text-accent-600 hover:text-accent-700"
+          className="mt-4 inline-block text-sm font-medium text-brand-ink hover:text-brand-ink"
         >
           Go to matches →
         </a>

@@ -1,0 +1,62 @@
+[
+  {
+    "source_type": "sitemap",
+    "base_url": "https://careers.dangote.com",
+    "name": "Dangote Group careers",
+    "country": "NG",
+    "language": "en",
+    "region": "west_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "successfactors-sitemap",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://jobs.nedbank.co.za",
+    "name": "Nedbank careers",
+    "country": "ZA",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "successfactors-sitemap",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://jobs.sasol.com",
+    "name": "Sasol careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "successfactors-sitemap-africa",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://jobs.ilo.org",
+    "name": "International Labour Organization careers",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "successfactors-sitemap-slug-africa",
+    "status": "active"
+  }
+]

@@ -28,7 +28,7 @@ func (s *ConnectServer) EnsureResource(ctx context.Context, req *calendarv1.Ensu
 		Capacity: int(req.GetCapacity()), MetadataJSON: req.GetMetadataJson(),
 	})
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.EnsureResourceResponse{Resource: resourceProto(r)}, nil
 }
@@ -36,21 +36,24 @@ func (s *ConnectServer) EnsureResource(ctx context.Context, req *calendarv1.Ensu
 func (s *ConnectServer) GetResource(ctx context.Context, req *calendarv1.GetResourceRequest) (*calendarv1.GetResourceResponse, error) {
 	r, err := s.svc.GetResource(ctx, req.GetId())
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.GetResourceResponse{Resource: resourceProto(r)}, nil
 }
 
 func (s *ConnectServer) ListResources(ctx context.Context, req *calendarv1.ListResourcesRequest) (*calendarv1.ListResourcesResponse, error) {
-	rows, err := s.svc.ListResources(ctx, req.GetType(), req.GetSubjectKind(), req.GetSubjectId(), int(req.GetLimit()))
+	rows, next, err := s.svc.ListResources(ctx, business.ListResourcesInput{
+		Type: req.GetType(), SubjectKind: req.GetSubjectKind(), SubjectID: req.GetSubjectId(),
+		PageSize: req.GetLimit(), PageToken: req.GetPageToken(),
+	})
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	out := make([]*calendarv1.Resource, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, resourceProto(r))
 	}
-	return &calendarv1.ListResourcesResponse{Resources: out}, nil
+	return &calendarv1.ListResourcesResponse{Resources: out, NextPageToken: next}, nil
 }
 
 func (s *ConnectServer) SetAvailability(ctx context.Context, req *calendarv1.SetAvailabilityRequest) (*calendarv1.SetAvailabilityResponse, error) {
@@ -66,7 +69,7 @@ func (s *ConnectServer) SetAvailability(ctx context.Context, req *calendarv1.Set
 		ResourceID: req.GetResourceId(), Timezone: req.GetTimezone(), Rules: rules, Exceptions: ex,
 	})
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.SetAvailabilityResponse{Availability: availabilityProto(a)}, nil
 }
@@ -74,7 +77,7 @@ func (s *ConnectServer) SetAvailability(ctx context.Context, req *calendarv1.Set
 func (s *ConnectServer) GetAvailability(ctx context.Context, req *calendarv1.GetAvailabilityRequest) (*calendarv1.GetAvailabilityResponse, error) {
 	a, err := s.svc.GetAvailability(ctx, req.GetResourceId())
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.GetAvailabilityResponse{Availability: availabilityProto(a)}, nil
 }
@@ -90,7 +93,7 @@ func (s *ConnectServer) ListSlots(ctx context.Context, req *calendarv1.ListSlots
 	}
 	slots, err := s.svc.ListSlots(ctx, req.GetResourceIds(), int(req.GetDurationMin()), ws, we)
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	out := make([]*calendarv1.Slot, 0, len(slots))
 	for _, sl := range slots {
@@ -112,7 +115,7 @@ func (s *ConnectServer) ListBusy(ctx context.Context, req *calendarv1.ListBusyRe
 	}
 	rows, err := s.svc.ListBusy(ctx, req.GetResourceIds(), ws, we)
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	out := make([]*calendarv1.BusyInterval, 0, len(rows))
 	for _, b := range rows {
@@ -148,7 +151,7 @@ func (s *ConnectServer) CreateBooking(ctx context.Context, req *calendarv1.Creat
 		IdempotencyKey: req.GetIdempotencyKey(), MetadataJSON: req.GetMetadataJson(),
 	})
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.CreateBookingResponse{Booking: bookingProto(b, created)}, nil
 }
@@ -156,7 +159,7 @@ func (s *ConnectServer) CreateBooking(ctx context.Context, req *calendarv1.Creat
 func (s *ConnectServer) ConfirmBooking(ctx context.Context, req *calendarv1.ConfirmBookingRequest) (*calendarv1.ConfirmBookingResponse, error) {
 	b, lines, err := s.svc.ConfirmBooking(ctx, req.GetId())
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.ConfirmBookingResponse{Booking: bookingProto(b, lines)}, nil
 }
@@ -164,7 +167,7 @@ func (s *ConnectServer) ConfirmBooking(ctx context.Context, req *calendarv1.Conf
 func (s *ConnectServer) CancelBooking(ctx context.Context, req *calendarv1.CancelBookingRequest) (*calendarv1.CancelBookingResponse, error) {
 	b, lines, err := s.svc.CancelBooking(ctx, req.GetId(), req.GetReason())
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.CancelBookingResponse{Booking: bookingProto(b, lines)}, nil
 }
@@ -172,7 +175,7 @@ func (s *ConnectServer) CancelBooking(ctx context.Context, req *calendarv1.Cance
 func (s *ConnectServer) GetBooking(ctx context.Context, req *calendarv1.GetBookingRequest) (*calendarv1.GetBookingResponse, error) {
 	b, lines, err := s.svc.GetBooking(ctx, req.GetId())
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.GetBookingResponse{Booking: bookingProto(b, lines)}, nil
 }
@@ -180,7 +183,7 @@ func (s *ConnectServer) GetBooking(ctx context.Context, req *calendarv1.GetBooki
 func (s *ConnectServer) GetBookingICS(ctx context.Context, req *calendarv1.GetBookingICSRequest) (*calendarv1.GetBookingICSResponse, error) {
 	ics, err := s.svc.GetBookingICS(ctx, req.GetId())
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.GetBookingICSResponse{Ics: ics}, nil
 }
@@ -192,7 +195,7 @@ func (s *ConnectServer) UpsertExternalConnection(ctx context.Context, req *calen
 		ImportBusy: req.GetImportBusy(), ExportBookings: req.GetExportBookings(),
 	})
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.UpsertExternalConnectionResponse{Connection: connectionProto(c)}, nil
 }
@@ -200,7 +203,7 @@ func (s *ConnectServer) UpsertExternalConnection(ctx context.Context, req *calen
 func (s *ConnectServer) TriggerSync(ctx context.Context, req *calendarv1.TriggerSyncRequest) (*calendarv1.TriggerSyncResponse, error) {
 	res, err := s.svc.TriggerSync(ctx, req.GetConnectionId(), req.GetImportBusy(), req.GetExportPending())
 	if err != nil {
-		return nil, mapConnectErr(err)
+		return nil, mapConnectErr(ctx, err)
 	}
 	return &calendarv1.TriggerSyncResponse{
 		ImportedBlocks: int32(res.Imported), ExportedBookings: int32(res.Exported), Errors: int32(res.Errors),

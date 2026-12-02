@@ -32,12 +32,6 @@ export interface SiteConfig {
    * to restore the hard paywall (unpaid users are sent to /onboarding/).
    */
   freeTierDashboard: boolean;
-
-  /**
-   * Free tier: how many matches an unpaid user sees in full; the rest are
-   * shown as locked with an upgrade prompt. HUGO_PARAMS_freeShortlistSize.
-   */
-  freeShortlistSize: number;
 }
 
 const DEFAULTS: SiteConfig = {
@@ -64,7 +58,6 @@ const DEFAULTS: SiteConfig = {
   posthogApiKey: '',
   posthogHost: '',
   freeTierDashboard: true,
-  freeShortlistSize: 3,
 };
 
 let cached: SiteConfig | null = null;
@@ -84,7 +77,6 @@ function loadFromMeta(): SiteConfig {
     const parsed = JSON.parse(el.content) as Partial<Record<keyof SiteConfig, unknown>>;
     const merged = { ...DEFAULTS, ...stripEmpty(parsed) } as SiteConfig;
     merged.freeTierDashboard = parseFlag(parsed.freeTierDashboard, DEFAULTS.freeTierDashboard);
-    merged.freeShortlistSize = parseCount(parsed.freeShortlistSize, DEFAULTS.freeShortlistSize);
     return merged;
   } catch {
     return DEFAULTS;

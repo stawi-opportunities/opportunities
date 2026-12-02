@@ -104,17 +104,15 @@ export function PreferencesPanel() {
 
       {preferenceChat && (
         <div className="mt-4 rounded-xl border border-muted bg-surface-muted p-4">
-          <p className="text-sm font-medium text-navy-900 dark:text-white">
-            Prefer to describe it?
-          </p>
-          <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">
+          <p className="text-sm font-medium text-main">Prefer to describe it?</p>
+          <p className="mt-1 text-xs text-secondary">
             Chat in plain language to tweak role, region, languages, and more — same assistant as
             onboarding.
           </p>
           <button
             type="button"
             onClick={() => preferenceChat.openRefine()}
-            className="mt-3 inline-flex items-center rounded-lg bg-navy-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-navy-800 dark:bg-accent-600 dark:hover:bg-accent-500"
+            className="mt-3 inline-flex items-center rounded-lg bg-brand px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-brand-deep"
           >
             Open preference chat
           </button>
@@ -126,7 +124,7 @@ export function PreferencesPanel() {
           {pills.map((pill, i) => (
             <span
               key={i}
-              className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-0.5 text-xs text-gray-700 dark:bg-navy-700 dark:text-gray-300"
+              className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-2.5 py-0.5 text-xs text-main"
             >
               {pill.label}
             </span>
@@ -150,8 +148,8 @@ export function PreferencesPanel() {
               aria-selected={on}
               className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium transition-colors ${
                 on
-                  ? 'border-b-2 border-accent-500 text-navy-900 dark:text-white'
-                  : 'border-b-2 border-transparent text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
+                  ? 'border-b-2 border-brand text-main'
+                  : 'border-b-2 border-transparent text-secondary hover:text-main'
               }`}
               onClick={() => {
                 setActive(kind);
@@ -171,14 +169,10 @@ export function PreferencesPanel() {
           onSubmit={(prefs) => void persist(activeEntry.kind, prefs)}
         />
       </div>
-      {status === 'saving' && (
-        <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">Saving…</p>
-      )}
-      {status === 'saved' && (
-        <p className="mt-3 text-sm text-emerald-700 dark:text-emerald-400">Preferences saved.</p>
-      )}
+      {status === 'saving' && <p className="mt-3 text-sm text-secondary">Saving…</p>}
+      {status === 'saved' && <p className="mt-3 text-sm text-success-ink">Preferences saved.</p>}
       {status === 'error' && (
-        <p className="mt-3 text-sm text-red-700 dark:text-red-400" role="alert">
+        <p className="mt-3 text-sm text-danger-ink" role="alert">
           {errMsg ?? "Couldn't save preferences."}
         </p>
       )}

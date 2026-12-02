@@ -44,10 +44,12 @@ func (r *Reconciler) WithFinalizer(f SubscriptionFinalizer) *Reconciler {
 
 // ReconcileResult summarises one Run.
 type ReconcileResult struct {
-	Examined      int   `json:"examined"`
-	Activated     int   `json:"activated"`
-	Failed        int   `json:"failed"`
-	Errors        int   `json:"errors"`
+	Examined  int `json:"examined"`
+	Activated int `json:"activated"`
+	Failed    int `json:"failed"`
+	Errors    int `json:"errors"`
+	// LatePaid: failed checkouts that turned out paid on a re-poll.
+	LatePaid      int   `json:"late_paid"`
 	Cancellations int64 `json:"cancellations_finalized"`
 	// StuckActivations: paid checkouts that exhausted activation retries.
 	StuckActivations int64 `json:"stuck_activations"`
@@ -67,7 +69,9 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 	}
 	var res ReconcileResult
 	res.Examined = len(pending)
+	polled := make(map[string]bool, len(pending))
 	for _, c := range pending {
+		polled[c.PromptID] = true
 		st, statusErr := r.gateway.CheckoutStatus(ctx, c.PromptID)
 		if statusErr != nil {
 			res.Errors++
@@ -95,6 +99,45 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 		default:
 			// still pending — leave it for the next sweep.
 		}
+	}
+
+	// A session that expired on our side can still settle at the provider;
+	// re-poll failed checkouts for LatePaymentWindow and grant late payments.
+	failed, err := r.store.ListRecentlyFailed(ctx, time.Now().Add(-LatePaymentWindow), r.batch)
+	if err != nil {
+		res.Errors++
+		log.WithError(err).Warn("billing: reconcile: list recently failed failed")
+	}
+	for _, c := range failed {
+		if polled[c.PromptID] {
+			continue // just polled above (and found failed)
+		}
+		res.Examined++
+		st, statusErr := r.gateway.CheckoutStatus(ctx, c.PromptID)
+		if statusErr != nil {
+			res.Errors++
+			log.WithError(statusErr).WithField("prompt_id", c.PromptID).
+				Warn("billing: reconcile: failed-checkout re-poll failed")
+			continue
+		}
+		if st.Status != StatusPaid {
+			if tErr := r.store.TouchChecked(ctx, c.PromptID); tErr != nil {
+				res.Errors++
+				log.WithError(tErr).WithField("prompt_id", c.PromptID).
+					Warn("billing: reconcile: touch failed checkout failed")
+			}
+			continue
+		}
+		if actErr := r.activator.Activate(ctx, c.PromptID, StatusPaid, st.SubscriptionID, ""); actErr != nil {
+			res.Errors++
+			log.WithError(actErr).WithField("prompt_id", c.PromptID).
+				Warn("billing: reconcile: late-payment activation failed")
+			continue
+		}
+		res.LatePaid++
+		res.Activated++
+		log.WithField("prompt_id", c.PromptID).
+			Info("billing: reconcile: failed checkout settled late; pass granted")
 	}
 
 	// Paid checkouts whose activation failed (DB blip after the ledger

@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -140,5 +142,14 @@ func TestPaging_KeysetCursorsNeverRepeatOrSkip(t *testing.T) {
 	t.Run("a malformed cursor is a client error", func(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, getJSON(t, feedTierHandler(jm), "/api/feed/tier?tier=global&cursor=not-a-cursor", nil))
 		require.Equal(t, http.StatusBadRequest, getJSON(t, searchHandler(jm, nil, nil), "/api/search?cursor=bm90LWpzb24", nil))
+
+		// A well-signed cursor smuggling a NUL byte never reaches PostgreSQL.
+		keys := browseKeys("recent")
+		raw, err := json.Marshal(cursorWire{Sig: orderSignature(keys, "", ""), Values: []string{
+			"2026-11-29T00:00:00Z", "2026-11-29T00:00:00Z", "r\x00",
+		}})
+		require.NoError(t, err)
+		nul := base64.RawURLEncoding.EncodeToString(raw)
+		require.Equal(t, http.StatusBadRequest, getJSON(t, feedTierHandler(jm), "/api/feed/tier?tier=global&cursor="+nul, nil))
 	})
 }

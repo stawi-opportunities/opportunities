@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	apis "github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
+	"github.com/antinvestor/common/v3/interceptors"
 	"github.com/antinvestor/common/v3/servicecatalog"
 
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
@@ -57,10 +57,24 @@ func NewClient(
 	return cli, nil
 }
 
-// NewDirectClient dials without OAuth mesh (local/dev or gateway that injects auth).
-func NewDirectClient(httpClient connecthttp.HTTPClient, baseURL string) calendarv1connect.CalendarServiceClient {
+// NewDirectClient dials calendar over httpClient (Frame's HTTP client,
+// which attaches this app's OAuth2 token for its requested audiences) with
+// the common partition interceptor, so a call made with tenancy in its
+// context (util.SetTenancy) acts in that tenant and partition, exactly as
+// the mesh client from NewClient does.
+func NewDirectClient(httpClient connecthttp.HTTPClient, baseURL string) (calendarv1connect.CalendarServiceClient, error) {
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		return nil, ErrNoHTTPClient
 	}
-	return calendarv1connect.NewCalendarServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, baseURL)))
+	if baseURL == "" {
+		return nil, errors.New("calendarclient: endpoint required")
+	}
+	return calendarv1connect.NewCalendarServiceClient(connect.NewClient(
+		connecthttp.NewTransport(httpClient, baseURL),
+		interceptors.NewPartitionInfoInterceptor(ServiceID),
+	)), nil
 }
+
+// ErrNoHTTPClient means NewDirectClient was given no HTTP client: callers
+// pass Frame's (svc.HTTPClientManager().Client), never a bare default one.
+var ErrNoHTTPClient = errors.New("calendarclient: an HTTP client is required")

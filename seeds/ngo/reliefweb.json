@@ -1,0 +1,392 @@
+[
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=KEN",
+    "name": "ReliefWeb API jobs: Kenya",
+    "country": "KE",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=NGA",
+    "name": "ReliefWeb API jobs: Nigeria",
+    "country": "NG",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=UGA",
+    "name": "ReliefWeb API jobs: Uganda",
+    "country": "UG",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=GHA",
+    "name": "ReliefWeb API jobs: Ghana",
+    "country": "GH",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ETH",
+    "name": "ReliefWeb API jobs: Ethiopia",
+    "country": "ET",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SSD",
+    "name": "ReliefWeb API jobs: South Sudan",
+    "country": "SS",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=RWA",
+    "name": "ReliefWeb API jobs: Rwanda",
+    "country": "RW",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SOM",
+    "name": "ReliefWeb API jobs: Somalia",
+    "country": "SO",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=TZA",
+    "name": "ReliefWeb API jobs: Tanzania",
+    "country": "TZ",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ZAF",
+    "name": "ReliefWeb API jobs: South Africa",
+    "country": "ZA",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=COD",
+    "name": "ReliefWeb API jobs: DR Congo",
+    "country": "CD",
+    "language": "fr",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SDN",
+    "name": "ReliefWeb API jobs: Sudan",
+    "country": "SD",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=MOZ",
+    "name": "ReliefWeb API jobs: Mozambique",
+    "country": "MZ",
+    "language": "pt",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=MWI",
+    "name": "ReliefWeb API jobs: Malawi",
+    "country": "MW",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ZMB",
+    "name": "ReliefWeb API jobs: Zambia",
+    "country": "ZM",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=ZWE",
+    "name": "ReliefWeb API jobs: Zimbabwe",
+    "country": "ZW",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SLE",
+    "name": "ReliefWeb API jobs: Sierra Leone",
+    "country": "SL",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=LBR",
+    "name": "ReliefWeb API jobs: Liberia",
+    "country": "LR",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=CMR",
+    "name": "ReliefWeb API jobs: Cameroon",
+    "country": "CM",
+    "language": "fr",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=SEN",
+    "name": "ReliefWeb API jobs: Senegal",
+    "country": "SN",
+    "language": "fr",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=MLI",
+    "name": "ReliefWeb API jobs: Mali",
+    "country": "ML",
+    "language": "fr",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=NER",
+    "name": "ReliefWeb API jobs: Niger",
+    "country": "NE",
+    "language": "fr",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=BFA",
+    "name": "ReliefWeb API jobs: Burkina Faso",
+    "country": "BF",
+    "language": "fr",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=TCD",
+    "name": "ReliefWeb API jobs: Chad",
+    "country": "TD",
+    "language": "fr",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=CAF",
+    "name": "ReliefWeb API jobs: Central African Republic",
+    "country": "CF",
+    "language": "fr",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://api.reliefweb.int/v2/jobs?filter[field]=country.iso3&filter[value]=BDI",
+    "name": "ReliefWeb API jobs: Burundi",
+    "country": "BI",
+    "language": "fr",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "reliefweb-api-jobs",
+    "status": "active"
+  }
+]

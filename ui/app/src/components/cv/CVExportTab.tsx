@@ -92,7 +92,7 @@ export function CVExportTab() {
             onClick={() => setTemplate(tpl.id)}
             className={`rounded-lg border px-3 py-2 text-left text-sm ${
               template === tpl.id
-                ? 'border-accent-500 bg-accent-500/10 text-main'
+                ? 'border-brand bg-brand/10 text-main'
                 : 'border-muted text-secondary hover:border-muted-strong'
             }`}
           >

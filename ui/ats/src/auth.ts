@@ -22,23 +22,41 @@ export function authMode(): AuthMode {
   return "none";
 }
 
+/**
+ * The OIDC callback URL. The configured one (VITE_OIDC_REDIRECT_URI, the
+ * callback registered on the Hydra client) is used on its own host; on any
+ * other host (a preview deploy, local e2e) sign-in returns to that host's
+ * own /ats/auth/callback/, so it never bounces the browser to production.
+ */
+export function oidcRedirectUri(configured: string | undefined, origin: string, base: string): string {
+  const derived = origin ? `${origin}${base}auth/callback/` : "";
+  if (!configured) return derived;
+  try {
+    return !origin || new URL(configured).origin === origin ? configured : derived;
+  } catch {
+    return derived;
+  }
+}
+
 export function getAuthRuntime(): AuthRuntime | null {
   if (runtime) return runtime;
   if (authMode() !== "oidc") return null;
   const issuer = env("VITE_OIDC_ISSUER");
   const clientId = env("VITE_OIDC_CLIENT_ID");
   const installationId = env("VITE_OIDC_INSTALLATION_ID") || clientId;
-  const redirectUri =
-    env("VITE_OIDC_REDIRECT_URI") ||
-    (typeof window !== "undefined"
-      ? `${window.location.origin}${import.meta.env.BASE_URL}auth/callback/`
-      : "");
+  const redirectUri = oidcRedirectUri(
+    env("VITE_OIDC_REDIRECT_URI"),
+    typeof window !== "undefined" ? window.location.origin : "",
+    import.meta.env.BASE_URL,
+  );
   runtime = createAuthRuntime({
     clientId,
     installationId,
     idpBaseUrl: issuer,
     apiBaseUrl: env("VITE_API_BASE_URL") || window.location.origin,
     redirectUri,
+    // The one post-logout URI registered on the client is the site root.
+    logoutRedirectUri: typeof window !== "undefined" ? `${window.location.origin}/` : "/",
     scopes: ["openid", "profile", "offline_access"],
     skipFedCM: true,
   });
@@ -91,7 +109,10 @@ export async function login(): Promise<void> {
 
 export async function logout(): Promise<void> {
   const rt = getAuthRuntime();
-  if (rt) await rt.logout();
+  // Top-level navigation to Hydra's end-session endpoint (it returns to the
+  // site root): a background request would go without Hydra's cookie where
+  // third-party cookies are blocked.
+  if (rt) await rt.logout({ redirectToIdP: true });
 }
 
 /**
@@ -137,4 +158,18 @@ export async function authFetchJson<T>(
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
+}
+
+/** The signed-in person's profile id (the token's subject), or "". */
+export async function currentProfileId(): Promise<string> {
+  const mode = authMode();
+  if (mode === "dev") return localStorage.getItem("ats_profile_id") || "dev-recruiter";
+  const rt = getAuthRuntime();
+  if (!rt) return "";
+  try {
+    const sub = (await rt.getClaims()).sub;
+    return typeof sub === "string" ? sub : "";
+  } catch {
+    return "";
+  }
 }

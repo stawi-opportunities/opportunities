@@ -66,25 +66,18 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
     <Panel title={t('settings.notifications')}>
       <div className="space-y-5">
         <fieldset>
-          <legend className="text-sm font-medium text-gray-700 dark:text-gray-200">
-            {t('settings.emailDigest')}
-          </legend>
-          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            {t('settings.emailDigestHint')}
-          </p>
+          <legend className="text-sm font-medium text-main">{t('settings.emailDigest')}</legend>
+          <p className="mt-1 text-xs text-secondary">{t('settings.emailDigestHint')}</p>
           <div className="mt-2 flex flex-wrap gap-4">
             {DIGEST_OPTIONS.map((opt) => (
-              <label
-                key={opt.value}
-                className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
-              >
+              <label key={opt.value} className="flex items-center gap-2 text-sm text-main">
                 <input
                   type="radio"
                   name="digest"
                   value={opt.value}
                   checked={digest === opt.value}
                   onChange={() => setDigest(opt.value)}
-                  className="text-accent-600 focus:ring-accent-500"
+                  className="text-brand-ink focus:ring-focus"
                 />
                 {t(opt.labelKey)}
               </label>
@@ -94,12 +87,8 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
 
         <div className="flex items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-200">
-              {t('settings.matchAlerts')}
-            </p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              {t('settings.matchAlertsHint')}
-            </p>
+            <p className="text-sm font-medium text-main">{t('settings.matchAlerts')}</p>
+            <p className="text-xs text-secondary">{t('settings.matchAlertsHint')}</p>
           </div>
           <label className="relative inline-flex cursor-pointer items-center">
             <input
@@ -108,18 +97,14 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
               onChange={(e) => setMatchAlerts(e.target.checked)}
               className="peer sr-only"
             />
-            <div className="h-5 w-9 rounded-full bg-gray-200 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-all peer-checked:bg-accent-600 peer-checked:after:translate-x-full dark:bg-navy-700" />
+            <div className="h-5 w-9 rounded-full bg-surface-hover after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-surface after:transition-all peer-checked:bg-brand peer-checked:after:translate-x-full" />
           </label>
         </div>
 
         <div className="flex items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-200">
-              {t('settings.weeklySummary')}
-            </p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              {t('settings.weeklySummaryHint')}
-            </p>
+            <p className="text-sm font-medium text-main">{t('settings.weeklySummary')}</p>
+            <p className="text-xs text-secondary">{t('settings.weeklySummaryHint')}</p>
           </div>
           <label className="relative inline-flex cursor-pointer items-center">
             <input
@@ -128,18 +113,14 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
               onChange={(e) => setWeeklySummary(e.target.checked)}
               className="peer sr-only"
             />
-            <div className="h-5 w-9 rounded-full bg-gray-200 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-all peer-checked:bg-accent-600 peer-checked:after:translate-x-full dark:bg-navy-700" />
+            <div className="h-5 w-9 rounded-full bg-surface-hover after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-surface after:transition-all peer-checked:bg-brand peer-checked:after:translate-x-full" />
           </label>
         </div>
 
         <div className="flex items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-200">
-              {t('settings.marketingEmails')}
-            </p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              {t('settings.marketingEmailsHint')}
-            </p>
+            <p className="text-sm font-medium text-main">{t('settings.marketingEmails')}</p>
+            <p className="text-xs text-secondary">{t('settings.marketingEmailsHint')}</p>
           </div>
           <label className="relative inline-flex cursor-pointer items-center">
             <input
@@ -148,7 +129,7 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
               onChange={(e) => setMarketing(e.target.checked)}
               className="peer sr-only"
             />
-            <div className="h-5 w-9 rounded-full bg-gray-200 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-all peer-checked:bg-accent-600 peer-checked:after:translate-x-full dark:bg-navy-700" />
+            <div className="h-5 w-9 rounded-full bg-surface-hover after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-surface after:transition-all peer-checked:bg-brand peer-checked:after:translate-x-full" />
           </label>
         </div>
 
@@ -157,7 +138,7 @@ export function SettingsNotifications({ t }: { t: (k: StringKey, fallback?: stri
             type="button"
             onClick={handleSave}
             disabled={mutation.isPending || prefsQuery.isLoading}
-            className="min-h-[44px] rounded-md bg-navy-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-navy-800 disabled:opacity-50 dark:bg-accent-600 dark:hover:bg-accent-500"
+            className="min-h-[44px] rounded-md bg-brand px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-brand-deep disabled:opacity-50"
           >
             {mutation.isPending ? t('common.loading') : t('settings.saveNotifications')}
           </button>

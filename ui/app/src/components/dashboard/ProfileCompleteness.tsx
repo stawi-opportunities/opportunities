@@ -35,7 +35,7 @@ export function ProfileCompleteness() {
       <div className="mt-2 h-2 w-full rounded-full bg-surface-hover">
         <div
           className={`h-2 rounded-full transition-all ${
-            score === 100 ? 'bg-emerald-500' : score >= 50 ? 'bg-accent-500' : 'bg-amber-500'
+            score === 100 ? 'bg-brand' : score >= 50 ? 'bg-brand' : 'bg-warning'
           }`}
           style={{ width: `${score}%` }}
           role="progressbar"
@@ -49,7 +49,7 @@ export function ProfileCompleteness() {
         <ul className="mt-3 space-y-1.5">
           {missing.map((label) => (
             <li key={label} className="flex items-center gap-1.5 text-xs text-secondary">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" />
               {label}
             </li>
           ))}
@@ -60,7 +60,7 @@ export function ProfileCompleteness() {
           <button
             type="button"
             onClick={() => preferenceChat.openRefine()}
-            className="text-xs font-medium text-accent-500 hover:text-accent-400"
+            className="text-xs font-medium text-brand-ink hover:text-brand-ink"
           >
             Tweak in chat
           </button>
@@ -68,7 +68,7 @@ export function ProfileCompleteness() {
         {score < 100 && (
           <a
             href="/dashboard/#settings"
-            className="text-xs font-medium text-accent-500 hover:text-accent-400"
+            className="text-xs font-medium text-brand-ink hover:text-brand-ink"
           >
             {t('dash.compLink')}
           </a>

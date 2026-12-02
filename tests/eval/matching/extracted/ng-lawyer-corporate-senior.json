@@ -1,0 +1,105 @@
+{
+  "name": "ADAEZE CHIOMA OKAFOR",
+  "email": "adaeze.o@example.com",
+  "emails": [
+    "adaeze.o@example.com"
+  ],
+  "phone": "+234 802 000 5567",
+  "phones": [
+    "+234 802 000 5567"
+  ],
+  "location": "Victoria Island, Lagos, Nigeria",
+  "current_title": "Senior Associate — Corporate \u0026 Commercial",
+  "bio": "Corporate and commercial lawyer with 11 years of post-call experience advising multinational companies, private equity funds, banks and high-growth technology businesses on mergers and acquisitions, venture capital financing, corporate governance, regulatory compliance and commercial contracts. Experienced in transactions in the financial services, energy, telecoms and fintech sectors, and in regulatory engagement with the SEC, CBN, CAC and FCCPC. I am interested in partnership-track roles at commercial law firms or Head of Legal / General Counsel roles in-house. Comfortable with hybrid working and cross-border remote collaboration.",
+  "seniority": "senior",
+  "years_experience": 11,
+  "primary_industry": "Legal services / law firms",
+  "strong_skills": [
+    "M\u0026A and private equity",
+    "Venture capital",
+    "Fintech regulation",
+    "Corporate governance",
+    "Contract drafting and negotiation",
+    "Due diligence",
+    "Regulatory compliance",
+    "Team supervision"
+  ],
+  "working_skills": [
+    "Corporate secretarial advisory",
+    "Commercial litigation support",
+    "Corporate filings",
+    "SEC, CBN, CAC and FCCPC regulatory engagement",
+    "Training",
+    "File review"
+  ],
+  "tools_frameworks": null,
+  "certifications": [
+    "Barrister-at-Law (B.L.) — Nigerian Law School",
+    "Chartered Institute of Arbitrators (ACIArb)",
+    "Nigerian Bar Association, Section on Business Law"
+  ],
+  "preferred_roles": [
+    "partnership-track roles at commercial law firms",
+    "Head of Legal / General Counsel roles in-house"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Igbo (native)",
+    "French (intermediate, DELF B1)"
+  ],
+  "education": "LL.M. Corporate and Commercial Law — University of London (distance) (2018)\nBarrister-at-Law (B.L.) — Nigerian Law School, Lagos (2013)\nLL.B. (Hons), First Class — University of Nigeria, Nsukka (2012)",
+  "education_history": [
+    {
+      "school": "University of London",
+      "degree": "LL.M.",
+      "field": "Corporate and Commercial Law",
+      "start_date": "",
+      "end_date": "2018",
+      "notes": "distance learning"
+    },
+    {
+      "school": "Nigerian Law School",
+      "degree": "B.L. (Barrister-at-Law)",
+      "field": "",
+      "start_date": "",
+      "end_date": "2013",
+      "notes": "Lagos"
+    },
+    {
+      "school": "University of Nigeria, Nsukka",
+      "degree": "LL.B. (Hons)",
+      "field": "",
+      "start_date": "",
+      "end_date": "2012",
+      "notes": "First Class"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Adebanjo, Okafor \u0026 Co (commercial law firm), Lagos",
+      "title": "Senior Associate, Corporate \u0026 Commercial Practice",
+      "start_date": "2019",
+      "end_date": "present",
+      "summary": "- Lead associate on M\u0026A transactions with aggregate deal value above USD 600m, including the acquisition of a payments company by a pan-African bank\n- Advise venture capital funds and start-ups on seed to Series C financing, SHA and SSA drafting, ESOP structures and Delaware flip restructurings\n- Manage regulatory approvals (FCCPC merger notifications, CBN licensing for PSPs and MFBs, SEC registrations)\n- Supervise a team of 4 associates and 2 paralegals; responsible for training and file review\n- Contributor to the firm's annual Nigeria Fintech Regulatory Guide"
+    },
+    {
+      "company": "Lagos Chambers LLP",
+      "title": "Associate",
+      "start_date": "2015",
+      "end_date": "2019",
+      "summary": "- Corporate secretarial and governance advisory for listed and private companies\n- Drafted and negotiated supply, distribution, licensing and joint venture agreements\n- Due diligence on oil \u0026 gas marginal field acquisitions"
+    },
+    {
+      "company": "Okoro \u0026 Partners",
+      "title": "Junior Associate / Counsel",
+      "start_date": "2014",
+      "end_date": "2015",
+      "summary": "- Commercial litigation support and corporate filings"
+    }
+  ],
+  "preferred_locations": null,
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

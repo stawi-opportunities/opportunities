@@ -11,6 +11,7 @@ import (
 	"github.com/pitabwire/frame/v3/workerpool"
 	"github.com/pitabwire/util"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/pkg/leasedoutbox"
@@ -62,6 +63,23 @@ func (r *availabilityRepository) UpsertForProfile(ctx context.Context, a *models
 	return nil
 }
 
+func (r *availabilityRepository) ProfilesWithAvailability(ctx context.Context, tenantID, partitionID string, profileIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(profileIDs))
+	if len(profileIDs) == 0 {
+		return out, nil
+	}
+	var found []string
+	if err := r.Pool().DB(ctx, true).Model(&models.Availability{}).
+		Where("tenant_id = ? AND partition_id = ? AND profile_id IN ?", tenantID, partitionID, profileIDs).
+		Pluck("profile_id", &found).Error; err != nil {
+		return nil, fmt.Errorf("ats: panel availability: %w", err)
+	}
+	for _, id := range found {
+		out[id] = true
+	}
+	return out, nil
+}
+
 type interviewRepository struct {
 	datastore.BaseRepository[*models.Interview]
 }
@@ -89,11 +107,34 @@ func (r *interviewRepository) GetInPartition(ctx context.Context, tenantID, part
 	return &iv, nil
 }
 
-func (r *interviewRepository) ListByApplication(ctx context.Context, tenantID, partitionID, applicationID string) ([]*models.Interview, error) {
+func (r *interviewRepository) CancelProposed(ctx context.Context, tenantID, partitionID, applicationID, jobID string) (int64, error) {
+	db := r.Pool().DB(ctx, false)
+	q := db.Table(models.Interview{}.TableName()).
+		Where("tenant_id = ? AND partition_id = ? AND status = ? AND deleted_at IS NULL", tenantID, partitionID, models.InterviewProposed)
+	switch {
+	case applicationID != "":
+		q = q.Where("application_id = ?", applicationID)
+	case jobID != "":
+		q = q.Where("application_id IN (?)", db.Table(models.Application{}.TableName()).Select("id").
+			Where("tenant_id = ? AND partition_id = ? AND job_id = ?", tenantID, partitionID, jobID))
+	default:
+		return 0, fmt.Errorf("%w: application or job required", models.ErrInvalid)
+	}
+	res := q.Updates(map[string]any{"status": models.InterviewCanceled, "modified_at": time.Now().UTC()})
+	if res.Error != nil {
+		return 0, fmt.Errorf("ats: cancel proposed interviews: %w", res.Error)
+	}
+	return res.RowsAffected, nil
+}
+
+func (r *interviewRepository) ListByApplication(ctx context.Context, tenantID, partitionID, applicationID string, limit int) ([]*models.Interview, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
 	var out []*models.Interview
 	err := r.Pool().DB(ctx, true).
 		Where("tenant_id = ? AND partition_id = ? AND application_id = ?", tenantID, partitionID, applicationID).
-		Order("created_at DESC").
+		Order("created_at DESC").Limit(limit).
 		Find(&out).Error
 	if err != nil {
 		return nil, fmt.Errorf("ats: list interviews: %w", err)
@@ -197,7 +238,11 @@ func (r *outboxRepository) ListPending(ctx context.Context, limit int) ([]*model
 }
 
 // outboxTable is the delivery lease over ats_outbox (pkg/leasedoutbox).
-var outboxTable = leasedoutbox.Table{Name: models.OutboxMessage{}.TableName(), MaxAttempts: 8}
+var outboxTable = leasedoutbox.Table{
+	Name: models.OutboxMessage{}.TableName(), MaxAttempts: 8,
+	// A row failed for good at claim time is final too: drop the invite link.
+	OnExhausted: map[string]any{"payload_json": redactInviteURL(gorm.Expr("TRUE"))},
+}
 
 func (r *outboxRepository) Claim(ctx context.Context, limit int, lease time.Duration) ([]*models.OutboxMessage, error) {
 	if limit <= 0 || limit > 200 {
@@ -222,19 +267,38 @@ func (r *outboxRepository) CreateClaimed(ctx context.Context, msg *models.Outbox
 	return r.Create(ctx, msg)
 }
 
+func (r *outboxRepository) CreateFor(ctx context.Context, msg *models.OutboxMessage) error {
+	if msg.TenantID == "" || msg.PartitionID == "" {
+		return fmt.Errorf("%w: outbox row needs its partition", models.ErrInvalid)
+	}
+	return r.Create(SystemScope(ctx, "outbox intent in the employer partition"), msg)
+}
+
 func (r *outboxRepository) Renew(ctx context.Context, id, claimToken string, lease time.Duration) error {
 	return outboxErr(outboxTable.Renew(r.Pool().DB(ctx, false), id, claimToken, lease))
 }
 
 // MarkSent closes a row the caller holds after a successful delivery.
 func (r *outboxRepository) MarkSent(ctx context.Context, id, claimToken string) error {
-	return outboxErr(outboxTable.MarkSent(r.Pool().DB(ctx, false), id, claimToken, nil))
+	return outboxErr(outboxTable.MarkSent(r.Pool().DB(ctx, false), id, claimToken, map[string]any{
+		"payload_json": redactInviteURL(gorm.Expr("TRUE")),
+	}))
+}
+
+// redactInviteURL drops the invite link (a credential) from a workspace
+// invite's stored payload once its delivery is final (when is true):
+// sent, or failed for good. Other kinds keep their payload.
+func redactInviteURL(when clause.Expr) clause.Expr {
+	return gorm.Expr("CASE WHEN kind = ? AND (?) THEN (payload_json::jsonb - 'invite_url')::text ELSE payload_json END",
+		models.OutboxKindWorkspaceInvite, when)
 }
 
 // MarkFailed returns a held row to pending, due after retryAfter, or fails it
 // once the claims have used up the attempt ceiling.
 func (r *outboxRepository) MarkFailed(ctx context.Context, id, claimToken string, retryAfter time.Duration) error {
-	return outboxErr(outboxTable.MarkFailed(r.Pool().DB(ctx, false), id, claimToken, retryAfter, nil))
+	return outboxErr(outboxTable.MarkFailed(r.Pool().DB(ctx, false), id, claimToken, retryAfter, map[string]any{
+		"payload_json": redactInviteURL(gorm.Expr("attempts >= ?", outboxTable.MaxAttempts)),
+	}))
 }
 
 func outboxErr(err error) error {

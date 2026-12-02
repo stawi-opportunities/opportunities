@@ -3,7 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Stawi ATS</title>
+    <meta name="robots" content="noindex" />
+    <title>%HIRE_NAME%</title>
+    <link rel="icon" type="image/svg+xml" href="%BRAND_MARK%" />
+    <link rel="preload" href="/fonts/plus-jakarta-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <script>
+      // Same theme switch as the site (stawi-theme), before first paint.
+      (function () {
+        try {
+          var v = localStorage.getItem("stawi-theme");
+          if (v === "dark" || (!v && window.matchMedia("(prefers-color-scheme: dark)").matches))
+            document.documentElement.classList.add("dark");
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

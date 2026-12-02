@@ -1,0 +1,109 @@
+{
+  "name": "Lucy Atieno Owino",
+  "email": "lucy.o@example.com",
+  "emails": [
+    "lucy.o@example.com",
+    "k.mwakio@example.com"
+  ],
+  "phone": "+254 798 000 120",
+  "phones": [
+    "+254 798 000 120",
+    "+254 711 000 980"
+  ],
+  "location": "Mombasa, Kenya",
+  "current_title": "Paralegal",
+  "bio": "I am a paralegal with 2 years of experience in a busy litigation and conveyancing practice. I draft pleadings, manage court diaries, file documents on the Kenya Judiciary e-filing portal, and handle land searches and transfers at the lands registry. I am currently studying for the Advocates Training Programme entrance and hope to grow into an associate role. Open to roles in Mombasa or Nairobi, including hybrid.",
+  "seniority": "junior",
+  "years_experience": 2,
+  "primary_industry": "Legal services",
+  "strong_skills": [
+    "Legal research (Kenya Law Reports)",
+    "Drafting",
+    "Conveyancing documentation",
+    "Court filing and e-filing",
+    "Diary management",
+    "MS Word / Excel"
+  ],
+  "working_skills": [
+    "Confidentiality and client handling",
+    "Client intake",
+    "Conflict checks",
+    "Billing support",
+    "Charge sheet preparation",
+    "Official searches",
+    "Transfer documents"
+  ],
+  "tools_frameworks": [
+    "Kenya Judiciary e-filing portal",
+    "Kenya Law Reports",
+    "MS Word",
+    "MS Excel"
+  ],
+  "certifications": null,
+  "preferred_roles": [
+    "Associate"
+  ],
+  "languages": [
+    "English",
+    "Kiswahili",
+    "Dholuo"
+  ],
+  "education": "Bachelor of Laws (LLB), Second Class Upper — Moi University (2023)\nDiploma in Law (Paralegal Studies) — Kenya School of Law (2020)\nKCSE, B+ — Shimo La Tewa School (2016)",
+  "education_history": [
+    {
+      "school": "Moi University",
+      "degree": "Bachelor of Laws (LLB)",
+      "field": "Law",
+      "start_date": "",
+      "end_date": "2023",
+      "notes": "Second Class Upper"
+    },
+    {
+      "school": "Kenya School of Law",
+      "degree": "Diploma in Law",
+      "field": "Paralegal Studies",
+      "start_date": "",
+      "end_date": "2020",
+      "notes": ""
+    },
+    {
+      "school": "Shimo La Tewa School",
+      "degree": "KCSE",
+      "field": "",
+      "start_date": "",
+      "end_date": "2016",
+      "notes": "B+"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Ali, Mwakio \u0026 Co. Advocates",
+      "title": "Paralegal",
+      "start_date": "2024-01",
+      "end_date": "present",
+      "summary": "Draft plaints, affidavits, notices of motion and demand letters for advocate review\nManage the litigation diary for 4 advocates (approx 150 active files)\nE-file documents and track cause lists on the Judiciary e-filing system\nConduct official searches, prepare transfer documents, follow up on stamp duty and registration\nClient intake, file opening, conflict checks and billing support"
+    },
+    {
+      "company": "Office of the Director of Public Prosecutions",
+      "title": "Legal Intern",
+      "start_date": "2023-06",
+      "end_date": "2023-12",
+      "summary": "Summarised police files, prepared charge sheets for review\nAttended court with prosecutors and took notes"
+    },
+    {
+      "company": "Coast Legal Aid Clinic",
+      "title": "Legal Clerk",
+      "start_date": "2021",
+      "end_date": "2023",
+      "summary": "Received walk-in clients, recorded statements, referred cases"
+    }
+  ],
+  "preferred_locations": [
+    "Mombasa",
+    "Nairobi"
+  ],
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

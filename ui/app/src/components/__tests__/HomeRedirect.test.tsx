@@ -40,6 +40,7 @@ function stageCtx(
     readiness: partial.readiness ?? null,
     resolving: partial.resolving ?? false,
     ...partial,
+    onboardingComplete: partial.onboardingComplete ?? null,
   };
 }
 

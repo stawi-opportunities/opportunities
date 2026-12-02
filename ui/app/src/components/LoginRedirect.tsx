@@ -4,11 +4,14 @@ import { startLoginReturningTo } from '@/auth/startLogin';
 import { sanitizeReturnTo } from '@/auth/postLoginRedirect';
 
 /** Where to go after sign-in: ?next= when it is a same-site path, else the dashboard. */
-export function loginDestination(search: string): string {
+export function loginDestination(search: string, hash = ''): string {
   const next = new URLSearchParams(search).get('next');
   const dest = sanitizeReturnTo(next);
-  if (!next || dest === '/' || dest.startsWith('/login')) return '/dashboard/';
-  return dest;
+  const base = !next || dest === '/' || dest.startsWith('/login') ? '/dashboard/' : dest;
+  // An unencoded /login/?next=/dashboard/#saved puts "#saved" on the login
+  // URL, not in next: carry it over unless next already has its own.
+  const frag = /^#[\w-]+$/.test(hash) ? hash : '';
+  return frag && !base.includes('#') ? base + frag : base;
 }
 
 /**
@@ -20,7 +23,10 @@ export default function LoginRedirect() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
-  const dest = loginDestination(typeof window === 'undefined' ? '' : window.location.search);
+  const dest = loginDestination(
+    typeof window === 'undefined' ? '' : window.location.search,
+    typeof window === 'undefined' ? '' : window.location.hash
+  );
 
   async function go() {
     setBusy(true);

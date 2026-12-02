@@ -41,44 +41,34 @@ describe('server renderer (functions import it through entry.js / entry.d.ts)', 
     const out = render.renderJobList(env, [
       { results: [row(1), row(2)], total: 2, limit: 25, has_more: false, cursor_next: '' },
     ]);
-    expect(out.html).toMatch(/All (<!-- -->)?jobs/);
+    expect(out.html).toContain('role="search"');
     expect(out.html).toContain('Job title 1');
     expect(out.html).toContain('href="/jobs/job-2/"');
     const state = out.state;
     expect(state.queries.map((q) => q.queryKey[0])).toEqual(['search']);
   });
 
-  it('renders a country shard for an anonymous visitor from the feed', () => {
-    const env = {
-      pathname: '/l/ke/',
-      search: '',
-      dataset: { localeCountry: 'KE', localeLanguages: 'en,sw' },
-    };
-    const [need] = render.shardNeeds(env);
-    expect(need!.params).toMatchObject({
-      country: 'KE',
-      lang: 'en,sw',
-      sort: 'recent',
-      tier_limit: '25',
-    });
-    const out = render.renderShard(env, [
-      {
-        context: { country: 'KE', languages: ['en', 'sw'], region: '' },
-        tiers: [
-          {
-            id: 'local',
-            label: 'Near you',
-            cursor: '',
-            has_more: false,
-            country: 'KE',
-            jobs: [row(3)],
-          },
-        ],
-        facets: {},
-        sort: 'recent',
-      },
+  it('renders a country page and a category page with their fixed filter', () => {
+    const shard = { pathname: '/l/ke/', search: '', dataset: { kind: 'job', country: 'KE' } };
+    const [need] = render.shardNeeds(shard);
+    expect(need!.params).toEqual({ kind: 'job', country: 'KE', sort: 'recent', limit: '25' });
+    const out = render.renderShard(shard, [
+      { results: [row(3)], total: 1, limit: 25, has_more: false, cursor_next: '', facets: {} },
     ]);
-    expect(out.html).toContain('Near you');
     expect(out.html).toContain('Job title 3');
+    // The fixed country is not offered as a removable chip.
+    expect(out.html).not.toContain('Remove filter: Kenya');
+
+    const cat = {
+      pathname: '/categories/education/',
+      search: '?kind=scholarship',
+      dataset: { kind: 'job', categoryFromPath: '1', kindFromQuery: '1' },
+    };
+    expect(render.categoryNeeds(cat)[0]!.params).toEqual({
+      kind: 'scholarship',
+      category: 'education',
+      sort: 'recent',
+      limit: '25',
+    });
   });
 });

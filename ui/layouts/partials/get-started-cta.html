@@ -1,26 +1,11 @@
-{{/*
-  Signed-out call-to-action. Rendered on every page above the footer
-  via baseof.html so a first-time visitor always has a clear next
-  step. Hidden client-side for authenticated users by the React
-  island at #mount-signup-cta (see ui/app/src/components/SignupCta.tsx).
-
-  The React island mounts into mount-get-started-cta and replaces
-  the static HTML fallback below with a translated version. The
-  separate #mount-signup-cta sentinel handles auth-gated visibility.
-*/}}
-<section id="signup-cta-section" class="bg-accent-600 py-16">
-  <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-    <div class="flex flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
-      <div>
-        <h2 class="text-3xl font-bold text-white sm:text-4xl">Two minutes to set up.</h2>
-        <p class="mt-2 text-lg text-white">Upload your CV, tell us what you want &mdash; we take it from there.</p>
-      </div>
-      <a href="/search/" data-signup-cta
-         class="flex-shrink-0 inline-flex items-center rounded-lg bg-white px-7 py-3.5 text-base font-semibold text-accent-700 shadow-md transition-colors hover:bg-gray-50">
-        Get started free
-      </a>    </div>
+{{/* Sign-up prompt for signed-out visitors on list pages. Hidden for
+     signed-in visitors by CSS (html[data-authed]), so it never shifts. */}}
+<section class="block-inset block-brand mt-16 sm:mt-24" data-auth="out" aria-labelledby="cta-h">
+  <div class="container-page flex flex-col items-start justify-between gap-6 py-12 sm:py-16 md:flex-row md:items-center">
+    <div>
+      <h2 id="cta-h" class="text-4xl text-white"><span class="tone-light tone-mint">Let the jobs</span> come to you.</h2>
+      <p class="mt-3 max-w-xl text-lg text-white">Add your CV once. See your top matches free, scored against your CV, and hear about new ones by email.</p>
+    </div>
+    <a href="/login/?next=/onboarding/" class="btn-light btn-lg shrink-0">Get my free matches</a>
   </div>
 </section>
-{{/* Empty sentinel the React island mounts into. No visible content;
-     side-effects target #signup-cta-section above. */}}
-<div id="mount-signup-cta" hidden></div>

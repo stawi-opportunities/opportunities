@@ -2,31 +2,58 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '../support/test';
 import { mockBackends } from '../support/mock';
 // @ts-ignore -- plain ESM fixture module
-import { JOBS } from '../fixtures/data.mjs';
+import { JOBS, MISSING_SLUG, SCHOLARSHIP_SLUG } from '../fixtures/data.mjs';
 
-// The audit's WCAG AA failures: colour contrast (signup band, grey dates,
-// green-on-green chips) and job-row links whose aria-label hid their visible
-// text. Both themes, because dark mode has its own palette.
-const PAGES = ['/?force=1', '/jobs/', `/jobs/${JOBS[0].slug}/`, '/search/?country=KE', '/pricing/', '/l/ke/'];
+// Accessibility gate: zero serious or critical axe violations (WCAG 2.2 A/AA
+// rules) on the key pages, at both widths and in both themes, because the
+// phone layout and dark palette each have their own failure modes.
+const PAGES = [
+  '/?force=1',
+  '/jobs/',
+  `/jobs/${JOBS[0].slug}/`,
+  `/jobs/${MISSING_SLUG}/`,
+  '/search/?q=nurse',
+  '/search/?q=zzqxqzzqx',
+  '/search/?country=KE',
+  '/categories/',
+  '/categories/programming/',
+  '/scholarships/',
+  `/scholarships/${SCHOLARSHIP_SLUG}/`,
+  '/tenders/',
+  '/l/ke/',
+  '/pricing/',
+  '/faq/',
+  '/no-such-page/',
+];
 
 for (const scheme of ['light', 'dark'] as const) {
   test.describe(`${scheme} mode`, () => {
     test.use({ colorScheme: scheme });
-    test.skip(({ viewport }) => (viewport?.width ?? 0) < 768, 'contrast does not depend on width');
 
     for (const path of PAGES) {
-      test(`${path}: no contrast or label/name violations`, async ({ page }) => {
+      test(`${path}: no serious or critical violations`, async ({ page }) => {
         await mockBackends(page);
         await page.goto(path);
         await page.waitForLoadState('networkidle');
         const results = await new AxeBuilder({ page })
-          .withRules(['color-contrast', 'label-content-name-mismatch', 'link-name', 'button-name'])
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
           .analyze();
-        const summary = results.violations.flatMap((v) =>
-          v.nodes.map((n) => `${v.id}: ${n.target.join(' ')} ${n.failureSummary?.split('\n')[1] ?? ''}`)
-        );
-        expect(summary).toEqual([]);
+        const blocking = results.violations
+          .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+          .flatMap((v) =>
+            v.nodes.map((n) => `${v.id}: ${n.target.join(' ')} ${n.failureSummary?.split('\n')[1] ?? ''}`)
+          );
+        expect(blocking).toEqual([]);
       });
     }
+
+    test('phone menu open: no violations', async ({ page, viewport }) => {
+      test.skip((viewport?.width ?? 0) >= 1024, 'phone menu only');
+      await mockBackends(page);
+      await page.goto('/jobs/');
+      await page.getByRole('button', { name: 'Menu' }).click();
+      const results = await new AxeBuilder({ page }).include('#site-header').analyze();
+      expect(results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
+    });
   });
 }

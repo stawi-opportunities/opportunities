@@ -44,6 +44,7 @@ export type UserStage =
   | 'loading'
   | 'subscription_error'
   | 'confirming_payment'
+  | 'onboarding_required'
   | 'onboarding_intake'
   | 'onboarding_paywall'
   | 'dashboard_setup'
@@ -65,6 +66,12 @@ export type UserStageInput = {
   profileReady?: boolean | null;
   /** Free-tier dashboard access; defaults to the site config flag. */
   freeTierDashboard?: boolean;
+  /**
+   * Server onboarding verdict (GET /me/subscription onboarding.complete):
+   * false sends every seeker, paid or not, to onboarding first. null or
+   * undefined = unknown (older backend): no gate.
+   */
+  onboardingComplete?: boolean | null;
 };
 
 export type UserStageInfo = {
@@ -102,6 +109,11 @@ const LABELS: Record<UserStage, { label: string; summary: string; homePath: stri
     label: 'Confirming payment',
     summary: 'Waiting for billing to activate your subscription.',
     homePath: '/dashboard/',
+  },
+  onboarding_required: {
+    label: 'Tell us the job you want',
+    summary: 'Answer a few quick questions so we can start matching you with jobs.',
+    homePath: '/onboarding/',
   },
   onboarding_intake: {
     label: 'Profile setup',
@@ -144,8 +156,10 @@ export function resolveUserStage(input: UserStageInput): UserStageInfo {
     profileLoading = false,
     profileReady = null,
     freeTierDashboard = freeTierDashboardEnabled(),
+    onboardingComplete = null,
   } = input;
-  const pack = (stage: UserStage) => packStage(stage, freeTierDashboard);
+  const pack = (stage: UserStage) =>
+    packStage(stage, freeTierDashboard, isPaidSubscriptionStatus(subscriptionStatus));
 
   if (!authReady) {
     return pack('loading');
@@ -158,6 +172,13 @@ export function resolveUserStage(input: UserStageInput): UserStageInfo {
   }
   if (subscriptionError && (subscriptionStatus == null || subscriptionStatus === '')) {
     return pack('subscription_error');
+  }
+
+  // Minimum matching information first, whatever the subscription: a seeker
+  // the server reports incomplete answers onboarding before the app. A
+  // checkout return still confirms the payment first.
+  if (onboardingComplete === false && !billingReturn) {
+    return pack('onboarding_required');
   }
 
   const entitled = isPaidSubscriptionStatus(subscriptionStatus);
@@ -196,24 +217,34 @@ export function resolveUserStage(input: UserStageInput): UserStageInfo {
   return pack('subscription_error');
 }
 
-function packStage(stage: UserStage, freeTierDashboard: boolean): UserStageInfo {
+function packStage(
+  stage: UserStage,
+  freeTierDashboard: boolean,
+  paidStatus: boolean
+): UserStageInfo {
   const meta = LABELS[stage];
+  const required = stage === 'onboarding_required';
   const entitled =
-    stage === 'dashboard_ready' || stage === 'dashboard_setup' || stage === 'dashboard_past_due';
-  const onboardingAllowed = stage === 'onboarding_intake' || stage === 'onboarding_paywall';
+    stage === 'dashboard_ready' ||
+    stage === 'dashboard_setup' ||
+    stage === 'dashboard_past_due' ||
+    (required && paidStatus);
+  const onboardingAllowed =
+    required || stage === 'onboarding_intake' || stage === 'onboarding_paywall';
   return {
     stage,
     label: meta.label,
     summary: meta.summary,
     // Free tier (owner decision): unpaid users are never sent to the paywall;
     // their home is the dashboard (free shortlist with an upgrade prompt).
-    // Onboarding stays reachable from there.
-    homePath: freeTierDashboard && onboardingAllowed ? '/dashboard/' : meta.homePath,
+    // Onboarding stays reachable from there. A seeker who has not given the
+    // onboarding minimum always starts at onboarding.
+    homePath: freeTierDashboard && onboardingAllowed && !required ? '/dashboard/' : meta.homePath,
     dashboardAllowed:
-      entitled ||
+      (entitled && !required) ||
       stage === 'confirming_payment' ||
       stage === 'subscription_error' ||
-      (freeTierDashboard && onboardingAllowed),
+      (freeTierDashboard && onboardingAllowed && !required),
     onboardingAllowed,
     entitled,
   };

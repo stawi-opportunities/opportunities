@@ -56,3 +56,21 @@ func TestGetProfileFields_NotFound(t *testing.T) {
 	_, _, err := candidatestore.GetProfileFields(ctx, db, "nope")
 	require.ErrorIs(t, err, candidatestore.ErrProfileNotFound)
 }
+
+// Rows written by the onboarding submit before it switched to
+// comma-separated text hold JSON arrays; they must read as lists, not as
+// one `["Cook"` entry.
+func TestGetProfileFields_ReadsLegacyJSONLists(t *testing.T) {
+	db, ctx := setupDB(t)
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO candidate_profiles (id, target_job_title, preferred_roles, languages, preferred_regions, preferred_countries)
+		VALUES ('cand_legacy', 'Cook', '["Cook","House help"]', '["en","sw"]', '[]', 'KE')`)
+	require.NoError(t, err)
+
+	pf, _, err := candidatestore.GetProfileFields(ctx, db, "cand_legacy")
+	require.NoError(t, err)
+	require.Equal(t, []string{"Cook", "House help"}, pf.PreferredRoles)
+	require.Equal(t, []string{"en", "sw"}, pf.Languages)
+	require.Empty(t, pf.Regions)
+	require.Equal(t, []string{"KE"}, pf.Countries)
+}

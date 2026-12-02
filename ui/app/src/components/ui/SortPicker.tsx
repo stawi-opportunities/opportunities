@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { SearchParams } from '@/types/search';
 
@@ -8,15 +9,17 @@ interface SortPickerProps {
 
 export function SortPicker({ value, onChange }: SortPickerProps) {
   const { t } = useI18n();
+  const id = useId();
   return (
     <div>
-      <label className="block text-xs font-semibold uppercase tracking-wider text-secondary">
+      <label htmlFor={id} className="field-label">
         {t('search.sort')}
       </label>
       <select
+        id={id}
         value={value ?? ''}
         onChange={(e) => onChange(e.target.value as SearchParams['sort'])}
-        className="mt-1 min-h-[44px] rounded-md border border-muted bg-surface px-2 py-1 text-sm text-main"
+        className="input-field"
       >
         <option value="relevance">{t('search.sortRelevance')}</option>
         <option value="recent">{t('search.sortRecent')}</option>

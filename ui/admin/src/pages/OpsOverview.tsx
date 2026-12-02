@@ -5,8 +5,7 @@ import {
   Card,
   ErrorBlock,
   LoadingSkeleton,
-  StatusBadge,
-} from "@/components/ui";
+  StatusBadge, ScrollTable } from "@/components/ui";
 import { RejectionChart } from "@/components/RejectionChart";
 
 function Metric({
@@ -128,13 +127,7 @@ export function OpsOverview() {
       </div>
 
       <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1.4fr)",
-          gap: "1rem",
-          marginBottom: "1.5rem",
-        }}
-        className="ops-split"
+        className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]"
       >
         <Card>
           <h2 style={{ marginTop: 0, fontSize: "1rem" }}>
@@ -164,7 +157,7 @@ export function OpsOverview() {
               crawl.
             </p>
           ) : (
-            <table>
+            <ScrollTable>
               <thead>
                 <tr>
                   <th>Title</th>
@@ -209,7 +202,7 @@ export function OpsOverview() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ScrollTable>
           )}
         </Card>
       </div>

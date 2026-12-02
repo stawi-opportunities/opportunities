@@ -6,28 +6,28 @@ test.describe('list paging uses the API cursors as opaque tokens', () => {
   test('Next/Previous walk the pages; deep links survive reload; no offsets sent', async ({ page }) => {
     const calls = await mockBackends(page);
     await page.goto('/jobs/');
-    await islandReady(page, 'mount-job-list');
+    // The links are real hrefs (server-rendered); click them once the island owns them.
+    await islandReady(page, 'mount-listing');
     const titles = page.getByTestId('job-row-title');
     await expect(titles).toHaveCount(2);
     const first = await titles.allTextContents();
-    await expect(page.getByText('Page 1 of 3').first()).toBeVisible();
+    await expect(page.getByTestId('page-of')).toHaveText('Page 1 of 3');
 
-    await page.getByRole('button', { name: 'Next →' }).first().click();
-    await expect(page.getByText('Page 2 of 3').first()).toBeVisible();
-    // Wait for the new page's rows (reading them right after the click races).
+    await page.getByRole('link', { name: 'Next page' }).click();
+    await expect(page.getByTestId('page-of')).toHaveText('Page 2 of 3');
     await expect(titles).not.toHaveText(first);
     const second = await titles.allTextContents();
     const url = new URL(page.url());
     expect(url.searchParams.get('page')).toBe('2');
     const cursor = url.searchParams.get('cursor')!;
     expect(cursor).toBeTruthy();
+    // The Next link is a real, crawlable URL for the following page.
+    await expect(page.getByRole('link', { name: 'Next page' })).toHaveAttribute('href', /cursor=.+&page=3/);
 
-    // Deep link: reload lands on the same page.
     await page.reload();
-    await islandReady(page, 'mount-job-list');
     await expect(titles).toHaveText(second);
 
-    await page.getByRole('button', { name: '← Previous' }).first().click();
+    await page.getByRole('link', { name: 'Previous page' }).click();
     await expect(titles).toHaveText(first);
     expect(new URL(page.url()).searchParams.get('cursor')).toBeNull();
 
@@ -39,39 +39,43 @@ test.describe('list paging uses the API cursors as opaque tokens', () => {
   test('a stale or invalid cursor in the URL falls back to the first page', async ({ page }) => {
     await mockBackends(page);
     await page.goto('/jobs/?cursor=not-a-real-cursor&page=7');
-    await expect(page.getByText('Page 1 of 3').first()).toBeVisible();
+    await expect(page.getByTestId('page-of')).toHaveText('Page 1 of 3');
     expect(new URL(page.url()).searchParams.get('cursor')).toBeNull();
+  });
+
+  test('a bare ?page=N without a cursor is the first page', async ({ page }) => {
+    await mockBackends(page);
+    await page.goto('/jobs/?page=9');
+    await expect(page.getByTestId('page-of')).toHaveText('Page 1 of 3');
   });
 });
 
 test.describe('categories', () => {
-  test('index shows labels across all types; ?kind= narrows and carries into links', async ({ page }) => {
+  test('index: live categories per type; ?kind= narrows and carries into links', async ({ page }) => {
     const calls = await mockBackends(page);
     await page.goto('/categories/');
-    await expect(page.getByRole('link', { name: /DevOps & Infrastructure/ })).toHaveAttribute('href', '/categories/devops/');
-    await expect(page.getByRole('link', { name: /Healthcare\s*7 listings/ })).toBeVisible();
-
-    await page.getByRole('navigation', { name: 'Listing type' }).getByRole('link', { name: 'Scholarships' }).click();
+    const dir = page.getByTestId('category-directory');
+    await expect(dir.getByRole('region', { name: 'Jobs by category' }).getByRole('link', { name: /^DevOps & Infrastructure/ })).toHaveAttribute(
+      'href',
+      '/categories/devops/'
+    );
+    await dir.getByRole('navigation', { name: 'Listing type' }).getByRole('link', { name: 'Scholarships' }).click();
     await expect(page).toHaveURL(/\/categories\/\?kind=scholarship$/);
-    await expect(page.getByRole('link', { name: /DevOps/ })).toHaveCount(0);
-    await expect(page.getByRole('link', { name: /Education\s*3 scholarships/ })).toHaveAttribute(
+    await expect(dir.getByRole('link', { name: /DevOps/ })).toHaveCount(0);
+    await expect(dir.getByRole('link', { name: /^Education\s*3 scholarships/ })).toHaveAttribute(
       'href',
       '/categories/education/?kind=scholarship'
     );
     expect(calls).toContain('/opportunities/api/categories?kind=scholarship');
   });
 
-  test('a category page for one type asks the API for that type and uses the label', async ({ page }) => {
-    const calls = await mockBackends(page);
+  test('a category page for one type asks search for that type and category, and is named for both', async ({ page }) => {
+    await mockBackends(page);
     await page.goto('/categories/education/?kind=scholarship');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Education Scholarships');
-    // Server-rendered with ?kind=: every row is a scholarship.
-    const hrefs = await page.locator('#mount-category-page a[href^="/"]').evaluateAll((as) =>
-      as.map((a) => a.getAttribute('href')!).filter((h) => /^\/(jobs|scholarships|tenders|deals|funding)\//.test(h))
-    );
-    expect(hrefs.length).toBeGreaterThan(0);
-    expect(hrefs.every((h) => h.startsWith('/scholarships/'))).toBe(true);
-    void calls;
+    // Server-rendered with kind=scholarship&category=education: only that row.
+    await expect(page.getByTestId('job-row-title')).toHaveText(['DAAD Masters Scholarship 2027']);
+    await expect(page.getByRole('link', { name: 'DAAD Masters Scholarship 2027' })).toHaveAttribute('href', /^\/scholarships\//);
   });
 
   test('every curated category page (content/categories) is served as itself', async ({ request }) => {
@@ -81,7 +85,7 @@ test.describe('categories', () => {
     expect(slugs).toEqual(expect.arrayContaining(['healthcare', 'education', 'devops', 'management']));
     for (const slug of slugs) {
       const html = await (await request.get(`/categories/${slug}/`, { maxRedirects: 0 })).text();
-      expect(html, slug).toContain(`https://opportunities.stawi.org/categories/${slug}/`);
+      expect(html, slug).toContain(`https://stawicv.com/categories/${slug}/`);
     }
   });
 });

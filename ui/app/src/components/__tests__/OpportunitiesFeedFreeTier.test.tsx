@@ -2,22 +2,28 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { OpportunitiesFeed } from '../OpportunitiesFeed';
 import * as api from '@/api/candidates';
+import { tierAccess } from '@/utils/freeTier';
 
-// Signed-in user on the free tier (no paid subscription).
-const sub = { status: 'none' };
+// The matching API enforces the free tier (#242): an unpaid candidate gets
+// only the unlocked matches plus locked_count. The feed draws exactly that.
 vi.mock('@/providers/AuthProvider', () => ({
   useAuth: () => ({ state: 'authenticated', hasSession: true, ready: true, login: vi.fn() }),
 }));
+const sub = { status: 'none' };
 vi.mock('@/hooks/useSubscription', () => ({
   useSubscription: () => ({ data: sub, isLoading: false, isError: false }),
 }));
-vi.mock('@/api/candidates', () => ({
-  fetchOpportunities: vi.fn(),
-  starOpportunity: vi.fn(),
-  unstarOpportunity: vi.fn(),
-  applyToOpportunity: vi.fn(),
-  dismissMatch: vi.fn(),
-}));
+vi.mock('@/api/candidates', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/candidates')>();
+  return {
+    SavedJobsLimitError: actual.SavedJobsLimitError,
+    fetchOpportunities: vi.fn(),
+    starOpportunity: vi.fn(),
+    unstarOpportunity: vi.fn(),
+    applyToOpportunity: vi.fn(),
+    dismissMatch: vi.fn(),
+  };
+});
 vi.mock('@/api/snapshot', () => ({ fetchSnapshot: vi.fn().mockResolvedValue(null) }));
 
 const match = (n: number) => ({
@@ -33,32 +39,42 @@ const match = (n: number) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  window.history.replaceState({}, '', '/dashboard/');
   sub.status = 'none';
-  (api.fetchOpportunities as ReturnType<typeof vi.fn>).mockResolvedValue({
-    items: [1, 2, 3, 4, 5].map(match),
-  });
+  window.history.replaceState({}, '', '/dashboard/');
 });
 
-describe('free-tier shortlist', () => {
-  it('shows the first 3 matches and locks the rest behind an upgrade prompt', async () => {
-    render(<OpportunitiesFeed />);
+describe('free-tier shortlist (server-enforced)', () => {
+  it('shows what the server sent and locked_count placeholders, nothing else', async () => {
+    (api.fetchOpportunities as ReturnType<typeof vi.fn>).mockResolvedValue({
+      items: [1, 2, 3].map(match),
+      locked_count: 2,
+    });
+    render(<OpportunitiesFeed tier={tierAccess('none')} />);
     expect(await screen.findByText('Match title 1')).toBeInTheDocument();
     expect(screen.getByText('Match title 3')).toBeInTheDocument();
-    // Locked matches never reach the DOM.
-    expect(screen.queryByText('Match title 4')).toBeNull();
-    expect(screen.queryByText('Company 5')).toBeNull();
     const locked = screen.getByTestId('locked-matches');
-    expect(within(locked).getByRole('heading')).toHaveTextContent('2 more matches are waiting');
-    expect(within(locked).getByRole('link', { name: 'See plans and upgrade' })).toHaveAttribute(
-      'href',
-      '/pricing/'
-    );
+    expect(within(locked).getAllByTestId('locked-match')).toHaveLength(2);
+    expect(within(locked).getByRole('heading')).toHaveTextContent('2 more jobs match your CV');
+    // Placeholders carry no listing content.
+    expect(locked).not.toHaveTextContent(/Match title|Company/);
   });
 
-  it('paid users see every match and no lock', async () => {
+  it('no locked_count, no lock (e.g. every match fits in the free shortlist)', async () => {
+    (api.fetchOpportunities as ReturnType<typeof vi.fn>).mockResolvedValue({
+      items: [1, 2].map(match),
+    });
+    render(<OpportunitiesFeed tier={tierAccess('none')} />);
+    expect(await screen.findByText('Match title 2')).toBeInTheDocument();
+    expect(screen.queryByTestId('locked-matches')).toBeNull();
+  });
+
+  it('paid users see every match and no lock, even if a count were sent', async () => {
     sub.status = 'active';
-    render(<OpportunitiesFeed />);
+    (api.fetchOpportunities as ReturnType<typeof vi.fn>).mockResolvedValue({
+      items: [1, 2, 3, 4, 5].map(match),
+      locked_count: 3,
+    });
+    render(<OpportunitiesFeed tier={tierAccess('active')} />);
     expect(await screen.findByText('Match title 5')).toBeInTheDocument();
     expect(screen.queryByTestId('locked-matches')).toBeNull();
   });

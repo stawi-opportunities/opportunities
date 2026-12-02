@@ -5,6 +5,7 @@ import { useSubscription } from '@/hooks/useSubscription';
 import { fetchMeCV } from '@/api/profile';
 import { fetchOnboardingDraft } from '@/api/candidates';
 import { QUERY_KEYS } from '@/constants/queryKeys';
+import { onboardingComplete } from '@/utils/onboardingGate';
 import { evaluateProfileReadiness, type ProfileReadiness } from '@/utils/profileReadiness';
 import {
   isBillingReturnPath,
@@ -21,6 +22,8 @@ export type UserContext = UserStageInfo & {
   readiness: ProfileReadiness | null;
   /** True while we cannot yet trust stage (auth or first subscription fetch). */
   resolving: boolean;
+  /** Server onboarding verdict (null: unknown / older backend). */
+  onboardingComplete: boolean | null;
 };
 
 /**
@@ -85,6 +88,7 @@ export function useUserContext(options?: { loadProfile?: boolean }): UserContext
       ? evaluateProfileReadiness(cvQ.data ?? null, draftQ.data?.fields ?? null)
       : null;
 
+  const onboardingDone = onboardingComplete(subQ.data);
   const info = useMemo(
     () =>
       resolveUserStage({
@@ -98,6 +102,7 @@ export function useUserContext(options?: { loadProfile?: boolean }): UserContext
         // Stage uses match-capable (CV on file), not full prefs — so salary /
         // countries gaps do not trap the user in “Add your CV” after onboarding.
         profileReady: readiness == null ? null : readiness.matchCapable,
+        onboardingComplete: onboardingDone,
       }),
     [
       authReady,
@@ -107,6 +112,7 @@ export function useUserContext(options?: { loadProfile?: boolean }): UserContext
       subQ.data?.status,
       profileLoading,
       readiness?.matchCapable,
+      onboardingDone,
     ]
   );
 
@@ -122,5 +128,6 @@ export function useUserContext(options?: { loadProfile?: boolean }): UserContext
     subscriptionStatus: subQ.data?.status ?? null,
     readiness,
     resolving,
+    onboardingComplete: onboardingDone,
   };
 }

@@ -1,0 +1,43 @@
+{{ define "main" }}
+{{- $brand := hugo.Data.brand -}}
+{{- $crumbs := slice (dict "href" "/guides/" "label" "Guides") (dict "label" .Title) -}}
+{{ partial "jsonld-breadcrumbs.html" $crumbs }}
+<script type="application/ld+json">{{ dict
+  "@context" "https://schema.org"
+  "@type" "Article"
+  "headline" .Title
+  "description" (partial "brandify.html" .Description)
+  "image" ($brand.ogImage | absURL)
+  "datePublished" (.Date.Format "2006-01-02")
+  "dateModified" (.Lastmod.Format "2006-01-02")
+  "inLanguage" "en"
+  "mainEntityOfPage" .Permalink
+  "author" (dict "@type" "Organization" "name" $brand.name "url" site.BaseURL)
+  "publisher" (dict "@type" "Organization" "name" $brand.name "logo" (dict "@type" "ImageObject" "url" ($brand.markSvg | absURL)))
+  | jsonify | safeJS }}</script>
+<article class="container-narrow py-10 sm:py-16">
+  <nav aria-label="Breadcrumb" class="mb-5 text-sm text-secondary">
+    <ol class="flex flex-wrap items-center gap-1.5">
+      <li><a class="rounded underline-offset-[3px] hover:text-main hover:underline" href="/guides/">Guides</a></li>
+    </ol>
+  </nav>
+  <header>
+    <h1 class="text-4xl sm:text-5xl">{{ partial "brandify.html" .Title }}</h1>
+    {{ with .Description }}<p class="lead mt-3">{{ partial "brandify.html" . }}</p>{{ end }}
+    <p class="meta mt-4">Updated {{ .Lastmod.Format "2 January 2006" }} · {{ .ReadingTime }} min read</p>
+  </header>
+  <div class="prose mt-10 max-w-measure">
+    {{ partial "brandify.html" .Content | safeHTML }}
+  </div>
+  {{ with .Params.cta }}
+  <aside class="well mt-14 flex flex-col items-start gap-4" aria-labelledby="guide-cta-h">
+    <h2 id="guide-cta-h" class="text-2xl">{{ partial "brandify.html" .title }}</h2>
+    <p class="text-secondary">{{ partial "brandify.html" .text }}</p>
+    <div class="flex flex-wrap gap-3">
+      <a href="{{ .href }}" class="btn-primary">{{ .label }}</a>
+      {{ with .secondaryHref }}<a href="{{ . }}" class="btn-secondary">{{ $.Params.cta.secondaryLabel }}</a>{{ end }}
+    </div>
+  </aside>
+  {{ end }}
+</article>
+{{ end }}

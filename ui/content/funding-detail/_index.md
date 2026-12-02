@@ -1,6 +1,6 @@
 ---
 title: "Funding Opportunity"
-description: "Browse this Funding Opportunity on Stawi Opportunities."
+description: "Browse this Funding Opportunity on {brand}."
 type: funding-detail
 layout: single
 sitemap:

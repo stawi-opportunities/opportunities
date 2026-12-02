@@ -1,0 +1,36 @@
+{
+  "_comment": "What the public pages say each product costs and includes: the pricing cards, the Product/Offer JSON-LD and the FAQ. plans lists exactly billing.OfferedPlans() (Starter only today), and every price must equal pkg/billing; pkg/billing tests that they do. Starter is a one-month pass that never renews on its own. Every feature line must be something the code does today: see docs/marketing/positioning.md before adding one.",
+  "currency": "USD",
+  "plans": [
+    {
+      "id": "starter",
+      "name": "Starter",
+      "price": 10,
+      "usdCents": 1000,
+      "interval": "month",
+      "summary": "Every job that fits your CV, the day it appears.",
+      "features": [
+        "Every match above 70% fit, not just your top 3",
+        "A fit score on every match",
+        "How to apply: the email steps, contacts and portal notes",
+        "Instant match alerts, plus digests twice daily, daily or weekly",
+        "Unlimited saved jobs",
+        "Refresh your matches up to 30 times a day"
+      ]
+    }
+  ],
+  "atsReport": {
+    "id": "ats_report",
+    "name": "CV ATS report",
+    "price": 2,
+    "usdCents": 200,
+    "interval": "once",
+    "summary": "Why your CV gets filtered out, and what to fix first.",
+    "features": [
+      "An ATS score out of 100: parseability, keywords, impact, role fit and clarity",
+      "Priority fixes, each with the reason it costs you",
+      "Keyword fit against the jobs you are matched to",
+      "Emailed to you; pay once, no plan needed"
+    ]
+  }
+}

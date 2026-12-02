@@ -1,0 +1,109 @@
+{
+  "name": "Brenda Natukunda Ainembabazi",
+  "email": "brenda.a@example.com",
+  "emails": [
+    "brenda.a@example.com",
+    "g.byaruhanga@example.com"
+  ],
+  "phone": "+256 703 000 758",
+  "phones": [
+    "+256 703 000 758",
+    "+256 772 000 620"
+  ],
+  "location": "Kampala, Uganda",
+  "current_title": "Procurement Officer",
+  "bio": "Procurement and supply chain professional with 5 years of experience in public and donor-funded procurement. I manage tender processes from requisition to contract award under the PPDA Act and donor rules (USAID, World Bank, EU), and I have handled annual procurement plans of up to UGX 25 billion. Member of the Chartered Institute of Procurement and Supply (CIPS). Looking for a Procurement Officer, Senior Procurement Officer or Supply Chain Officer role in Kampala. Comfortable with hybrid work.",
+  "seniority": "mid",
+  "years_experience": 5,
+  "primary_industry": "Public and donor-funded procurement",
+  "strong_skills": [
+    "Tendering and bid evaluation",
+    "Contract management",
+    "Supplier management",
+    "PPDA and donor procurement rules",
+    "SAP Ariba"
+  ],
+  "working_skills": [
+    "Inventory and stores",
+    "Negotiation",
+    "Report writing",
+    "e-GP",
+    "MS Excel",
+    "Open tenders, RFQs and framework agreements",
+    "Drafting contracts and LPOs",
+    "Chairing evaluation committees",
+    "Supplier performance reviews",
+    "Procurement plan tracking"
+  ],
+  "tools_frameworks": [
+    "SAP Ariba",
+    "e-GP",
+    "MS Excel",
+    "PPDA Act",
+    "USAID ADS 300",
+    "2 CFR 200"
+  ],
+  "certifications": [
+    "CIPS Level 4 Diploma in Procurement and Supply",
+    "MCIPS (in progress)"
+  ],
+  "preferred_roles": [
+    "Procurement Officer",
+    "Senior Procurement Officer",
+    "Supply Chain Officer"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Runyankole (native)",
+    "Luganda (fluent)"
+  ],
+  "education": "Bachelor of Procurement and Logistics Management — Makerere University Business School (2020)\nCIPS Level 4 Diploma in Procurement and Supply (2023, MCIPS in progress)",
+  "education_history": [
+    {
+      "school": "Makerere University Business School (MUBS)",
+      "degree": "Bachelor",
+      "field": "Procurement and Logistics Management",
+      "start_date": "",
+      "end_date": "2020",
+      "notes": ""
+    },
+    {
+      "school": "Chartered Institute of Procurement and Supply",
+      "degree": "Diploma",
+      "field": "Procurement and Supply",
+      "start_date": "",
+      "end_date": "2023",
+      "notes": "CIPS Level 4 Diploma; MCIPS in progress"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "Healthy Futures Uganda (INGO)",
+      "title": "Procurement Officer",
+      "start_date": "2022-02",
+      "end_date": "present",
+      "summary": "Run open tenders, RFQs and framework agreements for medical supplies, vehicles, IT and services\nPrepare bid documents, chair evaluation committees and draft contracts and LPOs\nMaintain the supplier database and conduct annual supplier performance reviews\nEnsure compliance with USAID ADS 300 / 2 CFR 200 procurement rules; zero audit findings in 2023 and 2024\nSaved approximately 12% on annual vehicle maintenance through a new framework contract\nUse SAP Ariba for e-sourcing and purchase orders"
+    },
+    {
+      "company": "Kampala Capital City Authority (KCCA), Procurement and Disposal Unit",
+      "title": "Procurement Assistant",
+      "start_date": "2020-07",
+      "end_date": "2022-01",
+      "summary": "Supported preparation of solicitation documents under the PPDA Act\nRecorded bids, prepared minutes of evaluation committees\nUpdated the procurement plan tracker and the e-GP system"
+    },
+    {
+      "company": "Uganda Electricity Distribution Co.",
+      "title": "Stores Clerk (Internship)",
+      "start_date": "2019",
+      "end_date": "2019",
+      "summary": ""
+    }
+  ],
+  "preferred_locations": [
+    "Kampala"
+  ],
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

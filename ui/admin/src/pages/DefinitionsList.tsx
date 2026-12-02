@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { listDefinitions, type DefinitionEntry } from "@/api/admin-client";
-import { Card, ErrorBlock, LoadingSkeleton } from "@/components/ui";
+import { Card, ErrorBlock, LoadingSkeleton, ScrollTable } from "@/components/ui";
 
 export function DefinitionsList() {
   const [activeType, setActiveType] = useState<string | null>(null);
@@ -109,7 +109,7 @@ export function DefinitionsList() {
               fontSize: "0.82rem",
               borderRadius: "var(--radius-md)",
               border: `1px solid ${t === currentType ? "var(--c-primary)" : "var(--c-border)"}`,
-              background: t === currentType ? "#eef2ff" : "var(--c-surface)",
+              background: t === currentType ? "rgb(var(--sw-brand-soft))" : "var(--c-surface)",
               color: t === currentType ? "var(--c-primary)" : "var(--c-text)",
               cursor: "pointer",
               fontWeight: t === currentType ? 600 : 400,
@@ -134,7 +134,7 @@ export function DefinitionsList() {
           </Card>
         ) : (
           <Card padding={false}>
-            <table>
+            <ScrollTable>
               <thead>
                 <tr>
                   <th>Name</th>
@@ -165,7 +165,7 @@ export function DefinitionsList() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ScrollTable>
           </Card>
         )}
       </div>

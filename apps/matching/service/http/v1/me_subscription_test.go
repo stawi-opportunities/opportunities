@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -21,7 +22,7 @@ type fakeCandidateReader struct {
 	calledID  string
 }
 
-func (f *fakeCandidateReader) GetByID(_ context.Context, id string) (*domain.CandidateProfile, error) {
+func (f *fakeCandidateReader) ResolveByProfileID(_ context.Context, id string) (*domain.CandidateProfile, error) {
 	f.calledID = id
 	return f.candidate, f.err
 }
@@ -88,13 +89,15 @@ func TestSubscriptionHandler_StatusMapping(t *testing.T) {
 			wantPlanValue: "starter",
 		},
 		{
-			name: "subscription_id recovery when tier blank",
+			// The tier alone decides: a demoted (lapsed) subscriber keeps the
+			// subscription id as the billing link and is not paid.
+			name: "subscription id without a paid tier is not paid",
 			candidate: &domain.CandidateProfile{
-				Subscription:   "",
+				Subscription:   "free",
 				SubscriptionID: "sub_abc",
 				PlanID:         "starter",
 			},
-			wantStatus:    "active",
+			wantStatus:    "none",
 			wantPlanValue: "starter",
 		},
 		{
@@ -222,4 +225,77 @@ func TestSubscriptionHandler_BlankPlanRendersAsNullJSON(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `"plan":null`)
+}
+
+// A candidate whose product id differs from the profile id (every row
+// created since they were separated) reads its counters under the match key
+// (profile id) and sees when its pass ends — never renewal wording.
+func TestSubscriptionHandler_ProductIDDiffersFromProfileID(t *testing.T) {
+	t.Parallel()
+	end := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	cand := &domain.CandidateProfile{
+		ProfileID: "prof_1", Subscription: domain.SubscriptionPaid, PlanID: "starter",
+		CurrentPeriodEnd: &end,
+	}
+	cand.ID = "d4cand0000000000xid1"
+	candReader := &fakeCandidateReader{candidate: cand}
+	matches := &fakeMatchSummarizer{queued: 4, delivered: 2}
+	h := httpmw.NewCandidateAuth(nil)(v1.SubscriptionHandler(v1.SubscriptionDeps{
+		Candidates: candReader,
+		Matches:    matches,
+	}))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, withCandidate(t, "prof_1"))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "prof_1", candReader.calledID)
+	require.Equal(t, "prof_1", matches.calledID, "matches are keyed by the profile id")
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, "2026-12-29T10:00:00Z", got["access_until"])
+	require.NotContains(t, got, "renews_at")
+	require.Equal(t, float64(4), got["queued_matches"])
+}
+
+// GET /me/subscription carries the server's onboarding verdict: the UI
+// sends an incomplete seeker to onboarding before the dashboard, whatever
+// their subscription, and never decides completeness from local state.
+func TestSubscriptionHandler_OnboardingStatus(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name         string
+		candidate    *domain.CandidateProfile
+		wantComplete bool
+		wantMissing  []string
+	}{
+		{name: "new sign-in, no job-seeker row", candidate: nil, wantMissing: []string{"target_job_title", "country"}},
+		{name: "abandoned after the job question", candidate: &domain.CandidateProfile{TargetJobTitle: "Cook"}, wantMissing: []string{"country"}},
+		{name: "paid but created before onboarding existed", candidate: &domain.CandidateProfile{
+			Subscription: domain.SubscriptionPaid, PlanID: "starter"}, wantMissing: []string{"target_job_title", "country"}},
+		{name: "complete without a CV", candidate: &domain.CandidateProfile{
+			PreferredRoles: "Watchman", PreferredCountries: "KE"}, wantComplete: true, wantMissing: []string{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := httpmw.NewCandidateAuth(nil)(v1.SubscriptionHandler(v1.SubscriptionDeps{
+				Candidates: &fakeCandidateReader{candidate: tc.candidate},
+			}))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, withCandidate(t, "prof_1"))
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			var body struct {
+				Onboarding *struct {
+					Complete bool     `json:"complete"`
+					Missing  []string `json:"missing"`
+				} `json:"onboarding"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			require.NotNil(t, body.Onboarding, "onboarding is always present on this backend")
+			require.Equal(t, tc.wantComplete, body.Onboarding.Complete)
+			require.Equal(t, tc.wantMissing, body.Onboarding.Missing, "missing is [] not null when complete")
+		})
+	}
 }

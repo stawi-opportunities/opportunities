@@ -5,13 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
-	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/apps/matching/service/alerts"
 	httpv1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
 	"github.com/stawi-opportunities/opportunities/apps/matching/service/matchers"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
@@ -46,6 +45,9 @@ type PreferenceMatchDeps struct {
 	ProfileID func(ctx context.Context, candidateID string) string
 	// PublicSiteURL for dashboard links in template variables.
 	PublicSiteURL string
+	// Alerts delivers the match alert (delayed for unpaid candidates). Nil:
+	// no alert.
+	Alerts *alerts.Dispatcher
 }
 
 // PreferenceMatchHandler subscribes to TopicCandidatePreferencesUpdated
@@ -153,16 +155,12 @@ func (h *PreferenceMatchHandler) Execute(ctx context.Context, payload any) error
 		}
 
 		rows := make([]eventsv1.MatchRow, 0, len(res.Matches))
-		matchVars := make([]any, 0, len(res.Matches))
+		alert := alerts.Alert{CandidateID: res.CandidateID, BatchID: res.MatchBatchID}
 		for _, m := range res.Matches {
 			rows = append(rows, eventsv1.MatchRow{CanonicalID: m.CanonicalID, ApplyURL: m.ApplyURL, Score: m.Score})
-			matchVars = append(matchVars, map[string]any{
-				"canonical_id": m.CanonicalID,
-				"title":        m.Title,
-				"company":      m.Company,
-				"apply_url":    m.ApplyURL,
-				"slug":         m.Slug,
-				"score":        m.Score,
+			alert.Matches = append(alert.Matches, alerts.Match{
+				CanonicalID: m.CanonicalID, Title: m.Title, Company: m.Company,
+				ApplyURL: m.ApplyURL, Slug: m.Slug, Score: m.Score,
 			})
 		}
 
@@ -183,25 +181,10 @@ func (h *PreferenceMatchHandler) Execute(ctx context.Context, payload any) error
 
 		// User notify only when match_alerts; always via NotificationService.Send.
 		wants := h.deps.WantsAlerts != nil && h.deps.WantsAlerts(ctx, in.CandidateID)
-		if wants && len(matchVars) > 0 && h.deps.NotificationCli != nil {
-			profileID := res.CandidateID
-			if h.deps.ProfileID != nil {
-				profileID = h.deps.ProfileID(ctx, res.CandidateID)
+		if wants && h.deps.Alerts != nil {
+			if err := h.deps.Alerts.Send(ctx, alert); err != nil {
+				log.WithError(err).WithField("kind", kind).Warn("preference-match: match alert failed")
 			}
-			site := strings.TrimRight(h.deps.PublicSiteURL, "/")
-			_ = notify.Send(ctx, h.deps.NotificationCli, notify.Message{
-				Template:  h.deps.Templates.Ready(),
-				ProfileID: profileID,
-				Variables: map[string]any{
-					"candidate_id":   res.CandidateID,
-					"match_batch_id": res.MatchBatchID,
-					"count":          float64(len(matchVars)),
-					"dashboard_url":  site + "/dashboard/#matches",
-					"matches":        matchVars,
-				},
-				Priority:    notificationv1.PRIORITY_HIGH,
-				PrioritySet: true,
-			})
 		}
 
 		telemetry.RecordPreferenceTriggeredRun(kind)

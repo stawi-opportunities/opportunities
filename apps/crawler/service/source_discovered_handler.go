@@ -17,18 +17,22 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/sourceverify"
 )
 
-// SourceUpserter is the narrow slice of SourceRepository used by the
-// source-discovered handler.
-type SourceUpserter interface {
+// DiscoveredByCrawlLink marks a source minted from a link on a crawled page.
+const DiscoveredByCrawlLink = "crawl_link"
+
+// SourceInserter is the narrow slice of SourceRepository used by the
+// source-discovered handler. A re-discovered domain never changes the
+// existing source (operator edits, kinds and name survive).
+type SourceInserter interface {
 	GetByID(ctx context.Context, id string) (*domain.Source, error)
-	Upsert(ctx context.Context, src *domain.Source) error
+	InsertIfAbsent(ctx context.Context, src *domain.Source) (bool, error)
 }
 
 // SourceDiscoveredHandler consumes sources.discovered.v1 and upserts
 // the target URL as a `generic-html` source. The blocklist and self-domain
 // filter are applied to one URL per event.
 type SourceDiscoveredHandler struct {
-	repo SourceUpserter
+	repo SourceInserter
 	reg  *opportunity.Registry
 }
 
@@ -37,7 +41,7 @@ type SourceDiscoveredHandler struct {
 // source (Phase 4.1 — generic-HTML discoveries default to ["job"], but
 // the validator catches a stale registry that no longer recognises that
 // kind).
-func NewSourceDiscoveredHandler(repo SourceUpserter, reg *opportunity.Registry) *SourceDiscoveredHandler {
+func NewSourceDiscoveredHandler(repo SourceInserter, reg *opportunity.Registry) *SourceDiscoveredHandler {
 	return &SourceDiscoveredHandler{repo: repo, reg: reg}
 }
 
@@ -117,7 +121,9 @@ func (h *SourceDiscoveredHandler) Execute(ctx context.Context, payload any) erro
 		return nil
 	}
 
-	if isBlockedHost(host) {
+	// The full URL too: some terms-forbidden boards share a host with others
+	// (an Oracle pod serving several employers' career sites).
+	if isBlockedHost(host) || sourceverify.IsBlockedURL(p.DiscoveredURL) {
 		return nil
 	}
 
@@ -175,11 +181,18 @@ func (h *SourceDiscoveredHandler) Execute(ctx context.Context, payload any) erro
 		Kinds:                    pq.StringArray(kinds),
 		RequiredAttributesByKind: map[string][]string{},
 		AutoApprove:              false,
+		DiscoveredBy:             DiscoveredByCrawlLink,
+		DiscoveryReview:          domain.DiscoveryReviewPending,
 	}
-	if err := h.repo.Upsert(ctx, newSrc); err != nil {
-		return fmt.Errorf("source-discovered: upsert %s: %w", baseURL, err)
+	inserted, err := h.repo.InsertIfAbsent(ctx, newSrc)
+	if err != nil {
+		return fmt.Errorf("source-discovered: insert %s: %w", baseURL, err)
 	}
-	log.Info("source-discovered: upserted new source")
+	if !inserted {
+		log.Debug("source-discovered: source already known")
+		return nil
+	}
+	log.Info("source-discovered: registered new source")
 
 	// TODO(source-admin): kick off async verification here once the
 	// crawler boot wires a sourceverify.Dispatcher. The synchronous

@@ -173,3 +173,49 @@ func TestEvaluate_XPath(t *testing.T) {
 		t.Fatalf("xpath attr = %q", href)
 	}
 }
+
+// A list path that resolves to one string yields a one-item list: JSON-LD
+// boards publish "industry" as a string, and ReliefWeb's record carries a
+// list of objects whose names are selected with [*].
+func TestEvaluateList_ScalarAndObjectLists(t *testing.T) {
+	cases := []struct {
+		name string
+		rec  map[string]any
+		path string
+		want []string
+	}{
+		{"scalar string", map[string]any{"industry": "Health Care"}, "$.industry", []string{"Health Care"}},
+		{"blank scalar", map[string]any{"industry": "  "}, "$.industry", nil},
+		{"names of objects", map[string]any{"cats": []any{
+			map[string]any{"name": "Program/Project Management"}, map[string]any{"name": "Monitoring and Evaluation"},
+		}}, "$.cats[*].name", []string{"Program/Project Management", "Monitoring and Evaluation"}},
+		{"number is not a list", map[string]any{"n": 3.0}, "$.n", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pc, err := NewPageContext("https://x", "", tc.rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := EvaluateList(FieldExtractor{From: []string{"record"}, JSONPath: tc.path}, pc)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// A list resolves to one value only for an extractor that asks for it
+// (join): other paths (external ids, apply URLs, cursors) keep reading a
+// list as nothing.
+func TestRecordListJoinIsOptIn(t *testing.T) {
+	pc := &PageContext{Record: map[string]any{"places": []any{"Kenya", " Uganda ", "", 3.0}, "one": "x"}}
+	got, err := Evaluate(FieldExtractor{From: []string{"record"}, JSONPath: "$.places", Join: "; "}, pc)
+	if err != nil || got != "Kenya; Uganda; 3" {
+		t.Fatalf("join: %q %v", got, err)
+	}
+	if got, _ := Evaluate(FieldExtractor{From: []string{"record"}, JSONPath: "$.places"}, pc); got != "" {
+		t.Fatalf("without join a list reads as nothing, got %q", got)
+	}
+	if got, _ := Evaluate(FieldExtractor{From: []string{"record"}, JSONPath: "$.one", Join: "; "}, pc); got != "x" {
+		t.Fatalf("join on a scalar: %q", got)
+	}
+}

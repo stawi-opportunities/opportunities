@@ -69,6 +69,12 @@ type CompletenessReporter interface {
 // NotReported is the reason given for iterators that cannot tell.
 const NotReported = "not_reported"
 
+// Incremental is the reason given for a pass that reached the end but
+// skipped entries unchanged since the last crawl (sitemap lastmod): it saw
+// everything new, so the source's last_seen_at may move, but it did not
+// observe the whole board, so it must not drive takedowns.
+const Incremental = "incremental"
+
 // Completeness reports whether it observed the whole board. Iterators that do
 // not implement CompletenessReporter are never complete (incremental and
 // single-page connectors cannot vouch for what they did not fetch).
@@ -78,4 +84,44 @@ func Completeness(it CrawlIterator) (bool, string) {
 		return false, NotReported
 	}
 	return c.Completeness()
+}
+
+// IncrementalReporter is the optional extension a CrawlIterator implements
+// to report that the run skipped entries unchanged since the last crawl
+// (a sitemap lastmod cutoff), independently of any truncation.
+type IncrementalReporter interface {
+	Filtered() bool
+}
+
+// Filtered reports whether it skipped unchanged entries.
+func Filtered(it CrawlIterator) bool {
+	r, ok := it.(IncrementalReporter)
+	return ok && r.Filtered()
+}
+
+// UnusableReporter is the optional extension a CrawlIterator implements to
+// name the detail pages of the page just returned that answered but gave
+// nothing usable (a challenge or interstitial page, a layout the recipe no
+// longer matches). The crawl records them so the reconcile of the pass can
+// keep a held listing they match instead of the pass being truncated.
+type UnusableReporter interface {
+	UnusablePages() []UnusablePage
+}
+
+// UnusablePage is a detail page that answered but gave nothing usable.
+// NotDetail: the source declares which URLs are job-detail pages
+// (recipe list.detail_pattern) and this one is not (a category or
+// pagination page the link pattern picked up), so it cannot be a listing.
+type UnusablePage struct {
+	URL       string
+	NotDetail bool
+}
+
+// UnusablePages returns the page's unusable detail pages (none when the
+// iterator does not report them).
+func UnusablePages(it CrawlIterator) []UnusablePage {
+	if r, ok := it.(UnusableReporter); ok {
+		return r.UnusablePages()
+	}
+	return nil
 }

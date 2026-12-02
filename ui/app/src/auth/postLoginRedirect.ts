@@ -15,18 +15,26 @@
  */
 
 import { resolveUserStage } from '@/utils/userStage';
+import { isOnboardingExemptDashboardRoute, onboardingPathFor } from '@/utils/onboardingGate';
 
 /**
  * Sanitize a stashed return path. Only same-origin relative paths are
- * allowed — rejects protocol-relative (`//evil.com`) and absolute URLs.
+ * allowed: rejects absolute URLs and anything that is, or normalises to, a
+ * protocol-relative URL. The check runs on the NORMALISED path, because dot
+ * segments and backslashes collapse: `/.//evil.com`, `/%2e//evil.com`,
+ * `/a/..//evil.com` and `/./\evil.com` all become `//evil.com`, which a
+ * browser treats as another host.
  */
 export function sanitizeReturnTo(raw: string | null | undefined): string {
   if (!raw || typeof raw !== 'string') return '/';
   const trimmed = raw.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/';
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) return '/';
   try {
     const u = new URL(trimmed, 'http://local.invalid');
-    return (u.pathname || '/') + (u.search || '') + (u.hash || '');
+    if (u.origin !== 'http://local.invalid') return '/';
+    const path = u.pathname || '/';
+    if (path.startsWith('//') || path.startsWith('/\\')) return '/';
+    return path + (u.search || '') + (u.hash || '');
   } catch {
     return '/';
   }
@@ -62,17 +70,30 @@ export type SubscriptionStatus = 'active' | 'none' | 'canceled' | 'past_due' | s
 export function resolvePostLoginPath(
   returnTo: string | null | undefined,
   subscriptionStatus: SubscriptionStatus,
-  freeTierDashboard?: boolean
+  freeTierDashboard?: boolean,
+  onboardingDone?: boolean | null
 ): string {
   const dest = sanitizeReturnTo(returnTo);
 
-  // Login-to-apply / mid-browse: always restore the listing.
-  if (isContentReturnPath(dest)) {
+  // The admin SPA shares this callback; its own gate checks the admin role.
+  if (/^\/admin(\/|$)/.test(dest)) {
     return dest;
   }
 
-  // The admin SPA shares this callback; its own gate checks the admin role.
-  if (/^\/admin(\/|$)/.test(dest)) {
+  // Onboarding minimum first (server verdict). Settings / subscription
+  // stay reachable; a job the seeker signed in to apply for is where
+  // onboarding sends them afterwards.
+  if (onboardingDone === false) {
+    const [pathAndQuery = '', hash = ''] = dest.split('#');
+    const [path = '', query = ''] = pathAndQuery.split('?');
+    if (path.startsWith('/dashboard') && isOnboardingExemptDashboardRoute(hash, query)) {
+      return dest;
+    }
+    return onboardingPathFor(isContentReturnPath(dest) ? dest : null);
+  }
+
+  // Login-to-apply / mid-browse: always restore the listing.
+  if (isContentReturnPath(dest)) {
     return dest;
   }
 

@@ -20,7 +20,8 @@
     "exactOptionalPropertyTypes": false,
 
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@design/*": ["../design/*"]
     },
     "baseUrl": "."
   },

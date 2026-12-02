@@ -28,6 +28,9 @@ func (f *fakeSaver) Star(_ context.Context, c, o string) error {
 	f.starCalls++
 	return f.starErr
 }
+func (f *fakeSaver) StarCapped(ctx context.Context, c, o string, _ int) (bool, error) {
+	return f.starErr == nil, f.Star(ctx, c, o)
+}
 func (f *fakeSaver) Unstar(_ context.Context, c, o string) error {
 	f.calledUnstar = [2]string{c, o}
 	f.unstarCalls++

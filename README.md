@@ -25,7 +25,7 @@ Scheduling and maintenance run via **Trustage** workflows (`definitions/trustage
 
 **Structured extracts only.** There is no crawl-time universal AI / URL-stub path.
 
-Jobs are stored only when a complete record passes `pkg/crawlaccept` (title, description ≥50 chars, issuing_entity, apply_url):
+Jobs are stored only when a complete record passes `pkg/crawlaccept` (title, description ≥50 bytes — ≥25 characters for a job, so one-line informal ads pass — and apply_url; other kinds also need issuing_entity):
 
 - JSON API connectors (RemoteOK, Arbeitnow, Jobicy, TheMuse, Himalayas, …)
 - Workday / SmartRecruiters

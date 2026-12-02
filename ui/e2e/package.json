@@ -6,7 +6,8 @@
   "scripts": {
     "test": "vitest run --config vitest.config.ts",
     "typecheck": "tsc -p ../../functions/tsconfig.json --noEmit",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "contract": "node --test contract/*.test.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.11.0",

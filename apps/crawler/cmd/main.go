@@ -16,7 +16,9 @@ import (
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/setup"
 	"github.com/pitabwire/util"
+	"gorm.io/gorm"
 
 	crawlerconfig "github.com/stawi-opportunities/opportunities/apps/crawler/config"
 	"github.com/stawi-opportunities/opportunities/apps/crawler/service"
@@ -24,8 +26,9 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlsettings"
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
-	"github.com/stawi-opportunities/opportunities/pkg/domain"
+	"github.com/stawi-opportunities/opportunities/pkg/destination"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
@@ -36,6 +39,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe/stock"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
@@ -46,6 +50,81 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 	"github.com/stawi-opportunities/opportunities/pkg/trustagedefs"
 )
+
+// syncTrustageWorkflows syncs the Trustage workflow definitions from the
+// mounted ConfigMap. Rendering errors (unknown namespace, unresolved
+// placeholder, bad auth mode) are configuration bugs and fail the setup Job
+// rather than sync definitions that can never authenticate. Trustage outages
+// are soft: per-source schedules fall back to the in-process overdue loop.
+func syncTrustageWorkflows(ctx context.Context, cfg *crawlerconfig.CrawlerConfig) error {
+	if cfg.TrustageURL == "" || cfg.TrustageWorkflowsDir == "" {
+		return nil
+	}
+	log := util.Log(ctx)
+	renderedDir, err := renderTrustageWorkflows(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("render trustage workflow definitions: %w", err)
+	}
+	defer func() {
+		if rmErr := os.RemoveAll(renderedDir); rmErr != nil {
+			log.WithError(rmErr).Warn("could not remove rendered workflow definitions")
+		}
+	}()
+	trustageCli, err := services.NewTrustageWorkflowClient(ctx, cfg, cfg.TrustageURL)
+	if err != nil {
+		log.WithError(err).Warn("trustage workflow client init failed; continuing setup")
+		return nil
+	}
+	if err := service.SyncWorkflowDefinitions(ctx, trustageCli, renderedDir); err != nil {
+		log.WithError(err).Warn("trustage workflow sync failed; continuing setup")
+	}
+	return nil
+}
+
+// seedSources inserts the bundled seed sources that do not exist yet, with
+// their stock recipes. Existing sources are never changed, so operator edits
+// survive every release. The registry validates every seed's kinds: a typo
+// fails the setup Job.
+func seedSources(ctx context.Context, cfg *crawlerconfig.CrawlerConfig, dbFn func(context.Context, bool) *gorm.DB, reg *opportunity.Registry) error {
+	// Without stock recipes the seeds still load; a later setup run attaches
+	// recipes to sources that have never had one.
+	recipes := repository.NewRecipeRepository(dbFn)
+	if err := stock.LoadDefault(); err != nil {
+		util.Log(ctx).WithError(err).Warn("stock recipes not loaded; seeding without recipes")
+		recipes = nil
+	}
+	rep, err := seeds.LoadAndInsertWithRecipes(ctx, cfg.SeedsDir,
+		repository.NewSourceRepository(dbFn), reg, recipes)
+	if err != nil {
+		return fmt.Errorf("seed sources (%d read): %w", rep.Entries, err)
+	}
+	util.Log(ctx).WithField("entries", rep.Entries).WithField("inserted", rep.Inserted).
+		Info("seed sources loaded")
+	retired, err := seeds.Retirements()
+	if err != nil {
+		return err
+	}
+	n, err := seeds.ApplyRetirements(ctx, repository.NewSeedRetirementRepository(dbFn), retired)
+	if err != nil {
+		return fmt.Errorf("retire replaced seed sources: %w", err)
+	}
+	util.Log(ctx).WithField("paused", n).Info("seed retirements applied")
+	unretired, err := seeds.Unretirements()
+	if err != nil {
+		return err
+	}
+	n, err = seeds.ApplyUnretirements(ctx, repository.NewSeedRetirementRepository(dbFn), unretired)
+	if err != nil {
+		return fmt.Errorf("resume un-retired seed sources: %w", err)
+	}
+	util.Log(ctx).WithField("resumed", n).Info("seed un-retirements applied")
+	// Data fixture: runs recorded complete and reconciles requested for
+	// window-feed sources before window feeds were recognised.
+	if _, _, err := jobqueue.NewProducer(dbFn, 0).WindowFeedFixture(ctx); err != nil {
+		return fmt.Errorf("window-feed fixture: %w", err)
+	}
+	return nil
+}
 
 func main() {
 	ctx := context.Background()
@@ -118,40 +197,36 @@ func main() {
 	pool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	dbFn := pool.DB
 
-	// Handle database migration in setup mode (argv setup/migrate, DO_SETUP,
-	// DO_MIGRATION, or legacy DO_DATABASE_MIGRATE — see pkg/setupmode).
-	// GORM owns ordinary schema. The few SQL files only enable database
-	// capabilities GORM cannot express: extensions, append-only triggers,
-	// partial indexes, and materialized views.
+	// Setup Job only (argv setup/migrate, DO_SETUP, DO_MIGRATION, or legacy
+	// DO_DATABASE_MIGRATE — see pkg/setupmode): schema, Trustage workflow
+	// definitions and seed sources, then exit. GORM owns ordinary schema; the
+	// few SQL files only enable database capabilities GORM cannot express.
+	// Both steps carry well-known names, so the legacy migrate argv runs them
+	// too.
+	svc.Setup().RegisterFunc(setup.NameMigrate, func(sctx context.Context) error {
+		return repository.Migrate(sctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath())
+	})
+	svc.Setup().RegisterFunc(setup.NameBootstrap, func(sctx context.Context) error {
+		if err := syncTrustageWorkflows(sctx, &cfg); err != nil {
+			return err
+		}
+		return seedSources(sctx, &cfg, dbFn, reg)
+	})
 	if setupmode.ShouldMigrate(&cfg) {
-		if err := repository.Migrate(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath()); err != nil {
-			log.WithError(err).Fatal("database migration failed")
+		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
+			log.WithError(err).Fatal("crawler: setup failed")
 		}
-		// Sync Trustage workflow definitions from the mounted ConfigMap.
-		// Soft-fail: Trustage read/Keto outages must not block schema
-		// migrations or Helm upgrades. Per-source schedules fall back to
-		// the in-process overdue loop when Trustage is down.
-		if cfg.TrustageURL != "" && cfg.TrustageWorkflowsDir != "" {
-			// Rendering errors (unknown namespace, unresolved placeholder,
-			// bad auth mode) are configuration bugs: fail the Job rather
-			// than sync definitions that can never authenticate.
-			renderedDir, renderErr := renderTrustageWorkflows(ctx, &cfg)
-			if renderErr != nil {
-				log.WithError(renderErr).Fatal("trustage workflow definitions could not be rendered")
-			}
-			trustageCli, cliErr := services.NewTrustageWorkflowClient(ctx, &cfg, cfg.TrustageURL)
-			if cliErr != nil {
-				log.WithError(cliErr).Warn("trustage workflow client init failed; continuing after DB migrate")
-			} else if syncErr := service.SyncWorkflowDefinitions(ctx, trustageCli, renderedDir); syncErr != nil {
-				log.WithError(syncErr).Warn("trustage workflow sync failed; continuing after DB migrate")
-			}
-			if rmErr := os.RemoveAll(renderedDir); rmErr != nil {
-				log.WithError(rmErr).Warn("could not remove rendered workflow definitions")
-			}
-		}
-		log.Info("migration complete")
+		log.Info("crawler: setup complete")
 		return
 	}
+
+	// Runtime crawl settings (admin UI): overrides in crawl_settings win over
+	// env. Start-up-only knobs are overlaid on cfg now; live knobs are read
+	// through the provider on every use and refreshed every 30s.
+	settingsRepo := crawlsettings.NewRepository(dbFn)
+	settings := crawlsettings.NewProvider(settingsRepo, crawlsettings.WithReport(crawlsettings.ComponentCrawler, settingsRepo))
+	loadSettings(ctx, settings)
+	applyRestartSettings(&cfg, settings)
 
 	// Repositories.
 	sourceRepo := repository.NewSourceRepository(dbFn)
@@ -167,16 +242,6 @@ func main() {
 	} else {
 		log.WithField("recipes", stock.Names()).Info("stock recipes loaded")
 	}
-	// Load seed sources. The registry is consulted to validate every
-	// seed's declared kinds — boot fails fast on a typo or a kind YAML
-	// that was disabled. Stock recipes named in seeds are activated.
-	n, seedErr := seeds.LoadAndUpsertWithRecipes(ctx, cfg.SeedsDir, sourceRepo, reg, recipeRepo)
-	if seedErr != nil {
-		log.WithError(seedErr).WithField("loaded", n).Warn("seed loading incomplete")
-	} else {
-		log.WithField("count", n).Info("seed sources loaded")
-	}
-
 	// HTTP client for connectors — stdlib client, no OAuth wrapping.
 	// Frame's NewHTTPClient auto-attaches an OAuth2 token source when
 	// OAUTH2_* env is configured, which sends Bearer headers to every
@@ -189,31 +254,12 @@ func main() {
 	// Public-only: crawl URLs come from scraped/third-party data, so the
 	// client refuses loopback, private and metadata addresses (SSRF).
 	httpDoer := httpx.NewPublicClient(time.Duration(cfg.HTTPTimeoutSec) * time.Second)
-	// Unblocker fallback: route blocked requests (WAF/anti-bot 403s on HTML job
-	// boards) through scrape.do or a residential-unblocker proxy, while requests
-	// that succeed directly (most JSON APIs) stay off the paid path.
-	var doer httpx.HTTPDoer = httpDoer
-	unblocker, desc, insecure, uerr := httpx.NewUnblocker(httpx.UnblockerConfig{
-		ScrapeDoToken:   cfg.ScrapeDoToken,
-		ScrapeDoRender:  cfg.ScrapeDoRender,
-		ScrapeDoSuper:   cfg.ScrapeDoSuper,
-		ScrapeDoGeoCode: cfg.ScrapeDoGeoCode,
-		ProxyURL:        cfg.UnblockerProxyURL,
-		ProxyCACert:     cfg.UnblockerCACert,
-		Timeout:         time.Duration(cfg.UnblockerTimeoutSec) * time.Second,
-	}, httpDoer)
-	switch {
-	case uerr != nil:
-		log.WithError(uerr).Warn("unblocker fallback disabled: invalid configuration")
-	case unblocker != nil:
-		doer = httpx.NewFallbackDoer(httpDoer, unblocker)
-		if insecure {
-			log.WithField("via", desc).Warn("unblocker fallback enabled WITHOUT a pinned CA — proxy TLS is not verified")
-		} else {
-			log.WithField("via", desc).Info("unblocker fallback enabled for blocked requests")
-		}
+	httpClient := httpx.NewClientFromDoer(httpDoer, cfg.UserAgent)
+	if cfg.RespectRobots {
+		// Every fetch checks the host's robots.txt (cached per host) for
+		// the crawler's User-Agent; a disallowed URL is never requested.
+		httpClient.RespectRobots()
 	}
-	httpClient := httpx.NewClientFromDoer(doer, cfg.UserAgent)
 
 	// AI extractor — OpenAI-compatible back-end.
 	var extractor *extraction.Extractor
@@ -231,6 +277,8 @@ func main() {
 			MaxOutputTokens:     cfg.InferenceMaxOutputTokens,
 			ContextWindowTokens: cfg.InferenceContextTokens,
 			ChatMaxConcurrency:  cfg.InferenceMaxConcurrency,
+			ChatPriority:        cfg.InferencePriority,
+			ChatPriorityEnabled: cfg.InferencePriorityEnabled,
 			EmbeddingBaseURL:    embBase,
 			EmbeddingAPIKey:     embKey,
 			EmbeddingModel:      embModel,
@@ -241,15 +289,15 @@ func main() {
 			RerankModel:         cfg.RerankModel,
 			RerankDialect:       cfg.RerankDialect,
 			Registry:            reg,
-			// Plain stdlib client: the inference back-end is an external
-			// API (Groq, OpenAI, Cloudflare AI Gateway) that authenticates
-			// with INFERENCE_API_KEY directly, not Hydra-issued JWTs.
-			// Frame's HTTPClientManager would attach an OAuth Bearer
-			// targeting our own audience list and fail at the signer.
+			// The inference back-end authenticates with INFERENCE_API_KEY,
+			// not Hydra-issued JWTs, so the client carries no service bearer
+			// (outbound.Options); the extractor retries 429/5xx itself, so
+			// Frame does not retry underneath it.
 			//
 			// Its own timeout (InferenceTimeoutSec) — NOT the 20s page-fetch
 			// httpDoer, which timed out every real extraction mid-generation.
-			HTTPClient: &http.Client{Timeout: time.Duration(cfg.InferenceTimeoutSec) * time.Second},
+			HTTPClient: svc.HTTPClientManager().Client(ctx,
+				outbound.Options(time.Duration(cfg.InferenceTimeoutSec)*time.Second)...),
 		})
 		log.WithField("url", redact.URL(infBase)).WithField("model", infModel).
 			WithField("max_concurrency", cfg.InferenceMaxConcurrency).
@@ -354,6 +402,7 @@ func main() {
 		Svc:                 svc,
 		IngestQueue:         ingestQueue,
 		Reconciler:          ingestQueue,
+		Unobserved:          ingestQueue,
 		Sources:             sourceRepo,
 		StatusSetter:        sourceRepo,
 		Registry:            registry,
@@ -366,6 +415,7 @@ func main() {
 		RunRepo:             crawlRunRepo,
 		Admitter:            crawlAdmitter,
 		SliceMaxPages:       cfg.CrawlSliceMaxPages,
+		SliceMaxPagesFn:     liveInt(settings, crawlsettings.KeyCrawlSliceMaxPages),
 		SliceMaxSeconds:     cfg.CrawlSliceMaxSeconds,
 		RunLeaseTTLSec:      runLeaseTTLSec,
 		RunStuckMaxAttempts: cfg.CrawlRunStuckMaxAttempts,
@@ -712,7 +762,7 @@ func main() {
 	// a never-activated workflow, or Trustage downtime. Static-synced cron;
 	// see definitions/trustage/source-crawl-overdue.json.
 	adminMux.HandleFunc("POST /admin/sources/crawl-overdue",
-		service.CrawlOverdueHandler(svc, sourceRepo, sourceRepo, crawlAdmitter, cfg.CrawlOverdueBatch))
+		service.CrawlOverdueHandler(svc, sourceRepo, sourceRepo, crawlAdmitter, liveInt(settings, crawlsettings.KeyCrawlOverdueBatch)))
 
 	// Crawl-pipeline liveness watchdog: ERROR-logs (and reports) when sources
 	// are due but nothing has crawled in hours. Static-synced cron; see
@@ -749,6 +799,7 @@ func main() {
 			Enabled: cfg.RecipeEnabled,
 			Targets: service.RecipeBackfillTargets,
 			Limit:   cfg.RecipeBackfillLimit,
+			LimitFn: liveInt(settings, crawlsettings.KeyRecipeBackfillLimit),
 			Emit: func(emitCtx context.Context, sourceID string) error {
 				evtMgr := svc.EventsManager()
 				if evtMgr == nil {
@@ -772,13 +823,55 @@ func main() {
 		log.WithError(howToApplyErr).Warn("how-to-apply backfill disabled")
 	}
 	howToApplyDeps := service.HowToApplyBackfillDeps{
-		DB:          howToApplySQL,
-		Unavailable: howToApplyUnavailable,
-		Peeler:      howToApplyPeeler,
-		Limit:       cfg.HowToApplyBackfillLimit,
-		Concurrency: cfg.HowToApplyBackfillConcurrency,
+		DB:            howToApplySQL,
+		Unavailable:   howToApplyUnavailable,
+		Peeler:        howToApplyPeeler,
+		Limit:         cfg.HowToApplyBackfillLimit,
+		Concurrency:   cfg.HowToApplyBackfillConcurrency,
+		LimitFn:       liveInt(settings, crawlsettings.KeyHowToApplyBackfillLimit),
+		ConcurrencyFn: liveInt(settings, crawlsettings.KeyHowToApplyBackfillConcurrency),
+		IntervalFn:    func() time.Duration { return settings.Duration(crawlsettings.KeyHowToApplyBackfillInterval) },
 	}
 	adminMux.HandleFunc("POST /admin/how-to-apply/backfill", service.HowToApplyBackfillHandler(howToApplyDeps))
+	adminMux.HandleFunc("GET /admin/how-to-apply/backlog", service.HowToApplyBacklogHandler(howToApplySQL, howToApplyUnavailable))
+
+	// Destination enrichment: read each live job listing's employer or ATS
+	// page and prefer its fields (pkg/destination). Writes the product
+	// opportunities table, like the how-to-apply backfill.
+	var destinationDB func(context.Context, bool) *gorm.DB
+	switch productPool := svc.DatastoreManager().GetPool(ctx, productPoolName); {
+	case productPool != nil:
+		destinationDB = productPool.DB
+	case howToApplyErr == nil && howToApplySQL != nil:
+		destinationDB = dbFn // single-database dev setup holding opportunities
+	}
+	var destinationRunner *destination.Runner
+	var destinationStore *destination.Store
+	if destinationDB != nil && cfg.DestinationEnrichInterval > 0 {
+		var llm destination.LLMExtractor
+		if extractor != nil {
+			llm = extractor
+		}
+		policy := destination.DefaultPolicy()
+		policy.Recheck = cfg.DestinationRecheck
+		policy.RewriteApplyURL = cfg.DestinationRewriteApplyURL
+		destinationRunner, destinationStore = service.NewDestinationRunner(service.DestinationEnrichDeps{
+			DB: destinationDB, UserAgent: cfg.UserAgent, HostLimiter: hostLimiter, LLM: llm,
+			HopTimeout: time.Duration(cfg.DestinationHTTPTimeoutSec) * time.Second,
+			MaxHops:    cfg.DestinationMaxHops, MaxShorteners: cfg.DestinationMaxShorteners,
+			HostInterval: cfg.DestinationHostInterval, LLMMaxPerTick: cfg.DestinationLLMMaxPerTick,
+			Policy: policy,
+			Runner: destination.RunnerConfig{
+				Interval: cfg.DestinationEnrichInterval, Batch: cfg.DestinationEnrichBatch,
+				Concurrency: cfg.DestinationEnrichConcurrency, SeedPerTick: cfg.DestinationBackfillPerTick,
+				RequeuePerTick: cfg.DestinationRequeuePerTick,
+				PerHostPerTick: cfg.DestinationPerHostPerTick, BacklogPause: cfg.DestinationBacklogPause,
+			},
+		})
+	} else if cfg.DestinationEnrichInterval > 0 {
+		log.Warn("destination enrichment disabled: no database holds the opportunities table (set PRODUCT_DATABASE_URL)")
+	}
+	adminMux.HandleFunc("GET /admin/destination/stats", service.DestinationStatsHandler(destinationStore))
 
 	// Admin: authoritative PostgreSQL ingestion pressure.
 	adminMux.HandleFunc("GET /admin/crawl/status", func(w http.ResponseWriter, r *http.Request) {
@@ -806,7 +899,7 @@ func main() {
 	// sweep when Trustage schedules are down, crawl retention), registered
 	// as one Frame background consumer: Frame keeps only the last
 	// WithBackgroundConsumer, so each loop must not be registered alone.
-	overdueBatch := cfg.CrawlOverdueBatch
+	overdueBatch := liveInt(settings, crawlsettings.KeyCrawlOverdueBatch)
 	overdueInterval := cfg.InternalOverdueInterval
 	retentionInterval := cfg.RetentionInterval
 	loops := service.BackgroundLoops(
@@ -820,55 +913,39 @@ func main() {
 	// The in-process how-to-apply backfill drains the backlog between the
 	// Trustage ticks (HOW_TO_APPLY_BACKFILL_INTERVAL; needs inference and the
 	// product database).
-	howToApplyInterval := cfg.HowToApplyBackfillInterval
-	if howToApplyInterval > 0 && howToApplyDeps.DB != nil && howToApplyDeps.Peeler != nil {
+	// The loop is registered whenever it can run: its interval is a live
+	// setting, and 0 pauses it without a restart.
+	howToApplyInterval := settings.Duration(crawlsettings.KeyHowToApplyBackfillInterval)
+	if howToApplyDeps.DB != nil && howToApplyDeps.Peeler != nil {
 		loops = append(loops, background.Loop{Name: "how-to-apply-backfill", Run: func(bgCtx context.Context) error {
 			return service.RunHowToApplyBackfillLoop(bgCtx, howToApplyDeps, howToApplyInterval)
 		}})
+	}
+	loops = append(loops, background.Loop{Name: "crawl-settings", Run: settings.Run})
+	if destinationRunner != nil {
+		loops = append(loops, background.Loop{Name: "destination-enrich", Run: destinationRunner.Run})
 	}
 	log.WithField("background_loops", background.Names(loops...)).
 		WithField("internal_overdue_interval", overdueInterval.String()).
 		WithField("retention_interval", retentionInterval.String()).
 		WithField("how_to_apply_backfill_interval", howToApplyInterval.String()).
-		WithField("how_to_apply_backfill_limit", cfg.HowToApplyBackfillLimit).
-		WithField("how_to_apply_backfill_concurrency", cfg.HowToApplyBackfillConcurrency).
+		WithField("how_to_apply_backfill_limit", howToApplyDeps.LimitFn()).
+		WithField("how_to_apply_backfill_concurrency", howToApplyDeps.ConcurrencyFn()).
+		WithField("destination_enrich_interval", cfg.DestinationEnrichInterval.String()).
 		Info("crawler: background loops")
 	initOpts := []frame.Option{frame.WithHTTPHandler(adminHandler), background.Option(loops...)}
 
 	svc.Init(ctx, initOpts...)
 
-	// Register a named health checker that reports source state counts.
-	svc.AddHealthCheck(&sourceStateChecker{repo: sourceRepo})
+	// Readiness is "the database answers". Zero active sources is a normal
+	// state (fresh install, every source paused) and is not a readiness fault.
+	svc.AddHealthCheck(newDBReadiness(ctx, dbFn))
 
 	// Run the service. Frame handles signal-based shutdown, HTTP serving
 	// (with /healthz), and the background consumer lifecycle.
 	if runErr := svc.Run(ctx, ""); runErr != nil {
 		log.WithError(runErr).Fatal("service exited with error")
 	}
-}
-
-// sourceStateChecker is a Frame Checker that embeds source state counts into
-// the /healthz response as a named check entry.
-type sourceStateChecker struct {
-	repo *repository.SourceRepository
-}
-
-func (c *sourceStateChecker) Name() string { return "source_states" }
-
-func (c *sourceStateChecker) CheckHealth() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	active, _ := c.repo.CountByStatus(ctx, domain.SourceActive)
-	degraded, _ := c.repo.CountByStatus(ctx, domain.SourceDegraded)
-	paused, _ := c.repo.CountByStatus(ctx, domain.SourcePaused)
-
-	// Only signal unhealthy if there are no active sources at all.
-	if active == 0 && degraded == 0 {
-		return fmt.Errorf("no active sources (active=%d degraded=%d paused=%d)", active, degraded, paused)
-	}
-	_ = fmt.Sprintf("active=%d degraded=%d paused=%d", active, degraded, paused)
-	return nil
 }
 
 // resolveScheduleTarget builds where per-source crawl workflows call back and

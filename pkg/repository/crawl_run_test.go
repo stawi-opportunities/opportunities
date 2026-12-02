@@ -126,7 +126,7 @@ func TestCrawlRun_Lifecycle(t *testing.T) {
 	_, ok, err := repo.Claim(ctx, run.ID, "owner-A", ttl)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.NoError(t, repo.Complete(ctx, run.ID, "owner-A", json.RawMessage(`{"page":5}`), 5, "", 5, 5, 0))
+	require.NoError(t, repo.Complete(ctx, run.ID, "owner-A", json.RawMessage(`{"page":5}`), 5, "", 5, 5, 0, ""))
 	got, err = repo.GetByID(ctx, run.ID)
 	require.NoError(t, err)
 	assert.Equal(t, domain.CrawlRunCompleted, got.Status)
@@ -284,12 +284,12 @@ func TestCrawlRun_DeadOwner_LiveWorkerResumesExactlyOnce(t *testing.T) {
 	// The dead owner wakes up (a zombie): every write it attempts is fenced.
 	require.ErrorIs(t, repo.Progress(ctx, run.ID, "pod-dead", json.RawMessage(`{"page":99}`), 99, "", ttl), repository.ErrRunLeaseLost)
 	require.ErrorIs(t, repo.Yield(ctx, run.ID, "pod-dead", false, json.RawMessage(`{"page":99}`), 99, "", ttl, 1, 1, 0), repository.ErrRunLeaseLost)
-	require.ErrorIs(t, repo.Complete(ctx, run.ID, "pod-dead", json.RawMessage(`{"page":99}`), 99, "", 1, 1, 0), repository.ErrRunLeaseLost)
+	require.ErrorIs(t, repo.Complete(ctx, run.ID, "pod-dead", json.RawMessage(`{"page":99}`), 99, "", 1, 1, 0, ""), repository.ErrRunLeaseLost)
 	require.ErrorIs(t, repo.Fail(ctx, run.ID, "pod-dead", "x", "y", 0, 0, 0), repository.ErrRunLeaseLost)
 
 	// The new owner drives the run to completion.
 	require.NoError(t, repo.Progress(ctx, run.ID, resumed.Owner, json.RawMessage(`{"page":8}`), 8, "", ttl))
-	require.NoError(t, repo.Complete(ctx, run.ID, resumed.Owner, json.RawMessage(`{"page":8}`), 8, "", 3, 3, 0))
+	require.NoError(t, repo.Complete(ctx, run.ID, resumed.Owner, json.RawMessage(`{"page":8}`), 8, "", 3, 3, 0, ""))
 	got, err = repo.GetByID(ctx, run.ID)
 	require.NoError(t, err)
 	assert.Equal(t, domain.CrawlRunCompleted, got.Status)
@@ -393,4 +393,27 @@ func TestCrawlRun_Progress_OnlyAnAdvancedCursorResetsAttempt(t *testing.T) {
 	got, err = repo.GetByID(ctx, run.ID)
 	require.NoError(t, err)
 	assert.Zero(t, got.Attempt, "an advanced cursor is progress")
+}
+
+// A rate-limited yield releases the run for its back-off (lease) without
+// resetting the attempt count or moving last_progress_at: a host that keeps
+// answering 429 neither clears the stuck ceiling nor looks alive.
+func TestCrawlRun_YieldRateLimitedKeepsAttemptAndProgress(t *testing.T) {
+	repo, g, ctx := setupCrawlRunDB(t)
+	ttl := 5 * time.Minute
+	run, _, err := repo.StartRun(ctx, "src-1", time.Now().UTC(), "owner-A", ttl)
+	require.NoError(t, err)
+	past := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Microsecond)
+	require.NoError(t, g.Exec(`UPDATE crawl_runs SET attempt = 3, last_progress_at = ? WHERE id = ?`, past, run.ID).Error)
+
+	require.NoError(t, repo.YieldRateLimited(ctx, run.ID, "owner-A", json.RawMessage(`{"page":2}`), 2, "", 7*time.Minute, 0, 0, 0))
+	got, err := repo.GetByID(ctx, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 3, got.Attempt, "not reset")
+	require.NotNil(t, got.LastProgressAt)
+	assert.True(t, got.LastProgressAt.Equal(past), "no progress recorded")
+	assert.Empty(t, got.Owner, "released")
+	require.NotNil(t, got.LeaseExpiresAt)
+	assert.WithinDuration(t, time.Now().Add(7*time.Minute), *got.LeaseExpiresAt, time.Minute, "the back-off is the lease")
+	require.ErrorIs(t, repo.YieldRateLimited(ctx, run.ID, "owner-B", nil, 0, "", ttl, 0, 0, 0), repository.ErrRunLeaseLost, "fenced")
 }

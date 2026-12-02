@@ -21,7 +21,11 @@ export type ApiParams = Record<string, string | number | boolean | null | undefi
 const MAX_RETRIES = 2;
 const RETRY_BASE_MS = 100;
 
-export async function jobsApiGet<T>(path: string, params: ApiParams = {}): Promise<T> {
+export async function jobsApiGet<T>(
+  path: string,
+  params: ApiParams = {},
+  init: { signal?: AbortSignal } = {}
+): Promise<T> {
   const url = new URL(join(getConfig().apiURL, path));
   for (const [k, v] of Object.entries(params)) {
     if (v === undefined || v === null || v === '') continue;
@@ -35,7 +39,7 @@ export async function jobsApiGet<T>(path: string, params: ApiParams = {}): Promi
     // 'same-origin' sends no cookies to the cross-origin API (same effect as
     // 'omit') and matches <link rel=preload as=fetch crossorigin=anonymous>,
     // so list pages can reuse the request started during HTML parse.
-    const res = await fetch(url.toString(), { credentials: 'same-origin' });
+    const res = await fetch(url.toString(), { credentials: 'same-origin', signal: init.signal });
     if (res.ok) return (await res.json()) as T;
     const body = await res.text().catch(() => '');
     lastError = new ApiError(res.status, `${path}: HTTP ${res.status}`, body);

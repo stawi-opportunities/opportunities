@@ -1,23 +1,9 @@
 {{ define "main" }}
-<!-- Rendered by ui/app/src/components/Search.tsx. -->
-<div id="mount-search">
-  <div class="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-    <div class="h-12 animate-pulse rounded-lg bg-surface-muted"></div>
-    <div class="mt-6 grid gap-8 md:grid-cols-[240px_1fr]">
-      <div class="h-80 animate-pulse rounded-lg bg-surface-muted"></div>
-      <div class="h-80 animate-pulse rounded-lg bg-surface-muted"></div>
-    </div>
-  </div>
-  <noscript>
-    <div class="mx-auto max-w-6xl px-4 pb-12 sm:px-6 lg:px-8">
-      <div class="panel">
-        <p class="text-sm text-secondary">
-          JavaScript is required to interact with live search. You can still browse:
-          <a href="/jobs/" class="text-accent-700 underline dark:text-accent-300">all jobs</a> or
-          <a href="/categories/" class="text-accent-700 underline dark:text-accent-300">browse categories</a>.
-        </p>
-      </div>
-    </div>
-  </noscript>
-</div>
+{{ partial "listing-page.html" (dict
+  "page" .
+  "kind" "job"
+  "titleLight" "Find"
+  "title" "your next job."
+  "lead" "Search by job title, skill or company, then narrow by country, job type and level."
+) }}
 {{ end }}

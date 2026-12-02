@@ -1,0 +1,111 @@
+{
+  "name": "ELIKEM KOFI AGBENYEGA",
+  "email": "elikem.a@example.com",
+  "emails": [
+    "elikem.a@example.com",
+    "f.katsriku@example.com"
+  ],
+  "phone": "+233 54 000 1187",
+  "phones": [
+    "+233 54 000 1187",
+    "+233 24 000 5560"
+  ],
+  "location": "Ho / Accra, Ghana",
+  "current_title": "Teaching Assistant",
+  "bio": "Recent Computer Science graduate looking for a graduate trainee, software engineering internship or junior developer role (backend or full stack). I enjoy building APIs and working with data. Open to on-site in Accra, hybrid, or remote.",
+  "seniority": "junior",
+  "years_experience": 1,
+  "primary_industry": "Software",
+  "strong_skills": [
+    "Python",
+    "REST API development",
+    "Django REST Framework",
+    "FastAPI",
+    "SQL",
+    "Git",
+    "Docker"
+  ],
+  "working_skills": [
+    "Java",
+    "JavaScript",
+    "Go (beginner)",
+    "React (basic)",
+    "Flutter (basic)",
+    "Hugging Face",
+    "Firebase",
+    "Linux command line"
+  ],
+  "tools_frameworks": [
+    "Python",
+    "Java",
+    "JavaScript",
+    "Go",
+    "SQL",
+    "Django",
+    "FastAPI",
+    "Django REST Framework",
+    "React",
+    "Flutter",
+    "PostgreSQL",
+    "MySQL",
+    "Firebase",
+    "Git",
+    "Docker",
+    "GitHub Actions",
+    "Linux command line",
+    "Hugging Face",
+    "JWT"
+  ],
+  "certifications": null,
+  "preferred_roles": [
+    "graduate trainee",
+    "software engineering internship",
+    "junior developer"
+  ],
+  "languages": [
+    "English (fluent)",
+    "Ewe (native)",
+    "Twi (conversational)"
+  ],
+  "education": "BSc in Computer Science — University of Ghana, Legon (2025) · First Class Honours",
+  "education_history": [
+    {
+      "school": "University of Ghana, Legon",
+      "degree": "BSc",
+      "field": "Computer Science",
+      "start_date": "",
+      "end_date": "2025",
+      "notes": "First Class Honours. Relevant courses: Data Structures \u0026 Algorithms, Databases, Operating Systems, Software Engineering, Computer Networks, Machine Learning. Final year project: \"Twi speech-to-text for farmers' market price queries\" (Python, Hugging Face, FastAPI)"
+    }
+  ],
+  "work_history": [
+    {
+      "company": "University of Ghana",
+      "title": "Teaching Assistant",
+      "start_date": "2025-10",
+      "end_date": "present",
+      "summary": "National Service (current) — Department of Computer Science, University of Ghana\n- Lab sessions for Introduction to Programming (Python) for about 120 first years"
+    },
+    {
+      "company": "PayGhana Ltd",
+      "title": "Software Engineering Intern",
+      "start_date": "2024-06",
+      "end_date": "2024-09",
+      "summary": "- Wrote REST endpoints in Python (Django REST Framework) for merchant onboarding\n- Added unit tests and fixed bugs from the backlog\n- Learned Docker and GitHub Actions in the team's CI pipeline"
+    },
+    {
+      "company": "Volta Regional Health Directorate",
+      "title": "IT Support Intern",
+      "start_date": "2023-06",
+      "end_date": "2023-08",
+      "summary": "- Set up and maintained workstations, printers and the local network\n- Helped migrate patient records spreadsheets to a simple MySQL database"
+    }
+  ],
+  "preferred_locations": [
+    "Accra"
+  ],
+  "remote_preference": "hybrid",
+  "salary_min": "",
+  "salary_max": "",
+  "currency": ""
+}

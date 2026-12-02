@@ -10,6 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
+	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/frametests"
 
@@ -41,7 +45,7 @@ func (c *digestCollector) Len() int { c.mu.Lock(); defer c.mu.Unlock(); return l
 
 func waitForEmit(t *testing.T, col *digestCollector, want int) {
 	t.Helper()
-	deadline := time.Now().Add(1500 * time.Millisecond)
+	deadline := time.Now().Add(8 * time.Second) // emission is async; a busy CI runner can take seconds
 	for time.Now().Before(deadline) {
 		if col.Len() >= want {
 			return
@@ -234,5 +238,75 @@ func TestWeeklyJobsDigestRejectsNonPost(t *testing.T) {
 	handler(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status=%d, want 405", rec.Code)
+	}
+}
+
+// failingNotify rejects every Send.
+type failingNotify struct {
+	notificationv1connect.UnimplementedNotificationServiceHandler
+}
+
+func (failingNotify) Send(context.Context, *notificationv1.SendRequest, notificationv1connect.NotificationServiceSendServerStream) error {
+	return connect.NewError(connect.CodeUnavailable, "notification down")
+}
+
+func notifyClient(t *testing.T, h notificationv1connect.NotificationServiceHandler) notificationv1connect.NotificationServiceClient {
+	t.Helper()
+	hServer := connect.NewServer()
+	notificationv1connect.RegisterNotificationServiceHandler(hServer, h)
+	hMux := http.NewServeMux()
+	connecthttp.Mount(hMux, hServer)
+	srv := httptest.NewServer(hMux)
+	t.Cleanup(srv.Close)
+	return notificationv1connect.NewNotificationServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
+}
+
+// The unpaid digest uses the matches digest's gate: last_digest_at skips a
+// recent recipient, the send is claimed first so a retried run sends once,
+// and a failed send is counted and released instead of being ignored.
+func TestWeeklyJobsDigest_GateClaimAndSendErrors(t *testing.T) {
+	_, svc, _ := newDigestSvc(t)
+	monday := time.Date(2026, 7, 13, 8, 0, 0, 0, time.UTC)
+	recent := monday.Add(-24 * time.Hour)
+	lister := &fakeUnpaidLister{rows: []UnpaidCandidate{
+		{ID: "fresh", Country: "KE", EmailDigest: "weekly", WeeklySummary: true, CommEmail: true},
+		{ID: "recent", Country: "KE", EmailDigest: "weekly", WeeklySummary: true, CommEmail: true, LastDigestAt: &recent},
+	}}
+	jobs := &fakeNewJobsLister{byCountry: map[string][]eventsv1.DigestJob{"KE": {{CanonicalID: "j1", Title: "E", Country: "KE"}}}}
+	capture := &captureNotificationService{}
+	claimer := &fakeClaimer{}
+	deps := WeeklyJobsDigestDeps{
+		Svc: svc, Lister: lister, Jobs: jobs, Stats: &fakeWeeklyStats{},
+		DefaultCadence: "auto", WeeklyWeekday: time.Monday, Location: time.UTC,
+		Now: func() time.Time { return monday }, NotificationCli: notifyClient(t, capture), Claimer: claimer,
+	}
+	run := func() weeklyJobsDigestResponse {
+		rec := httptest.NewRecorder()
+		WeeklyJobsDigestHandler(deps)(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+		var resp weeklyJobsDigestResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		return resp
+	}
+	if r := run(); r.Emitted != 1 || r.Skipped != 1 {
+		t.Fatalf("first run = %+v, want fresh sent, recent gated", r)
+	}
+	if r := run(); r.Emitted != 0 || r.Skipped != 2 {
+		t.Fatalf("retried run = %+v, want nothing resent", r)
+	}
+	capture.mu.Lock()
+	n := len(capture.got)
+	capture.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("sent %d, want 1", n)
+	}
+
+	deps.NotificationCli = notifyClient(t, failingNotify{})
+	deps.Claimer = &fakeClaimer{}
+	failClaimer := deps.Claimer.(*fakeClaimer)
+	if r := run(); r.Failed != 1 || r.Emitted != 0 {
+		t.Fatalf("run with notification down = %+v, want the failure counted", r)
+	}
+	if failClaimer.released != 1 || len(failClaimer.touched) != 0 {
+		t.Fatalf("failed send not released: %+v", failClaimer)
 	}
 }

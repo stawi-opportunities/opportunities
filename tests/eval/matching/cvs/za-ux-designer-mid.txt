@@ -1,0 +1,42 @@
+NAME: Ayanda Zanele Khumalo
+ROLE: Product / UX Designer
+EMAIL: ayanda.k@example.com
+PHONE: +27 64 000 2259
+LOCATION: Pretoria, Gauteng, South Africa (open to remote)
+PORTFOLIO: ayandakhumalo.example.com
+
+SUMMARY
+UX designer with 4 years of experience designing mobile and web products for banking and healthtech. I run user research, map journeys, design flows and high-fidelity UI in Figma, and test prototypes with real users, including low-literacy and low-bandwidth users. I work closely with PMs and engineers in agile squads and maintain design systems. Looking for a mid or senior UX / Product Designer role, fully remote or hybrid in Gauteng.
+
+EXPERIENCE
+
+UX Designer — Indlela Bank Digital, Johannesburg (hybrid) | 2023 – present
+- Designer for the onboarding and lending squads of a retail banking app (3m users)
+- Redesigned digital account opening: completion rate up from 41% to 63%
+- Conducted 50+ usability sessions, including in townships and rural areas, in English and isiZulu
+- Contributor to the bank's design system (components, tokens, accessibility guidelines WCAG 2.1 AA)
+- Present research findings and design rationale to product leadership
+
+Junior UX/UI Designer — MediConnect Health (healthtech startup), Pretoria | 2021 – 2023
+- Designed patient booking app and clinician dashboard
+- Wireframes, prototypes, usability tests; supported front-end developers with specs
+- Introduced a lightweight research repository in Notion
+
+Graphic & Web Designer (freelance) | 2020 – 2021
+- Websites and branding for small businesses
+
+EDUCATION
+BA Information Design — University of Pretoria, 2020
+Google UX Design Professional Certificate, 2021
+Interaction Design Foundation — UX Research courses (2022)
+
+SKILLS
+User research (interviews, usability testing, surveys) • Journey mapping • Information architecture • Interaction design • Prototyping • UI design • Design systems • Accessibility • Workshop facilitation
+TOOLS: Figma, FigJam, Maze, Miro, Notion, Jira, basic HTML/CSS
+
+LANGUAGES
+English, isiZulu, Sepedi (conversational)
+
+REFERENCES
+Ms. K. Naidoo, Head of Design, Indlela Bank Digital — k.naidoo@example.com
+Mr. T. Mabaso, CTO, MediConnect Health — +27 82 000 6619

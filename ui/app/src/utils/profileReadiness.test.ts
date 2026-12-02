@@ -74,12 +74,19 @@ describe('evaluateProfileReadiness', () => {
     expect(r.missing).not.toContain('capabilities');
   });
 
-  it('is not matchCapable without CV or capabilities', () => {
-    const r = evaluateProfileReadiness({ ok: true, present: false }, {
-      target_job_title: 'PM',
-    } as never);
+  it('is not matchCapable without CV, capabilities or a role title', () => {
+    const r = evaluateProfileReadiness({ ok: true, present: false }, {} as never);
     expect(r.matchCapable).toBe(false);
     expect(r.cvPresent).toBe(false);
+  });
+
+  it('is matchCapable on a role title alone (seekers without a CV)', () => {
+    const r = evaluateProfileReadiness({ ok: true, present: false }, {
+      target_job_title: 'Cook',
+    } as never);
+    expect(r.matchCapable).toBe(true);
+    expect(r.cvPresent).toBe(false);
+    expect(r.missing).not.toContain('capabilities');
   });
 
   it('merges CV text into fields', () => {

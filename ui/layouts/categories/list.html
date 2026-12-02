@@ -1,10 +1,26 @@
 {{ define "main" }}
-<div id="mount-category-index">
-  <div class="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
-    <div class="h-8 w-48 animate-pulse rounded bg-surface-muted"></div>
-    <div class="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-      {{ range seq 8 }}<div class="h-16 animate-pulse rounded-lg bg-surface-muted"></div>{{ end }}
-    </div>
-  </div>
-</div>
+<section class="container-page py-10 sm:py-16">
+  <header class="max-w-3xl">
+    <h1 class="text-4xl sm:text-5xl"><span class="tone-light">Browse by</span> category.</h1>
+    <p class="lead mt-3">Jobs by field, and the other listings we collect: scholarships, tenders, funding and deals.</p>
+  </header>
+
+  <h2 class="mt-12 text-2xl">Jobs by field</h2>
+  <ul class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    {{ range sort (where site.RegularPages "Section" "categories") "Title" }}
+      {{ partial "tile-link.html" (dict "href" .RelPermalink "title" .Title "sub" (truncate 70 .Description)) }}
+    {{ end }}
+  </ul>
+
+  <h2 class="mt-14 text-2xl">More than jobs</h2>
+  <ul class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    {{ range hugo.Data.kinds.kinds }}{{ if ne .kind "job" }}
+      {{ partial "tile-link.html" (dict "href" (printf "/%s/" .path) "title" .label "sub" .intro) }}
+    {{ end }}{{ end }}
+  </ul>
+  {{/* Live categories with counts for every listing type (GET /api/categories). */}}
+  {{ $slugs := slice }}{{ range where site.RegularPages "Section" "categories" }}{{ $slugs = $slugs | append (.Params.slug | default .File.ContentBaseName) }}{{ end }}
+  <div id="mount-category-directory" data-pages="{{ delimit $slugs "," }}"></div>
+
+</section>
 {{ end }}

@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "acquisition": "structured_data",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "sitemap",
+    "link_pattern": "/jobs/",
+    "detail_pattern": "^https?://[^/]+/jobs/[^/?#]+/?$",
+    "pagination": {
+      "mode": "none",
+      "max_pages": 40,
+      "delay_ms": 1500
+    },
+    "endpoint": "/sitemap_index.xml",
+    "sitemap_pattern": "job_listing-sitemap"
+  },
+  "detail": {
+    "record_source": "json_ld",
+    "title": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.title",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "description": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.description",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.hiringOrganization.name",
+      "required": true,
+      "transform": [
+        "trim"
+      ]
+    },
+    "apply_url": {
+      "from": [
+        "page_url"
+      ]
+    },
+    "location_text": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.jobLocation.address.addressLocality",
+      "transform": [
+        "trim"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.datePosted",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "json_ld"
+      ],
+      "json_path": "$.validThrough",
+      "transform": [
+        "parse_date"
+      ]
+    }
+  }
+}

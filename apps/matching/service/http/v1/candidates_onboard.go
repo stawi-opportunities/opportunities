@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
+	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 )
 
 // CandidatesOnboardStore is what the handler needs from the
@@ -33,12 +37,22 @@ type OnboardMatchTrigger interface {
 	TriggerInitialMatch(ctx context.Context, candidateID string, kinds []string) error
 }
 
+// OnboardContacts stores a phone number the seeker typed as a standalone
+// ProfileService contact and returns its id; the number itself is never
+// written to candidate_profiles. *profilecontacts.Service implements it.
+type OnboardContacts interface {
+	EnsureDetails(ctx context.Context, details []string, knownIDs []string) ([]profilecontacts.Ref, error)
+}
+
 // CandidatesOnboardDeps bundles the inputs the handler needs.
 type CandidatesOnboardDeps struct {
 	Store CandidatesOnboardStore
 	// Match optionally fires the initial match pass after a successful
 	// onboard. nil disables the trigger (the wizard still completes).
 	Match OnboardMatchTrigger
+	// Contacts optionally stores the phone number. nil (or a failure)
+	// drops the number; the onboarding still completes.
+	Contacts OnboardContacts
 }
 
 // onboardPayload mirrors ui/app/src/api/candidates.ts:OnboardingPayload.
@@ -60,7 +74,17 @@ type onboardPayload struct {
 	USWorkAuth         *bool    `json:"us_work_auth,omitempty"`
 	NeedsSponsorship   *bool    `json:"needs_sponsorship,omitempty"`
 	Currency           string   `json:"currency,omitempty"`
+	// Town is free text ("Kisumu"), stored in preferred_locations.
+	Town string `json:"town,omitempty"`
+	// Phone is optional; it goes to ProfileService contacts, never the row.
+	Phone string `json:"phone,omitempty"`
+	// WhatsAppAlerts opts the seeker in to match alerts on WhatsApp.
+	WhatsAppAlerts bool `json:"whatsapp_alerts,omitempty"`
 }
+
+// maxOnboardPhone bounds the phone field: a number with spaces and a
+// country code, not an essay.
+const maxOnboardPhone = 32
 
 func validPlan(plan string) bool {
 	switch plan {
@@ -73,9 +97,9 @@ func validPlan(plan string) bool {
 // CandidatesOnboardHandler serves POST /candidates/onboard — the
 // wizard's final submit. Promotes the in-progress draft into the
 // canonical candidate-profile columns AND clears the onboarding_draft
-// in one transaction. The candidate's subscription status stays at
-// "free" — service-payment flips it to "active" via webhook when the
-// checkout completes.
+// in one transaction. It never touches the billing columns: a free
+// candidate stays free until checkout activates a pass, and an entitled
+// one keeps the tier and plan they paid for.
 func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -119,42 +143,11 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 			return
 		}
 
+		contactIDs := onboardPhoneContact(ctx, deps.Contacts, in.Phone)
+
 		candidateID, err := deps.Store.OnboardAtomically(ctx, profileID, func(c *domain.CandidateProfile) {
 			c.ProfileID = profileID
-			c.TargetJobTitle = in.TargetJobTitle
-			c.ExperienceLevel = in.ExperienceLevel
-			c.JobSearchStatus = in.JobSearchStatus
-			c.WantsATSReport = in.WantsATSReport
-			c.PreferredRegions = joinJSONArray(in.PreferredRegions)
-			c.PreferredTimezones = joinJSONArray(in.PreferredTimezones)
-			c.Languages = joinJSONArray(in.PreferredLanguages)
-			c.PreferredRoles = joinJSONArray(in.JobTypes)
-			c.PreferredCountries = in.Country
-			// Prefer the plan the seeker just chose; keep an existing paid plan
-			// if a concurrent checkout already activated them.
-			if c.Subscription != domain.SubscriptionPaid || c.PlanID == "" {
-				c.PlanID = in.Plan
-			}
-			c.Status = domain.CandidateActive
-			// Never downgrade a paid subscription if checkout finished first.
-			if c.Subscription != domain.SubscriptionPaid {
-				c.Subscription = domain.SubscriptionFree
-			}
-			if in.SalaryMin != nil {
-				c.SalaryMin = *in.SalaryMin
-			}
-			if in.SalaryMax != nil {
-				c.SalaryMax = *in.SalaryMax
-			}
-			if in.USWorkAuth != nil {
-				c.USWorkAuth = in.USWorkAuth
-			}
-			if in.NeedsSponsorship != nil {
-				c.NeedsSponsorship = in.NeedsSponsorship
-			}
-			if in.Currency != "" {
-				c.Currency = in.Currency
-			}
+			applyOnboarding(c, in, contactIDs)
 		})
 		if err != nil {
 			log.WithError(err).WithField("profile_id", profileID).
@@ -167,9 +160,12 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 			candidateID = profileID // legacy safety
 		}
 
-		// Initial match uses product-local candidate_id.
+		// Matches and the match index are keyed by the profile id (the
+		// match key), not the product candidate id.
 		if deps.Match != nil {
-			if err := deps.Match.TriggerInitialMatch(ctx, candidateID, in.JobTypes); err != nil {
+			// Opt in to the job kind: job_types are occupations ("Cook"), not
+			// opportunity kinds, and an unknown kind opts in to nothing.
+			if err := deps.Match.TriggerInitialMatch(ctx, profileID, []string{"job"}); err != nil {
 				log.WithError(err).WithField("candidate_id", candidateID).
 					WithField("profile_id", profileID).
 					Warn("candidates/onboard: initial match trigger failed (non-fatal)")
@@ -184,17 +180,99 @@ func CandidatesOnboardHandler(deps CandidatesOnboardDeps) http.HandlerFunc {
 	}
 }
 
-// joinJSONArray returns a JSON-encoded string of the slice for
-// storing into a TEXT column. The domain model stores these as
-// opaque text today; the matcher service parses them when needed.
-// Empty/nil slice produces "[]".
-func joinJSONArray(vs []string) string {
-	if len(vs) == 0 {
-		return "[]"
+// applyOnboarding merges the submitted answers into the job-seeker row. It
+// only ever adds: a blank or missing answer keeps what the row holds (from
+// the CV, the profile hub or an earlier onboarding), so a seeker sent back
+// to onboarding for one missing answer loses nothing else.
+//
+//   - job_types are occupations ("Cook", "House help"): they go in front of
+//     the stored preferred roles (extra seeker titles), never replace them.
+//     With no typed title, the first occupation is the target title the
+//     match vector is built from.
+//   - town goes in front of the stored preferred locations.
+//   - currency changes only together with a submitted salary.
+//
+// Lists are written comma-separated, the form the profile hub and the
+// matcher read (candidatestore.splitCSV).
+func applyOnboarding(c *domain.CandidateProfile, in onboardPayload, contactIDs []string) {
+	jobs := make([]string, 0, len(in.JobTypes))
+	for _, j := range domain.SplitList(domain.JoinList(in.JobTypes)) {
+		if !domain.IsEmploymentType(j) {
+			jobs = append(jobs, j)
+		}
 	}
-	b, err := json.Marshal(vs)
+	title := strings.TrimSpace(in.TargetJobTitle)
+	if domain.IsEmploymentType(title) {
+		title = ""
+	}
+	if title == "" && len(jobs) > 0 && strings.TrimSpace(c.TargetJobTitle) == "" {
+		title = jobs[0]
+	}
+	setIf(&c.TargetJobTitle, title)
+	setIf(&c.ExperienceLevel, in.ExperienceLevel)
+	setIf(&c.JobSearchStatus, in.JobSearchStatus)
+	setIf(&c.PreferredCountries, in.Country)
+	setIf(&c.PreferredRegions, domain.JoinList(in.PreferredRegions))
+	setIf(&c.PreferredTimezones, domain.JoinList(in.PreferredTimezones))
+	setIf(&c.Languages, domain.JoinList(in.PreferredLanguages))
+	// Employment types the chat sends stay in roles as before (the matcher
+	// drops them from titles); occupations go first.
+	c.PreferredRoles = domain.JoinList(domain.MergeList(
+		domain.SplitList(domain.JoinList(in.JobTypes)), domain.SplitList(c.PreferredRoles)))
+	if town := strings.TrimSpace(in.Town); town != "" {
+		c.PreferredLocations = domain.JoinList(domain.MergeList([]string{town}, domain.SplitList(c.PreferredLocations)))
+	}
+	if in.WhatsAppAlerts {
+		c.CommWhatsapp = true
+	}
+	for _, id := range contactIDs {
+		if !slices.Contains(c.CVContactIDs, id) {
+			c.CVContactIDs = append(c.CVContactIDs, id)
+		}
+	}
+	c.WantsATSReport = c.WantsATSReport || in.WantsATSReport
+	// The plan the seeker picked is what checkout will sell them. An
+	// entitled candidate (paid, trial, past_due) keeps the plan and tier
+	// they hold: onboarding never downgrades a purchase. The store writes
+	// neither billing column (see SaveOnboarding).
+	if !billing.Entitled(string(c.Subscription)) {
+		c.PlanID = in.Plan
+	}
+	c.Status = domain.CandidateActive
+	if in.SalaryMin != nil || in.SalaryMax != nil {
+		if in.SalaryMin != nil {
+			c.SalaryMin = *in.SalaryMin
+		}
+		if in.SalaryMax != nil {
+			c.SalaryMax = *in.SalaryMax
+		}
+		setIf(&c.Currency, in.Currency)
+	}
+	if in.USWorkAuth != nil {
+		c.USWorkAuth = in.USWorkAuth
+	}
+	if in.NeedsSponsorship != nil {
+		c.NeedsSponsorship = in.NeedsSponsorship
+	}
+}
+
+func setIf(dst *string, v string) {
+	if v = strings.TrimSpace(v); v != "" {
+		*dst = v
+	}
+}
+
+// onboardPhoneContact stores the optional phone number as a ProfileService
+// contact and returns its ids. Best-effort: a missing directory, a blank or
+// oversized number, or a ProfileService error returns nil.
+func onboardPhoneContact(ctx context.Context, contacts OnboardContacts, phone string) []string {
+	phone = strings.TrimSpace(phone)
+	if contacts == nil || phone == "" || len(phone) > maxOnboardPhone {
+		return nil
+	}
+	refs, err := contacts.EnsureDetails(ctx, []string{phone}, nil)
 	if err != nil {
-		return "[]"
+		util.Log(ctx).WithError(err).Warn("candidates/onboard: phone contact not stored (non-fatal)")
 	}
-	return string(b)
+	return profilecontacts.IDs(refs)
 }

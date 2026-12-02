@@ -22,7 +22,9 @@ most **top-3 unseen** matches per fire (notification receipts suppress repeats).
 
 Match digest cron is **hourly** so `DIGEST_TIMEZONE` **twice_daily** windows
 (local hours `[8,10)` and `[17,19)`) work for all zones; the matching service
-filters recipients server-side. A narrower cron (e.g. `30 8,17 * * *` UTC-only)
+filters recipients server-side. Each user's `last_digest_at` bounds how often
+they are emailed — at least 20h apart for daily, 6.5 days for weekly, 6h for
+twice_daily — and the send is claimed (last_digest_at stamped) before it goes out, so the hourly fires, overlapping runs and step retries never send a repeat. The unpaid jobs digest uses the same gate. A narrower cron (e.g. `30 8,17 * * *` UTC-only)
 misses evening windows when user TZ ≠ UTC.
 
 **Wall-clock schedule** — edit each definition’s `schedules[].cron_expr` and
@@ -46,7 +48,27 @@ Users set cadence under Settings → Notifications (`PUT /me/notifications`).
 Weekly summary toggle and email channel also gate delivery. Optional body
 `{"cadence":"weekly"}` (or `twice_daily` / `daily`) forces that mode for one sweep.
 
-### Billing (automatic recurring + settlement)
+### Match feedback
+
+| Definition | Default cron (UTC) | Target |
+|------------|--------------------|--------|
+| `matches-feedback-sweep.json` | `43 * * * *` hourly | Lapsed location nudges cleared and the seekers matched again; "other" feedback text older than 12 months cleared |
+
+### Billing
+
+Opportunities sells **one-month passes**, bought through hosted checkout. A
+pass never renews on its own and nothing is charged again. Holders can buy
+the next month in the last 7 days of a pass (it starts when the current one
+ends); `billing-pass-reminders.json` emails them 3 days before the end and
+once it has ended. Cancelling only turns those reminders off.
+
+| Static definition | Schedule | Target |
+|-------------------|----------|--------|
+| `billing-reconcile.json` | `*/2 * * * *` | Pending checkout activation; failed checkouts re-polled for 24h (late payments); expired passes ended |
+| `billing-pass-reminders.json` | `17 * * * *` | Pass "ends in 3 days" and "has ended" emails, once per pass period |
+
+The rest of this section describes service-billing's recurring
+subscriptions, which opportunities does not use today.
 
 **Per-entity Trustage one-shots** created by service-billing — **no bulk scans**.
 
@@ -80,7 +102,7 @@ Fire → `POST …/invoices/{id}/settle` (that invoice only).
 
 Dunning renew: `BILLING_RENEWAL_RETRY_DELAYS_HOURS` / `BILLING_RENEWAL_MAX_ATTEMPTS`.  
 Settle polls: `BILLING_SETTLEMENT_RETRY_DELAYS_MINUTES` / `BILLING_SETTLEMENT_MAX_ATTEMPTS`.  
-Flutterwave **v4 OAuth only** for COF renewals.
+Saved-card (COF) renewals need a card rail that charges saved cards; none is configured (Flutterwave is retired), so renewals send the payer to the hosted checkout page.
 
 The crawler migration job renders and synchronizes every top-level JSON
 definition in this directory through Trustage. Definitions and their schedules

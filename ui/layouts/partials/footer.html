@@ -1,17 +1,56 @@
-<footer class="mt-auto border-t border-muted bg-surface" role="contentinfo">
-  <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-6 text-sm text-secondary sm:px-6 lg:px-8">
-    <p>&copy; {{ now.Year }} Stawi Jobs</p>
-    <nav class="flex flex-wrap gap-4" aria-label="Footer">
-      <a href="/jobs/" class="hover:text-main">Jobs</a>
-      <a href="/scholarships/" class="hover:text-main">Scholarships</a>
-      <a href="/tenders/" class="hover:text-main">Tenders</a>
-      <a href="/deals/" class="hover:text-main">Deals</a>
-      <a href="/funding/" class="hover:text-main">Funding</a>
-      <a href="/search/" class="hover:text-main">Search</a>
-      <a href="/pricing/" class="hover:text-main">Pricing</a>
-      <a href="/faq/" class="hover:text-main">FAQ</a>
-      <a href="/terms/" class="hover:text-main">Terms</a>
-      <a href="/privacy/" class="hover:text-main">Privacy</a>
-    </nav>
+{{/* Forest footer with the stawi.org rounded shoulder. Country links help
+     visitors (and crawlers) reach every local landing page. */}}
+{{- $brand := hugo.Data.brand -}}
+{{- $countries := first 8 hugo.Data.locale_shards.shards -}}
+<footer class="site-footer mt-12 text-inverse-on-2 sm:mt-16" role="contentinfo">
+  <div class="container-page pb-8 pt-14 sm:pt-20">
+    <div class="grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-[1.4fr_repeat(3,1fr)]">
+      <div class="col-span-2 md:col-span-1">
+        <a href="/" class="inline-flex items-center rounded" aria-label="{{ $brand.name }} home">
+          {{ partial "brand-lockup.html" (dict "size" "lg" "inverse" true) }}
+        </a>
+        <p class="mt-4 max-w-xs text-sm">{{ $brand.tagline }} Browsing and applying are always free.</p>
+      </div>
+      <nav aria-label="Find work">
+        <h2 class="text-sm font-semibold text-inverse-on">Find work</h2>
+        <ul class="mt-4 grid gap-2.5 text-sm">
+          <li><a class="footer-link" href="/jobs/">All jobs</a></li>
+          <li><a class="footer-link" href="/categories/">Categories</a></li>
+          <li><a class="footer-link" href="/scholarships/">Scholarships</a></li>
+          <li><a class="footer-link" href="/tenders/">Tenders</a></li>
+          <li><a class="footer-link" href="/funding/">Funding</a></li>
+          <li><a class="footer-link" href="/deals/">Deals</a></li>
+          <li><a class="footer-link" href="/search/">Search</a></li>
+          <li><a class="footer-link" href="/l/">Jobs by country</a></li>
+        </ul>
+      </nav>
+      <nav aria-label="Jobs by country" class="order-last col-span-2 md:order-none md:col-span-1">
+        <h2 class="text-sm font-semibold text-inverse-on">Countries</h2>
+        <ul class="mt-4 grid grid-cols-2 gap-x-6 gap-y-2.5 text-sm md:grid-cols-1">
+          {{- range $countries }}
+          <li><a class="footer-link" href="/l/{{ lower .country }}/">{{ .name }}</a></li>
+          {{- end }}
+        </ul>
+      </nav>
+      <nav aria-label="Company">
+        <h2 class="text-sm font-semibold text-inverse-on">{{ $brand.name }}</h2>
+        <ul class="mt-4 grid gap-2.5 text-sm">
+          <li><a class="footer-link" href="/about/">About</a></li>
+          <li><a class="footer-link" href="/pricing/">Pricing</a></li>
+          <li><a class="footer-link" href="/faq/">Help and FAQ</a></li>
+          <li><a class="footer-link" href="/guides/">Job search guides</a></li>
+          <li><a class="footer-link" href="/ats/">{{ $brand.hireName }} for employers</a></li>
+          <li><a class="footer-link" href="/terms/">Terms</a></li>
+          <li><a class="footer-link" href="/privacy/">Privacy</a></li>
+        </ul>
+      </nav>
+    </div>
+    <div class="mt-12 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-6 text-xs">
+      <p>&copy; {{ now.Year }} {{ $brand.legalEntity }}. Part of <a class="footer-link" href="{{ $brand.parentUrl }}">{{ $brand.parentName }}</a>.</p>
+      <button type="button" class="footer-link inline-flex min-h-[40px] items-center gap-2" data-theme-toggle>
+        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        <span data-theme-label>Dark mode</span>
+      </button>
+    </div>
   </div>
 </footer>

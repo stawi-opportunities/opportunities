@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { fetchProfileFields, updateProfileFields, type ProfileFieldsPayload } from '@/api/profile';
 import { PreferencesPanel } from '@/components/dashboard/PreferencesPanel';
 import { Panel } from '@/components/dashboard/Panel';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/hooks/useToast';
 import { useMatchingProfileGate } from '@/hooks/useMatchingProfileGate';
+import { QUERY_KEYS } from '@/constants/queryKeys';
 
 /**
  * Matching preferences — every onboarding-critical field that drives match quality,
@@ -12,6 +14,7 @@ import { useMatchingProfileGate } from '@/hooks/useMatchingProfileGate';
  */
 export function CVPreferencesTab() {
   const { push: toast } = useToast();
+  const queryClient = useQueryClient();
   const gate = useMatchingProfileGate({ enabled: true });
   const [pf, setPf] = useState<ProfileFieldsPayload>({});
   const [loading, setLoading] = useState(true);
@@ -85,6 +88,8 @@ export function CVPreferencesTab() {
         needs_sponsorship: pf.needs_sponsorship,
       });
       setDirty(false);
+      // The matches page link-out reads these preferences.
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PROFILE_FIELDS });
       toast('Match preferences saved.', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not save preferences.', 'error');
@@ -106,7 +111,7 @@ export function CVPreferencesTab() {
           These fields power job matching. Keep them accurate so we only surface roles that fit.
         </p>
         {missing.length > 0 ? (
-          <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-amber-800 dark:text-amber-200">
+          <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-warning-ink">
             {missing.map((m) => (
               <li key={m}>
                 Missing: <code className="text-xs">{m}</code>
@@ -114,7 +119,7 @@ export function CVPreferencesTab() {
             ))}
           </ul>
         ) : (
-          <p className="mt-3 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+          <p className="mt-3 text-sm font-medium text-success-ink">
             Core matching signals look complete.
           </p>
         )}

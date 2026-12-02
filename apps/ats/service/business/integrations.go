@@ -2,7 +2,6 @@ package business
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -17,15 +16,14 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
-// MatchingTalent lists real Stawi candidates for a job description.
+// MatchingTalent is the consented Stawi CV talent pool (apps/matching).
 type MatchingTalent interface {
+	// ListForJob returns candidates who opted in to employer discovery,
+	// ranked for the job text.
 	ListForJob(ctx context.Context, tenantID, partitionID, jobID, title, description string, limit int) ([]models.TalentHit, error)
-}
-
-// OpportunityPublisher projects a job to the public board / product catalog.
-type OpportunityPublisher interface {
-	Publish(ctx context.Context, job *models.Job) (opportunityID string, err error)
-	Unpublish(ctx context.Context, job *models.Job) error
+	// ConsentedAt is when the profile opted in to employer discovery, or
+	// nil when it has not (or withdrew).
+	ConsentedAt(ctx context.Context, profileID string) (*time.Time, error)
 }
 
 // BillingEmitter charges results on hire.
@@ -33,9 +31,18 @@ type BillingEmitter interface {
 	EmitHire(ctx context.Context, outcome *models.HireOutcome) (billingRef string, err error)
 }
 
-// Notifier delivers interview invites (email/ICS via notification service).
+// Notifier delivers candidate email (via service-notification).
 type Notifier interface {
 	EnqueueInterviewScheduled(ctx context.Context, interview *models.Interview, application *models.Application, job *models.Job) error
+	// EnqueueApplicationUpdate records an application-status email
+	// (received, rejected, hired) for the outbox to deliver.
+	EnqueueApplicationUpdate(ctx context.Context, application *models.Application, job *models.Job, status string) error
+	// WorkspaceInviteMessage is the outbox row of the invitation email to
+	// inv.Email; the caller stores it with the invite, in one transaction.
+	WorkspaceInviteMessage(inv *models.WorkspaceInvite, workspaceName, inviteURL string) (*models.OutboxMessage, error)
+	// EnqueueInterviewProposed records the "pick a time" email to the
+	// candidate of a newly proposed interview.
+	EnqueueInterviewProposed(ctx context.Context, interview *models.Interview, application *models.Application, job *models.Job) error
 }
 
 // AIAssistant provides recruiter assist.
@@ -44,204 +51,14 @@ type AIAssistant interface {
 	SuggestDurationMin(ctx context.Context, job *models.Job) (int, error)
 }
 
-// EmptyTalent returns no candidates (safe production default when matching DB unavailable).
+// EmptyTalent is an empty talent pool (no matching service configured).
 type EmptyTalent struct{}
 
 func (EmptyTalent) ListForJob(context.Context, string, string, string, string, string, int) ([]models.TalentHit, error) {
 	return nil, nil
 }
 
-// SQLMatchingTalent shortlists active candidates from matching product tables.
-// Requires candidate_profiles (and optional candidate_placement_profiles) on db.
-type SQLMatchingTalent struct {
-	DB *sql.DB
-}
-
-func (s SQLMatchingTalent) ListForJob(ctx context.Context, _, _, _, title, description string, limit int) ([]models.TalentHit, error) {
-	if s.DB == nil {
-		return nil, nil
-	}
-	if limit <= 0 {
-		limit = 20
-	}
-	// Tokenize job text for simple ILIKE ranking (no embedding required).
-	tokens := keywordTokens(title + " " + description)
-	if len(tokens) == 0 {
-		tokens = []string{"%"}
-	}
-	// Build dynamic OR on title/skills/name; score by number of token hits.
-	// Uses only columns known on candidate_profiles.
-	q := `
-SELECT id,
-       COALESCE(NULLIF(profile_id,''), id) AS profile_id,
-       COALESCE(name, '') AS name,
-       COALESCE(current_title, '') AS title,
-       COALESCE(array_to_string(skills, ' '), '') AS skills,
-       COALESCE(bio, '') AS bio
-FROM candidate_profiles
-WHERE status IN ('active', 'unverified')
-  AND deleted_at IS NULL
-ORDER BY updated_at DESC NULLS LAST
-LIMIT $1`
-	// Prefer tables without soft-delete if column missing — try simplified query on error.
-	rows, err := s.DB.QueryContext(ctx, q, limit*3)
-	if err != nil {
-		// Fallback without deleted_at / array_to_string for simpler schemas.
-		q2 := `
-SELECT id, COALESCE(NULLIF(profile_id,''), id), COALESCE(name,''), COALESCE(current_title,''), '', COALESCE(bio,'')
-FROM candidate_profiles
-WHERE status = 'active' OR status = 'unverified' OR status IS NULL
-ORDER BY id DESC
-LIMIT $1`
-		rows, err = s.DB.QueryContext(ctx, q2, limit*3)
-		if err != nil {
-			util.Log(ctx).WithError(err).Warn("ats: matching talent query unavailable")
-			return nil, nil
-		}
-	}
-	defer func() { _ = rows.Close() }()
-
-	type row struct {
-		id, profileID, name, title, skills, bio string
-	}
-	var all []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.profileID, &r.name, &r.title, &r.skills, &r.bio); err != nil {
-			return nil, fmt.Errorf("ats: talent scan: %w", err)
-		}
-		all = append(all, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	type scored struct {
-		hit   models.TalentHit
-		score float32
-	}
-	var ranked []scored
-	for _, r := range all {
-		doc := strings.ToLower(r.name + " " + r.title + " " + r.skills + " " + r.bio)
-		sc := keywordScore(tokens, doc)
-		if sc < 0.35 && len(tokens) > 0 && tokens[0] != "%" {
-			continue
-		}
-		summary := r.title
-		if r.name != "" {
-			summary = r.name
-			if r.title != "" {
-				summary += " — " + r.title
-			}
-		}
-		if summary == "" {
-			summary = r.bio
-		}
-		if len(summary) > 200 {
-			summary = summary[:200] + "…"
-		}
-		ranked = append(ranked, scored{
-			hit: models.TalentHit{
-				ProfileID:   r.profileID,
-				CandidateID: r.id,
-				Score:       sc,
-				Summary:     summary,
-			},
-			score: sc,
-		})
-	}
-	// sort desc score
-	for i := 0; i < len(ranked); i++ {
-		for j := i + 1; j < len(ranked); j++ {
-			if ranked[j].score > ranked[i].score {
-				ranked[i], ranked[j] = ranked[j], ranked[i]
-			}
-		}
-	}
-	out := make([]models.TalentHit, 0, limit)
-	for i := 0; i < len(ranked) && i < limit; i++ {
-		out = append(out, ranked[i].hit)
-	}
-	return out, nil
-}
-
-func keywordTokens(s string) []string {
-	parts := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return r == ' ' || r == ',' || r == '/' || r == '-' || r == '.' || r == '\n' || r == '(' || r == ')'
-	})
-	var out []string
-	for _, p := range parts {
-		if len(p) < 3 {
-			continue
-		}
-		out = append(out, p)
-	}
-	return out
-}
-
-func keywordScore(tokens []string, doc string) float32 {
-	if len(tokens) == 0 {
-		return 0.5
-	}
-	var hits, total float32
-	for _, t := range tokens {
-		if t == "%" {
-			return 0.5
-		}
-		total++
-		if strings.Contains(doc, t) {
-			hits++
-		}
-	}
-	if total == 0 {
-		return 0.5
-	}
-	return 0.35 + 0.65*(hits/total)
-}
-
-// ProjectionPublisher persists published listings in the ATS database for
-// board consumers. It does not write the product catalog: the former
-// dual-write SQL (id/location/source_ref columns) never matched the product
-// opportunities schema and only produced warnings.
-type ProjectionPublisher struct {
-	Projections repository.JobProjectionRepository
-}
-
-func (p ProjectionPublisher) Publish(ctx context.Context, job *models.Job) (string, error) {
-	if job == nil {
-		return "", fmt.Errorf("ats: nil job")
-	}
-	if p.Projections == nil {
-		return "", fmt.Errorf("ats: projection store required")
-	}
-	oppID := job.OpportunityID
-	if oppID == "" {
-		oppID = "opp_ats_" + job.ID
-	}
-	now := time.Now().UTC()
-	proj := &models.JobProjection{
-		JobID:         job.ID,
-		OpportunityID: oppID,
-		Title:         job.Title,
-		Description:   job.Description,
-		Location:      job.Location,
-		Status:        "published",
-		PublishedAt:   &now,
-	}
-	proj.TenantID = job.TenantID
-	proj.PartitionID = job.PartitionID
-	if err := p.Projections.UpsertPublished(ctx, proj); err != nil {
-		return "", err
-	}
-	return oppID, nil
-}
-
-func (p ProjectionPublisher) Unpublish(ctx context.Context, job *models.Job) error {
-	if job == nil || p.Projections == nil {
-		return nil
-	}
-	return p.Projections.MarkUnpublished(ctx, job.TenantID, job.PartitionID, job.ID)
-}
+func (EmptyTalent) ConsentedAt(context.Context, string) (*time.Time, error) { return nil, nil }
 
 // LedgerBillingEmitter records a durable billing ref for results-based hire charges.
 type LedgerBillingEmitter struct {
@@ -266,6 +83,10 @@ type NotificationNotifier struct {
 	Outbox   repository.OutboxRepository
 	Notify   notificationv1connect.NotificationServiceClient
 	Template string
+	// ApplicationTemplate is the application-status template.
+	ApplicationTemplate string
+	// InviteTemplate is the workspace invitation template.
+	InviteTemplate string
 	// SiteBaseURL for deep links in email templates.
 	SiteBaseURL string
 	// RetryBase is the delay before the outbox worker retries a failed
@@ -297,6 +118,12 @@ func (n NotificationNotifier) EnqueueInterviewScheduled(
 		"slot_end":       "",
 		"ics":            ics,
 		"book_url":       "",
+		"location":       interview.Location,
+		"video_url":      interview.VideoURL,
+		"employer_name":  "",
+	}
+	if job != nil {
+		payload["employer_name"] = job.EmployerName
 	}
 	if interview.SlotStart != nil {
 		payload["slot_start"] = interview.SlotStart.UTC().Format(time.RFC3339)
@@ -305,7 +132,9 @@ func (n NotificationNotifier) EnqueueInterviewScheduled(
 		payload["slot_end"] = interview.SlotEnd.UTC().Format(time.RFC3339)
 	}
 	if n.SiteBaseURL != "" {
-		payload["book_url"] = strings.TrimRight(n.SiteBaseURL, "/") + "/interview/" + interview.ID
+		// The candidate's applications on their dashboard (the interview
+		// details and the invite are in the email itself).
+		payload["book_url"] = InterviewsURL(n.SiteBaseURL)
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -378,10 +207,139 @@ func (n NotificationNotifier) EnqueueInterviewScheduled(
 	return nil
 }
 
+// InterviewsURL is the candidate's interviews page in Hire, where they see
+// and book the times an employer offers (no company workspace needed).
+func InterviewsURL(siteBaseURL string) string {
+	return strings.TrimRight(siteBaseURL, "/") + "/ats/interviews/"
+}
+
+// ApplicationsURL is the candidate's applications page on the site.
+func ApplicationsURL(siteBaseURL string) string {
+	return strings.TrimRight(siteBaseURL, "/") + "/dashboard/#applications"
+}
+
+// EnqueueApplicationUpdate records the email as an outbox row; the drain
+// delivers it. The key makes a repeated change (a retried request) one row.
+func (n NotificationNotifier) EnqueueApplicationUpdate(ctx context.Context, a *models.Application, job *models.Job, status string) error {
+	if a == nil || a.ProfileID == "" || n.Outbox == nil {
+		return nil
+	}
+	payload := map[string]any{
+		"application_id": a.ID, "profile_id": a.ProfileID, "job_id": a.JobID,
+		"status": status, "job_title": "", "employer_name": "", "applications_url": "",
+	}
+	if job != nil {
+		payload["job_title"] = job.Title
+		payload["employer_name"] = job.EmployerName
+	}
+	if n.SiteBaseURL != "" {
+		payload["applications_url"] = ApplicationsURL(n.SiteBaseURL)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("ats: encode application update: %w", err)
+	}
+	row := &models.OutboxMessage{
+		Kind: models.OutboxKindApplicationUpdated, PayloadJSON: string(raw), Status: models.OutboxPending,
+		IdempotencyKey: "application." + status + ":" + a.ID,
+	}
+	row.TenantID, row.PartitionID = a.TenantID, a.PartitionID
+	if err := n.Outbox.CreateFor(ctx, row); err != nil && !data.ErrorIsDuplicateKey(err) {
+		return err
+	}
+	return nil
+}
+
+// WorkspaceInviteMessage is the invitation email's outbox row (delivered
+// by the outbox drain, to the address: the invitee may have no profile
+// yet). The invite's id must be set.
+func (NotificationNotifier) WorkspaceInviteMessage(inv *models.WorkspaceInvite, workspaceName, inviteURL string) (*models.OutboxMessage, error) {
+	if inv == nil || inv.ID == "" {
+		return nil, fmt.Errorf("%w: invite id required", models.ErrInvalid)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"email": inv.Email, "workspace_name": workspaceName, "role": inv.Role,
+		"invite_url": inviteURL, "expires_at": inv.ExpiresAt.UTC().Format("2 Jan 2006"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ats: encode invite: %w", err)
+	}
+	return &models.OutboxMessage{
+		Kind: models.OutboxKindWorkspaceInvite, PayloadJSON: string(raw), Status: models.OutboxPending,
+		IdempotencyKey: "workspace.invite:" + inv.ID,
+	}, nil
+}
+
+// EnqueueInterviewProposed records the "pick a time" email (delivered by
+// the outbox drain, under the Stawi CV partition like all candidate mail).
+func (n NotificationNotifier) EnqueueInterviewProposed(ctx context.Context, iv *models.Interview, a *models.Application, job *models.Job) error {
+	if iv == nil || a == nil || a.ProfileID == "" || n.Outbox == nil {
+		return nil
+	}
+	payload := map[string]any{
+		"interview_id": iv.ID, "application_id": a.ID, "profile_id": a.ProfileID,
+		"duration_min": iv.DurationMin, "job_title": "", "employer_name": "", "book_url": "",
+	}
+	if job != nil {
+		payload["job_title"] = job.Title
+		payload["employer_name"] = job.EmployerName
+	}
+	if n.SiteBaseURL != "" {
+		payload["book_url"] = InterviewsURL(n.SiteBaseURL)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("ats: encode interview proposal: %w", err)
+	}
+	row := &models.OutboxMessage{
+		Kind: models.OutboxKindInterviewProposed, PayloadJSON: string(raw), Status: models.OutboxPending,
+		IdempotencyKey: "interview.proposed:" + iv.ID,
+	}
+	row.TenantID, row.PartitionID = iv.TenantID, iv.PartitionID
+	if err := n.Outbox.CreateFor(ctx, row); err != nil && !data.ErrorIsDuplicateKey(err) {
+		return err
+	}
+	return nil
+}
+
+// proposedMessage builds the "pick a time" email from its outbox payload.
+func proposedMessage(template, id string, payload map[string]any) notify.Message {
+	profileID, _ := payload["profile_id"].(string)
+	return notify.Message{
+		ID:        id,
+		Template:  notify.OrDefault(template, notify.DefaultTemplateATSInterviewProposed),
+		ProfileID: profileID,
+		Variables: payload,
+	}
+}
+
+// inviteMessage builds the invitation from its outbox payload.
+func inviteMessage(template, id string, payload map[string]any) notify.Message {
+	email, _ := payload["email"].(string)
+	// The invite link is a credential: it is in the variables, never logged.
+	return notify.Message{
+		ID:        id,
+		Template:  notify.OrDefault(template, notify.DefaultTemplateATSWorkspaceInvite),
+		Email:     email,
+		Variables: payload,
+	}
+}
+
 // OutboxLease is how long one sender holds an outbox row; a sender that dies
 // mid-send loses it after this and the next drain retries the row. It is well
 // above the notification client's request timeout.
 const OutboxLease = 2 * time.Minute
+
+// applicationMessage builds the application-status notification.
+func applicationMessage(template, id string, payload map[string]any) notify.Message {
+	profileID, _ := payload["profile_id"].(string)
+	return notify.Message{
+		ID:        id,
+		Template:  notify.OrDefault(template, notify.DefaultTemplateATSApplicationUpdated),
+		ProfileID: profileID,
+		Variables: payload,
+	}
+}
 
 // interviewMessage builds the interview.scheduled notification from the
 // outbox payload, so the immediate send and the outbox worker deliver the

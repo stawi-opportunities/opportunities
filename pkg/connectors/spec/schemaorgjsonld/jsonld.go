@@ -396,19 +396,19 @@ func readBaseSalary(v any, opp *domain.ExternalOpportunity) {
 		if min, ok := toFloat(val["minValue"]); ok {
 			opp.AmountMin = min
 		}
-		if max, ok := toFloat(val["maxValue"]); ok {
+		if max, ok := toMaxFloat(val["maxValue"]); ok {
 			opp.AmountMax = max
 		}
 		if opp.AmountMin == 0 {
-			if v, ok := toFloat(val["value"]); ok {
-				opp.AmountMin = v
-				opp.AmountMax = v
+			if lo, hi, ok := toRange(val["value"]); ok {
+				opp.AmountMin = lo
+				opp.AmountMax = hi
 			}
 		}
-	case float64, json.Number, int, int64:
-		if f, ok := toFloat(val); ok {
-			opp.AmountMin = f
-			opp.AmountMax = f
+	case float64, json.Number, int, int64, string:
+		if lo, hi, ok := toRange(val); ok {
+			opp.AmountMin = lo
+			opp.AmountMax = hi
 		}
 	}
 }
@@ -424,6 +424,24 @@ func stringValue(v any) string {
 		return s
 	}
 	return ""
+}
+
+// toRange reads a salary value as a range: a JSON number is both ends; a
+// string is a pay text ("15,000 - 20,000" → 15,000..20,000).
+func toRange(v any) (lo, hi float64, ok bool) {
+	if s, isStr := v.(string); isStr {
+		return domain.ParsePayRange(s)
+	}
+	f, ok := toFloat(v)
+	return f, f, ok
+}
+
+// toMaxFloat is toFloat for a maximum: a text range gives its upper end.
+func toMaxFloat(v any) (float64, bool) {
+	if s, isStr := v.(string); isStr {
+		return domain.ParseMaxAmount(s)
+	}
+	return toFloat(v)
 }
 
 // toFloat coerces a JSON number, JSON.Number, or numeric-looking string
@@ -443,10 +461,8 @@ func toFloat(v any) (float64, bool) {
 			return f, true
 		}
 	case string:
-		var f float64
-		if _, err := fmt.Sscanf(x, "%f", &f); err == nil {
-			return f, true
-		}
+		// Boards write pay as text: "15,000" (Sscanf read 15), "KES 20,000".
+		return domain.ParseAmount(x)
 	}
 	return 0, false
 }

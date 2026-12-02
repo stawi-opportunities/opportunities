@@ -16,7 +16,7 @@
 // prefix, or by canonical id, 301s to its one canonical URL.
 
 import { kindRoute, type ListingKind } from '../../ui/app/src/utils/opportunityHref';
-import { apiGet, cacheNamespace, isPreviewHost, siteUrl, type Env } from './env';
+import { apiGet, cacheNamespace, isPreviewHost, serverNow, siteUrl, type Env } from './env';
 import {
   buildBreadcrumbs,
   buildJobPosting,
@@ -29,7 +29,7 @@ import {
   type JobSnapshot,
 } from './job-page';
 import { sanitizeDescription } from './sanitize';
-import { buildId } from './build';
+import { buildId, stylesheetPreload } from './build';
 
 export { buildId };
 import { JOB_LIST, serveIsland } from './lists';
@@ -116,26 +116,36 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
     return redirect(`/${route.prefix}/${encodeURIComponent(snap.slug)}/`, 301);
   }
 
-  const now = Date.now();
-  const site = siteUrl(env);
-  const canonical = `${site}/${route.prefix}/${encodeURIComponent(snap.slug)}/`;
-  const expired = isExpired(snap, now);
-  const description = await sanitizeDescription(snap.description_html ?? snap.description);
-  const meta = buildMeta(snap, canonical);
-  const posting =
-    expired || route.kind !== 'job'
-      ? null
-      : buildJobPosting(snap, { url: canonical, descriptionHtml: description, now, siteUrl: site });
-  const crumbs = buildBreadcrumbs(site, cleanTitle(snap), canonical, route.kind);
-  // The client renders the sanitised description too.
-  const embedded = { ...snap, description, description_html: undefined };
-  const article = renderArticle(snap, description, now);
+  // A malformed field from the API (wrong type, odd date) must not 500 the
+  // page: serve the shell, which renders client-side, with a 503 for crawlers.
+  let head: string;
+  let article: string;
+  let expired: boolean;
+  try {
+    const now = serverNow(env);
+    const site = siteUrl(env);
+    const canonical = `${site}/${route.prefix}/${encodeURIComponent(snap.slug)}/`;
+    expired = isExpired(snap, now);
+    const description = await sanitizeDescription(snap.description_html || snap.description);
+    const meta = buildMeta(snap, canonical);
+    const posting =
+      expired || route.kind !== 'job'
+        ? null
+        : buildJobPosting(snap, { url: canonical, descriptionHtml: description, now, siteUrl: site });
+    const crumbs = buildBreadcrumbs(site, cleanTitle(snap), canonical, route.kind);
+    // The client renders the sanitised description too.
+    const embedded = { ...snap, description, description_html: undefined };
+    article = renderArticle(snap, description, now);
 
-  const head =
-    headTags(meta, { noindex: expired }) +
-    (posting ? `<script type="application/ld+json">${jsonForScript(posting)}</script>` : '') +
-    `<script type="application/ld+json">${jsonForScript(crumbs)}</script>` +
-    `<script type="application/json" id="opportunity-snapshot">${jsonForScript(embedded)}</script>`;
+    head =
+      headTags(meta, { noindex: expired }) +
+      (posting ? `<script type="application/ld+json">${jsonForScript(posting)}</script>` : '') +
+      `<script type="application/ld+json">${jsonForScript(crumbs)}</script>` +
+      `<script type="application/json" id="opportunity-snapshot">${jsonForScript(embedded)}</script>`;
+  } catch (err) {
+    console.error('detail: could not render the job page', snap.slug, err);
+    return unavailable(ctx, url, pageKind);
+  }
 
   if (!shellText) return unavailable(ctx, url, pageKind);
 
@@ -146,6 +156,8 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
     .transform(new Response(shellText, { headers: { 'Content-Type': HTML } }));
 
   const headers = new Headers({ 'Content-Type': HTML, 'Cache-Control': expired ? CACHE_GONE : CACHE_OK });
+  const preload = stylesheetPreload(shellText);
+  if (preload) headers.append('Link', preload);
   if (expired) headers.set('X-Robots-Tag', 'noindex');
   const out = new Response(page.body, { status: expired ? 410 : 200, headers });
   return finish(ctx, cacheKey, out, url);
@@ -161,7 +173,7 @@ async function finish(ctx: Ctx, key: Request, res: Response, url: URL): Promise<
   return withPreviewNoindex(res, url);
 }
 
-async function notFound(ctx: Ctx, url: URL, _kind: ListingKind, status = 404): Promise<Response> {
+export async function notFound(ctx: Ctx, url: URL, _kind: ListingKind, status = 404): Promise<Response> {
   const page = await ctx.env.ASSETS.fetch(new Request(new URL('/404.html', url), { method: 'GET' }));
   const body = new HTMLRewriter()
     .on('head > meta[name="robots"], head > link[rel="canonical"]', { element: (el) => void el.remove() })

@@ -63,7 +63,7 @@ export async function mockBackends(
   return apiCalls;
 }
 
-const SITE = process.env.BASE_URL ? new URL(process.env.BASE_URL).origin : '';
+const SITE = process.env.BASE_URL && URL.canParse(process.env.BASE_URL) ? new URL(process.env.BASE_URL).origin : '';
 
 /** The site under test (local wrangler, or BASE_URL for a preview deploy). */
 function isSite(url: URL): boolean {

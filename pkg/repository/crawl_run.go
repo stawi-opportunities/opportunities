@@ -220,18 +220,48 @@ func (r *CrawlRunRepository) Yield(
 	return fenced("yield", r.activeOwnedBy(ctx, id, owner).Updates(updates))
 }
 
+// YieldRateLimited releases a run whose host rate-limited the crawler (HTTP
+// 429), like Yield, but leaves attempt and last_progress_at as they are: a
+// back-off is neither a failed attempt nor progress, so a host that keeps
+// answering 429 neither resets the stuck ceiling nor looks alive. leaseTTL
+// is the back-off before the watchdog re-drives the run.
+func (r *CrawlRunRepository) YieldRateLimited(
+	ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string,
+	leaseTTL time.Duration, dFound, dEmitted, dRejected int,
+) error {
+	now := time.Now().UTC()
+	updates := map[string]any{
+		"cursor":           datatypesOrNil(cursor),
+		"page_idx":         pageIdx,
+		"status":           domain.CrawlRunRunning,
+		"owner":            "",
+		"lease_expires_at": now.Add(leaseTTL),
+		"slice_count":      gorm.Expr("slice_count + 1"),
+		"jobs_found":       gorm.Expr("jobs_found + ?", dFound),
+		"jobs_emitted":     gorm.Expr("jobs_emitted + ?", dEmitted),
+		"jobs_rejected":    gorm.Expr("jobs_rejected + ?", dRejected),
+		"updated_at":       now,
+	}
+	if lastURL != "" {
+		updates["last_url"] = lastURL
+	}
+	return fenced("yield (rate-limited)", r.activeOwnedBy(ctx, id, owner).Updates(updates))
+}
+
 // Complete marks a run finished (the iterator reached the end of the board),
 // releasing the lease so the next scheduled tick can begin a fresh pass.
+// truncated is why the pass did not cover the whole board, or "" when it did.
 // Returns ErrRunLeaseLost when owner no longer holds the run.
 func (r *CrawlRunRepository) Complete(
 	ctx context.Context, id, owner string, cursor json.RawMessage, pageIdx int, lastURL string,
-	dFound, dEmitted, dRejected int,
+	dFound, dEmitted, dRejected int, truncated string,
 ) error {
 	now := time.Now().UTC()
 	updates := map[string]any{
 		"cursor":           datatypesOrNil(cursor),
 		"page_idx":         pageIdx,
 		"status":           domain.CrawlRunCompleted,
+		"truncated":        truncated,
 		"owner":            "",
 		"lease_expires_at": nil,
 		"completed_at":     now,
@@ -246,6 +276,13 @@ func (r *CrawlRunRepository) Complete(
 		updates["last_url"] = lastURL
 	}
 	return fenced("complete", r.activeOwnedBy(ctx, id, owner).Updates(updates))
+}
+
+// MarkFiltered records that the run skipped entries unchanged since the
+// last crawl (domain.CrawlRun.Filtered). Returns ErrRunLeaseLost when owner
+// no longer holds the run.
+func (r *CrawlRunRepository) MarkFiltered(ctx context.Context, id, owner string) error {
+	return fenced("mark filtered", r.activeOwnedBy(ctx, id, owner).Updates(map[string]any{"filtered": true}))
 }
 
 // Fail marks a run terminally failed and releases the lease (leaving the source

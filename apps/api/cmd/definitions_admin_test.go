@@ -13,7 +13,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/pitabwire/frame/v3/security"
 
 	"github.com/stawi-opportunities/opportunities/pkg/definitions"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
@@ -87,10 +86,7 @@ func definitionsTestHarness(t *testing.T) (*http.ServeMux, *fakeS3, *recordingEm
 // withAdminContext injects an admin-role JWT context onto the request
 // so requireAdmin lets the handler run.
 func withAdminContext(r *http.Request) *http.Request {
-	r.Header.Set("Authorization", "Bearer fake-token")
-	claims := &security.AuthenticationClaims{}
-	claims.Roles = []string{"admin"}
-	return r.WithContext(claims.ClaimsToContext(r.Context()))
+	return asVerified(r, operatorClaims("admin"))
 }
 
 const validJobKindYAML = `kind: job

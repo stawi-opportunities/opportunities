@@ -54,21 +54,34 @@ func (r *resourceRepository) GetBySubject(ctx context.Context, tenantID, partiti
 	return &m, nil
 }
 
-func (r *resourceRepository) List(ctx context.Context, tenantID, partitionID, typ, subjectKind, subjectID string, limit int) ([]*models.Resource, error) {
-	if limit <= 0 || limit > 200 {
+// ResourceFilter selects one keyset page of resources (id descending).
+type ResourceFilter struct {
+	TenantID, PartitionID        string
+	Type, SubjectKind, SubjectID string
+	// AfterID continues after this id (exclusive); "" starts at the newest.
+	AfterID string
+	Limit   int
+}
+
+func (r *resourceRepository) List(ctx context.Context, f ResourceFilter) ([]*models.Resource, error) {
+	limit := f.Limit
+	if limit <= 0 || limit > 201 {
 		limit = 50
 	}
 	q := r.Pool().DB(ctx, true).
-		Where("tenant_id = ? AND partition_id = ?", tenantID, partitionID).
-		Order("created_at DESC").Limit(limit)
-	if typ != "" {
-		q = q.Where("type = ?", typ)
+		Where("tenant_id = ? AND partition_id = ?", f.TenantID, f.PartitionID).
+		Order("id DESC").Limit(limit)
+	if f.AfterID != "" {
+		q = q.Where("id < ?", f.AfterID)
 	}
-	if subjectKind != "" {
-		q = q.Where("subject_kind = ?", subjectKind)
+	if f.Type != "" {
+		q = q.Where("type = ?", f.Type)
 	}
-	if subjectID != "" {
-		q = q.Where("subject_id = ?", subjectID)
+	if f.SubjectKind != "" {
+		q = q.Where("subject_kind = ?", f.SubjectKind)
+	}
+	if f.SubjectID != "" {
+		q = q.Where("subject_id = ?", f.SubjectID)
 	}
 	var out []*models.Resource
 	if err := q.Find(&out).Error; err != nil {

@@ -7,12 +7,12 @@ import { Button } from '@/components/ui/Button';
 export function AgentCard({ agent }: { agent: { name: string; email: string } }) {
   const first = agent.name.split(' ')[0] || agent.name;
   return (
-    <div className="rounded-lg border border-accent-200 bg-accent-50 p-6 dark:border-accent-800 dark:bg-accent-900/20">
-      <p className="text-xs font-semibold uppercase tracking-wide text-accent-700 dark:text-accent-300">
+    <div className="rounded-lg border border-brand/30 bg-brand-soft p-6">
+      <p className="text-xs font-semibold uppercase tracking-wide text-brand-ink">
         Priority support
       </p>
-      <h2 className="mt-2 text-xl font-bold text-gray-900 dark:text-white">{agent.name}</h2>
-      <p className="mt-1 text-sm text-gray-700 dark:text-gray-300">
+      <h2 className="mt-2 text-xl font-bold text-main">{agent.name}</h2>
+      <p className="mt-1 text-sm text-main">
         Your Managed plan includes a named support contact for match and account questions. We do
         not auto-apply or run interview coaching from this card.
       </p>

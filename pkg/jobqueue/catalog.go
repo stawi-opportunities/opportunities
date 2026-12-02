@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/pitabwire/util"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
+
+	"github.com/stawi-opportunities/opportunities/pkg/backoff"
 )
 
 // Catalog command kinds and outcomes.
@@ -240,7 +241,7 @@ var ErrNothingObserved = errors.New("jobqueue: crawl observed no listings; not r
 // completed a full pass of the source's board, so listings it did not
 // observe may be deactivated. The crawler holds only the crawl database; the
 // dual-DB worker applies the command on the product database, under the
-// ReconcilePolicy (dry-run by default).
+// ReconcilePolicy (enforced by default, within the blast-radius breaker).
 func (s *Store) RequestSourceReconcile(ctx context.Context, r ReconcileRequest) error {
 	if s == nil || s.db == nil {
 		return errors.New("jobqueue: database is not configured")
@@ -289,6 +290,16 @@ func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOu
 	if stopped {
 		return s.finishCommand(ctx, cmd, "superseded", CommandSuperseded)
 	}
+	// A window-feed source's pass never saw its whole board, whenever the
+	// command was recorded (before window feeds were recognised, or by a
+	// crawler not yet upgraded) and however it got here (ForceReconcile).
+	window, err := s.sourceIsWindowFeed(ctx, cmd.SourceID)
+	if err != nil {
+		return "", err
+	}
+	if window {
+		return s.finishCommandNote(ctx, cmd, "superseded", CommandSuperseded, windowFeedNote)
+	}
 
 	var q struct{ Queued, Dead int64 }
 	scope, arg := `crawl_run_id = ?`, any(cmd.RunID)
@@ -321,9 +332,28 @@ func (s *Store) runReconcile(ctx context.Context, cmd CatalogCommand) (CommandOu
 			(wouldHide >= int64(policy.MinRows) && float64(wouldHide) > policy.MaxFraction*float64(active))
 	}
 	apply := policy.Mode == ReconcileEnforce
-	active, wouldHide, applied, err := s.reconcileTx(ctx, cmd.SourceID, *cmd.CutoffAt, staleBefore, func(active, wouldHide int64) bool {
+	// The run's unobserved listings are kept for 30 days (retention); a
+	// reconcile of an older run would apply without them.
+	if cmd.RunID != "" && time.Since(*cmd.CutoffAt) > MaxUnobservedRunAge {
+		return s.finishCommandNote(ctx, cmd, "superseded", CommandAborted,
+			fmt.Sprintf("aborted: the crawl started more than %s ago; what it saw but could not store may be gone", MaxUnobservedRunAge))
+	}
+	unobserved, tooMany, err := s.unobservedOf(ctx, cmd.RunID)
+	if err != nil {
+		return "", err
+	}
+	if tooMany {
+		return s.finishCommandNote(ctx, cmd, "superseded", CommandAborted,
+			fmt.Sprintf("aborted: the crawl could not store more than %d listings it saw", maxUnobservedPerRun))
+	}
+	active, wouldHide, applied, err := s.reconcileTx(ctx, cmd.SourceID, *cmd.CutoffAt, staleBefore, unobserved, func(active, wouldHide int64) bool {
 		return apply && !limit(active, wouldHide)
 	})
+	if errors.Is(err, errUnobservedAmbiguous) {
+		util.Log(ctx).WithError(err).WithField("source_id", cmd.SourceID).WithField("run_id", cmd.RunID).
+			Warn("catalog commands: source reconcile aborted; the crawl saw a listing it could not store or match")
+		return s.finishCommandNote(ctx, cmd, "superseded", CommandAborted, "aborted: "+err.Error())
+	}
 	if err != nil {
 		return "", err
 	}
@@ -400,32 +430,46 @@ func (s *Store) reconcileThreshold(ctx context.Context, cmd CatalogCommand, p Re
 // staleBefore, and no other active lineage carries the listing). When apply
 // returns true for those counts, the lineage is deactivated and the listings
 // hidden in the same transaction.
+//
+// Listings the crawl saw but could not store (unobserved) are matched to the
+// source's held lineage first, in the same transaction: a match counts as
+// observed, so it is not taken down; one that might be a held listing it
+// cannot match refuses the reconcile (errUnobservedAmbiguous).
 func (s *Store) reconcileTx(ctx context.Context, sourceID string, crawlStartedAt, staleBefore time.Time,
-	apply func(active, wouldHide int64) bool) (active, wouldHide int64, applied bool, err error) {
+	unobserved []UnobservedListing, apply func(active, wouldHide int64) bool) (active, wouldHide int64, applied bool, err error) {
 	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var row struct{ Active, WouldHide int64 }
-		if err := tx.Raw(`SELECT
-			(SELECT count(DISTINCT canonical_id) FROM opportunity_sources WHERE source_id = ? AND active) AS active,
-			(SELECT count(DISTINCT os.canonical_id) FROM opportunity_sources os
-			  WHERE os.source_id = ? AND os.active AND os.last_seen_at < ?
-			    AND NOT EXISTS (SELECT 1 FROM opportunity_sources keep
-			      WHERE keep.canonical_id = os.canonical_id AND keep.active
-			        AND (keep.source_id <> ? OR keep.last_seen_at >= ?))) AS would_hide`,
-			sourceID, sourceID, staleBefore, sourceID, staleBefore).Scan(&row).Error; err != nil {
+		// Wait for (rather than skip) a sweep of the same source in flight,
+		// so reconcile and retention expiry never interleave on one source.
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, expireLockKey(sourceID)).Error; err != nil {
+			return fmt.Errorf("take source sweep lock: %w", err)
+		}
+		if err := observeUnobserved(tx, sourceID, unobserved, crawlStartedAt, staleBefore); err != nil {
+			return err
+		}
+		var err error
+		if active, wouldHide, err = measureStaleLineage(tx, sourceID, staleBefore); err != nil {
 			return fmt.Errorf("measure reconcile impact: %w", err)
 		}
-		active, wouldHide = row.Active, row.WouldHide
 		if !apply(active, wouldHide) {
-			return nil
+			// Dry-run or parked: roll back, so the listings observed
+			// above are counted as seen without being written.
+			return errReconcileNotApplied
 		}
 		applied = true
 		return reconcileWrites(tx, sourceID, crawlStartedAt, staleBefore)
 	})
+	if errors.Is(err, errReconcileNotApplied) {
+		return active, wouldHide, false, nil
+	}
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("reconcile source %s: %w", sourceID, err)
 	}
 	return active, wouldHide, applied, nil
 }
+
+// errReconcileNotApplied rolls back a reconcile transaction that only
+// measured (dry-run, or parked by the breaker): it must change nothing.
+var errReconcileNotApplied = errors.New("reconcile measured, not applied")
 
 // ForceReconcile re-queues a parked reconcile_source with the blast-radius
 // breaker bypassed (the operator reviewed the crawl, e.g. the initial
@@ -439,10 +483,14 @@ func (s *Store) ForceReconcile(ctx context.Context, commandID string) error {
 		return fmt.Errorf("force reconcile %s: %w", commandID, res.Error)
 	}
 	if res.RowsAffected != 1 {
-		return fmt.Errorf("force reconcile %s: no parked reconcile_source with that id", commandID)
+		return fmt.Errorf("force reconcile %s: %w", commandID, ErrCommandNotParked)
 	}
 	return nil
 }
+
+// ErrCommandNotParked: ForceReconcile found no parked (dead)
+// reconcile_source with that id.
+var ErrCommandNotParked = errors.New("no parked reconcile_source with that id")
 
 // finishCommandNote finishes a command and records note in last_error (the
 // operator-visible explanation of a dry-run, parked or aborted outcome).
@@ -496,7 +544,7 @@ func (s *Store) FailCatalogCommand(ctx context.Context, cmd CatalogCommand, caus
 	if cmd.Attempt >= maxAttempts {
 		status = "dead"
 	}
-	delay := math.Min(math.Pow(2, float64(cmd.Attempt)), 900)
+	delay := backoff.Jittered(2*time.Second, 15*time.Minute, cmd.Attempt).Seconds()
 	msg := cause.Error()
 	if len(msg) > 2000 {
 		msg = msg[:2000]
@@ -538,4 +586,55 @@ func (s *Store) Discard(ctx context.Context, item Item, reason string) error {
 		return appendEvent(tx, item.ID, item.VariantID, item.SourceID, "discarded", item.Attempt,
 			fmt.Sprintf(`{"reason":%q}`, reason))
 	})
+}
+
+// CatalogCommandView is a catalog command as the admin UI lists it.
+type CatalogCommandView struct {
+	ID          string     `json:"id"`
+	Kind        string     `json:"kind"`
+	SourceID    string     `json:"source_id"`
+	Status      string     `json:"status"`
+	Outcome     string     `json:"outcome"`
+	Reason      string     `json:"reason"`
+	RunID       string     `json:"run_id"`
+	JobsEmitted int        `json:"jobs_emitted"`
+	Force       bool       `json:"force"`
+	Attempt     int        `json:"attempt"`
+	LastError   *string    `json:"last_error"`
+	CutoffAt    *time.Time `json:"cutoff_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ProcessedAt *time.Time `json:"processed_at"`
+}
+
+// ListCatalogCommands lists catalog commands newest first, optionally
+// filtered by status and kind (limit 1..200).
+func (s *Store) ListCatalogCommands(ctx context.Context, status, kind string, limit int) ([]CatalogCommandView, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	q := s.db(ctx, true).WithContext(ctx).Model(&CatalogCommandRecord{})
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	if kind != "" {
+		q = q.Where("kind = ?", kind)
+	}
+	var out []CatalogCommandView
+	if err := q.Order("created_at DESC").Limit(limit).Find(&out).Error; err != nil {
+		return nil, fmt.Errorf("list catalog commands: %w", err)
+	}
+	return out, nil
+}
+
+// CatalogCommandByID loads one command (nil when absent).
+func (s *Store) CatalogCommandByID(ctx context.Context, id string) (*CatalogCommandView, error) {
+	var out []CatalogCommandView
+	if err := s.db(ctx, true).WithContext(ctx).Model(&CatalogCommandRecord{}).
+		Where("id = ?", id).Limit(1).Find(&out).Error; err != nil {
+		return nil, fmt.Errorf("load catalog command %s: %w", id, err)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return &out[0], nil
 }

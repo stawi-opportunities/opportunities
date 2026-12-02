@@ -54,6 +54,9 @@ func (d MeChatDeps) now() time.Time {
 type onboardingChatMessage struct {
 	Role    string `json:"role"` // "user" | "assistant"
 	Content string `json:"content"`
+	// Job is the compact reference of the listing a user turn in opportunity
+	// side-chat was about. Placement transcripts never set it.
+	Job *chatJobRef `json:"job,omitempty"`
 }
 
 // onboardingChatFields is the structured profile we fill during chat.
@@ -80,6 +83,7 @@ type onboardingChatFields struct {
 	PreferredTimezones []string `json:"preferred_timezones,omitempty"`
 	PreferredLanguages []string `json:"preferred_languages,omitempty"`
 	JobTypes           []string `json:"job_types,omitempty"`  // kinds of jobs to notify about
+	WorkModes          []string `json:"work_modes,omitempty"` // remote / hybrid / onsite
 	Country            string   `json:"country,omitempty"`    // home / base country
 	LinkedIn           string   `json:"linkedin,omitempty"`   // profile URL or handle
 	ExtraInfo          string   `json:"extra_info,omitempty"` // CV paste / skills summary
@@ -134,6 +138,9 @@ type onboardingChatResponse struct {
 	PlacementReady bool `json:"placement_ready,omitempty"`
 	// Card is the job-in-view widget for opportunity side-chat (optional).
 	Card *opportunityChatCard `json:"card,omitempty"`
+	// JobRefs lists, once each, the jobs the seeker has discussed in
+	// opportunity side-chat (most recent last).
+	JobRefs []chatJobRef `json:"job_refs,omitempty"`
 }
 
 // requiredChatFieldOrder is the priority order for follow-up questions.
@@ -156,6 +163,24 @@ var allowedJobTypes = map[string]string{
 	"internship": "Internship", "intern": "Internship",
 	// Work-mode tokens are mapped to Full-time so matching still has a type.
 	"remote": "Full-time", "hybrid": "Full-time", "onsite": "Full-time", "on-site": "Full-time",
+}
+
+// allowedWorkModes maps how a seeker says where they work onto the stored
+// work-mode values.
+var allowedWorkModes = map[string]string{
+	"remote": "remote", "remotely": "remote", "work from home": "remote", "wfh": "remote",
+	"hybrid": "hybrid",
+	"onsite": "onsite", "on-site": "onsite", "on site": "onsite", "in office": "onsite", "in-office": "onsite",
+}
+
+func normalizeWorkModes(in []string) []string {
+	var out []string
+	for _, s := range in {
+		if canon, ok := allowedWorkModes[strings.ToLower(strings.TrimSpace(s))]; ok {
+			out = append(out, canon)
+		}
+	}
+	return uniqueNonEmpty(out)
 }
 
 var allowedRegions = map[string]string{
@@ -389,6 +414,7 @@ func toPlacementFields(f onboardingChatFields) placement.Fields {
 		PreferredTimezones: f.PreferredTimezones,
 		PreferredLanguages: f.PreferredLanguages,
 		JobTypes:           f.JobTypes,
+		WorkModes:          f.WorkModes,
 		Country:            f.Country,
 		LinkedIn:           f.LinkedIn,
 		ExtraInfo:          f.ExtraInfo,
@@ -776,6 +802,7 @@ func sanitizeFields(f onboardingChatFields) onboardingChatFields {
 	out.PreferredRegions = normalizeRegions(out.PreferredRegions)
 	out.PreferredLanguages = normalizeLanguages(out.PreferredLanguages)
 	out.JobTypes = normalizeJobTypes(out.JobTypes)
+	out.WorkModes = normalizeWorkModes(out.WorkModes)
 	out.LinkedIn = normalizeLinkedIn(out.LinkedIn)
 	if out.Currency != "" {
 		out.Currency = strings.ToUpper(strings.TrimSpace(out.Currency))
@@ -832,10 +859,16 @@ func assessFieldStatus(f onboardingChatFields) map[string]fieldStatus {
 		st["target_job_title"] = fieldStatus{OK: false, Reason: "need a concrete role title"}
 	}
 
-	// Capabilities: substantial CV / work history (LinkedIn is optional, not required).
-	if hasCapabilities(f) {
+	// Capabilities: substantial CV / work history (LinkedIn is optional, not
+	// required). A CV is optional once the role title is concrete: the
+	// title alone builds the match vector, so a seeker without a CV is
+	// never held back for lack of one.
+	switch {
+	case hasCapabilities(f):
 		st["capabilities"] = fieldStatus{OK: true, Value: "CV / work history provided"}
-	} else {
+	case st["target_job_title"].OK:
+		st["capabilities"] = fieldStatus{OK: true, Value: "no CV yet: matching on the role title"}
+	default:
 		st["capabilities"] = fieldStatus{
 			OK:     false,
 			Reason: "need a pasted or uploaded CV so we can assess capabilities",
@@ -910,7 +943,7 @@ func hydrateCapabilities(
 		if prior, err := deps.Placement.Store.Get(ctx, candidateID); err == nil && prior != nil {
 			q := strings.TrimSpace(strings.TrimPrefix(prior.QualificationsText, "## Qualifications"))
 			q = strings.TrimSpace(q)
-			if q != "" && q != "(CV not yet provided)" {
+			if q != "" && q != "(CV not yet provided)" && !placement.IsGeneratedText(q) {
 				if looksLikeCV(q) || len(q) >= 120 {
 					f.ExtraInfo = q
 					return f
@@ -937,7 +970,7 @@ func hydrateCapabilities(
 
 func looksLikeCV(s string) bool {
 	s = strings.TrimSpace(s)
-	if len(s) < 80 {
+	if len(s) < 80 || placement.IsGeneratedText(s) {
 		return false
 	}
 	low := strings.ToLower(s)

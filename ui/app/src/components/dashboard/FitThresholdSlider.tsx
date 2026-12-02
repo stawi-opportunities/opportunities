@@ -27,9 +27,7 @@ export function FitThresholdSlider({ value, onChange, className = '', compact }:
           className="flex shrink-0 items-baseline gap-1.5 text-xs font-medium text-secondary"
         >
           <span>Min fit</span>
-          <span className="tabular-nums font-semibold text-accent-700 dark:text-accent-400">
-            {pct}%+
-          </span>
+          <span className="tabular-nums font-semibold text-brand-ink">{pct}%+</span>
         </label>
         <input
           id="fit-threshold"
@@ -44,7 +42,7 @@ export function FitThresholdSlider({ value, onChange, className = '', compact }:
           aria-valuemax={MAX_MIN_FIT_PERCENT}
           aria-valuenow={pct}
           aria-valuetext={`${pct} percent match or higher`}
-          className="h-2 w-28 cursor-pointer accent-accent-600 sm:w-36"
+          className="h-2 w-28 cursor-pointer accent-brand-ink sm:w-36"
           title="Raise to show only stronger matches"
         />
       </div>
@@ -66,7 +64,7 @@ export function FitThresholdSlider({ value, onChange, className = '', compact }:
             Drag right to tighten the shortlist (only stronger matches stay).
           </p>
         </div>
-        <span className="shrink-0 rounded-lg bg-accent-500/10 px-2.5 py-1 text-sm font-semibold tabular-nums text-accent-700 dark:text-accent-300">
+        <span className="shrink-0 rounded-lg bg-brand/10 px-2.5 py-1 text-sm font-semibold tabular-nums text-brand-ink">
           {pct}%+
         </span>
       </div>
@@ -85,7 +83,7 @@ export function FitThresholdSlider({ value, onChange, className = '', compact }:
           aria-valuemax={MAX_MIN_FIT_PERCENT}
           aria-valuenow={pct}
           aria-valuetext={`${pct} percent match or higher`}
-          className="h-2 w-full min-w-0 flex-1 cursor-pointer accent-accent-600"
+          className="h-2 w-full min-w-0 flex-1 cursor-pointer accent-brand-ink"
           title="Raise to show only stronger matches"
         />
         <span className="w-8 text-right text-xs tabular-nums text-secondary">

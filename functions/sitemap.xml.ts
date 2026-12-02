@@ -14,8 +14,9 @@ export const onRequestGet: PagesFunction<Env> = async (ctx) => {
   try {
     chunks = await chunkTotal(ctx.env);
   } catch {
-    // API down: still advertise the page sitemap and the first listing chunk,
-    // but do not cache the degraded index.
+    // API down, or a feed reporting no listings (never true of the live
+    // site): still advertise the page sitemap and the first listing chunk,
+    // but do not cache the degraded index, so the next fetch sizes it again.
     return new Response(indexXml(siteUrl(ctx.env), 1, today()), {
       headers: { ...XML_HEADERS, 'Cache-Control': 'no-store' },
     });

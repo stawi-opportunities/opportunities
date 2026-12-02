@@ -8,9 +8,12 @@ import (
 
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/tenancy"
+	"gorm.io/gorm"
 
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/destination"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
@@ -31,8 +34,9 @@ func SystemScope(ctx context.Context, reason string) context.Context {
 }
 
 // Models is the product schema GORM AutoMigrates before the capability SQL:
-// catalog serving tables plus candidate, matching and billing state. Crawl
-// queue tables stay on the crawl database and are not migrated here.
+// catalog serving tables plus candidate, matching and billing state, and the
+// destination-enrichment queue. Crawl queue tables stay on the crawl database
+// and are not migrated here.
 func Models() []any {
 	models := []any{
 		&domain.CandidateProfile{},
@@ -40,12 +44,16 @@ func Models() []any {
 		&domain.OpportunityFlag{},
 		&jobqueue.OpportunityRecord{},
 		&jobqueue.OpportunityIdentityRecord{},
+		&jobqueue.OpportunityDedupeKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
+		&jobqueue.EmployerListingRecord{},
 	}
 	models = append(models, matching.Schema()...)
 	models = append(models, applications.Schema()...)
 	models = append(models, savedjobs.Schema()...)
 	models = append(models, billing.Schema()...)
+	models = append(models, candidatestore.Schema()...)
+	models = append(models, destination.Schema()...)
 	return models
 }
 
@@ -67,8 +75,106 @@ func Run(ctx context.Context, dbManager datastore.Manager, migrationPath string)
 		Exec(`CREATE EXTENSION IF NOT EXISTS vector`).Error; err != nil {
 		return fmt.Errorf("matching migrate: create extension vector: %w", err)
 	}
+	if err := dropLegacyIndexes(pool.DB(SystemScope(ctx, "drop legacy indexes"), false)); err != nil {
+		return err
+	}
+	if err := addColumnsBounded(pool.DB(SystemScope(ctx, "add columns"), false)); err != nil {
+		return err
+	}
 	if err := pool.Migrate(ctx, migrationPath, Models()...); err != nil {
 		return fmt.Errorf("matching migrate: %w", err)
+	}
+	return buildIndexesConcurrently(pool.DB(SystemScope(ctx, "build indexes concurrently"), false))
+}
+
+// boundedColumns are columns added to large, busy tables before AutoMigrate
+// with a lock_timeout, so the ALTER fails fast (and the setup Job is
+// retried) instead of queueing every write to the table behind it.
+// AutoMigrate then finds them. SQL because gorm's migrator cannot set a lock
+// timeout; the models still declare the columns.
+var boundedColumns = []struct{ table, column, ddl string }{
+	{"opportunity_sources", "source_url", `ALTER TABLE opportunity_sources ADD COLUMN IF NOT EXISTS source_url text`},
+}
+
+func addColumnsBounded(db *gorm.DB) error {
+	for _, c := range boundedColumns {
+		if !db.Migrator().HasTable(c.table) || db.Migrator().HasColumn(c.table, c.column) {
+			continue // a fresh database gets it from AutoMigrate
+		}
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(`SET LOCAL lock_timeout = '5s'`).Error; err != nil {
+				return err
+			}
+			return tx.Exec(c.ddl).Error
+		}); err != nil {
+			return fmt.Errorf("matching migrate: add %s.%s: %w", c.table, c.column, err)
+		}
+	}
+	return nil
+}
+
+// OpportunitySourcesSourceURLIndex serves the reconcile's match of listings
+// a crawl could not store to the source's held lineage
+// (jobqueue.observeUnobserved).
+const OpportunitySourcesSourceURLIndex = "opportunity_sources_source_url_idx"
+
+// concurrentIndexes are built after AutoMigrate with CREATE INDEX
+// CONCURRENTLY, outside a transaction, so writes to the table go on while
+// they build. SQL because gorm cannot express CONCURRENTLY; the models do
+// not declare them, so AutoMigrate never builds them the blocking way.
+var concurrentIndexes = []struct{ name, ddl string }{
+	{OpportunitySourcesSourceURLIndex,
+		`CREATE INDEX CONCURRENTLY IF NOT EXISTS opportunity_sources_source_url_idx ON opportunity_sources (source_id, source_url)`},
+}
+
+func buildIndexesConcurrently(db *gorm.DB) error {
+	for _, ix := range concurrentIndexes {
+		// A build that failed half-way leaves an INVALID index, which IF NOT
+		// EXISTS would keep for good: drop it and build again.
+		var invalid bool
+		if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+			WHERE c.relname = ? AND NOT i.indisvalid)`, ix.name).Scan(&invalid).Error; err != nil {
+			return fmt.Errorf("matching migrate: check index %s: %w", ix.name, err)
+		}
+		if invalid {
+			if err := db.Exec(`DROP INDEX CONCURRENTLY IF EXISTS ` + ix.name).Error; err != nil {
+				return fmt.Errorf("matching migrate: drop invalid index %s: %w", ix.name, err)
+			}
+		}
+		if err := db.Exec(ix.ddl).Error; err != nil {
+			return fmt.Errorf("matching migrate: build index %s: %w", ix.name, err)
+		}
+	}
+	return nil
+}
+
+// legacyIndexes are indexes earlier releases created that a model no longer
+// declares. AutoMigrate never drops an index, so the setup Job does, before
+// it runs. Each drop is skipped when the table or index is absent.
+var legacyIndexes = []struct {
+	model any
+	name  string
+}{
+	// opportunity_identities allowed one hard key per canonical (a unique
+	// index on canonical_id). Cross-source dedupe maps several boards'
+	// postings to one canonical; the model declares a plain index under
+	// another name.
+	{&jobqueue.OpportunityIdentityRecord{}, "idx_opportunity_identities_canonical_id"},
+	// The peel backlog index was renamed (opportunities_peel_backlog_v2_idx)
+	// when its predicate gained the peel-version re-queue; gorm never alters
+	// or drops the old one, which would otherwise be maintained for nothing.
+	{&jobqueue.OpportunityRecord{}, "opportunities_peel_backlog_idx"},
+}
+
+func dropLegacyIndexes(db *gorm.DB) error {
+	m := db.Migrator()
+	for _, idx := range legacyIndexes {
+		if !m.HasTable(idx.model) || !m.HasIndex(idx.model, idx.name) {
+			continue
+		}
+		if err := m.DropIndex(idx.model, idx.name); err != nil {
+			return fmt.Errorf("matching migrate: drop legacy index %s: %w", idx.name, err)
+		}
 	}
 	return nil
 }

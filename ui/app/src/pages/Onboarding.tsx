@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/providers/AuthProvider';
-import { fetchMeCV, submitOnboarding } from '@/api/profile';
-import { PLANS, planById, type PlanId } from '@/utils/plans';
+import {
+  fetchMeCV,
+  fetchProfileFields,
+  submitOnboarding,
+  type OnboardingPayload,
+} from '@/api/profile';
+import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
@@ -21,28 +26,53 @@ import { evaluateProfileReadiness, mergeCVIntoFields } from '@/utils/profileRead
 import { isChatReady } from '@/onboarding/chatHeuristic';
 import { safeReplace } from '@/utils/safeNavigate';
 import { useUserContext } from '@/hooks/useUserContext';
-import { UserStageBanner } from '@/components/UserStageBanner';
 import { freeTierDashboardEnabled, pathMatchesStageHome } from '@/utils/userStage';
+import {
+  BasicsForm,
+  answersToFields,
+  withProfileDefaults,
+  type BasicsAnswers,
+} from '@/components/onboarding/BasicsForm';
+import { refreshMyMatches } from '@/api/candidates';
+import { isContentReturnPath, sanitizeReturnTo } from '@/auth/postLoginRedirect';
+import { FIRST_MATCHES_PATH, markOnboardingCompleted } from '@/utils/onboardingGate';
+import { Button } from '@/components/ui/Button';
+import { Spinner } from '@/components/ui/Spinner';
+import { FREE_TIER } from '@design/brand';
+import { WhatsAppInvite } from '@/components/whatsapp/WhatsAppJoin';
 
-type Phase = 'chat' | 'plan';
+type Phase = 'profile' | 'chat' | 'plan';
 
 function errorText(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
 }
 
+// Only Starter is offered (owner decision 2026-11-29), so any ?plan= link, including an old
+// ?plan=managed or ?plan=pro, lands on Starter.
 function readPlanFromQuery(): PlanId {
-  if (typeof window === 'undefined') return 'starter';
-  const p = new URL(window.location.href).searchParams.get('plan');
-  if (p === 'starter' || p === 'managed') return p;
-  if (p === 'pro') return 'managed';
   return 'starter';
 }
 
+/** ?plan= on the URL: the seeker came from a pricing "Choose plan" button. */
+function wantsPlanFromQuery(): boolean {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).has('plan');
+}
+
+/** Where to go when onboarding is done: a job they were applying for, else first matches. */
+function doneDestination(): string {
+  if (typeof window === 'undefined') return FIRST_MATCHES_PATH;
+  const next = new URLSearchParams(window.location.search).get('next');
+  const dest = sanitizeReturnTo(next);
+  return next && isContentReturnPath(dest) ? dest : FIRST_MATCHES_PATH;
+}
+
 /**
- * Funnel: sign-in → intake chat (auto-advances when ready) → compact paywall.
- * On the paywall, tapping a plan only selects it; checkout starts from the
- * explicit "Continue to payment" button. "Skip for now" goes to the dashboard
- * when the free tier is on (site-params freeTierDashboard), else to search.
+ * Funnel: sign-in → the onboarding minimum (three short screens: the work
+ * you want, where, when you can start; CV optional) → first matches on the
+ * dashboard → the subscription prompt there. The paywall step here is only
+ * for seekers who came to buy (?plan=) or when the free tier is off; tapping
+ * a plan only selects it and checkout starts from "Continue to payment".
  */
 export default function Onboarding() {
   const { t } = useI18n();
@@ -86,7 +116,7 @@ export default function Onboarding() {
   }
 
   // Stage drives default phase: paywall vs intake (single source of truth).
-  const [phase, setPhase] = useState<Phase>('chat');
+  const [phase, setPhase] = useState<Phase>('profile');
   const [fields, setFields] = useState<OnboardingChatFields>({});
   const [messages, setMessages] = useState<OnboardingChatMessage[]>([]);
   const [plan, setPlan] = useState<PlanId>(readPlanFromQuery);
@@ -102,15 +132,21 @@ export default function Onboarding() {
   /** User explicitly chose "Edit in chat" from the paywall — do not snap back. */
   const userForcedChatRef = useRef(false);
 
-  // Once stage is known, paywall users land on plan unless they asked to edit chat.
+  // Paywall users who came to buy (?plan=) or with the free tier off land on
+  // the plans unless they asked to edit their answers. Everyone else answers
+  // the onboarding questions (prefilled) and goes on to their matches.
+  const planFirst = wantsPlanFromQuery() || !freeTier;
+  const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
+  const profileSavedRef = useRef(false);
   useEffect(() => {
     if (userCtx.resolving || userCtx.stage === 'loading' || !draftLoaded) return;
-    if (userCtx.stage !== 'onboarding_paywall') return;
+    if (userCtx.stage !== 'onboarding_paywall' || !planFirst) return;
     if (userForcedChatRef.current) return;
     if (phase === 'plan') return;
     advancedToPlanRef.current = true;
     setPhase('plan');
-  }, [userCtx.stage, userCtx.resolving, phase, draftLoaded]);
+  }, [userCtx.stage, userCtx.resolving, phase, draftLoaded, planFirst]);
 
   function bumpWizardStep(min: 1 | 2 | 3): 1 | 2 | 3 {
     const next = (wizardStepRef.current > min ? wizardStepRef.current : min) as 1 | 2 | 3;
@@ -125,8 +161,14 @@ export default function Onboarding() {
     (async () => {
       let draft: Awaited<ReturnType<typeof fetchOnboardingDraft>>;
       let cv: Awaited<ReturnType<typeof fetchMeCV>>;
+      let saved: Awaited<ReturnType<typeof fetchProfileFields>> = null;
       try {
-        [draft, cv] = await Promise.all([fetchOnboardingDraft(), fetchMeCV()]);
+        [draft, cv, saved] = await Promise.all([
+          fetchOnboardingDraft(),
+          fetchMeCV(),
+          // The saved profile only fills gaps in the form: never fatal.
+          fetchProfileFields().catch(() => null),
+        ]);
       } catch (e) {
         if (cancelled) return;
         // Start fresh rather than spin forever, but say why the answers are gone.
@@ -138,7 +180,7 @@ export default function Onboarding() {
       }
       if (cancelled) return;
 
-      let f = draftToChatFields(draft.fields);
+      let f = withProfileDefaults(draftToChatFields(draft.fields), saved);
       let msgs = filterPlacementMessages(draft.messages ?? []);
       f = mergeCVIntoFields(f, cv);
 
@@ -150,8 +192,15 @@ export default function Onboarding() {
       const step = (draft.step === 2 || draft.step === 3 ? draft.step : 1) as 1 | 2 | 3;
       wizardStepRef.current = step;
 
+      // Straight to the plans only for a seeker who came to buy and has
+      // already given the onboarding minimum (a job and a country).
+      const hasMinimum = Boolean(
+        f.target_job_title?.trim() && (f.preferred_countries?.length || f.country)
+      );
       const skipChat =
-        step >= 2 || readiness.ready || (Boolean(cv?.placement_ready) && isChatReady(f));
+        planFirst &&
+        hasMinimum &&
+        (step >= 2 || readiness.ready || (Boolean(cv?.placement_ready) && isChatReady(f)));
 
       if (skipChat) {
         if (msgs.length === 0) {
@@ -169,8 +218,10 @@ export default function Onboarding() {
 
       setFields(f);
       setMessages(msgs);
-      if (draft.fields.plan === 'starter' || draft.fields.plan === 'managed') {
-        setPlan(draft.fields.plan);
+      // Restore only a plan that is still offered; an old draft with Managed lands on Starter.
+      const draftPlan = draft.fields.plan;
+      if (OFFERED_PLANS.some((p) => p.id === draftPlan)) {
+        setPlan(draftPlan as PlanId);
       }
       setDraftLoaded(true);
     })();
@@ -179,23 +230,58 @@ export default function Onboarding() {
     };
   }, [hasSession, draftLoaded]);
 
-  const goToPlan = useCallback(
-    async (f: OnboardingChatFields, msgs: OnboardingChatMessage[]) => {
-      setFields(f);
-      setMessages(msgs);
-      if (phase === 'plan') return;
-      userForcedChatRef.current = false;
+  /**
+   * The onboarding submit: save the answers (server source of truth for
+   * "onboarding complete"), build the first matches (POST /me/matches/refresh
+   * makes the match vector from the job title alone), then show them. A
+   * failed save stops here with the reason; a failed match pass does not.
+   */
+  async function finish(f: OnboardingChatFields, extra: Partial<OnboardingPayload> = {}) {
+    if (finishing) return;
+    setFinishing(true);
+    setFinishError(null);
+    setFields(f);
+    try {
+      await saveOnboardingDraft(bumpWizardStep(2), fieldsToDraft(f, plan), messages);
+    } catch (e) {
+      console.warn('[onboarding] draft autosave failed', e);
+    }
+    try {
+      await submitOnboarding({ ...profilePayload(plan, f), ...extra });
+    } catch (e) {
+      setFinishError(
+        `We couldn't save your answers (${errorText(e, 'network error')}). Check your connection and try again.`
+      );
+      setFinishing(false);
+      return;
+    }
+    profileSavedRef.current = true;
+    markOnboardingCompleted();
+    try {
+      await refreshMyMatches();
+    } catch (e) {
+      // The dashboard runs it again; the answers are saved.
+      console.warn('[onboarding] first match pass failed', e);
+    }
+    // Came to buy (?plan=) or the free tier is off: the plans next.
+    if (!userCtx.entitled && planFirst) {
       advancedToPlanRef.current = true;
       setPhase('plan');
-      const step = bumpWizardStep(2);
-      try {
-        await saveOnboardingDraft(step, fieldsToDraft(f, plan), msgs);
-      } catch {
-        /* non-blocking */
-      }
-    },
-    [phase, plan]
-  );
+      setFinishing(false);
+      return;
+    }
+    window.location.assign(doneDestination());
+  }
+
+  function finishBasics(a: BasicsAnswers) {
+    const f = answersToFields(a, fields);
+    const phone = a.phone.trim();
+    void finish(f, {
+      town: a.town.trim() || undefined,
+      phone: phone || undefined,
+      whatsapp_alerts: a.whatsapp || undefined,
+    });
+  }
 
   function openChat() {
     userForcedChatRef.current = true;
@@ -206,25 +292,30 @@ export default function Onboarding() {
 
   const chips = useMemo(() => summaryChips(fields), [fields]);
 
-  function profilePayload(selected: PlanId) {
-    const opportunityCountries = fields.preferred_countries?.length
-      ? fields.preferred_countries
-      : fields.country
-        ? [fields.country]
+  function profilePayload(
+    selected: PlanId,
+    from: OnboardingChatFields = fields
+  ): OnboardingPayload {
+    const f = from;
+    const opportunityCountries = f.preferred_countries?.length
+      ? f.preferred_countries
+      : f.country
+        ? [f.country]
         : [];
     return {
-      target_job_title: fields.target_job_title?.trim() || '',
-      experience_level: fields.experience_level?.trim() || '',
-      job_search_status: fields.job_search_status ?? 'actively_looking',
-      salary_min: fields.salary_min ?? undefined,
-      salary_max: fields.salary_max ?? fields.salary_min ?? undefined,
-      currency: fields.currency ?? 'USD',
+      target_job_title: f.target_job_title?.trim() || '',
+      experience_level: f.experience_level?.trim() || '',
+      job_search_status: f.job_search_status ?? 'actively_looking',
+      salary_min: f.salary_min ?? undefined,
+      salary_max: f.salary_max ?? f.salary_min ?? undefined,
+      currency: f.currency ?? 'USD',
       wants_ats_report: true,
-      preferred_regions: fields.preferred_regions ?? [],
-      preferred_timezones: fields.preferred_timezones ?? [],
-      preferred_languages: fields.preferred_languages ?? [],
-      job_types: fields.job_types ?? [],
-      country: opportunityCountries[0] ?? fields.country ?? '',
+      preferred_regions: f.preferred_regions ?? [],
+      preferred_timezones: f.preferred_timezones ?? [],
+      preferred_languages: f.preferred_languages ?? [],
+      job_types: f.job_types ?? [],
+      country: opportunityCountries[0] ?? f.country ?? '',
+      town: f.town,
       plan: selected,
       agree_terms: true as const,
     };
@@ -243,6 +334,9 @@ export default function Onboarding() {
    * is logged, not fatal; a failed profile submit stops the flow and is shown.
    */
   async function persistProfile(step: 1 | 2 | 3, selected: PlanId) {
+    // Answers already saved (this visit, or the server says onboarding is
+    // complete): never overwrite the profile from a stale draft.
+    if (profileSavedRef.current || userCtx.onboardingComplete === true) return;
     try {
       await saveOnboardingDraft(step, fieldsToDraft(fields, selected), messages);
     } catch (e) {
@@ -285,7 +379,7 @@ export default function Onboarding() {
     setSubmitError(null);
     try {
       await persistProfile(bumpWizardStep(2), plan);
-      window.location.assign(freeTier ? '/dashboard/' : '/search/');
+      window.location.assign(freeTier ? FIRST_MATCHES_PATH : '/search/');
     } catch (e) {
       setSubmitError(errorText(e, t('error.somethingWrong')));
       setSubmitting(false);
@@ -309,35 +403,86 @@ export default function Onboarding() {
 
   if (!ready) {
     return (
-      <div className="flex min-h-[40vh] items-center justify-center text-sm text-secondary">
-        Loading…
+      <div className="container-narrow flex min-h-[40vh] items-center justify-center" role="status">
+        <Spinner size={28} />
+        <span className="sr-only">Loading</span>
       </div>
     );
   }
 
   if (!hasSession) {
     return (
-      <div className="mx-auto flex max-w-sm flex-col items-center px-4 py-20 text-center">
-        <h1 className="text-xl font-semibold text-gray-900 dark:text-white">Sign in to continue</h1>
-        <p className="mt-2 text-sm text-gray-600 dark:text-stone-300">
-          Secure sign-in — then a short profile chat and subscribe to unlock matches.
-        </p>
-        <button
-          type="button"
-          onClick={() => void onSignIn()}
-          disabled={loginBusy}
-          className="mt-6 inline-flex items-center rounded-full bg-navy-900 px-6 py-3 text-sm font-semibold text-white hover:bg-navy-800 disabled:opacity-70"
-        >
-          {loginBusy ? 'Signing in…' : 'Sign in'}
-        </button>
-        {loginError && (
-          <p className="mt-3 text-sm text-red-600" role="alert">
-            {loginError}
+      <div className="container-narrow py-16 sm:py-24">
+        <div className="well mx-auto max-w-md text-center">
+          <h1 className="text-3xl">Create your free profile</h1>
+          <p className="mt-3 text-secondary">
+            Sign in, tell us the job you want, and get a shortlist that fits. It takes about a
+            minute.
           </p>
-        )}
-        <a href="/search/" className="mt-4 text-sm text-gray-500 hover:underline">
-          Browse jobs instead
-        </a>
+          <Button className="mt-6" size="lg" loading={loginBusy} onClick={() => void onSignIn()}>
+            {loginBusy ? 'Signing in…' : 'Sign in to start'}
+          </Button>
+          {loginError && (
+            <p className="field-error" role="alert">
+              {loginError}
+            </p>
+          )}
+          <p className="mt-5 text-sm">
+            <a href="/jobs/" className="link">
+              Browse jobs instead
+            </a>
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const loadErrorNote = loadError && (
+    <p className="callout-danger" role="alert">
+      {loadError}
+    </p>
+  );
+
+  if (phase === 'profile') {
+    return (
+      <div className="container-narrow py-6 sm:py-14" data-user-stage={userCtx.stage}>
+        <div className="mx-auto flex max-w-xl flex-col gap-5">
+          {loadErrorNote}
+          <header>
+            <h1 className="text-3xl sm:text-4xl">
+              <span className="tone-light">Let&apos;s find</span> your next job.
+            </h1>
+            <p className="mt-2 text-secondary">
+              Three quick questions so we can start matching you.
+            </p>
+          </header>
+          {draftLoaded ? (
+            <BasicsForm
+              initial={fields}
+              cvOnFile={cvOnFile}
+              busy={finishing}
+              error={
+                finishError && (
+                  <p className="callout-danger" role="alert">
+                    {finishError}
+                  </p>
+                )
+              }
+              onStep={(a) => {
+                const f = answersToFields(a, fields);
+                void saveOnboardingDraft(bumpWizardStep(1), fieldsToDraft(f, plan), messages).catch(
+                  (e) => console.warn('[onboarding] draft autosave failed', e)
+                );
+              }}
+              onFinish={finishBasics}
+              onPreferChat={openChat}
+            />
+          ) : (
+            <div className="flex items-center gap-3 text-secondary" role="status">
+              <Spinner size={18} /> Loading your answers…
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -345,24 +490,21 @@ export default function Onboarding() {
   if (phase === 'chat') {
     return (
       <div
-        className="flex min-h-[min(100dvh,40rem)] flex-col bg-stone-50/80 dark:bg-navy-950"
+        className="flex min-h-[min(100dvh,40rem)] flex-col bg-surface-muted"
         data-user-stage={userCtx.stage}
       >
-        <div className="mx-auto w-full max-w-2xl space-y-3 px-4 pt-4">
-          <UserStageBanner stage={userCtx} />
-          {loadError && (
-            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
-              {loadError}
+        <div className="mx-auto w-full max-w-2xl space-y-3 px-gutter pt-6">
+          {loadErrorNote}
+          {finishError && (
+            <p className="callout-danger" role="alert">
+              {finishError}
             </p>
           )}
-          <header className="px-0.5">
-            <p className="text-xs font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-300">
-              {userCtx.label}
-            </p>
-            <h1 className="mt-0.5 text-lg font-semibold tracking-tight text-gray-900 dark:text-white">
-              Tell us what you want next
-            </h1>
-            <p className="mt-1 text-sm text-gray-600 dark:text-stone-300">{userCtx.summary}</p>
+          <header className="flex flex-wrap items-end justify-between gap-2">
+            <h1 className="text-2xl">Tell us what you want next</h1>
+            <button type="button" className="link text-sm" onClick={() => setPhase('profile')}>
+              Use the quick form instead
+            </button>
           </header>
         </div>
         {draftLoaded ? (
@@ -374,184 +516,179 @@ export default function Onboarding() {
             plan={plan}
             cvOnFile={cvOnFile}
             showCompleteAction
-            completeLabel="Continue to subscribe"
+            completeLabel="Continue"
             className="flex min-h-0 flex-1 flex-col"
             onFieldsChange={(f, meta) => {
               setFields(f);
               setMessages(meta.messages);
               const step = bumpWizardStep(meta.ready ? 2 : 1);
-              void saveOnboardingDraft(step, fieldsToDraft(f, plan), meta.messages).catch(
-                () => undefined
+              void saveOnboardingDraft(step, fieldsToDraft(f, plan), meta.messages).catch((e) =>
+                console.warn('[onboarding] draft autosave failed', e)
               );
               // Parent-level advance: survives chat remounts and missed autoComplete.
               if (meta.ready) {
-                void goToPlan(f, meta.messages);
+                void finish(f);
               }
             }}
-            onComplete={(f, meta) => void goToPlan(f, meta?.messages ?? messages)}
+            onComplete={(f, meta) => {
+              setMessages(meta?.messages ?? messages);
+              void finish(f);
+            }}
           />
         ) : (
-          <div className="flex flex-1 items-center justify-center text-sm text-secondary">
-            Loading…
+          <div
+            className="flex flex-1 items-center justify-center gap-3 text-secondary"
+            role="status"
+          >
+            <Spinner size={18} /> Loading your answers…
           </div>
         )}
       </div>
     );
   }
 
-  // ── Compact paywall ───────────────────────────────────────────────────
+  // ── Step 2: choose free or a plan, then confirm ─────────────────────────
+  const selectedPlan = planById(plan);
   return (
-    <div
-      className="mx-auto flex w-full max-w-lg flex-col px-4 py-10 sm:px-6"
-      data-user-stage={userCtx.stage}
-    >
-      <div className="mb-5">
-        <UserStageBanner stage={userCtx} />
-      </div>
-      {loadError && (
-        <p className="mb-5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
-          {loadError}
-        </p>
-      )}
-      <header className="mb-6 text-center">
-        <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
-          {userCtx.label}
-        </p>
-        <h1 className="mt-1 text-2xl font-bold tracking-tight text-gray-900 dark:text-white sm:text-3xl">
-          Subscribe to unlock matches
-        </h1>
-        <p className="mt-2 text-sm text-gray-600 dark:text-stone-300">{userCtx.summary}</p>
-      </header>
+    <div className="container-narrow py-8 sm:py-14" data-user-stage={userCtx.stage}>
+      <div className="mx-auto flex max-w-xl flex-col gap-6">
+        {loadErrorNote}
+        <header>
+          <h1 className="text-4xl">
+            <span className="tone-light">Your profile</span> is ready.
+          </h1>
+          <p className="lead mt-3">
+            {freeTier
+              ? `Start free with your top ${FREE_TIER.visibleMatches} matches, or pick a plan to see every match.`
+              : 'Pick a plan to start matching.'}
+          </p>
+        </header>
 
-      {chips.length > 0 && (
-        <div className="mb-5 rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 dark:border-navy-700 dark:bg-navy-900/60">
-          <div className="flex flex-wrap gap-2">
-            {chips.map((c) => (
-              <span
-                key={c.key}
-                className="inline-flex max-w-full items-center rounded-full bg-white px-2.5 py-1 text-xs text-stone-700 ring-1 ring-stone-200 dark:bg-navy-800 dark:text-stone-200 dark:ring-navy-600"
-              >
-                <span className="mr-1 text-stone-400">{c.label}</span>
-                <span className="truncate font-medium">{c.value}</span>
-              </span>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={openChat}
-            className="mt-2 text-xs font-medium text-navy-800 underline-offset-2 hover:underline dark:text-blue-300"
-          >
-            Edit in chat
-          </button>
-        </div>
-      )}
-
-      <div className="space-y-3" role="radiogroup" aria-label="Choose a plan">
-        {PLANS.map((p) => {
-          const selected = plan === p.id;
-          return (
+        {chips.length > 0 && (
+          <div className="well flex flex-col gap-3 py-4">
+            <ul className="flex flex-wrap gap-2" aria-label="Your answers">
+              {chips.map((c) => (
+                <li key={c.key} className="tag max-w-full bg-surface">
+                  <span className="font-normal text-secondary">{c.label}</span>
+                  <span className="truncate">{c.value}</span>
+                </li>
+              ))}
+            </ul>
             <button
-              key={p.id}
               type="button"
-              role="radio"
-              aria-checked={selected}
-              data-plan={p.id}
-              disabled={submitting}
-              onClick={() => selectPlan(p.id)}
-              className={`group flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition disabled:opacity-60 ${
-                selected
-                  ? 'border-navy-900 bg-navy-900 text-white shadow-md dark:border-blue-500 dark:bg-blue-600'
-                  : 'border-stone-200 bg-white text-gray-900 hover:border-navy-400 hover:shadow-sm dark:border-navy-700 dark:bg-navy-900 dark:text-white dark:hover:border-navy-500'
-              } ${p.highlight && !selected ? 'ring-2 ring-accent-400/40' : ''}`}
+              onClick={() => {
+                // Stay on the form: without this the paywall stage snaps back to plans.
+                userForcedChatRef.current = true;
+                setPhase('profile');
+              }}
+              className="link self-start text-sm"
             >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-base font-semibold">{p.name}</span>
-                  <span
-                    className={`shrink-0 text-sm font-semibold ${selected ? 'text-white' : 'text-gray-700 dark:text-stone-200'}`}
-                  >
-                    ${p.price}
-                    <span className="font-normal">/mo</span>
-                  </span>
-                </div>
-                <p
-                  className={`mt-0.5 text-sm ${selected ? 'text-white' : 'text-gray-600 dark:text-stone-300'}`}
-                >
-                  {p.tagline}
-                </p>
-              </div>
-              <span
-                aria-hidden="true"
-                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
-                  selected ? 'border-white bg-white' : 'border-stone-400 dark:border-stone-500'
+              Change answers
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-3" role="radiogroup" aria-label="Choose a plan">
+          {OFFERED_PLANS.map((p) => {
+            const selected = plan === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                data-plan={p.id}
+                disabled={submitting}
+                onClick={() => selectPlan(p.id)}
+                className={`flex w-full items-start gap-4 rounded-xl border-[1.5px] p-4 text-left transition-colors disabled:cursor-not-allowed sm:p-5 ${
+                  selected
+                    ? 'border-brand bg-brand-soft'
+                    : 'border-muted bg-surface hover:border-muted-strong'
                 }`}
               >
-                {selected && <span className="h-2.5 w-2.5 rounded-full bg-navy-900" />}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                    selected ? 'border-brand' : 'border-muted-strong'
+                  }`}
+                >
+                  {selected && <span className="h-3 w-3 rounded-full bg-brand" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="text-lg font-bold text-main">{p.name}</span>
+                    <span className="shrink-0 text-right font-bold text-main">
+                      US${p.price}
+                      <span className="block text-xs font-medium text-secondary">
+                        one-month pass
+                      </span>
+                    </span>
+                  </span>
+                  <span className="mt-1 block text-sm text-secondary">{p.tagline}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-      <button
-        type="button"
-        onClick={() => void confirmPayment()}
-        disabled={submitting}
-        aria-busy={submitting}
-        data-testid="confirm-payment"
-        className="mt-5 inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-navy-900 px-6 py-3 text-sm font-semibold text-white hover:bg-navy-800 disabled:opacity-70 dark:bg-blue-600 dark:hover:bg-blue-500"
-      >
-        {submitting
-          ? 'Opening checkout…'
-          : `Continue to payment: ${planById(plan).name}, $${planById(plan).price}/mo`}
-      </button>
+        <div className="flex flex-col gap-3">
+          <Button
+            size="lg"
+            block
+            onClick={() => void confirmPayment()}
+            disabled={submitting}
+            loading={submitting}
+            data-testid="confirm-payment"
+          >
+            {submitting
+              ? 'Opening checkout…'
+              : `Continue to payment: ${selectedPlan.name}, US$${selectedPlan.price}`}
+          </Button>
+          {submitError && (
+            <p className="callout-danger" role="alert">
+              {submitError}
+            </p>
+          )}
+          <p className="text-center text-sm text-secondary">
+            One month of access, no automatic renewal. You are only charged after you confirm on the
+            payment page. Card or mobile money.{' '}
+            <a href="/terms/" className="link">
+              Terms
+            </a>{' '}
+            ·{' '}
+            <a href="/privacy/" className="link">
+              Privacy
+            </a>
+          </p>
+        </div>
 
-      {submitError && (
-        <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
-          {submitError}
-        </p>
-      )}
-
-      <p className="mt-5 text-center text-xs leading-relaxed text-gray-500 dark:text-stone-400">
-        By continuing you agree to the{' '}
-        <a href="/terms/" className="underline" target="_blank" rel="noreferrer">
-          terms
-        </a>{' '}
-        and{' '}
-        <a href="/privacy/" className="underline" target="_blank" rel="noreferrer">
-          privacy policy
-        </a>
-        . Selected: <strong>{planById(plan).name}</strong>. Tap the other plan to switch; you are
-        only charged after you continue to payment.
-      </p>
-
-      <div className="mt-6 border-t border-stone-200 pt-4 dark:border-navy-700">
-        <p className="text-center text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-stone-400">
-          Not ready to subscribe?
-        </p>
-        <div className="mt-3 flex flex-col items-center justify-center gap-2 sm:flex-row sm:gap-6">
-          <button
-            type="button"
+        <div className="flex flex-col items-center gap-2 border-t border-muted pt-6 text-center">
+          <Button
+            variant="secondary"
+            block
             disabled={submitting}
             onClick={() => void skipForNow()}
-            className="text-sm font-medium text-gray-600 underline-offset-2 hover:text-gray-900 hover:underline disabled:opacity-50 dark:text-stone-300 dark:hover:text-white"
+            data-testid="start-free"
           >
-            {freeTier
-              ? 'Skip for now: use your free shortlist'
-              : 'Skip for now: explore without matching'}
-          </button>
+            {freeTier ? 'Skip for now: start with the free shortlist' : 'Skip for now: browse jobs'}
+          </Button>
           <button
             type="button"
             disabled={submitting}
             onClick={() => void saveAndExit()}
-            className="text-sm font-medium text-gray-600 underline-offset-2 hover:text-gray-900 hover:underline disabled:opacity-50 dark:text-stone-300 dark:hover:text-white"
+            className="link mt-1 text-sm"
           >
-            Save my answers &amp; exit
+            Save my answers and exit
           </button>
         </div>
-        <p className="mt-2 text-center text-xs text-gray-500 dark:text-stone-400">
-          Your profile is saved either way — you can subscribe later from your account.
-        </p>
+
+        {/* Optional next step, whatever they choose above. */}
+        <div className="border-t border-muted pt-6">
+          <WhatsAppInvite
+            placement="onboarding"
+            text="Optional: join our WhatsApp group for new-job updates and quick help."
+          />
+        </div>
       </div>
     </div>
   );

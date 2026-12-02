@@ -1,33 +1,61 @@
 import { describe, expect, it } from 'vitest';
-import { matchAllowance, splitShortlist } from './freeTier';
+import {
+  alertTimingText,
+  canDirectApply,
+  canSeeFitScore,
+  savedJobsRemaining,
+  tierAccess,
+} from './freeTier';
+import { FREE_TIER, type FreeTier } from '@design/brand';
 
-const m = (id: string, score?: number) => ({ id, score });
+const limits: FreeTier = {
+  visibleMatches: 3,
+  lockedPreview: 6,
+  alertDelayHours: 48,
+  savedJobsLimit: 10,
+  directApply: false,
+  fitScore: false,
+};
+const free = tierAccess('none', limits);
+const paid = tierAccess('active', limits);
 
-describe('splitShortlist', () => {
-  it('shows the first N matches and counts the rest as locked', () => {
-    const out = splitShortlist([m('a', 0.9), m('b', 0.8), m('c', 0.7), m('d', 0.6)], 2);
-    expect(out.visible.map((x) => x.id)).toEqual(['a', 'b']);
-    expect(out.locked).toBe(2);
+describe('tierAccess', () => {
+  it('treats active, past_due and trial as paid; everything else as free', () => {
+    for (const s of ['active', 'past_due', 'trial']) expect(tierAccess(s, limits).paid).toBe(true);
+    for (const s of ['none', 'cancelled', 'pending', '', null, undefined])
+      expect(tierAccess(s, limits).paid).toBe(false);
   });
 
-  it('never locks unscored rows (saved or applied by the user)', () => {
-    const out = splitShortlist([m('a', 0.9), m('s'), m('b', 0.8), m('t', 0)], 1);
-    expect(out.visible.map((x) => x.id)).toEqual(['a', 's', 't']);
-    expect(out.locked).toBe(1);
-  });
-
-  it('locks nothing with an infinite allowance, everything scored with zero', () => {
-    const items = [m('a', 0.9), m('b', 0.8)];
-    expect(splitShortlist(items, Infinity)).toEqual({ visible: items, locked: 0 });
-    expect(splitShortlist(items, 0)).toEqual({ visible: [], locked: 2 });
+  it('defaults to the shipped config (ui/data/free_tier.json)', () => {
+    expect(tierAccess('none').limits).toEqual(FREE_TIER);
   });
 });
 
-describe('matchAllowance', () => {
-  it('paid (active, past_due) sees everything; unpaid gets the configured shortlist (3)', () => {
-    expect(matchAllowance('active')).toBe(Infinity);
-    expect(matchAllowance('past_due')).toBe(Infinity);
-    expect(matchAllowance('none')).toBe(3);
-    expect(matchAllowance(undefined)).toBe(3);
+describe('per-feature gates', () => {
+  it('direct apply and fit score are paid-only unless the config allows them', () => {
+    expect(canDirectApply(free)).toBe(false);
+    expect(canDirectApply(paid)).toBe(true);
+    expect(canDirectApply(tierAccess('none', { ...limits, directApply: true }))).toBe(true);
+    expect(canSeeFitScore(free)).toBe(false);
+    expect(canSeeFitScore(paid)).toBe(true);
+  });
+
+  it('saved-job allowance counts down for free users and never goes negative', () => {
+    expect(savedJobsRemaining(0, free)).toBe(10);
+    expect(savedJobsRemaining(9, free)).toBe(1);
+    expect(savedJobsRemaining(10, free)).toBe(0);
+    expect(savedJobsRemaining(14, free)).toBe(0);
+    expect(savedJobsRemaining(500, paid)).toBeNull();
+  });
+
+  it('alert timing names the delay in days or hours', () => {
+    expect(alertTimingText(free)).toMatch(/2 days after paid members/);
+    expect(alertTimingText(tierAccess('none', { ...limits, alertDelayHours: 24 }))).toMatch(
+      /1 day after/
+    );
+    expect(alertTimingText(tierAccess('none', { ...limits, alertDelayHours: 6 }))).toMatch(
+      /6 hours after/
+    );
+    expect(alertTimingText(paid)).toMatch(/as soon as/);
   });
 });

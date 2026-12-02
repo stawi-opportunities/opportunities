@@ -47,13 +47,15 @@ export default defineConfig(({ command }) => ({
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),
+      // Shared design system + brand config (ui/design, ui/data).
+      '@design': resolve(__dirname, '../design'),
     },
   },
   build: {
     outDir: resolve(__dirname, '../static/admin-app'),
     emptyOutDir: true,
     manifest: false,
-    sourcemap: true,
+    sourcemap: false,
     rollupOptions: {
       input: resolve(__dirname, 'src/main.tsx'),
       output: {
@@ -68,5 +70,6 @@ export default defineConfig(({ command }) => ({
     strictPort: true,
     cors: true,
     origin: 'http://localhost:5174',
+    fs: { allow: ['..'] },
   },
 }));

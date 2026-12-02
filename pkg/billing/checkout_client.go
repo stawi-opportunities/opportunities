@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 )
 
 // CheckoutSessionClient creates hosted checkout sessions on pay.stawi.org
@@ -51,6 +53,9 @@ type HostedSessionStatus struct {
 	OrderRef string
 }
 
+// checkoutTimeout bounds one call to the internal checkout sessions API.
+const checkoutTimeout = 30 * time.Second
+
 // HTTPCheckoutClient talks to checkout's cluster-internal session API.
 //
 // Uses POST /internal/v1/sessions with X-Checkout-Internal-Token rather than
@@ -70,9 +75,9 @@ func NewHTTPCheckoutClient(baseURL, internalToken, publicBaseURL string) *HTTPCh
 		BaseURL:       strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		InternalToken: strings.TrimSpace(internalToken),
 		PublicBaseURL: strings.TrimRight(strings.TrimSpace(publicBaseURL), "/"),
-		HTTPClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+		// Shared-token auth (X-Checkout-Internal-Token), not OAuth, and no
+		// transport retry: replaying a create-session POST could open two.
+		HTTPClient: outbound.NewClient(checkoutTimeout),
 	}
 }
 
@@ -214,7 +219,7 @@ func (c *HTTPCheckoutClient) doJSON(ctx context.Context, method, path string, bo
 
 	client := c.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = outbound.NewClient(checkoutTimeout)
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {

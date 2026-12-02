@@ -1,0 +1,28 @@
+[
+  {
+    "source_type": "generic_html",
+    "base_url": "https://www.corporatestaffing.co.ke",
+    "name": "Corporate Staffing Services (Kenya)",
+    "country": "KE",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": ["job"],
+    "recipe": "corporatestaffing-co-ke",
+    "status": "active"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://jobwebkenya.com",
+    "name": "Jobweb Kenya",
+    "country": "KE",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "jobwebkenya",
+    "status": "active"
+  }
+]

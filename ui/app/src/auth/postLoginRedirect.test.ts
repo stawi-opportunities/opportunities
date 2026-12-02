@@ -10,6 +10,20 @@ describe('sanitizeReturnTo', () => {
     expect(sanitizeReturnTo('//evil.com')).toBe('/');
   });
 
+  it.each([
+    '/.//evil.com',
+    '/%2e//evil.com',
+    '/a/..//evil.com',
+    '/./\\evil.com',
+    '/\\evil.com',
+    '/.//evil.com/path?x=1#h',
+  ])('rejects %s, which normalises to another host', (raw) => {
+    const out = sanitizeReturnTo(raw);
+    expect(out).toBe('/');
+    // Whatever it returns must resolve on this origin.
+    expect(new URL(out, 'https://site.example').origin).toBe('https://site.example');
+  });
+
   it('keeps relative paths, query, and hash', () => {
     expect(sanitizeReturnTo('/jobs/foo/')).toBe('/jobs/foo/');
     expect(sanitizeReturnTo('/onboarding/?plan=pro')).toBe('/onboarding/?plan=pro');

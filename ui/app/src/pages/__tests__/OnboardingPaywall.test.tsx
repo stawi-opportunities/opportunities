@@ -5,7 +5,8 @@ import * as checkout from '@/utils/checkout';
 import * as profile from '@/api/profile';
 import * as candidates from '@/api/candidates';
 
-// Signed-in, unpaid user whose profile is complete: the paywall phase.
+// Signed-in, unpaid user whose profile is complete and who came to buy
+// (/onboarding/?plan=starter from the pricing page): the paywall phase.
 vi.mock('@/providers/AuthProvider', () => ({
   useAuth: () => ({
     state: 'authenticated',
@@ -34,7 +35,11 @@ vi.mock('@/hooks/useUserContext', () => ({
 
 // Checkout is an external payment provider: the boundary is stubbed.
 vi.mock('@/utils/checkout', () => ({ startCheckoutAndNavigate: vi.fn() }));
-vi.mock('@/api/profile', () => ({ fetchMeCV: vi.fn(), submitOnboarding: vi.fn() }));
+vi.mock('@/api/profile', () => ({
+  fetchMeCV: vi.fn(),
+  submitOnboarding: vi.fn(),
+  fetchProfileFields: vi.fn(async () => null),
+}));
 vi.mock('@/api/candidates', () => ({
   fetchOnboardingDraft: vi.fn(),
   saveOnboardingDraft: vi.fn(),
@@ -48,7 +53,7 @@ const saveDraft = candidates.saveOnboardingDraft as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  window.history.replaceState({}, '', '/onboarding/');
+  window.history.replaceState({}, '', '/onboarding/?plan=starter');
   fetchDraft.mockResolvedValue({
     step: 2,
     fields: { target_job_title: 'Registered nurse', country: 'KE' },
@@ -72,11 +77,8 @@ describe('onboarding paywall', () => {
   it('tapping plans only selects them: no profile submit, no checkout', async () => {
     await paywall();
     expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'true');
-
-    fireEvent.click(radio(/managed/i));
-    expect(radio(/managed/i)).toHaveAttribute('aria-checked', 'true');
-    expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'false');
-    expect(confirm()).toHaveTextContent(/Managed/);
+    // Starter is the only plan offered (owner decision 2026-11-29).
+    expect(screen.queryByRole('radio', { name: /managed/i })).toBeNull();
 
     fireEvent.click(radio(/starter/i));
     expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'true');
@@ -93,14 +95,28 @@ describe('onboarding paywall', () => {
 
   it('checkout starts only from the confirm button, for the selected plan, after the profile saves', async () => {
     await paywall();
-    fireEvent.click(radio(/managed/i));
+    fireEvent.click(radio(/starter/i));
     fireEvent.click(confirm());
     await waitFor(() => expect(startCheckout).toHaveBeenCalledTimes(1));
-    expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'managed' });
-    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ plan: 'managed' }));
+    expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' });
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ plan: 'starter' }));
     expect(submit.mock.invocationCallOrder[0]).toBeLessThan(
       startCheckout.mock.invocationCallOrder[0]!
     );
+  });
+
+  it('an old draft that chose Managed lands on Starter and checks out Starter', async () => {
+    fetchDraft.mockResolvedValue({
+      step: 2,
+      fields: { target_job_title: 'Registered nurse', country: 'KE', plan: 'managed' },
+      messages: [],
+    });
+    await paywall();
+    await waitFor(() => expect(radio(/starter/i)).toHaveAttribute('aria-checked', 'true'));
+    expect(confirm()).toHaveTextContent(/Starter/);
+    expect(confirm()).not.toHaveTextContent(/Managed/);
+    fireEvent.click(confirm());
+    await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }));
   });
 
   it('a failed profile save is shown and checkout is not opened', async () => {
@@ -144,14 +160,14 @@ describe('onboarding paywall', () => {
         ...window.location,
         assign,
         pathname: '/onboarding/',
-        search: '',
-        href: 'http://localhost/onboarding/',
+        search: '?plan=starter',
+        href: 'http://localhost/onboarding/?plan=starter',
       },
     });
     try {
       await paywall();
       fireEvent.click(screen.getByRole('button', { name: /skip for now/i }));
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/'));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/dashboard/?welcome=1#matches'));
       expect(submit).toHaveBeenCalled();
       expect(startCheckout).not.toHaveBeenCalled();
     } finally {

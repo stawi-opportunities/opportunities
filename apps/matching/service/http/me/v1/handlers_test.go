@@ -17,6 +17,8 @@ import (
 
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/me/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/applications"
+	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
@@ -54,6 +56,7 @@ func setupExtensionEnvWith(t *testing.T, invokes matching.InvokeCounter) (*http.
 		Debouncer:        matching.NewMemoryDebouncer(),
 		IdempotencyStore: applications.NewIdempotencyStore(db, time.Hour),
 		InvokeCounter:    invokes,
+		FreeTier:         freetier.AllPaid(), // these tests exercise the paid product
 	}, httpmw.NewCandidateAuth(nil))
 	return mux, db, ctx
 }
@@ -337,6 +340,38 @@ func TestRefreshMatches_WithEmbeddingRecomputes(t *testing.T) {
 	require.NotEmpty(t, page.Items, "matches must appear after refresh")
 }
 
+// A refresh that puts a match on the shortlist keeps the empty state's
+// promise another way: the first-match email is no longer owed. A refresh
+// that finds nothing leaves the promise in place.
+func TestRefreshMatches_SettlesTheFirstMatchPromise(t *testing.T) {
+	mux, db, ctx := setupExtensionEnv(t)
+	owed := func(cand string) bool {
+		var at sql.NullTime
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT first_match_owed_at FROM candidate_profiles WHERE id=$1`, cand).Scan(&at))
+		return at.Valid
+	}
+	for _, tc := range []struct {
+		cand  string
+		axis  int
+		near  bool
+		owedA bool
+	}{
+		{"u_settle_found", 5, true, false},
+		{"u_settle_none", 9, false, true},
+	} {
+		seedProfile(t, db, ctx, tc.cand, "paid", "starter")
+		require.NoError(t, candidatestore.MarkFirstMatchOwed(ctx, db, tc.cand, 0))
+		require.True(t, owed(tc.cand))
+		seedIndex(t, db, ctx, tc.cand, unitVec1024(tc.axis), []string{"job"}, []string{"KE"}, 0.1)
+		if tc.near {
+			seedOpp(t, db, ctx, "opp_settle", unitVec1024(tc.axis), "job", "KE")
+		}
+		w := doMe(t, mux, "POST", "/api/me/matches/refresh", nil, tc.cand, "idem-"+tc.cand)
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		require.Equal(t, tc.owedA, owed(tc.cand), tc.cand)
+	}
+}
+
 func TestRefreshMatches_RateLimited(t *testing.T) {
 	// used >= InvokeDailyLimit → reason rate_limited, no KNN write required
 	mux, db, ctx := setupExtensionEnvWith(t, &fakeInvokes{n: 100})
@@ -463,4 +498,41 @@ func TestIterativeCycle_MatchMutateRulesRefreshRelist(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(wList2.Body.Bytes(), &list2))
 	require.GreaterOrEqual(t, len(list2.Items), n1, "prior matches must remain after iterative refresh")
+}
+
+// A retired match (an operator retire pass found it no longer fits) is gone
+// for the candidate: not listed, not readable by id even when asked for by
+// status, and cannot be viewed or dismissed.
+func TestRetiredMatchIsInvisibleToTheCandidate(t *testing.T) {
+	mux, db, ctx := setupExtensionEnv(t)
+	for _, oid := range []string{"r_keep", "r_gone"} {
+		_, err := db.ExecContext(ctx, `
+INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, status, hidden)
+VALUES ($1::varchar(20), $1::text, 'job', $1::text, 'https://example.test/'||$1::text, 'active', false)`, oid)
+		require.NoError(t, err)
+	}
+	_, err := db.ExecContext(ctx, `
+INSERT INTO candidate_matches (match_id, candidate_id, opportunity_id, status, score, last_event_id) VALUES
+ ('m_keep', 'u_ret', 'r_keep', 'new', 0.8, ''),
+ ('m_gone', 'u_ret', 'r_gone', 'retired', 0.9, '')`)
+	require.NoError(t, err)
+
+	for _, q := range []string{"", "?status=retired", "?status=new,retired"} {
+		w := doMe(t, mux, "GET", "/api/me/matches"+q, nil, "u_ret", "")
+		require.Equal(t, http.StatusOK, w.Code, q)
+		var page struct {
+			Items []map[string]any `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+		for _, it := range page.Items {
+			require.NotEqual(t, "m_gone", it["match_id"], "query %q", q)
+		}
+	}
+	require.Equal(t, http.StatusNotFound, doMe(t, mux, "GET", "/api/me/matches/m_gone", nil, "u_ret", "").Code)
+	require.Equal(t, http.StatusNotFound, doMe(t, mux, "POST", "/api/me/matches/m_gone/view", nil, "u_ret", "").Code)
+	require.Equal(t, http.StatusNotFound, doMe(t, mux, "POST", "/api/me/matches/m_gone/dismiss", nil, "u_ret", "k-ret").Code)
+	var st string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT status FROM candidate_matches WHERE match_id='m_gone'`).Scan(&st))
+	require.Equal(t, "retired", st, "the candidate's calls cannot change a retired row")
+	require.Equal(t, http.StatusOK, doMe(t, mux, "GET", "/api/me/matches/m_keep", nil, "u_ret", "").Code)
 }

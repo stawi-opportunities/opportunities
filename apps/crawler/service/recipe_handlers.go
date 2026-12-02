@@ -9,6 +9,7 @@ import (
 	"github.com/pitabwire/util"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
+	"github.com/stawi-opportunities/opportunities/pkg/extraction"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/recipe"
 )
@@ -90,12 +91,15 @@ func (h *RecipeGenerateHandler) generate(ctx context.Context, sourceID string, s
 	// nothing is guessed.
 	rec, samples, err := h.deps.Generator.GenerateFrom(ctx, *src, src.ListingPath, sampleURLs)
 	if err != nil {
-		// Transient provider rate limit: NOT a property of the source. Don't
-		// flag it (a busy minute would drain the whole queue into needs_tuning);
-		// ACK and let a later backfill tick retry it naturally.
-		if isRateLimited(err) {
+		// Inference outage (transport error, 429/5xx after retries, auth or
+		// config, cancellation) or a provider rate limit: NOT a property of
+		// the source. Don't flag it (an outage would drain the whole queue
+		// into needs_tuning); ACK and let a later backfill tick retry it.
+		if extraction.IsUnavailable(err) || isRateLimited(err) {
+			reason, status := extraction.UnavailableReason(err)
 			log.WithError(err).WithField("source", sourceID).
-				Warn("recipe.generate: rate-limited; leaving source queued for a later tick")
+				WithField("reason", reason).WithField("status", status).
+				Warn("recipe.generate: inference unavailable; leaving source queued for a later tick")
 			return nil
 		}
 		// Persistent failure (samples unfetchable, or the repair loop exhausted)

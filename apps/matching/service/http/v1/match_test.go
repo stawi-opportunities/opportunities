@@ -15,6 +15,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/candidatestore"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/frametest"
+	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 )
 
 // fakeCandidateStore implements the reader interface used by the match handler.
@@ -83,7 +84,8 @@ func TestMatchHandlerReturnsScoredTopK(t *testing.T) {
 		"locations":    map[string]any{"cities": []string{"KE"}, "remote_ok": true},
 	})
 	handler := MatchHandler(MatchDeps{
-		Svc: svc,
+		Svc:      svc,
+		FreeTier: freetier.AllPaid(), // the paid product
 		Store: &fakeCandidateStore{
 			emb:   eventsv1.CandidateEmbeddingV1{CandidateID: "cnd_1", CVVersion: 2, Vector: []float32{0.1, 0.2, 0.3}},
 			prefs: eventsv1.PreferencesUpdatedV1{CandidateID: "cnd_1", OptIns: map[string]json.RawMessage{"job": jobBlob}},
@@ -152,5 +154,51 @@ func TestMatchHandlerMissingEmbeddingReturns404(t *testing.T) {
 	handler(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status=%d, want 404", rec.Code)
+	}
+}
+
+// A client that goes away once its matches are computed must not drop the
+// matches-ready side effects: they run on the service context.
+func TestMatchHandler_SideEffectsSurviveClientDisconnect(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ctx, svc := frame.NewServiceWithContext(ctx,
+		frame.WithName("match-disconnect"),
+		frametests.WithNoopDriver(),
+	)
+	defer svc.Stop(ctx)
+	col := &matchReadyCollector{}
+	svc.EventsManager().Add(col)
+	go func() { _ = svc.Run(ctx, "") }()
+	frametest.WaitPublisherReady(t, svc, eventsv1.TopicCandidateMatchesReady, 2*time.Second)
+
+	jobBlob, _ := json.Marshal(map[string]any{"target_roles": []string{"backend-engineer"}})
+	handler := MatchHandler(MatchDeps{
+		Svc:        svc,
+		ServiceCtx: ctx,
+		FreeTier:   freetier.AllPaid(),
+		Store: &fakeCandidateStore{
+			emb:   eventsv1.CandidateEmbeddingV1{CandidateID: "cnd_gone", CVVersion: 1, Vector: []float32{0.1, 0.2, 0.3}},
+			prefs: eventsv1.PreferencesUpdatedV1{CandidateID: "cnd_gone", OptIns: map[string]json.RawMessage{"job": jobBlob}},
+		},
+		Search: &fakeSearchIndex{rows: []SearchHit{{CanonicalID: "can_a", Slug: "job-a", Title: "Backend", Score: 0.9}}},
+		TopK:   1,
+	})
+	reqCtx, disconnect := context.WithCancel(context.Background())
+	disconnect() // the client is already gone when the side effects run
+	req := httptest.NewRequest(http.MethodGet, "/candidates/match?candidate_id=cnd_gone", nil).WithContext(reqCtx)
+	rec := httptest.NewRecorder()
+
+	handler(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && col.Len() == 0 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if col.Len() != 1 {
+		t.Fatalf("MatchesReadyV1 dropped after the client disconnected")
 	}
 }
