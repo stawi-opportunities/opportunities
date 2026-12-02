@@ -41,6 +41,11 @@ export async function mockBackends(
           const { status, body } = fixtureRoute(url.pathname, url.searchParams);
           return r.fulfill({ status, headers: cors(), json: body });
         }
+        // The ATS (Connect) before a test mocks it: an unknown procedure is a
+        // 404, as from a backend without that RPC (e.g. free posts not shipped).
+        if (url.pathname.startsWith('/ats/')) {
+          return r.fulfill({ status: 404, headers: cors(), body: '404 page not found' });
+        }
         // Candidate APIs (/matching, /profile): signed-out visitors get 401.
         return r.fulfill({ status: 401, headers: cors(), json: { error: 'unauthenticated' } });
       }

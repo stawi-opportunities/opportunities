@@ -98,6 +98,19 @@ export const DRY_RUN_REPORT = {
   ],
 };
 
+function opportunities() {
+  const base = { kind: 'job', country: 'KE', remote: false, status: 'active', first_seen_at: '2026-11-30T08:00:00Z',
+    last_seen_at: '2026-11-30T08:00:00Z', updated_at: '2026-11-30T08:00:00Z' };
+  return [
+    { ...base, canonical_id: 'post-1', slug: 'house-help-kisumu-66666666', source_id: 'stawi-hire', title: 'House help', issuing_entity: '',
+      city: 'Kisumu', apply_url: 'https://stawicv.com/jobs/house-help-kisumu-66666666/#contact', hidden: true,
+      hidden_reason: 'held: new poster review', is_post: true,
+      attributes: { apply_channel: 'stawi_post', poster: 'household', contact_method: 'both' } },
+    { ...base, canonical_id: 'job-1', slug: 'data-analyst-at-safaricom-11223344', source_id: 'src_brighter', title: 'Data Analyst',
+      issuing_entity: 'Safaricom', apply_url: 'https://www.brightermonday.co.ke/listings/x', hidden: false, is_post: false, attributes: {} },
+  ] as Array<Record<string, unknown> & { slug: string; hidden: boolean; hidden_reason?: string; source_id: string }>;
+}
+
 export type AdminCall = { method: string; path: string; query: URLSearchParams; body: unknown; headers: Record<string, string> };
 
 export type AdminMock = {
@@ -127,6 +140,7 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     audit: [] as Array<Record<string, unknown>>,
     sources: new Map<string, Record<string, unknown>>(),
     closedParks: closedParks(),
+    opportunities: opportunities(),
   };
   const mock: AdminMock = {
     calls: [],
@@ -266,6 +280,33 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
       return json(200, dry
         ? { ok: true, dry_run: true, scanned: 50, published: 0, retire: true, evaluated: 120, would_retire: 17, next_after_id: 'opp_50', done: false }
         : { ok: true, dry_run: false, scanned: 50, published: 0, retire: true, evaluated: 120, retired: 17, next_after_id: 'opp_50', done: false });
+    }
+
+    // ── Opportunities (Jobs page): a held free post and a crawled job ──
+    if (path === '/admin/opportunities' && method === 'GET') {
+      let rows = state.opportunities;
+      const hidden = url.searchParams.get('hidden');
+      if (hidden) rows = rows.filter((o) => o.hidden === (hidden === 'true'));
+      if (url.searchParams.get('held') === 'true') rows = rows.filter((o) => o.hidden && String(o.hidden_reason).startsWith('held:'));
+      const src = url.searchParams.get('source_id');
+      if (src) rows = rows.filter((o) => o.source_id === src);
+      return json(200, { opportunities: rows, total: rows.length, limit: 25, offset: 0 });
+    }
+    const om = /^\/admin\/opportunities\/([^/]+)(\/unhide)?$/.exec(path);
+    if (om) {
+      const o = state.opportunities.find((x) => x.slug === decodeURIComponent(om[1]));
+      if (!o) return err(404, 'not_found', 'opportunity not found');
+      if (method === 'GET') return json(200, o);
+      if (method === 'POST' && om[2]) {
+        o.hidden = false;
+        o.hidden_reason = '';
+        return json(200, { ok: true, slug: o.slug, hidden: false });
+      }
+      if (method === 'DELETE') {
+        o.hidden = true;
+        o.hidden_reason = url.searchParams.get('reason') ?? 'operator_removed';
+        return json(200, { ok: true, slug: o.slug, hidden: true });
+      }
     }
 
     // ── Audit ──

@@ -315,12 +315,15 @@ export async function signIn(
   state: CandidateState = candidateState(),
   next = '/dashboard/',
   /** Path the app lands on, when it is not `next` (e.g. the onboarding gate). */
-  landing = next
+  landing = next,
+  /** More routes (e.g. a mocked ATS), installed before the first page loads. */
+  extraRoutes?: (page: Page) => Promise<void>
 ): Promise<CandidateState> {
   await mockBackends(page);
   // Registered after mockBackends, so these routes win (Playwright runs the
   // most recently registered matching route first).
   await routeSession(page, state);
+  if (extraRoutes) await extraRoutes(page);
   await page.goto(`/login/?next=${encodeURIComponent(next)}`);
   // The login page swaps its URL to the return path (replaceState) just
   // before it leaves for the IdP, so the destination URL appears before the
