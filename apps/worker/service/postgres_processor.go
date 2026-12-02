@@ -207,6 +207,9 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 	delete(a, "how_to_apply")
 	boardDefaultDeadline, _ := a[crawlaccept.BoardDefaultDeadlineAttr].(bool)
 	delete(a, crawlaccept.BoardDefaultDeadlineAttr)
+	// The enrichment's hold is never ingested, whatever the producer sent:
+	// the upsert merges attributes with ||.
+	delete(a, crawlaccept.ReservedDestinationAttr)
 	c := jobqueue.Canonical{
 		CandidateID: xid.New().String(), HardKey: in.HardKey, Kind: defaultString(in.Kind, "job"),
 		SourceID: in.SourceID, ExternalID: in.ExternalID, Title: in.Title,

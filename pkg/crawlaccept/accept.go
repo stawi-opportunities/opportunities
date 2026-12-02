@@ -24,6 +24,10 @@ import (
 // jobqueue.Canonical; it is never stored.
 const BoardDefaultDeadlineAttr = "board_default_deadline"
 
+// ReservedDestinationAttr is the attribute destination enrichment owns
+// (pkg/destination); ingest never carries it.
+const ReservedDestinationAttr = "destination"
+
 // Input is one extracted record plus the source context needed to gate it.
 type Input struct {
 	Opp    domain.ExternalOpportunity
@@ -106,6 +110,11 @@ func Accept(in Input) Result {
 	// Never put how_to_apply into Attributes — attributes are returned on the
 	// public jobs API. The paywalled body rides on the envelope field only.
 	delete(attrs, "how_to_apply")
+	// attributes.destination is the destination enrichment's provenance and
+	// field hold (pkg/destination). The catalogue upsert merges attributes
+	// with ||, so a connector (or LLM extraction) supplying the key would
+	// overwrite the hold, or forge one: it is reserved.
+	delete(attrs, ReservedDestinationAttr)
 	attrs["language"] = variant.Language
 	attrs["remote_type"] = variant.RemoteType
 	attrs["employment_type"] = variant.EmploymentType

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -347,12 +348,15 @@ var ErrLostLease = errors.New("destination: lease lost")
 // provenance, and the lock the catalogue upsert honours
 // (jobqueue.destinationLockSQL).
 type destinationAttr struct {
-	URL         string            `json:"url,omitempty"`
-	ApplyURL    string            `json:"apply_url,omitempty"`
-	Method      string            `json:"method,omitempty"`
-	Status      string            `json:"status"`
-	ListingURLs []string          `json:"listing_urls"`
-	Fields      map[string]string `json:"fields"`
+	URL      string `json:"url,omitempty"`
+	ApplyURL string `json:"apply_url,omitempty"`
+	// BoardApplyURL is the apply URL the listing had before the destination
+	// rewrote it, restored when the hold is dropped (unlock).
+	BoardApplyURL string            `json:"board_apply_url,omitempty"`
+	Method        string            `json:"method,omitempty"`
+	Status        string            `json:"status"`
+	ListingURLs   []string          `json:"listing_urls"`
+	Fields        map[string]string `json:"fields"`
 }
 
 // opportunityRow is the locked current state of the listing at save time.
@@ -548,6 +552,9 @@ func (s *Store) merge(tx *gorm.DB, l Listing, row opportunityRow, attrs map[stri
 	}
 	dest := destinationAttr{URL: res.DestinationURL, ApplyURL: res.ApplyURL, Method: p.Method, Status: OutcomeMerged,
 		ListingURLs: l.ListingURLs, Fields: fields}
+	if fields[FieldApplyURL] == fromDestination {
+		dest.BoardApplyURL = boardApplyURL(row, prev)
+	}
 	changedAttr := prev == nil || !sameDestination(*prev, dest)
 	st.fields, st.merged = fields, true
 	if len(sets) == 0 && !changedAttr && !resetPeel {
@@ -610,22 +617,49 @@ func (s *Store) close(tx *gorm.DB, l Listing, attrs map[string]any, prev *destin
 	}
 	dest := destinationAttr{URL: res.DestinationURL, Method: res.Method(), Status: OutcomeClosed, ListingURLs: l.ListingURLs, Fields: fields}
 	if prev != nil {
-		dest.ApplyURL = prev.ApplyURL
+		dest.ApplyURL, dest.BoardApplyURL = prev.ApplyURL, prev.BoardApplyURL
 	}
 	attrs["destination"] = dest
 	return writeRow(tx, l.CanonicalID, nil, attrs)
 }
 
+// boardApplyURL is the apply URL the listing had before the destination's
+// hold: recorded by the hold already in place, else the current one (no
+// hold yet, so it is still the board's). A hold recorded before the field
+// existed has none: "" (unlock then falls back to the board lineage).
+func boardApplyURL(row opportunityRow, prev *destinationAttr) string {
+	if prev != nil && prev.Fields[FieldApplyURL] == fromDestination {
+		return prev.BoardApplyURL
+	}
+	return row.ApplyURL
+}
+
+// restoreApplyURL is the apply URL a dropped hold gives back: the one the
+// listing had before enrichment while a board still sends it, else the
+// newest board apply URL (listingURLs, newest first), else "".
+func restoreApplyURL(prev *destinationAttr, listingURLs []string) string {
+	if b := prev.BoardApplyURL; b != "" && (len(listingURLs) == 0 || slices.Contains(listingURLs, b)) {
+		return b
+	}
+	if len(listingURLs) > 0 {
+		return listingURLs[0]
+	}
+	return ""
+}
+
 // unlock removes the destination's hold on the listing's fields. An apply
-// URL the destination wrote goes back to the board's (listingURLs, newest
-// first) at once, rather than at the board's next crawl.
+// URL the destination wrote goes back at once, rather than at the board's
+// next crawl: the one the listing had before enrichment, or the newest
+// board apply URL when that is no longer sent (restoreApplyURL).
 func (s *Store) unlock(tx *gorm.DB, id string, row opportunityRow, listingURLs []string, attrs map[string]any, prev *destinationAttr, outcome string) error {
 	if prev == nil {
 		return nil
 	}
 	sets := map[string]any{}
-	if prev.Fields[FieldApplyURL] == fromDestination && len(listingURLs) > 0 && listingURLs[0] != "" && row.ApplyURL != listingURLs[0] {
-		sets["apply_url"] = listingURLs[0]
+	if prev.Fields[FieldApplyURL] == fromDestination {
+		if u := restoreApplyURL(prev, listingURLs); u != "" && u != row.ApplyURL {
+			sets["apply_url"] = u
+		}
 	}
 	attrs["destination"] = destinationAttr{URL: prev.URL, Status: outcome, ListingURLs: prev.ListingURLs, Fields: map[string]string{}}
 	return writeRow(tx, id, sets, attrs)

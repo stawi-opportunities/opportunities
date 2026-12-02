@@ -129,20 +129,26 @@ func (s *PipelineSuite) crawl(canonical, path, title, hash string) {
 // crawlAt ingests one board observation with the given apply URL.
 func (s *PipelineSuite) crawlAt(canonical, applyURL, title, hash string) {
 	s.T().Helper()
+	s.crawlFrom("board", canonical, applyURL, title, hash)
+}
+
+// crawlFrom ingests one observation of the listing by source.
+func (s *PipelineSuite) crawlFrom(source, canonical, applyURL, title, hash string) {
+	s.T().Helper()
 	s.n++
 	vid := canonical + "-v" + string(rune('a'+s.n))
 	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicVariantsIngested, eventsv1.VariantIngestedV1{
-		VariantID: vid, SourceID: "board", ExternalID: canonical, HardKey: "hk-" + canonical, Kind: "job",
+		VariantID: vid, SourceID: source, ExternalID: canonical, HardKey: "hk-" + canonical, Kind: "job",
 		Title: title, ApplyURL: applyURL, ScrapedAt: time.Now().UTC(),
 	}))
 	s.Require().NoError(err)
-	s.Require().NoError(s.ingest.Enqueue(s.ctx, jobqueue.EnqueueRequest{VariantID: vid, SourceID: "board", IdempotencyKey: vid, Payload: body}))
+	s.Require().NoError(s.ingest.Enqueue(s.ctx, jobqueue.EnqueueRequest{VariantID: vid, SourceID: source, IdempotencyKey: vid, Payload: body}))
 	items, err := s.ingest.Claim(s.ctx, "w", 1, time.Minute)
 	s.Require().NoError(err)
 	s.Require().Len(items, 1)
 	deadline := time.Now().UTC().AddDate(0, 0, 30).Truncate(time.Second)
 	_, err = s.ingest.Complete(s.ctx, items[0], jobqueue.Canonical{
-		CandidateID: canonical, HardKey: "hk-" + canonical, Kind: "job", SourceID: "board", ExternalID: canonical,
+		CandidateID: canonical, HardKey: "hk-" + canonical, Kind: "job", SourceID: source, ExternalID: canonical,
 		Title: title, IssuingEntity: "Acme Payments", Description: boardDescription, ApplyURL: applyURL,
 		Country: "KE", City: "Westlands", Deadline: &deadline, SeenAt: time.Now().UTC(),
 		Attributes: map[string]any{"content_hash": hash},
@@ -529,4 +535,29 @@ func (s *PipelineSuite) TestPerBoardHostBudgetDefersTheRest() {
 		s.True(d.NextCheckAt.After(time.Now().Add(50*time.Minute)), "deferred by the interval")
 	}
 	s.Equal(0, s.tick(r).Claimed, "nothing is due until the interval passes")
+}
+
+// When the hold drops, the listing gets back the apply URL it had before
+// enrichment (the owning board's), not merely the newest board lineage.
+func (s *PipelineSuite) TestMismatchRestoresTheApplyURLFromBeforeEnrichment() {
+	const owner = "https://www.board.example/job/senior-backend-engineer"
+	s.crawl("pa1", "/job/senior-backend-engineer", "Senior Backend Engineer", "h1")
+	time.Sleep(10 * time.Millisecond) // the second board is seen later: newest lineage
+	s.crawlFrom("board2", "pa1", owner+"?ref=board2", "Senior Backend Engineer", "h1")
+	o, _ := s.opp("pa1")
+	s.Require().Equal(owner, o.ApplyURL, "the owning board's apply URL")
+
+	r := s.runner()
+	s.tick(r)
+	o, attrs := s.opp("pa1")
+	dest := attrs["destination"].(map[string]any)
+	s.Require().Equal(owner+"?ref=board2", dest["listing_urls"].([]any)[0], "the newest lineage comes first")
+	s.Require().Equal(owner, dest["board_apply_url"], "the pre-enrichment apply URL is recorded")
+	s.Require().NotEqual(owner, o.ApplyURL)
+
+	s.setDest(page(fixture(s.T(), "dest_other_job.html")))
+	s.due("pa1")
+	s.Equal(map[string]int{OutcomeMismatch: 1}, s.tick(r).Outcomes)
+	o, _ = s.opp("pa1")
+	s.Equal(owner, o.ApplyURL)
 }

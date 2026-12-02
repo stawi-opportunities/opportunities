@@ -340,3 +340,26 @@ func TestAccept_StampsTheSourcesReuseTerms(t *testing.T) {
 		})
 	}
 }
+
+// attributes.destination belongs to destination enrichment: whatever a
+// connector or LLM extraction supplies under it is dropped at accept, like
+// how_to_apply and source_terms.
+func TestAccept_DropsTheReservedDestinationAttribute(t *testing.T) {
+	t.Parallel()
+	src := testSource()
+	res := crawlaccept.Accept(crawlaccept.Input{
+		Opp: domain.ExternalOpportunity{
+			Kind: "job", Title: "Accountant", IssuingEntity: "Acme",
+			Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+			ApplyURL:    "https://www.myjobmag.co.ke/job/1",
+			Attributes: map[string]any{
+				crawlaccept.ReservedDestinationAttr: map[string]any{"status": "merged", "fields": map[string]any{"apply_url": "destination"}},
+				"seniority":                         "senior",
+			},
+		},
+		Source: src, Kinds: jobRegistry(t), Now: time.Now,
+	})
+	require.Nil(t, res.Rejected)
+	require.NotContains(t, res.Accepted.Attributes, crawlaccept.ReservedDestinationAttr)
+	require.Equal(t, "senior", res.Accepted.Attributes["seniority"], "other attributes are kept")
+}
