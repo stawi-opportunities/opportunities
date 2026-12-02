@@ -529,6 +529,8 @@ func documentLimits(p *Profile) pdftext.Limits {
 		MaxPages:     p.MaxPages,
 		MaxTextBytes: maxDocumentText,
 		Layout:       p.layout(),
+		CPUSeconds:   documentCPUSeconds,
+		WallClock:    documentWallClock,
 	}
 }
 

@@ -68,7 +68,7 @@ func pagesPDF(t *testing.T, contents ...string) []byte {
 	return buildPDF(objs)
 }
 
-var testLimits = Limits{MaxFileBytes: 1 << 20, MaxPages: 10, MaxTextBytes: 64 << 10, Layout: LayoutRows}
+var testLimits = Limits{MaxFileBytes: 1 << 20, MaxPages: 10, MaxTextBytes: 64 << 10, Layout: LayoutRows, CPUSeconds: DefaultCPUSeconds}
 
 func TestExtract_ReturnsOneTextPerPage(t *testing.T) {
 	for _, layout := range []Layout{LayoutPlain, LayoutRows, LayoutPositioned} {
@@ -157,9 +157,11 @@ func TestExtract_EnforcesLimits(t *testing.T) {
 
 func TestExtract_RejectsInvalidLimits(t *testing.T) {
 	cases := map[string]Limits{
-		"zero":           {},
-		"over ceiling":   {MaxFileBytes: MaxFileBytesCeiling + 1, MaxPages: 1, MaxTextBytes: 1},
-		"unknown layout": {MaxFileBytes: 1, MaxPages: 1, MaxTextBytes: 1, Layout: Layout(9)},
+		"zero":              {},
+		"over ceiling":      {MaxFileBytes: MaxFileBytesCeiling + 1, MaxPages: 1, MaxTextBytes: 1},
+		"cpu over ceiling":  {MaxFileBytes: 1, MaxPages: 1, MaxTextBytes: 1, CPUSeconds: MaxCPUSecondsCeiling + 1},
+		"wall over ceiling": {MaxFileBytes: 1, MaxPages: 1, MaxTextBytes: 1, WallClock: MaxWallClockCeiling + time.Second},
+		"unknown layout":    {MaxFileBytes: 1, MaxPages: 1, MaxTextBytes: 1, Layout: Layout(9)},
 	}
 	for name, lim := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -219,7 +221,7 @@ func TestDecodeLimits_RoundTripsAndRejectsGarbage(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, testLimits, got)
 
-	for _, bad := range []string{"", "1,2,3", "a,b,c,d", "0,1,1,0", "1,1,1,7"} {
+	for _, bad := range []string{"", "1,2,3,0", "a,b,c,d,e", "0,1,1,0,10", "1,1,1,7,10", "1,1,1,0,61", "1,1,1,0,-1"} {
 		_, err := decodeLimits(bad)
 		require.Error(t, err, bad)
 	}

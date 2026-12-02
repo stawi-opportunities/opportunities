@@ -193,6 +193,12 @@ const (
 	// maxDocumentText caps the text one document may yield (that circular
 	// gives 1.3 MB).
 	maxDocumentText = 8 << 20
+	// documentCPUSeconds and documentWallClock bound the parse of one
+	// document. A 367-page circular takes about a second in the service
+	// binary; a race-instrumented test binary on a shared CI runner needed
+	// over ten, so the CV parser's 10 s would fail real documents there.
+	documentCPUSeconds = 30
+	documentWallClock  = 60 * time.Second
 	// maxHopLinks caps what one hop may keep.
 	maxHopLinks = 10
 	// maxDocumentsPerPass caps the documents a pass reads, whatever the

@@ -63,11 +63,33 @@ type Limits struct {
 	MaxTextBytes int
 	// Layout is how page text is read.
 	Layout Layout
+	// CPUSeconds is the child's RLIMIT_CPU (0: DefaultCPUSeconds).
+	CPUSeconds int
+	// WallClock caps the child's lifetime (0: ChildWallClock). Long
+	// documents need more than a CV.
+	WallClock time.Duration
+}
+
+func (l Limits) cpuSeconds() int {
+	if l.CPUSeconds == 0 {
+		return DefaultCPUSeconds
+	}
+	return l.CPUSeconds
+}
+
+func (l Limits) wallClock() time.Duration {
+	if l.WallClock == 0 {
+		return ChildWallClock
+	}
+	return l.WallClock
 }
 
 func (l Limits) valid() error {
 	if l.MaxFileBytes <= 0 || l.MaxPages <= 0 || l.MaxTextBytes <= 0 {
 		return fmt.Errorf("pdftext: limits must be positive: %+v", l)
+	}
+	if l.CPUSeconds < 0 || l.CPUSeconds > MaxCPUSecondsCeiling || l.WallClock < 0 || l.WallClock > MaxWallClockCeiling {
+		return fmt.Errorf("pdftext: cpu or wall-clock limit outside the ceiling: %+v", l)
 	}
 	if l.MaxFileBytes > MaxFileBytesCeiling || l.MaxPages > MaxPagesCeiling || l.MaxTextBytes > MaxTextBytesCeiling {
 		return fmt.Errorf("pdftext: limits over the ceiling: %+v", l)
@@ -84,6 +106,9 @@ const (
 	MaxFileBytesCeiling = 25 << 20
 	MaxPagesCeiling     = 1000
 	MaxTextBytesCeiling = 16 << 20
+	// MaxCPUSecondsCeiling and MaxWallClockCeiling bound the child's time.
+	MaxCPUSecondsCeiling = 60
+	MaxWallClockCeiling  = 120 * time.Second
 )
 
 const (
@@ -100,11 +125,11 @@ const (
 	childAddressSpace = 256 << 20
 	// childGoMemLimit makes the child's GC work hard before the rlimit.
 	childGoMemLimit = "160MiB"
-	// childCPUSeconds is the child's RLIMIT_CPU. A 314-page circular takes
-	// under half a second.
-	childCPUSeconds = 10
-	// ChildWallClock bounds a child blocked off-CPU. This is a process
-	// lifetime cap, not an I/O budget.
+	// DefaultCPUSeconds is the child's RLIMIT_CPU unless the limits say
+	// otherwise. A CV takes a fraction of a second.
+	DefaultCPUSeconds = 10
+	// ChildWallClock is the default cap on a child's lifetime (blocked
+	// off-CPU included). This is a process lifetime cap, not an I/O budget.
 	ChildWallClock = 20 * time.Second
 	// childConcurrency bounds simultaneous children in this process so that
 	// concurrent callers cannot together exceed the pod's memory.
@@ -181,7 +206,7 @@ func Extract(ctx context.Context, data []byte, lim Limits) ([]string, error) {
 
 	// The child's lifetime cap, inside the caller's context.
 	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, ChildWallClock)
+	ctx, cancel := context.WithTimeout(ctx, lim.wallClock())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
 	cmd.Env = childEnviron(lim)
@@ -231,15 +256,15 @@ func childEnviron(lim Limits) []string {
 }
 
 func encodeLimits(l Limits) string {
-	return fmt.Sprintf("%d,%d,%d,%d", l.MaxFileBytes, l.MaxPages, l.MaxTextBytes, l.Layout)
+	return fmt.Sprintf("%d,%d,%d,%d,%d", l.MaxFileBytes, l.MaxPages, l.MaxTextBytes, l.Layout, l.cpuSeconds())
 }
 
 func decodeLimits(s string) (Limits, error) {
 	parts := strings.Split(s, ",")
-	if len(parts) != 4 {
-		return Limits{}, fmt.Errorf("limits %q: want 4 fields", s)
+	if len(parts) != 5 {
+		return Limits{}, fmt.Errorf("limits %q: want 5 fields", s)
 	}
-	n := make([]int, 4)
+	n := make([]int, 5)
 	for i, p := range parts {
 		v, err := strconv.Atoi(p)
 		if err != nil {
@@ -247,7 +272,7 @@ func decodeLimits(s string) (Limits, error) {
 		}
 		n[i] = v
 	}
-	l := Limits{MaxFileBytes: n[0], MaxPages: n[1], MaxTextBytes: n[2], Layout: Layout(n[3])}
+	l := Limits{MaxFileBytes: n[0], MaxPages: n[1], MaxTextBytes: n[2], Layout: Layout(n[3]), CPUSeconds: n[4]}
 	return l, l.valid()
 }
 
@@ -275,7 +300,7 @@ func runChild(rawLimits string, stdin io.Reader, stdout, stderr io.Writer) int {
 		value    uint64
 	}{
 		{unix.RLIMIT_AS, base + childAddressSpace},
-		{unix.RLIMIT_CPU, childCPUSeconds},
+		{unix.RLIMIT_CPU, uint64(lim.cpuSeconds())},
 		{unix.RLIMIT_CORE, 0},
 	}
 	for _, l := range limits {

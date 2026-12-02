@@ -607,10 +607,10 @@ a seed.
   refused or failed document is skipped and counted (one over the HTTP
   client's 32 MB body cap counts `too_large`).
 - **Limits.** `pkg/pdftext` parses in a child process (the binary re-run):
-  RLIMIT_AS start + 256 MiB, RLIMIT_CPU 10 s, a 20 s wall clock, no core
+  RLIMIT_AS start + 256 MiB, RLIMIT_CPU 30 s, a 60 s wall clock, no core
   dumps, OOM score 1000, an empty environment, at most two children per
   process, page cap per profile (≤ 600), 8 MB of text per document. CV
-  uploads use the same child with their own limits.
+  uploads use the same child with their own limits (10 s CPU, 20 s wall).
 - **Metrics.** `crawl.pdf_adverts.documents.total{profile,outcome}` and
   `crawl.pdf_adverts.posts.total{profile,outcome}`; a profile whose
   documents end `no_posts` has drifted from its layout.
