@@ -58,3 +58,24 @@ func WaitPublisherReady(t *testing.T, svc *frame.Service, topic string, timeout 
 	}
 	t.Fatalf("frametest: publisher %q not ready within %s", topic, timeout)
 }
+
+// WaitSubscriberReady polls svc.QueueManager().GetSubscriber(reference)
+// until its subscription is open (Initiated). Frame's Run opens
+// subscriptions in a goroutine, and an in-memory (mem://) topic drops a
+// message published before any subscription exists ("message sent to
+// topic with no subscribers"), so a test that publishes right after Run
+// and expects its own subscriber to see the message must wait for it.
+func WaitSubscriberReady(t *testing.T, svc *frame.Service, reference string, timeout time.Duration) {
+	t.Helper()
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if sub, err := svc.QueueManager().GetSubscriber(reference); err == nil && sub != nil && sub.Initiated() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("frametest: subscriber %q not ready within %s", reference, timeout)
+}

@@ -110,7 +110,12 @@ func TestCVExtractHandler_SectionsQueuedUploadsThroughStructurer(t *testing.T) {
 			)
 			defer svc.Stop(ctx)
 			go func() { _ = svc.Run(ctx, "") }()
-			frametest.WaitPublisherReady(t, svc, eventsv1.SubjectCVImprove, 2*time.Second)
+			// Publishers and subscribers both: a mem:// topic drops what is
+			// published before its subscription opens.
+			for _, subject := range []string{eventsv1.SubjectCVImprove, eventsv1.SubjectCVEmbed} {
+				frametest.WaitPublisherReady(t, svc, subject, 2*time.Second)
+				frametest.WaitSubscriberReady(t, svc, subject, 2*time.Second)
+			}
 
 			legacy := &countingExtractor{}
 			h := NewCVExtractHandler(CVExtractDeps{
