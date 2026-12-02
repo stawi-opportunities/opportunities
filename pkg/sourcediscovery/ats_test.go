@@ -256,6 +256,15 @@ func (f *fakeStore) InsertIfAbsent(_ context.Context, s *domain.Source) (bool, e
 	return true, nil
 }
 
+func (f *fakeStore) HardDelete(_ context.Context, id string) error {
+	for k, s := range f.rows {
+		if s.ID == id {
+			delete(f.rows, k)
+		}
+	}
+	return nil
+}
+
 func (f *fakeStore) Activate(_ context.Context, id string, _ *recipe.Recipe, _ float64, model string, _ any) error {
 	if f.failNext != nil {
 		return f.failNext
@@ -295,7 +304,15 @@ func TestRepoSinkInsertsOnceWithTheBoardRecipe(t *testing.T) {
 	ok, err = sink.Propose(context.Background(), Candidate{Method: MethodATS, Platform: "recruitee", Proposal: Proposal{
 		Type: domain.SourceAPI, BaseURL: "https://other.recruitee.com", Recipe: prop.Recipe}})
 	require.Error(t, err)
-	require.True(t, ok, "the row was inserted; the error names the recipe")
+	require.False(t, ok, "a proposal whose recipe failed is taken back out")
+	require.Len(t, st.rows, 2, "so the next run proposes it again whole")
+
+	st.failNext = nil
+	ok, err = sink.Propose(context.Background(), Candidate{Method: MethodATS, Platform: "recruitee", Proposal: Proposal{
+		Type: domain.SourceAPI, BaseURL: "https://other.recruitee.com", Recipe: prop.Recipe}})
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, st.recipes, 2)
 }
 
 func TestPlatformsAreUniqueAndComplete(t *testing.T) {
