@@ -12,6 +12,7 @@ import {
   rowDate,
   shortDate,
   safeExternalUrl,
+  sourceCredit,
 } from '@/utils/listing';
 import { employmentTypeLabel, seniorityLabel } from '@/utils/labels';
 import { starOpportunity, unstarOpportunity } from '@/api/candidates';
@@ -224,6 +225,7 @@ export default function OpportunityDetail() {
           {isTender(snap) && <TenderBody snap={snap} />}
           {isDeal(snap) && <DealBody snap={snap} />}
           {isFunding(snap) && <FundingBody snap={snap} />}
+          <SourceCredit snap={snap} />
           {/* Inside the boundary: nothing renders under a body that is still
                 loading, so nothing gets pushed down. */}
           <HowToApplySection
@@ -817,5 +819,26 @@ function LoadError({
         {t('error.couldNotLoad')}
       </ErrorState>
     </div>
+  );
+}
+
+/**
+ * The credit a source's terms require (API source_credit): "Source: RemoteOK"
+ * with a plain, followed link to the listing on the source's site, shown to
+ * every visitor. Mirrors sourceCreditHtml in functions/_lib/job-page.ts.
+ */
+function SourceCredit({ snap }: { snap: OpportunitySnapshot }) {
+  const credit = sourceCredit(snap);
+  if (!credit) return null;
+  return (
+    <p className="mt-8 text-sm text-secondary" data-testid="source-credit">
+      Source:{' '}
+      <a
+        href={credit.url}
+        className="font-semibold text-main underline underline-offset-[3px] hover:text-brand-ink"
+      >
+        {credit.name}
+      </a>
+    </p>
   );
 }

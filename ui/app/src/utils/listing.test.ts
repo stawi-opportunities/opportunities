@@ -8,6 +8,7 @@ import {
   rowDate,
   safeExternalUrl,
   shortDate,
+  sourceCredit,
 } from './listing';
 
 const NOW = Date.parse('2026-11-29T09:00:00Z');
@@ -91,5 +92,26 @@ describe('small helpers', () => {
     expect(displayTitle('HEAD OF HR AND ADMINISTRATION')).toBe('Head of HR and Administration');
     expect(displayTitle('QA Automation Engineer')).toBe('QA Automation Engineer');
     expect(displayTitle('CEO')).toBe('CEO');
+  });
+});
+
+describe('sourceCredit', () => {
+  it('reads a name and an http(s) link', () => {
+    expect(
+      sourceCredit({
+        source_credit: { name: ' RemoteOK ', url: 'https://remoteok.com/remote-jobs/1' },
+      })
+    ).toEqual({
+      name: 'RemoteOK',
+      url: 'https://remoteok.com/remote-jobs/1',
+    });
+  });
+  it('is null for anything else', () => {
+    expect(sourceCredit({})).toBeNull();
+    expect(sourceCredit({ source_credit: null })).toBeNull();
+    expect(sourceCredit({ source_credit: 'RemoteOK' })).toBeNull();
+    expect(sourceCredit({ source_credit: { name: 'X', url: 'javascript:alert(1)' } })).toBeNull();
+    expect(sourceCredit({ source_credit: { name: '', url: 'https://remoteok.com/1' } })).toBeNull();
+    expect(sourceCredit({ source_credit: { name: 'X', url: 7 } })).toBeNull();
   });
 });

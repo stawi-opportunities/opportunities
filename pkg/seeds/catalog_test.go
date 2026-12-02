@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stawi-opportunities/opportunities/pkg/attribution"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/oracleorc"
 	"github.com/stawi-opportunities/opportunities/pkg/connectors/workday"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
@@ -285,6 +286,35 @@ func TestWorkdayAfricaFilterOnlyOnBoardsAddedForAfrica(t *testing.T) {
 		b, err := workday.ParseBoard(s.BaseURL)
 		require.NoError(t, err)
 		require.Equalf(t, !before[s.BaseURL], b.AfricaFiltered(), "%s: Africa filter", s.BaseURL)
+	}
+}
+
+// Every source credit (pkg/attribution) names a seeded source, and every
+// un-retired source whose terms set attribution duties has a credit, so its
+// listings' pages show it.
+func TestSourceCreditsNameSeededSources(t *testing.T) {
+	credits, err := attribution.Credits()
+	require.NoError(t, err)
+	seeded := map[string]bool{}
+	for _, s := range loadRepoSeeds(t) {
+		seeded[string(s.SourceType)+" "+s.BaseURL] = true
+	}
+	credited := map[string]bool{}
+	for _, c := range credits {
+		key := c.SourceType + " " + c.BaseURL
+		require.Truef(t, seeded[key], "credit %s: %s is not seeded", c.Name, key)
+		credited[key] = true
+	}
+	unretired, err := Unretirements()
+	require.NoError(t, err)
+	for _, u := range unretired {
+		if len(u.Attribution) == 0 {
+			continue
+		}
+		for _, s := range u.Sources {
+			key := string(s.SourceType) + " " + s.BaseURL
+			require.Truef(t, credited[key], "%s: %s owes attribution but has no credit in pkg/attribution", u.RetirementID, key)
+		}
 	}
 }
 

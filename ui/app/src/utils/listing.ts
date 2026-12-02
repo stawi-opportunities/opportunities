@@ -115,6 +115,26 @@ export function safeExternalUrl(url: string | null | undefined): string {
   }
 }
 
+/** The credit a source's terms require on its listings' pages (API source_credit). */
+export interface SourceCredit {
+  name: string;
+  url: string;
+}
+
+/**
+ * The listing's source credit, or null: a name and an http(s) link to the
+ * listing on the source's site. Shown as a plain, followed link (RemoteOK's
+ * terms ask for a followed link back; never rel="nofollow").
+ */
+export function sourceCredit(snap: { source_credit?: unknown }): SourceCredit | null {
+  const c = snap.source_credit as { name?: unknown; url?: unknown } | null | undefined;
+  if (!c || typeof c !== 'object' || typeof c.name !== 'string' || typeof c.url !== 'string')
+    return null;
+  const name = c.name.trim();
+  const url = safeExternalUrl(c.url);
+  return name && url ? { name, url } : null;
+}
+
 export function applyHost(url: string | null | undefined): string {
   const safe = safeExternalUrl(url);
   if (!safe) return '';

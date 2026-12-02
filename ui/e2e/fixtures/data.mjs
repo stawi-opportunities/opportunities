@@ -92,6 +92,9 @@ export const BOOM_SLUG = 'boom-api-error-22222222';
 /** A job whose scraped description carries XSS payloads. */
 export const XSS_SLUG = 'xss-description-at-evil-co-33333333';
 /** A listing whose API record has a mistyped field (title is an object). */
+/** A listing RemoteOK's API supplied: its page owes RemoteOK a followed credit link. */
+export const REMOTEOK_SLUG = 'remote-go-engineer-at-acme-55555555';
+export const REMOTEOK_LISTING_URL = 'https://remoteok.com/remote-jobs/remote-go-engineer-acme-1093';
 export const MALFORMED_SLUG = 'malformed-record-at-acme-44444444';
 const XSS_DESCRIPTION =
   '<p>Real text &amp; more.</p><xmp><script>alert(1)</script></xmp><img src=x onerror=alert(2)><a href="javascript:alert(3)">x</a><noscript><p title="</noscript><img src=x onerror=alert(4)>"></noscript><script>alert(5)</script>';
@@ -133,6 +136,18 @@ export function opportunity(slug) {
         location_text: j.location_text,
         ...(slug.startsWith('data-analyst') ? { salary_period: 'month' } : {}),
       },
+    };
+  }
+  if (slug === REMOTEOK_SLUG) {
+    return {
+      ...opportunity(JOBS[0].slug),
+      slug,
+      id: 'canon-remoteok',
+      title: 'Remote Go Engineer',
+      issuing_entity: 'Acme',
+      apply_url: 'https://careers.acme.example/jobs/42',
+      remote: true,
+      source_credit: { name: 'RemoteOK', url: REMOTEOK_LISTING_URL },
     };
   }
   if (slug === MALFORMED_SLUG) {

@@ -152,12 +152,19 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 		if !servePublicly(w, j) {
 			return
 		}
+		// A source whose terms require credit gets it on every page of its
+		// listings; without the lineage read the page cannot be served.
+		credit, err := jm.SourceCredit(req.Context(), j.CanonicalID)
+		if err != nil {
+			writeUpstreamError(req.Context(), w, "source credit", err)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		attrs := publicAttributes(j.Attributes)
 		// Ensure description is sanitized HTML for consistent client rendering
 		// (new rows stored as HTML; legacy markdown/plain converted at read).
 		descHTML := publish.DescriptionHTML(j.Description)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		body := map[string]any{
 			"schema_version": 1,
 			"id":             j.CanonicalID, "slug": j.Slug, "kind": j.Kind,
 			"title": domain.CleanTitle(j.Title), "description": descHTML, "category": j.Category,
@@ -169,7 +176,11 @@ func jobByIDHandler(jm JobsBackend) http.HandlerFunc {
 			"remote":          j.Remote, "geo_scope": j.GeoScope,
 			"amount_min": j.AmountMin, "amount_max": j.AmountMax, "currency": j.Currency,
 			"attributes": attrs,
-		})
+		}
+		if credit != nil {
+			body["source_credit"] = credit
+		}
+		_ = json.NewEncoder(w).Encode(body)
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/attribution"
 	"github.com/stawi-opportunities/opportunities/pkg/roles"
 )
 
@@ -77,6 +78,10 @@ type JobsBackend interface {
 	// GetBySlug returns one opportunity by its public string slug, or
 	// (nil, nil) when no row matches.
 	GetBySlug(ctx context.Context, slug string) (*job, error)
+
+	// SourceCredit returns the credit the listing's sources require on its
+	// page (attribution.For over its live lineage), or nil when none does.
+	SourceCredit(ctx context.Context, canonicalID string) (*attribution.Listing, error)
 
 	// Related reads one listing, its nearest neighbours by embedding and its
 	// employer's other live listings in a single round trip. Source is nil
@@ -347,6 +352,42 @@ const selectColumns = `canonical_id, slug, kind,
 	CASE WHEN hidden THEN 'hidden'
 	     WHEN status <> 'active' OR (deadline IS NOT NULL AND deadline <= now()) THEN 'closed'
 	     ELSE 'live' END AS visibility`
+
+// SourceCredit returns the credit a listing's page owes its source
+// (pkg/attribution): the first live lineage row, most recently seen first,
+// whose board URL (source_url, then apply_url) is on a credited source's
+// host. The lineage is the source's own record of the listing, so the
+// credit holds whatever apply_url the listing displays.
+func (p *jobsPostgres) SourceCredit(ctx context.Context, canonicalID string) (*attribution.Listing, error) {
+	if canonicalID == "" {
+		return nil, nil
+	}
+	db, err := p.sqlDB(ctx, true)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: pool: %w", err)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT coalesce(source_url, ''), apply_url FROM opportunity_sources
+		WHERE canonical_id = $1 AND active ORDER BY last_seen_at DESC, source_id, external_id`, canonicalID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: source credit: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var sourceURL, applyURL string
+		if err := rows.Scan(&sourceURL, &applyURL); err != nil {
+			return nil, fmt.Errorf("postgres: source credit: %w", err)
+		}
+		for _, u := range []string{sourceURL, applyURL} {
+			if c, ok := attribution.For(u); ok {
+				return &c, nil
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: source credit: %w", err)
+	}
+	return nil, nil
+}
 
 // GetBySlug fetches one row by opportunities.slug. Postgres-side this
 // is a unique-index hit, so latency is ~0.5ms. Also accepts canonical_id

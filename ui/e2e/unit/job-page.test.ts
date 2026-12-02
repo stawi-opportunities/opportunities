@@ -12,6 +12,7 @@ import {
   redistributionForbidden,
   renderArticle,
   seoTitle,
+  sourceCreditHtml,
   truncate,
   type JobSnapshot,
 } from '../../../functions/_lib/job-page';
@@ -319,5 +320,44 @@ describe('JobPosting passes Google’s required-field rules', () => {
       { remote: true, anchor_location: {} },
     ];
     for (const over of invalid) expect(ld(snap(over)), JSON.stringify(over)).toBeNull();
+  });
+});
+
+describe('source credit (RemoteOK and Jobicy terms)', () => {
+  const remoteok = { name: 'RemoteOK', url: 'https://remoteok.com/remote-jobs/remote-go-engineer-acme-1093' };
+
+  it('shows "Source: RemoteOK" with a followed link to the listing on remoteok.com', () => {
+    const html = renderArticle(snap({ source_credit: remoteok, apply_url: 'https://careers.acme.example/jobs/42' }), '<p>d</p>', NOW);
+    const credit = html.match(/<p [^>]*data-testid="source-credit"[^>]*>.*?<\/p>/)?.[0] ?? '';
+    expect(credit).toContain('Source: <a href="https://remoteok.com/remote-jobs/remote-go-engineer-acme-1093"');
+    expect(credit).toContain('>RemoteOK</a>');
+    expect(credit).not.toMatch(/nofollow|ugc|sponsored|noreferrer/);
+    // After the description, before the apply aside (the island's order).
+    expect(html.indexOf('data-testid="source-credit"')).toBeGreaterThan(html.indexOf('prose-job'));
+    expect(html.indexOf('data-testid="source-credit"')).toBeLessThan(html.indexOf('aria-label="Apply"'));
+  });
+
+  it('credits Jobicy the same way', () => {
+    const html = sourceCreditHtml({ source_credit: { name: 'Jobicy', url: 'https://jobicy.com/jobs/12345-backend-engineer' } });
+    expect(html).toContain('Source: <a href="https://jobicy.com/jobs/12345-backend-engineer"');
+    expect(html).toContain('>Jobicy</a>');
+  });
+
+  it('shows nothing without a usable credit, and escapes what it shows', () => {
+    expect(renderArticle(snap(), '<p>d</p>', NOW)).not.toContain('source-credit');
+    expect(sourceCreditHtml({})).toBe('');
+    expect(sourceCreditHtml({ source_credit: { name: 'X', url: 'javascript:alert(1)' } })).toBe('');
+    expect(sourceCreditHtml({ source_credit: { name: '', url: 'https://remoteok.com/x' } })).toBe('');
+    expect(sourceCreditHtml({ source_credit: 'RemoteOK' })).toBe('');
+    const html = sourceCreditHtml({ source_credit: { name: '<b>Evil</b>', url: 'https://remoteok.com/x?a=1&b="2"' } });
+    expect(html).not.toContain('<b>');
+    expect(html).toContain('&lt;b&gt;Evil&lt;/b&gt;');
+    expect(html).toContain('href="https://remoteok.com/x?a=1&amp;b=%222%22"');
+  });
+
+  it('leaves the no-redistribution guard keyed as before (Himalayas)', () => {
+    const himalayas = snap({ apply_url: 'https://himalayas.app/companies/acme/jobs/dev' });
+    expect(redistributionForbidden(himalayas)).toBe(true);
+    expect(redistributionForbidden(snap({ source_credit: remoteok }))).toBe(false);
   });
 });

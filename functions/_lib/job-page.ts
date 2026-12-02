@@ -12,7 +12,7 @@ import {
   seniorityLabel,
 } from '../../ui/app/src/utils/labels';
 import { kindRoute } from '../../ui/app/src/utils/opportunityHref';
-import { applyHost, displayTitle, monogram, rowDate, safeExternalUrl, shortDate } from '../../ui/app/src/utils/listing';
+import { applyHost, displayTitle, monogram, rowDate, safeExternalUrl, shortDate, sourceCredit } from '../../ui/app/src/utils/listing';
 import { daysUntil } from '../../ui/app/src/utils/deadline';
 
 import brand from '../../ui/data/brand.json';
@@ -40,6 +40,8 @@ export interface JobSnapshot {
   currency?: string;
   categories?: string[];
   attributes?: Record<string, unknown>;
+  /** Credit the listing's source requires on its page (RemoteOK, Jobicy). */
+  source_credit?: { name: string; url: string };
 }
 
 // ---------------------------------------------------------------------------
@@ -539,6 +541,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     timeline,
     '</header>',
     `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${descriptionHtml}</section>`,
+    sourceCreditHtml(snap),
     '</article>',
     '<aside class="hidden lg:block" aria-label="Apply"><div class="sticky top-24 flex flex-col gap-6"><div class="flex flex-col gap-3 rounded-leaf bg-surface-muted p-6">',
     applyBtn('btn-primary btn-block btn-lg h-auto whitespace-normal py-3 text-center leading-snug'),
@@ -561,4 +564,16 @@ function ago(iso: string, now: number): string {
   const days = Math.floor(hrs / 24);
   if (days < 30) return `${days}d ago`;
   return new Date(iso).toLocaleDateString('en-US');
+}
+
+/**
+ * The credit a source's terms require (API source_credit): "Source: RemoteOK"
+ * with a plain, followed link to the listing on the source's site, shown to
+ * every visitor. Mirrors SourceCredit in OpportunityDetail.tsx.
+ */
+export function sourceCreditHtml(snap: { source_credit?: unknown }): string {
+  const c = sourceCredit(snap);
+  if (!c) return '';
+  const e = escapeHtml;
+  return `<p class="mt-8 text-sm text-secondary" data-testid="source-credit">Source: <a href="${e(c.url)}" class="font-semibold text-main underline underline-offset-[3px] hover:text-brand-ink">${e(c.name)}</a></p>`;
 }
