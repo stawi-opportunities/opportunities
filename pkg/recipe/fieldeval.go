@@ -125,6 +125,9 @@ func resolveRaw(src string, fx FieldExtractor, pc *PageContext) (string, error) 
 		}
 		return strings.TrimSpace(sel.Text()), nil
 	case "xpath":
+		if fx.Join != "" {
+			return xpathJoined(pc, fx.XPath, fx.Join), nil
+		}
 		return xpathScalar(pc, fx.XPath, fx.Attr), nil
 	case "microdata":
 		if pc.HTML == nil || fx.Microdata == "" {
@@ -179,6 +182,30 @@ func xpathScalar(pc *PageContext, expr, attr string) string {
 		return strings.TrimSpace(htmlquery.SelectAttr(node, attr))
 	}
 	return strings.TrimSpace(htmlquery.InnerText(node))
+}
+
+// xpathJoined evaluates an XPath expression and joins the inner text of
+// every node it matches with sep, skipping empty ones (FieldExtractor.Join:
+// a table row's cells read as one value). A malformed expression yields "".
+func xpathJoined(pc *PageContext, expr, sep string) string {
+	if pc == nil || pc.HTML == nil || expr == "" {
+		return ""
+	}
+	root := pc.HTML.Get(0)
+	if root == nil {
+		return ""
+	}
+	nodes, err := htmlquery.QueryAll(root, expr)
+	if err != nil {
+		return ""
+	}
+	parts := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		if t := strings.TrimSpace(wsRe.ReplaceAllString(htmlquery.InnerText(n), " ")); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return strings.Join(parts, sep)
 }
 
 // jsonPathScalar evaluates path against root and renders a scalar result. A

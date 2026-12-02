@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "https://api.neaims.go.ke/api/v1/jobs/public/list",
+    "method": "POST",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "body": "{\"page\":{page},\"size\":50}",
+    "items_path": "$.data",
+    "exclude_records": {
+      "$.institutionName": "(?i)\\btest(ing)?\\b",
+      "$.title": "(?i)^test position|\\bsystem testing\\b",
+      "$.status": "(?i)^(closed|cancell?ed|expired|draft)$"
+    },
+    "pagination": {
+      "mode": "page_param",
+      "first_page": 0,
+      "max_pages": 60,
+      "delay_ms": 3000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title",
+      "transform": [
+        "collapse_ws"
+      ],
+      "required": true
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$[\"summary\",\"description\",\"responsibilities\",\"requirements\"]",
+      "join": "\n",
+      "transform": [
+        "trim"
+      ],
+      "required": true
+    },
+    "issuing_entity": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.institutionName",
+      "transform": [
+        "collapse_ws"
+      ],
+      "required": true
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.id",
+      "prefix": "https://neaims.go.ke/home/job-info?jobId=",
+      "required": true
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$[\"city\",\"country\"]",
+      "join": ", ",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.country",
+      "transform": [
+        "country_code"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.advertStartDate",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.advertEndDate",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "categories": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.occupation"
+    },
+    "attributes": {
+      "employment_type": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.jobType"
+      },
+      "vacancies": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.vacancyCount"
+      },
+      "experience_level": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.experienceLevel"
+      },
+      "work_style": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.workStyle"
+      },
+      "occupation": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.occupation"
+      },
+      "reference": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.referenceNo"
+      },
+      "gross_pay": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.grossPay"
+      },
+      "pay_currency": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.currency"
+      },
+      "pay_frequency": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.paymentFrequency"
+      }
+    }
+  }
+}

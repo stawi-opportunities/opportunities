@@ -1,0 +1,47 @@
+[
+  {
+    "source_type": "api",
+    "base_url": "https://portal.ajira.go.tz",
+    "name": "Tanzania public service recruitment portal (Ajira, PSRS)",
+    "country": "TZ",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "ajira-tz",
+    "status": "active"
+  },
+  {
+    "source_type": "api",
+    "base_url": "https://neaims.go.ke",
+    "name": "Kenya National Employment Authority job portal (NEAIMS)",
+    "country": "KE",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "neaims-ke",
+    "status": "active"
+  },
+  {
+    "source_type": "generic_html",
+    "base_url": "https://psckjobs.go.ke",
+    "name": "Kenya Public Service Commission e-recruitment (PSCIMS)",
+    "country": "KE",
+    "language": "en",
+    "region": "east_africa",
+    "crawl_interval_sec": 43200,
+    "priority": "hot",
+    "kinds": [
+      "job"
+    ],
+    "recipe": "psc-kenya",
+    "status": "active"
+  }
+]

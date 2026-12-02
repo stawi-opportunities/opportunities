@@ -108,6 +108,10 @@ func TestStockRecipesWindowFeeds(t *testing.T) {
 		// seen (the list was empty when added), so a pass never vouches
 		// for the whole board.
 		"psc-uganda": "https://vacancies.psc.go.ug",
+		// Kenya PSC's advert table: one page with no per-advert page, so
+		// an empty table between rounds (or a changed layout) must take
+		// nothing down.
+		"psc-kenya": "https://psckjobs.go.ke",
 	}
 	for _, name := range Names() {
 		rec := Get(name)

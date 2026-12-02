@@ -42,7 +42,7 @@ func TestExecutor_SendsListHeaders(t *testing.T) {
 		Detail:      DetailRule{RecordSource: "api"},
 	}
 	e := NewExecutor(r, f)
-	_, _, _, _, _ = e.apiPage(context.Background(), jobSource(), "https://api.x/jobs", "")
+	_, _, _, _, _ = e.apiPage(context.Background(), jobSource(), "https://api.x/jobs", "", nil)
 	assert.True(t, f.usedGetH, "executor should use GetH when recipe declares headers")
 	assert.Equal(t, "tok", f.gotHeaders["x-custom-header"])
 }

@@ -16,3 +16,10 @@ type Fetcher interface {
 type HeaderedFetcher interface {
 	GetH(ctx context.Context, url string, headers map[string]string) (body []byte, status int, err error)
 }
+
+// PostFetcher is the optional extension a Fetcher implements to read an api
+// listing by POST (recipe list.body: a GraphQL query or a search filter).
+// A recipe with a body cannot run on a Fetcher without it.
+type PostFetcher interface {
+	PostH(ctx context.Context, url string, body []byte, headers map[string]string) (respBody []byte, status int, err error)
+}

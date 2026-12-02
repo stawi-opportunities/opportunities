@@ -11,9 +11,17 @@ func init() {
 	transformRegistry["employer_from_title"] = func(s string, _ transformCtx) (string, error) {
 		return employerFromTitle(s), nil
 	}
+	// strip_index_suffix drops a trailing advert index a portal appends to
+	// a repeated post title ("Driver[2]", "Gender Officer [2]" on Kenya's
+	// PSCIMS) so the title is the role alone.
+	transformRegistry["strip_index_suffix"] = func(s string, _ transformCtx) (string, error) {
+		return strings.TrimSpace(titleIndexSuffix.ReplaceAllString(s, "")), nil
+	}
 }
 
 var (
+	// titleIndexSuffix is a trailing "[2]" (strip_index_suffix).
+	titleIndexSuffix = regexp.MustCompile(`\s*\[\d+\]\s*$`)
 	// "4 Vacancies Open At Save the Children", "Internship Opportunities
 	// Open At KenGen", "2 Posts Open At IFRC", "Job Opportunities At EAC".
 	titleAtEmployer = regexp.MustCompile(`(?i)\b(?:vacancies|vacancy|opportunities|opportunity|posts?|positions?|jobs?|openings?|hiring|recruiting|recruitment)\s+(?:are\s+)?(?:now\s+)?(?:open\s+)?at\s+(?:the\s+)?(.+)$`)
