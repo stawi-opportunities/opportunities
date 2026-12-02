@@ -35,16 +35,21 @@ type postRoutes struct {
 	// revealsPerNetworkDay caps reveals from one network (an IPv4 address
 	// or IPv6 /64) across every account; 0 turns the cap off.
 	revealsPerNetworkDay int
+	// networkSecret keys the stored network hash (none: no network cap).
+	networkSecret []byte
 }
 
 // registerPostRoutes wires the contact reveal and the poster's status view.
 // Without an authenticator both routes answer 503 (as the flag route does).
-func registerPostRoutes(ctx context.Context, mux *http.ServeMux, store postStore, secMgr security.Manager, revealsPerDay, revealsPerNetworkDay int) {
+func registerPostRoutes(ctx context.Context, mux *http.ServeMux, store postStore, secMgr security.Manager, revealsPerDay, revealsPerNetworkDay int, networkSecret string) {
 	var authenticator security.Authenticator
 	if secMgr != nil {
 		authenticator = secMgr.GetAuthenticator(ctx)
 	}
-	p := &postRoutes{store: store, revealsPerDay: revealsPerDay, revealsPerNetworkDay: revealsPerNetworkDay}
+	p := &postRoutes{store: store, revealsPerDay: revealsPerDay, revealsPerNetworkDay: revealsPerNetworkDay, networkSecret: []byte(networkSecret)}
+	if networkSecret == "" && revealsPerNetworkDay > 0 {
+		util.Log(ctx).Warn("posts: POSTS_REVEAL_NETWORK_SECRET unset; the per-network contact reveal cap is off")
+	}
 	mux.Handle("GET /opportunities/{slug}/contact", signedInRoute(authenticator, http.HandlerFunc(p.handleContact)))
 	mux.Handle("GET /posts/status", signedInRoute(authenticator, http.HandlerFunc(p.handleStatus)))
 	util.Log(ctx).WithField("reveals_per_day", revealsPerDay).
@@ -78,7 +83,7 @@ func (p *postRoutes) handleContact(w http.ResponseWriter, r *http.Request) {
 	profileID := httpmw.ProfileIDFromContext(r.Context())
 	slug := strings.TrimSpace(r.PathValue("slug"))
 	phone, method, err := p.store.RevealPostContact(r.Context(), jobqueue.RevealRequest{
-		ProfileID: profileID, Slug: slug, NetworkKey: jobqueue.NetworkKeyOf(clientIP(r)),
+		ProfileID: profileID, Slug: slug, NetworkKey: jobqueue.NetworkKeyOf(p.networkSecret, clientIP(r)),
 		PerProfileDay: p.revealsPerDay, PerNetworkDay: p.revealsPerNetworkDay,
 	})
 	switch {

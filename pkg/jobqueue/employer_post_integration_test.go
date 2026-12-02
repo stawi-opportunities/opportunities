@@ -482,7 +482,7 @@ func TestRevealPostContact(t *testing.T) {
 		require.Zero(t, n)
 	})
 	t.Run("one network is capped across accounts", func(t *testing.T) {
-		net := jobqueue.NetworkKeyOf("2001:db8:1:2::5")
+		net := jobqueue.NetworkKeyOf([]byte("k"), "2001:db8:1:2::5")
 		req := func(seeker string, l int) jobqueue.RevealRequest {
 			return jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[l]), NetworkKey: net, PerProfileDay: 30, PerNetworkDay: 2}
 		}
@@ -493,9 +493,16 @@ func TestRevealPostContact(t *testing.T) {
 		_, _, err = d.store.RevealPostContact(d.ctx, req("scraper-3", 2))
 		require.ErrorIs(t, err, jobqueue.ErrContactRevealNetworkLimit, "a third account on the same /64")
 		other := req("scraper-3", 2)
-		other.NetworkKey = jobqueue.NetworkKeyOf("2001:db8:1:3::5")
+		other.NetworkKey = jobqueue.NetworkKeyOf([]byte("k"), "2001:db8:1:3::5")
 		_, _, err = d.store.RevealPostContact(d.ctx, other)
 		require.NoError(t, err, "another /64 is another network")
+	})
+	t.Run("reveals older than the retention are purged", func(t *testing.T) {
+		require.NoError(t, d.product.Model(&jobqueue.ListingContactReveal{}).Where("profile_id = ?", "scraper-1").
+			Update("revealed_at", time.Now().Add(-jobqueue.ContactRevealRetention-time.Hour)).Error)
+		n, err := d.store.PurgeContactReveals(d.ctx, time.Now())
+		require.NoError(t, err)
+		require.Equal(t, int64(1), n)
 	})
 	t.Run("a moderator's removal stops reveals", func(t *testing.T) {
 		d.moderatorHide(t, live[2].JobID)

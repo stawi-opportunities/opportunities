@@ -94,6 +94,8 @@ func TestClientIP(t *testing.T) {
 		{"peer without port", nil, "192.0.2.4:5000", "192.0.2.4"},
 		{"bare peer address", nil, "192.0.2.4", "192.0.2.4"},
 		{"ipv6 peer", nil, "[2001:db8::1]:443", "2001:db8::1"},
+		{"a public peer cannot choose its key", map[string]string{"CF-Connecting-IP": "203.0.113.7"}, "8.8.8.8:5000", "8.8.8.8"},
+		{"the edge inside the cluster is believed", map[string]string{"CF-Connecting-IP": "8.8.4.4"}, "127.0.0.1:5000", "8.8.4.4"},
 		{"blank headers fall through", map[string]string{"CF-Connecting-IP": "  ", "X-Forwarded-For": ","}, "192.0.2.4:1", "192.0.2.4"},
 		{"unparseable peer and header share one bucket", map[string]string{"CF-Connecting-IP": "junk"}, "pipe", unknownClient},
 	}

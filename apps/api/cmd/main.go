@@ -101,6 +101,10 @@ type apiConfig struct {
 	// carriers put many people behind one address, so it is set high.
 	// 0 turns it off.
 	PostsContactRevealsPerNetworkDay int `env:"POSTS_CONTACT_REVEALS_PER_NETWORK_DAY" envDefault:"300"`
+	// PostsRevealNetworkSecret keys the stored network of a reveal
+	// (HMAC); unset turns the per-network cap off. A secret, shared by
+	// every replica so they count alike.
+	PostsRevealNetworkSecret string `env:"POSTS_REVEAL_NETWORK_SECRET" envDefault:""`
 
 	// SearchBackend selects how the q text matches:
 	//   tsvector — search_tsv @@ plainto_tsquery on the GIN index,
@@ -371,7 +375,7 @@ func main() {
 	}
 	svc.AddCleanupMethod(flagLimiter.Close)
 	registerFlagsAdmin(ctx, mux, jm, pool.DB, flagLimiter, svc.SecurityManager(), cfg.SourceAdminEnabled)
-	registerPostRoutes(ctx, mux, jobqueue.New(pool.DB), svc.SecurityManager(), cfg.PostsContactRevealsPerDay, cfg.PostsContactRevealsPerNetworkDay)
+	registerPostRoutes(ctx, mux, jobqueue.New(pool.DB), svc.SecurityManager(), cfg.PostsContactRevealsPerDay, cfg.PostsContactRevealsPerNetworkDay, cfg.PostsRevealNetworkSecret)
 
 	mux.HandleFunc("GET /admin/variants/rejected", requireAdmin(variantsRejectedHandler(pool.DB)))
 

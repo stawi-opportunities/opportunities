@@ -2,6 +2,7 @@ package jobqueue
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -158,21 +159,44 @@ type RevealRequest struct {
 	PerProfileDay, PerNetworkDay int
 }
 
-// NetworkKeyOf is the hashed network of an IP address: the address for
-// IPv4, its /64 for IPv6 (one subscriber's block), "" when ip is invalid.
-func NetworkKeyOf(ip string) string {
+// NetworkKeyOf is the network of an IP address, keyed with secret
+// (HMAC-SHA256): the address for IPv4, its /64 for IPv6 (one subscriber's
+// block). It is "" when ip is invalid or secret is empty (no network cap):
+// an unkeyed hash of the small IPv4 space could be reversed.
+func NetworkKeyOf(secret []byte, ip string) string {
+	if len(secret) == 0 {
+		return ""
+	}
 	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
 	if err != nil {
 		return ""
 	}
-	key := addr.Unmap().String()
-	if addr.Unmap().Is6() {
+	addr = addr.Unmap()
+	key := addr.String()
+	if addr.Is6() {
 		if p, err := addr.Prefix(64); err == nil {
 			key = p.String()
 		}
 	}
-	sum := sha256.Sum256([]byte("contact-reveal:" + key))
-	return hex.EncodeToString(sum[:])
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("contact-reveal:" + key))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// ContactRevealRetention is how long a reveal is kept: it bounds the daily
+// caps (24 h) and the "people who viewed your number" count of a post,
+// which runs at most 30 days plus renewals.
+const ContactRevealRetention = 90 * 24 * time.Hour
+
+// PurgeContactReveals deletes reveals older than ContactRevealRetention
+// (who looked at which number, and from which network).
+func (s *Store) PurgeContactReveals(ctx context.Context, now time.Time) (int64, error) {
+	res := s.product()(ctx, false).WithContext(ctx).
+		Where("revealed_at < ?", now.Add(-ContactRevealRetention)).Delete(&ListingContactReveal{})
+	if res.Error != nil {
+		return 0, fmt.Errorf("purge contact reveals: %w", res.Error)
+	}
+	return res.RowsAffected, nil
 }
 
 func (s *Store) RevealPostContact(ctx context.Context, req RevealRequest) (phone, method string, err error) {

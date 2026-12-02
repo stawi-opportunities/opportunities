@@ -51,7 +51,7 @@ func servePosts(t *testing.T, store postStore, auth security.Authenticator, path
 	if auth != nil {
 		mgr = stubSecurityManager{auth: auth}
 	}
-	registerPostRoutes(context.Background(), mux, store, mgr, 30, 300)
+	registerPostRoutes(context.Background(), mux, store, mgr, 30, 300, "test-secret")
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
