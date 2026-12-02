@@ -199,6 +199,7 @@ func Accept(in Input) Result {
 		AmountMax:     variant.SalaryMax,
 		Attributes:    attrs,
 		ScrapedAt:     now,
+		HoldReason:    jobHoldReason(kind, opp.Title, variant.Description),
 	}
 	return Result{Accepted: payload}
 }

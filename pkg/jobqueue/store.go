@@ -303,6 +303,17 @@ var systemHiddenReasons = []string{"smoke-test source", reconcileHiddenReason, e
 // systemHiddenReasonPrefix: DeactivateSource reasons ("source stopped: ...").
 const systemHiddenReasonPrefix = "source stopped"
 
+// HeldHiddenReason is the hidden_reason of a listing held as a suspected
+// scam for reason (crawlaccept hold reasons), "" for none. It is not a
+// system reason, so crawls keep the listing hidden and an admin unhide
+// releases it for good.
+func HeldHiddenReason(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	return "held: suspected scam (" + reason + ")"
+}
+
 // moderatedSQL is the predicate "this row is hidden by a moderator" for the
 // opportunities table or alias a.
 func moderatedSQL(a string) string {
@@ -331,6 +342,11 @@ type Canonical struct {
 	// when this observation carries no deadline, a stored one matching that
 	// default is cleared rather than kept.
 	BoardDefaultDeadline bool
+	// HoldReason, when set, keeps a new listing off the site as a suspected
+	// scam (crawlaccept.HoldReason): it is stored hidden with this as its
+	// hidden_reason, which a crawl never clears, until a moderator unhides
+	// it. A listing already in the catalogue is not held again.
+	HoldReason string
 }
 
 // SetEmbedding writes a pgvector embedding for an opportunity. Fail-open
@@ -563,10 +579,10 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			canonical_id, slug, kind, source_id, title, description, how_to_apply, issuing_entity,
 			country, region, city, remote, apply_url, posted_at, deadline, currency,
 			amount_min, amount_max, employment_type, seniority, geo_scope, status,
-			first_seen_at, last_seen_at, attributes, hidden)
+			first_seen_at, last_seen_at, attributes, hidden, hidden_reason)
 		VALUES (?, ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), NULLIF(?,''),
 			NULLIF(?,''), ?, ?, ?, ?, NULLIF(?,''), NULLIF(?,0), NULLIF(?,0),
-			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, ?)
+			NULLIF(?,''), NULLIF(?,''), NULLIF(?,''), 'active', ?, ?, ?::jsonb, ?, NULLIF(?,''))
 		ON CONFLICT (canonical_id) DO UPDATE SET
 			title=CASE WHEN `+ownsRowSQL+` THEN COALESCE(NULLIF(EXCLUDED.title,''),opportunities.title) ELSE opportunities.title END,
 			description=CASE WHEN length(COALESCE(EXCLUDED.description,'')) > length(COALESCE(opportunities.description,'')) THEN EXCLUDED.description ELSE opportunities.description END,
@@ -598,7 +614,7 @@ func (s *Store) CompleteIngest(ctx context.Context, item Item, c Canonical) (Com
 			canonicalID, slug, c.Kind, c.SourceID, c.Title, description, c.HowToApply, c.IssuingEntity,
 			c.Country, c.Region, c.City, c.Remote, c.ApplyURL, c.PostedAt, c.Deadline, c.Currency,
 			c.AmountMin, c.AmountMax, c.EmploymentType, c.Seniority, c.GeoScope,
-			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID,
+			c.SeenAt, c.SeenAt, string(rowAttrs), c.SourceID == SmokeTestSourceID || c.HoldReason != "", c.HoldReason,
 			c.SourceID, c.SourceID, c.SourceID, c.SourceID, c.SourceID, SmokeTestSourceID).Error; err != nil {
 			return fmt.Errorf("upsert opportunity: %w", err)
 		}

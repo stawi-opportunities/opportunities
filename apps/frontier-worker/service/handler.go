@@ -372,6 +372,10 @@ func (h *Handler) runOne(ctx context.Context, u frontier.URL) {
 			emitErr = err
 			continue
 		}
+		telemetry.RecordAcceptedEmployer(src.ID, eventPayload.Kind, strings.TrimSpace(eventPayload.IssuingEntity) != "")
+		if eventPayload.HoldReason != "" {
+			telemetry.RecordHeld(eventPayload.Kind, eventPayload.HoldReason)
+		}
 	}
 
 	// If any required emit failed, the variant never reached the

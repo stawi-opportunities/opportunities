@@ -698,6 +698,10 @@ pages:
 			}
 			jobsEmitted++
 			telemetry.RecordOpportunityReady(kind)
+			telemetry.RecordAcceptedEmployer(src.ID, kind, eventPayload.IssuingEntity != "")
+			if eventPayload.HoldReason != "" {
+				telemetry.RecordHeld(kind, eventPayload.HoldReason)
+			}
 		}
 
 		// Record them before the page's progress is persisted, so a slice

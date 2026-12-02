@@ -216,6 +216,7 @@ func (p *PostgresProcessor) process(ctx context.Context, item jobqueue.Item) err
 		EmploymentType: attrString(a, "employment_type"), Seniority: attrString(a, "seniority"),
 		GeoScope: attrString(a, "geo_scope"), Remote: in.Remote || attrString(a, "remote_type") == "remote",
 		AmountMin: in.AmountMin, AmountMax: in.AmountMax, SeenAt: in.ScrapedAt, Attributes: a,
+		HoldReason: jobqueue.HeldHiddenReason(in.HoldReason),
 	}
 	c.PostedAt = attrTime(a, "posted_at")
 	c.Deadline = attrTime(a, "deadline")

@@ -95,3 +95,71 @@ func TestIngest_InformalJobsWithoutEmployerReachTheCatalog(t *testing.T) {
 		require.False(t, r.Hidden, "%s is live", r.Title)
 	}
 }
+
+// A suspected scam is stored held (hidden, with the reason), stays held on
+// the next crawl, and once a moderator releases it later crawls leave it
+// live.
+func TestIngest_SuspectedScamIsHeldUntilReleased(t *testing.T) {
+	ctx := context.Background()
+	open := func() *gorm.DB {
+		g, err := gorm.Open(postgres.New(postgres.Config{Conn: testhelpers.PostgresContainerNoMigrate(t, ctx)}), &gorm.Config{})
+		require.NoError(t, err)
+		return g
+	}
+	crawl, product := open(), open()
+	require.NoError(t, crawl.AutoMigrate(&domain.Source{}, &jobqueue.QueueRecord{}, &jobqueue.IngestEventRecord{}, &jobqueue.CatalogCommandRecord{}))
+	require.NoError(t, product.AutoMigrate(&jobqueue.OpportunityRecord{}, &jobqueue.OpportunityIdentityRecord{}, &jobqueue.OpportunityDedupeKeyRecord{}, &jobqueue.OpportunitySourceRecord{}))
+	store := jobqueue.New(func(context.Context, bool) *gorm.DB { return crawl }).
+		WithProductDB(func(context.Context, bool) *gorm.DB { return product })
+	_, file, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	kinds, err := opportunity.LoadFromDir(filepath.Join(filepath.Dir(file), "..", "..", "..", "definitions", "opportunity-kinds"))
+	require.NoError(t, err)
+	src := &domain.Source{BaseModel: domain.BaseModel{ID: "classifieds-ke"}, Type: domain.SourceGenericHTML,
+		BaseURL: "https://classifieds.example.com", Status: domain.SourceActive, Country: "KE", Language: "en", Kinds: []string{"job"}}
+	require.NoError(t, crawl.Create(src).Error)
+	normalizer := normalize.New(geocode.New())
+	proc := NewPostgresProcessor(store, "w", 10, 1, time.Second, time.Minute, 3)
+
+	crawlOnce := func() {
+		t.Helper()
+		res := crawlaccept.Accept(crawlaccept.Input{Opp: domain.ExternalOpportunity{
+			Kind: "job", Title: "House help needed", ExternalID: "scam-1",
+			Description: "House help needed in Kileleshwa, good pay. Registration fee Ksh 500 on interview day.",
+			SourceURL:   "https://classifieds.example.com/ads/scam-1", AnchorLocation: &domain.Location{City: "Nairobi", Country: "KE"},
+		}, Source: src, Kinds: kinds, Normalizer: normalizer})
+		require.Nil(t, res.Rejected)
+		id := res.Accepted.VariantID
+		body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicVariantsIngested, *res.Accepted))
+		require.NoError(t, err)
+		require.NoError(t, store.Enqueue(ctx, jobqueue.EnqueueRequest{VariantID: id, SourceID: src.ID, IdempotencyKey: id, Payload: body}))
+		require.NoError(t, proc.drain(ctx))
+	}
+	state := func() (bool, string) {
+		t.Helper()
+		var row struct {
+			Hidden       bool
+			HiddenReason *string
+		}
+		require.NoError(t, product.Raw(`SELECT hidden, hidden_reason FROM opportunities`).Scan(&row).Error)
+		if row.HiddenReason == nil {
+			return row.Hidden, ""
+		}
+		return row.Hidden, *row.HiddenReason
+	}
+
+	crawlOnce()
+	hidden, reason := state()
+	require.True(t, hidden, "a suspected scam is not published")
+	require.Equal(t, "held: suspected scam (fee)", reason)
+
+	crawlOnce()
+	hidden, _ = state()
+	require.True(t, hidden, "a crawl does not release a held listing")
+
+	// The moderator's unhide (apps/api jobs_admin) releases it for good.
+	require.NoError(t, product.Exec(`UPDATE opportunities SET hidden=false, hidden_reason=NULL`).Error)
+	crawlOnce()
+	hidden, reason = state()
+	require.False(t, hidden, "a released listing stays live: %s", reason)
+}
