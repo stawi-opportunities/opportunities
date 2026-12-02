@@ -3,6 +3,7 @@ import {
   SITE_NAME,
   buildJobPosting,
   buildMeta,
+  contactCardHtml,
   escapeHtml,
   headTags,
   isExpired,
@@ -476,5 +477,81 @@ describe('source credit (RemoteOK and Jobicy terms)', () => {
     const himalayas = snap({ apply_url: 'https://himalayas.app/companies/acme/jobs/dev' });
     expect(redistributionForbidden(himalayas)).toBe(true);
     expect(redistributionForbidden(snap({ source_credit: remoteok }))).toBe(false);
+  });
+});
+
+describe('free posts (apply_channel stawi_post)', () => {
+  const PHONE = '+254712345678';
+  const post = (over: Partial<JobSnapshot> = {}) =>
+    snap({
+      slug: 'house-help-kisumu-ab12cd34',
+      title: 'House help',
+      issuing_entity: '',
+      apply_url: 'https://stawicv.com/jobs/house-help-kisumu-ab12cd34/#contact',
+      amount_min: 8000,
+      amount_max: 10000,
+      currency: 'KES',
+      attributes: {
+        apply_channel: 'stawi_post',
+        poster: 'household',
+        salary_period: 'month',
+        start_date: '2026-12-05',
+        contact_method: 'both',
+        employer_verified: false,
+        employment_type: 'full_time',
+      },
+      ...over,
+    });
+
+  it('a household post has no JobPosting (no hiring organisation)', () => {
+    expect(ld(post())).toBeNull();
+    // Even if a name slipped into issuing_entity.
+    expect(ld(post({ issuing_entity: 'Household' }))).toBeNull();
+  });
+
+  it('a business post has JobPosting with the business, pay per period, no apply action and no phone', () => {
+    const out = ld(
+      post({
+        issuing_entity: 'Mama Njeri Salon',
+        attributes: { ...post().attributes, poster: 'business', contact_phone: PHONE },
+      })
+    );
+    expect(out).not.toBeNull();
+    expect(out!.hiringOrganization).toEqual({ '@type': 'Organization', name: 'Mama Njeri Salon' });
+    expect(out!.baseSalary).toMatchObject({ currency: 'KES', value: { unitText: 'MONTH' } });
+    expect(out!.potentialAction).toBeUndefined();
+    const text = JSON.stringify(out);
+    expect(text).not.toContain('712345678');
+    expect(text).not.toMatch(/tel:|wa\.me/);
+  });
+
+  it('renders a contact card that asks to sign in, never a number, and links nowhere external', () => {
+    const html = renderArticle(
+      post({ attributes: { ...post().attributes, contact_phone: PHONE } }),
+      '<p>Cook and clean.</p>',
+      NOW
+    );
+    expect(html).toContain('id="contact"');
+    expect(html).toContain('Posted by a household');
+    expect(html).toContain('Sign in to see the phone number');
+    expect(html).toContain('/login/?next=%2Fjobs%2Fhouse-help-kisumu-ab12cd34%2F%23contact');
+    expect(html).toContain('<dt class="text-sm font-semibold text-secondary">Start</dt>');
+    expect(html).toContain('5 Dec 2026');
+    expect(html).toContain('KES 8,000–10,000/month');
+    expect(html).toContain('href="#contact"');
+    expect(html).not.toContain('712345678');
+    expect(html).not.toMatch(/tel:|wa\.me|Apply on/);
+  });
+
+  it('an expired post takes no calls', () => {
+    const html = contactCardHtml(post(), true);
+    expect(html).toContain('no longer taking calls');
+    expect(html).not.toContain('Sign in to see');
+  });
+
+  it('names a business poster', () => {
+    expect(contactCardHtml(post({ issuing_entity: 'Duka <b>Bora</b>', attributes: { ...post().attributes, poster: 'business' } }), false)).toContain(
+      'Posted by Duka &lt;b&gt;Bora&lt;/b&gt;'
+    );
   });
 });

@@ -26,6 +26,7 @@ import {
 } from '../../ui/app/src/utils/listing';
 import { categoryLabel } from '../../ui/app/src/utils/format';
 import { daysUntil } from '../../ui/app/src/utils/deadline';
+import { isPostListing, posterLine, startLine } from '../../ui/app/src/utils/postListing';
 
 import brand from '../../ui/data/brand.json';
 
@@ -372,6 +373,9 @@ export function buildJobPosting(
   opts: { url: string; descriptionHtml: string; now: number; siteUrl: string }
 ): Record<string, unknown> | null {
   if (redistributionForbidden(snap)) return null;
+  // A household's post names no hiring organisation, which Google requires:
+  // no JobPosting (and so nothing to leak about the poster).
+  if (isPostListing(snap) && attr(snap, 'poster') === 'household') return null;
   const title = cleanTitle(snap);
   const company = cleanCompany(snap);
   const posted = snap.posted_at ? isoInstant(snap.posted_at) : null;
@@ -435,7 +439,7 @@ export function buildJobPosting(
     ld.baseSalary = { '@type': 'MonetaryAmount', currency, value };
   }
 
-  if (snap.apply_url && /^https?:\/\//i.test(snap.apply_url)) {
+  if (!isPostListing(snap) && snap.apply_url && /^https?:\/\//i.test(snap.apply_url)) {
     // Applications happen on the employer's (or board's) site.
     ld.potentialAction = {
       '@type': 'ApplyAction',
@@ -521,6 +525,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     if (emp) facts.push(['Job type', emp]);
     if (sen) facts.push(['Level', sen]);
     facts.push(['Pay', pay || 'Not stated']);
+    if (isPostListing(snap)) facts.push(['Start', startLine(snap)]);
   } else if (pay) {
     facts.push(['Value', pay]);
   }
@@ -550,8 +555,11 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     }
   }
 
+  const post = isPostListing(snap);
   const applyBtn = (cls: string) =>
-    !expired && safeExternalUrl(snap.apply_url)
+    post && !expired
+      ? `<a href="#contact" class="${cls}" data-testid="contact-button">Contact the employer</a>`
+      : !post && !expired && safeExternalUrl(snap.apply_url)
       ? `<a href="${e(loginHref)}" class="${cls}" rel="nofollow" data-testid="apply-button"><span class="min-w-0 break-words">${e(applyLabel)}</span></a>`
       : `<a href="/${route.prefix}/" class="${cls}">Browse open ${e(route.plural.toLowerCase())}</a>`;
 
@@ -584,6 +592,8 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
       : '',
     timeline,
     '</header>',
+    // A free post's contact card; the island portals the live card here.
+    post ? `<div data-slot="contact">${contactCardHtml(snap, expired)}</div>` : '',
     route.kind === 'job' ? skillsHtml(snap) : '',
     `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${promoteSectionHeadingsHtml(descriptionHtml)}</section>`,
     // Slots the job island fills (OpportunityDetail, enhance mode): the
@@ -699,6 +709,28 @@ function skillsHtml(snap: JobSnapshot): string {
       : '',
     '</section>',
   ].join('');
+}
+
+/**
+ * The "Contact the employer" card of a post, as a signed-out visitor sees
+ * it (ContactEmployerCard.tsx draws the same box). It never carries the
+ * number: that is revealed client-side, after sign-in, by the api.
+ */
+export function contactCardHtml(snap: JobSnapshot, expired: boolean): string {
+  const e = escapeHtml;
+  const back = `/jobs/${encodeURIComponent(snap.slug)}/#contact`;
+  const body = expired
+    ? '<p class="mt-3 text-main">This job is no longer taking calls.</p>'
+    : '<p class="mt-3 text-main">Sign in to see the phone number. It is free.</p>' +
+      `<a href="/login/?next=${e(encodeURIComponent(back))}" class="btn-primary btn-block btn-lg mt-4 h-auto whitespace-normal py-3 text-center leading-snug" rel="nofollow" data-testid="contact-signin">Sign in to see the phone number</a>`;
+  return (
+    '<section id="contact" aria-labelledby="contact-heading" class="mt-8 scroll-mt-28 rounded-leaf bg-surface-muted p-5 sm:p-6" data-testid="contact-card">' +
+    '<h2 id="contact-heading" class="text-xl font-bold text-main">Contact the employer</h2>' +
+    `<p class="mt-1 text-sm text-secondary">${e(posterLine(snap))}</p>` +
+    `<div aria-live="polite">${body}</div>` +
+    '<p class="mt-4 text-sm text-secondary">Never pay to get a job. If someone asks you for money, <a href="#report" class="link">report this ad</a>.</p>' +
+    '</section>'
+  );
 }
 
 function ago(iso: string, now: number): string {
