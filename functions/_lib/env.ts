@@ -13,6 +13,18 @@ export interface Env {
   E2E_CACHE_NS_HEADER?: string;
   /** Tests only: API pages per sitemap chunk (default 5). */
   SITEMAP_PAGES_PER_CHUNK?: string;
+  /**
+   * Tests only: the clock (epoch ms) pages are rendered at, so the e2e
+   * fixtures' dates ("28 days left") read the same on the server as in the
+   * browser, whose clock the tests fix. Unset in production.
+   */
+  E2E_NOW?: string;
+}
+
+/** Now, for rendering dates into a page: E2E_NOW in tests, else the clock. */
+export function serverNow(env: Env): number {
+  const fixed = Number(env.E2E_NOW);
+  return env.E2E_NOW && Number.isFinite(fixed) ? fixed : Date.now();
 }
 
 export function apiBase(env: Env): string {

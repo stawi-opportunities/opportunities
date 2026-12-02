@@ -223,7 +223,12 @@ expiry sweep ignores a window-feed source's crawl history (only MaxAge
 applies), the worker supersedes any reconcile of one it is handed, and the
 crawler setup Job's data fixture marks such sources' runs recorded complete
 before this as `feed_window` and supersedes their open or parked
-reconciles. In recipes, an empty page past the first
+reconciles. An unpaginated api recipe is never complete either, unless it
+sets `list.complete_response` (the endpoint answers every posting the
+board holds, as Ajira's `getVacancies` does): then a pass is complete, an
+empty response observes nothing (never a takedown), and a response that
+carries a GraphQL `errors` list beside its data is truncated as
+`response_errors`. In recipes, an empty page past the first
 ends an HTML `next_link` or API `cursor` crawl as `ambiguous_end`, as
 `page_param` does, and so does an API cursor that does not advance.
 
@@ -364,6 +369,46 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   list is a window feed: a pass never takes listings down, and an empty
   list expires nothing. Adverts leave by MaxAge (they print no structured
   closing date).
+- **Government e-recruitment portals** (2026-12-02; robots.txt and terms
+  checked with the opportunities-bot UA; no challenge, no login, only the
+  public queries each portal's own pages send):
+  - **Tanzania Ajira portal** (`portal.ajira.go.tz`, PSRS): the public
+    vacancies page reads `getVacancies` from the portal's GraphQL API
+    (`POST /candidates/graphql`, unauthenticated). The recipe posts that
+    query (`list.method: POST`, `list.body`) and also asks for the duties,
+    qualifications and salary scale the advert page shows, so one request
+    a pass reads the board (9 adverts on the day, 8 open). It lists every
+    open and recently closed advert, so a pass is complete
+    (`list.complete_response`); closed adverts are not listings
+    (`list.exclude_records` on `vacancyStatus.isClosed`). Listings link to
+    the portal's public advert page (`/view-advert/<id>`). robots.txt is
+    not served (the SPA answers it with HTML: no rules); no terms found.
+  - **Kenya NEAIMS** (`neaims.go.ke`, National Employment Authority): the
+    public jobs page posts `{"page":n,"size":8}` to
+    `api.neaims.go.ke/api/v1/jobs/public/list`; the recipe asks for 50 a
+    page, 0-based, 3s apart (827 jobs, 17 pages, on the day). Most are
+    jobs abroad for Kenyans through licensed agencies (house helps,
+    drivers, guards, cleaners, trades in the Gulf), located where the work
+    is; the portal's own test postings are excluded (a page whose records
+    are all excluded does not end the crawl). Paging ends on an
+    empty page, so a pass is never vouched for as complete; listings
+    expire by their closing date. `api.neaims.go.ke/robots.txt` answers
+    403, which RFC 9309 (and `pkg/robots`) read as no restriction; the
+    portal's robots.txt is the SPA (no rules); no terms found.
+  - **Kenya PSC** (`psckjobs.go.ke`, PSCIMS): the active-adverts page is
+    one table, and an advert's details open by ASP.NET postback, which
+    the crawler does not send, so each row is a listing
+    (`list.inline_items`) linked to the table (`#advert-<number>`); a row
+    with no title, no advert number or another row's number truncates the
+    pass (`inline_item_unusable`), since rows have no page to report. Rows
+    for serving officers only are left out. It had no adverts on the day
+    (the fixture of a populated table is the Internet Archive's copy of
+    2025-12-20: 52 rows, 20 open to the public); the list is a window
+    feed, so an empty table takes nothing down. robots.txt is 404 (allow);
+    no terms found.
+  - **KEMRI e-recruitment** (`erecruitment.kemri.go.ke:7070`) did not
+    answer from this network (connection timeout on 7070 and 443), so it
+    is not seeded.
 - **NGO Jobs in Africa**: Yoast sitemap index (`/sitemap_index.xml`, so a
   renamed or split job sitemap is still found; `sitemap_pattern: noo_job`
   reads only the job sitemaps), job pages with microdata.

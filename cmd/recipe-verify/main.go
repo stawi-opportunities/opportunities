@@ -131,9 +131,11 @@ func main() {
 
 	// API mode extracts inline from the JSON response — there are no
 	// separate detail pages, so skip the detail-sample gate and verify
-	// straight from the live API call (stage 3) + opportunity.Verify.
-	if rec.Acquisition == "api" {
-		fmt.Printf("\n── 2. api extraction (live JSON → Verify) ──\n")
+	// straight from the live API call (stage 3) + opportunity.Verify. A
+	// recipe whose listing rows are the listings (list.inline_items) has
+	// none either.
+	if rec.Acquisition == "api" || rec.List.InlineItems {
+		fmt.Printf("\n── 2. list-page extraction (live api or listing → Verify) ──\n")
 		ex := recipe.NewExecutor(&rec, fetcher)
 		items, _, status, _, done, perr := ex.Page(ctx, src, recipe.PageState{})
 		if perr != nil {

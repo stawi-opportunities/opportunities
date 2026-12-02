@@ -361,13 +361,18 @@ func (a *recipesAdmin) dryRunRecipe(ctx context.Context, src *domain.Source, rec
 	pageSummary["items"] = previews
 	out["page"] = pageSummary
 
-	if rec.Acquisition == "api" {
+	// An api recipe, or one whose listing rows are the listings
+	// (list.inline_items), has no detail pages: the page above is the gate.
+	if rec.Acquisition == "api" || rec.List.InlineItems {
 		out["pass_rate"] = 0.0
 		if len(items) > 0 {
 			out["pass_rate"] = float64(verified) / float64(len(items))
 		}
 		out["verified"] = len(items) > 0 && verified > 0
 		out["gate"] = "api_page"
+		if rec.List.InlineItems {
+			out["gate"] = "list_page"
+		}
 		return out, nil
 	}
 

@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "/candidates/graphql",
+    "method": "POST",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "body": "{\"operationName\":\"GetVacancies\",\"query\":\"query GetVacancies { getVacancies { id scheme { id codeNo dutiesResponsibilities qualifications salaryScale { name } emp { id name } } openDate closeDate noOfPost vacancyStatus { isClosed } } }\",\"variables\":{}}",
+    "items_path": "$.data.getVacancies",
+    "complete_response": true,
+    "exclude_records": {
+      "$.vacancyStatus.isClosed": "^true$"
+    },
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 3000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.scheme.codeNo",
+      "transform": [
+        "collapse_ws"
+      ],
+      "required": true
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.scheme[\"dutiesResponsibilities\",\"qualifications\"]",
+      "join": "\n<p><strong>Qualifications</strong></p>\n",
+      "transform": [
+        "trim"
+      ],
+      "required": true
+    },
+    "issuing_entity": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.scheme.emp.name",
+      "transform": [
+        "collapse_ws"
+      ],
+      "required": true
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.id",
+      "prefix": "/view-advert/",
+      "transform": [
+        "absolute_url"
+      ],
+      "required": true
+    },
+    "anchor_country": {
+      "from": [
+        "const"
+      ],
+      "const": "TZ"
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.openDate",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "deadline": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.closeDate",
+      "transform": [
+        "parse_date"
+      ]
+    },
+    "attributes": {
+      "vacancies": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.noOfPost"
+      },
+      "salary_scale": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.scheme.salaryScale.name",
+        "transform": [
+          "collapse_ws"
+        ]
+      }
+    }
+  }
+}

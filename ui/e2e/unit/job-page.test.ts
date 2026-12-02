@@ -9,6 +9,7 @@ import {
   jsonForScript,
   locationParts,
   plainText,
+  promoteSectionHeadingsHtml,
   redistributionForbidden,
   renderArticle,
   seoTitle,
@@ -237,6 +238,103 @@ describe('article and status inputs', () => {
     expect(html).not.toContain('>?</span>');
     expect(html).not.toContain('<span class="min-w-0 break-words"></span>');
     expect(renderArticle(snap(), '<p>d</p>', NOW)).toContain('>Safaricom</span>');
+  });
+});
+
+describe('renderArticle: the article the job island keeps (enhance mode)', () => {
+  it('marks job articles for enhancing and carries every slot the island fills', () => {
+    const html = renderArticle(snap(), '<p>d</p>', NOW);
+    expect(html).toMatch(/data-ssr="job" data-enhance>/);
+    for (const slot of ['after-description', 'after-article', 'apply-card', 'aside-extra', 'apply-bar']) {
+      expect(html.match(new RegExp(`data-slot="${slot}"`, 'g'))).toHaveLength(1);
+    }
+    // Slots sit after the description, and the apply links live inside theirs.
+    expect(html.indexOf('data-slot="after-description"')).toBeGreaterThan(html.indexOf('prose-job'));
+    expect(html).toMatch(/data-slot="apply-card"><div[^>]*><a [^>]*data-testid="apply-button"/);
+    expect(html).toMatch(/data-slot="apply-bar"><a [^>]*data-testid="apply-button"/);
+  });
+
+  it('other listing types are not enhanced (their island renders a richer body)', () => {
+    const html = renderArticle(snap({ kind: 'scholarship' }), '<p>d</p>', NOW);
+    expect(html).toContain('data-ssr="job"');
+    expect(html).not.toContain('data-enhance');
+  });
+
+  it('breadcrumbs name the country and category, as the island did', () => {
+    const html = renderArticle(snap({ categories: ['data_science'] }), '<p>d</p>', NOW);
+    const nav = html.slice(html.indexOf('<nav aria-label="Breadcrumb"'), html.indexOf('</nav>'));
+    expect(nav).toContain('href="/jobs/"');
+    expect(nav).toContain('<a href="/l/ke/" class="rounded underline-offset-[3px] hover:text-main hover:underline">Kenya</a>');
+    expect(nav).toContain('href="/categories/data_science/"');
+    expect(nav).toContain('>Data Science &amp; Analytics</a>');
+    expect(nav.match(/<span aria-hidden="true">\/<\/span>/g)).toHaveLength(2);
+    // Not a two-letter code: no country crumb. No category: none either.
+    const bare = renderArticle(snap({ anchor_location: { country: 'Kenya' } }), '<p>d</p>', NOW);
+    expect(bare.slice(bare.indexOf('<nav'), bare.indexOf('</nav>'))).not.toContain('/l/');
+    expect(bare.slice(bare.indexOf('<nav'), bare.indexOf('</nav>'))).not.toContain('/categories/');
+  });
+
+  it('lists required and nice-to-have skills, escaped', () => {
+    const html = renderArticle(
+      snap({ attributes: { employment_type: 'full_time', skills: ['SQL', '<b>Excel</b>', 7], skills_nice_to_have: ['Python'] } }),
+      '<p>d</p>',
+      NOW
+    );
+    expect(html).toContain('>Required skills</h3>');
+    expect(html).toContain('>SQL</li>');
+    expect(html).toContain('>&lt;b&gt;Excel&lt;/b&gt;</li>');
+    expect(html).not.toContain('>7</li>');
+    expect(html).toContain('>Python</li>');
+    expect(html.indexOf('skills-heading')).toBeLessThan(html.indexOf('prose-job'));
+    expect(renderArticle(snap(), '<p>d</p>', NOW)).not.toContain('skills-heading');
+  });
+
+  it('draws how much of the posted → closes window is gone', () => {
+    // Posted 27 Nov, closes 27 Dec, now 29 Nov 09:00: 2.375 of 30 days.
+    const html = renderArticle(snap(), '<p>d</p>', NOW);
+    const pct = Number(html.match(/rounded-full bg-brand" style="width:([\d.]+)%"/)![1]);
+    expect(pct).toBeCloseTo((2.375 / 30) * 100, 1);
+    expect(html).toContain(`style="left:${pct}%"`);
+    // No posted date: words only, no bar.
+    const noPosted = renderArticle(snap({ posted_at: undefined }), '<p>d</p>', NOW);
+    expect(noPosted).toContain('role="group"');
+    expect(noPosted).not.toContain('bg-brand');
+  });
+});
+
+describe('promoteSectionHeadingsHtml (DescriptionBody\'s outline pass, on the server)', () => {
+  it('turns a short label paragraph before a list into an h2, dropping the colon', () => {
+    expect(promoteSectionHeadingsHtml('<p>Key responsibilities:</p>\n<ul><li>a</li></ul>')).toBe(
+      '<h2>Key responsibilities</h2>\n<ul><li>a</li></ul>'
+    );
+    expect(promoteSectionHeadingsHtml('<p><strong>What we offer</strong></p><ol><li>a</li></ol>')).toBe(
+      '<h2>What we offer</h2><ol><li>a</li></ol>'
+    );
+  });
+
+  it('leaves sentences, long text, paragraphs not followed by a list, and nested paragraphs alone', () => {
+    for (const html of [
+      '<p>You will lead the team. Apply now</p><ul><li>a</li></ul>',
+      '<p>Done.</p><ul><li>a</li></ul>',
+      `<p>${'x'.repeat(71)}</p><ul><li>a</li></ul>`,
+      '<p>Benefits</p><p>Good pay</p>',
+      '<ul><li><p>Nested label</p><ul><li>a</li></ul></li></ul>',
+      '<p>Label</p>text<ul><li>a</li></ul>',
+    ]) {
+      expect(promoteSectionHeadingsHtml(html)).toBe(html);
+    }
+  });
+
+  it('escapes the heading text and copes with br inside', () => {
+    expect(promoteSectionHeadingsHtml('<p>R&amp;D <br>team</p><ul><li>a</li></ul>')).toBe(
+      '<h2>R&amp;D team</h2><ul><li>a</li></ul>'
+    );
+  });
+
+  it('renderArticle applies it to the description', () => {
+    expect(renderArticle(snap(), '<p>The role entails</p><ul><li>a</li></ul>', NOW)).toContain(
+      '<section class="prose-job mt-8" aria-label="Job description"><h2>The role entails</h2><ul>'
+    );
   });
 });
 

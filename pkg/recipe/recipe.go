@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -49,8 +50,10 @@ type FieldExtractor struct {
 	Label string `json:"label,omitempty"`
 	// Join, when set, reads a "record" JSON path that resolves to a list
 	// of plain values as one value joined by Join (Himalayas'
-	// locationRestrictions: ["Kenya", "Uganda"] → "Kenya; Uganda").
-	// Without it a list resolves to nothing, as before.
+	// locationRestrictions: ["Kenya", "Uganda"] → "Kenya; Uganda"; a union
+	// path $["duties","requirements"] joins two fields). Without it a
+	// list resolves to nothing, as before. On an "xpath" source it joins
+	// the text of every node the expression matches (a row's cells).
 	Join string `json:"join,omitempty"`
 }
 
@@ -218,8 +221,29 @@ type ListRule struct {
 	// original does not become a second listing. Copies are the same
 	// advert when employer, title and description all match; a new batch
 	// under a generic title is kept.
-	CollapseReposts bool       `json:"collapse_reposts,omitempty"`
-	Pagination      Pagination `json:"pagination"`
+	CollapseReposts bool `json:"collapse_reposts,omitempty"`
+	// Body is the JSON request body of an api listing read by POST
+	// (Method "POST"): a GraphQL query, or a search filter the board's own
+	// page posts. "{page}" in it is replaced with the page number in
+	// page_param mode (pagination.param is then unused). Only read-only
+	// queries belong here; the HTTP client retries a POST like a GET.
+	Body string `json:"body,omitempty"`
+	// CompleteResponse marks an unpaginated api endpoint whose one
+	// response lists every posting the board holds (Ajira's getVacancies),
+	// so a pass over it is complete and may reconcile. An empty response
+	// observes nothing and never reconciles, and a response that carries
+	// errors (a GraphQL "errors" list beside partial data) is truncated.
+	CompleteResponse bool `json:"complete_response,omitempty"`
+	// ExcludeRecords maps a record JSON path to a regular expression: an
+	// api record whose value at any of the paths matches is not a listing
+	// (a portal's own test postings). api mode only.
+	ExcludeRecords map[string]string `json:"exclude_records,omitempty"`
+	// InlineItems reads each list.item_selector match on the listing page
+	// as one listing, built from that element alone (a table row): for
+	// boards whose listing has no per-advert page to fetch. Each item's
+	// apply_url must be distinct, since it identifies the listing.
+	InlineItems bool       `json:"inline_items,omitempty"`
+	Pagination  Pagination `json:"pagination"`
 }
 
 type DetailRule struct {
@@ -377,6 +401,7 @@ func (r *Recipe) Validate() error {
 	if enc := r.List.Encoding; enc != "" && (!validPayloadEncodings[enc] || r.Acquisition != "api") {
 		errs = append(errs, fmt.Errorf("list.encoding %q: only %q, in api acquisition", enc, PayloadZlibByteObject))
 	}
+	errs = append(errs, r.List.validateRequestShape(r.Acquisition)...)
 	if r.List.DetailPattern != "" {
 		if _, err := regexp.Compile(r.List.DetailPattern); err != nil {
 			errs = append(errs, fmt.Errorf("list.detail_pattern: %w", err))
@@ -455,3 +480,60 @@ func (r *Recipe) Validate() error {
 
 	return errors.Join(errs...)
 }
+
+// validateRequestShape checks the list rule's POST body, completeness,
+// record exclusion and inline-item settings against the acquisition and
+// pagination they need.
+func (l ListRule) validateRequestShape(acquisition string) []error {
+	var errs []error
+	if l.Body != "" {
+		switch {
+		case acquisition != "api":
+			errs = append(errs, errors.New("list.body: only in api acquisition"))
+		case !strings.EqualFold(l.Method, http.MethodPost):
+			errs = append(errs, fmt.Errorf("list.body needs list.method POST, not %q", l.Method))
+		case len(l.Tenants) > 0:
+			errs = append(errs, errors.New("list.body: not with list.tenants"))
+		case l.Pagination.Mode == "cursor":
+			errs = append(errs, errors.New("list.body: cursor pagination is not supported"))
+		case l.Pagination.Mode == "page_param" && !strings.Contains(l.Body, bodyPagePlaceholder):
+			errs = append(errs, fmt.Errorf("list.body: page_param pagination needs %s in the body", bodyPagePlaceholder))
+		case l.Pagination.Mode == "page_param" && !json.Valid([]byte(strings.ReplaceAll(l.Body, bodyPagePlaceholder, "1"))),
+			l.Pagination.Mode != "page_param" && !json.Valid([]byte(l.Body)):
+			errs = append(errs, errors.New("list.body is not valid JSON"))
+		}
+	}
+	if l.CompleteResponse && (acquisition != "api" || l.Pagination.Mode != "none" || len(l.Tenants) > 0 || l.Window) {
+		errs = append(errs, errors.New("list.complete_response: only for one unpaginated api endpoint that is not a window feed"))
+	}
+	if len(l.ExcludeRecords) > 0 && acquisition != "api" {
+		errs = append(errs, errors.New("list.exclude_records: only in api acquisition"))
+	}
+	for path, expr := range l.ExcludeRecords {
+		if strings.TrimSpace(path) == "" {
+			errs = append(errs, errors.New("list.exclude_records: empty path"))
+		}
+		if _, err := regexp.Compile(expr); err != nil {
+			errs = append(errs, fmt.Errorf("list.exclude_records[%q]: %w", path, err))
+		}
+	}
+	if l.InlineItems {
+		switch {
+		case l.Mode != "selector" || acquisition != "selectors":
+			errs = append(errs, errors.New("list.inline_items: only in selector mode"))
+		case l.ItemSelector == "":
+			errs = append(errs, errors.New("list.inline_items needs list.item_selector"))
+		case l.LinkPattern != "":
+			errs = append(errs, errors.New("list.inline_items: not with list.link_pattern"))
+		}
+		if l.ItemSelector != "" {
+			if _, err := cascadia.Compile(l.ItemSelector); err != nil {
+				errs = append(errs, fmt.Errorf("list.item_selector: %w", err))
+			}
+		}
+	}
+	return errs
+}
+
+// bodyPagePlaceholder in list.body is replaced with the page number.
+const bodyPagePlaceholder = "{page}"
