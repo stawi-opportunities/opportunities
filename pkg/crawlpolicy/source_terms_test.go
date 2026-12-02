@@ -55,8 +55,7 @@ func TestRedistributionForbidden_ReadsTheSourceStampFirst(t *testing.T) {
 // URL in the source-credit list is link_back (or stricter), so a source the
 // listing page credits always keeps its own apply URL.
 func TestSourceTerms_LinkBackHostsComeFromTheCreditList(t *testing.T) {
-	credits, err := attribution.Credits()
-	require.NoError(t, err)
+	credits := attribution.Credits()
 	require.NotEmpty(t, credits)
 	var want []string
 	for _, c := range credits {

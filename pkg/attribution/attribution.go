@@ -12,10 +12,10 @@ package attribution
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
-	"sync"
 )
 
 //go:embed credits.json
@@ -42,37 +42,56 @@ type Listing struct {
 	URL  string `json:"url"`
 }
 
-var (
-	loadOnce sync.Once
-	credits  []Credit
-	errLoad  error
-)
+// credits is the parsed credit list. The file is embedded, so a list that
+// does not parse, is empty, or names a source without hosts is a build
+// defect: the process fails at start rather than running without the
+// credits and link-backs the sources' terms require (fail closed).
+var credits = mustParse(creditsJSON)
 
-// Credits returns the bundled credit list.
-func Credits() ([]Credit, error) {
-	loadOnce.Do(func() {
-		errLoad = json.Unmarshal(creditsJSON, &credits)
-		if errLoad != nil {
-			errLoad = fmt.Errorf("parse credits.json: %w", errLoad)
+func mustParse(raw []byte) []Credit {
+	list, err := parse(raw)
+	if err != nil {
+		panic(fmt.Sprintf("attribution: %v", err))
+	}
+	return list
+}
+
+func parse(raw []byte) ([]Credit, error) {
+	var list []Credit
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("parse credits.json: %w", err)
+	}
+	if len(list) == 0 {
+		return nil, errors.New("credits.json lists no sources")
+	}
+	for _, c := range list {
+		if strings.TrimSpace(c.Name) == "" || len(c.Hosts) == 0 {
+			return nil, fmt.Errorf("credits.json: source %q has no name or no hosts", c.Name)
 		}
-	})
-	return credits, errLoad
+	}
+	return list, nil
+}
+
+// Credits returns a copy of the bundled credit list.
+func Credits() []Credit {
+	out := make([]Credit, len(credits))
+	for i, c := range credits {
+		c.Hosts = append([]string(nil), c.Hosts...)
+		out[i] = c
+	}
+	return out
 }
 
 // For returns the credit owed for a listing a source recorded at boardURL
 // (a lineage row's source_url or apply_url): the source's name and boardURL
 // itself, when boardURL is an http(s) page on a credited source's host.
 func For(boardURL string) (Listing, bool) {
-	list, err := Credits()
-	if err != nil {
-		return Listing{}, false
-	}
 	u, err := url.Parse(strings.TrimSpace(boardURL))
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
 		return Listing{}, false
 	}
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	for _, c := range list {
+	for _, c := range credits {
 		for _, h := range c.Hosts {
 			if host == h || strings.HasSuffix(host, "."+h) {
 				return Listing{Name: c.Name, URL: u.String()}, true

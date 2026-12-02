@@ -35,15 +35,11 @@ var noRedistributionSourceHosts = []string{"himalayas.app"}
 // linkBackSourceHosts are the hosts of the sources whose terms require a
 // credit and link back: the source-credit list (pkg/attribution,
 // credits.json), so the credit shown on the listing page and the apply URL
-// kept for it can never disagree. A credit list that fails to load (it is
-// embedded and tested) leaves none.
+// kept for it can never disagree. The list is embedded and parsed at start
+// (attribution panics on a bad one), so it never comes back empty.
 var linkBackSourceHosts = sync.OnceValue(func() []string {
-	credits, err := attribution.Credits()
-	if err != nil {
-		return nil
-	}
 	var hosts []string
-	for _, c := range credits {
+	for _, c := range attribution.Credits() {
 		for _, h := range c.Hosts {
 			if h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), "."); h != "" {
 				hosts = append(hosts, h)

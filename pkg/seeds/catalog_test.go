@@ -293,8 +293,7 @@ func TestWorkdayAfricaFilterOnlyOnBoardsAddedForAfrica(t *testing.T) {
 // un-retired source whose terms set attribution duties has a credit, so its
 // listings' pages show it.
 func TestSourceCreditsNameSeededSources(t *testing.T) {
-	credits, err := attribution.Credits()
-	require.NoError(t, err)
+	credits := attribution.Credits()
 	seeded := map[string]bool{}
 	for _, s := range loadRepoSeeds(t) {
 		seeded[string(s.SourceType)+" "+s.BaseURL] = true

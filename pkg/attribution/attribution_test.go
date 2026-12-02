@@ -36,8 +36,7 @@ func TestFor(t *testing.T) {
 }
 
 func TestCreditsAreComplete(t *testing.T) {
-	list, err := Credits()
-	require.NoError(t, err)
+	list := Credits()
 	require.NotEmpty(t, list)
 	for _, c := range list {
 		require.NotEmpty(t, c.Name)
@@ -46,4 +45,31 @@ func TestCreditsAreComplete(t *testing.T) {
 		require.NotEmpty(t, c.Hosts, c.Name)
 		require.NotEmpty(t, c.Terms, c.Name)
 	}
+}
+
+// A credit list that would leave sources uncredited fails closed: the
+// embedded file is parsed at start and a bad one panics.
+func TestMustParse_FailsClosed(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"not json", `{`},
+		{"empty list", `[]`},
+		{"source without hosts", `[{"name":"RemoteOK","hosts":[]}]`},
+		{"source without a name", `[{"name":" ","hosts":["remoteok.com"]}]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Panics(t, func() { mustParse([]byte(tc.raw)) })
+		})
+	}
+	require.NotPanics(t, func() { mustParse(creditsJSON) })
+}
+
+// Credits hands out a copy: a caller cannot change the shared list.
+func TestCredits_ReturnsACopy(t *testing.T) {
+	a := Credits()
+	a[0].Hosts[0] = "changed.example"
+	require.NotEqual(t, "changed.example", Credits()[0].Hosts[0])
 }
