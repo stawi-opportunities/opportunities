@@ -36,6 +36,12 @@ func TestParsePayRange_LocalPayTexts(t *testing.T) {
 		{"KES 2 million", 2_000_000, 2_000_000, true},
 		{"$1.5 million", 1_500_000, 1_500_000, true},
 		{"UGX 1500000 per month", 1_500_000, 1_500_000, true},
+		{"$2,000 - $3,000", 2000, 3000, true},
+		{"KES 20,000 - KES 30,000 per month", 20000, 30000, true},
+		{"Pay: between 20,000 and 30,000", 20000, 30000, true},
+		{"between 20,000 and 30,000 customers", 0, 0, false},
+		{"Salary between KES 20,000 and 30,000", 20000, 30000, true},
+		{"KES 20,000 and 2 days off", 20000, 20000, true},
 		{"Posted 2025, salary 30k", 30000, 30000, true},
 		{"3-5 years exp, KES 30,000", 30000, 30000, true},
 		// Not pay: phone numbers, years, durations, codes, ids, prose

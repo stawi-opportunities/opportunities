@@ -15,7 +15,12 @@ var moneyNumberRe = regexp.MustCompile(`(?i)` + moneyNumber)
 
 // rangeTailRe is the second figure of a range right after the first
 // ("80-120k", "50 to 70K"), whose multiplier applies to both.
-var rangeTailRe = regexp.MustCompile(`(?i)^\s*(?:-|–|—|to)\s*` + moneyNumber)
+// The second figure may repeat the currency ("$2,000 - $3,000"); "and"
+// joins a range only after "between" ("between 20,000 and 30,000").
+var rangeTailRe = regexp.MustCompile(`(?i)^\s*(-|–|—|to|and)\s*(?:kes|kshs?\.?|ugx|tzs|tshs?|ushs?|shs?\.?|rwf|frw|etb|usd|us\$|eur|gbp|ngn|\$|€|£|₦)?\s*` + moneyNumber)
+
+// betweenRe ends the text before a range written "between X and Y".
+var betweenRe = regexp.MustCompile(`(?i)\bbetween\s*(?:kes|kshs?\.?|ugx|tzs|usd|us\$|\$|€|£)?\s*$`)
 
 var (
 	// phoneRe finds phone numbers, which ads put beside the pay: a local
@@ -78,10 +83,11 @@ func ParsePayRange(s string) (lo, hi float64, ok bool) {
 			unit = text[loc[4]:loc[5]]
 		}
 		top, topUnit := f, unit
-		if t := rangeTailRe.FindStringSubmatchIndex(text[end:]); t != nil {
-			if h, hok := amount(text[end+t[2] : end+t[3]]); hok {
-				if t[4] >= 0 {
-					topUnit = text[end+t[4] : end+t[5]]
+		if t := rangeTailRe.FindStringSubmatchIndex(text[end:]); t != nil &&
+			(!strings.EqualFold(text[end+t[2]:end+t[3]], "and") || betweenRe.MatchString(text[:numStart])) {
+			if h, hok := amount(text[end+t[4] : end+t[5]]); hok {
+				if t[6] >= 0 {
+					topUnit = text[end+t[6] : end+t[7]]
 				}
 				// "80-120k": the closing multiplier applies to the
 				// opening figure when that has none and is smaller.
