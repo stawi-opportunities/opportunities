@@ -18,6 +18,8 @@ import { postCopy as c } from '@/postjob/copy';
 import {
   displayState,
   emptyForm,
+  draftErrorMessage,
+  formFromDraft,
   formFromPost,
   mapServerError,
   newIdempotencyKey,
@@ -27,6 +29,7 @@ import {
   type PostForm as Form,
 } from '@/postjob/form';
 import { recordPosting } from '@/postjob/probe';
+import { clearDraftToken, takeDraftToken } from '@/postjob/draft';
 
 const PAGE_PATH = '/post-job/';
 
@@ -42,13 +45,15 @@ const PAGE_PATH = '/post-job/';
 export default function PostJob() {
   const { hasSession, ready, state } = useAuth();
   const signedIn = hasSession && state !== 'unauthenticated';
+  // A WhatsApp/SMS draft link's token, read once (out of the URL already).
+  const [draftToken] = useState(() => takeDraftToken());
 
   if (!ready && !hasSession) return <PageSkeleton />;
-  if (!signedIn) return <SignInGate />;
-  return <SignedInPostJob />;
+  if (!signedIn) return <SignInGate draft={Boolean(draftToken)} />;
+  return <SignedInPostJob draftToken={draftToken} />;
 }
 
-function SignedInPostJob() {
+function SignedInPostJob({ draftToken }: { draftToken: string | null }) {
   const { state } = useAuth();
   // Ask only once the session is restored (a hinted session may still be
   // initializing; asking then would fail and read as "not available").
@@ -62,6 +67,8 @@ function SignedInPostJob() {
   });
   useEffect(() => {
     if (cfgQ.data) recordPosting(cfgQ.data.enabled);
+    // Posting off: the draft link cannot be used here; do not keep it.
+    if (cfgQ.data && !cfgQ.data.enabled) clearDraftToken();
   }, [cfgQ.data]);
 
   if (state === 'error') return <Unavailable />;
@@ -69,13 +76,28 @@ function SignedInPostJob() {
   const cfg = cfgQ.data;
   if (!cfg || !cfg.enabled) return <Unavailable />;
   if (cfg.blocker === 'phone_required' || cfg.verifiedPhones.length === 0) return <PhoneRequired />;
-  return <Poster config={cfg} />;
+  return <Poster config={cfg} draftToken={draftToken} />;
 }
 
 type View = { kind: 'form' } | { kind: 'edit'; post: Post } | { kind: 'done'; post: Post };
 
-function Poster({ config }: { config: PostingConfig }) {
+function Poster({ config, draftToken }: { config: PostingConfig; draftToken: string | null }) {
   const qc = useQueryClient();
+  const [useDraft, setUseDraft] = useState(true);
+  const draftQ = useQuery({
+    queryKey: ['post-draft', draftToken],
+    queryFn: () => postsApi.claimPostDraft(draftToken!),
+    enabled: Boolean(draftToken),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  // Claimed or refused: the one-time token is done with either way.
+  useEffect(() => {
+    if (draftQ.isSuccess || draftQ.isError) clearDraftToken();
+  }, [draftQ.isSuccess, draftQ.isError]);
+  const draftError = draftQ.isError ? draftErrorMessage(toRpcError(draftQ.error)) : null;
+  const draft = useDraft ? draftQ.data : undefined;
   const { push: toast } = useToast();
   const [view, setView] = useState<View>({ kind: 'form' });
   const [formKey, setFormKey] = useState(0);
@@ -137,6 +159,7 @@ function Poster({ config }: { config: PostingConfig }) {
     },
     onSuccess: (post) => {
       attemptKey.current = newIdempotencyKey();
+      setUseDraft(false);
       setView({ kind: 'done', post });
       refresh();
       requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
@@ -175,8 +198,13 @@ function Poster({ config }: { config: PostingConfig }) {
   });
 
   const initial = useMemo(
-    () => (view.kind === 'edit' ? formFromPost(view.post, config) : emptyForm(config)),
-    [view, config]
+    () =>
+      view.kind === 'edit'
+        ? formFromPost(view.post, config)
+        : draft
+          ? formFromDraft(draft.post, config)
+          : emptyForm(config),
+    [view, config, draft]
   );
 
   return (
@@ -201,27 +229,45 @@ function Poster({ config }: { config: PostingConfig }) {
               </h1>
               {view.kind === 'form' && <p className="lead mt-3">{c('page.lead')}</p>}
             </header>
-            <PostForm
-              key={view.kind === 'edit' ? `edit-${view.post.id}` : `new-${formKey}`}
-              config={config}
-              initial={initial}
-              mode={view.kind === 'edit' ? 'edit' : 'create'}
-              busy={create.isPending || update.isPending}
-              serverErrors={serverErrors}
-              formError={formError}
-              onSubmit={(f) =>
-                view.kind === 'edit' ? update.mutate({ id: view.post.id, f }) : create.mutate(f)
-              }
-              onCancel={
-                view.kind === 'edit'
-                  ? () => {
-                      setView({ kind: 'form' });
-                      setServerErrors({});
-                      setFormError('');
-                    }
-                  : undefined
-              }
-            />
+            {view.kind === 'form' && draft && (
+              <p className="callout mb-6" role="status" data-testid="draft-note">
+                {c('draft.note')}
+              </p>
+            )}
+            {view.kind === 'form' && useDraft && draftError && (
+              <p className="callout-warn mb-6" role="alert" data-testid="draft-error">
+                {draftError}
+              </p>
+            )}
+            {view.kind === 'form' && draftQ.isLoading ? (
+              <div aria-busy="true" aria-label={c('draft.loading')} className="skeleton h-96" />
+            ) : (
+              <PostForm
+                key={
+                  view.kind === 'edit'
+                    ? `edit-${view.post.id}`
+                    : `new-${formKey}${draft ? '-draft' : ''}`
+                }
+                config={config}
+                initial={initial}
+                mode={view.kind === 'edit' ? 'edit' : 'create'}
+                busy={create.isPending || update.isPending}
+                serverErrors={serverErrors}
+                formError={formError}
+                onSubmit={(f) =>
+                  view.kind === 'edit' ? update.mutate({ id: view.post.id, f }) : create.mutate(f)
+                }
+                onCancel={
+                  view.kind === 'edit'
+                    ? () => {
+                        setView({ kind: 'form' });
+                        setServerErrors({});
+                        setFormError('');
+                      }
+                    : undefined
+                }
+              />
+            )}
             {view.kind === 'form' && config.postsPerDay > 0 && config.openPostsMax > 0 && (
               <p className="mt-4 text-sm text-secondary">
                 {c('form.limits', { day: config.postsPerDay, open: config.openPostsMax })}
@@ -344,7 +390,7 @@ function Done({
   );
 }
 
-function SignInGate() {
+function SignInGate({ draft }: { draft: boolean }) {
   const { login } = useAuth();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -355,7 +401,7 @@ function SignInGate() {
         data-testid="post-signin"
       >
         <h1 className="text-3xl">{c('gate.title')}</h1>
-        <p className="text-secondary">{c('gate.lead')}</p>
+        <p className="text-secondary">{draft ? c('gate.leadDraft') : c('gate.lead')}</p>
         <Button
           size="lg"
           block

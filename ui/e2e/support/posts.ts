@@ -41,6 +41,11 @@ export type PostingSeed = {
   /** Board state per post id (default: in_review while open). */
   board?: Record<string, BoardState>;
   reveals?: Record<string, number>;
+  /**
+   * WhatsApp/SMS drafts by token: the PostInput to prefill, or the refusal
+   * ClaimPostDraft gives (denied: another phone; gone: expired/used).
+   */
+  drafts?: Record<string, Record<string, unknown> | 'denied' | 'gone'>;
   /** Contact reveal answer per slug: ok (default), limit, unavailable. */
   contact?: Record<string, 'ok' | 'limit' | 'unavailable'>;
 };
@@ -123,6 +128,14 @@ export function postingBackend(seed: PostingSeed = {}) {
       return { post: out(p) };
     },
     ListMyPosts: () => ({ posts: posts.map(out) }),
+    ClaimPostDraft: (b) => {
+      const d = seed.drafts?.[String(b.token)];
+      if (d === 'denied') {
+        throw new RpcError('permission_denied', 403, 'sign in with the phone number you sent the message from');
+      }
+      if (!d || d === 'gone') throw new RpcError('not_found', 404, 'this link has expired or was already used');
+      return { post: d, expires_at: new Date(Date.now() + DAY).toISOString() };
+    },
     GetMyPost: (b) => ({ post: out(own(b.id)) }),
     UpdateMyPost: (b) => {
       const p = own(b.id);

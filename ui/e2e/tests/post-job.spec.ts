@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { islandReady, mockBackends } from '../support/mock';
-import { candidateState, signIn } from '../support/session';
+import { candidateState, routeSession, signIn } from '../support/session';
 import { PHONE, postingBackend, type MockPost, type PostingSeed } from '../support/posts';
 // @ts-ignore -- plain ESM fixture module
 import { BUSINESS_POST_SLUG, NOW, POST_SLUG } from '../fixtures/data.mjs';
@@ -312,4 +312,75 @@ test('no serious or critical accessibility problems on the form, my posts and th
   await expect(page.getByTestId('contact-show')).toBeVisible();
   expect(await scan()).toEqual([]);
   expect(backend.revealCalls).toHaveLength(0);
+});
+
+test.describe('a job sent by WhatsApp (draft link)', () => {
+  const TOKEN = 'dr_e2e_4f7a9c2b';
+
+  test('signed out: the token leaves the URL at once, survives sign-in and prefills the form', async ({ page }) => {
+    const backend = postingBackend({
+      drafts: {
+        [TOKEN]: {
+          occupation: 'Mjenzi wa ukuta',
+          description: 'Kujenga ukuta wa mawe kwa siku tano, Machakos.',
+          town: 'Machakos',
+          country: 'KE',
+          pay: { min: 1000, max: 1200, currency: 'KES', period: 'day' },
+          contact_phone: PHONE,
+          contact_method: 'whatsapp',
+        },
+      },
+    });
+    const state = candidateState();
+    await mockBackends(page);
+    await routeSession(page, state);
+    await backend.install(page);
+    const sentReferer: string[] = [];
+    page.on('request', (r) => {
+      const ref = r.headers()['referer'];
+      if (ref) sentReferer.push(ref);
+    });
+
+    await page.goto(`/post-job/?draft=${TOKEN}`);
+    // Gone from the address bar before the island even renders.
+    expect(new URL(page.url()).search).toBe('');
+    const gate = page.getByTestId('post-signin');
+    await expect(gate).toContainText('the phone number you sent the message from');
+    await gate.getByRole('button', { name: 'Sign in' }).click();
+    await page.waitForURL((u) => u.pathname === '/auth/callback/', { timeout: 20_000 });
+    await page.waitForURL((u) => u.pathname === '/post-job/', { timeout: 20_000, waitUntil: 'load' });
+
+    await expect(page.getByTestId('draft-note')).toHaveText(/Filled in from your WhatsApp message/);
+    const form = page.getByTestId('post-form');
+    await expect(form.getByLabel('Another job')).toHaveValue('Mjenzi wa ukuta');
+    await expect(form.getByLabel('Town or area')).toHaveValue('Machakos');
+    await expect(form.getByLabel('From', { exact: true })).toHaveValue('1000');
+    await expect(form.getByRole('radio', { name: 'Day', exact: true })).toHaveAttribute('aria-checked', 'true');
+    await expect(form.getByRole('radio', { name: 'WhatsApp' })).toHaveAttribute('aria-checked', 'true');
+    await expect(form.getByLabel('Your phone number')).toHaveValue(PHONE);
+    expect(backend.calls.filter((c) => c.method === 'ClaimPostDraft').map((c) => c.body)).toEqual([{ token: TOKEN }]);
+    // Used once, then forgotten; never in a URL or Referer.
+    expect(await page.evaluate(() => sessionStorage.getItem('stawi.postDraft'))).toBeNull();
+    expect(page.url()).not.toContain(TOKEN);
+    expect(sentReferer.filter((r) => r.includes(TOKEN))).toEqual([]);
+
+    await form.getByRole('button', { name: 'Post the job' }).click();
+    await expect(page.getByTestId('post-done')).toBeVisible();
+    expect(backend.calls.find((c) => c.method === 'CreatePost')!.body).toMatchObject({
+      post: { occupation: 'Mjenzi wa ukuta', contact_method: 'whatsapp', pay: { min: 1000, max: 1200, period: 'day' } },
+    });
+  });
+
+  test('signed in with another phone: a plain message and an empty form', async ({ page }) => {
+    const backend = await signedIn(page, { drafts: { [TOKEN]: 'denied' } });
+    await page.goto(`/post-job/?draft=${TOKEN}`);
+    expect(new URL(page.url()).search).toBe('');
+    await expect(page.getByTestId('draft-error')).toContainText('Sign in with the phone number you sent the message from');
+    await expect(page.getByTestId('draft-note')).toHaveCount(0);
+    const form = page.getByTestId('post-form');
+    await expect(form.getByLabel('Town or area')).toHaveValue('');
+    await expect(form.getByLabel('Describe the job')).toHaveValue('');
+    expect(backend.calls.filter((c) => c.method === 'ClaimPostDraft')).toHaveLength(1);
+    expect(await page.evaluate(() => sessionStorage.getItem('stawi.postDraft'))).toBeNull();
+  });
 });

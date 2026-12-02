@@ -94,6 +94,16 @@ const EN = {
   'form.review': 'Every new job is checked by our team before it goes live. This is usually quick.',
   'form.limits': 'You can post up to {day} jobs a day and keep {open} open at a time.',
 
+  // WhatsApp / SMS draft
+  'draft.note': 'Filled in from your WhatsApp message — check it and post.',
+  'draft.loading': 'Opening your message…',
+  'draft.phone':
+    'Sign in with the phone number you sent the message from to open it. You can also fill in the form below.',
+  'draft.gone':
+    'This link has expired or was already used. Send the message again, or fill in the form below.',
+  'draft.error': 'We could not open your message. Fill in the form below.',
+  'gate.leadDraft': 'Sign in with the phone number you sent the message from to see your job.',
+
   // Server errors
   'err.invalid': 'Something in the job is not right. Check it and try again.',
   'err.phone': 'Use the phone number you signed in with.',

@@ -285,6 +285,15 @@ export const postsApi = {
 
   renewMyPost: async (id: string, durationDays: number): Promise<Post> =>
     toPost((await rpc<PostRes>('RenewMyPost', { id, duration_days: durationDays })).post),
+
+  /**
+   * The post a WhatsApp/SMS message described, to prefill the form (the
+   * response's PostInput has the same field names as a Post).
+   */
+  claimPostDraft: async (token: string): Promise<{ post: Post; expiresAt: string }> => {
+    const r = await rpc<PostRes & { expiresAt?: string }>('ClaimPostDraft', { token });
+    return { post: toPost(r.post), expiresAt: str(r.expiresAt) };
+  },
 };
 
 // --- apps/api routes (the gateway keeps the /opportunities prefix) ---

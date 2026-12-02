@@ -89,6 +89,20 @@ describe('postsApi', () => {
     expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toMatchObject({ page_token: 't2' });
   });
 
+  it('claims a draft by token', async () => {
+    fetchMock.mockResolvedValue({
+      post: { occupation: 'Cook', contactPhone: '+254712345678' },
+      expiresAt: '2026-12-03T10:00:00Z',
+    });
+    const r = await postsApi.claimPostDraft('dr_token123');
+    expect(r.post.occupation).toBe('Cook');
+    expect(r.post.contactPhone).toBe('+254712345678');
+    expect(r.expiresAt).toBe('2026-12-03T10:00:00Z');
+    const [path, init] = fetchMock.mock.calls[0]!;
+    expect(path).toBe('/ats/ats.v1.AtsService/ClaimPostDraft');
+    expect(JSON.parse(init.body)).toEqual({ token: 'dr_token123' });
+  });
+
   it('throws RpcError', async () => {
     fetchMock.mockRejectedValue(
       new Error('API 412: {"code":"failed_precondition","message":"off"}')

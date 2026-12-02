@@ -15,3 +15,8 @@
 # Referer (the app also strips it from the address bar once read).
 /ats/invite*
   Referrer-Policy: no-referrer
+# A WhatsApp/SMS draft link (/post-job/?draft=<token>) is a one-time
+# credential: never sent on as a Referer (head.html also moves it out of the
+# address bar before anything else runs).
+/post-job*
+  Referrer-Policy: no-referrer

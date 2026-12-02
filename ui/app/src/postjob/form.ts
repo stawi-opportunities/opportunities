@@ -98,6 +98,41 @@ export function formFromPost(
   };
 }
 
+/**
+ * The form prefilled from a WhatsApp/SMS draft. The sender's number is the
+ * contact when it is one of the verified phones (it should be: the server
+ * checks the caller signed in with it), else the first verified phone.
+ */
+export function formFromDraft(
+  p: Post,
+  config: Pick<PostingConfig, 'defaultDurationDays' | 'verifiedPhones'>
+): PostForm {
+  const f = formFromPost(p, config);
+  const phone = config.verifiedPhones.includes(p.contactPhone)
+    ? p.contactPhone
+    : (config.verifiedPhones[0] ?? '');
+  return { ...f, contactPhone: phone, country: p.country || 'KE' };
+}
+
+/** What to tell the poster when a draft link cannot be opened. */
+export function draftErrorMessage(err: RpcError): string | null {
+  switch (err.code) {
+    case 'permission_denied':
+      return c('draft.phone');
+    case 'not_found':
+      // A plain 404 (no Connect body) is a backend without the RPC.
+      return err.message ? c('draft.gone') : null;
+    case 'failed_precondition':
+    case 'unimplemented':
+      return null;
+    case 'unavailable':
+    case 'deadline_exceeded':
+      return c('err.network');
+    default:
+      return c('draft.error');
+  }
+}
+
 /** The job name the form names: the pick, else what was typed. */
 export function jobName(f: PostForm): string {
   return (f.occupation || f.otherJob).trim();
