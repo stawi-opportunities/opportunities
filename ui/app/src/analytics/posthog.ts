@@ -40,6 +40,34 @@ function whenIdle(cb: () => void): void {
 }
 
 /**
+ * PostHog options. Privacy: every input's value is masked in session
+ * replay (maskAllInputs, which covers the poster's phone picker), and any
+ * element with the class ph-no-capture (PostHog's default block class) is
+ * neither autocaptured nor recorded: revealed phone numbers, their tel: and
+ * wa.me links and the verified-phone labels carry it.
+ */
+export function posthogOptions(posthogHost: string) {
+  return {
+    api_host: posthogHost || 'https://us.i.posthog.com',
+    // Autocapture covers pageviews + clicks + form submits across every
+    // React island without per-component instrumentation. The custom
+    // `capture` events below are layered on top for funnel queries.
+    capture_pageview: true,
+    autocapture: true,
+    // Web vitals (LCP, CLS, INP) — these used to live in OpenObserve
+    // RUM. PostHog ships them as performance events in 1.137+.
+    capture_performance: true,
+    // Session replay is sampled server-side per the project's recording
+    // settings; the flag here just enables eligibility. Every input is
+    // masked; structural DOM + navigations are captured.
+    session_recording: {
+      maskAllInputs: true,
+      blockClass: 'ph-no-capture',
+    },
+  };
+}
+
+/**
  * Initialise PostHog. Returns true when init ran (or already had run),
  * false when the API key is missing.
  */
@@ -56,26 +84,7 @@ export function initPostHog(): boolean {
   initialised = true;
   whenIdle(() => {
     void import('posthog-js').then(({ default: posthog }) => {
-      posthog.init(posthogApiKey, {
-        api_host: posthogHost || 'https://us.i.posthog.com',
-        // Autocapture covers pageviews + clicks + form submits across every
-        // React island without per-component instrumentation. The custom
-        // `capture` events below are layered on top for funnel queries.
-        capture_pageview: true,
-        autocapture: true,
-        // Web vitals (LCP, CLS, INP) — these used to live in OpenObserve
-        // RUM. PostHog ships them as performance events in 1.137+.
-        capture_performance: true,
-        // Session replay is sampled server-side per the project's
-        // recording settings; the flag here just enables eligibility.
-        // Mask user input fields by default — GDPR-pragmatic default;
-        // structural DOM + navigations are captured.
-        session_recording: {
-          maskAllInputs: true,
-        },
-        // Suppress posthog-js's own console banner in dev so it doesn't
-        // get noisy on hot reload.
-      });
+      posthog.init(posthogApiKey, posthogOptions(posthogHost));
       client = posthog;
       for (const fn of queue.splice(0)) fn(posthog);
     });

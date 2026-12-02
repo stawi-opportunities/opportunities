@@ -361,7 +361,10 @@ function Done({
       <h1 ref={headingRef} tabIndex={-1} className="text-3xl outline-none">
         {live ? c('done.liveTitle') : c('done.reviewTitle')}
       </h1>
-      <p className="text-secondary">
+      <p
+        className={live ? 'ph-no-capture text-secondary' : 'text-secondary'}
+        data-testid="done-lead"
+      >
         {live
           ? c('done.liveLead', { phone: prettyPhone(post.contactPhone) })
           : c('done.reviewLead')}

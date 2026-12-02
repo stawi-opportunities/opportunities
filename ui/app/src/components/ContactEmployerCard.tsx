@@ -132,7 +132,9 @@ export function ContactEmployerCard({
 function Revealed({ contact }: { contact: Contact }) {
   const phone = prettyPhone(contact.phone);
   return (
-    <div className="mt-3 flex flex-col gap-3" data-testid="contact-revealed">
+    // ph-no-capture: PostHog neither autocaptures (text, tel:/wa.me href) nor
+    // records in session replay anything in here; the number stays private.
+    <div className="ph-no-capture mt-3 flex flex-col gap-3" data-testid="contact-revealed">
       <p className="text-2xl font-bold tracking-wide text-main">{phone}</p>
       <div className="flex flex-col gap-2 sm:flex-row">
         {contact.telUrl && (

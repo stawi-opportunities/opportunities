@@ -277,9 +277,11 @@ export function PostForm({
           <label htmlFor={ids.contactPhone} className="field-label">
             {c('contact.phone')}
           </label>
+          {/* ph-no-capture: the verified numbers (option labels) stay out of
+              analytics and session replay. */}
           <select
             id={ids.contactPhone}
-            className="input-field"
+            className="ph-no-capture input-field"
             value={f.contactPhone}
             onChange={(e) => set({ contactPhone: e.target.value }, 'contactPhone')}
             aria-describedby={[

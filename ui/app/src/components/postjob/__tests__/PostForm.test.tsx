@@ -88,6 +88,18 @@ describe('PostForm', () => {
     expect(onSubmit).toHaveBeenCalled();
   });
 
+  it('keeps the verified phone numbers out of analytics (ph-no-capture on the picker)', () => {
+    setup();
+    const picker = screen.getByLabelText('Your phone number');
+    expect(picker).toHaveClass('ph-no-capture');
+    expect(picker.tagName).toBe('SELECT');
+    // The numbers appear only as the picker's option labels.
+    for (const o of Array.from(document.querySelectorAll('option'))) {
+      if (/\d{3} \d{3}/.test(o.textContent ?? ''))
+        expect(o.closest('.ph-no-capture')).not.toBeNull();
+    }
+  });
+
   it('opens the business name only when asked, and shows server errors on fields', () => {
     setup({
       serverErrors: { contactPhone: 'Use the phone number you signed in with.' },

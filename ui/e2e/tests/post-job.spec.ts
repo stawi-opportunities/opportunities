@@ -23,6 +23,25 @@ async function signedIn(page: Page, seed: PostingSeed | null, next = '/post-job/
   return backend;
 }
 
+/**
+ * Elements whose own text or href shows the poster's number but are not
+ * inside a ph-no-capture element (PostHog would autocapture or record them).
+ */
+async function phoneOutsideNoCapture(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    document.body.querySelectorAll('*').forEach((el) => {
+      const own = Array.from(el.childNodes)
+        .filter((n) => n.nodeType === Node.TEXT_NODE)
+        .map((n) => n.textContent ?? '')
+        .join('');
+      const href = el.getAttribute('href') ?? '';
+      if (/712\s?345\s?678/.test(own + href) && !el.closest('.ph-no-capture')) out.push(el.outerHTML.slice(0, 100));
+    });
+    return out;
+  });
+}
+
 /** The "Post a job — free" links in the header menu, footer and home. */
 const entryLinks = (page: Page) => page.locator('[data-post-job-link]');
 
@@ -255,7 +274,21 @@ test.describe('a post on the job page', () => {
 
   test('signed in: Show phone number reveals call and WhatsApp buttons', async ({ page }) => {
     const backend = postingBackend();
+    const problems: string[] = [];
+    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    page.on('console', (m) => {
+      if (m.type() === 'error' && /hydrat|did not match|Minified React error|createPortal/i.test(m.text())) {
+        problems.push(m.text());
+      }
+    });
     await signIn(page, candidateState(), `/jobs/${BUSINESS_POST_SLUG}/`, `/jobs/${BUSINESS_POST_SLUG}/`, backend.install);
+    // The server article is kept and enhanced in place (data-enhance); the
+    // live card replaces the server's signed-out one inside its slot.
+    await islandReady(page, 'mount-job-detail');
+    await expect(page.locator('[data-ssr="job"][data-enhance]')).toBeVisible();
+    await expect(page.locator('[data-slot="contact"] [data-testid="contact-card"]')).toHaveCount(1);
+    await expect(page.locator('#contact')).toHaveCount(1);
+    await expect(page.getByTestId('contact-button').filter({ visible: true })).toHaveText('Contact the employer');
     const card = page.getByTestId('contact-card');
     await expect(card).toContainText('Posted by Mama Njeri Salon');
     await expect(card).not.toContainText('712');
@@ -264,6 +297,8 @@ test.describe('a post on the job page', () => {
     await expect(card.getByTestId('contact-call')).toHaveAttribute('href', `tel:${PHONE}`);
     await expect(card.getByTestId('contact-whatsapp')).toHaveAttribute('href', 'https://wa.me/254712345678');
     expect(backend.revealCalls).toEqual([BUSINESS_POST_SLUG]);
+    expect(await phoneOutsideNoCapture(page)).toEqual([]);
+    expect(problems).toEqual([]);
   });
 
   test('signed in over the daily limit: a friendly message, no number', async ({ page }) => {
@@ -383,4 +418,19 @@ test.describe('a job sent by WhatsApp (draft link)', () => {
     expect(backend.calls.filter((c) => c.method === 'ClaimPostDraft')).toHaveLength(1);
     expect(await page.evaluate(() => sessionStorage.getItem('stawi.postDraft'))).toBeNull();
   });
+});
+
+test('a live post: the done screen names the number only inside ph-no-capture', async ({ page }) => {
+  const backend = await signedIn(page, { board: { post_1: 'live' } });
+  const form = page.getByTestId('post-form');
+  expect(await phoneOutsideNoCapture(page)).toEqual([]);
+  await form.getByRole('radio', { name: /^Cook/ }).click();
+  await form.getByLabel('Town or area').fill('Eldoret');
+  await form.getByLabel('Describe the job').fill('Cook for a small school kitchen, weekdays.');
+  await form.getByRole('button', { name: 'Post the job' }).click();
+  await expect(page.getByTestId('post-done').getByRole('heading')).toHaveText('Your job is live');
+  await expect(page.getByTestId('done-lead')).toContainText('+254 712 345 678');
+  await expect(page.getByTestId('done-lead')).toHaveClass(/ph-no-capture/);
+  expect(await phoneOutsideNoCapture(page)).toEqual([]);
+  expect(backend.posts[0]!.id).toBe('post_1');
 });
