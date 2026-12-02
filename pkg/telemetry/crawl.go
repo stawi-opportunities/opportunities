@@ -77,7 +77,7 @@ func InitCrawl() error {
 	}
 
 	PDFAdvertDocuments, err = meter.Int64Counter("crawl.pdf_adverts.documents.total",
-		metric.WithDescription("Advert PDFs read by the pdf_adverts engine, by profile and outcome (parsed/scanned/too_large/malformed/not_pdf/fetch_failed/closed/no_posts)"),
+		metric.WithDescription("Advert PDFs read by the pdf_adverts engine, by profile and outcome (parsed/scanned/too_large/malformed/not_pdf/fetch_failed/closed/no_posts; index_empty counts a pass whose index yielded none)"),
 	)
 	if err != nil {
 		return err

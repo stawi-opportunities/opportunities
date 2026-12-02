@@ -198,7 +198,7 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 		fields   map[string]string
 	}
 	var top, section sectionState
-	topOrdinal := 0
+	topKey := ""
 	seen := map[string]int{}
 	for i, m := range marks {
 		next := region.end
@@ -209,7 +209,7 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 			rule := p.c.sections[m.sub]
 			_, fields := parseLabels(text[m.end:max(next, m.end)], p)
 			if !rule.sub {
-				topOrdinal++
+				topKey = sectionKey(m.employer)
 				top = sectionState{employer: m.employer, fields: fields}
 				section = top
 				continue
@@ -257,8 +257,8 @@ func parseDocument(pages []string, docURL string, p *Profile, now time.Time) Doc
 		post.HowToApply = howToApply(apply, closingRaw)
 
 		key := post.Number
-		if p.Post.PerSection {
-			key = "s" + strconv.Itoa(topOrdinal) + "." + key
+		if p.Post.PerSection && topKey != "" {
+			key = topKey + "." + key
 		}
 		seen[key]++
 		if seen[key] > 1 {
@@ -623,6 +623,32 @@ func howToApply(apply, closingRaw string) string {
 		parts = append(parts, "**Closing date:** "+escapeMarkdown(c))
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// sectionKey is a section's name as a lineage key part ("Nandi County
+// Department of Health and Sanitation" → "health-and-sanitation"): the
+// name, not the section's position, so a re-upload with its departments
+// reordered keeps every post's key.
+func sectionKey(employer string) string {
+	name := strings.ToLower(employer)
+	if i := strings.Index(name, "department of "); i >= 0 {
+		name = name[i+len("department of "):]
+	}
+	var b strings.Builder
+	dash := false
+	for _, r := range name {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(r)
+			dash = false
+		default:
+			dash = true
+		}
+	}
+	return b.String()
 }
 
 // runeStart moves a byte offset back to the start of the rune it falls in,

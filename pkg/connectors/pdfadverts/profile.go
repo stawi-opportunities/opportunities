@@ -140,7 +140,8 @@ type PostRule struct {
 	// rule reads instead.
 	NotHeading string `json:"not_heading,omitempty"`
 	// PerSection: post numbers restart in every top-level section, so the
-	// lineage key carries the section's ordinal ("s2.5").
+	// lineage key carries the section's name ("health-and-sanitation.5"),
+	// never its position, which a re-upload may change.
 	PerSection bool `json:"per_section,omitempty"`
 	// HeadingEnd ends the heading (the first body sub-heading).
 	HeadingEnd string `json:"heading_end,omitempty"`

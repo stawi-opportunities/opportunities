@@ -398,6 +398,27 @@ func (s *ConnectorSuite) TestCrawl_EmptyIndexEndsThePass() {
 	s.Equal(1, p.pages)
 	s.Empty(p.jobs)
 	s.True(connectors.Exhausted(p.it))
+	// Counted, so a hop that stopped matching (a page builder renaming the
+	// element a scope names) shows on the dashboard, not only in logs.
+	var cur cursor
+	s.Require().NoError(json.Unmarshal(p.it.Cursor(), &cur))
+	s.Equal(map[string]int{DocIndexEmpty: 1}, cur.Docs)
+}
+
+// Nandi's current-adverts tab is found by the page builder's element id;
+// if the builder renames it, the pass finds nothing and says so.
+func (s *ConnectorSuite) TestCrawl_NandiScopeThatNoLongerMatchesIsCounted() {
+	page := strings.ReplaceAll(string(s.fixture("nandi-jobs.html")), "1557167629579-4ff39956-6d29", "renamed-tab")
+	s.web.set(nandiIndex, response{body: []byte(page), status: http.StatusOK})
+	ctx := context.Background()
+
+	p := drain(ctx, s.connector(time.Date(2026, 5, 20, 6, 0, 0, 0, time.UTC)).Crawl(ctx, source(nandiIndex)))
+
+	s.Require().NoError(p.it.Err())
+	s.Empty(p.jobs)
+	var cur cursor
+	s.Require().NoError(json.Unmarshal(p.it.Cursor(), &cur))
+	s.Equal(map[string]int{DocIndexEmpty: 1}, cur.Docs)
 }
 
 // A busy parser is not the document's fault: the pass stops and the

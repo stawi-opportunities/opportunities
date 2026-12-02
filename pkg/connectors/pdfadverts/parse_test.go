@@ -455,7 +455,7 @@ func TestParseDocument_CountyBoardAdverts(t *testing.T) {
 }
 
 // Numbered department headings are sections, not posts; post numbers
-// restart in each department, so their keys carry the department.
+// restart in each department, so their keys carry the department's name.
 func TestParseDocument_NumberedDepartmentsAreSections(t *testing.T) {
 	p := mustProfile(t, "nandi-cpsb")
 	duties := "Duties and responsibilities\n" + strings.Repeat("a) Maintain county records and registers accurately.\n", 4)
@@ -473,12 +473,49 @@ func TestParseDocument_NumberedDepartmentsAreSections(t *testing.T) {
 	require.Len(t, doc.Posts, 2)
 	require.Equal(t, "CLINICAL OFFICER", doc.Posts[0].Title)
 	require.Equal(t, "Nandi County Department of Health and Sanitation", doc.Posts[0].Employer)
-	require.Equal(t, "nandi-cpsb:a:s1.1", doc.Posts[0].ExternalID)
+	require.Equal(t, "nandi-cpsb:a:health-and-sanitation.1", doc.Posts[0].ExternalID)
 	require.Equal(t, "DRIVER III", doc.Posts[1].Title)
 	require.Equal(t, "Nandi County Department of Transport and Public Works", doc.Posts[1].Employer)
-	require.Equal(t, "nandi-cpsb:a:s2.1", doc.Posts[1].ExternalID)
+	require.Equal(t, "nandi-cpsb:a:transport-and-public-works.1", doc.Posts[1].ExternalID)
 	require.Equal(t, 4, doc.Posts[1].Positions)
 	for _, post := range doc.Posts {
 		require.Empty(t, post.Problem, post.Number)
 	}
+}
+
+// A re-upload that lists the departments in another order keeps every
+// post's lineage key: keys carry the department's name, not its position.
+func TestParseDocument_ReorderedDepartmentsKeepTheirKeys(t *testing.T) {
+	p := mustProfile(t, "nandi-cpsb")
+	duties := "Duties and responsibilities\n" + strings.Repeat("a) Maintain county records and registers accurately.\n", 4)
+	health := "DEPARTMENT OF HEALTH AND SANITATION\n1. CLINICAL OFFICER, JOB GROUP ‘K’ (2 POSTS)\n" + duties
+	works := "DEPARTMENT OF TRANSPORT AND PUBLIC WORKS\n1. DRIVER III, JOB GROUP ‘D’ (4 POSTS)\n" + duties
+	build := func(first, second string) string {
+		return "COUNTY PUBLIC SERVICE BOARD invites applications.\n1. " + first + "2. " + second +
+			"Interested candidates should apply on or before 15th June, 2026.\n"
+	}
+	nairobi, err := time.LoadLocation("Africa/Nairobi")
+	require.NoError(t, err)
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, nairobi)
+	keys := func(text string) map[string]string {
+		doc := parseDocument([]string{text}, "https://nandi.go.ke/wp-content/uploads/2026/06/a.pdf", p, now)
+		out := map[string]string{}
+		for _, post := range doc.Posts {
+			require.Empty(t, post.Problem, post.Title)
+			out[post.Title] = post.ExternalID
+		}
+		return out
+	}
+
+	original, reordered := keys(build(health, works)), keys(build(works, health))
+
+	require.Len(t, original, 2)
+	require.Equal(t, original, reordered)
+}
+
+func TestSectionKey(t *testing.T) {
+	require.Equal(t, "health-and-sanitation", sectionKey("Nandi County Department of Health and Sanitation"))
+	require.Equal(t, "trade-tourism-and-enterprise-development", sectionKey("DEPARTMENT OF TRADE, TOURISM AND ENTERPRISE DEVELOPMENT"))
+	require.Equal(t, "office-of-the-governor", sectionKey("Office of the Governor"))
+	require.Empty(t, sectionKey(""))
 }

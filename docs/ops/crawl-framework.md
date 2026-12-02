@@ -632,7 +632,8 @@ a seed.
   which keep the annexure's fields they do not restate; `prefix` names
   the county), `post.pattern` (group `number`) marks each post
   (`not_heading` drops a numbered department heading, `per_section` keys
-  numbers that restart in every department) and `labels` split it into
+  numbers that restart in every department by the department's name, so a
+  re-upload with the departments reordered keeps its keys) and `labels` split it into
   fields. A
   closing date comes from the post, else its section, else the document
   (`closing_date`). The parser is rule-based and deterministic: no model
@@ -669,7 +670,10 @@ a seed.
   uploads use the same child with their own limits (10 s CPU, 20 s wall).
 - **Metrics.** `crawl.pdf_adverts.documents.total{profile,outcome}` and
   `crawl.pdf_adverts.posts.total{profile,outcome}`; a profile whose
-  documents end `no_posts` has drifted from its layout.
+  documents end `no_posts` has drifted from its layout. A pass whose index
+  yields no document counts `index_empty` and logs a warning: either nothing
+  is up or a hop stopped matching (Nandi's `scope` is a page-builder
+  element id), so a profile that keeps reporting it needs a look.
 - **Frontier.** Leave `frontier_enabled` off.
 
 ## Recipes (generic engine + per-source data)

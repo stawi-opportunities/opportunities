@@ -54,6 +54,10 @@ const (
 	DocFetchFailed = "fetch_failed"
 	DocClosed      = "closed" // robots.txt or terms refused it
 	DocNoPosts     = "no_posts"
+	// DocIndexEmpty counts a pass whose index yielded no document: the
+	// publisher has nothing up, or a hop (a link pattern, a scope tied to
+	// a page builder's element id) no longer matches its page.
+	DocIndexEmpty = "index_empty"
 )
 
 // PostEmitted is the post outcome of an emitted post; the others are the
@@ -202,11 +206,15 @@ func (it *iter) Next(ctx context.Context) bool {
 			return false
 		}
 		it.cur.Discovered, it.cur.Pending = true, docs
-		util.Log(ctx).WithField("source_id", it.src.ID).WithField("profile", it.p.ID).
-			WithField("documents", len(docs)).Info("pdf_adverts: index read")
+		log := util.Log(ctx).WithField("source_id", it.src.ID).WithField("profile", it.p.ID).
+			WithField("documents", len(docs))
 		if len(docs) == 0 {
+			it.countDoc(DocIndexEmpty)
+			log.Warn("pdf_adverts: index yielded no documents; the profile's hops may no longer match the page")
 			it.done = true
+			return true
 		}
+		log.Info("pdf_adverts: index read")
 		return true
 	}
 	if len(it.cur.Pending) == 0 {
