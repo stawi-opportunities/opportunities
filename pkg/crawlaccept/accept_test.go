@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 )
@@ -299,4 +300,43 @@ func TestAccept_CarriesTheSourcePage(t *testing.T) {
 	})
 	require.NotNil(t, res.Accepted)
 	require.Equal(t, "https://board.example.com/job/abc-123", res.Accepted.SourceURL)
+}
+
+// A listing carries its source's reuse terms, decided by the source's own
+// base URL whatever its apply URL points at; a connector cannot set them.
+func TestAccept_StampsTheSourcesReuseTerms(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, base, applyURL string
+		connectorTerms       string
+		want                 string
+	}{
+		{"himalayas, apply url on the employer", "https://himalayas.app", "https://careers.acme.example/jobs/1", "", crawlpolicy.SourceTermsNoRedistribution},
+		{"remoteok", "https://remoteok.com", "https://remoteok.com/remote-jobs/1", "", crawlpolicy.SourceTermsLinkBack},
+		{"jobicy", "https://jobicy.com", "https://jobicy.com/jobs/1", "", crawlpolicy.SourceTermsLinkBack},
+		{"ordinary board", "https://www.myjobmag.co.ke", "https://himalayas.app/jobs/1", "", ""},
+		{"connector cannot claim terms", "https://www.myjobmag.co.ke", "https://www.myjobmag.co.ke/job/1", crawlpolicy.SourceTermsLinkBack, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			src := testSource()
+			src.BaseURL = tc.base
+			opp := domain.ExternalOpportunity{
+				Kind: "job", Title: "Accountant", IssuingEntity: "Acme",
+				Description: "This is a long enough description for the verify gate to accept the job posting fully.",
+				ApplyURL:    tc.applyURL,
+			}
+			if tc.connectorTerms != "" {
+				opp.Attributes = map[string]any{crawlpolicy.SourceTermsAttr: tc.connectorTerms}
+			}
+			res := crawlaccept.Accept(crawlaccept.Input{Opp: opp, Source: src, Kinds: jobRegistry(t), Now: time.Now})
+			require.Nil(t, res.Rejected)
+			if tc.want == "" {
+				require.NotContains(t, res.Accepted.Attributes, crawlpolicy.SourceTermsAttr)
+				return
+			}
+			require.Equal(t, tc.want, res.Accepted.Attributes[crawlpolicy.SourceTermsAttr])
+		})
+	}
 }

@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
@@ -143,6 +144,26 @@ const listingKeySQL = `(SELECT md5(COALESCE(string_agg(os.apply_url || '|' || CO
 const listingURLsSQL = `(SELECT COALESCE(jsonb_agg(os.apply_url ORDER BY os.last_seen_at DESC), '[]'::jsonb)
 	FROM opportunity_sources os WHERE os.canonical_id = o.canonical_id AND os.active)`
 
+// restrictedSQL is true for a listing whose source attaches reuse terms to
+// it (crawlpolicy: no redistribution, link-back): the source stamps them at
+// ingest (attributes.source_terms), and rows ingested before the stamp are
+// recognised by a board lineage on such a source. These listings are never
+// enriched: their apply URL must stay the source's own (the link-back the
+// terms require), and a rewritten one would also hide a no-redistribution
+// source from the guards that read it.
+//
+// The pattern has no "?" (gorm reads every ? in the SQL as a placeholder,
+// even in a literal): {0,1} and \x3f stand in for it.
+var restrictedSQL = func() string {
+	hosts := crawlpolicy.RestrictedSourceHosts()
+	for i, h := range hosts {
+		hosts[i] = strings.ReplaceAll(h, ".", `\.`)
+	}
+	return `(COALESCE(o.attributes->>'` + crawlpolicy.SourceTermsAttr + `','') <> ''
+	OR EXISTS (SELECT 1 FROM opportunity_sources rs WHERE rs.canonical_id = o.canonical_id
+		AND rs.apply_url ~* '^https{0,1}://([a-z0-9-]+\.)*(` + strings.Join(hosts, "|") + `)(:[0-9]+){0,1}(/|\x3f|#|$)'))`
+}()
+
 // Seed queues up to limit live job listings that were never enriched,
 // newest first: new listings go ahead of the backfill, and the backfill of
 // the existing catalogue proceeds at this bounded rate.
@@ -155,6 +176,7 @@ INSERT INTO opportunity_destinations (canonical_id, status, next_check_at, creat
 SELECT o.canonical_id, 'pending', now(), now(), now()
   FROM opportunities o
  WHERE o.kind = 'job' AND o.status = 'active' AND NOT o.hidden
+   AND NOT `+restrictedSQL+`
    AND NOT EXISTS (SELECT 1 FROM opportunity_destinations d WHERE d.canonical_id = o.canonical_id)
  ORDER BY o.first_seen_at DESC
  LIMIT ?
@@ -216,9 +238,10 @@ type listingRow struct {
 	ClosedSightings int
 	Attempts        int
 	LeaseOwner      string
+	Restricted      bool
 }
 
-const listingSelect = `
+var listingSelect = `
 SELECT o.canonical_id, o.kind, o.title, COALESCE(o.issuing_entity,'') AS company,
        COALESCE(o.description,'') AS description, COALESCE(o.description_raw,'') AS description_raw,
        COALESCE(o.attributes->>'how_to_apply_peel','') AS peel_mark, o.status, o.hidden,
@@ -227,12 +250,16 @@ SELECT o.canonical_id, o.kind, o.title, COALESCE(o.issuing_entity,'') AS company
        COALESCE(o.currency,'') AS currency, COALESCE(o.attributes,'{}'::jsonb)::text AS attributes,
        ` + listingKeySQL + ` AS listing_key, ` + listingURLsSQL + `::text AS listing_urls,
        d.status AS prior_status, d.listing_key AS prior_key, d.description_hash AS prior_desc_hash,
-       d.closed_sightings, d.attempts, COALESCE(d.lease_owner,'') AS lease_owner
+       d.closed_sightings, d.attempts, COALESCE(d.lease_owner,'') AS lease_owner,
+       ` + restrictedSQL + ` AS restricted
   FROM opportunity_destinations d
   JOIN opportunities o ON o.canonical_id = d.canonical_id`
 
 // Claim leases up to limit due listings for owner and loads them. Rows of
 // listings that are gone, hidden or not jobs are parked for QuietRecheck.
+// A listing whose source has reuse terms (restrictedSQL) is parked too, and
+// any hold an earlier enrichment has on it is released first: its fields,
+// and its apply URL back to the board's.
 func (s *Store) Claim(ctx context.Context, owner string, limit int) ([]Listing, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -262,12 +289,19 @@ RETURNING d.canonical_id`, owner, s.policy.Lease.Seconds(), limit).Scan(&ids).Er
 	var park []string
 	for _, r := range rows {
 		found[r.CanonicalID] = true
+		var urls []string
+		_ = json.Unmarshal([]byte(r.ListingURLs), &urls)
+		if r.Restricted {
+			if err := s.release(ctx, r.CanonicalID, urls); err != nil {
+				return out, err
+			}
+			park = append(park, r.CanonicalID)
+			continue
+		}
 		if r.Kind != "job" || r.Hidden || (r.Status != "active" && r.Status != "closed") {
 			park = append(park, r.CanonicalID)
 			continue
 		}
-		var urls []string
-		_ = json.Unmarshal([]byte(r.ListingURLs), &urls)
 		out = append(out, Listing{
 			CanonicalID: r.CanonicalID, Title: r.Title, Company: r.Company, ListingURLs: urls, ListingKey: r.ListingKey,
 			Description: r.Description, DescriptionRaw: r.DescriptionRaw, PeelMark: r.PeelMark, Status: r.Status,
@@ -290,6 +324,20 @@ RETURNING d.canonical_id`, owner, s.policy.Lease.Seconds(), limit).Scan(&ids).Er
 		}
 	}
 	return out, nil
+}
+
+// Defer gives back owner's leases on ids without enriching them: they are
+// due again after d (the runner's per-host budget).
+func (s *Store) Defer(ctx context.Context, owner string, ids []string, d time.Duration) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := s.db(ctx, false).WithContext(ctx).Exec(`UPDATE opportunity_destinations
+		SET lease_owner = NULL, lease_expires_at = NULL, next_check_at = now() + make_interval(secs => ?), updated_at = now()
+		WHERE canonical_id IN ? AND lease_owner = ?`, d.Seconds(), ids, owner).Error; err != nil {
+		return fmt.Errorf("destination: defer: %w", err)
+	}
+	return nil
 }
 
 // ErrLostLease: the row's lease was taken over before the result was saved.
@@ -371,7 +419,7 @@ func (s *Store) Save(ctx context.Context, owner string, l Listing, res Result) e
 			// the listing. Drop the lock so the boards' values apply again.
 			// (Not for
 			// no_destination: failing to find the link is not evidence.)
-			if err := s.unlock(tx, l.CanonicalID, attrs, prevDest, res.Outcome); err != nil {
+			if err := s.unlock(tx, l.CanonicalID, row, l.ListingURLs, attrs, prevDest, res.Outcome); err != nil {
 				return err
 			}
 		}
@@ -459,7 +507,7 @@ func (s *Store) merge(tx *gorm.DB, l Listing, row opportunityRow, attrs map[stri
 			resetPeel = true
 		}
 	}
-	if s.policy.RewriteApplyURL && res.ApplyURL != "" {
+	if s.policy.RewriteApplyURL && res.ApplyURL != "" && crawlpolicy.ListingTerms(attrs) == "" {
 		fields[FieldApplyURL] = fromDestination
 		if res.ApplyURL != row.ApplyURL {
 			sets["apply_url"] = res.ApplyURL
@@ -568,13 +616,41 @@ func (s *Store) close(tx *gorm.DB, l Listing, attrs map[string]any, prev *destin
 	return writeRow(tx, l.CanonicalID, nil, attrs)
 }
 
-// unlock removes the destination's hold on the listing's fields.
-func (s *Store) unlock(tx *gorm.DB, id string, attrs map[string]any, prev *destinationAttr, outcome string) error {
+// unlock removes the destination's hold on the listing's fields. An apply
+// URL the destination wrote goes back to the board's (listingURLs, newest
+// first) at once, rather than at the board's next crawl.
+func (s *Store) unlock(tx *gorm.DB, id string, row opportunityRow, listingURLs []string, attrs map[string]any, prev *destinationAttr, outcome string) error {
 	if prev == nil {
 		return nil
 	}
+	sets := map[string]any{}
+	if prev.Fields[FieldApplyURL] == fromDestination && len(listingURLs) > 0 && listingURLs[0] != "" && row.ApplyURL != listingURLs[0] {
+		sets["apply_url"] = listingURLs[0]
+	}
 	attrs["destination"] = destinationAttr{URL: prev.URL, Status: outcome, ListingURLs: prev.ListingURLs, Fields: map[string]string{}}
-	return writeRow(tx, id, nil, attrs)
+	return writeRow(tx, id, sets, attrs)
+}
+
+// release drops an earlier enrichment's hold on a listing that may no
+// longer be enriched (restrictedSQL), restoring the board's apply URL.
+func (s *Store) release(ctx context.Context, id string, listingURLs []string) error {
+	return s.db(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var cur []opportunityRow
+		if err := tx.Raw(`SELECT o.apply_url, COALESCE(o.attributes,'{}'::jsonb)::text AS attributes
+			FROM opportunities o WHERE o.canonical_id = ? FOR UPDATE OF o`, id).Scan(&cur).Error; err != nil {
+			return fmt.Errorf("destination: lock restricted listing: %w", err)
+		}
+		if len(cur) == 0 {
+			return nil
+		}
+		attrs := map[string]any{}
+		_ = json.Unmarshal([]byte(cur[0].Attributes), &attrs)
+		prev := readDestinationAttr(attrs)
+		if prev == nil || prev.Status == OutcomeRestricted {
+			return nil
+		}
+		return s.unlock(tx, id, cur[0], listingURLs, attrs, prev, OutcomeRestricted)
+	})
 }
 
 // next is when a result is checked again.

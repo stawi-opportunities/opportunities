@@ -865,6 +865,7 @@ func main() {
 				Interval: cfg.DestinationEnrichInterval, Batch: cfg.DestinationEnrichBatch,
 				Concurrency: cfg.DestinationEnrichConcurrency, SeedPerTick: cfg.DestinationBackfillPerTick,
 				RequeuePerTick: cfg.DestinationRequeuePerTick,
+				PerHostPerTick: cfg.DestinationPerHostPerTick, BacklogPause: cfg.DestinationBacklogPause,
 			},
 		})
 	} else if cfg.DestinationEnrichInterval > 0 {

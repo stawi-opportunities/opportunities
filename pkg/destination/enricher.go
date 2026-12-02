@@ -36,6 +36,9 @@ const (
 	OutcomeBlocked = "blocked"
 	// OutcomeUnreachable: network failure or a 5xx.
 	OutcomeUnreachable = "unreachable"
+	// OutcomeRestricted: the listing's source attaches reuse terms to it
+	// (link-back, no redistribution); it is not enriched.
+	OutcomeRestricted = "restricted"
 	// OutcomeRateLimited: a host answered 429 (or is cooling down from
 	// one); re-checked after its Retry-After, no failure counted.
 	OutcomeRateLimited = "rate_limited"

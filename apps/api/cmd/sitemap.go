@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 // Sitemap feed: GET /api/sitemap/opportunities lists every live listing
@@ -74,23 +76,23 @@ func sitemapSQL() string {
 		LIMIT $2`
 }
 
-// noRedistributionHosts are sources whose terms forbid passing their
-// listings on to other job boards and search engines "including through
-// feeds or JobPosting structured data" (Himalayas' API terms). Their
+// redistributablePred excludes listings whose source's terms forbid
+// passing them on to other job boards and search engines "including through
+// feeds or JobPosting structured data" (Himalayas' API terms). Such
 // listings are shown on stawicv.com and link back, but stay out of the
 // public sitemap feed and carry no JobPosting JSON-LD
-// (functions/_lib/job-page.ts: NO_REDISTRIBUTION_HOSTS). Listings are
-// recognised by their apply URL, which these sources always point at
-// themselves.
-var noRedistributionHosts = []string{"himalayas.app"}
-
-// redistributablePred excludes listings of noRedistributionHosts.
+// (functions/_lib/job-page.ts: redistributionForbidden). The source stamps
+// its terms on the listing at ingest (attributes.source_terms, from the
+// source's own base URL); rows ingested before the stamp are recognised by
+// an apply URL on the source's host until a re-crawl stamps them.
 func redistributablePred() string {
-	hosts := make([]string, len(noRedistributionHosts))
-	for i, h := range noRedistributionHosts {
+	sourceHosts := crawlpolicy.NoRedistributionSourceHosts()
+	hosts := make([]string, len(sourceHosts))
+	for i, h := range sourceHosts {
 		hosts[i] = strings.ReplaceAll(h, ".", `\.`)
 	}
-	return `apply_url !~* '^https?://([a-z0-9-]+\.)*(` + strings.Join(hosts, "|") + `)(:[0-9]+)?(/|\?|#|$)'`
+	return `COALESCE(attributes->>'` + crawlpolicy.SourceTermsAttr + `','') <> '` + crawlpolicy.SourceTermsNoRedistribution + `'` +
+		` AND apply_url !~* '^https?://([a-z0-9-]+\.)*(` + strings.Join(hosts, "|") + `)(:[0-9]+)?(/|\?|#|$)'`
 }
 
 // SitemapPage returns up to limit live listings after the canonical id

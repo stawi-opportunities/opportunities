@@ -12,6 +12,7 @@ import (
 
 	"github.com/rs/xid"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/normalize"
@@ -164,6 +165,14 @@ func Accept(in Input) Result {
 	}
 	if deadline != "" {
 		attrs["deadline"] = deadline
+	}
+	// The source's reuse terms (no redistribution, link-back), by the
+	// source's own base URL: what the listing's apply URL points at never
+	// decides them.
+	if terms := crawlpolicy.SourceTerms(in.Source.BaseURL); terms != "" {
+		attrs[crawlpolicy.SourceTermsAttr] = terms
+	} else {
+		delete(attrs, crawlpolicy.SourceTermsAttr) // a connector cannot claim terms
 	}
 	if variant.Seniority != "" {
 		attrs["seniority"] = variant.Seniority

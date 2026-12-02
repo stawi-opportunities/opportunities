@@ -285,13 +285,27 @@ const SALARY_UNIT: Record<string, string> = {
  * search engines "including through feeds or JobPosting structured data"
  * (Himalayas' API terms). Their listings are shown and link back, but carry
  * no JobPosting JSON-LD and stay out of the sitemap feed (the API's
- * noRedistributionHosts in apps/api/cmd/sitemap.go). Recognised by the apply
- * URL, which these sources point at themselves.
+ * redistributablePred in apps/api/cmd/sitemap.go).
+ *
+ * The source stamps its terms on the listing at ingest, from its own base
+ * URL (attributes.source_terms = "no_redistribution",
+ * pkg/crawlpolicy/source_terms.go), so the guard does not depend on where the
+ * apply URL points. Rows ingested before the stamp are recognised by an
+ * apply URL on the source until a re-crawl stamps them.
  */
 export const NO_REDISTRIBUTION_HOSTS: readonly string[] = ['himalayas.app'];
 
+/** The source-terms value that forbids redistribution. */
+export const SOURCE_TERMS_NO_REDISTRIBUTION = 'no_redistribution';
+
 /** Whether the listing's source forbids redistributing it as structured data. */
-export function redistributionForbidden(snap: { apply_url?: string }): boolean {
+export function redistributionForbidden(snap: {
+  apply_url?: string;
+  attributes?: Record<string, unknown>;
+  redistribution_forbidden?: boolean;
+}): boolean {
+  if (snap.redistribution_forbidden === true) return true;
+  if (snap.attributes?.source_terms === SOURCE_TERMS_NO_REDISTRIBUTION) return true;
   if (typeof snap.apply_url !== 'string' || !snap.apply_url) return false;
   let host: string;
   try {

@@ -77,7 +77,10 @@ func (s *PipelineSuite) setDest(h func(http.ResponseWriter, *http.Request)) {
 
 // runner builds the production runner over a doer that serves the board
 // and the employer site in-process.
-func (s *PipelineSuite) runner() *Runner {
+func (s *PipelineSuite) runner() *Runner { return s.runnerWith(nil) }
+
+// runnerWith is runner with its RunnerConfig adjusted by tune.
+func (s *PipelineSuite) runnerWith(tune func(*RunnerConfig)) *Runner {
 	d := newRoutedDoer()
 	boardPage := page(fixture(s.T(), "board_redirector.html"))
 	d.handle("www.board.example", site{
@@ -108,7 +111,11 @@ func (s *PipelineSuite) runner() *Runner {
 		}
 	}))
 	e := NewEnricher(testFetcher(d), nil, nil, EnricherConfig{})
-	return NewRunner(NewStore(s.dbFn, DefaultPolicy()), e, RunnerConfig{Batch: 10, Concurrency: 2, SeedPerTick: 10, RequeuePerTick: 10})
+	cfg := RunnerConfig{Batch: 10, Concurrency: 2, SeedPerTick: 10, RequeuePerTick: 10, PerHostPerTick: 10}
+	if tune != nil {
+		tune(&cfg)
+	}
+	return NewRunner(NewStore(s.dbFn, DefaultPolicy()), e, cfg)
 }
 
 var boardDescription = "<p>" + strings.Repeat("Board rewrite of the role with ads and a teaser. ", 4) + "</p>"
@@ -116,9 +123,14 @@ var boardDescription = "<p>" + strings.Repeat("Board rewrite of the role with ad
 // crawl ingests one board observation through the worker's upsert.
 func (s *PipelineSuite) crawl(canonical, path, title, hash string) {
 	s.T().Helper()
+	s.crawlAt(canonical, "https://www.board.example"+path, title, hash)
+}
+
+// crawlAt ingests one board observation with the given apply URL.
+func (s *PipelineSuite) crawlAt(canonical, applyURL, title, hash string) {
+	s.T().Helper()
 	s.n++
 	vid := canonical + "-v" + string(rune('a'+s.n))
-	applyURL := "https://www.board.example" + path
 	body, err := json.Marshal(eventsv1.NewEnvelope(eventsv1.TopicVariantsIngested, eventsv1.VariantIngestedV1{
 		VariantID: vid, SourceID: "board", ExternalID: canonical, HardKey: "hk-" + canonical, Kind: "job",
 		Title: title, ApplyURL: applyURL, ScrapedAt: time.Now().UTC(),
@@ -426,4 +438,95 @@ func (s *PipelineSuite) TestConcurrentRunnersNeverEnrichTwice() {
 	var merged int64
 	s.Require().NoError(s.g.Raw(`SELECT count(*) FROM opportunity_destinations WHERE status = 'merged'`).Scan(&merged).Error)
 	s.EqualValues(6, merged)
+}
+
+// After a merge rewrote the apply URL, a destination that turns out to be
+// another job drops the hold and puts the board's apply URL back at once.
+func (s *PipelineSuite) TestMismatchRestoresTheBoardApplyURL() {
+	s.crawl("m1", "/job/senior-backend-engineer", "Senior Backend Engineer", "h1")
+	r := s.runner()
+	s.tick(r)
+	o, attrs := s.opp("m1")
+	s.Require().Equal("destination", attrs["destination"].(map[string]any)["fields"].(map[string]any)["apply_url"])
+	s.Require().NotEqual("https://www.board.example/job/senior-backend-engineer", o.ApplyURL, "the merge rewrote it")
+
+	s.setDest(page(fixture(s.T(), "dest_other_job.html")))
+	s.due("m1")
+	s.Equal(map[string]int{OutcomeMismatch: 1}, s.tick(r).Outcomes)
+	o, attrs = s.opp("m1")
+	s.Equal("https://www.board.example/job/senior-backend-engineer", o.ApplyURL)
+	s.Empty(attrs["destination"].(map[string]any)["fields"])
+}
+
+// Listings from sources with reuse terms (link-back, no redistribution) are
+// never enriched, by the source's stamp or, for rows ingested before it, by
+// a board lineage on such a source.
+func (s *PipelineSuite) TestRestrictedSourcesAreNeverEnriched() {
+	s.crawl("ok1", "/job/senior-backend-engineer", "Senior Backend Engineer", "h1")
+	s.crawl("st1", "/job/senior-backend-engineer", "Senior Backend Engineer", "h1")
+	s.Require().NoError(s.g.Exec(`UPDATE opportunities SET attributes = attributes || '{"source_terms":"no_redistribution"}' WHERE canonical_id = 'st1'`).Error)
+	s.crawlAt("lb1", "https://remoteok.com/remote-jobs/123", "Senior Backend Engineer", "h1")
+	s.crawlAt("hm1", "https://WWW.himalayas.app/companies/acme/jobs/dev", "Senior Backend Engineer", "h1")
+	s.crawlAt("hm2", "https://himalayas.app?job=dev", "Senior Backend Engineer", "h1")
+
+	res := s.tick(s.runner())
+	s.EqualValues(1, res.Seeded, "only the unrestricted listing is queued")
+	s.Equal(map[string]int{OutcomeMerged: 1}, res.Outcomes)
+	for _, id := range []string{"st1", "lb1", "hm1", "hm2"} {
+		var n int64
+		s.Require().NoError(s.g.Raw(`SELECT count(*) FROM opportunity_destinations WHERE canonical_id = ?`, id).Scan(&n).Error)
+		s.Zero(n, id)
+		_, attrs := s.opp(id)
+		s.NotContains(attrs, "destination", id)
+	}
+}
+
+// A listing enriched before its source's terms were known (stamped by a
+// later crawl) is released when next claimed: its apply URL goes back to the
+// board's and the destination's hold is dropped, and it is not re-read.
+func (s *PipelineSuite) TestListingThatBecomesRestrictedIsReleased() {
+	s.crawl("rl1", "/job/senior-backend-engineer", "Senior Backend Engineer", "h1")
+	r := s.runner()
+	s.tick(r)
+	o, _ := s.opp("rl1")
+	s.Require().NotEqual("https://www.board.example/job/senior-backend-engineer", o.ApplyURL)
+
+	s.Require().NoError(s.g.Exec(`UPDATE opportunities SET attributes = attributes || '{"source_terms":"link_back"}' WHERE canonical_id = 'rl1'`).Error)
+	s.due("rl1")
+	res := s.tick(r)
+	s.Empty(res.Outcomes, "a restricted listing is not enriched")
+	o, attrs := s.opp("rl1")
+	s.Equal("https://www.board.example/job/senior-backend-engineer", o.ApplyURL, "the link-back apply URL is restored")
+	dest := attrs["destination"].(map[string]any)
+	s.Equal(OutcomeRestricted, dest["status"])
+	s.Empty(dest["fields"])
+	s.Equal("skipped", s.state("rl1").Status)
+
+	// The board's next crawl keeps its own apply URL: no hold is left.
+	s.crawl("rl1", "/job/senior-backend-engineer", "Senior Backend Engineer", "h2")
+	o, _ = s.opp("rl1")
+	s.Equal("https://www.board.example/job/senior-backend-engineer", o.ApplyURL)
+}
+
+// One tick enriches at most PerHostPerTick listings of one board host; the
+// rest are deferred by Interval, so a board's backlog cannot hog the host
+// slot its crawl shares.
+func (s *PipelineSuite) TestPerBoardHostBudgetDefersTheRest() {
+	for i := range 5 {
+		s.crawl("hb"+string(rune('a'+i)), "/job/senior-backend-engineer", "Senior Backend Engineer", "h1")
+	}
+	r := s.runnerWith(func(c *RunnerConfig) { c.PerHostPerTick = 2; c.Interval = time.Hour })
+	res := s.tick(r)
+	s.Equal(5, res.Claimed)
+	s.Equal(3, res.Deferred)
+	s.Equal(map[string]int{OutcomeMerged: 2}, res.Outcomes)
+
+	var deferred []Record
+	s.Require().NoError(s.g.Where("status = 'pending'").Find(&deferred).Error)
+	s.Len(deferred, 3)
+	for _, d := range deferred {
+		s.Nil(d.LeaseOwner, "the lease is given back")
+		s.True(d.NextCheckAt.After(time.Now().Add(50*time.Minute)), "deferred by the interval")
+	}
+	s.Equal(0, s.tick(r).Claimed, "nothing is due until the interval passes")
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/pitabwire/util"
 
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
@@ -141,6 +142,10 @@ type searchResult struct {
 	Snippet      string     `json:"snippet"`
 	IsFeatured   bool       `json:"is_featured"`
 	Kind         string     `json:"kind,omitempty"`
+	// RedistributionForbidden: the listing's source forbids passing it on
+	// through feeds or structured data (crawlpolicy.RedistributionForbidden);
+	// the SSR sitemap leaves it out.
+	RedistributionForbidden bool `json:"redistribution_forbidden,omitempty"`
 }
 
 // toSearchResult converts an internal job into the SPA-facing wire shape.
@@ -164,6 +169,8 @@ func toSearchResult(j job, categoryLabel func(int64) string) searchResult {
 		Deadline:       j.Deadline,
 		Snippet:        buildSnippet(j.Description),
 		Kind:           j.Kind,
+
+		RedistributionForbidden: crawlpolicy.RedistributionForbidden(j.Attributes, j.ApplyURL),
 	}
 	if len(j.Categories) > 0 && categoryLabel != nil {
 		out.Category = categoryLabel(j.Categories[0])

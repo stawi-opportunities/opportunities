@@ -210,4 +210,15 @@ describe('sources that forbid redistribution', () => {
     expect(redistributionForbidden(snap())).toBe(false);
     expect(ld(snap())).not.toBeNull();
   });
+
+  it('are recognised by the source stamp, not by where the apply URL points', () => {
+    const enriched = snap({
+      apply_url: 'https://careers.acme.example/jobs/dev',
+      attributes: { source_terms: 'no_redistribution' },
+    });
+    expect(redistributionForbidden(enriched)).toBe(true);
+    expect(buildJobPosting(enriched, { url: URL_, descriptionHtml: '<p>Analyse data.</p>', now: NOW, siteUrl: 'x' })).toBeNull();
+    const linkBack = snap({ apply_url: 'https://remoteok.com/remote-jobs/1', attributes: { source_terms: 'link_back' } });
+    expect(redistributionForbidden(linkBack)).toBe(false);
+  });
 });

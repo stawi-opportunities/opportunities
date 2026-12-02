@@ -33,7 +33,13 @@ interface SearchPage {
   has_more?: boolean;
   cursor_next?: string;
   limit?: number;
-  results: { slug: string; kind?: string; posted_at?: string; apply_url?: string }[];
+  results: {
+    slug: string;
+    kind?: string;
+    posted_at?: string;
+    apply_url?: string;
+    redistribution_forbidden?: boolean;
+  }[];
 }
 
 export class BudgetExceeded extends Error {}

@@ -147,7 +147,9 @@ func TestSitemapLimit(t *testing.T) {
 
 // Listings from a source whose terms forbid passing them on through feeds
 // (Himalayas) are shown on the site but left out of the sitemap feed and
-// its total; a look-alike host is not.
+// its total, by the source's stamp whatever their apply URL (h3, enriched
+// to the employer's page) and, for rows ingested before the stamp, by an
+// apply URL on the source; a look-alike host and a link-back source are not.
 func TestSitemapFeed_LeavesOutNoRedistributionSources(t *testing.T) {
 	ctx := context.Background()
 	jm, db := apiBackend(t, ctx)
@@ -156,6 +158,10 @@ func TestSitemapFeed_LeavesOutNoRedistributionSources(t *testing.T) {
 		('k2', 's-lookalike', 'job', 'Role', 'https://nothimalayas.app/jobs/2', now()),
 		('h1', 's-himalayas', 'job', 'Role', 'https://himalayas.app/companies/acme/jobs/dev?utm_source=api', now()),
 		('h2', 's-himalayas-www', 'job', 'Role', 'https://WWW.himalayas.app/companies/acme/jobs/qa', now())`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO opportunities (canonical_id, slug, kind, title, apply_url, posted_at, attributes) VALUES
+		('h3', 's-himalayas-stamped', 'job', 'Role', 'https://careers.acme.example/jobs/dev', now(), '{"source_terms":"no_redistribution"}'),
+		('r1', 's-remoteok', 'job', 'Role', 'https://remoteok.com/remote-jobs/1', now(), '{"source_terms":"link_back"}')`)
 	require.NoError(t, err)
 
 	rec := httptest.NewRecorder()
@@ -167,7 +173,7 @@ func TestSitemapFeed_LeavesOutNoRedistributionSources(t *testing.T) {
 	for _, it := range got.Items {
 		slugs = append(slugs, it.Slug)
 	}
-	require.ElementsMatch(t, []string{"s-kept", "s-lookalike"}, slugs)
+	require.ElementsMatch(t, []string{"s-kept", "s-lookalike", "s-remoteok"}, slugs)
 	require.NotNil(t, got.Total)
-	require.Equal(t, 2, *got.Total)
+	require.Equal(t, 3, *got.Total)
 }

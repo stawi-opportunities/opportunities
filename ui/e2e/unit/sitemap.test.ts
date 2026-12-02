@@ -75,11 +75,18 @@ describe('sources that forbid redistribution', () => {
     vi.stubGlobal('fetch', async () =>
       new Response(
         JSON.stringify({
-          total: 3,
+          total: 4,
           has_more: false,
           results: [
             { slug: 'kept-1', kind: 'job', posted_at: '2026-11-30T00:00:00Z', apply_url: 'https://boards.greenhouse.io/x/1' },
             { slug: 'himalayas-1', kind: 'job', apply_url: 'https://himalayas.app/companies/acme/jobs/dev?utm_source=api' },
+            // Flagged by the API from the source's stamp, whatever the apply URL.
+            {
+              slug: 'himalayas-2',
+              kind: 'job',
+              apply_url: 'https://careers.acme.example/jobs/dev',
+              redistribution_forbidden: true,
+            },
             { slug: 'kept-2', kind: 'job', apply_url: 'https://nothimalayas.app/jobs/2' },
           ],
         }),

@@ -115,6 +115,12 @@ type CrawlerConfig struct {
 	// DestinationRequeuePerTick bounds re-queues of listings whose boards
 	// changed them since they were read.
 	DestinationRequeuePerTick int `env:"DESTINATION_REQUEUE_PER_TICK" envDefault:"100"`
+	// DestinationPerHostPerTick caps the listings of one board host enriched
+	// per tick (each starts with a request on the board's host slot, which
+	// the crawl shares); DestinationBacklogPause spaces ticks while a
+	// backlog drains.
+	DestinationPerHostPerTick int           `env:"DESTINATION_PER_HOST_PER_TICK" envDefault:"2"`
+	DestinationBacklogPause   time.Duration `env:"DESTINATION_BACKLOG_PAUSE" envDefault:"10s"`
 	// DestinationRecheck re-reads a merged destination (expiry, edits).
 	DestinationRecheck time.Duration `env:"DESTINATION_RECHECK" envDefault:"72h"`
 	// DestinationHTTPTimeoutSec bounds each hop (one request).

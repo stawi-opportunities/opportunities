@@ -3,6 +3,7 @@ package destination
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +26,15 @@ type RunnerConfig struct {
 	SeedPerTick int
 	// RequeuePerTick bounds how many changed listings are re-queued per tick.
 	RequeuePerTick int
+	// PerHostPerTick caps the listings of one board host enriched per tick.
+	// Every enrichment starts with a request to the board, on the host slot
+	// the crawl shares (httpx.HostLimiter): the rest of that board's claimed
+	// listings are deferred by Interval, so a backlog from one board never
+	// queues ahead of its crawl.
+	PerHostPerTick int
+	// BacklogPause is the wait after a tick that filled its batch: a
+	// backlog is drained at this pace, never back to back.
+	BacklogPause time.Duration
 }
 
 func (c RunnerConfig) withDefaults() RunnerConfig {
@@ -43,6 +53,13 @@ func (c RunnerConfig) withDefaults() RunnerConfig {
 	if c.RequeuePerTick < 0 {
 		c.RequeuePerTick = 0
 	}
+	if c.PerHostPerTick <= 0 {
+		c.PerHostPerTick = 2
+	}
+	if c.BacklogPause <= 0 {
+		c.BacklogPause = 10 * time.Second
+	}
+	c.BacklogPause = min(c.BacklogPause, c.Interval)
 	return c
 }
 
@@ -64,6 +81,7 @@ type TickResult struct {
 	Seeded   int64          `json:"seeded"`
 	Requeued int64          `json:"requeued"`
 	Claimed  int            `json:"claimed"`
+	Deferred int            `json:"deferred"`
 	Outcomes map[string]int `json:"outcomes"`
 }
 
@@ -84,6 +102,13 @@ func (r *Runner) Tick(ctx context.Context) (TickResult, error) {
 		return res, err
 	}
 	res.Claimed = len(listings)
+	listings, deferred := perHostBudget(listings, r.cfg.PerHostPerTick)
+	if len(deferred) > 0 {
+		if err := r.store.Defer(ctx, owner, deferred, r.cfg.Interval); err != nil {
+			return res, err
+		}
+		res.Deferred = len(deferred)
+	}
 	r.enricher.ResetLLMBudget()
 
 	var mu sync.Mutex
@@ -116,6 +141,26 @@ func (r *Runner) Tick(ctx context.Context) (TickResult, error) {
 	return res, ctx.Err()
 }
 
+// perHostBudget keeps at most perHost listings of each board host (the host
+// of the board URL the enrichment starts from) and returns the ids of the
+// rest.
+func perHostBudget(listings []Listing, perHost int) (keep []Listing, deferred []string) {
+	seen := map[string]int{}
+	for _, l := range listings {
+		host := ""
+		if len(l.ListingURLs) > 0 {
+			host = strings.ToLower(hostOf(l.ListingURLs[0]))
+		}
+		if host != "" && seen[host] >= perHost {
+			deferred = append(deferred, l.CanonicalID)
+			continue
+		}
+		seen[host]++
+		keep = append(keep, l)
+	}
+	return keep, deferred
+}
+
 func record(out Result) {
 	telemetry.RecordDestinationOutcome(out.Outcome, out.Method())
 	if out.Outcome == OutcomeTrap {
@@ -126,9 +171,10 @@ func record(out Result) {
 	}
 }
 
-// Run ticks until ctx ends. A tick that filled its batch is followed at
-// once (a backlog is waiting); otherwise the loop waits Interval. A failed
-// tick is logged and retried after Interval.
+// Run ticks until ctx ends. A tick that filled its batch is followed after
+// BacklogPause (a backlog is waiting, drained at a pace that leaves the
+// crawl its host slots); otherwise the loop waits Interval. A failed tick is
+// logged and retried after Interval.
 func (r *Runner) Run(ctx context.Context) error {
 	for {
 		res, err := r.Tick(ctx)
@@ -136,21 +182,21 @@ func (r *Runner) Run(ctx context.Context) error {
 			return nil
 		}
 		log := util.Log(ctx).WithField("seeded", res.Seeded).WithField("requeued", res.Requeued).
-			WithField("claimed", res.Claimed).WithField("outcomes", res.Outcomes)
+			WithField("claimed", res.Claimed).WithField("deferred", res.Deferred).WithField("outcomes", res.Outcomes)
 		if err != nil {
 			log.WithError(err).Warn("destination enrichment tick failed")
 		} else if res.Claimed > 0 {
 			log.Info("destination enrichment tick")
 		}
+		wait := r.cfg.Interval
 		if res.Claimed >= r.cfg.Batch && err == nil {
-			continue
-		}
-		if stats, serr := r.store.Stats(ctx); serr == nil {
+			wait = r.cfg.BacklogPause
+		} else if stats, serr := r.store.Stats(ctx); serr == nil {
 			for _, s := range stats {
 				telemetry.RecordDestinationBacklog(s.Status, s.Count)
 			}
 		}
-		t := time.NewTimer(r.cfg.Interval)
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()

@@ -85,3 +85,35 @@ func TestPublicAttributes(t *testing.T) {
 		t.Fatalf("empty in, empty out: %v", got)
 	}
 }
+
+// A search hit says when its source forbids redistribution, from the
+// source's stamp (whatever the apply URL) or, for an unstamped row, an apply
+// URL on that source, so the SSR sitemap can leave it out.
+func TestToSearchResult_FlagsNoRedistributionSources(t *testing.T) {
+	cases := []struct {
+		name     string
+		attrs    map[string]any
+		applyURL string
+		want     bool
+	}{
+		{"stamped, enriched apply url", map[string]any{"source_terms": "no_redistribution"}, "https://careers.acme.example/jobs/1", true},
+		{"unstamped row on the source", nil, "https://himalayas.app/companies/acme/jobs/1", true},
+		{"link-back source", map[string]any{"source_terms": "link_back"}, "https://remoteok.com/remote-jobs/1", false},
+		{"ordinary listing", nil, "https://careers.acme.example/jobs/1", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := toSearchResult(job{Slug: "s", Title: "T", ApplyURL: tc.applyURL, Attributes: tc.attrs}, nil)
+			if got.RedistributionForbidden != tc.want {
+				t.Fatalf("redistribution_forbidden = %v, want %v", got.RedistributionForbidden, tc.want)
+			}
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if has := strings.Contains(string(raw), `"redistribution_forbidden":true`); has != tc.want {
+				t.Fatalf("wire flag present = %v, want %v: %s", has, tc.want, raw)
+			}
+		})
+	}
+}
