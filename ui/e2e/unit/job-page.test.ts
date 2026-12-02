@@ -9,6 +9,7 @@ import {
   jsonForScript,
   locationParts,
   plainText,
+  promoteSectionHeadingsHtml,
   redistributionForbidden,
   renderArticle,
   seoTitle,
@@ -298,6 +299,42 @@ describe('renderArticle: the article the job island keeps (enhance mode)', () =>
     const noPosted = renderArticle(snap({ posted_at: undefined }), '<p>d</p>', NOW);
     expect(noPosted).toContain('role="group"');
     expect(noPosted).not.toContain('bg-brand');
+  });
+});
+
+describe('promoteSectionHeadingsHtml (DescriptionBody\'s outline pass, on the server)', () => {
+  it('turns a short label paragraph before a list into an h2, dropping the colon', () => {
+    expect(promoteSectionHeadingsHtml('<p>Key responsibilities:</p>\n<ul><li>a</li></ul>')).toBe(
+      '<h2>Key responsibilities</h2>\n<ul><li>a</li></ul>'
+    );
+    expect(promoteSectionHeadingsHtml('<p><strong>What we offer</strong></p><ol><li>a</li></ol>')).toBe(
+      '<h2>What we offer</h2><ol><li>a</li></ol>'
+    );
+  });
+
+  it('leaves sentences, long text, paragraphs not followed by a list, and nested paragraphs alone', () => {
+    for (const html of [
+      '<p>You will lead the team. Apply now</p><ul><li>a</li></ul>',
+      '<p>Done.</p><ul><li>a</li></ul>',
+      `<p>${'x'.repeat(71)}</p><ul><li>a</li></ul>`,
+      '<p>Benefits</p><p>Good pay</p>',
+      '<ul><li><p>Nested label</p><ul><li>a</li></ul></li></ul>',
+      '<p>Label</p>text<ul><li>a</li></ul>',
+    ]) {
+      expect(promoteSectionHeadingsHtml(html)).toBe(html);
+    }
+  });
+
+  it('escapes the heading text and copes with br inside', () => {
+    expect(promoteSectionHeadingsHtml('<p>R&amp;D <br>team</p><ul><li>a</li></ul>')).toBe(
+      '<h2>R&amp;D team</h2><ul><li>a</li></ul>'
+    );
+  });
+
+  it('renderArticle applies it to the description', () => {
+    expect(renderArticle(snap(), '<p>The role entails</p><ul><li>a</li></ul>', NOW)).toContain(
+      '<section class="prose-job mt-8" aria-label="Job description"><h2>The role entails</h2><ul>'
+    );
   });
 });
 

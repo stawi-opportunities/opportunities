@@ -585,7 +585,7 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     timeline,
     '</header>',
     route.kind === 'job' ? skillsHtml(snap) : '',
-    `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${descriptionHtml}</section>`,
+    `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${promoteSectionHeadingsHtml(descriptionHtml)}</section>`,
     // Slots the job island fills (OpportunityDetail, enhance mode): the
     // article above is kept, the interactive parts are added around it.
     '<div data-slot="after-description"></div>',
@@ -601,6 +601,56 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     '</div></div>',
     '</div>',
   ].join('');
+}
+
+/**
+ * DescriptionBody's outline pass (ui/app/src/utils/html.ts
+ * promoteSectionHeadings) on the sanitised description: a short top-level
+ * paragraph with no sentence punctuation, directly followed by a list,
+ * becomes an h2 ("Key responsibilities:" → "Key responsibilities"). Done
+ * here so the island's pass over the kept article finds nothing to change
+ * and the description does not shift after the bundle runs. The input is
+ * sanitizeDescription output: well-formed, br/hr the only void elements.
+ */
+export function promoteSectionHeadingsHtml(html: string): string {
+  const tags = [...html.matchAll(/<(\/?)([a-zA-Z0-9]+)\b[^>]*?(\/?)>/g)];
+  let depth = 0;
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < tags.length; i++) {
+    const t = tags[i]!;
+    const [, close, rawName, selfClose] = t;
+    const name = rawName!.toLowerCase();
+    const isVoid = name === 'br' || name === 'hr' || selfClose === '/';
+    if (!close && name === 'p' && depth === 0) {
+      // Find this paragraph's end and the tag after it.
+      let d = 0;
+      let j = i;
+      for (; j < tags.length; j++) {
+        const [, c, n, sc] = tags[j]!;
+        const nm = n!.toLowerCase();
+        if (nm === 'br' || nm === 'hr' || sc === '/') continue;
+        d += c ? -1 : 1;
+        if (d === 0) break;
+      }
+      const end = tags[j];
+      const next = tags[j + 1];
+      if (end && next && !next[1] && /^(ul|ol)$/i.test(next[2]!)) {
+        const pEnd = end.index! + end[0].length;
+        const between = html.slice(pEnd, next.index!);
+        const text = plainText(html.slice(t.index!, pEnd));
+        if (!between.trim() && text && text.length <= 70 && !/[.!?]\s/.test(text) && !/[.!?]$/.test(text)) {
+          out += html.slice(last, t.index!) + `<h2>${escapeHtml(text.replace(/\s*:\s*$/, ''))}</h2>`;
+          last = pEnd;
+          i = j;
+          continue;
+        }
+      }
+    }
+    if (isVoid) continue;
+    depth += close ? -1 : 1;
+  }
+  return out + html.slice(last);
 }
 
 /** Kind, then (jobs) country and category: OpportunityDetail's Breadcrumbs. */
