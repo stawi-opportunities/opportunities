@@ -37,6 +37,7 @@ func TestDeadLetterPublisher_DeliversPoisonedMessages(t *testing.T) {
 	defer svc.Stop(ctx)
 	go func() { _ = svc.Run(ctx, "") }()
 	frametest.WaitPublisherReady(t, svc, eventsv1.SubjectMatchingDeadletter, 2*time.Second)
+	frametest.WaitSubscriberReady(t, svc, "dlq-sink", 2*time.Second)
 
 	err := (&queuePublisherAdapter{svc: svc}).Publish(ctx, eventsv1.SubjectMatchingDeadletter, []byte(`{"poison":true}`))
 	if err != nil {

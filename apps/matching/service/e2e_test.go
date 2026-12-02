@@ -205,6 +205,9 @@ func TestCandidatesE2EUploadToEmbedding(t *testing.T) {
 	frametest.WaitPublisherReady(t, svc, eventsv1.SubjectCVImprove, 2*time.Second)
 	frametest.WaitPublisherReady(t, svc, eventsv1.SubjectCVEmbed, 2*time.Second)
 	frametest.WaitPublisherReady(t, svc, candEmbedName, 2*time.Second)
+	for _, ref := range []string{eventsv1.SubjectCVExtract, eventsv1.SubjectCVImprove, eventsv1.SubjectCVEmbed, candEmbedName} {
+		frametest.WaitSubscriberReady(t, svc, ref, 2*time.Second)
+	}
 
 	// --- POST /candidates/cv/upload ---
 	uploadHandler := httpv1.UploadHandler(httpv1.UploadDeps{CV: cvs})

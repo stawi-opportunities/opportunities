@@ -162,6 +162,7 @@ func (s *CVUploadAsyncSuite) SetupSuite() {
 	s.ctx = ctx
 	go func() { _ = s.svc.Run(s.ctx, "") }()
 	frametest.WaitPublisherReady(s.T(), s.svc, eventsv1.SubjectCVExtract, 5*time.Second)
+	frametest.WaitSubscriberReady(s.T(), s.svc, eventsv1.SubjectCVExtract, 5*time.Second)
 }
 
 func (s *CVUploadAsyncSuite) TearDownSuite() {

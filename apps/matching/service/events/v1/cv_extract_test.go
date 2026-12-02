@@ -86,6 +86,8 @@ func TestCVExtractHandlerPublishesToImproveAndEmbed(t *testing.T) {
 	go func() { _ = svc.Run(ctx, "") }()
 	frametest.WaitPublisherReady(t, svc, eventsv1.SubjectCVImprove, 2*time.Second)
 	frametest.WaitPublisherReady(t, svc, eventsv1.SubjectCVEmbed, 2*time.Second)
+	frametest.WaitSubscriberReady(t, svc, eventsv1.SubjectCVImprove, 2*time.Second)
+	frametest.WaitSubscriberReady(t, svc, eventsv1.SubjectCVEmbed, 2*time.Second)
 
 	h := NewCVExtractHandler(CVExtractDeps{
 		Svc: svc,

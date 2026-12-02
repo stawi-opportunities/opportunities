@@ -173,7 +173,7 @@ func TestCVExtractHandler_ScoresAtBackgroundPriority(t *testing.T) {
 	)
 	defer svc.Stop(ctx)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.SubjectCVImprove, 2*time.Second)
+	frametest.WaitQueuesReady(t, svc, 2*time.Second, eventsv1.SubjectCVImprove, eventsv1.SubjectCVEmbed)
 	scorer := &priorityScorer{ex: extraction.New(extraction.Config{BaseURL: srv.URL, Model: "m", HTTPClient: srv.Client(), ChatPriorityEnabled: true})}
 	h := NewCVExtractHandler(CVExtractDeps{
 		Svc: svc, Structurer: &fakeStructurer{fields: &extraction.CVFields{Name: "Jane"}}, Scorer: scorer,
@@ -211,7 +211,7 @@ func TestCVExtractHandler_RedeliveryAfterDoneSkipsScoreAndImprove(t *testing.T) 
 	)
 	defer svc.Stop(ctx)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.SubjectCVEmbed, 2*time.Second)
+	frametest.WaitQueuesReady(t, svc, 2*time.Second, eventsv1.SubjectCVImprove, eventsv1.SubjectCVEmbed)
 	scorer := &countingScorer{}
 	h := NewCVExtractHandler(CVExtractDeps{
 		Svc:        svc,
@@ -253,7 +253,7 @@ func TestCVExtractHandler_RedeliveryAfterUnpublishedDoneRepublishesImprove(t *te
 	)
 	defer svc.Stop(ctx)
 	go func() { _ = svc.Run(ctx, "") }()
-	frametest.WaitPublisherReady(t, svc, eventsv1.SubjectCVImprove, 2*time.Second)
+	frametest.WaitQueuesReady(t, svc, 2*time.Second, eventsv1.SubjectCVImprove, eventsv1.SubjectCVEmbed)
 	st := &fakeStructurer{fields: &extraction.CVFields{Name: "Stored"}, alreadyDone: true, published: false}
 	scorer := &countingScorer{}
 	h := NewCVExtractHandler(CVExtractDeps{Svc: svc, Structurer: st, Scorer: scorer})
