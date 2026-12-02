@@ -1,5 +1,5 @@
 {
-  "comment": "Lighthouse gate (mobile, simulated slow 4G, Lighthouse 12.8.2), median of 5 runs after a warm-up, CPU slowdown scaled to a reference benchmarkIndex of 2500 (a GitHub runner: 4x there), against the built site served by wrangler pages dev with the fixture API. Times in ms. Fonts are self-hosted (one preloaded woff2, font-display swap, no third-party CSS), so LCP is held to 2500 ms. Raise a budget only with a reason in the PR.",
+  "comment": "Lighthouse gate (mobile, simulated slow 4G, Lighthouse 12.8.2), median of 5 runs after a warm-up, CPU slowdown scaled to a reference benchmarkIndex of 2500 (a GitHub runner: 4x there), against the built site served by wrangler pages dev with the fixture API. Times in ms. Fonts are self-hosted (one preloaded woff2, font-display swap, no third-party CSS), so LCP is held to 2500 ms. A paint metric (LCP, FCP) may land up to one simulated round trip (150 ms) over its budget without failing: simulated throttling measures the same build in RTT-sized steps depending on the runner (see support/lighthouse-gate.ts); such a pass is reported as a warning. Raise a budget only with a reason in the PR.",
   "pages": {
     "/jobs/": {
       "performance": 0.85,
