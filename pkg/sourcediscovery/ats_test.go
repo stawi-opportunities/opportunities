@@ -236,6 +236,27 @@ func TestKnownBoards(t *testing.T) {
 	require.False(t, known("lever", "jumia", "https://api.lever.co/v0/postings/jumia"), "a tenant is known per platform")
 }
 
+// A board is known by identity whatever URL the existing source uses.
+func TestKnownBoardsMatchesBoardIdentity(t *testing.T) {
+	gh, err := platform(t, "greenhouse").Propose("acme")
+	require.NoError(t, err)
+	wk, err := platform(t, "workable").Propose("beta")
+	require.NoError(t, err)
+	known := KnownBoards([]*domain.Source{
+		{BaseURL: "https://boards.greenhouse.io/Acme/"},                // a board URL an operator added
+		{BaseURL: wk.BaseURL},                                          // a stored proposal
+		{BaseURL: "https://acme.wd3.myworkdayjobs.com/en-US/External"}, // workday, locale segment
+		{BaseURL: "https://example.com/careers"},
+	}, nil)
+
+	require.True(t, known("greenhouse", "acme", gh.BaseURL), "boards.greenhouse.io/acme is the board the proposal names")
+	require.True(t, known("greenhouse", "acme", "https://job-boards.greenhouse.io/acme"))
+	require.True(t, known("workable", "beta", "https://apply.workable.com/beta/"))
+	require.True(t, known("workday", "https://acme.wd3.myworkdayjobs.com/external", ""))
+	require.False(t, known("greenhouse", "careers", ""), "an unrelated site names no board")
+	require.False(t, known("lever", "acme", "https://jobs.lever.co/acme"))
+}
+
 // fakeStore records inserts and recipe activations.
 type fakeStore struct {
 	rows     map[string]*domain.Source

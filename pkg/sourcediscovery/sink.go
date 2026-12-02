@@ -78,12 +78,20 @@ func (s RepoSink) Propose(ctx context.Context, c Candidate) (bool, error) {
 // crawls (greenhouse-africa, ashby-africa).
 func KnownBoards(sources []*domain.Source, aggregates map[string]*recipe.Recipe) func(platform, tenant, baseURL string) bool {
 	bases := map[string]bool{}
+	tenants := map[string]bool{}
+	platforms := Platforms()
 	for _, s := range sources {
-		if s != nil {
-			bases[normBase(s.BaseURL)] = true
+		if s == nil {
+			continue
+		}
+		bases[normBase(s.BaseURL)] = true
+		// The same board is reachable under several URLs
+		// (boards.greenhouse.io/acme, job-boards.greenhouse.io/acme, the
+		// API endpoint a proposal stores): match it by board identity too.
+		for _, key := range boardKeys(platforms, s.BaseURL) {
+			tenants[key] = true
 		}
 	}
-	tenants := map[string]bool{}
 	for _, rec := range aggregates {
 		if rec == nil || len(rec.List.Tenants) == 0 {
 			continue
@@ -99,6 +107,57 @@ func KnownBoards(sources []*domain.Source, aggregates map[string]*recipe.Recipe)
 	return func(platform, tenant, baseURL string) bool {
 		return tenants[platform+"/"+strings.ToLower(tenant)] || (baseURL != "" && bases[normBase(baseURL)])
 	}
+}
+
+// probeTenant is a token no real board uses, put through a platform's
+// Propose to learn the shape of the base URLs it stores.
+const probeTenant = "zzdiscoveryprobe"
+
+// boardKeys are the platform/tenant identities a source's base URL names:
+// either the base URL a platform's proposal stores (its shape learned from
+// a probe tenant) or a board URL on one of the platform's hosts.
+func boardKeys(platforms []Platform, base string) []string {
+	nb := normBase(base)
+	u, err := url.Parse(strings.TrimSpace(base))
+	var keys []string
+	for _, p := range platforms {
+		if p.Propose != nil {
+			if prop, perr := p.Propose(probeTenant); perr == nil {
+				pb := normBase(prop.BaseURL)
+				if prefix, suffix, ok := strings.Cut(pb, probeTenant); ok &&
+					len(nb) > len(prefix)+len(suffix) && strings.HasPrefix(nb, prefix) && strings.HasSuffix(nb, suffix) {
+					if t := nb[len(prefix) : len(nb)-len(suffix)]; tokenRe.MatchString(t) {
+						keys = append(keys, p.Name+"/"+t)
+					}
+				}
+			}
+		}
+		if err == nil && u.Host != "" && onPlatformHost(p.CCPatterns, u.Hostname()) {
+			if t := p.Tenant(u); t != "" {
+				keys = append(keys, p.Name+"/"+strings.ToLower(t))
+			}
+		}
+	}
+	return keys
+}
+
+// onPlatformHost reports whether host is one of a platform's board hosts
+// ("boards.greenhouse.io/*" or "*.breezy.hr").
+func onPlatformHost(patterns []string, host string) bool {
+	host = strings.ToLower(host)
+	for _, pat := range patterns {
+		if suffix, ok := strings.CutPrefix(pat, "*."); ok {
+			if strings.HasSuffix(host, "."+suffix) {
+				return true
+			}
+			continue
+		}
+		h, _, _ := strings.Cut(pat, "/")
+		if host == h || strings.TrimPrefix(host, "www.") == strings.TrimPrefix(h, "www.") {
+			return true
+		}
+	}
+	return false
 }
 
 func normBase(raw string) string {

@@ -18,7 +18,9 @@ type ccServer struct {
 	mu       sync.Mutex
 	pages    [][]string
 	failures map[string]int // query → 503s still to serve
-	served   []string
+	// retryAfter, when set, makes the failures 429s with this header.
+	retryAfter string
+	served     []string
 }
 
 func (s *ccServer) handler(t *testing.T) http.Handler {
@@ -29,6 +31,11 @@ func (s *ccServer) handler(t *testing.T) http.Handler {
 		s.served = append(s.served, key)
 		if n := s.failures[r.URL.Query().Get("page")+r.URL.Query().Get("showNumPages")]; n > 0 {
 			s.failures[r.URL.Query().Get("page")+r.URL.Query().Get("showNumPages")] = n - 1
+			if s.retryAfter != "" {
+				w.Header().Set("Retry-After", s.retryAfter)
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -107,6 +114,47 @@ func TestCCIndexRetriesOverloadWithGrowingBackoff(t *testing.T) {
 		}
 	}
 	require.Equal(t, []time.Duration{10 * time.Second, 20 * time.Second}, backoffs, "backoff doubles between attempts")
+}
+
+func TestCCIndexHonoursRetryAfter(t *testing.T) {
+	s := &ccServer{
+		pages:      [][]string{{"https://acme.breezy.hr/"}},
+		failures:   map[string]int{"0": 2},
+		retryAfter: "45",
+	}
+	idx, slept := newTestIndex(t, s)
+	urls, err := idx.URLs(context.Background(), "*.breezy.hr")
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://acme.breezy.hr/"}, urls)
+
+	var backoffs []time.Duration
+	for _, d := range *slept {
+		if d >= 10*time.Second {
+			backoffs = append(backoffs, d)
+		}
+	}
+	require.Equal(t, []time.Duration{45 * time.Second, 90 * time.Second}, backoffs,
+		"the server's wait replaces a shorter backoff, which then keeps doubling")
+
+	s2 := &ccServer{pages: [][]string{{"https://b.breezy.hr/"}}, failures: map[string]int{"0": 1}, retryAfter: "86400"}
+	idx2, slept2 := newTestIndex(t, s2)
+	_, err = idx2.URLs(context.Background(), "*.breezy.hr")
+	require.NoError(t, err)
+	require.Contains(t, *slept2, maxRetryAfter, "a huge Retry-After is capped")
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	d, ok := parseRetryAfter("30", now)
+	require.True(t, ok)
+	require.Equal(t, 30*time.Second, d)
+	d, ok = parseRetryAfter(now.Add(2*time.Minute).Format(http.TimeFormat), now)
+	require.True(t, ok)
+	require.Equal(t, 2*time.Minute, d)
+	_, ok = parseRetryAfter("soon", now)
+	require.False(t, ok)
+	_, ok = parseRetryAfter("", now)
+	require.False(t, ok)
 }
 
 func TestCCIndexGivesUpAfterTheLastAttempt(t *testing.T) {

@@ -187,6 +187,9 @@ func (c *CCIndex) URLs(ctx context.Context, pattern string) ([]string, error) {
 }
 
 // get reads one index URL, paced and retried.
+// maxRetryAfter caps the wait a Retry-After header can ask for.
+const maxRetryAfter = 10 * time.Minute
+
 func (c *CCIndex) get(ctx context.Context, u string) ([]byte, error) {
 	c.defaults()
 	wait := c.Backoff
@@ -205,6 +208,15 @@ func (c *CCIndex) get(ctx context.Context, u string) ([]byte, error) {
 		body, status, err := c.Fetcher.Get(ctx, u, nil)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		// A 429/503 that names its wait is honoured (capped), in place of
+		// the doubling backoff when it asks for longer.
+		var ra *RetryAfterError
+		if errors.As(err, &ra) {
+			err = nil
+			if w := min(ra.Wait, maxRetryAfter); w > wait {
+				wait = w
+			}
 		}
 		recordCCRequest(status, err)
 		switch {
