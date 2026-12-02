@@ -210,7 +210,12 @@ func TestBackgroundLoops_FrameRunsIngestDrainAndCatalogCommands(t *testing.T) {
 		}
 		return len(titles) == 1 && titles[0] == "Engineer live-job"
 	}, 20*time.Second, 50*time.Millisecond, "ingest drain and catalog-command runner must both run")
+	// The drain acks the queue row in its own transaction after the merge
+	// commits, so the row may still read "processing" when the listing
+	// first shows up.
 	var status string
-	require.NoError(t, crawl.Raw(`SELECT status FROM job_ingest_queue WHERE source_id='live'`).Scan(&status).Error)
-	require.Equal(t, "processed", status)
+	require.Eventually(t, func() bool {
+		return crawl.Raw(`SELECT status FROM job_ingest_queue WHERE source_id='live'`).Scan(&status).Error == nil &&
+			status == "processed"
+	}, 10*time.Second, 50*time.Millisecond, "the live job's queue row must be acked")
 }
