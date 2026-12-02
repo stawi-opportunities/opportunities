@@ -136,3 +136,13 @@ describe('resolvePostLoginPath', () => {
     }
   });
 });
+
+describe('resolvePostLoginPath: posting a job', () => {
+  it('returns a poster to the form, never through seeker onboarding', () => {
+    for (const status of ['none', 'active']) {
+      expect(resolvePostLoginPath('/post-job/', status)).toBe('/post-job/');
+      expect(resolvePostLoginPath('/post-job/#mine', status, true, false)).toBe('/post-job/#mine');
+    }
+    expect(resolvePostLoginPath('/post-jobs-elsewhere/', 'none')).not.toBe('/post-jobs-elsewhere/');
+  });
+});
