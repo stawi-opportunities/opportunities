@@ -370,7 +370,7 @@ export async function revealContact(slug: string): Promise<RevealResult> {
     };
   } catch (e) {
     const err = toRpcError(e);
-    if (err.code === 'unauthenticated' || err.status === 403) return { kind: 'signin' };
+    if (err.code === 'unauthenticated' || err.status === 401) return { kind: 'signin' };
     if (err.status === 429 || err.code === 'resource_exhausted') return { kind: 'limit' };
     if (err.status === 404 || err.code === 'not_found') return { kind: 'unavailable' };
     return { kind: 'error' };

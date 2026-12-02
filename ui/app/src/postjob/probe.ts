@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { postsApi, type PostingConfig } from '@/api/posts';
+import { postsApi, toRpcError, type PostingConfig } from '@/api/posts';
 import { useAuth } from '@/providers/AuthProvider';
 
 /**
@@ -49,6 +49,12 @@ function writeCache(enabled: boolean, now: number) {
   }
 }
 
+/** Remember an answer read elsewhere (the /post-job/ page's own config). */
+export function recordPosting(enabled: boolean, now: number = Date.now()) {
+  writeCache(enabled, now);
+  applyPostingFlag(enabled);
+}
+
 /** Show or hide the Hugo-rendered entry points. */
 export function applyPostingFlag(enabled: boolean) {
   if (typeof document === 'undefined') return;
@@ -57,6 +63,7 @@ export function applyPostingFlag(enabled: boolean) {
 
 /** Forget the answer (sign-out: the next person may not have access). */
 export function resetPostingProbe() {
+  generation++;
   inflight = null;
   config = null;
   try {
@@ -68,6 +75,8 @@ export function resetPostingProbe() {
 }
 
 let inflight: Promise<boolean> | null = null;
+/** Bumped on sign-out: an answer for the previous session is dropped. */
+let generation = 0;
 let config: PostingConfig | null = null;
 
 /** The full config from the last successful probe on this page, if any. */
@@ -89,15 +98,22 @@ export function probePosting(
     return Promise.resolve(cached);
   }
   if (inflight) return inflight;
+  const gen = generation;
   inflight = fetchConfig().then(
     (c) => {
+      if (gen !== generation) return false;
       config = c;
       writeCache(c.enabled, now);
       applyPostingFlag(c.enabled);
       return c.enabled;
     },
-    () => {
-      writeCache(false, now);
+    (e: unknown) => {
+      if (gen !== generation) return false;
+      // A blip (offline, expired token) is not an answer: ask again on the
+      // next page instead of remembering "no" for 15 minutes.
+      const code = toRpcError(e).code;
+      if (code === 'unavailable' || code === 'unauthenticated') inflight = null;
+      else writeCache(false, now);
       applyPostingFlag(false);
       return false;
     }

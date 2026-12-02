@@ -26,7 +26,7 @@ import {
   type FormErrors,
   type PostForm as Form,
 } from '@/postjob/form';
-import { applyPostingFlag } from '@/postjob/probe';
+import { recordPosting } from '@/postjob/probe';
 
 const PAGE_PATH = '/post-job/';
 
@@ -61,7 +61,7 @@ function SignedInPostJob() {
     staleTime: 5 * 60_000,
   });
   useEffect(() => {
-    if (cfgQ.data) applyPostingFlag(cfgQ.data.enabled);
+    if (cfgQ.data) recordPosting(cfgQ.data.enabled);
   }, [cfgQ.data]);
 
   if (state === 'error') return <Unavailable />;

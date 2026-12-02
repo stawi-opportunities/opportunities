@@ -149,6 +149,7 @@ describe('revealContact', () => {
     ['API 429: {"error":{"code":"reveal_limit","message":"try tomorrow"}}', 'limit'],
     ['API 404: {"error":{"code":"not_available"}}', 'unavailable'],
     ['API 500: {"error":{"code":"reveal_failed"}}', 'error'],
+    ['API 403: {"error":{"code":"forbidden"}}', 'error'],
   ])('%s → %s', async (msg, kind) => {
     fetchMock.mockRejectedValue(new Error(msg));
     expect((await revealContact('s')).kind).toBe(kind);

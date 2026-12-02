@@ -39,6 +39,7 @@ describe('probePosting', () => {
     ['404 from an older backend', () => Promise.reject(new Error('API 404: 404 page not found'))],
     ['unimplemented', () => Promise.reject(new Error('API 501: {"code":"unimplemented"}'))],
     ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['an expired token', () => Promise.reject(new Error('API 401: {"code":"unauthenticated"}'))],
   ])('hides them on %s', async (_name, answer) => {
     document.documentElement.setAttribute(HTML_FLAG, '');
     expect(await probePosting(answer, 1000)).toBe(false);
@@ -76,5 +77,27 @@ describe('probePosting', () => {
   it('ignores a corrupt cache', async () => {
     sessionStorage.setItem(PROBE_KEY, '{nope');
     expect(await probePosting(() => Promise.resolve(OFF), 1000)).toBe(false);
+  });
+});
+
+describe('probe edge cases', () => {
+  it('does not remember a network blip: the next page asks again', async () => {
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(ON);
+    expect(await probePosting(fetch, 1000)).toBe(false);
+    expect(sessionStorage.getItem(PROBE_KEY)).toBeNull();
+    expect(await probePosting(fetch, 1001)).toBe(true);
+  });
+
+  it('drops an answer that lands after sign-out', async () => {
+    let resolve!: (c: PostingConfig) => void;
+    const p = probePosting(() => new Promise<PostingConfig>((r) => (resolve = r)), 1000);
+    resetPostingProbe();
+    resolve(ON);
+    expect(await p).toBe(false);
+    expect(flag()).toBe(false);
+    expect(sessionStorage.getItem(PROBE_KEY)).toBeNull();
   });
 });
