@@ -101,6 +101,22 @@ same name:
 | Footer | `Reply STOP to stop these messages` | `Jibu ACHA kusitisha ujumbe huu` |
 | Button | Visit website — text `See my matches`, static URL `https://stawicv.com/dashboard/#matches` | Visit website — text `Ona kazi zangu`, static URL `https://stawicv.com/dashboard/#matches` |
 
+And the sign-in code template, on the same account (sent from the "Stawi" number). There is no
+SMS provider, so without it a phone sign-in code only arrives for someone who messaged us in
+the last 24 hours:
+
+| Field | Value |
+|---|---|
+| Name | `stawi_login_code` |
+| Category | Authentication |
+| Languages | English (`en`) and Swahili (`sw`) |
+| Body | Meta's fixed authentication text ("{{1}} is your verification code."), with the security recommendation on |
+| Code expiry | 10 minutes |
+| Button | Copy code |
+
+The operator then attaches it to the platform's contact verification template (service-notification README,
+"Sign-in codes"). A phone number that is not on WhatsApp cannot get a code at all: that person signs in with email.
+
 Notes:
 
 - `{{1}}` is filled with the number of new matches; nothing else is a variable.
@@ -108,8 +124,6 @@ Notes:
   right category. If Meta re-categorises it as *Marketing*, accept: it still works, it
   costs more per message, and users who block marketing messages will not get it
   (we treat that as "stopped").
-- Sign-in codes keep working without a WhatsApp template: when WhatsApp cannot deliver
-  a code (outside the 24-hour window), it goes by SMS automatically.
 
 ## 9. Secrets (done 2026-12-03)
 
@@ -141,8 +155,8 @@ In this order (each is a commit in the deployment repo unless noted):
 4. Matching: `WHATSAPP_ASSISTANT_ENABLED=true` (creates the inbound stream's consumer).
 5. `WHATSAPP_ENABLED=true` in `envs/prod/vars.env`, then
    `flux reconcile kustomization prod-communications-bootstrap --with-source`: the Job
-   writes the WhatsApp routes. From this moment phone contacts prefer WhatsApp over SMS
-   for platform messages (falling back to SMS when WhatsApp cannot deliver).
+   writes the WhatsApp routes. From this moment phone contacts are reached on WhatsApp
+   (there is no SMS provider; a number not on WhatsApp gets nothing and must use email).
 6. Save the webhook in Meta (step 7) — Meta calls our verify URL.
 7. If free posting is on (`POSTS_ENABLED=true` on ATS): `POSTS_INTAKE_ENABLED=true` and
    `POSTS_INTAKE_PARTITION_ID=d7gi6lkpf2t67dlsqreg` on ATS, and
@@ -166,7 +180,7 @@ From a phone with WhatsApp:
 ## Turning it off
 
 Set `WHATSAPP_ENABLED=false` and reconcile the communications bootstrap (the routes are
-removed; phone messages go back to SMS), set `WHATSAPP_ALERTS_ENABLED=false` and
+removed; phone contacts then have no channel), set `WHATSAPP_ALERTS_ENABLED=false` and
 `WHATSAPP_ASSISTANT_ENABLED=false` on matching, then put the 0-replicas patch back on
 the integration. Messages people send meanwhile are kept in the queue
 for a while; nothing is lost on the user side except replies.
