@@ -148,16 +148,21 @@ func (s *PostSuite) TestPaidPost_RefundRetriesAConcurrentPostChange() {
 	me, prompt, posts := s.packWithTwoPosts(ctx, deps, srv)
 
 	db := s.sysDB(ctx, deps)
-	deps.Svc.Posts = &undoHookPosts{PostRepository: deps.Svc.Posts, hook: func(n int, pj repository.PostedJob) error {
-		if n <= 2 {
-			// Another writer saves the post first: its version moves on.
+	conflicted := map[string]bool{}
+	hooked := &undoHookPosts{PostRepository: deps.Svc.Posts, hook: func(_ int, pj repository.PostedJob) error {
+		if !conflicted[pj.Post.JobID] {
+			// Another writer saves each post first: its version moves on.
+			conflicted[pj.Post.JobID] = true
 			return db.Exec("UPDATE ats_posts SET version = version + 1 WHERE job_id = ?", pj.Post.JobID).Error
 		}
 		return nil
 	}}
+	deps.Svc.Posts = hooked
 	code0, out := s.adminRefund(ctx, deps, prompt)
 	require.Equal(t, http.StatusOK, code0)
 	require.ElementsMatch(t, []any{posts[0], posts[1]}, out["posts_taken_down"])
+	require.Len(t, conflicted, 2, "each post's undo met a conflict")
+	require.Equal(t, 4, hooked.undos, "each undo retried once")
 	for _, id := range posts {
 		require.Equal(t, "refunded", s.postStatus(ctx, me, id))
 	}

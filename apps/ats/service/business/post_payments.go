@@ -471,6 +471,11 @@ func (s *Service) SweepPostRefunds(ctx context.Context, batch int) (int, error) 
 			// Recorded, not completed: finish it.
 			if _, err := s.RefundPostPayment(ctx, row.PromptID, false); err != nil {
 				log.WithError(err).Warn("ats: refunded posting payment not fully withdrawn; the next refund sweep retries")
+				// To the back of the retry queue: one that keeps failing
+				// does not hold the head of every sweep.
+				if terr := s.PostLedger.TouchChecked(ledgerScope(ctx), row.PromptID); terr != nil {
+					log.WithError(terr).Warn("ats: refund retry not requeued")
+				}
 				continue
 			}
 			n++

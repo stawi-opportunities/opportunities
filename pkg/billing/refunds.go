@@ -88,8 +88,9 @@ func (c *HTTPCheckoutClient) GetSessionRefund(ctx context.Context, orderRef stri
 }
 
 // ListRefundSweep returns what a refund sweep works on, up to limit:
-// refunded checkouts whose withdrawal did not complete (any age, oldest
-// first: retried until it does), then paid checkouts paid at or after
+// refunded checkouts whose withdrawal did not complete (any age, least
+// recently tried first, at most half of limit: retried until it does,
+// never crowding out the rest), then paid checkouts paid at or after
 // since, newest first (checked for a refund at the provider).
 func (s *Store) ListRefundSweep(ctx context.Context, since time.Time, limit int) ([]Checkout, error) {
 	if limit <= 0 {
@@ -102,7 +103,7 @@ func (s *Store) ListRefundSweep(ctx context.Context, since time.Time, limit int)
 FROM candidate_checkouts
 WHERE status = 'refunded' AND refund_applied_at IS NULL
 ORDER BY updated_at
-LIMIT $2)
+LIMIT $3)
 UNION ALL
 (SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
@@ -114,7 +115,8 @@ LIMIT $2)
 ORDER BY pass, k
 LIMIT $2
 `
-	rows, err := s.db.QueryContext(ctx, q, since, limit)
+	retries := max(1, limit/2)
+	rows, err := s.db.QueryContext(ctx, q, since, limit, retries)
 	if err != nil {
 		return nil, fmt.Errorf("billing: list refund sweep: %w", err)
 	}
