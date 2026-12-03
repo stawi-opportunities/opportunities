@@ -427,3 +427,76 @@ func TestStore_MarkRefunded(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, claimed, "nothing is granted for a refunded checkout")
 }
+
+// A refund is not recorded while an activation holds a live claim; once
+// recorded no activation can claim it, and it is swept until applied.
+func TestStore_RefundLifecycle(t *testing.T) {
+	s, ctx := setupStore(t)
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "rl1", CandidateID: "c", PlanID: "post_14d", Status: billing.StatusPending}))
+	_, _, err := s.ResolveStatus(ctx, "rl1", billing.StatusPaid, "", "")
+	require.NoError(t, err)
+	_, ok, err := s.ClaimActivation(ctx, "rl1")
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	_, _, err = s.MarkRefunded(ctx, "rl1")
+	require.ErrorIs(t, err, billing.ErrActivationRunning)
+	require.ErrorIs(t, s.MarkRefundApplied(ctx, "rl1"), billing.ErrNotFound, "not refunded yet")
+
+	require.NoError(t, s.MarkActivated(ctx, "rl1", billing.OutcomeApplied))
+	_, changed, err := s.MarkRefunded(ctx, "rl1")
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	since := time.Now().Add(-time.Hour)
+	rows, err := s.ListRefundSweep(ctx, since, 50)
+	require.NoError(t, err)
+	require.Contains(t, promptIDs(rows), "rl1", "refunded, not applied: swept")
+	require.Equal(t, billing.StatusRefunded, rows[0].Status, "unapplied refunds come first")
+
+	require.NoError(t, s.MarkRefundApplied(ctx, "rl1"))
+	require.NoError(t, s.MarkRefundApplied(ctx, "rl1"), "idempotent")
+	row, err := s.GetByPromptID(ctx, "rl1")
+	require.NoError(t, err)
+	require.NotNil(t, row.RefundAppliedAt)
+	rows, err = s.ListRefundSweep(ctx, since, 50)
+	require.NoError(t, err)
+	require.NotContains(t, promptIDs(rows), "rl1")
+}
+
+// Paid checkouts in the window are swept newest first; a partial refund is
+// noted once per amount.
+func TestStore_RefundSweepAndPartialNotes(t *testing.T) {
+	s, ctx := setupStore(t)
+	for _, id := range []string{"ps1", "ps2"} {
+		require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: id, CandidateID: "c", PlanID: "post_14d", Status: billing.StatusPending}))
+		_, _, err := s.ResolveStatus(ctx, id, billing.StatusPaid, "", "")
+		require.NoError(t, err)
+	}
+	rows, err := s.ListRefundSweep(ctx, time.Now().Add(-time.Hour), 50)
+	require.NoError(t, err)
+	ids := promptIDs(rows)
+	require.Contains(t, ids, "ps1")
+	require.Contains(t, ids, "ps2")
+	rows, err = s.ListRefundSweep(ctx, time.Now().Add(time.Hour), 50)
+	require.NoError(t, err)
+	require.NotContains(t, promptIDs(rows), "ps1", "outside the window")
+
+	first, err := s.NotePartialRefund(ctx, "ps1", "2.00 USD")
+	require.NoError(t, err)
+	require.True(t, first)
+	first, err = s.NotePartialRefund(ctx, "ps1", "2.00 USD")
+	require.NoError(t, err)
+	require.False(t, first)
+	first, err = s.NotePartialRefund(ctx, "ps1", "3.00 USD")
+	require.NoError(t, err)
+	require.True(t, first)
+}
+
+func promptIDs(rows []billing.Checkout) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.PromptID
+	}
+	return out
+}

@@ -30,11 +30,14 @@ type PostEntitlement struct {
 // (models.CreditPutUp or models.CreditExtended); with Revoke set,
 // withdrawing that spent credit (a refund undoing what it did;
 // ErrCreditWithdrawn when it was withdrawn already); or, with FreeClaimKeys
-// set, claiming the poster's free post for it (ErrFreePostUsed).
+// set, claiming the poster's free post for it (ErrFreePostUsed). Run is
+// the post's run (models.Post.Runs) after the change, recorded on the
+// credit spent.
 type CreditUse struct {
 	PromptID      string
 	Days          int
 	Effect        string
+	Run           int
 	Revoke        string
 	FreeClaimKeys []string
 }
@@ -45,6 +48,7 @@ type SpentCredit struct {
 	PostID string
 	Effect string
 	Days   int
+	Run    int
 }
 
 // ErrFreePostUsed: the poster identity has had its free post.
@@ -53,18 +57,31 @@ var ErrFreePostUsed = fmt.Errorf("%w: your free post is used; choose a paid post
 // ErrNoCredit: no unused credit matched.
 var ErrNoCredit = fmt.Errorf("%w: no unused post credit", models.ErrPrecondition)
 
+// notReservedSQL excludes credits bought by a checkout another post still
+// waits on (that post's own payment, applied to it when fulfilled): a
+// credit picked by length must not take it. The placeholder is the post
+// being changed ("" for none).
+const notReservedSQL = `NOT EXISTS (SELECT 1 FROM ats_posts wp WHERE wp.pending_prompt_id = ats_post_credits.prompt_id
+ AND wp.pending_prompt_id <> '' AND wp.deleted_at IS NULL AND wp.job_id <> ?)`
+
 // spendCredit marks one unused, unrevoked credit of the poster used by
-// postID: bought by use.PromptID when set, else the oldest of use.Days.
+// postID: bought by use.PromptID when set, else the oldest of use.Days
+// that no other waiting post's checkout bought.
 func spendCredit(tx *gorm.DB, poster, postID string, use CreditUse, now time.Time) error {
 	if use.Revoke != "" {
 		return revokeCredit(tx, use.Revoke, now)
+	}
+	switch use.Effect {
+	case models.CreditPutUp, models.CreditExtended:
+	default:
+		return fmt.Errorf("ats: post credit use with unknown effect %q", use.Effect)
 	}
 	q := tx.Session(&gorm.Session{NewDB: true}).Model(&models.PostCredit{}).
 		Where("poster_profile_id = ? AND post_id = '' AND revoked_at IS NULL", poster)
 	if use.PromptID != "" {
 		q = q.Where("prompt_id = ?", use.PromptID)
 	} else {
-		q = q.Where("days = ?", use.Days)
+		q = q.Where("days = ?", use.Days).Where(notReservedSQL, postID)
 	}
 	var ids []string
 	if err := q.Order("created_at, seq").Limit(1).
@@ -74,12 +91,8 @@ func spendCredit(tx *gorm.DB, poster, postID string, use CreditUse, now time.Tim
 	if len(ids) == 0 {
 		return ErrNoCredit
 	}
-	effect := use.Effect
-	if effect == "" {
-		effect = models.CreditPutUp
-	}
-	res := tx.Exec("UPDATE ats_post_credits SET post_id = ?, used_at = ?, effect = ?, modified_at = ?, version = version + 1 WHERE id = ? AND post_id = '' AND revoked_at IS NULL",
-		postID, now, effect, now, ids[0])
+	res := tx.Exec("UPDATE ats_post_credits SET post_id = ?, used_at = ?, effect = ?, run = ?, modified_at = ?, version = version + 1 WHERE id = ? AND post_id = '' AND revoked_at IS NULL",
+		postID, now, use.Effect, use.Run, now, ids[0])
 	if res.Error != nil {
 		return fmt.Errorf("ats: use post credit: %w", res.Error)
 	}
@@ -140,7 +153,7 @@ func (r *postRepository) UnusedCredits(ctx context.Context, part Partition, post
 	}
 	if err := r.db(ctx, part, false).Model(&models.PostCredit{}).Select("days, count(*) AS n").
 		Where("poster_profile_id = ? AND post_id = '' AND revoked_at IS NULL", poster).
-		Group("days").Scan(&rows).Error; err != nil {
+		Where(notReservedSQL, "").Group("days").Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("ats: unused post credits: %w", err)
 	}
 	out := make(map[int]int, len(rows))
@@ -196,7 +209,7 @@ var ErrCreditWithdrawn = fmt.Errorf("%w: credit already withdrawn", models.ErrCo
 
 func (r *postRepository) SpentCredits(ctx context.Context, part Partition, promptID string) ([]SpentCredit, error) {
 	var spent []SpentCredit
-	if err := r.db(ctx, part, false).Model(&models.PostCredit{}).Select("id, post_id, effect, days").
+	if err := r.db(ctx, part, false).Model(&models.PostCredit{}).Select("id, post_id, effect, days, run").
 		Where("prompt_id = ? AND post_id <> '' AND revoked_at IS NULL", promptID).
 		Order("seq").Scan(&spent).Error; err != nil {
 		return nil, fmt.Errorf("ats: spent credits: %w", err)
@@ -220,11 +233,14 @@ func (r *postRepository) RevokeUnusedCredits(ctx context.Context, part Partition
 	return nil
 }
 
-func (r *postRepository) DueForReminder(ctx context.Context, now, before time.Time, limit int) ([]PostedJob, error) {
+func (r *postRepository) DueForReminder(ctx context.Context, now, before time.Time, after ReminderCursor, limit int) ([]PostedJob, error) {
 	db := r.pool.DB(SystemScope(ctx, "posts: expiry reminders"), false)
+	q := db.Where("closed_reason = '' AND expires_at > ? AND expires_at <= ? AND (reminder_for IS NULL OR reminder_for <> expires_at)", now, before)
+	if after.JobID != "" {
+		q = q.Where("(expires_at, job_id) > (?, ?)", after.ExpiresAt, after.JobID)
+	}
 	var posts []*models.Post
-	if err := db.Where("closed_reason = '' AND expires_at > ? AND expires_at <= ? AND (reminder_for IS NULL OR reminder_for <> expires_at)", now, before).
-		Order("expires_at").Limit(limit).Find(&posts).Error; err != nil {
+	if err := q.Order("expires_at, job_id").Limit(limit).Find(&posts).Error; err != nil {
 		return nil, fmt.Errorf("ats: posts due for a reminder: %w", err)
 	}
 	return withJobs(db, posts)
@@ -262,16 +278,17 @@ func (r *postRepository) PosterLoad(ctx context.Context, poster string, since ti
 func (r *postRepository) PurgeUnpaid(ctx context.Context, before time.Time, limit int) (int, error) {
 	db := r.pool.DB(SystemScope(ctx, "posts: purge abandoned unpaid posts"), false)
 	var posts []*models.Post
-	if err := db.Where("closed_reason = ? AND created_at < ?", models.PostUnpaid, before).
-		Order("created_at").Limit(limit).Find(&posts).Error; err != nil {
+	if err := db.Where("closed_reason = ? AND COALESCE(pending_since, created_at) < ?", models.PostUnpaid, before).
+		Order("COALESCE(pending_since, created_at)").Limit(limit).Find(&posts).Error; err != nil {
 		return 0, fmt.Errorf("ats: unpaid posts: %w", err)
 	}
 	n := 0
 	for _, p := range posts {
 		err := db.Transaction(func(tx *gorm.DB) error {
-			// Only while it still waits (a payment may have put it up since).
-			res := tx.Exec("UPDATE ats_posts SET deleted_at = ?, version = version + 1 WHERE id = ? AND closed_reason = ? AND deleted_at IS NULL",
-				time.Now().UTC(), p.ID, models.PostUnpaid)
+			// Only while it still waits on the same checkout (a payment may
+			// have put it up since, or a new checkout been opened for it).
+			res := tx.Exec("UPDATE ats_posts SET deleted_at = ?, version = version + 1 WHERE id = ? AND closed_reason = ? AND version = ? AND deleted_at IS NULL",
+				time.Now().UTC(), p.ID, models.PostUnpaid, p.Version)
 			if res.Error != nil {
 				return fmt.Errorf("ats: delete unpaid post: %w", res.Error)
 			}

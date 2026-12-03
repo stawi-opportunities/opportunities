@@ -33,6 +33,9 @@ type Checkout struct {
 	ActivatedAt *time.Time
 	// PaidAt is when the checkout first moved to paid.
 	PaidAt *time.Time
+	// RefundAppliedAt is set once everything a refunded checkout bought
+	// was withdrawn (nil on a refunded row: the withdrawal is retried).
+	RefundAppliedAt *time.Time
 }
 
 // Store is the raw-SQL persistence for candidate_checkouts. Same style as
@@ -72,7 +75,7 @@ func (s *Store) GetByPromptID(ctx context.Context, promptID string) (Checkout, e
 	const q = `
 SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+       activated_at, paid_at, refund_applied_at
 FROM candidate_checkouts
 WHERE prompt_id = $1
 `
@@ -112,7 +115,7 @@ WHERE prompt_id = $1
   AND $2 IN ('paid', 'failed')
 RETURNING prompt_id, candidate_id, plan_id, route, status, subscription_id,
           amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-          activated_at, paid_at
+          activated_at, paid_at, refund_applied_at
 `
 	row, err := s.scanOne(s.db.QueryRowContext(ctx, q, promptID, string(status), subscriptionID, errMsg))
 	if err == nil {
@@ -131,19 +134,25 @@ RETURNING prompt_id, candidate_id, plan_id, route, status, subscription_id,
 
 // MarkRefunded records that a paid checkout's money was given back.
 // changed is false when it was already refunded. A checkout that was never
-// paid cannot be refunded (ErrNotRefundable); ErrNotFound when the prompt
-// is unknown. Refunds are recorded by whoever issued them (the provider
-// does not notify one): the caller withdraws what the checkout bought.
+// paid cannot be refunded (ErrNotRefundable); nor can a paid one whose
+// activation holds a live claim (ErrActivationRunning: it may be granting
+// now). Once refunded no activation can be claimed, so whatever was granted
+// before is all there is to withdraw. ErrNotFound when the prompt is
+// unknown. Refunds are recorded by whoever issued them (the provider does
+// not notify one): the caller withdraws what the checkout bought, then
+// calls MarkRefundApplied.
 func (s *Store) MarkRefunded(ctx context.Context, promptID string) (Checkout, bool, error) {
 	const q = `
 UPDATE candidate_checkouts
 SET status = 'refunded', updated_at = now()
 WHERE prompt_id = $1 AND status = 'paid'
+  AND (activated_at IS NOT NULL OR activation_claimed_at IS NULL
+       OR activation_claimed_at < now() - make_interval(secs => $2))
 RETURNING prompt_id, candidate_id, plan_id, route, status, subscription_id,
           amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-          activated_at, paid_at
+          activated_at, paid_at, refund_applied_at
 `
-	row, err := s.scanOne(s.db.QueryRowContext(ctx, q, promptID))
+	row, err := s.scanOne(s.db.QueryRowContext(ctx, q, promptID, ActivationLease.Seconds()))
 	if err == nil {
 		return row, true, nil
 	}
@@ -154,14 +163,39 @@ RETURNING prompt_id, candidate_id, plan_id, route, status, subscription_id,
 	if getErr != nil {
 		return Checkout{}, false, getErr
 	}
-	if cur.Status != StatusRefunded {
-		return cur, false, fmt.Errorf("%w: checkout is %s", ErrNotRefundable, cur.Status)
+	switch cur.Status {
+	case StatusRefunded:
+		return cur, false, nil
+	case StatusPaid:
+		return cur, false, ErrActivationRunning
 	}
-	return cur, false, nil
+	return cur, false, fmt.Errorf("%w: checkout is %s", ErrNotRefundable, cur.Status)
 }
 
 // ErrNotRefundable: only a paid checkout can be refunded.
 var ErrNotRefundable = errors.New("billing: checkout was not paid")
+
+// ErrActivationRunning: the paid checkout's activation holds a live claim
+// (it may be granting now); a refund is recorded once it ends or its lease
+// expires.
+var ErrActivationRunning = errors.New("billing: checkout activation is running")
+
+// MarkRefundApplied records that everything the refunded checkout bought
+// was withdrawn. Idempotent: the first time wins.
+func (s *Store) MarkRefundApplied(ctx context.Context, promptID string) error {
+	const q = `
+UPDATE candidate_checkouts
+SET refund_applied_at = COALESCE(refund_applied_at, now()), updated_at = now()
+WHERE prompt_id = $1 AND status = 'refunded'`
+	res, err := s.db.ExecContext(ctx, q, promptID)
+	if err != nil {
+		return fmt.Errorf("billing: mark refund applied: %w", err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return fmt.Errorf("%w: no refunded checkout %s", ErrNotFound, promptID)
+	}
+	return nil
+}
 
 // MaxActivationAttempts bounds how often a paid checkout's activation is
 // claimed before the reconciler stops retrying it (it is then counted as
@@ -324,7 +358,7 @@ func (s *Store) ListByCandidate(ctx context.Context, keys []string, limit int) (
 	const q = `
 SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+       activated_at, paid_at, refund_applied_at
 FROM candidate_checkouts
 WHERE candidate_id = ANY($1::text[])
 ORDER BY created_at DESC
@@ -355,7 +389,7 @@ func (s *Store) ListPending(ctx context.Context, limit int) ([]Checkout, error) 
 	const q = `
 SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+       activated_at, paid_at, refund_applied_at
 FROM candidate_checkouts
 WHERE status = 'pending'
 ORDER BY created_at ASC
@@ -392,7 +426,7 @@ func (s *Store) ListRecentlyFailed(ctx context.Context, since time.Time, limit i
 	const q = `
 SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+       activated_at, paid_at, refund_applied_at
 FROM candidate_checkouts
 WHERE status = 'failed' AND created_at >= $1
 ORDER BY updated_at ASC
@@ -435,7 +469,7 @@ func (s *Store) ListPaidUnactivated(ctx context.Context, limit int) ([]Checkout,
 	const q = `
 SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+       activated_at, paid_at, refund_applied_at
 FROM candidate_checkouts
 WHERE status = 'paid' AND activated_at IS NULL
   AND activation_attempts < $2
@@ -482,7 +516,7 @@ func scanRow(row rowScanner) (Checkout, error) {
 	err := row.Scan(
 		&c.PromptID, &c.CandidateID, &c.PlanID, &c.Route, &status, &c.SubscriptionID,
 		&c.AmountCents, &c.Currency, &c.Country, &c.RedirectURL, &c.Error, &c.CreatedAt, &c.UpdatedAt,
-		&c.ActivatedAt, &c.PaidAt,
+		&c.ActivatedAt, &c.PaidAt, &c.RefundAppliedAt,
 	)
 	c.Status = Status(status)
 	return c, err

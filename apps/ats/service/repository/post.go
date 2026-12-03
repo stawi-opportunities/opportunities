@@ -88,9 +88,10 @@ type PostRepository interface {
 	// checkout is opened for a post (Create checks them again under lock).
 	// Posts awaiting payment count only as waiting.
 	PosterLoad(ctx context.Context, poster string, since time.Time) (open, created, waiting int64, err error)
-	// PurgeUnpaid deletes up to limit posts (and their jobs) that waited
-	// for payment since before before: abandoned checkouts. A payment that
-	// settles later still grants its credit.
+	// PurgeUnpaid deletes up to limit posts (and their jobs) awaiting
+	// their first payment whose latest checkout was opened before before:
+	// abandoned checkouts. A payment that settles later still grants its
+	// credit.
 	PurgeUnpaid(ctx context.Context, before time.Time, limit int) (int, error)
 	// PostOfPayment is the first post a credit of promptID was spent on,
 	// or "".
@@ -106,8 +107,16 @@ type PostRepository interface {
 	// RevokeUnusedCredits withdraws promptID's unused credits.
 	RevokeUnusedCredits(ctx context.Context, part Partition, promptID string, now time.Time) error
 	// DueForReminder is up to limit running posts ending in (now, before]
-	// whose current expiry was not reminded of yet, in any partition.
-	DueForReminder(ctx context.Context, now, before time.Time, limit int) ([]PostedJob, error)
+	// whose current expiry was not reminded of yet, in any partition,
+	// ordered by (expiry, job id) and starting after the cursor (zero: from
+	// the first).
+	DueForReminder(ctx context.Context, now, before time.Time, after ReminderCursor, limit int) ([]PostedJob, error)
+}
+
+// ReminderCursor is the last post a reminder page ended on.
+type ReminderCursor struct {
+	ExpiresAt time.Time
+	JobID     string
 }
 
 type postRepository struct {
@@ -208,7 +217,7 @@ func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJo
 			}
 		}
 		if ent.CreditDays > 0 {
-			if err := spendCredit(tx, poster, pj.Job.ID, CreditUse{Days: ent.CreditDays, Effect: models.CreditPutUp}, now); err != nil {
+			if err := spendCredit(tx, poster, pj.Job.ID, CreditUse{Days: ent.CreditDays, Effect: models.CreditPutUp, Run: pj.Post.Runs}, now); err != nil {
 				return err
 			}
 		}

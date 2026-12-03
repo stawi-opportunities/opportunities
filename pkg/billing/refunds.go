@@ -87,36 +87,78 @@ func (c *HTTPCheckoutClient) GetSessionRefund(ctx context.Context, orderRef stri
 	return RefundStatus{State: state, Amount: resp.RefundedAmount, Currency: resp.RefundCurrency}, nil
 }
 
-// ListPaidSince returns paid checkouts paid at or after since, newest
-// first, up to limit: the window a refund sweep checks.
-func (s *Store) ListPaidSince(ctx context.Context, since time.Time, limit int) ([]Checkout, error) {
+// ListRefundSweep returns what a refund sweep works on, up to limit:
+// refunded checkouts whose withdrawal did not complete (any age, oldest
+// first: retried until it does), then paid checkouts paid at or after
+// since, newest first (checked for a refund at the provider).
+func (s *Store) ListRefundSweep(ctx context.Context, since time.Time, limit int) ([]Checkout, error) {
 	if limit <= 0 {
 		limit = 200
 	}
 	const q = `
-SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
+(SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
        amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+       activated_at, paid_at, refund_applied_at, 0 AS pass, extract(epoch FROM updated_at)::float8 AS k
+FROM candidate_checkouts
+WHERE status = 'refunded' AND refund_applied_at IS NULL
+ORDER BY updated_at
+LIMIT $2)
+UNION ALL
+(SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
+       amount_cents, currency, country, redirect_url, error, created_at, updated_at,
+       activated_at, paid_at, refund_applied_at, 1 AS pass, -extract(epoch FROM paid_at)::float8 AS k
 FROM candidate_checkouts
 WHERE status = 'paid' AND paid_at >= $1
 ORDER BY paid_at DESC
+LIMIT $2)
+ORDER BY pass, k
 LIMIT $2
 `
 	rows, err := s.db.QueryContext(ctx, q, since, limit)
 	if err != nil {
-		return nil, fmt.Errorf("billing: list paid since: %w", err)
+		return nil, fmt.Errorf("billing: list refund sweep: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []Checkout
 	for rows.Next() {
-		c, scanErr := scanRow(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("billing: scan paid checkout: %w", scanErr)
+		var c Checkout
+		var status string
+		var pass int
+		var k float64
+		if err := rows.Scan(
+			&c.PromptID, &c.CandidateID, &c.PlanID, &c.Route, &status, &c.SubscriptionID,
+			&c.AmountCents, &c.Currency, &c.Country, &c.RedirectURL, &c.Error, &c.CreatedAt, &c.UpdatedAt,
+			&c.ActivatedAt, &c.PaidAt, &c.RefundAppliedAt, &pass, &k,
+		); err != nil {
+			return nil, fmt.Errorf("billing: scan refund sweep row: %w", err)
 		}
+		c.Status = Status(status)
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("billing: list paid since rows: %w", err)
+		return nil, fmt.Errorf("billing: list refund sweep rows: %w", err)
 	}
 	return out, nil
+}
+
+// NotePartialRefund records the partial refund amount seen on a paid
+// checkout; first is true only when that amount was not recorded before
+// (so operators are told once per amount, not every sweep).
+func (s *Store) NotePartialRefund(ctx context.Context, promptID, amount string) (bool, error) {
+	if amount == "" {
+		amount = "?"
+	}
+	const q = `
+UPDATE candidate_checkouts
+SET partial_refund_seen = $2, updated_at = now()
+WHERE prompt_id = $1 AND partial_refund_seen <> $2`
+	res, err := s.db.ExecContext(ctx, q, promptID, amount)
+	if err != nil {
+		return false, fmt.Errorf("billing: note partial refund: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("billing: note partial refund: %w", err)
+	}
+	return n > 0, nil
 }

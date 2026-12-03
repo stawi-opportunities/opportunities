@@ -34,6 +34,13 @@ type CheckoutRecord struct {
 	// ActivationOutcome: applied | superseded (a newer purchase was already
 	// active; review for refund) | already_held.
 	ActivationOutcome string `gorm:"type:text;not null;default:''"`
+	// RefundAppliedAt marks a refunded checkout whose purchase was
+	// withdrawn; a refunded row without it is retried by the refund sweep.
+	RefundAppliedAt *time.Time `gorm:"type:timestamptz;index:idx_candidate_checkouts_refund_unapplied,where:status = 'refunded' AND refund_applied_at IS NULL"`
+	// PartialRefundSeen is the refunded amount of a partial refund already
+	// reported to operators ("" when none was): reported again only when
+	// the amount changes.
+	PartialRefundSeen string `gorm:"type:text;not null;default:''"`
 }
 
 func (CheckoutRecord) TableName() string { return "candidate_checkouts" }

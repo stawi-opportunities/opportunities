@@ -44,6 +44,10 @@ type Post struct {
 	// on: its first payment, or more days. The paid checkout's post is
 	// applied here; "" when nothing is being bought for it.
 	PendingPromptID string `gorm:"type:varchar(64);not null;default:'';index:ats_posts_pending_prompt,where:pending_prompt_id <> ''" json:"-"`
+	// PendingSince is when the current PendingPromptID checkout was
+	// opened: a post awaiting its first payment is purged that long after
+	// its latest checkout, not after it was made.
+	PendingSince *time.Time `json:"-"`
 	// ReminderFor is the expiry the "your post ends soon" message was
 	// sent for (another one goes out when more days move the expiry).
 	ReminderFor *time.Time `json:"-"`
@@ -52,6 +56,10 @@ type Post struct {
 	// (crawlaccept.HoldReason), "" when it passed.
 	HoldReason string `gorm:"type:varchar(20);not null;default:''" json:"hold_reason"`
 	Renewals   int    `gorm:"not null;default:0" json:"renewals"`
+	// Runs counts the times the post went back up after being off the
+	// board (0: its first run). A credit records the run it was spent on,
+	// so a refund never touches a later, separately paid run.
+	Runs int `gorm:"not null;default:0" json:"-"`
 	// EditWindowStart and EditsInWindow count the poster's edits in the
 	// current 24 hours (each edit republishes the listing).
 	EditWindowStart *time.Time `json:"-"`
@@ -90,7 +98,9 @@ type PostCredit struct {
 	// Effect is what spending it did to the post: put it up (CreditPutUp)
 	// or added its days to the running post's end (CreditExtended). A
 	// refund undoes exactly that.
-	Effect    string     `gorm:"type:varchar(10);not null;default:''" json:"effect"`
+	Effect string `gorm:"type:varchar(10);not null;default:''" json:"effect"`
+	// Run is the post's run (Post.Runs) the credit was spent on.
+	Run       int        `gorm:"not null;default:0" json:"run"`
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 }
 

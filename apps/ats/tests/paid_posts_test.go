@@ -710,7 +710,7 @@ func (s *PostSuite) TestPaidPost_UnpaidPostsCappedAndPurged() {
 	// A week later the abandoned one is gone; a late payment still counts.
 	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), false).
-		Exec("UPDATE ats_posts SET created_at = ? WHERE job_id IN ?", time.Now().AddDate(0, 0, -8),
+		Exec("UPDATE ats_posts SET created_at = ?, pending_since = created_at - interval '8 days' WHERE job_id IN ?", time.Now().AddDate(0, 0, -8),
 			[]string{waiting[0].GetPost().GetId(), waiting[1].GetPost().GetId()}).Error)
 	n, err := deps.Svc.PurgeUnpaidPosts(ctx, 100)
 	require.NoError(t, err)

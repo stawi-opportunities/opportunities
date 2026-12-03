@@ -215,7 +215,7 @@ func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays int
 	} else {
 		// Waits for its payment, off the board.
 		j.Status, j.Visibility = models.JobStatusDraft, models.VisibilityPrivate
-		p.ClosedReason, p.PendingPromptID = models.PostUnpaid, payment.PromptID
+		p.ClosedReason, p.PendingPromptID, p.PendingSince = models.PostUnpaid, payment.PromptID, &now
 	}
 	if err := s.Posts.Create(ctx, part, pj, msg, limits, ent, now); err != nil {
 		return nil, nil, err
@@ -484,8 +484,8 @@ func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32
 	}
 	// The post waits on this checkout (a newer one replaces an older one:
 	// a paid older checkout still grants its credit, kept for later).
-	pj.Post.PendingPromptID = payment.PromptID
-	fields := []string{"pending_prompt_id"}
+	pj.Post.PendingPromptID, pj.Post.PendingSince = payment.PromptID, &now
+	fields := []string{"pending_prompt_id", "pending_since"}
 	if pj.Post.ClosedReason == models.PostUnpaid {
 		pj.Post.ExpiresAt = now.AddDate(0, 0, days)
 		fields = append(fields, "expires_at")

@@ -289,18 +289,14 @@ func (s *Service) addDays(ctx context.Context, pj repository.PostedJob, days int
 	p, j := pj.Post, pj.Job
 	jobFields := []string{}
 	postFields := []string{"expires_at", "pending_prompt_id"}
-	if use != nil && use.PromptID != "" && p.PendingPromptID == use.PromptID {
+	// The checkout the post waited on is done with when it paid for this
+	// change, or when the post awaited its first payment and goes up by
+	// other means (the free post, a credit): a later payment of that
+	// checkout grants a credit kept for later, not spent on this post.
+	if use != nil && (p.ClosedReason == models.PostUnpaid || (use.PromptID != "" && p.PendingPromptID == use.PromptID)) {
 		p.PendingPromptID = ""
 	}
-	if use != nil {
-		use.Effect = models.CreditPutUp
-		if p.ClosedReason == "" {
-			use.Effect = models.CreditExtended
-		}
-		if len(use.FreeClaimKeys) > 0 {
-			postFields = append(postFields, "free")
-		}
-	}
+	wasRunning := p.ClosedReason == ""
 	switch p.ClosedReason {
 	case "":
 		// From its end, or from now when that passed and the sweep has not
@@ -318,12 +314,22 @@ func (s *Service) addDays(ctx context.Context, pj repository.PostedJob, days int
 		}
 		p.ExpiresAt = now.AddDate(0, 0, days)
 		p.ClosedReason, p.ClosedAt = "", nil
-		postFields = append(postFields, "closed_reason", "closed_at")
+		p.Runs++
+		postFields = append(postFields, "closed_reason", "closed_at", "runs")
 		j.Status, j.Visibility = models.JobStatusOpen, models.VisibilityPublished
 		jobFields = append(jobFields, "status", "visibility")
 		if j.PublishedAt == nil {
 			j.PublishedAt = &now
 			jobFields = append(jobFields, "published_at")
+		}
+	}
+	if use != nil {
+		use.Effect, use.Run = models.CreditPutUp, p.Runs
+		if wasRunning {
+			use.Effect = models.CreditExtended
+		}
+		if len(use.FreeClaimKeys) > 0 {
+			postFields = append(postFields, "free")
 		}
 	}
 	return s.savePost(ctx, pj, contentOf(pj), jobFields, postFields, "", reopenLimit, use)
@@ -341,17 +347,22 @@ type RefundResult struct {
 // RefundPostPayment withdraws what a refunded posting checkout bought: its
 // unused credits, then each spent one undone: a post the payment put up
 // comes down (refunded); a running post it extended loses those days (and
-// comes down if its earlier end has passed). The refund itself is issued
-// at the provider; this records it (operator endpoint, or the provider's
-// refund seen by the sweep). The ledger row is marked refunded first, so no
-// activation runs after; unused credits are withdrawn before spent ones are
-// read, so none is spent in between. Idempotent and safe to retry part
-// way: each spent credit is withdrawn in the transaction of its post
-// change.
+// comes down if its earlier end has passed). A post that went back up
+// since on another payment (a later run) is not touched: only the credit
+// is withdrawn. The refund itself is issued at the provider; this records
+// it (operator endpoint, or the provider's refund seen by the sweep).
+//
+// The ledger row is marked refunded first, so no activation runs after;
+// unused credits are withdrawn before spent ones are read, so none is
+// spent in between; each spent credit is withdrawn in the transaction of
+// its post change. Only when every step succeeded is the refund marked
+// applied: a refund that failed part way is completed by the next refund
+// sweep (or by recording it again). Idempotent.
 //
 // A paid checkout whose activation has not completed is refused (it may be
 // running now) unless force: an operator recording the refund of an
-// activation that exhausted its retries.
+// activation that is stuck. Even forced, a refund is refused while an
+// activation holds a live claim on the checkout.
 func (s *Service) RefundPostPayment(ctx context.Context, promptID string, force bool) (RefundResult, error) {
 	var res RefundResult
 	if !s.paymentsOn() {
@@ -370,97 +381,129 @@ func (s *Service) RefundPostPayment(ctx context.Context, promptID string, force 
 	if row.Status != billing.StatusPaid && row.Status != billing.StatusRefunded {
 		return res, fmt.Errorf("%w: only a paid payment can be refunded (it is %s)", models.ErrPrecondition, row.Status)
 	}
+	if row.Status == billing.StatusRefunded && row.RefundAppliedAt != nil {
+		return res, nil
+	}
 	if row.Status == billing.StatusPaid && row.ActivatedAt == nil && !force {
 		return res, fmt.Errorf("%w: the payment is still being applied; retry in a minute (or force it if its activation is stuck)", models.ErrPrecondition)
 	}
-	if _, _, err := s.PostLedger.MarkRefunded(ledgerScope(ctx), row.PromptID); err != nil {
-		return res, err
+	_, _, err = s.PostLedger.MarkRefunded(ledgerScope(ctx), row.PromptID)
+	if errors.Is(err, billing.ErrActivationRunning) {
+		return res, fmt.Errorf("%w: the payment is being applied right now; retry in a few minutes", models.ErrPrecondition)
 	}
-	now := time.Now().UTC()
-	ws, part, err := s.personalPartition(ctx, row.CandidateID)
 	if err != nil {
 		return res, err
 	}
-	if ws != nil {
-		if err := s.Posts.RevokeUnusedCredits(ctx, part, row.PromptID, now); err != nil {
-			return res, err
-		}
-		spent, err := s.Posts.SpentCredits(ctx, part, row.PromptID)
-		if err != nil {
-			return res, err
-		}
-		for _, c := range spent {
-			outcome, err := s.undoCredit(ctx, part, ws.ID, row.CandidateID, c, now)
-			if err != nil {
-				return res, err
-			}
-			switch outcome {
-			case undoneDown:
-				res.Down = append(res.Down, c.PostID)
-			case undoneShortened:
-				res.Shortened = append(res.Shortened, c.PostID)
-			}
-		}
-		// A post still waiting on this checkout waits no more.
-		if pj, err := s.Posts.PendingFor(ctx, part, row.PromptID); err != nil {
-			return res, err
-		} else if pj != nil {
-			pj.Post.PendingPromptID = ""
-			if err := s.Posts.Save(ctx, *pj, nil, []string{"pending_prompt_id"}, nil, 0, nil); err != nil {
-				return res, err
-			}
-		}
+	if res, err = s.withdrawPurchase(ctx, row.PromptID, row.CandidateID); err != nil {
+		return res, err
+	}
+	if err := s.PostLedger.MarkRefundApplied(ledgerScope(ctx), row.PromptID); err != nil {
+		return res, err
 	}
 	util.Log(ctx).WithField("prompt_id", row.PromptID).WithField("posts_down", len(res.Down)).
 		WithField("posts_shortened", len(res.Shortened)).Info("ats: posting payment refunded")
 	return res, nil
 }
 
+// withdrawPurchase undoes what refunded checkout promptID of poster bought.
+// Every step is idempotent, so a retry after a failure part way finishes
+// the job.
+func (s *Service) withdrawPurchase(ctx context.Context, promptID, poster string) (RefundResult, error) {
+	var res RefundResult
+	now := time.Now().UTC()
+	ws, part, err := s.personalPartition(ctx, poster)
+	if err != nil || ws == nil {
+		return res, err
+	}
+	if err := s.Posts.RevokeUnusedCredits(ctx, part, promptID, now); err != nil {
+		return res, err
+	}
+	spent, err := s.Posts.SpentCredits(ctx, part, promptID)
+	if err != nil {
+		return res, err
+	}
+	for _, c := range spent {
+		outcome, err := s.undoCredit(ctx, part, ws.ID, poster, c, now)
+		if err != nil {
+			return res, fmt.Errorf("ats: undo credit %s on post %s: %w", c.ID, c.PostID, err)
+		}
+		switch outcome {
+		case undoneDown:
+			res.Down = append(res.Down, c.PostID)
+		case undoneShortened:
+			res.Shortened = append(res.Shortened, c.PostID)
+		}
+	}
+	// A post still waiting on this checkout waits no more.
+	pj, err := s.Posts.PendingFor(ctx, part, promptID)
+	if err != nil || pj == nil {
+		return res, err
+	}
+	pj.Post.PendingPromptID = ""
+	return res, s.Posts.Save(ctx, *pj, nil, []string{"pending_prompt_id"}, nil, 0, nil)
+}
+
 // RefundSweepWindow is how far back the refund sweep looks for paid
 // posting checkouts (the 14-day guarantee, plus fault refunds after it).
 const RefundSweepWindow = 30 * 24 * time.Hour
 
-// SweepPostRefunds applies refunds the checkout reports on paid posting
-// checkouts (a full refund, through the same path as the operator
-// endpoint). A partial refund is left to an operator. It returns how many
-// refunds it applied. Without a gateway that reports refunds it does
-// nothing.
+// SweepPostRefunds completes refunds recorded earlier whose withdrawal
+// failed part way, and applies refunds the checkout reports on paid
+// posting checkouts (a full refund, through the same path as the operator
+// endpoint). A partial refund is left to an operator, who is told once per
+// amount. It returns how many refunds it applied or completed.
 func (s *Service) SweepPostRefunds(ctx context.Context, batch int) (int, error) {
 	if !s.paymentsOn() {
 		return 0, nil
 	}
-	rr, ok := s.PostCheckout.(billing.RefundReader)
-	if !ok {
-		return 0, nil
-	}
-	rows, err := s.PostLedger.ListPaidSince(ledgerScope(ctx), time.Now().UTC().Add(-RefundSweepWindow), batch)
+	rows, err := s.PostLedger.ListRefundSweep(ledgerScope(ctx), time.Now().UTC().Add(-RefundSweepWindow), batch)
 	if err != nil {
 		return 0, err
 	}
+	rr, canRead := s.PostCheckout.(billing.RefundReader)
 	n := 0
 	for _, row := range rows {
-		if !billing.IsPostingProduct(billing.PlanID(row.PlanID)) || row.ActivatedAt == nil {
+		if !billing.IsPostingProduct(billing.PlanID(row.PlanID)) {
 			continue
 		}
 		log := util.Log(ctx).WithField("prompt_id", row.PromptID)
+		if row.Status == billing.StatusRefunded {
+			// Recorded, not completed: finish it.
+			if _, err := s.RefundPostPayment(ctx, row.PromptID, false); err != nil {
+				log.WithError(err).Warn("ats: refunded posting payment not fully withdrawn; the next refund sweep retries")
+				continue
+			}
+			n++
+			continue
+		}
+		if !canRead || row.ActivatedAt == nil {
+			continue
+		}
 		st, err := rr.CheckoutRefund(ctx, row.PromptID)
 		if errors.Is(err, billing.ErrRefundsUnsupported) {
-			return n, nil
+			canRead = false
+			continue
 		}
 		if err != nil {
-			log.WithError(err).Warn("ats: refund check failed; retried next sweep")
+			log.WithError(err).Warn("ats: refund check failed; the next refund sweep retries")
 			continue
 		}
 		switch st.State {
 		case billing.RefundFull:
 			if _, err := s.RefundPostPayment(ctx, row.PromptID, false); err != nil {
-				log.WithError(err).Warn("ats: refunded posting payment not applied; retried next sweep")
+				log.WithError(err).Warn("ats: refunded posting payment not applied; the next refund sweep retries")
 				continue
 			}
 			n++
 		case billing.RefundPartial:
-			log.WithField("refunded_amount", st.Amount).WithField("currency", st.Currency).
-				Warn("ats: posting payment partly refunded; an operator decides what it withdraws (POST /_admin/posts/refund for all of it)")
+			first, err := s.PostLedger.NotePartialRefund(ledgerScope(ctx), row.PromptID, strings.TrimSpace(st.Amount+" "+st.Currency))
+			if err != nil {
+				log.WithError(err).Warn("ats: partial refund not noted")
+			}
+			if first || err != nil {
+				log.WithField("refunded_amount", st.Amount).WithField("currency", st.Currency).
+					Warn("ats: posting payment partly refunded; an operator decides what it withdraws (POST /_admin/posts/refund for all of it)")
+			}
 		}
 	}
 	return n, nil
@@ -474,9 +517,33 @@ const (
 	undoneShortened
 )
 
+// undoConflictRetries bounds how often undoCredit rereads a post another
+// writer changed under it (the expiry sweep, a poster edit) and reapplies.
+const undoConflictRetries = 4
+
 // undoCredit undoes what spent credit c did to its post and withdraws it,
-// in one transaction.
+// in one transaction, rereading the post when another writer changed it
+// in between.
 func (s *Service) undoCredit(ctx context.Context, part repository.Partition, wsID, poster string, c repository.SpentCredit, now time.Time) (undoOutcome, error) {
+	var (
+		out undoOutcome
+		err error
+	)
+	for range undoConflictRetries {
+		out, err = s.undoCreditOnce(ctx, part, wsID, poster, c, now)
+		if !errors.Is(err, models.ErrConflict) {
+			return out, err
+		}
+	}
+	return out, err
+}
+
+func (s *Service) undoCreditOnce(ctx context.Context, part repository.Partition, wsID, poster string, c repository.SpentCredit, now time.Time) (undoOutcome, error) {
+	switch c.Effect {
+	case models.CreditPutUp, models.CreditExtended:
+	default:
+		return undoneNothing, fmt.Errorf("ats: spent credit %s has unknown effect %q", c.ID, c.Effect)
+	}
 	pj, err := s.Posts.Get(ctx, part, poster, c.PostID)
 	if err != nil {
 		return undoneNothing, err
@@ -484,7 +551,9 @@ func (s *Service) undoCredit(ctx context.Context, part repository.Partition, wsI
 	revokeOnly := func() (undoOutcome, error) {
 		return undoneNothing, s.Posts.RevokeCredit(ctx, part, c.ID, now)
 	}
-	if pj == nil {
+	// Gone, or back up since on another payment (a later run this credit
+	// did not pay for): only the credit is withdrawn.
+	if pj == nil || pj.Post.Runs != c.Run {
 		return revokeOnly()
 	}
 	pj.WorkspaceID = wsID
@@ -519,46 +588,66 @@ func ignoreWithdrawn(err error) error {
 
 // RemindExpiringPosts tells each poster whose post ends within
 // PostReminderLead, once per end time, with a link to add days. It
-// returns how many were queued.
+// returns how many were queued. A post that fails is skipped (retried next
+// sweep) and the sweep reads on past it, so failing posts never starve the
+// ones after them; it stops after batch queued reminders.
 func (s *Service) RemindExpiringPosts(ctx context.Context, batch int) (int, error) {
 	if s.Posts == nil {
 		return 0, nil
 	}
 	now := time.Now().UTC()
-	due, err := s.Posts.DueForReminder(ctx, now, now.Add(PostReminderLead), batch)
-	if err != nil {
-		return 0, err
-	}
 	n := 0
-	for _, pj := range due {
-		at := pj.Post.ExpiresAt
-		pj.Post.ReminderFor = &at
-		if s.Catalog != nil {
-			live, err := s.Catalog.ListingLive(ctx, pj.Job.ID)
-			if err != nil {
-				util.Log(ctx).WithError(err).WithField("job_id", pj.Job.ID).Warn("ats: post reminder: listing state unknown; retried next sweep")
-				continue
-			}
-			if !live {
-				// Held for review or removed by a moderator: no invitation
-				// to pay for more days of it.
-				if err := s.Posts.Save(ctx, pj, nil, []string{"reminder_for"}, nil, 0, nil); err != nil {
-					util.Log(ctx).WithError(err).WithField("job_id", pj.Job.ID).Warn("ats: post reminder skip not recorded")
-				}
-				continue
-			}
-		}
-		msg, err := postExpiringMessage(s.SiteBaseURL, pj)
+	var after repository.ReminderCursor
+	for n < batch {
+		due, err := s.Posts.DueForReminder(ctx, now, now.Add(PostReminderLead), after, batch)
 		if err != nil {
 			return n, err
 		}
-		if err := s.Posts.Save(ctx, pj, nil, []string{"reminder_for"}, msg, 0, nil); err != nil {
-			util.Log(ctx).WithError(err).WithField("job_id", pj.Job.ID).Warn("ats: post reminder not queued; retried next sweep")
-			continue
+		for _, pj := range due {
+			after = repository.ReminderCursor{ExpiresAt: pj.Post.ExpiresAt, JobID: pj.Post.JobID}
+			if s.remindExpiringPost(ctx, pj) {
+				n++
+			}
 		}
-		n++
+		if len(due) < batch {
+			break
+		}
 	}
 	return n, nil
+}
+
+// remindExpiringPost queues pj's reminder (or records why it gets none),
+// reporting whether one was queued. Failures are logged; the post is
+// retried next sweep.
+func (s *Service) remindExpiringPost(ctx context.Context, pj repository.PostedJob) bool {
+	log := util.Log(ctx).WithField("job_id", pj.Job.ID)
+	at := pj.Post.ExpiresAt
+	pj.Post.ReminderFor = &at
+	if s.Catalog != nil {
+		live, err := s.Catalog.ListingLive(ctx, pj.Job.ID)
+		if err != nil {
+			log.WithError(err).Warn("ats: post reminder: listing state unknown; retried next sweep")
+			return false
+		}
+		if !live {
+			// Held for review or removed by a moderator: no invitation to
+			// pay for more days of it.
+			if err := s.Posts.Save(ctx, pj, nil, []string{"reminder_for"}, nil, 0, nil); err != nil {
+				log.WithError(err).Warn("ats: post reminder skip not recorded")
+			}
+			return false
+		}
+	}
+	msg, err := postExpiringMessage(s.SiteBaseURL, pj)
+	if err != nil {
+		log.WithError(err).Warn("ats: post reminder not built; retried next sweep")
+		return false
+	}
+	if err := s.Posts.Save(ctx, pj, nil, []string{"reminder_for"}, msg, 0, nil); err != nil {
+		log.WithError(err).Warn("ats: post reminder not queued; retried next sweep")
+		return false
+	}
+	return true
 }
 
 // postExpiringMessage is the "your post ends soon" message to its poster
