@@ -18,6 +18,11 @@ RUN go mod download
 
 COPY ./apps/frontier-worker ./apps/frontier-worker
 COPY ./pkg ./pkg
+# package ui embeds the free-tier limits and the plan catalog (ui/freetier.go: data/free_tier.json and
+# data/plans.json); pkg/billing imports it, so every image that builds pkg/billing needs these three files.
+COPY ./ui/freetier.go ./ui/freetier.go
+COPY ./ui/data/free_tier.json ./ui/data/free_tier.json
+COPY ./ui/data/plans.json ./ui/data/plans.json
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath \
