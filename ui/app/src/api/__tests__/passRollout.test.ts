@@ -43,6 +43,23 @@ describe('pass end during rollout', () => {
     expect(await fetchMeSubscription()).toMatchObject({ kind: '', renews: false });
   });
 
+  it("passes billing's next charge date through, apart from the access end", async () => {
+    fetchMock.mockResolvedValue({
+      plan: 'starter',
+      status: 'active',
+      access_until: '2027-01-08T12:00:00Z',
+      next_charge_at: '2027-01-03T12:00:00Z',
+      kind: 'subscription',
+      renews: true,
+    });
+    expect(await fetchMeSubscription()).toMatchObject({
+      access_until: '2027-01-08T12:00:00Z',
+      next_charge_at: '2027-01-03T12:00:00Z',
+    });
+    fetchMock.mockResolvedValue({ plan: 'starter', status: 'active', kind: 'pass' });
+    expect((await fetchMeSubscription()).next_charge_at).toBeUndefined();
+  });
+
   it.each([
     [
       {

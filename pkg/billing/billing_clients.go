@@ -297,7 +297,12 @@ func subscriptionFromProto(s *billingv1.Subscription) BillingSubscription {
 // periodEndFromData reads billing's currentPeriodEnd (RFC3339) from a
 // subscription's data; zero when absent or malformed.
 func periodEndFromData(data map[string]any) time.Time {
-	raw, _ := data["currentPeriodEnd"].(string)
+	return timeFromData(data, "currentPeriodEnd")
+}
+
+// timeFromData reads an RFC3339 time at key; zero when absent or malformed.
+func timeFromData(data map[string]any, key string) time.Time {
+	raw, _ := data[key].(string)
 	if strings.TrimSpace(raw) == "" {
 		return time.Time{}
 	}

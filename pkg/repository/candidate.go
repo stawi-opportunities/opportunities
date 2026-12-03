@@ -402,6 +402,8 @@ func (r *CandidateRepository) ActivateSubscription(ctx context.Context, candidat
 			billing.EntitledTiers()),
 		"billing_carry_seconds": gorm.Expr("CASE WHEN subscription IN ? THEN billing_carry_seconds ELSE 0 END",
 			billing.EntitledTiers()),
+		"billing_period_end": gorm.Expr("CASE WHEN subscription IN ? THEN billing_period_end ELSE NULL END",
+			billing.EntitledTiers()),
 	}
 	if planID != "" {
 		updates["plan_id"] = planID

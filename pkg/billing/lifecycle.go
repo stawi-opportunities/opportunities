@@ -45,6 +45,8 @@ type RenewalReminder func(ctx context.Context, n RenewalNotice) error
 //     invoice and email its pay link (once per invoice)
 //   - past_due: past_due tier
 //   - cancelled: no renewal; access to the period end, then the plan ends
+//   - refunded: the refunded paid period ends now (once per invoice) and
+//     the subscription is cancelled in billing so it never renews
 //
 // Delivery is best-effort on billing's side; the reconciler's
 // GetSubscription read repairs missed events. Malformed payloads and
@@ -114,6 +116,8 @@ func (h *LifecycleHandler) Handle(ctx context.Context, _ map[string]string, payl
 		ended := state == BillingStateCancelled || state == BillingStateExpired
 		ch.Ended = ended && (ch.PeriodEnd.IsZero() || !ch.PeriodEnd.After(h.now()))
 		_, err = h.Mirror.ApplySubscriptionChange(ctx, ch)
+	case LifecycleRefunded:
+		err = h.refunded(ctx, evt)
 	default:
 		log.Debug("billing lifecycle: event not mirrored")
 		return nil
@@ -189,6 +193,48 @@ func (h *LifecycleHandler) paid(ctx context.Context, evt LifecycleEvent) error {
 		return CancelDuplicateSubscription(ctx, h.Collection, ch.CandidateKey, ch.SubscriptionID)
 	}
 	return err
+}
+
+// refunded applies the full refund of one paid invoice: the same
+// idempotent path as a refunded checkout (SubscriptionMirror) ends the
+// period it paid for, then the subscription is cancelled in billing so it
+// never renews. The cancel runs on every delivery (billing answers
+// FailedPrecondition once it is no longer active), so a failed cancel is
+// retried by redelivery even though the refund was already applied.
+func (h *LifecycleHandler) refunded(ctx context.Context, evt LifecycleEvent) error {
+	log := util.Log(ctx).WithField("subscription_id", evt.SubscriptionID).WithField("invoice_id", evt.InvoiceID)
+	if state := stringFromData(evt.Data, "refund_state"); !strings.EqualFold(state, RefundFull) {
+		log.WithField("refund_state", state).Warn("billing lifecycle: refunded event that is not a full refund; ignored")
+		return nil
+	}
+	if strings.TrimSpace(evt.InvoiceID) == "" {
+		log.Warn("billing lifecycle: refunded event without invoice; dropped")
+		return nil
+	}
+	out, err := h.Mirror.ApplySubscriptionRefund(ctx, SubscriptionRefund{
+		CandidateKey:   strings.TrimSpace(evt.ExternalEntityID),
+		ProfileID:      strings.TrimSpace(evt.ProfileID),
+		SubscriptionID: evt.SubscriptionID,
+		InvoiceID:      strings.TrimSpace(evt.InvoiceID),
+		PeriodEnd:      timeFromData(evt.Data, "period_end"),
+		RefundedAmount: stringFromData(evt.Data, "refunded_amount"),
+	})
+	if err != nil {
+		return err
+	}
+	if out.Applied {
+		log.WithField("candidate_id", out.CandidateID).WithField("ended_access", out.EndedAccess).
+			WithField("refunded_amount", stringFromData(evt.Data, "refunded_amount")).
+			Info("billing lifecycle: full refund of a subscription payment applied")
+	}
+	if h.Collection == nil {
+		return fmt.Errorf("%w: cannot cancel refunded subscription %s", ErrGatewayUnavailable, evt.SubscriptionID)
+	}
+	if _, err := h.Collection.CancelSubscription(ctx, evt.SubscriptionID); err != nil &&
+		connect.CodeOf(err) != connect.CodeFailedPrecondition { // not active: nothing left to renew
+		return fmt.Errorf("billing lifecycle: cancel refunded subscription: %w", err)
+	}
+	return nil
 }
 
 // permanentCodes are billing / notification errors a redelivery cannot fix

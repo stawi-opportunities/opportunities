@@ -128,6 +128,10 @@ type CandidateProfile struct {
 	// period end on every period (set when the subscription replaces the
 	// pass, reset when a pass or another subscription takes over).
 	BillingCarrySeconds int64 `gorm:"not null;default:0" json:"-"`
+	// BillingPeriodEnd is the billing subscription's own current period
+	// end: when billing charges the next renewal. It differs from
+	// CurrentPeriodEnd (access until) by the carried pass days.
+	BillingPeriodEnd *time.Time `gorm:"type:timestamptz" json:"-"`
 	// PassReminderFor is the CurrentPeriodEnd the "pass ends soon" email
 	// was sent for, and PassExpiredNoticeFor the one the "pass ended"
 	// email was sent for: one of each per pass period.

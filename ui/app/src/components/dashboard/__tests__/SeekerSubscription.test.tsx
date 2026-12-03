@@ -45,6 +45,32 @@ describe('BillingPanel: monthly subscription', () => {
     await waitFor(() => expect(billing.fetchInvoices).toHaveBeenCalled());
   });
 
+  it("carried pass days: renews on billing's charge date, access runs on to the period end", () => {
+    const charge = '2026-12-20T00:00:00Z';
+    panel({ kind: 'subscription', renews: true, status: 'active', nextChargeAt: charge });
+    expect(screen.getByTestId('access-until')).toHaveTextContent(
+      `Renews on ${passDate(charge)} · Access until ${DATE}`
+    );
+  });
+
+  it('a charge date equal to the access end shows one date', () => {
+    panel({ kind: 'subscription', renews: true, status: 'active', nextChargeAt: UNTIL });
+    expect(screen.getByTestId('access-until')).toHaveTextContent(`Renews on ${DATE}`);
+    expect(screen.getByTestId('access-until')).not.toHaveTextContent('Access until');
+  });
+
+  it('a renew link for a subscriber names the charge date', () => {
+    const charge = '2026-12-20T00:00:00Z';
+    panel({
+      kind: 'subscription',
+      renews: true,
+      status: 'active',
+      nextChargeAt: charge,
+      renewState: { kind: 'subscribed', plan: 'starter' },
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(`It renews on ${passDate(charge)}.`);
+  });
+
   it('after cancelling: access until the date, no cancel button', () => {
     panel({ kind: 'subscription', renews: false, cancelAtPeriodEnd: true, status: 'active' });
     expect(screen.getByTestId('access-until')).toHaveTextContent(

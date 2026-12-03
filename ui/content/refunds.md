@@ -1,7 +1,7 @@
 ---
 title: "Refund Policy"
 seoTitle: "Refund policy · {brand}"
-description: "{brand}'s 14-day money-back guarantee on passes, CV reports and job posts: how to get a full refund, and how card and mobile money refunds are paid."
+description: "{brand}'s 14-day money-back guarantee on subscriptions, CV reports and job posts: how to get a full refund, and how card and mobile money refunds are paid."
 ---
 
 _Last updated: 3 December 2026._

@@ -53,6 +53,7 @@ func TestApplySubscriptionChange_PaidByAnyKeyAndForwardOnly(t *testing.T) {
 		Kind: billing.ChangePaid, SubscriptionID: "sub_a", PeriodEnd: end})
 	require.NoError(t, err)
 	require.True(t, later.Equal(*e.get(c.ID).CurrentPeriodEnd))
+	require.True(t, later.Equal(*e.get(c.ID).BillingPeriodEnd), "nor moves the next charge back")
 
 	_, err = e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
 		Kind: billing.ChangePaid, CandidateKey: "nobody", SubscriptionID: "sub_zz", PeriodEnd: end})
@@ -239,6 +240,8 @@ func TestApplySubscriptionChange_PassDaysCarryOntoTheSubscription(t *testing.T) 
 	got := e.get(c.ID)
 	require.WithinDuration(t, end.Add(passLeft), *got.CurrentPeriodEnd, 5*time.Second, "the pass days are kept")
 	require.InDelta(t, passLeft.Seconds(), float64(got.BillingCarrySeconds), 5)
+	require.NotNil(t, got.BillingPeriodEnd)
+	require.True(t, end.Equal(*got.BillingPeriodEnd), "billing charges at its own period end, before the carried days")
 
 	// Every renewal keeps the carried days.
 	next := end.AddDate(0, 1, 0)
@@ -246,6 +249,7 @@ func TestApplySubscriptionChange_PassDaysCarryOntoTheSubscription(t *testing.T) 
 		Kind: billing.ChangePaid, SubscriptionID: "sub_carry", PeriodEnd: next})
 	require.NoError(t, err)
 	require.True(t, next.Add(time.Duration(got.BillingCarrySeconds)*time.Second).Equal(*e.get(c.ID).CurrentPeriodEnd))
+	require.True(t, next.Equal(*e.get(c.ID).BillingPeriodEnd), "the next charge moves with each renewal")
 
 	// Billing ending the subscription at its own period end (now past)
 	// leaves the carried days: the row is only flagged, the sweep ends it
@@ -285,6 +289,7 @@ func TestActivateSubscription_LetsGoOfAnEndedBillingSubscription(t *testing.T) {
 	got := e.get(c.ID)
 	require.Equal(t, domain.SubscriptionPaid, got.Subscription)
 	require.Empty(t, got.BillingSubscriptionID, "the ended subscription no longer owns the row")
+	require.Nil(t, got.BillingPeriodEnd, "nor its next charge date")
 	require.False(t, got.HasBillingSubscription())
 
 	// A late event of the ended subscription cannot end or flag the pass.
@@ -383,4 +388,133 @@ func TestApplySubscriptionChange_LapsedRowDoesNotRegainCarry(t *testing.T) {
 	require.Equal(t, domain.SubscriptionPaid, got.Subscription)
 	require.Zero(t, got.BillingCarrySeconds)
 	require.True(t, late.Equal(*got.CurrentPeriodEnd), "the used pass days are not granted again")
+}
+
+func (e *passEnv) refundOf(sub, inv string, periodEnd time.Time) billing.SubscriptionRefund {
+	return billing.SubscriptionRefund{SubscriptionID: sub, InvoiceID: inv, PeriodEnd: periodEnd, RefundedAmount: "10.00"}
+}
+
+// An auto-charged renewal (no checkout row) refunded in full ends the
+// period it paid for, once per invoice, and the subscription is never
+// granted again.
+func TestApplySubscriptionRefund_EndsTheRefundedRenewalOnce(t *testing.T) {
+	e := newPassEnv(t)
+	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	c := e.subscribe("prof_refund_renewal", "sub_rr", end)
+
+	rf := e.refundOf("sub_rr", "inv_renew_1", end)
+	rf.CandidateKey = c.ID
+	out, err := e.repo.ApplySubscriptionRefund(e.ctx, rf)
+	require.NoError(t, err)
+	require.True(t, out.Applied)
+	require.True(t, out.EndedAccess)
+	require.Equal(t, c.ID, out.CandidateID)
+	got := e.get(c.ID)
+	require.Equal(t, domain.SubscriptionFree, got.Subscription)
+	require.Empty(t, got.PlanID)
+	require.Nil(t, got.BillingPeriodEnd, "no next charge")
+	require.False(t, got.CurrentPeriodEnd.After(time.Now()), "access ended now")
+	d, w := e.caps("prof_refund_renewal")
+	require.Equal(t, []int{1, 3}, []int{d, w}, "free caps")
+
+	// Replays (by subscription id alone too) change nothing.
+	out, err = e.repo.ApplySubscriptionRefund(e.ctx, e.refundOf("sub_rr", "inv_renew_1", end))
+	require.NoError(t, err)
+	require.False(t, out.Applied, "replay")
+
+	// Billing's own events and the sync never grant it again.
+	applied, err := e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+		Kind: billing.ChangePaid, SubscriptionID: "sub_rr", PeriodEnd: end.AddDate(0, 1, 0)})
+	require.NoError(t, err)
+	require.False(t, applied)
+	refunded, err := e.repo.HasReceipt(e.ctx, billing.RefundReceiptKey("sub_rr"))
+	require.NoError(t, err)
+	require.True(t, refunded, "no renewal reminder either")
+}
+
+// The period end only of the paid period the refund is about: a refund of
+// a period that is over, or of one a later renewal followed, records only.
+func TestApplySubscriptionRefund_RecordsOnlyWhenTheRefundedPeriodIsNotHeld(t *testing.T) {
+	e := newPassEnv(t)
+	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	tests := []struct {
+		name      string
+		profile   string
+		sub       string
+		periodEnd time.Time
+		refundSub string
+	}{
+		{name: "a later renewal is held", profile: "prof_rf_later", sub: "sub_later",
+			periodEnd: end.AddDate(0, -1, 0), refundSub: "sub_later"},
+		{name: "the refunded period is over", profile: "prof_rf_over", sub: "sub_over",
+			periodEnd: time.Now().UTC().Add(-time.Hour), refundSub: "sub_over"},
+		{name: "another subscription is held", profile: "prof_rf_other", sub: "sub_held",
+			periodEnd: end, refundSub: "sub_gone"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := e.subscribe(tc.profile, tc.sub, end)
+			rf := e.refundOf(tc.refundSub, "inv_"+tc.profile, tc.periodEnd)
+			rf.CandidateKey = c.ID
+			out, err := e.repo.ApplySubscriptionRefund(e.ctx, rf)
+			require.NoError(t, err)
+			require.True(t, out.Applied, "recorded")
+			require.False(t, out.EndedAccess)
+			got := e.get(c.ID)
+			require.Equal(t, domain.SubscriptionPaid, got.Subscription)
+			require.True(t, end.Equal(*got.CurrentPeriodEnd))
+			refunded, err := e.repo.HasReceipt(e.ctx, billing.RefundReceiptKey(tc.refundSub))
+			require.NoError(t, err)
+			require.True(t, refunded)
+		})
+	}
+}
+
+// A renewal paid on its hosted page has a checkout row: the event and the
+// checkout refund watch claim the same refund_applied_at, so whichever
+// comes first applies it and the other is a no-op.
+func TestApplySubscriptionRefund_SharesTheCheckoutClaimWithTheRefundWatch(t *testing.T) {
+	e := newPassEnv(t)
+	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	renewalCheckout := func(prompt, cand, sub, inv string) {
+		e.exec(`INSERT INTO candidate_checkouts (prompt_id, candidate_id, plan_id, status, paid_at, activated_at,
+		        kind, billing_subscription_id, billing_invoice_id)
+		        VALUES ($1, $2, 'starter', 'paid', now(), now(), 'subscription', $3, $4)`, prompt, cand, sub, inv)
+	}
+	refundApplied := func(prompt string) bool {
+		var n int
+		require.NoError(t, e.db.QueryRowContext(e.ctx,
+			`SELECT count(*) FROM candidate_checkouts WHERE prompt_id = $1 AND refund_applied_at IS NOT NULL
+			   AND refund_state = 'full'`, prompt).Scan(&n))
+		return n == 1
+	}
+
+	// Event first: the checkout is claimed, the watch then finds it applied.
+	a := e.subscribe("prof_rf_event_first", "sub_ef", end)
+	renewalCheckout("sess_ef", a.ID, "sub_ef", "inv_ef")
+	out, err := e.repo.ApplySubscriptionRefund(e.ctx, e.refundOf("sub_ef", "inv_ef", end))
+	require.NoError(t, err)
+	require.True(t, out.EndedAccess)
+	require.True(t, refundApplied("sess_ef"), "the refund-cancel retry covers it too")
+	out, err = e.repo.ApplyFullRefund(e.ctx, "sess_ef")
+	require.NoError(t, err)
+	require.False(t, out.Applied)
+
+	// Watch first: the event finds the checkout applied.
+	b := e.subscribe("prof_rf_watch_first", "sub_wf", end)
+	renewalCheckout("sess_wf", b.ID, "sub_wf", "inv_wf")
+	out, err = e.repo.ApplyFullRefund(e.ctx, "sess_wf")
+	require.NoError(t, err)
+	require.True(t, out.EndedAccess)
+	out, err = e.repo.ApplySubscriptionRefund(e.ctx, e.refundOf("sub_wf", "inv_wf", end))
+	require.NoError(t, err)
+	require.False(t, out.Applied, "already applied by the watch")
+}
+
+func TestApplySubscriptionRefund_UnknownSubscription(t *testing.T) {
+	e := newPassEnv(t)
+	_, err := e.repo.ApplySubscriptionRefund(e.ctx, e.refundOf("sub_nobody", "inv_x", time.Time{}))
+	require.ErrorIs(t, err, billing.ErrCandidateUnknown)
+	_, err = e.repo.ApplySubscriptionRefund(e.ctx, billing.SubscriptionRefund{SubscriptionID: "sub_x"})
+	require.Error(t, err, "an invoice id is required")
 }

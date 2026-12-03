@@ -187,6 +187,7 @@ export default function Dashboard() {
         cancelAtPeriodEnd={sub?.cancel_at_period_end}
         kind={sub?.kind}
         renews={sub?.renews}
+        nextChargeAt={sub?.next_charge_at}
         status={sub?.status}
         renewState={renewal.state}
         onRenew={(p) => void renewal.renew(p)}

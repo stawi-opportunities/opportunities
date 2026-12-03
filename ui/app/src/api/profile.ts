@@ -354,8 +354,13 @@ export interface MeSubscription {
    * reminders are off. Either way access still runs to access_until.
    */
   cancel_at_period_end?: boolean;
-  /** True when a monthly subscription will renew at access_until; false for a legacy pass or a cancelled renewal. */
+  /** True when a monthly subscription will renew; false for a legacy pass or a cancelled renewal. */
   renews?: boolean;
+  /**
+   * When billing charges the next renewal (only while renews). Can be
+   * earlier than access_until: carried pass days extend access past it.
+   */
+  next_charge_at?: string;
   /** "subscription": monthly billing subscription. "pass": legacy one-month pass. "" or missing: unknown (treated as a pass). */
   kind?: SubscriptionKind;
   agent?: { name: string; email: string } | null;
@@ -401,6 +406,7 @@ export async function fetchMeSubscription(): Promise<MeSubscription> {
     access_until: passEnd(body),
     cancel_at_period_end: Boolean(body.cancel_at_period_end),
     renews: Boolean(body.renews),
+    next_charge_at: body.next_charge_at || undefined,
     kind: body.kind === 'subscription' || body.kind === 'pass' ? body.kind : '',
     agent: body.agent ?? null,
     queued_matches: body.queued_matches ?? 0,

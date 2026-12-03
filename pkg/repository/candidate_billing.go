@@ -203,10 +203,18 @@ func applyPaid(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subscripti
 	if plan == "" {
 		plan = cand.PlanID
 	}
+	// Billing's next charge date moves forward on the same subscription
+	// only; a subscription taking over starts from its own.
+	billingEnd := any(ch.PeriodEnd.UTC())
+	if held == ch.SubscriptionID {
+		billingEnd = gorm.Expr("GREATEST(COALESCE(billing_period_end, ?::timestamptz), ?::timestamptz)",
+			ch.PeriodEnd.UTC(), ch.PeriodEnd.UTC())
+	}
 	updates := map[string]any{
 		"subscription":            domain.SubscriptionPaid,
 		"billing_subscription_id": ch.SubscriptionID,
 		"billing_carry_seconds":   carry,
+		"billing_period_end":      billingEnd,
 		"current_period_end": gorm.Expr(
 			"GREATEST(COALESCE(current_period_end, ?::timestamptz), ?::timestamptz)", end, end),
 		"cancel_at_period_end": ch.CancelAtPeriodEnd,
@@ -359,46 +367,137 @@ RETURNING prompt_id, candidate_id, plan_id, subscription_id, kind, billing_subsc
 		if err := lockCandidate(tx, cand.ID); err != nil {
 			return err
 		}
-
-		holds := false
 		if row.BillingSubscriptionID != "" {
-			holds = cand.BillingSubscriptionID == row.BillingSubscriptionID
-			// Block every later grant of the refunded subscription
-			// (lifecycle replays, the GetSubscription sync).
-			if _, err := insertReceipt(tx, billing.Receipt{
-				Key: billing.RefundReceiptKey(row.BillingSubscriptionID), Event: "refund",
-				SubscriptionID: row.BillingSubscriptionID, InvoiceID: row.BillingInvoiceID, CandidateID: cand.ID,
-			}); err != nil {
-				return err
-			}
-		} else {
-			holds = cand.SubscriptionID == row.PromptID || (row.SubscriptionID != "" && cand.SubscriptionID == row.SubscriptionID)
+			out.EndedAccess, err = refundBillingSubscription(tx, cand, row.BillingSubscriptionID, row.BillingInvoiceID, time.Time{})
+			return err
 		}
-		if !holds {
+		if cand.SubscriptionID != row.PromptID && (row.SubscriptionID == "" || cand.SubscriptionID != row.SubscriptionID) {
 			return nil
 		}
-		upd := tx.Model(&domain.CandidateProfile{}).Where("id = ? AND subscription IN ?", cand.ID, billing.EntitledTiers()).
-			Updates(map[string]any{
-				"subscription":          domain.SubscriptionFree,
-				"plan_id":               "",
-				"current_period_end":    gorm.Expr("now()"),
-				"cancel_at_period_end":  false,
-				"billing_carry_seconds": 0,
-				"auto_apply":            false,
-			})
-		if upd.Error != nil {
-			return fmt.Errorf("repository: end refunded period for %s: %w", cand.ID, upd.Error)
-		}
-		if upd.RowsAffected == 0 {
-			return nil
-		}
-		out.EndedAccess = true
-		return syncIndexCaps(tx, matchKeys(cand), freeDailyCap, freeWeeklyCap)
+		out.EndedAccess, err = endRefundedPeriod(tx, cand)
+		return err
 	})
 	if err != nil {
 		return billing.RefundOutcome{}, err
 	}
 	return out, nil
+}
+
+// ApplySubscriptionRefund implements billing.SubscriptionMirror: the full
+// refund of one paid invoice of a billing subscription (an auto-charged
+// renewal included). It takes the same path as ApplyFullRefund: a paid
+// checkout of that invoice has its refund_applied_at claimed (so the
+// refund watch and this event apply it once between them); without one, a
+// receipt per invoice makes it once. The claimer blocks every later grant
+// of the subscription and ends the paid period when it is the one held.
+func (r *CandidateRepository) ApplySubscriptionRefund(ctx context.Context, rf billing.SubscriptionRefund) (billing.RefundOutcome, error) {
+	sub, inv := strings.TrimSpace(rf.SubscriptionID), strings.TrimSpace(rf.InvoiceID)
+	if sub == "" || inv == "" {
+		return billing.RefundOutcome{}, errors.New("repository: subscription refund without subscription or invoice id")
+	}
+	cand, err := r.resolveBillingCandidate(ctx, billing.SubscriptionChange{
+		CandidateKey: rf.CandidateKey, ProfileID: rf.ProfileID, SubscriptionID: sub})
+	if err != nil {
+		return billing.RefundOutcome{}, err
+	}
+	out := billing.RefundOutcome{CandidateID: cand.ID, BillingSubscriptionID: sub}
+	err = r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		if err := lockCandidate(tx, cand.ID); err != nil {
+			return err
+		}
+		var rows []billing.CheckoutRecord
+		if err := tx.Raw(`
+SELECT prompt_id, refund_applied_at FROM candidate_checkouts
+ WHERE billing_invoice_id = ? AND billing_subscription_id = ? AND status = 'paid'
+ FOR UPDATE`, inv, sub).Scan(&rows).Error; err != nil {
+			return fmt.Errorf("repository: read refunded invoice %s checkout: %w", inv, err)
+		}
+		claimed := false
+		for _, row := range rows {
+			if row.RefundAppliedAt != nil {
+				return nil // the refund watch applied it
+			}
+			if err := tx.Exec(`
+UPDATE candidate_checkouts
+   SET refund_state = 'full', refunded_amount = ?, refund_applied_at = now(), updated_at = now()
+ WHERE prompt_id = ? AND refund_applied_at IS NULL`, rf.RefundedAmount, row.PromptID).Error; err != nil {
+				return fmt.Errorf("repository: claim refund %s: %w", row.PromptID, err)
+			}
+			claimed = true
+		}
+		fresh, err := insertReceipt(tx, billing.Receipt{
+			Key:   billing.ReceiptKey(billing.LifecycleRefunded, sub, inv),
+			Event: billing.LifecycleRefunded, SubscriptionID: sub, InvoiceID: inv, CandidateID: cand.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if !fresh && !claimed {
+			return nil // replay
+		}
+		out.Applied = true
+		var cur domain.CandidateProfile
+		if err := tx.Where("id = ?", cand.ID).First(&cur).Error; err != nil {
+			return fmt.Errorf("repository: reload candidate %s: %w", cand.ID, err)
+		}
+		out.EndedAccess, err = refundBillingSubscription(tx, &cur, sub, inv, rf.PeriodEnd)
+		return err
+	})
+	if err != nil {
+		return billing.RefundOutcome{}, err
+	}
+	return out, nil
+}
+
+// refundBillingSubscription records a full refund of a billing
+// subscription payment on the locked candidate: the refund receipt blocks
+// every later grant of the subscription (lifecycle replays, the
+// GetSubscription sync), and the paid period ends now when the candidate
+// holds that subscription on the refunded period. periodEnd is the
+// refunded period's end (zero: unknown, taken as the current one); a
+// period that is already over, or one a later renewal has followed, is
+// recorded only.
+func refundBillingSubscription(tx *gorm.DB, cand *domain.CandidateProfile, sub, invoice string, periodEnd time.Time) (bool, error) {
+	if _, err := insertReceipt(tx, billing.Receipt{
+		Key: billing.RefundReceiptKey(sub), Event: "refund",
+		SubscriptionID: sub, InvoiceID: invoice, CandidateID: cand.ID,
+	}); err != nil {
+		return false, err
+	}
+	if cand.BillingSubscriptionID != sub {
+		return false, nil
+	}
+	if !periodEnd.IsZero() {
+		pe := periodEnd.UTC().Truncate(time.Second)
+		if !pe.After(time.Now()) {
+			return false, nil // that period is over
+		}
+		if cand.BillingPeriodEnd != nil && cand.BillingPeriodEnd.UTC().Truncate(time.Second).After(pe) {
+			return false, nil // a later renewal is what they hold now
+		}
+	}
+	return endRefundedPeriod(tx, cand)
+}
+
+// endRefundedPeriod moves an entitled candidate to the free plan now.
+func endRefundedPeriod(tx *gorm.DB, cand *domain.CandidateProfile) (bool, error) {
+	upd := tx.Model(&domain.CandidateProfile{}).Where("id = ? AND subscription IN ?", cand.ID, billing.EntitledTiers()).
+		Updates(map[string]any{
+			"subscription":          domain.SubscriptionFree,
+			"plan_id":               "",
+			"current_period_end":    gorm.Expr("now()"),
+			"billing_period_end":    nil,
+			"cancel_at_period_end":  false,
+			"billing_carry_seconds": 0,
+			"auto_apply":            false,
+		})
+	if upd.Error != nil {
+		return false, fmt.Errorf("repository: end refunded period for %s: %w", cand.ID, upd.Error)
+	}
+	if upd.RowsAffected == 0 {
+		return false, nil
+	}
+	return true, syncIndexCaps(tx, matchKeys(cand), freeDailyCap, freeWeeklyCap)
 }
 
 // resolveKeyTx is resolveKey inside a transaction (product id or profile id).

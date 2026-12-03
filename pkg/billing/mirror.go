@@ -100,6 +100,20 @@ type RefundOutcome struct {
 	BillingSubscriptionID string
 }
 
+// SubscriptionRefund is the full refund of one paid invoice of a billing
+// subscription (subscription.refunded).
+type SubscriptionRefund struct {
+	// CandidateKey is billing's external_entity_id (product or profile id).
+	CandidateKey   string
+	ProfileID      string
+	SubscriptionID string
+	InvoiceID      string
+	// PeriodEnd is the end of the period the refunded invoice paid for
+	// (zero: unknown, taken as the current period).
+	PeriodEnd      time.Time
+	RefundedAmount string
+}
+
 // SubscriptionMirror persists billing subscription state on candidates.
 // *repository.CandidateRepository implements it.
 type SubscriptionMirror interface {
@@ -124,6 +138,11 @@ type SubscriptionMirror interface {
 	// claims the checkout's refund marker and changes the candidate in one
 	// transaction.
 	ApplyFullRefund(ctx context.Context, promptID string) (RefundOutcome, error)
+	// ApplySubscriptionRefund ends what one refunded invoice of a billing
+	// subscription paid for, once per invoice, the way ApplyFullRefund
+	// does (a paid checkout of that invoice is claimed the same way).
+	// ErrCandidateUnknown when no candidate holds the subscription.
+	ApplySubscriptionRefund(ctx context.Context, rf SubscriptionRefund) (RefundOutcome, error)
 }
 
 // BillingSyncAfterEnd is how long after its period ended a candidate's

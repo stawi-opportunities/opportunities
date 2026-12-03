@@ -112,6 +112,10 @@ const (
 	LifecycleBilled        = "subscription.billed"
 	LifecyclePaymentFailed = "subscription.payment_failed"
 	LifecyclePastDue       = "subscription.past_due"
+	// LifecycleRefunded: one paid invoice of the subscription was refunded
+	// in full (data: period_start, period_end, refund_state "full",
+	// refunded_amount, currency). Partial refunds are not published.
+	LifecycleRefunded = "subscription.refunded"
 )
 
 // LifecycleEvent is service-billing's SubscriptionLifecycleEvent, the JSON

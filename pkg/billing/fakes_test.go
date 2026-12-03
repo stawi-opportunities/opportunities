@@ -60,9 +60,18 @@ type fakeMirror struct {
 	changes  []billing.SubscriptionChange
 	applyErr error
 	released []string
+	// refunds records ApplySubscriptionRefund calls; refundErr fails them;
+	// refundedInvoices makes them once per invoice; unknownSubs have no
+	// candidate.
+	refunds          []billing.SubscriptionRefund
+	refundErr        error
+	refundedInvoices map[string]bool
+	unknownSubs      map[string]bool
 }
 
-func newFakeMirror() *fakeMirror { return &fakeMirror{receipts: map[string]bool{}} }
+func newFakeMirror() *fakeMirror {
+	return &fakeMirror{receipts: map[string]bool{}, refundedInvoices: map[string]bool{}, unknownSubs: map[string]bool{}}
+}
 
 func (m *fakeMirror) ApplySubscriptionChange(_ context.Context, ch billing.SubscriptionChange) (bool, error) {
 	m.mu.Lock()
@@ -112,6 +121,25 @@ func (m *fakeMirror) TouchBillingSynced(context.Context, string) error { return 
 
 func (m *fakeMirror) ApplyFullRefund(context.Context, string) (billing.RefundOutcome, error) {
 	return billing.RefundOutcome{}, errors.New("not used")
+}
+
+func (m *fakeMirror) ApplySubscriptionRefund(_ context.Context, rf billing.SubscriptionRefund) (billing.RefundOutcome, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.refunds = append(m.refunds, rf)
+	if m.refundErr != nil {
+		return billing.RefundOutcome{}, m.refundErr
+	}
+	if m.unknownSubs[rf.SubscriptionID] {
+		return billing.RefundOutcome{}, billing.ErrCandidateUnknown
+	}
+	if m.refundedInvoices[rf.InvoiceID] {
+		return billing.RefundOutcome{CandidateID: rf.CandidateKey, BillingSubscriptionID: rf.SubscriptionID}, nil
+	}
+	m.refundedInvoices[rf.InvoiceID] = true
+	m.receipts[billing.RefundReceiptKey(rf.SubscriptionID)] = true
+	return billing.RefundOutcome{Applied: true, EndedAccess: true, CandidateID: rf.CandidateKey,
+		BillingSubscriptionID: rf.SubscriptionID}, nil
 }
 
 // memBindings is an in-memory PlanBindings.

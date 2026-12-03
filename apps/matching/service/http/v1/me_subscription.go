@@ -23,7 +23,7 @@ import (
 // drop the synchronous fallback once this ships.
 //
 // A paid plan is a monthly subscription (Kind "subscription", kept in
-// service-billing; renews at AccessUntil unless CancelAtPeriodEnd) or a
+// service-billing; renews at NextChargeAt unless CancelAtPeriodEnd) or a
 // one-month pass bought before subscriptions (Kind "pass"; never renews,
 // CancelAtPeriodEnd means its reminders are off). AccessUntil is the end
 // of the paid period either way.
@@ -34,8 +34,12 @@ type MeSubscription struct {
 	CancelAtPeriodEnd bool    `json:"cancel_at_period_end,omitempty"`
 	// Kind is "subscription", "pass" or "" (no paid plan).
 	Kind string `json:"kind"`
-	// Renews is true when the plan will renew at AccessUntil.
-	Renews            bool     `json:"renews"`
+	// Renews is true when the plan will renew.
+	Renews bool `json:"renews"`
+	// NextChargeAt is when billing charges the next renewal (set only
+	// when Renews). It can be earlier than AccessUntil: carried pass days
+	// extend access past billing's period end.
+	NextChargeAt      *string  `json:"next_charge_at,omitempty"`
 	Agent             *MeAgent `json:"agent,omitempty"`
 	QueuedMatches     int      `json:"queued_matches"`
 	DeliveredThisWeek int      `json:"delivered_this_week"`
@@ -127,6 +131,9 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 			s := cand.CurrentPeriodEnd.UTC().Format(time.RFC3339)
 			resp.AccessUntil = &s
 		}
+		if resp.Renews {
+			resp.NextChargeAt = nextChargeOf(cand)
+		}
 		if deps.Matches != nil {
 			queued, delivered, sumErr := deps.Matches.SubscriptionSummary(ctx, matchKeyOf(cand, profileID))
 			if sumErr != nil {
@@ -157,6 +164,23 @@ func planKindOf(c *domain.CandidateProfile) (kind string, renews bool) {
 		return "subscription", !c.CancelAtPeriodEnd
 	}
 	return "pass", false
+}
+
+// nextChargeOf is billing's next renewal charge date for a subscriber:
+// billing's own period end, else (a row mirrored before it was recorded)
+// the access end less the carried pass days.
+func nextChargeOf(c *domain.CandidateProfile) *string {
+	var at time.Time
+	switch {
+	case c.BillingPeriodEnd != nil:
+		at = *c.BillingPeriodEnd
+	case c.CurrentPeriodEnd != nil:
+		at = c.CurrentPeriodEnd.Add(-time.Duration(c.BillingCarrySeconds) * time.Second)
+	default:
+		return nil
+	}
+	s := at.UTC().Format(time.RFC3339)
+	return &s
 }
 
 // loadCandidateByProfileID resolves the job-seeker for a platform

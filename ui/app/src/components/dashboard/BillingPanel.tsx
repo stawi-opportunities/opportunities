@@ -22,6 +22,7 @@ export function BillingPanel({
   cancelAtPeriodEnd,
   kind,
   renews,
+  nextChargeAt,
   status,
   renewState,
   onRenew,
@@ -37,8 +38,10 @@ export function BillingPanel({
   cancelAtPeriodEnd?: boolean;
   /** "subscription" for a monthly subscription; "pass" or missing for a legacy one-month pass. */
   kind?: SubscriptionKind;
-  /** The subscription will renew at accessUntil. */
+  /** The subscription will renew (at nextChargeAt). */
   renews?: boolean;
+  /** When billing charges the renewal; can be before accessUntil (carried pass days). */
+  nextChargeAt?: string;
   /** GET /me/subscription status; "past_due" means a renewal payment is due. */
   status?: MeSubscription['status'];
   renewState?: RenewState;
@@ -70,6 +73,8 @@ export function BillingPanel({
   }, []);
 
   const until = passDate(accessUntil);
+  // Billing's charge date; access can run on past it on carried pass days.
+  const renewsOn = passDate(nextChargeAt) || until;
   const starting = renewState?.kind === 'starting';
 
   if (kind === 'subscription') {
@@ -88,9 +93,15 @@ export function BillingPanel({
                   <>
                     {t('dash.renewalCancelledUntil')} <b className="text-main">{until || '—'}</b>
                   </>
-                ) : until && renews ? (
+                ) : renewsOn && renews ? (
                   <>
-                    {t('dash.renewsOn')} <b className="text-main">{until}</b>
+                    {t('dash.renewsOn')} <b className="text-main">{renewsOn}</b>
+                    {until && until !== renewsOn ? (
+                      <>
+                        {' · '}
+                        {t('dash.accessUntil')} <b className="text-main">{until}</b>
+                      </>
+                    ) : null}
                   </>
                 ) : until ? (
                   <>
@@ -120,7 +131,7 @@ export function BillingPanel({
           {renewState?.kind === 'subscribed' && (
             <p className="callout mt-4" role="status">
               You already have a monthly subscription, so there is nothing to buy.
-              {!cancelAtPeriodEnd && until ? ` It renews on ${until}.` : ''}
+              {!cancelAtPeriodEnd && renewsOn ? ` It renews on ${renewsOn}.` : ''}
             </p>
           )}
 
