@@ -91,8 +91,12 @@ type Deps struct {
 	// free post can be posted (paid posts answer UNAVAILABLE).
 	PostCheckout billing.Gateway
 	PostLedger   *billing.Store
-	Notify       Notifier
-	AI           AIAssistant
+	// PostBilling confirms posting checkouts invoiced in service-billing
+	// (billing settles the invoice and issues its receipt). nil: posts
+	// are paid on sessions opened on the checkout service directly.
+	PostBilling billing.CollectionClient
+	Notify      Notifier
+	AI          AIAssistant
 	// Calendar is required: all availability, slots, and bookings go through service_calendar.
 	Calendar InterviewCalendar
 
@@ -132,6 +136,9 @@ func NewService(d Deps) *Service {
 	s := &Service{Deps: d}
 	if d.PostCheckout != nil && d.PostLedger != nil {
 		s.activator = billing.NewActivator(d.PostLedger, refuseSubscriptions{}).WithOneTimeFulfiller(s)
+		if d.PostBilling != nil {
+			s.activator = s.activator.WithInvoices(d.PostBilling)
+		}
 	}
 	return s
 }

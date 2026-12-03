@@ -156,6 +156,7 @@ func (s *Service) startPostCheckout(ctx context.Context, profileID string, produ
 		Status: billing.StatusPending, AmountCents: amountMinor, Currency: currency,
 		Country:     payer.Country,
 		RedirectURL: res.RedirectURL,
+		Kind:        res.Kind, BillingInvoiceID: res.BillingInvoiceID, BillingSessionRef: res.BillingSessionRef,
 	}); err != nil {
 		return nil, err
 	}
@@ -212,7 +213,7 @@ func (s *Service) GetPostPayment(ctx context.Context, promptID string) (*PostPay
 		return nil, err
 	}
 	if row.Status == billing.StatusPending || row.Status == billing.StatusRedirect {
-		st, perr := s.PostCheckout.CheckoutStatus(ctx, promptID)
+		st, perr := s.PostCheckout.CheckoutStatus(ctx, row.SessionRef())
 		if perr != nil {
 			util.Log(ctx).WithError(perr).WithField("prompt_id", promptID).Warn("ats: payment status poll failed; the reconciler retries")
 		} else if aerr := s.activator.Activate(ledgerScope(ctx), promptID, st.Status, st.SubscriptionID, st.Error); aerr != nil {
@@ -501,7 +502,7 @@ func (s *Service) SweepPostRefunds(ctx context.Context, batch int) (int, error) 
 		if !canRead || row.ActivatedAt == nil {
 			continue
 		}
-		st, err := rr.CheckoutRefund(ctx, row.PromptID)
+		st, err := rr.CheckoutRefund(ctx, row.SessionRef())
 		if errors.Is(err, billing.ErrRefundsUnsupported) {
 			canRead = false
 			continue

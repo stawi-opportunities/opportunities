@@ -52,7 +52,7 @@ func (c *tenancyCollection) CollectPayment(ctx context.Context, _ *collectionv1.
 }
 
 type subOnlyBilling struct {
-	billing.CatalogAdmin
+	billing.BillingAPI
 	sub *billingv1.Subscription
 }
 

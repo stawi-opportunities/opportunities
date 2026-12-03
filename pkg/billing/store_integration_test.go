@@ -562,3 +562,79 @@ func promptIDs(rows []billing.Checkout) []string {
 	}
 	return out
 }
+
+// An invoiced purchase keeps billing's invoice and session on its row, and
+// every read (lookups, sweeps) returns them.
+func TestStore_InvoicedPurchaseRoundTripsBillingRefs(t *testing.T) {
+	s, ctx := setupStore(t)
+	c := billing.Checkout{
+		PromptID: "chk_inv_1", CandidateID: "cand_inv", PlanID: string(billing.ProductATSReport),
+		Status: billing.StatusPending, AmountCents: 26050, Currency: "KES",
+		Kind: billing.KindInvoice, BillingInvoiceID: "inv_1", BillingSessionRef: "sess_1",
+	}
+	require.NoError(t, s.Create(ctx, c))
+
+	got, err := s.GetByPromptID(ctx, "chk_inv_1")
+	require.NoError(t, err)
+	require.Equal(t, billing.KindInvoice, got.Kind)
+	require.Equal(t, "inv_1", got.BillingInvoiceID)
+	require.Equal(t, "sess_1", got.BillingSessionRef)
+	require.Equal(t, "sess_1", got.SessionRef())
+
+	pending, err := s.ListPending(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, "sess_1", pending[0].SessionRef(), "the reconciler polls billing's session")
+
+	paid, changed, err := s.ResolveStatus(ctx, "chk_inv_1", billing.StatusPaid, "", "")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "sess_1", paid.BillingSessionRef)
+
+	sweep, err := s.ListRefundSweep(ctx, time.Now().Add(-time.Hour), 10)
+	require.NoError(t, err)
+	require.Len(t, sweep, 1)
+	require.Equal(t, "sess_1", sweep[0].SessionRef(), "refund checks read billing's session")
+
+	byCand, err := s.ListByCandidate(ctx, []string{"cand_inv"}, 10)
+	require.NoError(t, err)
+	require.Len(t, byCand, 1)
+	require.Equal(t, "inv_1", byCand[0].BillingInvoiceID)
+}
+
+// A payment notification may name billing's checkout session of an
+// invoiced purchase instead of the purchase id: it resolves the purchase,
+// activates it once under the purchase id, and never stores the session's
+// payment prompt as a subscription id.
+func TestActivator_InvoicedPurchaseResolvesBySessionRef(t *testing.T) {
+	s, ctx := setupStore(t)
+	require.NoError(t, s.Create(ctx, billing.Checkout{
+		PromptID: "chk_inv_wh", CandidateID: "cand_wh", PlanID: string(billing.ProductATSReport),
+		Status: billing.StatusRedirect, AmountCents: 500, Currency: "USD",
+		Kind: billing.KindInvoice, BillingInvoiceID: "inv_wh", BillingSessionRef: "sess_wh",
+	}))
+	// An unrelated pending row with no session ref must never match an empty ref.
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "chk_other", CandidateID: "c2", PlanID: "pro"}))
+
+	col := &fakeCollection{confirm: billing.ConfirmPaymentResult{Paid: true, InvoiceID: "inv_wh", InvoiceState: "PAID"}}
+	ful := &atomicFulfiller{}
+	act := billing.NewActivator(s, noSubs{}).WithOneTimeFulfiller(ful).WithInvoices(col)
+
+	require.NoError(t, act.Activate(ctx, "sess_wh", billing.StatusPaid, "pr_payment_1", ""))
+	require.NoError(t, act.Activate(ctx, "chk_inv_wh", billing.StatusPaid, "pr_payment_1", ""), "a replay by purchase id changes nothing")
+
+	got, err := s.GetByPromptID(ctx, "chk_inv_wh")
+	require.NoError(t, err)
+	require.Equal(t, billing.StatusPaid, got.Status)
+	require.NotNil(t, got.ActivatedAt, "the claim is recorded under the purchase id")
+	require.Empty(t, got.SubscriptionID, "a session's payment prompt is not a subscription")
+	require.EqualValues(t, 1, ful.calls.Load())
+	require.Equal(t, []string{"sess_wh"}, col.confirms, "billing settles its own session")
+
+	other, err := s.GetByPromptID(ctx, "chk_other")
+	require.NoError(t, err)
+	require.Equal(t, billing.StatusPending, other.Status)
+
+	_, _, err = s.ResolveStatus(ctx, "", billing.StatusPaid, "", "")
+	require.ErrorIs(t, err, billing.ErrNotFound, "an empty ref matches no row")
+}
