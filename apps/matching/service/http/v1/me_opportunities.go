@@ -3,6 +3,8 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -115,97 +117,19 @@ func OpportunitiesHandler(deps OpportunitiesDeps) http.HandlerFunc {
 			}
 		}
 
-		view, err := deps.FreeTier.View(ctx, candidateID, candidateID)
-		if err != nil {
+		out, err := LoadFeed(ctx, deps, FeedRequest{
+			ProfileID: candidateID, Filter: filter, Cursor: r.URL.Query().Get("cursor"), Limit: limit, MinScore: minScore,
+		})
+		switch {
+		case errors.Is(err, errTierLookup):
 			log.WithError(err).WithField("candidate_id", candidateID).Error("me/opportunities: free tier lookup failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "tier_lookup_failed", "could not load your plan")
 			return
-		}
-
-		params := matching.ListOpportunitiesParams{
-			CandidateID: candidateID,
-			Filter:      filter,
-			Cursor:      r.URL.Query().Get("cursor"),
-			Limit:       limit,
-			MinScore:    minScore,
-		}
-		if !view.Paid {
-			// Locked matches never reach this handler, and cursors carry no
-			// score; the unlocked shortlist is one page.
-			params.Free, params.Unlocked = true, view.Unlocked()
-			if filter == matching.FilterMatches {
-				// The shortlist floor (MATCHING_MIN_SCORE) decided what is
-				// unlocked; a higher feed floor would hide unlocked rows.
-				params.MinScore = view.MinScore
-				params.Cursor = ""
-				if params.Limit < view.Limits.VisibleMatches {
-					params.Limit = view.Limits.VisibleMatches
-				}
-			}
-		}
-		page, err := deps.Store.ListOpportunitiesForCandidate(ctx, params)
-		if err != nil {
+		case err != nil:
 			log.WithError(err).WithField("candidate_id", candidateID).WithField("filter", string(filter)).
 				Error("me/opportunities: list failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "feed_lookup_failed", "could not load opportunities feed")
 			return
-		}
-
-		out := feedPageDTO{
-			Items:      make([]feedItemDTO, 0, len(page.Items)),
-			NextCursor: page.NextCursor,
-		}
-		for _, it := range page.Items {
-			if !freeFeedKeep(&it, view, filter) {
-				continue
-			}
-			dto := feedItemDTO{
-				MatchID:       it.MatchID,
-				OpportunityID: it.OpportunityID,
-				ApplyURL:      it.ApplyURL,
-				Score:         it.Score,
-				Reason:        it.Reason,
-				Starred:       it.Starred,
-				CreatedAt:     it.CreatedAt,
-				Slug:          it.Slug,
-				Title:         it.Title,
-				Kind:          it.Kind,
-				Company:       it.IssuingEntity,
-				Country:       it.Country,
-				Region:        it.Region,
-				City:          it.City,
-				Remote:        it.Remote,
-				PostedAt:      it.PostedAt,
-				Deadline:      it.Deadline,
-				SalaryMin:     it.AmountMin,
-				SalaryMax:     it.AmountMax,
-				Currency:      it.Currency,
-				HasHowToApply: it.HasHowToApply,
-			}
-			if it.Application != nil {
-				dto.Application = &applicationSummaryDTO{
-					Status:      it.Application.Status,
-					AppliedAt:   it.Application.AppliedAt,
-					LastEventAt: it.Application.LastEventAt,
-					Method:      it.Application.Method,
-				}
-			}
-			if !view.ShowFitScore() {
-				dto.Score = 0
-			}
-			if !view.ShowDirectApply() {
-				dto.ApplyURL = ""
-			}
-			out.Items = append(out.Items, dto)
-		}
-		if !view.Paid && (filter == matching.FilterMatches || filter == matching.FilterAll) {
-			locked := view.LockedCount
-			out.LockedCount = &locked
-			if filter == matching.FilterMatches {
-				// Every unlocked match ranks on the first page; later pages
-				// would hold only locked ones.
-				out.NextCursor = ""
-			}
 		}
 
 		if filter == matching.FilterMatches {
@@ -216,6 +140,122 @@ func OpportunitiesHandler(deps OpportunitiesDeps) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 	}
+}
+
+// errTierLookup marks a failed free-tier lookup (the plan, not the feed).
+var errTierLookup = errors.New("free tier lookup failed")
+
+// FeedRequest is one page of a candidate's feed.
+type FeedRequest struct {
+	// ProfileID is the platform profile id (the feed's candidate key).
+	ProfileID string
+	Filter    matching.FeedFilter
+	Cursor    string
+	Limit     int
+	// MinScore is the scored-match floor (matches filter only).
+	MinScore float64
+}
+
+// FeedPage is one page of the feed as the dashboard receives it.
+type FeedPage = feedPageDTO
+
+// FeedItem is one row of a FeedPage.
+type FeedItem = feedItemDTO
+
+// LoadFeed builds one feed page with the candidate's free-tier view
+// applied: the dashboard (GET /me/opportunities) and the WhatsApp
+// assistant both read matches through it, so neither can show more than
+// the plan allows.
+func LoadFeed(ctx context.Context, deps OpportunitiesDeps, req FeedRequest) (FeedPage, error) {
+	view, err := deps.FreeTier.View(ctx, req.ProfileID, req.ProfileID)
+	if err != nil {
+		return FeedPage{}, fmt.Errorf("%w: %w", errTierLookup, err)
+	}
+
+	params := matching.ListOpportunitiesParams{
+		CandidateID: req.ProfileID,
+		Filter:      req.Filter,
+		Cursor:      req.Cursor,
+		Limit:       req.Limit,
+		MinScore:    req.MinScore,
+	}
+	if !view.Paid {
+		// Locked matches never reach this handler, and cursors carry no
+		// score; the unlocked shortlist is one page.
+		params.Free, params.Unlocked = true, view.Unlocked()
+		if req.Filter == matching.FilterMatches {
+			// The shortlist floor (MATCHING_MIN_SCORE) decided what is
+			// unlocked; a higher feed floor would hide unlocked rows.
+			params.MinScore = view.MinScore
+			params.Cursor = ""
+			if params.Limit < view.Limits.VisibleMatches {
+				params.Limit = view.Limits.VisibleMatches
+			}
+		}
+	}
+	page, err := deps.Store.ListOpportunitiesForCandidate(ctx, params)
+	if err != nil {
+		return FeedPage{}, fmt.Errorf("feed: list: %w", err)
+	}
+
+	out := feedPageDTO{
+		Items:      make([]feedItemDTO, 0, len(page.Items)),
+		NextCursor: page.NextCursor,
+	}
+	for _, it := range page.Items {
+		if !freeFeedKeep(&it, view, req.Filter) {
+			continue
+		}
+		dto := feedItemDTO{
+			MatchID:       it.MatchID,
+			OpportunityID: it.OpportunityID,
+			ApplyURL:      it.ApplyURL,
+			Score:         it.Score,
+			Reason:        it.Reason,
+			Starred:       it.Starred,
+			CreatedAt:     it.CreatedAt,
+			Slug:          it.Slug,
+			Title:         it.Title,
+			Kind:          it.Kind,
+			Company:       it.IssuingEntity,
+			Country:       it.Country,
+			Region:        it.Region,
+			City:          it.City,
+			Remote:        it.Remote,
+			PostedAt:      it.PostedAt,
+			Deadline:      it.Deadline,
+			SalaryMin:     it.AmountMin,
+			SalaryMax:     it.AmountMax,
+			Currency:      it.Currency,
+			HasHowToApply: it.HasHowToApply,
+		}
+		if it.Application != nil {
+			dto.Application = &applicationSummaryDTO{
+				Status:      it.Application.Status,
+				AppliedAt:   it.Application.AppliedAt,
+				LastEventAt: it.Application.LastEventAt,
+				Method:      it.Application.Method,
+			}
+		}
+		if !view.ShowFitScore() {
+			dto.Score = 0
+		}
+		if !view.ShowDirectApply() {
+			dto.ApplyURL = ""
+		}
+		out.Items = append(out.Items, dto)
+	}
+	if !view.Paid && (req.Filter == matching.FilterMatches || req.Filter == matching.FilterAll) {
+		locked := view.LockedCount
+		out.LockedCount = &locked
+		if req.Filter == matching.FilterMatches {
+			// Every unlocked match ranks on the first page; later pages
+			// would hold only locked ones.
+			out.NextCursor = ""
+		}
+	}
+
+	return out, nil
 }
 
 // freeFeedKeep applies the free shortlist to one feed row. On the matches
