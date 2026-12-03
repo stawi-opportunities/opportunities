@@ -27,6 +27,14 @@ type MatchingTalent interface {
 	ConsentedAt(ctx context.Context, profileID string) (*time.Time, error)
 }
 
+// CatalogListings answers whether a listing is on the public board now.
+// The ATS asks before taking an application to a free post: the catalog
+// holds a first post for review and moderators remove posts there, and
+// neither state flows back to the ATS job.
+type CatalogListings interface {
+	ListingLive(ctx context.Context, canonicalID string) (bool, error)
+}
+
 // BillingEmitter charges results on hire.
 type BillingEmitter interface {
 	EmitHire(ctx context.Context, outcome *models.HireOutcome) (billingRef string, err error)

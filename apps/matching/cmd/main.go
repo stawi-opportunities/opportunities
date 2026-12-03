@@ -1355,6 +1355,10 @@ func main() {
 		cfg.GetResourceAudience(), httpv1.TalentSearchHandler(sqlDB)))
 	mux.Handle("GET /_internal/talent/consent", httpmw.RequireServiceCaller(authenticator, talentCallers,
 		cfg.GetResourceAudience(), httpv1.TalentConsentHandler(sqlDB)))
+	// The ATS (a talent caller) asks whether a free post is live before it
+	// takes an application to it.
+	mux.Handle("GET /_internal/listings/live", httpmw.RequireServiceCaller(authenticator, talentCallers,
+		cfg.GetResourceAudience(), httpv1.ListingLiveHandler(sqlDB)))
 
 	// definitions.changed.v1 broadcast ΓÇö invalidates the loader cache
 	// and live-rebuilds the kind registry on admin edits. Registered as
@@ -1823,5 +1827,6 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		ATSApplicationUpdated: cfg.MessageTemplateATSApplicationUpdated,
 		ATSWorkspaceInvite:    cfg.MessageTemplateATSWorkspaceInvite,
 		ATSInterviewProposed:  cfg.MessageTemplateATSInterviewProposed,
+		ATSApplicantNew:       cfg.MessageTemplateATSApplicantNew,
 	}
 }

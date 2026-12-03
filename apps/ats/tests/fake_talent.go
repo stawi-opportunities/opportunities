@@ -46,3 +46,26 @@ func (f *FakeTalent) ConsentedAt(_ context.Context, profileID string) (*time.Tim
 	}
 	return &t, nil
 }
+
+// FakeCatalog stands in for matching's listing state: every listing is
+// live unless Hide marks it held or removed.
+type FakeCatalog struct {
+	mu     sync.Mutex
+	hidden map[string]bool
+}
+
+// Hide makes id not live (held for review, removed, expired).
+func (f *FakeCatalog) Hide(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hidden == nil {
+		f.hidden = map[string]bool{}
+	}
+	f.hidden[id] = true
+}
+
+func (f *FakeCatalog) ListingLive(_ context.Context, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.hidden[id], nil
+}

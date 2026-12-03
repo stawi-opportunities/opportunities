@@ -228,8 +228,8 @@ func catalog(cfg Templates) []Definition {
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Never ask an applicant for money.</p>
 </body></html>`,
 				"text":     "Someone applied{{if .job_title}} for {{.job_title}}{{end}}.\nSee your applicants: {{.applicants_url}}\n",
-				"sms":      brand.Name + ": someone applied{{if .job_title}} for {{.job_title}}{{end}}. See applicants: {{.applicants_url}}",
-				"whatsapp": brand.Name + ": someone applied{{if .job_title}} for {{.job_title}}{{end}}. See applicants: {{.applicants_url}}",
+				"sms":      brand.Name + ": someone applied{{if .job_title}} for {{.job_title}}{{end}}.{{if .applicants_url}} See applicants: {{.applicants_url}}{{else}} See your applicants in Stawi CV Hire.{{end}}",
+				"whatsapp": brand.Name + ": someone applied{{if .job_title}} for {{.job_title}}{{end}}.{{if .applicants_url}} See applicants: {{.applicants_url}}{{else}} See your applicants in Stawi CV Hire.{{end}}",
 			},
 		},
 		{

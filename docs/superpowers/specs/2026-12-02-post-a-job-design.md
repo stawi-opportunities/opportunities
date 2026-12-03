@@ -30,7 +30,9 @@
   a post (it is managed on the Post a job page), and refuses `CreateJob` in a
   personal workspace.
 - **Applications.** Seekers apply through the existing `ApplyToJob` (the
-  listing's apply link is the job page's `#apply`). The poster gets a "new
+  listing's apply link is the job page's `#apply`), only while the post is
+  live in the catalog (asked of matching, which reads the catalog; fails
+  closed), so a post held for review or removed takes none. The poster gets a "new
   applicant" message: a new template, sent by email or by SMS/WhatsApp to
   their profile contact through the existing notify path, linking to the
   applicants in Hire.

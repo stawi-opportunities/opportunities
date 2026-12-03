@@ -109,7 +109,13 @@ func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJo
 	if part.TenantID == "" || part.PartitionID == "" {
 		return fmt.Errorf("%w: no workspace partition for the post", models.ErrUnavailable)
 	}
-	return r.db(ctx, part, false).Transaction(func(tx *gorm.DB) error {
+	// One transaction sees every partition (the site-wide count) and writes
+	// the rows into part explicitly. A system-scoped transaction is used,
+	// not a second session for the count: under the create lock that
+	// second session would wait for a free pool connection while every
+	// other create holds one waiting for the lock.
+	sys := r.pool.DB(SystemScope(ctx, "posts: create under the site-wide cap"), false)
+	return sys.Transaction(func(tx *gorm.DB) error {
 		poster := pj.Post.PosterProfileID
 		open, err := lockAndCountOpen(tx, poster, "")
 		if err != nil {
@@ -125,6 +131,13 @@ func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJo
 		}
 		if mine >= limits.PerPosterPerDay {
 			return fmt.Errorf("%w: at most %d new posts a day; try again tomorrow", models.ErrRateLimited, limits.PerPosterPerDay)
+		}
+		var all int64
+		if err := tx.Model(&models.Post{}).Where("created_at >= ?", now.Add(-24*time.Hour)).Count(&all).Error; err != nil {
+			return fmt.Errorf("ats: count all posts: %w", err)
+		}
+		if all >= limits.GlobalPerDay {
+			return fmt.Errorf("%w: too many new posts today; try again tomorrow", models.ErrRateLimited)
 		}
 		pj.Job.TenantID, pj.Job.PartitionID = part.TenantID, part.PartitionID
 		if err := tx.Create(pj.Job).Error; err != nil {
@@ -146,8 +159,13 @@ func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJo
 }
 
 func (r *postRepository) CountCreatedSince(ctx context.Context, since time.Time) (int64, error) {
+	return r.countAllSince(ctx, since)
+}
+
+// countAllSince counts posts in every partition, on the primary.
+func (r *postRepository) countAllSince(ctx context.Context, since time.Time) (int64, error) {
 	var n int64
-	if err := r.pool.DB(SystemScope(ctx, "posts: site-wide daily cap"), true).Model(&models.Post{}).
+	if err := r.pool.DB(SystemScope(ctx, "posts: site-wide daily cap"), false).Model(&models.Post{}).
 		Where("created_at >= ?", since).Count(&n).Error; err != nil {
 		return 0, fmt.Errorf("ats: count all posts: %w", err)
 	}

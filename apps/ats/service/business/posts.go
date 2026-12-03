@@ -156,6 +156,8 @@ func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays int
 		return nil, err
 	}
 	limits := s.postLimits()
+	// Checked here too (cheaply, before a workspace is made for a first
+	// post); the create checks it again under its lock.
 	if all, err := s.Posts.CountCreatedSince(ctx, now.Add(-24*time.Hour)); err != nil {
 		return nil, err
 	} else if all >= limits.GlobalPerDay {

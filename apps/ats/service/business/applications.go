@@ -107,6 +107,20 @@ func (s *Service) ApplyToJob(ctx context.Context, in ApplyInput) (app *models.Ap
 	if j == nil {
 		return nil, false, fmt.Errorf("%w: job is not open for applications", models.ErrNotFound)
 	}
+	if j.Origin == models.OriginPost {
+		// A free post takes applications only while the catalog shows it:
+		// not while held for review, nor once a moderator removed it.
+		if s.Catalog == nil {
+			return nil, false, fmt.Errorf("%w: applications to posts are not available", models.ErrUnavailable)
+		}
+		live, err := s.Catalog.ListingLive(ctx, j.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		if !live {
+			return nil, false, fmt.Errorf("%w: job is not open for applications", models.ErrNotFound)
+		}
+	}
 	existing, err := s.Applications.GetActiveForCandidate(ctx, j.TenantID, j.PartitionID, j.ID, profileID)
 	if err != nil {
 		return nil, false, err

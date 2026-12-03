@@ -155,6 +155,12 @@ func (s *PostSuite) TestPost_CreateApplyAndManageInHire() {
 	require.False(t, again.GetCreated())
 	require.Len(t, s.applicantNotices(ctx, deps, p.GetId()), 1, "one notice per application")
 
+	// A post the catalog holds for review (or a moderator removed) takes
+	// no applications, even from someone who has its id.
+	deps.Catalog.Hide(second.GetPost().GetId())
+	_, err = srv.as(seeker, "").ApplyToJob(ctx, &atsv1.ApplyToJobRequest{JobId: second.GetPost().GetId(), Consent: true})
+	require.Equal(t, connect.CodeNotFound, code(err))
+
 	// The poster manages the applicant in Hire: list, shortlist, reject.
 	hire := srv.as(poster, ws.GetId())
 	jobs, err := hire.ListJobs(ctx, &atsv1.ListJobsRequest{})
@@ -475,4 +481,22 @@ func (s *PostSuite) TestPost_MigrationRelaxesOldContactColumns() {
 	require.NoError(t, db.Raw(`SELECT is_nullable FROM information_schema.columns
 		WHERE table_name = 'ats_posts' AND column_name IN ('contact_phone', 'contact_method')`).Scan(&nullable).Error)
 	require.Equal(t, []string{"YES", "YES"}, nullable)
+}
+
+// A personal workspace and company workspaces have separate limits: an
+// employer who made their company workspaces today can still post.
+func (s *PostSuite) TestPost_PersonalWorkspaceHasItsOwnLimits() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	owner := "owner-" + util.IDString()
+	deps.Emails.VerifyPhone(owner, posterPhone)
+	for _, name := range []string{"Acme One", "Acme Two", "Acme Three"} {
+		_, err := srv.as(owner, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: name})
+		require.NoError(t, err)
+	}
+	_, err := srv.as(owner, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: "Acme Four"})
+	require.Equal(t, connect.CodeResourceExhausted, code(err), "3 company workspaces a day")
+	created, err := srv.as(owner, "").CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	require.NoError(t, err, "the personal workspace is not a company workspace")
+	require.NotEmpty(t, created.GetPost().GetWorkspaceId())
 }

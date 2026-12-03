@@ -197,7 +197,7 @@ func (s *Service) createWorkspace(ctx context.Context, profileID string, ws *mod
 	// A verified email or phone (a phone-code sign-in) both prove a real
 	// person; invites still need the invited email (AcceptInvite).
 	if len(verified.Emails) == 0 && len(verified.Phones) == 0 {
-		return nil, false, fmt.Errorf("%w: verify your email address or phone number before creating a company workspace", models.ErrForbidden)
+		return nil, false, fmt.Errorf("%w: verify your email address or phone number first", models.ErrForbidden)
 	}
 	perOwner := orDefault(s.WorkspacePerOwnerDaily, WorkspaceCreateLimit)
 	existing, err := s.Workspaces.ReserveWorkspace(ctx, ws, repository.CreateLimits{
