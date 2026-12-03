@@ -340,6 +340,23 @@ func (r *CandidateRepository) TouchBillingSynced(ctx context.Context, candidateI
 func (r *CandidateRepository) ApplyFullRefund(ctx context.Context, promptID string) (billing.RefundOutcome, error) {
 	var out billing.RefundOutcome
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		// Lock the candidate before claiming the checkout, in the same
+		// order as ApplySubscriptionRefund (candidate, then checkout), so
+		// the refund watch and the refunded event never deadlock.
+		var owner string
+		if err := tx.Raw(`SELECT candidate_id FROM candidate_checkouts WHERE prompt_id = ?`, promptID).
+			Scan(&owner).Error; err != nil {
+			return fmt.Errorf("repository: read refunded checkout %s: %w", promptID, err)
+		}
+		cand, err := r.resolveKeyTx(tx, owner)
+		if err != nil && !errors.Is(err, ErrCandidateNotFound) {
+			return err
+		}
+		if cand != nil {
+			if err := lockCandidate(tx, cand.ID); err != nil {
+				return err
+			}
+		}
 		var row billing.CheckoutRecord
 		res := tx.Raw(`
 UPDATE candidate_checkouts
@@ -355,17 +372,13 @@ RETURNING prompt_id, candidate_id, plan_id, subscription_id, kind, billing_subsc
 		}
 		out.Applied = true
 		out.BillingSubscriptionID = row.BillingSubscriptionID
-
-		cand, err := r.resolveKeyTx(tx, row.CandidateID)
-		if err != nil {
-			if errors.Is(err, ErrCandidateNotFound) {
-				return nil // the marker records the refund; nothing to end
-			}
-			return err
+		if cand == nil {
+			return nil // the marker records the refund; nothing to end
 		}
 		out.CandidateID = cand.ID
-		if err := lockCandidate(tx, cand.ID); err != nil {
-			return err
+		// Re-read under the lock: the row may have moved since it was resolved.
+		if err := tx.Where("id = ?", cand.ID).First(cand).Error; err != nil {
+			return fmt.Errorf("repository: reload candidate %s: %w", cand.ID, err)
 		}
 		if row.BillingSubscriptionID != "" {
 			out.EndedAccess, err = refundBillingSubscription(tx, cand, row.BillingSubscriptionID, row.BillingInvoiceID, time.Time{})
@@ -472,7 +485,14 @@ func refundBillingSubscription(tx *gorm.DB, cand *domain.CandidateProfile, sub, 
 		if !pe.After(time.Now()) {
 			return false, nil // that period is over
 		}
-		if cand.BillingPeriodEnd != nil && cand.BillingPeriodEnd.UTC().Truncate(time.Second).After(pe) {
+		// Billing's period end; on a row mirrored before it was recorded,
+		// the access end less the carried pass days.
+		held := cand.BillingPeriodEnd
+		if held == nil && cand.CurrentPeriodEnd != nil {
+			t := cand.CurrentPeriodEnd.Add(-time.Duration(cand.BillingCarrySeconds) * time.Second)
+			held = &t
+		}
+		if held != nil && held.UTC().Truncate(time.Second).After(pe) {
 			return false, nil // a later renewal is what they hold now
 		}
 	}

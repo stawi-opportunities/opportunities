@@ -518,3 +518,19 @@ func TestApplySubscriptionRefund_UnknownSubscription(t *testing.T) {
 	_, err = e.repo.ApplySubscriptionRefund(e.ctx, billing.SubscriptionRefund{SubscriptionID: "sub_x"})
 	require.Error(t, err, "an invoice id is required")
 }
+
+// A row mirrored before billing_period_end was recorded still sees that a
+// later renewal is held (access end less the carried days).
+func TestApplySubscriptionRefund_LegacyRowWithoutBillingPeriodEnd(t *testing.T) {
+	e := newPassEnv(t)
+	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	c := e.subscribe("prof_rf_legacy", "sub_legacy", end)
+	e.exec(`UPDATE candidate_profiles SET billing_period_end = NULL WHERE id = $1`, c.ID)
+	rf := e.refundOf("sub_legacy", "inv_legacy_old", end.AddDate(0, 0, -20))
+	rf.CandidateKey = c.ID
+	out, err := e.repo.ApplySubscriptionRefund(e.ctx, rf)
+	require.NoError(t, err)
+	require.True(t, out.Applied)
+	require.False(t, out.EndedAccess, "the later renewal is held")
+	require.Equal(t, domain.SubscriptionPaid, e.get(c.ID).Subscription)
+}
