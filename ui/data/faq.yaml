@@ -42,6 +42,8 @@ categories:
         a: "Browsing shows you everything. A plan saves you the search: every job that fits your CV, a fit score for each, an alert the day it appears instead of {alertDelayHours} hours later, and the exact steps to apply."
       - q: "How do I pay?"
         a: "By card, on a secure hosted checkout. Prices are in US dollars; your bank converts them."
+      - q: "Can I get a refund?"
+        a: "Yes. Every payment has a 14-day money-back guarantee: ask within 14 days and we refund it in full, no questions asked, whether or not you found a job. Card payments are refunded through Paddle to your card, usually within 5 to 10 business days. Read the [refund policy](/refunds/)."
       - q: "Will I be charged again automatically?"
         a: "No. Starter is a one-month pass: each payment covers one month and never renews on its own. In the last week we remind you, in case you want another month; you can turn the reminders off from your dashboard. Access always runs to the end of the month you paid for."
       - q: "Do you apply to jobs for me?"

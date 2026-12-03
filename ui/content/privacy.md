@@ -4,9 +4,10 @@ seoTitle: "Privacy policy · {brand}"
 description: "What {brand} collects, why, how long we keep it and how to delete your account and data."
 ---
 
-_Last updated: April 2026._
+_Last updated: 3 December 2026._
 
-This policy explains what data {{< brand >}} ("we", "us") collects when you
+This policy explains what data {{< brand >}}, a service of Stawi Labs
+Limited ("we", "us"), collects when you
 use stawicv.com, why we collect it,
 and what we do with it.
 
@@ -23,9 +24,10 @@ and what we do with it.
 - **Match feedback** — when you mark a match "Good match" or "Not for me",
   the vote, the reason you pick and any words you add. Only you can read
   your votes.
-- **Payment data** — for Premium subscribers only. Processed by our
-  payment partner. We store a reference to your subscription, never card
-  numbers or mobile-money PINs.
+- **Payment data** — only if you buy a paid product. Card payments are
+  processed by Paddle.com (our Merchant of Record for card purchases)
+  and mobile money payments by our payment partner. We store a reference
+  to your payment, never card numbers or mobile-money PINs.
 
 ## How we use your data
 
@@ -42,7 +44,8 @@ We do not sell your data. We share limited data with:
 
 - **Our identity provider** (Ory Hydra operated by Stawi) to authenticate
   you.
-- **Our payment partner** to process Premium subscriptions.
+- **Paddle.com and our mobile money payment partner** to process
+  payments and refunds for paid products.
 - **Cloudflare**, our hosting and CDN provider.
 
 We never share your profile or usage data with employers without your

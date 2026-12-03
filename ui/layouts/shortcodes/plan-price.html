@@ -1,0 +1,10 @@
+{{- /* US$ price of a product in data/plans.json, by id: a plan ("starter") or
+       the ATS report ("ats_report"). Keeps legal pages in step with pricing. */ -}}
+{{- $id := .Get 0 -}}
+{{- $plans := hugo.Data.plans -}}
+{{- $price := "" -}}
+{{- range $plans.plans }}{{ if eq .id $id }}{{ $price = .price }}{{ end }}{{ end -}}
+{{- with $plans.atsReport }}{{ if eq .id $id }}{{ $price = .price }}{{ end }}{{ end -}}
+{{- if eq (printf "%v" $price) "" }}{{ errorf "plan-price: unknown product %q in %s" $id .Page.File.Path }}{{ end -}}
+US${{ $price }}
+{{- /**/ -}}

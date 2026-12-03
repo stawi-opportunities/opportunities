@@ -23,6 +23,7 @@ const PAGES = [
   '/l/ke/',
   '/pricing/',
   '/faq/',
+  '/refunds/',
   '/no-such-page/',
 ];
 

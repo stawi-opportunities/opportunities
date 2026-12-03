@@ -1,0 +1,72 @@
+---
+title: "Refund Policy"
+seoTitle: "Refund policy · {brand}"
+description: "{brand}'s 14-day money-back guarantee: how to get a full refund, what happens after 14 days, and how card and mobile money refunds are paid."
+---
+
+_Last updated: 3 December 2026._
+
+This policy covers paid purchases on {{< brand >}}, a service of
+Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
+[Terms of Service](/terms/). Current prices are on the
+[pricing page](/pricing/).
+
+## 14-day money-back guarantee
+
+- **Full refund within 14 days, no questions asked.** If you ask within
+  14 days of a payment, we refund that payment in full. You do not have
+  to give a reason.
+- **Every payment is covered.** This applies to your first purchase and
+  to each further purchase: every one-month Starter pass you buy,
+  including a next month bought to follow on from the last, and the
+  one-time CV ATS report.
+- **When we refund a pass,** the pass ends and your account goes back to
+  the free plan. Your CV and profile stay.
+- **It does not depend on results.** {{< brand >}} is not an employer or
+  recruitment agency, and we do not guarantee that you will get a job,
+  an interview or a reply from an employer. The 14-day refund applies
+  whether or not you found work.
+
+## After 14 days
+
+- Once 14 days have passed since a payment, that payment is not
+  refunded, in full or pro rata.
+- A Starter pass never renews on its own, so there is nothing to cancel:
+  you keep access until the end of the month you paid for, and you are
+  not charged again unless you buy another month. You can turn off the
+  reminders from your dashboard (Settings, Subscription, "Stop
+  reminders").
+- **A fault on our side.** If a fault in our systems stopped the paid
+  service from working (for example, your matches or alerts were
+  unavailable for a sustained period), we refund the affected part of
+  your pass or extend it by the same period, at your choice, whenever it
+  happened.
+- **Consumer law.** Where the consumer protection law of your country
+  gives you more than this policy, for example a longer cancellation
+  period, we always honour it.
+
+## How to ask for a refund
+
+Email {{< support-email >}} from the email address you sign in with. Tell
+us the date of the payment and, if you have it, the receipt or payment
+reference (your receipts are in your dashboard under Settings,
+Subscription). Within the 14 days that is all we need. We reply within
+3 working days.
+
+## How refunds are paid
+
+- **Card payments** are processed by Paddle.com, which acts as Merchant
+  of Record and authorised reseller for card purchases on {{< brand >}},
+  so your statement may show Paddle. We issue card refunds through
+  Paddle back to the card you paid with. They normally reach your
+  account within 5 to 10 business days, depending on your bank.
+- **Mobile money payments** are collected through our payment partner.
+  Stawi refunds them to the mobile money number that made the payment.
+- Refunds go only to the original card or mobile money number, in the
+  currency you paid. We cannot send them to a different card, account,
+  number or person, and we are not responsible for exchange-rate
+  differences or charges applied by your bank or mobile money operator.
+
+## Contact
+
+Stawi Labs Limited · {{< support-email >}}
