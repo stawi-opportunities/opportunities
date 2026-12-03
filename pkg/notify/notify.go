@@ -82,8 +82,10 @@ type Message struct {
 	// Notify resolves delivery via the person profile's attached contacts only
 	// — not CV-derived standalone contact_ids.
 	ProfileID string
-	// ContactID optional ContactLink.ContactId when known (must be a
-	// profile-attached identity contact, not a CV standalone id).
+	// ContactID is ContactLink.ContactId: with ProfileID, the profile's
+	// contact to use; alone, a profile-service contact that may have no
+	// profile (a message sender service-notification resolved), never a CV
+	// standalone id.
 	ContactID string
 	// Language optional preferred language code.
 	Language string
@@ -107,8 +109,8 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 	if msg.Template == "" {
 		return fmt.Errorf("notify: template required")
 	}
-	if msg.ProfileID == "" && msg.Email == "" && msg.Phone == "" {
-		return fmt.Errorf("notify: profile_id, email or phone required")
+	if msg.ProfileID == "" && msg.ContactID == "" && msg.Email == "" && msg.Phone == "" {
+		return fmt.Errorf("notify: profile_id, contact_id, email or phone required")
 	}
 
 	vars := msg.Variables
@@ -133,6 +135,10 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 	}
 	switch {
 	case msg.ProfileID != "":
+	case msg.ContactID != "":
+		// A profile-service contact with no profile (yet): service-notification
+		// resolves it to the address.
+		recipient = &commonv1.ContactLink{ContactId: msg.ContactID}
 	case msg.Email != "":
 		// service-notification delivers to a ContactLink's Detail as is.
 		recipient = &commonv1.ContactLink{Detail: msg.Email}

@@ -54,6 +54,8 @@ func injectDevClaims(ctx context.Context, h *connect.Header) context.Context {
 		TenantID:    tid,
 		PartitionID: part,
 		ProfileID:   pid,
+		// The contact the person signed in with (a token's contact_id).
+		ContactID: h.Get("X-Contact-ID"),
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject: pid,
 		},

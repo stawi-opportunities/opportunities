@@ -61,10 +61,18 @@ func (s *WorkspaceSuite) start(t *testing.T) (context.Context, *Deps, hireServer
 // as is a client for a signed-in Stawi CV profile: every user's token is
 // for the Stawi CV partition; workspace ("" for none) is X-Workspace-Id.
 func (h hireServer) as(profile, workspace string) atsv1connect.AtsServiceClient {
+	return h.asContact(profile, workspace, "")
+}
+
+// asContact is as, signed in with contact (the token's contact_id).
+func (h hireServer) asContact(profile, workspace, contact string) atsv1connect.AtsServiceClient {
 	ic := connect.ClientInterceptor(func(next connect.ClientFunc) connect.ClientFunc {
 		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
 			if info, ok := connect.CallInfoForClientContext(ctx); ok {
 				info.RequestHeader().Set("X-Profile-ID", profile)
+				if contact != "" {
+					info.RequestHeader().Set("X-Contact-ID", contact)
+				}
 				info.RequestHeader().Set("X-Tenant-ID", "stawicv-tenant")
 				info.RequestHeader().Set("X-Partition-ID", "stawicv-partition")
 				if workspace != "" {

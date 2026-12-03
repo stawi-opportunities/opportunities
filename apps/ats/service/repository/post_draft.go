@@ -26,9 +26,10 @@ type PostDraftRepository interface {
 	// under the limits. A message already stored (same SourceMessageID)
 	// returns created false and stores nothing.
 	Create(ctx context.Context, d *models.PostDraft, reply *models.OutboxMessage, limits DraftLimits, now time.Time) (created bool, err error)
-	// RecordHelpReply stores a how-to reply to phone (no draft), once per
-	// source message, unless phone had perPhone of them in the last day or
-	// all numbers had global: then it stores nothing (stored false).
+	// RecordHelpReply stores a how-to reply to a sender (no draft), once
+	// per source message, unless the sender (a number, or "c:<contact id>")
+	// had perPhone of them in the last day or all senders had global: then
+	// it stores nothing (stored false).
 	RecordHelpReply(ctx context.Context, reply *models.OutboxMessage, phone string, perPhone, global int64, now time.Time) (stored bool, err error)
 	// PurgeExpired deletes drafts that expired before t (they hold a
 	// phone number and the message text).
@@ -78,7 +79,11 @@ func (r *postDraftRepository) Create(ctx context.Context, d *models.PostDraft, r
 		}
 		since := now.Add(-24 * time.Hour)
 		var mine, all int64
-		if err := tx.Model(&models.PostDraft{}).Where("phone = ? AND created_at >= ?", d.Phone, since).Count(&mine).Error; err != nil {
+		bySender := tx.Model(&models.PostDraft{}).Where("phone = ? AND contact_id = '' AND created_at >= ?", d.Phone, since)
+		if d.ContactID != "" {
+			bySender = tx.Model(&models.PostDraft{}).Where("contact_id = ? AND created_at >= ?", d.ContactID, since)
+		}
+		if err := bySender.Count(&mine).Error; err != nil {
 			return fmt.Errorf("ats: count drafts: %w", err)
 		}
 		if mine >= limits.PerPhonePerDay {
@@ -106,8 +111,8 @@ func (r *postDraftRepository) Create(ctx context.Context, d *models.PostDraft, r
 	return created, err
 }
 
-// HelpReplyKeyPrefix starts the idempotency key of a how-to reply to
-// phone: "intake-help:<phone>:<message id>".
+// HelpReplyKeyPrefix starts the idempotency key of a how-to reply to a
+// sender (a number or "c:<contact id>"): "intake-help:<sender>:<message id>".
 func HelpReplyKeyPrefix(phone string) string { return "intake-help:" + phone + ":" }
 
 const helpReplyLock = "ats:post-draft:help"

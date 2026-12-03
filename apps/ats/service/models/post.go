@@ -61,9 +61,15 @@ type PostDraft struct {
 	// SourceMessageID is the inbound message's id (service-notification):
 	// a redelivered message makes no second draft.
 	SourceMessageID string `gorm:"type:varchar(64);not null;uniqueIndex" json:"source_message_id"`
-	Phone           string `gorm:"type:varchar(20);not null;index" json:"phone"`
-	Channel         string `gorm:"type:varchar(16);not null" json:"channel"`
-	Lang            string `gorm:"type:varchar(8);not null;default:'en'" json:"lang"`
+	// Phone is the sender's number (SMS senders the gateway gave as a
+	// number), or empty when the sender came as a profile-service contact.
+	Phone string `gorm:"type:varchar(20);not null;default:'';index" json:"phone"`
+	// ContactID is the sender's profile-service contact (WhatsApp, and SMS
+	// once service-notification resolves senders to contacts): only a poster
+	// signed in with that contact may open the draft.
+	ContactID string `gorm:"type:varchar(64);not null;default:'';index" json:"contact_id"`
+	Channel   string `gorm:"type:varchar(16);not null" json:"channel"`
+	Lang      string `gorm:"type:varchar(8);not null;default:'en'" json:"lang"`
 	// DraftJSON is the parsed post (postintake.Draft).
 	DraftJSON string     `gorm:"type:text;not null" json:"draft_json"`
 	ExpiresAt time.Time  `gorm:"not null;index" json:"expires_at"`

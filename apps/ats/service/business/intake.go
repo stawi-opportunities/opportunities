@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pitabwire/frame/v3/security"
+
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
@@ -39,17 +41,22 @@ type InboundMessage struct {
 	ID string
 	// From is the sender's number, any format; Channel is whatsapp or sms.
 	From, Channel, Text string
+	// ContactID is the sender's profile-service contact, when
+	// service-notification resolved the sender to one (it then sends no
+	// number). It takes the place of From.
+	ContactID string
 }
 
 // IntakeReply is what the poster is sent back (an outbox row payload).
 type IntakeReply struct {
-	Kind    string   `json:"kind"`
-	Phone   string   `json:"phone"`
-	Channel string   `json:"channel"`
-	Lang    string   `json:"lang"`
-	Link    string   `json:"link,omitempty"`
-	Job     string   `json:"job,omitempty"`
-	Missing []string `json:"missing,omitempty"`
+	Kind      string   `json:"kind"`
+	Phone     string   `json:"phone,omitempty"`
+	ContactID string   `json:"contact_id,omitempty"`
+	Channel   string   `json:"channel"`
+	Lang      string   `json:"lang"`
+	Link      string   `json:"link,omitempty"`
+	Job       string   `json:"job,omitempty"`
+	Missing   []string `json:"missing,omitempty"`
 }
 
 // HandleInbound turns a job post sent by message into a draft and queues
@@ -63,11 +70,20 @@ func (s *Service) HandleInbound(ctx context.Context, m InboundMessage) error {
 	if strings.TrimSpace(m.ID) == "" {
 		return fmt.Errorf("%w: message id required", models.ErrInvalid)
 	}
-	// service-notification gives the sender in international form
-	// ("+254712345678"); a bare national form is read as Kenyan.
-	phone, ok := NormalizePhone(m.From, "KE")
-	if !ok {
-		return fmt.Errorf("%w: sender is not a phone number", models.ErrInvalid)
+	// A sender is a profile-service contact (WhatsApp), or a number in
+	// international form ("+254712345678"; a bare national form is read as
+	// Kenyan).
+	contactID := strings.TrimSpace(m.ContactID)
+	phone := ""
+	if contactID == "" {
+		var ok bool
+		if phone, ok = NormalizePhone(m.From, "KE"); !ok {
+			return fmt.Errorf("%w: sender is not a phone number", models.ErrInvalid)
+		}
+	}
+	sender := phone
+	if contactID != "" {
+		sender = "c:" + contactID
 	}
 	channel := "sms"
 	if strings.EqualFold(m.Channel, "whatsapp") {
@@ -76,7 +92,7 @@ func (s *Service) HandleInbound(ctx context.Context, m InboundMessage) error {
 	now := time.Now().UTC()
 	parsed := postintake.Parse(m.Text, now)
 	if !parsed.Complete() {
-		return s.replyHelp(ctx, m.ID, phone, channel, parsed, now)
+		return s.replyHelp(ctx, m.ID, phone, contactID, sender, channel, parsed, now)
 	}
 	token, hash, err := newInviteToken()
 	if err != nil {
@@ -87,7 +103,7 @@ func (s *Service) HandleInbound(ctx context.Context, m InboundMessage) error {
 		return fmt.Errorf("ats: encode draft: %w", err)
 	}
 	reply := IntakeReply{
-		Kind: IntakeReplyLink, Phone: phone, Channel: channel, Lang: parsed.Draft.Lang,
+		Kind: IntakeReplyLink, Phone: phone, ContactID: contactID, Channel: channel, Lang: parsed.Draft.Lang,
 		Link: DraftURL(s.SiteBaseURL, token), Job: parsed.Draft.Occupation,
 	}
 	msg, err := intakeOutbox(reply, "intake-link:"+m.ID)
@@ -95,7 +111,7 @@ func (s *Service) HandleInbound(ctx context.Context, m InboundMessage) error {
 		return err
 	}
 	d := &models.PostDraft{
-		TokenHash: hash, SourceMessageID: m.ID, Phone: phone, Channel: channel, Lang: parsed.Draft.Lang,
+		TokenHash: hash, SourceMessageID: m.ID, Phone: phone, ContactID: contactID, Channel: channel, Lang: parsed.Draft.Lang,
 		DraftJSON: string(raw), ExpiresAt: now.Add(DraftTTL),
 	}
 	_, err = s.Drafts.Create(ctx, d, msg, repository.DraftLimits{
@@ -108,17 +124,18 @@ func (s *Service) HandleInbound(ctx context.Context, m InboundMessage) error {
 // replyHelp queues how to write the message, only to a message that was
 // meant as a post (it used a label) and at most a few a day per number and
 // overall (each reply costs an SMS; a spoofed sender must not run it up).
-func (s *Service) replyHelp(ctx context.Context, msgID, phone, channel string, parsed postintake.Result, now time.Time) error {
+// sender keys the per-sender limits: the number, or "c:<contact id>".
+func (s *Service) replyHelp(ctx context.Context, msgID, phone, contactID, sender, channel string, parsed postintake.Result, now time.Time) error {
 	if !parsed.Labelled {
 		return nil
 	}
 	msg, err := intakeOutbox(IntakeReply{
-		Kind: IntakeReplyHelp, Phone: phone, Channel: channel, Lang: parsed.Draft.Lang, Missing: parsed.Missing,
-	}, repository.HelpReplyKeyPrefix(phone)+msgID)
+		Kind: IntakeReplyHelp, Phone: phone, ContactID: contactID, Channel: channel, Lang: parsed.Draft.Lang, Missing: parsed.Missing,
+	}, repository.HelpReplyKeyPrefix(sender)+msgID)
 	if err != nil {
 		return err
 	}
-	_, err = s.Drafts.RecordHelpReply(ctx, msg, phone, helpRepliesPerPhoneDay, helpRepliesDaily, now)
+	_, err = s.Drafts.RecordHelpReply(ctx, msg, sender, helpRepliesPerPhoneDay, helpRepliesDaily, now)
 	return err
 }
 
@@ -170,12 +187,9 @@ func (s *Service) ClaimPostDraft(ctx context.Context, token string) (PostInput, 
 	if d == nil {
 		return PostInput{}, time.Time{}, notFound
 	}
-	phones, err := s.verifiedPhones(ctx, profileID, CountryOfPhone(d.Phone))
+	country, err := s.draftOwner(ctx, profileID, d)
 	if err != nil {
 		return PostInput{}, time.Time{}, err
-	}
-	if !slices.Contains(phones, d.Phone) {
-		return PostInput{}, time.Time{}, fmt.Errorf("%w: sign in with the phone number you sent the message from", models.ErrForbidden)
 	}
 	if err := s.Drafts.Claim(ctx, d.ID, profileID, now); err != nil {
 		if errors.Is(err, models.ErrNotFound) {
@@ -188,10 +202,37 @@ func (s *Service) ClaimPostDraft(ctx context.Context, token string) (PostInput, 
 		return PostInput{}, time.Time{}, fmt.Errorf("ats: read draft: %w", err)
 	}
 	return PostInput{
-		Occupation: draft.Occupation, Description: draft.Description, Town: draft.Town, Country: CountryOfPhone(d.Phone),
+		Occupation: draft.Occupation, Description: draft.Description, Town: draft.Town, Country: country,
 		PayMin: draft.PayMin, PayMax: draft.PayMax, PayPeriod: draft.PayPeriod,
 		StartDate: draft.StartDate, ContactPhone: d.Phone, ContactMethod: draft.ContactMethod,
 	}, d.ExpiresAt, nil
+}
+
+// draftOwner checks the caller may open d and returns the post's country.
+// A draft from a number needs that number among the caller's verified
+// phones; one from a contact needs the caller signed in with that contact
+// (the token's contact_id: the number they proved with a code at sign-in).
+func (s *Service) draftOwner(ctx context.Context, profileID string, d *models.PostDraft) (string, error) {
+	denied := fmt.Errorf("%w: sign in with the phone number you sent the message from", models.ErrForbidden)
+	if d.ContactID == "" {
+		phones, err := s.verifiedPhones(ctx, profileID, CountryOfPhone(d.Phone))
+		if err != nil {
+			return "", err
+		}
+		if !slices.Contains(phones, d.Phone) {
+			return "", denied
+		}
+		return CountryOfPhone(d.Phone), nil
+	}
+	claims := security.ClaimsFromContext(ctx)
+	if claims == nil || strings.TrimSpace(claims.GetContactID()) != d.ContactID {
+		return "", denied
+	}
+	country := "KE"
+	if phones, err := s.verifiedPhones(ctx, profileID, ""); err == nil && len(phones) > 0 {
+		country = CountryOfPhone(phones[0])
+	}
+	return country, nil
 }
 
 // CountryOfPhone is the country of an E.164 number among the countries
@@ -211,6 +252,7 @@ func CountryOfPhone(phone string) string {
 // message came in on, in the language it was written in.
 func intakeReplyMessage(linkTemplate, helpTemplate, id string, payload map[string]any) notify.Message {
 	phone, _ := payload["phone"].(string)
+	contactID, _ := payload["contact_id"].(string)
 	channel, _ := payload["channel"].(string)
 	lang, _ := payload["lang"].(string)
 	kind, _ := payload["kind"].(string)
@@ -220,6 +262,6 @@ func intakeReplyMessage(linkTemplate, helpTemplate, id string, payload map[strin
 	}
 	// The link is a credential for 24 hours: in the variables, never logged.
 	return notify.Message{
-		ID: id, Template: template, Phone: phone, Channel: channel, Language: lang, Variables: payload,
+		ID: id, Template: template, Phone: phone, ContactID: contactID, Channel: channel, Language: lang, Variables: payload,
 	}
 }

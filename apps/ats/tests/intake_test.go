@@ -233,3 +233,56 @@ func (s *PostSuite) TestIntake_ReplyDeliveredAndLinkRedacted() {
 	}
 	require.True(t, delivered, "the reply carried the link to the sender's number on WhatsApp")
 }
+
+func inboundFromContact(id, contactID, text string) []byte {
+	raw, err := proto.Marshal(&notificationv1.Notification{
+		Id: id, Type: "whatsapp", Data: text, Source: &commonv1.ContactLink{ContactId: contactID},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+// A sender service-notification resolved to a profile-service contact (no
+// number) gets a draft keyed by the contact; the reply goes to the contact
+// and only a poster signed in with that contact may open the draft.
+func (s *PostSuite) TestIntake_FromContact() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	contact := "contact" + util.IDString()
+	h := handlers.IntakeHandler{Service: deps.Svc}
+	msgID := "wamid-" + util.IDString()
+	require.NoError(t, h.Handle(ctx, nil, inboundFromContact(msgID, contact, swahiliPost)))
+	require.NoError(t, h.Handle(ctx, nil, inboundFromContact(msgID, contact, swahiliPost)), "a redelivery is a no-op")
+	replies := s.intakeReplies(ctx, deps, contact)
+	require.Len(t, replies, 1)
+	r := replies[0]
+	require.Equal(t, business.IntakeReplyLink, r.Kind)
+	require.Equal(t, contact, r.ContactID)
+	require.Empty(t, r.Phone, "no number is stored for a contact sender")
+	token := tokenOf(r.Link)
+
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, "+255754000111")
+	_, err := srv.asContact(poster, "", "other-contact").ClaimPostDraft(ctx, &atsv1.ClaimPostDraftRequest{Token: token})
+	require.Equal(t, connect.CodePermissionDenied, code(err), "signed in with another contact")
+	_, err = srv.as(poster, "").ClaimPostDraft(ctx, &atsv1.ClaimPostDraftRequest{Token: token})
+	require.Equal(t, connect.CodePermissionDenied, code(err), "a token without the sign-in contact")
+	claimed, err := srv.asContact(poster, "", contact).ClaimPostDraft(ctx, &atsv1.ClaimPostDraftRequest{Token: token})
+	require.NoError(t, err)
+	require.Equal(t, "Cook", claimed.GetPost().GetOccupation())
+	require.Equal(t, "TZ", claimed.GetPost().GetCountry(), "the country of the poster's verified number")
+
+	// Help replies and limits count per contact.
+	other := "contact" + util.IDString()
+	for i := 0; i < 5; i++ {
+		require.NoError(t, h.Handle(ctx, nil, inboundFromContact("wamid-"+util.IDString(), other, "KAZI: Mlinzi")))
+	}
+	helps := s.intakeReplies(ctx, deps, other)
+	require.Len(t, helps, 3, "at most three how-to replies a day to one contact")
+	for _, hr := range helps {
+		require.Equal(t, business.IntakeReplyHelp, hr.Kind)
+		require.Equal(t, other, hr.ContactID)
+	}
+}

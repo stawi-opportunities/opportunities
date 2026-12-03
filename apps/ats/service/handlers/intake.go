@@ -54,7 +54,7 @@ func (h IntakeHandler) Handle(ctx context.Context, metadata map[string]string, p
 		return nil
 	}
 	err := h.Service.HandleInbound(ctx, business.InboundMessage{
-		ID: n.GetId(), From: n.GetSource().GetDetail(), Channel: n.GetType(), Text: n.GetData(),
+		ID: n.GetId(), From: n.GetSource().GetDetail(), ContactID: n.GetSource().GetContactId(), Channel: n.GetType(), Text: n.GetData(),
 	})
 	switch {
 	case err == nil:
