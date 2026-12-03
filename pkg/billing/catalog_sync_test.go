@@ -81,6 +81,10 @@ func (f *fakeCatalog) CreateComponent(_ context.Context, req *billingv1.CreateCo
 }
 
 func (f *fakeCatalog) CreateTier(_ context.Context, req *billingv1.CreateTierRequest) (*billingv1.CreateTierResponse, error) {
+	// Mirrors service-billing: tiers.lower_bound and tiers.unit_price are NOT NULL.
+	if req.GetLowerBound() == nil || req.GetUnitPrice() == nil {
+		return nil, connect.NewError(connect.CodeInternal, "null value in a NOT NULL column of relation \"tiers\"")
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.tiers = append(f.tiers, req)
@@ -107,6 +111,11 @@ func TestSyncCatalog_PublishesOneFlatMonthlyPlanPerSeekerPlan(t *testing.T) {
 		require.Equal(t, billingv1.PricingModel_FLAT, cat.components[i].GetPricingModel())
 		fee := cat.tiers[i].GetFlatFee()
 		require.Equal(t, "USD", fee.GetCurrencyCode())
+		lower := cat.tiers[i].GetLowerBound()
+		require.Equal(t, "USD", lower.GetCurrencyCode(), "the tier starts at zero in the plan's currency")
+		require.Zero(t, lower.GetUnits())
+		require.Zero(t, lower.GetNanos())
+		require.Zero(t, cat.tiers[i].GetUnitPrice().GetUnits(), "FLAT: priced by the flat fee alone")
 		require.Equal(t, int64(p.USDCents/100), fee.GetUnits(), "plan %s", p.ID)
 		require.Equal(t, int32(p.USDCents%100)*10_000_000, fee.GetNanos())
 	}
