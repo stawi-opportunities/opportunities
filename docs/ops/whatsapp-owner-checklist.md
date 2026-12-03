@@ -33,7 +33,12 @@ What users get once it is on:
 3. In the WABA (Business Settings → Accounts → WhatsApp accounts → `Stawi CV`) add a
    **payment method** (needed for template messages).
 
-## 3. Phone number
+## 3. Phone numbers
+
+The app has two numbers in the same WhatsApp Business Account: **"Stawi"** (sign-in codes for
+the whole platform; its id is `WHATSAPP_PHONE_NUMBER_ID` in the Secret) and **"Stawi CV"**
+(this assistant, matches and alerts; its id goes in `WHATSAPP_PHONE_NUMBER_ID_STAWICV` in the
+deployment repo's `envs/prod/vars.env` — not secret). For each number:
 
 1. Use a number that is **not** registered on any WhatsApp or WhatsApp Business app (or
    delete that account first). A Kenyan mobile number is best for local trust.
@@ -65,21 +70,22 @@ webhook call (`X-Hub-Signature-256`); messages without a valid signature are ref
 Make up a long random string (e.g. `openssl rand -hex 32`). You paste the same value in
 Meta (step 7) and in our secret (step 9).
 
-## 7. Webhook
+## 7. Webhook (one for both numbers)
 
-App → WhatsApp → **Configuration** → **Webhook** → Edit:
+App → WhatsApp → **Configuration** → **Webhook** → Edit. Meta sends both numbers' messages
+and delivery statuses to this one URL; we route each message by the number it was sent to.
 
 - **Callback URL**:
   `https://api.stawi.org/notification/whatsapp/receive/notification/route-whatsapp-rx-d7gi6lkpf2t67dlsqreg`
-  (the last part is the Stawi CV partition's inbound route, created in step 10).
-- **Verify token**: the value from step 6.
-- Click **Verify and save** only after step 10 (our side must be running to answer the
-  check).
-- **Webhook fields** → subscribe to **messages** (this also delivers delivery statuses).
+- **Verify token**: `WHATSAPP_VERIFY_TOKEN` from the Secret (step 9 shows how to read it).
+- Click **Verify and save** only after the integration runs (step 10).
+- **Webhook fields** → subscribe to **messages**.
+
+Messages people send to the "Stawi" number are not answered (it only sends codes).
 
 ## 8. Message templates (submit for approval)
 
-Replies to someone who messaged us in the last 24 hours need no template. Messages we
+Submit them on the WhatsApp Business Account; they are sent from the "Stawi CV" number. Replies to someone who messaged us in the last 24 hours need no template. Messages we
 start (the daily match alert) must use an approved template. Submit this one in
 WhatsApp Manager → **Message templates** → **Create template**, once per language,
 same name:
