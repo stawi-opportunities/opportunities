@@ -181,6 +181,60 @@ func (c *HTTPCheckoutClient) GetSession(ctx context.Context, refOrOrderRef strin
 	}, nil
 }
 
+// SessionRefund is what was refunded on a completed session's payment.
+type SessionRefund struct {
+	// State is "" (nothing refunded), "partial" or "full".
+	State    string
+	Amount   string
+	Currency string
+}
+
+// Refund states reported by checkout (?include=refunds).
+const (
+	RefundStatePartial = "partial"
+	RefundStateFull    = "full"
+)
+
+// RefundReader reads a session's refund signal. *HTTPCheckoutClient
+// implements it.
+type RefundReader interface {
+	SessionRefund(ctx context.Context, refOrOrderRef string) (SessionRefund, error)
+}
+
+// SessionRefund reads GET /internal/v1/sessions/{ref}?include=refunds (or
+// ?order_ref=chk_…&include=refunds for checkouts keyed by our order ref).
+func (c *HTTPCheckoutClient) SessionRefund(ctx context.Context, refOrOrderRef string) (SessionRefund, error) {
+	if c == nil || c.BaseURL == "" {
+		return SessionRefund{}, fmt.Errorf("checkout client not configured")
+	}
+	id := strings.TrimSpace(refOrOrderRef)
+	if id == "" {
+		return SessionRefund{}, fmt.Errorf("checkout: empty session id")
+	}
+	path := "/internal/v1/sessions/" + url.PathEscape(id) + "?include=refunds"
+	if strings.HasPrefix(id, "chk_") {
+		path = "/internal/v1/sessions?order_ref=" + url.QueryEscape(id) + "&include=refunds"
+	}
+	var resp struct {
+		Ref            string `json:"ref"`
+		RefundState    string `json:"refund_state"`
+		RefundedAmount string `json:"refunded_amount"`
+		RefundCurrency string `json:"refund_currency"`
+		Error          string `json:"error"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
+		return SessionRefund{}, err
+	}
+	if resp.Error != "" {
+		return SessionRefund{}, fmt.Errorf("checkout: %s", resp.Error)
+	}
+	return SessionRefund{
+		State:    strings.ToLower(strings.TrimSpace(resp.RefundState)),
+		Amount:   resp.RefundedAmount,
+		Currency: resp.RefundCurrency,
+	}, nil
+}
+
 func (c *HTTPCheckoutClient) publicStatus(ctx context.Context, ref string) (HostedSessionStatus, error) {
 	path := "/c/" + url.PathEscape(ref) + "/status"
 	var resp struct {

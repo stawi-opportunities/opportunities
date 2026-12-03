@@ -25,6 +25,46 @@ type Reconciler struct {
 	activator *Activator
 	finalizer SubscriptionFinalizer
 	batch     int
+
+	// Billing subscriptions (optional): GetSubscription sync, refunds.
+	subReader  SubscriptionReader
+	mirror     SubscriptionMirror
+	collection CollectionClient
+	refunds    RefundReader
+	refundRows RefundStore
+	now        func() time.Time
+}
+
+// RefundStore is the refund-watch persistence. *Store implements it.
+type RefundStore interface {
+	ListRefundWatch(ctx context.Context, since time.Time, limit int) ([]Checkout, error)
+	RecordRefundCheck(ctx context.Context, promptID, state, amount string) error
+	ListRefundCancelPending(ctx context.Context, limit int) ([]Checkout, error)
+	MarkRefundCancelled(ctx context.Context, promptID string) error
+}
+
+// WithSubscriptionSync makes each Run read up to batch billing
+// subscriptions with GetSubscription and mirror them (lifecycle delivery
+// is best-effort; this repairs missed events).
+func (r *Reconciler) WithSubscriptionSync(reader SubscriptionReader, mirror SubscriptionMirror) *Reconciler {
+	r.subReader, r.mirror = reader, mirror
+	return r
+}
+
+// WithRefundWatch makes each Run read the refund signal of recently paid
+// seeker plan checkouts: a full refund ends the paid period now (free plan)
+// and cancels the billing subscription so it never renews; a partial
+// refund is recorded only.
+func (r *Reconciler) WithRefundWatch(refunds RefundReader, rows RefundStore, mirror SubscriptionMirror, collection CollectionClient) *Reconciler {
+	r.refunds, r.refundRows, r.mirror, r.collection = refunds, rows, mirror, collection
+	return r
+}
+
+func (r *Reconciler) clock() time.Time {
+	if r.now != nil {
+		return r.now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // NewReconciler builds a Reconciler. batch bounds how many pending
@@ -56,6 +96,12 @@ type ReconcileResult struct {
 	// SupersededLast24h: paid checkouts not applied because a later purchase
 	// was already active — money taken, nothing granted; review for refund.
 	SupersededLast24h int64 `json:"superseded_last_24h"`
+	// SubscriptionsSynced: billing subscriptions read and mirrored.
+	SubscriptionsSynced int `json:"subscriptions_synced"`
+	// RefundsApplied: full refunds that ended a paid period (or recorded
+	// one); RefundsPartial: partial refunds recorded.
+	RefundsApplied int `json:"refunds_applied"`
+	RefundsPartial int `json:"refunds_partial"`
 }
 
 // Run sweeps pending checkouts once. Per-checkout errors are logged and
@@ -178,6 +224,9 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 			Error("billing: paid checkouts superseded by a later purchase — review for refund (activation_outcome='superseded')")
 	}
 
+	r.syncSubscriptions(ctx, &res)
+	r.watchRefunds(ctx, &res)
+
 	if r.finalizer != nil {
 		n, finErr := r.finalizer.FinalizeExpiredCancellations(ctx, r.batch)
 		if finErr != nil {
@@ -192,7 +241,167 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 		WithField("activated", res.Activated).
 		WithField("failed", res.Failed).
 		WithField("cancellations", res.Cancellations).
+		WithField("subscriptions_synced", res.SubscriptionsSynced).
+		WithField("refunds_applied", res.RefundsApplied).
 		WithField("errors", res.Errors).
 		Info("billing: reconcile sweep complete")
 	return res, nil
+}
+
+// syncSubscriptions mirrors billing's view of up to batch subscriptions:
+// ACTIVE with a future period end is paid to that end; CANCELLED/EXPIRED
+// (or cancel at period end) will not renew. PENDING and an ACTIVE period
+// already over (renewal in collection) are left to the lifecycle events.
+func (r *Reconciler) syncSubscriptions(ctx context.Context, res *ReconcileResult) {
+	if r.subReader == nil || r.mirror == nil {
+		return
+	}
+	log := util.Log(ctx)
+	subs, err := r.mirror.ListBillingSubscribers(ctx, r.batch)
+	if err != nil {
+		res.Errors++
+		log.WithError(err).Warn("billing: reconcile: list billing subscribers failed")
+		return
+	}
+	now := r.clock()
+	for _, s := range subs {
+		if ctx.Err() != nil {
+			return
+		}
+		l := log.WithField("candidate_id", s.CandidateID).WithField("subscription_id", s.BillingSubscriptionID)
+		sub, getErr := r.subReader.GetSubscription(ctx, s.BillingSubscriptionID)
+		if getErr != nil {
+			res.Errors++
+			l.WithError(getErr).Warn("billing: reconcile: get subscription failed")
+			continue
+		}
+		ch, ok := changeFromSubscription(s, sub, now)
+		if ok {
+			if _, applyErr := r.mirror.ApplySubscriptionChange(ctx, ch); applyErr != nil {
+				res.Errors++
+				l.WithError(applyErr).Warn("billing: reconcile: mirror subscription failed")
+				continue
+			}
+		}
+		if tErr := r.mirror.TouchBillingSynced(ctx, s.CandidateID); tErr != nil {
+			res.Errors++
+			l.WithError(tErr).Warn("billing: reconcile: touch synced failed")
+			continue
+		}
+		res.SubscriptionsSynced++
+	}
+}
+
+// changeFromSubscription maps a billing subscription read to the mirror
+// change, if any.
+func changeFromSubscription(s BillingSubscriber, sub BillingSubscription, now time.Time) (SubscriptionChange, bool) {
+	ch := SubscriptionChange{
+		CandidateKey:      s.CandidateID,
+		SubscriptionID:    s.BillingSubscriptionID,
+		PeriodEnd:         sub.CurrentPeriodEnd,
+		CancelAtPeriodEnd: sub.CancelAtPeriodEnd,
+	}
+	switch sub.State {
+	case BillingStateActive:
+		if sub.CurrentPeriodEnd.IsZero() || !sub.CurrentPeriodEnd.After(now) {
+			return SubscriptionChange{}, false
+		}
+		ch.Kind = ChangePaid
+		return ch, true
+	case BillingStateCancelled, BillingStateExpired:
+		ch.Kind = ChangeCancelled
+		ch.Ended = sub.CurrentPeriodEnd.IsZero() || !sub.CurrentPeriodEnd.After(now)
+		return ch, true
+	default:
+		return SubscriptionChange{}, false
+	}
+}
+
+// watchRefunds applies refunds of recently paid seeker plan checkouts and
+// retries the billing cancel of refunded subscriptions.
+func (r *Reconciler) watchRefunds(ctx context.Context, res *ReconcileResult) {
+	if r.refunds == nil || r.refundRows == nil || r.mirror == nil {
+		return
+	}
+	log := util.Log(ctx)
+	rows, err := r.refundRows.ListRefundWatch(ctx, r.clock().Add(-RefundWatch), r.batch)
+	if err != nil {
+		res.Errors++
+		log.WithError(err).Warn("billing: reconcile: list refund watch failed")
+		return
+	}
+	for _, c := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		l := log.WithField("prompt_id", c.PromptID).WithField("candidate_id", c.CandidateID)
+		ref, rErr := r.refunds.SessionRefund(ctx, c.PromptID)
+		if rErr != nil {
+			res.Errors++
+			l.WithError(rErr).Warn("billing: reconcile: refund status read failed")
+			continue
+		}
+		switch ref.State {
+		case RefundStateFull:
+			out, aErr := r.mirror.ApplyFullRefund(ctx, c.PromptID)
+			if aErr != nil {
+				res.Errors++
+				l.WithError(aErr).Error("billing: reconcile: apply full refund failed")
+				continue
+			}
+			if out.Applied {
+				res.RefundsApplied++
+				l.WithField("ended_access", out.EndedAccess).Info("billing: reconcile: full refund applied")
+			}
+		case RefundStatePartial:
+			if recErr := r.refundRows.RecordRefundCheck(ctx, c.PromptID, ref.State, ref.Amount); recErr != nil {
+				res.Errors++
+				l.WithError(recErr).Warn("billing: reconcile: record partial refund failed")
+				continue
+			}
+			if c.RefundState != RefundStatePartial {
+				res.RefundsPartial++
+				l.WithField("refunded_amount", ref.Amount).Info("billing: reconcile: partial refund recorded (access unchanged)")
+			}
+		default:
+			if recErr := r.refundRows.RecordRefundCheck(ctx, c.PromptID, "", ""); recErr != nil {
+				res.Errors++
+				l.WithError(recErr).Warn("billing: reconcile: touch refund check failed")
+			}
+		}
+	}
+	r.cancelRefundedSubscriptions(ctx, res)
+}
+
+// cancelRefundedSubscriptions cancels the billing subscription of every
+// fully refunded subscription checkout, so it never renews. Retried every
+// Run until billing accepts it.
+func (r *Reconciler) cancelRefundedSubscriptions(ctx context.Context, res *ReconcileResult) {
+	if r.collection == nil {
+		return
+	}
+	log := util.Log(ctx)
+	rows, err := r.refundRows.ListRefundCancelPending(ctx, r.batch)
+	if err != nil {
+		res.Errors++
+		log.WithError(err).Warn("billing: reconcile: list refunded subscriptions failed")
+		return
+	}
+	for _, c := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		l := log.WithField("prompt_id", c.PromptID).WithField("subscription_id", c.BillingSubscriptionID)
+		if _, cErr := r.collection.CancelSubscription(ctx, c.BillingSubscriptionID); cErr != nil {
+			res.Errors++
+			l.WithError(cErr).Warn("billing: reconcile: cancel refunded subscription failed; retrying next run")
+			continue
+		}
+		if mErr := r.refundRows.MarkRefundCancelled(ctx, c.PromptID); mErr != nil {
+			res.Errors++
+			l.WithError(mErr).Warn("billing: reconcile: mark refund cancelled failed")
+			continue
+		}
+		l.Info("billing: reconcile: refunded subscription will not renew")
+	}
 }

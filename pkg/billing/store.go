@@ -13,6 +13,19 @@ import (
 // ErrNotFound is returned when a checkout row doesn't exist.
 var ErrNotFound = errors.New("billing: checkout not found")
 
+// checkoutColumns is the column list every checkout read scans (scanRow).
+const checkoutColumns = `prompt_id, candidate_id, plan_id, route, status, subscription_id,
+       amount_cents, currency, country, redirect_url, error, created_at, updated_at,
+       activated_at, paid_at, kind, billing_subscription_id, billing_invoice_id,
+       refund_state, refund_applied_at`
+
+// KindSubscription marks a checkout that started a service-billing
+// subscription: its prompt id is the billing checkout session ref, and
+// activation confirms the payment with billing (ConfirmPayment) before the
+// subscription period reaches candidate_profiles. Empty kind is a hosted
+// checkout session we opened ourselves (one-time products, legacy passes).
+const KindSubscription = "subscription"
+
 // Checkout is one row of the candidate_checkouts ledger (migration 0020).
 type Checkout struct {
 	PromptID       string
@@ -33,7 +46,20 @@ type Checkout struct {
 	ActivatedAt *time.Time
 	// PaidAt is when the checkout first moved to paid.
 	PaidAt *time.Time
+	// Kind is KindSubscription for a billing subscription checkout.
+	Kind string
+	// BillingSubscriptionID / BillingInvoiceID are the service-billing
+	// subscription and signup invoice a subscription checkout pays.
+	BillingSubscriptionID string
+	BillingInvoiceID      string
+	// RefundState is "", "partial" or "full" (checkout's refund signal).
+	RefundState string
+	// RefundAppliedAt is when a full refund ended what the payment bought.
+	RefundAppliedAt *time.Time
 }
+
+// IsSubscription reports whether the checkout started a billing subscription.
+func (c Checkout) IsSubscription() bool { return c.Kind == KindSubscription }
 
 // Store is the raw-SQL persistence for candidate_checkouts. Same style as
 // pkg/savedjobs.Store — the queries are aggregate-shaped and don't fit
@@ -54,13 +80,15 @@ func (s *Store) Create(ctx context.Context, c Checkout) error {
 	const q = `
 INSERT INTO candidate_checkouts
     (prompt_id, candidate_id, plan_id, route, status, subscription_id,
-     amount_cents, currency, country, redirect_url, error)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+     amount_cents, currency, country, redirect_url, error,
+     kind, billing_subscription_id, billing_invoice_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 ON CONFLICT (prompt_id) DO NOTHING
 `
 	if _, err := s.db.ExecContext(ctx, q,
 		c.PromptID, c.CandidateID, c.PlanID, c.Route, string(c.Status), c.SubscriptionID,
 		c.AmountCents, c.Currency, c.Country, c.RedirectURL, c.Error,
+		c.Kind, c.BillingSubscriptionID, c.BillingInvoiceID,
 	); err != nil {
 		return fmt.Errorf("billing: create checkout: %w", err)
 	}
@@ -70,9 +98,7 @@ ON CONFLICT (prompt_id) DO NOTHING
 // GetByPromptID returns the checkout for promptID, or ErrNotFound.
 func (s *Store) GetByPromptID(ctx context.Context, promptID string) (Checkout, error) {
 	const q = `
-SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
-       amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+SELECT ` + checkoutColumns + `
 FROM candidate_checkouts
 WHERE prompt_id = $1
 `
@@ -110,9 +136,7 @@ SET status = $2,
 WHERE prompt_id = $1
   AND (status IN ('pending', 'redirect') OR (status = 'failed' AND $2 = 'paid'))
   AND $2 IN ('paid', 'failed')
-RETURNING prompt_id, candidate_id, plan_id, route, status, subscription_id,
-          amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-          activated_at, paid_at
+RETURNING ` + checkoutColumns + `
 `
 	row, err := s.scanOne(s.db.QueryRowContext(ctx, q, promptID, string(status), subscriptionID, errMsg))
 	if err == nil {
@@ -288,9 +312,7 @@ func (s *Store) ListByCandidate(ctx context.Context, keys []string, limit int) (
 		limit = 50
 	}
 	const q = `
-SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
-       amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+SELECT ` + checkoutColumns + `
 FROM candidate_checkouts
 WHERE candidate_id = ANY($1::text[])
 ORDER BY created_at DESC
@@ -319,9 +341,7 @@ LIMIT $2
 // the reconciler sweep.
 func (s *Store) ListPending(ctx context.Context, limit int) ([]Checkout, error) {
 	const q = `
-SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
-       amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+SELECT ` + checkoutColumns + `
 FROM candidate_checkouts
 WHERE status = 'pending'
 ORDER BY created_at ASC
@@ -356,9 +376,7 @@ const LatePaymentWindow = 24 * time.Hour
 // so a payment that settles after the session expired is still granted.
 func (s *Store) ListRecentlyFailed(ctx context.Context, since time.Time, limit int) ([]Checkout, error) {
 	const q = `
-SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
-       amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+SELECT ` + checkoutColumns + `
 FROM candidate_checkouts
 WHERE status = 'failed' AND created_at >= $1
 ORDER BY updated_at ASC
@@ -399,9 +417,7 @@ func (s *Store) TouchChecked(ctx context.Context, promptID string) error {
 // claim), most overdue first.
 func (s *Store) ListPaidUnactivated(ctx context.Context, limit int) ([]Checkout, error) {
 	const q = `
-SELECT prompt_id, candidate_id, plan_id, route, status, subscription_id,
-       amount_cents, currency, country, redirect_url, error, created_at, updated_at,
-       activated_at, paid_at
+SELECT ` + checkoutColumns + `
 FROM candidate_checkouts
 WHERE status = 'paid' AND activated_at IS NULL
   AND activation_attempts < $2
@@ -448,8 +464,103 @@ func scanRow(row rowScanner) (Checkout, error) {
 	err := row.Scan(
 		&c.PromptID, &c.CandidateID, &c.PlanID, &c.Route, &status, &c.SubscriptionID,
 		&c.AmountCents, &c.Currency, &c.Country, &c.RedirectURL, &c.Error, &c.CreatedAt, &c.UpdatedAt,
-		&c.ActivatedAt, &c.PaidAt,
+		&c.ActivatedAt, &c.PaidAt, &c.Kind, &c.BillingSubscriptionID, &c.BillingInvoiceID,
+		&c.RefundState, &c.RefundAppliedAt,
 	)
 	c.Status = Status(status)
 	return c, err
+}
+
+// RefundWatch is how long after payment a paid checkout is watched for a
+// refund (the money-back guarantee is 14 days; refunds can be issued and
+// reported later than the request).
+const RefundWatch = 30 * 24 * time.Hour
+
+// ListRefundWatch returns paid, activated checkouts of seeker plans (passes
+// and subscriptions) paid at or after since whose refund is not applied,
+// least recently checked first, up to limit.
+func (s *Store) ListRefundWatch(ctx context.Context, since time.Time, limit int) ([]Checkout, error) {
+	q := `
+SELECT ` + checkoutColumns + `
+FROM candidate_checkouts
+WHERE status = 'paid' AND refund_applied_at IS NULL
+  AND activated_at IS NOT NULL
+  AND paid_at >= $1
+  AND NOT (plan_id = ANY($3::text[]))
+ORDER BY refund_checked_at ASC NULLS FIRST, paid_at
+LIMIT $2
+`
+	rows, err := s.db.QueryContext(ctx, q, since, limit, pq.Array(oneTimeIDs()))
+	if err != nil {
+		return nil, fmt.Errorf("billing: list refund watch: %w", err)
+	}
+	return collectRows(rows, "refund watch")
+}
+
+// RecordRefundCheck stores the refund signal read for a paid checkout
+// (state "" none, partial) and rotates it to the back of the watch. A full
+// refund is applied with the candidate change (SubscriptionMirror.ApplyFullRefund).
+func (s *Store) RecordRefundCheck(ctx context.Context, promptID, state, amount string) error {
+	const q = `
+UPDATE candidate_checkouts
+SET refund_checked_at = now(),
+    refund_state = CASE WHEN refund_state = 'full' OR $2 = '' THEN refund_state ELSE $2 END,
+    refunded_amount = CASE WHEN refund_state = 'full' OR $3 = '' THEN refunded_amount ELSE $3 END
+WHERE prompt_id = $1`
+	if _, err := s.db.ExecContext(ctx, q, promptID, state, amount); err != nil {
+		return fmt.Errorf("billing: record refund check: %w", err)
+	}
+	return nil
+}
+
+// ListRefundCancelPending returns refunded subscription checkouts whose
+// renewal has not been cancelled in billing yet.
+func (s *Store) ListRefundCancelPending(ctx context.Context, limit int) ([]Checkout, error) {
+	q := `
+SELECT ` + checkoutColumns + `
+FROM candidate_checkouts
+WHERE refund_applied_at IS NOT NULL AND refund_cancelled_at IS NULL
+  AND billing_subscription_id <> ''
+ORDER BY refund_applied_at
+LIMIT $1
+`
+	rows, err := s.db.QueryContext(ctx, q, limit)
+	if err != nil {
+		return nil, fmt.Errorf("billing: list refund cancel pending: %w", err)
+	}
+	return collectRows(rows, "refund cancel pending")
+}
+
+// MarkRefundCancelled records that the refunded subscription will not renew.
+func (s *Store) MarkRefundCancelled(ctx context.Context, promptID string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE candidate_checkouts SET refund_cancelled_at = COALESCE(refund_cancelled_at, now()) WHERE prompt_id = $1`,
+		promptID); err != nil {
+		return fmt.Errorf("billing: mark refund cancelled: %w", err)
+	}
+	return nil
+}
+
+func oneTimeIDs() []string {
+	out := make([]string, 0, len(oneTimeProducts))
+	for _, p := range oneTimeProducts {
+		out = append(out, string(p.ID))
+	}
+	return out
+}
+
+func collectRows(rows *sql.Rows, what string) ([]Checkout, error) {
+	defer func() { _ = rows.Close() }()
+	out := make([]Checkout, 0, 16)
+	for rows.Next() {
+		c, err := scanRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("billing: scan %s: %w", what, err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("billing: %s rows: %w", what, err)
+	}
+	return out, nil
 }

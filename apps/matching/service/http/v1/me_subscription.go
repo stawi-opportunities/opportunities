@@ -22,14 +22,20 @@ import (
 // ui/app/src/api/candidates.ts:fetchMeSubscription so the frontend can
 // drop the synchronous fallback once this ships.
 //
-// A paid plan is a one-month pass that does not renew automatically:
-// AccessUntil is when it ends, and CancelAtPeriodEnd means the holder
-// turned off the "buy another month" reminders.
+// A paid plan is a monthly subscription (Kind "subscription", kept in
+// service-billing; renews at AccessUntil unless CancelAtPeriodEnd) or a
+// one-month pass bought before subscriptions (Kind "pass"; never renews,
+// CancelAtPeriodEnd means its reminders are off). AccessUntil is the end
+// of the paid period either way.
 type MeSubscription struct {
-	Plan              *string  `json:"plan"`
-	Status            string   `json:"status"`
-	AccessUntil       *string  `json:"access_until,omitempty"`
-	CancelAtPeriodEnd bool     `json:"cancel_at_period_end,omitempty"`
+	Plan              *string `json:"plan"`
+	Status            string  `json:"status"`
+	AccessUntil       *string `json:"access_until,omitempty"`
+	CancelAtPeriodEnd bool    `json:"cancel_at_period_end,omitempty"`
+	// Kind is "subscription", "pass" or "" (no paid plan).
+	Kind string `json:"kind"`
+	// Renews is true when the plan will renew at AccessUntil.
+	Renews            bool     `json:"renews"`
 	Agent             *MeAgent `json:"agent,omitempty"`
 	QueuedMatches     int      `json:"queued_matches"`
 	DeliveredThisWeek int      `json:"delivered_this_week"`
@@ -116,6 +122,7 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 			CancelAtPeriodEnd: cand != nil && cand.CancelAtPeriodEnd,
 			Onboarding:        onboardingStatusOf(cand),
 		}
+		resp.Kind, resp.Renews = planKindOf(cand)
 		if cand != nil && cand.CurrentPeriodEnd != nil {
 			s := cand.CurrentPeriodEnd.UTC().Format(time.RFC3339)
 			resp.AccessUntil = &s
@@ -138,6 +145,18 @@ func SubscriptionHandler(deps SubscriptionDeps) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}
+}
+
+// planKindOf reports whether the candidate's paid plan is a billing
+// subscription or a one-month pass, and whether it renews.
+func planKindOf(c *domain.CandidateProfile) (kind string, renews bool) {
+	if c == nil || !billing.Entitled(string(c.Subscription)) {
+		return "", false
+	}
+	if c.HasBillingSubscription() {
+		return "subscription", !c.CancelAtPeriodEnd
+	}
+	return "pass", false
 }
 
 // loadCandidateByProfileID resolves the job-seeker for a platform

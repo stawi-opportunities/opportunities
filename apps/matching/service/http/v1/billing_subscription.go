@@ -20,6 +20,9 @@ import (
 type BillingLifecycleDeps struct {
 	Candidates *repository.CandidateRepository
 	Store      *billing.Store
+	// Collection cancels billing subscriptions (renewal). nil: a billing
+	// subscriber's cancel is refused (503) rather than only flagged locally.
+	Collection billing.CollectionClient
 }
 
 // --- POST /billing/cancel -----------------------------------------------
@@ -37,10 +40,15 @@ type cancelResponse struct {
 	AccessUntil   string `json:"access_until"`
 }
 
-// CancelHandler turns off the "buy another month" reminders for the
-// caller's pass. Passes never renew automatically, so there is nothing to
-// stop charging: access stays active until current_period_end and the
-// reconciler flips the row to cancelled after that.
+// CancelHandler cancels the renewal of the caller's plan.
+//
+// A monthly subscription is cancelled in service-billing at the end of its
+// period (CollectionService.CancelSubscription): it is not charged again
+// and access stays until current_period_end. A one-month pass (bought
+// before subscriptions) never renews, so cancelling it turns off the "buy
+// another month" reminders; access also stays until the pass ends. Either
+// way the period-end sweep ends the plan after that. Nothing is refunded
+// here: refunds follow the 14-day money-back policy (/refunds/).
 func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -71,6 +79,11 @@ func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 		var in cancelInput
 		_ = json.Unmarshal(body, &in)
 
+		if cand.HasBillingSubscription() && billing.Entitled(string(cand.Subscription)) {
+			cancelBillingSubscription(w, r, deps, cand, in.Reason)
+			return
+		}
+
 		end, err := deps.Candidates.ScheduleCancelAtPeriodEnd(ctx, cand.ID)
 		if errors.Is(err, repository.ErrNoActivePass) || errors.Is(err, repository.ErrCandidateNotFound) {
 			httpmw.ProblemJSON(w, http.StatusConflict, "not_subscribed", "no active pass to cancel")
@@ -91,6 +104,38 @@ func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			AccessUntil:   until,
 		})
 	}
+}
+
+// cancelBillingSubscription cancels a billing subscription's renewal and
+// mirrors the cancel flag at once (the cancelled lifecycle event and the
+// reconciler confirm it later).
+func cancelBillingSubscription(w http.ResponseWriter, r *http.Request, deps BillingLifecycleDeps, cand *domain.CandidateProfile, reason string) {
+	ctx := r.Context()
+	log := util.Log(ctx).WithField("candidate_id", cand.ID).WithField("subscription_id", cand.BillingSubscriptionID)
+	if deps.Collection == nil {
+		httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "billing_unavailable", "subscriptions are not available right now — try again shortly")
+		return
+	}
+	if _, err := deps.Collection.CancelSubscription(ctx, cand.BillingSubscriptionID); err != nil {
+		log.WithError(err).Error("billing/cancel: billing cancel failed")
+		httpmw.ProblemJSON(w, http.StatusBadGateway, "cancel_failed", "could not cancel — try again shortly")
+		return
+	}
+	if _, err := deps.Candidates.ApplySubscriptionChange(ctx, billing.SubscriptionChange{
+		Kind:           billing.ChangeCancelled,
+		CandidateKey:   cand.ID,
+		SubscriptionID: cand.BillingSubscriptionID,
+	}); err != nil {
+		// Billing has cancelled it; the lifecycle event / reconciler mirror it.
+		log.WithError(err).Warn("billing/cancel: local cancel flag not written")
+	}
+	log.WithField("reason", reason).Info("billing/cancel: subscription renewal cancelled")
+	until := ""
+	if cand.CurrentPeriodEnd != nil {
+		until = cand.CurrentPeriodEnd.UTC().Format(time.RFC3339)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(cancelResponse{Success: true, EffectiveDate: until, AccessUntil: until})
 }
 
 // --- POST /billing/change-plan ------------------------------------------
@@ -150,6 +195,13 @@ func ChangePlanHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 		}
 		if cand == nil || cand.Subscription != domain.SubscriptionPaid {
 			httpmw.ProblemJSON(w, http.StatusConflict, "not_subscribed", "active subscription required to change plan")
+			return
+		}
+		if cand.HasBillingSubscription() {
+			// Billing prices the subscription; a local plan switch would
+			// charge one plan and grant another.
+			httpmw.ProblemJSON(w, http.StatusConflict, "change_unavailable",
+				"cancel the renewal and subscribe to the other plan when this month ends")
 			return
 		}
 		if strings.EqualFold(cand.PlanID, string(planID)) {

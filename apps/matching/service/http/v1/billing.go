@@ -83,6 +83,10 @@ type CheckoutDeps struct {
 	// checkout so the dashboard never re-prompts payment after success.
 	// nil: the ledger is keyed by the profile id (tests only).
 	Candidates CandidateEnsurer
+	// Subscriptions starts monthly plans in service-billing. nil: monthly
+	// plans are sold as one-month passes on Gateway (billing subscriptions
+	// not configured on this deploy).
+	Subscriptions *billing.SubscriptionCheckout
 }
 
 // CandidateEnsurer returns the job-seeker row for a profile, creating it
@@ -140,6 +144,11 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 				return
 			}
 			candidateID = cand.ID
+			if cand.HasBillingSubscription() && billing.Entitled(string(cand.Subscription)) {
+				httpmw.ProblemJSON(w, http.StatusConflict, "already_subscribed",
+					"your plan renews every month; manage it under Billing on your dashboard")
+				return
+			}
 			if billing.Entitled(string(cand.Subscription)) && !billing.RenewalOpen(cand.CurrentPeriodEnd, time.Now()) {
 				httpmw.ProblemJSON(w, http.StatusConflict, "already_subscribed",
 					"your pass is active; you can buy the next month in the last week of this one")
@@ -168,12 +177,20 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 		// Checkout calls ProfileService.GetById(profile_id); contacts[].detail
 		// holds email/phone. Do not invent contact fields here.
 		country := strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry")))
-		res, err := deps.Gateway.CreateCheckout(ctx, billing.CheckoutRequest{
+		creq := billing.CheckoutRequest{
 			CandidateID: candidateID, // product-local job seeker (activation key)
 			ProfileID:   profileID,   // JWT sub → ProfileService contacts
 			Plan:        plan,
 			Country:     country,
-		})
+		}
+		var res billing.CheckoutResult
+		if plan.Recurring() && deps.Subscriptions != nil {
+			// Monthly plan: billing owns the subscription; the first month
+			// is paid on the hosted checkout page billing opens.
+			res, err = deps.Subscriptions.Start(ctx, creq)
+		} else {
+			res, err = deps.Gateway.CreateCheckout(ctx, creq)
+		}
 		if errors.Is(err, billing.ErrGatewayUnavailable) {
 			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "billing_unavailable", "payment provider is not configured")
 			return
@@ -201,17 +218,20 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 				persistStatus = billing.StatusPending
 			}
 			if perr := deps.Store.Create(ctx, billing.Checkout{
-				PromptID:       res.PromptID,
-				CandidateID:    candidateID,
-				PlanID:         string(plan.ID),
-				Route:          string(res.Route),
-				Status:         persistStatus,
-				SubscriptionID: res.SubscriptionID,
-				AmountCents:    int64(plan.USDCents),
-				Currency:       plan.Currency,
-				Country:        country,
-				RedirectURL:    res.RedirectURL,
-				Error:          res.Error,
+				PromptID:              res.PromptID,
+				CandidateID:           candidateID,
+				PlanID:                string(plan.ID),
+				Route:                 string(res.Route),
+				Status:                persistStatus,
+				SubscriptionID:        ledgerSubscriptionOf(res),
+				AmountCents:           int64(plan.USDCents),
+				Currency:              plan.Currency,
+				Country:               country,
+				RedirectURL:           res.RedirectURL,
+				Error:                 res.Error,
+				Kind:                  res.Kind,
+				BillingInvoiceID:      res.BillingInvoiceID,
+				BillingSubscriptionID: billingSubscriptionOf(res),
 			}); perr != nil {
 				log.WithError(perr).WithField("prompt_id", res.PromptID).
 					Error("billing/checkout: persist pending checkout failed")
@@ -232,6 +252,23 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			Error:          res.Error,
 		})
 	}
+}
+
+// billingSubscriptionOf is the billing subscription a checkout started.
+func billingSubscriptionOf(res billing.CheckoutResult) string {
+	if res.Kind == billing.KindSubscription {
+		return res.SubscriptionID
+	}
+	return ""
+}
+
+// ledgerSubscriptionOf is the provider id the ledger's subscription_id
+// keeps for a hosted (non-billing) checkout.
+func ledgerSubscriptionOf(res billing.CheckoutResult) string {
+	if res.Kind == billing.KindSubscription {
+		return ""
+	}
+	return res.SubscriptionID
 }
 
 // --- GET /billing/checkout/status (auth'd) -----------------------------

@@ -189,7 +189,10 @@ func main() {
 		// Requires NOTIFICATION_SERVICE_URI so TemplateSave can run against
 		// the platform.
 		ensureNotificationTemplates(sctx, &cfg)
-		return nil
+		// Monthly seeker plans → service-billing catalog (when configured).
+		// A failure fails the Job: checkout cannot sell a plan billing does
+		// not know.
+		return syncBillingCatalog(sctx, &cfg, dbFn)
 	})
 	if setupmode.ShouldMigrate(&cfg) {
 		if err := svc.RunSetupForProcess(ctx, &cfg); err != nil {
@@ -1065,6 +1068,22 @@ func main() {
 		}
 	}
 
+	// Monthly seeker subscriptions in service-billing (BILLING_SUBSCRIPTIONS_URI).
+	billingSubs, bsErr := newConnectBilling(ctx, &cfg)
+	if bsErr != nil {
+		log.WithError(bsErr).Fatal("billing: subscriptions misconfigured")
+	}
+	var subscriptionCheckout *billing.SubscriptionCheckout
+	var billingCollection billing.CollectionClient
+	if billingSubs != nil {
+		billingCollection = billingSubs
+		subscriptionCheckout = billing.NewSubscriptionCheckout(billingSubs, billing.NewBindingStore(dbFn), cfg.PublicSiteURL)
+		log.WithField("billing_uri", redact.URL(cfg.BillingSubscriptionsURI)).
+			Info("billing: seeker plans sold as monthly subscriptions in service-billing")
+	} else {
+		log.Info("billing: BILLING_SUBSCRIPTIONS_URI unset — seeker plans sold as one-month passes")
+	}
+
 	// Checkout ledger + activation share one *sql.DB-backed store. When the
 	// pool is unavailable the routes still register but persistence/activation
 	// degrade (the gateway calls still work; the reconciler/poller can't
@@ -1075,6 +1094,9 @@ func main() {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
 			checkoutStore = billing.NewStore(sqlDB)
 			billingActivator = billing.NewActivator(checkoutStore, candidateRepo)
+			if billingSubs != nil {
+				billingActivator = billingActivator.WithSubscriptions(billingSubs, billingSubs, candidateRepo)
+			}
 			// $2 one-time CV ATS report vs matched jobs → email HTML attachment.
 			atsReportDeps := httpv1.ATSReportDeps{
 				DB:            sqlDB,
@@ -1106,9 +1128,10 @@ func main() {
 	mux.HandleFunc("GET /billing/plans", httpv1.PlansHandler())
 	mux.Handle("POST /billing/checkout", authMW(
 		httpv1.CheckoutHandler(httpv1.CheckoutDeps{
-			Gateway:    billingGateway,
-			Store:      checkoutStore,
-			Candidates: candidateRepo,
+			Gateway:       billingGateway,
+			Store:         checkoutStore,
+			Candidates:    candidateRepo,
+			Subscriptions: subscriptionCheckout,
 		}),
 	))
 	// Status enforces ownership via the stored checkout, so it requires the
@@ -1130,6 +1153,7 @@ func main() {
 	lifecycle := httpv1.BillingLifecycleDeps{
 		Candidates: candidateRepo,
 		Store:      checkoutStore,
+		Collection: billingCollection,
 	}
 	mux.Handle("POST /billing/cancel", authMW(httpv1.CancelHandler(lifecycle)))
 	mux.Handle("POST /billing/change-plan", authMW(httpv1.ChangePlanHandler(lifecycle)))
@@ -1152,6 +1176,15 @@ func main() {
 	if checkoutStore != nil && billingActivator != nil {
 		billingReconciler := billing.NewReconciler(checkoutStore, billingGateway, billingActivator, cfg.BillingReconcileBatch).
 			WithFinalizer(candidateRepo)
+		if billingSubs != nil {
+			billingReconciler = billingReconciler.WithSubscriptionSync(billingSubs, candidateRepo)
+		}
+		if strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
+			// Refunds of seeker plan payments (passes and subscriptions)
+			// end the paid period: checkout's ?include=refunds signal.
+			refundReader := billing.NewHTTPCheckoutClient(cfg.CheckoutServiceURI, cfg.CheckoutInternalToken, cfg.CheckoutPublicBaseURL)
+			billingReconciler = billingReconciler.WithRefundWatch(refundReader, checkoutStore, candidateRepo, billingCollection)
+		}
 		mux.Handle("POST /_admin/billing/reconcile", httpmw.RequireAdmin(adminAuth, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			res, recErr := billingReconciler.Run(r.Context())
 			if recErr != nil {
@@ -1164,6 +1197,24 @@ func main() {
 		})))
 	} else {
 		log.Warn("_admin/billing/reconcile: store/activator unavailable; reconcile route not registered")
+	}
+
+	// Billing subscription lifecycle events (activated, billed,
+	// payment_failed, past_due, cancelled) → candidate_profiles.
+	if billingSubs != nil && strings.TrimSpace(cfg.BillingLifecycleQueueURI) != "" {
+		lifecycleHandler := &billing.LifecycleHandler{
+			Mirror:     candidateRepo,
+			Plans:      billing.NewBindingStore(dbFn),
+			Collection: billingSubs,
+			Remind: adminv1.RenewalPayReminder(adminv1.NotifySender(notificationCli),
+				notifyTemplates, cfg.PublicSiteURL),
+			ReturnURL: subscriptionCheckout.ReturnURL(),
+		}
+		svc.Init(ctx, frame.WithRegisterSubscriber(cfg.BillingLifecycleQueueName, cfg.BillingLifecycleQueueURI, lifecycleHandler))
+		log.WithField("queue", cfg.BillingLifecycleQueueName).WithField("uri", redact.URL(cfg.BillingLifecycleQueueURI)).
+			Info("billing: subscription lifecycle consumer enabled")
+	} else if billingSubs != nil {
+		log.Warn("billing: BILLING_LIFECYCLE_QUEUE_URI unset — subscriptions are mirrored by the reconciler only")
 	}
 
 	// One-month passes never renew on their own: Trustage fires this hourly

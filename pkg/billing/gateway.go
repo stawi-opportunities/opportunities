@@ -54,6 +54,11 @@ type CheckoutResult struct {
 	// RedirectURL is the hosted checkout page (StatusRedirect).
 	RedirectURL string
 	Error       string
+	// Kind is KindSubscription when the checkout started a billing
+	// subscription (SubscriptionID is then billing's subscription id).
+	Kind string
+	// BillingInvoiceID is the signup invoice of a subscription checkout.
+	BillingInvoiceID string
 }
 
 // StatusResult is the outcome of polling a payment.

@@ -275,17 +275,24 @@ func catalog(cfg Templates) []Definition {
 		{
 			Name:         cfg.PassEndingSoonTemplate(),
 			LanguageCode: "en",
-			Description:  "Paid pass ends in 3 days (passes do not renew automatically); variables plan_name, access_until, renew_url, dashboard_url.",
+			Description:  "Paid plan renewal notice. With pay_url: a monthly subscription's renewal is due and could not be charged automatically (pay link). Without: a one-month pass ends in 3 days (passes do not renew). Variables plan_name, access_until, renew_url, pay_url, dashboard_url.",
 			Data: map[string]string{
-				"subject": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}",
+				"subject": "{{if .pay_url}}Your {{if .plan_name}}{{.plan_name}} {{end}}renewal is due{{else}}Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}{{end}}",
 				"html": `<!DOCTYPE html>
 <html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+{{if .pay_url}}
+  <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}plan renews every month{{if .access_until}}, and the next month starts on <strong>{{.access_until}}</strong>{{end}}.</p>
+  <p>We could not take this month's payment automatically. Pay it to keep your matches and apply details.</p>
+  <p><a href="{{.pay_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Pay for this month</a></p>
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Don't want to renew? Cancel the renewal under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
+{{else}}
   <p>Your {{if .plan_name}}<strong>{{.plan_name}}</strong> {{end}}pass ends on <strong>{{.access_until}}</strong>.</p>
   <p>Passes do not renew automatically and you will not be charged. To keep your matches and apply details after that date, buy another month — it starts when this one ends.</p>
   <p><a href="{{.renew_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Renew for another month</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Turn these reminders off under Billing on your <a href="{{.dashboard_url}}">dashboard</a>.</p>
+{{end}}
 </body></html>`,
-				"text": "Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}. Passes do not renew automatically and you will not be charged.\nRenew for another month: {{.renew_url}}\n",
+				"text": "{{if .pay_url}}Your {{if .plan_name}}{{.plan_name}} {{end}}plan renews every month. We could not take this month's payment automatically.\nPay for this month: {{.pay_url}}\nCancel the renewal under Billing on your dashboard: {{.dashboard_url}}\n{{else}}Your {{if .plan_name}}{{.plan_name}} {{end}}pass ends on {{.access_until}}. Passes do not renew automatically and you will not be charged.\nRenew for another month: {{.renew_url}}\n{{end}}",
 			},
 		},
 		{

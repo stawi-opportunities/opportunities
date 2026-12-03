@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"time"
 
 	fconfig "github.com/pitabwire/frame/v3/config"
@@ -320,6 +321,26 @@ type CandidatesConfig struct {
 	// BillingReconcileBatch bounds how many pending checkouts one
 	// POST /_admin/billing/reconcile sweep examines.
 	BillingReconcileBatch int `env:"BILLING_RECONCILE_BATCH" envDefault:"200"`
+	// BillingSubscriptionsURI is service-billing (BillingService +
+	// CollectionService). When set, seeker plans are sold as monthly
+	// subscriptions kept in billing: checkout calls StartSubscription, the
+	// setup Job publishes the seeker plans as a billing catalog version, the
+	// reconciler reads subscriptions (GetSubscription) and refunds, and
+	// cancel stops the renewal. Empty keeps one-month pass checkout.
+	BillingSubscriptionsURI string `env:"BILLING_SUBSCRIPTIONS_URI" envDefault:""`
+	// BillingTenantID / BillingPartitionID name the Stawi CV partition the
+	// billing subscriptions, invoices and their checkout sessions live in
+	// (sent as X-Tenant-Id / X-Partition-Id). Empty falls back to
+	// NOTIFICATION_SENDER_TENANT_ID / NOTIFICATION_SENDER_PARTITION_ID (the
+	// same product partition). Required with BILLING_SUBSCRIPTIONS_URI.
+	BillingTenantID    string `env:"BILLING_TENANT_ID" envDefault:""`
+	BillingPartitionID string `env:"BILLING_PARTITION_ID" envDefault:""`
+	// BillingLifecycleQueueURI is the Frame queue service-billing publishes
+	// SubscriptionLifecycleEvents to for this product (an integration route
+	// or its default BILLING_SUBSCRIPTION_LIFECYCLE_TOPIC_URI). Empty
+	// disables the consumer; the reconciler still mirrors subscriptions.
+	BillingLifecycleQueueURI  string `env:"BILLING_LIFECYCLE_QUEUE_URI" envDefault:""`
+	BillingLifecycleQueueName string `env:"BILLING_LIFECYCLE_QUEUE_NAME" envDefault:"billing.subscription.lifecycle"`
 	// PublicSiteURL is the public site origin, the one place this service
 	// takes it from: checkout return and cancel URLs
 	// (…/dashboard/?billing=success), e-mail links and the pricing link.
@@ -371,4 +392,15 @@ type CandidatesConfig struct {
 	WhatsAppAssistantWindowLimit int           `env:"WHATSAPP_ASSISTANT_WINDOW_LIMIT" envDefault:"20"`
 	WhatsAppAssistantWindow      time.Duration `env:"WHATSAPP_ASSISTANT_WINDOW" envDefault:"10m"`
 	WhatsAppAssistantDailyLimit  int           `env:"WHATSAPP_ASSISTANT_DAILY_LIMIT" envDefault:"150"`
+}
+
+// BillingPartition is the partition billing subscriptions live in:
+// BILLING_TENANT_ID / BILLING_PARTITION_ID, else the notification sender
+// partition (the Stawi CV product partition).
+func (c *CandidatesConfig) BillingPartition() (tenantID, partitionID string) {
+	tenantID, partitionID = strings.TrimSpace(c.BillingTenantID), strings.TrimSpace(c.BillingPartitionID)
+	if tenantID == "" && partitionID == "" {
+		return strings.TrimSpace(c.NotificationSenderTenantID), strings.TrimSpace(c.NotificationSenderPartitionID)
+	}
+	return tenantID, partitionID
 }

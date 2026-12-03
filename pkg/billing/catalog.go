@@ -28,6 +28,19 @@ const (
 	ProductATSReport PlanID = "ats_report"
 )
 
+// Recurrence says how a catalog item is billed.
+type Recurrence string
+
+const (
+	// RecurrenceMonthly items are subscriptions kept in service-billing:
+	// the first month is paid on the hosted checkout page and the plan then
+	// renews every month until cancelled.
+	RecurrenceMonthly Recurrence = "monthly"
+	// RecurrenceOneTime items are paid once on the hosted checkout page and
+	// never renew (CV ATS report, job posts).
+	RecurrenceOneTime Recurrence = "one_time"
+)
+
 // Plan is one catalog entry. The amounts are the source of truth the
 // checkout handler charges against — the UI's plans.ts prices are display
 // copy and must agree with these, but the server never trusts a
@@ -45,7 +58,13 @@ type Plan struct {
 	// USDCents is the authoritative charge amount in USD cents
 	// (1000 = US$10, 20000 = US$200). Prefer this for any /100 formatting.
 	USDCents int `json:"usd_cents"`
+	// Recurrence is how the item is billed. Empty means one-time: only the
+	// seeker plans renew.
+	Recurrence Recurrence `json:"recurrence"`
 }
+
+// Recurring reports whether the item is a monthly subscription.
+func (p Plan) Recurring() bool { return p.Recurrence == RecurrenceMonthly }
 
 // catalog is the sellable subscription catalog (two tiers). Mirrors ui/app/src/utils/plans.ts.
 var catalog = []Plan{
@@ -53,11 +72,13 @@ var catalog = []Plan{
 		ID: PlanStarter, Name: "Starter",
 		Description: "AI-matched jobs and digests — review and apply yourself from the dashboard.",
 		Interval:    "month", Amount: 10, Currency: "USD", USDCents: 1000,
+		Recurrence: RecurrenceMonthly,
 	},
 	{
 		ID: PlanManaged, Name: "Managed",
 		Description: "Priority AI-matched jobs and digests — higher invoke allowance and agent-priority alerts.",
 		Interval:    "month", Amount: 200, Currency: "USD", USDCents: 20000,
+		Recurrence: RecurrenceMonthly,
 	},
 }
 
@@ -67,6 +88,7 @@ var oneTimeProducts = []Plan{
 		ID: ProductATSReport, Name: "CV ATS Report",
 		Description: "Comprehensive ATS score against your matched jobs — emailed as an attachment.",
 		Interval:    "once", Amount: 2, Currency: "USD", USDCents: 200,
+		Recurrence: RecurrenceOneTime,
 	},
 }
 
@@ -85,6 +107,13 @@ func OfferedPlans() []Plan {
 			out = append(out, p)
 		}
 	}
+	return out
+}
+
+// OneTimeProducts returns every one-time purchase (never renews).
+func OneTimeProducts() []Plan {
+	out := make([]Plan, len(oneTimeProducts))
+	copy(out, oneTimeProducts)
 	return out
 }
 
@@ -114,6 +143,19 @@ func ProductByID(id PlanID) (Plan, bool) {
 // ATSReportProduct returns the fixed $2 ATS report product.
 func ATSReportProduct() Plan {
 	return oneTimeProducts[0]
+}
+
+// RecurringPlans returns the monthly subscription plans (every seeker plan,
+// offered or not, so existing subscribers keep resolving). The billing
+// catalog sync publishes exactly these to service-billing.
+func RecurringPlans() []Plan {
+	out := make([]Plan, 0, len(catalog))
+	for _, p := range catalog {
+		if p.Recurring() {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Catalog returns the plan catalog in display order.

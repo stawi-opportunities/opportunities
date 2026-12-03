@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"buf.build/gen/go/antinvestor/billing/connectrpc/go/v2/collection/v1/collectionv1connect"
 	"buf.build/gen/go/antinvestor/billing/connectrpc/go/v2/v1/billingv1connect"
 	"buf.build/gen/go/antinvestor/files/connectrpc/go/v2/files/v1/filesv1connect"
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
@@ -147,4 +148,27 @@ func NewTrustageWorkflowClient(
 		Endpoint:  trustageURL,
 		ServiceID: servicecatalog.ServiceTrustage,
 	}, workflowv1connect.NewWorkflowServiceClient)
+}
+
+// BillingSubscriptionClients are the service-billing clients the seeker
+// subscriptions use: BillingService (catalog, GetSubscription) and
+// CollectionService (StartSubscription, ConfirmPayment, CollectPayment,
+// CancelSubscription), both dialled with the service_billing audience.
+type BillingSubscriptionClients struct {
+	Billing    billingv1connect.BillingServiceClient
+	Collection collectionv1connect.CollectionServiceClient
+}
+
+// NewBillingSubscriptionClients dials service-billing at uri.
+func NewBillingSubscriptionClients(ctx context.Context, cfg any, uri string) (BillingSubscriptionClients, error) {
+	target := apis.ServiceTarget{Endpoint: uri, ServiceID: servicecatalog.ServiceBilling}
+	bill, err := connection.NewServiceClient(ctx, cfg, target, billingv1connect.NewBillingServiceClient)
+	if err != nil {
+		return BillingSubscriptionClients{}, fmt.Errorf("billing client: %w", err)
+	}
+	coll, err := connection.NewServiceClient(ctx, cfg, target, collectionv1connect.NewCollectionServiceClient)
+	if err != nil {
+		return BillingSubscriptionClients{}, fmt.Errorf("billing collection client: %w", err)
+	}
+	return BillingSubscriptionClients{Billing: bill, Collection: coll}, nil
 }

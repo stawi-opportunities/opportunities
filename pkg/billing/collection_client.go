@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // CollectionClient is the product-facing surface for service-billing
@@ -14,6 +15,16 @@ type CollectionClient interface {
 	StartSubscription(ctx context.Context, in StartSubscriptionRequest) (StartSubscriptionResult, error)
 	ConfirmPayment(ctx context.Context, sessionRef string) (ConfirmPaymentResult, error)
 	CancelSubscription(ctx context.Context, subscriptionID string) (CancelSubscriptionResult, error)
+	// CollectPayment opens the hosted checkout page for an issued invoice
+	// (a renewal billing could not charge on its own).
+	CollectPayment(ctx context.Context, in CollectPaymentRequest) (StartSubscriptionResult, error)
+}
+
+// CollectPaymentRequest mirrors CollectionService.CollectPayment.
+type CollectPaymentRequest struct {
+	InvoiceID string
+	ReturnURL string
+	Methods   []string
 }
 
 // StartSubscriptionRequest mirrors CollectionService.StartSubscription.
@@ -71,6 +82,10 @@ func (NopCollectionClient) CancelSubscription(context.Context, string) (CancelSu
 	return CancelSubscriptionResult{}, fmt.Errorf("%w: collection client not configured", ErrGatewayUnavailable)
 }
 
+func (NopCollectionClient) CollectPayment(context.Context, CollectPaymentRequest) (StartSubscriptionResult, error) {
+	return StartSubscriptionResult{}, fmt.Errorf("%w: collection client not configured", ErrGatewayUnavailable)
+}
+
 // ValidateStartSubscriptionInput checks required fields before RPC.
 func ValidateStartSubscriptionInput(in StartSubscriptionRequest) error {
 	if strings.TrimSpace(in.ProfileID) == "" {
@@ -99,17 +114,28 @@ const (
 	LifecyclePastDue       = "subscription.past_due"
 )
 
-// LifecycleEvent is the payload product workers consume for entitlement cache.
+// LifecycleEvent is service-billing's SubscriptionLifecycleEvent, the JSON
+// payload product workers consume to mirror subscription state.
 type LifecycleEvent struct {
-	Event              string `json:"event"`
-	SubscriptionID     string `json:"subscription_id"`
-	ProfileID          string `json:"profile_id"`
-	PlanID             string `json:"plan_id"`
-	ExternalEntityID   string `json:"external_entity_id,omitempty"`
-	ExternalEntityType string `json:"external_entity_type,omitempty"`
-	InvoiceID          string `json:"invoice_id,omitempty"`
-	State              string `json:"state,omitempty"`
+	Event              string         `json:"event"`
+	SubscriptionID     string         `json:"subscription_id"`
+	ProfileID          string         `json:"profile_id"`
+	PlanID             string         `json:"plan_id"`
+	CatalogVersionID   string         `json:"catalog_version_id,omitempty"`
+	State              string         `json:"state,omitempty"`
+	Currency           string         `json:"currency,omitempty"`
+	ExternalEntityID   string         `json:"external_entity_id,omitempty"`
+	ExternalEntityType string         `json:"external_entity_type,omitempty"`
+	InvoiceID          string         `json:"invoice_id,omitempty"`
+	PartitionID        string         `json:"partition_id,omitempty"`
+	TenantID           string         `json:"tenant_id,omitempty"`
+	Data               map[string]any `json:"data,omitempty"`
+	OccurredAt         time.Time      `json:"occurred_at"`
 }
+
+// ExternalEntityTypeSeeker tags billing subscriptions started for a
+// Stawi CV job seeker (external_entity_id is the candidate id).
+const ExternalEntityTypeSeeker = "stawi_cv_seeker"
 
 // EntitlementStatus maps lifecycle events to local subscription cache values.
 func EntitlementStatus(event string) string {

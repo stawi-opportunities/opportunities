@@ -30,12 +30,73 @@ type CheckoutRecord struct {
 	ActivationError string `gorm:"type:text;not null;default:''"`
 	// PaidAt is when the checkout moved to paid (first time); "newer
 	// purchase" decisions compare payment time, not checkout creation.
-	PaidAt *time.Time `gorm:"type:timestamptz"`
+	PaidAt *time.Time `gorm:"type:timestamptz;index:idx_candidate_checkouts_refund_watch,where:status = 'paid' AND refund_applied_at IS NULL"`
 	// ActivationOutcome: applied | superseded (a newer purchase was already
 	// active; review for refund) | already_held.
 	ActivationOutcome string `gorm:"type:text;not null;default:''"`
+	// Kind is "subscription" when the checkout started a service-billing
+	// subscription (prompt_id is then billing's checkout session ref).
+	Kind string `gorm:"type:text;not null;default:''"`
+	// BillingSubscriptionID / BillingInvoiceID: the billing subscription and
+	// signup invoice a subscription checkout pays.
+	BillingSubscriptionID string `gorm:"type:text;not null;default:''"`
+	BillingInvoiceID      string `gorm:"type:text;not null;default:''"`
+	// RefundState is the checkout refund signal last read for the paid
+	// session: '' (none), partial or full; RefundedAmount its amount.
+	RefundState    string `gorm:"type:text;not null;default:''"`
+	RefundedAmount string `gorm:"type:text;not null;default:''"`
+	// RefundCheckedAt rotates the refund watch through paid checkouts.
+	RefundCheckedAt *time.Time `gorm:"type:timestamptz"`
+	// RefundAppliedAt is the claim that a full refund ended what this
+	// payment bought (set once, in the same transaction as the candidate
+	// change), so replays never end a later purchase.
+	RefundAppliedAt *time.Time `gorm:"type:timestamptz"`
+	// RefundCancelledAt is when the refunded subscription's renewal was
+	// cancelled in billing; NULL with RefundAppliedAt set means retry.
+	RefundCancelledAt *time.Time `gorm:"type:timestamptz"`
 }
 
 func (CheckoutRecord) TableName() string { return "candidate_checkouts" }
 
-func Schema() []any { return []any{&CheckoutRecord{}} }
+func Schema() []any {
+	return []any{&CheckoutRecord{}, &PlanBinding{}, &LifecycleReceipt{}}
+}
+
+// PlanBinding records which service-billing plan sells a seeker plan: the
+// matching setup Job publishes a billing catalog version for the recurring
+// plans (SyncCatalog) and writes one row per plan, so checkout finds the
+// billing ids by plan code at runtime. Rows of older catalog versions stay
+// (Current=false) so lifecycle events of existing subscribers still map
+// back to their plan code.
+type PlanBinding struct {
+	// BillingPlanID is service-billing's plan id.
+	BillingPlanID string `gorm:"primaryKey;type:text"`
+	// PlanCode is the product plan id (starter, managed).
+	PlanCode         string `gorm:"type:text;not null;index:idx_billing_plan_bindings_current,priority:1,where:current"`
+	CatalogID        string `gorm:"type:text;not null"`
+	CatalogVersionID string `gorm:"type:text;not null"`
+	// SpecHash fingerprints the plan as published (code, name, price,
+	// currency, interval); a change makes the setup Job publish a new
+	// catalog version.
+	SpecHash    string    `gorm:"type:text;not null"`
+	AmountCents int64     `gorm:"not null"`
+	Currency    string    `gorm:"type:text;not null"`
+	Current     bool      `gorm:"not null;default:false;index:idx_billing_plan_bindings_current,priority:2,where:current"`
+	CreatedAt   time.Time `gorm:"not null;default:now()"`
+}
+
+func (PlanBinding) TableName() string { return "billing_plan_bindings" }
+
+// LifecycleReceipt is the idempotency claim of one billing lifecycle
+// effect (an event per subscription and invoice, or a refund). Inserted in
+// the same transaction as the candidate change it guards.
+type LifecycleReceipt struct {
+	Key            string    `gorm:"primaryKey;type:text"`
+	Event          string    `gorm:"type:text;not null"`
+	SubscriptionID string    `gorm:"type:text;not null;default:'';index"`
+	InvoiceID      string    `gorm:"type:text;not null;default:''"`
+	CandidateID    string    `gorm:"type:text;not null;default:''"`
+	CreatedAt      time.Time `gorm:"not null;default:now()"`
+}
+
+func (LifecycleReceipt) TableName() string { return "billing_lifecycle_receipts" }

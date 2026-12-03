@@ -53,6 +53,69 @@ PUBLIC_SITE_URL: https://stawicv.com
 Provider credentials (Fincra for cards) live on the payment platform, not in
 matching.
 
+## Monthly seeker subscriptions (service-billing)
+
+With `BILLING_SUBSCRIPTIONS_URI` set, the seeker plans (Starter, Managed) are
+monthly subscriptions kept in service-billing, which is the source of truth;
+`candidate_profiles` mirrors them (`subscription`, `billing_subscription_id`,
+`current_period_end`, `cancel_at_period_end`). One-time items (CV ATS report,
+job posts) keep the hosted checkout path above. Unset, seeker plans are still
+sold as one-month passes. People holding a one-month pass keep it until it
+ends; nothing is migrated.
+
+```
+setup Job   bootstrap step → billing.SyncCatalog: one published catalog version
+            (catalog_id stawi-cv-seekers) with a plan per seeker plan
+            (external_id = plan code, FLAT "subscription_fee" component, tier
+            flat_fee = monthly price, USD); ids recorded in billing_plan_bindings
+            (looked up by plan code; new version only when a price/name changes)
+checkout    POST /billing/checkout → CollectionService.StartSubscription
+            (profile_id = JWT sub, external_entity_id = candidate id,
+            external_entity_type stawi_cv_seeker, methods [card],
+            return_url /dashboard/?billing=success) → redirect to page_url;
+            candidate_checkouts row keyed by billing's session_ref (kind=subscription)
+confirm     status poll / reconciler: session completed → ConfirmPayment(session_ref)
+            → GetSubscription (currentPeriodEnd) → candidate paid to that end
+lifecycle   queue consumer (BILLING_LIFECYCLE_QUEUE_URI): activated/billed → paid
+            (once per invoice, billing_lifecycle_receipts); payment_failed
+            (no_saved_instrument) → CollectPayment(invoice) + renewal email with
+            the pay link (pass reminder template, pay_url branch), once per
+            invoice; past_due → past_due; cancelled → no renewal, plan ends at
+            period end
+reconciler  also reads every billing subscriber with GetSubscription (events are
+            best-effort) and watches refunds of seeker plan payments for 30 days
+            (checkout GET /internal/v1/sessions/{ref}?include=refunds): full →
+            paid period ends now (free plan) + CancelSubscription, once; partial →
+            recorded only
+cancel      POST /billing/cancel → CollectionService.CancelSubscription (end of
+            period); a one-month pass only turns its reminders off
+```
+
+Billing calls run in the Stawi CV partition: the clients set the context
+tenancy and the common partition interceptor sends X-Tenant-Id /
+X-Partition-Id, which service-billing adopts for an internal service account.
+
+### Env (matching, runtime and setup Job)
+
+```yaml
+BILLING_SUBSCRIPTIONS_URI: http://service-billing.finance.svc:80   # empty = passes
+BILLING_TENANT_ID: <stawi cv tenant>        # default NOTIFICATION_SENDER_TENANT_ID
+BILLING_PARTITION_ID: <stawi cv partition>  # default NOTIFICATION_SENDER_PARTITION_ID
+BILLING_LIFECYCLE_QUEUE_URI: nats://…        # billing's lifecycle topic/route for this product; empty = reconciler only
+BILLING_LIFECYCLE_QUEUE_NAME: billing.subscription.lifecycle
+```
+
+The refund watch uses the existing `CHECKOUT_SERVICE_URI` /
+`CHECKOUT_INTERNAL_TOKEN`. The setup Job needs `BILLING_SUBSCRIPTIONS_URI`
+and the partition too (it publishes the catalog); a failed sync fails the Job.
+
+### Grants (service-authentication tenancy, opportunities-matching SA)
+
+`service_billing`: `subscription_manage`, `subscription_view`,
+`payment_collect`, `catalog_view`, `catalog_manage`, `plan_manage`,
+`component_manage` and `tier_manage` (CreateTier carries the fee; the setup
+Job's catalog sync needs it).
+
 ## Smoke test
 
 ```bash

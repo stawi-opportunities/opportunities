@@ -3,6 +3,8 @@ package v1
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -192,4 +194,44 @@ func sendPassNotice(ctx context.Context, deps PassRemindersDeps, site, template 
 // the plan to buy again.
 func RenewURL(site, plan string) string {
 	return strings.TrimRight(site, "/") + "/dashboard/?renew=" + url.QueryEscape(plan) + "#billing"
+}
+
+// RenewalPayReminder sends a billing subscription's "renewal due" email
+// with the renewal invoice's pay link, through the same template and
+// channel as the pass reminders (the template's pay_url branch). It is the
+// billing lifecycle consumer's RenewalReminder.
+func RenewalPayReminder(send PassNoticeSender, templates notify.Templates, publicSiteURL string) billing.RenewalReminder {
+	site := strings.TrimRight(publicSiteURL, "/")
+	return func(ctx context.Context, n billing.RenewalNotice) error {
+		if send == nil {
+			return errors.New("renewal reminder: notification client not configured")
+		}
+		profileID := strings.TrimSpace(n.ProfileID)
+		if profileID == "" {
+			profileID = n.CandidateID
+		}
+		planName := ""
+		if p, ok := billing.PlanByID(billing.PlanID(strings.TrimSpace(n.PlanCode))); ok {
+			planName = p.Name
+		}
+		vars := map[string]any{
+			"candidate_id":  n.CandidateID,
+			"plan_name":     planName,
+			"pay_url":       n.PayURL,
+			"renew_url":     n.PayURL,
+			"dashboard_url": site + "/dashboard/#billing",
+			"access_until":  "",
+		}
+		if !n.PeriodEnd.IsZero() {
+			vars["access_until"] = n.PeriodEnd.UTC().Format("2 January 2006")
+		}
+		if err := send(ctx, notify.Message{
+			Template:  templates.PassEndingSoonTemplate(),
+			ProfileID: profileID,
+			Variables: vars,
+		}); err != nil {
+			return fmt.Errorf("renewal reminder: %w", err)
+		}
+		return nil
+	}
 }
