@@ -115,13 +115,22 @@ describe('resolveUserStage', () => {
     expect(s.label).toMatch(/Matching/i);
   });
 
-  it('dashboard_past_due when past_due', () => {
+  it.each(['paused', 'past_due'])('dashboard_paused when %s: dashboard, not entitled', (status) => {
     const s = resolveUserStage({
       ...base,
-      subscriptionStatus: 'past_due',
+      subscriptionStatus: status,
       profileReady: true,
+      freeTierDashboard: false,
     });
-    expect(s.stage).toBe('dashboard_past_due');
+    expect(s.stage).toBe('dashboard_paused');
+    expect(s.entitled).toBe(false);
+    expect(s.dashboardAllowed).toBe(true);
+    expect(s.homePath).toBe('/dashboard/');
+  });
+
+  it('a paused plan returning from its renewal payment is confirmed first', () => {
+    const s = resolveUserStage({ ...base, subscriptionStatus: 'paused', billingReturn: true });
+    expect(s.stage).toBe('confirming_payment');
   });
 
   it('subscription_error when subscription fetch failed with no status', () => {
@@ -200,10 +209,10 @@ describe('stage labels are obvious once resolved', () => {
       label: /matching/i,
     },
     {
-      name: 'past due',
-      input: { subscriptionStatus: 'past_due', profileReady: true },
-      stage: 'dashboard_past_due',
-      label: /past due/i,
+      name: 'paused',
+      input: { subscriptionStatus: 'paused', profileReady: true },
+      stage: 'dashboard_paused',
+      label: /paused/i,
     },
   ] as const;
 

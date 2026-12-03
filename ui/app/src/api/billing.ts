@@ -221,6 +221,32 @@ export async function cancelSubscription(input: CancelInput): Promise<CancelResp
   return { success: Boolean(res.success), access_until: passEnd(res) ?? '' };
 }
 
+// ── Renewal of a paused plan ─────────────────────────────────────
+
+/**
+ * POST /billing/renew answer. "redirect": pay the outstanding renewal on
+ * redirect_url (prompt_id is polled on return, like a checkout). "active":
+ * the plan is back (access_until is the new period end). "confirming":
+ * billing has the payment and restores the plan within moments.
+ */
+export interface RenewResponse {
+  status: 'redirect' | 'active' | 'confirming';
+  redirect_url?: string;
+  prompt_id?: string;
+  access_until?: string;
+}
+
+/**
+ * POST /billing/renew — auth'd. Pays the outstanding renewal of a paused
+ * monthly subscription; billing restores the plan at once for a full month
+ * from the payment. 409 payment_in_progress while a phone payment request
+ * awaits approval, no_outstanding_invoice when there is nothing to pay
+ * yet, plan_ended when the plan can no longer be renewed.
+ */
+export async function renewPausedPlan(): Promise<RenewResponse> {
+  return postBilling<RenewResponse>('renew', {});
+}
+
 // ── Invoice history ──────────────────────────────────────────────
 
 export interface Invoice {

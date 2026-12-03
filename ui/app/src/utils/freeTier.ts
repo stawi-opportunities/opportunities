@@ -6,8 +6,10 @@
 import { FREE_TIER, type FreeTier } from '@design/brand';
 
 export interface TierAccess {
-  /** True when the user has an entitled (paid / past-due / trial) subscription. */
+  /** True when the user has an entitled (paid / trial) subscription; a paused plan is free. */
   paid: boolean;
+  /** A paused monthly plan (month ended unrenewed): free until it is renewed. */
+  paused?: boolean;
   limits: FreeTier;
 }
 
@@ -15,7 +17,11 @@ export function tierAccess(
   status: string | null | undefined,
   limits: FreeTier = FREE_TIER
 ): TierAccess {
-  return { paid: status === 'active' || status === 'past_due' || status === 'trial', limits };
+  return {
+    paid: status === 'active' || status === 'trial',
+    paused: status === 'paused' || status === 'past_due',
+    limits,
+  };
 }
 
 /** May this user use the one-tap apply shortcut on a match? */

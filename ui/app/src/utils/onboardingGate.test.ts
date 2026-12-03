@@ -150,7 +150,7 @@ describe('dashboard gate', () => {
   };
 
   it('incomplete: redirect to onboarding (free or paid)', () => {
-    for (const status of ['none', 'active', 'past_due']) {
+    for (const status of ['none', 'active', 'paused']) {
       const a = evaluateSubscriptionAccess({ ...base, status, onboardingComplete: false });
       expect(a.allowed).toBe(false);
       expect(a.shouldRedirect).toBe(true);

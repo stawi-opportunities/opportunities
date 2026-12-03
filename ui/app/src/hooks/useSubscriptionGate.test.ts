@@ -20,9 +20,10 @@ describe('isBillingReturnPath', () => {
 });
 
 describe('isPaidSubscriptionStatus', () => {
-  it('treats active and past_due as entitled', () => {
+  it('treats active as entitled; a paused plan is not', () => {
     expect(isPaidSubscriptionStatus('active')).toBe(true);
-    expect(isPaidSubscriptionStatus('past_due')).toBe(true);
+    expect(isPaidSubscriptionStatus('paused')).toBe(false);
+    expect(isPaidSubscriptionStatus('past_due')).toBe(false);
   });
 
   it('rejects unpaid and non-confirmed statuses', () => {
@@ -61,7 +62,7 @@ describe('evaluateSubscriptionAccess', () => {
     });
   });
 
-  it('allows when status is active or past_due', () => {
+  it('allows when status is active or paused (paused keeps its dashboard)', () => {
     expect(evaluateSubscriptionAccess({ ...base, status: 'active' })).toMatchObject({
       allowed: true,
       block: false,
@@ -69,7 +70,9 @@ describe('evaluateSubscriptionAccess', () => {
       shouldRedirect: false,
       confirmingPayment: false,
     });
-    expect(evaluateSubscriptionAccess({ ...base, status: 'past_due' })).toMatchObject({
+    expect(
+      evaluateSubscriptionAccess({ ...base, status: 'paused', freeTierDashboard: false })
+    ).toMatchObject({
       allowed: true,
       shouldRedirect: false,
     });
@@ -125,7 +128,7 @@ describe('evaluateSubscriptionAccess', () => {
       shouldRedirect: false,
       redirectPath: '/dashboard/',
     });
-    expect(evaluateSubscriptionAccess({ ...base, status: 'past_due' })).toMatchObject({
+    expect(evaluateSubscriptionAccess({ ...base, status: 'paused' })).toMatchObject({
       allowed: true,
       shouldRedirect: false,
       redirectPath: '/dashboard/',

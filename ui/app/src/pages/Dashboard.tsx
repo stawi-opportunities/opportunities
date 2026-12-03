@@ -39,6 +39,7 @@ import { WhatsAppCard } from '@/components/whatsapp/WhatsAppJoin';
 import { UserStageBanner } from '@/components/UserStageBanner';
 import { BRAND } from '@design/brand';
 import { onboardingComplete } from '@/utils/onboardingGate';
+import { isPaidSubscriptionStatus, isPausedSubscriptionStatus } from '@/utils/userStage';
 
 /**
  * Map legacy hashes and query to canonical section + optional settings tab.
@@ -176,11 +177,13 @@ export default function Dashboard() {
 
   const sub = subQ.data;
   const plan = normalizePlan(sub?.plan ?? null);
-  // Gate already required entitled status (active | past_due).
-  const isActive = sub?.status === 'active' || sub?.status === 'past_due';
+  const isActive = isPaidSubscriptionStatus(sub?.status);
+  // A paused monthly plan keeps its billing panel (with "Renew"); its
+  // shortlist is the free one until it is renewed.
+  const isPausedPlan = isPausedSubscriptionStatus(sub?.status) && sub?.kind === 'subscription';
   const subscription = sub?.status ?? 'none';
   const subscriptionPanel =
-    isActive && plan ? (
+    (isActive || isPausedPlan) && plan ? (
       <BillingPanel
         plan={plan}
         accessUntil={sub?.access_until}
@@ -188,9 +191,11 @@ export default function Dashboard() {
         kind={sub?.kind}
         renews={sub?.renews}
         nextChargeAt={sub?.next_charge_at}
+        pausedSince={sub?.paused_since}
         status={sub?.status}
         renewState={renewal.state}
         onRenew={(p) => void renewal.renew(p)}
+        onRestored={() => void subQ.refetch()}
         onOpenPlanChange={() => setShowPlanChange(true)}
         onOpenCancel={() => setShowCancel(true)}
         t={t}

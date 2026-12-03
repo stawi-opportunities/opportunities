@@ -10,8 +10,10 @@ import { passDate } from '@/utils/pass';
 vi.mock('@/api/billing', () => ({
   fetchInvoices: vi.fn().mockResolvedValue([]),
   cancelSubscription: vi.fn(),
+  renewPausedPlan: vi.fn(),
 }));
 const cancelSubscription = billing.cancelSubscription as ReturnType<typeof vi.fn>;
+const renewPausedPlan = billing.renewPausedPlan as ReturnType<typeof vi.fn>;
 
 const t = (k: StringKey) => CATALOG.en[k];
 const NOW = Date.parse('2026-12-25T12:00:00Z');
@@ -80,14 +82,6 @@ describe('BillingPanel: monthly subscription', () => {
     expect(screen.queryByTestId('buy-next-month')).toBeNull();
   });
 
-  it('past due: says the renewal payment is due and where the pay link is', () => {
-    panel({ kind: 'subscription', renews: true, status: 'past_due' });
-    expect(screen.getByTestId('renewal-due')).toHaveTextContent(
-      'Your renewal payment is due. Check your email for the pay link.'
-    );
-    expect(screen.queryByTestId('buy-next-month')).toBeNull();
-  });
-
   it('a renew link for a subscriber explains there is nothing to buy', () => {
     panel({
       kind: 'subscription',
@@ -98,6 +92,81 @@ describe('BillingPanel: monthly subscription', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       `You already have a monthly subscription, so there is nothing to buy. It renews on ${DATE}.`
     );
+  });
+});
+
+describe('BillingPanel: paused monthly subscription', () => {
+  const ENDED = '2026-12-20T00:00:00Z';
+  const paused = (props: Partial<Parameters<typeof BillingPanel>[0]> = {}) =>
+    panel({
+      kind: 'subscription',
+      renews: false,
+      status: 'paused',
+      accessUntil: ENDED,
+      pausedSince: ENDED,
+      ...props,
+    });
+
+  it('says the plan is paused, since when, and offers only "Renew"', () => {
+    paused();
+    expect(screen.getByTestId('plan-paused')).toHaveTextContent(
+      'Your plan is paused — renew to continue'
+    );
+    expect(screen.getByTestId('paused-since')).toHaveTextContent(`Paused since ${passDate(ENDED)}`);
+    expect(screen.queryByTestId('access-until')).toBeNull();
+    expect(screen.queryByTestId('cancel-renewal')).toBeNull();
+    expect(screen.queryByTestId('buy-next-month')).toBeNull();
+    expect(screen.getByTestId('renew-paused')).toHaveTextContent('Renew');
+  });
+
+  it('"Renew" sends the payer to the renewal pay page and remembers it for the return', async () => {
+    const assign = vi.fn();
+    const original = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...original, assign },
+    });
+    try {
+      renewPausedPlan.mockResolvedValue({
+        status: 'redirect',
+        redirect_url: 'https://pay.test/c/renew',
+        prompt_id: 'sess_r1',
+      });
+      paused();
+      fireEvent.click(screen.getByTestId('renew-paused'));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay.test/c/renew'));
+      expect(localStorage.getItem('stawi.billing.pending_prompt_id')).toBe('sess_r1');
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original });
+      localStorage.clear();
+    }
+  });
+
+  it('already paid: the plan is back and the subscription is refetched', async () => {
+    renewPausedPlan.mockResolvedValue({ status: 'active', access_until: '2027-01-25T00:00:00Z' });
+    const onRestored = vi.fn();
+    paused({ onRestored });
+    fireEvent.click(screen.getByTestId('renew-paused'));
+    await waitFor(() =>
+      expect(screen.getByTestId('renew-done')).toHaveTextContent('Your plan is active again.')
+    );
+    expect(onRestored).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [
+      'payment_in_progress',
+      'A payment request for your renewal is waiting. Approve it on your phone, or try again in a few minutes.',
+    ],
+    ['no_outstanding_invoice', 'Your renewal is not ready to pay yet. Try again in a few minutes.'],
+    ['plan_ended', 'This plan has ended. Choose a plan to subscribe again.'],
+    ['boom', "We couldn't open the payment. You have not been charged."],
+  ])('a %s refusal says what to do', async (code, message) => {
+    renewPausedPlan.mockRejectedValue(new Error(`409 ${code}`));
+    paused();
+    fireEvent.click(screen.getByTestId('renew-paused'));
+    await waitFor(() => expect(screen.getByTestId('renew-error')).toHaveTextContent(message));
+    expect(screen.getByTestId('renew-paused')).not.toBeDisabled();
   });
 });
 

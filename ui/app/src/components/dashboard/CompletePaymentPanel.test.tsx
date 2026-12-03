@@ -13,8 +13,8 @@ describe('CompletePaymentPanel', () => {
     );
   });
 
-  it('still warns when a payment failed', () => {
-    render(<CompletePaymentPanel plan="starter" status="past_due" />);
-    expect(screen.getByText(/didn't go through/)).toBeInTheDocument();
+  it('says a paused plan is paused and keeps its plan', () => {
+    render(<CompletePaymentPanel plan="starter" status="paused" />);
+    expect(screen.getByText('Your plan is paused')).toBeInTheDocument();
   });
 });

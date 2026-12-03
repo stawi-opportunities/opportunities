@@ -278,6 +278,17 @@ export interface Strings {
   'dash.monthlySubscription': string;
   'dash.renewalCancelledUntil': string;
   'dash.renewalDue': string;
+  'dash.planPaused': string;
+  'dash.planPausedHint': string;
+  'dash.pausedSince': string;
+  'dash.renewNow': string;
+  'dash.renewOpening': string;
+  'dash.renewInProgress': string;
+  'dash.renewNotReady': string;
+  'dash.renewEnded': string;
+  'dash.renewFailed': string;
+  'dash.renewConfirming': string;
+  'dash.renewDone': string;
   'dash.perMonthRenewing': string;
   'dash.buyNextMonth': string;
   'dash.changePlanOrCancel': string;
@@ -1032,6 +1043,19 @@ const en: Strings = {
   'dash.monthlySubscription': 'Monthly subscription',
   'dash.renewalCancelledUntil': 'Renewal cancelled. Access until',
   'dash.renewalDue': 'Your renewal payment is due. Check your email for the pay link.',
+  'dash.planPaused': 'Your plan is paused — renew to continue',
+  'dash.planPausedHint':
+    'Your month ended without a renewal, so you are on the free plan for now. Renew and your plan is back at once, for a full month from the day you pay.',
+  'dash.pausedSince': 'Paused since',
+  'dash.renewNow': 'Renew',
+  'dash.renewOpening': 'Opening payment…',
+  'dash.renewInProgress':
+    'A payment request for your renewal is waiting. Approve it on your phone, or try again in a few minutes.',
+  'dash.renewNotReady': 'Your renewal is not ready to pay yet. Try again in a few minutes.',
+  'dash.renewEnded': 'This plan has ended. Choose a plan to subscribe again.',
+  'dash.renewFailed': "We couldn't open the payment. You have not been charged.",
+  'dash.renewConfirming': 'Your payment is being confirmed. Your plan is back in a moment.',
+  'dash.renewDone': 'Your plan is active again.',
   'dash.perMonthRenewing': 'a month',
   'dash.buyNextMonth': 'Buy next month',
   'dash.changePlanOrCancel': 'Change plan or cancel →',

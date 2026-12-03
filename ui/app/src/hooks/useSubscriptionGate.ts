@@ -144,7 +144,7 @@ export function evaluateSubscriptionAccess(input: {
       };
     case 'dashboard_ready':
     case 'dashboard_setup':
-    case 'dashboard_past_due':
+    case 'dashboard_paused':
       return {
         allowed: true,
         block: false,

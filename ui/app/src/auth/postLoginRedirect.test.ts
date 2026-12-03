@@ -89,8 +89,10 @@ describe('resolvePostLoginPath', () => {
     expect(resolvePostLoginPath('/administrator/', 'active')).toBe('/dashboard/');
   });
 
-  it('treats past_due as entitled (dunning grace)', () => {
-    expect(resolvePostLoginPath('/', 'past_due')).toBe('/dashboard/');
+  it('sends a paused plan to its dashboard (to renew it), even behind the paywall', () => {
+    expect(resolvePostLoginPath('/', 'paused')).toBe('/dashboard/');
+    expect(resolvePostLoginPath('/', 'paused', false)).toBe('/dashboard/');
+    expect(resolvePostLoginPath('/', 'past_due', false)).toBe('/dashboard/');
   });
 
   it('sends known unpaid statuses to onboarding only (hard paywall)', () => {
@@ -113,6 +115,7 @@ describe('resolvePostLoginPath', () => {
   it('agrees with resolveUserStage.homePath for every common status (no thrash)', () => {
     const statuses = [
       'active',
+      'paused',
       'past_due',
       'none',
       'cancelled',

@@ -8,14 +8,18 @@ import { fetchInvoices, type Invoice } from '@/api/billing';
 import type { StringKey } from '@/i18n/strings';
 import { passDate, renewalOpen } from '@/utils/pass';
 import type { RenewState } from '@/hooks/useRenewLink';
+import { usePausedRenewal } from '@/hooks/usePausedRenewal';
 import type { MeSubscription, SubscriptionKind } from '@/api/profile';
+import { isPausedSubscriptionStatus } from '@/utils/userStage';
 
 /**
  * The current plan and receipts. A monthly subscription (kind
  * "subscription") renews itself until cancelled: it shows the renewal date
  * and "Cancel renewal". A legacy one-month pass (kind "pass" or unknown)
  * never renews: it offers the next month in its last week and "Stop
- * reminders".
+ * reminders". A paused subscription (its month ended without a renewal)
+ * says so and offers "Renew", which pays the outstanding renewal and
+ * brings the plan back at once.
  */
 export function BillingPanel({
   plan,
@@ -24,9 +28,11 @@ export function BillingPanel({
   kind,
   renews,
   nextChargeAt,
+  pausedSince,
   status,
   renewState,
   onRenew,
+  onRestored,
   onOpenPlanChange,
   onOpenCancel,
   t,
@@ -43,10 +49,14 @@ export function BillingPanel({
   renews?: boolean;
   /** When billing charges the renewal; can be before accessUntil (carried pass days). */
   nextChargeAt?: string;
-  /** GET /me/subscription status; "past_due" means a renewal payment is due. */
+  /** When a paused plan's paid access ended. */
+  pausedSince?: string;
+  /** GET /me/subscription status; "paused" means the month ended unrenewed. */
   status?: MeSubscription['status'];
   renewState?: RenewState;
   onRenew: (plan: PlanId) => void;
+  /** A paused plan was renewed (or ended) without leaving the page: refetch it. */
+  onRestored?: () => void;
   onOpenPlanChange: () => void;
   onOpenCancel: () => void;
   t: (k: StringKey, fallback?: string) => string;
@@ -74,13 +84,72 @@ export function BillingPanel({
     };
   }, []);
 
+  const pausedRenewal = usePausedRenewal(onRestored);
+
   const until = passDate(accessUntil);
   // Billing's charge date; access can run on past it on carried pass days.
   const renewsOn = passDate(nextChargeAt) || until;
   const starting = renewState?.kind === 'starting';
 
+  if (kind === 'subscription' && isPausedSubscriptionStatus(status)) {
+    const since = passDate(pausedSince) || until;
+    const renewing = pausedRenewal.state.kind === 'starting';
+    return (
+      <div className="space-y-6">
+        <Panel title={t('settings.sectionSubscription')}>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-main">
+                <span className="font-semibold">{info.name}</span>
+                <span className="text-secondary"> · {t('dash.monthlySubscription')}</span>
+              </p>
+              {since && (
+                <p className="mt-1 text-sm text-secondary" data-testid="paused-since">
+                  {t('dash.pausedSince')} <b className="text-main">{since}</b>
+                </p>
+              )}
+            </div>
+            <p className="text-right">
+              <span className="text-2xl font-semibold">{price.display}</span>
+              <span className="block text-xs text-secondary">{t('dash.perMonthRenewing')}</span>
+            </p>
+          </div>
+
+          <div className="callout-warn mt-4" role="alert" data-testid="plan-paused">
+            <p className="font-semibold">{t('dash.planPaused')}</p>
+            <p className="mt-1 text-sm">{t('dash.planPausedHint')}</p>
+          </div>
+          {pausedRenewal.state.kind === 'error' && (
+            <p className="callout-warn mt-4" role="alert" data-testid="renew-error">
+              {t(pausedRenewal.state.message)}
+            </p>
+          )}
+          {pausedRenewal.state.kind === 'done' && (
+            <p className="callout mt-4" role="status" data-testid="renew-done">
+              {t(pausedRenewal.state.message)}
+            </p>
+          )}
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              type="button"
+              onClick={() => void pausedRenewal.renew()}
+              disabled={renewing}
+              data-testid="renew-paused"
+            >
+              {renewing ? t('dash.renewOpening') : t('dash.renewNow')}
+            </Button>
+          </div>
+        </Panel>
+
+        <ReceiptsPanel loading={historyLoading} invoices={invoices} t={t} />
+      </div>
+    );
+  }
+
   if (kind === 'subscription') {
-    const pastDue = status === 'past_due';
     return (
       <div className="space-y-6">
         <Panel title={t('settings.sectionSubscription')}>
@@ -120,11 +189,6 @@ export function BillingPanel({
             </p>
           </div>
 
-          {pastDue && (
-            <p className="callout-warn mt-4" role="alert" data-testid="renewal-due">
-              {t('dash.renewalDue')}
-            </p>
-          )}
           <p className="mt-3 text-sm text-secondary">
             {cancelAtPeriodEnd
               ? 'Your subscription will not renew and you will not be charged again.'

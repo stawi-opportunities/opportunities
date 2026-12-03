@@ -27,7 +27,8 @@ export interface PortfolioState {
  * (what was posted) and change (e.g. make checkout fail).
  */
 export interface CandidateState {
-  subscription: 'none' | 'active' | 'past_due' | 'cancelled';
+  /** 'paused': a monthly plan whose month ended unrenewed (free tier, plan kept). */
+  subscription: 'none' | 'active' | 'paused' | 'cancelled';
   plan: string | null;
   /** Ranked matches returned by GET /matching/me/opportunities?filter=matches. */
   matches: unknown[];
@@ -446,5 +447,5 @@ async function portfolioApi(route: Route, s: CandidateState, path: string, metho
 }
 
 function paid(s: CandidateState): boolean {
-  return s.subscription === 'active' || s.subscription === 'past_due';
+  return s.subscription === 'active';
 }

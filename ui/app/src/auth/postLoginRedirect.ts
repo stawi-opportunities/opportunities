@@ -5,7 +5,7 @@
  * resolveUserStage homePath so auth callback cannot disagree with
  * HomeRedirect / Onboarding leave / subscription gate for the same status:
  *
- *   entitled (active | past_due)     → /dashboard/
+ *   entitled (active), paused        → /dashboard/
  *   unpaid (none | cancelled|…)      → /onboarding/
  *   unknown (trial, weird, …)        → /dashboard/  (subscription_error shell)
  *
@@ -59,7 +59,7 @@ export function isContentReturnPath(path: string): boolean {
   return false;
 }
 
-export type SubscriptionStatus = 'active' | 'none' | 'canceled' | 'past_due' | string;
+export type SubscriptionStatus = 'active' | 'none' | 'canceled' | 'paused' | string;
 
 /**
  * Decide where to send the browser after a successful OIDC code exchange.
