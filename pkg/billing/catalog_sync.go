@@ -249,7 +249,12 @@ func buildVersion(ctx context.Context, admin CatalogAdmin, catalogID, currency s
 		if _, err := admin.CreateTier(ctx, &billingv1.CreateTierRequest{
 			ComponentId: comp.GetData().GetId(),
 			SortOrder:   0,
-			FlatFee:     minorMoney(currency, p.Price.AmountMinor),
+			// Billing stores tiers with NOT NULL lower_bound and unit_price
+			// (its pricing engine dereferences both): the only tier starts at
+			// 0 and a FLAT component is priced by its flat fee alone.
+			LowerBound: minorMoney(currency, 0),
+			UnitPrice:  minorMoney(currency, 0),
+			FlatFee:    minorMoney(currency, p.Price.AmountMinor),
 		}); err != nil {
 			return "", nil, fmt.Errorf("billing: catalog sync: create fee tier %s: %w", p.ID, err)
 		}
