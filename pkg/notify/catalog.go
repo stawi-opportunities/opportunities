@@ -220,7 +220,13 @@ func catalog(cfg Templates) []Definition {
 		{
 			Name:         cfg.ATSApplicantNewTemplate(),
 			LanguageCode: "en",
-			Description:  "ATS: someone applied to a free job post (to the poster; variables job_title, applicants_url). Email, SMS and WhatsApp bodies: a phone-only poster gets it by phone.",
+			// A phone-only poster gets it on WhatsApp, usually outside the 24-hour
+			// window: the Meta utility template MetaTemplateNewApplicant (EN, SW).
+			Extra: map[string]any{"whatsapp": map[string]any{
+				"name": MetaTemplateNewApplicant, "language": "en",
+				"languages": map[string]any{"en": "en", "sw": "sw"}, "params": []any{"job_title"},
+			}},
+			Description: "ATS: someone applied to a free job post (to the poster; variables job_title, applicants_url). Email, SMS and WhatsApp bodies: a phone-only poster gets it by phone.",
 			Data: map[string]string{
 				"subject": "New applicant{{if .job_title}} for {{.job_title}}{{end}}",
 				"html": `<!DOCTYPE html>

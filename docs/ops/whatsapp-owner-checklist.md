@@ -85,45 +85,59 @@ Messages people send to the "Stawi" number are not answered (it only sends codes
 
 ## 8. Message templates (submit for approval)
 
-Submit them on the WhatsApp Business Account; they are sent from the "Stawi CV" number. Replies to someone who messaged us in the last 24 hours need no template. Messages we
-start (the daily match alert) must use an approved template. Submit this one in
-WhatsApp Manager → **Message templates** → **Create template**, once per language,
-same name:
+Replies to someone who wrote to us in the last 24 hours need no template. Everything we send
+first — sign-in codes, new-applicant notices, match alerts — must be an approved template,
+and there is no SMS to fall back to. Submit all three in WhatsApp Manager → **Message
+templates** → **Create template** (or by API with the system-user token after merge), each in
+**English (`en`)** and **Swahili (`sw`)** under the same name. Variable samples are given
+in brackets.
 
-| Field | English (`en`) | Swahili (`sw`) |
-|---|---|---|
-| Name | `stawi_job_matches` | `stawi_job_matches` |
-| Category | Utility | Utility |
-| Language | English | Swahili |
-| Header | none | none |
-| Body | `Hi! You have {{1}} new job matches on Stawi CV.` | `Habari! Una kazi mpya {{1}} zinazokufaa kwenye Stawi CV.` |
-| Body sample for {{1}} | `3` | `3` |
-| Footer | `Reply STOP to stop these messages` | `Jibu ACHA kusitisha ujumbe huu` |
-| Button | Visit website — text `See my matches`, static URL `https://stawicv.com/dashboard/#matches` | Visit website — text `Ona kazi zangu`, static URL `https://stawicv.com/dashboard/#matches` |
-
-And the sign-in code template, on the same account (sent from the "Stawi" number). There is no
-SMS provider, so without it a phone sign-in code only arrives for someone who messaged us in
-the last 24 hours:
+### 8.1 `stawi_login_code` — sign-in code (from the "Stawi" number)
 
 | Field | Value |
 |---|---|
-| Name | `stawi_login_code` |
-| Category | Authentication |
-| Languages | English (`en`) and Swahili (`sw`) |
-| Body | Meta's fixed authentication text ("{{1}} is your verification code."), with the security recommendation on |
-| Code expiry | 10 minutes |
-| Button | Copy code |
+| Category | **Authentication** |
+| Code delivery | **Copy code** button |
+| Body | Meta's fixed authentication text, the same in both languages: EN "*{{1}} is your verification code.*", SW "*{{1}} ni nambari yako ya uthibitisho.*" (Meta writes it; you only pick the language) |
+| Add security recommendation | On ("For your security, do not share this code." / Meta's Swahili) |
+| Code expiration | 10 minutes |
+| Sample for {{1}} | `482913` |
+| Button text | EN "Copy code", SW "Nakili nambari" |
 
-The operator then attaches it to the platform's contact verification template (service-notification README,
-"Sign-in codes"). A phone number that is not on WhatsApp cannot get a code at all: that person signs in with email.
+We send the code both as `{{1}}` and as the copy-code button value; the service already
+does this (service-notification seeds it on the contact verification template).
+
+### 8.2 `stawi_new_applicant` — someone applied to a free job post (from the "Stawi CV" number)
+
+| Field | English (`en`) | Swahili (`sw`) |
+|---|---|---|
+| Category | Utility | Utility |
+| Header | none | none |
+| Body | `Someone applied for {{1}} on Stawi CV. Open your applicants to see their profile and reply.` | `Mtu ameomba kazi ya {{1}} kwenye Stawi CV. Fungua waombaji wako uone wasifu wao na ujibu.` |
+| Sample for {{1}} | `House help` | `Mfanyakazi wa nyumbani` |
+| Footer | `Never ask an applicant for money.` | `Usimwombe mwombaji pesa.` |
+| Button | Visit website — `See applicants`, static URL `https://stawicv.com/ats/` | Visit website — `Ona waombaji`, static URL `https://stawicv.com/ats/` |
+
+### 8.3 `stawi_job_matches` — daily job alert (from the "Stawi CV" number)
+
+| Field | English (`en`) | Swahili (`sw`) |
+|---|---|---|
+| Category | Utility | Utility |
+| Header | none | none |
+| Body | `Hi! You have {{1}} new job matches on Stawi CV.` | `Habari! Una kazi mpya {{1}} zinazokufaa kwenye Stawi CV.` |
+| Sample for {{1}} | `3` | `3` |
+| Footer | `Reply STOP to stop these messages` | `Jibu ACHA kusitisha ujumbe huu` |
+| Button | Visit website — `See my matches`, static URL `https://stawicv.com/dashboard/#matches` | Visit website — `Ona kazi zangu`, static URL `https://stawicv.com/dashboard/#matches` |
 
 Notes:
 
-- `{{1}}` is filled with the number of new matches; nothing else is a variable.
-- The user asked for these alerts (they turned them on), which is why *Utility* is the
-  right category. If Meta re-categorises it as *Marketing*, accept: it still works, it
-  costs more per message, and users who block marketing messages will not get it
-  (we treat that as "stopped").
+- Names, languages and the order of `{{1}}` must match exactly: the services send these
+  names with these parameters.
+- The two utility templates are about things the user asked for (their post, their alerts).
+  If Meta re-categorises one as *Marketing*, accept: it still works, costs more, and users who
+  block marketing messages will not get it.
+- Until `stawi_login_code` is approved, phone users get sign-in codes only if they messaged us
+  in the last 24 hours; switch WhatsApp on only after it is approved.
 
 ## 9. Secrets (done 2026-12-03)
 

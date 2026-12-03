@@ -81,6 +81,11 @@ func EnsureDefinitions(ctx context.Context, cli TemplateAdmin, defs []Definition
 // operators see (service-notification sends the Meta template).
 const DefaultTemplateMatchesWhatsApp = "template.opportunities.matches.whatsapp"
 
+// MetaTemplateNewApplicant is the Meta utility template telling a free post's
+// poster that someone applied (body {{1}} = the job title), the WhatsApp form of
+// template.opportunities.ats.applicant.new.
+const MetaTemplateNewApplicant = "stawi_new_applicant"
+
 // MetaTemplateMatches is the Meta template name the owner submits for
 // approval (docs/ops/whatsapp-owner-checklist.md).
 const MetaTemplateMatches = "stawi_job_matches"

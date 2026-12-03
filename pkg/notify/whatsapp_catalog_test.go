@@ -48,3 +48,19 @@ func (a *extraAdmin) TemplateSave(ctx context.Context, req *notificationv1.Templ
 	a.saved = append(a.saved, req)
 	return a.ensureAdmin.TemplateSave(ctx, req)
 }
+
+// The new-applicant notice reaches a phone-only poster on WhatsApp outside the 24-hour
+// window through the Meta utility template, with the job title as its parameter.
+func TestApplicantNewNamesTheMetaTemplate(t *testing.T) {
+	for _, d := range notify.Catalog(notify.Templates{}) {
+		if d.Name != notify.DefaultTemplateATSApplicantNew {
+			continue
+		}
+		wa, ok := d.Extra["whatsapp"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, notify.MetaTemplateNewApplicant, wa["name"])
+		require.Equal(t, []any{"job_title"}, wa["params"])
+		return
+	}
+	t.Fatal("applicant.new is not in the catalog")
+}

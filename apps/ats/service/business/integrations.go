@@ -294,8 +294,11 @@ func (n NotificationNotifier) EnqueueApplicantNew(ctx context.Context, posterPro
 		"application_id": a.ID, "profile_id": posterProfileID, "job_id": a.JobID,
 		"job_title": "", "applicants_url": "",
 	}
-	if job != nil {
+	if job != nil && strings.TrimSpace(job.Title) != "" {
 		payload["job_title"] = job.Title
+	} else {
+		// The WhatsApp template's {{1}}: never empty, or Meta refuses the message.
+		payload["job_title"] = "your job post"
 	}
 	if n.SiteBaseURL != "" && workspaceID != "" {
 		payload["applicants_url"] = ApplicantsURL(n.SiteBaseURL, workspaceID, a.JobID)
