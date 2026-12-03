@@ -20,9 +20,12 @@ type fakeCollection struct {
 	confirmErr error
 	cancels    []string
 	cancelErr  error
-	collects   []billing.CollectPaymentRequest
-	collect    billing.StartSubscriptionResult
-	collectErr error
+	// cancelState is the state CancelSubscription reports (default ACTIVE:
+	// a soft cancel at period end).
+	cancelState string
+	collects    []billing.CollectPaymentRequest
+	collect     billing.StartSubscriptionResult
+	collectErr  error
 }
 
 func (f *fakeCollection) StartSubscription(_ context.Context, in billing.StartSubscriptionRequest) (billing.StartSubscriptionResult, error) {
@@ -43,7 +46,11 @@ func (f *fakeCollection) CancelSubscription(_ context.Context, id string) (billi
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cancels = append(f.cancels, id)
-	return billing.CancelSubscriptionResult{SubscriptionID: id, SubscriptionState: "ACTIVE"}, f.cancelErr
+	state := f.cancelState
+	if state == "" {
+		state = "ACTIVE"
+	}
+	return billing.CancelSubscriptionResult{SubscriptionID: id, SubscriptionState: state}, f.cancelErr
 }
 
 func (f *fakeCollection) CollectPayment(_ context.Context, in billing.CollectPaymentRequest) (billing.StartSubscriptionResult, error) {
@@ -146,6 +153,8 @@ func (m *fakeMirror) ApplySubscriptionRefund(_ context.Context, rf billing.Subsc
 type memBindings struct {
 	mu   sync.Mutex
 	rows []billing.PlanBinding
+	// bindingErr fails BindingOf (a database error).
+	bindingErr error
 }
 
 func (b *memBindings) CurrentBindings(_ context.Context, currency string) ([]billing.PlanBinding, error) {
@@ -201,6 +210,9 @@ func (b *memBindings) PlanCodeFor(_ context.Context, id string) (string, error) 
 func (b *memBindings) BindingOf(_ context.Context, id string) (billing.PlanBinding, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.bindingErr != nil {
+		return billing.PlanBinding{}, b.bindingErr
+	}
 	for _, r := range b.rows {
 		if r.BillingPlanID == id {
 			return r, nil

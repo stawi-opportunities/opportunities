@@ -186,25 +186,51 @@ func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutReq
 	}, true, nil
 }
 
-// retire closes an open subscription checkout that is being replaced: a
-// paid one is left to be confirmed (ErrPaymentInProgress); otherwise its
-// pending billing subscription is cancelled (voiding its signup invoice)
-// and its ledger row is failed.
+// retire closes an open subscription checkout that is being replaced. Only
+// a subscription billing still holds as PENDING (never paid) is cancelled;
+// a paid one, one whose subscription is ACTIVE, or one that turns out paid
+// meanwhile, is left to be confirmed (ErrPaymentInProgress) and no second
+// checkout is started. Otherwise its billing subscription is cancelled
+// (voiding its signup invoice; one already cancelled or gone counts as
+// done) and its ledger row is failed.
 func (s *SubscriptionCheckout) retire(ctx context.Context, c Checkout) error {
 	confirmed, err := s.collection.ConfirmPayment(ctx, c.PromptID)
 	if err != nil {
 		return fmt.Errorf("billing: check open subscription checkout %s: %w", c.PromptID, err)
 	}
-	if confirmed.Paid {
+	state := subscriptionState(confirmed.SubscriptionState)
+	if confirmed.Paid || state == BillingStateActive {
 		return ErrPaymentInProgress
 	}
-	if subID := firstNonEmpty(c.BillingSubscriptionID, confirmed.SubscriptionID); subID != "" {
-		if _, err := s.collection.CancelSubscription(ctx, subID); err != nil {
+	if subID := firstNonEmpty(c.BillingSubscriptionID, confirmed.SubscriptionID); subID != "" &&
+		(state == "" || state == BillingStatePending) {
+		cancelled, err := s.collection.CancelSubscription(ctx, subID)
+		if !CancelDone(err) {
 			return fmt.Errorf("billing: cancel replaced subscription %s: %w", subID, err)
 		}
+		if err == nil && subscriptionState(cancelled.SubscriptionState) == BillingStateActive {
+			// Paid between the check and the cancel: billing only marked
+			// it to end at its period end. Keep it; operators must clear
+			// the end flag.
+			util.Log(ctx).WithField("subscription_id", subID).WithField("prompt_id", c.PromptID).
+				Error("billing: replaced subscription was paid meanwhile and is now set to end at its period end")
+			return ErrPaymentInProgress
+		}
 	}
-	if _, _, err := s.pending.ResolveStatus(ctx, c.PromptID, StatusFailed, "", "replaced by a checkout in another currency"); err != nil {
+	row, _, err := s.pending.ResolveStatus(ctx, c.PromptID, StatusFailed, "", "replaced by a checkout in another currency")
+	if err != nil {
 		return fmt.Errorf("billing: close replaced checkout %s: %w", c.PromptID, err)
 	}
+	if row.Status == StatusPaid {
+		return ErrPaymentInProgress
+	}
 	return nil
+}
+
+// subscriptionState is a billing subscription state in short form
+// ("SUBSCRIPTION_STATE_ACTIVE" and "active" read as ACTIVE).
+func subscriptionState(raw string) string {
+	st := strings.ToUpper(strings.TrimSpace(raw))
+	st = strings.TrimPrefix(st, "SUBSCRIPTION_STATE_")
+	return strings.TrimPrefix(st, "SUBSCRIPTION_")
 }

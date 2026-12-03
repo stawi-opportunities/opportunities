@@ -3,6 +3,8 @@ package billing_test
 import (
 	"context"
 	"errors"
+
+	"connectrpc.com/connect/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -94,7 +96,8 @@ func TestSubscriptionCheckout_CurrencySwitch(t *testing.T) {
 	t.Run("other currency replaces", func(t *testing.T) {
 		t.Parallel()
 		coll, pending := newColl(), &fakePending{row: open, found: true}
-		coll.confirm = billing.ConfirmPaymentResult{SubscriptionID: "sub_open", InvoiceState: "ISSUED"}
+		coll.confirm = billing.ConfirmPaymentResult{SubscriptionID: "sub_open", SubscriptionState: "PENDING", InvoiceState: "ISSUED"}
+		coll.cancelState = "CANCELLED"
 		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
 		res, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
 		require.NoError(t, err)
@@ -116,9 +119,52 @@ func TestSubscriptionCheckout_CurrencySwitch(t *testing.T) {
 		require.Empty(t, coll.starts)
 		require.Empty(t, pending.resolved)
 	})
+	t.Run("active subscription is not cancelled", func(t *testing.T) {
+		t.Parallel()
+		coll, pending := newColl(), &fakePending{row: open, found: true}
+		coll.confirm = billing.ConfirmPaymentResult{SubscriptionID: "sub_open", SubscriptionState: "SUBSCRIPTION_STATE_ACTIVE"}
+		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
+		_, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
+		require.ErrorIs(t, err, billing.ErrPaymentInProgress)
+		require.Empty(t, coll.cancels, "an active (renewing) subscription is never cancelled here")
+		require.Empty(t, coll.starts)
+	})
+	t.Run("paid between check and cancel", func(t *testing.T) {
+		t.Parallel()
+		coll, pending := newColl(), &fakePending{row: open, found: true}
+		coll.confirm = billing.ConfirmPaymentResult{SubscriptionID: "sub_open", SubscriptionState: "PENDING"}
+		coll.cancelState = "ACTIVE" // billing only marked it to end at period end
+		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
+		_, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
+		require.ErrorIs(t, err, billing.ErrPaymentInProgress)
+		require.Empty(t, pending.resolved, "the paid row is not failed")
+		require.Empty(t, coll.starts)
+	})
+	t.Run("already cancelled counts as done", func(t *testing.T) {
+		t.Parallel()
+		coll, pending := newColl(), &fakePending{row: open, found: true}
+		coll.confirm = billing.ConfirmPaymentResult{SubscriptionID: "sub_open", SubscriptionState: "PENDING"}
+		coll.cancelErr = connect.NewError(connect.CodeFailedPrecondition, "already cancelled")
+		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
+		res, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
+		require.NoError(t, err)
+		require.Equal(t, "sess_new", res.PromptID)
+		require.Equal(t, []string{"sess_open:failed"}, pending.resolved)
+	})
+	t.Run("row paid meanwhile", func(t *testing.T) {
+		t.Parallel()
+		coll, pending := newColl(), &fakePending{row: open, found: true, resolveTo: billing.StatusPaid}
+		coll.confirm = billing.ConfirmPaymentResult{SubscriptionID: "sub_open", SubscriptionState: "PENDING"}
+		coll.cancelState = "CANCELLED"
+		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
+		_, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
+		require.ErrorIs(t, err, billing.ErrPaymentInProgress)
+		require.Empty(t, coll.starts)
+	})
 	t.Run("cancel failure starts nothing", func(t *testing.T) {
 		t.Parallel()
 		coll, pending := newColl(), &fakePending{row: open, found: true}
+		coll.confirm = billing.ConfirmPaymentResult{SubscriptionState: "PENDING"}
 		coll.cancelErr = errors.New("billing down")
 		sc := billing.NewSubscriptionCheckout(coll, currencyBindings(), "https://x").WithPending(pending)
 		_, err := sc.Start(context.Background(), billing.CheckoutRequest{CandidateID: "cand_1", Plan: starterPlan(t), Country: "KE", Currency: "USD"})
@@ -175,4 +221,22 @@ func TestLifecycle_RenewalKeepsTheSubscriptionsCurrency(t *testing.T) {
 			require.Equal(t, "starter", ledger.rows[0].PlanID)
 		})
 	}
+}
+
+// A binding lookup failure is retried (the event is redelivered), never
+// priced in a guessed currency.
+func TestLifecycle_RenewalBindingErrorIsRetried(t *testing.T) {
+	t.Parallel()
+	f := newLifecycleFixture()
+	binds := currencyBindings()
+	binds.bindingErr = errors.New("db blip")
+	f.h.Plans = binds
+	e := event(t, billing.LifecycleEvent{Event: billing.LifecyclePaymentFailed, InvoiceID: "inv_r", PlanID: "bp_kes",
+		Data: map[string]any{"lastRenewError": billing.ReasonNoSavedInstrument}})
+	require.Error(t, f.h.Handle(context.Background(), nil, e))
+	require.Empty(t, f.coll.collects)
+	binds.bindingErr = nil
+	require.NoError(t, f.h.Handle(context.Background(), nil, e), "the redelivery sends the reminder")
+	require.Len(t, f.coll.collects, 1)
+	require.Equal(t, []string{"mobile_money"}, f.coll.collects[0].Methods)
 }

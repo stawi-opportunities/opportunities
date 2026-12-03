@@ -318,7 +318,10 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 	}
 	// The renewal is paid in the subscription's currency: its methods and
 	// its ledger row follow the same resolution.
-	amount, currency := h.renewalPrice(ctx, evt.PlanID, plan, evt.Currency)
+	amount, currency, err := h.renewalPrice(ctx, evt.PlanID, plan, evt.Currency)
+	if err != nil {
+		return release(err)
+	}
 	pay, err := h.Collection.CollectPayment(ctx, CollectPaymentRequest{
 		InvoiceID: evt.InvoiceID,
 		ReturnURL: h.ReturnURL,
@@ -381,21 +384,27 @@ func permanentLedgerError(err error) bool {
 	return strings.HasPrefix(code, "22") || strings.HasPrefix(code, "23")
 }
 
-// renewalPrice is the currency a renewal is paid in and its monthly
-// price: the binding of the billing plan the subscription is on (the
-// catalog version it started on, so its own currency and price), else the
-// event's currency, else USD, priced from the seeker plan (0 when unknown).
-func (h *LifecycleHandler) renewalPrice(ctx context.Context, billingPlanID, planCode, eventCurrency string) (int64, string) {
+// renewalPrice is the monthly price and currency a renewal is paid in:
+// the binding of the billing plan the subscription is on (the catalog
+// version it started on, so its own currency and price), else the event's
+// currency, else USD, priced from the seeker plan (0 when unknown). A
+// binding lookup failure other than "not bound" is returned, so the event
+// is retried rather than priced in a guessed currency.
+func (h *LifecycleHandler) renewalPrice(ctx context.Context, billingPlanID, planCode, eventCurrency string) (int64, string, error) {
 	if h.Plans != nil && billingPlanID != "" {
-		if b, err := h.Plans.BindingOf(ctx, billingPlanID); err == nil && strings.TrimSpace(b.Currency) != "" {
-			return b.AmountCents, normCurrency(b.Currency)
+		b, err := h.Plans.BindingOf(ctx, billingPlanID)
+		switch {
+		case err == nil && strings.TrimSpace(b.Currency) != "":
+			return b.AmountCents, normCurrency(b.Currency), nil
+		case err != nil && !errors.Is(err, ErrPlanNotBound):
+			return 0, "", fmt.Errorf("billing lifecycle: renewal plan binding %s: %w", billingPlanID, err)
 		}
 	}
 	currency := normCurrency(eventCurrency)
 	if p, ok := PlanByID(PlanID(planCode)); ok {
 		if price, ok := PriceInCurrency(p, currency); ok {
-			return price.AmountMinor, currency
+			return price.AmountMinor, currency, nil
 		}
 	}
-	return 0, currency
+	return 0, currency, nil
 }

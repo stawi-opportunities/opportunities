@@ -204,18 +204,30 @@ func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
 	  ON p.id = c.candidate_id WHERE p.profile_id = 'prof_switch' AND c.status = 'pending'`).Scan(&open))
 	require.Equal(t, 1, open)
 
+	// Paid on the KES page but not yet confirmed: switching to USD starts
+	// nothing (409) and the paid KES subscription is kept.
+	code, body, raw = e.call(http.MethodPost, "/billing/checkout", "prof_paid", "KE", map[string]string{"plan_id": "starter"})
+	require.Equal(t, http.StatusOK, code, raw)
+	paidRef := body["prompt_id"].(string)
+	e.bill.set(func(f *billingFake) { f.paid[paidRef] = true })
+	code, _, raw = e.call(http.MethodPost, "/billing/checkout", "prof_paid", "KE",
+		map[string]string{"plan_id": "starter", "currency": "USD"})
+	require.Equal(t, http.StatusConflict, code, raw)
+	require.Contains(t, raw, "payment_in_progress")
+	require.Len(t, e.bill.cancels, 1, "the paid subscription is not cancelled")
+
 	// Nigeria pays NGN by card: USD is refused before anything is started.
 	code, _, raw = e.call(http.MethodPost, "/billing/checkout", "prof_ng", "NG",
 		map[string]string{"plan_id": "starter", "currency": "USD"})
 	require.Equal(t, http.StatusBadRequest, code, raw)
 	require.Contains(t, raw, "currency_not_offered")
-	require.Len(t, e.bill.starts, 4)
+	require.Len(t, e.bill.starts, 5)
 	// NGN is not published in this test's billing: unavailable, nothing recorded.
 	code, _, raw = e.call(http.MethodPost, "/billing/checkout", "prof_ng", "NG", map[string]string{"plan_id": "starter"})
 	require.Equal(t, http.StatusServiceUnavailable, code, raw)
 	var n int
 	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT count(*) FROM candidate_checkouts`).Scan(&n))
-	require.Equal(t, 4, n)
+	require.Equal(t, 5, n)
 }
 
 // The CV report is a one-time hosted checkout in the local currency (KES

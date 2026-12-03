@@ -83,6 +83,9 @@ type fakePending struct {
 	err      error
 	since    time.Time
 	resolved []string
+	// resolveTo is the status ResolveStatus reports the row in (default:
+	// the status asked for).
+	resolveTo billing.Status
 }
 
 func (p *fakePending) LatestPendingSubscription(_ context.Context, _, _ string, since time.Time) (billing.Checkout, bool, error) {
@@ -92,6 +95,9 @@ func (p *fakePending) LatestPendingSubscription(_ context.Context, _, _ string, 
 
 func (p *fakePending) ResolveStatus(_ context.Context, id string, st billing.Status, _, msg string) (billing.Checkout, bool, error) {
 	p.resolved = append(p.resolved, id+":"+string(st))
+	if p.resolveTo != "" {
+		return billing.Checkout{PromptID: id, Status: p.resolveTo}, false, nil
+	}
 	return billing.Checkout{PromptID: id, Status: st, Error: msg}, true, nil
 }
 
