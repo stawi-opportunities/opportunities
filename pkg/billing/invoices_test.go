@@ -257,7 +257,9 @@ func TestConnectBilling_CreateInvoiceIssuesOneLineAndIsIdempotent(t *testing.T) 
 	require.Equal(t, "prof_1", req.GetProfileId())
 	require.True(t, req.GetIssue(), "issued at once: it is paid right away")
 	require.True(t, req.GetDeliver(), "billing sends the receipt; the product sends none of its own")
-	require.Zero(t, req.GetPaymentTermsDays(), "a cash sale: billing sends the receipt, not the invoice")
+	require.Zero(t, req.GetPaymentTermsDays(), "due at once")
+	require.Equal(t, "false", req.GetData().GetFields()["deliver_invoice"].GetStringValue(),
+		"billing sends the receipt, not the invoice")
 	require.Len(t, req.GetLines(), 1)
 	line := req.GetLines()[0]
 	require.Equal(t, "1", line.GetQuantity())

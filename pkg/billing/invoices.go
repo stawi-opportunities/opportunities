@@ -123,10 +123,11 @@ var (
 	_ InvoiceHistory   = (*ConnectBilling)(nil)
 )
 
-// CreateInvoice implements InvoiceCollector: one line, issued at once as
-// a cash sale (payment terms of 0 days) with deliver set, so billing sends
-// the customer the receipt when the payment settles, and not the invoice.
-// Without deliver billing would send no document at all.
+// CreateInvoice implements InvoiceCollector: one line, issued at once and
+// due at once, with deliver set and deliver_invoice off, so billing sends
+// the customer the receipt when the payment settles (and a credit note on
+// a refund), not the invoice. Without deliver billing sends no document.
+// in.Data cannot override deliver_invoice.
 func (c *ConnectBilling) CreateInvoice(ctx context.Context, in InvoiceRequest) (Invoice, error) {
 	if err := c.needBilling(); err != nil {
 		return Invoice{}, err
@@ -154,7 +155,7 @@ func (c *ConnectBilling) CreateInvoice(ctx context.Context, in InvoiceRequest) (
 		PaymentTermsDays: 0,
 		Issue:            true,
 		Deliver:          true,
-		Data:             structOf(in.Data),
+		Data:             structOf(invoiceData(in.Data)),
 	})
 	if err != nil {
 		return Invoice{}, fmt.Errorf("billing: create invoice %s: %w", in.SourceRef, err)
@@ -174,6 +175,16 @@ func (c *ConnectBilling) VoidInvoice(ctx context.Context, invoiceID string) erro
 		return fmt.Errorf("billing: void invoice %s: %w", invoiceID, err)
 	}
 	return nil
+}
+
+// invoiceData is in.Data with billing's deliver_invoice opt-out set.
+func invoiceData(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in)+1)
+	for k, v := range in {
+		out[k] = v
+	}
+	out["deliver_invoice"] = "false"
+	return out
 }
 
 // historySearchLimit bounds a customer history read.
