@@ -25,6 +25,7 @@ type Limits struct {
 	URLMax           int   `json:"url_max"`
 	LabelMax         int   `json:"label_max"`
 	MaxPixels        int   `json:"-"`
+	HeavyMaxPixels   int   `json:"-"`
 	MinSide          int   `json:"-"`
 	FullLongSide     int   `json:"-"`
 	ThumbLongSide    int   `json:"-"`
@@ -46,7 +47,8 @@ var DefaultLimits = Limits{
 	DescriptionMax:   600,
 	URLMax:           500,
 	LabelMax:         80,
-	MaxPixels:        24_000_000,
+	MaxPixels:        12_000_000, // plenty for a 1600 px result
+	HeavyMaxPixels:   6_000_000,  // CMYK, progressive JPEG, 16-bit
 	MinSide:          64,
 	FullLongSide:     1600,
 	ThumbLongSide:    480,

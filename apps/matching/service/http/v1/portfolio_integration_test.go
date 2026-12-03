@@ -184,10 +184,16 @@ const testGPSMarker = "GPS-0.0917S-34.7680E-KISUMU"
 // camera writes it.
 func phonePhoto(t *testing.T) []byte {
 	t.Helper()
+	return phonePhotoN(t, 120)
+}
+
+// phonePhotoN is phonePhoto with blue level n: a different photo.
+func phonePhotoN(t *testing.T, n uint8) []byte {
+	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 320, 240))
 	for y := 0; y < 240; y++ {
 		for x := 0; x < 320; x++ {
-			img.Set(x, y, color.RGBA{uint8(x), uint8(y), 120, 255})
+			img.Set(x, y, color.RGBA{uint8(x), uint8(y), n, 255})
 		}
 	}
 	var buf bytes.Buffer
@@ -533,4 +539,39 @@ func (s *PortfolioSuite) TestNoSigningKey_FeatureOff() {
 		_ = resp.Body.Close()
 		s.Equal(tc.want, resp.StatusCode, tc.method+" "+tc.path)
 	}
+}
+
+// Files that fail to decode count toward the hourly limit: a file that
+// claims a huge size and then fails cannot be retried without bound.
+func (s *PortfolioSuite) TestUpload_FailedDecodesCountTowardTheHourlyLimit() {
+	for i := 0; i < 5; i++ {
+		resp := s.upload("prof_retry", []byte("%PDF-1.4 not a photo"))
+		s.Equal(http.StatusUnsupportedMediaType, resp.StatusCode)
+	}
+	resp := s.upload("prof_retry", phonePhoto(s.T()))
+	s.Equal(http.StatusTooManyRequests, resp.StatusCode)
+	s.Empty(s.view("prof_retry").Photos, "attempt records never show")
+}
+
+// Removed photos and attempt records are purged once past the rate window;
+// moderated rows stay as the record.
+func (s *PortfolioSuite) TestUpload_PurgesOldRemovedRows() {
+	gone := s.uploadOK("prof_purge")
+	flagged := s.uploadOK("prof_purge")
+	s.Equal(http.StatusNoContent, s.do(http.MethodDelete, "/me/portfolio/photos/"+gone.ID, "prof_purge", nil, "").StatusCode)
+	s.Require().NoError(s.svc.Moderate(s.ctx, flagged.ID, "not theirs"))
+
+	s.advance(2 * time.Hour)
+	defer s.advance(-2 * time.Hour)
+	resp := s.upload("prof_purge", phonePhotoN(s.T(), 30))
+	s.Require().Equal(http.StatusCreated, resp.StatusCode, readAll(resp))
+
+	var kinds []string
+	s.Require().NoError(s.gdb.Unscoped().Model(&portfolio.Item{}).
+		Where("profile_id = ? AND deleted_at IS NOT NULL", "prof_purge").Order("kind").Pluck("kind", &kinds).Error)
+	s.Equal([]string{"attempt", "photo"}, kinds, "only the new attempt and the moderated photo remain removed")
+	var modID string
+	s.Require().NoError(s.gdb.Unscoped().Model(&portfolio.Item{}).
+		Where("profile_id = ? AND kind = 'photo' AND deleted_at IS NOT NULL", "prof_purge").Pluck("id", &modID).Error)
+	s.Equal(flagged.ID, modID)
 }

@@ -16,6 +16,9 @@ const (
 	KindPhoto = "photo"
 	KindWork  = "work"
 	KindLink  = "link"
+	// KindAttempt records one photo upload attempt for the hourly limit. It
+	// is stored already soft-deleted, so it never shows.
+	KindAttempt = "attempt"
 )
 
 // Item is one photo, work entry or link of a seeker's portfolio.

@@ -241,9 +241,12 @@ type CandidatesConfig struct {
 	// The token must carry the internal role and this app's audience.
 	TalentServiceCallers string `env:"TALENT_SERVICE_CALLERS" envDefault:"service_ats"`
 
-	// Portfolio ("My work") photos live privately in the archive bucket
-	// (PortfolioBucket overrides it) when R2 credentials are set, else in
-	// the platform files service, and are served through signed URLs.
+	// Portfolio ("My work") photos live in PortfolioBucket — a dedicated
+	// private R2 bucket, never the CV archive — when it and the R2
+	// credentials are set, else in the platform files service, and are
+	// served only through signed URLs. Bucket lifecycle: private, no public
+	// access, no expiry rule (objects are deleted explicitly when a seeker or
+	// moderator removes a photo), abort incomplete multipart uploads.
 	// PortfolioURLSigningKey is the dedicated secret (>= 32 bytes) that
 	// signs photo URLs. Unset: the portfolio routes are off (the seeker tab
 	// stays hidden; Hire shows "not available yet"). Rotating it only

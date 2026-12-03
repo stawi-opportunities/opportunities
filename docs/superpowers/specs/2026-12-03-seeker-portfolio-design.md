@@ -76,9 +76,9 @@ per photo, work entry or link, discriminated by `kind`
 | What | Limit |
 |---|---|
 | Photos | 12 live per seeker |
-| Photo upload | ≤ 5 MB, JPEG/PNG/WebP sniffed from bytes (not the header), ≤ 40 megapixels, ≥ 64 px each side |
+| Photo upload | ≤ 5 MB, JPEG/PNG/WebP sniffed from the bytes (not the header), ≥ 64 px each side; ≤ 12 megapixels, ≤ 6 megapixels for CMYK JPEG, progressive JPEG and 16-bit images; one decode at a time per process |
 | Stored photo | re-encoded JPEG q82, long side ≤ 1600 px; thumbnail long side ≤ 480 px |
-| Upload rate | 30 photo uploads per seeker per hour (deleted ones count) |
+| Upload rate | 30 upload attempts per seeker per hour, recorded before decoding: files that fail to decode and photos deleted later count |
 | Captions | ≤ 140 chars |
 | Work entries | 20; title ≤ 100 (required), where ≤ 100, when ≤ 40 (free text, e.g. "2019–2022"), description ≤ 600 |
 | Links | 10; URL ≤ 500, `http`/`https` only, a host, no user:password; label ≤ 80 |
@@ -89,11 +89,27 @@ UIs render it as text, never HTML).
 ### Images
 
 Decode (stdlib JPEG/PNG + `golang.org/x/image/webp`), apply the EXIF
-orientation (phone photos), resize (`x/image/draw` CatmullRom), re-encode to
-JPEG. Re-encoding from decoded pixels drops every metadata segment (EXIF, GPS,
+orientation (phone photos), resize, re-encode to JPEG. The resize avoids
+`x/image/draw` kernels at full size (their scratch buffer is 32 bytes per
+destination-width × source-height, over 150 MB for 12 MP): a large reduction
+goes bilinear to twice the target and then a 2×2 box average, a small one
+bilinear directly; the 480 px thumbnail uses Catmull-Rom from the 1600 px
+image. Re-encoding from decoded pixels drops every metadata segment (EXIF, GPS,
 XMP, ICC, comments) by construction; a test asserts the stored bytes carry no
 APP1/Exif segment and no GPS marker. `image.DecodeConfig` runs before full
 decode to refuse decompression bombs.
+
+Memory, measured by `TestProcessImage_PeakMemory` with the garbage collector
+off (bytes allocated, an upper bound on the peak heap) on Pillow fixtures at
+each budget's limit: 12 MP baseline JPEG 72 MB, 12 MP RGBA PNG 101 MB, 6 MP
+CMYK JPEG 68 MB, 6 MP progressive JPEG 66 MB, 6 MP 16-bit PNG 34 MB. The test
+fails above 150 MB. One decode runs at a time per process.
+
+Deploy: matching's memory limit is 1 GiB (Cloud Run `stawi-prod.tfvars`
+`memory = "1Gi"`; the k3s `feat/platform` release.yaml limit is 1Gi with a
+256Mi request). Neither sets `GOMEMLIMIT`; recommended `GOMEMLIMIT=800MiB`
+so the GC works harder before the container limit, leaving headroom for one
+photo decode (≤ ~100 MB) beside CV parsing.
 
 ### Row-level security
 
@@ -114,10 +130,13 @@ with `set_config(..., true)`:
 An `archive.ObjectStore` (`PutObject` → reference, `GetObject`,
 `DeleteObject`) with two implementations, picked at boot:
 
-1. **Private R2 bucket** (the product archive bucket matching already uses
-   for CV bytes, or `PORTFOLIO_BUCKET`) when matching has R2 credentials.
-   Keys: `portfolio/<sha256(profile_id)[:24]>/<photo_id>/full.jpg` and
-   `.../thumb.jpg` — no profile id or file name in the key.
+1. **Dedicated private R2 bucket** `PORTFOLIO_BUCKET` (never the CV archive
+   bucket) when it and the R2 credentials are set. Keys:
+   `portfolio/<sha256(profile_id)[:24]>/<photo_id>/full.jpg` and
+   `.../thumb.jpg` — no profile id or file name in the key. Lifecycle:
+   private, no public access, no expiry rule (objects are deleted explicitly
+   when the seeker or a moderator removes a photo), abort incomplete
+   multipart uploads.
 2. **Platform files service** (`FILE_SERVICE_URI`, what production matching
    is configured with today — it has no R2 credentials): private media,
    uploaded with matching's service token (matching owns the media), the
@@ -133,7 +152,9 @@ service lets the uploading service read its own private media back (its
 `CanViewFile` should allow the owner). Check after deploy; if it does not,
 give matching the R2 variables.
 
-Deleting or moderating a photo deletes both objects (best effort; the row is
+Removed (not moderated) photo rows and upload-attempt rows older than the
+rate window are purged on the seeker's next upload. Deleting or moderating a
+photo deletes both objects (best effort; the row is
 the source of truth and a removed row is never served).
 
 ### Serving
@@ -183,12 +204,14 @@ signed-URL scheme) and bounded by the TTL.
   without limits.
 - ATS RPC `GetApplicantPortfolio{application_id}` (permission
   `ats_application_view`): loads the application in the caller's
-  tenant/partition (another employer gets NOT_FOUND), then requires that the
-  candidate is sharing now, else FAILED_PRECONDITION: `consent_at` set (a
-  profile a recruiter typed in has none), status active or hired (withdrawn
-  and rejected applications stop sharing), and for talent-pool applications
-  the candidate still opted in to employer discovery (checked live). Then it
-  asks matching. Matching down → UNAVAILABLE.
+  tenant/partition (another employer gets NOT_FOUND), then requires an actual
+  application, else FAILED_PRECONDITION: the candidate applied themselves
+  (source `apply_form`, consent recorded) and the application is active or
+  hired. A profile a recruiter typed in or added from the discoverable talent
+  pool shares no photos (owner decision 2026-12-03: photos only on an actual
+  application); when that candidate applies, the application becomes
+  `apply_form` and shares from then on. Withdrawn and rejected applications
+  stop sharing. Then it asks matching. Matching down → UNAVAILABLE.
 
 ### Moderation
 

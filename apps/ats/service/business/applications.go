@@ -206,33 +206,25 @@ func (s *Service) GetApplication(ctx context.Context, id string) (*models.Applic
 
 // ApplicantPortfolio returns the "My work" of an application's candidate.
 // The application must be in the caller's workspace (another employer gets
-// ErrNotFound) and the candidate must be sharing their profile with this
-// employer now (ErrPrecondition otherwise):
-//   - consent recorded (they applied, or were added from the opted-in talent
-//     pool); a profile a recruiter typed in has none;
+// ErrNotFound), and only an actual application shares it (ErrPrecondition
+// otherwise):
+//   - the candidate applied themselves (source apply_form, with consent):
+//     a profile a recruiter typed in or added from the discoverable talent
+//     pool does not share photos (owner decision, 2026-12-03); if that
+//     candidate later applies, the application becomes apply_form and
+//     shares from then on;
 //   - the application is active or hired: a withdrawn application stops
-//     sharing, and a rejected applicant's work is no longer needed;
-//   - for talent-pool applications, the candidate is still opted in to
-//     employer discovery (checked live with matching).
+//     sharing, and a rejected applicant's work is no longer needed.
 func (s *Service) ApplicantPortfolio(ctx context.Context, applicationID string) (*models.Portfolio, error) {
 	a, err := s.GetApplication(ctx, applicationID)
 	if err != nil {
 		return nil, err
 	}
-	if a.ConsentAt == nil {
-		return nil, fmt.Errorf("%w: the candidate has not shared their profile with you", models.ErrPrecondition)
+	if a.Source != models.SourceApplyForm || a.ConsentAt == nil {
+		return nil, fmt.Errorf("%w: the candidate has not applied to this job", models.ErrPrecondition)
 	}
 	if a.Status != models.AppStatusActive && a.Status != models.AppStatusHired {
 		return nil, fmt.Errorf("%w: the application is %s", models.ErrPrecondition, a.Status)
-	}
-	if a.Source == models.SourceStawiMatch {
-		since, err := s.Matching.ConsentedAt(ctx, a.ProfileID)
-		if err != nil {
-			return nil, err
-		}
-		if since == nil {
-			return nil, fmt.Errorf("%w: the candidate is no longer sharing their profile", models.ErrPrecondition)
-		}
 	}
 	p, err := s.Portfolios.Portfolio(ctx, a.ProfileID)
 	if err != nil {

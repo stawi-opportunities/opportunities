@@ -28,11 +28,15 @@ type Repository interface {
 	// ListForService is List read in the service scope (the ATS view for an
 	// employer the seeker applied to, admin review).
 	ListForService(ctx context.Context, profileID string) ([]Item, error)
-	// CheckUpload reports ErrPhotoLimit / ErrRateLimited without writing.
-	CheckUpload(ctx context.Context, profileID string, maxPhotos, perHour int, since time.Time) error
-	// CreatePhoto inserts a photo at the end, re-checking both limits under
-	// a per-profile lock so concurrent uploads cannot exceed them.
-	CreatePhoto(ctx context.Context, item *Item, maxPhotos, perHour int, since time.Time) error
+	// ReserveUpload records one upload attempt before the photo is decoded,
+	// refusing it with ErrPhotoLimit or ErrRateLimited. Every attempt counts
+	// toward the hourly limit, including ones that fail to decode or are
+	// deleted later. It also purges the profile's removed (not moderated)
+	// photos and attempts older than since.
+	ReserveUpload(ctx context.Context, profileID string, maxPhotos, perHour int, since time.Time) error
+	// CreatePhoto inserts a photo at the end, re-checking the photo limit
+	// under a per-profile lock so concurrent uploads cannot exceed it.
+	CreatePhoto(ctx context.Context, item *Item, maxPhotos int) error
 	// GetPhoto returns a live photo by id.
 	GetPhoto(ctx context.Context, id string) (*Item, error)
 	// DeletePhoto soft-deletes the owner's photo and returns it.
@@ -115,7 +119,7 @@ func (r *GormRepository) ListForService(ctx context.Context, profileID string) (
 	return items, err
 }
 
-func checkLimits(tx *gorm.DB, profileID string, maxPhotos, perHour int, since time.Time) error {
+func checkPhotoLimit(tx *gorm.DB, profileID string, maxPhotos int) error {
 	var live int64
 	if err := tx.Model(&Item{}).Where("profile_id = ? AND kind = ?", profileID, KindPhoto).
 		Count(&live).Error; err != nil {
@@ -123,18 +127,6 @@ func checkLimits(tx *gorm.DB, profileID string, maxPhotos, perHour int, since ti
 	}
 	if int(live) >= maxPhotos {
 		return ErrPhotoLimit
-	}
-	if perHour > 0 {
-		var recent int64
-		// Deleted photos count too, so delete-and-reupload cannot dodge it.
-		if err := tx.Unscoped().Model(&Item{}).
-			Where("profile_id = ? AND kind = ? AND created_at > ?", profileID, KindPhoto, since).
-			Count(&recent).Error; err != nil {
-			return fmt.Errorf("portfolio: count uploads: %w", err)
-		}
-		if int(recent) >= perHour {
-			return ErrRateLimited
-		}
 	}
 	return nil
 }
@@ -146,9 +138,40 @@ func lockProfile(tx *gorm.DB, profileID string) error {
 	return nil
 }
 
-func (r *GormRepository) CheckUpload(ctx context.Context, profileID string, maxPhotos, perHour int, since time.Time) error {
+func (r *GormRepository) ReserveUpload(ctx context.Context, profileID string, maxPhotos, perHour int, since time.Time) error {
 	return r.asOwner(ctx, profileID, func(tx *gorm.DB) error {
-		return checkLimits(tx, profileID, maxPhotos, perHour, since)
+		if err := lockProfile(tx, profileID); err != nil {
+			return err
+		}
+		// Removed photos and attempts past the rate window carry nothing the
+		// limits or moderation need (moderated rows stay as the record).
+		if err := tx.Unscoped().
+			Where("profile_id = ? AND kind IN ? AND deleted_at < ? AND moderated_at IS NULL",
+				profileID, []string{KindPhoto, KindAttempt}, since).
+			Delete(&Item{}).Error; err != nil {
+			return fmt.Errorf("portfolio: purge: %w", err)
+		}
+		if err := checkPhotoLimit(tx, profileID, maxPhotos); err != nil {
+			return err
+		}
+		if perHour > 0 {
+			var recent int64
+			if err := tx.Unscoped().Model(&Item{}).
+				Where("profile_id = ? AND kind = ? AND created_at > ?", profileID, KindAttempt, since).
+				Count(&recent).Error; err != nil {
+				return fmt.Errorf("portfolio: count uploads: %w", err)
+			}
+			if int(recent) >= perHour {
+				return ErrRateLimited
+			}
+		}
+		// The attempt row is born deleted: it only counts, it never shows.
+		attempt := Item{ProfileID: profileID, Kind: KindAttempt}
+		attempt.DeletedAt = gorm.DeletedAt{Time: time.Now().UTC(), Valid: true}
+		if err := tx.Create(&attempt).Error; err != nil {
+			return fmt.Errorf("portfolio: record upload: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -165,12 +188,12 @@ func wasModerated(tx *gorm.DB, profileID, kind, cond string, args ...any) (bool,
 	return n > 0, nil
 }
 
-func (r *GormRepository) CreatePhoto(ctx context.Context, item *Item, maxPhotos, perHour int, since time.Time) error {
+func (r *GormRepository) CreatePhoto(ctx context.Context, item *Item, maxPhotos int) error {
 	return r.asOwner(ctx, item.ProfileID, func(tx *gorm.DB) error {
 		if err := lockProfile(tx, item.ProfileID); err != nil {
 			return err
 		}
-		if err := checkLimits(tx, item.ProfileID, maxPhotos, perHour, since); err != nil {
+		if err := checkPhotoLimit(tx, item.ProfileID, maxPhotos); err != nil {
 			return err
 		}
 		// Re-encoding is deterministic, so the same photo has the same hash.

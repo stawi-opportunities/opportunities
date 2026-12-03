@@ -14,7 +14,7 @@ import (
 )
 
 // newPortfolioService wires the portfolio service. Photos go to the private
-// R2 bucket when matching has R2 credentials, else to the platform files
+// R2 bucket PORTFOLIO_BUCKET when it and R2 credentials are set, else to the platform files
 // service (private media, the seeker as accessor). Without either, or
 // without a signing secret, photos answer "storage unavailable" while work
 // entries and links keep working.
@@ -22,10 +22,9 @@ func newPortfolioService(ctx context.Context, cfg *candidatesconfig.CandidatesCo
 	dbFn func(context.Context, bool) *gorm.DB, files *placement.FilesServiceStore) *portfolio.Service {
 	log := util.Log(ctx)
 	var objects archive.ObjectStore
+	// Photos never share the CV archive bucket: R2 is used only with a
+	// dedicated PORTFOLIO_BUCKET.
 	bucket := strings.TrimSpace(cfg.PortfolioBucket)
-	if bucket == "" {
-		bucket = cfg.R2ArchiveBucket
-	}
 	if cfg.R2AccessKeyID != "" && cfg.R2SecretAccessKey != "" && (cfg.R2AccountID != "" || cfg.R2Endpoint != "") && bucket != "" {
 		objects = archive.NewS3Objects(archive.S3ObjectsConfig{
 			AccountID:       cfg.R2AccountID,
@@ -34,7 +33,7 @@ func newPortfolioService(ctx context.Context, cfg *candidatesconfig.CandidatesCo
 			Bucket:          bucket,
 			Endpoint:        cfg.R2Endpoint,
 		})
-		log.Info("portfolio: photos in the private R2 bucket")
+		log.WithField("bucket", bucket).Info("portfolio: photos in the dedicated private R2 bucket")
 	} else if files != nil {
 		objects = &placement.FilesObjects{Store: files}
 		log.Info("portfolio: photos in the platform files service (private)")

@@ -181,10 +181,10 @@ service AtsService {
     option (common.v1.method_permissions) = {permissions: ["ats_application_view"]};
   }
   // GetApplicantPortfolio is the applicant's "My work" (photos, past work,
-  // links) for an application in this workspace. Only while the candidate
-  // shares it: consent recorded (they applied, or were added from the
-  // opted-in talent pool and are still opted in) and the application active
-  // or hired. FAILED_PRECONDITION otherwise. Photo URLs are signed and
+  // links) for an application in this workspace. Only on an actual
+  // application — the candidate applied themselves (not a profile added by
+  // hand or from the talent pool) — that is active or hired.
+  // FAILED_PRECONDITION otherwise. Photo URLs are signed and
   // expire after 15 minutes; call again to refresh them.
   rpc GetApplicantPortfolio(GetApplicantPortfolioRequest) returns (GetApplicantPortfolioResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;

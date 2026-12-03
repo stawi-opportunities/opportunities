@@ -133,7 +133,8 @@ func (s *Service) UploadPhoto(ctx context.Context, profileID string, body []byte
 		return nil, ErrStorageUnavailable
 	}
 	since := s.Now().Add(-time.Hour)
-	if err := s.Repo.CheckUpload(ctx, profileID, s.Limits.MaxPhotos, s.Limits.UploadsPerHour, since); err != nil {
+	// Reserved before decoding, so files that fail to decode count too.
+	if err := s.Repo.ReserveUpload(ctx, profileID, s.Limits.MaxPhotos, s.Limits.UploadsPerHour, since); err != nil {
 		return nil, err
 	}
 	select {
@@ -165,7 +166,7 @@ func (s *Service) UploadPhoto(ctx context.Context, profileID string, body []byte
 		ContentHash: hex.EncodeToString(sum[:]),
 	}
 	it.ID = id
-	if err := s.Repo.CreatePhoto(ctx, it, s.Limits.MaxPhotos, s.Limits.UploadsPerHour, since); err != nil {
+	if err := s.Repo.CreatePhoto(ctx, it, s.Limits.MaxPhotos); err != nil {
 		s.deleteObjects(ctx, fullKey, thumbKey)
 		return nil, err
 	}

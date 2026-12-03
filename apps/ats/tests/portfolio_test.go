@@ -66,8 +66,9 @@ func (s *ConnectSuite) TestGetApplicantPortfolio_OnlyForTheEmployerAppliedTo() {
 	require.NotContains(t, err.Error(), "10.0.0.7")
 }
 
-// Sharing stops when the application is rejected or withdrawn, and when a
-// talent-pool candidate opts out of employer discovery.
+// Sharing stops when the application is rejected or withdrawn, and a
+// candidate added from the talent pool (who did not apply) shares no photos
+// until they apply themselves.
 func (s *ConnectSuite) TestGetApplicantPortfolio_StopsWhenSharingStops() {
 	t := s.T()
 	ctx, deps := s.CreateService(t)
@@ -94,8 +95,12 @@ func (s *ConnectSuite) TestGetApplicantPortfolio_StopsWhenSharingStops() {
 	require.NoError(t, err)
 	talentApp := added.GetApplication().GetId()
 	_, err = emp.GetApplicantPortfolio(t.Context(), &atsv1.GetApplicantPortfolioRequest{ApplicationId: talentApp})
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "discoverable is not applying")
+
+	// The talent applies: the same application now shares.
+	talentClient := s.devClient(ctx, deps, "stawicv-tenant", "stawicv-partition", talent)
+	_, err = talentClient.ApplyToJob(t.Context(), &atsv1.ApplyToJobRequest{JobId: job.GetJob().GetId(), Consent: true})
 	require.NoError(t, err)
-	deps.Talent.OptOut(talent)
 	_, err = emp.GetApplicantPortfolio(t.Context(), &atsv1.GetApplicantPortfolioRequest{ApplicationId: talentApp})
-	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "opting out of discovery stops sharing")
+	require.NoError(t, err)
 }

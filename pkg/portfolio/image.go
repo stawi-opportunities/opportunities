@@ -73,12 +73,7 @@ func (l Limits) ProcessImage(body []byte) (*Processed, error) {
 	if cfg.Width < l.MinSide || cfg.Height < l.MinSide {
 		return nil, ErrInvalidImage
 	}
-	maxPixels := int64(l.MaxPixels)
-	switch cfg.ColorModel {
-	case color.RGBA64Model, color.NRGBA64Model, color.Gray16Model:
-		maxPixels /= 2 // 8 bytes a pixel decoded, twice an 8-bit image
-	}
-	if int64(cfg.Width)*int64(cfg.Height) > maxPixels {
+	if int64(cfg.Width)*int64(cfg.Height) > l.pixelBudget(ct, cfg, body) {
 		return nil, ErrTooLarge
 	}
 	src, err := decode(body)
@@ -91,7 +86,7 @@ func (l Limits) ProcessImage(body []byte) (*Processed, error) {
 	}
 
 	full := orient(scaleToLongSide(src, l.FullLongSide), orientation)
-	thumb := scaleToLongSide(full, l.ThumbLongSide)
+	thumb := scaleSmall(full, l.ThumbLongSide)
 
 	fullBytes, err := encodeJPEG(full, l.JPEGQuality)
 	if err != nil {
@@ -105,6 +100,51 @@ func (l Limits) ProcessImage(body []byte) (*Processed, error) {
 	return &Processed{Full: fullBytes, Thumb: thumbBytes, Width: b.Dx(), Height: b.Dy()}, nil
 }
 
+// pixelBudget is the most pixels a photo of this kind may declare. Decoders
+// need far more memory per pixel for some kinds: 16-bit images hold 8 bytes
+// a pixel; CMYK JPEGs decode to CMYK and are converted; progressive JPEGs
+// keep int32 coefficient buffers for the whole image. Those get the smaller
+// HeavyMaxPixels budget (TestProcessImage_PeakMemory measures it).
+func (l Limits) pixelBudget(ct string, cfg image.Config, body []byte) int64 {
+	switch cfg.ColorModel {
+	case color.RGBA64Model, color.NRGBA64Model, color.Gray16Model, color.Alpha16Model, color.CMYKModel:
+		return int64(l.HeavyMaxPixels)
+	}
+	if ct == "image/jpeg" && jpegProgressive(body) {
+		return int64(l.HeavyMaxPixels)
+	}
+	return int64(l.MaxPixels)
+}
+
+// jpegProgressive reports whether a JPEG's frame is progressive (SOF2,
+// SOF6, SOF10 or SOF14) rather than baseline or extended sequential.
+func jpegProgressive(b []byte) bool {
+	if len(b) < 4 || b[0] != 0xFF || b[1] != 0xD8 {
+		return false
+	}
+	i := 2
+	for i+4 <= len(b) {
+		if b[i] != 0xFF {
+			return false
+		}
+		marker := b[i+1]
+		switch {
+		case marker == 0xFF: // fill byte
+			i++
+			continue
+		case marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01:
+			i += 2
+			continue
+		case marker == 0xDA || marker == 0xD9:
+			return false
+		case marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC:
+			return marker == 0xC2 || marker == 0xC6 || marker == 0xCA || marker == 0xCE
+		}
+		i += 2 + int(binary.BigEndian.Uint16(b[i+2:i+4]))
+	}
+	return false
+}
+
 func encodeJPEG(img image.Image, quality int) ([]byte, error) {
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
@@ -113,22 +153,71 @@ func encodeJPEG(img image.Image, quality int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// scaleToLongSide returns an opaque RGBA copy of src whose long side is at
-// most longSide (never upscaled). Transparent areas become white, since JPEG
-// has no alpha.
-func scaleToLongSide(src image.Image, longSide int) *image.RGBA {
-	sb := src.Bounds()
-	w, h := sb.Dx(), sb.Dy()
+// fitLongSide is (w, h) scaled so the long side is at most longSide (never
+// upscaled).
+func fitLongSide(w, h, longSide int) (int, int) {
 	if w >= h && w > longSide {
-		h = max(1, h*longSide/w)
-		w = longSide
-	} else if h > w && h > longSide {
-		w = max(1, w*longSide/h)
-		h = longSide
+		return longSide, max(1, h*longSide/w)
 	}
+	if h > w && h > longSide {
+		return max(1, w*longSide/h), longSide
+	}
+	return w, h
+}
+
+// opaque returns an RGBA canvas of w×h filled white: JPEG has no alpha, so
+// transparent areas become white.
+func opaque(w, h int) *image.RGBA {
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(dst, dst.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	return dst
+}
+
+// scaleToLongSide returns an opaque RGBA copy of src whose long side is at
+// most longSide (never upscaled), without the full-resolution scratch
+// buffers a convolution kernel allocates (x/image/draw's kernels hold
+// 32 bytes per destination-width × source-height, over 150 MB for a 12 MP
+// photo). A large reduction goes bilinear to twice the target, then a 2×2
+// box average (which anti-aliases); a small one goes bilinear directly.
+func scaleToLongSide(src image.Image, longSide int) *image.RGBA {
+	sb := src.Bounds()
+	tw, th := fitLongSide(sb.Dx(), sb.Dy(), longSide)
+	if sb.Dx() > 2*tw && sb.Dy() > 2*th {
+		mid := opaque(2*tw, 2*th)
+		draw.ApproxBiLinear.Scale(mid, mid.Bounds(), src, sb, draw.Over, nil)
+		return halve(mid)
+	}
+	dst := opaque(tw, th)
+	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, sb, draw.Over, nil)
+	return dst
+}
+
+// scaleSmall is scaleToLongSide for an already small opaque image (the
+// thumbnail from the full image): a kernel's scratch is small here, so it
+// uses Catmull-Rom for the sharper result.
+func scaleSmall(src *image.RGBA, longSide int) *image.RGBA {
+	sb := src.Bounds()
+	tw, th := fitLongSide(sb.Dx(), sb.Dy(), longSide)
+	dst := opaque(tw, th)
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, sb, draw.Over, nil)
+	return dst
+}
+
+// halve averages each 2×2 block of an even-sized opaque RGBA image.
+func halve(src *image.RGBA) *image.RGBA {
+	w, h := src.Bounds().Dx()/2, src.Bounds().Dy()/2
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			a := src.PixOffset(2*x, 2*y)
+			b := src.PixOffset(2*x, 2*y+1)
+			d := dst.PixOffset(x, y)
+			for c := 0; c < 4; c++ {
+				sum := int(src.Pix[a+c]) + int(src.Pix[a+4+c]) + int(src.Pix[b+c]) + int(src.Pix[b+4+c])
+				dst.Pix[d+c] = uint8((sum + 2) / 4)
+			}
+		}
+	}
 	return dst
 }
 
