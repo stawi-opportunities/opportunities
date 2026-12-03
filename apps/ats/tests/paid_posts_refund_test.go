@@ -426,6 +426,13 @@ func (s *PostSuite) TestPaidPost_FailingRemindersDoNotStarveLaterPosts() {
 		// The soonest-ending posts on the board.
 		s.setExpiry(ctx, deps, p.GetPost().GetId(), time.Now().Add(time.Duration(i+1)*time.Second+time.Minute))
 	}
+	// These posts end within minutes: once done, move them out of every
+	// later test's expiry and reminder sweeps (the suite shares a database).
+	defer func() {
+		for _, id := range ids {
+			s.setExpiry(ctx, deps, id, time.Now().AddDate(0, 0, 7))
+		}
+	}()
 	deps.Catalog.Fail(ids[0])
 	deps.Catalog.Fail(ids[1])
 
@@ -434,9 +441,6 @@ func (s *PostSuite) TestPaidPost_FailingRemindersDoNotStarveLaterPosts() {
 	require.Empty(t, s.outboxPayloads(ctx, deps, models.OutboxKindPostExpiring, ids[0]))
 	require.Empty(t, s.outboxPayloads(ctx, deps, models.OutboxKindPostExpiring, ids[1]))
 	require.Len(t, s.outboxPayloads(ctx, deps, models.OutboxKindPostExpiring, ids[2]), 1, "reached past the failing posts")
-	for _, id := range ids[:2] {
-		s.setExpiry(ctx, deps, id, time.Now().AddDate(0, 0, 7)) // out of later tests' reminder window
-	}
 }
 
 // The posting tables are under the same forced row-level security as
