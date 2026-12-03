@@ -283,7 +283,7 @@ service AtsService {
   // applications (profile_id from the token) across every employer.
 
   // ApplyToJob applies the caller to a job that is open and published on
-  // the public board. consent must be true. Applying again while the
+  // the public board (a Hire job or a free post). consent must be true. Applying again while the
   // application is active returns it with created=false (idempotent); a
   // candidate can apply again after a rejection. At most 20 applications
   // per candidate per hour (RESOURCE_EXHAUSTED beyond). NOT_FOUND when the
@@ -315,14 +315,16 @@ service AtsService {
 
   // --- Free job posts (households and small businesses; self-service) ---
   //
-  // Any signed-in Stawi CV user can post a job for free; no workspace and
-  // no service_ats role. A post lives in the Stawi CV partition and these
-  // RPCs act only on the caller's own posts (others are NOT_FOUND). The
-  // contact phone must be one of the caller's verified phone numbers (a
-  // phone sign-in): PERMISSION_DENIED otherwise. Every post goes to the
-  // public board through the same listing path as Hire jobs; the catalog
-  // holds a first post (and any text that looks like a scam) for review.
-  // Posts take no in-site applications (ApplyToJob is NOT_FOUND for them).
+  // Any signed-in Stawi CV user with a verified email or phone can post a
+  // job for free. The first post creates the poster's personal Hire
+  // workspace (its own tenancy partition, owner role), and every post is a
+  // job there: seekers apply in the site (ApplyToJob), the poster is told
+  // of each application, and manages applicants in Stawi CV Hire like any
+  // employer. These RPCs act only on the caller's own posts (others are
+  // NOT_FOUND). No contact number is collected or shown: seekers apply,
+  // employers reach them through Hire. Every post goes to the public board
+  // through the same listing path as Hire jobs; the catalog holds a first
+  // post (and any text that looks like a scam) for review.
 
   // GetPostingConfig says whether posting is available to the caller and
   // its limits. Clients show "Post a job" only when enabled is true.
@@ -728,6 +730,10 @@ message Workspace {
   // The caller's role here: owner | recruiter | interviewer.
   string role = 4;
   string created_at = 5;
+  // company (a Hire workspace) or personal (made for a household or small
+  // business on their first free job post; it holds their posts and
+  // applicants, and its jobs are edited on the Post a job page).
+  string kind = 6;
 }
 
 message Member {
@@ -836,10 +842,10 @@ message Post {
   string employment_type = 8;
   // YYYY-MM-DD; empty = as soon as possible.
   string start_date = 9;
-  // E.164 phone number seekers reach the poster on.
-  string contact_phone = 10;
-  // call | whatsapp | both
-  string contact_method = 11;
+  // Fields 10 and 11 were the contact phone and method (removed: seekers
+  // apply in the site instead).
+  reserved 10, 11;
+  reserved "contact_phone", "contact_method";
   // Optional: a small business's name (households leave it empty).
   string business_name = 12;
   // open | closed | expired
@@ -852,6 +858,9 @@ message Post {
   string hold_reason = 17;
   // True when the post can be renewed now (RenewMyPost).
   bool renewable = 18;
+  // The poster's personal Hire workspace the post's applicants are in
+  // (send it as X-Workspace-Id to the employer RPCs).
+  string workspace_id = 19;
 }
 
 message PostInput {
@@ -863,8 +872,8 @@ message PostInput {
   Pay pay = 6;
   string employment_type = 7;
   string start_date = 8;
-  string contact_phone = 9;
-  string contact_method = 10;
+  reserved 9, 10;
+  reserved "contact_phone", "contact_method";
   string business_name = 11;
 }
 
@@ -874,10 +883,14 @@ message GetPostingConfigResponse {
   // account is not a Stawi CV account).
   bool enabled = 1;
   // Why posting is not possible for the caller yet, when enabled:
-  // "phone_required" (sign in with a phone number to post), or "".
+  // "verification_required" (verify an email address or phone number
+  // first), or "".
   string blocker = 2;
-  // The caller's verified phone numbers (E.164): the allowed contact_phone.
-  repeated string verified_phones = 3;
+  // Field 3 was the caller's verified phones (the contact number choice).
+  reserved 3;
+  reserved "verified_phones";
+  // The caller's personal Hire workspace, once they have posted ("" before).
+  string workspace_id = 10;
   repeated int32 duration_days = 4;
   int32 default_duration_days = 5;
   int32 posts_per_day = 6;
@@ -939,7 +952,7 @@ message ClaimPostDraftRequest {
   string token = 1;
 }
 message ClaimPostDraftResponse {
-  // The message's fields as a post form (contact_phone is the sender).
+  // The message's fields as a post form.
   PostInput post = 1;
   string expires_at = 2;
 }

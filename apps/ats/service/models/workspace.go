@@ -26,9 +26,26 @@ type Workspace struct {
 	// while provisioning).
 	DataTenantID    string `gorm:"type:varchar(50);not null;default:''" json:"data_tenant_id"`
 	DataPartitionID string `gorm:"type:varchar(50);not null;default:'';index" json:"data_partition_id"`
+	// Kind is company (a Hire workspace someone created) or personal (made
+	// for a household or small business the first time they post a free
+	// job: their posts and applicants live there). An owner has at most
+	// one personal workspace (its NameKey is PersonalWorkspaceKey).
+	Kind string `gorm:"type:varchar(20);not null;default:'company'" json:"kind"`
 }
 
 func (Workspace) TableName() string { return "ats_workspaces" }
+
+// Workspace kinds.
+const (
+	WorkspaceKindCompany  = "company"
+	WorkspaceKindPersonal = "personal"
+	// PersonalWorkspaceKey is the NameKey of an owner's personal
+	// workspace: "<" is not allowed in a company name, so no company
+	// workspace can take it.
+	PersonalWorkspaceKey = "<personal>"
+	// PersonalWorkspaceName is how a personal workspace is shown.
+	PersonalWorkspaceName = "My job posts"
+)
 
 // WorkspaceMember is a profile's role in a workspace.
 type WorkspaceMember struct {

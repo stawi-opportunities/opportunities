@@ -23,6 +23,8 @@ type Templates struct {
 	ATSWorkspaceInvite string
 	// ATSInterviewProposed must match MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED.
 	ATSInterviewProposed string
+	// ATSApplicantNew must match MESSAGE_TEMPLATE_ATS_APPLICANT_NEW.
+	ATSApplicantNew string
 }
 
 // Ready returns the matches-ready template (every-match alert).
@@ -84,4 +86,10 @@ func (t Templates) ATSInterviewProposedTemplate() string {
 // ATSWorkspaceInviteTemplate returns the Hire workspace invitation template.
 func (t Templates) ATSWorkspaceInviteTemplate() string {
 	return OrDefault(t.ATSWorkspaceInvite, DefaultTemplateATSWorkspaceInvite)
+}
+
+// ATSApplicantNewTemplate returns the "new applicant" template (to a free
+// post's poster).
+func (t Templates) ATSApplicantNewTemplate() string {
+	return OrDefault(t.ATSApplicantNew, DefaultTemplateATSApplicantNew)
 }

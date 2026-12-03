@@ -5,7 +5,6 @@ package jobqueue_test
 import (
 	"encoding/json"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,8 +15,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 )
 
-const testPhone = "+254712345678"
-
 // postDB is the product catalog with the employer-listing tables.
 type postDB struct {
 	*dualDB
@@ -26,7 +23,7 @@ type postDB struct {
 func newPostDB(t *testing.T, trust *int) *postDB {
 	t.Helper()
 	d := newDualDB(t)
-	require.NoError(t, d.product.AutoMigrate(&jobqueue.EmployerListingRecord{}, &jobqueue.ListingContactReveal{}))
+	require.NoError(t, d.product.AutoMigrate(&jobqueue.EmployerListingRecord{}))
 	if trust != nil {
 		d.store = d.store.WithPostTrustedAfterApprovals(*trust)
 	}
@@ -45,8 +42,8 @@ func newPost(poster string) eventsv1.EmployerListingV1 {
 			PosterProfileID: poster, Occupation: "House help", Country: "ke", City: "Nairobi",
 			PayMin: 12000, PayMax: 15000, PayCurrency: "KES", PayPeriod: eventsv1.PayPeriodMonth,
 			EmploymentType: "full_time", StartDate: "2026-12-10",
-			ExpiresAt:    time.Now().UTC().Add(21 * 24 * time.Hour).Format(time.RFC3339),
-			ContactPhone: testPhone, ContactMethod: eventsv1.PostContactBoth, ContentHash: "h1",
+			ExpiresAt:   time.Now().UTC().Add(21 * 24 * time.Hour).Format(time.RFC3339),
+			ContentHash: "h1",
 		},
 	}
 }
@@ -299,16 +296,10 @@ func TestApplyEmployerListing_PostColumns(t *testing.T) {
 	require.Equal(t, "month", attrs["salary_period"])
 	require.Equal(t, "House help", attrs["occupation"])
 	require.Equal(t, "2026-12-10", attrs["start_date"])
-	require.Equal(t, "both", attrs["contact_method"])
+	require.NotContains(t, attrs, "contact_method", "posts carry no contact details")
 	require.Equal(t, []any{"domestic-work"}, attrs["categories"], "the occupation classifies the post")
 
-	// The number is in no public column.
-	var leaks int64
-	require.NoError(t, d.product.Raw(`SELECT count(*) FROM opportunities o WHERE canonical_id = ?
-		AND (o::text LIKE ? OR o::text LIKE ?)`, l.JobID, "%712345678%", "%"+testPhone+"%").Scan(&leaks).Error)
-	require.Zero(t, leaks)
 	rec := d.record(t, l.JobID)
-	require.Equal(t, testPhone, rec.ContactPhone)
 	require.Equal(t, "poster-cols", rec.PosterProfileID)
 
 	// A business post, pay removed: the stale pay attributes go.
@@ -328,10 +319,6 @@ func TestApplyEmployerListing_PostColumns(t *testing.T) {
 func TestApplyEmployerListing_RejectsInvalidPosts(t *testing.T) {
 	cases := map[string]func(p *eventsv1.PostListingV1){
 		"no poster":          func(p *eventsv1.PostListingV1) { p.PosterProfileID = "" },
-		"phone without plus": func(p *eventsv1.PostListingV1) { p.ContactPhone = "0712345678" },
-		"phone too short":    func(p *eventsv1.PostListingV1) { p.ContactPhone = "+2547" },
-		"phone with letters": func(p *eventsv1.PostListingV1) { p.ContactPhone = "+2547123abc" },
-		"unknown method":     func(p *eventsv1.PostListingV1) { p.ContactMethod = "sms" },
 		"expiry not RFC3339": func(p *eventsv1.PostListingV1) { p.ExpiresAt = "2026-12-31" },
 	}
 	d := newPostDB(t, intp(1))
@@ -409,108 +396,6 @@ func TestEmployerEmbedPending_ApprovalAndSweep(t *testing.T) {
 	require.ErrorIs(t, d.store.MarkEmployerListingApproved(d.ctx, l.JobID), jobqueue.ErrEmployerListingUnlisted)
 }
 
-func TestRevealPostContact(t *testing.T) {
-	d := newPostDB(t, intp(1))
-	poster := "poster-reveal"
-	live := []eventsv1.EmployerListingV1{d.approvedPost(t, poster), d.approvedPost(t, poster), d.approvedPost(t, poster)}
-	slug := func(l eventsv1.EmployerListingV1) string { return d.row(t, l.JobID).Slug }
-
-	held := newPost("other-new-poster")
-	d.apply(t, held)
-	hire := newPost("")
-	hire.Post = nil
-	d.apply(t, hire)
-
-	t.Run("not available unless a visible, active post", func(t *testing.T) {
-		for name, s := range map[string]string{"held": slug(held), "hire job": slug(hire), "unknown": "nope"} {
-			_, _, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: "seeker-a", Slug: s, PerProfileDay: 30})
-			require.ErrorIs(t, err, jobqueue.ErrContactNotAvailable, name)
-		}
-	})
-	t.Run("returns the number and method", func(t *testing.T) {
-		phone, method, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: "seeker-a", Slug: slug(live[0]), PerProfileDay: 30})
-		require.NoError(t, err)
-		require.Equal(t, testPhone, phone)
-		require.Equal(t, eventsv1.PostContactBoth, method)
-	})
-	t.Run("limit counts distinct listings; repeats are free", func(t *testing.T) {
-		seeker := "seeker-b"
-		_, _, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[0]), PerProfileDay: 2})
-		require.NoError(t, err)
-		_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[0]), PerProfileDay: 2})
-		require.NoError(t, err, "a repeat does not count")
-		_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[1]), PerProfileDay: 2})
-		require.NoError(t, err)
-		_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[2]), PerProfileDay: 2})
-		require.ErrorIs(t, err, jobqueue.ErrContactRevealLimit)
-		_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[1]), PerProfileDay: 2})
-		require.NoError(t, err, "an already revealed listing is still served at the limit")
-
-		// Reveals older than a day leave the window.
-		require.NoError(t, d.product.Exec(`UPDATE listing_contact_reveals SET revealed_at = now() - interval '25 hours'
-			WHERE profile_id = ?`, seeker).Error)
-		_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[2]), PerProfileDay: 2})
-		require.NoError(t, err)
-	})
-	t.Run("concurrent reveals never pass the limit", func(t *testing.T) {
-		seeker := "seeker-c"
-		var wg sync.WaitGroup
-		errs := make([]error, len(live))
-		for i, l := range live {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				_, _, errs[i] = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(l), PerProfileDay: 1})
-			}()
-		}
-		wg.Wait()
-		ok := 0
-		for _, err := range errs {
-			if err == nil {
-				ok++
-			} else {
-				require.ErrorIs(t, err, jobqueue.ErrContactRevealLimit)
-			}
-		}
-		require.Equal(t, 1, ok)
-	})
-	t.Run("the poster's own reveal is not recorded", func(t *testing.T) {
-		_, _, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: poster, Slug: slug(live[0]), PerProfileDay: 0})
-		require.NoError(t, err)
-		var n int64
-		require.NoError(t, d.product.Model(&jobqueue.ListingContactReveal{}).Where("profile_id = ?", poster).Count(&n).Error)
-		require.Zero(t, n)
-	})
-	t.Run("one network is capped across accounts", func(t *testing.T) {
-		net := jobqueue.NetworkKeyOf([]byte("k"), "2001:db8:1:2::5")
-		req := func(seeker string, l int) jobqueue.RevealRequest {
-			return jobqueue.RevealRequest{ProfileID: seeker, Slug: slug(live[l]), NetworkKey: net, PerProfileDay: 30, PerNetworkDay: 2}
-		}
-		_, _, err := d.store.RevealPostContact(d.ctx, req("scraper-1", 0))
-		require.NoError(t, err)
-		_, _, err = d.store.RevealPostContact(d.ctx, req("scraper-2", 1))
-		require.NoError(t, err)
-		_, _, err = d.store.RevealPostContact(d.ctx, req("scraper-3", 2))
-		require.ErrorIs(t, err, jobqueue.ErrContactRevealNetworkLimit, "a third account on the same /64")
-		other := req("scraper-3", 2)
-		other.NetworkKey = jobqueue.NetworkKeyOf([]byte("k"), "2001:db8:1:3::5")
-		_, _, err = d.store.RevealPostContact(d.ctx, other)
-		require.NoError(t, err, "another /64 is another network")
-	})
-	t.Run("reveals older than the retention are purged", func(t *testing.T) {
-		require.NoError(t, d.product.Model(&jobqueue.ListingContactReveal{}).Where("profile_id = ?", "scraper-1").
-			Update("revealed_at", time.Now().Add(-jobqueue.ContactRevealRetention-time.Hour)).Error)
-		n, err := d.store.PurgeContactReveals(d.ctx, time.Now())
-		require.NoError(t, err)
-		require.Equal(t, int64(1), n)
-	})
-	t.Run("a moderator's removal stops reveals", func(t *testing.T) {
-		d.moderatorHide(t, live[2].JobID)
-		_, _, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: "seeker-d", Slug: slug(live[2]), PerProfileDay: 30})
-		require.ErrorIs(t, err, jobqueue.ErrContactNotAvailable)
-	})
-}
-
 func TestPosterPostStatuses(t *testing.T) {
 	d := newPostDB(t, intp(1))
 	poster := "poster-status"
@@ -529,11 +414,6 @@ func TestPosterPostStatuses(t *testing.T) {
 	d.apply(t, others)
 	pending := xid.New().String()
 
-	_, _, err := d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: "seeker-1", Slug: d.row(t, live.JobID).Slug, PerProfileDay: 30})
-	require.NoError(t, err)
-	_, _, err = d.store.RevealPostContact(d.ctx, jobqueue.RevealRequest{ProfileID: "seeker-2", Slug: d.row(t, live.JobID).Slug, PerProfileDay: 30})
-	require.NoError(t, err)
-
 	ids := []string{inReview.JobID, live.JobID, removed.JobID, closed.JobID, expired.JobID, others.JobID, pending, live.JobID}
 	got, err := d.store.PosterPostStatuses(d.ctx, poster, ids)
 	require.NoError(t, err)
@@ -541,7 +421,6 @@ func TestPosterPostStatuses(t *testing.T) {
 	for _, s := range got {
 		states[s.JobID] = s.State
 		if s.JobID == live.JobID {
-			require.Equal(t, 2, s.Reveals)
 			require.Equal(t, d.row(t, live.JobID).Slug, s.Slug)
 		}
 	}

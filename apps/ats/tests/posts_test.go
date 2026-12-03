@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,13 +50,11 @@ func (s *PostSuite) start(t *testing.T) (context.Context, *Deps, hireServer) {
 // houseHelp is a valid post as a household writes it.
 func houseHelp() *atsv1.PostInput {
 	return &atsv1.PostInput{
-		Occupation:    "House help",
-		Description:   "Looking for a house help to cook, clean and care for two children. Live-in, Sundays off.",
-		Town:          "Kisumu",
-		Country:       "KE",
-		Pay:           &atsv1.Pay{Min: 12000, Max: 15000, Period: "month"},
-		ContactPhone:  "0712 345 678",
-		ContactMethod: "both",
+		Occupation:  "House help",
+		Description: "Looking for a house help to cook, clean and care for two children. Live-in, Sundays off.",
+		Town:        "Kisumu",
+		Country:     "KE",
+		Pay:         &atsv1.Pay{Min: 12000, Max: 15000, Period: "month"},
 	}
 }
 
@@ -84,55 +81,105 @@ func (s *PostSuite) setExpiry(ctx context.Context, deps *Deps, jobID string, at 
 		Exec("UPDATE ats_posts SET expires_at = ? WHERE job_id = ?", at, jobID).Error)
 }
 
-func (s *PostSuite) TestPost_CreateListsAndPublishes() {
+// A household posts a job: it becomes a job in their personal Hire
+// workspace, seekers apply on the site, the poster is told, and manages
+// the applicant in Hire. Nobody else can reach any of it.
+func (s *PostSuite) TestPost_CreateApplyAndManageInHire() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
-	poster, other := "poster-"+util.IDString(), "other-"+util.IDString()
-	deps.Emails.VerifyPhone(poster, "+254 712 345 678")
+	poster, seeker, other := "poster-"+util.IDString(), "seeker-"+util.IDString(), "other-"+util.IDString()
+	deps.Emails.VerifyPhone(poster, posterPhone)
 
 	cfg, err := srv.as(poster, "").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
 	require.NoError(t, err)
 	require.True(t, cfg.GetEnabled())
 	require.Empty(t, cfg.GetBlocker())
-	require.Equal(t, []string{posterPhone}, cfg.GetVerifiedPhones())
+	require.Empty(t, cfg.GetWorkspaceId(), "no workspace before the first post")
 	require.Equal(t, []int32{14, 21, 30}, cfg.GetDurationDays())
 
 	created, err := srv.as(poster, "").CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
 	require.NoError(t, err)
 	p := created.GetPost()
 	require.Equal(t, "House help", p.GetTitle(), "the occupation is the title when none is given")
-	require.Equal(t, posterPhone, p.GetContactPhone(), "the local number is stored as E.164")
 	require.Equal(t, "KES", p.GetPay().GetCurrency(), "currency from the country")
 	require.Equal(t, "open", p.GetStatus())
-	require.Empty(t, p.GetHoldReason())
+	require.NotEmpty(t, p.GetWorkspaceId())
 	exp, err := time.Parse(time.RFC3339, p.GetExpiresAt())
 	require.NoError(t, err)
 	require.WithinDuration(t, time.Now().AddDate(0, 0, 21), exp, time.Minute, "21 days by default")
+
+	// The personal workspace is a Hire workspace the poster owns, with its
+	// own partition (made once, through tenancy, like a company's).
+	mine, err := srv.as(poster, "").ListMyWorkspaces(ctx, &atsv1.ListMyWorkspacesRequest{})
+	require.NoError(t, err)
+	require.Len(t, mine.GetWorkspaces(), 1)
+	ws := mine.GetWorkspaces()[0]
+	require.Equal(t, p.GetWorkspaceId(), ws.GetId())
+	require.Equal(t, "personal", ws.GetKind())
+	require.Equal(t, "owner", ws.GetRole())
+	require.Len(t, deps.Partitions.Created, 1)
+	second, err := srv.as(poster, "").CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	require.NoError(t, err)
+	require.Equal(t, ws.GetId(), second.GetPost().GetWorkspaceId(), "one personal workspace per poster")
+	require.Len(t, deps.Partitions.Created, 1)
+	cfg, err = srv.as(poster, "").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+	require.Equal(t, ws.GetId(), cfg.GetWorkspaceId())
 
 	ls := s.listing(ctx, deps, p.GetId())
 	require.Len(t, ls, 1)
 	l := ls[0]
 	require.True(t, l.Listed)
-	require.Equal(t, int64(1), l.Revision)
-	require.Equal(t, PostRegistry.PartitionID, l.PartitionID)
-	require.Equal(t, "https://stawicv.test/jobs/{slug}/#contact", l.ApplyURLTemplate)
+	require.Equal(t, ws.GetPartitionId(), l.PartitionID, "listed from the poster's workspace")
+	require.Equal(t, "https://stawicv.test/jobs/{slug}/#apply", l.ApplyURLTemplate, "seekers apply on the job's page")
 	require.Empty(t, l.EmployerName, "a household names no company")
 	require.Contains(t, l.Description, "Mfanyakazi wa nyumbani", "the Swahili name helps search and matching")
-	require.NotContains(t, l.Description, "712", "the number is never in the public text")
 	require.NotNil(t, l.Post)
 	require.Equal(t, poster, l.Post.PosterProfileID)
-	require.Equal(t, posterPhone, l.Post.ContactPhone)
-	require.Equal(t, "KE", l.Post.Country)
-	require.Equal(t, "Kisumu", l.Post.City)
-	require.Equal(t, int64(15000), l.Post.PayMax)
-	require.Equal(t, "month", l.Post.PayPeriod)
-	require.NotEmpty(t, l.Post.ContentHash)
-
-	mine, err := srv.as(poster, "").ListMyPosts(ctx, &atsv1.ListMyPostsRequest{})
+	raw, err := json.Marshal(l)
 	require.NoError(t, err)
-	require.Len(t, mine.GetPosts(), 1)
+	require.NotContains(t, string(raw), "712345678", "no contact number anywhere in the listing")
+	require.NotContains(t, string(raw), "contact_")
 
-	// Nobody else sees or touches it, and it takes no applications.
+	// A seeker applies on the site; the poster is told.
+	applied, err := srv.as(seeker, "").ApplyToJob(ctx, &atsv1.ApplyToJobRequest{JobId: p.GetId(), Consent: true})
+	require.NoError(t, err)
+	require.True(t, applied.GetCreated())
+	notices := s.applicantNotices(ctx, deps, p.GetId())
+	require.Len(t, notices, 1)
+	require.Equal(t, poster, notices[0]["profile_id"])
+	require.Equal(t, "House help", notices[0]["job_title"])
+	require.Equal(t, "https://stawicv.test/ats/pipeline/?job="+p.GetId()+"&workspace="+ws.GetId(), notices[0]["applicants_url"])
+	again, err := srv.as(seeker, "").ApplyToJob(ctx, &atsv1.ApplyToJobRequest{JobId: p.GetId(), Consent: true})
+	require.NoError(t, err)
+	require.False(t, again.GetCreated())
+	require.Len(t, s.applicantNotices(ctx, deps, p.GetId()), 1, "one notice per application")
+
+	// The poster manages the applicant in Hire: list, shortlist, reject.
+	hire := srv.as(poster, ws.GetId())
+	jobs, err := hire.ListJobs(ctx, &atsv1.ListJobsRequest{})
+	require.NoError(t, err)
+	require.Len(t, jobs.GetJobs(), 2)
+	pipeline, err := hire.ListApplications(ctx, &atsv1.ListApplicationsRequest{JobId: p.GetId()})
+	require.NoError(t, err)
+	require.Len(t, pipeline.GetApplications(), 1)
+	app := pipeline.GetApplications()[0]
+	require.Equal(t, seeker, app.GetProfileId())
+	adv, err := hire.AdvanceApplication(ctx, &atsv1.AdvanceApplicationRequest{Id: app.GetId(), ToStage: "screen"})
+	require.NoError(t, err)
+	require.Equal(t, "screen", adv.GetApplication().GetStage())
+
+	// The post's content and listing are managed on the Post a job page.
+	_, err = hire.UpdateJob(ctx, &atsv1.UpdateJobRequest{Id: p.GetId(), Title: ptr("Changed")})
+	require.Equal(t, connect.CodeFailedPrecondition, code(err))
+	_, err = hire.CloseJob(ctx, &atsv1.CloseJobRequest{Id: p.GetId()})
+	require.Equal(t, connect.CodeFailedPrecondition, code(err))
+	_, err = hire.UnpublishJob(ctx, &atsv1.UnpublishJobRequest{Id: p.GetId()})
+	require.Equal(t, connect.CodeFailedPrecondition, code(err))
+	_, err = hire.CreateJob(ctx, &atsv1.CreateJobRequest{Title: "Driver"})
+	require.Equal(t, connect.CodeFailedPrecondition, code(err), "a personal workspace holds posts only")
+
+	// Nobody else sees or touches it.
 	_, err = srv.as(other, "").GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: p.GetId()})
 	require.Equal(t, connect.CodeNotFound, code(err))
 	_, err = srv.as(other, "").CloseMyPost(ctx, &atsv1.CloseMyPostRequest{Id: p.GetId()})
@@ -140,24 +187,42 @@ func (s *PostSuite) TestPost_CreateListsAndPublishes() {
 	theirs, err := srv.as(other, "").ListMyPosts(ctx, &atsv1.ListMyPostsRequest{})
 	require.NoError(t, err)
 	require.Empty(t, theirs.GetPosts())
-	_, err = srv.as(other, "").ApplyToJob(ctx, &atsv1.ApplyToJobRequest{JobId: p.GetId(), Consent: true})
-	require.Equal(t, connect.CodeNotFound, code(err), "posts take no in-site applications")
-	// Nor is it any workspace's job.
-	_, err = srv.as(poster, "").ListJobs(ctx, &atsv1.ListJobsRequest{})
-	require.Equal(t, connect.CodePermissionDenied, code(err))
+	_, err = srv.as(other, ws.GetId()).ListApplications(ctx, &atsv1.ListApplicationsRequest{JobId: p.GetId()})
+	require.Equal(t, connect.CodePermissionDenied, code(err), "another person naming the workspace is refused")
+	_, err = srv.as(seeker, ws.GetId()).ListJobs(ctx, &atsv1.ListJobsRequest{})
+	require.Equal(t, connect.CodePermissionDenied, code(err), "an applicant has no role in it")
 }
+
+// applicantNotices is the poster's "new applicant" messages for jobID.
+func (s *PostSuite) applicantNotices(ctx context.Context, deps *Deps, jobID string) []map[string]any {
+	t := s.T()
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	var rows []models.OutboxMessage
+	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).
+		Where("kind = ? AND payload_json LIKE ?", models.OutboxKindApplicantNew, "%"+jobID+"%").
+		Order("created_at, id").Find(&rows).Error)
+	out := make([]map[string]any, 0, len(rows))
+	for _, r := range rows {
+		var m map[string]any
+		require.NoError(t, json.Unmarshal([]byte(r.PayloadJSON), &m))
+		out = append(out, m)
+	}
+	return out
+}
+
+func ptr[T any](v T) *T { return &v }
 
 func (s *PostSuite) TestPost_Rules() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
-	poster, emailOnly := "poster-"+util.IDString(), "email-"+util.IDString()
+	poster, unverified := "poster-"+util.IDString(), "unverified-"+util.IDString()
 	deps.Emails.VerifyPhone(poster, posterPhone)
-	deps.Emails.Verify(emailOnly, "e@example.test")
+	deps.Emails.Unverified(unverified)
 
-	cfg, err := srv.as(emailOnly, "").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	cfg, err := srv.as(unverified, "").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
 	require.NoError(t, err)
 	require.True(t, cfg.GetEnabled())
-	require.Equal(t, "phone_required", cfg.GetBlocker())
+	require.Equal(t, "verification_required", cfg.GetBlocker())
 
 	with := func(f func(p *atsv1.PostInput)) *atsv1.PostInput {
 		p := houseHelp()
@@ -172,8 +237,7 @@ func (s *PostSuite) TestPost_Rules() {
 		want connect.Code
 		msg  string
 	}{
-		{"email sign-in cannot post", emailOnly, houseHelp(), 0, connect.CodePermissionDenied, "phone number"},
-		{"someone else's number", poster, with(func(p *atsv1.PostInput) { p.ContactPhone = "+254700000001" }), 0, connect.CodePermissionDenied, "signed in with"},
+		{"an unverified account cannot post", unverified, houseHelp(), 0, connect.CodePermissionDenied, "verify"},
 		{"phone in description", poster, with(func(p *atsv1.PostInput) { p.Description += " Call 0712 345 678 now." }), 0, connect.CodeInvalidArgument, "phone number"},
 		{"link in description", poster, with(func(p *atsv1.PostInput) { p.Description += " Apply at jobs.example.com today" }), 0, connect.CodeInvalidArgument, "web address"},
 		{"email in title", poster, with(func(p *atsv1.PostInput) { p.Title = "Write to me@x.co" }), 0, connect.CodeInvalidArgument, "email"},
@@ -198,6 +262,12 @@ func (s *PostSuite) TestPost_Rules() {
 	mine, err := srv.as(poster, "").ListMyPosts(ctx, &atsv1.ListMyPostsRequest{})
 	require.NoError(t, err)
 	require.Empty(t, mine.GetPosts(), "nothing refused was stored")
+
+	// An email-verified small business may post too.
+	business := "biz-" + util.IDString()
+	deps.Emails.Verify(business, "owner@example.test")
+	_, err = srv.as(business, "").CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	require.NoError(t, err)
 }
 
 // Posting needs a Stawi CV token: a token for another partition (a
@@ -338,7 +408,7 @@ func (s *PostSuite) TestPost_IdempotentCreate() {
 	mine, err := srv.as(poster, "").ListMyPosts(ctx, &atsv1.ListMyPostsRequest{})
 	require.NoError(t, err)
 	require.Len(t, mine.GetPosts(), 1)
-	require.True(t, strings.HasPrefix(mine.GetPosts()[0].GetContactPhone(), "+254"))
+	require.NotEmpty(t, mine.GetPosts()[0].GetWorkspaceId())
 }
 
 // withHeader is h.as(profile, "") that also sends header name: value.
@@ -388,4 +458,21 @@ func (s *PostSuite) TestPost_RenewCapAndEditLimit() {
 	}
 	_, err = me.UpdateMyPost(ctx, &atsv1.UpdateMyPostRequest{Id: id, Post: houseHelp()})
 	require.Equal(t, connect.CodeResourceExhausted, code(err), "10 edits a day per post")
+}
+
+// Databases migrated before posts dropped their contact number have
+// contact_phone/contact_method NOT NULL: the migration relaxes them, so
+// new posts (which have none) can be written.
+func (s *PostSuite) TestPost_MigrationRelaxesOldContactColumns() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	owner := s.OwnerDatastore(t, deps)
+	db := owner.GetPool(ctx, datastore.DefaultPoolName).DB(repository.SystemScope(ctx, "test"), false)
+	require.NoError(t, db.Exec(`UPDATE ats_posts SET contact_phone = '', contact_method = ''`).Error)
+	require.NoError(t, db.Exec(`ALTER TABLE ats_posts ALTER COLUMN contact_phone SET NOT NULL, ALTER COLUMN contact_method SET NOT NULL`).Error)
+	require.NoError(t, repository.Migrate(ctx, owner, "../migrations/0001"))
+	var nullable []string
+	require.NoError(t, db.Raw(`SELECT is_nullable FROM information_schema.columns
+		WHERE table_name = 'ats_posts' AND column_name IN ('contact_phone', 'contact_method')`).Scan(&nullable).Error)
+	require.Equal(t, []string{"YES", "YES"}, nullable)
 }

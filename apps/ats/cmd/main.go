@@ -270,6 +270,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
 		InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
 		ProposedTemplate:    cfg.MessageTemplateInterviewProposed,
+		ApplicantTemplate:   cfg.MessageTemplateApplicantNew,
 		IntakeLinkTemplate:  cfg.MessageTemplatePostIntakeLink,
 		IntakeHelpTemplate:  cfg.MessageTemplatePostIntakeHelp,
 		Listings:            listings,

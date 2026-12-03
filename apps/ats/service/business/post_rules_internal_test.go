@@ -70,14 +70,12 @@ func TestValidatePost(t *testing.T) {
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	base := PostInput{
 		Occupation: " Cook ", Description: "Cook for a family of five in Kilimani, lunch and supper.",
-		Town: "Nairobi", ContactPhone: "0712345678",
+		Town: "Nairobi",
 	}
 	got, err := ValidatePost(base, now)
 	require.NoError(t, err)
 	assert.Equal(t, "Cook", got.Title)
 	assert.Equal(t, "KE", got.Country, "Kenya by default")
-	assert.Equal(t, "both", got.ContactMethod, "call and WhatsApp by default")
-	assert.Equal(t, "+254712345678", got.ContactPhone)
 	assert.Zero(t, got.PayMax)
 	assert.Empty(t, got.PayCurrency, "no pay, no currency")
 
@@ -94,21 +92,19 @@ func TestValidatePost(t *testing.T) {
 	require.NotNil(t, got.StartDate)
 
 	bad := map[string]func(p *PostInput){
-		"business link":   func(p *PostInput) { p.BusinessName = "mama.co.ke" },
-		"bad type":        func(p *PostInput) { p.EmploymentType = "forever" },
-		"bad method":      func(p *PostInput) { p.ContactMethod = "pigeon" },
-		"bad currency":    func(p *PostInput) { p.PayMax, p.PayPeriod, p.Country, p.PayCurrency = 10, "day", "FR", "" },
-		"start in past":   func(p *PostInput) { p.StartDate = "2026-11-01" },
-		"negative pay":    func(p *PostInput) { p.PayMax, p.PayPeriod = -1, "day" },
-		"long title":      func(p *PostInput) { p.Title = strings.Repeat("a", 81) },
-		"bad country":     func(p *PostInput) { p.Country = "Kenya" },
-		"long text":       func(p *PostInput) { p.Description = strings.Repeat("a", PostDescriptionMax+1) },
-		"bad start date":  func(p *PostInput) { p.StartDate = "tomorrow" },
-		"bidi in title":   func(p *PostInput) { p.Title = "Cook\u202e" },
-		"phone not phone": func(p *PostInput) { p.ContactPhone = "07-12" },
-		"phone in town":   func(p *PostInput) { p.Town = "Nairobi call 0712345678" },
-		"phone in job":    func(p *PostInput) { p.Occupation, p.Title = "Cook 0712 345 678", "Cook needed" },
-		"phone in name":   func(p *PostInput) { p.BusinessName = "Mama Shop 0712345678" },
+		"business link":  func(p *PostInput) { p.BusinessName = "mama.co.ke" },
+		"bad type":       func(p *PostInput) { p.EmploymentType = "forever" },
+		"bad currency":   func(p *PostInput) { p.PayMax, p.PayPeriod, p.Country, p.PayCurrency = 10, "day", "FR", "" },
+		"start in past":  func(p *PostInput) { p.StartDate = "2026-11-01" },
+		"negative pay":   func(p *PostInput) { p.PayMax, p.PayPeriod = -1, "day" },
+		"long title":     func(p *PostInput) { p.Title = strings.Repeat("a", 81) },
+		"bad country":    func(p *PostInput) { p.Country = "Kenya" },
+		"long text":      func(p *PostInput) { p.Description = strings.Repeat("a", PostDescriptionMax+1) },
+		"bad start date": func(p *PostInput) { p.StartDate = "tomorrow" },
+		"bidi in title":  func(p *PostInput) { p.Title = "Cook\u202e" },
+		"phone in town":  func(p *PostInput) { p.Town = "Nairobi call 0712345678" },
+		"phone in job":   func(p *PostInput) { p.Occupation, p.Title = "Cook 0712 345 678", "Cook needed" },
+		"phone in name":  func(p *PostInput) { p.BusinessName = "Mama Shop 0712345678" },
 	}
 	for name, mutate := range bad {
 		in := base

@@ -134,6 +134,7 @@ func workspaceProto(ws *models.Workspace, role string) *atsv1.Workspace {
 	}
 	return &atsv1.Workspace{
 		Id: ws.ID, Name: ws.Name, PartitionId: ws.DataPartitionID, Role: role, CreatedAt: fmtTime(ws.CreatedAt),
+		Kind: workspaceKind(ws),
 	}
 }
 
@@ -152,4 +153,11 @@ func inviteProto(inv *models.WorkspaceInvite) *atsv1.Invite {
 		Id: inv.ID, Email: inv.Email, Role: inv.Role, Status: inv.Status,
 		ExpiresAt: fmtTime(inv.ExpiresAt), CreatedAt: fmtTime(inv.CreatedAt), AcceptedBy: inv.AcceptedBy,
 	}
+}
+
+func workspaceKind(ws *models.Workspace) string {
+	if ws.Kind == "" {
+		return models.WorkspaceKindCompany
+	}
+	return ws.Kind
 }

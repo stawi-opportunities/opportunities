@@ -167,7 +167,7 @@ func (r *workspaceRepository) ReserveWorkspace(ctx context.Context, ws *models.W
 		if owned >= limits.OwnedMax {
 			return fmt.Errorf("%w: at most %d owned workspaces", models.ErrRateLimited, limits.OwnedMax)
 		}
-		if err := tx.Model(&models.Workspace{}).Where("created_at >= ?", since).Count(&all).Error; err != nil {
+		if err := tx.Model(&models.Workspace{}).Where("created_at >= ? AND kind = ?", since, kindOf(ws)).Count(&all).Error; err != nil {
 			return fmt.Errorf("ats: count all workspaces: %w", err)
 		}
 		if all >= limits.GlobalPerDay {
@@ -498,4 +498,14 @@ func (r *workspaceRepository) AcceptInvite(ctx context.Context, tokenHash, profi
 		return nil
 	})
 	return ws, err
+}
+
+// kindOf is ws's kind (company when unset). The site-wide daily cap counts
+// each kind on its own, so personal workspaces made for free posts never
+// use up the companies' cap, nor the other way round.
+func kindOf(ws *models.Workspace) string {
+	if ws.Kind == "" {
+		return models.WorkspaceKindCompany
+	}
+	return ws.Kind
 }

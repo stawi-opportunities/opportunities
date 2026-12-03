@@ -7,6 +7,38 @@
 
 ---
 
+## Revision 2026-12-03 (owner decision; supersedes §4.1–4.5 where they differ)
+
+> "We don't need to reveal any phone numbers or contacts for jobs on our
+> platform. We just notify the employer and they can use our ATS to set up
+> meetings and shortlist their most preferred candidates."
+
+- **No contact details.** A post collects no phone or contact method. The
+  contact reveal (`GET /opportunities/{slug}/contact`, `listing_contact_reveals`,
+  its caps, purge loop and `POSTS_REVEAL_NETWORK_SECRET`) is removed. Public
+  text is still checked for phone numbers, emails and links.
+- **Verified account.** Posting requires a verified email *or* phone, the same
+  rule as creating any Hire workspace. The phone-only rule existed to protect
+  the published number; with no number published, the workspace rule is
+  enough for traceability. Moderation and limits are unchanged.
+- **Personal workspace.** The first post creates the poster's personal Stawi CV
+  Hire workspace (`kind = personal`). It has its own tenancy partition and the
+  poster as owner, created exactly as a company workspace is. Posts are jobs
+  there, so applicants, shortlisting, interviews (service_calendar) and the Hire
+  screens work unchanged. Authorization is the existing workspace membership
+  and role; no hand-written Keto tuples. Hire refuses to edit, close or publish
+  a post (it is managed on the Post a job page), and refuses `CreateJob` in a
+  personal workspace.
+- **Applications.** Seekers apply through the existing `ApplyToJob` (the
+  listing's apply link is the job page's `#apply`). The poster gets a "new
+  applicant" message: a new template, sent by email or by SMS/WhatsApp to
+  their profile contact through the existing notify path, linking to the
+  applicants in Hire.
+- **Intake.** A draft is still bound to the sender's number (only they can
+  open it), but no number is carried into the post.
+- **Schema.** Unused contact columns stay; ATS ones are made nullable. They
+  are dropped in a later migration (docs/ops/ats-runbook.md).
+
 ## 1. Why
 
 Most hiring in the target market never reaches a job board: a household asks

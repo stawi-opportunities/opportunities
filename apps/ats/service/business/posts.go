@@ -33,11 +33,16 @@ const (
 // PostingConfig is what a caller can do with posts.
 type PostingConfig struct {
 	Enabled bool
-	// Blocker is why the caller cannot post yet ("phone_required"), or "".
-	Blocker        string
-	VerifiedPhones []string
-	Limits         repository.PostLimits
+	// Blocker is why the caller cannot post yet ("verification_required"),
+	// or "".
+	Blocker string
+	// WorkspaceID is the caller's personal workspace ("" before a post).
+	WorkspaceID string
+	Limits      repository.PostLimits
 }
+
+// BlockerVerificationRequired: the caller has no verified email or phone.
+const BlockerVerificationRequired = "verification_required"
 
 // postLimits are the configured limits with defaults filled in.
 func (s *Service) postLimits() repository.PostLimits {
@@ -49,8 +54,7 @@ func (s *Service) postLimits() repository.PostLimits {
 }
 
 // posting returns the caller's profile id when posting is available to
-// them: posts are configured and the caller's token is a Stawi CV token
-// (its partition is the one posts live in).
+// them: posts are configured and the caller's token is a Stawi CV token.
 func (s *Service) posting(ctx context.Context) (string, error) {
 	if s.Posts == nil {
 		return "", fmt.Errorf("%w: posting is not available", models.ErrPrecondition)
@@ -93,33 +97,46 @@ func (s *Service) GetPostingConfig(ctx context.Context) (PostingConfig, error) {
 		}
 		return PostingConfig{}, err
 	}
-	// Verified numbers are international (E.164); a number stored the local
-	// way cannot be read without its country and is not offered here.
-	phones, err := s.verifiedPhones(ctx, profileID, "")
+	cfg := PostingConfig{Enabled: true, Limits: s.postLimits()}
+	verified, err := s.isVerified(ctx, profileID)
 	if err != nil {
 		return PostingConfig{}, err
 	}
-	cfg := PostingConfig{Enabled: true, VerifiedPhones: phones, Limits: s.postLimits()}
-	if len(phones) == 0 {
-		cfg.Blocker = "phone_required"
+	if !verified {
+		cfg.Blocker = BlockerVerificationRequired
+	}
+	ws, err := s.FindPersonalWorkspace(ctx, profileID)
+	if err != nil {
+		return PostingConfig{}, err
+	}
+	if ws != nil {
+		cfg.WorkspaceID = ws.ID
 	}
 	return cfg, nil
 }
 
-// requireOwnPhone checks the contact number is one of the caller's
-// verified phones: a poster can publish only their own number.
-func (s *Service) requireOwnPhone(ctx context.Context, profileID string, c PostContent) error {
-	phones, err := s.verifiedPhones(ctx, profileID, c.Country)
+// isVerified reports whether the caller has a verified email or phone (the
+// rule for creating any workspace, so a post is traceable to a real
+// person).
+func (s *Service) isVerified(ctx context.Context, profileID string) (bool, error) {
+	if s.Emails == nil {
+		return false, fmt.Errorf("%w: contact check not configured", models.ErrUnavailable)
+	}
+	v, err := s.Emails.VerifiedContacts(ctx, profileID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if len(phones) == 0 {
-		return fmt.Errorf("%w: sign in with your phone number to post a job", models.ErrForbidden)
+	return len(v.Emails) > 0 || len(v.Phones) > 0, nil
+}
+
+// personalPartition is the poster's personal workspace and its partition,
+// or a nil workspace when they have not posted yet.
+func (s *Service) personalPartition(ctx context.Context, profileID string) (*models.Workspace, repository.Partition, error) {
+	ws, err := s.FindPersonalWorkspace(ctx, profileID)
+	if err != nil || ws == nil {
+		return nil, repository.Partition{}, err
 	}
-	if !slices.Contains(phones, c.ContactPhone) {
-		return fmt.Errorf("%w: the contact number must be the phone number you signed in with", models.ErrForbidden)
-	}
-	return nil
+	return ws, repository.Partition{TenantID: ws.DataTenantID, PartitionID: ws.DataPartitionID}, nil
 }
 
 // CreatePost posts a job for the caller: it is published at once, and the
@@ -138,23 +155,35 @@ func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays int
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireOwnPhone(ctx, profileID, c); err != nil {
+	limits := s.postLimits()
+	if all, err := s.Posts.CountCreatedSince(ctx, now.Add(-24*time.Hour)); err != nil {
+		return nil, err
+	} else if all >= limits.GlobalPerDay {
+		return nil, fmt.Errorf("%w: too many new posts today; try again tomorrow", models.ErrRateLimited)
+	}
+	// The first post makes the poster's personal Hire workspace (verified
+	// email or phone required, like any workspace); every post is a job in
+	// it, so applicants are managed in Hire.
+	ws, _, err := s.PersonalWorkspace(ctx)
+	if err != nil {
 		return nil, err
 	}
+	part := repository.Partition{TenantID: ws.DataTenantID, PartitionID: ws.DataPartitionID}
 	j := &models.Job{
 		Status: models.JobStatusOpen, Visibility: models.VisibilityPublished,
 		Origin: models.OriginPost, PublishedAt: &now, ListingRevision: 1,
 	}
 	j.ID = util.IDString()
 	j.OpportunityID = j.ID
+	j.TenantID, j.PartitionID = part.TenantID, part.PartitionID
 	p := &models.Post{PosterProfileID: profileID, ExpiresAt: now.AddDate(0, 0, days)}
 	applyContent(j, p, c)
-	pj := repository.PostedJob{Job: j, Post: p}
+	pj := repository.PostedJob{Job: j, Post: p, WorkspaceID: ws.ID}
 	msg, err := s.postListingMessage(pj, c, true, "")
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Posts.Create(ctx, pj, msg, s.postLimits(), now); err != nil {
+	if err := s.Posts.Create(ctx, part, pj, msg, limits, now); err != nil {
 		return nil, err
 	}
 	return &pj, nil
@@ -166,7 +195,6 @@ func applyContent(j *models.Job, p *models.Post, c PostContent) {
 	p.Occupation, p.Country = c.Occupation, c.Country
 	p.PayMin, p.PayMax, p.PayCurrency, p.PayPeriod = c.PayMin, c.PayMax, c.PayCurrency, c.PayPeriod
 	p.EmploymentType, p.StartDate = c.EmploymentType, c.StartDate
-	p.ContactPhone, p.ContactMethod = c.ContactPhone, c.ContactMethod
 	// The scam check reads every public field (a fee demand in the town or
 	// business name is as public as in the description).
 	p.HoldReason = crawlaccept.HoldReason(c.Title,
@@ -180,7 +208,7 @@ func contentOf(pj repository.PostedJob) PostContent {
 		Occupation: p.Occupation, Title: j.Title, Description: j.Description, Town: j.Location, Country: p.Country,
 		PayMin: p.PayMin, PayMax: p.PayMax, PayCurrency: p.PayCurrency, PayPeriod: p.PayPeriod,
 		EmploymentType: p.EmploymentType, StartDate: p.StartDate,
-		ContactPhone: p.ContactPhone, ContactMethod: p.ContactMethod, BusinessName: j.EmployerName,
+		BusinessName: j.EmployerName,
 	}
 }
 
@@ -194,9 +222,16 @@ func (s *Service) ListMyPosts(ctx context.Context, pageSize int32, pageToken str
 	if err != nil {
 		return nil, "", err
 	}
-	rows, err := s.Posts.ListForPoster(ctx, profileID, page)
+	ws, part, err := s.personalPartition(ctx, profileID)
+	if err != nil || ws == nil {
+		return nil, "", err
+	}
+	rows, err := s.Posts.ListForPoster(ctx, part, profileID, page)
 	if err != nil {
 		return nil, "", err
+	}
+	for i := range rows {
+		rows[i].WorkspaceID = ws.ID
 	}
 	idList := make([]string, len(rows))
 	for i, r := range rows {
@@ -212,13 +247,21 @@ func (s *Service) GetMyPost(ctx context.Context, id string) (*repository.PostedJ
 	if err != nil {
 		return nil, err
 	}
-	pj, err := s.Posts.Get(ctx, profileID, strings.TrimSpace(id))
+	ws, part, err := s.personalPartition(ctx, profileID)
+	if err != nil {
+		return nil, err
+	}
+	if ws == nil {
+		return nil, fmt.Errorf("%w: post", models.ErrNotFound)
+	}
+	pj, err := s.Posts.Get(ctx, part, profileID, strings.TrimSpace(id))
 	if err != nil {
 		return nil, err
 	}
 	if pj == nil {
 		return nil, fmt.Errorf("%w: post", models.ErrNotFound)
 	}
+	pj.WorkspaceID = ws.ID
 	return pj, nil
 }
 
@@ -243,16 +286,11 @@ func (s *Service) UpdateMyPost(ctx context.Context, id string, in PostInput) (*r
 	if err != nil {
 		return nil, err
 	}
-	// Checked on every edit: a number the poster no longer holds (removed
-	// from their profile) cannot stay published through an edit.
-	if err := s.requireOwnPhone(ctx, pj.Post.PosterProfileID, c); err != nil {
-		return nil, err
-	}
 	applyContent(pj.Job, pj.Post, c)
 	return s.savePost(ctx, *pj, c,
 		[]string{"title", "description", "location", "employer_name"},
 		[]string{"occupation", "country", "pay_min", "pay_max", "pay_currency", "pay_period", "employment_type",
-			"start_date", "contact_phone", "contact_method", "hold_reason", "edit_window_start", "edits_in_window"}, "", 0)
+			"start_date", "hold_reason", "edit_window_start", "edits_in_window"}, "", 0)
 }
 
 // CloseMyPost takes the caller's post off the board for good.
@@ -309,10 +347,6 @@ func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32
 	if !Renewable(pj.Post, now) {
 		return nil, fmt.Errorf("%w: a post can be renewed in its last 7 days or up to 60 days after it expired", models.ErrPrecondition)
 	}
-	// The number goes back up: it must still be one of the poster's.
-	if err := s.requireOwnPhone(ctx, pj.Post.PosterProfileID, contentOf(*pj)); err != nil {
-		return nil, err
-	}
 	// Putting an expired post back up counts against the running limit.
 	var reopenLimit int64
 	if pj.Post.ClosedReason != "" {
@@ -350,16 +384,16 @@ func (s *Service) savePost(ctx context.Context, pj repository.PostedJob, c PostC
 func (s *Service) postListingMessage(pj repository.PostedJob, c PostContent, listed bool, reason string) (*models.OutboxMessage, error) {
 	j, p := pj.Job, pj.Post
 	ev := eventsv1.EmployerListingV1{
-		JobID: j.ID, TenantID: s.Posts.Registry().TenantID, PartitionID: s.Posts.Registry().PartitionID,
+		JobID: j.ID, TenantID: j.TenantID, PartitionID: j.PartitionID,
 		Revision: j.ListingRevision, Listed: listed, Reason: reason,
 		Title: j.Title, Description: listingDescription(j.Description, p.Occupation),
 		Location: j.Location, EmployerName: j.EmployerName,
-		ApplyURLTemplate: strings.TrimRight(s.SiteBaseURL, "/") + "/jobs/{slug}/#contact",
+		// Seekers apply on the job's page (ApplyToJob), as for Hire jobs.
+		ApplyURLTemplate: s.applyURLTemplate(),
 		Post: &eventsv1.PostListingV1{
 			PosterProfileID: p.PosterProfileID, Occupation: p.Occupation, Country: p.Country, City: j.Location,
 			PayMin: p.PayMin, PayMax: p.PayMax, PayCurrency: p.PayCurrency, PayPeriod: p.PayPeriod,
 			EmploymentType: p.EmploymentType, ExpiresAt: p.ExpiresAt.UTC().Format(time.RFC3339),
-			ContactPhone: p.ContactPhone, ContactMethod: p.ContactMethod,
 			HoldReason: p.HoldReason, ContentHash: contentHash(c),
 		},
 	}
