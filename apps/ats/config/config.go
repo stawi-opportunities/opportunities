@@ -34,6 +34,9 @@ type Config struct {
 	MessageTemplateApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`
 	// MessageTemplateInterviewProposed asks the candidate to pick a time.
 	MessageTemplateInterviewProposed string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED" envDefault:"template.opportunities.ats.interview.proposed"`
+	// MessageTemplateApplicantNew tells a free post's poster of an
+	// application (email, SMS or WhatsApp by the poster's contact).
+	MessageTemplateApplicantNew string `env:"MESSAGE_TEMPLATE_ATS_APPLICANT_NEW" envDefault:"template.opportunities.ats.applicant.new"`
 	// MessageTemplateWorkspaceInvite is the workspace invitation template.
 	MessageTemplateWorkspaceInvite string `env:"MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE" envDefault:"template.opportunities.ats.workspace.invite"`
 

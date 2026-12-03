@@ -6,11 +6,12 @@
 //	MJI: Kisumu                         TOWN: Kisumu
 //	MSHAHARA: 12,000 kwa mwezi          PAY: 12,000 a month
 //	KUANZA: sasa                        START: now
-//	MAWASILIANO: whatsapp               CONTACT: call / whatsapp / both
 //	MAELEZO: Kupika na kufua nguo.      DETAILS: Cook and wash clothes.
 //
 // The parse never publishes anything: it only fills a form the poster
-// reviews after signing in with the same phone number.
+// reviews after signing in with the same phone number. A post carries no
+// contact details (seekers apply on the site), so a CONTACT/MAWASILIANO
+// line is read and dropped.
 package postintake
 
 import (
@@ -42,8 +43,6 @@ type Draft struct {
 	PayPeriod string `json:"pay_period,omitempty"`
 	// StartDate is YYYY-MM-DD; "" is as soon as possible.
 	StartDate string `json:"start_date,omitempty"`
-	// ContactMethod is call, whatsapp or both.
-	ContactMethod string `json:"contact_method"`
 	// Lang is "sw" when the message used the Swahili keys, else "en".
 	Lang string `json:"lang"`
 }
@@ -123,12 +122,11 @@ func Parse(text string, now time.Time) Result {
 		}
 	}
 	d := Draft{
-		Occupation:    occupation(values[FieldJob]),
-		Town:          oneLine(values[FieldTown]),
-		Description:   strings.TrimSpace(values[FieldDetails]),
-		StartDate:     startDate(values["start"], now),
-		ContactMethod: contactMethod(values["contact"]),
-		Lang:          "en",
+		Occupation:  occupation(values[FieldJob]),
+		Town:        oneLine(values[FieldTown]),
+		Description: strings.TrimSpace(values[FieldDetails]),
+		StartDate:   startDate(values["start"], now),
+		Lang:        "en",
 	}
 	if swahili > english {
 		d.Lang = "sw"
@@ -306,24 +304,4 @@ func startDate(s string, now time.Time) string {
 		return t.Format(time.DateOnly)
 	}
 	return ""
-}
-
-var (
-	bothRe     = regexp.MustCompile(`(?i)\b(?:both|zote|vyote|all|call\s+(?:or|and|&|/)\s+whatsapp|whatsapp\s+(?:or|and|&|/)\s+call)\b`)
-	whatsappRe = regexp.MustCompile(`(?i)\b(?:whatsapp|watsapp|whatsap|wtsp|wap)\b`)
-	callRe     = regexp.MustCompile(`(?i)\b(?:call|piga|phone|simu|sms)\b`)
-)
-
-func contactMethod(s string) string {
-	switch {
-	case bothRe.MatchString(s):
-		return "both"
-	case whatsappRe.MatchString(s) && callRe.MatchString(s):
-		return "both"
-	case whatsappRe.MatchString(s):
-		return "whatsapp"
-	case callRe.MatchString(s):
-		return "call"
-	}
-	return "both"
 }

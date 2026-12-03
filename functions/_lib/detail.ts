@@ -111,8 +111,8 @@ async function handle(ctx: Ctx, pageKind: ListingKind): Promise<Response> {
     return unavailable(ctx, url, pageKind);
   }
   if (!snap || !snap.slug) return finish(ctx, cacheKey, await notFound(ctx, url, pageKind), url);
-  // A post's number is revealed only to a signed-in seeker, client-side:
-  // nothing that looks like contact details reaches the HTML or JSON-LD.
+  // Posts carry no contact details (seekers apply on the page); older rows
+  // may still hold contact attributes: none reaches the HTML or JSON-LD.
   snap = withoutContact(snap);
   const route = kindRoute(snap.kind);
   // One URL per listing: wrong type prefix, canonical id or another spelling.

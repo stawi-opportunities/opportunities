@@ -10,8 +10,8 @@ import {
   leakWarning,
   mapServerError,
   newIdempotencyKey,
-  prettyPhone,
-  revealsLabel,
+  applicantsHref,
+  needsVerification,
   toPostInput,
   validate,
   type PostForm,
@@ -20,7 +20,7 @@ import {
 const CONFIG: PostingConfig = {
   enabled: true,
   blocker: '',
-  verifiedPhones: ['+254712345678'],
+  workspaceId: '',
   durationDays: [14, 21, 30],
   defaultDurationDays: 21,
   postsPerDay: 3,
@@ -41,12 +41,11 @@ function filled(over: Partial<PostForm> = {}): PostForm {
 }
 
 describe('emptyForm', () => {
-  it('prefills the verified phone, Kenya, both contact ways, asap and the default run', () => {
+  it('prefills Kenya, asap and the default run, and has no contact fields', () => {
     const f = emptyForm(CONFIG);
+    expect(Object.keys(f).filter((k) => /contact|phone/i.test(k))).toEqual([]);
     expect(f).toMatchObject({
-      contactPhone: '+254712345678',
       country: 'KE',
-      contactMethod: 'both',
       startMode: 'asap',
       durationDays: 21,
       payPeriod: 'month',
@@ -88,13 +87,6 @@ describe('validate', () => {
       /more than/
     );
     expect(validate(filled({ payMin: '500', payPeriod: '' }), CONFIG, NOW).pay).toMatch(/often/);
-  });
-
-  it('only allows a verified phone as the contact', () => {
-    expect(
-      validate(filled({ contactPhone: '+254700000000' }), CONFIG, NOW).contactPhone
-    ).toBeTruthy();
-    expect(validate(filled({ contactPhone: '' }), CONFIG, NOW).contactPhone).toBeTruthy();
   });
 
   it('wants a start date from today to 90 days out when "on a date"', () => {
@@ -158,8 +150,6 @@ describe('toPostInput', () => {
       country: 'KE',
       pay: { min: 8000, max: 10000, period: 'month' },
       start_date: '',
-      contact_phone: '+254712345678',
-      contact_method: 'both',
       business_name: '',
     });
     expect(toPostInput(filled()).pay).toBeUndefined();
@@ -180,8 +170,6 @@ describe('formFromPost', () => {
       country: 'KE',
       pay: { min: '9000', max: '12000', currency: 'KES', period: 'month' },
       startDate: '2026-12-10',
-      contactPhone: '+254712345678',
-      contactMethod: 'call',
       businessName: 'Mama Njeri Hotel',
     });
     const f = formFromPost(post, CONFIG);
@@ -192,7 +180,6 @@ describe('formFromPost', () => {
       payMax: '12000',
       startMode: 'date',
       startDate: '2026-12-10',
-      contactMethod: 'call',
       businessName: 'Mama Njeri Hotel',
     });
     expect(toPostInput(f)).toMatchObject({ occupation: 'Cook', business_name: 'Mama Njeri Hotel' });
@@ -219,9 +206,9 @@ describe('mapServerError', () => {
     expect(m('invalid_argument', 'start_date must be within 90 days').field).toBe('startDate');
     expect(m('invalid_argument', 'pay min must not exceed max').field).toBe('pay');
     expect(m('invalid_argument', 'town is required').field).toBe('town');
-    expect(
-      m('permission_denied', 'the contact number must be the phone number you signed in with')
-    ).toEqual({ field: 'contactPhone', message: expect.stringMatching(/signed in with/) });
+    expect(m('permission_denied', 'verify an email or phone first')).toEqual({
+      message: expect.stringMatching(/Confirm your email address or phone number/),
+    });
   });
 
   it('explains limits, switched-off posting and network trouble', () => {
@@ -247,7 +234,7 @@ describe('displayState', () => {
 
 describe('labels', () => {
   const now = Date.parse('2026-12-02T10:00:00Z');
-  it('counts days left and reveals in words', () => {
+  it('counts days left in words', () => {
     expect(daysLeft('2026-12-23T10:00:00Z', now)).toBe(21);
     expect(daysLeft('nope', now)).toBeNull();
     expect(expiryLabel(toPost({ status: 'open', expiresAt: '2026-12-23T10:00:00Z' }), now)).toBe(
@@ -259,14 +246,20 @@ describe('labels', () => {
     expect(
       expiryLabel(toPost({ status: 'expired', expiresAt: '2026-11-20T10:00:00Z' }), now)
     ).toMatch(/^Ended 20 Nov/);
-    expect(revealsLabel(0)).toMatch(/Nobody/);
-    expect(revealsLabel(1)).toBe('1 person viewed your number');
-    expect(revealsLabel(4)).toBe('4 people viewed your number');
   });
 
-  it('formats a Kenyan number for reading', () => {
-    expect(prettyPhone('+254712345678')).toBe('+254 712 345 678');
-    expect(prettyPhone('0712')).toBe('0712');
+  it("links a post's applicants in its personal Hire workspace", () => {
+    expect(applicantsHref({ id: 'job 1', workspaceId: 'ws/me' })).toBe(
+      '/ats/pipeline/?job=job%201&workspace=ws%2Fme'
+    );
+    // Before the backend names the workspace there is nowhere to go.
+    expect(applicantsHref({ id: 'job1', workspaceId: '' })).toBe('');
+  });
+
+  it('reads both blocker names as "verify an email or phone first"', () => {
+    expect(needsVerification({ blocker: 'verification_required' })).toBe(true);
+    expect(needsVerification({ blocker: 'phone_required' })).toBe(true);
+    expect(needsVerification({ blocker: '' })).toBe(false);
   });
 
   it('makes a fresh idempotency key each time', () => {

@@ -67,10 +67,6 @@ var payPeriods = map[string]bool{
 
 var employmentTypes = map[string]bool{"full_time": true, "part_time": true, "temporary": true, "casual": true}
 
-var contactMethods = map[string]bool{
-	eventsv1.PostContactCall: true, eventsv1.PostContactWhatsApp: true, eventsv1.PostContactBoth: true,
-}
-
 // NormalizePhone returns raw as E.164 ("+254712345678"), reading a number
 // written the local way ("0712 345 678") in country. ok is false when raw
 // is not a phone number.
@@ -125,8 +121,9 @@ func plainText(field, s string) error {
 }
 
 // contactLeak reports why free text must not be published: it holds a web
-// address, an email address or a phone number. Contact details go in the
-// contact field, where only signed-in seekers can see them.
+// address, an email address or a phone number. Seekers apply on the site
+// and the poster reaches them through Stawi CV Hire, so a post carries no
+// contact details (scrapers and scammers harvest them).
 func contactLeak(s string) string {
 	switch {
 	case emailRe.MatchString(s):
@@ -217,7 +214,7 @@ type PostContent struct {
 	PayMin, PayMax                                int64
 	PayCurrency, PayPeriod, EmploymentType        string
 	StartDate                                     *time.Time
-	ContactPhone, ContactMethod, BusinessName     string
+	BusinessName                                  string
 }
 
 // PostInput is a post as the poster wrote it.
@@ -226,7 +223,7 @@ type PostInput struct {
 	PayMin, PayMax                                int64
 	PayCurrency, PayPeriod, EmploymentType        string
 	StartDate                                     string
-	ContactPhone, ContactMethod, BusinessName     string
+	BusinessName                                  string
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
@@ -273,7 +270,7 @@ func ValidatePost(in PostInput, now time.Time) (PostContent, error) {
 		{"town", out.Town}, {"business name", in.BusinessName},
 	} {
 		if leak := contactLeak(f.val); leak != "" {
-			return PostContent{}, fmt.Errorf("%w: the %s has %s; put contact details only in the contact field (seekers see it after signing in)", models.ErrInvalid, f.name, leak)
+			return PostContent{}, fmt.Errorf("%w: the %s has %s; leave contact details out: seekers apply on Stawi CV and you see them in your applicants", models.ErrInvalid, f.name, leak)
 		}
 	}
 	if n := len([]rune(out.Town)); n < 2 || n > postTownMax {
@@ -301,18 +298,6 @@ func ValidatePost(in PostInput, now time.Time) (PostContent, error) {
 			return PostContent{}, fmt.Errorf("%w: start date must be within the next %d days", models.ErrInvalid, postStartAheadDays)
 		}
 		out.StartDate = &day
-	}
-	phone, ok := NormalizePhone(in.ContactPhone, out.Country)
-	if !ok {
-		return PostContent{}, fmt.Errorf("%w: enter the phone number seekers should reach you on", models.ErrInvalid)
-	}
-	out.ContactPhone = phone
-	out.ContactMethod = strings.TrimSpace(in.ContactMethod)
-	if out.ContactMethod == "" {
-		out.ContactMethod = eventsv1.PostContactBoth
-	}
-	if !contactMethods[out.ContactMethod] {
-		return PostContent{}, fmt.Errorf("%w: contact method must be call, whatsapp or both", models.ErrInvalid)
 	}
 	if b := strings.TrimSpace(in.BusinessName); b != "" {
 		display, _, err := NormalizeWorkspaceName(b)

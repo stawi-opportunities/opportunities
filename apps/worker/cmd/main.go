@@ -205,7 +205,6 @@ func main() {
 			sweep := workersvc.NewEmployerEmbedSweep(store, embedPub, 50, 30*time.Second)
 			loops = append(loops, background.Loop{Name: "employer-embed-sweep", Run: sweep.Run})
 		}
-		loops = append(loops, background.Loop{Name: "contact-reveal-purge", Run: workersvc.ContactRevealPurge(store, time.Hour)})
 		util.Log(ctx).WithField("subscribe", redact.URL(u)).Info("worker: employer (ATS) listings consumed")
 	} else {
 		util.Log(ctx).Warn("worker: EMPLOYER_LISTING_QUEUE_URL unset — Stawi CV Hire jobs never reach the public board")

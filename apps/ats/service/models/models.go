@@ -231,6 +231,8 @@ const (
 	OutboxKindPostIntakeReply = "post.intake.reply"
 	// OutboxKindApplicationUpdated is a candidate's application-status email.
 	OutboxKindApplicationUpdated = "application.updated"
+	// OutboxKindApplicantNew tells a free post's poster of an application.
+	OutboxKindApplicantNew = "applicant.new"
 	// OutboxKindWorkspaceInvite is a workspace invitation email.
 	OutboxKindWorkspaceInvite = "workspace.invite"
 	// OutboxKindInterviewProposed asks a candidate to pick an interview time.

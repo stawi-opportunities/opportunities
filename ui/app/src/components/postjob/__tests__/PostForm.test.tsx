@@ -7,7 +7,7 @@ import type { PostingConfig } from '@/api/posts';
 const CONFIG: PostingConfig = {
   enabled: true,
   blocker: '',
-  verifiedPhones: ['+254712345678', '+254700111222'],
+  workspaceId: '',
   durationDays: [14, 21, 30],
   defaultDurationDays: 21,
   postsPerDay: 3,
@@ -41,7 +41,7 @@ describe('PostForm', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('Another job'));
   });
 
-  it('sends a filled form with one pick, the chosen run and contact way', () => {
+  it('sends a filled form with one pick and the chosen run', () => {
     const onSubmit = setup();
     fireEvent.click(screen.getByRole('radio', { name: /House help/ }));
     expect(screen.getByRole('radio', { name: /House help/ })).toHaveAttribute(
@@ -58,19 +58,13 @@ describe('PostForm', () => {
     fireEvent.change(screen.getByLabelText('Describe the job'), {
       target: { value: 'Cook lunch and dinner for a family of five.' },
     });
-    fireEvent.click(screen.getByRole('radio', { name: 'WhatsApp' }));
     fireEvent.click(screen.getByRole('radio', { name: '30 days' }));
-    fireEvent.change(screen.getByLabelText('Your phone number'), {
-      target: { value: '+254700111222' },
-    });
     fireEvent.click(screen.getByRole('button', { name: 'Post the job' }));
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
         occupation: 'Cook',
         town: 'Kisumu',
-        contactMethod: 'whatsapp',
         durationDays: 30,
-        contactPhone: '+254700111222',
       })
     );
   });
@@ -88,27 +82,23 @@ describe('PostForm', () => {
     expect(onSubmit).toHaveBeenCalled();
   });
 
-  it('keeps the verified phone numbers out of analytics (ph-no-capture on the picker)', () => {
+  it('asks for no phone number or contact method (people apply on the site)', () => {
     setup();
-    const picker = screen.getByLabelText('Your phone number');
-    expect(picker).toHaveClass('ph-no-capture');
-    expect(picker.tagName).toBe('SELECT');
-    // The numbers appear only as the picker's option labels.
-    for (const o of Array.from(document.querySelectorAll('option'))) {
-      if (/\d{3} \d{3}/.test(o.textContent ?? ''))
-        expect(o.closest('.ph-no-capture')).not.toBeNull();
-    }
+    expect(screen.queryByLabelText(/phone/i)).toBeNull();
+    expect(screen.queryByRole('radio', { name: /WhatsApp|Call/ })).toBeNull();
+    expect(screen.queryByText(/How should people reach you/)).toBeNull();
+    expect(document.querySelector('select option[value^="+"]')).toBeNull();
   });
 
   it('opens the business name only when asked, and shows server errors on fields', () => {
     setup({
-      serverErrors: { contactPhone: 'Use the phone number you signed in with.' },
+      serverErrors: { town: 'Tell people where the job is.' },
       formError: 'Check the fields marked in red.',
     });
     expect(screen.queryByLabelText(/Business name/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Posting for a business?' }));
     expect(screen.getByLabelText(/Business name/)).toBeInTheDocument();
-    expect(screen.getByText('Use the phone number you signed in with.')).toBeInTheDocument();
+    expect(screen.getByText('Tell people where the job is.')).toBeInTheDocument();
     expect(screen.getByTestId('post-form-error')).toHaveTextContent('Check the fields');
   });
 

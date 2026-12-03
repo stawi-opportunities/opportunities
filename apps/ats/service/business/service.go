@@ -73,6 +73,9 @@ type Deps struct {
 	// WorkspaceOwnedMax caps the workspaces one person owns
 	// (0: WorkspaceOwnedLimit).
 	WorkspaceOwnedMax int64
+	// Catalog says whether a listing is live; required to take
+	// applications to free posts (nil: posts take none).
+	Catalog CatalogListings
 	// Posts stores free job posts (nil: posting off).
 	Posts repository.PostRepository
 	// Drafts stores job posts sent by WhatsApp/SMS until confirmed (nil:

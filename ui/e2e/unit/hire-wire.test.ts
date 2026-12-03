@@ -120,8 +120,13 @@ describe('workspace mappers', () => {
       id: 'ws_1',
       name: 'Acme',
       role: 'recruiter',
+      kind: 'company',
       created_at: 't',
     });
+    // A poster's workspace for free job posts; anything else (or nothing, as
+    // from an older server) is a company workspace.
+    expect(toWorkspace({ id: 'ws_p', name: 'My job posts', kind: 'personal' }).kind).toBe('personal');
+    expect(toWorkspace({ id: 'ws_x', kind: 'other' }).kind).toBe('company');
     // An unknown role is the least-privileged one, never owner.
     expect(toWorkspace({ id: 'ws_2', role: 'admin' }).role).toBe('interviewer');
     expect(toWorkspace(undefined)).toMatchObject({ id: '', name: '', role: 'interviewer' });

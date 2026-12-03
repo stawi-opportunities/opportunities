@@ -100,6 +100,9 @@ export const MALFORMED_SLUG = 'malformed-record-at-acme-44444444';
 export const POST_SLUG = 'house-help-kisumu-66666666';
 /** A free post by a small business. */
 export const BUSINESS_POST_SLUG = 'hairdresser-at-mama-njeri-salon-77777777';
+// A Stawi CV Hire job (attributes.apply_channel = stawi_hire): applied to on
+// the page (#apply) with ApplyToJob.
+export const HIRE_SLUG = 'nurse-at-afya-clinic-88888888';
 const XSS_DESCRIPTION =
   '<p>Real text &amp; more.</p><xmp><script>alert(1)</script></xmp><img src=x onerror=alert(2)><a href="javascript:alert(3)">x</a><noscript><p title="</noscript><img src=x onerror=alert(4)>"></noscript><script>alert(5)</script>';
 
@@ -154,6 +157,29 @@ export function opportunity(slug) {
       source_credit: { name: 'RemoteOK', url: REMOTEOK_LISTING_URL },
     };
   }
+  if (slug === HIRE_SLUG) {
+    return {
+      schema_version: 1,
+      id: 'hire-job-1',
+      slug,
+      kind: 'job',
+      title: 'Nurse',
+      description: '<p>Care for patients on the day ward. Monday to Friday.</p>',
+      has_how_to_apply: false,
+      issuing_entity: 'Afya Clinic',
+      apply_url: `https://stawicv.com/jobs/${slug}/#apply`,
+      posted_at: iso(NOW - 2 * DAY),
+      deadline: iso(NOW + 25 * DAY),
+      anchor_location: { country: 'KE', region: '', city: 'Nairobi' },
+      remote: false,
+      attributes: {
+        apply_channel: 'stawi_hire',
+        employer_verified: true,
+        ats_job_id: 'hire-job-1',
+        employment_type: 'full_time',
+      },
+    };
+  }
   if (slug === POST_SLUG || slug === BUSINESS_POST_SLUG) {
     const business = slug === BUSINESS_POST_SLUG;
     return {
@@ -167,8 +193,8 @@ export function opportunity(slug) {
         : '<p>Cooking, cleaning and caring for two children. Monday to Saturday, live out.</p>',
       has_how_to_apply: false,
       issuing_entity: business ? 'Mama Njeri Salon' : '',
-      // As the catalog writes it: the post's own page, contact section.
-      apply_url: `https://stawicv.com/jobs/${slug}/#contact`,
+      // As the catalog writes it: the post's own page, apply section.
+      apply_url: `https://stawicv.com/jobs/${slug}/#apply`,
       posted_at: iso(NOW - 1 * DAY),
       deadline: iso(NOW + 20 * DAY),
       anchor_location: { country: 'KE', region: '', city: 'Kisumu' },
@@ -184,7 +210,7 @@ export function opportunity(slug) {
         occupation: business ? 'Hairdresser' : 'House help',
         salary_period: 'month',
         start_date: '2026-12-05',
-        contact_method: 'both',
+        ats_job_id: business ? 'post-biz-1' : 'post-1',
         employment_type: 'full_time',
       },
     };

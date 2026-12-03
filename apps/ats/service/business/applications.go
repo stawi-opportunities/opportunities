@@ -10,6 +10,7 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/pagetoken"
 )
 
@@ -106,6 +107,20 @@ func (s *Service) ApplyToJob(ctx context.Context, in ApplyInput) (app *models.Ap
 	if j == nil {
 		return nil, false, fmt.Errorf("%w: job is not open for applications", models.ErrNotFound)
 	}
+	if j.Origin == models.OriginPost {
+		// A free post takes applications only while the catalog shows it:
+		// not while held for review, nor once a moderator removed it.
+		if s.Catalog == nil {
+			return nil, false, fmt.Errorf("%w: applications to posts are not available", models.ErrUnavailable)
+		}
+		live, err := s.Catalog.ListingLive(ctx, j.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		if !live {
+			return nil, false, fmt.Errorf("%w: job is not open for applications", models.ErrNotFound)
+		}
+	}
 	existing, err := s.Applications.GetActiveForCandidate(ctx, j.TenantID, j.PartitionID, j.ID, profileID)
 	if err != nil {
 		return nil, false, err
@@ -124,6 +139,7 @@ func (s *Service) ApplyToJob(ctx context.Context, in ApplyInput) (app *models.Ap
 			return nil, false, err
 		}
 		s.notifyApplication(ctx, existing, j, ApplicationReceived)
+		s.notifyPoster(ctx, existing, j)
 		return existing, false, nil
 	}
 	recent, err := s.Applications.CountByProfileSince(ctx, profileID, time.Now().UTC().Add(-ApplyRateWindow))
@@ -152,7 +168,30 @@ func (s *Service) ApplyToJob(ctx context.Context, in ApplyInput) (app *models.Ap
 		return nil, false, err
 	}
 	s.notifyApplication(ctx, a, j, ApplicationReceived)
+	s.notifyPoster(ctx, a, j)
 	return a, true, nil
+}
+
+// notifyPoster tells a free post's poster that a seeker applied (Hire
+// jobs' teams see applicants in Hire). A failure is logged: the
+// application stands either way.
+func (s *Service) notifyPoster(ctx context.Context, a *models.Application, j *models.Job) {
+	if j.Origin != models.OriginPost || s.Posts == nil {
+		return
+	}
+	log := util.Log(ctx).WithField("application_id", a.ID).WithField("job_id", j.ID)
+	p, err := s.Posts.GetByJob(ctx, repository.Partition{TenantID: j.TenantID, PartitionID: j.PartitionID}, j.ID)
+	if err != nil || p == nil {
+		log.WithError(err).Error("ats: post of an applied job not found; poster not told")
+		return
+	}
+	wsID := ""
+	if ws, err := s.FindPersonalWorkspace(ctx, p.PosterProfileID); err == nil && ws != nil {
+		wsID = ws.ID
+	}
+	if err := s.Notify.EnqueueApplicantNew(ctx, p.PosterProfileID, wsID, a, j); err != nil {
+		log.WithError(err).Error("ats: new-applicant notice not recorded")
+	}
 }
 
 // callerProfile is the signed-in profile (candidate paths need no tenancy).

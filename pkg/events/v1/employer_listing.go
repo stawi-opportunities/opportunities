@@ -32,18 +32,10 @@ type EmployerListingV1 struct {
 	PublishedAt string `json:"published_at,omitempty"`
 
 	// Post is set when the job is a free post by a household or small
-	// business (ATS origin "post"), not a Hire workspace job. The catalog
-	// holds such a listing for review (see PostListingV1) and never shows
-	// its contact number publicly.
+	// business (ATS origin "post", in the poster's personal workspace). The
+	// catalog holds such a listing for review (see PostListingV1).
 	Post *PostListingV1 `json:"post,omitempty"`
 }
-
-// Contact methods of a post: how seekers reach the poster.
-const (
-	PostContactCall     = "call"
-	PostContactWhatsApp = "whatsapp"
-	PostContactBoth     = "both"
-)
 
 // Pay periods of a post (attributes.salary_period on the listing).
 const (
@@ -54,9 +46,10 @@ const (
 	PayPeriodJob   = "job"
 )
 
-// PostListingV1 is what a free post adds to its listing. ContactPhone is
-// private: the catalog stores it outside every public column and serves it
-// only to a signed-in seeker while the listing is visible.
+// PostListingV1 is what a free post adds to its listing. A post carries no
+// contact details: seekers apply on the site (ApplyToJob) and the poster
+// manages applicants in Stawi CV Hire. (Messages from before this change
+// may still carry contact_phone/contact_method; they are ignored.)
 type PostListingV1 struct {
 	// PosterProfileID is the poster (the ATS caller); the catalog uses it
 	// for the review hold (trusted posters) and the poster's status view.
@@ -78,9 +71,6 @@ type PostListingV1 struct {
 	StartDate string `json:"start_date,omitempty"`
 	// ExpiresAt is RFC3339: the listing's deadline.
 	ExpiresAt string `json:"expires_at"`
-	// ContactPhone is E.164 ("+254712345678"); ContactMethod a PostContact*.
-	ContactPhone  string `json:"contact_phone"`
-	ContactMethod string `json:"contact_method"`
 	// HoldReason is the scam hold the poster's text triggered
 	// (crawlaccept.HoldReason: fee, mlm, phone_only), "" for none.
 	HoldReason string `json:"hold_reason,omitempty"`

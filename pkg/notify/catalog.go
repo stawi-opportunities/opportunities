@@ -215,6 +215,24 @@ func catalog(cfg Templates) []Definition {
 			},
 		},
 		{
+			Name:         cfg.ATSApplicantNewTemplate(),
+			LanguageCode: "en",
+			Description:  "ATS: someone applied to a free job post (to the poster; variables job_title, applicants_url). Email, SMS and WhatsApp bodies: a phone-only poster gets it by phone.",
+			Data: map[string]string{
+				"subject": "New applicant{{if .job_title}} for {{.job_title}}{{end}}",
+				"html": `<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
+  <p>Someone applied{{if .job_title}} for <strong>{{.job_title}}</strong>{{end}}.</p>
+  <p>See their profile, shortlist or turn them down, and set up a meeting in your applicants.</p>
+  {{if .applicants_url}}<p><a href="{{.applicants_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">See applicants</a></p>{{end}}
+  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Never ask an applicant for money.</p>
+</body></html>`,
+				"text":     "Someone applied{{if .job_title}} for {{.job_title}}{{end}}.\nSee your applicants: {{.applicants_url}}\n",
+				"sms":      brand.Name + ": someone applied{{if .job_title}} for {{.job_title}}{{end}}.{{if .applicants_url}} See applicants: {{.applicants_url}}{{else}} See your applicants in Stawi CV Hire.{{end}}",
+				"whatsapp": brand.Name + ": someone applied{{if .job_title}} for {{.job_title}}{{end}}.{{if .applicants_url}} See applicants: {{.applicants_url}}{{else}} See your applicants in Stawi CV Hire.{{end}}",
+			},
+		},
+		{
 			Name:         cfg.PassEndingSoonTemplate(),
 			LanguageCode: "en",
 			Description:  "Paid pass ends in 3 days (passes do not renew automatically); variables plan_name, access_until, renew_url, dashboard_url.",

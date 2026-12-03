@@ -125,3 +125,15 @@ func isHTTPURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
+
+// ListingLive asks matching (which reads the catalog) whether the listing
+// is on the public board now (GET /_internal/listings/live).
+func (m MatchingClient) ListingLive(ctx context.Context, canonicalID string) (bool, error) {
+	var resp struct {
+		Live bool `json:"live"`
+	}
+	if err := m.get(ctx, "/_internal/listings/live", url.Values{"id": {canonicalID}}, &resp); err != nil {
+		return false, err
+	}
+	return resp.Live, nil
+}

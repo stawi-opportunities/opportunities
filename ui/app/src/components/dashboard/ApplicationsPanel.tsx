@@ -12,6 +12,7 @@ import { feedItemToSnapshot, toCardSnapshot } from './cardSnapshot';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useToast } from '@/hooks/useToast';
 import { openApplyAndTrack } from '@/utils/apply';
+import { SiteApplications } from './SiteApplications';
 import {
   STAGES,
   type ApplicationStage,
@@ -21,11 +22,24 @@ import {
 } from '@/utils/applicationStages';
 
 /**
+ * Applications: those sent on Stawi CV (Hire jobs and free posts) and the
+ * feed's pipeline of outside applications.
+ */
+export function ApplicationsPanel() {
+  return (
+    <div className="space-y-8">
+      <SiteApplications />
+      <FeedApplications />
+    </div>
+  );
+}
+
+/**
  * Applications pipeline as stage columns.
  * Stage can be advanced client-side (persisted locally) when the feed only
  * returns a coarse application status without patchable application IDs.
  */
-export function ApplicationsPanel() {
+function FeedApplications() {
   const { t } = useI18n();
   const { push: toast } = useToast();
   const [items, setItems] = useState<FeedItem[]>([]);

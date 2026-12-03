@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isPostListing, posterLine, startLine, withoutContact } from './postListing';
+import {
+  appliesInSite,
+  atsJobId,
+  isPostListing,
+  posterLine,
+  startLine,
+  withoutContact,
+} from './postListing';
 
 describe('postListing', () => {
   const post = (attrs: Record<string, unknown>, issuing_entity = '') => ({
@@ -12,6 +19,20 @@ describe('postListing', () => {
     expect(isPostListing({ attributes: { apply_channel: 'stawi_hire' } })).toBe(false);
     expect(isPostListing({})).toBe(false);
     expect(isPostListing(null)).toBe(false);
+  });
+
+  it('applies in the site for Hire jobs and posts only', () => {
+    expect(appliesInSite(post({}))).toBe(true);
+    expect(appliesInSite({ attributes: { apply_channel: 'stawi_hire' } })).toBe(true);
+    expect(appliesInSite({ attributes: { apply_channel: 'email' } })).toBe(false);
+    expect(appliesInSite({ attributes: null })).toBe(false);
+    expect(appliesInSite(undefined)).toBe(false);
+  });
+
+  it('applies with the ATS job id, else the listing id', () => {
+    expect(atsJobId({ id: 'opp1', attributes: { ats_job_id: 'job9' } })).toBe('job9');
+    expect(atsJobId({ id: 'opp1', attributes: { ats_job_id: '' } })).toBe('opp1');
+    expect(atsJobId({ id: 'opp1' })).toBe('opp1');
   });
 
   it('names who posted', () => {

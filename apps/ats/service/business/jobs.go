@@ -47,6 +47,9 @@ func (s *Service) CreateJob(ctx context.Context, in CreateJobInput) (*models.Job
 	if _, err := ScopeFromContext(ctx); err != nil {
 		return nil, err
 	}
+	if WorkspaceKindFromContext(ctx) == models.WorkspaceKindPersonal {
+		return nil, fmt.Errorf("%w: post a job from the Post a job page; create a company workspace to hire as a business", models.ErrPrecondition)
+	}
 	in.Title = strings.TrimSpace(in.Title)
 	if err := validateJobText(in.Title, in.Description, in.Location, in.EmployerName); err != nil {
 		return nil, err
@@ -112,7 +115,7 @@ type UpdateJobInput struct {
 // is carried to the listing, and closing it (or moving it back to draft)
 // takes it off the board.
 func (s *Service) UpdateJob(ctx context.Context, id string, in UpdateJobInput) (*models.Job, error) {
-	j, err := s.GetJob(ctx, id)
+	j, err := s.editableJob(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +170,21 @@ func (s *Service) UpdateJob(ctx context.Context, id string, in UpdateJobInput) (
 	return j, nil
 }
 
+// editableJob is job id when its content and listing are managed here: a
+// free post (origin post) is edited, closed and renewed only through the
+// post RPCs, which keep its review hold, expiry and public fields right.
+// Its applicants are managed here like any job's.
+func (s *Service) editableJob(ctx context.Context, id string) (*models.Job, error) {
+	j, err := s.GetJob(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if j.Origin == models.OriginPost {
+		return nil, fmt.Errorf("%w: this is a free job post; edit, close or renew it on the Post a job page", models.ErrPrecondition)
+	}
+	return j, nil
+}
+
 // CloseJob closes the job to new applicants and takes it off the public
 // board.
 func (s *Service) CloseJob(ctx context.Context, id string) (*models.Job, error) {
@@ -177,7 +195,7 @@ func (s *Service) CloseJob(ctx context.Context, id string) (*models.Job, error) 
 // PublishJob lists the job on the public Stawi CV board (an open job;
 // publishing a draft opens it). Republishing refreshes the listing.
 func (s *Service) PublishJob(ctx context.Context, id string) (*models.Job, error) {
-	j, err := s.GetJob(ctx, id)
+	j, err := s.editableJob(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +223,7 @@ func (s *Service) PublishJob(ctx context.Context, id string) (*models.Job, error
 // UnpublishJob takes the job off the public board; it stays open in the
 // ATS. Unpublishing a job that is not listed changes nothing.
 func (s *Service) UnpublishJob(ctx context.Context, id string) (*models.Job, error) {
-	j, err := s.GetJob(ctx, id)
+	j, err := s.editableJob(ctx, id)
 	if err != nil {
 		return nil, err
 	}

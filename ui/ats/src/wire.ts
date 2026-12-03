@@ -175,7 +175,7 @@ export function toAvailability(w: WireAvailability | undefined): Availability | 
   };
 }
 
-export type WireWorkspace = { id?: string; name?: string; partitionId?: string; role?: string; createdAt?: string };
+export type WireWorkspace = { id?: string; name?: string; partitionId?: string; role?: string; createdAt?: string; kind?: string };
 export type WireMember = { profileId?: string; role?: string; createdAt?: string };
 export type WireInvite = {
   id?: string;
@@ -192,7 +192,7 @@ const role = (v: string | undefined): Role => (ROLES.includes(v as Role) ? (v as
 
 export function toWorkspace(w: WireWorkspace | undefined): Workspace {
   const x = w ?? {};
-  return { id: s(x.id), name: s(x.name), role: role(x.role), created_at: opt(x.createdAt) };
+  return { id: s(x.id), name: s(x.name), role: role(x.role), kind: x.kind === "personal" ? "personal" : "company", created_at: opt(x.createdAt) };
 }
 
 export function toMember(w: WireMember | undefined): Member {

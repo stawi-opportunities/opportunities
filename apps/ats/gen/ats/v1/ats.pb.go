@@ -4086,8 +4086,12 @@ type Workspace struct {
 	// The workspace's tenancy partition (its data's partition_id).
 	PartitionId string `protobuf:"bytes,3,opt,name=partition_id,json=partitionId,proto3" json:"partition_id,omitempty"`
 	// The caller's role here: owner | recruiter | interviewer.
-	Role          string `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`
-	CreatedAt     string `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	Role      string `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`
+	CreatedAt string `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// company (a Hire workspace) or personal (made for a household or small
+	// business on their first free job post; it holds their posts and
+	// applicants, and its jobs are edited on the Post a job page).
+	Kind          string `protobuf:"bytes,6,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4153,6 +4157,13 @@ func (x *Workspace) GetRole() string {
 func (x *Workspace) GetCreatedAt() string {
 	if x != nil {
 		return x.CreatedAt
+	}
+	return ""
+}
+
+func (x *Workspace) GetKind() string {
+	if x != nil {
+		return x.Kind
 	}
 	return ""
 }
@@ -5186,10 +5197,6 @@ type Post struct {
 	EmploymentType string `protobuf:"bytes,8,opt,name=employment_type,json=employmentType,proto3" json:"employment_type,omitempty"`
 	// YYYY-MM-DD; empty = as soon as possible.
 	StartDate string `protobuf:"bytes,9,opt,name=start_date,json=startDate,proto3" json:"start_date,omitempty"`
-	// E.164 phone number seekers reach the poster on.
-	ContactPhone string `protobuf:"bytes,10,opt,name=contact_phone,json=contactPhone,proto3" json:"contact_phone,omitempty"`
-	// call | whatsapp | both
-	ContactMethod string `protobuf:"bytes,11,opt,name=contact_method,json=contactMethod,proto3" json:"contact_method,omitempty"`
 	// Optional: a small business's name (households leave it empty).
 	BusinessName string `protobuf:"bytes,12,opt,name=business_name,json=businessName,proto3" json:"business_name,omitempty"`
 	// open | closed | expired
@@ -5201,7 +5208,10 @@ type Post struct {
 	// phone_only): the post waits for a moderator.
 	HoldReason string `protobuf:"bytes,17,opt,name=hold_reason,json=holdReason,proto3" json:"hold_reason,omitempty"`
 	// True when the post can be renewed now (RenewMyPost).
-	Renewable     bool `protobuf:"varint,18,opt,name=renewable,proto3" json:"renewable,omitempty"`
+	Renewable bool `protobuf:"varint,18,opt,name=renewable,proto3" json:"renewable,omitempty"`
+	// The poster's personal Hire workspace the post's applicants are in
+	// (send it as X-Workspace-Id to the employer RPCs).
+	WorkspaceId   string `protobuf:"bytes,19,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5299,20 +5309,6 @@ func (x *Post) GetStartDate() string {
 	return ""
 }
 
-func (x *Post) GetContactPhone() string {
-	if x != nil {
-		return x.ContactPhone
-	}
-	return ""
-}
-
-func (x *Post) GetContactMethod() string {
-	if x != nil {
-		return x.ContactMethod
-	}
-	return ""
-}
-
 func (x *Post) GetBusinessName() string {
 	if x != nil {
 		return x.BusinessName
@@ -5362,6 +5358,13 @@ func (x *Post) GetRenewable() bool {
 	return false
 }
 
+func (x *Post) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
 type PostInput struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Occupation     string                 `protobuf:"bytes,1,opt,name=occupation,proto3" json:"occupation,omitempty"`
@@ -5372,8 +5375,6 @@ type PostInput struct {
 	Pay            *Pay                   `protobuf:"bytes,6,opt,name=pay,proto3" json:"pay,omitempty"`
 	EmploymentType string                 `protobuf:"bytes,7,opt,name=employment_type,json=employmentType,proto3" json:"employment_type,omitempty"`
 	StartDate      string                 `protobuf:"bytes,8,opt,name=start_date,json=startDate,proto3" json:"start_date,omitempty"`
-	ContactPhone   string                 `protobuf:"bytes,9,opt,name=contact_phone,json=contactPhone,proto3" json:"contact_phone,omitempty"`
-	ContactMethod  string                 `protobuf:"bytes,10,opt,name=contact_method,json=contactMethod,proto3" json:"contact_method,omitempty"`
 	BusinessName   string                 `protobuf:"bytes,11,opt,name=business_name,json=businessName,proto3" json:"business_name,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -5465,20 +5466,6 @@ func (x *PostInput) GetStartDate() string {
 	return ""
 }
 
-func (x *PostInput) GetContactPhone() string {
-	if x != nil {
-		return x.ContactPhone
-	}
-	return ""
-}
-
-func (x *PostInput) GetContactMethod() string {
-	if x != nil {
-		return x.ContactMethod
-	}
-	return ""
-}
-
 func (x *PostInput) GetBusinessName() string {
 	if x != nil {
 		return x.BusinessName
@@ -5528,16 +5515,17 @@ type GetPostingConfigResponse struct {
 	// account is not a Stawi CV account).
 	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	// Why posting is not possible for the caller yet, when enabled:
-	// "phone_required" (sign in with a phone number to post), or "".
+	// "verification_required" (verify an email address or phone number
+	// first), or "".
 	Blocker string `protobuf:"bytes,2,opt,name=blocker,proto3" json:"blocker,omitempty"`
-	// The caller's verified phone numbers (E.164): the allowed contact_phone.
-	VerifiedPhones      []string `protobuf:"bytes,3,rep,name=verified_phones,json=verifiedPhones,proto3" json:"verified_phones,omitempty"`
-	DurationDays        []int32  `protobuf:"varint,4,rep,packed,name=duration_days,json=durationDays,proto3" json:"duration_days,omitempty"`
-	DefaultDurationDays int32    `protobuf:"varint,5,opt,name=default_duration_days,json=defaultDurationDays,proto3" json:"default_duration_days,omitempty"`
-	PostsPerDay         int32    `protobuf:"varint,6,opt,name=posts_per_day,json=postsPerDay,proto3" json:"posts_per_day,omitempty"`
-	OpenPostsMax        int32    `protobuf:"varint,7,opt,name=open_posts_max,json=openPostsMax,proto3" json:"open_posts_max,omitempty"`
-	DescriptionMin      int32    `protobuf:"varint,8,opt,name=description_min,json=descriptionMin,proto3" json:"description_min,omitempty"`
-	DescriptionMax      int32    `protobuf:"varint,9,opt,name=description_max,json=descriptionMax,proto3" json:"description_max,omitempty"`
+	// The caller's personal Hire workspace, once they have posted ("" before).
+	WorkspaceId         string  `protobuf:"bytes,10,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	DurationDays        []int32 `protobuf:"varint,4,rep,packed,name=duration_days,json=durationDays,proto3" json:"duration_days,omitempty"`
+	DefaultDurationDays int32   `protobuf:"varint,5,opt,name=default_duration_days,json=defaultDurationDays,proto3" json:"default_duration_days,omitempty"`
+	PostsPerDay         int32   `protobuf:"varint,6,opt,name=posts_per_day,json=postsPerDay,proto3" json:"posts_per_day,omitempty"`
+	OpenPostsMax        int32   `protobuf:"varint,7,opt,name=open_posts_max,json=openPostsMax,proto3" json:"open_posts_max,omitempty"`
+	DescriptionMin      int32   `protobuf:"varint,8,opt,name=description_min,json=descriptionMin,proto3" json:"description_min,omitempty"`
+	DescriptionMax      int32   `protobuf:"varint,9,opt,name=description_max,json=descriptionMax,proto3" json:"description_max,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -5586,11 +5574,11 @@ func (x *GetPostingConfigResponse) GetBlocker() string {
 	return ""
 }
 
-func (x *GetPostingConfigResponse) GetVerifiedPhones() []string {
+func (x *GetPostingConfigResponse) GetWorkspaceId() string {
 	if x != nil {
-		return x.VerifiedPhones
+		return x.WorkspaceId
 	}
-	return nil
+	return ""
 }
 
 func (x *GetPostingConfigResponse) GetDurationDays() []int32 {
@@ -6251,7 +6239,7 @@ func (x *ClaimPostDraftRequest) GetToken() string {
 
 type ClaimPostDraftResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The message's fields as a post form (contact_phone is the sender).
+	// The message's fields as a post form.
 	Post          *PostInput `protobuf:"bytes,1,opt,name=post,proto3" json:"post,omitempty"`
 	ExpiresAt     string     `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -6600,14 +6588,15 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x14ScreenSummaryRequest\x12%\n" +
 	"\x0eapplication_id\x18\x01 \x01(\tR\rapplicationId\"1\n" +
 	"\x15ScreenSummaryResponse\x12\x18\n" +
-	"\asummary\x18\x01 \x01(\tR\asummary\"\x85\x01\n" +
+	"\asummary\x18\x01 \x01(\tR\asummary\"\x99\x01\n" +
 	"\tWorkspace\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12!\n" +
 	"\fpartition_id\x18\x03 \x01(\tR\vpartitionId\x12\x12\n" +
 	"\x04role\x18\x04 \x01(\tR\x04role\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\x05 \x01(\tR\tcreatedAt\"Z\n" +
+	"created_at\x18\x05 \x01(\tR\tcreatedAt\x12\x12\n" +
+	"\x04kind\x18\x06 \x01(\tR\x04kind\"Z\n" +
 	"\x06Member\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x12\n" +
@@ -6669,7 +6658,7 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x03min\x18\x01 \x01(\x03R\x03min\x12\x10\n" +
 	"\x03max\x18\x02 \x01(\x03R\x03max\x12\x1a\n" +
 	"\bcurrency\x18\x03 \x01(\tR\bcurrency\x12\x16\n" +
-	"\x06period\x18\x04 \x01(\tR\x06period\"\xa8\x04\n" +
+	"\x06period\x18\x04 \x01(\tR\x06period\"\xaa\x04\n" +
 	"\x04Post\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1e\n" +
 	"\n" +
@@ -6683,9 +6672,6 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x0femployment_type\x18\b \x01(\tR\x0eemploymentType\x12\x1d\n" +
 	"\n" +
 	"start_date\x18\t \x01(\tR\tstartDate\x12#\n" +
-	"\rcontact_phone\x18\n" +
-	" \x01(\tR\fcontactPhone\x12%\n" +
-	"\x0econtact_method\x18\v \x01(\tR\rcontactMethod\x12#\n" +
 	"\rbusiness_name\x18\f \x01(\tR\fbusinessName\x12\x16\n" +
 	"\x06status\x18\r \x01(\tR\x06status\x12\x1d\n" +
 	"\n" +
@@ -6696,7 +6682,9 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"updated_at\x18\x10 \x01(\tR\tupdatedAt\x12\x1f\n" +
 	"\vhold_reason\x18\x11 \x01(\tR\n" +
 	"holdReason\x12\x1c\n" +
-	"\trenewable\x18\x12 \x01(\bR\trenewable\"\xe9\x02\n" +
+	"\trenewable\x18\x12 \x01(\bR\trenewable\x12!\n" +
+	"\fworkspace_id\x18\x13 \x01(\tR\vworkspaceIdJ\x04\b\n" +
+	"\x10\vJ\x04\b\v\x10\fR\rcontact_phoneR\x0econtact_method\"\xc8\x02\n" +
 	"\tPostInput\x12\x1e\n" +
 	"\n" +
 	"occupation\x18\x01 \x01(\tR\n" +
@@ -6709,21 +6697,21 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x0femployment_type\x18\a \x01(\tR\x0eemploymentType\x12\x1d\n" +
 	"\n" +
 	"start_date\x18\b \x01(\tR\tstartDate\x12#\n" +
-	"\rcontact_phone\x18\t \x01(\tR\fcontactPhone\x12%\n" +
-	"\x0econtact_method\x18\n" +
-	" \x01(\tR\rcontactMethod\x12#\n" +
-	"\rbusiness_name\x18\v \x01(\tR\fbusinessName\"\x19\n" +
-	"\x17GetPostingConfigRequest\"\xec\x02\n" +
+	"\rbusiness_name\x18\v \x01(\tR\fbusinessNameJ\x04\b\t\x10\n" +
+	"J\x04\b\n" +
+	"\x10\vR\rcontact_phoneR\x0econtact_method\"\x19\n" +
+	"\x17GetPostingConfigRequest\"\xfd\x02\n" +
 	"\x18GetPostingConfigResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
-	"\ablocker\x18\x02 \x01(\tR\ablocker\x12'\n" +
-	"\x0fverified_phones\x18\x03 \x03(\tR\x0everifiedPhones\x12#\n" +
+	"\ablocker\x18\x02 \x01(\tR\ablocker\x12!\n" +
+	"\fworkspace_id\x18\n" +
+	" \x01(\tR\vworkspaceId\x12#\n" +
 	"\rduration_days\x18\x04 \x03(\x05R\fdurationDays\x122\n" +
 	"\x15default_duration_days\x18\x05 \x01(\x05R\x13defaultDurationDays\x12\"\n" +
 	"\rposts_per_day\x18\x06 \x01(\x05R\vpostsPerDay\x12$\n" +
 	"\x0eopen_posts_max\x18\a \x01(\x05R\fopenPostsMax\x12'\n" +
 	"\x0fdescription_min\x18\b \x01(\x05R\x0edescriptionMin\x12'\n" +
-	"\x0fdescription_max\x18\t \x01(\x05R\x0edescriptionMax\"_\n" +
+	"\x0fdescription_max\x18\t \x01(\x05R\x0edescriptionMaxJ\x04\b\x03\x10\x04R\x0fverified_phones\"_\n" +
 	"\x11CreatePostRequest\x12%\n" +
 	"\x04post\x18\x01 \x01(\v2\x11.ats.v1.PostInputR\x04post\x12#\n" +
 	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\"6\n" +

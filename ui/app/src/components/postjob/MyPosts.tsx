@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import type { BoardState, Post, PostStatus, PostingConfig } from '@/api/posts';
 import { postCopy as c } from '@/postjob/copy';
-import { STATE_COPY, displayState, expiryLabel, revealsLabel } from '@/postjob/form';
+import { STATE_COPY, applicantsHref, displayState, expiryLabel } from '@/postjob/form';
 import { Choices } from './PostForm';
 
 const BADGE: Record<BoardState, string> = {
@@ -16,7 +16,7 @@ const BADGE: Record<BoardState, string> = {
 
 /**
  * The poster's own posts: where each stands on the board, when it ends,
- * how many seekers viewed the number, and Close / Renew / Edit.
+ * See applicants (in Stawi CV Hire), and Close / Renew / Edit.
  */
 export function MyPosts({
   posts,
@@ -80,6 +80,11 @@ function PostRow({
   const title = post.title || post.occupation;
   const place = [post.town, post.country].filter(Boolean).join(', ');
   const href = status?.slug && state === 'live' ? `/jobs/${encodeURIComponent(status.slug)}/` : '';
+  // The post's applicants live in the poster's personal Hire workspace.
+  const applicants = applicantsHref({
+    id: post.id,
+    workspaceId: post.workspaceId || config.workspaceId,
+  });
 
   return (
     <li className="panel flex flex-col gap-3" data-post-id={post.id} data-state={state}>
@@ -92,10 +97,7 @@ function PostRow({
           {c(STATE_COPY[state])}
         </span>
       </div>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-secondary">
-        {post.expiresAt && <span>{expiryLabel(post)}</span>}
-        <span data-testid="post-reveals">{revealsLabel(status?.reveals ?? 0)}</span>
-      </p>
+      {post.expiresAt && <p className="text-sm text-secondary">{expiryLabel(post)}</p>}
       {state === 'removed' && <p className="callout-warn">{c('mine.removedNote')}</p>}
 
       {panel === 'close' && (
@@ -137,6 +139,17 @@ function PostRow({
 
       {panel === 'none' && (
         <div className="flex flex-wrap gap-2">
+          {applicants && (
+            <Button
+              as="a"
+              href={applicants}
+              size="sm"
+              data-testid="post-applicants"
+              title={c('mine.applicantsHint')}
+            >
+              {c('mine.applicants')}
+            </Button>
+          )}
           {href && (
             <Button as="a" href={href} variant="secondary" size="sm">
               {c('mine.view')}

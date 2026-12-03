@@ -27,7 +27,7 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 	return &atsv1.GetPostingConfigResponse{
 		Enabled:             true,
 		Blocker:             cfg.Blocker,
-		VerifiedPhones:      cfg.VerifiedPhones,
+		WorkspaceId:         cfg.WorkspaceID,
 		DurationDays:        durations,
 		DefaultDurationDays: business.DefaultPostDays,
 		PostsPerDay:         int32(cfg.Limits.PerPosterPerDay), //nolint:gosec // small configured limit
@@ -97,7 +97,7 @@ func postInput(p *atsv1.PostInput) business.PostInput {
 		PayMin: p.GetPay().GetMin(), PayMax: p.GetPay().GetMax(),
 		PayCurrency: p.GetPay().GetCurrency(), PayPeriod: p.GetPay().GetPeriod(),
 		EmploymentType: p.GetEmploymentType(), StartDate: p.GetStartDate(),
-		ContactPhone: p.GetContactPhone(), ContactMethod: p.GetContactMethod(), BusinessName: p.GetBusinessName(),
+		BusinessName: p.GetBusinessName(),
 	}
 }
 
@@ -113,7 +113,7 @@ func postProto(pj repository.PostedJob, now time.Time) *atsv1.Post {
 	out := &atsv1.Post{
 		Id: j.ID, Occupation: p.Occupation, Title: j.Title, Description: j.Description,
 		Town: j.Location, Country: p.Country, EmploymentType: p.EmploymentType,
-		ContactPhone: p.ContactPhone, ContactMethod: p.ContactMethod, BusinessName: j.EmployerName,
+		BusinessName: j.EmployerName, WorkspaceId: pj.WorkspaceID,
 		Status: status, ExpiresAt: fmtTime(p.ExpiresAt), CreatedAt: fmtTime(p.CreatedAt),
 		UpdatedAt: fmtTime(j.ModifiedAt), HoldReason: p.HoldReason, Renewable: business.Renewable(p, now),
 	}
@@ -133,7 +133,7 @@ func (s *ConnectServer) ClaimPostDraft(ctx context.Context, req *atsv1.ClaimPost
 	}
 	post := &atsv1.PostInput{
 		Occupation: in.Occupation, Description: in.Description, Town: in.Town, Country: in.Country,
-		StartDate: in.StartDate, ContactPhone: in.ContactPhone, ContactMethod: in.ContactMethod,
+		StartDate: in.StartDate,
 	}
 	if in.PayMin > 0 || in.PayMax > 0 {
 		post.Pay = &atsv1.Pay{Min: in.PayMin, Max: in.PayMax, Period: in.PayPeriod}

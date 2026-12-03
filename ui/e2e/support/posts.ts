@@ -3,8 +3,12 @@ import { API } from './mock';
 import { toWire } from './hire';
 
 /**
- * Free job posts, as apps/ats (Connect JSON) and apps/api serve them:
- * GetPostingConfig … RenewMyPost, GET /posts/status and the contact reveal.
+ * Free job posts and applying in the site, as apps/ats (Connect JSON) and
+ * apps/api serve them: GetPostingConfig … RenewMyPost, ApplyToJob,
+ * ListMyApplications and GET /posts/status. Posts carry no contact details;
+ * the removed contact reveal (GET /opportunities/{slug}/contact) answers 404
+ * and every call to it is recorded in `contactCalls`, so a test can prove
+ * the UI never asks.
  * State is kept with proto field names and answered through toWire
  * (lowerCamelCase, zero values left out), like the real server. Tests change
  * `state` / `board` to move a post through review.
@@ -21,8 +25,6 @@ export type MockPost = {
   country: string;
   pay?: { min?: number; max?: number; currency?: string; period?: string };
   start_date?: string;
-  contact_phone: string;
-  contact_method: string;
   business_name?: string;
   status: 'open' | 'closed' | 'expired';
   expires_at: string;
@@ -35,31 +37,45 @@ export type PostingSeed = {
   enabled?: boolean;
   /** No GetPostingConfig at all (an older backend): 404. */
   missing?: boolean;
-  blocker?: '' | 'phone_required';
-  phones?: string[];
+  blocker?: '' | 'verification_required' | 'phone_required';
+  /** The poster's personal Hire workspace (GetPostingConfig, Post). */
+  workspaceId?: string;
   posts?: MockPost[];
   /** Board state per post id (default: in_review while open). */
   board?: Record<string, BoardState>;
-  reveals?: Record<string, number>;
   /**
    * WhatsApp/SMS drafts by token: the PostInput to prefill, or the refusal
    * ClaimPostDraft gives (denied: another phone; gone: expired/used).
    */
   drafts?: Record<string, Record<string, unknown> | 'denied' | 'gone'>;
-  /** Contact reveal answer per slug: ok (default), limit, unavailable. */
-  contact?: Record<string, 'ok' | 'limit' | 'unavailable'>;
+  /**
+   * ApplyToJob per job id: ok (default), closed (not_found), limit
+   * (resource_exhausted), missing (a plain 404: no RPC).
+   */
+  apply?: Record<string, 'ok' | 'closed' | 'limit' | 'missing'>;
+  /** Applications the seeker already has (job ids). */
+  appliedTo?: Record<string, string>;
 };
 
 export const PHONE = '+254712345678';
+export const WORKSPACE_ID = 'ws_me';
 const DAY = 86_400_000;
 
 export function postingBackend(seed: PostingSeed = {}) {
   const posts: MockPost[] = structuredClone(seed.posts ?? []);
   const board: Record<string, BoardState> = { ...(seed.board ?? {}) };
-  const reveals: Record<string, number> = { ...(seed.reveals ?? {}) };
   const calls: { method: string; body: Record<string, unknown>; headers: Record<string, string> }[] = [];
-  const revealCalls: string[] = [];
-  const phones = seed.phones ?? (seed.blocker === 'phone_required' ? [] : [PHONE]);
+  const contactCalls: string[] = [];
+  const workspaceId = seed.workspaceId ?? WORKSPACE_ID;
+  type MockApplication = { id: string; job_id: string; stage: string; status: string; created_at: string; cover_note?: string; consent_at: string };
+  const applications: MockApplication[] = Object.entries(seed.appliedTo ?? {}).map(([job, at], i) => ({
+    id: `app_seed_${i}`,
+    job_id: job,
+    stage: 'applied',
+    status: 'active',
+    created_at: at,
+    consent_at: at,
+  }));
   let n = 1;
 
   class RpcError extends Error {
@@ -77,7 +93,7 @@ export function postingBackend(seed: PostingSeed = {}) {
     if (!p) throw new RpcError('not_found', 404, 'post not found');
     return p;
   };
-  const out = (p: MockPost) => ({ ...p, renewable: p.renewable ?? false });
+  const out = (p: MockPost) => ({ ...p, renewable: p.renewable ?? false, workspace_id: workspaceId });
 
   function checkInput(b: Record<string, unknown>) {
     const post = (b.post ?? {}) as Record<string, unknown>;
@@ -85,8 +101,10 @@ export function postingBackend(seed: PostingSeed = {}) {
     if (/\d{7,}|\d{3,4}[\s-]\d{3}[\s-]\d{3}/.test(desc)) {
       throw new RpcError('invalid_argument', 400, 'description must not contain phone numbers, emails or URLs');
     }
-    if (!phones.includes(String(post.contact_phone))) {
-      throw new RpcError('permission_denied', 403, 'the contact number must be the phone number you signed in with');
+    // The fields are reserved in the proto: a client that still sends them
+    // is out of date.
+    if ('contact_phone' in post || 'contact_method' in post) {
+      throw new RpcError('invalid_argument', 400, 'unknown field contact_phone');
     }
     return post;
   }
@@ -98,7 +116,7 @@ export function postingBackend(seed: PostingSeed = {}) {
         : {
             enabled: true,
             blocker: seed.blocker ?? '',
-            verified_phones: phones,
+            workspace_id: posts.length ? workspaceId : '',
             duration_days: [14, 21, 30],
             default_duration_days: 21,
             posts_per_day: 3,
@@ -117,8 +135,6 @@ export function postingBackend(seed: PostingSeed = {}) {
         country: String(post.country),
         pay: post.pay as MockPost['pay'],
         start_date: String(post.start_date ?? ''),
-        contact_phone: String(post.contact_phone),
-        contact_method: String(post.contact_method),
         business_name: String(post.business_name ?? ''),
         status: 'open',
         expires_at: new Date(Date.now() + days * DAY).toISOString(),
@@ -145,7 +161,6 @@ export function postingBackend(seed: PostingSeed = {}) {
         description: String(post.description),
         town: String(post.town),
         pay: post.pay,
-        contact_method: String(post.contact_method),
       });
       return { post: out(p) };
     },
@@ -162,6 +177,32 @@ export function postingBackend(seed: PostingSeed = {}) {
       p.expires_at = new Date(Date.now() + Number(b.duration_days || 21) * DAY).toISOString();
       return { post: out(p) };
     },
+    ApplyToJob: (b) => {
+      const job = String(b.job_id ?? '');
+      if (b.consent !== true) {
+        throw new RpcError('invalid_argument', 400, 'consent to share your profile with the employer is required');
+      }
+      if (String(b.cover_note ?? '').length > 4000) throw new RpcError('invalid_argument', 400, 'cover note over 4000 characters');
+      const mode = seed.apply?.[job] ?? 'ok';
+      if (mode === 'missing') throw new PlainNotFound();
+      if (mode === 'closed') throw new RpcError('not_found', 404, 'job is not open for applications');
+      const existing = applications.find((a) => a.job_id === job);
+      if (existing) return { application: existing, created: false };
+      if (mode === 'limit') throw new RpcError('resource_exhausted', 429, 'at most 20 applications per hour');
+      const now = new Date().toISOString();
+      const a: MockApplication = {
+        id: `app_${n++}`,
+        job_id: job,
+        stage: 'applied',
+        status: 'active',
+        created_at: now,
+        consent_at: now,
+        ...(b.cover_note ? { cover_note: String(b.cover_note) } : {}),
+      };
+      applications.unshift(a);
+      return { application: a, created: true };
+    },
+    ListMyApplications: () => ({ applications }),
   };
 
   async function install(page: Page) {
@@ -177,6 +218,7 @@ export function postingBackend(seed: PostingSeed = {}) {
       try {
         return r.fulfill({ status: 200, headers: cors(), json: toWire(h(body)) });
       } catch (e) {
+        if (e instanceof PlainNotFound) return r.fulfill({ status: 404, headers: cors(), body: '404 page not found' });
         if (!(e instanceof RpcError)) throw e;
         return r.fulfill({ status: e.status, headers: cors(), json: { code: e.code, message: e.message } });
       }
@@ -192,41 +234,23 @@ export function postingBackend(seed: PostingSeed = {}) {
           id: p.id,
           slug: `${p.occupation.toLowerCase().replace(/\s+/g, '-')}-${p.id}`,
           state: p.status !== 'open' ? p.status : (board[p.id] ?? 'pending'),
-          reveals: reveals[p.id] ?? 0,
         }));
       return r.fulfill({ status: 200, headers: cors(), json: { posts: rows } });
     });
 
+    // The contact reveal is gone (404), as on the new api; any call is a bug.
     await page.route(/\/opportunities\/opportunities\/[^/]+\/contact$/, async (r: Route) => {
-      const req = r.request();
-      if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors() });
-      const slug = decodeURIComponent(new URL(req.url()).pathname.split('/').at(-2)!);
-      revealCalls.push(slug);
-      const auth = (await req.allHeaders())['authorization'] ?? '';
-      if (!/^Bearer \S+/.test(auth)) {
-        return r.fulfill({ status: 401, headers: cors(), json: { error: { code: 'unauthenticated', message: 'sign in' } } });
-      }
-      const mode = seed.contact?.[slug] ?? 'ok';
-      if (mode === 'limit') {
-        return r.fulfill({
-          status: 429,
-          headers: cors(),
-          json: { error: { code: 'reveal_limit', message: 'you have seen the most contact numbers allowed today; try again tomorrow' } },
-        });
-      }
-      if (mode === 'unavailable') {
-        return r.fulfill({ status: 404, headers: cors(), json: { error: { code: 'not_available', message: 'no contact' } } });
-      }
-      return r.fulfill({
-        status: 200,
-        headers: { ...cors(), 'cache-control': 'no-store' },
-        json: { phone: PHONE, method: 'both', whatsapp_url: 'https://wa.me/254712345678', tel_url: `tel:${PHONE}` },
-      });
+      if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors() });
+      contactCalls.push(r.request().url());
+      return r.fulfill({ status: 404, headers: cors(), json: { error: { code: 'not_found', message: 'not found' } } });
     });
   }
 
-  return { install, posts, board, reveals, calls, revealCalls };
+  return { install, posts, board, calls, contactCalls, applications };
 }
+
+/** A gateway 404 page: the ATS has no such RPC. */
+class PlainNotFound extends Error {}
 
 function cors() {
   return {
