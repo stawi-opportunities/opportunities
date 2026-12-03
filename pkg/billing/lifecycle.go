@@ -27,6 +27,11 @@ type RenewalNotice struct {
 	PayURL string
 }
 
+// RenewalLedger records a renewal checkout. *Store implements it.
+type RenewalLedger interface {
+	Create(ctx context.Context, c Checkout) error
+}
+
 // RenewalReminder sends a RenewalNotice through the product's notification
 // path (the pass reminder email).
 type RenewalReminder func(ctx context.Context, n RenewalNotice) error
@@ -49,6 +54,10 @@ type LifecycleHandler struct {
 	Plans      PlanBindings
 	Collection CollectionClient
 	Remind     RenewalReminder
+	// Ledger, when set, records each renewal pay page as a subscription
+	// checkout (keyed by its session ref) so the status poll / reconciler
+	// confirm it with billing and the refund watch covers renewals too.
+	Ledger RenewalLedger
 	// ReturnURL is where the renewal pay page returns the payer.
 	ReturnURL string
 	Now       func() time.Time
@@ -205,6 +214,29 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 	plan := ""
 	if h.Plans != nil {
 		plan, _ = h.Plans.PlanCodeFor(ctx, evt.PlanID)
+	}
+	if h.Ledger != nil && pay.SessionRef != "" && strings.TrimSpace(evt.ExternalEntityID) != "" {
+		row := Checkout{
+			PromptID:              pay.SessionRef,
+			CandidateID:           strings.TrimSpace(evt.ExternalEntityID),
+			PlanID:                plan,
+			Route:                 string(RouteCheckout),
+			Status:                StatusPending,
+			Currency:              strings.ToUpper(evt.Currency),
+			RedirectURL:           pay.PageURL,
+			Kind:                  KindSubscription,
+			BillingSubscriptionID: evt.SubscriptionID,
+			BillingInvoiceID:      evt.InvoiceID,
+		}
+		if p, ok := PlanByID(PlanID(plan)); ok {
+			row.AmountCents = int64(p.USDCents)
+			if row.Currency == "" {
+				row.Currency = p.Currency
+			}
+		}
+		if err := h.Ledger.Create(ctx, row); err != nil {
+			return release(fmt.Errorf("billing lifecycle: record renewal checkout: %w", err))
+		}
 	}
 	if err := h.Remind(ctx, RenewalNotice{
 		CandidateID: evt.ExternalEntityID,

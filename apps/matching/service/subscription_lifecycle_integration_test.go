@@ -159,7 +159,7 @@ func newSubsEnv(t *testing.T) *subsEnv {
 		bill: bill, bindings: bindings,
 	}
 	e.consumer = &billing.LifecycleHandler{
-		Mirror: repo, Plans: bindings, Collection: bill, ReturnURL: subCheckout.ReturnURL(),
+		Mirror: repo, Plans: bindings, Collection: bill, ReturnURL: subCheckout.ReturnURL(), Ledger: store,
 		Remind: func(_ context.Context, n billing.RenewalNotice) error {
 			e.notices = append(e.notices, n)
 			return nil
@@ -273,6 +273,14 @@ func TestSubscriptionLifecycle_CheckoutConfirmEventsCancel(t *testing.T) {
 	require.Equal(t, "https://pay.test/c/renew_inv_renew_2", e.notices[0].PayURL)
 	require.Equal(t, sub, e.notices[0].ProfileID)
 	require.Equal(t, domain.SubscriptionPaid, e.row(cand.ID).Subscription)
+	// The renewal pay page is a ledger row the reconciler confirms and
+	// the refund watch covers.
+	var rKind, rSub, rInv, rCand string
+	var rAmount int64
+	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT kind, billing_subscription_id, billing_invoice_id, candidate_id, amount_cents
+	    FROM candidate_checkouts WHERE prompt_id = 'sess_r_inv_renew_2'`).Scan(&rKind, &rSub, &rInv, &rCand, &rAmount))
+	require.Equal(t, []string{billing.KindSubscription, billingSub, "inv_renew_2", cand.ID}, []string{rKind, rSub, rInv, rCand})
+	require.EqualValues(t, 1000, rAmount)
 
 	// Past due keeps access in the dunning tier.
 	pastDue := failed

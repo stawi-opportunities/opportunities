@@ -80,7 +80,8 @@ lifecycle   queue consumer (BILLING_LIFECYCLE_QUEUE_URI): activated/billed → p
             (once per invoice, billing_lifecycle_receipts); payment_failed
             (no_saved_instrument) → CollectPayment(invoice) + renewal email with
             the pay link (pass reminder template, pay_url branch), once per
-            invoice; past_due → past_due; cancelled → no renewal, plan ends at
+            invoice; the pay session becomes a ledger row (confirmed like the
+            first payment, covered by the refund watch); past_due → past_due; cancelled → no renewal, plan ends at
             period end
 reconciler  also reads every billing subscriber with GetSubscription (events are
             best-effort) and watches refunds of seeker plan payments for 30 days

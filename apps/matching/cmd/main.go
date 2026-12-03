@@ -1210,6 +1210,9 @@ func main() {
 				notifyTemplates, cfg.PublicSiteURL),
 			ReturnURL: subscriptionCheckout.ReturnURL(),
 		}
+		if checkoutStore != nil {
+			lifecycleHandler.Ledger = checkoutStore
+		}
 		svc.Init(ctx, frame.WithRegisterSubscriber(cfg.BillingLifecycleQueueName, cfg.BillingLifecycleQueueURI, lifecycleHandler))
 		log.WithField("queue", cfg.BillingLifecycleQueueName).WithField("uri", redact.URL(cfg.BillingLifecycleQueueURI)).
 			Info("billing: subscription lifecycle consumer enabled")
