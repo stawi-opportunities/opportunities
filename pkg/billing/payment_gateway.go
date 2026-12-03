@@ -28,6 +28,12 @@ type PaymentClient interface {
 var _ PaymentClient = (paymentv1connect.PaymentServiceClient)(nil)
 
 // GatewayOptions configures the production payment gateway.
+// CheckoutMethods are the payment methods a Stawi CV checkout offers (the
+// hosted checkout page's method keys; the deployment maps each to a provider).
+// ui/data/plans.json repeats them as paymentMethods for the copy the pages
+// show ("Pay by card"); pkg/billing tests that both agree.
+var CheckoutMethods = []string{"card"}
+
 type GatewayOptions struct {
 	// PublicSiteURL is the candidate-facing origin (e.g.
 	// https://stawicv.com). Builds return_url after pay.
@@ -96,7 +102,7 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	sessionID := "chk_" + xid.New().String()
 	amount := formatPlanAmount(req.Plan)
 
-	methods := []string{"card"}
+	methods := append([]string(nil), CheckoutMethods...)
 
 	// JWT sub === profile_id → ProfileService.GetById → contacts[].detail.
 	profileID := strings.TrimSpace(req.ProfileID)

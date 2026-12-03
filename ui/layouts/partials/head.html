@@ -146,8 +146,7 @@
     "posthogApiKey"      (.Site.Params.posthogApiKey | default "")
     "posthogHost"        (.Site.Params.posthogHost | default "")
     "freeTierDashboard"  (cond (isset .Site.Params "freetierdashboard") .Site.Params.freeTierDashboard true)
-    "paddleClientToken"  (.Site.Params.paddleClientToken | default "")
-    "paddleEnvironment"  (.Site.Params.paddleEnvironment | default "sandbox")
+    "paymentMethods"     (hugo.Data.plans.paymentMethods | default (slice "card"))
   | jsonify }}'>
 
 <!-- CSS: served from /css/main.css (pre-built by PostCSS+Tailwind).

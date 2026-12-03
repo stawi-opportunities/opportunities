@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { OFFERED_PLANS } from '@/utils/plans';
+import { paymentMethodsSentence } from '@/utils/paymentMethods';
 import type { TierAccess } from '@/utils/freeTier';
 
 /**
@@ -76,8 +77,8 @@ export function SubscribePrompt({
         )}
       </div>
       <p className="mt-3 text-xs text-secondary">
-        {plan.name} plan: one month of access, no automatic renewal. Card or mobile money. You are
-        only charged after you confirm on the payment page.
+        {plan.name} plan: one month of access, no automatic renewal. {paymentMethodsSentence()} You
+        are only charged after you confirm on the payment page.
       </p>
       {error && (
         <p className="callout-danger mt-3" role="alert">

@@ -26,12 +26,15 @@ type publicProduct struct {
 func TestPlansJSON_MatchesCatalog(t *testing.T) {
 	t.Parallel()
 	var doc struct {
-		Currency  string          `json:"currency"`
-		Plans     []publicProduct `json:"plans"`
-		ATSReport publicProduct   `json:"atsReport"`
+		Currency       string          `json:"currency"`
+		PaymentMethods []string        `json:"paymentMethods"`
+		Plans          []publicProduct `json:"plans"`
+		ATSReport      publicProduct   `json:"atsReport"`
 	}
 	require.NoError(t, json.Unmarshal(ui.PlansJSON, &doc))
 	require.Equal(t, "USD", doc.Currency)
+	require.Equal(t, billing.CheckoutMethods, doc.PaymentMethods,
+		"the pages name the payment methods checkout offers")
 
 	offered := billing.OfferedPlans()
 	require.Len(t, doc.Plans, len(offered), "plans.json lists exactly the plans on sale")

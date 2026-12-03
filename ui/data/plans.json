@@ -1,6 +1,7 @@
 {
   "_comment": "What the public pages say each product costs and includes: the pricing cards, the Product/Offer JSON-LD and the FAQ. plans lists exactly billing.OfferedPlans() (Starter only today), and every price must equal pkg/billing; pkg/billing tests that they do. Starter is a one-month pass that never renews on its own. Every feature line must be something the code does today: see docs/marketing/positioning.md before adding one.",
   "currency": "USD",
+  "paymentMethods": ["card"],
   "plans": [
     {
       "id": "starter",

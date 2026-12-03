@@ -40,6 +40,7 @@ import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { FREE_TIER } from '@design/brand';
 import { WhatsAppInvite } from '@/components/whatsapp/WhatsAppJoin';
+import { paymentMethodsSentence } from '@/utils/paymentMethods';
 
 type Phase = 'profile' | 'chat' | 'plan';
 
@@ -651,7 +652,7 @@ export default function Onboarding() {
           )}
           <p className="text-center text-sm text-secondary">
             One month of access, no automatic renewal. You are only charged after you confirm on the
-            payment page. Card or mobile money.{' '}
+            payment page. {paymentMethodsSentence()}{' '}
             <a href="/terms/" className="link">
               Terms
             </a>{' '}
