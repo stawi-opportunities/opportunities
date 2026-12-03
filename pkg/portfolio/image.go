@@ -116,33 +116,52 @@ func (l Limits) pixelBudget(ct string, cfg image.Config, body []byte) int64 {
 	return int64(l.MaxPixels)
 }
 
-// jpegProgressive reports whether a JPEG's frame is progressive (SOF2,
-// SOF6, SOF10 or SOF14) rather than baseline or extended sequential.
+// jpegProgressive reports whether a JPEG must get the heavy budget. It
+// walks the header the way image/jpeg does — bytes between segments that are
+// not 0xFF are skipped, as the decoder skips them, and 0xFF fill bytes are
+// ignored — and returns false only when it reaches a baseline or extended
+// sequential frame (SOF0/SOF1). A progressive frame, any other frame type,
+// or a header it cannot follow counts as heavy, so a crafted header cannot
+// hide a progressive frame from the budget.
 func jpegProgressive(b []byte) bool {
 	if len(b) < 4 || b[0] != 0xFF || b[1] != 0xD8 {
-		return false
+		return true
 	}
 	i := 2
-	for i+4 <= len(b) {
-		if b[i] != 0xFF {
-			return false
-		}
-		marker := b[i+1]
-		switch {
-		case marker == 0xFF: // fill byte
+	for {
+		// Skip extraneous bytes up to the next 0xFF, then fill bytes.
+		for i < len(b) && b[i] != 0xFF {
 			i++
-			continue
+		}
+		for i < len(b) && b[i] == 0xFF {
+			i++
+		}
+		if i >= len(b) {
+			return true
+		}
+		marker := b[i]
+		i++
+		switch {
+		case marker == 0x00:
+			continue // a stuffed 0xFF00 is not a marker
 		case marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01:
-			i += 2
-			continue
-		case marker == 0xDA || marker == 0xD9:
+			continue // no length
+		case marker == 0xC0 || marker == 0xC1:
 			return false
 		case marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC:
-			return marker == 0xC2 || marker == 0xC6 || marker == 0xCA || marker == 0xCE
+			return true // progressive, lossless or arithmetic
+		case marker == 0xDA || marker == 0xD9:
+			return true // scan or end before any frame header
 		}
-		i += 2 + int(binary.BigEndian.Uint16(b[i+2:i+4]))
+		if i+2 > len(b) {
+			return true
+		}
+		n := int(binary.BigEndian.Uint16(b[i : i+2]))
+		if n < 2 {
+			return true
+		}
+		i += n
 	}
-	return false
 }
 
 func encodeJPEG(img image.Image, quality int) ([]byte, error) {
