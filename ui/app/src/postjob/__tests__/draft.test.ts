@@ -57,12 +57,11 @@ describe('takeDraftToken', () => {
 });
 
 const CONFIG = {
-  verifiedPhones: ['+254712345678'],
   defaultDurationDays: 21,
 } as PostingConfig;
 
 describe('formFromDraft', () => {
-  it('puts an occupation outside the grid under "Another job" and uses the sender phone', () => {
+  it('puts an occupation outside the grid under "Another job" and carries no contact', () => {
     const f = formFromDraft(
       toPost({
         occupation: 'Mjenzi wa ukuta',
@@ -70,6 +69,7 @@ describe('formFromDraft', () => {
         town: 'Machakos',
         country: 'KE',
         pay: { min: '1000', period: 'day' },
+        // An older backend may still send the sender's number: never kept.
         contactPhone: '+254712345678',
         contactMethod: 'whatsapp',
       }),
@@ -81,19 +81,15 @@ describe('formFromDraft', () => {
       town: 'Machakos',
       payMin: '1000',
       payPeriod: 'day',
-      contactPhone: '+254712345678',
-      contactMethod: 'whatsapp',
       durationDays: 21,
     });
+    expect(JSON.stringify(f)).not.toContain('254712345678');
+    expect(Object.keys(f).filter((k) => /contact|phone/i.test(k))).toEqual([]);
   });
 
-  it('matches a grid occupation case-insensitively; an unknown sender phone falls back', () => {
-    const f = formFromDraft(
-      toPost({ occupation: 'house help', contactPhone: '+254700000000' }),
-      CONFIG
-    );
+  it('matches a grid occupation case-insensitively and defaults the country', () => {
+    const f = formFromDraft(toPost({ occupation: 'house help' }), CONFIG);
     expect(f.occupation).toBe('House help');
-    expect(f.contactPhone).toBe('+254712345678');
     expect(f.country).toBe('KE');
   });
 });

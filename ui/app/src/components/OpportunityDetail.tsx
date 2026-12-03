@@ -49,9 +49,9 @@ import { OpportunitySideChat } from '@/components/OpportunitySideChat';
 import { RelatedOpportunities } from '@/components/RelatedOpportunities';
 import { JobFitPanel } from '@/components/JobFitPanel';
 import { useAuth } from '@/providers/AuthProvider';
-import { ContactEmployerCard } from '@/components/ContactEmployerCard';
-import { isPostListing, startLine } from '@/utils/postListing';
-import { postCopy } from '@/postjob/copy';
+import { ApplyPanel } from '@/apply/ApplyPanel';
+import { applyCopy } from '@/apply/copy';
+import { appliesInSite, isPostListing, startLine } from '@/utils/postListing';
 
 // Bodies are static imports: a lazy body would render a fallback first and
 // then shift the page under the server-rendered article (CLS).
@@ -113,7 +113,7 @@ export default function OpportunityDetail() {
   useEffect(() => {
     const snap = q.data;
     const applyUrl = safeExternalUrl(snap?.apply_url);
-    if (!hasSession || !snap || !applyUrl || autoApplyDone.current || isPostListing(snap)) return;
+    if (!hasSession || !snap || !applyUrl || autoApplyDone.current || appliesInSite(snap)) return;
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     if (params.get('apply') !== '1') return;
@@ -215,9 +215,9 @@ function FullDetail({
   });
   const expired = isoInPast(actionDeadline);
   const applyUrl = safeExternalUrl(snap.apply_url);
-  // A post on Stawi has no apply link: seekers phone the poster (#contact).
-  const isPost = isPostListing(snap);
-  const canApply = !isPost && !!applyUrl && !expired;
+  // Hire jobs and free posts take applications here (#apply), never outside.
+  const inSite = appliesInSite(snap);
+  const canApply = !inSite && !!applyUrl && !expired;
   const primaryCategory = snap.categories?.[0];
   const place = placeLabel(
     [snap.anchor_location?.city, snap.anchor_location?.region].filter(Boolean).join(', '),
@@ -258,9 +258,8 @@ function FullDetail({
             <Timeline postedAt={snap.posted_at} deadline={actionDeadline} />
           </header>
 
-          {isPost && <ContactEmployerCard snap={snap} expired={expired} />}
-
           {isJob(snap) && <JobBody snap={snap} />}
+          {inSite && <ApplyPanel snap={snap} expired={expired} />}
           {isScholarship(snap) && <ScholarshipBody snap={snap} />}
           {isTender(snap) && <TenderBody snap={snap} />}
           {isDeal(snap) && <DealBody snap={snap} />}
@@ -290,7 +289,7 @@ function FullDetail({
             <ApplyCard
               snap={snap}
               canApply={canApply}
-              contact={isPost && !expired}
+              inSite={inSite && !expired}
               mountedAtRef={mountedAtRef}
               t={t}
             />
@@ -309,7 +308,7 @@ function FullDetail({
           <ApplyBarActions
             snap={snap}
             canApply={canApply}
-            contact={isPost && !expired}
+            inSite={inSite && !expired}
             mountedAtRef={mountedAtRef}
             t={t}
           />
@@ -320,12 +319,12 @@ function FullDetail({
 }
 
 /**
- * Whether the listing has a safe apply link and has not closed. A free post
- * on Stawi has no apply link: its action is the contact card (#contact).
+ * Whether the listing has a safe apply link and has not closed. Hire jobs
+ * and free posts are applied to on the page itself (#apply).
  */
 function applyState(snap: OpportunitySnapshot): {
   canApply: boolean;
-  contact: boolean;
+  inSite: boolean;
   expired: boolean;
 } {
   const actionDeadline = resolveDeadlineIso({
@@ -334,10 +333,10 @@ function applyState(snap: OpportunitySnapshot): {
     attributes: snap.attributes,
   });
   const expired = isoInPast(actionDeadline);
-  const post = isPostListing(snap);
+  const inSite = appliesInSite(snap);
   return {
-    canApply: !post && !!safeExternalUrl(snap.apply_url) && !expired,
-    contact: post && !expired,
+    canApply: !inSite && !!safeExternalUrl(snap.apply_url) && !expired,
+    inSite: inSite && !expired,
     expired,
   };
 }
@@ -388,9 +387,10 @@ function EnhancedJob({
   const applyCard = useSlot(article, 'apply-card');
   const asideExtra = useSlot(article, 'aside-extra');
   const applyBar = useSlot(article, 'apply-bar');
-  // A free post's contact card (the server drew its signed-out state).
-  const contactSlot = useSlot(article, 'contact');
-  const { canApply, contact, expired } = applyState(snap);
+  // The apply panel of a Hire job or free post (the server drew its
+  // signed-out state).
+  const applySlot = useSlot(article, 'apply');
+  const { canApply, inSite, expired } = applyState(snap);
 
   // DescriptionBody's outline pass, on the server's description in place.
   useLayoutEffect(() => {
@@ -425,13 +425,12 @@ function EnhancedJob({
         </>,
         afterArticle
       )}
-      {isPostListing(snap) &&
-        createPortal(<ContactEmployerCard snap={snap} expired={expired} />, contactSlot)}
+      {appliesInSite(snap) && createPortal(<ApplyPanel snap={snap} expired={expired} />, applySlot)}
       {createPortal(
         <ApplyCard
           snap={snap}
           canApply={canApply}
-          contact={contact}
+          inSite={inSite}
           mountedAtRef={mountedAtRef}
           t={t}
         />,
@@ -445,7 +444,7 @@ function EnhancedJob({
         <ApplyBarActions
           snap={snap}
           canApply={canApply}
-          contact={contact}
+          inSite={inSite}
           mountedAtRef={mountedAtRef}
           t={t}
         />,
@@ -473,14 +472,14 @@ function ReplaceArticle({ article, children }: { article: HTMLElement; children:
 function ApplyBarActions({
   snap,
   canApply,
-  contact,
+  inSite,
   mountedAtRef,
   t,
 }: {
   snap: OpportunitySnapshot;
   canApply: boolean;
-  /** A free post: the action is the contact card (#contact). */
-  contact: boolean;
+  /** A Hire job or free post: the action is the apply panel (#apply). */
+  inSite: boolean;
   mountedAtRef: { current: number };
   t: (k: StringKey, fallback?: string) => string;
 }) {
@@ -494,13 +493,13 @@ function ApplyBarActions({
           t={t}
           className="btn-primary min-w-0 flex-1 whitespace-normal text-center leading-tight"
         />
-      ) : contact ? (
+      ) : inSite ? (
         <a
-          href="#contact"
+          href="#apply"
           className="btn-primary min-w-0 flex-1 whitespace-normal text-center leading-tight"
-          data-testid="contact-button"
+          data-testid="apply-in-site"
         >
-          {postCopy('contact.cardTitle')}
+          {applyCopy('cta.apply')}
         </a>
       ) : (
         <a href={`/${meta.path}/`} className="btn-primary flex-1">
@@ -795,14 +794,14 @@ function Timeline({ postedAt, deadline }: { postedAt?: string | null; deadline?:
 function ApplyCard({
   snap,
   canApply,
-  contact,
+  inSite,
   mountedAtRef,
   t,
 }: {
   snap: OpportunitySnapshot;
   canApply: boolean;
-  /** A post on Stawi: the action is the contact card in the article. */
-  contact: boolean;
+  /** A Hire job or free post: the action is the apply panel (#apply). */
+  inSite: boolean;
   mountedAtRef: { current: number };
   t: (k: StringKey, fallback?: string) => string;
 }) {
@@ -811,9 +810,9 @@ function ApplyCard({
     <div className="flex flex-col gap-3 rounded-leaf bg-surface-muted p-6">
       {canApply ? (
         <ApplyLink snap={snap} mountedAtRef={mountedAtRef} t={t} />
-      ) : contact ? (
-        <a href="#contact" className="btn-primary btn-block btn-lg" data-testid="contact-button">
-          {postCopy('contact.cardTitle')}
+      ) : inSite ? (
+        <a href="#apply" className="btn-primary btn-block btn-lg" data-testid="apply-in-site">
+          {applyCopy('cta.apply')}
         </a>
       ) : (
         <a href={`/${meta.path}/`} className="btn-primary btn-block btn-lg">
@@ -826,8 +825,8 @@ function ApplyCard({
       </div>
       <AskButton snap={snap} />
       <p className="text-sm text-secondary">
-        {contact
-          ? `You call or WhatsApp the person who posted it. ${BRAND.name} never charges you for a job.`
+        {inSite
+          ? applyCopy('card.note', { brand: BRAND.name })
           : `You apply on the ${meta.kind === 'job' ? "employer's" : 'original'} listing. ${BRAND.name} never charges you to apply.`}
       </p>
     </div>

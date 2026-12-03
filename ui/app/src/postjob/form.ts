@@ -2,7 +2,6 @@ import { OCCUPATIONS } from '@/onboarding/basics';
 import {
   RpcError,
   type BoardState,
-  type ContactMethod,
   type PayPeriod,
   type Post,
   type PostInput,
@@ -21,8 +20,6 @@ export interface PostForm {
   payMax: string;
   payPeriod: PayPeriod | '';
   description: string;
-  contactMethod: ContactMethod;
-  contactPhone: string;
   /** "" = as soon as possible. */
   startDate: string;
   startMode: 'asap' | 'date';
@@ -36,23 +33,19 @@ export type FieldName =
   | 'country'
   | 'pay'
   | 'description'
-  | 'contactPhone'
   | 'startDate'
   | 'businessName';
 
 export type FormErrors = Partial<Record<FieldName, string>>;
 
 export const PAY_PERIODS: PayPeriod[] = ['hour', 'day', 'week', 'month', 'job'];
-export const CONTACT_METHODS: ContactMethod[] = ['call', 'whatsapp', 'both'];
 export const TITLE_MAX = 80;
 export const BUSINESS_MAX = 100;
 export const START_MAX_DAYS = 90;
 
 const KNOWN = new Map(OCCUPATIONS.map((o) => [o.label.toLowerCase(), o.label]));
 
-export function emptyForm(
-  config: Pick<PostingConfig, 'verifiedPhones' | 'defaultDurationDays'>
-): PostForm {
+export function emptyForm(config: Pick<PostingConfig, 'defaultDurationDays'>): PostForm {
   return {
     occupation: '',
     otherJob: '',
@@ -62,8 +55,6 @@ export function emptyForm(
     payMax: '',
     payPeriod: 'month',
     description: '',
-    contactMethod: 'both',
-    contactPhone: config.verifiedPhones[0] ?? '',
     startDate: '',
     startMode: 'asap',
     durationDays: config.defaultDurationDays,
@@ -87,10 +78,6 @@ export function formFromPost(
     payMax: p.pay.max ? String(p.pay.max) : '',
     payPeriod: period || 'month',
     description: p.description,
-    contactMethod: CONTACT_METHODS.includes(p.contactMethod as ContactMethod)
-      ? (p.contactMethod as ContactMethod)
-      : 'both',
-    contactPhone: p.contactPhone,
     startDate: p.startDate,
     startMode: p.startDate ? 'date' : 'asap',
     durationDays: config.defaultDurationDays,
@@ -99,19 +86,14 @@ export function formFromPost(
 }
 
 /**
- * The form prefilled from a WhatsApp/SMS draft. The sender's number is the
- * contact when it is one of the verified phones (it should be: the server
- * checks the caller signed in with it), else the first verified phone.
+ * The form prefilled from a WhatsApp/SMS draft. A post carries no contact
+ * details: the sender's number only proved who may open the draft.
  */
 export function formFromDraft(
   p: Post,
-  config: Pick<PostingConfig, 'defaultDurationDays' | 'verifiedPhones'>
+  config: Pick<PostingConfig, 'defaultDurationDays'>
 ): PostForm {
-  const f = formFromPost(p, config);
-  const phone = config.verifiedPhones.includes(p.contactPhone)
-    ? p.contactPhone
-    : (config.verifiedPhones[0] ?? '');
-  return { ...f, contactPhone: phone, country: p.country || 'KE' };
+  return { ...formFromPost(p, config), country: p.country || 'KE' };
 }
 
 /** What to tell the poster when a draft link cannot be opened. */
@@ -192,7 +174,7 @@ export function leakWarning(f: Pick<PostForm, 'description' | 'otherJob'>): stri
 /** Field errors for the form (empty object when it can be sent). */
 export function validate(
   f: PostForm,
-  config: Pick<PostingConfig, 'descriptionMin' | 'descriptionMax' | 'verifiedPhones'>,
+  config: Pick<PostingConfig, 'descriptionMin' | 'descriptionMax'>,
   now: Date = new Date()
 ): FormErrors {
   const e: FormErrors = {};
@@ -213,10 +195,6 @@ export function validate(
     e.description = c('desc.short', { min: config.descriptionMin });
   } else if (desc.length > config.descriptionMax) {
     e.description = c('desc.long', { max: config.descriptionMax });
-  }
-
-  if (!f.contactPhone || !config.verifiedPhones.includes(f.contactPhone)) {
-    e.contactPhone = c('contact.phoneError');
   }
 
   if (f.startMode === 'date') {
@@ -241,8 +219,6 @@ export function toPostInput(f: PostForm): PostInput {
     country: f.country,
     ...(hasPay ? { pay: { min, max, period: f.payPeriod || 'month' } } : {}),
     start_date: f.startMode === 'date' ? f.startDate : '',
-    contact_phone: f.contactPhone,
-    contact_method: f.contactMethod,
     business_name: f.businessName.trim(),
   };
 }
@@ -274,12 +250,10 @@ export function mapServerError(err: RpcError): { field?: FieldName; message: str
       if (/country/.test(m)) return { field: 'country', message: c('place.countryError') };
       if (/business/.test(m)) return { field: 'businessName', message: c('business.tooLong') };
       if (/occupation|title|job/.test(m)) return { field: 'job', message: c('job.error') };
-      if (/contact|phone/.test(m))
-        return { field: 'contactPhone', message: c('contact.phoneError') };
       return { message: c('err.invalid') };
     }
     case 'permission_denied':
-      return { field: 'contactPhone', message: c('err.phone') };
+      return { message: c('err.verify') };
     case 'resource_exhausted':
       return {
         message: /site|today|daily/.test(m) && !/you/.test(m) ? c('err.siteLimit') : c('err.limit'),
@@ -341,15 +315,16 @@ export function expiryLabel(p: Post, now: number = Date.now()): string {
   return c('mine.expiresIn', { n: d });
 }
 
-export function revealsLabel(n: number): string {
-  if (n <= 0) return c('mine.noReveals');
-  if (n === 1) return c('mine.reveal');
-  return c('mine.reveals', { n });
+/**
+ * Where the poster sees a post's applicants: its pipeline in their personal
+ * Hire workspace ("" until the post has one).
+ */
+export function applicantsHref(p: Pick<Post, 'id' | 'workspaceId'>): string {
+  if (!p.id || !p.workspaceId) return '';
+  return `/ats/pipeline/?job=${encodeURIComponent(p.id)}&workspace=${encodeURIComponent(p.workspaceId)}`;
 }
 
-/** "+254 712 345 678" for display; the stored value stays E.164. */
-export function prettyPhone(e164: string): string {
-  const m = e164.match(/^\+(\d{3})(\d{3})(\d{3})(\d{0,6})$/);
-  if (!m) return e164;
-  return `+${m[1]} ${m[2]} ${m[3]}${m[4] ? ` ${m[4]}` : ''}`;
+/** The backend's "verify an email or phone first" (older: "phone_required"). */
+export function needsVerification(cfg: Pick<PostingConfig, 'blocker'>): boolean {
+  return cfg.blocker === 'verification_required' || cfg.blocker === 'phone_required';
 }

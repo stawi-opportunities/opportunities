@@ -1,25 +1,44 @@
 /**
- * Listings people posted for free on Stawi (households and small
- * businesses). The catalog marks them attributes.apply_channel =
- * "stawi_post"; seekers reach the poster by phone after signing in, never
- * through an apply link. Shared by the job page island and the Pages
+ * Listings people apply to on Stawi CV itself: Stawi CV Hire jobs
+ * (attributes.apply_channel = "stawi_hire") and jobs posted for free by
+ * households and small businesses ("stawi_post"). Their apply link is the
+ * job page's own #apply panel (ApplyToJob), never an outside site; posts
+ * carry no contact details. Shared by the job page island and the Pages
  * Function that server-renders it (functions/_lib/job-page.ts), so both
  * draw the same page.
  */
+import { applyCopy } from '../apply/copy';
 
 export const POST_APPLY_CHANNEL = 'stawi_post';
+export const HIRE_APPLY_CHANNEL = 'stawi_hire';
 
-type WithAttributes = { attributes?: Record<string, unknown> | null; issuing_entity?: string };
+type WithAttributes = {
+  id?: string;
+  attributes?: Record<string, unknown> | null;
+  issuing_entity?: string;
+};
 
 export function isPostListing(snap: WithAttributes | null | undefined): boolean {
   return snap?.attributes?.apply_channel === POST_APPLY_CHANNEL;
 }
 
+/** True when seekers apply on the job page (#apply) rather than elsewhere. */
+export function appliesInSite(snap: WithAttributes | null | undefined): boolean {
+  const ch = snap?.attributes?.apply_channel;
+  return ch === POST_APPLY_CHANNEL || ch === HIRE_APPLY_CHANNEL;
+}
+
+/** The ATS job id ApplyToJob takes (the listing id is the same id). */
+export function atsJobId(snap: WithAttributes): string {
+  const v = snap.attributes?.ats_job_id;
+  return typeof v === 'string' && v ? v : (snap.id ?? '');
+}
+
 /** "Posted by a household" or "Posted by <business>". */
 export function posterLine(snap: WithAttributes): string {
   const name = (snap.issuing_entity ?? '').trim();
-  if (snap.attributes?.poster === 'household' || !name) return 'Posted by a household';
-  return `Posted by ${name}`;
+  if (snap.attributes?.poster === 'household' || !name) return applyCopy('post.household');
+  return applyCopy('post.business', { name });
 }
 
 /** "As soon as possible", or "5 Dec 2026" for a start date. */

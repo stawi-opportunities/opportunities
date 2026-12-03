@@ -26,7 +26,8 @@ import {
 } from '../../ui/app/src/utils/listing';
 import { categoryLabel } from '../../ui/app/src/utils/format';
 import { daysUntil } from '../../ui/app/src/utils/deadline';
-import { isPostListing, posterLine, startLine } from '../../ui/app/src/utils/postListing';
+import { appliesInSite, isPostListing, posterLine, startLine } from '../../ui/app/src/utils/postListing';
+import { applyCopy } from '../../ui/app/src/apply/copy';
 
 import brand from '../../ui/data/brand.json';
 
@@ -555,11 +556,12 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
     }
   }
 
-  const post = isPostListing(snap);
+  // Hire jobs and free posts are applied to here (#apply), never outside.
+  const inSite = appliesInSite(snap);
   const applyBtn = (cls: string) =>
-    post && !expired
-      ? `<a href="#contact" class="${cls}" data-testid="contact-button">Contact the employer</a>`
-      : !post && !expired && safeExternalUrl(snap.apply_url)
+    inSite && !expired
+      ? `<a href="#apply" class="${cls}" data-testid="apply-in-site">${e(applyCopy('cta.apply'))}</a>`
+      : !inSite && !expired && safeExternalUrl(snap.apply_url)
       ? `<a href="${e(loginHref)}" class="${cls}" rel="nofollow" data-testid="apply-button"><span class="min-w-0 break-words">${e(applyLabel)}</span></a>`
       : `<a href="/${route.prefix}/" class="${cls}">Browse open ${e(route.plural.toLowerCase())}</a>`;
 
@@ -592,10 +594,11 @@ export function renderArticle(snap: JobSnapshot, descriptionHtml: string, now: n
       : '',
     timeline,
     '</header>',
-    // A free post's contact card; the island portals the live card here.
-    post ? `<div data-slot="contact">${contactCardHtml(snap, expired)}</div>` : '',
     route.kind === 'job' ? skillsHtml(snap) : '',
     `<section class="prose-job mt-8" aria-label="${route.kind === 'job' ? 'Job description' : 'Description'}">${promoteSectionHeadingsHtml(descriptionHtml)}</section>`,
+    // A Hire job's or free post's apply panel; the island portals the live
+    // panel here.
+    inSite ? `<div data-slot="apply">${applyPanelHtml(snap, expired)}</div>` : '',
     // Slots the job island fills (OpportunityDetail, enhance mode): the
     // article above is kept, the interactive parts are added around it.
     '<div data-slot="after-description"></div>',
@@ -712,23 +715,27 @@ function skillsHtml(snap: JobSnapshot): string {
 }
 
 /**
- * The "Contact the employer" card of a post, as a signed-out visitor sees
- * it (ContactEmployerCard.tsx draws the same box). It never carries the
- * number: that is revealed client-side, after sign-in, by the api.
+ * The apply panel of a Hire job or free post (#apply), as a signed-out
+ * visitor sees it (ApplyPanel.tsx draws the same box). A post carries no
+ * contact details: seekers apply and the employer contacts them through
+ * Stawi CV.
  */
-export function contactCardHtml(snap: JobSnapshot, expired: boolean): string {
+export function applyPanelHtml(snap: JobSnapshot, expired: boolean): string {
   const e = escapeHtml;
-  const back = `/jobs/${encodeURIComponent(snap.slug)}/#contact`;
+  const back = `/jobs/${encodeURIComponent(snap.slug)}/#apply`;
+  const post = isPostListing(snap);
   const body = expired
-    ? '<p class="mt-3 text-main">This job is no longer taking calls.</p>'
-    : '<p class="mt-3 text-main">Sign in to see the phone number. It is free.</p>' +
-      `<a href="/login/?next=${e(encodeURIComponent(back))}" class="btn-primary btn-block btn-lg mt-4 h-auto whitespace-normal py-3 text-center leading-snug" rel="nofollow" data-testid="contact-signin">Sign in to see the phone number</a>`;
+    ? `<p class="mt-3 text-main" data-testid="apply-closed">${e(applyCopy('err.closed'))}</p>`
+    : `<p class="mt-3 text-main">${e(applyCopy('signin.lead'))}</p>` +
+      `<a href="/login/?next=${e(encodeURIComponent(back))}" class="btn-primary btn-block btn-lg mt-4 h-auto whitespace-normal py-3 text-center leading-snug" rel="nofollow" data-testid="apply-signin">${e(applyCopy('signin.button'))}</a>`;
   return (
-    '<section id="contact" aria-labelledby="contact-heading" class="mt-8 scroll-mt-28 rounded-leaf bg-surface-muted p-5 sm:p-6" data-testid="contact-card">' +
-    '<h2 id="contact-heading" class="text-xl font-bold text-main">Contact the employer</h2>' +
-    `<p class="mt-1 text-sm text-secondary">${e(posterLine(snap))}</p>` +
+    '<section id="apply" aria-labelledby="apply-heading" class="mt-8 scroll-mt-28 rounded-leaf bg-surface-muted p-5 sm:p-6" data-testid="apply-panel">' +
+    `<h2 id="apply-heading" class="text-xl font-bold text-main">${e(applyCopy('panel.title'))}</h2>` +
+    (post ? `<p class="mt-1 text-sm text-secondary">${e(posterLine(snap))}</p>` : '') +
     `<div aria-live="polite">${body}</div>` +
-    '<p class="mt-4 text-sm text-secondary">Never pay to get a job. If someone asks you for money, <a href="#report" class="link">report this ad</a>.</p>' +
+    (post
+      ? `<p class="mt-4 text-sm text-secondary">${e(applyCopy('safety.lead'))}<a href="#report" class="link">${e(applyCopy('safety.report'))}</a>.</p>`
+      : '') +
     '</section>'
   );
 }

@@ -21,9 +21,10 @@ import {
   draftErrorMessage,
   formFromDraft,
   formFromPost,
+  applicantsHref,
   mapServerError,
+  needsVerification,
   newIdempotencyKey,
-  prettyPhone,
   toPostInput,
   type FormErrors,
   type PostForm as Form,
@@ -75,7 +76,7 @@ function SignedInPostJob({ draftToken }: { draftToken: string | null }) {
   if (!live || cfgQ.isLoading) return <PageSkeleton />;
   const cfg = cfgQ.data;
   if (!cfg || !cfg.enabled) return <Unavailable />;
-  if (cfg.blocker === 'phone_required' || cfg.verifiedPhones.length === 0) return <PhoneRequired />;
+  if (needsVerification(cfg)) return <VerificationRequired />;
   return <Poster config={cfg} draftToken={draftToken} />;
 }
 
@@ -212,7 +213,9 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       <div className="mx-auto flex max-w-xl flex-col gap-10">
         {view.kind === 'done' ? (
           <Done
-            post={view.post}
+            post={
+              view.post.workspaceId ? view.post : { ...view.post, workspaceId: config.workspaceId }
+            }
             status={statuses[view.post.id]}
             onAnother={() => {
               setView({ kind: 'form' });
@@ -331,6 +334,7 @@ function Done({
   const state = displayState(post, status?.state);
   const live = state === 'live' && Boolean(status?.slug);
   const href = live ? `/jobs/${encodeURIComponent(status!.slug)}/` : '';
+  const applicants = applicantsHref(post);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => headingRef.current?.focus(), []);
 
@@ -361,18 +365,18 @@ function Done({
       <h1 ref={headingRef} tabIndex={-1} className="text-3xl outline-none">
         {live ? c('done.liveTitle') : c('done.reviewTitle')}
       </h1>
-      <p
-        className={live ? 'ph-no-capture text-secondary' : 'text-secondary'}
-        data-testid="done-lead"
-      >
-        {live
-          ? c('done.liveLead', { phone: prettyPhone(post.contactPhone) })
-          : c('done.reviewLead')}
+      <p className="text-secondary" data-testid="done-lead">
+        {live ? c('done.liveLead') : c('done.reviewLead')}
       </p>
-      <div className="flex flex-col gap-2 sm:flex-row">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         {live && (
           <>
-            <Button as="a" href={href} size="lg">
+            {applicants && (
+              <Button as="a" href={applicants} size="lg" data-testid="done-applicants">
+                {c('done.applicants')}
+              </Button>
+            )}
+            <Button as="a" href={href} variant={applicants ? 'secondary' : 'primary'} size="lg">
               {c('done.view')}
             </Button>
             <Button variant="secondary" size="lg" onClick={() => void share()}>
@@ -430,17 +434,18 @@ function SignInGate({ draft }: { draft: boolean }) {
   );
 }
 
-function PhoneRequired() {
+/** The account has no confirmed email or phone yet (blocker from the backend). */
+function VerificationRequired() {
   const { logout } = useAuth();
   return (
     <div className="container-narrow py-12 sm:py-20">
-      <div className="well mx-auto flex max-w-md flex-col gap-4" data-testid="post-phone-required">
-        <h1 className="text-3xl">{c('phone.title')}</h1>
-        <p className="text-secondary">{c('phone.lead')}</p>
+      <div className="well mx-auto flex max-w-md flex-col gap-4" data-testid="post-verify-required">
+        <h1 className="text-3xl">{c('verify.title')}</h1>
+        <p className="text-secondary">{c('verify.lead')}</p>
         <Button size="lg" block onClick={() => void logout()}>
-          {c('phone.signout')}
+          {c('verify.signout')}
         </Button>
-        <p className="text-sm text-secondary">{c('phone.after')}</p>
+        <p className="text-sm text-secondary">{c('verify.after')}</p>
       </div>
     </div>
   );
