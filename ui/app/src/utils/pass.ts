@@ -1,8 +1,14 @@
-// Paid plans are one-month passes: they never renew on their own. The next
-// month can be bought in the last week of a pass (it starts when the
-// current one ends); the backend enforces the same window
-// (pkg/billing RenewalOpensBefore).
+// Paid plans are monthly subscriptions that renew until cancelled. Older
+// one-month passes (kind "pass") do not renew: their next month can be
+// bought in the last week of a pass (it starts when the current one ends);
+// the backend enforces the same window (pkg/billing RenewalOpensBefore).
+import type { MeSubscription } from '@/api/profile';
 import { normalizePlan, offeredPlan, type PlanId } from '@/utils/plans';
+
+/** True for a monthly billing subscription (it renews itself; never sell it a second month). */
+export function isSubscription(sub: Pick<MeSubscription, 'kind'> | undefined | null): boolean {
+  return sub?.kind === 'subscription';
+}
 
 export const RENEWAL_OPENS_DAYS = 7;
 const DAY = 24 * 60 * 60 * 1000;
@@ -21,7 +27,7 @@ export function passDate(accessUntil: string | undefined | null): string {
   const d = new Date(accessUntil);
   return Number.isNaN(d.getTime())
     ? ''
-    : // Passes end on a UTC date: show that date wherever the reader is.
+    : // Paid periods end on a UTC date: show that date wherever the reader is.
       d.toLocaleDateString(undefined, {
         year: 'numeric',
         month: 'long',

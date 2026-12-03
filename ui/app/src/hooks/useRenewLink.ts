@@ -2,20 +2,23 @@ import { useEffect, useRef, useState } from 'react';
 import type { MeSubscription } from '@/api/profile';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { offeredPlan, type PlanId } from '@/utils/plans';
-import { renewalOpen, renewPlanFrom, withoutRenew } from '@/utils/pass';
+import { isSubscription, renewalOpen, renewPlanFrom, withoutRenew } from '@/utils/pass';
 
 export type RenewState =
   | { kind: 'idle' }
   | { kind: 'starting'; plan: PlanId }
   | { kind: 'too_early'; plan: PlanId }
+  /** A monthly subscriber: the plan renews itself, so no second checkout. */
+  | { kind: 'subscribed'; plan: PlanId }
   | { kind: 'error'; plan: PlanId; message: string };
 
 /**
  * Handles the renew link from pass emails (/dashboard/?renew=<plan>#billing):
  * once the subscription is known, opens checkout for that plan, or explains
- * that the next month can only be bought in the last week of a pass. The
- * param is removed first, so it acts once. `renew(plan)` is the same action
- * for the "Buy next month" button.
+ * that the next month can only be bought in the last week of a pass. A
+ * monthly subscriber who is still entitled is never sent to a second
+ * checkout: their plan renews on its own. The param is removed first, so it
+ * acts once. `renew(plan)` is the same action for the "Buy next month" button.
  */
 export function useRenewLink(sub: MeSubscription | undefined): {
   state: RenewState;
@@ -51,6 +54,10 @@ export function useRenewLink(sub: MeSubscription | undefined): {
     done.current = true;
     window.history.replaceState(window.history.state, '', withoutRenew(window.location.href));
     const entitled = sub.status === 'active' || sub.status === 'past_due';
+    if (entitled && isSubscription(sub)) {
+      setState({ kind: 'subscribed', plan });
+      return;
+    }
     if (entitled && !renewalOpen(sub.access_until)) {
       setState({ kind: 'too_early', plan });
       return;

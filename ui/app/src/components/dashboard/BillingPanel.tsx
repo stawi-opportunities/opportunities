@@ -7,15 +7,22 @@ import { fetchInvoices, type Invoice } from '@/api/billing';
 import type { StringKey } from '@/i18n/strings';
 import { passDate, renewalOpen } from '@/utils/pass';
 import type { RenewState } from '@/hooks/useRenewLink';
+import type { MeSubscription, SubscriptionKind } from '@/api/profile';
 
 /**
- * The current one-month pass (passes never renew on their own), the way to
- * buy the next month in its last week, and receipts.
+ * The current plan and receipts. A monthly subscription (kind
+ * "subscription") renews itself until cancelled: it shows the renewal date
+ * and "Cancel renewal". A legacy one-month pass (kind "pass" or unknown)
+ * never renews: it offers the next month in its last week and "Stop
+ * reminders".
  */
 export function BillingPanel({
   plan,
   accessUntil,
   cancelAtPeriodEnd,
+  kind,
+  renews,
+  status,
   renewState,
   onRenew,
   onOpenPlanChange,
@@ -24,10 +31,16 @@ export function BillingPanel({
   now = Date.now(),
 }: {
   plan: PlanId;
-  /** End of the current pass. */
+  /** End of the current paid period. */
   accessUntil?: string;
-  /** The holder turned the "buy another month" reminders off. */
+  /** Subscription: renewal cancelled. Pass: the "buy another month" reminders are off. */
   cancelAtPeriodEnd?: boolean;
+  /** "subscription" for a monthly subscription; "pass" or missing for a legacy one-month pass. */
+  kind?: SubscriptionKind;
+  /** The subscription will renew at accessUntil. */
+  renews?: boolean;
+  /** GET /me/subscription status; "past_due" means a renewal payment is due. */
+  status?: MeSubscription['status'];
   renewState?: RenewState;
   onRenew: (plan: PlanId) => void;
   onOpenPlanChange: () => void;
@@ -57,8 +70,86 @@ export function BillingPanel({
   }, []);
 
   const until = passDate(accessUntil);
-  const canRenew = renewalOpen(accessUntil, now);
   const starting = renewState?.kind === 'starting';
+
+  if (kind === 'subscription') {
+    const pastDue = status === 'past_due';
+    return (
+      <div className="space-y-6">
+        <Panel title={t('settings.sectionSubscription')}>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-main">
+                <span className="font-semibold">{info.name}</span>
+                <span className="text-secondary"> · {t('dash.monthlySubscription')}</span>
+              </p>
+              <p className="mt-1 text-sm text-secondary" data-testid="access-until">
+                {cancelAtPeriodEnd ? (
+                  <>
+                    {t('dash.renewalCancelledUntil')} <b className="text-main">{until || '—'}</b>
+                  </>
+                ) : until && renews ? (
+                  <>
+                    {t('dash.renewsOn')} <b className="text-main">{until}</b>
+                  </>
+                ) : until ? (
+                  <>
+                    {t('dash.accessUntil')} <b className="text-main">{until}</b>
+                  </>
+                ) : (
+                  t('dash.active')
+                )}
+              </p>
+            </div>
+            <p className="text-right">
+              <span className="text-2xl font-semibold">${info.price}</span>
+              <span className="block text-xs text-secondary">{t('dash.perMonthRenewing')}</span>
+            </p>
+          </div>
+
+          {pastDue && (
+            <p className="callout-warn mt-4" role="alert" data-testid="renewal-due">
+              {t('dash.renewalDue')}
+            </p>
+          )}
+          <p className="mt-3 text-sm text-secondary">
+            {cancelAtPeriodEnd
+              ? 'Your subscription will not renew and you will not be charged again.'
+              : 'Renews every month until you cancel. If you cancel, you keep access to the end of the month you paid for.'}
+          </p>
+          {renewState?.kind === 'subscribed' && (
+            <p className="callout mt-4" role="status">
+              You already have a monthly subscription, so there is nothing to buy.
+              {!cancelAtPeriodEnd && until ? ` It renews on ${until}.` : ''}
+            </p>
+          )}
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {canChangePlan && (
+              <Button variant="primary" size="sm" type="button" onClick={onOpenPlanChange}>
+                {t('dash.changePlan')}
+              </Button>
+            )}
+            {renews && !cancelAtPeriodEnd && (
+              <Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                onClick={onOpenCancel}
+                data-testid="cancel-renewal"
+              >
+                {t('cancel.renewalTitle')}
+              </Button>
+            )}
+          </div>
+        </Panel>
+
+        <ReceiptsPanel loading={historyLoading} invoices={invoices} t={t} />
+      </div>
+    );
+  }
+
+  const canRenew = renewalOpen(accessUntil, now);
 
   return (
     <div className="space-y-6">
@@ -134,16 +225,30 @@ export function BillingPanel({
         </div>
       </Panel>
 
-      <Panel title={t('invoice.receiptsTitle')}>
-        <p className="mb-3 text-xs text-secondary">
-          Payment history for your account. Download a receipt when a PDF link is available.
-        </p>
-        {historyLoading ? (
-          <p className="text-sm text-secondary">{t('common.loading')}</p>
-        ) : (
-          <InvoiceHistory invoices={invoices} t={t} />
-        )}
-      </Panel>
+      <ReceiptsPanel loading={historyLoading} invoices={invoices} t={t} />
     </div>
+  );
+}
+
+function ReceiptsPanel({
+  loading,
+  invoices,
+  t,
+}: {
+  loading: boolean;
+  invoices: Invoice[];
+  t: (k: StringKey, fallback?: string) => string;
+}) {
+  return (
+    <Panel title={t('invoice.receiptsTitle')}>
+      <p className="mb-3 text-xs text-secondary">
+        Payment history for your account. Download a receipt when a PDF link is available.
+      </p>
+      {loading ? (
+        <p className="text-sm text-secondary">{t('common.loading')}</p>
+      ) : (
+        <InvoiceHistory invoices={invoices} t={t} />
+      )}
+    </Panel>
   );
 }

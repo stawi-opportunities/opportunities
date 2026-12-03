@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { passDate, renewalOpen, renewPlanFrom, withoutRenew } from './pass';
+import { isSubscription, passDate, renewalOpen, renewPlanFrom, withoutRenew } from './pass';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const inDays = (d: number) => new Date(NOW + d * 86_400_000).toISOString();
@@ -36,5 +36,15 @@ describe('one-month pass helpers', () => {
     expect(withoutRenew('https://x.test/dashboard/?renew=starter&tab=a#billing')).toBe(
       '/dashboard/?tab=a#billing'
     );
+  });
+});
+
+describe('isSubscription', () => {
+  it('is true only for a monthly billing subscription', () => {
+    expect(isSubscription({ kind: 'subscription' })).toBe(true);
+    expect(isSubscription({ kind: 'pass' })).toBe(false);
+    expect(isSubscription({ kind: '' })).toBe(false);
+    expect(isSubscription({})).toBe(false);
+    expect(isSubscription(undefined)).toBe(false);
   });
 });

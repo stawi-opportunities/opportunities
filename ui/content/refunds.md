@@ -17,11 +17,11 @@ Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
   14 days of a payment, we refund that payment in full. You do not have
   to give a reason.
 - **Every payment is covered.** This applies to your first purchase and
-  to each further purchase: every one-month Starter pass you buy,
-  including a next month bought to follow on from the last, and the
-  one-time CV ATS report.
-- **When we refund a pass,** the pass ends and your account goes back to
-  the free plan. Your CV and profile stay.
+  to each further payment: every monthly Starter payment, including
+  each renewal, and the one-time CV ATS report.
+- **When we refund a Starter payment,** the paid month ends, the
+  subscription stops renewing and your account goes back to the free
+  plan. Your CV and profile stay.
 - **It does not depend on results.** {{< brand >}} is not an employer or
   recruitment agency, and we do not guarantee that you will get a job,
   an interview or a reply from an employer. The 14-day refund applies
@@ -31,15 +31,14 @@ Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
 
 - Once 14 days have passed since a payment, that payment is not
   refunded, in full or pro rata.
-- A Starter pass never renews on its own, so there is nothing to cancel:
-  you keep access until the end of the month you paid for, and you are
-  not charged again unless you buy another month. You can turn off the
-  reminders from your dashboard (Settings, Subscription, "Stop
-  reminders").
+- Starter renews every month until you cancel. You can cancel any time
+  from your dashboard (Settings, Subscription, "Cancel renewal"). You
+  keep access until the end of the month you paid for, and you are not
+  charged again after cancelling.
 - **A fault on our side.** If a fault in our systems stopped the paid
   service from working (for example, your matches or alerts were
   unavailable for a sustained period), we refund the affected part of
-  your pass or extend it by the same period, at your choice, whenever it
+  your paid month or extend it by the same period, at your choice, whenever it
   happened.
 - **Consumer law.** Where the consumer protection law of your country
   gives you more than this policy, for example a longer cancellation

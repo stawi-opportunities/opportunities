@@ -30,6 +30,19 @@ describe('pass end during rollout', () => {
     expect(sub).not.toHaveProperty('renews_at');
   });
 
+  it('passes the subscription kind and renewal flag through, defaulting safely', async () => {
+    fetchMock.mockResolvedValue({
+      plan: 'starter',
+      status: 'active',
+      access_until: '2026-12-29T00:00:00Z',
+      kind: 'subscription',
+      renews: true,
+    });
+    expect(await fetchMeSubscription()).toMatchObject({ kind: 'subscription', renews: true });
+    fetchMock.mockResolvedValue({ plan: 'starter', status: 'active', kind: 'weird' });
+    expect(await fetchMeSubscription()).toMatchObject({ kind: '', renews: false });
+  });
+
   it.each([
     [
       {

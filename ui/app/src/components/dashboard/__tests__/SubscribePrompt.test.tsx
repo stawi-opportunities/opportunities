@@ -21,7 +21,9 @@ describe('SubscribePrompt', () => {
     expect(screen.getByText('Keep getting matches like these')).toBeVisible();
     const btn = screen.getByTestId('subscribe-now');
     expect(btn).toHaveTextContent(`Subscribe for US$${plan.price}`);
-    expect(screen.getByText(new RegExp(`${plan.name} plan: one month`))).toBeVisible();
+    expect(
+      screen.getByText(new RegExp(`${plan.name} plan: renews every month until you cancel`))
+    ).toBeVisible();
     fireEvent.click(btn);
     await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: plan.id }));
   });

@@ -83,7 +83,8 @@ export default function Dashboard() {
   const wide = useMediaQuery('(min-width: 1024px)');
 
   const subQ = useSubscription();
-  // Renew links from pass emails (?renew=<plan>) and the "Buy next month" button.
+  // Renew links from reminder emails (?renew=<plan>) and the "Buy next month" button
+  // (legacy passes only; a monthly subscriber is never sent to a second checkout).
   const renewal = useRenewLink(subQ.data);
   // Subscription first: never paint product UI or load profile until allowed.
   // Onboarding minimum (server verdict) gates everything but Settings and
@@ -184,6 +185,9 @@ export default function Dashboard() {
         plan={plan}
         accessUntil={sub?.access_until}
         cancelAtPeriodEnd={sub?.cancel_at_period_end}
+        kind={sub?.kind}
+        renews={sub?.renews}
+        status={sub?.status}
         renewState={renewal.state}
         onRenew={(p) => void renewal.renew(p)}
         onOpenPlanChange={() => setShowPlanChange(true)}
@@ -243,7 +247,7 @@ export default function Dashboard() {
           </p>
         )}
         <PendingCheckoutPoller />
-        {/* Renew link for someone without an active pass: the billing panel
+        {/* Renew link for someone without an active plan: the billing panel
             is not shown to them, so say what is happening here. */}
         {!isActive && renewal.state.kind === 'starting' && (
           <p className="callout mt-4" role="status" data-testid="renew-status">
@@ -344,6 +348,7 @@ export default function Dashboard() {
             t={t}
             onSuccess={handleCancelSuccess}
             accessUntil={sub?.access_until}
+            kind={sub?.kind}
           />
         )}
       </div>

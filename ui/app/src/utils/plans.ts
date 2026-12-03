@@ -2,6 +2,9 @@
 // the onboarding plan picker, and the dashboard tier-specific surfaces all
 // read from this file. Only Starter (US$10) is offered (OFFERED_PLANS); Managed stays defined for any
 // existing subscriber until auto-apply is real.
+// Paid plans are monthly subscriptions: they renew every month until
+// cancelled (billing is the source of truth). Older one-month passes still
+// run to their end date and do not renew.
 // Server catalog: pkg/billing.Catalog (amount major units + usd_cents).
 
 export type PlanId = 'starter' | 'managed';
@@ -9,7 +12,7 @@ export type PlanId = 'starter' | 'managed';
 export interface Plan {
   id: PlanId;
   name: string;
-  /** Monthly price in USD major units (10 = US$10). Never treat as cents. */
+  /** Monthly price in USD major units (10 = US$10), charged each month until cancelled. Never treat as cents. */
   price: number;
   tagline: string;
   /**

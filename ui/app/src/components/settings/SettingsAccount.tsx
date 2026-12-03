@@ -41,7 +41,7 @@ export function SettingsAccount({ t }: { t: (k: StringKey, fallback?: string) =>
     <div className="space-y-6">
       <Panel title="Help and support">
         <p className="text-sm text-secondary">
-          Questions about your matches, your CV or your pass? We usually answer the same day.
+          Questions about your matches, your CV or your plan? We usually answer the same day.
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           {whatsappGroupUrl() && (

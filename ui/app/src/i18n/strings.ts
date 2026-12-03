@@ -275,6 +275,10 @@ export interface Strings {
   'dash.renewsOn': string;
   'dash.accessUntil': string;
   'dash.onePass': string;
+  'dash.monthlySubscription': string;
+  'dash.renewalCancelledUntil': string;
+  'dash.renewalDue': string;
+  'dash.perMonthRenewing': string;
   'dash.buyNextMonth': string;
   'dash.changePlanOrCancel': string;
   'dash.signInTitle': string;
@@ -364,6 +368,11 @@ export interface Strings {
   'cancel.confirmCheckbox': string;
   'cancel.confirmButton': string;
   'cancel.success': string;
+  'cancel.renewalTitle': string;
+  'cancel.renewalConfirmTitle': string;
+  'cancel.renewalConfirmBody': string;
+  'cancel.renewalSuccess': string;
+  'cancel.renewalSuccessBody': string;
 
   // ---- Usage chart ----
   'usage.title': string;
@@ -920,7 +929,7 @@ const en: Strings = {
     "Tell us what you're looking for so we can surface the most relevant roles.",
   'onboard.preferencesHint': "We'll filter out roles that don't match your location and timezone.",
   'onboard.choosePlanHint':
-    'Each payment covers one month and does not renew on its own. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
+    'Renews every month until you cancel. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.targetJobTitle': 'Target job title',
   'onboard.targetJobTitlePlaceholder': 'e.g. Senior Software Engineer',
   'onboard.experienceLevel': 'Experience level',
@@ -965,7 +974,7 @@ const en: Strings = {
   'onboard.country': 'Country',
   'onboard.countryPlaceholder': 'e.g. Kenya',
   'onboard.planUpgradeHint':
-    'Each payment covers one month and does not renew on its own. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
+    'Renews every month until you cancel. Every plan unlocks all your matches above 70% fit, instant alerts and how to apply.',
   'onboard.matchesPerWeek': 'Up to {count} matches per week',
   'onboard.agreeTermsLabel': 'I agree to the',
   'onboard.agreeTermsAnd': 'and',
@@ -1016,9 +1025,13 @@ const en: Strings = {
   'dash.preferencesFailed': "Couldn't save preferences.",
   'dash.billing': 'Billing',
   'dash.active': 'Active',
-  'dash.renewsOn': 'Access until',
+  'dash.renewsOn': 'Renews on',
   'dash.accessUntil': 'Access until',
   'dash.onePass': 'one-month pass',
+  'dash.monthlySubscription': 'Monthly subscription',
+  'dash.renewalCancelledUntil': 'Renewal cancelled. Access until',
+  'dash.renewalDue': 'Your renewal payment is due. Check your email for the pay link.',
+  'dash.perMonthRenewing': 'a month',
   'dash.buyNextMonth': 'Buy next month',
   'dash.changePlanOrCancel': 'Change plan or cancel →',
   'dash.signInTitle': 'Sign in to continue',
@@ -1084,7 +1097,7 @@ const en: Strings = {
   'plan.currentPlan': 'Current plan',
   'plan.newPlan': 'New plan',
   'plan.proratedAmount': 'Prorated amount',
-  'plan.nextBilling': 'Your pass runs until',
+  'plan.nextBilling': 'Your current month runs until',
   'plan.confirmChange': 'Confirm change',
   'plan.changeSuccess': 'Plan changed to {plan}!',
   'plan.changeError': "Couldn't change plan. Try again.",
@@ -1098,14 +1111,22 @@ const en: Strings = {
   'cancel.justPausing': 'Just taking a break',
   'cancel.other': 'Other',
   'cancel.foundJobMessage': "Congratulations! We'll keep your profile in case things change.",
-  'cancel.tooExpensiveHint': 'You can stay on the free plan and buy a month only when you need it.',
-  'cancel.pauseHint': 'Your matches stay here. Buy another month whenever you are ready.',
+  'cancel.tooExpensiveHint':
+    'You can stay on the free plan and pay for a month only when you need it.',
+  'cancel.pauseHint': 'Your matches stay here. Pay for a month again whenever you are ready.',
   'cancel.confirmTitle': 'Stop the reminders?',
   'cancel.confirmBody':
     "Your pass does not renew and you will not be charged again. We'll stop reminding you to buy another month. Your access continues until {date}.",
   'cancel.confirmCheckbox': 'I understand my access continues until the pass ends',
   'cancel.confirmButton': 'Stop reminders',
   'cancel.success': 'Reminders stopped',
+  'cancel.renewalTitle': 'Cancel renewal',
+  'cancel.renewalConfirmTitle': 'Cancel renewal?',
+  'cancel.renewalConfirmBody':
+    "Your subscription will not renew. You keep access until {date} and won't be charged again.",
+  'cancel.renewalSuccess': 'Renewal cancelled',
+  'cancel.renewalSuccessBody':
+    'Your access continues until {date}. You will not be charged again. You can subscribe again any time from Settings.',
 
   'usage.title': 'Usage history',
   'usage.week': 'Week',

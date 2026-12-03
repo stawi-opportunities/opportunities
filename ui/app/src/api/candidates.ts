@@ -156,7 +156,7 @@ export function passEnd(
 
 // GET /me/subscription lives in api/profile.ts (one normaliser for every
 // caller, including the onboarding verdict).
-export { fetchMeSubscription, type MeSubscription } from '@/api/profile';
+export { fetchMeSubscription, type MeSubscription, type SubscriptionKind } from '@/api/profile';
 
 // ΓöÇΓöÇ /me/onboarding ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 

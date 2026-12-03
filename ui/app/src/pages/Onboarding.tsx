@@ -620,9 +620,7 @@ export default function Onboarding() {
                     <span className="text-lg font-bold text-main">{p.name}</span>
                     <span className="shrink-0 text-right font-bold text-main">
                       US${p.price}
-                      <span className="block text-xs font-medium text-secondary">
-                        one-month pass
-                      </span>
+                      <span className="block text-xs font-medium text-secondary">a month</span>
                     </span>
                   </span>
                   <span className="mt-1 block text-sm text-secondary">{p.tagline}</span>
@@ -651,7 +649,7 @@ export default function Onboarding() {
             </p>
           )}
           <p className="text-center text-sm text-secondary">
-            One month of access, no automatic renewal. You are only charged after you confirm on the
+            Renews every month until you cancel. You are only charged after you confirm on the
             payment page. {paymentMethodsSentence()}{' '}
             <a href="/terms/" className="link">
               Terms

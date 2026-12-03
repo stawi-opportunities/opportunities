@@ -129,7 +129,7 @@ export interface ChangePlanResponse {
   new_plan: string;
   prorated_amount: number;
   prorated_credit: number;
-  /** When the current pass ends (changing plan does not extend it). */
+  /** When the current paid period ends (changing plan does not extend it). */
   access_until: string;
 }
 
@@ -167,13 +167,14 @@ export interface CancelInput {
 
 export interface CancelResponse {
   success: boolean;
-  /** Pass end: access continues until then; only the reminders stop. */
+  /** End of the paid period: access continues until then. */
   access_until: string;
 }
 
 /**
- * POST /billing/cancel — auth'd. Passes never renew, so this only stops the
- * "buy another month" reminders; access continues to access_until.
+ * POST /billing/cancel — auth'd. For a monthly subscription it cancels the
+ * renewal; for a legacy one-month pass it turns the "buy another month"
+ * reminders off. Either way access continues to access_until.
  */
 export async function cancelSubscription(input: CancelInput): Promise<CancelResponse> {
   const res = await postBilling<CancelResponse & LegacySubscriptionFields>('cancel', input);

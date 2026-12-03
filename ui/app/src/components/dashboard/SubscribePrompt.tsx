@@ -77,8 +77,8 @@ export function SubscribePrompt({
         )}
       </div>
       <p className="mt-3 text-xs text-secondary">
-        {plan.name} plan: one month of access, no automatic renewal. {paymentMethodsSentence()} You
-        are only charged after you confirm on the payment page.
+        {plan.name} plan: renews every month until you cancel. {paymentMethodsSentence()} You are
+        only charged after you confirm on the payment page.
       </p>
       {error && (
         <p className="callout-danger mt-3" role="alert">

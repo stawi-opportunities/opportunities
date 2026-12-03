@@ -4,6 +4,7 @@ import { cancelSubscription } from '@/api/billing';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { passDate } from '@/utils/pass';
 import type { StringKey } from '@/i18n/strings';
+import type { SubscriptionKind } from '@/api/profile';
 
 type Step = 'reason' | 'confirm' | 'success' | 'error';
 
@@ -23,21 +24,27 @@ const REASON_MESSAGES: Record<string, StringKey> = {
 };
 
 /**
- * "Cancel" for a one-month pass: passes never renew, so this only stops the
- * "buy another month" reminders. Access continues until the pass ends.
+ * "Cancel renewal" for a monthly subscription: it stops future renewals and
+ * access continues to the end of the paid month. For a legacy one-month pass
+ * (which never renews) it only stops the "buy another month" reminders.
  */
 export function CancelSubscriptionModal({
   onClose,
   t,
   onSuccess,
   accessUntil,
+  kind,
 }: {
   onClose: () => void;
   t: (k: StringKey, fallback?: string) => string;
   onSuccess: () => void;
-  /** End of the current pass, for the confirm step. */
+  /** End of the current paid period, for the confirm step. */
   accessUntil?: string;
+  /** "subscription" for a monthly subscription; anything else is a legacy pass. */
+  kind?: SubscriptionKind;
 }) {
+  const sub = kind === 'subscription';
+  const titleKey: StringKey = sub ? 'cancel.renewalTitle' : 'cancel.title';
   const [step, setStep] = useState<Step>('reason');
   const [selectedReason, setSelectedReason] = useState('');
   const [detail, setDetail] = useState('');
@@ -79,7 +86,7 @@ export function CancelSubscriptionModal({
       case 'reason':
         return (
           <div className="space-y-4">
-            <h2 className="text-lg font-semibold text-main">{t('cancel.title')}</h2>
+            <h2 className="text-lg font-semibold text-main">{t(titleKey)}</h2>
             <p className="text-sm text-secondary">{t('cancel.reason')}</p>
             <div className="space-y-2">
               {REASONS.map((r) => (
@@ -126,11 +133,14 @@ export function CancelSubscriptionModal({
       case 'confirm':
         return (
           <div className="space-y-4">
-            <h2 className="text-lg font-semibold text-main">{t('cancel.confirmTitle')}</h2>
+            <h2 className="text-lg font-semibold text-main">
+              {t(sub ? 'cancel.renewalConfirmTitle' : 'cancel.confirmTitle')}
+            </h2>
             <p className="text-sm text-secondary">
-              {t('cancel.confirmBody').replace(
+              {t(sub ? 'cancel.renewalConfirmBody' : 'cancel.confirmBody').replace(
                 '{date}',
-                passDate(accessUntil) || 'the end of your pass'
+                passDate(accessUntil) ||
+                  (sub ? 'the end of your paid month' : 'the end of your pass')
               )}
             </p>
             {detail && <p className="callout text-sm">{detail}</p>}
@@ -139,7 +149,7 @@ export function CancelSubscriptionModal({
                 {t('cta.cancel')}
               </Button>
               <Button variant="primary" size="md" type="button" onClick={() => void handleCancel()}>
-                {t('cancel.confirmButton')}
+                {t(sub ? 'cancel.renewalTitle' : 'cancel.confirmButton')}
               </Button>
             </div>
           </div>
@@ -159,11 +169,22 @@ export function CancelSubscriptionModal({
                 <path strokeLinecap="round" strokeLinejoin="round" d="m5 13 4 4L19 7" />
               </svg>
             </div>
-            <h2 className="text-lg font-semibold text-main">{t('cancel.success')}</h2>
-            <p className="text-sm text-secondary">
-              Your access continues until {effectiveDate || 'the end of your pass'}. Nothing renews
-              and you will not be charged. Buy another month any time from Settings.
-            </p>
+            <h2 className="text-lg font-semibold text-main">
+              {t(sub ? 'cancel.renewalSuccess' : 'cancel.success')}
+            </h2>
+            {sub ? (
+              <p className="text-sm text-secondary">
+                {t('cancel.renewalSuccessBody').replace(
+                  '{date}',
+                  effectiveDate || 'the end of your paid month'
+                )}
+              </p>
+            ) : (
+              <p className="text-sm text-secondary">
+                Your access continues until {effectiveDate || 'the end of your pass'}. Nothing
+                renews and you will not be charged. Buy another month any time from Settings.
+              </p>
+            )}
             <Button variant="primary" size="md" type="button" onClick={onClose}>
               {t('cta.close')}
             </Button>
@@ -205,7 +226,7 @@ export function CancelSubscriptionModal({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={t('cancel.title')}
+        aria-label={t(titleKey)}
         className="w-full max-w-lg rounded-xl border border-muted bg-surface shadow-xl"
       >
         <div className="px-6 py-5">{renderContent()}</div>

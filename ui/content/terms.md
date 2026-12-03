@@ -44,22 +44,28 @@ We may suspend or terminate accounts that violate these rules.
 
 - Free accounts remain free, with no hidden charges.
 - Paid products and their current prices are on the
-  [pricing page](/pricing/): the Starter plan, a one-month pass at
-  {{< plan-price "starter" >}}, and the one-time CV ATS report at
+  [pricing page](/pricing/): the Starter plan, a monthly subscription
+  at {{< plan-price "starter" >}} a month, and the one-time CV ATS report at
   {{< plan-price "ats_report" >}}. Prices are in US dollars and are paid
   in advance.
 - Card and mobile money payments are collected by Stawi Labs Limited
   through our payment partner. We never see or store your full card
   details.
-- A pass does not renew automatically and we never charge you again
-  unless you buy another month. You can buy the next month in the last
-  7 days of a pass; it starts when the current pass ends. We email a
-  reminder before a pass ends, which you can turn off from your
-  dashboard.
+- The Starter plan renews every month until you cancel. Where a
+  payment can be taken automatically (for example a saved card), we
+  charge it on the renewal date. Where it cannot (for example mobile
+  money), we email you a reminder with a link to pay for the next
+  month.
+- You can cancel any time from your dashboard (Settings, Subscription,
+  "Cancel renewal"). Cancelling stops future renewals: you keep access
+  until the end of the month you already paid for and we do not charge
+  you again.
+- A one-month pass bought before the monthly subscription started ends
+  on its end date and does not renew.
 - **14-day money-back guarantee.** You can ask for a full refund of any
   payment, your first purchase or any later one, within 14 days of
   that payment, without giving a reason. After 14 days you keep access
-  until the end of the pass you paid for and we do not refund it, in
+  until the end of the month you paid for and we do not refund it, in
   full or pro rata, except where a fault on our side stopped the paid
   service or consumer law gives you more. The guarantee does not depend
   on whether you found a job.
