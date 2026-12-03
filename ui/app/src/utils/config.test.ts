@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCount, parseFlag } from './config';
+import { parseCount, parseFlag, parseMethods } from './config';
 
 describe('parseFlag (site-params booleans)', () => {
   it('accepts booleans and the strings HUGO_PARAMS_* produces', () => {
@@ -29,5 +29,21 @@ describe('parseCount (site-params integers)', () => {
     expect(parseCount(2.5, 3)).toBe(3);
     expect(parseCount('x', 3)).toBe(3);
     expect(parseCount(undefined, 3)).toBe(3);
+  });
+});
+
+describe('parseMethods (site-params method keys)', () => {
+  const fallback = ['card'];
+  it.each([
+    ['an array', ['card', 'mpesa'], ['card', 'mpesa']],
+    ['a comma list (HUGO_PARAMS_*)', 'card, mpesa', ['card', 'mpesa']],
+    ['mixed case and spaces', [' CARD ', 'Mpesa'], ['card', 'mpesa']],
+    ['non-string elements dropped', ['card', 3, null], ['card']],
+    ['an empty array', [], fallback],
+    ['an empty string', '', fallback],
+    ['undefined', undefined, fallback],
+    ['a number', 7, fallback],
+  ])('%s', (_name, value, want) => {
+    expect(parseMethods(value, fallback)).toEqual(want);
   });
 });

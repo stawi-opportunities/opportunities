@@ -33,7 +33,7 @@ func TestPlansJSON_MatchesCatalog(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(ui.PlansJSON, &doc))
 	require.Equal(t, "USD", doc.Currency)
-	require.Equal(t, billing.CheckoutMethods, doc.PaymentMethods,
+	require.Equal(t, billing.CheckoutMethods(), doc.PaymentMethods,
 		"the pages name the payment methods checkout offers")
 
 	offered := billing.OfferedPlans()

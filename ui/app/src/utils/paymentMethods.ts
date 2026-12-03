@@ -20,6 +20,7 @@ export function paymentMethodsSentence(methods: string[] = getConfig().paymentMe
     const label = LABELS[key.trim().toLowerCase()];
     if (label && !names.includes(label)) names.push(label);
   }
+  // Only unrecognised keys (or none): checkout always offers card today.
   if (names.length === 0) names.push('card');
   const list =
     names.length === 1
