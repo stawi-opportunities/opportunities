@@ -586,12 +586,15 @@ const RefundWatch = 30 * 24 * time.Hour
 
 // ListRefundWatch returns paid, activated checkouts of seeker plans (passes
 // and subscriptions) paid at or after since whose refund is not applied,
-// least recently checked first, up to limit.
+// least recently checked first, up to limit. A subscription checkout
+// already seen fully refunded is left out: billing's subscription.refunded
+// event applies it.
 func (s *Store) ListRefundWatch(ctx context.Context, since time.Time, limit int) ([]Checkout, error) {
 	q := `
 SELECT ` + checkoutColumns + `
 FROM candidate_checkouts
 WHERE status = 'paid' AND refund_applied_at IS NULL
+  AND NOT (kind = 'subscription' AND refund_state = 'full')
   AND activated_at IS NOT NULL
   AND paid_at >= $1
   AND NOT (plan_id = ANY($3::text[]))

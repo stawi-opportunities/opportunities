@@ -95,7 +95,11 @@ type RefundOutcome struct {
 	Applied bool
 	// EndedAccess is true when the candidate's paid period ended now (the
 	// refunded payment is what they currently hold).
-	EndedAccess           bool
+	EndedAccess bool
+	// Deferred is true when ApplyFullRefund recorded the full refund of a
+	// billing subscription checkout and left it to the subscription.refunded
+	// event, which knows the refunded period.
+	Deferred              bool
 	CandidateID           string
 	BillingSubscriptionID string
 }
@@ -134,9 +138,10 @@ type SubscriptionMirror interface {
 	ListBillingSubscribers(ctx context.Context, limit int) ([]BillingSubscriber, error)
 	// TouchBillingSynced records a GetSubscription read of the candidate.
 	TouchBillingSynced(ctx context.Context, candidateID string) error
-	// ApplyFullRefund ends what the paid checkout promptID bought, once: it
-	// claims the checkout's refund marker and changes the candidate in one
-	// transaction.
+	// ApplyFullRefund ends what the paid pass checkout promptID bought,
+	// once: it claims the checkout's refund marker and changes the
+	// candidate in one transaction. A billing subscription checkout is only
+	// recorded (Deferred) for ApplySubscriptionRefund.
 	ApplyFullRefund(ctx context.Context, promptID string) (RefundOutcome, error)
 	// ApplySubscriptionRefund ends what one refunded invoice of a billing
 	// subscription paid for, once per invoice, the way ApplyFullRefund

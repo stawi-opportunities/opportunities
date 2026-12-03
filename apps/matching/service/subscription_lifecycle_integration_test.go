@@ -370,19 +370,35 @@ func TestSubscriptionLifecycle_FullRefundEndsPeriodOnceAndNeverRenews(t *testing
 	require.Equal(t, "partial", state)
 	require.Equal(t, "3.00", amount)
 
-	// Full refund: free plan now, renewal cancelled in billing.
+	// Full refund seen by the watch: recorded only; billing's
+	// subscription.refunded event owns a subscription payment's period.
 	e.bill.set(func(f *billingFake) {
 		f.refunds[ref] = billing.RefundStatus{State: billing.RefundFull, Amount: "10.00"}
 	})
 	res, err = e.rec.Run(e.ctx)
 	require.NoError(t, err)
-	require.Equal(t, 1, res.RefundsApplied)
+	require.Zero(t, res.RefundsApplied)
+	require.Equal(t, domain.SubscriptionPaid, e.row(cand.ID).Subscription)
+	require.Empty(t, e.bill.cancels)
+
+	// The event: free plan now, renewal cancelled in billing.
+	var invoice string
+	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT billing_invoice_id FROM candidate_checkouts WHERE prompt_id=$1`, ref).
+		Scan(&invoice))
+	refunded := billing.LifecycleEvent{Event: billing.LifecycleRefunded, SubscriptionID: billingSub, ExternalEntityID: cand.ID,
+		ExternalEntityType: billing.ExternalEntityTypeSeeker, InvoiceID: invoice,
+		Data: map[string]any{"period_start": time.Now().UTC().Format(time.RFC3339),
+			"period_end": e.row(cand.ID).BillingPeriodEnd.UTC().Format(time.RFC3339), "refund_state": "full",
+			"refunded_amount": "10.00", "currency": "USD"}}
+	e.deliver(refunded)
 	row := e.row(cand.ID)
 	require.Equal(t, domain.SubscriptionFree, row.Subscription)
 	require.Empty(t, row.PlanID)
 	require.False(t, row.CurrentPeriodEnd.After(time.Now()))
 	require.Equal(t, []int{1, 3}, e.caps(sub))
 	require.Equal(t, []string{billingSub}, e.bill.cancels)
+	e.deliver(refunded)
+	require.Equal(t, domain.SubscriptionFree, e.row(cand.ID).Subscription, "a redelivery applies nothing")
 
 	// Replays: further sweeps, a late billed event and the sync never
 	// re-grant it or cancel twice.
@@ -396,19 +412,26 @@ func TestSubscriptionLifecycle_FullRefundEndsPeriodOnceAndNeverRenews(t *testing
 		ExternalEntityType: billing.ExternalEntityTypeSeeker, InvoiceID: "inv_other", State: "ACTIVE",
 		Data: map[string]any{"currentPeriodEnd": time.Now().AddDate(0, 1, 0).UTC().Format(time.RFC3339)}})
 	require.Equal(t, domain.SubscriptionFree, e.row(cand.ID).Subscription)
-	require.Equal(t, []string{billingSub}, e.bill.cancels)
+	for _, c := range e.bill.cancels {
+		require.Equal(t, billingSub, c, "only the refunded subscription is cancelled")
+	}
 }
 
 func TestSubscriptionLifecycle_ConcurrentRefundSweepsApplyOnce(t *testing.T) {
 	e := newSubsEnv(t)
-	cand, _, ref := e.subscribe("prof_refund_race")
+	cand, err := e.repo.EnsureByProfileID(e.ctx, "prof_refund_race")
+	require.NoError(t, err)
+	_, err = e.repo.ActivateSubscription(e.ctx, cand.ID, "chk_race_pass", "starter")
+	require.NoError(t, err)
+	e.exec(`INSERT INTO candidate_checkouts (prompt_id, candidate_id, plan_id, status, paid_at, activated_at)
+	        VALUES ('chk_race_pass', $1, 'starter', 'paid', now(), now())`, cand.ID)
 	var wg sync.WaitGroup
 	applied := make(chan bool, 8)
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out, err := e.repo.ApplyFullRefund(e.ctx, ref)
+			out, err := e.repo.ApplyFullRefund(e.ctx, "chk_race_pass")
 			require.NoError(t, err)
 			applied <- out.Applied
 		}()

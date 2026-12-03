@@ -49,11 +49,10 @@ type cancelResponse struct {
 // another month" reminders; access also stays until the pass ends. Either
 // way the period-end sweep ends the plan after that. Cancelling never
 // refunds. A refund is asked for under the 14-day money-back policy
-// (/refunds/) and issued by support; the reconciler's refund watch then
-// ends the refunded period. The watch reads payments for RefundWatch (30
-// days), a buffer past the 14-day policy for refunds issued late; a
-// refunded automatic renewal arrives as billing's subscription.refunded
-// event instead (docs/billing/provisioning.md, Refunds).
+// (/refunds/) and issued by support. Billing's subscription.refunded
+// event then ends the refunded subscription period; the reconciler's
+// refund watch ends a refunded pass (docs/billing/provisioning.md,
+// Refunds).
 func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

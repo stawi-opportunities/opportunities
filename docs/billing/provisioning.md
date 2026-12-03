@@ -87,7 +87,9 @@ lifecycle   queue consumer (BILLING_LIFECYCLE_QUEUE_URI): activated/billed → p
 reconciler  also reads every billing subscriber with GetSubscription (events are
             best-effort) and watches refunds of seeker plan payments for 30 days
             (checkout GET /internal/v1/sessions/{ref}?include=refunds): full →
-            paid period ends now (free plan) + CancelSubscription, once; partial →
+            a pass ends now (free plan), once; a subscription payment is only
+            recorded (the subscription.refunded event ends its period) and the
+            refunded subscription's CancelSubscription is retried; partial →
             recorded only
 cancel      POST /billing/cancel → CollectionService.CancelSubscription (end of
             period); a one-month pass only turns its reminders off
@@ -96,19 +98,37 @@ cancel      POST /billing/cancel → CollectionService.CancelSubscription (end o
 ### Refunds: what ends access
 
 Refunds are issued by support under the 14-day money-back policy
-(`/refunds/`); cancelling never refunds. Opportunities learns of a refund
-from checkout's `?include=refunds` signal on a session in its ledger
-(`candidate_checkouts`), and of a refunded automatic renewal from
-billing's `subscription.refunded` event. The refund watch reads every paid seeker plan
-checkout for 30 days after payment (a buffer past the 14-day policy for
-refunds issued late).
+(`/refunds/`); cancelling never refunds. Every full refund of a billing
+subscription payment (signup, a renewal paid on its hosted page, or a
+renewal charged automatically) arrives as billing's
+`subscription.refunded` lifecycle event (billing v0.13.5+): invoice_id =
+the refunded invoice; data period_start, period_end, refund_state
+`full`, refunded_amount, currency. Partial refunds are not published.
+The event is the only path that ends a subscription payment's period,
+because it knows which period was refunded: a late refund of the signup
+after a renewal must not end the renewed period.
+
+The refund watch reads checkout's `?include=refunds` signal on every paid
+seeker plan checkout in the ledger (`candidate_checkouts`) for 30 days
+after payment (a buffer past the 14-day policy for refunds issued late).
+It ends one-month passes itself; on a subscription checkout it only
+records `refund_state = full` and leaves the row to the event.
 
 | Payment | In the ledger? | What ends access on a full refund |
 |---|---|---|
-| First month (StartSubscription hosted page) | yes (session ref) | refund watch: period ends now, plan free, refund receipt blocks every later grant of the subscription, billing CancelSubscription (retried until accepted) |
+| First month (StartSubscription hosted page) | yes (session ref) | the `subscription.refunded` event (below); the watch only records it |
 | Renewal paid on the hosted page (payment_failed `no_saved_instrument` → CollectPayment) | yes (renewal pay session) | same as the first month |
-| Renewal charged automatically by billing (saved instrument) | **no** | the `subscription.refunded` lifecycle event (invoice_id = refunded invoice; data period_start, period_end, refund_state `full`, refunded_amount, currency): the same path as the refund watch, once per invoice (a ledger row of that invoice is claimed the same way, else a `subscription.refunded` receipt): period ends now when the refunded period is the one held (not when it is over or a later renewal followed), refund receipt blocks every later grant, billing CancelSubscription on every delivery until accepted. Partial refunds are not published. |
+| Renewal charged automatically by billing (saved instrument) | no | the `subscription.refunded` event |
 | One-month pass (legacy) | yes | refund watch: pass ends now when it is the pass held |
+
+The event, once per invoice (a paid ledger row of that invoice has its
+`refund_applied_at` claimed, the watch's own marker, else a
+`subscription.refunded` receipt): the period ends now when the refunded
+period is the one held (not when it is over or a later renewal
+followed), plan free, the refund receipt blocks every later grant of the
+subscription, and billing CancelSubscription runs on every delivery
+until accepted (also when no candidate holds the subscription). The
+reconciler retries that cancel for claimed ledger rows.
 
 A partial refund is recorded on the checkout (`refund_state = partial`) and
 changes nothing. A refunded subscription also gets no renewal pay-link

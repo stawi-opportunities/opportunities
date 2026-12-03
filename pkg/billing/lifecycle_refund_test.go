@@ -62,11 +62,25 @@ func TestLifecycleHandler_RefundedRenewal(t *testing.T) {
 			},
 		},
 		{
-			name:    "unknown subscription is a logged no-op",
+			name:    "a subscription with no candidate is still cancelled so it never renews",
 			arrange: func(f *lifecycleFixture) { f.mirror.unknownSubs["sub_1"] = true },
 			payload: func(t *testing.T) []byte { return refundEvent(t, "inv_r3", nil) },
 			check: func(t *testing.T, f *lifecycleFixture) {
-				require.Empty(t, f.coll.cancels, "nothing of ours to cancel")
+				require.Len(t, f.mirror.refunds, 1)
+				require.Empty(t, f.mirror.refundedInvoices, "nothing applied")
+				require.Equal(t, []string{"sub_1"}, f.coll.cancels)
+			},
+		},
+		{
+			name: "no candidate and billing down: redelivered",
+			arrange: func(f *lifecycleFixture) {
+				f.mirror.unknownSubs["sub_1"] = true
+				f.coll.cancelErr = connect.NewError(connect.CodeUnavailable, "down")
+			},
+			payload: func(t *testing.T) []byte { return refundEvent(t, "inv_r8", nil) },
+			wantErr: true,
+			check: func(t *testing.T, f *lifecycleFixture) {
+				require.Equal(t, []string{"sub_1"}, f.coll.cancels)
 			},
 		},
 		{

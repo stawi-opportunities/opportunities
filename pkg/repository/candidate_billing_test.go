@@ -3,6 +3,8 @@
 package repository_test
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -470,45 +472,141 @@ func TestApplySubscriptionRefund_RecordsOnlyWhenTheRefundedPeriodIsNotHeld(t *te
 	}
 }
 
-// A renewal paid on its hosted page has a checkout row: the event and the
-// checkout refund watch claim the same refund_applied_at, so whichever
-// comes first applies it and the other is a no-op.
-func TestApplySubscriptionRefund_SharesTheCheckoutClaimWithTheRefundWatch(t *testing.T) {
+// subscriptionPayment records a paid billing subscription checkout (signup
+// or a renewal paid on its hosted page) of invoice inv.
+func (e *passEnv) subscriptionPayment(prompt, cand, sub, inv string) {
+	e.t.Helper()
+	e.exec(`INSERT INTO candidate_checkouts (prompt_id, candidate_id, plan_id, status, paid_at, activated_at,
+	        kind, billing_subscription_id, billing_invoice_id)
+	        VALUES ($1, $2, 'starter', 'paid', now(), now(), 'subscription', $3, $4)`, prompt, cand, sub, inv)
+}
+
+// checkoutRefund reads a checkout's refund state and whether it is applied.
+func (e *passEnv) checkoutRefund(prompt string) (state string, applied bool) {
+	e.t.Helper()
+	require.NoError(e.t, e.db.QueryRowContext(e.ctx,
+		`SELECT refund_state, refund_applied_at IS NOT NULL FROM candidate_checkouts WHERE prompt_id = $1`, prompt).
+		Scan(&state, &applied))
+	return state, applied
+}
+
+// A subscription payment's full refund is owned by billing's
+// subscription.refunded event: the hosted-checkout refund watch only
+// records it, and the event claims the same refund_applied_at.
+func TestApplySubscriptionRefund_EventOwnsSubscriptionCheckouts(t *testing.T) {
 	e := newPassEnv(t)
 	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
-	renewalCheckout := func(prompt, cand, sub, inv string) {
-		e.exec(`INSERT INTO candidate_checkouts (prompt_id, candidate_id, plan_id, status, paid_at, activated_at,
-		        kind, billing_subscription_id, billing_invoice_id)
-		        VALUES ($1, $2, 'starter', 'paid', now(), now(), 'subscription', $3, $4)`, prompt, cand, sub, inv)
-	}
-	refundApplied := func(prompt string) bool {
-		var n int
-		require.NoError(t, e.db.QueryRowContext(e.ctx,
-			`SELECT count(*) FROM candidate_checkouts WHERE prompt_id = $1 AND refund_applied_at IS NOT NULL
-			   AND refund_state = 'full'`, prompt).Scan(&n))
-		return n == 1
-	}
 
-	// Event first: the checkout is claimed, the watch then finds it applied.
-	a := e.subscribe("prof_rf_event_first", "sub_ef", end)
-	renewalCheckout("sess_ef", a.ID, "sub_ef", "inv_ef")
-	out, err := e.repo.ApplySubscriptionRefund(e.ctx, e.refundOf("sub_ef", "inv_ef", end))
+	// Watch first: recorded only, access untouched; the event applies it.
+	a := e.subscribe("prof_rf_watch_first", "sub_wf", end)
+	e.subscriptionPayment("sess_wf", a.ID, "sub_wf", "inv_wf")
+	out, err := e.repo.ApplyFullRefund(e.ctx, "sess_wf")
+	require.NoError(t, err)
+	require.False(t, out.Applied)
+	require.True(t, out.Deferred)
+	require.Equal(t, domain.SubscriptionPaid, e.get(a.ID).Subscription, "the watch never ends a subscription period")
+	state, applied := e.checkoutRefund("sess_wf")
+	require.Equal(t, "full", state)
+	require.False(t, applied)
+	out, err = e.repo.ApplyFullRefund(e.ctx, "sess_wf")
+	require.NoError(t, err)
+	require.True(t, out.Deferred, "still waiting for the event")
+
+	out, err = e.repo.ApplySubscriptionRefund(e.ctx, e.refundOf("sub_wf", "inv_wf", end))
+	require.NoError(t, err)
+	require.True(t, out.Applied)
+	require.True(t, out.EndedAccess)
+	_, applied = e.checkoutRefund("sess_wf")
+	require.True(t, applied, "the refund-cancel retry covers it")
+	out, err = e.repo.ApplyFullRefund(e.ctx, "sess_wf")
+	require.NoError(t, err)
+	require.False(t, out.Applied)
+	require.False(t, out.Deferred, "applied: nothing left to record")
+
+	// Event first: the watch then finds it applied.
+	b := e.subscribe("prof_rf_event_first", "sub_ef", end)
+	e.subscriptionPayment("sess_ef", b.ID, "sub_ef", "inv_ef")
+	out, err = e.repo.ApplySubscriptionRefund(e.ctx, e.refundOf("sub_ef", "inv_ef", end))
 	require.NoError(t, err)
 	require.True(t, out.EndedAccess)
-	require.True(t, refundApplied("sess_ef"), "the refund-cancel retry covers it too")
 	out, err = e.repo.ApplyFullRefund(e.ctx, "sess_ef")
 	require.NoError(t, err)
 	require.False(t, out.Applied)
+	require.False(t, out.Deferred)
+}
 
-	// Watch first: the event finds the checkout applied.
-	b := e.subscribe("prof_rf_watch_first", "sub_wf", end)
-	renewalCheckout("sess_wf", b.ID, "sub_wf", "inv_wf")
-	out, err = e.repo.ApplyFullRefund(e.ctx, "sess_wf")
+// A late refund of the signup invoice after billing auto-renewed: the
+// watch leaves it alone and the event, knowing the signup period, records
+// it without ending the newer, unrefunded period.
+func TestApplySubscriptionRefund_LateSignupRefundKeepsTheRenewal(t *testing.T) {
+	e := newPassEnv(t)
+	signupEnd := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	c := e.subscribe("prof_rf_late_signup", "sub_ls", signupEnd.Add(2*time.Hour))
+	e.subscriptionPayment("sess_signup_ls", c.ID, "sub_ls", "inv_signup_ls")
+	renewed := signupEnd.AddDate(0, 1, 0)
+	_, err := e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+		Kind: billing.ChangePaid, SubscriptionID: "sub_ls", PeriodEnd: renewed})
 	require.NoError(t, err)
-	require.True(t, out.EndedAccess)
-	out, err = e.repo.ApplySubscriptionRefund(e.ctx, e.refundOf("sub_wf", "inv_wf", end))
+
+	out, err := e.repo.ApplyFullRefund(e.ctx, "sess_signup_ls")
 	require.NoError(t, err)
-	require.False(t, out.Applied, "already applied by the watch")
+	require.True(t, out.Deferred)
+	require.Equal(t, domain.SubscriptionPaid, e.get(c.ID).Subscription)
+
+	out, err = e.repo.ApplySubscriptionRefund(e.ctx, e.refundOf("sub_ls", "inv_signup_ls", signupEnd))
+	require.NoError(t, err)
+	require.True(t, out.Applied)
+	require.False(t, out.EndedAccess)
+	got := e.get(c.ID)
+	require.Equal(t, domain.SubscriptionPaid, got.Subscription)
+	require.True(t, renewed.Equal(*got.CurrentPeriodEnd), "the renewed period stays")
+}
+
+// The refund watch and the refunded event racing on one invoice take
+// their locks in one order: no deadlock, and the event applies it once.
+func TestApplySubscriptionRefund_RacesTheRefundWatch(t *testing.T) {
+	e := newPassEnv(t)
+	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	for i := range 25 {
+		prof, sub, inv, prompt := fmt.Sprintf("prof_race_%d", i), fmt.Sprintf("sub_race_%d", i),
+			fmt.Sprintf("inv_race_%d", i), fmt.Sprintf("sess_race_%d", i)
+		c := e.subscribe(prof, sub, end)
+		e.subscriptionPayment(prompt, c.ID, sub, inv)
+
+		var wg sync.WaitGroup
+		errs := make(chan error, 4)
+		applied := make(chan bool, 4)
+		for range 2 {
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				_, err := e.repo.ApplyFullRefund(e.ctx, prompt)
+				errs <- err
+			}()
+			go func() {
+				defer wg.Done()
+				out, err := e.repo.ApplySubscriptionRefund(e.ctx, e.refundOf(sub, inv, end))
+				errs <- err
+				applied <- out.Applied
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		close(applied)
+		for err := range errs {
+			require.NoError(t, err, "round %d (a deadlock is 40P01)", i)
+		}
+		n := 0
+		for a := range applied {
+			if a {
+				n++
+			}
+		}
+		require.Equal(t, 1, n, "round %d: applied once", i)
+		require.Equal(t, domain.SubscriptionFree, e.get(c.ID).Subscription, "round %d", i)
+		_, done := e.checkoutRefund(prompt)
+		require.True(t, done, "round %d", i)
+	}
 }
 
 func TestApplySubscriptionRefund_UnknownSubscription(t *testing.T) {

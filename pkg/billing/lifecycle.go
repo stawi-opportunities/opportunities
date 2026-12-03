@@ -200,7 +200,8 @@ func (h *LifecycleHandler) paid(ctx context.Context, evt LifecycleEvent) error {
 // period it paid for, then the subscription is cancelled in billing so it
 // never renews. The cancel runs on every delivery (billing answers
 // FailedPrecondition once it is no longer active), so a failed cancel is
-// retried by redelivery even though the refund was already applied.
+// retried by redelivery even though the refund was already applied. A
+// subscription with no candidate row is still cancelled.
 func (h *LifecycleHandler) refunded(ctx context.Context, evt LifecycleEvent) error {
 	log := util.Log(ctx).WithField("subscription_id", evt.SubscriptionID).WithField("invoice_id", evt.InvoiceID)
 	if state := stringFromData(evt.Data, "refund_state"); !strings.EqualFold(state, RefundFull) {
@@ -219,7 +220,12 @@ func (h *LifecycleHandler) refunded(ctx context.Context, evt LifecycleEvent) err
 		PeriodEnd:      timeFromData(evt.Data, "period_end"),
 		RefundedAmount: stringFromData(evt.Data, "refunded_amount"),
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrCandidateUnknown):
+		// Nothing to end here, but the refunded subscription must still
+		// never renew.
+		log.Warn("billing lifecycle: refunded subscription has no candidate; cancelling it in billing only")
+	case err != nil:
 		return err
 	}
 	if out.Applied {

@@ -334,21 +334,32 @@ func (r *CandidateRepository) TouchBillingSynced(ctx context.Context, candidateI
 // ApplyFullRefund implements billing.SubscriptionMirror. The checkout's
 // refund_applied_at is claimed first; only the claimer changes the
 // candidate, so concurrent or repeated sweeps apply a refund once. The
-// candidate's paid period ends now only when the refunded payment is what
-// they hold (the billing subscription it started, or the pass it granted);
-// a refund of an older payment superseded by a later one records only.
+// candidate's paid period ends now only when the refunded pass is what
+// they hold; a refund of an older pass superseded by a later one records
+// only.
+//
+// A billing subscription checkout (signup or a renewal paid on its hosted
+// page) is not applied here: the checkout does not say which period it
+// paid for, and a late refund of the signup after a renewal must not end
+// the newer period. Its full refund is recorded (refund_state) and left
+// to billing's subscription.refunded event (ApplySubscriptionRefund),
+// which carries the refunded period and claims the same refund_applied_at.
 func (r *CandidateRepository) ApplyFullRefund(ctx context.Context, promptID string) (billing.RefundOutcome, error) {
 	var out billing.RefundOutcome
 	err := r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
-		// Lock the candidate before claiming the checkout, in the same
+		// Lock the candidate before touching the checkout, in the same
 		// order as ApplySubscriptionRefund (candidate, then checkout), so
 		// the refund watch and the refunded event never deadlock.
-		var owner string
-		if err := tx.Raw(`SELECT candidate_id FROM candidate_checkouts WHERE prompt_id = ?`, promptID).
-			Scan(&owner).Error; err != nil {
+		var head struct {
+			CandidateID           string
+			Kind                  string
+			BillingSubscriptionID string
+		}
+		if err := tx.Raw(`SELECT candidate_id, kind, billing_subscription_id FROM candidate_checkouts WHERE prompt_id = ?`,
+			promptID).Scan(&head).Error; err != nil {
 			return fmt.Errorf("repository: read refunded checkout %s: %w", promptID, err)
 		}
-		cand, err := r.resolveKeyTx(tx, owner)
+		cand, err := r.resolveKeyTx(tx, head.CandidateID)
 		if err != nil && !errors.Is(err, ErrCandidateNotFound) {
 			return err
 		}
@@ -356,6 +367,17 @@ func (r *CandidateRepository) ApplyFullRefund(ctx context.Context, promptID stri
 			if err := lockCandidate(tx, cand.ID); err != nil {
 				return err
 			}
+		}
+		if head.Kind == billing.KindSubscription || head.BillingSubscriptionID != "" {
+			res := tx.Exec(`
+UPDATE candidate_checkouts SET refund_state = 'full', refund_checked_at = now(), updated_at = now()
+ WHERE prompt_id = ? AND status = 'paid' AND refund_applied_at IS NULL`, promptID)
+			if res.Error != nil {
+				return fmt.Errorf("repository: record subscription refund %s: %w", promptID, res.Error)
+			}
+			out.Deferred = res.RowsAffected > 0
+			out.BillingSubscriptionID = head.BillingSubscriptionID
+			return nil
 		}
 		var row billing.CheckoutRecord
 		res := tx.Raw(`
@@ -371,7 +393,6 @@ RETURNING prompt_id, candidate_id, plan_id, subscription_id, kind, billing_subsc
 			return nil // already applied, or not a paid checkout
 		}
 		out.Applied = true
-		out.BillingSubscriptionID = row.BillingSubscriptionID
 		if cand == nil {
 			return nil // the marker records the refund; nothing to end
 		}
@@ -379,10 +400,6 @@ RETURNING prompt_id, candidate_id, plan_id, subscription_id, kind, billing_subsc
 		// Re-read under the lock: the row may have moved since it was resolved.
 		if err := tx.Where("id = ?", cand.ID).First(cand).Error; err != nil {
 			return fmt.Errorf("repository: reload candidate %s: %w", cand.ID, err)
-		}
-		if row.BillingSubscriptionID != "" {
-			out.EndedAccess, err = refundBillingSubscription(tx, cand, row.BillingSubscriptionID, row.BillingInvoiceID, time.Time{})
-			return err
 		}
 		if cand.SubscriptionID != row.PromptID && (row.SubscriptionID == "" || cand.SubscriptionID != row.SubscriptionID) {
 			return nil
@@ -403,6 +420,8 @@ RETURNING prompt_id, candidate_id, plan_id, subscription_id, kind, billing_subsc
 // refund watch and this event apply it once between them); without one, a
 // receipt per invoice makes it once. The claimer blocks every later grant
 // of the subscription and ends the paid period when it is the one held.
+// This is the only path that ends a subscription payment's period
+// (ApplyFullRefund defers subscription checkouts to it).
 func (r *CandidateRepository) ApplySubscriptionRefund(ctx context.Context, rf billing.SubscriptionRefund) (billing.RefundOutcome, error) {
 	sub, inv := strings.TrimSpace(rf.SubscriptionID), strings.TrimSpace(rf.InvoiceID)
 	if sub == "" || inv == "" {

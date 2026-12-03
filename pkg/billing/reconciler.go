@@ -54,9 +54,11 @@ func (r *Reconciler) WithSubscriptionSync(reader SubscriptionReader, mirror Subs
 }
 
 // WithRefundWatch makes each Run read the refund signal of recently paid
-// seeker plan checkouts: a full refund ends the paid period now (free plan)
-// and cancels the billing subscription so it never renews; a partial
-// refund is recorded only.
+// seeker plan checkouts: a full refund of a one-month pass ends it now
+// (free plan); a full refund of a billing subscription payment is recorded
+// and left to billing's subscription.refunded event, which knows the
+// refunded period (the cancel of a refunded subscription is retried here);
+// a partial refund is recorded only.
 func (r *Reconciler) WithRefundWatch(refunds SessionRefundReader, rows RefundStore, mirror SubscriptionMirror, collection CollectionClient) *Reconciler {
 	r.refunds, r.refundRows, r.mirror, r.collection = refunds, rows, mirror, collection
 	return r
@@ -367,6 +369,10 @@ func (r *Reconciler) watchRefunds(ctx context.Context, res *ReconcileResult) {
 			if out.Applied {
 				res.RefundsApplied++
 				l.WithField("ended_access", out.EndedAccess).Info("billing: reconcile: full refund applied")
+			}
+			if out.Deferred {
+				l.WithField("subscription_id", out.BillingSubscriptionID).
+					Info("billing: reconcile: full refund of a subscription payment recorded; billing's subscription.refunded event ends its period")
 			}
 		case RefundPartial:
 			if recErr := r.refundRows.RecordRefundCheck(ctx, c.PromptID, ref.State, ref.Amount); recErr != nil {
