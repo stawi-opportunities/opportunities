@@ -30,6 +30,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 	"github.com/stawi-opportunities/opportunities/apps/calendar/gen/calendar/v1/calendarv1connect"
 	"github.com/stawi-opportunities/opportunities/pkg/background"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/calendarclient"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
@@ -214,13 +215,35 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	default:
 		drafts = repository.NewPostDraftRepository(dbPool, registry)
 	}
+	// Paid posts: the hosted checkout (as the seeker products), with the
+	// checkout ledger in this service's database.
+	var postCheckout billing.Gateway
+	var postLedger *billing.Store
+	if posts != nil && strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
+		sqlDB, dbErr := dbPool.DB(ctx, false).DB()
+		if dbErr != nil {
+			return nil, fmt.Errorf("ats: posting ledger: %w", dbErr)
+		}
+		postLedger = billing.NewStore(sqlDB)
+		postCheckout = billing.NewPaymentGateway(nil, billing.GatewayOptions{
+			PublicSiteURL:         cfg.PublicSiteURL,
+			CheckoutServiceURI:    cfg.CheckoutServiceURI,
+			CheckoutInternalToken: cfg.CheckoutInternalToken,
+			CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+		})
+		log.Info("ats: paid job posts through the hosted checkout")
+	} else if posts != nil {
+		log.Warn("ats: CHECKOUT_SERVICE_URI unset — only free posts can be posted")
+	}
 	if catalog == nil && posts != nil {
 		log.Warn("ats: MATCHING_SERVICE_URI unset — free posts take no applications (their catalog state cannot be read)")
 	}
 	biz := business.NewService(business.Deps{
-		Catalog: catalog,
-		Posts:   posts,
-		Drafts:  drafts,
+		Catalog:      catalog,
+		Posts:        posts,
+		Drafts:       drafts,
+		PostCheckout: postCheckout,
+		PostLedger:   postLedger,
 		PostLimits: repository.PostLimits{
 			PerPosterPerDay: cfg.PostsPerPosterDaily, OpenPerPoster: cfg.PostsOpenMax, GlobalPerDay: cfg.PostsGlobalDaily,
 		},
@@ -272,17 +295,19 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		poll = 15 * time.Second
 	}
 	worker := &business.OutboxWorker{
-		Outbox:              outbox,
-		Notify:              notifyClient,
-		Template:            cfg.MessageTemplateInterviewScheduled,
-		ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
-		InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
-		ProposedTemplate:    cfg.MessageTemplateInterviewProposed,
-		ApplicantTemplate:   cfg.MessageTemplateApplicantNew,
-		IntakeLinkTemplate:  cfg.MessageTemplatePostIntakeLink,
-		IntakeHelpTemplate:  cfg.MessageTemplatePostIntakeHelp,
-		Listings:            listings,
-		Interval:            poll,
+		Outbox:               outbox,
+		Notify:               notifyClient,
+		Template:             cfg.MessageTemplateInterviewScheduled,
+		ApplicationTemplate:  cfg.MessageTemplateApplicationUpdated,
+		InviteTemplate:       cfg.MessageTemplateWorkspaceInvite,
+		ProposedTemplate:     cfg.MessageTemplateInterviewProposed,
+		ApplicantTemplate:    cfg.MessageTemplateApplicantNew,
+		IntakeLinkTemplate:   cfg.MessageTemplatePostIntakeLink,
+		IntakeHelpTemplate:   cfg.MessageTemplatePostIntakeHelp,
+		IntakePayTemplate:    cfg.MessageTemplatePostIntakePay,
+		PostExpiringTemplate: cfg.MessageTemplatePostExpiring,
+		Listings:             listings,
+		Interval:             poll,
 	}
 	// Frame owns the drain goroutine (one background consumer per service).
 	outboxLoop := background.Loop{Name: "notification-outbox", Run: func(bgCtx context.Context) error {
@@ -329,9 +354,61 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 				} else if n > 0 {
 					util.Log(bgCtx).WithField("expired", n).Info("ats: expired posts closed")
 				}
+				if n, err := biz.PurgeUnpaidPosts(bgCtx, 200); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: unpaid post purge failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("purged", n).Info("ats: abandoned unpaid posts deleted")
+				}
+				if n, err := biz.RemindExpiringPosts(bgCtx, 200); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: post reminder sweep failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("reminded", n).Info("ats: posters told their posts end soon")
+				}
 			}
 		}
 	}}
+
+	// Posting payments the poster never came back for are confirmed by
+	// polling the checkout (each replica may sweep: activation is claimed).
+	reconcileEvery := time.Duration(cfg.PostPaymentReconcileSeconds) * time.Second
+	if reconcileEvery <= 0 {
+		reconcileEvery = time.Minute
+	}
+	paymentLoop := background.Loop{Name: "post-payments", Run: func(bgCtx context.Context) error {
+		if postLedger == nil {
+			return nil
+		}
+		t := time.NewTicker(reconcileEvery)
+		defer t.Stop()
+		// Refunds the checkout reports are checked less often (each paid
+		// checkout of the last 30 days is asked about).
+		refunds := time.NewTicker(10 * time.Minute)
+		defer refunds.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return nil
+			case <-t.C:
+				if res, err := biz.ReconcilePostPayments(bgCtx); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: posting payment sweep failed")
+				} else if res.Activated > 0 || res.Failed > 0 {
+					util.Log(bgCtx).WithField("activated", res.Activated).WithField("failed", res.Failed).Info("ats: posting payments resolved")
+				}
+			case <-refunds.C:
+				if n, err := biz.SweepPostRefunds(bgCtx, 500); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: posting refund sweep failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("refunded", n).Info("ats: refunded posting payments applied")
+				}
+			}
+		}
+	}}
+	if postLedger != nil && notifyClient != nil {
+		if err := notify.EnsureDefinitions(ctx, notifyClient, notify.PostingCatalog(
+			cfg.MessageTemplatePostIntakePay, cfg.MessageTemplatePostExpiring)); err != nil {
+			log.WithError(err).Warn("ats: paid posting templates not ensured; those messages wait in the outbox")
+		}
+	}
 
 	allowDev := !cfg.AuthRequireJWT
 	var authenticator security.Authenticator
@@ -353,6 +430,8 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		Authenticator:   authenticator,
 		AllowDevHeaders: allowDev,
 		Idempotency:     idem,
+		// Operators record posting refunds (admin role on their token).
+		Admin: &httpmw.AdminAuthConfig{Authenticator: authenticator, AllowUnauthenticated: false},
 	})
 	if err != nil {
 		return nil, err
@@ -365,7 +444,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	queueOpts = append(queueOpts, intakeOpts...)
 	return append(queueOpts,
 		frame.WithHTTPHandler(httpmw.CORS(origins, mux)),
-		background.Option(outboxLoop, sweepLoop, postExpiryLoop),
+		background.Option(outboxLoop, sweepLoop, postExpiryLoop, paymentLoop),
 	), nil
 }
 

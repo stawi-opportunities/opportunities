@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"sync"
 	"testing"
@@ -36,7 +37,19 @@ func TestPostSuite(t *testing.T) {
 	suite.Run(t, new(PostSuite))
 }
 
-const posterPhone = "+254712345678"
+// newPhone is a Kenyan mobile number no other test uses: the suite's tests
+// share one database, and a phone is a free-post identity.
+func newPhone() string {
+	phoneSeq.Lock()
+	defer phoneSeq.Unlock()
+	phoneSeq.n++
+	return fmt.Sprintf("+2547%02d%06d", time.Now().UnixNano()%90+10, phoneSeq.n)
+}
+
+var phoneSeq struct {
+	sync.Mutex
+	n int
+}
 
 func (s *PostSuite) start(t *testing.T) (context.Context, *Deps, hireServer) {
 	ctx, deps := s.CreateServiceInMode(t, nil, tenancy.ModeHybrid)
@@ -88,14 +101,17 @@ func (s *PostSuite) TestPost_CreateApplyAndManageInHire() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
 	poster, seeker, other := "poster-"+util.IDString(), "seeker-"+util.IDString(), "other-"+util.IDString()
-	deps.Emails.VerifyPhone(poster, posterPhone)
+	phone := newPhone()
+	deps.Emails.VerifyPhone(poster, phone)
 
 	cfg, err := srv.as(poster, "").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
 	require.NoError(t, err)
 	require.True(t, cfg.GetEnabled())
 	require.Empty(t, cfg.GetBlocker())
 	require.Empty(t, cfg.GetWorkspaceId(), "no workspace before the first post")
-	require.Equal(t, []int32{14, 21, 30}, cfg.GetDurationDays())
+	require.Equal(t, []int32{7, 14, 30}, cfg.GetDurationDays())
+	require.True(t, cfg.GetFreePostAvailable())
+	require.EqualValues(t, 7, cfg.GetFreePostDays())
 
 	created, err := srv.as(poster, "").CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
 	require.NoError(t, err)
@@ -106,7 +122,8 @@ func (s *PostSuite) TestPost_CreateApplyAndManageInHire() {
 	require.NotEmpty(t, p.GetWorkspaceId())
 	exp, err := time.Parse(time.RFC3339, p.GetExpiresAt())
 	require.NoError(t, err)
-	require.WithinDuration(t, time.Now().AddDate(0, 0, 21), exp, time.Minute, "21 days by default")
+	require.WithinDuration(t, time.Now().AddDate(0, 0, 7), exp, time.Minute, "the free post: 7 days")
+	require.True(t, p.GetFree())
 
 	// The personal workspace is a Hire workspace the poster owns, with its
 	// own partition (made once, through tenancy, like a company's).
@@ -118,8 +135,10 @@ func (s *PostSuite) TestPost_CreateApplyAndManageInHire() {
 	require.Equal(t, "personal", ws.GetKind())
 	require.Equal(t, "owner", ws.GetRole())
 	require.Len(t, deps.Partitions.Created, 1)
+	s.buyCredits(ctx, deps, srv, poster, "post_7d_x5")
 	second, err := srv.as(poster, "").CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
 	require.NoError(t, err)
+	require.Equal(t, "open", second.GetPost().GetStatus(), "a credit of the pack pays for it")
 	require.Equal(t, ws.GetId(), second.GetPost().GetWorkspaceId(), "one personal workspace per poster")
 	require.Len(t, deps.Partitions.Created, 1)
 	cfg, err = srv.as(poster, "").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
@@ -138,7 +157,7 @@ func (s *PostSuite) TestPost_CreateApplyAndManageInHire() {
 	require.Equal(t, poster, l.Post.PosterProfileID)
 	raw, err := json.Marshal(l)
 	require.NoError(t, err)
-	require.NotContains(t, string(raw), "712345678", "no contact number anywhere in the listing")
+	require.NotContains(t, string(raw), phone[4:], "no contact number anywhere in the listing")
 	require.NotContains(t, string(raw), "contact_")
 
 	// A seeker applies on the site; the poster is told.
@@ -222,7 +241,7 @@ func (s *PostSuite) TestPost_Rules() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
 	poster, unverified := "poster-"+util.IDString(), "unverified-"+util.IDString()
-	deps.Emails.VerifyPhone(poster, posterPhone)
+	deps.Emails.VerifyPhone(poster, newPhone())
 	deps.Emails.Unverified(unverified)
 
 	cfg, err := srv.as(unverified, "").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
@@ -256,7 +275,7 @@ func (s *PostSuite) TestPost_Rules() {
 		{"start long after", poster, with(func(p *atsv1.PostInput) {
 			p.StartDate = time.Now().AddDate(0, 6, 0).Format(time.DateOnly)
 		}), 0, connect.CodeInvalidArgument, "start date"},
-		{"odd duration", poster, houseHelp(), 10, connect.CodeInvalidArgument, "14, 21 or 30"},
+		{"odd duration", poster, houseHelp(), 10, connect.CodeInvalidArgument, "7, 14, 30"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -285,7 +304,7 @@ func (s *PostSuite) TestPost_OnlyStawiCVAccounts() {
 	cfg, err := deps.Svc.GetPostingConfig(other)
 	require.NoError(t, err)
 	require.False(t, cfg.Enabled)
-	_, err = deps.Svc.CreatePost(other, business.PostInput{Occupation: "Cook"}, 0)
+	_, _, err = deps.Svc.CreatePost(other, business.PostInput{Occupation: "Cook"}, 0, "")
 	require.ErrorIs(t, err, models.ErrPrecondition)
 }
 
@@ -294,7 +313,11 @@ func (s *PostSuite) TestPost_DailyLimitHoldsUnderConcurrency() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
 	poster := "poster-" + util.IDString()
-	deps.Emails.VerifyPhone(poster, posterPhone)
+	deps.Emails.VerifyPhone(poster, newPhone())
+	// The free post, then a pack: the parallel creates spend credits.
+	_, err := srv.as(poster, "").CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	require.NoError(t, err)
+	s.buyCredits(ctx, deps, srv, poster, "post_7d_x10")
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -312,23 +335,24 @@ func (s *PostSuite) TestPost_DailyLimitHoldsUnderConcurrency() {
 		})
 	}
 	wg.Wait()
-	require.Equal(t, 3, codes[0], "3 posts a day: %v", codes)
-	require.Equal(t, 5, codes[connect.CodeResourceExhausted], "%v", codes)
+	require.Equal(t, 2, codes[0], "3 posts a day, the free one included: %v", codes)
+	require.Equal(t, 6, codes[connect.CodeResourceExhausted], "%v", codes)
+	cfg, err := srv.as(poster, "").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+	require.Equal(t, []*atsv1.PostCredits{{Days: 7, Count: 8}}, protoCredits(cfg), "a refused create spends no credit")
 }
 
 func (s *PostSuite) TestPost_EditCloseRenewExpire() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
 	poster := "poster-" + util.IDString()
-	deps.Emails.VerifyPhone(poster, posterPhone)
+	deps.Emails.VerifyPhone(poster, newPhone())
 	me := srv.as(poster, "")
 
-	created, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 14})
+	created, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
 	require.NoError(t, err)
 	id := created.GetPost().GetId()
-	require.False(t, created.GetPost().GetRenewable(), "14 days left: not yet renewable")
-	_, err = me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id})
-	require.Equal(t, connect.CodeFailedPrecondition, code(err))
+	require.True(t, created.GetPost().GetRenewable(), "days can be added to a running post")
 
 	// An edit that asks the seeker for money is held by the scam check.
 	edit := houseHelp()
@@ -360,9 +384,11 @@ func (s *PostSuite) TestPost_EditCloseRenewExpire() {
 	_, err = me.UpdateMyPost(ctx, &atsv1.UpdateMyPostRequest{Id: id, Post: houseHelp()})
 	require.Equal(t, connect.CodeFailedPrecondition, code(err), "an expired post is renewed, not edited")
 
-	// Renewing puts it back for the new duration.
+	// Renewing (paid for with a credit) puts it back for the new duration.
+	s.buyCredits(ctx, deps, srv, poster, "post_30d_x5")
 	ren, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 30})
 	require.NoError(t, err)
+	require.Nil(t, ren.GetPayment(), "a credit paid for it")
 	require.Equal(t, "open", ren.GetPost().GetStatus())
 	exp, err := time.Parse(time.RFC3339, ren.GetPost().GetExpiresAt())
 	require.NoError(t, err)
@@ -381,7 +407,7 @@ func (s *PostSuite) TestPost_EditCloseRenewExpire() {
 	require.Equal(t, connect.CodeFailedPrecondition, code(err))
 
 	// Closing is for good, and twice is harmless.
-	second, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	second, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 30})
 	require.NoError(t, err)
 	sid := second.GetPost().GetId()
 	for range 2 {
@@ -401,7 +427,7 @@ func (s *PostSuite) TestPost_IdempotentCreate() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
 	poster := "poster-" + util.IDString()
-	deps.Emails.VerifyPhone(poster, posterPhone)
+	deps.Emails.VerifyPhone(poster, newPhone())
 	key := "post-" + util.IDString()
 	var ids []string
 	keyed := withHeader(srv, poster, "Idempotency-Key", key)
@@ -440,11 +466,12 @@ func (s *PostSuite) TestPost_RenewCapAndEditLimit() {
 	ctx, deps, srv := s.start(t)
 	deps.Svc.PostLimits = repository.PostLimits{PerPosterPerDay: 5, OpenPerPoster: 2, GlobalPerDay: 100}
 	poster := "poster-" + util.IDString()
-	deps.Emails.VerifyPhone(poster, posterPhone)
+	deps.Emails.VerifyPhone(poster, newPhone())
 	me := srv.as(poster, "")
 
 	first, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
 	require.NoError(t, err)
+	s.buyCredits(ctx, deps, srv, poster, "post_7d_x5")
 	s.setExpiry(ctx, deps, first.GetPost().GetId(), time.Now().Add(-time.Hour))
 	_, err = deps.Svc.ExpirePosts(ctx, 10)
 	require.NoError(t, err)
@@ -454,6 +481,9 @@ func (s *PostSuite) TestPost_RenewCapAndEditLimit() {
 	}
 	_, err = me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: first.GetPost().GetId()})
 	require.Equal(t, connect.CodeResourceExhausted, code(err), "two running already")
+	cfg, err := me.GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+	require.Equal(t, []*atsv1.PostCredits{{Days: 7, Count: 3}}, protoCredits(cfg), "the refused renewal spent no credit")
 
 	second, err := me.ListMyPosts(ctx, &atsv1.ListMyPostsRequest{})
 	require.NoError(t, err)
@@ -489,7 +519,7 @@ func (s *PostSuite) TestPost_PersonalWorkspaceHasItsOwnLimits() {
 	t := s.T()
 	ctx, deps, srv := s.start(t)
 	owner := "owner-" + util.IDString()
-	deps.Emails.VerifyPhone(owner, posterPhone)
+	deps.Emails.VerifyPhone(owner, newPhone())
 	for _, name := range []string{"Acme One", "Acme Two", "Acme Three"} {
 		_, err := srv.as(owner, "").CreateWorkspace(ctx, &atsv1.CreateWorkspaceRequest{Name: name})
 		require.NoError(t, err)

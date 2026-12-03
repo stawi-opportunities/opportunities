@@ -48,12 +48,17 @@ type CheckoutRecord struct {
 	// RefundCheckedAt rotates the refund watch through paid checkouts.
 	RefundCheckedAt *time.Time `gorm:"type:timestamptz"`
 	// RefundAppliedAt is the claim that a full refund ended what this
-	// payment bought (set once, in the same transaction as the candidate
-	// change), so replays never end a later purchase.
-	RefundAppliedAt *time.Time `gorm:"type:timestamptz"`
+	// payment bought (seeker plans: set once, in the same transaction as
+	// the candidate change, so replays never end a later purchase; refunded
+	// job posts: set once the withdrawal completed, retried while NULL).
+	RefundAppliedAt *time.Time `gorm:"type:timestamptz;index:idx_candidate_checkouts_refund_unapplied,where:status = 'refunded' AND refund_applied_at IS NULL"`
 	// RefundCancelledAt is when the refunded subscription's renewal was
 	// cancelled in billing; NULL with RefundAppliedAt set means retry.
 	RefundCancelledAt *time.Time `gorm:"type:timestamptz"`
+	// PartialRefundSeen is the refunded amount of a partial refund already
+	// reported to operators ("" when none was): reported again only when
+	// the amount changes.
+	PartialRefundSeen string `gorm:"type:text;not null;default:''"`
 }
 
 func (CheckoutRecord) TableName() string { return "candidate_checkouts" }

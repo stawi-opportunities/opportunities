@@ -8,6 +8,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 )
 
 // --- Free job posts (self-service) ---
@@ -20,16 +21,35 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 	if !cfg.Enabled {
 		return &atsv1.GetPostingConfigResponse{}, nil
 	}
-	durations := make([]int32, len(business.PostDurations))
-	for i, d := range business.PostDurations {
-		durations[i] = int32(d) //nolint:gosec // 14, 21 or 30
+	days := business.PostDurations()
+	durations := make([]int32, len(days))
+	for i, d := range days {
+		durations[i] = int32(d) //nolint:gosec // a few days to a month
+	}
+	catalog := billing.Posting()
+	var prices []*atsv1.PostPrice
+	for _, p := range catalog.Products() {
+		prices = append(prices, &atsv1.PostPrice{
+			ProductId: string(p.ID), Days: int32(p.Days), Posts: int32(p.Posts), //nolint:gosec // small catalog values
+			UsdCents: int32(p.USDCents), DiscountPercent: int32(p.DiscountPercent), //nolint:gosec // small catalog values
+		})
+	}
+	var credits []*atsv1.PostCredits
+	for _, d := range days {
+		if n := cfg.Credits[d]; n > 0 {
+			credits = append(credits, &atsv1.PostCredits{Days: int32(d), Count: int32(n)}) //nolint:gosec // small counts
+		}
 	}
 	return &atsv1.GetPostingConfigResponse{
 		Enabled:             true,
 		Blocker:             cfg.Blocker,
 		WorkspaceId:         cfg.WorkspaceID,
 		DurationDays:        durations,
-		DefaultDurationDays: business.DefaultPostDays,
+		DefaultDurationDays: int32(business.DefaultPostDays()), //nolint:gosec // a few days
+		FreePostAvailable:   cfg.FreePostAvailable,
+		FreePostDays:        int32(catalog.FreePostDays), //nolint:gosec // a few days
+		Prices:              prices,
+		Credits:             credits,
 		PostsPerDay:         int32(cfg.Limits.PerPosterPerDay), //nolint:gosec // small configured limit
 		OpenPostsMax:        int32(cfg.Limits.OpenPerPoster),   //nolint:gosec // small configured limit
 		DescriptionMin:      business.PostDescriptionMin,
@@ -38,11 +58,11 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 }
 
 func (s *ConnectServer) CreatePost(ctx context.Context, req *atsv1.CreatePostRequest) (*atsv1.CreatePostResponse, error) {
-	pj, err := s.svc.CreatePost(ctx, postInput(req.GetPost()), req.GetDurationDays())
+	pj, payment, err := s.svc.CreatePost(ctx, postInput(req.GetPost()), req.GetDurationDays(), req.GetDraftToken())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
 	}
-	return &atsv1.CreatePostResponse{Post: postProto(*pj, time.Now().UTC())}, nil
+	return &atsv1.CreatePostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}, nil
 }
 
 func (s *ConnectServer) ListMyPosts(ctx context.Context, req *atsv1.ListMyPostsRequest) (*atsv1.ListMyPostsResponse, error) {
@@ -83,11 +103,37 @@ func (s *ConnectServer) CloseMyPost(ctx context.Context, req *atsv1.CloseMyPostR
 }
 
 func (s *ConnectServer) RenewMyPost(ctx context.Context, req *atsv1.RenewMyPostRequest) (*atsv1.RenewMyPostResponse, error) {
-	pj, err := s.svc.RenewMyPost(ctx, req.GetId(), req.GetDurationDays())
+	pj, payment, err := s.svc.RenewMyPost(ctx, req.GetId(), req.GetDurationDays())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
 	}
-	return &atsv1.RenewMyPostResponse{Post: postProto(*pj, time.Now().UTC())}, nil
+	return &atsv1.RenewMyPostResponse{Post: postProto(*pj, time.Now().UTC()), Payment: paymentProto(payment)}, nil
+}
+
+func (s *ConnectServer) BuyPostPack(ctx context.Context, req *atsv1.BuyPostPackRequest) (*atsv1.BuyPostPackResponse, error) {
+	payment, err := s.svc.BuyPostPack(ctx, req.GetProductId())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.BuyPostPackResponse{Payment: paymentProto(payment)}, nil
+}
+
+func (s *ConnectServer) GetPostPayment(ctx context.Context, req *atsv1.GetPostPaymentRequest) (*atsv1.GetPostPaymentResponse, error) {
+	st, err := s.svc.GetPostPayment(ctx, req.GetPaymentId())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	return &atsv1.GetPostPaymentResponse{Status: string(st.Status), ProductId: st.ProductID, PostId: st.PostID}, nil
+}
+
+func paymentProto(p *business.PostPayment) *atsv1.PostPayment {
+	if p == nil {
+		return nil
+	}
+	return &atsv1.PostPayment{
+		PaymentId: p.PromptID, ProductId: p.ProductID, RedirectUrl: p.RedirectURL,
+		UsdCents: int32(p.USDCents), Days: int32(p.Days), Posts: int32(p.Posts), //nolint:gosec // small catalog values
+	}
 }
 
 func postInput(p *atsv1.PostInput) business.PostInput {
@@ -109,6 +155,10 @@ func postProto(pj repository.PostedJob, now time.Time) *atsv1.Post {
 		status = "closed"
 	case models.PostExpired:
 		status = "expired"
+	case models.PostUnpaid:
+		status = "awaiting_payment"
+	case models.PostRefunded:
+		status = "refunded"
 	}
 	out := &atsv1.Post{
 		Id: j.ID, Occupation: p.Occupation, Title: j.Title, Description: j.Description,
@@ -116,6 +166,7 @@ func postProto(pj repository.PostedJob, now time.Time) *atsv1.Post {
 		BusinessName: j.EmployerName, WorkspaceId: pj.WorkspaceID,
 		Status: status, ExpiresAt: fmtTime(p.ExpiresAt), CreatedAt: fmtTime(p.CreatedAt),
 		UpdatedAt: fmtTime(j.ModifiedAt), HoldReason: p.HoldReason, Renewable: business.Renewable(p, now),
+		Free: p.Free, PendingPaymentId: p.PendingPromptID,
 	}
 	if p.PayMin > 0 || p.PayMax > 0 {
 		out.Pay = &atsv1.Pay{Min: p.PayMin, Max: p.PayMax, Currency: p.PayCurrency, Period: p.PayPeriod}

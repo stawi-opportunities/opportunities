@@ -1,6 +1,6 @@
 import { authRuntime } from '@/auth/runtime';
 
-// Free job posts: ats.v1.AtsService over Connect JSON (POST
+// Job posts (the first free, the rest paid): ats.v1.AtsService over Connect JSON (POST
 // <api>/ats/ats.v1.AtsService/<Method>) and the apps/api route for the
 // poster's catalog status. All need the signed-in user's token (the auth
 // runtime adds it). Posts carry no contact details: seekers apply in the
@@ -142,7 +142,7 @@ export interface Post {
   employmentType: string;
   startDate: string;
   businessName: string;
-  /** open | closed | expired */
+  /** open | closed | expired | awaiting_payment | refunded */
   status: string;
   expiresAt: string;
   createdAt: string;
@@ -151,6 +151,10 @@ export interface Post {
   renewable: boolean;
   /** The poster's personal Hire workspace (its applicants are there). */
   workspaceId: string;
+  /** The poster's one free post. */
+  free: boolean;
+  /** The checkout the post waits on ("" when none). */
+  pendingPaymentId: string;
 }
 
 /** What CreatePost / UpdateMyPost take (proto field names). */
@@ -181,17 +185,61 @@ export interface PostingConfig {
   openPostsMax: number;
   descriptionMin: number;
   descriptionMax: number;
+  /** True while the caller has not had their free post. */
+  freePostAvailable: boolean;
+  /** How long the free post stays up. */
+  freePostDays: number;
+  /** The posting products, shortest length first. */
+  prices: PostPrice[];
+  /** The caller's unused paid posts, by length. */
+  credits: PostCredits[];
+}
+
+/** One posting product: `posts` posts of `days` days each. */
+export interface PostPrice {
+  productId: string;
+  days: number;
+  /** 1, or a pack (5, 10). */
+  posts: number;
+  usdCents: number;
+  discountPercent: number;
+}
+
+/** How many unused paid posts of one length the caller has. */
+export interface PostCredits {
+  days: number;
+  count: number;
+}
+
+/** A checkout to send the poster to (redirectUrl). */
+export interface PostPayment {
+  paymentId: string;
+  productId: string;
+  redirectUrl: string;
+  usdCents: number;
+  days: number;
+  posts: number;
+}
+
+export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+
+export interface PostPaymentState {
+  status: PaymentStatus;
+  productId: string;
+  /** The post the payment is for ("" for a pack bought on its own). */
+  postId: string;
 }
 
 /** The server's fallbacks for limits an older or partial answer leaves out. */
 export const CONFIG_DEFAULTS = {
-  durationDays: [14, 21, 30],
-  defaultDurationDays: 21,
+  durationDays: [7, 14, 30],
+  defaultDurationDays: 7,
+  freePostDays: 7,
   descriptionMin: 20,
   descriptionMax: 1000,
 };
 
-type Wire<T> = { [K in keyof T]?: T[K] extends number ? number | string : T[K] };
+type Wire<T> = { [K in keyof T]?: T[K] extends number ? number | string : unknown };
 
 const num = (v: unknown): number => {
   const n = typeof v === 'string' ? Number(v) : typeof v === 'number' ? v : 0;
@@ -226,8 +274,33 @@ export function toPost(w: Record<string, unknown> | undefined): Post {
     holdReason: str(p.holdReason),
     renewable: p.renewable === true,
     workspaceId: str(p.workspaceId),
+    free: p.free === true,
+    pendingPaymentId: str(p.pendingPaymentId),
   };
 }
+
+const list = (v: unknown): Record<string, unknown>[] =>
+  Array.isArray(v)
+    ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+    : [];
+
+/** A checkout from a response, or null when there is none to go to. */
+export function toPayment(w: unknown): PostPayment | null {
+  if (!w || typeof w !== 'object') return null;
+  const p = w as Record<string, unknown>;
+  const redirectUrl = str(p.redirectUrl);
+  if (!redirectUrl) return null;
+  return {
+    paymentId: str(p.paymentId),
+    productId: str(p.productId),
+    redirectUrl,
+    usdCents: num(p.usdCents),
+    days: num(p.days),
+    posts: num(p.posts) || 1,
+  };
+}
+
+const PAYMENT_STATUSES: PaymentStatus[] = ['pending', 'paid', 'failed', 'refunded'];
 
 export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
   const c = w ?? {};
@@ -244,23 +317,54 @@ export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
     openPostsMax: num(c.openPostsMax),
     descriptionMin: num(c.descriptionMin) || CONFIG_DEFAULTS.descriptionMin,
     descriptionMax: num(c.descriptionMax) || CONFIG_DEFAULTS.descriptionMax,
+    freePostAvailable: c.freePostAvailable === true,
+    freePostDays: num(c.freePostDays) || CONFIG_DEFAULTS.freePostDays,
+    prices: list(c.prices)
+      .map((p) => ({
+        productId: str(p.productId),
+        days: num(p.days),
+        posts: num(p.posts) || 1,
+        usdCents: num(p.usdCents),
+        discountPercent: num(p.discountPercent),
+      }))
+      .filter((p) => p.productId && p.days > 0 && p.usdCents > 0),
+    credits: list(c.credits)
+      .map((p) => ({ days: num(p.days), count: num(p.count) }))
+      .filter((p) => p.days > 0 && p.count > 0),
   };
 }
 
 type PostRes = { post?: Record<string, unknown> };
+type PaidRes = PostRes & { payment?: unknown };
+
+/** A saved post, and the checkout to send the poster to when it waits on one. */
+export interface PostResult {
+  post: Post;
+  payment: PostPayment | null;
+}
+
+const toResult = (r: PaidRes): PostResult => ({
+  post: toPost(r.post),
+  payment: toPayment(r.payment),
+});
 
 export const postsApi = {
   getPostingConfig: async (): Promise<PostingConfig> =>
     toConfig(await rpc<Wire<PostingConfig>>('GetPostingConfig', {})),
 
+  /** draftToken: the WhatsApp/SMS draft the post came from, if any. */
   createPost: async (
     post: PostInput,
     durationDays: number,
-    idempotencyKey: string
-  ): Promise<Post> =>
-    toPost(
-      (await rpc<PostRes>('CreatePost', { post, duration_days: durationDays }, { idempotencyKey }))
-        .post
+    idempotencyKey: string,
+    draftToken?: string | null
+  ): Promise<PostResult> =>
+    toResult(
+      await rpc<PaidRes>(
+        'CreatePost',
+        { post, duration_days: durationDays, ...(draftToken ? { draft_token: draftToken } : {}) },
+        { idempotencyKey }
+      )
     ),
 
   /** Every post of the caller, newest first (follows next_page_token). */
@@ -289,8 +393,23 @@ export const postsApi = {
   closeMyPost: async (id: string): Promise<Post> =>
     toPost((await rpc<PostRes>('CloseMyPost', { id })).post),
 
-  renewMyPost: async (id: string, durationDays: number): Promise<Post> =>
-    toPost((await rpc<PostRes>('RenewMyPost', { id, duration_days: durationDays })).post),
+  /** More days on a post: a paid post of that length at once, else a checkout. */
+  renewMyPost: async (id: string, durationDays: number): Promise<PostResult> =>
+    toResult(await rpc<PaidRes>('RenewMyPost', { id, duration_days: durationDays })),
+
+  /** A checkout for posts bought on their own (a pack). */
+  buyPostPack: async (productId: string): Promise<PostPayment | null> =>
+    toPayment((await rpc<{ payment?: unknown }>('BuyPostPack', { product_id: productId })).payment),
+
+  getPostPayment: async (paymentId: string): Promise<PostPaymentState> => {
+    const r = await rpc<Record<string, unknown>>('GetPostPayment', { payment_id: paymentId });
+    const status = str(r.status) as PaymentStatus;
+    return {
+      status: PAYMENT_STATUSES.includes(status) ? status : 'pending',
+      productId: str(r.productId),
+      postId: str(r.postId),
+    };
+  },
 
   /**
    * The post a WhatsApp/SMS message described, to prefill the form (the

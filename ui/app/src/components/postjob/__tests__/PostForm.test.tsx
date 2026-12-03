@@ -8,12 +8,20 @@ const CONFIG: PostingConfig = {
   enabled: true,
   blocker: '',
   workspaceId: '',
-  durationDays: [14, 21, 30],
-  defaultDurationDays: 21,
+  durationDays: [7, 14, 30],
+  defaultDurationDays: 7,
   postsPerDay: 3,
   openPostsMax: 10,
   descriptionMin: 20,
   descriptionMax: 1000,
+  freePostAvailable: true,
+  freePostDays: 7,
+  prices: [
+    { productId: 'post_7d', days: 7, posts: 1, usdCents: 500, discountPercent: 0 },
+    { productId: 'post_14d', days: 14, posts: 1, usdCents: 800, discountPercent: 0 },
+    { productId: 'post_30d', days: 30, posts: 1, usdCents: 1200, discountPercent: 0 },
+  ],
+  credits: [],
 };
 
 function setup(over: Partial<Parameters<typeof PostForm>[0]> = {}) {
@@ -58,8 +66,8 @@ describe('PostForm', () => {
     fireEvent.change(screen.getByLabelText('Describe the job'), {
       target: { value: 'Cook lunch and dinner for a family of five.' },
     });
-    fireEvent.click(screen.getByRole('radio', { name: '30 days' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Post the job' }));
+    fireEvent.click(screen.getByRole('radio', { name: /^30 days/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Post the job and pay US$12' }));
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
         occupation: 'Cook',
@@ -107,7 +115,45 @@ describe('PostForm', () => {
     expect(screen.queryByLabelText('Start date')).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'On a date' }));
     expect(screen.getByLabelText('Start date')).toHaveAttribute('type', 'date');
-    expect(screen.queryByRole('radio', { name: '21 days' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: /14 days/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
+  });
+
+  it('shows what each length costs: the free post, then prices', () => {
+    setup();
+    expect(screen.getByRole('radio', { name: '7 days Free' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    expect(screen.getByRole('radio', { name: '14 days US$8' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '30 days US$12' })).toBeInTheDocument();
+    expect(screen.getByTestId('cost-note')).toHaveTextContent(
+      'Your first job post is free for 7 days.'
+    );
+    expect(screen.getByRole('button', { name: 'Post the job' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: /^14 days/ }));
+    expect(screen.getByTestId('cost-note')).toHaveTextContent('You pay US$8 once');
+    expect(screen.getByRole('button', { name: 'Post the job and pay US$8' })).toBeInTheDocument();
+  });
+
+  it('uses a paid post the poster has, and prices 7 days once the free post is used', () => {
+    setup({
+      config: { ...CONFIG, freePostAvailable: false, credits: [{ days: 14, count: 2 }] },
+    });
+    expect(screen.getByRole('radio', { name: '7 days US$5' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('radio', { name: '14 days Uses 1 of your paid posts' })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: /^14 days/ }));
+    expect(screen.getByTestId('cost-note')).toHaveTextContent(
+      'You have paid for 2 posts of 14 days'
+    );
+    expect(screen.getByRole('button', { name: 'Post the job' })).toBeInTheDocument();
+  });
+
+  it('says it is going to the payment once saved', () => {
+    const onSubmit = setup({ redirecting: true });
+    expect(screen.getByRole('button', { name: /Taking you to payment/ })).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

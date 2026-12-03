@@ -9,6 +9,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 )
 
 // Scope is tenant+partition+actor from JWT claims.
@@ -85,8 +86,13 @@ type Deps struct {
 	DraftLimits repository.DraftLimits
 	// PostLimits bound new posts (zero fields: the defaults).
 	PostLimits repository.PostLimits
-	Notify     Notifier
-	AI         AIAssistant
+	// PostCheckout opens the hosted checkout for posting products and
+	// polls it; PostLedger records those checkouts. Both nil: only the
+	// free post can be posted (paid posts answer UNAVAILABLE).
+	PostCheckout billing.Gateway
+	PostLedger   *billing.Store
+	Notify       Notifier
+	AI           AIAssistant
 	// Calendar is required: all availability, slots, and bookings go through service_calendar.
 	Calendar InterviewCalendar
 
@@ -98,6 +104,8 @@ type Deps struct {
 // Service is the ATS business layer.
 type Service struct {
 	Deps
+	// activator applies posting checkouts (with the Service as fulfiller).
+	activator *billing.Activator
 }
 
 // NewService constructs business with production-safe default peer ports.
@@ -121,7 +129,11 @@ func NewService(d Deps) *Service {
 	if d.SlotWindowDays <= 0 {
 		d.SlotWindowDays = 14
 	}
-	return &Service{Deps: d}
+	s := &Service{Deps: d}
+	if d.PostCheckout != nil && d.PostLedger != nil {
+		s.activator = billing.NewActivator(d.PostLedger, refuseSubscriptions{}).WithOneTimeFulfiller(s)
+	}
+	return s
 }
 
 func (s *Service) requireCalendar() error {

@@ -57,7 +57,7 @@ describe('takeDraftToken', () => {
 });
 
 const CONFIG = {
-  defaultDurationDays: 21,
+  defaultDurationDays: 7,
 } as PostingConfig;
 
 describe('formFromDraft', () => {
@@ -81,7 +81,7 @@ describe('formFromDraft', () => {
       town: 'Machakos',
       payMin: '1000',
       payPeriod: 'day',
-      durationDays: 21,
+      durationDays: 7,
     });
     expect(JSON.stringify(f)).not.toContain('254712345678');
     expect(Object.keys(f).filter((k) => /contact|phone/i.test(k))).toEqual([]);

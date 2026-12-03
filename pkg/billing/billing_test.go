@@ -225,6 +225,32 @@ func TestPaymentGateway_HostedCheckoutPreferred(t *testing.T) {
 	require.Equal(t, res.PromptID, ret.Query().Get("prompt_id"))
 }
 
+// A job post returns to the post-a-job page (which polls the payment) and
+// is charged its exact catalog price as a one-time product.
+func TestPaymentGateway_HostedCheckout_PostingProduct(t *testing.T) {
+	t.Parallel()
+	fc := &fakeCheckout{create: billing.CreateHostedSessionResult{Ref: "sess_p", PageURL: "https://pay.stawi.org/c/sess_p"}}
+	g := billing.NewPaymentGatewayWithCheckout(nil, fc, billing.GatewayOptions{PublicSiteURL: "https://stawicv.com"})
+	product, ok := billing.PostingProductByID("post_14d_x5")
+	require.True(t, ok)
+	res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
+		CandidateID: "poster_1", ProfileID: "poster_1", Plan: product.Plan,
+	})
+	require.NoError(t, err)
+	require.Equal(t, billing.StatusRedirect, res.Status)
+	require.Equal(t, "34.00", fc.last.Amount)
+	require.Equal(t, "USD", fc.last.Currency)
+	require.Equal(t, []string{"card"}, fc.last.Methods, "the same methods as every checkout")
+	require.Equal(t, "one_time", fc.last.Metadata["product"])
+	require.Equal(t, "post_14d_x5", fc.last.Metadata["product_id"])
+	require.Equal(t, "https://stawicv.com/post-job/?payment="+res.PromptID, fc.last.ReturnURL)
+
+	seven, _ := billing.PostingProductByID("post_7d_x5")
+	_, err = g.CreateCheckout(context.Background(), billing.CheckoutRequest{CandidateID: "poster_1", Plan: seven.Plan})
+	require.NoError(t, err)
+	require.Equal(t, "21.25", fc.last.Amount, "cents are charged exactly")
+}
+
 func TestPaymentGateway_HostedCheckout_ProfileIDFallsBackToCandidate(t *testing.T) {
 	fc := &fakeCheckout{
 		create: billing.CreateHostedSessionResult{

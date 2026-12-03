@@ -1,11 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import type { BoardState, Post, PostStatus, PostingConfig } from '@/api/posts';
+import type { Post, PostStatus, PostingConfig } from '@/api/posts';
 import { postCopy as c } from '@/postjob/copy';
-import { STATE_COPY, applicantsHref, displayState, expiryLabel } from '@/postjob/form';
-import { Choices } from './PostForm';
+import {
+  STATE_COPY,
+  applicantsHref,
+  costLabel,
+  costOf,
+  displayState,
+  expiryLabel,
+  formatUsd,
+  type DisplayState,
+} from '@/postjob/form';
+import { Choices, DaysLabel } from './PostForm';
 
-const BADGE: Record<BoardState, string> = {
+const BADGE: Record<DisplayState, string> = {
+  awaiting_payment: 'tag-warn',
+  refunded: 'tag-danger',
   live: 'tag-brand',
   in_review: 'tag-warn',
   pending: 'tag-warn',
@@ -16,13 +27,16 @@ const BADGE: Record<BoardState, string> = {
 
 /**
  * The poster's own posts: where each stands on the board, when it ends,
- * See applicants (in Stawi CV Hire), and Close / Renew / Edit.
+ * See applicants (in Stawi CV Hire), and Close / Add days / Edit, or Pay now
+ * for a post waiting on its payment. `extendId` opens that post's "add
+ * days" choice at once (the link in the reminder before a post ends).
  */
 export function MyPosts({
   posts,
   statuses,
   config,
   busyId,
+  extendId,
   onEdit,
   onClose,
   onRenew,
@@ -31,6 +45,7 @@ export function MyPosts({
   statuses: Record<string, PostStatus>;
   config: PostingConfig;
   busyId: string | null;
+  extendId?: string | null;
   onEdit: (p: Post) => void;
   onClose: (p: Post) => void;
   onRenew: (p: Post, days: number) => void;
@@ -47,6 +62,7 @@ export function MyPosts({
           status={statuses[p.id]}
           config={config}
           busy={busyId === p.id}
+          extend={extendId === p.id}
           onEdit={() => onEdit(p)}
           onClose={() => onClose(p)}
           onRenew={(d) => onRenew(p, d)}
@@ -61,6 +77,7 @@ function PostRow({
   status,
   config,
   busy,
+  extend,
   onEdit,
   onClose,
   onRenew,
@@ -69,13 +86,23 @@ function PostRow({
   status?: PostStatus;
   config: PostingConfig;
   busy: boolean;
+  extend?: boolean;
   onEdit: () => void;
   onClose: () => void;
   onRenew: (days: number) => void;
 }) {
-  const [panel, setPanel] = useState<'none' | 'close' | 'renew'>('none');
-  const [days, setDays] = useState(String(config.defaultDurationDays));
   const state = displayState(post, status?.state);
+  const awaiting = state === 'awaiting_payment';
+  const canAdd = post.renewable && state !== 'removed' && state !== 'refunded';
+  const [panel, setPanel] = useState<'none' | 'close' | 'renew'>(
+    extend && canAdd ? 'renew' : 'none'
+  );
+  const [days, setDays] = useState(String(config.defaultDurationDays));
+  const rowRef = useRef<HTMLLIElement | null>(null);
+  useEffect(() => {
+    if (extend) rowRef.current?.scrollIntoView({ block: 'start' });
+  }, [extend]);
+  const cost = costOf(config, Number(days), { newPost: awaiting });
   const open = post.status === 'open' && state !== 'removed';
   const title = post.title || post.occupation;
   const place = [post.town, post.country].filter(Boolean).join(', ');
@@ -87,18 +114,34 @@ function PostRow({
   });
 
   return (
-    <li className="panel flex flex-col gap-3" data-post-id={post.id} data-state={state}>
+    <li
+      ref={rowRef}
+      className="panel flex scroll-mt-28 flex-col gap-3"
+      data-post-id={post.id}
+      data-state={state}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="break-words text-lg font-bold text-main">{title}</h3>
           <p className="text-sm text-secondary">{place}</p>
         </div>
-        <span className={`${BADGE[state]} shrink-0`} data-testid="post-state">
-          {c(STATE_COPY[state])}
-        </span>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className={BADGE[state]} data-testid="post-state">
+            {c(STATE_COPY[state])}
+          </span>
+          {post.free && (
+            <span className="tag-brand" data-testid="post-free">
+              {c('mine.free')}
+            </span>
+          )}
+        </div>
       </div>
-      {post.expiresAt && <p className="text-sm text-secondary">{expiryLabel(post)}</p>}
+      {post.expiresAt && expiryLabel(post) && (
+        <p className="text-sm text-secondary">{expiryLabel(post)}</p>
+      )}
       {state === 'removed' && <p className="callout-warn">{c('mine.removedNote')}</p>}
+      {awaiting && <p className="callout-warn">{c('mine.awaitingNote')}</p>}
+      {state === 'refunded' && <p className="callout">{c('mine.refundedNote')}</p>}
 
       {panel === 'close' && (
         <div className="callout flex flex-col gap-3" role="group" aria-label={c('mine.close')}>
@@ -114,21 +157,32 @@ function PostRow({
         </div>
       )}
       {panel === 'renew' && (
-        <div className="callout flex flex-col gap-3" role="group" aria-label={c('mine.renewTitle')}>
+        <div
+          className="callout flex flex-col gap-3"
+          role="group"
+          aria-label={awaiting ? c('run.title') : c('mine.renewTitle')}
+          data-testid="renew-panel"
+        >
           <Choices
-            label={c('mine.renewTitle')}
+            label={awaiting ? c('run.title') : c('mine.renewTitle')}
             value={days}
             options={config.durationDays.map((d) => ({
               value: String(d),
-              label: c('run.days', { n: d }),
+              label: (
+                <DaysLabel days={d} tag={costLabel(costOf(config, d, { newPost: awaiting }))} />
+              ),
             }))}
             onChange={setDays}
             name="renew"
             big
           />
           <div className="flex flex-wrap gap-2">
-            <Button loading={busy} onClick={() => onRenew(Number(days))}>
-              {c('mine.renewYes')}
+            <Button size="lg" loading={busy} onClick={() => onRenew(Number(days))}>
+              {cost.kind === 'price'
+                ? c('mine.renewPay', { price: formatUsd(cost.cents) })
+                : awaiting
+                  ? c('mine.postNow')
+                  : c('mine.renewYes')}
             </Button>
             <Button variant="ghost" onClick={() => setPanel('none')}>
               {c('form.cancel')}
@@ -160,7 +214,12 @@ function PostRow({
               {c('mine.edit')}
             </Button>
           )}
-          {post.renewable && state !== 'removed' && (
+          {canAdd && awaiting && (
+            <Button onClick={() => setPanel('renew')} disabled={busy} data-testid="post-pay">
+              {c('mine.payNow')}
+            </Button>
+          )}
+          {canAdd && !awaiting && (
             <Button variant="secondary" size="sm" onClick={() => setPanel('renew')} disabled={busy}>
               {c('mine.renew')}
             </Button>

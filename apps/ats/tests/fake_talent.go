@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -83,8 +84,9 @@ func (f *FakePortfolios) Portfolio(_ context.Context, profileID string) (*models
 // FakeCatalog stands in for matching's listing state: every listing is
 // live unless Hide marks it held or removed.
 type FakeCatalog struct {
-	mu     sync.Mutex
-	hidden map[string]bool
+	mu      sync.Mutex
+	hidden  map[string]bool
+	failing map[string]bool
 }
 
 // Hide makes id not live (held for review, removed, expired).
@@ -100,5 +102,18 @@ func (f *FakeCatalog) Hide(id string) {
 func (f *FakeCatalog) ListingLive(_ context.Context, id string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failing[id] {
+		return false, fmt.Errorf("catalog unreachable for %s", id)
+	}
 	return !f.hidden[id], nil
+}
+
+// Fail makes the listing state of id unreadable (the catalog errors).
+func (f *FakeCatalog) Fail(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failing == nil {
+		f.failing = map[string]bool{}
+	}
+	f.failing[id] = true
 }

@@ -33,5 +33,33 @@
       "Keyword fit against the jobs you are matched to",
       "Emailed to you; pay once, no plan needed"
     ]
+  },
+  "posting": {
+    "_comment": "Job posting prices: the one source of truth. pkg/billing parses this section and charges it; the pricing page and FAQ render it. A poster's first post is free for freePostDays; every other post, a longer post or more days on a post is bought once (never renews). A pack is several posts of one length at discountPercent off the one-post price (rounded to the cent).",
+    "freePostDays": 7,
+    "durations": [
+      {
+        "days": 7,
+        "usdCents": 500
+      },
+      {
+        "days": 14,
+        "usdCents": 800
+      },
+      {
+        "days": 30,
+        "usdCents": 1200
+      }
+    ],
+    "packs": [
+      {
+        "posts": 5,
+        "discountPercent": 15
+      },
+      {
+        "posts": 10,
+        "discountPercent": 25
+      }
+    ]
   }
 }

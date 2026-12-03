@@ -54,7 +54,9 @@ type Checkout struct {
 	BillingInvoiceID      string
 	// RefundState is "", "partial" or "full" (checkout's refund signal).
 	RefundState string
-	// RefundAppliedAt is when a full refund ended what the payment bought.
+	// RefundAppliedAt is when a full refund ended what the payment bought
+	// (a seeker plan: claimed with the candidate change; a refunded job
+	// post: set once the withdrawal completed, retried while nil).
 	RefundAppliedAt *time.Time
 }
 
@@ -151,6 +153,69 @@ RETURNING ` + checkoutColumns + `
 		return Checkout{}, false, getErr
 	}
 	return cur, false, nil
+}
+
+// MarkRefunded records that a paid checkout's money was given back.
+// changed is false when it was already refunded. A checkout that was never
+// paid cannot be refunded (ErrNotRefundable); nor can a paid one whose
+// activation holds a live claim (ErrActivationRunning: it may be granting
+// now). Once refunded no activation can be claimed, so whatever was granted
+// before is all there is to withdraw. ErrNotFound when the prompt is
+// unknown. Refunds are recorded by whoever issued them (the provider does
+// not notify one): the caller withdraws what the checkout bought, then
+// calls MarkRefundApplied.
+func (s *Store) MarkRefunded(ctx context.Context, promptID string) (Checkout, bool, error) {
+	const q = `
+UPDATE candidate_checkouts
+SET status = 'refunded', updated_at = now()
+WHERE prompt_id = $1 AND status = 'paid'
+  AND (activated_at IS NOT NULL OR activation_claimed_at IS NULL
+       OR activation_claimed_at < now() - make_interval(secs => $2))
+RETURNING ` + checkoutColumns + `
+`
+	row, err := s.scanOne(s.db.QueryRowContext(ctx, q, promptID, ActivationLease.Seconds()))
+	if err == nil {
+		return row, true, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return Checkout{}, false, fmt.Errorf("billing: mark refunded: %w", err)
+	}
+	cur, getErr := s.GetByPromptID(ctx, promptID)
+	if getErr != nil {
+		return Checkout{}, false, getErr
+	}
+	switch cur.Status {
+	case StatusRefunded:
+		return cur, false, nil
+	case StatusPaid:
+		return cur, false, ErrActivationRunning
+	}
+	return cur, false, fmt.Errorf("%w: checkout is %s", ErrNotRefundable, cur.Status)
+}
+
+// ErrNotRefundable: only a paid checkout can be refunded.
+var ErrNotRefundable = errors.New("billing: checkout was not paid")
+
+// ErrActivationRunning: the paid checkout's activation holds a live claim
+// (it may be granting now); a refund is recorded once it ends or its lease
+// expires.
+var ErrActivationRunning = errors.New("billing: checkout activation is running")
+
+// MarkRefundApplied records that everything the refunded checkout bought
+// was withdrawn. Idempotent: the first time wins.
+func (s *Store) MarkRefundApplied(ctx context.Context, promptID string) error {
+	const q = `
+UPDATE candidate_checkouts
+SET refund_applied_at = COALESCE(refund_applied_at, now()), updated_at = now()
+WHERE prompt_id = $1 AND status = 'refunded'`
+	res, err := s.db.ExecContext(ctx, q, promptID)
+	if err != nil {
+		return fmt.Errorf("billing: mark refund applied: %w", err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return fmt.Errorf("%w: no refunded checkout %s", ErrNotFound, promptID)
+	}
+	return nil
 }
 
 // MaxActivationAttempts bounds how often a paid checkout's activation is

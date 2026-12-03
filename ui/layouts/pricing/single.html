@@ -42,6 +42,23 @@
       "availability" "https://schema.org/InStock"
       "url" $.Permalink)) -}}
 {{- end -}}
+{{- /* One job post (each length): the posting prices, from the same file. */ -}}
+{{- range $plans.posting.durations -}}
+  {{- $products = $products | append (dict
+    "@context" "https://schema.org"
+    "@type" "Product"
+    "name" (printf "%s job post, %d days" $brand.name (int .days))
+    "sku" (printf "post_%dd" (int .days))
+    "description" (printf "One job post on %s that stays up for %d days. Seekers apply on the site; no phone number is shown." $brand.name (int .days))
+    "brand" (dict "@type" "Brand" "name" $brand.name)
+    "image" ($brand.ogImage | absURL)
+    "offers" (dict
+      "@type" "Offer"
+      "price" (printf "%.2f" (div (float .usdCents) 100))
+      "priceCurrency" $plans.currency
+      "availability" "https://schema.org/InStock"
+      "url" $.Permalink)) -}}
+{{- end -}}
 {{ range $products }}<script type="application/ld+json">{{ . | jsonify | safeJS }}</script>
 {{ end }}
 {{ partial "jsonld-breadcrumbs.html" (slice (dict "label" "Pricing")) }}
@@ -54,6 +71,7 @@
     {{ partial "pricing-cards.html" . }}
   </div>
   <p class="mx-auto mt-4 max-w-md text-center text-sm text-secondary" data-testid="pricing-refund-note"><strong class="text-main">14-day money-back guarantee.</strong> Ask within 14 days of any payment for a full refund, no questions asked. See the <a class="link" href="/refunds/">refund policy</a> and <a class="link" href="/terms/">terms</a>.</p>
+  {{ partial "posting-prices.html" . }}
   <div id="mount-pricing-login"></div>
   {{ partial "faq-block.html" (dict "category" "Plans and payment" "title" "Before you pay") }}
 </section>

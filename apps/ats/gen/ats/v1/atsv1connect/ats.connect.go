@@ -128,6 +128,10 @@ const (
 	AtsServiceCloseMyPostProcedure = "/ats.v1.AtsService/CloseMyPost"
 	// AtsServiceRenewMyPostProcedure is the procedure name of the AtsService's RenewMyPost RPC.
 	AtsServiceRenewMyPostProcedure = "/ats.v1.AtsService/RenewMyPost"
+	// AtsServiceBuyPostPackProcedure is the procedure name of the AtsService's BuyPostPack RPC.
+	AtsServiceBuyPostPackProcedure = "/ats.v1.AtsService/BuyPostPack"
+	// AtsServiceGetPostPaymentProcedure is the procedure name of the AtsService's GetPostPayment RPC.
+	AtsServiceGetPostPaymentProcedure = "/ats.v1.AtsService/GetPostPayment"
 	// AtsServiceClaimPostDraftProcedure is the procedure name of the AtsService's ClaimPostDraft RPC.
 	AtsServiceClaimPostDraftProcedure = "/ats.v1.AtsService/ClaimPostDraft"
 )
@@ -468,6 +472,20 @@ var (
 			Procedure:  AtsServiceRenewMyPostProcedure,
 		}
 	})
+	atsServiceBuyPostPackSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("BuyPostPack"),
+			Procedure:  AtsServiceBuyPostPackProcedure,
+		}
+	})
+	atsServiceGetPostPaymentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetPostPayment"),
+			Procedure:  AtsServiceGetPostPaymentProcedure,
+		}
+	})
 	atsServiceClaimPostDraftSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -555,8 +573,11 @@ type AtsServiceClient interface {
 	// GetPostingConfig says whether posting is available to the caller and
 	// its limits. Clients show "Post a job" only when enabled is true.
 	GetPostingConfig(context.Context, *v1.GetPostingConfigRequest) (*v1.GetPostingConfigResponse, error)
-	// CreatePost posts a job. At most 3 new posts per poster per 24 hours and
-	// 10 open posts per poster, plus a site-wide daily cap
+	// CreatePost posts a job for duration_days: free when it is the
+	// caller's free post (free_post_days), else from an unused credit of
+	// that length, else it waits for payment and payment carries the
+	// checkout to send the poster to. At most 3 new posts per poster per 24
+	// hours and 10 open posts per poster, plus a site-wide daily cap
 	// (RESOURCE_EXHAUSTED). FAILED_PRECONDITION when posting is off.
 	CreatePost(context.Context, *v1.CreatePostRequest) (*v1.CreatePostResponse, error)
 	// ListMyPosts is the caller's posts, newest first.
@@ -568,10 +589,20 @@ type AtsServiceClient interface {
 	// CloseMyPost takes the post off the board for good (closing a closed
 	// post changes nothing).
 	CloseMyPost(context.Context, *v1.CloseMyPostRequest) (*v1.CloseMyPostResponse, error)
-	// RenewMyPost runs the post for duration_days more from now: an open post
-	// within its last 7 days, or an expired one up to 60 days after it
-	// expired (FAILED_PRECONDITION otherwise).
+	// RenewMyPost buys duration_days more for the post: added to a running
+	// post's end, from now for one that expired up to 60 days ago, and the
+	// first days of one awaiting payment (FAILED_PRECONDITION otherwise). An
+	// unused credit of that length is used at once; otherwise payment
+	// carries the checkout and the days are added when it is paid.
 	RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error)
+	// BuyPostPack starts the checkout for a posting product (a pack of posts
+	// of one length, GetPostingConfig.prices): its credits are used by the
+	// next posts and renewals of that length.
+	BuyPostPack(context.Context, *v1.BuyPostPackRequest) (*v1.BuyPostPackResponse, error)
+	// GetPostPayment is the state of one of the caller's posting checkouts
+	// (the page the checkout returns to polls it): a paid checkout is
+	// applied on the spot. NOT_FOUND for anyone else's.
+	GetPostPayment(context.Context, *v1.GetPostPaymentRequest) (*v1.GetPostPaymentResponse, error)
 	// ClaimPostDraft opens a job post sent by WhatsApp or SMS (the one-time
 	// link the reply carried) to prefill the post form. The caller must be
 	// signed in with the phone number the message came from
@@ -664,8 +695,11 @@ type AtsServiceHandler interface {
 	// GetPostingConfig says whether posting is available to the caller and
 	// its limits. Clients show "Post a job" only when enabled is true.
 	GetPostingConfig(context.Context, *v1.GetPostingConfigRequest) (*v1.GetPostingConfigResponse, error)
-	// CreatePost posts a job. At most 3 new posts per poster per 24 hours and
-	// 10 open posts per poster, plus a site-wide daily cap
+	// CreatePost posts a job for duration_days: free when it is the
+	// caller's free post (free_post_days), else from an unused credit of
+	// that length, else it waits for payment and payment carries the
+	// checkout to send the poster to. At most 3 new posts per poster per 24
+	// hours and 10 open posts per poster, plus a site-wide daily cap
 	// (RESOURCE_EXHAUSTED). FAILED_PRECONDITION when posting is off.
 	CreatePost(context.Context, *v1.CreatePostRequest) (*v1.CreatePostResponse, error)
 	// ListMyPosts is the caller's posts, newest first.
@@ -677,10 +711,20 @@ type AtsServiceHandler interface {
 	// CloseMyPost takes the post off the board for good (closing a closed
 	// post changes nothing).
 	CloseMyPost(context.Context, *v1.CloseMyPostRequest) (*v1.CloseMyPostResponse, error)
-	// RenewMyPost runs the post for duration_days more from now: an open post
-	// within its last 7 days, or an expired one up to 60 days after it
-	// expired (FAILED_PRECONDITION otherwise).
+	// RenewMyPost buys duration_days more for the post: added to a running
+	// post's end, from now for one that expired up to 60 days ago, and the
+	// first days of one awaiting payment (FAILED_PRECONDITION otherwise). An
+	// unused credit of that length is used at once; otherwise payment
+	// carries the checkout and the days are added when it is paid.
 	RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error)
+	// BuyPostPack starts the checkout for a posting product (a pack of posts
+	// of one length, GetPostingConfig.prices): its credits are used by the
+	// next posts and renewals of that length.
+	BuyPostPack(context.Context, *v1.BuyPostPackRequest) (*v1.BuyPostPackResponse, error)
+	// GetPostPayment is the state of one of the caller's posting checkouts
+	// (the page the checkout returns to polls it): a paid checkout is
+	// applied on the spot. NOT_FOUND for anyone else's.
+	GetPostPayment(context.Context, *v1.GetPostPaymentRequest) (*v1.GetPostPaymentResponse, error)
 	// ClaimPostDraft opens a job post sent by WhatsApp or SMS (the one-time
 	// link the reply carried) to prefill the post form. The caller must be
 	// signed in with the phone number the message came from
@@ -738,6 +782,8 @@ func RegisterAtsServiceHandler(server *connect.Server, svc AtsServiceHandler) {
 		connect.Method{Spec: atsServiceUpdateMyPostSpec(), Handler: adapter.updateMyPost},
 		connect.Method{Spec: atsServiceCloseMyPostSpec(), Handler: adapter.closeMyPost},
 		connect.Method{Spec: atsServiceRenewMyPostSpec(), Handler: adapter.renewMyPost},
+		connect.Method{Spec: atsServiceBuyPostPackSpec(), Handler: adapter.buyPostPack},
+		connect.Method{Spec: atsServiceGetPostPaymentSpec(), Handler: adapter.getPostPayment},
 		connect.Method{Spec: atsServiceClaimPostDraftSpec(), Handler: adapter.claimPostDraft},
 	)
 }
@@ -923,6 +969,14 @@ func (UnimplementedAtsServiceHandler) CloseMyPost(context.Context, *v1.CloseMyPo
 
 func (UnimplementedAtsServiceHandler) RenewMyPost(context.Context, *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.RenewMyPost is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) BuyPostPack(context.Context, *v1.BuyPostPackRequest) (*v1.BuyPostPackResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.BuyPostPack is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) GetPostPayment(context.Context, *v1.GetPostPaymentRequest) (*v1.GetPostPaymentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetPostPayment is not implemented")
 }
 
 func (UnimplementedAtsServiceHandler) ClaimPostDraft(context.Context, *v1.ClaimPostDraftRequest) (*v1.ClaimPostDraftResponse, error) {
@@ -1288,6 +1342,22 @@ func (c *atsServiceClient) CloseMyPost(ctx context.Context, req *v1.CloseMyPostR
 func (c *atsServiceClient) RenewMyPost(ctx context.Context, req *v1.RenewMyPostRequest) (*v1.RenewMyPostResponse, error) {
 	var res v1.RenewMyPostResponse
 	if err := c.client.CallUnary(ctx, atsServiceRenewMyPostSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) BuyPostPack(ctx context.Context, req *v1.BuyPostPackRequest) (*v1.BuyPostPackResponse, error) {
+	var res v1.BuyPostPackResponse
+	if err := c.client.CallUnary(ctx, atsServiceBuyPostPackSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) GetPostPayment(ctx context.Context, req *v1.GetPostPaymentRequest) (*v1.GetPostPaymentResponse, error) {
+	var res v1.GetPostPaymentResponse
+	if err := c.client.CallUnary(ctx, atsServiceGetPostPaymentSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1837,6 +1907,30 @@ func (h atsServiceHandler) renewMyPost(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.RenewMyPost(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) buyPostPack(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BuyPostPackRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.BuyPostPack(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) getPostPayment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetPostPaymentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetPostPayment(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/pitabwire/frame/v3/datastore/pool"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/schemafix"
 )
 
@@ -25,7 +26,10 @@ func Migrate(ctx context.Context, dbManager datastore.Manager, migrationPath str
 	if err := prepareSchema(ctx, p); err != nil {
 		return err
 	}
-	return dbManager.Migrate(ctx, p, migrationPath, models.Schema()...)
+	// The posting checkout ledger is pkg/billing's (paid job posts use the
+	// same checkout, activation and reconcile path as the seeker products).
+	schema := append(models.Schema(), billing.Schema()...)
+	return dbManager.Migrate(ctx, p, migrationPath, schema...)
 }
 
 // prepareSchema retires indexes the models no longer declare (AutoMigrate

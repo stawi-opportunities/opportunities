@@ -32,14 +32,14 @@ type billingFake struct {
 	paid      map[string]bool // session ref -> settled
 	cancels   []string
 	collects  []string
-	refunds   map[string]billing.SessionRefund
+	refunds   map[string]billing.RefundStatus
 	starts    []billing.StartSubscriptionRequest
 	sessionOf map[string]string // session ref -> subscription id
 }
 
 func newBillingFake() *billingFake {
 	return &billingFake{subs: map[string]billing.BillingSubscription{}, confirms: map[string]int{},
-		paid: map[string]bool{}, refunds: map[string]billing.SessionRefund{}, sessionOf: map[string]string{}}
+		paid: map[string]bool{}, refunds: map[string]billing.RefundStatus{}, sessionOf: map[string]string{}}
 }
 
 func (f *billingFake) StartSubscription(_ context.Context, in billing.StartSubscriptionRequest) (billing.StartSubscriptionResult, error) {
@@ -99,7 +99,7 @@ func (f *billingFake) GetSubscription(_ context.Context, id string) (billing.Bil
 	return s, nil
 }
 
-func (f *billingFake) SessionRefund(_ context.Context, ref string) (billing.SessionRefund, error) {
+func (f *billingFake) GetSessionRefund(_ context.Context, ref string) (billing.RefundStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.refunds[ref], nil
@@ -358,7 +358,7 @@ func TestSubscriptionLifecycle_FullRefundEndsPeriodOnceAndNeverRenews(t *testing
 
 	// Partial refund: recorded only.
 	e.bill.set(func(f *billingFake) {
-		f.refunds[ref] = billing.SessionRefund{State: billing.RefundStatePartial, Amount: "3.00"}
+		f.refunds[ref] = billing.RefundStatus{State: billing.RefundPartial, Amount: "3.00"}
 	})
 	res, err := e.rec.Run(e.ctx)
 	require.NoError(t, err)
@@ -372,7 +372,7 @@ func TestSubscriptionLifecycle_FullRefundEndsPeriodOnceAndNeverRenews(t *testing
 
 	// Full refund: free plan now, renewal cancelled in billing.
 	e.bill.set(func(f *billingFake) {
-		f.refunds[ref] = billing.SessionRefund{State: billing.RefundStateFull, Amount: "10.00"}
+		f.refunds[ref] = billing.RefundStatus{State: billing.RefundFull, Amount: "10.00"}
 	})
 	res, err = e.rec.Run(e.ctx)
 	require.NoError(t, err)
@@ -451,7 +451,7 @@ func TestSubscriptionLifecycle_PassHoldersKeepTheirPass(t *testing.T) {
 
 	// A full refund of the pass ends it now.
 	e.bill.set(func(f *billingFake) {
-		f.refunds["chk_old_pass"] = billing.SessionRefund{State: billing.RefundStateFull}
+		f.refunds["chk_old_pass"] = billing.RefundStatus{State: billing.RefundFull}
 	})
 	res, err := e.rec.Run(e.ctx)
 	require.NoError(t, err)

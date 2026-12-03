@@ -32,7 +32,7 @@ type Reconciler struct {
 	subReader  SubscriptionReader
 	mirror     SubscriptionMirror
 	collection CollectionClient
-	refunds    RefundReader
+	refunds    SessionRefundReader
 	refundRows RefundStore
 	now        func() time.Time
 }
@@ -57,7 +57,7 @@ func (r *Reconciler) WithSubscriptionSync(reader SubscriptionReader, mirror Subs
 // seeker plan checkouts: a full refund ends the paid period now (free plan)
 // and cancels the billing subscription so it never renews; a partial
 // refund is recorded only.
-func (r *Reconciler) WithRefundWatch(refunds RefundReader, rows RefundStore, mirror SubscriptionMirror, collection CollectionClient) *Reconciler {
+func (r *Reconciler) WithRefundWatch(refunds SessionRefundReader, rows RefundStore, mirror SubscriptionMirror, collection CollectionClient) *Reconciler {
 	r.refunds, r.refundRows, r.mirror, r.collection = refunds, rows, mirror, collection
 	return r
 }
@@ -350,14 +350,14 @@ func (r *Reconciler) watchRefunds(ctx context.Context, res *ReconcileResult) {
 			return
 		}
 		l := log.WithField("prompt_id", c.PromptID).WithField("candidate_id", c.CandidateID)
-		ref, rErr := r.refunds.SessionRefund(ctx, c.PromptID)
+		ref, rErr := r.refunds.GetSessionRefund(ctx, c.PromptID)
 		if rErr != nil {
 			res.Errors++
 			l.WithError(rErr).Warn("billing: reconcile: refund status read failed")
 			continue
 		}
 		switch ref.State {
-		case RefundStateFull:
+		case RefundFull:
 			out, aErr := r.mirror.ApplyFullRefund(ctx, c.PromptID)
 			if aErr != nil {
 				res.Errors++
@@ -368,13 +368,13 @@ func (r *Reconciler) watchRefunds(ctx context.Context, res *ReconcileResult) {
 				res.RefundsApplied++
 				l.WithField("ended_access", out.EndedAccess).Info("billing: reconcile: full refund applied")
 			}
-		case RefundStatePartial:
+		case RefundPartial:
 			if recErr := r.refundRows.RecordRefundCheck(ctx, c.PromptID, ref.State, ref.Amount); recErr != nil {
 				res.Errors++
 				l.WithError(recErr).Warn("billing: reconcile: record partial refund failed")
 				continue
 			}
-			if c.RefundState != RefundStatePartial {
+			if c.RefundState != RefundPartial {
 				res.RefundsPartial++
 				l.WithField("refunded_amount", ref.Amount).Info("billing: reconcile: partial refund recorded (access unchanged)")
 			}

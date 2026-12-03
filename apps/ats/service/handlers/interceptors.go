@@ -18,6 +18,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1/atsv1connect"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
 // ServiceDescriptor returns the AtsService descriptor for permission registration.
@@ -69,6 +70,9 @@ type ConnectOptions struct {
 	AllowDevHeaders bool
 	// Idempotency optional store for Idempotency-Key on side-effecting RPCs.
 	Idempotency repository.IdempotencyRepository
+	// Admin gates the operator routes (POST /_admin/posts/refund); nil
+	// mounts none.
+	Admin *httpmw.AdminAuthConfig
 }
 
 // NewConnectMux mounts AtsService (Connect) + /healthz.
@@ -88,6 +92,9 @@ func NewConnectMux(
 	path := "/" + atsv1connect.AtsServiceName + "/"
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server)
+	if opts.Admin != nil {
+		mux.Handle("POST /_admin/posts/refund", httpmw.RequireAdmin(*opts.Admin, PostRefundHandler(biz)))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{

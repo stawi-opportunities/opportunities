@@ -41,14 +41,14 @@ func IntakeCatalog(linkName, helpName, siteURL string) []Definition {
 		{
 			Name: helpName, LanguageCode: "en",
 			Description: "Post intake: how to write a job post message (variables missing).",
-			Data: both(brand.Name + ": to post a job for free, send one message like this:\n" +
+			Data: both(brand.Name + ": to post a job (your first one is free), send one message like this:\n" +
 				"JOB: House help\nTOWN: Kisumu\nPAY: 12000 a month\nSTART: now\n" +
 				"DETAILS: Cooking and cleaning, two children.\nOr post at " + postURL),
 		},
 		{
 			Name: helpName, LanguageCode: "sw",
 			Description: "Post intake: jinsi ya kuandika ujumbe wa kazi (missing).",
-			Data: both(brand.Name + ": kutangaza kazi bure, tuma ujumbe mmoja hivi:\n" +
+			Data: both(brand.Name + ": kutangaza kazi (ya kwanza ni bure), tuma ujumbe mmoja hivi:\n" +
 				"KAZI: Msaidizi wa nyumbani\nMJI: Kisumu\nMSHAHARA: 12000 kwa mwezi\nKUANZA: sasa\n" +
 				"MAELEZO: Kupika na kusafisha, watoto wawili.\nAu tangaza kwenye " + postURL),
 		},

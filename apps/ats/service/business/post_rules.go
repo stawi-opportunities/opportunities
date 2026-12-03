@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 )
 
@@ -24,13 +26,16 @@ const (
 	postBusinessNameMax   = 100
 	postPayMax            = 1_000_000_000
 	postStartAheadDays    = 90
-	DefaultPostDays       = 21
-	postRenewWindow       = 7 * 24 * time.Hour
 	postRenewAfterExpired = 60 * 24 * time.Hour
 )
 
-// PostDurations are the listing lives a poster can pick, in days.
-var PostDurations = []int{14, 21, 30}
+// PostDurations are the listing lives a poster can pick, in days (the
+// posting catalog's lengths).
+func PostDurations() []int { return postingDays() }
+
+// DefaultPostDays is the length a post gets when none is picked: the free
+// post's.
+func DefaultPostDays() int { return billing.Posting().FreePostDays }
 
 // countryDialing is the calling code of the countries posters are in,
 // for numbers written the local way ("0712 345 678").
@@ -337,14 +342,17 @@ func validatePay(in PostInput, out *PostContent) error {
 // validDuration returns the listing life in days (0: the default).
 func validDuration(days int32) (int, error) {
 	if days == 0 {
-		return DefaultPostDays, nil
+		return DefaultPostDays(), nil
 	}
-	for _, d := range PostDurations {
-		if int(days) == d {
-			return d, nil
-		}
+	all := PostDurations()
+	if slices.Contains(all, int(days)) {
+		return int(days), nil
 	}
-	return 0, fmt.Errorf("%w: a post runs for 14, 21 or 30 days", models.ErrInvalid)
+	parts := make([]string, len(all))
+	for i, d := range all {
+		parts[i] = strconv.Itoa(d)
+	}
+	return 0, fmt.Errorf("%w: a post runs for %s days", models.ErrInvalid, strings.Join(parts, ", "))
 }
 
 // contentHash fingerprints what the public sees of a post.

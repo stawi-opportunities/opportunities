@@ -6,7 +6,7 @@ import (
 	"github.com/pitabwire/frame/v3/data"
 )
 
-// Post is a free job post by a household or small business: the post side
+// Post is a job post by a household or small business: the post side
 // of its Job (origin "post"), which carries the title, description, town,
 // status and listing state. Both live in the poster's personal workspace
 // partition (models.WorkspaceKindPersonal), so applications, interviews and
@@ -32,15 +32,34 @@ type Post struct {
 	ContactPhone  *string `gorm:"type:varchar(20)" json:"-"`
 	ContactMethod *string `gorm:"type:varchar(10)" json:"-"`
 	// ExpiresAt is when the listing comes off the board (the expiry sweep
-	// closes the job then).
+	// closes the job then): the free or paid end time. While the post
+	// waits for its first payment it is the length bought, from now.
 	ExpiresAt time.Time `gorm:"not null;index:ats_posts_open_expiry,where:closed_reason = ''" json:"expires_at"`
-	// ClosedReason is "" while the post runs, closed or expired after.
+	// ClosedReason is "" while the post runs; closed, expired or refunded
+	// after it ran; unpaid while it waits for its first payment.
 	ClosedReason string `gorm:"type:varchar(20);not null;default:''" json:"closed_reason"`
-	ClosedAt     *time.Time
+	// Free marks the poster's one free post.
+	Free bool `gorm:"not null;default:false" json:"free"`
+	// PendingPromptID is the checkout (billing prompt id) the post waits
+	// on: its first payment, or more days. The paid checkout's post is
+	// applied here; "" when nothing is being bought for it.
+	PendingPromptID string `gorm:"type:varchar(64);not null;default:'';index:ats_posts_pending_prompt,where:pending_prompt_id <> ''" json:"-"`
+	// PendingSince is when the current PendingPromptID checkout was
+	// opened: a post awaiting its first payment is purged that long after
+	// its latest checkout, not after it was made.
+	PendingSince *time.Time `json:"-"`
+	// ReminderFor is the expiry the "your post ends soon" message was
+	// sent for (another one goes out when more days move the expiry).
+	ReminderFor *time.Time `json:"-"`
+	ClosedAt    *time.Time
 	// HoldReason is the scam check's verdict on the current text
 	// (crawlaccept.HoldReason), "" when it passed.
 	HoldReason string `gorm:"type:varchar(20);not null;default:''" json:"hold_reason"`
 	Renewals   int    `gorm:"not null;default:0" json:"renewals"`
+	// Runs counts the times the post went back up after being off the
+	// board (0: its first run). A credit records the run it was spent on,
+	// so a refund never touches a later, separately paid run.
+	Runs int `gorm:"not null;default:0" json:"-"`
 	// EditWindowStart and EditsInWindow count the poster's edits in the
 	// current 24 hours (each edit republishes the listing).
 	EditWindowStart *time.Time `json:"-"`
@@ -53,7 +72,60 @@ func (Post) TableName() string { return "ats_posts" }
 const (
 	PostClosedByPoster = "closed"
 	PostExpired        = "expired"
+	// PostUnpaid: the post waits for its first payment (never listed yet).
+	PostUnpaid = "unpaid"
+	// PostRefunded: the payment that put the post up was refunded.
+	PostRefunded = "refunded"
 )
+
+// PostCredit is one post's worth of a paid posting product: a checkout for
+// a pack of five 14-day posts grants five credits of 14 days. A credit is
+// used by putting a post up for its days or adding its days to a post, and
+// withdrawn (RevokedAt) when the checkout is refunded. Credits live in the
+// poster's personal workspace partition, with their posts.
+type PostCredit struct {
+	data.BaseModel `gorm:"embedded"`
+
+	PosterProfileID string `gorm:"type:varchar(50);not null;index:ats_post_credits_free,priority:1,where:post_id = '' AND revoked_at IS NULL" json:"poster_profile_id"`
+	// PromptID is the checkout that bought it; Seq numbers its credits.
+	PromptID  string `gorm:"type:varchar(64);not null;uniqueIndex:ats_post_credits_prompt_seq,priority:1" json:"prompt_id"`
+	Seq       int    `gorm:"not null;uniqueIndex:ats_post_credits_prompt_seq,priority:2" json:"seq"`
+	ProductID string `gorm:"type:varchar(40);not null" json:"product_id"`
+	Days      int    `gorm:"not null;index:ats_post_credits_free,priority:2,where:post_id = '' AND revoked_at IS NULL" json:"days"`
+	// PostID is the post (job id) that used it, "" while unused.
+	PostID string     `gorm:"type:varchar(50);not null;default:'';index" json:"post_id"`
+	UsedAt *time.Time `json:"used_at,omitempty"`
+	// Effect is what spending it did to the post: put it up (CreditPutUp)
+	// or added its days to the running post's end (CreditExtended). A
+	// refund undoes exactly that.
+	Effect string `gorm:"type:varchar(10);not null;default:''" json:"effect"`
+	// Run is the post's run (Post.Runs) the credit was spent on.
+	Run       int        `gorm:"not null;default:0" json:"run"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+}
+
+// What spending a post credit did (PostCredit.Effect).
+const (
+	CreditPutUp    = "up"
+	CreditExtended = "extend"
+)
+
+func (PostCredit) TableName() string { return "ats_post_credits" }
+
+// PostFreeClaim records that a poster identity used its one free post. A
+// poster is known by their profile and by each verified email, phone and
+// contact they had when posting (KeyHash: SHA-256 of "kind:value", so no
+// address is stored); a key already claimed means no free post, whichever
+// account it is used from.
+type PostFreeClaim struct {
+	data.BaseModel `gorm:"embedded"`
+
+	KeyHash         string `gorm:"type:varchar(64);not null;uniqueIndex" json:"-"`
+	PosterProfileID string `gorm:"type:varchar(50);not null;index" json:"poster_profile_id"`
+	PostID          string `gorm:"type:varchar(50);not null" json:"post_id"`
+}
+
+func (PostFreeClaim) TableName() string { return "ats_post_free_claims" }
 
 // PostDraft is a job post sent as a WhatsApp or SMS message, waiting for
 // the sender to confirm it on the site: the message's fields, the number

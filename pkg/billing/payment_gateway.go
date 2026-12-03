@@ -132,7 +132,12 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	// ledger prompt_id, SPA poll id, and webhook recovery key. GetSession
 	// resolves chk_* via order_ref (and session.Ref as secondary).
 	returnURL := g.successURL(sessionID)
-	if IsOneTimeProduct(req.Plan.ID) {
+	switch {
+	case IsPostingProduct(req.Plan.ID):
+		// Back to the post-a-job page, which polls the payment and shows
+		// the post going up.
+		returnURL = strings.TrimRight(g.opts.PublicSiteURL, "/") + "/post-job/?payment=" + url.QueryEscape(sessionID)
+	case IsOneTimeProduct(req.Plan.ID):
 		// Return to CV tab after one-time purchase.
 		returnURL = strings.TrimRight(g.opts.PublicSiteURL, "/") + "/dashboard/#cv?ats_report=" + url.QueryEscape(sessionID)
 	}

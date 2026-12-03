@@ -129,13 +129,28 @@ test('pricing offers match the prices shown', async ({ request }) => {
   const offers = [...html.matchAll(/<script type="?application\/ld\+json"?>([\s\S]*?)<\/script>/g)]
     .map((m) => JSON.parse(m[1]!) as { '@type': string; name?: string; sku?: string; offers?: { price: string; priceCurrency: string } })
     .filter((b) => b['@type'] === 'Product');
-  // Starter is the only plan on sale (billing.OfferedPlans), plus the one-off report.
+  // Starter is the only plan on sale (billing.OfferedPlans), plus the one-off
+  // report and one job post of each length (billing.Posting()).
   expect(offers.map((o) => [o.sku, o.offers!.price, o.offers!.priceCurrency])).toEqual([
     ['starter', '10.00', 'USD'],
     ['ats_report', '2.00', 'USD'],
+    ['post_7d', '5.00', 'USD'],
+    ['post_14d', '8.00', 'USD'],
+    ['post_30d', '12.00', 'USD'],
   ]);
-  expect(offers.map((o) => o.name)).toEqual(['Stawi CV Starter plan', 'Stawi CV ATS report']);
+  expect(offers.map((o) => o.name)).toEqual([
+    'Stawi CV Starter plan',
+    'Stawi CV ATS report',
+    'Stawi CV job post, 7 days',
+    'Stawi CV job post, 14 days',
+    'Stawi CV job post, 30 days',
+  ]);
   expect(html).toMatch(/data-plan="?starter"?[\s\S]*?US\$10</);
+  // Each post offer is the one-post price shown in its row of the posting table.
+  for (const [days, shown] of [['7', 'US$5'], ['14', 'US$8'], ['30', 'US$12']]) {
+    const row = html.match(new RegExp(`<tr[^>]*data-days="?${days}"?[^>]*>([\\s\\S]*?)</tr>`))?.[1] ?? '';
+    expect(row.match(/<td[^>]*>([^<]*)<\/td>/)?.[1], `${days}-day post`).toBe(shown);
+  }
   expect(html).not.toMatch(/managed|dedicated agent/i);
 });
 

@@ -233,6 +233,9 @@ const (
 	OutboxKindApplicationUpdated = "application.updated"
 	// OutboxKindApplicantNew tells a free post's poster of an application.
 	OutboxKindApplicantNew = "applicant.new"
+	// OutboxKindPostExpiring tells a poster their post ends soon, with a
+	// link to add days.
+	OutboxKindPostExpiring = "post.expiring"
 	// OutboxKindWorkspaceInvite is a workspace invitation email.
 	OutboxKindWorkspaceInvite = "workspace.invite"
 	// OutboxKindInterviewProposed asks a candidate to pick an interview time.
@@ -262,5 +265,7 @@ func Schema() []any {
 		&WorkspaceInvite{},
 		&Post{},
 		&PostDraft{},
+		&PostCredit{},
+		&PostFreeClaim{},
 	}
 }
