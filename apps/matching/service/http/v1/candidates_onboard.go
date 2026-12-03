@@ -223,7 +223,10 @@ func applyOnboarding(c *domain.CandidateProfile, in onboardPayload, contactIDs [
 		c.PreferredLocations = domain.JoinList(domain.MergeList([]string{town}, domain.SplitList(c.PreferredLocations)))
 	}
 	if in.WhatsAppAlerts {
+		// "Send me job alerts on WhatsApp" opts into match alerts; the channel
+		// is service-notification's choice (a phone contact gets WhatsApp).
 		c.CommWhatsapp = true
+		c.MatchAlerts = true
 	}
 	for _, id := range contactIDs {
 		if !slices.Contains(c.CVContactIDs, id) {

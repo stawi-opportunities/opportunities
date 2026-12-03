@@ -298,6 +298,7 @@ func TestCandidatesOnboardHandler_CVLessSeeker(t *testing.T) {
 	require.Equal(t, "KE", c.PreferredCountries)
 	require.Equal(t, "Kisumu", c.PreferredLocations)
 	require.True(t, c.CommWhatsapp)
+	require.True(t, c.MatchAlerts, "the WhatsApp alerts opt-in turns match alerts on")
 	require.Equal(t, []string{"+254 700 000000"}, contacts.got)
 	require.Equal(t, []string{"contact_1"}, []string(c.CVContactIDs))
 	require.True(t, c.OnboardingComplete(), "title + country is the onboarding minimum")

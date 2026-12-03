@@ -169,6 +169,9 @@ func (r *CandidateRepository) SaveOnboarding(ctx context.Context, c *domain.Cand
 	if c.CommWhatsapp {
 		cols["comm_whatsapp"] = true
 	}
+	if c.MatchAlerts {
+		cols["match_alerts"] = true
+	}
 	if len(c.CVContactIDs) > 0 {
 		cols["cv_contact_ids"] = c.CVContactIDs
 	}

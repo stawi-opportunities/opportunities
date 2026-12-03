@@ -392,6 +392,23 @@ func TestAssistant_AlertsToggle(t *testing.T) {
 	require.False(t, matchAlerts())
 }
 
+// A legacy seeker row keyed by its id (profile_id empty) is the same row the
+// site's settings change: the toggle reads and writes it.
+func TestAssistant_AlertsToggleLegacyRow(t *testing.T) {
+	e := newEnv(t)
+	profile := xid.New().String() // the legacy key is the 20-char row id
+	_, err := e.db.Exec(`INSERT INTO candidate_profiles (id, profile_id, status, subscription, match_alerts)
+		VALUES ($1, '', 'active', 'free', true)`, profile)
+	require.NoError(t, err)
+	contact := "contact-" + xid.New().String()
+	e.send(t, contact, profile, "habari", "")
+	require.Contains(t, texts(e.send(t, contact, profile, "Taarifa za kazi", "menu.alerts")), "ZIMEWASHWA")
+	require.Contains(t, texts(e.send(t, contact, profile, "Zima", "alerts.off")), "zimezimwa")
+	var on bool
+	require.NoError(t, e.db.QueryRow(`SELECT match_alerts FROM candidate_profiles WHERE id = $1`, profile).Scan(&on))
+	require.False(t, on)
+}
+
 // Post a job ends in the ATS post intake with a message the intake parses
 // into a complete draft, from the sender's contact.
 func TestAssistant_PostAJobReachesTheIntake(t *testing.T) {

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
 )
 
 // CandidateAccounts reads who a sender is from the job-seeker rows.
@@ -31,7 +33,7 @@ func (a CandidateAccounts) Lookup(ctx context.Context, s Sender) (Account, error
 	acc := Account{Known: true, ProfileID: s.ProfileID}
 	var status string
 	err := a.DB.QueryRowContext(ctx, `SELECT status, match_alerts FROM candidate_profiles
-		WHERE profile_id = $1 AND deleted_at IS NULL ORDER BY created_at LIMIT 1`, s.ProfileID).Scan(&status, &acc.AlertsOn)
+		WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick, s.ProfileID).Scan(&status, &acc.AlertsOn)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return acc, nil
@@ -46,8 +48,10 @@ func (a CandidateAccounts) Lookup(ctx context.Context, s Sender) (Account, error
 // on the site. It names no channel; service-notification delivers each alert
 // on the channel of the seeker's contact.
 func (a CandidateAccounts) SetAlerts(ctx context.Context, profileID string, on bool) error {
+	// The same row the site's settings change: the profile's key (profile_id,
+	// or a legacy row whose id is the profile id).
 	res, err := a.DB.ExecContext(ctx, `UPDATE candidate_profiles SET match_alerts = $2, updated_at = now()
-		WHERE profile_id = $1 AND deleted_at IS NULL`, profileID, on)
+		WHERE id = (SELECT id FROM candidate_profiles WHERE `+domain.CandidateKeyWhere+` `+domain.CandidateKeyPick+`)`, profileID, on)
 	if err != nil {
 		return fmt.Errorf("whatsappbot: set alerts: %w", err)
 	}
