@@ -43,7 +43,9 @@ type PostRepository interface {
 	// the listing's outbox row in part, in one transaction, under one lock
 	// so parallel creates cannot pass a limit together. ErrRateLimited
 	// beyond a limit.
-	Create(ctx context.Context, part Partition, pj PostedJob, msg *models.OutboxMessage, limits PostLimits, now time.Time) error
+	// ent is written in the same transaction (the free post's claims, or
+	// the credit it uses).
+	Create(ctx context.Context, part Partition, pj PostedJob, msg *models.OutboxMessage, limits PostLimits, ent PostEntitlement, now time.Time) error
 	// CountCreatedSince counts posts created since t across every poster.
 	CountCreatedSince(ctx context.Context, since time.Time) (int64, error)
 	// Get is the poster's post jobID in part, or nil.
@@ -58,12 +60,36 @@ type PostRepository interface {
 	// read. When reopenLimit > 0 the post is being put back up (a renewal
 	// after expiry): the poster's other running posts are counted under the
 	// create lock first, and ErrRateLimited is returned at the limit.
-	Save(ctx context.Context, pj PostedJob, jobFields, postFields []string, msg *models.OutboxMessage, reopenLimit int64) error
+	// When use is set, a credit is spent on the post in the same
+	// transaction (ErrNoCredit when none matches).
+	Save(ctx context.Context, pj PostedJob, jobFields, postFields []string, msg *models.OutboxMessage, reopenLimit int64, use *CreditUse) error
 	// DueForExpiry is up to limit running posts whose expiry passed, in
 	// any partition.
 	DueForExpiry(ctx context.Context, now time.Time, limit int) ([]PostedJob, error)
 	// Registry is the Stawi CV partition: posting is open to tokens for it.
 	Registry() Registry
+
+	// FreePostClaimed reports whether any of the identity keys has had
+	// its free post (any partition).
+	FreePostClaimed(ctx context.Context, keys []string) (bool, error)
+	// GrantCredits records a paid checkout's credits in part (a credit
+	// already granted is kept as it is).
+	GrantCredits(ctx context.Context, part Partition, credits []*models.PostCredit) error
+	// UnusedCredits counts the poster's usable credits by length in days.
+	UnusedCredits(ctx context.Context, part Partition, poster string) (map[int]int, error)
+	// CreditUsedOn reports whether a credit of promptID was spent on postID.
+	CreditUsedOn(ctx context.Context, part Partition, promptID, postID string) (bool, error)
+	// PostOfPayment is the first post a credit of promptID was spent on,
+	// or "".
+	PostOfPayment(ctx context.Context, part Partition, promptID string) (string, error)
+	// PendingFor is the post waiting on checkout promptID in part, or nil.
+	PendingFor(ctx context.Context, part Partition, promptID string) (*PostedJob, error)
+	// RevokeCredits withdraws every credit of promptID and returns the
+	// posts that used them.
+	RevokeCredits(ctx context.Context, part Partition, promptID string, now time.Time) ([]string, error)
+	// DueForReminder is up to limit running posts ending in (now, before]
+	// whose current expiry was not reminded of yet, in any partition.
+	DueForReminder(ctx context.Context, now, before time.Time, limit int) ([]PostedJob, error)
 }
 
 type postRepository struct {
@@ -105,7 +131,7 @@ func lockAndCountOpen(tx *gorm.DB, poster, exceptJobID string) (int64, error) {
 	return open, nil
 }
 
-func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJob, msg *models.OutboxMessage, limits PostLimits, now time.Time) error {
+func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJob, msg *models.OutboxMessage, limits PostLimits, ent PostEntitlement, now time.Time) error {
 	if part.TenantID == "" || part.PartitionID == "" {
 		return fmt.Errorf("%w: no workspace partition for the post", models.ErrUnavailable)
 	}
@@ -147,6 +173,16 @@ func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJo
 		pj.Post.TenantID, pj.Post.PartitionID = part.TenantID, part.PartitionID
 		if err := tx.Create(pj.Post).Error; err != nil {
 			return fmt.Errorf("ats: create post: %w", err)
+		}
+		if len(ent.FreeClaimKeys) > 0 {
+			if err := insertFreeClaims(tx, part, poster, pj.Job.ID, ent.FreeClaimKeys); err != nil {
+				return err
+			}
+		}
+		if ent.CreditDays > 0 {
+			if err := spendCredit(tx, poster, pj.Job.ID, CreditUse{Days: ent.CreditDays}, now); err != nil {
+				return err
+			}
 		}
 		if msg != nil {
 			msg.TenantID, msg.PartitionID = part.TenantID, part.PartitionID
@@ -239,7 +275,7 @@ func withJobs(db *gorm.DB, posts []*models.Post) ([]PostedJob, error) {
 	return out, nil
 }
 
-func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, postFields []string, msg *models.OutboxMessage, reopenLimit int64) error {
+func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, postFields []string, msg *models.OutboxMessage, reopenLimit int64, use *CreditUse) error {
 	part := Partition{TenantID: pj.Job.TenantID, PartitionID: pj.Job.PartitionID}
 	return r.db(ctx, part, false).Transaction(func(tx *gorm.DB) error {
 		if reopenLimit > 0 {
@@ -249,6 +285,11 @@ func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, post
 			}
 			if open >= reopenLimit {
 				return fmt.Errorf("%w: at most %d posts running at once; close one first", models.ErrRateLimited, reopenLimit)
+			}
+		}
+		if use != nil {
+			if err := spendCredit(tx, pj.Post.PosterProfileID, pj.Post.JobID, *use, time.Now().UTC()); err != nil {
+				return err
 			}
 		}
 		if len(jobFields) > 0 {

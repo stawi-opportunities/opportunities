@@ -40,6 +40,8 @@ var selfService = map[string]struct{}{
 	atsv1connect.AtsServiceCloseMyPostProcedure:      {},
 	atsv1connect.AtsServiceRenewMyPostProcedure:      {},
 	atsv1connect.AtsServiceClaimPostDraftProcedure:   {},
+	atsv1connect.AtsServiceBuyPostPackProcedure:      {},
+	atsv1connect.AtsServiceGetPostPaymentProcedure:   {},
 }
 
 // roleBindings maps each workspace role to the proto role whose

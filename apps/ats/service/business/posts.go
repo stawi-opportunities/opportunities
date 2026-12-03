@@ -14,6 +14,7 @@ import (
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlaccept"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/pagetoken"
@@ -39,6 +40,10 @@ type PostingConfig struct {
 	// WorkspaceID is the caller's personal workspace ("" before a post).
 	WorkspaceID string
 	Limits      repository.PostLimits
+	// FreePostAvailable: the caller has not had their free post.
+	FreePostAvailable bool
+	// Credits are the caller's unused paid posts by length in days.
+	Credits map[int]int
 }
 
 // BlockerVerificationRequired: the caller has no verified email or phone.
@@ -105,12 +110,18 @@ func (s *Service) GetPostingConfig(ctx context.Context) (PostingConfig, error) {
 	if !verified {
 		cfg.Blocker = BlockerVerificationRequired
 	}
-	ws, err := s.FindPersonalWorkspace(ctx, profileID)
+	if cfg.FreePostAvailable, _, err = s.freePostAvailable(ctx, profileID); err != nil {
+		return PostingConfig{}, err
+	}
+	ws, part, err := s.personalPartition(ctx, profileID)
 	if err != nil {
 		return PostingConfig{}, err
 	}
 	if ws != nil {
 		cfg.WorkspaceID = ws.ID
+		if cfg.Credits, err = s.Posts.UnusedCredits(ctx, part, profileID); err != nil {
+			return PostingConfig{}, err
+		}
 	}
 	return cfg, nil
 }
@@ -139,56 +150,102 @@ func (s *Service) personalPartition(ctx context.Context, profileID string) (*mod
 	return ws, repository.Partition{TenantID: ws.DataTenantID, PartitionID: ws.DataPartitionID}, nil
 }
 
-// CreatePost posts a job for the caller: it is published at once, and the
-// catalog decides whether it waits for review.
-func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays int32) (*repository.PostedJob, error) {
+// CreatePost posts a job for the caller for durationDays. It goes up at
+// once when it is the caller's free post or an unused credit of that
+// length pays for it (the catalog decides whether it waits for review);
+// otherwise it waits for payment and the returned checkout is where the
+// poster pays. draftToken, when the post came from a WhatsApp/SMS message,
+// is the draft link: the checkout link is sent back there too.
+func (s *Service) CreatePost(ctx context.Context, in PostInput, durationDays int32, draftToken string) (*repository.PostedJob, *PostPayment, error) {
 	profileID, err := s.posting(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	now := time.Now().UTC()
 	c, err := ValidatePost(in, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	days, err := validDuration(durationDays)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	limits := s.postLimits()
 	// Checked here too (cheaply, before a workspace is made for a first
 	// post); the create checks it again under its lock.
 	if all, err := s.Posts.CountCreatedSince(ctx, now.Add(-24*time.Hour)); err != nil {
-		return nil, err
+		return nil, nil, err
 	} else if all >= limits.GlobalPerDay {
-		return nil, fmt.Errorf("%w: too many new posts today; try again tomorrow", models.ErrRateLimited)
+		return nil, nil, fmt.Errorf("%w: too many new posts today; try again tomorrow", models.ErrRateLimited)
 	}
 	// The first post makes the poster's personal Hire workspace (verified
 	// email or phone required, like any workspace); every post is a job in
 	// it, so applicants are managed in Hire.
 	ws, _, err := s.PersonalWorkspace(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	part := repository.Partition{TenantID: ws.DataTenantID, PartitionID: ws.DataPartitionID}
-	j := &models.Job{
-		Status: models.JobStatusOpen, Visibility: models.VisibilityPublished,
-		Origin: models.OriginPost, PublishedAt: &now, ListingRevision: 1,
-	}
+	j := &models.Job{Origin: models.OriginPost, ListingRevision: 1}
 	j.ID = util.IDString()
 	j.OpportunityID = j.ID
 	j.TenantID, j.PartitionID = part.TenantID, part.PartitionID
 	p := &models.Post{PosterProfileID: profileID, ExpiresAt: now.AddDate(0, 0, days)}
 	applyContent(j, p, c)
 	pj := repository.PostedJob{Job: j, Post: p, WorkspaceID: ws.ID}
-	msg, err := s.postListingMessage(pj, c, true, "")
+
+	ent, payment, err := s.newPostEntitlement(ctx, profileID, part, days)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := s.Posts.Create(ctx, part, pj, msg, limits, now); err != nil {
-		return nil, err
+	var msg *models.OutboxMessage
+	if payment == nil {
+		// Up now: the free post or a credit pays for it.
+		p.Free = len(ent.FreeClaimKeys) > 0
+		j.Status, j.Visibility, j.PublishedAt = models.JobStatusOpen, models.VisibilityPublished, &now
+		if msg, err = s.postListingMessage(pj, c, true, ""); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		// Waits for its payment, off the board.
+		j.Status, j.Visibility = models.JobStatusDraft, models.VisibilityPrivate
+		p.ClosedReason, p.PendingPromptID = models.PostUnpaid, payment.PromptID
 	}
-	return &pj, nil
+	if err := s.Posts.Create(ctx, part, pj, msg, limits, ent, now); err != nil {
+		return nil, nil, err
+	}
+	if payment != nil && draftToken != "" {
+		s.replyPaymentLink(ctx, profileID, draftToken, part, pj, payment)
+	}
+	return &pj, payment, nil
+}
+
+// newPostEntitlement decides what pays for a new post of days: the free
+// post (when days is the free length and the poster identity has not had
+// it), else an unused credit of days, else a checkout (opened here).
+func (s *Service) newPostEntitlement(ctx context.Context, profileID string, part repository.Partition, days int) (repository.PostEntitlement, *PostPayment, error) {
+	if days == billing.Posting().FreePostDays {
+		free, keys, err := s.freePostAvailable(ctx, profileID)
+		if err != nil {
+			return repository.PostEntitlement{}, nil, err
+		}
+		if free {
+			return repository.PostEntitlement{FreeClaimKeys: keys}, nil, nil
+		}
+	}
+	credits, err := s.Posts.UnusedCredits(ctx, part, profileID)
+	if err != nil {
+		return repository.PostEntitlement{}, nil, err
+	}
+	if credits[days] > 0 {
+		return repository.PostEntitlement{CreditDays: days}, nil, nil
+	}
+	product, ok := billing.PostingProductByID(billing.PostingProductID(days, 1))
+	if !ok {
+		return repository.PostEntitlement{}, nil, fmt.Errorf("%w: no price for a %d-day post", models.ErrInvalid, days)
+	}
+	payment, err := s.startPostCheckout(ctx, profileID, product)
+	return repository.PostEntitlement{}, payment, err
 }
 
 // applyContent copies validated content onto the job and post.
@@ -273,8 +330,8 @@ func (s *Service) UpdateMyPost(ctx context.Context, id string, in PostInput) (*r
 	if err != nil {
 		return nil, err
 	}
-	if pj.Post.ClosedReason != "" {
-		return nil, fmt.Errorf("%w: only a running post can be edited", models.ErrPrecondition)
+	if pj.Post.ClosedReason != "" && pj.Post.ClosedReason != models.PostUnpaid {
+		return nil, fmt.Errorf("%w: only a running post (or one awaiting payment) can be edited", models.ErrPrecondition)
 	}
 	now := time.Now().UTC()
 	if w := pj.Post.EditWindowStart; w == nil || now.Sub(*w) >= 24*time.Hour {
@@ -292,7 +349,7 @@ func (s *Service) UpdateMyPost(ctx context.Context, id string, in PostInput) (*r
 	return s.savePost(ctx, *pj, c,
 		[]string{"title", "description", "location", "employer_name"},
 		[]string{"occupation", "country", "pay_min", "pay_max", "pay_currency", "pay_period", "employment_type",
-			"start_date", "hold_reason", "edit_window_start", "edits_in_window"}, "", 0)
+			"start_date", "hold_reason", "edit_window_start", "edits_in_window"}, "", 0, nil)
 }
 
 // CloseMyPost takes the caller's post off the board for good.
@@ -320,52 +377,78 @@ func (s *Service) closePost(ctx context.Context, pj repository.PostedJob, reason
 		listingReason = ""
 	}
 	return s.savePost(ctx, pj, contentOf(pj), []string{"status", "visibility"},
-		[]string{"closed_reason", "closed_at"}, listingReason, 0)
+		[]string{"closed_reason", "closed_at"}, listingReason, 0, nil)
 }
 
-// Renewable reports whether a post can be renewed at now: running in its
-// last 7 days, or expired up to 60 days ago.
+// Renewable reports whether days can be bought for a post at now: it is
+// running, awaiting its first payment, or expired up to 60 days ago.
 func Renewable(p *models.Post, now time.Time) bool {
 	switch p.ClosedReason {
-	case "":
-		return p.ExpiresAt.Sub(now) <= postRenewWindow
+	case "", models.PostUnpaid:
+		return true
 	case models.PostExpired:
 		return now.Sub(p.ExpiresAt) <= postRenewAfterExpired
 	}
 	return false
 }
 
-// RenewMyPost runs the caller's post for days more from now.
-func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32) (*repository.PostedJob, error) {
+// RenewMyPost buys durationDays more for the caller's post: an unused
+// credit of that length is spent at once (added to a running post's end,
+// or from now for one that is not running); otherwise a checkout is opened
+// and the days are added when it is paid.
+func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32) (*repository.PostedJob, *PostPayment, error) {
 	pj, err := s.GetMyPost(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	days, err := validDuration(durationDays)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	now := time.Now().UTC()
 	if !Renewable(pj.Post, now) {
-		return nil, fmt.Errorf("%w: a post can be renewed in its last 7 days or up to 60 days after it expired", models.ErrPrecondition)
+		return nil, nil, fmt.Errorf("%w: days can be added to a running post, one awaiting payment, or one that expired up to 60 days ago", models.ErrPrecondition)
 	}
-	// Putting an expired post back up counts against the running limit.
-	var reopenLimit int64
-	if pj.Post.ClosedReason != "" {
-		reopenLimit = s.postLimits().OpenPerPoster
+	_, part, err := s.personalPartition(ctx, pj.Post.PosterProfileID)
+	if err != nil {
+		return nil, nil, err
 	}
-	pj.Post.ExpiresAt = now.AddDate(0, 0, days)
-	pj.Post.ClosedReason, pj.Post.ClosedAt = "", nil
-	pj.Post.Renewals++
-	pj.Job.Status, pj.Job.Visibility = models.JobStatusOpen, models.VisibilityPublished
-	return s.savePost(ctx, *pj, contentOf(*pj), []string{"status", "visibility"},
-		[]string{"expires_at", "closed_reason", "closed_at", "renewals"}, "", reopenLimit)
+	credits, err := s.Posts.UnusedCredits(ctx, part, pj.Post.PosterProfileID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if credits[days] > 0 {
+		// Putting a post back up counts against the running limit.
+		out, err := s.addDays(ctx, *pj, days, now, s.postLimits().OpenPerPoster, &repository.CreditUse{Days: days})
+		return out, nil, err
+	}
+	product, ok := billing.PostingProductByID(billing.PostingProductID(days, 1))
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: no price for %d days", models.ErrInvalid, days)
+	}
+	payment, err := s.startPostCheckout(ctx, pj.Post.PosterProfileID, product)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The post waits on this checkout (a newer one replaces an older one:
+	// a paid older checkout still grants its credit, kept for later).
+	pj.Post.PendingPromptID = payment.PromptID
+	fields := []string{"pending_prompt_id"}
+	if pj.Post.ClosedReason == models.PostUnpaid {
+		pj.Post.ExpiresAt = now.AddDate(0, 0, days)
+		fields = append(fields, "expires_at")
+	}
+	// Nothing public changes until it is paid: no listing update.
+	if err := s.Posts.Save(ctx, *pj, nil, fields, nil, 0, nil); err != nil {
+		return nil, nil, err
+	}
+	return pj, payment, nil
 }
 
 // savePost writes the changed fields with the listing's new state: listed
 // while the post runs, else unlisted with unlistReason ("" and not running:
-// no listing change).
-func (s *Service) savePost(ctx context.Context, pj repository.PostedJob, c PostContent, jobFields, postFields []string, unlistReason string, reopenLimit int64) (*repository.PostedJob, error) {
+// no listing change). use, when set, is the credit spent on the change.
+func (s *Service) savePost(ctx context.Context, pj repository.PostedJob, c PostContent, jobFields, postFields []string, unlistReason string, reopenLimit int64, use *repository.CreditUse) (*repository.PostedJob, error) {
 	listed := pj.Post.ClosedReason == ""
 	var msg *models.OutboxMessage
 	if listed || unlistReason != "" {
@@ -376,7 +459,7 @@ func (s *Service) savePost(ctx context.Context, pj repository.PostedJob, c PostC
 			return nil, err
 		}
 	}
-	if err := s.Posts.Save(ctx, pj, jobFields, postFields, msg, reopenLimit); err != nil {
+	if err := s.Posts.Save(ctx, pj, jobFields, postFields, msg, reopenLimit, use); err != nil {
 		return nil, err
 	}
 	return &pj, nil

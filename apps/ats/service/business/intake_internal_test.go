@@ -9,7 +9,7 @@ import (
 )
 
 func TestIntakeReplyMessage(t *testing.T) {
-	link := intakeReplyMessage("", "", "o1", map[string]any{
+	link := intakeReplyMessage("", "", "", "o1", map[string]any{
 		"kind": IntakeReplyLink, "phone": "+254712345678", "channel": "whatsapp", "lang": "sw", "link": "https://x/post-job/?draft=t",
 	})
 	assert.Equal(t, notify.DefaultTemplatePostIntakeLink, link.Template)
@@ -19,7 +19,7 @@ func TestIntakeReplyMessage(t *testing.T) {
 	assert.Equal(t, "o1", link.ID)
 	assert.Empty(t, link.ProfileID)
 
-	help := intakeReplyMessage("tpl.link", "tpl.help", "o2", map[string]any{"kind": IntakeReplyHelp, "phone": "+256772123456", "channel": "sms"})
+	help := intakeReplyMessage("tpl.link", "tpl.help", "", "o2", map[string]any{"kind": IntakeReplyHelp, "phone": "+256772123456", "channel": "sms"})
 	assert.Equal(t, "tpl.help", help.Template)
 	assert.Equal(t, "sms", help.Channel)
 }

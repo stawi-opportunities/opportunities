@@ -25,6 +25,7 @@ import (
 	atsconfig "github.com/stawi-opportunities/opportunities/apps/ats/config"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
 )
 
 // ATSBaseTestSuite boots Postgres via testcontainers (golang-patterns / testing-go).
@@ -55,6 +56,10 @@ type Deps struct {
 	Partitions  *FakePartitions
 	Emails      *FakeEmails
 	Catalog     *FakeCatalog
+	// Checkout is the hosted checkout paid posts are bought through;
+	// Ledger the posting checkout ledger (real, in the test database).
+	Checkout *FakeCheckout
+	Ledger   *billing.Store
 	// cfg is the service config, reused by OwnerDatastore.
 	cfg atsconfig.Config
 }
@@ -170,7 +175,13 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	catalog := &FakeCatalog{}
 	partitions := &FakePartitions{TenantID: "stawicv-tenant"}
 	emails := &FakeEmails{}
+	checkout := &FakeCheckout{}
+	sqlDB, err := dbPool.DB(ctx, false).DB()
+	require.NoError(t, err)
+	ledger := billing.NewStore(sqlDB)
 	biz := business.NewService(business.Deps{
+		PostCheckout: checkout,
+		PostLedger:   ledger,
 		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
 		Posts:        repository.NewPostRepository(dbPool, PostRegistry),
 		Catalog:      catalog,
@@ -207,6 +218,8 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		Partitions:  partitions,
 		Emails:      emails,
 		Catalog:     catalog,
+		Checkout:    checkout,
+		Ledger:      ledger,
 		cfg:         cfg,
 	}
 }

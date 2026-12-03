@@ -121,14 +121,36 @@ func TestRenewable(t *testing.T) {
 		p    models.Post
 		want bool
 	}{
-		{"running, 10 days left", models.Post{ExpiresAt: now.AddDate(0, 0, 10)}, false},
+		{"running, 25 days left: days can be added any time", models.Post{ExpiresAt: now.AddDate(0, 0, 25)}, true},
 		{"running, 6 days left", models.Post{ExpiresAt: now.AddDate(0, 0, 6)}, true},
+		{"awaiting its first payment", models.Post{ExpiresAt: now.AddDate(0, 0, 7), ClosedReason: models.PostUnpaid}, true},
+		{"refunded", models.Post{ExpiresAt: now.AddDate(0, 0, 7), ClosedReason: models.PostRefunded}, false},
 		{"expired yesterday", models.Post{ExpiresAt: now.AddDate(0, 0, -1), ClosedReason: models.PostExpired}, true},
 		{"expired 61 days ago", models.Post{ExpiresAt: now.AddDate(0, 0, -61), ClosedReason: models.PostExpired}, false},
 		{"closed by poster", models.Post{ExpiresAt: now.AddDate(0, 0, 3), ClosedReason: models.PostClosedByPoster}, false},
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.want, Renewable(&tc.p, now), tc.name)
+	}
+}
+
+func TestValidDuration(t *testing.T) {
+	cases := []struct {
+		in   int32
+		want int
+		ok   bool
+	}{
+		{0, 7, true}, {7, 7, true}, {14, 14, true}, {30, 30, true},
+		{21, 0, false}, {1, 0, false}, {-7, 0, false}, {365, 0, false},
+	}
+	for _, tc := range cases {
+		got, err := validDuration(tc.in)
+		if !tc.ok {
+			assert.ErrorIs(t, err, models.ErrInvalid, "%d", tc.in)
+			continue
+		}
+		assert.NoError(t, err, "%d", tc.in)
+		assert.Equal(t, tc.want, got, "%d", tc.in)
 	}
 }
 

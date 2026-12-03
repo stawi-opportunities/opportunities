@@ -58,7 +58,7 @@ type Config struct {
 	// the workspace registry (workspaces, members, invites) lives in: the
 	// Stawi CV partition. Required with JWT. Profile lookups act in it too.
 	WorkspaceRegistryPartitionID string `env:"HIRE_WORKSPACE_REGISTRY_PARTITION_ID" envDefault:""`
-	// PostsEnabled turns free job posting on (posts live in the registry
+	// PostsEnabled turns job posting on (posts live in the registry
 	// partition); false makes GetPostingConfig answer enabled=false.
 	// Off by default: turned on in the deploy once the catalog side ships.
 	PostsEnabled bool `env:"POSTS_ENABLED" envDefault:"false"`
@@ -83,6 +83,25 @@ type Config struct {
 	// how to write the message), in English and Swahili.
 	MessageTemplatePostIntakeLink string `env:"MESSAGE_TEMPLATE_POST_INTAKE_LINK" envDefault:"template.opportunities.post.intake.link"`
 	MessageTemplatePostIntakeHelp string `env:"MESSAGE_TEMPLATE_POST_INTAKE_HELP" envDefault:"template.opportunities.post.intake.help"`
+	// CheckoutServiceURI is the hosted checkout's internal session API
+	// (service-payment apps/checkout, the pay.stawi.org page) that paid job
+	// posts are bought through, as the seeker products are (same names as
+	// opportunities-matching's). Empty: only free posts can be posted (paid
+	// ones answer UNAVAILABLE).
+	CheckoutServiceURI string `env:"CHECKOUT_SERVICE_URI" envDefault:""`
+	// CheckoutInternalToken must match the checkout service's
+	// CHECKOUT_INTERNAL_TOKEN.
+	CheckoutInternalToken string `env:"CHECKOUT_INTERNAL_TOKEN" envDefault:""`
+	// CheckoutPublicBaseURL builds the pay page URL when the session
+	// answer has none.
+	CheckoutPublicBaseURL string `env:"CHECKOUT_PUBLIC_BASE_URL" envDefault:"https://pay.stawi.org"`
+	// PostPaymentReconcileSeconds between sweeps that confirm posting
+	// payments the poster did not come back for (default 60).
+	PostPaymentReconcileSeconds int `env:"POST_PAYMENT_RECONCILE_SECONDS" envDefault:"60"`
+	// MessageTemplatePostIntakePay sends a message post's checkout link;
+	// MessageTemplatePostExpiring tells a poster their post ends soon.
+	MessageTemplatePostIntakePay string `env:"MESSAGE_TEMPLATE_POST_INTAKE_PAY" envDefault:"template.opportunities.post.intake.pay"`
+	MessageTemplatePostExpiring  string `env:"MESSAGE_TEMPLATE_POST_EXPIRING" envDefault:"template.opportunities.post.expiring"`
 	// WorkspaceDailyCap caps new workspaces a day across all employers.
 	WorkspaceDailyCap int64 `env:"HIRE_WORKSPACE_DAILY_CAP" envDefault:"200"`
 

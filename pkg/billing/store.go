@@ -129,6 +129,40 @@ RETURNING prompt_id, candidate_id, plan_id, route, status, subscription_id,
 	return cur, false, nil
 }
 
+// MarkRefunded records that a paid checkout's money was given back.
+// changed is false when it was already refunded. A checkout that was never
+// paid cannot be refunded (ErrNotRefundable); ErrNotFound when the prompt
+// is unknown. Refunds are recorded by whoever issued them (the provider
+// does not notify one): the caller withdraws what the checkout bought.
+func (s *Store) MarkRefunded(ctx context.Context, promptID string) (Checkout, bool, error) {
+	const q = `
+UPDATE candidate_checkouts
+SET status = 'refunded', updated_at = now()
+WHERE prompt_id = $1 AND status = 'paid'
+RETURNING prompt_id, candidate_id, plan_id, route, status, subscription_id,
+          amount_cents, currency, country, redirect_url, error, created_at, updated_at,
+          activated_at, paid_at
+`
+	row, err := s.scanOne(s.db.QueryRowContext(ctx, q, promptID))
+	if err == nil {
+		return row, true, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return Checkout{}, false, fmt.Errorf("billing: mark refunded: %w", err)
+	}
+	cur, getErr := s.GetByPromptID(ctx, promptID)
+	if getErr != nil {
+		return Checkout{}, false, getErr
+	}
+	if cur.Status != StatusRefunded {
+		return cur, false, fmt.Errorf("%w: checkout is %s", ErrNotRefundable, cur.Status)
+	}
+	return cur, false, nil
+}
+
+// ErrNotRefundable: only a paid checkout can be refunded.
+var ErrNotRefundable = errors.New("billing: checkout was not paid")
+
 // MaxActivationAttempts bounds how often a paid checkout's activation is
 // claimed before the reconciler stops retrying it (it is then counted as
 // stuck for operators).

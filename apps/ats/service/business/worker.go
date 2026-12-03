@@ -39,6 +39,10 @@ type OutboxWorker struct {
 	// WhatsApp or SMS (the confirm link; how to write the message).
 	IntakeLinkTemplate string
 	IntakeHelpTemplate string
+	// IntakePayTemplate sends a message post's checkout link.
+	IntakePayTemplate string
+	// PostExpiringTemplate tells a poster their post ends soon.
+	PostExpiringTemplate string
 	// Listings publishes listing changes; nil leaves them pending.
 	Listings ListingPublisher
 	// Interval between drain cycles.
@@ -162,7 +166,9 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 	case models.OutboxKindApplicantNew:
 		out = applicantMessage(w.ApplicantTemplate, msg.ID, payload)
 	case models.OutboxKindPostIntakeReply:
-		out = intakeReplyMessage(w.IntakeLinkTemplate, w.IntakeHelpTemplate, msg.ID, payload)
+		out = intakeReplyMessage(w.IntakeLinkTemplate, w.IntakeHelpTemplate, w.IntakePayTemplate, msg.ID, payload)
+	case models.OutboxKindPostExpiring:
+		out = postExpiringNotice(w.PostExpiringTemplate, msg.ID, payload)
 	default:
 		out = interviewMessage(w.Template, msg.ID, payload)
 	}

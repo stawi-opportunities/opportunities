@@ -14,6 +14,10 @@ const (
 	StatusPaid Status = "paid"
 	// StatusFailed — provider reported failure / cancel.
 	StatusFailed Status = "failed"
+	// StatusRefunded — a paid checkout whose money was given back (an
+	// operator recorded the refund; see Store.MarkRefunded). Whatever it
+	// bought is withdrawn.
+	StatusRefunded Status = "refunded"
 )
 
 // Route labels how a checkout is collected. Opportunities always sends the

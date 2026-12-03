@@ -323,10 +323,16 @@ service AtsService {
     option (common.v1.method_permissions) = {permissions: ["ats_ai_use"]};
   }
 
-  // --- Free job posts (households and small businesses; self-service) ---
+  // --- Job posts (households and small businesses; self-service) ---
   //
   // Any signed-in Stawi CV user with a verified email or phone can post a
-  // job for free. The first post creates the poster's personal Hire
+  // job. A poster's first post is free for 7 days (once per person: their
+  // profile and every verified email, phone and contact); every other
+  // post, a longer one or more days on one is bought once at the posting
+  // prices (GetPostingConfig.prices) through the hosted checkout, alone or
+  // in a pack of posts of one length. A post bought and not yet paid waits
+  // (status awaiting_payment) and goes up when the payment lands; a
+  // refunded payment takes its posts down. The first post creates the poster's personal Hire
   // workspace (its own tenancy partition, owner role), and every post is a
   // job there: seekers apply in the site (ApplyToJob), the poster is told
   // of each application, and manages applicants in Stawi CV Hire like any
@@ -341,8 +347,11 @@ service AtsService {
   rpc GetPostingConfig(GetPostingConfigRequest) returns (GetPostingConfigResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
-  // CreatePost posts a job. At most 3 new posts per poster per 24 hours and
-  // 10 open posts per poster, plus a site-wide daily cap
+  // CreatePost posts a job for duration_days: free when it is the
+  // caller's free post (free_post_days), else from an unused credit of
+  // that length, else it waits for payment and payment carries the
+  // checkout to send the poster to. At most 3 new posts per poster per 24
+  // hours and 10 open posts per poster, plus a site-wide daily cap
   // (RESOURCE_EXHAUSTED). FAILED_PRECONDITION when posting is off.
   rpc CreatePost(CreatePostRequest) returns (CreatePostResponse) {}
   // ListMyPosts is the caller's posts, newest first.
@@ -358,10 +367,20 @@ service AtsService {
   // CloseMyPost takes the post off the board for good (closing a closed
   // post changes nothing).
   rpc CloseMyPost(CloseMyPostRequest) returns (CloseMyPostResponse) {}
-  // RenewMyPost runs the post for duration_days more from now: an open post
-  // within its last 7 days, or an expired one up to 60 days after it
-  // expired (FAILED_PRECONDITION otherwise).
+  // RenewMyPost buys duration_days more for the post: added to a running
+  // post's end, from now for one that expired up to 60 days ago, and the
+  // first days of one awaiting payment (FAILED_PRECONDITION otherwise). An
+  // unused credit of that length is used at once; otherwise payment
+  // carries the checkout and the days are added when it is paid.
   rpc RenewMyPost(RenewMyPostRequest) returns (RenewMyPostResponse) {}
+  // BuyPostPack starts the checkout for a posting product (a pack of posts
+  // of one length, GetPostingConfig.prices): its credits are used by the
+  // next posts and renewals of that length.
+  rpc BuyPostPack(BuyPostPackRequest) returns (BuyPostPackResponse) {}
+  // GetPostPayment is the state of one of the caller's posting checkouts
+  // (the page the checkout returns to polls it): a paid checkout is
+  // applied on the spot. NOT_FOUND for anyone else's.
+  rpc GetPostPayment(GetPostPaymentRequest) returns (GetPostPaymentResponse) {}
   // ClaimPostDraft opens a job post sent by WhatsApp or SMS (the one-time
   // link the reply carried) to prefill the post form. The caller must be
   // signed in with the phone number the message came from
@@ -899,6 +918,38 @@ message Post {
   // The poster's personal Hire workspace the post's applicants are in
   // (send it as X-Workspace-Id to the employer RPCs).
   string workspace_id = 19;
+  // True for the poster's one free post.
+  bool free = 20;
+  // The checkout the post waits on (its first payment or more days), ""
+  // when none (GetPostPayment).
+  string pending_payment_id = 21;
+}
+
+// PostPayment is a checkout the poster is sent to (redirect_url).
+message PostPayment {
+  string payment_id = 1;
+  string product_id = 2;
+  string redirect_url = 3;
+  int32 usd_cents = 4;
+  int32 days = 5;
+  int32 posts = 6;
+}
+
+// PostPrice is one posting product.
+message PostPrice {
+  string product_id = 1;
+  // How long each post stays up.
+  int32 days = 2;
+  // Posts in the product (1, or a pack).
+  int32 posts = 3;
+  int32 usd_cents = 4;
+  int32 discount_percent = 5;
+}
+
+// PostCredits is how many unused paid posts of one length the caller has.
+message PostCredits {
+  int32 days = 1;
+  int32 count = 2;
 }
 
 message PostInput {
@@ -935,15 +986,28 @@ message GetPostingConfigResponse {
   int32 open_posts_max = 7;
   int32 description_min = 8;
   int32 description_max = 9;
+  // True while the caller has not had their free post.
+  bool free_post_available = 11;
+  // How long the free post stays up.
+  int32 free_post_days = 12;
+  // The posting products, shortest length first.
+  repeated PostPrice prices = 13;
+  // The caller's unused paid posts.
+  repeated PostCredits credits = 14;
 }
 
 message CreatePostRequest {
   PostInput post = 1;
-  // 14, 21 or 30 (0: the default, 21).
+  // 7, 14 or 30 (0: the default, 7).
   int32 duration_days = 2;
+  // The WhatsApp/SMS draft link token the post came from (ClaimPostDraft),
+  // if any: a post that needs paying is also sent its checkout link there.
+  string draft_token = 3;
 }
 message CreatePostResponse {
   Post post = 1;
+  // Set when the post waits for payment: send the poster to redirect_url.
+  PostPayment payment = 2;
 }
 
 message ListMyPostsRequest {
@@ -984,6 +1048,26 @@ message RenewMyPostRequest {
 }
 message RenewMyPostResponse {
   Post post = 1;
+  // Set when the days wait for payment: send the poster to redirect_url.
+  PostPayment payment = 2;
+}
+
+message BuyPostPackRequest {
+  string product_id = 1;
+}
+message BuyPostPackResponse {
+  PostPayment payment = 1;
+}
+
+message GetPostPaymentRequest {
+  string payment_id = 1;
+}
+message GetPostPaymentResponse {
+  // pending | paid | failed | refunded
+  string status = 1;
+  string product_id = 2;
+  // The post the payment is for ("" for a pack bought on its own).
+  string post_id = 3;
 }
 
 message ClaimPostDraftRequest {

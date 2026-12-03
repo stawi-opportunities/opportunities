@@ -33,6 +33,8 @@ const (
 const (
 	IntakeReplyLink = "link"
 	IntakeReplyHelp = "help"
+	// IntakeReplyPay carries the checkout link of a post that needs paying.
+	IntakeReplyPay = "pay"
 )
 
 // InboundMessage is one message a poster sent the Stawi CV number.
@@ -250,15 +252,18 @@ func CountryOfPhone(phone string) string {
 
 // intakeReplyMessage is the reply to a message post, on the channel the
 // message came in on, in the language it was written in.
-func intakeReplyMessage(linkTemplate, helpTemplate, id string, payload map[string]any) notify.Message {
+func intakeReplyMessage(linkTemplate, helpTemplate, payTemplate, id string, payload map[string]any) notify.Message {
 	phone, _ := payload["phone"].(string)
 	contactID, _ := payload["contact_id"].(string)
 	channel, _ := payload["channel"].(string)
 	lang, _ := payload["lang"].(string)
 	kind, _ := payload["kind"].(string)
 	template := notify.OrDefault(linkTemplate, notify.DefaultTemplatePostIntakeLink)
-	if kind == IntakeReplyHelp {
+	switch kind {
+	case IntakeReplyHelp:
 		template = notify.OrDefault(helpTemplate, notify.DefaultTemplatePostIntakeHelp)
+	case IntakeReplyPay:
+		template = notify.OrDefault(payTemplate, notify.DefaultTemplatePostIntakePay)
 	}
 	// The link is a credential for 24 hours: in the variables, never logged.
 	return notify.Message{

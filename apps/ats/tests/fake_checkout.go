@@ -1,0 +1,76 @@
+package tests
+
+import (
+	"context"
+	"fmt"
+	"sync"
+
+	"github.com/pitabwire/util"
+
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
+)
+
+// FakeCheckout stands in for the hosted checkout (service-payment's
+// pay.stawi.org, an external platform service): CreateCheckout opens a
+// session and records it; CheckoutStatus answers what the test set with
+// Pay or Fail (pending until then).
+type FakeCheckout struct {
+	mu       sync.Mutex
+	n        int
+	Sessions []billing.CheckoutRequest
+	status   map[string]billing.Status
+	// Down makes every call fail (the checkout is unreachable).
+	Down bool
+}
+
+// CreateCheckout opens a session for req.
+func (f *FakeCheckout) CreateCheckout(_ context.Context, req billing.CheckoutRequest) (billing.CheckoutResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Down {
+		return billing.CheckoutResult{}, fmt.Errorf("checkout unreachable")
+	}
+	f.n++
+	id := fmt.Sprintf("chk_test_%d_%s", f.n, util.IDString())
+	f.Sessions = append(f.Sessions, req)
+	return billing.CheckoutResult{
+		Status: billing.StatusRedirect, Route: billing.RouteCheckout, PromptID: id,
+		RedirectURL: "https://pay.stawi.test/c/" + id,
+	}, nil
+}
+
+// CheckoutStatus is the session's status as the test set it.
+func (f *FakeCheckout) CheckoutStatus(_ context.Context, promptID string) (billing.StatusResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Down {
+		return billing.StatusResult{}, fmt.Errorf("checkout unreachable")
+	}
+	st, ok := f.status[promptID]
+	if !ok {
+		st = billing.StatusPending
+	}
+	return billing.StatusResult{Status: st}, nil
+}
+
+// Pay marks promptID paid at the provider.
+func (f *FakeCheckout) Pay(promptID string) { f.set(promptID, billing.StatusPaid) }
+
+// Fail marks promptID failed at the provider.
+func (f *FakeCheckout) Fail(promptID string) { f.set(promptID, billing.StatusFailed) }
+
+func (f *FakeCheckout) set(promptID string, st billing.Status) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.status == nil {
+		f.status = map[string]billing.Status{}
+	}
+	f.status[promptID] = st
+}
+
+// Last is the most recent session opened.
+func (f *FakeCheckout) Last() billing.CheckoutRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Sessions[len(f.Sessions)-1]
+}

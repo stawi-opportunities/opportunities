@@ -398,3 +398,32 @@ func TestStore_ListByCandidateMatchesEveryKey(t *testing.T) {
 		require.NotEqual(t, "other", c.PromptID)
 	}
 }
+
+// A refund is recorded on a paid checkout only, once.
+func TestStore_MarkRefunded(t *testing.T) {
+	s, ctx := setupStore(t)
+	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "r1", CandidateID: "c", PlanID: "post_14d", Status: billing.StatusPending}))
+
+	_, _, err := s.MarkRefunded(ctx, "r1")
+	require.ErrorIs(t, err, billing.ErrNotRefundable, "a pending checkout was not paid")
+	_, _, err = s.MarkRefunded(ctx, "missing")
+	require.ErrorIs(t, err, billing.ErrNotFound)
+
+	_, _, err = s.ResolveStatus(ctx, "r1", billing.StatusPaid, "", "")
+	require.NoError(t, err)
+	row, changed, err := s.MarkRefunded(ctx, "r1")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, billing.StatusRefunded, row.Status)
+	_, changed, err = s.MarkRefunded(ctx, "r1")
+	require.NoError(t, err)
+	require.False(t, changed, "already refunded")
+
+	// A refunded checkout is never paid again by a late notification.
+	_, changed, err = s.ResolveStatus(ctx, "r1", billing.StatusPaid, "", "")
+	require.NoError(t, err)
+	require.False(t, changed)
+	_, claimed, err := s.ClaimActivation(ctx, "r1")
+	require.NoError(t, err)
+	require.False(t, claimed, "nothing is granted for a refunded checkout")
+}
