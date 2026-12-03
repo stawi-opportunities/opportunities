@@ -25,6 +25,9 @@ var (
 	FeedbackLookupFailed    metric.Int64Counter
 	AcceptedByEmployer      metric.Int64Counter
 	HeldListings            metric.Int64Counter
+	// BillingDuplicateSubscriptions counts second billing subscriptions
+	// paid while the candidate held another (cancelled, owed a refund).
+	BillingDuplicateSubscriptions metric.Int64Counter
 )
 
 // Init registers all pipeline metrics with the global OTel meter provider.
@@ -112,6 +115,14 @@ func Init() error {
 
 	MatchFeedbackUndos, err = meter.Int64Counter("matching.feedback.undos",
 		metric.WithDescription("Match feedback votes cleared (undo)"),
+	)
+	if err != nil {
+		return err
+	}
+
+	BillingDuplicateSubscriptions, err = meter.Int64Counter("billing.subscriptions.duplicate",
+		metric.WithDescription("Second seeker billing subscriptions paid while another was active: cancelled in billing, "+
+			"owed a refund (candidate_checkouts.activation_outcome='duplicate_subscription')"),
 	)
 	if err != nil {
 		return err
@@ -285,4 +296,13 @@ func RecordHeld(kind, reason string) {
 		attribute.String("kind", kind),
 		attribute.String("reason", reason),
 	))
+}
+
+// RecordBillingDuplicateSubscription counts one duplicate seeker billing
+// subscription that was cancelled and is owed a refund.
+func RecordBillingDuplicateSubscription() {
+	if BillingDuplicateSubscriptions == nil {
+		return
+	}
+	BillingDuplicateSubscriptions.Add(context.Background(), 1)
 }

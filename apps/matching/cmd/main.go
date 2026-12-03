@@ -1093,6 +1093,9 @@ func main() {
 	if gdb := dbFn(ctx, false); gdb != nil {
 		if sqlDB, dbErr := gdb.DB(); dbErr == nil {
 			checkoutStore = billing.NewStore(sqlDB)
+			// A second click on Subscribe reopens the open checkout instead
+			// of starting a second billing subscription.
+			subscriptionCheckout.WithPending(checkoutStore)
 			billingActivator = billing.NewActivator(checkoutStore, candidateRepo)
 			if billingSubs != nil {
 				billingActivator = billingActivator.WithSubscriptions(billingSubs, billingSubs, candidateRepo)
@@ -1211,6 +1214,8 @@ func main() {
 		if checkoutStore != nil {
 			lifecycleHandler.Ledger = checkoutStore
 		}
+		tenantID, partitionID := cfg.BillingPartition()
+		lifecycleHandler.Partition = billing.Partition{TenantID: tenantID, PartitionID: partitionID}
 		if notificationCli != nil {
 			// Without a notification client no reminder is sent (and the
 			// event is not redelivered forever).

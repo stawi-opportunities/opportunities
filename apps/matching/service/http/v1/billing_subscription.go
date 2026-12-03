@@ -34,8 +34,8 @@ type cancelInput struct {
 
 type cancelResponse struct {
 	Success bool `json:"success"`
-	// EffectiveDate and AccessUntil are both the pass end: access stays
-	// until then, nothing is refunded.
+	// EffectiveDate and AccessUntil are both the period end: access stays
+	// until then; cancelling refunds nothing.
 	EffectiveDate string `json:"effective_date"`
 	AccessUntil   string `json:"access_until"`
 }
@@ -47,8 +47,12 @@ type cancelResponse struct {
 // and access stays until current_period_end. A one-month pass (bought
 // before subscriptions) never renews, so cancelling it turns off the "buy
 // another month" reminders; access also stays until the pass ends. Either
-// way the period-end sweep ends the plan after that. Nothing is refunded
-// here: refunds follow the 14-day money-back policy (/refunds/).
+// way the period-end sweep ends the plan after that. Cancelling never
+// refunds. A refund is asked for under the 14-day money-back policy
+// (/refunds/) and issued by support; the reconciler's refund watch then
+// ends the refunded period. The watch reads payments for RefundWatch (30
+// days), a buffer past the 14-day policy for refunds issued late, and it
+// sees hosted-page payments only (docs/billing/provisioning.md, Refunds).
 func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

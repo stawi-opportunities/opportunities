@@ -3,7 +3,13 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
+
+	"connectrpc.com/connect/v2"
+	"github.com/pitabwire/util"
+
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // ChangeKind is how a billing subscription change moves the candidate row.
@@ -66,6 +72,15 @@ func RefundReceiptKey(subscriptionID string) string {
 // change; the change is dropped (not retried).
 var ErrCandidateUnknown = errors.New("billing: no candidate for subscription")
 
+// ErrDuplicateSubscription means a paid change arrived for a second billing
+// subscription while the candidate is entitled on another one (two pending
+// checkouts both paid). The row keeps the subscription it holds; the
+// mirror flags the duplicate's checkout (activation_outcome
+// OutcomeDuplicateSubscription) in the same transaction, and the caller
+// cancels the duplicate in billing (CancelDuplicateSubscription) so it
+// never renews. Its payment is refunded by support.
+var ErrDuplicateSubscription = errors.New("billing: candidate already holds another billing subscription")
+
 // BillingSubscriber is a candidate holding a billing subscription.
 type BillingSubscriber struct {
 	CandidateID           string
@@ -90,13 +105,18 @@ type RefundOutcome struct {
 type SubscriptionMirror interface {
 	// ApplySubscriptionChange applies ch; applied is false for a receipt
 	// replay, a refunded subscription, or a row the change does not touch.
+	// A paid change for a second subscription while the row is entitled on
+	// another returns ErrDuplicateSubscription (nothing granted).
 	ApplySubscriptionChange(ctx context.Context, ch SubscriptionChange) (applied bool, err error)
 	// ClaimReceipt inserts a receipt on its own; false when it exists.
 	ClaimReceipt(ctx context.Context, r Receipt) (bool, error)
 	// ReleaseReceipt deletes a claimed receipt whose side effect failed.
 	ReleaseReceipt(ctx context.Context, key string) error
+	// HasReceipt reports whether a receipt with key exists.
+	HasReceipt(ctx context.Context, key string) (bool, error)
 	// ListBillingSubscribers returns up to limit candidates with a billing
-	// subscription, least recently synced first.
+	// subscription that has not ended (entitled, or its period ended less
+	// than BillingSyncAfterEnd ago), least recently synced first.
 	ListBillingSubscribers(ctx context.Context, limit int) ([]BillingSubscriber, error)
 	// TouchBillingSynced records a GetSubscription read of the candidate.
 	TouchBillingSynced(ctx context.Context, candidateID string) error
@@ -104,4 +124,29 @@ type SubscriptionMirror interface {
 	// claims the checkout's refund marker and changes the candidate in one
 	// transaction.
 	ApplyFullRefund(ctx context.Context, promptID string) (RefundOutcome, error)
+}
+
+// BillingSyncAfterEnd is how long after its period ended a candidate's
+// billing subscription is still read by the reconciler: long enough for a
+// late renewal payment or billing's own cancel to be mirrored, after which
+// the subscription is over and no longer polled.
+const BillingSyncAfterEnd = 30 * 24 * time.Hour
+
+// CancelDuplicateSubscription cancels a duplicate billing subscription (see
+// ErrDuplicateSubscription) so it never renews, and counts it. A
+// FailedPrecondition from billing means it is no longer active: nothing is
+// left to cancel. Other errors are returned for a retry.
+func CancelDuplicateSubscription(ctx context.Context, collection CollectionClient, candidateKey, subscriptionID string) error {
+	log := util.Log(ctx).WithField("candidate_id", candidateKey).WithField("subscription_id", subscriptionID)
+	if collection == nil {
+		return fmt.Errorf("%w: cannot cancel duplicate subscription %s", ErrGatewayUnavailable, subscriptionID)
+	}
+	if _, err := collection.CancelSubscription(ctx, subscriptionID); err != nil &&
+		connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		return fmt.Errorf("billing: cancel duplicate subscription %s: %w", subscriptionID, err)
+	}
+	telemetry.RecordBillingDuplicateSubscription()
+	log.Error("billing: duplicate subscription paid while another is active; cancelled in billing, " +
+		"refund it (candidate_checkouts.activation_outcome='duplicate_subscription')")
+	return nil
 }

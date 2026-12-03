@@ -98,6 +98,9 @@ type ReconcileResult struct {
 	// SupersededLast24h: paid checkouts not applied because a later purchase
 	// was already active — money taken, nothing granted; review for refund.
 	SupersededLast24h int64 `json:"superseded_last_24h"`
+	// DuplicateSubscriptionsUnrefunded: paid duplicate subscriptions
+	// (cancelled in billing, not granted) still owed a refund.
+	DuplicateSubscriptionsUnrefunded int64 `json:"duplicate_subscriptions_unrefunded"`
 	// SubscriptionsSynced: billing subscriptions read and mirrored.
 	SubscriptionsSynced int `json:"subscriptions_synced"`
 	// RefundsApplied: full refunds that ended a paid period (or recorded
@@ -224,6 +227,16 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 		res.SupersededLast24h = superseded
 		log.WithField("superseded_last_24h", superseded).
 			Error("billing: paid checkouts superseded by a later purchase — review for refund (activation_outcome='superseded')")
+	}
+
+	dups, err := r.store.CountDuplicateSubscriptionsUnrefunded(ctx)
+	if err != nil {
+		res.Errors++
+		log.WithError(err).Warn("billing: reconcile: count duplicate subscriptions failed")
+	} else if dups > 0 {
+		res.DuplicateSubscriptionsUnrefunded = dups
+		log.WithField("duplicate_subscriptions_unrefunded", dups).
+			Error("billing: duplicate subscriptions paid and cancelled but not refunded — refund them (activation_outcome='duplicate_subscription')")
 	}
 
 	r.syncSubscriptions(ctx, &res)

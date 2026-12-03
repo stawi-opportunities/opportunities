@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/pitabwire/util"
 )
 
 // SubscriptionMethods are the payment methods offered on the hosted
@@ -19,6 +22,25 @@ type SubscriptionCheckout struct {
 	collection CollectionClient
 	bindings   PlanBindings
 	site       string
+	pending    PendingSubscriptions
+	now        func() time.Time
+}
+
+// PendingSubscriptions finds a candidate's open subscription checkout.
+// *Store implements it.
+type PendingSubscriptions interface {
+	LatestPendingSubscription(ctx context.Context, candidateID, planID string, since time.Time) (Checkout, bool, error)
+}
+
+// WithPending makes Start offer an open checkout of the same candidate and
+// plan (created within PendingReuseWindow) again instead of starting a
+// second billing subscription, so a double click or a second tab cannot
+// lead to two paid subscriptions.
+func (s *SubscriptionCheckout) WithPending(p PendingSubscriptions) *SubscriptionCheckout {
+	if s != nil {
+		s.pending = p
+	}
+	return s
 }
 
 // NewSubscriptionCheckout builds a SubscriptionCheckout. publicSiteURL is
@@ -49,6 +71,9 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 	}
 	if !req.Plan.Recurring() {
 		return CheckoutResult{}, fmt.Errorf("billing: %s is not a monthly plan", req.Plan.ID)
+	}
+	if res, ok := s.reusePending(ctx, req); ok {
+		return res, nil
 	}
 	binding, err := s.bindings.BindingFor(ctx, string(req.Plan.ID))
 	if err != nil {
@@ -100,4 +125,35 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 		Kind:             KindSubscription,
 		BillingInvoiceID: res.InvoiceID,
 	}, nil
+}
+
+// reusePending returns the candidate's open checkout of the plan, if any.
+// A lookup failure is logged and a new checkout is started (the paid
+// mirror still refuses a second subscription).
+func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutRequest) (CheckoutResult, bool) {
+	if s.pending == nil || strings.TrimSpace(req.CandidateID) == "" {
+		return CheckoutResult{}, false
+	}
+	now := time.Now()
+	if s.now != nil {
+		now = s.now()
+	}
+	c, ok, err := s.pending.LatestPendingSubscription(ctx, req.CandidateID, string(req.Plan.ID), now.Add(-PendingReuseWindow))
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("candidate_id", req.CandidateID).
+			Warn("billing: pending subscription lookup failed; starting a new checkout")
+		return CheckoutResult{}, false
+	}
+	if !ok {
+		return CheckoutResult{}, false
+	}
+	return CheckoutResult{
+		Status:           StatusRedirect,
+		Route:            RouteCheckout,
+		PromptID:         c.PromptID,
+		SubscriptionID:   c.BillingSubscriptionID,
+		RedirectURL:      c.RedirectURL,
+		Kind:             KindSubscription,
+		BillingInvoiceID: c.BillingInvoiceID,
+	}, true
 }

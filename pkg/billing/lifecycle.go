@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 )
 
@@ -60,6 +61,9 @@ type LifecycleHandler struct {
 	Ledger RenewalLedger
 	// ReturnURL is where the renewal pay page returns the payer.
 	ReturnURL string
+	// Partition is the billing partition this product's subscriptions live
+	// in. When set, an event of another tenant or partition is dropped.
+	Partition Partition
 	Now       func() time.Time
 }
 
@@ -85,6 +89,12 @@ func (h *LifecycleHandler) Handle(ctx context.Context, _ map[string]string, payl
 	}
 	if strings.TrimSpace(evt.ExternalEntityType) != ExternalEntityTypeSeeker {
 		return nil // not a seeker subscription (every one we start carries the type)
+	}
+	if !h.inPartition(evt) {
+		log.WithField("event", evt.Event).WithField("subscription_id", evt.SubscriptionID).
+			WithField("tenant_id", evt.TenantID).WithField("partition_id", evt.PartitionID).
+			Warn("billing lifecycle: event of another billing partition; dropped")
+		return nil
 	}
 	log = log.WithField("event", evt.Event).WithField("subscription_id", evt.SubscriptionID).
 		WithField("invoice_id", evt.InvoiceID)
@@ -117,6 +127,17 @@ func (h *LifecycleHandler) Handle(ctx context.Context, _ map[string]string, payl
 		return fmt.Errorf("billing lifecycle %s %s: %w", evt.Event, evt.SubscriptionID, err)
 	}
 	return nil
+}
+
+// inPartition reports whether evt belongs to the configured billing
+// partition (always true when none is configured). Billing stamps every
+// event with its subscription's tenant and partition.
+func (h *LifecycleHandler) inPartition(evt LifecycleEvent) bool {
+	if h.Partition.GetTenantID() == "" && h.Partition.GetPartitionID() == "" {
+		return true
+	}
+	return strings.TrimSpace(evt.TenantID) == h.Partition.GetTenantID() &&
+		strings.TrimSpace(evt.PartitionID) == h.Partition.GetPartitionID()
 }
 
 // change builds the mirror change of evt with its per-invoice receipt.
@@ -162,13 +183,36 @@ func (h *LifecycleHandler) paid(ctx context.Context, evt LifecycleEvent) error {
 		ch.PeriodEnd = at.UTC().AddDate(0, 1, 0)
 	}
 	_, err := h.Mirror.ApplySubscriptionChange(ctx, ch)
+	if errors.Is(err, ErrDuplicateSubscription) {
+		// A second subscription was paid while another is active: it is
+		// not granted; cancel it so it never renews (retried on failure).
+		return CancelDuplicateSubscription(ctx, h.Collection, ch.CandidateKey, ch.SubscriptionID)
+	}
 	return err
+}
+
+// permanentCodes are billing / notification errors a redelivery cannot fix
+// (the invoice is not collectable, gone, malformed, or not ours to touch).
+var permanentCodes = map[connect.Code]bool{
+	connect.CodeFailedPrecondition: true,
+	connect.CodeNotFound:           true,
+	connect.CodeInvalidArgument:    true,
+	connect.CodePermissionDenied:   true,
+}
+
+// permanentError reports whether err is final: retrying the same event
+// would fail the same way.
+func permanentError(err error) bool {
+	return err != nil && permanentCodes[connect.CodeOf(err)]
 }
 
 // paymentFailed sends the renewal pay link when billing cannot charge the
 // renewal itself. The receipt is claimed before the side effects and
-// released when they fail, so the reminder goes out once per invoice and a
-// failure is retried by redelivery.
+// released when they fail transiently, so the reminder goes out once per
+// invoice and a transient failure is retried by redelivery. A permanent
+// failure (permanentError) keeps the receipt and acknowledges the event:
+// redelivering it would only hit billing again with the same answer. A
+// refunded subscription gets no reminder (its renewal is being cancelled).
 func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent) error {
 	log := util.Log(ctx).WithField("subscription_id", evt.SubscriptionID).WithField("invoice_id", evt.InvoiceID)
 	reason := stringFromData(evt.Data, "lastRenewError")
@@ -191,6 +235,14 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 		InvoiceID:      evt.InvoiceID,
 		CandidateID:    evt.ExternalEntityID,
 	}
+	refunded, err := h.Mirror.HasReceipt(ctx, RefundReceiptKey(evt.SubscriptionID))
+	if err != nil {
+		return err
+	}
+	if refunded {
+		log.Info("billing lifecycle: subscription was refunded; no renewal reminder")
+		return nil
+	}
 	claimed, err := h.Mirror.ClaimReceipt(ctx, rc)
 	if err != nil {
 		return err
@@ -199,6 +251,10 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 		return nil // reminder already sent for this invoice
 	}
 	release := func(cause error) error {
+		if permanentError(cause) {
+			log.WithError(cause).Error("billing lifecycle: renewal reminder failed permanently; not retried")
+			return nil
+		}
 		if relErr := h.Mirror.ReleaseReceipt(ctx, rc.Key); relErr != nil {
 			log.WithError(relErr).Error("billing lifecycle: release reminder claim failed; this reminder is lost")
 		}
@@ -240,7 +296,13 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 			}
 		}
 		if err := h.Ledger.Create(ctx, row); err != nil {
-			return release(fmt.Errorf("billing lifecycle: record renewal checkout: %w", err))
+			if !permanentLedgerError(err) {
+				return release(fmt.Errorf("billing lifecycle: record renewal checkout: %w", err))
+			}
+			// The pay link still works without the row: the billed event
+			// mirrors the payment. Only its status poll and refund watch
+			// are lost, so the reminder still goes out.
+			log.WithError(err).Error("billing lifecycle: renewal checkout row rejected; sending the reminder without it")
 		}
 	}
 	if err := h.Remind(ctx, RenewalNotice{
@@ -254,4 +316,17 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 	}
 	log.Info("billing lifecycle: renewal reminder with pay link sent")
 	return nil
+}
+
+// permanentLedgerError reports whether the ledger rejected the row itself
+// (SQLSTATE class 22 data exception or 23 integrity violation): writing the
+// same row again fails the same way. Connection and server errors are
+// transient.
+func permanentLedgerError(err error) bool {
+	var st interface{ SQLState() string }
+	if !errors.As(err, &st) {
+		return false
+	}
+	code := st.SQLState()
+	return strings.HasPrefix(code, "22") || strings.HasPrefix(code, "23")
 }

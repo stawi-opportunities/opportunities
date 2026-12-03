@@ -365,6 +365,9 @@ func (r *CandidateRepository) resolveKey(ctx context.Context, key string) (*doma
 // max(now, current pass end), so buying again before the pass ends adds a
 // month instead of discarding the remaining days.
 //
+// A billing subscription id the row is no longer entitled on is cleared
+// in the same update, so the pass is not tied to an ended subscription.
+//
 // Idempotent per subscription id (one per checkout): it only writes when
 // the row is not already paid on subID, so a webhook, the status poll and
 // the reconciler can all fire for one payment without granting twice.
@@ -389,6 +392,16 @@ func (r *CandidateRepository) ActivateSubscription(ctx context.Context, candidat
 		"cancel_at_period_end": false,
 		// Auto-apply remains off until a real automation product ships (all plans).
 		"auto_apply": false,
+		// A billing subscription the row is no longer entitled on (cancelled,
+		// expired, refunded, demoted after its grace) is let go: left in
+		// place its id would let that subscription's late events end or
+		// re-flag this pass, hold back the pass reminders and send a cancel
+		// of the pass to billing. An entitled one stays (checkout refuses a
+		// pass to a subscriber, so this is only a race).
+		"billing_subscription_id": gorm.Expr("CASE WHEN subscription IN ? THEN billing_subscription_id ELSE '' END",
+			billing.EntitledTiers()),
+		"billing_carry_seconds": gorm.Expr("CASE WHEN subscription IN ? THEN billing_carry_seconds ELSE 0 END",
+			billing.EntitledTiers()),
 	}
 	if planID != "" {
 		updates["plan_id"] = planID

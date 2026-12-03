@@ -225,6 +225,10 @@ const (
 	OutcomeApplied     = "applied"
 	OutcomeSuperseded  = "superseded"
 	OutcomeAlreadyHeld = "already_held"
+	// OutcomeDuplicateSubscription: a second billing subscription paid
+	// while the candidate held another; it was cancelled in billing and
+	// not granted. The payment is owed a refund.
+	OutcomeDuplicateSubscription = "duplicate_subscription"
 )
 
 // MarkActivated records that the paid checkout was handled (outcome) and
@@ -288,6 +292,45 @@ WHERE status = 'paid' AND activation_outcome = 'superseded' AND activated_at >= 
 		return 0, fmt.Errorf("billing: count superseded: %w", err)
 	}
 	return n, nil
+}
+
+// CountDuplicateSubscriptionsUnrefunded counts paid duplicate subscription
+// checkouts (OutcomeDuplicateSubscription) not refunded yet: each is money
+// taken for nothing until support refunds it.
+func (s *Store) CountDuplicateSubscriptionsUnrefunded(ctx context.Context) (int64, error) {
+	const q = `
+SELECT count(*) FROM candidate_checkouts
+WHERE activation_outcome = $1 AND status = 'paid' AND refund_applied_at IS NULL`
+	var n int64
+	if err := s.db.QueryRowContext(ctx, q, OutcomeDuplicateSubscription).Scan(&n); err != nil {
+		return 0, fmt.Errorf("billing: count duplicate subscriptions: %w", err)
+	}
+	return n, nil
+}
+
+// PendingReuseWindow is how long a pending subscription checkout's hosted
+// page is offered again instead of opening a new one: inside checkout's
+// session lifetime (30 minutes by default) with a margin to pay.
+const PendingReuseWindow = 20 * time.Minute
+
+// LatestPendingSubscription returns the candidate's newest pending
+// subscription checkout of planID created at or after since, if any.
+func (s *Store) LatestPendingSubscription(ctx context.Context, candidateID, planID string, since time.Time) (Checkout, bool, error) {
+	const q = `
+SELECT ` + checkoutColumns + `
+FROM candidate_checkouts
+WHERE candidate_id = $1 AND plan_id = $2 AND kind = $3 AND status = 'pending'
+  AND redirect_url <> '' AND created_at >= $4
+ORDER BY created_at DESC
+LIMIT 1`
+	c, err := s.scanOne(s.db.QueryRowContext(ctx, q, candidateID, planID, KindSubscription, since))
+	if errors.Is(err, ErrNotFound) {
+		return Checkout{}, false, nil
+	}
+	if err != nil {
+		return Checkout{}, false, fmt.Errorf("billing: latest pending subscription: %w", err)
+	}
+	return c, true, nil
 }
 
 // CountStuckActivations counts paid checkouts whose activation exhausted its

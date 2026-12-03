@@ -122,6 +122,12 @@ type CandidateProfile struct {
 	// in billing) or, for a pass, the holder opted out of reminders; access
 	// stays until CurrentPeriodEnd either way.
 	CancelAtPeriodEnd bool `gorm:"not null;default:false" json:"cancel_at_period_end"`
+	// BillingCarrySeconds is unused pass time carried onto the billing
+	// subscription: a pass holder who subscribes keeps the rest of the
+	// pass, so the subscription's access ends this long after billing's
+	// period end on every period (set when the subscription replaces the
+	// pass, reset when a pass or another subscription takes over).
+	BillingCarrySeconds int64 `gorm:"not null;default:0" json:"-"`
 	// PassReminderFor is the CurrentPeriodEnd the "pass ends soon" email
 	// was sent for, and PassExpiredNoticeFor the one the "pass ended"
 	// email was sent for: one of each per pass period.

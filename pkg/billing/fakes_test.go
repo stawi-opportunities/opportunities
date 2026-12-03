@@ -98,6 +98,12 @@ func (m *fakeMirror) ReleaseReceipt(_ context.Context, key string) error {
 	return nil
 }
 
+func (m *fakeMirror) HasReceipt(_ context.Context, key string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.receipts[key], nil
+}
+
 func (m *fakeMirror) ListBillingSubscribers(context.Context, int) ([]billing.BillingSubscriber, error) {
 	return nil, nil
 }

@@ -92,6 +92,73 @@ cancel      POST /billing/cancel → CollectionService.CancelSubscription (end o
             period); a one-month pass only turns its reminders off
 ```
 
+### Refunds: what ends access
+
+Refunds are issued by support under the 14-day money-back policy
+(`/refunds/`); cancelling never refunds. Opportunities learns of a refund
+only from checkout's `?include=refunds` signal on a session in its ledger
+(`candidate_checkouts`). The refund watch reads every paid seeker plan
+checkout for 30 days after payment (a buffer past the 14-day policy for
+refunds issued late).
+
+| Payment | In the ledger? | What ends access on a full refund |
+|---|---|---|
+| First month (StartSubscription hosted page) | yes (session ref) | refund watch: period ends now, plan free, refund receipt blocks every later grant of the subscription, billing CancelSubscription (retried until accepted) |
+| Renewal paid on the hosted page (payment_failed `no_saved_instrument` → CollectPayment) | yes (renewal pay session) | same as the first month |
+| Renewal charged automatically by billing (saved instrument) | **no** | **nothing automatic.** service-billing emits no refund lifecycle event and the payment has no checkout session in our ledger. Support must also cancel the subscription in billing: the `subscription.cancelled` event (or the reconciler's GetSubscription read) then stops renewal and access runs to the current period end. Ending access *now* for such a refund is a manual operator step until billing emits a refund event. |
+| One-month pass (legacy) | yes | refund watch: pass ends now when it is the pass held |
+
+A partial refund is recorded on the checkout (`refund_state = partial`) and
+changes nothing. A refunded subscription also gets no renewal pay-link
+email (`payment_failed` is skipped when its refund receipt exists).
+
+### Duplicate subscriptions (runbook)
+
+Subscribe reopens the candidate's open checkout of the same plan for 20
+minutes (`billing.PendingReuseWindow`, inside checkout's 30-minute session
+lifetime), so a double click does not start two subscriptions. If two
+subscriptions are paid anyway (two plans, two devices, an old tab), the
+first one mirrored is kept and every later one:
+
+- is not granted (the candidate row keeps the subscription it holds);
+- is cancelled in billing (`CancelSubscription`, retried by queue redelivery
+  or activation retry until billing accepts it);
+- has its checkout flagged `activation_outcome = 'duplicate_subscription'`;
+- is counted (`billing.subscriptions.duplicate` metric, reconcile result
+  `duplicate_subscriptions_unrefunded`, and an error log on every
+  reconcile run while one is unrefunded).
+
+Refund each one in full from the checkout session, then check that it
+dropped out of:
+
+```sql
+SELECT prompt_id, candidate_id, billing_subscription_id, paid_at
+  FROM candidate_checkouts
+ WHERE activation_outcome = 'duplicate_subscription'
+   AND status = 'paid' AND refund_applied_at IS NULL;
+```
+
+The refund watch records the refund without touching the subscription the
+candidate holds.
+
+### Pass holders who subscribe
+
+A one-month pass holder who subscribes keeps the rest of the pass: the
+days left become `candidate_profiles.billing_carry_seconds` and are added
+to every period end of the subscription (access runs that long past
+billing's period end; billing still charges at its own period end).
+Buying a pass after a subscription ended clears the ended
+`billing_subscription_id`, so the old subscription's late events no longer
+touch the pass.
+
+The lifecycle consumer drops events whose tenant or partition is not
+`BILLING_TENANT_ID` / `BILLING_PARTITION_ID`. A `payment_failed` whose
+pay-link collection or reminder fails permanently (billing or notification
+answers FailedPrecondition, NotFound, InvalidArgument or PermissionDenied)
+is logged and acknowledged, not redelivered. The reconciler stops reading a
+billing subscription 30 days after its period ended
+(`billing.BillingSyncAfterEnd`).
+
 Billing calls run in the Stawi CV partition: the clients set the context
 tenancy and the common partition interceptor sends X-Tenant-Id /
 X-Partition-Id, which service-billing adopts for an internal service account.

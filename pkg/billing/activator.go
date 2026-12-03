@@ -35,6 +35,7 @@ type CheckoutStore interface {
 	TouchChecked(ctx context.Context, promptID string) error
 	CountStuckActivations(ctx context.Context) (int64, error)
 	CountSupersededSince(ctx context.Context, t time.Time) (int64, error)
+	CountDuplicateSubscriptionsUnrefunded(ctx context.Context) (int64, error)
 }
 
 // OneTimeFulfiller runs post-payment work for non-subscription products
@@ -291,6 +292,15 @@ func (a *Activator) grantSubscription(ctx context.Context, row Checkout) (string
 		return "", fmt.Errorf("%w: period not advanced yet (ends %s)", ErrPaymentNotSettled, ch.PeriodEnd.Format(time.RFC3339))
 	}
 	applied, err := a.mirror.ApplySubscriptionChange(ctx, ch)
+	if errors.Is(err, ErrDuplicateSubscription) {
+		// The candidate already holds another paid subscription (two
+		// pending checkouts both paid): this one is not granted, it is
+		// cancelled in billing and its checkout is flagged for a refund.
+		if cErr := CancelDuplicateSubscription(ctx, a.collection, row.CandidateID, subID); cErr != nil {
+			return "", cErr
+		}
+		return OutcomeDuplicateSubscription, nil
+	}
 	if err != nil {
 		return "", fmt.Errorf("billing: mirror subscription %s: %w", subID, err)
 	}
