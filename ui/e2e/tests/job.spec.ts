@@ -26,8 +26,16 @@ test.describe('search → job → apply', () => {
     await expect(apply).toHaveCount(1);
     await expect(apply).toHaveText('Apply on brightermonday.co.ke');
     // Phones get the sticky bar; desktops the apply card.
-    const box = await apply.boundingBox();
-    if ((viewport?.width ?? 0) < 1024) expect(box!.y + box!.height).toBeGreaterThan(viewport!.height - 90);
+    // The island may swap the server markup while hydrating, so the box can
+    // briefly be null: poll until the bar is laid out.
+    if ((viewport?.width ?? 0) < 1024) {
+      await expect
+        .poll(async () => {
+          const box = await apply.boundingBox();
+          return box ? box.y + box.height : 0;
+        })
+        .toBeGreaterThan(viewport!.height - 90);
+    }
 
     // Signed out: applying goes through sign-in and remembers the intent.
     await apply.click();
