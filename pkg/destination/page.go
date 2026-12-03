@@ -21,12 +21,15 @@ type doc struct {
 
 func parseDoc(p *Page) *doc {
 	u, _ := url.Parse(p.URL)
+	d := &doc{url: u, raw: p.Body}
 	q, err := goquery.NewDocumentFromReader(bytes.NewReader(p.Body))
 	if err != nil {
-		q = goquery.NewDocumentFromNode(nil)
+		// Unparseable HTML (e.g. nesting deeper than the parser's open-element
+		// limit). Leave q nil: every reader of d.q treats nil as "no document".
+		return d
 	}
-	d := &doc{url: u, q: q, raw: p.Body}
-	if q.Selection != nil && len(q.Nodes) > 0 {
+	d.q = q
+	if len(q.Nodes) > 0 && q.Nodes[0] != nil {
 		body := q.Find("body").Clone()
 		body.Find("script,style,noscript,template,svg,iframe").Remove()
 		d.text = strings.Join(strings.Fields(body.Text()), " ")

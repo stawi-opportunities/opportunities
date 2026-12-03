@@ -3,6 +3,8 @@ package destination
 import (
 	"context"
 	"errors"
+	"fmt"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -116,7 +118,7 @@ func (r *Runner) Tick(ctx context.Context) (TickResult, error) {
 	g.SetLimit(r.cfg.Concurrency)
 	for _, l := range listings {
 		g.Go(func() error {
-			out, eerr := r.enricher.Enrich(gctx, l)
+			out, eerr := r.safeEnrich(gctx, l)
 			if eerr != nil {
 				// Cancelled: the row's lease lapses and a later tick takes it.
 				return eerr
@@ -139,6 +141,23 @@ func (r *Runner) Tick(ctx context.Context) (TickResult, error) {
 		return res, werr
 	}
 	return res, ctx.Err()
+}
+
+// safeEnrich runs one enrichment and turns a panic into an unreachable
+// outcome, so one malformed page can neither kill the crawler process nor be
+// retried forever.
+func (r *Runner) safeEnrich(ctx context.Context, l Listing) (out Result, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			util.Log(ctx).WithField("canonical_id", l.CanonicalID).
+				WithField("panic", fmt.Sprint(p)).
+				WithField("stack", string(debug.Stack())).
+				Error("destination: enrichment panicked")
+			out = Result{FetchedAt: time.Now().UTC(), Outcome: OutcomeUnreachable, Reason: "panic"}
+			err = nil
+		}
+	}()
+	return r.enricher.Enrich(ctx, l)
 }
 
 // perHostBudget keeps at most perHost listings of each board host (the host
