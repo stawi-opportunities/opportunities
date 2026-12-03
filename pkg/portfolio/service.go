@@ -24,14 +24,15 @@ type Service struct {
 	Signer  *Signer
 	Limits  Limits
 	Now     func() time.Time
-	// decodes bounds concurrent image decodes (each can hold tens of MB).
+	// decodes bounds concurrent image decodes per process (one decode of a
+	// 24 MP photo holds about 100 MB).
 	decodes chan struct{}
 }
 
 // NewService wires the service. objects or signer may be nil: text still
 // works and photo calls answer ErrStorageUnavailable.
 func NewService(repo Repository, objects archive.ObjectStore, signer *Signer, limits Limits) *Service {
-	return &Service{Repo: repo, Objects: objects, Signer: signer, Limits: limits, Now: time.Now, decodes: make(chan struct{}, 2)}
+	return &Service{Repo: repo, Objects: objects, Signer: signer, Limits: limits, Now: time.Now, decodes: make(chan struct{}, 1)}
 }
 
 // PhotoView is a photo as the owner or an employer sees it.
@@ -80,12 +81,26 @@ func (s *Service) photoView(it Item) PhotoView {
 	return pv
 }
 
-// View returns the profile's live portfolio with freshly signed photo URLs.
+// View returns the owner's live portfolio with freshly signed photo URLs.
 func (s *Service) View(ctx context.Context, profileID string) (*View, error) {
 	items, err := s.Repo.List(ctx, profileID)
 	if err != nil {
 		return nil, err
 	}
+	return s.view(items), nil
+}
+
+// ViewForService is View read in the service scope: the Hire ATS (which has
+// checked the seeker applied to the employer with consent) and admins.
+func (s *Service) ViewForService(ctx context.Context, profileID string) (*View, error) {
+	items, err := s.Repo.ListForService(ctx, profileID)
+	if err != nil {
+		return nil, err
+	}
+	return s.view(items), nil
+}
+
+func (s *Service) view(items []Item) *View {
 	v := &View{Photos: []PhotoView{}, Work: []WorkView{}, Links: []LinkView{}}
 	for _, it := range items {
 		switch it.Kind {
@@ -100,7 +115,7 @@ func (s *Service) View(ctx context.Context, profileID string) (*View, error) {
 			v.Links = append(v.Links, LinkView{ID: it.ID, URL: it.URL, Label: it.Label})
 		}
 	}
-	return v, nil
+	return v
 }
 
 // ObjectKeys returns the suggested storage keys of a photo. The profile id is hashed

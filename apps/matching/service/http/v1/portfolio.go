@@ -38,7 +38,9 @@ func writePortfolioError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	switch {
 	case errors.Is(err, portfolio.ErrNotFound):
-		writePortfolioProblem(w, http.StatusNotFound, "not_found", "photo not found", -1)
+		writePortfolioProblem(w, http.StatusNotFound, "not_found", "not found", -1)
+	case errors.Is(err, portfolio.ErrModerated):
+		writePortfolioProblem(w, http.StatusUnprocessableEntity, "removed_by_moderation", "this was removed by a moderator and cannot be added again", -1)
 	case errors.Is(err, portfolio.ErrPhotoLimit):
 		writePortfolioProblem(w, http.StatusUnprocessableEntity, "photo_limit", "you already have the most photos allowed; remove one first", -1)
 	case errors.Is(err, portfolio.ErrRateLimited):
@@ -179,7 +181,7 @@ func InternalPortfolioHandler(svc *portfolio.Service) http.HandlerFunc {
 			writePortfolioProblem(w, http.StatusBadRequest, "profile_id_required", "profile_id is required", -1)
 			return
 		}
-		v, err := svc.View(r.Context(), profileID)
+		v, err := svc.ViewForService(r.Context(), profileID)
 		if err != nil {
 			writePortfolioError(w, r, err)
 			return
@@ -253,8 +255,24 @@ type PortfolioRoutes struct {
 	Admin func(http.Handler) http.Handler
 }
 
-// Register mounts the portfolio routes on mux.
+// Register mounts the portfolio routes on mux. Without a URL signer (no
+// dedicated signing key) the feature is off: GET /me/portfolio answers 404
+// so the seeker UI hides the tab, every other route answers 503.
 func (pr PortfolioRoutes) Register(mux *http.ServeMux, svc *portfolio.Service) {
+	if svc == nil || svc.Signer == nil {
+		off := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writePortfolioProblem(w, http.StatusServiceUnavailable, "portfolio_disabled", "showing your work is not available yet", -1)
+		})
+		mux.Handle("GET /me/portfolio", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writePortfolioProblem(w, http.StatusNotFound, "portfolio_disabled", "showing your work is not available yet", -1)
+		}))
+		for _, route := range []string{"PUT /me/portfolio", "PUT /me/portfolio/photos", "POST /me/portfolio/photos",
+			"DELETE /me/portfolio/photos/{id}", "GET /portfolio/photos/{id}/{variant}", "GET /_internal/portfolio",
+			"GET /_admin/portfolio", "DELETE /_admin/portfolio/items/{id}"} {
+			mux.Handle(route, off)
+		}
+		return
+	}
 	mine := pr.Seeker(MyPortfolioHandler(svc))
 	upload := pr.Seeker(MyPortfolioPhotoUploadHandler(svc))
 	mux.Handle("GET /me/portfolio", mine)

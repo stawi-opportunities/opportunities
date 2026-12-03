@@ -30,6 +30,11 @@ func TestNormalizeLink(t *testing.T) {
 		{"https://intranet/x", "", false},
 		{"https://exa mple.com", "", false},
 		{"", "", false},
+		{"example.com:8080/x", "https://example.com:8080/x", true},
+		{"mailto:fundi@example.com", "", false},
+		{"https://localhost./x", "", false},
+		{"http://0x7f.1/", "", false},
+		{"http://127.1/", "", false},
 		{"https://" + strings.Repeat("a", 600) + ".com", "", false},
 	}
 	for _, tc := range cases {
@@ -49,6 +54,7 @@ func TestCleanText_RemovesControlAndInvisibleCharacters(t *testing.T) {
 	require.Equal(t, "Built a wall", portfolio.CleanText("  Built\t a \u200bwall\u202e ", false))
 	require.Equal(t, "line one\nline two", portfolio.CleanText("line one  \n\n\n line two", true))
 	require.Equal(t, "line one line two", portfolio.CleanText("line one\nline two", false))
+	require.Equal(t, "👩\u200d🍳 cook", portfolio.CleanText("👩\u200d🍳 cook", false), "ZWJ emoji sequences survive")
 	require.Equal(t, "<b>bold</b>", portfolio.CleanText("<b>bold</b>", false), "kept as plain text; UIs render text, not HTML")
 }
 
@@ -94,10 +100,12 @@ func TestCleanLinks(t *testing.T) {
 	require.Equal(t, 1, ve.Index)
 }
 
+const testKey = "test-portfolio-signing-key-0123456789"
+
 func TestSigner(t *testing.T) {
 	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	s, err := portfolio.NewSigner("secret", "https://api.example.org/matching/", 15*time.Minute, clock)
+	s, err := portfolio.NewSigner(testKey, "https://api.example.org/matching/", 15*time.Minute, clock)
 	require.NoError(t, err)
 
 	u := s.URL("photo1", portfolio.VariantThumb)
@@ -110,7 +118,7 @@ func TestSigner(t *testing.T) {
 	require.False(t, s.Verify("photo1", "thumb", exp, strings.Repeat("0", 64)))
 	require.False(t, s.Verify("photo1", "other", exp, sig))
 
-	other, _ := portfolio.NewSigner("another-secret", "https://x", 15*time.Minute, clock)
+	other, _ := portfolio.NewSigner(testKey+"-other", "https://x", 15*time.Minute, clock)
 	require.False(t, other.Verify("photo1", "thumb", exp, sig), "another key cannot verify")
 
 	now = now.Add(17 * time.Minute)
@@ -118,4 +126,6 @@ func TestSigner(t *testing.T) {
 
 	_, err = portfolio.NewSigner(" ", "https://x", 0, nil)
 	require.Error(t, err)
+	_, err = portfolio.NewSigner("short-secret", "https://x", 0, nil)
+	require.Error(t, err, "a dedicated key of at least 32 bytes is required")
 }

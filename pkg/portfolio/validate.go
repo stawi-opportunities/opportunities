@@ -46,7 +46,7 @@ var DefaultLimits = Limits{
 	DescriptionMax:   600,
 	URLMax:           500,
 	LabelMax:         80,
-	MaxPixels:        40_000_000,
+	MaxPixels:        24_000_000,
 	MinSide:          64,
 	FullLongSide:     1600,
 	ThumbLongSide:    480,
@@ -86,28 +86,31 @@ func CleanText(s string, multiline bool) string {
 	}
 	var b strings.Builder
 	b.Grow(len(s))
-	lastSpace, lastNL := false, false
+	// pending is the separator owed before the next visible rune:
+	// 0 none, 1 a space, 2 a newline. Runs collapse; edges are trimmed.
+	pending := 0
 	for _, r := range s {
 		switch {
 		case r == '\n' && multiline:
-			if !lastNL {
-				// Trim a trailing space before the newline.
-				out := strings.TrimRight(b.String(), " ")
-				b.Reset()
-				b.WriteString(out)
-				b.WriteRune('\n')
-			}
-			lastNL, lastSpace = true, true
+			pending = 2
 		case unicode.IsSpace(r):
-			if !lastSpace {
-				b.WriteRune(' ')
-			}
-			lastSpace = true
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
-			// Zero-width, bidi overrides and other format characters.
-		default:
+			pending = max(pending, 1)
+		case r == '\u200c' || r == '\u200d':
+			// ZWNJ / ZWJ shape emoji sequences and Persian or Indic text.
 			b.WriteRune(r)
-			lastSpace, lastNL = false, false
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			// Zero-width spaces, bidi overrides and other format characters.
+		default:
+			if b.Len() > 0 {
+				switch pending {
+				case 1:
+					b.WriteByte(' ')
+				case 2:
+					b.WriteByte('\n')
+				}
+			}
+			pending = 0
+			b.WriteRune(r)
 		}
 	}
 	return strings.TrimSpace(b.String())
@@ -222,8 +225,8 @@ func NormalizeLink(raw string, max int) (string, error) {
 			return "", errors.New("web address cannot contain spaces")
 		}
 	}
-	if !strings.Contains(raw, "://") && !strings.Contains(raw, ":") {
-		raw = "https://" + raw
+	if !strings.Contains(raw, "://") && !looksLikeScheme(raw) {
+		raw = "https://" + raw // "example.com/x", "example.com:8080/x"
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -236,7 +239,7 @@ func NormalizeLink(raw string, max int) (string, error) {
 	if u.User != nil {
 		return "", errors.New("links cannot contain a user name or password")
 	}
-	host := strings.ToLower(u.Hostname())
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	if host == "" {
 		return "", errors.New("not a valid web address")
 	}
@@ -244,10 +247,39 @@ func NormalizeLink(raw string, max int) (string, error) {
 		if ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
 			return "", errors.New("links must point to a public website")
 		}
-	} else if host == "localhost" || strings.HasSuffix(host, ".localhost") || !strings.Contains(host, ".") {
+	} else if host == "localhost" || strings.HasSuffix(host, ".localhost") || !strings.Contains(host, ".") ||
+		!hasLetter(host[strings.LastIndex(host, ".")+1:]) {
+		// The last check refuses odd IP spellings such as 0x7f.1 or 127.1.
 		return "", errors.New("links must point to a public website")
 	}
 	u.Scheme = scheme
 	u.Host = strings.ToLower(u.Host)
 	return u.String(), nil
+}
+
+// looksLikeScheme reports whether raw starts with "name:" that is a URL
+// scheme (javascript:, mailto:, data:) rather than "host:port".
+func looksLikeScheme(raw string) bool {
+	i := strings.IndexByte(raw, ':')
+	if i <= 0 {
+		return false
+	}
+	for k, r := range raw[:i] {
+		isLetter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		isSchemeChar := (r >= '0' && r <= '9') || r == '+' || r == '-' || r == '.'
+		if !isLetter && (k == 0 || !isSchemeChar) {
+			return false
+		}
+	}
+	rest := raw[i+1:]
+	return rest == "" || rest[0] < '0' || rest[0] > '9'
+}
+
+func hasLetter(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			return true
+		}
+	}
+	return false
 }

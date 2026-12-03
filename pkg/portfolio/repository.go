@@ -15,12 +15,19 @@ var (
 	ErrPhotoLimit  = errors.New("portfolio: photo limit reached")
 	ErrRateLimited = errors.New("portfolio: too many uploads, try again later")
 	ErrUnknownItem = errors.New("portfolio: unknown photo")
+	// ErrModerated means the seeker tried to add back something an admin
+	// removed.
+	ErrModerated = errors.New("portfolio: this was removed by a moderator and cannot be added again")
 )
 
 // Repository stores portfolio items.
 type Repository interface {
-	// List returns the live items of a profile in display order.
+	// List returns the live items of a profile in display order, read as
+	// that profile (the owner).
 	List(ctx context.Context, profileID string) ([]Item, error)
+	// ListForService is List read in the service scope (the ATS view for an
+	// employer the seeker applied to, admin review).
+	ListForService(ctx context.Context, profileID string) ([]Item, error)
 	// CheckUpload reports ErrPhotoLimit / ErrRateLimited without writing.
 	CheckUpload(ctx context.Context, profileID string, maxPhotos, perHour int, since time.Time) error
 	// CreatePhoto inserts a photo at the end, re-checking both limits under
@@ -47,18 +54,65 @@ func NewGormRepository(db func(ctx context.Context, readOnly bool) *gorm.DB) *Go
 	return &GormRepository{DB: db}
 }
 
+// Row-level security on candidate_portfolio_items (migration
+// 20261203_0036_portfolio_rls.sql) admits a transaction only to the rows of
+// the profile bound with set_config(portfolioOwnerSetting), or, for
+// portfolioScopeSetting, every row read-only (service) or read+update
+// (admin, moderation). Every query runs in such a transaction.
+const (
+	portfolioOwnerSetting = "stawi.portfolio_owner"
+	portfolioScopeSetting = "stawi.portfolio_scope"
+	scopeService          = "service"
+	scopeAdmin            = "admin"
+)
+
+// asOwner runs fn in a transaction bound to profileID.
+func (r *GormRepository) asOwner(ctx context.Context, profileID string, fn func(tx *gorm.DB) error) error {
+	return r.DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SELECT set_config('`+portfolioOwnerSetting+`', ?, true)`, profileID).Error; err != nil {
+			return fmt.Errorf("portfolio: bind owner: %w", err)
+		}
+		return fn(tx)
+	})
+}
+
+// asScope runs fn in a transaction with the service or admin scope.
+func (r *GormRepository) asScope(ctx context.Context, scope string, fn func(tx *gorm.DB) error) error {
+	return r.DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SELECT set_config('`+portfolioScopeSetting+`', ?, true)`, scope).Error; err != nil {
+			return fmt.Errorf("portfolio: bind scope: %w", err)
+		}
+		return fn(tx)
+	})
+}
+
 var kindOrder = "CASE kind WHEN 'photo' THEN 0 WHEN 'work' THEN 1 ELSE 2 END"
 
-func (r *GormRepository) List(ctx context.Context, profileID string) ([]Item, error) {
+func listProfile(tx *gorm.DB, profileID string) ([]Item, error) {
 	var items []Item
-	err := r.DB(ctx, true).
-		Where("profile_id = ?", profileID).
+	err := tx.Where("profile_id = ?", profileID).
 		Order(kindOrder).Order("position").Order("created_at").Order("id").
 		Find(&items).Error
 	if err != nil {
 		return nil, fmt.Errorf("portfolio: list: %w", err)
 	}
 	return items, nil
+}
+
+func (r *GormRepository) List(ctx context.Context, profileID string) (items []Item, err error) {
+	err = r.asOwner(ctx, profileID, func(tx *gorm.DB) error {
+		items, err = listProfile(tx, profileID)
+		return err
+	})
+	return items, err
+}
+
+func (r *GormRepository) ListForService(ctx context.Context, profileID string) (items []Item, err error) {
+	err = r.asScope(ctx, scopeService, func(tx *gorm.DB) error {
+		items, err = listProfile(tx, profileID)
+		return err
+	})
+	return items, err
 }
 
 func checkLimits(tx *gorm.DB, profileID string, maxPhotos, perHour int, since time.Time) error {
@@ -93,16 +147,41 @@ func lockProfile(tx *gorm.DB, profileID string) error {
 }
 
 func (r *GormRepository) CheckUpload(ctx context.Context, profileID string, maxPhotos, perHour int, since time.Time) error {
-	return checkLimits(r.DB(ctx, true), profileID, maxPhotos, perHour, since)
+	return r.asOwner(ctx, profileID, func(tx *gorm.DB) error {
+		return checkLimits(tx, profileID, maxPhotos, perHour, since)
+	})
+}
+
+// wasModerated reports whether an admin removed an item of the profile
+// matching the condition.
+func wasModerated(tx *gorm.DB, profileID, kind, cond string, args ...any) (bool, error) {
+	var n int64
+	q := tx.Unscoped().Model(&Item{}).
+		Where("profile_id = ? AND kind = ? AND moderated_at IS NOT NULL", profileID, kind).
+		Where(cond, args...)
+	if err := q.Count(&n).Error; err != nil {
+		return false, fmt.Errorf("portfolio: moderation check: %w", err)
+	}
+	return n > 0, nil
 }
 
 func (r *GormRepository) CreatePhoto(ctx context.Context, item *Item, maxPhotos, perHour int, since time.Time) error {
-	return r.DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+	return r.asOwner(ctx, item.ProfileID, func(tx *gorm.DB) error {
 		if err := lockProfile(tx, item.ProfileID); err != nil {
 			return err
 		}
 		if err := checkLimits(tx, item.ProfileID, maxPhotos, perHour, since); err != nil {
 			return err
+		}
+		// Re-encoding is deterministic, so the same photo has the same hash.
+		if item.ContentHash != "" {
+			removed, err := wasModerated(tx, item.ProfileID, KindPhoto, "content_hash = ?", item.ContentHash)
+			if err != nil {
+				return err
+			}
+			if removed {
+				return ErrModerated
+			}
 		}
 		var next int
 		if err := tx.Model(&Item{}).Where("profile_id = ? AND kind = ?", item.ProfileID, KindPhoto).
@@ -118,9 +197,13 @@ func (r *GormRepository) CreatePhoto(ctx context.Context, item *Item, maxPhotos,
 	})
 }
 
+// GetPhoto reads in the service scope: the photo route serves whoever
+// holds a valid signed URL, and the signature was checked before.
 func (r *GormRepository) GetPhoto(ctx context.Context, id string) (*Item, error) {
 	var it Item
-	err := r.DB(ctx, true).Where("id = ? AND kind = ?", id, KindPhoto).Take(&it).Error
+	err := r.asScope(ctx, scopeService, func(tx *gorm.DB) error {
+		return tx.Where("id = ? AND kind = ?", id, KindPhoto).Take(&it).Error
+	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -132,7 +215,7 @@ func (r *GormRepository) GetPhoto(ctx context.Context, id string) (*Item, error)
 
 func (r *GormRepository) DeletePhoto(ctx context.Context, profileID, id string) (*Item, error) {
 	var it Item
-	err := r.DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+	err := r.asOwner(ctx, profileID, func(tx *gorm.DB) error {
 		if err := tx.Where("id = ? AND profile_id = ? AND kind = ?", id, profileID, KindPhoto).Take(&it).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
@@ -151,9 +234,27 @@ func (r *GormRepository) DeletePhoto(ctx context.Context, profileID, id string) 
 }
 
 func (r *GormRepository) ReplaceText(ctx context.Context, profileID string, photos []PhotoInput, work []WorkInput, links []LinkInput) error {
-	return r.DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+	return r.asOwner(ctx, profileID, func(tx *gorm.DB) error {
 		if err := lockProfile(tx, profileID); err != nil {
 			return err
+		}
+		for _, l := range links {
+			removed, err := wasModerated(tx, profileID, KindLink, "url = ?", l.URL)
+			if err != nil {
+				return err
+			}
+			if removed {
+				return ErrModerated
+			}
+		}
+		for _, w := range work {
+			removed, err := wasModerated(tx, profileID, KindWork, "title = ? AND description = ?", w.Title, w.Description)
+			if err != nil {
+				return err
+			}
+			if removed {
+				return ErrModerated
+			}
 		}
 		var existing []Item
 		if err := tx.Where("profile_id = ? AND kind = ?", profileID, KindPhoto).
@@ -216,7 +317,7 @@ func (r *GormRepository) ReplaceText(ctx context.Context, profileID string, phot
 
 func (r *GormRepository) Moderate(ctx context.Context, id, note string, at time.Time) (*Item, error) {
 	var it Item
-	err := r.DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+	err := r.asScope(ctx, scopeAdmin, func(tx *gorm.DB) error {
 		if err := tx.Where("id = ?", id).Take(&it).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound

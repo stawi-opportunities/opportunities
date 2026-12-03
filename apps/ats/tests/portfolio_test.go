@@ -65,3 +65,37 @@ func (s *ConnectSuite) TestGetApplicantPortfolio_OnlyForTheEmployerAppliedTo() {
 	require.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
 	require.NotContains(t, err.Error(), "10.0.0.7")
 }
+
+// Sharing stops when the application is rejected or withdrawn, and when a
+// talent-pool candidate opts out of employer discovery.
+func (s *ConnectSuite) TestGetApplicantPortfolio_StopsWhenSharingStops() {
+	t := s.T()
+	ctx, deps := s.CreateService(t)
+	emp := s.devClient(ctx, deps, "t-emp-"+util.IDString(), "ws", "rec-1")
+	job, err := emp.CreateJob(t.Context(), &atsv1.CreateJobRequest{Title: "Mason", Status: models.JobStatusOpen})
+	require.NoError(t, err)
+	_, err = emp.PublishJob(t.Context(), &atsv1.PublishJobRequest{Id: job.GetJob().GetId()})
+	require.NoError(t, err)
+
+	cand := s.devClient(ctx, deps, "stawicv-tenant", "stawicv-partition", "seeker-"+util.IDString())
+	applied, err := cand.ApplyToJob(t.Context(), &atsv1.ApplyToJobRequest{JobId: job.GetJob().GetId(), Consent: true})
+	require.NoError(t, err)
+	appID := applied.GetApplication().GetId()
+	_, err = emp.GetApplicantPortfolio(t.Context(), &atsv1.GetApplicantPortfolioRequest{ApplicationId: appID})
+	require.NoError(t, err)
+	_, err = emp.AdvanceApplication(t.Context(), &atsv1.AdvanceApplicationRequest{Id: appID, ToStage: models.StageRejected})
+	require.NoError(t, err)
+	_, err = emp.GetApplicantPortfolio(t.Context(), &atsv1.GetApplicantPortfolioRequest{ApplicationId: appID})
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "a rejected application no longer shares")
+
+	talent := "talent-" + util.IDString()
+	deps.Talent.Consent(talent)
+	added, err := emp.AddTalent(t.Context(), &atsv1.AddTalentRequest{JobId: job.GetJob().GetId(), Hit: &atsv1.TalentHit{ProfileId: talent}})
+	require.NoError(t, err)
+	talentApp := added.GetApplication().GetId()
+	_, err = emp.GetApplicantPortfolio(t.Context(), &atsv1.GetApplicantPortfolioRequest{ApplicationId: talentApp})
+	require.NoError(t, err)
+	deps.Talent.OptOut(talent)
+	_, err = emp.GetApplicantPortfolio(t.Context(), &atsv1.GetApplicantPortfolioRequest{ApplicationId: talentApp})
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "opting out of discovery stops sharing")
+}

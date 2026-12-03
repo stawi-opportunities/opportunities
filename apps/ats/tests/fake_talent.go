@@ -24,6 +24,13 @@ func (f *FakeTalent) Consent(profileID string) {
 	f.consent[profileID] = time.Now().UTC()
 }
 
+// OptOut withdraws profileID from employer discovery.
+func (f *FakeTalent) OptOut(profileID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.consent, profileID)
+}
+
 func (f *FakeTalent) ListForJob(_ context.Context, _, _, _, _, _ string, limit int) ([]models.TalentHit, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

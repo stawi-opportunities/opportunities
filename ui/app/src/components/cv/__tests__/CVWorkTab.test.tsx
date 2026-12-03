@@ -240,7 +240,7 @@ describe('CVWorkTab', () => {
       portfolio({ photos: [], links: [{ url: 'https://tiktok.com/@mama', label: 'TikTok' }] })
     );
     wrap(<CVWorkTab />);
-    const link = await screen.findByRole('link', { name: 'TikTok' });
+    const link = await screen.findByRole('link', { name: 'TikTok (tiktok.com)' });
     expect(link).toHaveAttribute('href', 'https://tiktok.com/@mama');
     expect(link).toHaveAttribute('rel', 'nofollow noopener noreferrer');
     expect(link).toHaveAttribute('target', '_blank');

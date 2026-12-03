@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -33,13 +34,20 @@ type Signer struct {
 	now     func() time.Time
 }
 
-// NewSigner derives the signing key from secret (an explicit key, or an
-// existing deployment secret: HMAC keeps the secret itself unexposed).
+// MinSigningKeyBytes is the shortest accepted PORTFOLIO_URL_SIGNING_KEY.
+const MinSigningKeyBytes = 32
+
+// NewSigner builds a signer from a dedicated secret (at least
+// MinSigningKeyBytes). The working key is HMAC(secret, label), so the
+// configured value is never used directly.
 // baseURL is the public origin + path prefix the photo route is reachable
 // at, e.g. https://api.stawi.org/matching.
 func NewSigner(secret, baseURL string, ttl time.Duration, now func() time.Time) (*Signer, error) {
 	if strings.TrimSpace(secret) == "" {
 		return nil, errors.New("portfolio: no URL signing secret configured")
+	}
+	if len(strings.TrimSpace(secret)) < MinSigningKeyBytes {
+		return nil, fmt.Errorf("portfolio: URL signing secret must be at least %d bytes", MinSigningKeyBytes)
 	}
 	if ttl <= 0 {
 		ttl = DefaultURLTTL

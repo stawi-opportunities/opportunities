@@ -95,6 +95,20 @@ XMP, ICC, comments) by construction; a test asserts the stored bytes carry no
 APP1/Exif segment and no GPS marker. `image.DecodeConfig` runs before full
 decode to refuse decompression bombs.
 
+### Row-level security
+
+`candidate_portfolio_items` has forced RLS (migration
+`20261203_0036_portfolio_rls.sql`, pinned by `tests/schema`), the same model as
+`candidate_match_feedback`. Every repository query runs in a transaction bound
+with `set_config(..., true)`:
+
+- `stawi.portfolio_owner = <profile id>`: read and write that profile's rows
+  (seeker routes);
+- `stawi.portfolio_scope = 'service'`: read every row, write none (the Hire
+  view and photo serving);
+- `stawi.portfolio_scope = 'admin'`: read and update every row (moderation);
+- no binding: no rows.
+
 ### Storage
 
 An `archive.ObjectStore` (`PutObject` → reference, `GetObject`,
@@ -131,12 +145,13 @@ valid signature). Response headers: `Content-Type: image/jpeg`,
 `Cache-Control: private, max-age=600`, `X-Content-Type-Options: nosniff`,
 `Content-Disposition: inline`, `X-Robots-Tag: noindex, nofollow`,
 `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: cross-origin`.
-Signing key: `PORTFOLIO_URL_SIGNING_KEY`; when unset it is derived with
-HMAC-SHA256 (label `stawi-portfolio-photo-url-v1`) from the first secret the
-deployment already has — R2 secret, `CHECKOUT_INTERNAL_TOKEN`,
-`BILLING_WEBHOOK_SECRET`, `ADMIN_SHARED_SECRET`, then the OAuth2 signer key —
-so no new deploy secret is needed. Rotating that secret invalidates
-outstanding photo URLs (they last 15 minutes anyway). URL base: `PORTFOLIO_PHOTO_BASE_URL`
+Signing key: a dedicated `PORTFOLIO_URL_SIGNING_KEY` (at least 32 bytes,
+stored via SOPS in the deploy repo); the working key is HMAC(key, label
+`stawi-portfolio-photo-url-v1`). It is never derived from another secret:
+reuse would mix purposes and tie photo links to unrelated rotations.
+Without it the feature is off: `GET /me/portfolio` answers 404 (the seeker
+tab stays hidden), every other portfolio route 503 (Hire shows "not available
+yet"). URL base: `PORTFOLIO_PHOTO_BASE_URL`
 (default `https://api.stawi.org/matching`, the gateway path the SPA uses).
 
 Trade-off recorded: a signed URL is a bearer capability for up to 15 minutes;
@@ -168,15 +183,20 @@ signed-URL scheme) and bounded by the TTL.
   without limits.
 - ATS RPC `GetApplicantPortfolio{application_id}` (permission
   `ats_application_view`): loads the application in the caller's
-  tenant/partition (another employer gets NOT_FOUND), requires
-  `consent_at` (the candidate applied or consented — a profile a recruiter
-  added by hand has no consent → FAILED_PRECONDITION), then asks matching.
-  Matching down → UNAVAILABLE.
+  tenant/partition (another employer gets NOT_FOUND), then requires that the
+  candidate is sharing now, else FAILED_PRECONDITION: `consent_at` set (a
+  profile a recruiter typed in has none), status active or hired (withdrawn
+  and rejected applications stop sharing), and for talent-pool applications
+  the candidate still opted in to employer discovery (checked live). Then it
+  asks matching. Matching down → UNAVAILABLE.
 
 ### Moderation
 
 `GET /_admin/portfolio?profile_id=` and `DELETE /_admin/portfolio/items/{id}`
-(query `note`; works for photos, work entries and links) behind `RequireAdmin`: soft-deletes the row, sets
+(query `note`; works for photos, work entries and links). A removed item
+cannot be added back: the same photo (re-encoding is deterministic, so the
+same content hash), link URL or work entry is refused with
+`removed_by_moderation`. behind `RequireAdmin`: soft-deletes the row, sets
 `moderated_at` + note, deletes the objects. No admin UI in this change (API
 first; the admin app can call it later).
 
@@ -200,8 +220,6 @@ first; the admin app can call it later).
 - Matching text: placement rebuild is driven by CV text and chat drafts;
   adding portfolio text is not trivial or obviously safe (captions are
   free text). Follow-up.
-- Row-level security on `candidate_portfolio_items` (the feedback table has
-  RLS; candidate_profiles does not). All queries filter by `profile_id`.
 - Admin UI for moderation, and an employer "report this photo" action.
 - Account deletion does not exist yet in matching; when it lands it must
   delete portfolio rows and objects.

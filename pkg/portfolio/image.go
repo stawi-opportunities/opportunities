@@ -73,7 +73,12 @@ func (l Limits) ProcessImage(body []byte) (*Processed, error) {
 	if cfg.Width < l.MinSide || cfg.Height < l.MinSide {
 		return nil, ErrInvalidImage
 	}
-	if int64(cfg.Width)*int64(cfg.Height) > int64(l.MaxPixels) {
+	maxPixels := int64(l.MaxPixels)
+	switch cfg.ColorModel {
+	case color.RGBA64Model, color.NRGBA64Model, color.Gray16Model:
+		maxPixels /= 2 // 8 bytes a pixel decoded, twice an 8-bit image
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxPixels {
 		return nil, ErrTooLarge
 	}
 	src, err := decode(body)

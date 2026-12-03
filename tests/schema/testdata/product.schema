@@ -136,6 +136,28 @@ col candidate_placement_profiles.ready boolean not null default false
 col candidate_placement_profiles.summary_text text not null default ''::text
 col candidate_placement_profiles.updated_at timestamp with time zone not null default now()
 col candidate_placement_profiles.version bigint not null default 1
+col candidate_portfolio_items.caption text not null default ''::text
+col candidate_portfolio_items.content_hash character varying(64) not null default ''::character varying
+col candidate_portfolio_items.created_at timestamp with time zone not null default now()
+col candidate_portfolio_items.deleted_at timestamp with time zone
+col candidate_portfolio_items.description text not null default ''::text
+col candidate_portfolio_items.height bigint not null default 0
+col candidate_portfolio_items.id character varying(20) not null
+col candidate_portfolio_items.kind character varying(10) not null
+col candidate_portfolio_items.label text not null default ''::text
+col candidate_portfolio_items.moderated_at timestamp with time zone
+col candidate_portfolio_items.moderation_note text not null default ''::text
+col candidate_portfolio_items.object_key text not null default ''::text
+col candidate_portfolio_items.period text not null default ''::text
+col candidate_portfolio_items.place text not null default ''::text
+col candidate_portfolio_items.position bigint not null default 0
+col candidate_portfolio_items.profile_id character varying(50) not null
+col candidate_portfolio_items.size_bytes bigint not null default 0
+col candidate_portfolio_items.thumb_key text not null default ''::text
+col candidate_portfolio_items.title text not null default ''::text
+col candidate_portfolio_items.updated_at timestamp with time zone not null default now()
+col candidate_portfolio_items.url text not null default ''::text
+col candidate_portfolio_items.width bigint not null default 0
 col candidate_preferences.candidate_id text not null
 col candidate_preferences.opt_ins jsonb not null default '{}'::jsonb
 col candidate_preferences.updated_at timestamp with time zone not null default now()
@@ -233,10 +255,16 @@ col cv_upload_attempts.created_at timestamp with time zone not null default now(
 col cv_upload_attempts.deleted_at timestamp with time zone
 col cv_upload_attempts.id character varying(20) not null
 col cv_upload_attempts.updated_at timestamp with time zone not null default now()
+col employer_listings.approved_at timestamp with time zone
+col employer_listings.contact_method character varying(16) not null default ''::character varying
+col employer_listings.contact_phone text not null default ''::text
+col employer_listings.content_hash character varying(64) not null default ''::character varying
 col employer_listings.created_at timestamp with time zone not null default now()
+col employer_listings.embed_pending boolean not null default false
 col employer_listings.job_id character varying(20) not null
 col employer_listings.listed boolean not null
 col employer_listings.partition_id character varying(50) not null
+col employer_listings.poster_profile_id character varying(50) not null default ''::character varying
 col employer_listings.revision bigint not null
 col employer_listings.tenant_id character varying(50) not null
 col employer_listings.updated_at timestamp with time zone not null default now()
@@ -255,6 +283,12 @@ col idempotency_keys.response_body jsonb not null
 col idempotency_keys.response_headers jsonb not null default '{}'::jsonb
 col idempotency_keys.route_group text not null
 col idempotency_keys.status_code bigint not null
+col listing_contact_reveals.canonical_id character varying(20) not null
+col listing_contact_reveals.created_at timestamp with time zone not null default now()
+col listing_contact_reveals.id character varying(20) not null
+col listing_contact_reveals.network_key character varying(64) not null default ''::character varying
+col listing_contact_reveals.profile_id character varying(50) not null
+col listing_contact_reveals.revealed_at timestamp with time zone not null default now()
 col match_alert_outbox.attempts bigint not null default 0
 col match_alert_outbox.candidate_id text not null
 col match_alert_outbox.claim_token character varying(40) not null default ''::character varying
@@ -413,6 +447,7 @@ con candidate_match_feedback candidate_match_feedback_vote_valid CHECK ((vote = 
 con candidate_match_indexes candidate_match_indexes_pkey PRIMARY KEY (candidate_id)
 con candidate_matches candidate_matches_pkey PRIMARY KEY (match_id)
 con candidate_placement_profiles candidate_placement_profiles_pkey PRIMARY KEY (candidate_id)
+con candidate_portfolio_items candidate_portfolio_items_pkey PRIMARY KEY (id)
 con candidate_preferences candidate_preferences_pkey PRIMARY KEY (candidate_id)
 con candidate_profiles candidate_profiles_pkey PRIMARY KEY (id)
 con candidate_saved_jobs candidate_saved_jobs_pkey PRIMARY KEY (candidate_id, opportunity_id)
@@ -421,6 +456,7 @@ con cv_upload_attempts cv_upload_attempts_pkey PRIMARY KEY (id)
 con employer_listings employer_listings_pkey PRIMARY KEY (job_id)
 con engagement_events engagement_events_pkey PRIMARY KEY (event_id, occurred_at)
 con idempotency_keys idempotency_keys_pkey PRIMARY KEY (candidate_id, key, route_group)
+con listing_contact_reveals listing_contact_reveals_pkey PRIMARY KEY (id)
 con match_alert_outbox match_alert_outbox_pkey PRIMARY KEY (id)
 con match_notification_receipts match_notification_receipts_pkey PRIMARY KEY (candidate_id, match_id, channel)
 con match_rules match_rules_pkey PRIMARY KEY (candidate_id)
@@ -468,6 +504,8 @@ idx candidate_matches_opportunity_idx CREATE INDEX candidate_matches_opportunity
 idx candidate_matches_pair_uniq CREATE UNIQUE INDEX candidate_matches_pair_uniq ON public.candidate_matches USING btree (candidate_id, opportunity_id)
 idx candidate_matches_pkey CREATE UNIQUE INDEX candidate_matches_pkey ON public.candidate_matches USING btree (match_id)
 idx candidate_placement_profiles_pkey CREATE UNIQUE INDEX candidate_placement_profiles_pkey ON public.candidate_placement_profiles USING btree (candidate_id)
+idx candidate_portfolio_items_owner_idx CREATE INDEX candidate_portfolio_items_owner_idx ON public.candidate_portfolio_items USING btree (profile_id, kind, "position")
+idx candidate_portfolio_items_pkey CREATE UNIQUE INDEX candidate_portfolio_items_pkey ON public.candidate_portfolio_items USING btree (id)
 idx candidate_preferences_pkey CREATE UNIQUE INDEX candidate_preferences_pkey ON public.candidate_preferences USING btree (candidate_id)
 idx candidate_profiles_avoid_dirty_idx CREATE INDEX candidate_profiles_avoid_dirty_idx ON public.candidate_profiles USING btree (match_avoid_dirty_at) WHERE (match_avoid_dirty_at IS NOT NULL)
 idx candidate_profiles_discoverable_idx CREATE INDEX candidate_profiles_discoverable_idx ON public.candidate_profiles USING btree (employer_discoverable) WHERE employer_discoverable
@@ -478,6 +516,7 @@ idx cv_structure_jobs_open_idx CREATE INDEX cv_structure_jobs_open_idx ON public
 idx cv_structure_jobs_pkey CREATE UNIQUE INDEX cv_structure_jobs_pkey ON public.cv_structure_jobs USING btree (id)
 idx cv_upload_attempts_candidate_created_idx CREATE INDEX cv_upload_attempts_candidate_created_idx ON public.cv_upload_attempts USING btree (candidate_id, created_at DESC)
 idx cv_upload_attempts_pkey CREATE UNIQUE INDEX cv_upload_attempts_pkey ON public.cv_upload_attempts USING btree (id)
+idx employer_listings_embed_pending_idx CREATE INDEX employer_listings_embed_pending_idx ON public.employer_listings USING btree (embed_pending) WHERE embed_pending
 idx employer_listings_pkey CREATE UNIQUE INDEX employer_listings_pkey ON public.employer_listings USING btree (job_id)
 idx engagement_events_candidate_time_idx CREATE INDEX engagement_events_candidate_time_idx ON public.engagement_events USING btree (candidate_id, occurred_at DESC) WHERE (candidate_id IS NOT NULL)
 idx engagement_events_opp_time_idx CREATE INDEX engagement_events_opp_time_idx ON public.engagement_events USING btree (opportunity_id, occurred_at DESC)
@@ -490,14 +529,17 @@ idx idx_candidate_applications_match_id CREATE INDEX idx_candidate_applications_
 idx idx_candidate_checkouts_candidate_created CREATE INDEX idx_candidate_checkouts_candidate_created ON public.candidate_checkouts USING btree (candidate_id, created_at DESC)
 idx idx_candidate_checkouts_paid_unactivated CREATE INDEX idx_candidate_checkouts_paid_unactivated ON public.candidate_checkouts USING btree (activated_at) WHERE ((status = 'paid'::text) AND (activated_at IS NULL))
 idx idx_candidate_checkouts_status CREATE INDEX idx_candidate_checkouts_status ON public.candidate_checkouts USING btree (status, created_at) WHERE (status = 'pending'::text)
+idx idx_candidate_portfolio_items_deleted_at CREATE INDEX idx_candidate_portfolio_items_deleted_at ON public.candidate_portfolio_items USING btree (deleted_at)
 idx idx_candidate_profiles_deleted_at CREATE INDEX idx_candidate_profiles_deleted_at ON public.candidate_profiles USING btree (deleted_at)
 idx idx_candidate_profiles_profile_id CREATE INDEX idx_candidate_profiles_profile_id ON public.candidate_profiles USING btree (profile_id)
 idx idx_candidate_saved_jobs_candidate_created CREATE INDEX idx_candidate_saved_jobs_candidate_created ON public.candidate_saved_jobs USING btree (candidate_id, created_at DESC)
 idx idx_cv_structure_jobs_deleted_at CREATE INDEX idx_cv_structure_jobs_deleted_at ON public.cv_structure_jobs USING btree (deleted_at)
 idx idx_cv_upload_attempts_deleted_at CREATE INDEX idx_cv_upload_attempts_deleted_at ON public.cv_upload_attempts USING btree (deleted_at)
+idx idx_employer_listings_poster_profile_id CREATE INDEX idx_employer_listings_poster_profile_id ON public.employer_listings USING btree (poster_profile_id)
 idx idx_employer_listings_tenant_id CREATE INDEX idx_employer_listings_tenant_id ON public.employer_listings USING btree (tenant_id)
 idx idx_flag_slug_user CREATE UNIQUE INDEX idx_flag_slug_user ON public.opportunity_flags USING btree (opportunity_slug, submitted_by)
 idx idx_idempotency_keys_expires_at CREATE INDEX idx_idempotency_keys_expires_at ON public.idempotency_keys USING btree (expires_at)
+idx idx_listing_contact_reveals_canonical_id CREATE INDEX idx_listing_contact_reveals_canonical_id ON public.listing_contact_reveals USING btree (canonical_id)
 idx idx_match_alert_outbox_candidate_id CREATE INDEX idx_match_alert_outbox_candidate_id ON public.match_alert_outbox USING btree (candidate_id)
 idx idx_match_alert_outbox_dedupe_key CREATE UNIQUE INDEX idx_match_alert_outbox_dedupe_key ON public.match_alert_outbox USING btree (dedupe_key)
 idx idx_match_alert_outbox_deleted_at CREATE INDEX idx_match_alert_outbox_deleted_at ON public.match_alert_outbox USING btree (deleted_at)
@@ -525,6 +567,10 @@ idx idx_opportunity_sources_source_id CREATE INDEX idx_opportunity_sources_sourc
 idx idx_placement_reembed_outbox_candidate_id CREATE INDEX idx_placement_reembed_outbox_candidate_id ON public.placement_reembed_outbox USING btree (candidate_id)
 idx idx_placement_reembed_outbox_dedupe_key CREATE UNIQUE INDEX idx_placement_reembed_outbox_dedupe_key ON public.placement_reembed_outbox USING btree (dedupe_key)
 idx idx_placement_reembed_outbox_deleted_at CREATE INDEX idx_placement_reembed_outbox_deleted_at ON public.placement_reembed_outbox USING btree (deleted_at)
+idx listing_contact_reveals_network_recent_idx CREATE INDEX listing_contact_reveals_network_recent_idx ON public.listing_contact_reveals USING btree (network_key, revealed_at)
+idx listing_contact_reveals_pkey CREATE UNIQUE INDEX listing_contact_reveals_pkey ON public.listing_contact_reveals USING btree (id)
+idx listing_contact_reveals_profile_listing_idx CREATE UNIQUE INDEX listing_contact_reveals_profile_listing_idx ON public.listing_contact_reveals USING btree (profile_id, canonical_id)
+idx listing_contact_reveals_profile_recent_idx CREATE INDEX listing_contact_reveals_profile_recent_idx ON public.listing_contact_reveals USING btree (profile_id, revealed_at)
 idx match_alert_outbox_due_idx CREATE INDEX match_alert_outbox_due_idx ON public.match_alert_outbox USING btree (status, next_attempt_at)
 idx match_alert_outbox_pkey CREATE UNIQUE INDEX match_alert_outbox_pkey ON public.match_alert_outbox USING btree (id)
 idx match_notification_receipts_cand_sent_idx CREATE INDEX match_notification_receipts_cand_sent_idx ON public.match_notification_receipts USING btree (candidate_id, sent_at DESC)
@@ -560,7 +606,12 @@ pol candidate_match_feedback candidate_match_feedback_delete PERMISSIVE DELETE p
 pol candidate_match_feedback candidate_match_feedback_insert PERMISSIVE INSERT public USING  CHECK (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif"))
 pol candidate_match_feedback candidate_match_feedback_read PERMISSIVE SELECT public USING ((candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif")) OR ( SELECT (COALESCE(current_setting('stawi.feedback_scope'::text, true), ''::text) = 'service'::text))) CHECK 
 pol candidate_match_feedback candidate_match_feedback_update PERMISSIVE UPDATE public USING (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif")) CHECK (candidate_id = ( SELECT NULLIF(current_setting('stawi.feedback_candidate'::text, true), ''::text) AS "nullif"))
+pol candidate_portfolio_items candidate_portfolio_items_delete PERMISSIVE DELETE public USING ((profile_id)::text = ( SELECT NULLIF(current_setting('stawi.portfolio_owner'::text, true), ''::text) AS "nullif")) CHECK 
+pol candidate_portfolio_items candidate_portfolio_items_insert PERMISSIVE INSERT public USING  CHECK ((profile_id)::text = ( SELECT NULLIF(current_setting('stawi.portfolio_owner'::text, true), ''::text) AS "nullif"))
+pol candidate_portfolio_items candidate_portfolio_items_read PERMISSIVE SELECT public USING (((profile_id)::text = ( SELECT NULLIF(current_setting('stawi.portfolio_owner'::text, true), ''::text) AS "nullif")) OR ( SELECT (COALESCE(current_setting('stawi.portfolio_scope'::text, true), ''::text) = ANY (ARRAY['service'::text, 'admin'::text])))) CHECK 
+pol candidate_portfolio_items candidate_portfolio_items_update PERMISSIVE UPDATE public USING (((profile_id)::text = ( SELECT NULLIF(current_setting('stawi.portfolio_owner'::text, true), ''::text) AS "nullif")) OR ( SELECT (COALESCE(current_setting('stawi.portfolio_scope'::text, true), ''::text) = 'admin'::text))) CHECK (((profile_id)::text = ( SELECT NULLIF(current_setting('stawi.portfolio_owner'::text, true), ''::text) AS "nullif")) OR ( SELECT (COALESCE(current_setting('stawi.portfolio_scope'::text, true), ''::text) = 'admin'::text)))
 rls candidate_match_feedback force
+rls candidate_portfolio_items force
 trg CREATE TRIGGER application_events_append_only BEFORE DELETE OR UPDATE ON public.application_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER application_events_no_truncate BEFORE TRUNCATE ON public.application_events FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard()
 trg CREATE TRIGGER candidate_match_events_append_only BEFORE DELETE OR UPDATE ON public.candidate_match_events FOR EACH ROW EXECUTE FUNCTION append_only_guard()

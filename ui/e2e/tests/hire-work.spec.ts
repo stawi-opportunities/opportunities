@@ -77,7 +77,8 @@ test('a consented applicant: photos (tap to enlarge), past work and links', asyn
   await expect(dialog.getByText('Cook', { exact: true })).toBeVisible();
   await expect(dialog.getByText('Naivasha Hotel · 2019 to 2022')).toBeVisible();
   await expect(dialog.getByText('Breakfast and lunch for 40 guests.')).toBeVisible();
-  const link = dialog.getByRole('link', { name: 'My cooking videos' });
+  // The real host is shown next to the free-text label.
+  const link = dialog.getByRole('link', { name: 'My cooking videos (www.tiktok.com)', exact: true });
   await expect(link).toHaveAttribute('href', 'https://www.tiktok.com/@chef_brian');
   await expect(link).toHaveAttribute('rel', 'nofollow noopener noreferrer');
   await expect(link).toHaveAttribute('target', '_blank');

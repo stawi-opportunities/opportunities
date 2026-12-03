@@ -165,11 +165,15 @@ col sources.country character varying(10)
 col sources.crawl_interval_sec bigint not null default 3600
 col sources.created_at timestamp with time zone not null default now()
 col sources.deleted_at timestamp with time zone
+col sources.discovered_by character varying(64) not null default ''::character varying
+col sources.discovery_evidence jsonb
+col sources.discovery_review character varying(16) not null default ''::character varying
 col sources.extraction_prompt_extension text not null default ''::text
 col sources.extraction_recipe jsonb not null default '{}'::jsonb
 col sources.frontier_enabled boolean not null default false
 col sources.health_score real not null default 1
 col sources.id character varying(20) not null
+col sources.informal boolean not null default false
 col sources.kinds text[] not null default '{job}'::text[]
 col sources.language character varying(10) not null default 'en'::character varying
 col sources.last_seen_at timestamp with time zone
@@ -294,6 +298,7 @@ idx idx_source_recipes_deleted_at CREATE INDEX idx_source_recipes_deleted_at ON 
 idx idx_source_recipes_source CREATE INDEX idx_source_recipes_source ON public.source_recipes USING btree (source_id, version DESC)
 idx idx_source_type_url CREATE UNIQUE INDEX idx_source_type_url ON public.sources USING btree (type, base_url)
 idx idx_sources_deleted_at CREATE INDEX idx_sources_deleted_at ON public.sources USING btree (deleted_at)
+idx idx_sources_discovery_review CREATE INDEX idx_sources_discovery_review ON public.sources USING btree (discovery_review)
 idx idx_sources_language CREATE INDEX idx_sources_language ON public.sources USING btree (language)
 idx idx_sources_next_crawl_at CREATE INDEX idx_sources_next_crawl_at ON public.sources USING btree (next_crawl_at)
 idx idx_unobserved_listings_deleted_at CREATE INDEX idx_unobserved_listings_deleted_at ON public.unobserved_listings USING btree (deleted_at)

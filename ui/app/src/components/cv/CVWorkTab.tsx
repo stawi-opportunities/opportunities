@@ -844,7 +844,7 @@ function LinkSection({
                     rel="nofollow noopener noreferrer"
                     className="link inline-flex min-h-[44px] items-center break-all text-sm"
                   >
-                    {l.label.trim() || l.url.trim()}
+                    {l.label.trim() ? `${l.label.trim()} (${new URL(href).host})` : href}
                   </a>
                 )}
                 <div>

@@ -6,6 +6,15 @@ import { EmptyState, ErrorState, SkeletonList } from "./ui";
 /** Images never reach analytics: PostHog skips .ph-no-capture and its children. */
 const NO_CAPTURE = "ph-no-capture";
 
+/** The real destination host, shown next to a free-text label so a label cannot disguise where a link goes. */
+function linkHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 /** Codes that mean "not here yet" (backend not shipped, no consent, matching down), not a fault. */
 const QUIET = new Set(["unimplemented", "not_found", "unavailable", "failed_precondition"]);
 
@@ -154,7 +163,7 @@ export function ApplicantWorkDialog({
                         rel="nofollow noopener noreferrer"
                         className="link inline-flex min-h-[44px] items-center break-all"
                       >
-                        {l.label || l.url}
+                        {l.label ? `${l.label} (${linkHost(l.url)})` : l.url}
                       </a>
                     </li>
                   ))}

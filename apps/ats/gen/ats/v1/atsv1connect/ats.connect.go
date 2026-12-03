@@ -491,9 +491,10 @@ type AtsServiceClient interface {
 	CreateApplication(context.Context, *v1.CreateApplicationRequest) (*v1.CreateApplicationResponse, error)
 	GetApplication(context.Context, *v1.GetApplicationRequest) (*v1.GetApplicationResponse, error)
 	// GetApplicantPortfolio is the applicant's "My work" (photos, past work,
-	// links) for an application in this workspace. Only for applications
-	// the candidate consented to share (they applied, or opted in as
-	// talent): FAILED_PRECONDITION otherwise. Photo URLs are signed and
+	// links) for an application in this workspace. Only while the candidate
+	// shares it: consent recorded (they applied, or were added from the
+	// opted-in talent pool and are still opted in) and the application active
+	// or hired. FAILED_PRECONDITION otherwise. Photo URLs are signed and
 	// expire after 15 minutes; call again to refresh them.
 	GetApplicantPortfolio(context.Context, *v1.GetApplicantPortfolioRequest) (*v1.GetApplicantPortfolioResponse, error)
 	AdvanceApplication(context.Context, *v1.AdvanceApplicationRequest) (*v1.AdvanceApplicationResponse, error)
@@ -599,9 +600,10 @@ type AtsServiceHandler interface {
 	CreateApplication(context.Context, *v1.CreateApplicationRequest) (*v1.CreateApplicationResponse, error)
 	GetApplication(context.Context, *v1.GetApplicationRequest) (*v1.GetApplicationResponse, error)
 	// GetApplicantPortfolio is the applicant's "My work" (photos, past work,
-	// links) for an application in this workspace. Only for applications
-	// the candidate consented to share (they applied, or opted in as
-	// talent): FAILED_PRECONDITION otherwise. Photo URLs are signed and
+	// links) for an application in this workspace. Only while the candidate
+	// shares it: consent recorded (they applied, or were added from the
+	// opted-in talent pool and are still opted in) and the application active
+	// or hired. FAILED_PRECONDITION otherwise. Photo URLs are signed and
 	// expire after 15 minutes; call again to refresh them.
 	GetApplicantPortfolio(context.Context, *v1.GetApplicantPortfolioRequest) (*v1.GetApplicantPortfolioResponse, error)
 	AdvanceApplication(context.Context, *v1.AdvanceApplicationRequest) (*v1.AdvanceApplicationResponse, error)

@@ -41,20 +41,12 @@ func newPortfolioService(ctx context.Context, cfg *candidatesconfig.CandidatesCo
 	} else {
 		log.Warn("portfolio: no R2 credentials or files service — photo uploads disabled (work entries and links still work)")
 	}
-	// The key is derived (HMAC with a fixed label) from the first secret
-	// this deployment has, so no new secret is needed: an explicit key, then
-	// secrets only matching holds, then the platform signer key.
-	secret := ""
-	for _, s := range []string{cfg.PortfolioURLSigningKey, cfg.R2SecretAccessKey, cfg.CheckoutInternalToken,
-		cfg.BillingWebhookSecret, cfg.AdminSharedSecret, cfg.Oauth2SignerAPIKey} {
-		if strings.TrimSpace(s) != "" {
-			secret = s
-			break
-		}
-	}
-	signer, err := portfolio.NewSigner(secret, cfg.PortfolioPhotoBaseURL, portfolio.DefaultURLTTL, nil)
+	// A dedicated key only: reusing another secret would tie photo links to
+	// its rotation and mix purposes. Without it the portfolio is off (the
+	// seeker tab stays hidden, Hire says "not available yet").
+	signer, err := portfolio.NewSigner(cfg.PortfolioURLSigningKey, cfg.PortfolioPhotoBaseURL, portfolio.DefaultURLTTL, nil)
 	if err != nil {
-		log.WithError(err).Warn("portfolio: no URL signing secret — photos cannot be served")
+		log.WithError(err).Warn("portfolio: PORTFOLIO_URL_SIGNING_KEY unset or too short — portfolio routes are off")
 		signer = nil
 	}
 	return portfolio.NewService(portfolio.NewGormRepository(dbFn), objects, signer, portfolio.DefaultLimits)

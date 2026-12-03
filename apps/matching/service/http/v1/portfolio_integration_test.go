@@ -41,7 +41,8 @@ const portfolioBucket = "portfolio-test"
 type PortfolioSuite struct {
 	suite.Suite
 	ctx     context.Context
-	gdb     *gorm.DB
+	gdb     *gorm.DB // owner (superuser): fixtures and checks, bypasses RLS
+	app     *gorm.DB // app role, subject to row-level security
 	objects *archive.S3Objects
 	svc     *portfolio.Service
 	srv     *httptest.Server
@@ -54,10 +55,12 @@ func TestPortfolioSuite(t *testing.T) { suite.Run(t, new(PortfolioSuite)) }
 func (s *PortfolioSuite) SetupSuite() {
 	t := s.T()
 	s.ctx = context.Background()
-	db := testhelpers.PostgresContainer(t, s.ctx)
-	gdb, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
+	owner, app := testhelpers.PostgresWithAppRole(t, s.ctx)
+	gdb, err := gorm.Open(postgres.New(postgres.Config{Conn: owner}), &gorm.Config{})
 	s.Require().NoError(err)
 	s.gdb = gdb
+	s.app, err = gorm.Open(postgres.New(postgres.Config{Conn: app}), &gorm.Config{})
+	s.Require().NoError(err)
 
 	endpoint, ak, sk := testhelpers.MinIOContainer(t, s.ctx)
 	if !strings.HasPrefix(endpoint, "http") {
@@ -93,13 +96,13 @@ func (s *PortfolioSuite) SetupTest() {
 	// The server URL is only known after start; the signer needs it.
 	s.srv = httptest.NewUnstartedServer(mux)
 	s.srv.Start()
-	signer, err := portfolio.NewSigner("test-signing-secret", s.srv.URL, 15*time.Minute, s.clock)
+	signer, err := portfolio.NewSigner(testSigningKey, s.srv.URL, 15*time.Minute, s.clock)
 	s.Require().NoError(err)
 	lim := portfolio.DefaultLimits
 	lim.MaxPhotos = 3
 	lim.UploadsPerHour = 5
 	s.svc = portfolio.NewService(portfolio.NewGormRepository(func(ctx context.Context, _ bool) *gorm.DB {
-		return s.gdb.WithContext(ctx)
+		return s.app.WithContext(ctx)
 	}), s.objects, signer, lim)
 	s.svc.Now = s.clock
 	// Internal and admin routes use the production middleware with no
@@ -172,6 +175,8 @@ func readAll(resp *http.Response) string {
 	b, _ := io.ReadAll(resp.Body)
 	return string(b)
 }
+
+const testSigningKey = "portfolio-test-signing-key-0123456789abcdef"
 
 const testGPSMarker = "GPS-0.0917S-34.7680E-KISUMU"
 
@@ -420,4 +425,112 @@ func (s *PortfolioSuite) TestStorageDown_TextStillWorks() {
 	v, err := down.Update(s.ctx, "prof_x", portfolio.UpdateInput{Work: []portfolio.WorkInput{{Title: "House help"}}})
 	s.Require().NoError(err)
 	s.Len(v.Work, 1)
+}
+
+// Row-level security: whatever the application code does, a transaction
+// reaches only the bound profile's rows; the service scope reads all and
+// writes none; no binding sees nothing.
+func (s *PortfolioSuite) TestRLS_IsolatesProfiles() {
+	s.uploadOK("prof_alice")
+	resp := s.do(http.MethodPut, "/me/portfolio", "prof_bob", strings.NewReader(`{"work":[{"title":"Gardener"}]}`), "application/json")
+	s.Require().Equal(http.StatusOK, resp.StatusCode)
+
+	count := func(bind string, args ...any) (n int64) {
+		s.Require().NoError(s.app.WithContext(s.ctx).Transaction(func(tx *gorm.DB) error {
+			if bind != "" {
+				if err := tx.Exec(bind, args...).Error; err != nil {
+					return err
+				}
+			}
+			return tx.Model(&portfolio.Item{}).Count(&n).Error
+		}))
+		return n
+	}
+	s.Equal(int64(0), count(""), "no binding: no rows")
+	s.Equal(int64(1), count(`SELECT set_config('stawi.portfolio_owner', ?, true)`, "prof_bob"), "a query without a profile filter still sees only bob's")
+	s.Equal(int64(2), count(`SELECT set_config('stawi.portfolio_scope', 'service', true)`))
+	for i := 0; i < 3; i++ {
+		s.Equal(int64(0), count(""), "the binding is transaction-local")
+	}
+
+	write := func(bind, stmt string, args ...any) (int64, error) {
+		var n int64
+		err := s.app.WithContext(s.ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(bind).Error; err != nil {
+				return err
+			}
+			res := tx.Exec(stmt, args...)
+			n = res.RowsAffected
+			return res.Error
+		})
+		return n, err
+	}
+	n, err := write(`SELECT set_config('stawi.portfolio_owner', 'prof_bob', true)`,
+		`UPDATE candidate_portfolio_items SET caption = 'hacked' WHERE profile_id = 'prof_alice'`)
+	s.NoError(err)
+	s.Zero(n, "bob cannot change alice's rows")
+	_, err = write(`SELECT set_config('stawi.portfolio_owner', 'prof_bob', true)`,
+		`INSERT INTO candidate_portfolio_items (id, profile_id, kind) VALUES ('x1', 'prof_alice', 'link')`)
+	s.Error(err, "bob cannot insert rows for alice")
+	n, err = write(`SELECT set_config('stawi.portfolio_scope', 'service', true)`,
+		`DELETE FROM candidate_portfolio_items`)
+	s.NoError(err)
+	s.Zero(n, "the service scope deletes nothing")
+	n, err = write(`SELECT set_config('stawi.portfolio_scope', 'service', true)`,
+		`UPDATE candidate_portfolio_items SET caption = 'x'`)
+	s.NoError(err)
+	s.Zero(n, "the service scope updates nothing")
+}
+
+func (s *PortfolioSuite) TestModeratedItemsCannotBeAddedBack() {
+	photo := s.uploadOK("prof_spam")
+	resp := s.do(http.MethodPut, "/me/portfolio", "prof_spam",
+		strings.NewReader(`{"links":[{"url":"https://scam.example/win"}]}`), "application/json")
+	s.Require().Equal(http.StatusOK, resp.StatusCode)
+	link := s.view("prof_spam").Links[0]
+
+	for _, id := range []string{photo.ID, link.ID} {
+		s.Require().NoError(s.svc.Moderate(s.ctx, id, "spam"))
+	}
+	s.Empty(s.view("prof_spam").Links)
+
+	resp = s.upload("prof_spam", phonePhoto(s.T()))
+	s.Equal(http.StatusUnprocessableEntity, resp.StatusCode)
+	s.Contains(readAll(resp), "removed_by_moderation")
+	resp = s.do(http.MethodPut, "/me/portfolio", "prof_spam",
+		strings.NewReader(`{"links":[{"url":"scam.example/win"}]}`), "application/json")
+	s.Equal(http.StatusUnprocessableEntity, resp.StatusCode)
+	s.Contains(readAll(resp), "removed_by_moderation")
+}
+
+// Without a dedicated signing key the feature is off: the seeker's GET is a
+// 404 (the UI hides the tab), every other route 503.
+func (s *PortfolioSuite) TestNoSigningKey_FeatureOff() {
+	mux := http.NewServeMux()
+	off := portfolio.NewService(s.svc.Repo, s.objects, nil, s.svc.Limits)
+	PortfolioRoutes{
+		Seeker:   httpmw.NewCandidateAuthAllowHeader(),
+		Internal: func(h http.Handler) http.Handler { return h },
+		Admin:    func(h http.Handler) http.Handler { return h },
+	}.Register(mux, off)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	cases := []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/me/portfolio", http.StatusNotFound},
+		{http.MethodPut, "/me/portfolio", http.StatusServiceUnavailable},
+		{http.MethodPut, "/me/portfolio/photos", http.StatusServiceUnavailable},
+		{http.MethodGet, "/portfolio/photos/x/full", http.StatusServiceUnavailable},
+		{http.MethodGet, "/_internal/portfolio?profile_id=p", http.StatusServiceUnavailable},
+	}
+	for _, tc := range cases {
+		req, _ := http.NewRequest(tc.method, srv.URL+tc.path, nil)
+		req.Header.Set("X-Profile-ID", "prof_off")
+		resp, err := http.DefaultClient.Do(req)
+		s.Require().NoError(err)
+		_ = resp.Body.Close()
+		s.Equal(tc.want, resp.StatusCode, tc.method+" "+tc.path)
+	}
 }
