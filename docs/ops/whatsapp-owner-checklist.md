@@ -40,6 +40,14 @@ the whole platform; its id is `WHATSAPP_PHONE_NUMBER_ID` in the Secret) and **"S
 (this assistant, matches and alerts; its id goes in `WHATSAPP_PHONE_NUMBER_ID_STAWICV` in the
 deployment repo's `envs/prod/vars.env` — not secret). For each number:
 
+Current ids (2026-12-03): "Stawi" `1627852739093194` (the Secret's `WHATSAPP_PHONE_NUMBER_ID`),
+"Stawi CV" `1130988706368809`. Both may be Meta test numbers for now (Stawi CV is Meta's
++1 555 test number, which only messages the few test recipients you add in API Setup). For
+launch, add real Kenyan numbers to the same WhatsApp Business Account and change only the
+ids (vars.env for Stawi CV, the Secret for Stawi); nothing else changes. After a deploy, the
+integration's start log line `WhatsApp numbers configured` shows the ids in use, so you can
+check the Secret's number without decrypting it.
+
 1. Use a number that is **not** registered on any WhatsApp or WhatsApp Business app (or
    delete that account first). A Kenyan mobile number is best for local trust.
 2. App → WhatsApp → **API Setup** → **Add phone number**. Display name: `Stawi CV`
