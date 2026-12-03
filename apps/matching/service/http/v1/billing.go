@@ -269,6 +269,13 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 				return
 			}
 			candidateID = cand.ID
+			if cand.HasBillingSubscription() && billing.Paused(string(cand.Subscription)) {
+				// Paying the paused subscription's renewal restores it; a
+				// second subscription would charge the payer twice.
+				httpmw.ProblemJSON(w, http.StatusConflict, "plan_paused",
+					"your plan is paused; renew it from your dashboard to continue")
+				return
+			}
 			if cand.HasBillingSubscription() && billing.Entitled(string(cand.Subscription)) {
 				httpmw.ProblemJSON(w, http.StatusConflict, "already_subscribed",
 					"your plan renews every month; manage it under Billing on your dashboard")

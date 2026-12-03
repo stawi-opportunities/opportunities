@@ -129,13 +129,46 @@ func TestLifecycleHandler_Events(t *testing.T) {
 			},
 		},
 		{
-			name: "past_due moves to the past_due tier",
+			name: "past_due asks to pause with billing's period, on every delivery",
 			payload: func(t *testing.T) [][]byte {
-				return [][]byte{event(t, billing.LifecycleEvent{Event: billing.LifecyclePastDue, InvoiceID: "inv_4"})}
+				e := billing.LifecycleEvent{Event: billing.LifecyclePastDue, InvoiceID: "inv_4", State: "SUSPENDED",
+					Data: map[string]any{"currentPeriodEnd": "2026-12-01T00:00:00Z", "suspendedAt": "2026-12-01T00:05:00Z"}}
+				return [][]byte{event(t, e), event(t, e)}
+			},
+			check: func(t *testing.T, f *lifecycleFixture) {
+				require.Len(t, f.mirror.changes, 2, "no receipt: dunning and suspension share the invoice")
+				ch := f.mirror.changes[0]
+				require.Equal(t, billing.ChangePastDue, ch.Kind)
+				require.Empty(t, ch.Receipt.Key)
+				require.Equal(t, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), ch.PeriodEnd, "the mirror pauses only once it is over")
+			},
+		},
+		{
+			name: "billed records the period on its invoice; activated without a period does not",
+			payload: func(t *testing.T) [][]byte {
+				return [][]byte{
+					event(t, billing.LifecycleEvent{Event: billing.LifecycleBilled, InvoiceID: "inv_p", State: "ACTIVE",
+						Data: map[string]any{"currentPeriodEnd": periodEnd}}),
+					event(t, billing.LifecycleEvent{Event: billing.LifecycleActivated, InvoiceID: "inv_a", State: "ACTIVE",
+						OccurredAt: lifecycleNow}),
+				}
+			},
+			check: func(t *testing.T, f *lifecycleFixture) {
+				require.Len(t, f.mirror.changes, 2)
+				require.Equal(t, "inv_p", f.mirror.changes[0].PaidInvoiceID)
+				require.Empty(t, f.mirror.changes[1].PaidInvoiceID, "an estimated period is not recorded")
+			},
+		},
+		{
+			name: "expired after a suspension ends the plan",
+			payload: func(t *testing.T) [][]byte {
+				return [][]byte{event(t, billing.LifecycleEvent{Event: billing.LifecycleCancelled, State: "EXPIRED",
+					Data: map[string]any{"currentPeriodEnd": "2026-10-01T00:00:00Z"}})}
 			},
 			check: func(t *testing.T, f *lifecycleFixture) {
 				require.Len(t, f.mirror.changes, 1)
-				require.Equal(t, billing.ChangePastDue, f.mirror.changes[0].Kind)
+				require.Equal(t, billing.ChangeCancelled, f.mirror.changes[0].Kind)
+				require.True(t, f.mirror.changes[0].Ended)
 			},
 		},
 		{

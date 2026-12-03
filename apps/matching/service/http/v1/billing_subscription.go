@@ -83,7 +83,7 @@ func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 		var in cancelInput
 		_ = json.Unmarshal(body, &in)
 
-		if cand.HasBillingSubscription() && billing.Entitled(string(cand.Subscription)) {
+		if cand.HasBillingSubscription() && billing.HoldsPlan(string(cand.Subscription)) {
 			cancelBillingSubscription(w, r, deps, cand, in.Reason)
 			return
 		}
@@ -112,7 +112,7 @@ func CancelHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 
 // cancelBillingSubscription cancels a billing subscription's renewal and
 // mirrors the cancel flag at once (the cancelled lifecycle event and the
-// reconciler confirm it later).
+// reconciler confirm it later). A paused subscription ends at once.
 func cancelBillingSubscription(w http.ResponseWriter, r *http.Request, deps BillingLifecycleDeps, cand *domain.CandidateProfile, reason string) {
 	ctx := r.Context()
 	log := util.Log(ctx).WithField("candidate_id", cand.ID).WithField("subscription_id", cand.BillingSubscriptionID)
@@ -125,10 +125,14 @@ func cancelBillingSubscription(w http.ResponseWriter, r *http.Request, deps Bill
 		httpmw.ProblemJSON(w, http.StatusBadGateway, "cancel_failed", "could not cancel — try again shortly")
 		return
 	}
+	// A paused subscription is over now (billing cancels a suspended one at
+	// once); an active one runs to its period end.
+	paused := billing.Paused(string(cand.Subscription))
 	if _, err := deps.Candidates.ApplySubscriptionChange(ctx, billing.SubscriptionChange{
 		Kind:           billing.ChangeCancelled,
 		CandidateKey:   cand.ID,
 		SubscriptionID: cand.BillingSubscriptionID,
+		Ended:          paused,
 	}); err != nil {
 		// Billing has cancelled it; the lifecycle event / reconciler mirror it.
 		log.WithError(err).Warn("billing/cancel: local cancel flag not written")

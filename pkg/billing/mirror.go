@@ -18,8 +18,12 @@ const (
 	// ChangePaid: the subscription is paid up to PeriodEnd (activated,
 	// billed, or read ACTIVE from billing with a future period end).
 	ChangePaid ChangeKind = "paid"
-	// ChangePastDue: billing could not collect the renewal; access goes on
-	// in the past_due tier until billing settles or cancels it.
+	// ChangePastDue: billing could not collect the renewal (past_due, or
+	// read SUSPENDED). The row is paused (stored past_due: free tier, plan
+	// and billing ids kept) only once both billing's period (PeriodEnd, or
+	// the row's when unknown) and the row's own paid period have ended; a
+	// past_due while paid time remains changes nothing (the period-end
+	// sweep pauses the row when that time runs out).
 	ChangePastDue ChangeKind = "past_due"
 	// ChangeCancelled: the subscription will not renew. Access runs to the
 	// period end (Ended=false) or is over now (Ended=true).
@@ -41,6 +45,12 @@ type SubscriptionChange struct {
 	PeriodEnd         time.Time
 	CancelAtPeriodEnd bool
 	Ended             bool
+	// PaidInvoiceID, on a paid change whose PeriodEnd billing stated (not
+	// estimated), is the invoice whose payment opened that period: its
+	// checkout rows record PeriodEnd as the period they paid to
+	// (CheckoutRecord.PaidPeriodEnd), which the missed-refund fallback
+	// reads.
+	PaidInvoiceID string
 	// Receipt, when its Key is set, makes the change at most once: the
 	// receipt is inserted in the same transaction and a replay is a no-op.
 	Receipt Receipt
@@ -132,8 +142,8 @@ type SubscriptionMirror interface {
 	// HasReceipt reports whether a receipt with key exists.
 	HasReceipt(ctx context.Context, key string) (bool, error)
 	// ListBillingSubscribers returns up to limit candidates with a billing
-	// subscription that has not ended (entitled, or its period ended less
-	// than BillingSyncAfterEnd ago), least recently synced first.
+	// subscription that has not ended (entitled or paused, or its period
+	// ended less than BillingSyncAfterEnd ago), least recently synced first.
 	ListBillingSubscribers(ctx context.Context, limit int) ([]BillingSubscriber, error)
 	// TouchBillingSynced records a GetSubscription read of the candidate.
 	TouchBillingSynced(ctx context.Context, candidateID string) error

@@ -1188,6 +1188,23 @@ func main() {
 		Collection: billingCollection,
 	}
 	mux.Handle("POST /billing/cancel", authMW(httpv1.CancelHandler(lifecycle)))
+	// A paused subscription (period ended unpaid) pays its outstanding
+	// renewal here and is restored at once.
+	renewDeps := httpv1.RenewDeps{Candidates: candidateRepo}
+	if billingSubs != nil {
+		renewer := &billing.Renewer{
+			Reader:     billingSubs,
+			Collection: billingSubs,
+			Mirror:     candidateRepo,
+			Plans:      billing.NewBindingStore(dbFn),
+			ReturnURL:  subscriptionCheckout.ReturnURL(),
+		}
+		if checkoutStore != nil {
+			renewer.Ledger, renewer.Pending = checkoutStore, checkoutStore
+		}
+		renewDeps.Renewer = renewer
+	}
+	mux.Handle("POST /billing/renew", authMW(httpv1.RenewHandler(renewDeps)))
 	mux.Handle("POST /billing/change-plan", authMW(httpv1.ChangePlanHandler(lifecycle)))
 	mux.Handle("GET /billing/invoices", authMW(httpv1.InvoicesHandler(lifecycle)))
 	// Usage history reuses the same match summarizer as /me/subscription.

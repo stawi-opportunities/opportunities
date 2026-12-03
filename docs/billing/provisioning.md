@@ -106,9 +106,25 @@ lifecycle   queue consumer (BILLING_LIFECYCLE_QUEUE_URI): activated/billed → p
             (no_saved_instrument) → CollectPayment(invoice) + renewal email with
             the pay link (pass reminder template, pay_url branch), once per
             invoice; the pay session becomes a ledger row (confirmed like the
-            first payment, covered by the refund watch); past_due → past_due; cancelled → no renewal, plan ends at
-            period end; refunded (full refund of one invoice) → that paid period
-            ends now + CancelSubscription, once per invoice
+            first payment, covered by the refund watch); past_due (or
+            SUSPENDED) → paused once the paid period has ended, never earlier;
+            cancelled → no renewal, plan ends at period end (EXPIRED /
+            CANCELLED also end a paused plan); refunded (full refund of one
+            invoice) → that paid period ends now + CancelSubscription, once
+            per invoice
+pause       no grace: at current_period_end (with any carried pass days) an
+            unrenewed subscription is paused by the period-end sweep
+            (subscription='past_due', shown as "paused"): free tier and free
+            match caps, plan_id and billing ids kept. GET /me/subscription →
+            status "paused", kind "subscription", renews false, paused_since.
+            POST /billing/renew → CollectPayment(the outstanding renewal
+            invoice, GetSubscription data.lastRenewInvoiceID) → pay page,
+            ledger row (kind=subscription) the status poll confirms; already
+            paid → restored now; a PIN prompt in flight → 409
+            payment_in_progress. On payment billing reactivates for a full
+            month from the payment: activated/billed (or the reconciler's
+            GetSubscription read) restore the plan at once. POST
+            /billing/checkout while paused → 409 plan_paused
 reconciler  also reads every billing subscriber with GetSubscription (events are
             best-effort) and watches refunds of seeker plan payments for 30 days
             (checkout GET /internal/v1/sessions/{ref}?include=refunds): full →

@@ -1,0 +1,233 @@
+//go:build integration
+
+package service_test
+
+import (
+	"net/http"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/billing"
+	"github.com/stawi-opportunities/opportunities/pkg/domain"
+)
+
+// suspendAtPeriodEnd ends the subscriber's paid period a minute ago and
+// has billing suspend the subscription with renewal invoice inv (billing's
+// state read through stubs that predate SUSPENDED: "4").
+func (e *subsEnv) suspendAtPeriodEnd(cand *domain.CandidateProfile, billingSub, inv string) time.Time {
+	e.t.Helper()
+	ended := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	e.exec(`UPDATE candidate_profiles SET current_period_end = $2, billing_period_end = $2 WHERE id = $1`, cand.ID, ended)
+	e.bill.set(func(f *billingFake) {
+		s := f.subs[billingSub]
+		s.State, s.CurrentPeriodEnd = "4", ended
+		s.SuspendedAt, s.LastRenewInvoiceID = time.Now().UTC().Format(time.RFC3339), inv
+		f.subs[billingSub] = s
+	})
+	return ended
+}
+
+func (e *subsEnv) lifecycleEvent(kind, billingSub string, cand *domain.CandidateProfile, state, inv string, data map[string]any) billing.LifecycleEvent {
+	return billing.LifecycleEvent{Event: kind, SubscriptionID: billingSub, PlanID: "bp_starter", State: state,
+		ExternalEntityID: cand.ID, ExternalEntityType: billing.ExternalEntityTypeSeeker, InvoiceID: inv, Data: data}
+}
+
+// The owner's rule: the plan stops the moment the paid period ends without
+// a renewal, and paying the renewal gives full service again at once, for
+// a full month from the payment.
+func TestSubscriptionPaused_AtPeriodEndAndRenewedFromTheDashboard(t *testing.T) {
+	e := newSubsEnv(t)
+	const sub = "prof_paused"
+	cand, billingSub, _ := e.subscribe(sub)
+
+	// past_due while the period runs (old billing's dunning): no change.
+	e.deliver(e.lifecycleEvent(billing.LifecyclePastDue, billingSub, cand, "ACTIVE", "inv_due",
+		map[string]any{"currentPeriodEnd": cand.CurrentPeriodEnd.UTC().Format(time.RFC3339)}))
+	require.Equal(t, domain.SubscriptionPaid, e.row(cand.ID).Subscription)
+
+	// The period ends unpaid: billing suspends it; the sweep pauses the
+	// row at once (no grace).
+	ended := e.suspendAtPeriodEnd(cand, billingSub, "inv_due")
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	row := e.row(cand.ID)
+	require.Equal(t, domain.SubscriptionPastDue, row.Subscription)
+	require.Equal(t, "starter", row.PlanID)
+	require.Equal(t, billingSub, row.BillingSubscriptionID)
+	require.Equal(t, []int{1, 3}, e.caps(sub), "free caps while paused")
+	// SUSPENDED's past_due is a no-op on a paused row.
+	e.deliver(e.lifecycleEvent(billing.LifecyclePastDue, billingSub, cand, "SUSPENDED", "inv_due",
+		map[string]any{"currentPeriodEnd": ended.Format(time.RFC3339), "suspendedAt": time.Now().UTC().Format(time.RFC3339),
+			"lastRenewInvoiceID": "inv_due"}))
+	require.Equal(t, domain.SubscriptionPastDue, e.row(cand.ID).Subscription)
+
+	code, body, raw := e.call(http.MethodGet, "/me/subscription", sub, nil)
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, "paused", body["status"])
+	require.Equal(t, "subscription", body["kind"])
+	require.Equal(t, false, body["renews"])
+	require.Equal(t, "starter", body["plan"])
+	require.Equal(t, ended.Format(time.RFC3339), body["paused_since"])
+	require.Nil(t, body["next_charge_at"])
+
+	// No second subscription while paused.
+	code, _, raw = e.call(http.MethodPost, "/billing/checkout", sub, map[string]string{"plan_id": "starter"})
+	require.Equal(t, http.StatusConflict, code, raw)
+	require.Contains(t, raw, "plan_paused")
+
+	// A PIN prompt for the renewal is still awaiting approval.
+	e.bill.set(func(f *billingFake) {
+		f.collectErr = connect.NewError(connect.CodeFailedPrecondition, "approve the request on your phone")
+	})
+	code, _, raw = e.call(http.MethodPost, "/billing/renew", sub, nil)
+	require.Equal(t, http.StatusConflict, code, raw)
+	require.Contains(t, raw, "payment_in_progress")
+	require.Contains(t, raw, "on your phone")
+
+	// Renew: the outstanding renewal invoice's pay page, recorded in the
+	// ledger like a checkout.
+	e.bill.set(func(f *billingFake) { f.collectErr = nil })
+	code, body, raw = e.call(http.MethodPost, "/billing/renew", sub, nil)
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, "redirect", body["status"])
+	require.Equal(t, "https://pay.test/c/renew_inv_due", body["redirect_url"])
+	require.Equal(t, "sess_r_inv_due", body["prompt_id"])
+	var kind, ledgerSub, ledgerInv, ledgerCand string
+	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT kind, billing_subscription_id, billing_invoice_id, candidate_id
+	    FROM candidate_checkouts WHERE prompt_id = 'sess_r_inv_due'`).Scan(&kind, &ledgerSub, &ledgerInv, &ledgerCand))
+	require.Equal(t, []string{billing.KindSubscription, billingSub, "inv_due", cand.ID}, []string{kind, ledgerSub, ledgerInv, cand.ID})
+	require.Equal(t, cand.ID, ledgerCand)
+
+	// Paid ten days into the pause: billing reactivates for a month from
+	// the payment; the plan is back at once.
+	newEnd := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	e.bill.set(func(f *billingFake) {
+		s := f.subs[billingSub]
+		s.State, s.CurrentPeriodEnd, s.SuspendedAt, s.LastRenewInvoiceID = billing.BillingStateActive, newEnd, "", ""
+		f.subs[billingSub] = s
+	})
+	e.deliver(e.lifecycleEvent(billing.LifecycleActivated, billingSub, cand, "ACTIVE", "inv_due",
+		map[string]any{"currentPeriodEnd": newEnd.Format(time.RFC3339), "suspendedAt": ""}))
+	e.deliver(e.lifecycleEvent(billing.LifecycleBilled, billingSub, cand, "ACTIVE", "inv_due",
+		map[string]any{"currentPeriodEnd": newEnd.Format(time.RFC3339), "suspendedAt": ""}))
+	row = e.row(cand.ID)
+	require.Equal(t, domain.SubscriptionPaid, row.Subscription)
+	require.True(t, newEnd.Equal(*row.CurrentPeriodEnd))
+	require.Equal(t, []int{2, 5}, e.caps(sub))
+	code, body, raw = e.call(http.MethodGet, "/me/subscription", sub, nil)
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, "active", body["status"])
+	require.Equal(t, true, body["renews"])
+	require.Equal(t, newEnd.Format(time.RFC3339), body["next_charge_at"], "renews on the new period end")
+	require.Nil(t, body["paused_since"])
+	// The renewal checkout records the period its payment opened.
+	var paidPeriodEnd time.Time
+	require.NoError(t, e.db.QueryRowContext(e.ctx,
+		`SELECT paid_period_end FROM candidate_checkouts WHERE prompt_id = 'sess_r_inv_due'`).Scan(&paidPeriodEnd))
+	require.True(t, newEnd.Equal(paidPeriodEnd))
+
+	// Nothing left to renew.
+	code, _, raw = e.call(http.MethodPost, "/billing/renew", sub, nil)
+	require.Equal(t, http.StatusConflict, code, raw)
+	require.Contains(t, raw, "not_paused")
+}
+
+// The reactivation events were lost: the reconciler's GetSubscription
+// read restores the plan; a renewal already paid restores it from the
+// renew call itself.
+func TestSubscriptionPaused_RestoredWithoutTheEvents(t *testing.T) {
+	e := newSubsEnv(t)
+	cand, billingSub, _ := e.subscribe("prof_paused_sync")
+	e.suspendAtPeriodEnd(cand, billingSub, "inv_sync")
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, domain.SubscriptionPastDue, e.row(cand.ID).Subscription, "suspended in billing: stays paused")
+
+	newEnd := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	e.bill.set(func(f *billingFake) {
+		s := f.subs[billingSub]
+		s.State, s.CurrentPeriodEnd, s.SuspendedAt = billing.BillingStateActive, newEnd, ""
+		f.subs[billingSub] = s
+	})
+	_, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	row := e.row(cand.ID)
+	require.Equal(t, domain.SubscriptionPaid, row.Subscription)
+	require.True(t, newEnd.Equal(*row.CurrentPeriodEnd))
+
+	// Another subscriber's PIN prompt already succeeded: CollectPayment
+	// answers already complete and billing has reactivated it.
+	cand2, billingSub2, _ := e.subscribe("prof_paused_done")
+	e.suspendAtPeriodEnd(cand2, billingSub2, "inv_done")
+	_, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, domain.SubscriptionPastDue, e.row(cand2.ID).Subscription)
+	e.bill.set(func(f *billingFake) {
+		f.collectDone = true
+		s := f.subs[billingSub2]
+		s.State, s.CurrentPeriodEnd, s.SuspendedAt = billing.BillingStateActive, newEnd, ""
+		f.subs[billingSub2] = s
+	})
+	// The renew call reads billing first and sees it active already.
+	code, body, raw := e.call(http.MethodPost, "/billing/renew", "prof_paused_done", nil)
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, "active", body["status"])
+	require.Equal(t, newEnd.Format(time.RFC3339), body["access_until"])
+	require.Equal(t, domain.SubscriptionPaid, e.row(cand2.ID).Subscription)
+}
+
+// CollectPayment reports the renewal paid while billing still shows it
+// suspended: the payer is told it is being confirmed; then billing
+// reactivates and the next read restores it.
+func TestSubscriptionPaused_RenewAlreadyCompleteWhileBillingCatchesUp(t *testing.T) {
+	e := newSubsEnv(t)
+	const sub = "prof_paused_catchup"
+	cand, billingSub, _ := e.subscribe(sub)
+	e.suspendAtPeriodEnd(cand, billingSub, "inv_cu")
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	e.bill.set(func(f *billingFake) { f.collectDone = true })
+	code, body, raw := e.call(http.MethodPost, "/billing/renew", sub, nil)
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, "confirming", body["status"])
+	require.Equal(t, domain.SubscriptionPastDue, e.row(cand.ID).Subscription)
+}
+
+func TestSubscriptionPaused_NothingToRenewAndEndings(t *testing.T) {
+	e := newSubsEnv(t)
+	const sub = "prof_paused_end"
+	cand, billingSub, _ := e.subscribe(sub)
+	ended := e.suspendAtPeriodEnd(cand, billingSub, "")
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, domain.SubscriptionPastDue, e.row(cand.ID).Subscription)
+
+	// Billing names no renewal invoice (and no renewal pay link was sent).
+	code, _, raw := e.call(http.MethodPost, "/billing/renew", sub, nil)
+	require.Equal(t, http.StatusConflict, code, raw)
+	require.Contains(t, raw, "no_outstanding_invoice")
+
+	// Unpaid past billing's expiry: EXPIRED ends the paused plan.
+	e.deliver(e.lifecycleEvent(billing.LifecycleCancelled, billingSub, cand, "EXPIRED", "",
+		map[string]any{"currentPeriodEnd": ended.Format(time.RFC3339)}))
+	row := e.row(cand.ID)
+	require.Equal(t, domain.SubscriptionCancelled, row.Subscription)
+	require.Empty(t, row.PlanID)
+	code, body, _ := e.call(http.MethodGet, "/me/subscription", sub, nil)
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, "cancelled", body["status"])
+
+	// Cancelling while paused ends the plan at once.
+	const sub2 = "prof_paused_cancel"
+	cand2, billingSub2, _ := e.subscribe(sub2)
+	e.suspendAtPeriodEnd(cand2, billingSub2, "inv_c2")
+	_, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	code, _, raw = e.call(http.MethodPost, "/billing/cancel", sub2, map[string]string{})
+	require.Equal(t, http.StatusOK, code, raw)
+	require.Equal(t, 1, e.cancelsOf(billingSub2))
+	require.Equal(t, domain.SubscriptionCancelled, e.row(cand2.ID).Subscription)
+}

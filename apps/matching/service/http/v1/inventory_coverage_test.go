@@ -254,12 +254,12 @@ func TestUsageHistoryHandler_WithSummary(t *testing.T) {
 	require.Equal(t, float64(3), out[0]["queued"])
 }
 
-// Apply details follow billing.Entitled: past_due (dunning grace) is paid,
-// a demoted subscriber is not.
+// Apply details follow billing.Entitled: a trial is paid; a paused
+// subscription (period ended unpaid) and a demoted subscriber are not.
 func TestApplyDetailsHandler_FollowsEntitlement(t *testing.T) {
 	t.Parallel()
 	for sub, locked := range map[domain.SubscriptionTier]bool{
-		domain.SubscriptionPastDue:   false,
+		domain.SubscriptionPastDue:   true,
 		domain.SubscriptionTrial:     false,
 		domain.SubscriptionCancelled: true,
 		domain.SubscriptionFree:      true,

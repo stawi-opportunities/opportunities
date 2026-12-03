@@ -155,3 +155,42 @@ func TestSubscriptionCheckout_Refusals(t *testing.T) {
 		billing.CheckoutRequest{CandidateID: "c", Plan: starter})
 	require.Error(t, err)
 }
+
+func TestConnectBilling_GetSubscriptionReadsSuspension(t *testing.T) {
+	t.Parallel()
+	data, err := structpb.NewStruct(map[string]any{"currentPeriodEnd": "2027-01-03T10:00:00Z",
+		"suspendedAt": "2027-01-03T10:01:00Z", "lastRenewInvoiceID": "inv_r"})
+	require.NoError(t, err)
+	// SUBSCRIPTION_SUSPENDED (4) through stubs that predate it.
+	cb, err := billing.NewConnectBilling(nil, subOnlyBilling{sub: &billingv1.Subscription{
+		Id: "sub_1", State: billingv1.SubscriptionState(4), Data: data,
+	}}, billing.Partition{TenantID: "t", PartitionID: "p"})
+	require.NoError(t, err)
+	got, err := cb.GetSubscription(context.Background(), "sub_1")
+	require.NoError(t, err)
+	require.True(t, got.Suspended())
+	require.Equal(t, "inv_r", got.LastRenewInvoiceID)
+	require.Equal(t, time.Date(2027, 1, 3, 10, 0, 0, 0, time.UTC), got.CurrentPeriodEnd)
+}
+
+func TestIsSuspendedState(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		state, suspendedAt string
+		want               bool
+	}{
+		{"SUSPENDED", "", true},
+		{"SUBSCRIPTION_SUSPENDED", "", true},
+		{"4", "", true},
+		{"MYSTERY", "2027-01-03T10:01:00Z", true},
+		{"MYSTERY", "", false},
+		{"ACTIVE", "2027-01-03T10:01:00Z", false},
+		{"ACTIVE", "", false},
+		{"PENDING", "", false},
+		{"CANCELLED", "2027-01-03T10:01:00Z", false},
+		{"EXPIRED", "", false},
+	}
+	for _, tc := range tests {
+		require.Equal(t, tc.want, billing.IsSuspendedState(tc.state, tc.suspendedAt), "%q/%q", tc.state, tc.suspendedAt)
+	}
+}

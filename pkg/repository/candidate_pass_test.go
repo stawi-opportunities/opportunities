@@ -306,7 +306,7 @@ func TestListPaidActiveAfter_PagesEntitledOnly(t *testing.T) {
 		}
 		after = page[len(page)-1].ID
 	}
-	require.Equal(t, []string{"c1", "c2", "c3", "c4", "c5"}, seen)
+	require.Equal(t, []string{"c1", "c2", "c4", "c5"}, seen, "a paused plan (past_due) gets the free digest")
 }
 
 func TestListUnpaidWithProfile_IsComplementOfEntitled(t *testing.T) {
@@ -322,8 +322,8 @@ func TestListUnpaidWithProfile_IsComplementOfEntitled(t *testing.T) {
 		ids = append(ids, c.ID)
 	}
 	// paid without a subscription id is entitled (the tier decides), so it
-	// gets the paid digest, not this one.
-	require.Equal(t, []string{"u1", "u2"}, ids)
+	// gets the paid digest, not this one; a paused plan gets this one.
+	require.Equal(t, []string{"u1", "u2", "u5"}, ids)
 }
 
 func TestPassNotices_ClaimOncePerPeriod(t *testing.T) {

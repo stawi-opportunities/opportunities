@@ -41,6 +41,11 @@ type CheckoutRecord struct {
 	// signup invoice a subscription checkout pays.
 	BillingSubscriptionID string `gorm:"type:text;not null;default:''"`
 	BillingInvoiceID      string `gorm:"type:text;not null;default:''"`
+	// PaidPeriodEnd is the end of the billing period the paid invoice
+	// (BillingInvoiceID) opened, set from billing's activated / billed
+	// events of that invoice (only moved forward). The missed-refund
+	// fallback reads it to end exactly the refunded period.
+	PaidPeriodEnd *time.Time `gorm:"type:timestamptz"`
 	// RefundState is the checkout refund signal last read for the paid
 	// session: '' (none), partial or full; RefundedAmount its amount.
 	RefundState    string `gorm:"type:text;not null;default:''"`

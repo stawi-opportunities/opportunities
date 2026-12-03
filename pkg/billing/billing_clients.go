@@ -48,11 +48,41 @@ type BillingSubscription struct {
 	ProfileID        string
 	PlanID           string
 	CatalogVersionID string
-	// State is ACTIVE, PENDING, CANCELLED or EXPIRED.
+	// State is ACTIVE, PENDING, CANCELLED, EXPIRED or SUSPENDED (read as
+	// "4" through stubs that predate it).
 	State string
 	// CurrentPeriodEnd is the end of the paid period (zero when unknown).
+	// While suspended it is the period that ended unpaid.
 	CurrentPeriodEnd  time.Time
 	CancelAtPeriodEnd bool
+	// SuspendedAt is when billing suspended the subscription at the end of
+	// an unpaid period ("" when it is not suspended).
+	SuspendedAt string
+	// LastRenewInvoiceID is the outstanding renewal invoice while
+	// suspended: the one the payer settles to reactivate.
+	LastRenewInvoiceID string
+}
+
+// Suspended reports whether billing suspended the subscription (its period
+// ended without a renewal; paying the renewal reactivates it). The state
+// decides when it is one of the four the product knows; an unknown state
+// is suspended when billing says SUSPENDED (or its enum number, 4, through
+// older stubs) or stamped suspendedAt.
+func (s BillingSubscription) Suspended() bool {
+	return IsSuspendedState(s.State, s.SuspendedAt)
+}
+
+// IsSuspendedState applies the Suspended rule to a raw billing state (any
+// of "SUSPENDED", "SUBSCRIPTION_SUSPENDED", "4") and its suspendedAt.
+func IsSuspendedState(state, suspendedAt string) bool {
+	switch st := subscriptionState(state); st {
+	case BillingStateSuspended, billingStateSuspendedNumber:
+		return true
+	case BillingStateActive, BillingStatePending, BillingStateCancelled, BillingStateExpired:
+		return false
+	default:
+		return strings.TrimSpace(suspendedAt) != ""
+	}
 }
 
 // Billing subscription states (billing.v1.SubscriptionState, short form).
@@ -61,6 +91,10 @@ const (
 	BillingStatePending   = "PENDING"
 	BillingStateCancelled = "CANCELLED"
 	BillingStateExpired   = "EXPIRED"
+	BillingStateSuspended = "SUSPENDED"
+	// billingStateSuspendedNumber is SUBSCRIPTION_SUSPENDED (4) as stubs
+	// that predate it print it.
+	billingStateSuspendedNumber = "4"
 )
 
 // SubscriptionReader reads billing subscriptions (BillingService).
@@ -291,6 +325,8 @@ func subscriptionFromProto(s *billingv1.Subscription) BillingSubscription {
 	data := s.GetData().AsMap()
 	out.CurrentPeriodEnd = periodEndFromData(data)
 	out.CancelAtPeriodEnd = boolFromData(data, "cancelAtPeriodEnd")
+	out.SuspendedAt = stringFromData(data, "suspendedAt")
+	out.LastRenewInvoiceID = stringFromData(data, "lastRenewInvoiceID")
 	return out
 }
 

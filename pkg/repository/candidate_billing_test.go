@@ -65,19 +65,19 @@ func TestApplySubscriptionChange_PaidByAnyKeyAndForwardOnly(t *testing.T) {
 func TestApplySubscriptionChange_ReceiptMakesItOnce(t *testing.T) {
 	e := newPassEnv(t)
 	c := e.subscribe("prof_receipt", "sub_r", time.Now().AddDate(0, 1, 0))
-	rc := billing.Receipt{Key: billing.ReceiptKey(billing.LifecyclePastDue, "sub_r", "inv_1"), Event: billing.LifecyclePastDue,
+	rc := billing.Receipt{Key: billing.ReceiptKey(billing.LifecycleCancelled, "sub_r", "inv_1"), Event: billing.LifecycleCancelled,
 		SubscriptionID: "sub_r", InvoiceID: "inv_1"}
-	ch := billing.SubscriptionChange{Kind: billing.ChangePastDue, CandidateKey: c.ID, SubscriptionID: "sub_r", Receipt: rc}
+	ch := billing.SubscriptionChange{Kind: billing.ChangeCancelled, CandidateKey: c.ID, SubscriptionID: "sub_r", Receipt: rc}
 	applied, err := e.repo.ApplySubscriptionChange(e.ctx, ch)
 	require.NoError(t, err)
 	require.True(t, applied)
-	require.Equal(t, domain.SubscriptionPastDue, e.get(c.ID).Subscription)
+	require.True(t, e.get(c.ID).CancelAtPeriodEnd)
 
-	e.exec(`UPDATE candidate_profiles SET subscription = 'paid' WHERE id = $1`, c.ID)
+	e.exec(`UPDATE candidate_profiles SET cancel_at_period_end = false WHERE id = $1`, c.ID)
 	applied, err = e.repo.ApplySubscriptionChange(e.ctx, ch)
 	require.NoError(t, err)
 	require.False(t, applied, "replay")
-	require.Equal(t, domain.SubscriptionPaid, e.get(c.ID).Subscription)
+	require.False(t, e.get(c.ID).CancelAtPeriodEnd)
 
 	ok, err := e.repo.ClaimReceipt(e.ctx, billing.Receipt{Key: "k1", Event: "x"})
 	require.NoError(t, err)
@@ -133,11 +133,11 @@ func TestFullRefund_OfASupersededPassRecordsOnly(t *testing.T) {
 	require.False(t, out.Applied)
 }
 
-func TestBillingSubscribers_SkipPassEmailsAndGetRenewalGrace(t *testing.T) {
+func TestBillingSubscribers_SkipPassEmailsAndPauseAtPeriodEnd(t *testing.T) {
 	e := newPassEnv(t)
 	now := time.Now().UTC()
-	sub := e.subscribe("prof_sub_grace", "sub_g", now.Add(48*time.Hour))
-	pass := e.seed("prof_pass_grace")
+	sub := e.subscribe("prof_sub_pause", "sub_g", now.Add(48*time.Hour))
+	pass := e.seed("prof_pass_end")
 	_, err := e.repo.ActivateSubscription(e.ctx, pass.ID, "chk_p", "starter")
 	require.NoError(t, err)
 	e.exec(`UPDATE candidate_profiles SET current_period_end = $2 WHERE id = $1`, pass.ID, now.Add(48*time.Hour))
@@ -147,14 +147,19 @@ func TestBillingSubscribers_SkipPassEmailsAndGetRenewalGrace(t *testing.T) {
 	require.Len(t, notices, 1)
 	require.Equal(t, pass.ID, notices[0].CandidateID, "a subscription renews: no pass reminder")
 
-	// Both periods ended 2 days ago: the pass ends, the subscription is
-	// within its renewal grace.
-	e.exec(`UPDATE candidate_profiles SET current_period_end = $1 WHERE id IN ($2, $3)`, now.Add(-48*time.Hour), pass.ID, sub.ID)
+	// Both periods ended a minute ago: the pass falls back to free, the
+	// subscription is paused at once (no grace), keeping its plan.
+	e.exec(`UPDATE candidate_profiles SET current_period_end = $1 WHERE id IN ($2, $3)`, now.Add(-time.Minute), pass.ID, sub.ID)
 	n, err := e.repo.FinalizeExpiredCancellations(e.ctx, 10)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, n)
+	require.EqualValues(t, 2, n)
 	require.Equal(t, domain.SubscriptionFree, e.get(pass.ID).Subscription)
-	require.Equal(t, domain.SubscriptionPaid, e.get(sub.ID).Subscription)
+	got := e.get(sub.ID)
+	require.Equal(t, domain.SubscriptionPastDue, got.Subscription)
+	require.False(t, billing.Entitled(string(got.Subscription)), "paused is the free tier")
+	require.Equal(t, "starter", got.PlanID, "the paused plan is kept")
+	require.Equal(t, "sub_g", got.BillingSubscriptionID)
+	require.Equal(t, []int{1, 3}, e.capsOf("prof_sub_pause"), "free caps")
 
 	expiry, err := e.repo.ClaimPassExpiryNotices(e.ctx, now, 72*time.Hour, 10)
 	require.NoError(t, err)
@@ -162,12 +167,11 @@ func TestBillingSubscribers_SkipPassEmailsAndGetRenewalGrace(t *testing.T) {
 		require.NotEqual(t, sub.ID, x.CandidateID)
 	}
 
-	// Past the grace without a renewal: free.
-	e.exec(`UPDATE candidate_profiles SET current_period_end = $1 WHERE id = $2`, now.Add(-8*24*time.Hour), sub.ID)
+	// Paused long after the period: still read until billing ends it.
+	e.exec(`UPDATE candidate_profiles SET current_period_end = $1 WHERE id = $2`, now.Add(-billing.BillingSyncAfterEnd-48*time.Hour), sub.ID)
 	_, err = e.repo.FinalizeExpiredCancellations(e.ctx, 10)
 	require.NoError(t, err)
-	require.Equal(t, domain.SubscriptionFree, e.get(sub.ID).Subscription)
-
+	require.Equal(t, domain.SubscriptionPastDue, e.get(sub.ID).Subscription, "the sweep never ends a paused plan")
 	subs, err := e.repo.ListBillingSubscribers(e.ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, subs, 1)

@@ -25,7 +25,9 @@ const (
 	SubscriptionTrial     SubscriptionTier = "trial"
 	SubscriptionPaid      SubscriptionTier = "paid"
 	SubscriptionCancelled SubscriptionTier = "cancelled"
-	// SubscriptionPastDue is set when rebill fails after dunning (billing SoT).
+	// SubscriptionPastDue is the paused tier: a billing subscription whose
+	// paid period ended without a renewal (free tier until it is renewed;
+	// plan and billing ids kept). billing.Paused.
 	SubscriptionPastDue SubscriptionTier = "past_due"
 )
 

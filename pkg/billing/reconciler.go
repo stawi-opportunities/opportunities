@@ -303,9 +303,11 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 }
 
 // syncSubscriptions mirrors billing's view of up to batch subscriptions:
-// ACTIVE with a future period end is paid to that end; CANCELLED/EXPIRED
-// (or cancel at period end) will not renew. PENDING and an ACTIVE period
-// already over (renewal in collection) are left to the lifecycle events.
+// ACTIVE with a future period end is paid to that end (a paused row whose
+// renewal was paid is restored); SUSPENDED pauses the row once its paid
+// period is over; CANCELLED/EXPIRED (or cancel at period end) will not
+// renew. PENDING and an ACTIVE period already over (renewal in collection;
+// the period-end sweep pauses the row) are left to the lifecycle events.
 func (r *Reconciler) syncSubscriptions(ctx context.Context, res *ReconcileResult) {
 	if r.subReader == nil || r.mirror == nil {
 		return
@@ -355,7 +357,11 @@ func changeFromSubscription(s BillingSubscriber, sub BillingSubscription, now ti
 		PeriodEnd:         sub.CurrentPeriodEnd,
 		CancelAtPeriodEnd: sub.CancelAtPeriodEnd,
 	}
-	switch sub.State {
+	if sub.Suspended() {
+		ch.Kind = ChangePastDue
+		return ch, true
+	}
+	switch subscriptionState(sub.State) {
 	case BillingStateActive:
 		if sub.CurrentPeriodEnd.IsZero() || !sub.CurrentPeriodEnd.After(now) {
 			return SubscriptionChange{}, false
@@ -435,9 +441,9 @@ func (r *Reconciler) watchRefunds(ctx context.Context, res *ReconcileResult) {
 // applyDeferredRefunds is the fallback for a subscription payment's full
 // refund whose subscription.refunded event never arrived within the grace
 // window (older billing, refund checks off, a refund billing does not
-// publish, a lost delivery). The refunded period is the first of billing's
-// monthly period ends after the payment (from GetSubscription's current
-// period end); it is applied through ApplySubscriptionRefund, the event's
+// publish, a lost delivery). The refunded period is the one recorded for
+// the paid invoice, else derived from GetSubscription's current period
+// end (RefundedPeriodEnd); it is applied through ApplySubscriptionRefund, the event's
 // own path, so a later event is a no-op, and the claimed row's billing
 // cancel is retried by cancelRefundedSubscriptions.
 func (r *Reconciler) applyDeferredRefunds(ctx context.Context, res *ReconcileResult) {
@@ -478,7 +484,7 @@ func (r *Reconciler) applyDeferredRefunds(ctx context.Context, res *ReconcileRes
 			CandidateKey:   c.CandidateID,
 			SubscriptionID: c.BillingSubscriptionID,
 			InvoiceID:      c.BillingInvoiceID,
-			PeriodEnd:      RefundedPeriodEnd(c.PaidAt, current),
+			PeriodEnd:      RefundedPeriodEnd(c.PaidAt, c.PaidPeriodEnd, current),
 		})
 		if errors.Is(aErr, ErrCandidateUnknown) {
 			// Nothing to end; still stop the subscription renewing, and look
@@ -505,18 +511,23 @@ func (r *Reconciler) applyDeferredRefunds(ctx context.Context, res *ReconcileRes
 	}
 }
 
-// RefundedPeriodEnd is the end of the monthly billing period a payment at
-// paidAt paid for, given billing's current period end: the first period
-// end more than refundPeriodSlack after the payment. A signup pays the
-// month from its activation (whose start, the anchor, falls just after
-// the payment); a renewal paid on its hosted page, at or some days after
-// the old period end, pays the month ending a month later. Zero when
-// either is unknown (the refund is then taken as the current period's).
-func RefundedPeriodEnd(paidAt *time.Time, current time.Time) time.Time {
+// RefundedPeriodEnd is the end of the monthly billing period a payment
+// paid for. paidPeriodEnd, when recorded (billing's activated / billed
+// event of the paid invoice), is that period. Otherwise it is derived from
+// billing's current period end: a payment opens a period ending about a
+// month after it (a signup from its activation, a renewal paid on its
+// hosted page, on time or late, from the payment), so it is the first of
+// the monthly period ends walking back from current that ends more than a
+// month less refundPeriodSlack after paidAt. Zero when it cannot be told
+// (the refund is then taken as the current period's).
+func RefundedPeriodEnd(paidAt, paidPeriodEnd *time.Time, current time.Time) time.Time {
+	if paidPeriodEnd != nil && !paidPeriodEnd.IsZero() {
+		return paidPeriodEnd.UTC()
+	}
 	if paidAt == nil || current.IsZero() {
 		return time.Time{}
 	}
-	floor := paidAt.UTC().Add(refundPeriodSlack)
+	floor := paidAt.UTC().AddDate(0, 1, 0).Add(-refundPeriodSlack)
 	end := current.UTC()
 	for end.AddDate(0, -1, 0).After(floor) {
 		end = end.AddDate(0, -1, 0)
@@ -524,9 +535,9 @@ func RefundedPeriodEnd(paidAt *time.Time, current time.Time) time.Time {
 	return end
 }
 
-// refundPeriodSlack separates the period a payment opened (it ends about a
-// month later) from a period boundary right after the payment (a signup's
-// anchor is set at activation, just after it was paid).
+// refundPeriodSlack is how much earlier than a month after the payment the
+// period it opened may end (month lengths, a period anchored on an
+// earlier boundary).
 const refundPeriodSlack = 7 * 24 * time.Hour
 
 // cancelRefunded cancels a refunded subscription in billing; done when

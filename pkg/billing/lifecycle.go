@@ -40,11 +40,15 @@ type RenewalReminder func(ctx context.Context, n RenewalNotice) error
 // LifecycleHandler consumes service-billing SubscriptionLifecycleEvents
 // (Frame queue subscriber) and mirrors them onto candidates:
 //
-//   - activated / billed: paid to data.currentPeriodEnd (once per invoice)
+//   - activated / billed: paid to data.currentPeriodEnd (a paused row is
+//     restored at once); the invoice's checkout rows record that period
 //   - payment_failed (no_saved_instrument): CollectPayment on the renewal
 //     invoice and email its pay link (once per invoice)
-//   - past_due: past_due tier
+//   - past_due (state ACTIVE in dunning, or SUSPENDED at the period end):
+//     paused (free tier, plan kept) once the paid period has ended; never
+//     earlier
 //   - cancelled: no renewal; access to the period end, then the plan ends
+//     (EXPIRED / CANCELLED with the period over ends a paused row too)
 //   - refunded: the refunded paid period ends now (once per invoice) and
 //     the subscription is cancelled in billing so it never renews
 //
@@ -108,7 +112,13 @@ func (h *LifecycleHandler) Handle(ctx context.Context, _ map[string]string, payl
 	case LifecyclePaymentFailed:
 		err = h.paymentFailed(ctx, evt)
 	case LifecyclePastDue:
-		_, err = h.Mirror.ApplySubscriptionChange(ctx, h.change(ctx, evt, ChangePastDue))
+		// No receipt: billing emits past_due for the same renewal invoice
+		// both in dunning (before the period ends: nothing changes) and when
+		// it suspends at the period end. The pause is idempotent and only
+		// applies once the paid period is over.
+		ch := h.change(ctx, evt, ChangePastDue)
+		ch.Receipt = Receipt{}
+		_, err = h.Mirror.ApplySubscriptionChange(ctx, ch)
 	case LifecycleCancelled:
 		ch := h.change(ctx, evt, ChangeCancelled)
 		ch.Receipt = Receipt{}
@@ -177,7 +187,10 @@ func (h *LifecycleHandler) paid(ctx context.Context, evt LifecycleEvent) error {
 	// sweep with the advanced one). The paid mirror is idempotent and only
 	// moves the period forward, so every delivery is applied.
 	ch.Receipt = Receipt{}
-	if ch.PeriodEnd.IsZero() {
+	if !ch.PeriodEnd.IsZero() {
+		// Billing stated the period this invoice's payment opened.
+		ch.PaidInvoiceID = strings.TrimSpace(evt.InvoiceID)
+	} else {
 		// activated is emitted before billing pins the period; billing's
 		// first period is one month from activation.
 		at := evt.OccurredAt
@@ -318,7 +331,7 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 	}
 	// The renewal is paid in the subscription's currency: its methods and
 	// its ledger row follow the same resolution.
-	amount, currency, err := h.renewalPrice(ctx, evt.PlanID, plan, evt.Currency)
+	amount, currency, err := renewalPrice(ctx, h.Plans, evt.PlanID, plan, evt.Currency)
 	if err != nil {
 		return release(err)
 	}
@@ -390,9 +403,9 @@ func permanentLedgerError(err error) bool {
 // currency, else USD, priced from the seeker plan (0 when unknown). A
 // binding lookup failure other than "not bound" is returned, so the event
 // is retried rather than priced in a guessed currency.
-func (h *LifecycleHandler) renewalPrice(ctx context.Context, billingPlanID, planCode, eventCurrency string) (int64, string, error) {
-	if h.Plans != nil && billingPlanID != "" {
-		b, err := h.Plans.BindingOf(ctx, billingPlanID)
+func renewalPrice(ctx context.Context, plans PlanBindings, billingPlanID, planCode, eventCurrency string) (int64, string, error) {
+	if plans != nil && billingPlanID != "" {
+		b, err := plans.BindingOf(ctx, billingPlanID)
 		switch {
 		case err == nil && strings.TrimSpace(b.Currency) != "":
 			return b.AmountCents, normCurrency(b.Currency), nil
