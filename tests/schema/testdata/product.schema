@@ -256,8 +256,6 @@ col cv_upload_attempts.deleted_at timestamp with time zone
 col cv_upload_attempts.id character varying(20) not null
 col cv_upload_attempts.updated_at timestamp with time zone not null default now()
 col employer_listings.approved_at timestamp with time zone
-col employer_listings.contact_method character varying(16) not null default ''::character varying
-col employer_listings.contact_phone text not null default ''::text
 col employer_listings.content_hash character varying(64) not null default ''::character varying
 col employer_listings.created_at timestamp with time zone not null default now()
 col employer_listings.embed_pending boolean not null default false
@@ -283,12 +281,6 @@ col idempotency_keys.response_body jsonb not null
 col idempotency_keys.response_headers jsonb not null default '{}'::jsonb
 col idempotency_keys.route_group text not null
 col idempotency_keys.status_code bigint not null
-col listing_contact_reveals.canonical_id character varying(20) not null
-col listing_contact_reveals.created_at timestamp with time zone not null default now()
-col listing_contact_reveals.id character varying(20) not null
-col listing_contact_reveals.network_key character varying(64) not null default ''::character varying
-col listing_contact_reveals.profile_id character varying(50) not null
-col listing_contact_reveals.revealed_at timestamp with time zone not null default now()
 col match_alert_outbox.attempts bigint not null default 0
 col match_alert_outbox.candidate_id text not null
 col match_alert_outbox.claim_token character varying(40) not null default ''::character varying
@@ -456,7 +448,6 @@ con cv_upload_attempts cv_upload_attempts_pkey PRIMARY KEY (id)
 con employer_listings employer_listings_pkey PRIMARY KEY (job_id)
 con engagement_events engagement_events_pkey PRIMARY KEY (event_id, occurred_at)
 con idempotency_keys idempotency_keys_pkey PRIMARY KEY (candidate_id, key, route_group)
-con listing_contact_reveals listing_contact_reveals_pkey PRIMARY KEY (id)
 con match_alert_outbox match_alert_outbox_pkey PRIMARY KEY (id)
 con match_notification_receipts match_notification_receipts_pkey PRIMARY KEY (candidate_id, match_id, channel)
 con match_rules match_rules_pkey PRIMARY KEY (candidate_id)
@@ -539,7 +530,6 @@ idx idx_employer_listings_poster_profile_id CREATE INDEX idx_employer_listings_p
 idx idx_employer_listings_tenant_id CREATE INDEX idx_employer_listings_tenant_id ON public.employer_listings USING btree (tenant_id)
 idx idx_flag_slug_user CREATE UNIQUE INDEX idx_flag_slug_user ON public.opportunity_flags USING btree (opportunity_slug, submitted_by)
 idx idx_idempotency_keys_expires_at CREATE INDEX idx_idempotency_keys_expires_at ON public.idempotency_keys USING btree (expires_at)
-idx idx_listing_contact_reveals_canonical_id CREATE INDEX idx_listing_contact_reveals_canonical_id ON public.listing_contact_reveals USING btree (canonical_id)
 idx idx_match_alert_outbox_candidate_id CREATE INDEX idx_match_alert_outbox_candidate_id ON public.match_alert_outbox USING btree (candidate_id)
 idx idx_match_alert_outbox_dedupe_key CREATE UNIQUE INDEX idx_match_alert_outbox_dedupe_key ON public.match_alert_outbox USING btree (dedupe_key)
 idx idx_match_alert_outbox_deleted_at CREATE INDEX idx_match_alert_outbox_deleted_at ON public.match_alert_outbox USING btree (deleted_at)
@@ -567,10 +557,6 @@ idx idx_opportunity_sources_source_id CREATE INDEX idx_opportunity_sources_sourc
 idx idx_placement_reembed_outbox_candidate_id CREATE INDEX idx_placement_reembed_outbox_candidate_id ON public.placement_reembed_outbox USING btree (candidate_id)
 idx idx_placement_reembed_outbox_dedupe_key CREATE UNIQUE INDEX idx_placement_reembed_outbox_dedupe_key ON public.placement_reembed_outbox USING btree (dedupe_key)
 idx idx_placement_reembed_outbox_deleted_at CREATE INDEX idx_placement_reembed_outbox_deleted_at ON public.placement_reembed_outbox USING btree (deleted_at)
-idx listing_contact_reveals_network_recent_idx CREATE INDEX listing_contact_reveals_network_recent_idx ON public.listing_contact_reveals USING btree (network_key, revealed_at)
-idx listing_contact_reveals_pkey CREATE UNIQUE INDEX listing_contact_reveals_pkey ON public.listing_contact_reveals USING btree (id)
-idx listing_contact_reveals_profile_listing_idx CREATE UNIQUE INDEX listing_contact_reveals_profile_listing_idx ON public.listing_contact_reveals USING btree (profile_id, canonical_id)
-idx listing_contact_reveals_profile_recent_idx CREATE INDEX listing_contact_reveals_profile_recent_idx ON public.listing_contact_reveals USING btree (profile_id, revealed_at)
 idx match_alert_outbox_due_idx CREATE INDEX match_alert_outbox_due_idx ON public.match_alert_outbox USING btree (status, next_attempt_at)
 idx match_alert_outbox_pkey CREATE UNIQUE INDEX match_alert_outbox_pkey ON public.match_alert_outbox USING btree (id)
 idx match_notification_receipts_cand_sent_idx CREATE INDEX match_notification_receipts_cand_sent_idx ON public.match_notification_receipts USING btree (candidate_id, sent_at DESC)
