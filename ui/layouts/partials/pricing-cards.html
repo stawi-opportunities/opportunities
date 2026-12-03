@@ -2,8 +2,9 @@
   Pricing: the plans on sale (data/plans.json, which pkg/billing tests
   against billing.OfferedPlans(): Starter only today, a monthly subscription that
   renews every month until cancelled), what stays free (data/free_tier.json) and the
-  one-time ATS report. The first plan is featured and centred. USD; the
-  /billing/plans fetch below refreshes the amounts from the server.
+  one-time ATS report. The first plan is featured and centred. USD, the
+  listed price; the /billing/plans fetch below shows the visitor the price
+  checkout charges them (local currency in data/plans.json localPrices).
 */}}
 {{- $free := hugo.Data.free_tier -}}
 {{- define "partials/inline/plan-feature.html" -}}
@@ -45,7 +46,8 @@
     </article>
     {{ with hugo.Data.plans.atsReport }}
     <article class="flex flex-col rounded-xl bg-surface-muted p-5 sm:p-6" data-plan="{{ .id }}" aria-labelledby="ats-report-h">
-      <h2 id="ats-report-h" class="text-lg">{{ .name }} <span class="font-normal text-secondary">· US${{ .price }} once</span></h2>
+      <h2 id="ats-report-h" class="text-lg">{{ .name }} <span class="font-normal text-secondary">· <span data-role="amount">US${{ .price }}</span> once</span></h2>
+      <p class="hidden text-sm text-secondary" data-role="usd-note"></p>
       <p class="mt-1 text-sm text-secondary">{{ .summary }} Most large employers screen CVs by software before a person reads them.</p>
       <ul class="mt-3 flex-1 space-y-2 text-sm" role="list">
         {{ range .features }}{{ partial "inline/plan-feature.html" . }}{{ end }}
@@ -56,7 +58,10 @@
   </div>
 </div>
 
-<p id="pricing-provider-hint" class="mt-6 text-center text-sm text-secondary"></p>
+<p id="pricing-provider-hint" class="mt-6 text-center text-sm text-secondary">Pay by card on a secure hosted checkout. Renews every month until you cancel.</p>
+{{- with hugo.Data.plans.localPrices }}
+<p class="mt-2 text-center text-sm text-secondary" data-testid="local-price-note">Prices are listed in US dollars. In {{ partial "local-price-countries.html" . }} you pay in your local currency; checkout shows the amount before you pay.</p>
+{{- end }}
 
 <script>
 (function () {
@@ -66,47 +71,41 @@
     try { return (JSON.parse(meta.getAttribute("content")) || {}).candidatesAPIURL || ""; }
     catch (e) { return ""; }
   })();
-  var hint = document.getElementById("pricing-provider-hint");
-  if (hint) {
-    hint.textContent = "Pay by card on a secure hosted checkout. Renews every month until you cancel.";
-  }
   if (!base) return;
-  var url = base.replace(/\/$/, "") + "/billing/plans";
+  // GET /billing/plans prices each product for the visitor's country
+  // (price: what checkout charges; prices: then card in USD where offered).
+  // Without an answer the US$ prices from data/plans.json stay.
+  var url = base.replace(/\/$/, "") + "/matching/billing/plans";
+
+  function show(id, p) {
+    if (!p || !p.price || !p.price.display) return;
+    var card = document.querySelector('article[data-plan="' + id + '"]');
+    if (!card) return;
+    var amountEl = card.querySelector('[data-role="amount"]');
+    if (amountEl) amountEl.textContent = p.price.display;
+    var usd = (p.prices || []).filter(function (x) { return x.currency === "USD"; })[0];
+    var note = card.querySelector('[data-role="usd-note"]');
+    if (note && usd && p.price.currency !== "USD") {
+      note.textContent = "or " + usd.display + " by card";
+      note.classList.remove("hidden");
+    }
+  }
 
   fetch(url, { credentials: "omit" })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (body) {
       if (!body || !Array.isArray(body.plans)) return;
-      body.plans.forEach(function (p) {
-        var card = document.querySelector('article[data-plan="' + p.id + '"]');
-        if (!card) return;
-        var amountEl = card.querySelector('[data-role="amount"]');
-        var note   = card.querySelector('[data-role="usd-note"]');
-        if (!amountEl) return;
-        // Catalog: amount = major units (10 = $10); usd_cents = minor units.
-        // Prefer usd_cents so we never treat major as cents (which showed $0 / $2).
-        var cents = typeof p.usd_cents === "number" && p.usd_cents > 0
-          ? p.usd_cents
-          : (typeof p.amount === "number" ? p.amount * 100 : 0);
-        var currency = p.currency || "USD";
-        var major = cents / 100;
-        var formatted;
-        try {
-          formatted = new Intl.NumberFormat(undefined, {
-            style: "currency",
-            currency: currency,
-            maximumFractionDigits: 0,
-          }).format(major);
-        } catch (e) {
-          formatted = "US$" + major.toFixed(0);
-        }
-        amountEl.textContent = formatted;
-        if (currency !== "USD" && note && typeof p.usd_cents === "number") {
-          note.textContent = "\u2248 US$" + (p.usd_cents / 100).toFixed(0) + " for one month";
-          note.classList.remove("hidden");
-        }
-      });
+      body.plans.forEach(function (p) { show(p.id, p); });
+      if (body.ats_report) show("ats_report", body.ats_report);
+      var first = body.plans[0];
+      var hint = document.getElementById("pricing-provider-hint");
+      if (!hint || !first || !first.price) return;
+      var mobile = (first.price.methods || []).indexOf("mobile_money") >= 0;
+      var usdCard = (first.prices || []).some(function (x) { return x.currency === "USD"; }) && first.price.currency !== "USD";
+      hint.textContent = (mobile ? "Pay by mobile money" : "Pay by card") +
+        (usdCard ? ", or by card in US dollars," : "") +
+        " on a secure hosted checkout. Renews every month until you cancel.";
     })
-    .catch(function () { /* keep the USD prices from data/plans.json */ });
+    .catch(function () { /* keep the US$ prices from data/plans.json */ });
 })();
 </script>

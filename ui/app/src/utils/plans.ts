@@ -105,3 +105,6 @@ export function normalizePlan(raw: string | null | undefined): PlanId | null {
   if (raw === 'pro') return 'managed';
   return null;
 }
+
+/** The one-time CV ATS report's catalog price in US cents (ui/data/plans.json atsReport). */
+export const ATS_REPORT_USD_CENTS = 200;

@@ -10,6 +10,8 @@ import {
   type MeCVDocument,
 } from '@/api/profile';
 import { purchaseATSReport } from '@/api/tools';
+import { useProductPrice } from '@/utils/localPrice';
+import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import { useCandidateProfile } from '@/hooks/useCandidateProfile';
 import { useToast } from '@/hooks/useToast';
 import { Button } from '@/components/ui/Button';
@@ -29,7 +31,7 @@ import {
 
 /**
  * Details tab: LinkedIn-style structured editor, upload at bottom,
- * paid $2 ATS report (emailed vs matched jobs), optional chat assist.
+ * paid ATS report (emailed vs matched jobs), optional chat assist.
  */
 export function CVDetailsTab() {
   const { push: toast } = useToast();
@@ -56,6 +58,7 @@ export function CVDetailsTab() {
   const [lastFilled, setLastFilled] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);
   const [buyingReport, setBuyingReport] = useState(false);
+  const reportPrice = useProductPrice('ats_report');
   // The poll outlives renders: read the latest dirty flag from a ref.
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -214,16 +217,17 @@ export function CVDetailsTab() {
     }
   }
 
-  async function buyATSReport() {
+  /** currency "USD": by card in USD where offered; else the local price. */
+  async function buyATSReport(currency?: string) {
     if (dirty) {
       toast('Save your CV first so the report uses the latest version.', 'info');
       return;
     }
     setBuyingReport(true);
     try {
-      const res = await purchaseATSReport();
+      const res = await purchaseATSReport(currency);
       if (res.redirect_url) {
-        toast('Redirecting to secure checkout ($2)…', 'success');
+        toast(`Redirecting to secure checkout (${res.display || reportPrice.display})…`, 'success');
         window.location.href = res.redirect_url;
         return;
       }
@@ -562,10 +566,11 @@ export function CVDetailsTab() {
         <div className="lg:col-span-3">
           <Panel title="ATS report">
             <p className="text-sm text-secondary">
-              Find out why your CV gets filtered out. For a one-time <strong>$2</strong>, we email
-              you a report on how screening software reads your CV: a score out of 100 for
-              parseability, keywords, impact, role fit and clarity, the fixes to make first and why,
-              and keyword fit against the jobs you are matched to.
+              Find out why your CV gets filtered out. For a one-time{' '}
+              <strong>{reportPrice.display}</strong>, we email you a report on how screening
+              software reads your CV: a score out of 100 for parseability, keywords, impact, role
+              fit and clarity, the fixes to make first and why, and keyword fit against the jobs you
+              are matched to.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <Button
@@ -574,8 +579,13 @@ export function CVDetailsTab() {
                 disabled={buyingReport || !present}
                 onClick={() => void buyATSReport()}
               >
-                {buyingReport ? 'Starting checkout…' : 'Get ATS report · $2'}
+                {buyingReport ? 'Starting checkout…' : `Get ATS report · ${reportPrice.display}`}
               </Button>
+              <UsdCardOption
+                usd={reportPrice.usdCard}
+                disabled={buyingReport || !present}
+                onClick={() => void buyATSReport('USD')}
+              />
               {!present && <span className="text-xs text-warning-ink">Add CV content first</span>}
             </div>
             <p className="mt-3 text-xs text-secondary">

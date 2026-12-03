@@ -46,8 +46,10 @@ We may suspend or terminate accounts that violate these rules.
 - Paid products and their current prices are on the
   [pricing page](/pricing/): the Starter plan, a monthly subscription
   at {{< plan-price "starter" >}} a month, and the one-time CV ATS report at
-  {{< plan-price "ats_report" >}}. Prices are in US dollars and are paid
-  in advance.
+  {{< plan-price "ats_report" >}}. Prices are listed in US dollars. In
+  Kenya, Nigeria, Ghana, Uganda and South Africa you are charged the
+  price in your local currency that checkout shows before you pay. All
+  prices are paid in advance.
 - Card and mobile money payments are collected by Stawi Labs Limited
   through our payment partner. We never see or store your full card
   details.

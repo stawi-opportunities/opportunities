@@ -16,8 +16,23 @@ export interface BillingPlan {
   /** Major currency units (10 = US$10). Not cents. */
   amount: number;
   currency: string;
-  /** Authoritative price in USD cents (1000 = US$10). Prefer this for display math. */
+  /** Catalog price in USD cents (1000 = US$10). */
   usd_cents: number;
+  /** What the caller's country is charged by default (absent from older APIs). */
+  price?: BillingPrice;
+  /** Every way the caller may pay, the default first (then card in USD where offered). */
+  prices?: BillingPrice[];
+}
+
+/** A charge in one currency, as GET /billing/plans prices it for the caller. */
+export interface BillingPrice {
+  /** Hundredths of the currency unit (KES 1,300 is 130000). */
+  amount_minor: number;
+  currency: string;
+  /** The amount as the payer reads it: "KES 1,300", "US$10". */
+  display: string;
+  /** Hosted checkout methods: "mobile_money", "card". */
+  methods: string[];
 }
 
 /**
@@ -29,17 +44,23 @@ export type BillingRoute = 'CHECKOUT' | 'FLUTTERWAVE';
 
 export interface BillingPlansResponse {
   country: string;
+  /** The caller's default charge currency. */
+  currency?: string;
   route: BillingRoute;
   plans: BillingPlan[];
+  /** The one-time CV ATS report, priced like a plan. */
+  ats_report?: BillingPlan;
 }
 
 /**
- * GET /billing/plans — public; no auth. Uses native fetch() so the
- * call bypasses the auth runtime entirely (no token needed).
+ * GET /matching/billing/plans (legacy /billing/plans) — public; no auth.
+ * Uses native fetch() so the call bypasses the auth runtime entirely (no
+ * token needed). Prices follow the caller's country.
  */
 export async function fetchBillingPlans(): Promise<BillingPlansResponse> {
   const base = getCandidatesOrigin();
-  const res = await fetch(`${base}/billing/plans`, { credentials: 'omit' });
+  let res = await fetch(`${base}/matching/billing/plans`, { credentials: 'omit' });
+  if (res.status === 404) res = await fetch(`${base}/billing/plans`, { credentials: 'omit' });
   if (!res.ok) throw new Error(`fetchBillingPlans: HTTP ${res.status}`);
   return (await res.json()) as BillingPlansResponse;
 }
@@ -54,6 +75,9 @@ export interface CheckoutResponse {
   redirect_url: string;
   prompt_id: string;
   subscription_id: string;
+  /** What the payer is charged, in hundredths of the currency unit. */
+  amount_minor?: number;
+  /** The same in major units. */
   amount: number;
   currency: string;
   country: string;
@@ -65,14 +89,17 @@ export interface CheckoutCreateInput {
   plan_id: PlanId;
   email?: string;
   phone?: string;
+  /** "USD" pays by card in USD where offered; omitted: the local price. */
+  currency?: string;
 }
 
-/** POST /billing/checkout — auth'd. */
+/** POST /billing/checkout — auth'd. 400 currency_not_offered for a currency the country is not offered. */
 export async function createCheckout(input: CheckoutCreateInput): Promise<CheckoutResponse> {
   const body = JSON.stringify({
     plan_id: input.plan_id,
     email: input.email ?? '',
     phone: input.phone ?? '',
+    ...(input.currency ? { currency: input.currency } : {}),
   });
   try {
     return await authRuntime().fetch('/matching/billing/checkout', {

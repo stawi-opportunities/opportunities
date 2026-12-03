@@ -9,6 +9,7 @@ import {
   type PostingConfig,
 } from '@/api/posts';
 import { postCopy as c, type PostCopyKey } from './copy';
+import { formatMoney } from '@/utils/money';
 
 /** What the post form holds (strings as typed; converted on submit). */
 export interface PostForm {
@@ -350,7 +351,29 @@ export function needsVerification(cfg: Pick<PostingConfig, 'blocker'>): boolean 
 
 /** US$5, US$21.25 (prices come in US cents). */
 export function formatUsd(cents: number): string {
-  return `US$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
+  return formatMoney(cents, 'USD');
+}
+
+/** What a product costs the poster: the server's local price ("KES 650"), else US$. */
+export function priceText(
+  p: Pick<PostPrice, 'display' | 'amountMinor' | 'currency' | 'usdCents'>
+): string {
+  if (p.display) return p.display;
+  if (p.amountMinor > 0 && p.currency) return formatMoney(p.amountMinor, p.currency);
+  return formatUsd(p.usdCents);
+}
+
+/**
+ * The USD card price of a product ("US$5") where the poster may pay by card
+ * in USD instead of the local price; "" where that is not offered.
+ */
+export function usdCardText(
+  cfg: Pick<PostingConfig, 'usdCard'>,
+  p: Pick<PostPrice, 'currency' | 'usdCents'>
+): string {
+  return cfg.usdCard && p.currency && p.currency !== 'USD' && p.usdCents > 0
+    ? formatUsd(p.usdCents)
+    : '';
 }
 
 /** The single-post price of a length, if the server sells it. */
@@ -381,7 +404,7 @@ export function packPrices(cfg: Pick<PostingConfig, 'prices'>): PostPrice[] {
 export type PostCost =
   | { kind: 'free' }
   | { kind: 'credit'; left: number }
-  | { kind: 'price'; cents: number }
+  | { kind: 'price'; price: string; usdCard: string }
   | { kind: 'unknown' };
 
 /**
@@ -390,7 +413,7 @@ export type PostCost =
  * post of that length, then the price.
  */
 export function costOf(
-  cfg: Pick<PostingConfig, 'freePostAvailable' | 'freePostDays' | 'prices' | 'credits'>,
+  cfg: Pick<PostingConfig, 'freePostAvailable' | 'freePostDays' | 'prices' | 'credits' | 'usdCard'>,
   days: number,
   opts: { newPost: boolean }
 ): PostCost {
@@ -398,7 +421,9 @@ export function costOf(
   const left = creditsFor(cfg, days);
   if (left > 0) return { kind: 'credit', left };
   const p = priceFor(cfg, days);
-  return p ? { kind: 'price', cents: p.usdCents } : { kind: 'unknown' };
+  return p
+    ? { kind: 'price', price: priceText(p), usdCard: usdCardText(cfg, p) }
+    : { kind: 'unknown' };
 }
 
 /** The short tag under a length choice: Free / Uses 1 of your paid posts / US$5. */
@@ -409,7 +434,7 @@ export function costLabel(cost: PostCost): string {
     case 'credit':
       return c('cost.credit');
     case 'price':
-      return formatUsd(cost.cents);
+      return cost.price;
     default:
       return '';
   }
@@ -423,7 +448,7 @@ export function costNote(cost: PostCost, days: number): string {
     case 'credit':
       return c('cost.creditNote', { n: cost.left, days });
     case 'price':
-      return c('cost.priceNote', { price: formatUsd(cost.cents) });
+      return c('cost.priceNote', { price: cost.price });
     default:
       return '';
   }

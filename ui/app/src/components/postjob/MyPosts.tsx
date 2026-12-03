@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import type { Post, PostStatus, PostingConfig } from '@/api/posts';
+import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import { postCopy as c } from '@/postjob/copy';
 import {
   STATE_COPY,
@@ -9,7 +10,6 @@ import {
   costOf,
   displayState,
   expiryLabel,
-  formatUsd,
   type DisplayState,
 } from '@/postjob/form';
 import { Choices, DaysLabel } from './PostForm';
@@ -48,7 +48,8 @@ export function MyPosts({
   extendId?: string | null;
   onEdit: (p: Post) => void;
   onClose: (p: Post) => void;
-  onRenew: (p: Post, days: number) => void;
+  /** currency "USD": pay by card in USD instead of the local price. */
+  onRenew: (p: Post, days: number, currency?: string) => void;
 }) {
   if (!posts.length) {
     return <p className="text-secondary">{c('mine.empty')}</p>;
@@ -65,7 +66,7 @@ export function MyPosts({
           extend={extendId === p.id}
           onEdit={() => onEdit(p)}
           onClose={() => onClose(p)}
-          onRenew={(d) => onRenew(p, d)}
+          onRenew={(d, currency) => onRenew(p, d, currency)}
         />
       ))}
     </ul>
@@ -89,7 +90,7 @@ function PostRow({
   extend?: boolean;
   onEdit: () => void;
   onClose: () => void;
-  onRenew: (days: number) => void;
+  onRenew: (days: number, currency?: string) => void;
 }) {
   const state = displayState(post, status?.state);
   const awaiting = state === 'awaiting_payment';
@@ -179,7 +180,7 @@ function PostRow({
           <div className="flex flex-wrap gap-2">
             <Button size="lg" loading={busy} onClick={() => onRenew(Number(days))}>
               {cost.kind === 'price'
-                ? c('mine.renewPay', { price: formatUsd(cost.cents) })
+                ? c('mine.renewPay', { price: cost.price })
                 : awaiting
                   ? c('mine.postNow')
                   : c('mine.renewYes')}
@@ -188,6 +189,14 @@ function PostRow({
               {c('form.cancel')}
             </Button>
           </div>
+          {cost.kind === 'price' && (
+            <UsdCardOption
+              usd={cost.usdCard}
+              disabled={busy}
+              onClick={() => onRenew(Number(days), 'USD')}
+              className="self-start"
+            />
+          )}
         </div>
       )}
 

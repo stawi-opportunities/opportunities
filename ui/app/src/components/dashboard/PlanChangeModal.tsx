@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
+import { PlanPriceText } from '@/components/billing/PlanPriceText';
 import { changePlan } from '@/api/billing';
 import { passDate } from '@/utils/pass';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
@@ -64,7 +65,8 @@ export function PlanChangeModal({
             <p className="text-sm text-secondary">
               {t('plan.currentPlan')}:{' '}
               <span className="font-medium">
-                {currentInfo.name} — ${currentInfo.price}/mo
+                {currentInfo.name} — <PlanPriceText product={currentPlan} />
+                /mo
               </span>
             </p>
             {currentPlan === 'managed' ? (
@@ -105,7 +107,9 @@ export function PlanChangeModal({
                         </div>
                       </div>
                       <div className="ml-4 text-right">
-                        <p className="text-lg font-bold text-main">${p.price}</p>
+                        <p className="text-lg font-bold text-main">
+                          <PlanPriceText product={p.id} />
+                        </p>
                         <p className="text-xs text-secondary">/mo</p>
                       </div>
                     </button>
@@ -140,13 +144,15 @@ export function PlanChangeModal({
               <div className="flex items-center justify-between text-sm">
                 <span className="text-secondary">{t('plan.currentPlan')}</span>
                 <span className="font-medium text-main">
-                  {currentInfo.name} — ${currentInfo.price}/mo
+                  {currentInfo.name} — <PlanPriceText product={currentPlan} />
+                  /mo
                 </span>
               </div>
               <div className="mt-2 flex items-center justify-between text-sm">
                 <span className="text-secondary">{t('plan.newPlan')}</span>
                 <span className="font-medium text-brand-ink">
-                  {planById(selected).name} — ${planById(selected).price}/mo
+                  {planById(selected).name} — <PlanPriceText product={selected} />
+                  /mo
                 </span>
               </div>
             </div>

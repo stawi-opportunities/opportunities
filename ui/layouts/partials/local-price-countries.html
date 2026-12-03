@@ -1,0 +1,11 @@
+{{- /* The countries charged in their own currency (data/plans.json
+       localPrices, the prices pkg/billing charges), as a list in words:
+       "Kenya, Nigeria, Ghana, Uganda and South Africa". */ -}}
+{{- $names := dict "KE" "Kenya" "NG" "Nigeria" "GH" "Ghana" "UG" "Uganda" "ZA" "South Africa" "TZ" "Tanzania" "RW" "Rwanda" "ZM" "Zambia" -}}
+{{- $out := slice -}}
+{{- range hugo.Data.plans.localPrices.localities -}}
+  {{- $name := index $names .country -}}
+  {{- if not $name }}{{ errorf "local-price-countries: add a name for %q" .country }}{{ end -}}
+  {{- $out = $out | append $name -}}
+{{- end -}}
+{{- delimit $out ", " " and " -}}

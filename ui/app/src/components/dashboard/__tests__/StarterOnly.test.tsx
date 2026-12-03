@@ -19,13 +19,13 @@ describe('Starter is the only plan on offer', () => {
     render(<CompletePaymentPanel plan="managed" status="none" />);
     expect(screen.getByText(/Finish setting up your Starter plan/)).toBeInTheDocument();
     expect(screen.queryByText(/\$200/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Pay \$10\/mo/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Pay US\$10\/mo/ }));
     await waitFor(() => expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter' }));
   });
 
   it('a past-due subscriber keeps their own plan', () => {
     render(<CompletePaymentPanel plan="managed" status="past_due" />);
-    expect(screen.getByRole('button', { name: /Pay \$200\/mo/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Pay US\$200\/mo/ })).toBeInTheDocument();
   });
 
   it('a Starter subscriber is not offered a dead-end "Change plan"', async () => {

@@ -3,13 +3,16 @@ import { Button } from '@/components/ui/Button';
 import { startCheckoutAndNavigate } from '@/utils/checkout';
 import { OFFERED_PLANS } from '@/utils/plans';
 import { paymentMethodsSentence } from '@/utils/paymentMethods';
+import { useProductPrice } from '@/utils/localPrice';
+import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import type { TierAccess } from '@/utils/freeTier';
 
 /**
  * The subscription step after onboarding: a free seeker has seen their top
  * matches; to keep using Stawi CV fully they subscribe. Price and plan come
- * from the plan catalog (utils/plans.ts mirrors pkg/billing.Catalog);
- * checkout is the existing hosted checkout (startCheckoutAndNavigate).
+ * from the plan catalog (utils/plans.ts mirrors pkg/billing.Catalog), priced
+ * for the visitor's country by GET /billing/plans; checkout is the existing
+ * hosted checkout (startCheckoutAndNavigate).
  * Paid seekers never see it.
  */
 export function SubscribePrompt({
@@ -23,16 +26,17 @@ export function SubscribePrompt({
   onComparePlans?: () => void;
 }) {
   const plan = OFFERED_PLANS[0];
+  const price = useProductPrice(plan?.id ?? 'starter');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (tier.paid || !plan) return null;
 
-  async function subscribe() {
+  async function subscribe(currency?: string) {
     if (!plan || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await startCheckoutAndNavigate({ plan_id: plan.id });
+      await startCheckoutAndNavigate({ plan_id: plan.id, currency });
     } catch (e) {
       setError(
         `We couldn't open checkout (${e instanceof Error && e.message ? e.message : 'network error'}). You have not been charged.`
@@ -68,8 +72,9 @@ export function SubscribePrompt({
           disabled={busy}
           data-testid="subscribe-now"
         >
-          {busy ? 'Opening checkout…' : `Subscribe for US$${plan.price}`}
+          {busy ? 'Opening checkout…' : `Subscribe for ${price.display}`}
         </Button>
+        <UsdCardOption usd={price.usdCard} disabled={busy} onClick={() => void subscribe('USD')} />
         {onComparePlans && (
           <button type="button" className="link text-sm" onClick={onComparePlans}>
             See plan details
@@ -77,8 +82,9 @@ export function SubscribePrompt({
         )}
       </div>
       <p className="mt-3 text-xs text-secondary">
-        {plan.name} plan: renews every month until you cancel. {paymentMethodsSentence()} You are
-        only charged after you confirm on the payment page.
+        {plan.name} plan: renews every month until you cancel.{' '}
+        {paymentMethodsSentence(price.methods)} You are only charged after you confirm on the
+        payment page.
       </p>
       {error && (
         <p className="callout-danger mt-3" role="alert">

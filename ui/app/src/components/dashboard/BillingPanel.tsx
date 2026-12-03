@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { OFFERED_PLANS, planById, type PlanId } from '@/utils/plans';
+import { useProductPrice } from '@/utils/localPrice';
 import { Button } from '@/components/ui/Button';
 import { Panel } from './Panel';
 import { InvoiceHistory } from './InvoiceHistory';
@@ -52,6 +53,7 @@ export function BillingPanel({
   now?: number;
 }) {
   const info = planById(plan);
+  const price = useProductPrice(plan);
   // Only offer a plan change when another plan is actually on offer.
   const canChangePlan = OFFERED_PLANS.some((p) => p.id !== plan);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -113,7 +115,7 @@ export function BillingPanel({
               </p>
             </div>
             <p className="text-right">
-              <span className="text-2xl font-semibold">${info.price}</span>
+              <span className="text-2xl font-semibold">{price.display}</span>
               <span className="block text-xs text-secondary">{t('dash.perMonthRenewing')}</span>
             </p>
           </div>
@@ -182,7 +184,7 @@ export function BillingPanel({
             </p>
           </div>
           <p className="text-right">
-            <span className="text-2xl font-semibold">${info.price}</span>
+            <span className="text-2xl font-semibold">{price.display}</span>
             <span className="block text-xs text-secondary">{t('dash.perMonth')}</span>
           </p>
         </div>

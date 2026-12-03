@@ -12,12 +12,15 @@ export interface JobFitResult {
   keyword_score?: number;
 }
 
-/** Paid $2 comprehensive ATS report vs matched jobs — emailed after checkout. */
+/** Paid ATS report vs matched jobs — emailed after checkout. */
 export interface ATSReportCheckoutResponse {
   ok: boolean;
   product_id: string;
   amount_usd: number;
   usd_cents: number;
+  /** What the payer is charged: hundredths of the unit, the currency, "KES 260". */
+  amount_minor?: number;
+  display?: string;
   currency: string;
   status: string;
   redirect_url?: string;
@@ -26,14 +29,15 @@ export interface ATSReportCheckoutResponse {
 }
 
 /**
- * POST /matching/me/tools/ats-report — start $2 checkout for match-aware ATS report.
- * After payment, the report is emailed as an HTML attachment.
+ * POST /matching/me/tools/ats-report — start the checkout for the match-aware
+ * ATS report at the caller's local price, or by card in USD (currency "USD")
+ * where offered. After payment, the report is emailed as an HTML attachment.
  */
-export async function purchaseATSReport(): Promise<ATSReportCheckoutResponse> {
+export async function purchaseATSReport(currency?: string): Promise<ATSReportCheckoutResponse> {
   return authRuntime().fetch('/matching/me/tools/ats-report', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify(currency ? { currency } : {}),
     timeoutMs: 60_000,
   });
 }

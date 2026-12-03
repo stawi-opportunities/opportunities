@@ -42,7 +42,7 @@ categories:
       - q: "Why pay when I can browse for free?"
         a: "Browsing shows you everything. A plan saves you the search: every job that fits your CV, a fit score for each, an alert the day it appears instead of {alertDelayHours} hours later, and the exact steps to apply."
       - q: "How do I pay?"
-        a: "By card, on a secure hosted checkout. Prices are in US dollars; your bank converts them."
+        a: "On a secure hosted checkout that shows the amount before you pay. In Kenya, Ghana and Uganda you pay in your local currency by mobile money, or by card in US dollars. In Nigeria and South Africa you pay in your local currency by card. Everywhere else you pay by card in US dollars, and your bank converts them."
       - q: "Can I get a refund?"
         a: "Yes. Every payment has a 14-day money-back guarantee: ask within 14 days and we refund it in full, no questions asked, whether or not you found a job. Card refunds go back to the original card, usually within 5 to 10 business days. Read the [refund policy](/refunds/)."
       - q: "Will I be charged again automatically?"

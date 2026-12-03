@@ -1,5 +1,9 @@
 import type { Invoice } from '@/api/billing';
 import type { StringKey } from '@/i18n/strings';
+import { formatMoney } from '@/utils/money';
+
+/** A receipt's own charge ("KES 1,300", "US$10"); amount is in major units. */
+const amountText = (inv: Invoice) => formatMoney(Math.round(inv.amount * 100), inv.currency);
 
 const STATUS_LABEL: Record<string, StringKey> = {
   paid: 'dash.statusActive',
@@ -45,9 +49,7 @@ export function InvoiceHistory({
             {invoices.map((inv) => (
               <tr key={inv.id} className="border-b border-muted">
                 <td className="py-2.5 pr-4 text-main">{new Date(inv.date).toLocaleDateString()}</td>
-                <td className="py-2.5 pr-4 font-medium text-main">
-                  {inv.currency} {inv.amount.toFixed(2)}
-                </td>
+                <td className="py-2.5 pr-4 font-medium text-main">{amountText(inv)}</td>
                 <td className="py-2.5 pr-4">
                   <span
                     className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_BG[inv.status] ?? 'bg-surface-muted text-secondary'}`}
@@ -85,9 +87,7 @@ export function InvoiceHistory({
               </span>
             </div>
             <div className="mt-2 flex items-center justify-between">
-              <span className="font-medium text-main">
-                {inv.currency} {inv.amount.toFixed(2)}
-              </span>
+              <span className="font-medium text-main">{amountText(inv)}</span>
               {inv.pdf_url ? (
                 <a
                   href={inv.pdf_url}

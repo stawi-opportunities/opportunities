@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
+import { UsdCardOption } from '@/components/billing/UsdCardOption';
 import { PostForm } from '@/components/postjob/PostForm';
 import { MyPosts } from '@/components/postjob/MyPosts';
 import {
@@ -25,13 +26,14 @@ import {
   applicantsHref,
   costOf,
   creditsFor,
-  formatUsd,
   isPaid,
   mapServerError,
   needsVerification,
   newIdempotencyKey,
   packPrices,
+  priceText,
   takeParam,
+  usdCardText,
   toPostInput,
   type FormErrors,
   type PostForm as Form,
@@ -181,12 +183,13 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   };
 
   const create = useMutation({
-    mutationFn: (f: Form) =>
+    mutationFn: ({ f, currency }: { f: Form; currency?: string }) =>
       postsApi.createPost(
         toPostInput(f),
         f.durationDays,
         attemptKey.current,
-        draft ? draftToken : null
+        draft ? draftToken : null,
+        currency
       ),
     onMutate: () => {
       setServerErrors({});
@@ -201,7 +204,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       setView({ kind: 'done', post });
       requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
     },
-    onError: (e, f) => fail(e, f),
+    onError: (e, { f }) => fail(e, f),
   });
 
   const update = useMutation({
@@ -225,12 +228,15 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       kind: 'close' | 'renew';
       post: Post;
       days?: number;
+      currency?: string;
     }): Promise<PostPayment | null> => {
       if (a.kind === 'close') {
         await postsApi.closeMyPost(a.post.id);
         return null;
       }
-      return (await postsApi.renewMyPost(a.post.id, a.days ?? config.defaultDurationDays)).payment;
+      return (
+        await postsApi.renewMyPost(a.post.id, a.days ?? config.defaultDurationDays, a.currency)
+      ).payment;
     },
     onMutate: (a) => setBusyId(a.post.id),
     onSettled: () => setBusyId(null),
@@ -248,7 +254,8 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   });
 
   const buyPack = useMutation({
-    mutationFn: (productId: string) => postsApi.buyPostPack(productId),
+    mutationFn: ({ productId, currency }: { productId: string; currency?: string }) =>
+      postsApi.buyPostPack(productId, currency),
     onSuccess: (payment) => {
       if (payment) pay(payment);
       else toast(c('err.generic'), 'error');
@@ -338,8 +345,10 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
                 redirecting={redirecting}
                 serverErrors={serverErrors}
                 formError={formError}
-                onSubmit={(f) =>
-                  view.kind === 'edit' ? update.mutate({ id: view.post.id, f }) : create.mutate(f)
+                onSubmit={(f, currency) =>
+                  view.kind === 'edit'
+                    ? update.mutate({ id: view.post.id, f })
+                    : create.mutate({ f, currency })
                 }
                 onCancel={
                   view.kind === 'edit'
@@ -392,7 +401,9 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
                 requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
               }}
               onClose={(p) => act.mutate({ kind: 'close', post: p })}
-              onRenew={(p, days) => act.mutate({ kind: 'renew', post: p, days })}
+              onRenew={(p, days, currency) =>
+                act.mutate({ kind: 'renew', post: p, days, currency })
+              }
             />
           )}
         </section>
@@ -401,7 +412,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
           <Packs
             config={config}
             busy={buyPack.isPending || redirecting}
-            onBuy={(productId) => buyPack.mutate(productId)}
+            onBuy={(productId, currency) => buyPack.mutate({ productId, currency })}
           />
         )}
       </div>
@@ -560,7 +571,8 @@ function Packs({
 }: {
   config: PostingConfig;
   busy: boolean;
-  onBuy: (productId: string) => void;
+  /** currency "USD": pay by card in USD instead of the local price. */
+  onBuy: (productId: string, currency?: string) => void;
 }) {
   const packs = packPrices(config);
   const [buying, setBuying] = useState('');
@@ -603,18 +615,28 @@ function Packs({
                     </p>
                   )}
                 </div>
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  loading={busy && buying === p.productId}
-                  disabled={busy}
-                  onClick={() => {
-                    setBuying(p.productId);
-                    onBuy(p.productId);
-                  }}
-                >
-                  {c('packs.buy', { price: formatUsd(p.usdCents) })}
-                </Button>
+                <div className="flex flex-col items-start gap-2 sm:items-end">
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    loading={busy && buying === p.productId}
+                    disabled={busy}
+                    onClick={() => {
+                      setBuying(p.productId);
+                      onBuy(p.productId);
+                    }}
+                  >
+                    {c('packs.buy', { price: priceText(p) })}
+                  </Button>
+                  <UsdCardOption
+                    usd={usdCardText(config, p)}
+                    disabled={busy}
+                    onClick={() => {
+                      setBuying(p.productId);
+                      onBuy(p.productId, 'USD');
+                    }}
+                  />
+                </div>
               </li>
             ))}
           </ul>

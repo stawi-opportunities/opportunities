@@ -77,8 +77,26 @@ describe('wire mapping', () => {
     expect(c.freePostAvailable).toBe(true);
     expect(c.freePostDays).toBe(7);
     expect(c.prices).toEqual([
-      { productId: 'post_7d', days: 7, posts: 1, usdCents: 500, discountPercent: 0 },
-      { productId: 'post_14d_x5', days: 14, posts: 5, usdCents: 3400, discountPercent: 15 },
+      {
+        productId: 'post_7d',
+        days: 7,
+        posts: 1,
+        usdCents: 500,
+        discountPercent: 0,
+        amountMinor: 0,
+        currency: '',
+        display: '',
+      },
+      {
+        productId: 'post_14d_x5',
+        days: 14,
+        posts: 5,
+        usdCents: 3400,
+        discountPercent: 15,
+        amountMinor: 0,
+        currency: '',
+        display: '',
+      },
     ]);
     expect(c.credits).toEqual([{ days: 14, count: 2 }]);
     expect(toConfig({ enabled: true })).toMatchObject({
@@ -86,7 +104,32 @@ describe('wire mapping', () => {
       freePostDays: 7,
       prices: [],
       credits: [],
+      currency: 'USD',
+      usdCard: false,
     });
+  });
+  it('reads local prices (int64 amount_minor as a string) and the USD card option', () => {
+    const c = toConfig({
+      enabled: true,
+      currency: 'KES',
+      usdCard: true,
+      prices: [
+        {
+          productId: 'post_7d',
+          days: 7,
+          posts: 1,
+          usdCents: 500,
+          amountMinor: '65000',
+          currency: 'KES',
+          display: 'KES 650',
+        },
+      ],
+    } as Parameters<typeof toConfig>[0]);
+    expect(c).toMatchObject({ currency: 'KES', usdCard: true });
+    expect(c.prices[0]).toMatchObject({ amountMinor: 65000, currency: 'KES', display: 'KES 650' });
+    expect(
+      toPayment({ redirectUrl: 'https://pay.test/1', amountMinor: '65000', currency: 'KES' })
+    ).toMatchObject({ amountMinor: 65000, currency: 'KES', display: '' });
   });
   it('reads a checkout only when there is somewhere to go', () => {
     expect(toPayment(undefined)).toBeNull();
@@ -105,6 +148,9 @@ describe('wire mapping', () => {
       usdCents: 800,
       days: 14,
       posts: 1,
+      amountMinor: 0,
+      currency: '',
+      display: '',
     });
   });
 });

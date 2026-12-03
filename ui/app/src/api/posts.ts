@@ -193,6 +193,10 @@ export interface PostingConfig {
   prices: PostPrice[];
   /** The caller's unused paid posts, by length. */
   credits: PostCredits[];
+  /** The caller's charge currency (the prices' currency; "USD" from older APIs). */
+  currency: string;
+  /** The caller may pay by card in USD (usdCents) instead: send currency "USD". */
+  usdCard: boolean;
 }
 
 /** One posting product: `posts` posts of `days` days each. */
@@ -203,6 +207,10 @@ export interface PostPrice {
   posts: number;
   usdCents: number;
   discountPercent: number;
+  /** The price for the caller's country: hundredths of the unit, currency, "KES 650". */
+  amountMinor: number;
+  currency: string;
+  display: string;
 }
 
 /** How many unused paid posts of one length the caller has. */
@@ -219,6 +227,10 @@ export interface PostPayment {
   usdCents: number;
   days: number;
   posts: number;
+  /** What the poster is charged: hundredths of the unit, currency, "KES 650". */
+  amountMinor: number;
+  currency: string;
+  display: string;
 }
 
 export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
@@ -297,6 +309,9 @@ export function toPayment(w: unknown): PostPayment | null {
     usdCents: num(p.usdCents),
     days: num(p.days),
     posts: num(p.posts) || 1,
+    amountMinor: num(p.amountMinor),
+    currency: str(p.currency),
+    display: str(p.display),
   };
 }
 
@@ -326,11 +341,16 @@ export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
         posts: num(p.posts) || 1,
         usdCents: num(p.usdCents),
         discountPercent: num(p.discountPercent),
+        amountMinor: num(p.amountMinor),
+        currency: str(p.currency),
+        display: str(p.display),
       }))
       .filter((p) => p.productId && p.days > 0 && p.usdCents > 0),
     credits: list(c.credits)
       .map((p) => ({ days: num(p.days), count: num(p.count) }))
       .filter((p) => p.days > 0 && p.count > 0),
+    currency: str(c.currency) || 'USD',
+    usdCard: c.usdCard === true,
   };
 }
 
@@ -352,17 +372,26 @@ export const postsApi = {
   getPostingConfig: async (): Promise<PostingConfig> =>
     toConfig(await rpc<Wire<PostingConfig>>('GetPostingConfig', {})),
 
-  /** draftToken: the WhatsApp/SMS draft the post came from, if any. */
+  /**
+   * draftToken: the WhatsApp/SMS draft the post came from, if any. currency
+   * "USD" pays by card in USD where usdCard is offered; omitted: the local price.
+   */
   createPost: async (
     post: PostInput,
     durationDays: number,
     idempotencyKey: string,
-    draftToken?: string | null
+    draftToken?: string | null,
+    currency?: string
   ): Promise<PostResult> =>
     toResult(
       await rpc<PaidRes>(
         'CreatePost',
-        { post, duration_days: durationDays, ...(draftToken ? { draft_token: draftToken } : {}) },
+        {
+          post,
+          duration_days: durationDays,
+          ...(draftToken ? { draft_token: draftToken } : {}),
+          ...(currency ? { currency } : {}),
+        },
         { idempotencyKey }
       )
     ),
@@ -393,13 +422,26 @@ export const postsApi = {
   closeMyPost: async (id: string): Promise<Post> =>
     toPost((await rpc<PostRes>('CloseMyPost', { id })).post),
 
-  /** More days on a post: a paid post of that length at once, else a checkout. */
-  renewMyPost: async (id: string, durationDays: number): Promise<PostResult> =>
-    toResult(await rpc<PaidRes>('RenewMyPost', { id, duration_days: durationDays })),
+  /** More days on a post: a paid post of that length at once, else a checkout (currency as createPost). */
+  renewMyPost: async (id: string, durationDays: number, currency?: string): Promise<PostResult> =>
+    toResult(
+      await rpc<PaidRes>('RenewMyPost', {
+        id,
+        duration_days: durationDays,
+        ...(currency ? { currency } : {}),
+      })
+    ),
 
-  /** A checkout for posts bought on their own (a pack). */
-  buyPostPack: async (productId: string): Promise<PostPayment | null> =>
-    toPayment((await rpc<{ payment?: unknown }>('BuyPostPack', { product_id: productId })).payment),
+  /** A checkout for posts bought on their own (a pack; currency as createPost). */
+  buyPostPack: async (productId: string, currency?: string): Promise<PostPayment | null> =>
+    toPayment(
+      (
+        await rpc<{ payment?: unknown }>('BuyPostPack', {
+          product_id: productId,
+          ...(currency ? { currency } : {}),
+        })
+      ).payment
+    ),
 
   getPostPayment: async (paymentId: string): Promise<PostPaymentState> => {
     const r = await rpc<Record<string, unknown>>('GetPostPayment', { payment_id: paymentId });

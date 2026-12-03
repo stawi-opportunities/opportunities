@@ -17,11 +17,40 @@ const CONFIG: PostingConfig = {
   freePostAvailable: true,
   freePostDays: 7,
   prices: [
-    { productId: 'post_7d', days: 7, posts: 1, usdCents: 500, discountPercent: 0 },
-    { productId: 'post_14d', days: 14, posts: 1, usdCents: 800, discountPercent: 0 },
-    { productId: 'post_30d', days: 30, posts: 1, usdCents: 1200, discountPercent: 0 },
+    {
+      productId: 'post_7d',
+      days: 7,
+      posts: 1,
+      usdCents: 500,
+      discountPercent: 0,
+      amountMinor: 0,
+      currency: '',
+      display: '',
+    },
+    {
+      productId: 'post_14d',
+      days: 14,
+      posts: 1,
+      usdCents: 800,
+      discountPercent: 0,
+      amountMinor: 0,
+      currency: '',
+      display: '',
+    },
+    {
+      productId: 'post_30d',
+      days: 30,
+      posts: 1,
+      usdCents: 1200,
+      discountPercent: 0,
+      amountMinor: 0,
+      currency: '',
+      display: '',
+    },
   ],
   credits: [],
+  currency: 'USD',
+  usdCard: false,
 };
 
 function setup(over: Partial<Parameters<typeof PostForm>[0]> = {}) {
@@ -73,8 +102,37 @@ describe('PostForm', () => {
         occupation: 'Cook',
         town: 'Kisumu',
         durationDays: 30,
-      })
+      }),
+      undefined
     );
+    expect(screen.queryByTestId('pay-usd-card')).toBeNull();
+  });
+
+  it('shows the local price and offers card in USD instead (Kenya)', () => {
+    const kenya: PostingConfig = {
+      ...CONFIG,
+      currency: 'KES',
+      usdCard: true,
+      prices: CONFIG.prices.map((p) => ({
+        ...p,
+        amountMinor: (p.days === 30 ? 1550 : p.days === 14 ? 1050 : 650) * 100,
+        currency: 'KES',
+        display: `KES ${p.days === 30 ? '1,550' : p.days === 14 ? '1,050' : '650'}`,
+      })),
+    };
+    const onSubmit = setup({ config: kenya, initial: emptyForm(kenya) });
+    fireEvent.click(screen.getByRole('radio', { name: /^Cook/ }));
+    fireEvent.change(screen.getByLabelText('Town or area'), { target: { value: 'Kisumu' } });
+    fireEvent.change(screen.getByLabelText('Describe the job'), {
+      target: { value: 'Cook lunch and dinner for a family of five.' },
+    });
+    fireEvent.click(screen.getByRole('radio', { name: '30 days KES 1,550' }));
+    expect(screen.getByTestId('cost-note')).toHaveTextContent('You pay KES 1,550 once');
+    expect(
+      screen.getByRole('button', { name: 'Post the job and pay KES 1,550' })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pay by card in USD instead (US$12)' }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ durationDays: 30 }), 'USD');
   });
 
   it('counts the description and warns about a number in it without blocking', () => {

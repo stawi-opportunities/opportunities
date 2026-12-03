@@ -18,18 +18,65 @@ import {
   isPaid,
   needsVerification,
   packPrices,
+  priceText,
   takeParam,
+  usdCardText,
   toPostInput,
   validate,
   type PostForm,
 } from '../form';
 
 const PRICES = [
-  { productId: 'post_7d', days: 7, posts: 1, usdCents: 500, discountPercent: 0 },
-  { productId: 'post_14d', days: 14, posts: 1, usdCents: 800, discountPercent: 0 },
-  { productId: 'post_30d', days: 30, posts: 1, usdCents: 1200, discountPercent: 0 },
-  { productId: 'post_14d_x5', days: 14, posts: 5, usdCents: 3400, discountPercent: 15 },
-  { productId: 'post_7d_x10', days: 7, posts: 10, usdCents: 3750, discountPercent: 25 },
+  {
+    productId: 'post_7d',
+    days: 7,
+    posts: 1,
+    usdCents: 500,
+    discountPercent: 0,
+    amountMinor: 0,
+    currency: '',
+    display: '',
+  },
+  {
+    productId: 'post_14d',
+    days: 14,
+    posts: 1,
+    usdCents: 800,
+    discountPercent: 0,
+    amountMinor: 0,
+    currency: '',
+    display: '',
+  },
+  {
+    productId: 'post_30d',
+    days: 30,
+    posts: 1,
+    usdCents: 1200,
+    discountPercent: 0,
+    amountMinor: 0,
+    currency: '',
+    display: '',
+  },
+  {
+    productId: 'post_14d_x5',
+    days: 14,
+    posts: 5,
+    usdCents: 3400,
+    discountPercent: 15,
+    amountMinor: 0,
+    currency: '',
+    display: '',
+  },
+  {
+    productId: 'post_7d_x10',
+    days: 7,
+    posts: 10,
+    usdCents: 3750,
+    discountPercent: 25,
+    amountMinor: 0,
+    currency: '',
+    display: '',
+  },
 ];
 
 const CONFIG: PostingConfig = {
@@ -46,6 +93,8 @@ const CONFIG: PostingConfig = {
   freePostDays: 7,
   prices: PRICES,
   credits: [],
+  currency: 'USD',
+  usdCard: false,
 };
 const NOW = new Date('2026-12-02T10:00:00');
 
@@ -298,23 +347,75 @@ describe('paying for posts', () => {
 
   it('prices a new post: free first (7 days only), then a paid post of that length, then money', () => {
     expect(costOf(CONFIG, 7, { newPost: true })).toEqual({ kind: 'free' });
-    expect(costOf(CONFIG, 14, { newPost: true })).toEqual({ kind: 'price', cents: 800 });
+    expect(costOf(CONFIG, 14, { newPost: true })).toEqual({
+      kind: 'price',
+      price: 'US$8',
+      usdCard: '',
+    });
     const used = { ...CONFIG, freePostAvailable: false, credits: [{ days: 30, count: 2 }] };
-    expect(costOf(used, 7, { newPost: true })).toEqual({ kind: 'price', cents: 500 });
+    expect(costOf(used, 7, { newPost: true })).toEqual({
+      kind: 'price',
+      price: 'US$5',
+      usdCard: '',
+    });
     expect(costOf(used, 30, { newPost: true })).toEqual({ kind: 'credit', left: 2 });
     // More days are never the free post.
-    expect(costOf(CONFIG, 7, { newPost: false })).toEqual({ kind: 'price', cents: 500 });
+    expect(costOf(CONFIG, 7, { newPost: false })).toEqual({
+      kind: 'price',
+      price: 'US$5',
+      usdCard: '',
+    });
     expect(costOf({ ...CONFIG, prices: [] }, 14, { newPost: true })).toEqual({ kind: 'unknown' });
+  });
+
+  it('prices in the local currency with a USD card option where offered (Kenya)', () => {
+    const kenya: PostingConfig = {
+      ...CONFIG,
+      freePostAvailable: false,
+      currency: 'KES',
+      usdCard: true,
+      prices: PRICES.map((p) =>
+        p.productId === 'post_14d'
+          ? { ...p, amountMinor: 105000, currency: 'KES', display: 'KES 1,050' }
+          : p.productId === 'post_7d'
+            ? { ...p, amountMinor: 65000, currency: 'KES', display: '' }
+            : p
+      ),
+    };
+    expect(costOf(kenya, 14, { newPost: true })).toEqual({
+      kind: 'price',
+      price: 'KES 1,050',
+      usdCard: 'US$8',
+    });
+    // No display from the server: formatted from amount_minor, whole units without decimals.
+    expect(costOf(kenya, 7, { newPost: false })).toEqual({
+      kind: 'price',
+      price: 'KES 650',
+      usdCard: 'US$5',
+    });
+    // Nigeria: local price, card in NGN, no USD option.
+    const nigeria = { ...kenya, currency: 'NGN', usdCard: false };
+    expect(costOf(nigeria, 14, { newPost: true })).toMatchObject({ usdCard: '' });
+  });
+
+  it('shows the local price, falling back to US$ (priceText, usdCardText)', () => {
+    const p = PRICES[1]!;
+    expect(priceText(p)).toBe('US$8');
+    expect(priceText({ ...p, amountMinor: 3700000, currency: 'UGX' })).toBe('UGX 37,000');
+    expect(priceText({ ...p, display: 'GHS 120' })).toBe('GHS 120');
+    expect(usdCardText({ usdCard: true }, { currency: 'KES', usdCents: 800 })).toBe('US$8');
+    expect(usdCardText({ usdCard: true }, { currency: 'USD', usdCents: 800 })).toBe('');
+    expect(usdCardText({ usdCard: false }, { currency: 'KES', usdCents: 800 })).toBe('');
   });
 
   it('labels each choice in plain words', () => {
     expect(costLabel({ kind: 'free' })).toBe('Free');
     expect(costLabel({ kind: 'credit', left: 1 })).toBe('Uses 1 of your paid posts');
-    expect(costLabel({ kind: 'price', cents: 1200 })).toBe('US$12');
+    expect(costLabel({ kind: 'price', price: 'US$12', usdCard: '' })).toBe('US$12');
     expect(costLabel({ kind: 'unknown' })).toBe('');
-    expect(costNote({ kind: 'price', cents: 800 }, 14)).toMatch(/US\$8 once/);
+    expect(costNote({ kind: 'price', price: 'US$8', usdCard: '' }, 14)).toMatch(/US\$8 once/);
     expect(costNote({ kind: 'free' }, 7)).toMatch(/free for 7 days/);
-    expect(isPaid({ kind: 'price', cents: 1 })).toBe(true);
+    expect(isPaid({ kind: 'price', price: 'US$1', usdCard: '' })).toBe(true);
     expect(isPaid({ kind: 'credit', left: 1 })).toBe(false);
   });
 
