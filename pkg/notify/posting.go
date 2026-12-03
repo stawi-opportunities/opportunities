@@ -28,13 +28,13 @@ func PostingCatalog(payName, expiringName string) []Definition {
 			Name: payName, LanguageCode: "en",
 			Description: "Post intake: the checkout link for a job post sent by message that needs paying (variables job, link).",
 			Data: both(brand.Name + ": your {{if .job}}{{.job}} {{end}}job post goes up once it is paid. Pay here: {{.link}} " +
-				"(card or mobile money). Never ask job seekers for money."),
+				"Never ask job seekers for money."),
 		},
 		{
 			Name: payName, LanguageCode: "sw",
 			Description: "Post intake: kiungo cha malipo cha tangazo la kazi lililotumwa kwa ujumbe (job, link).",
 			Data: both(brand.Name + ": tangazo lako{{if .job}} la {{.job}}{{end}} litachapishwa likishalipiwa. Lipa hapa: {{.link}} " +
-				"(kadi au pesa ya simu). Usiwaombe watafuta kazi pesa."),
+				"Usiwaombe watafuta kazi pesa."),
 		},
 		{
 			Name: expiringName, LanguageCode: "en",

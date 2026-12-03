@@ -1,7 +1,8 @@
 # The FAQ page (/faq/), its FAQPage JSON-LD, and the plan questions on
 # /pricing/ (category "Plans and payment"). {brand} becomes the product name;
 # {freeMatches}, {alertDelayHours} and {savedJobsLimit} come from
-# data/free_tier.json (partials/brandify.html).
+# data/free_tier.json; {freePostDays}, {post7}, {post14} and {post30} from
+# data/plans.json "posting" (partials/brandify.html).
 # Every answer must match what the code does today: see
 # docs/marketing/positioning.md (claims and evidence) before changing one.
 categories:
@@ -46,6 +47,10 @@ categories:
         a: "Yes. Every payment has a 14-day money-back guarantee: ask within 14 days and we refund it in full, no questions asked, whether or not you found a job. Card refunds go back to the original card, usually within 5 to 10 business days. Read the [refund policy](/refunds/)."
       - q: "Will I be charged again automatically?"
         a: "No. Starter is a one-month pass: each payment covers one month and never renews on its own. In the last week we remind you, in case you want another month; you can turn the reminders off from your dashboard. Access always runs to the end of the month you paid for."
+      - q: "How much does it cost to post a job?"
+        a: "Your first job post is free for {freePostDays} days. After that a post costs {post7} for 7 days, {post14} for 14 days or {post30} for 30 days, paid once on our secure checkout. Buying 5 or 10 posts of one length at once is cheaper: see the [pricing page](/pricing/). You can add days to a live post at the same prices, and nothing renews on its own."
+      - q: "Can I get a refund for a job post?"
+        a: "Yes, the same 14-day money-back guarantee applies. When we refund a job post payment, the posts it paid for come off the board and any unused posts from a pack are cancelled. Your applicants stay in your list. Read the [refund policy](/refunds/)."
       - q: "Do you apply to jobs for me?"
         a: "No. You apply yourself, on the employer's site or the board that published the job, so you control every application."
 

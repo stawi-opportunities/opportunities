@@ -226,7 +226,7 @@ func TestPaymentGateway_HostedCheckoutPreferred(t *testing.T) {
 }
 
 // A job post returns to the post-a-job page (which polls the payment) and
-// offers every payment method the checkout has, mobile money included.
+// is charged its exact catalog price as a one-time product.
 func TestPaymentGateway_HostedCheckout_PostingProduct(t *testing.T) {
 	t.Parallel()
 	fc := &fakeCheckout{create: billing.CreateHostedSessionResult{Ref: "sess_p", PageURL: "https://pay.stawi.org/c/sess_p"}}
@@ -240,7 +240,7 @@ func TestPaymentGateway_HostedCheckout_PostingProduct(t *testing.T) {
 	require.Equal(t, billing.StatusRedirect, res.Status)
 	require.Equal(t, "34.00", fc.last.Amount)
 	require.Equal(t, "USD", fc.last.Currency)
-	require.Empty(t, fc.last.Methods, "no method restriction")
+	require.Equal(t, []string{"card"}, fc.last.Methods, "the same methods as every checkout")
 	require.Equal(t, "one_time", fc.last.Metadata["product"])
 	require.Equal(t, "post_14d_x5", fc.last.Metadata["product_id"])
 	require.Equal(t, "https://stawicv.com/post-job/?payment="+res.PromptID, fc.last.ReturnURL)
