@@ -8,8 +8,9 @@ import (
 )
 
 // SubscriptionMethods are the payment methods offered on the hosted
-// checkout page for a subscription's first payment and its renewals.
-func SubscriptionMethods() []string { return []string{"card"} }
+// checkout page for a subscription's first payment and its renewals: the
+// same methods as every checkout (CheckoutMethods).
+func SubscriptionMethods() []string { return CheckoutMethods() }
 
 // SubscriptionCheckout starts monthly seeker plans in service-billing:
 // CollectionService.StartSubscription creates the (pending) subscription,
