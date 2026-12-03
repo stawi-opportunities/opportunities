@@ -86,17 +86,17 @@ func TestLifecycleHandler_Events(t *testing.T) {
 			},
 		},
 		{
-			name: "billed twice for the same invoice applies once",
+			name: "billed twice for the same invoice is applied each time (idempotent, forward only)",
 			payload: func(t *testing.T) [][]byte {
 				e := billing.LifecycleEvent{Event: billing.LifecycleBilled, InvoiceID: "inv_1", State: "ACTIVE",
 					Data: map[string]any{"currentPeriodEnd": periodEnd}}
 				return [][]byte{event(t, e), event(t, e)}
 			},
 			check: func(t *testing.T, f *lifecycleFixture) {
-				require.Len(t, f.mirror.changes, 1)
+				require.Len(t, f.mirror.changes, 2)
 				want, _ := time.Parse(time.RFC3339, periodEnd)
-				require.Equal(t, want, f.mirror.changes[0].PeriodEnd)
-				require.Equal(t, billing.ReceiptKey(billing.LifecycleBilled, "sub_1", "inv_1"), f.mirror.changes[0].Receipt.Key)
+				require.Equal(t, want, f.mirror.changes[1].PeriodEnd)
+				require.Empty(t, f.mirror.changes[0].Receipt.Key, "billing re-emits billed with the advanced period")
 			},
 		},
 		{

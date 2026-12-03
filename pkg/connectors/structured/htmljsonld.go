@@ -18,8 +18,8 @@ import (
 // HTMLJSONLD fetches a source BaseURL (or configured list page) and extracts
 // every schema.org JobPosting from JSON-LD blocks. No LLM, no URL stubs.
 type HTMLJSONLD struct {
-	client   *httpx.Client
-	srcType  domain.SourceType
+	client  *httpx.Client
+	srcType domain.SourceType
 }
 
 // NewHTMLJSONLD builds a connector that reports the given SourceType.
@@ -103,8 +103,8 @@ func (it *pageIter) Next(context.Context) bool {
 	return len(it.items) > 0
 }
 func (it *pageIter) Items() []domain.ExternalOpportunity { return it.items }
-func (it *pageIter) RawPayload() []byte                   { return it.raw }
-func (it *pageIter) HTTPStatus() int                      { return it.status }
-func (it *pageIter) Err() error                           { return nil }
-func (it *pageIter) Cursor() json.RawMessage              { return nil }
-func (it *pageIter) Content() *content.Extracted          { return nil }
+func (it *pageIter) RawPayload() []byte                  { return it.raw }
+func (it *pageIter) HTTPStatus() int                     { return it.status }
+func (it *pageIter) Err() error                          { return nil }
+func (it *pageIter) Cursor() json.RawMessage             { return nil }
+func (it *pageIter) Content() *content.Extracted         { return nil }

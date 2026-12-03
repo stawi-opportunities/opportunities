@@ -66,13 +66,13 @@ func TestState_InvalidTransitions(t *testing.T) {
 	cases := []struct {
 		from, to applications.Status
 	}{
-		{applications.StatusNew, applications.StatusSubmitted},        // skip applying
-		{applications.StatusNew, applications.StatusOffer},             // skip everything
-		{applications.StatusAccepted, applications.StatusApplying},     // terminal → anything
-		{applications.StatusRejected, applications.StatusApplying},     // terminal
-		{applications.StatusDismissed, applications.StatusApplying},    // terminal
-		{applications.StatusSubmitted, applications.StatusNew},         // can't go backwards
-		{applications.StatusInterview, applications.StatusApplying},    // backwards
+		{applications.StatusNew, applications.StatusSubmitted},      // skip applying
+		{applications.StatusNew, applications.StatusOffer},          // skip everything
+		{applications.StatusAccepted, applications.StatusApplying},  // terminal → anything
+		{applications.StatusRejected, applications.StatusApplying},  // terminal
+		{applications.StatusDismissed, applications.StatusApplying}, // terminal
+		{applications.StatusSubmitted, applications.StatusNew},      // can't go backwards
+		{applications.StatusInterview, applications.StatusApplying}, // backwards
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.from)+"_to_"+string(tc.to), func(t *testing.T) {

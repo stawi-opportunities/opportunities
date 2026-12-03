@@ -28,14 +28,14 @@ const (
 	cgroupV2File = "/sys/fs/cgroup/memory.max"
 	cgroupV1File = "/sys/fs/cgroup/memory/memory.limit_in_bytes"
 
-	defaultBytes   = 512 * 1024 * 1024 // 512 MiB — local dev fallback
-	refreshEvery   = 30 * time.Second
+	defaultBytes = 512 * 1024 * 1024 // 512 MiB — local dev fallback
+	refreshEvery = 30 * time.Second
 )
 
 // global cache so all Budget instances share one refresh goroutine.
 var (
-	globalOnce    sync.Once
-	globalBytes   atomic.Int64 // updated by background refresher
+	globalOnce  sync.Once
+	globalBytes atomic.Int64 // updated by background refresher
 )
 
 // startRefresher initialises the background refresh goroutine once.

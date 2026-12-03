@@ -1206,12 +1206,16 @@ func main() {
 			Mirror:     candidateRepo,
 			Plans:      billing.NewBindingStore(dbFn),
 			Collection: billingSubs,
-			Remind: adminv1.RenewalPayReminder(adminv1.NotifySender(notificationCli),
-				notifyTemplates, cfg.PublicSiteURL),
-			ReturnURL: subscriptionCheckout.ReturnURL(),
+			ReturnURL:  subscriptionCheckout.ReturnURL(),
 		}
 		if checkoutStore != nil {
 			lifecycleHandler.Ledger = checkoutStore
+		}
+		if notificationCli != nil {
+			// Without a notification client no reminder is sent (and the
+			// event is not redelivered forever).
+			lifecycleHandler.Remind = adminv1.RenewalPayReminder(adminv1.NotifySender(notificationCli),
+				notifyTemplates, cfg.PublicSiteURL)
 		}
 		svc.Init(ctx, frame.WithRegisterSubscriber(cfg.BillingLifecycleQueueName, cfg.BillingLifecycleQueueURI, lifecycleHandler))
 		log.WithField("queue", cfg.BillingLifecycleQueueName).WithField("uri", redact.URL(cfg.BillingLifecycleQueueURI)).

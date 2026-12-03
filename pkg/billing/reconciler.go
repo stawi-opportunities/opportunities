@@ -2,6 +2,8 @@ package billing
 
 import (
 	"context"
+
+	"connectrpc.com/connect/v2"
 	"time"
 
 	"github.com/pitabwire/util"
@@ -392,7 +394,8 @@ func (r *Reconciler) cancelRefundedSubscriptions(ctx context.Context, res *Recon
 			return
 		}
 		l := log.WithField("prompt_id", c.PromptID).WithField("subscription_id", c.BillingSubscriptionID)
-		if _, cErr := r.collection.CancelSubscription(ctx, c.BillingSubscriptionID); cErr != nil {
+		if _, cErr := r.collection.CancelSubscription(ctx, c.BillingSubscriptionID); cErr != nil &&
+			connect.CodeOf(cErr) != connect.CodeFailedPrecondition { // not active: nothing left to renew
 			res.Errors++
 			l.WithError(cErr).Warn("billing: reconcile: cancel refunded subscription failed; retrying next run")
 			continue

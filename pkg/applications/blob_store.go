@@ -93,4 +93,3 @@ func (m *MemoryBlobStore) PresignGet(_ context.Context, key string, ttl time.Dur
 	}
 	return "memory://" + key + "?ttl=" + ttl.String(), nil
 }
-

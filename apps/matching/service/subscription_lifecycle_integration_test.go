@@ -257,10 +257,13 @@ func TestSubscriptionLifecycle_CheckoutConfirmEventsCancel(t *testing.T) {
 	e.deliver(older)
 	e.deliver(billed)
 	require.True(t, next.Equal(*e.row(cand.ID).CurrentPeriodEnd))
-	var receipts int
-	require.NoError(t, e.db.QueryRowContext(e.ctx,
-		`SELECT count(*) FROM billing_lifecycle_receipts WHERE subscription_id=$1 AND invoice_id='inv_renew_1'`, billingSub).Scan(&receipts))
-	require.Equal(t, 1, receipts)
+	// Billing re-emits billed for the same invoice once the renewal sweep
+	// advances the period: the later end is applied.
+	further := next.AddDate(0, 1, 0)
+	billed.Data = map[string]any{"currentPeriodEnd": further.Format(time.RFC3339)}
+	e.deliver(billed)
+	require.True(t, further.Equal(*e.row(cand.ID).CurrentPeriodEnd))
+	next = further
 
 	// Renewal could not be charged (mobile money): pay link, once.
 	failed := billed

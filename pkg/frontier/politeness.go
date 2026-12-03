@@ -17,14 +17,14 @@ import (
 // row. Returned by HostStateRepository.List + .Get for the
 // /admin/frontier/hosts surface.
 type HostState struct {
-	Host            string     `json:"host"`
-	WindowMinutes   int        `json:"window_minutes"`
-	LastRequestAt   *time.Time `json:"last_request_at,omitempty"`
-	NextEligibleAt  *time.Time `json:"next_eligible_at,omitempty"`
-	OkCount24H      int        `json:"ok_count_24h"`
-	ErrCount24H     int        `json:"err_count_24h"`
-	ConcurrencyMax  int        `json:"concurrency_max"`
-	ConcurrencyNow  int        `json:"concurrency_now"`
+	Host           string     `json:"host"`
+	WindowMinutes  int        `json:"window_minutes"`
+	LastRequestAt  *time.Time `json:"last_request_at,omitempty"`
+	NextEligibleAt *time.Time `json:"next_eligible_at,omitempty"`
+	OkCount24H     int        `json:"ok_count_24h"`
+	ErrCount24H    int        `json:"err_count_24h"`
+	ConcurrencyMax int        `json:"concurrency_max"`
+	ConcurrencyNow int        `json:"concurrency_now"`
 }
 
 // HostStateRepository exposes the operator + backfill surface
@@ -137,13 +137,13 @@ func (r *HostStateRepository) SetConcurrency(ctx context.Context, host string, c
 
 func toHostState(r hostStateRow) *HostState {
 	return &HostState{
-		Host:            r.Host,
-		WindowMinutes:   r.WindowMinutes,
-		LastRequestAt:   r.LastRequestAt,
-		NextEligibleAt:  r.NextEligibleAt,
-		OkCount24H:      r.OkCount24H,
-		ErrCount24H:     r.ErrCount24H,
-		ConcurrencyMax:  r.ConcurrencyMax,
-		ConcurrencyNow:  r.ConcurrencyNow,
+		Host:           r.Host,
+		WindowMinutes:  r.WindowMinutes,
+		LastRequestAt:  r.LastRequestAt,
+		NextEligibleAt: r.NextEligibleAt,
+		OkCount24H:     r.OkCount24H,
+		ErrCount24H:    r.ErrCount24H,
+		ConcurrencyMax: r.ConcurrencyMax,
+		ConcurrencyNow: r.ConcurrencyNow,
 	}
 }

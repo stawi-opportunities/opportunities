@@ -21,8 +21,8 @@ import (
 const DefaultDir = "definitions/stock-recipes"
 
 var (
-	mu    sync.RWMutex
-	cache map[string]*recipe.Recipe
+	mu     sync.RWMutex
+	cache  map[string]*recipe.Recipe
 	byHost map[string]string // host → stock name
 )
 

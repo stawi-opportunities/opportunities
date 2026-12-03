@@ -285,6 +285,11 @@ func (a *Activator) grantSubscription(ctx context.Context, row Checkout) (string
 		// Billing pins the first period at confirm time to now + 1 month.
 		ch.PeriodEnd = time.Now().UTC().AddDate(0, 1, 0)
 	}
+	if !ch.PeriodEnd.After(time.Now()) {
+		// A renewal settled but billing advances the period on its next
+		// renewal sweep; retry (the billed event also brings it).
+		return "", fmt.Errorf("%w: period not advanced yet (ends %s)", ErrPaymentNotSettled, ch.PeriodEnd.Format(time.RFC3339))
+	}
 	applied, err := a.mirror.ApplySubscriptionChange(ctx, ch)
 	if err != nil {
 		return "", fmt.Errorf("billing: mirror subscription %s: %w", subID, err)

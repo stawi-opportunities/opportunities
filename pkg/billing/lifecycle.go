@@ -83,8 +83,8 @@ func (h *LifecycleHandler) Handle(ctx context.Context, _ map[string]string, payl
 		log.WithField("event", evt.Event).Warn("billing lifecycle: event without subscription id; dropped")
 		return nil
 	}
-	if t := strings.TrimSpace(evt.ExternalEntityType); t != "" && t != ExternalEntityTypeSeeker {
-		return nil // another product's subscription
+	if strings.TrimSpace(evt.ExternalEntityType) != ExternalEntityTypeSeeker {
+		return nil // not a seeker subscription (every one we start carries the type)
 	}
 	log = log.WithField("event", evt.Event).WithField("subscription_id", evt.SubscriptionID).
 		WithField("invoice_id", evt.InvoiceID)
@@ -147,6 +147,11 @@ func (h *LifecycleHandler) change(ctx context.Context, evt LifecycleEvent, kind 
 
 func (h *LifecycleHandler) paid(ctx context.Context, evt LifecycleEvent) error {
 	ch := h.change(ctx, evt, ChangePaid)
+	// No receipt: billing emits billed twice for one hosted-page renewal
+	// invoice (at confirm with the old period end, then from the renewal
+	// sweep with the advanced one). The paid mirror is idempotent and only
+	// moves the period forward, so every delivery is applied.
+	ch.Receipt = Receipt{}
 	if ch.PeriodEnd.IsZero() {
 		// activated is emitted before billing pins the period; billing's
 		// first period is one month from activation.

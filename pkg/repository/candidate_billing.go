@@ -90,6 +90,11 @@ func (r *CandidateRepository) ApplySubscriptionChange(ctx context.Context, ch bi
 	}
 	applied := false
 	err = r.db(ctx, false).Transaction(func(tx *gorm.DB) error {
+		// Serialise with ApplyFullRefund on the candidate row, so the refund
+		// receipt check below sees a refund committed before this change.
+		if err := lockCandidate(tx, cand.ID); err != nil {
+			return err
+		}
 		if ch.Receipt.Key != "" {
 			rc := ch.Receipt
 			if rc.CandidateID == "" {
@@ -282,6 +287,9 @@ RETURNING prompt_id, candidate_id, plan_id, subscription_id, kind, billing_subsc
 			return err
 		}
 		out.CandidateID = cand.ID
+		if err := lockCandidate(tx, cand.ID); err != nil {
+			return err
+		}
 
 		holds := false
 		if row.BillingSubscriptionID != "" {
@@ -338,4 +346,12 @@ func (r *CandidateRepository) resolveKeyTx(tx *gorm.DB, key string) (*domain.Can
 		return nil, fmt.Errorf("repository: resolve candidate %s: %w", key, err)
 	}
 	return &c, nil
+}
+
+// lockCandidate takes the candidate row lock for the transaction.
+func lockCandidate(tx *gorm.DB, id string) error {
+	if err := tx.Exec(`SELECT 1 FROM candidate_profiles WHERE id = ? FOR UPDATE`, id).Error; err != nil {
+		return fmt.Errorf("repository: lock candidate %s: %w", id, err)
+	}
+	return nil
 }
