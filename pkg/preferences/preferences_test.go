@@ -131,6 +131,8 @@ func TestStore_Refusals(t *testing.T) {
 	require.ErrorIs(t, err, preferences.ErrForbidden, "only the caller's own profile")
 	_, err = s.Get(signedIn("prof_1", ""), "prof_1")
 	require.ErrorIs(t, err, preferences.ErrUnavailable, "no caller token")
+	_, err = s.Get(signedIn("", "user-jwt"), "")
+	require.ErrorIs(t, err, preferences.ErrForbidden, "no profile id")
 	_, err = s.Get(context.Background(), "prof_1")
 	require.ErrorIs(t, err, preferences.ErrForbidden, "no claims")
 	require.Empty(t, f.auth, "nothing reaches service-profile")

@@ -114,6 +114,9 @@ func (s *Store) selfCall(ctx context.Context, profileID string) (context.Context
 	if claims == nil {
 		return nil, fmt.Errorf("%w: no claims", ErrForbidden)
 	}
+	if strings.TrimSpace(profileID) == "" {
+		return nil, ErrForbidden
+	}
 	if subject, _ := claims.GetSubject(); claims.GetProfileID() != profileID && subject != profileID {
 		return nil, ErrForbidden
 	}
