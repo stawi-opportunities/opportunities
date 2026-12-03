@@ -127,8 +127,12 @@ type CandidateProfile struct {
 	// Communication channel preferences (not contact details)
 	CommEmail    bool `gorm:"not null;default:true" json:"comm_email"`
 	CommWhatsapp bool `gorm:"not null;default:false" json:"comm_whatsapp"`
-	CommTelegram bool `gorm:"not null;default:false" json:"comm_telegram"`
-	CommSMS      bool `gorm:"not null;default:false" json:"comm_sms"`
+	// CommWhatsappLang is the language WhatsApp alerts are sent in (en, sw;
+	// empty is English): the language the seeker used when they turned
+	// WhatsApp alerts on in the WhatsApp assistant.
+	CommWhatsappLang string `gorm:"type:varchar(8);not null;default:''" json:"comm_whatsapp_lang,omitempty"`
+	CommTelegram     bool   `gorm:"not null;default:false" json:"comm_telegram"`
+	CommSMS          bool   `gorm:"not null;default:false" json:"comm_sms"`
 
 	// Notification / digest preferences (settings UI + Trustage digest cron).
 	// EmailDigest: daily | weekly | off. WeeklySummary gates the summary email;

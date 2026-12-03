@@ -21,6 +21,9 @@ type Definition struct {
 	// Data maps channel/part type → Go template body.
 	// Email routing expects at least "subject" and "html" (see service-notification emailsmtp).
 	Data map[string]string
+	// Extra is stored on the template next to the description, e.g.
+	// "whatsapp": the Meta-approved template service-notification sends.
+	Extra map[string]any
 }
 
 // Catalog returns every opportunities template that must exist in service-notification.

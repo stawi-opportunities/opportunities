@@ -72,3 +72,44 @@ func EnsureDefinitions(ctx context.Context, cli TemplateAdmin, defs []Definition
 	}
 	return nil
 }
+
+// DefaultTemplateMatchesWhatsApp is the daily WhatsApp match alert (apps/
+// matching MESSAGE_TEMPLATE_MATCHES_WHATSAPP). Outside the 24-hour window
+// WhatsApp only delivers Meta-approved templates, so the template's
+// extra.whatsapp names the Meta template (MetaTemplateMatches, submitted in
+// English and Swahili) and its parameters; the "whatsapp" body is the text
+// operators see (service-notification sends the Meta template).
+const DefaultTemplateMatchesWhatsApp = "template.opportunities.matches.whatsapp"
+
+// MetaTemplateMatches is the Meta template name the owner submits for
+// approval (docs/ops/whatsapp-owner-checklist.md).
+const MetaTemplateMatches = "stawi_job_matches"
+
+// WhatsAppCatalog is the WhatsApp alert template, English and Swahili
+// (variables count, dashboard_url; only count is a Meta template
+// parameter).
+func WhatsAppCatalog(name string) []Definition {
+	name = OrDefault(name, DefaultTemplateMatchesWhatsApp)
+	extra := map[string]any{"whatsapp": map[string]any{
+		"name":      MetaTemplateMatches,
+		"language":  "en",
+		"languages": map[string]any{"en": "en", "sw": "sw"},
+		// Body {{1}} is the count; the link is the template's static
+		// "See my matches" URL button, so no URL is a variable.
+		"params": []any{"count"},
+	}}
+	return []Definition{
+		{
+			Name: name, LanguageCode: "en", Extra: extra,
+			Description: "WhatsApp daily match alert (Meta template " + MetaTemplateMatches + "; variables count, dashboard_url).",
+			Data: map[string]string{"whatsapp": brand.Name + ": you have {{.count}} new job matches. See them: {{.dashboard_url}}\n" +
+				"Reply STOP to stop these messages."},
+		},
+		{
+			Name: name, LanguageCode: "sw", Extra: extra,
+			Description: "Taarifa ya kila siku ya kazi kwa WhatsApp (kiolezo cha Meta " + MetaTemplateMatches + ").",
+			Data: map[string]string{"whatsapp": brand.Name + ": una kazi mpya {{.count}} zinazokufaa. Zione: {{.dashboard_url}}\n" +
+				"Jibu ACHA kusitisha ujumbe huu."},
+		},
+	}
+}

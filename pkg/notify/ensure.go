@@ -88,10 +88,13 @@ func ensureOne(ctx context.Context, cli TemplateAdmin, def Definition, replace b
 	if err != nil {
 		return fmt.Errorf("template %s payload: %w", name, err)
 	}
-	extra, err := structpb.NewStruct(map[string]any{
-		"description": def.Description,
-		"product":     "opportunities",
-	})
+	extraMap := map[string]any{}
+	for k, v := range def.Extra {
+		extraMap[k] = v
+	}
+	extraMap["description"] = def.Description
+	extraMap["product"] = "opportunities"
+	extra, err := structpb.NewStruct(extraMap)
 	if err != nil {
 		return fmt.Errorf("template %s extra: %w", name, err)
 	}
