@@ -185,6 +185,11 @@ func applyPaid(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.Subscripti
 		return false, true, nil
 	}
 	carry := cand.BillingCarrySeconds
+	if !entitled {
+		// The carried days were used up when the row lapsed; a late
+		// payment of the same subscription does not grant them again.
+		carry = 0
+	}
 	if held != ch.SubscriptionID {
 		carry = 0
 		if entitled && held == "" && cand.SubscriptionID != "" && cand.CurrentPeriodEnd != nil {
@@ -242,11 +247,12 @@ func flagDuplicateSubscription(tx *gorm.DB, subscriptionID string) error {
 // applyCancelled records that the subscription will not renew. When the
 // period is already over (Ended) the row leaves the paid plan now, the
 // way the period-end sweep ends a cancelled pass; a row whose access runs
-// on past billing's period end (carried pass days) is only flagged, and
+// on past billing's period end on carried pass days is only flagged, and
 // the sweep ends it at its own period end.
 func applyCancelled(tx *gorm.DB, cand *domain.CandidateProfile, ch billing.SubscriptionChange) (bool, error) {
 	q := tx.Model(&domain.CandidateProfile{}).Where("id = ? AND billing_subscription_id = ?", cand.ID, ch.SubscriptionID)
-	if !ch.Ended || (cand.CurrentPeriodEnd != nil && cand.CurrentPeriodEnd.After(time.Now())) {
+	carried := cand.BillingCarrySeconds > 0 && cand.CurrentPeriodEnd != nil && cand.CurrentPeriodEnd.After(time.Now())
+	if !ch.Ended || carried {
 		res := q.Updates(map[string]any{"cancel_at_period_end": true})
 		if res.Error != nil {
 			return false, fmt.Errorf("repository: mirror cancelled subscription for %s: %w", cand.ID, res.Error)
@@ -283,7 +289,7 @@ func (r *CandidateRepository) ReleaseReceipt(ctx context.Context, key string) er
 
 // HasReceipt implements billing.SubscriptionMirror.
 func (r *CandidateRepository) HasReceipt(ctx context.Context, key string) (bool, error) {
-	return receiptExists(r.db(ctx, true), key)
+	return receiptExists(r.db(ctx, false), key)
 }
 
 // ListBillingSubscribers implements billing.SubscriptionMirror. A

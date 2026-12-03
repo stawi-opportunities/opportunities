@@ -247,8 +247,10 @@ func TestApplySubscriptionChange_PassDaysCarryOntoTheSubscription(t *testing.T) 
 	require.NoError(t, err)
 	require.True(t, next.Add(time.Duration(got.BillingCarrySeconds)*time.Second).Equal(*e.get(c.ID).CurrentPeriodEnd))
 
-	// Billing ending the subscription at its own period end leaves the
-	// carried days: the row is only flagged, the sweep ends it later.
+	// Billing ending the subscription at its own period end (now past)
+	// leaves the carried days: the row is only flagged, the sweep ends it
+	// at the end of the carry.
+	e.exec(`UPDATE candidate_profiles SET current_period_end = $2 WHERE id = $1`, c.ID, time.Now().UTC().Add(48*time.Hour))
 	applied, err = e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
 		Kind: billing.ChangeCancelled, CandidateKey: c.ID, SubscriptionID: "sub_carry", Ended: true})
 	require.NoError(t, err)
@@ -344,4 +346,41 @@ func TestHasReceipt(t *testing.T) {
 	ok, err = e.repo.HasReceipt(e.ctx, key)
 	require.NoError(t, err)
 	require.True(t, ok)
+}
+
+func TestApplySubscriptionChange_EndedWithoutCarryEndsNow(t *testing.T) {
+	e := newPassEnv(t)
+	// A period end ahead of billing's (no carried pass days) does not keep
+	// an ended subscription alive.
+	c := e.subscribe("prof_end_now", "sub_end_now", time.Now().UTC().AddDate(0, 1, 0))
+	applied, err := e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+		Kind: billing.ChangeCancelled, CandidateKey: c.ID, SubscriptionID: "sub_end_now", Ended: true})
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, domain.SubscriptionCancelled, e.get(c.ID).Subscription)
+}
+
+func TestApplySubscriptionChange_LapsedRowDoesNotRegainCarry(t *testing.T) {
+	e := newPassEnv(t)
+	c := e.seed("prof_lapse")
+	_, err := e.repo.ActivateSubscription(e.ctx, c.ID, "chk_lapse", "starter")
+	require.NoError(t, err)
+	e.exec(`UPDATE candidate_profiles SET current_period_end = $2 WHERE id = $1`, c.ID, time.Now().UTC().Add(5*24*time.Hour))
+	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	_, err = e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+		Kind: billing.ChangePaid, CandidateKey: c.ID, SubscriptionID: "sub_lapse", PeriodEnd: end})
+	require.NoError(t, err)
+	require.Positive(t, e.get(c.ID).BillingCarrySeconds)
+
+	// The row lapses (renewal grace over), then a late renewal is paid.
+	e.exec(`UPDATE candidate_profiles SET subscription = 'free', current_period_end = $2 WHERE id = $1`,
+		c.ID, time.Now().UTC().Add(-8*24*time.Hour))
+	late := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	_, err = e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+		Kind: billing.ChangePaid, SubscriptionID: "sub_lapse", PeriodEnd: late})
+	require.NoError(t, err)
+	got := e.get(c.ID)
+	require.Equal(t, domain.SubscriptionPaid, got.Subscription)
+	require.Zero(t, got.BillingCarrySeconds)
+	require.True(t, late.Equal(*got.CurrentPeriodEnd), "the used pass days are not granted again")
 }
