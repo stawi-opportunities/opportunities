@@ -39,8 +39,9 @@ func TestEnrich_UnparseableBoardAndDestinationPages(t *testing.T) {
 		d := newRoutedDoer()
 		boardTo(d, "https://careers.acme-pay.example/jobs/42")
 		d.handle("careers.acme-pay.example", site{"/jobs/42": page(deepHTML())})
-		_, err := newTestEnricher(d, nil, EnricherConfig{}).Enrich(context.Background(), listing())
+		res, err := newTestEnricher(d, nil, EnricherConfig{}).Enrich(context.Background(), listing())
 		require.NoError(t, err)
+		require.Equal(t, OutcomeNoContent, res.Outcome)
 	})
 }
 
