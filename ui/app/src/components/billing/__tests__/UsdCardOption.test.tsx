@@ -80,15 +80,29 @@ describe('seeker checkout prices', () => {
     );
   });
 
-  it('the main button charges the local price (no currency)', async () => {
+  it('the main button charges the price it shows', async () => {
     vi.mocked(billing.fetchBillingPlans).mockResolvedValue(plans(kes, [kes, usd10]));
     render(<CompletePaymentPanel plan="starter" status="past_due" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Pay KES 1,300/mo' }));
     await waitFor(() => expect(checkout.startCheckoutAndNavigate).toHaveBeenCalled());
     expect(vi.mocked(checkout.startCheckoutAndNavigate).mock.calls[0]![0]).toEqual({
       plan_id: 'starter',
-      currency: undefined,
+      currency: 'KES',
     });
+  });
+
+  it('a Kenyan who prefers USD sees and is charged US$, with no USD-instead option', async () => {
+    const preferred = { ...usd10, preferred: true };
+    vi.mocked(billing.fetchBillingPlans).mockResolvedValue(plans(preferred, [kes, preferred]));
+    render(<SubscribePrompt tier={tierAccess('none')} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Subscribe for US$10' }));
+    expect(screen.queryByTestId('pay-usd-card')).toBeNull();
+    await waitFor(() =>
+      expect(checkout.startCheckoutAndNavigate).toHaveBeenCalledWith({
+        plan_id: 'starter',
+        currency: 'USD',
+      })
+    );
   });
 
   it('a French visitor sees US$ by card and no second option', async () => {

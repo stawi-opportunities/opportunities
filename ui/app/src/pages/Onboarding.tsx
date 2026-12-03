@@ -641,7 +641,7 @@ export default function Onboarding() {
           <Button
             size="lg"
             block
-            onClick={() => void confirmPayment()}
+            onClick={() => void confirmPayment(selectedPrice.currency || undefined)}
             disabled={submitting}
             loading={submitting}
             data-testid="confirm-payment"

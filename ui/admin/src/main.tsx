@@ -20,6 +20,7 @@ import { Rejections } from "@/pages/Rejections";
 import { Settings } from "@/pages/Settings";
 import { Operations } from "@/pages/Operations";
 import { AuditLog } from "@/pages/AuditLog";
+import { PayerReviews } from "@/pages/PayerReviews";
 import "@/styles/admin.css";
 
 // Pages call useQuery/useToast; without these providers they throw and the
@@ -49,6 +50,7 @@ createRoot(container).render(
                   <Route path="settings" element={<Settings />} />
                   <Route path="operations" element={<Operations />} />
                   <Route path="audit" element={<AuditLog />} />
+                  <Route path="payer-reviews" element={<PayerReviews />} />
                   <Route path="variants/:id" element={<VariantTrace />} />
                   <Route
                     path="opportunities/:slug"

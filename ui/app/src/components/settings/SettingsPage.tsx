@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from
 import type { StringKey } from '@/i18n/strings';
 import { SettingsNotifications } from './SettingsNotifications';
 import { SettingsAccount } from './SettingsAccount';
+import { SettingsPreferences } from './SettingsPreferences';
 
-export type SettingsTab = 'notifications' | 'account' | 'subscription';
+export type SettingsTab = 'notifications' | 'payments' | 'account' | 'subscription';
 
 const TABS: { id: SettingsTab; key: StringKey }[] = [
   { id: 'notifications', key: 'settings.sectionNotifications' },
+  { id: 'payments', key: 'settings.sectionPayments' },
   { id: 'account', key: 'settings.sectionAccount' },
   { id: 'subscription', key: 'settings.sectionSubscription' },
 ];
@@ -31,6 +33,8 @@ export function SettingsPage({
     switch (active) {
       case 'notifications':
         return <SettingsNotifications t={t} />;
+      case 'payments':
+        return <SettingsPreferences />;
       case 'account':
         return <SettingsAccount t={t} />;
       case 'subscription':
@@ -52,7 +56,7 @@ export function SettingsPage({
     <div className="ds-stack">
       <div>
         <h2 className="text-2xl font-bold">Settings</h2>
-        <p className="mt-1 text-secondary">Notifications, account and plan.</p>
+        <p className="mt-1 text-secondary">Notifications, payments, language, account and plan.</p>
       </div>
       <div
         role="tablist"

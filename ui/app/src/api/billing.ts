@@ -33,6 +33,8 @@ export interface BillingPrice {
   display: string;
   /** Hosted checkout methods: "mobile_money", "card". */
   methods: string[];
+  /** The signed-in caller's preferred currency (offered where they are). */
+  preferred?: boolean;
 }
 
 /**
@@ -44,8 +46,10 @@ export type BillingRoute = 'CHECKOUT' | 'FLUTTERWAVE';
 
 export interface BillingPlansResponse {
   country: string;
-  /** The caller's default charge currency. */
+  /** The caller's default charge currency (their preferred one when offered). */
   currency?: string;
+  /** Signed in: the preferred currency, when the caller's country is offered it. */
+  preferred_currency?: string;
   route: BillingRoute;
   plans: BillingPlan[];
   /** The one-time CV ATS report, priced like a plan. */
@@ -53,11 +57,20 @@ export interface BillingPlansResponse {
 }
 
 /**
- * GET /matching/billing/plans (legacy /billing/plans) — public; no auth.
- * Uses native fetch() so the call bypasses the auth runtime entirely (no
- * token needed). Prices follow the caller's country.
+ * GET /matching/billing/plans (legacy /billing/plans) — public. Prices
+ * follow the caller's country. With `signedIn` the call carries the
+ * session's token so the default price is the caller's preferred currency
+ * (where offered); if that fails it falls back to the anonymous call.
+ * Anonymous calls use native fetch() and bypass the auth runtime.
  */
-export async function fetchBillingPlans(): Promise<BillingPlansResponse> {
+export async function fetchBillingPlans(signedIn = false): Promise<BillingPlansResponse> {
+  if (signedIn) {
+    try {
+      return await authRuntime().fetch<BillingPlansResponse>('/matching/billing/plans');
+    } catch {
+      /* fall back to the anonymous prices */
+    }
+  }
   const base = getCandidatesOrigin();
   let res = await fetch(`${base}/matching/billing/plans`, { credentials: 'omit' });
   if (res.status === 404) res = await fetch(`${base}/billing/plans`, { credentials: 'omit' });

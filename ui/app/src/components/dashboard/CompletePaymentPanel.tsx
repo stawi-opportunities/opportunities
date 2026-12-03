@@ -81,7 +81,13 @@ function RetryCheckoutButton({ plan }: { plan: PlanId }) {
 
   return (
     <div>
-      <Button variant="primary" size="sm" type="button" onClick={() => void go()} disabled={busy}>
+      <Button
+        variant="primary"
+        size="sm"
+        type="button"
+        onClick={() => void go(price.currency || undefined)}
+        disabled={busy}
+      >
         {busy ? 'Opening payment…' : `Pay ${price.display}/mo`}
       </Button>
       <UsdCardOption

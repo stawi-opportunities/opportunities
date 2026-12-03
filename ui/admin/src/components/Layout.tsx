@@ -36,6 +36,7 @@ function useBreadcrumbs(): Breadcrumb[] {
     settings: "Crawl settings",
     operations: "Operations",
     audit: "Audit log",
+    "payer-reviews": "Payer names",
   };
 
   const crumbs: Breadcrumb[] = [{ label: "Ops", path: "/" }];
@@ -61,7 +62,7 @@ function useBreadcrumbs(): Breadcrumb[] {
     return crumbs;
   }
 
-  if (segs[0] === "settings" || segs[0] === "operations" || segs[0] === "audit") {
+  if (segs[0] === "settings" || segs[0] === "operations" || segs[0] === "audit" || segs[0] === "payer-reviews") {
     crumbs.push({ label: labelMap[segs[0]] ?? segs[0] });
     return crumbs;
   }
@@ -129,6 +130,7 @@ const NAV: { to: string; label: string; match: (p: string) => boolean }[] = [
   { to: "/settings", label: "Crawl settings", match: (p) => p.startsWith("/settings") },
   { to: "/operations", label: "Operations", match: (p) => p.startsWith("/operations") },
   { to: "/audit", label: "Audit log", match: (p) => p.startsWith("/audit") },
+  { to: "/payer-reviews", label: "Payer names", match: (p) => p.startsWith("/payer-reviews") },
 ];
 
 export function Layout() {

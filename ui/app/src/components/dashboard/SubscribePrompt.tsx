@@ -67,7 +67,7 @@ export function SubscribePrompt({
       </ul>
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
         <Button
-          onClick={() => void subscribe()}
+          onClick={() => void subscribe(price.currency || undefined)}
           loading={busy}
           disabled={busy}
           data-testid="subscribe-now"

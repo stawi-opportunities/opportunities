@@ -109,7 +109,7 @@ func TestPayerReviews_ListMapsTheReview(t *testing.T) {
 
 	require.Len(t, f.searches, 1)
 	require.Equal(t, "review", f.searches[0].GetExtras().AsMap()[payerReviewExtra], "defaults to the review queue")
-	require.Equal(t, int64(2), f.searches[0].GetPage())
+	require.Equal(t, int64(20), f.searches[0].GetPage(), "page 2 of 10 is row offset 20")
 	require.Equal(t, int32(10), f.searches[0].GetCount())
 
 	var got payerReviewList

@@ -34,6 +34,7 @@ const (
 	payerReviewAll      = "all"
 	payerReviewMaxCount = 100
 	payerReviewDefCount = 50
+	payerReviewMaxPage  = 100000
 )
 
 // payerReviewHandler serves the payer-name review list and its clear
@@ -166,7 +167,7 @@ func (h payerReviewHandler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := parseNonNegative(q.Get("page"), 0)
-	if err != nil {
+	if err != nil || page > payerReviewMaxPage {
 		writeError(w, http.StatusBadRequest, "bad_request", "page must be a non-negative integer")
 		return
 	}
@@ -181,8 +182,9 @@ func (h payerReviewHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not build the search")
 		return
 	}
+	// service-profile reads SearchRequest.page as a row offset.
 	stream, err := h.profiles.Search(r.Context(), &profilev1.SearchRequest{
-		Page: page, Count: int32(count), Extras: extras, //nolint:gosec // count is capped at 100
+		Page: page * count, Count: int32(count), Extras: extras, //nolint:gosec // count is capped at 100
 	})
 	if err != nil {
 		h.failed(w, r, err)

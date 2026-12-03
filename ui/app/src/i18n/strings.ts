@@ -500,6 +500,7 @@ export interface Strings {
   'settings.sectionLanguage': string;
   'settings.sectionTheme': string;
   'settings.sectionSubscription': string;
+  'settings.sectionPayments': string;
   'settings.profile': string;
   'settings.name': string;
   'settings.email': string;
@@ -1150,6 +1151,7 @@ const en: Strings = {
   'settings.sectionLanguage': 'Language',
   'settings.sectionTheme': 'Theme',
   'settings.sectionSubscription': 'Subscription',
+  'settings.sectionPayments': 'Payments & language',
   'settings.profile': 'Profile',
   'settings.name': 'Full name',
   'settings.email': 'Email address',
