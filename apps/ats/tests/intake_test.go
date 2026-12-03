@@ -274,6 +274,15 @@ func (s *PostSuite) TestIntake_FromContact() {
 	require.NoError(t, err)
 	require.Equal(t, "Cook", claimed.GetPost().GetOccupation())
 	require.Equal(t, "TZ", claimed.GetPost().GetCountry(), "the country of the poster's verified number")
+	// The post is created through the same API as on the site: in the
+	// poster's personal Hire workspace, taking applications, no contact.
+	created, err := srv.asContact(poster, "", contact).CreatePost(ctx, &atsv1.CreatePostRequest{Post: claimed.GetPost()})
+	require.NoError(t, err)
+	require.Equal(t, "Cook", created.GetPost().GetTitle())
+	require.NotEmpty(t, created.GetPost().GetWorkspaceId(), "posts live in the poster's personal workspace")
+	raw, err := protojson.Marshal(created.GetPost())
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), contact, "no contact is carried into the post")
 
 	// Help replies and limits count per contact.
 	other := "contact" + util.IDString()
