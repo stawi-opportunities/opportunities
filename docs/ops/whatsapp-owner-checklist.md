@@ -105,20 +105,22 @@ Notes:
 - Sign-in codes keep working without a WhatsApp template: when WhatsApp cannot deliver
   a code (outside the 24-hour window), it goes by SMS automatically.
 
-## 9. Secrets (operator)
+## 9. Secrets (done 2026-12-03)
 
-Do not paste secrets into chat or tickets. In the deployment repo
-(`stawi-org/deployment.manifests`, `docs/communications.md` → "WhatsApp" has the exact
-commands):
+All WhatsApp credentials live in one SOPS Secret, `whatsapp-meta` in `prod-communications`
+(`envs/prod/secrets/whatsapp-meta.sops.yaml` in `stawi-org/deployment.manifests`), created by the
+owner: `WHATSAPP_APP_SECRET` (step 5), `WHATSAPP_VERIFY_TOKEN` (step 6),
+`WHATSAPP_ACCESS_TOKEN` (step 4), `WHATSAPP_PHONE_NUMBER_ID` (step 3),
+`WHATSAPP_BUSINESS_ACCOUNT_ID` and `META_BUSINESS_ID` (`1847239899731703`). The integration
+reads them from the Secret; nothing is copied into the settings service and nobody pastes the
+token anywhere. Do not paste secrets into chat or tickets.
 
-- SOPS secret `whatsapp-meta` in `prod-communications`
-  (`envs/prod/secrets/whatsapp-meta.sops.yaml`, then list it in that directory's
-  kustomization): `WHATSAPP_APP_SECRET` (step 5) and `WHATSAPP_VERIFY_TOKEN` (step 6).
-  **Create it before the integration runs**: without an app secret the webhook accepts
-  unsigned calls.
-- Per-number credentials in the settings service, object `WhatsApp` / object id
-  `notification.whatsapp`, name = the tx route id `route-whatsapp-tx-d7gi6lkpf2t67dlsqreg`,
-  value `{"access_token": "<step 4>", "phone_number_id": "<step 3>"}`.
+To read the verify token back for step 7 (after Flux has applied the Secret), on a machine with
+cluster access; it prints only on your terminal:
+
+```sh
+kubectl -n prod-communications get secret whatsapp-meta -o jsonpath='{.data.WHATSAPP_VERIFY_TOKEN}' | base64 -d; echo
+```
 
 ## 10. Turn it on (operator)
 
@@ -127,7 +129,7 @@ In this order (each is a commit in the deployment repo unless noted):
 1. Release service-notification (PR antinvestor/service-notification#837) and
    opportunities (PR stawi-opportunities/opportunities#336), and bump the
    `service-notification`, `service-notification-whatsapp`, matching and ATS image tags.
-2. Secrets from step 9.
+2. Secrets: done (step 9).
 3. Remove the 0-replicas post-renderer patch on `service-notification-whatsapp`; check
    `/readyz`.
 4. Matching: `WHATSAPP_ASSISTANT_ENABLED=true` (creates the inbound stream's consumer).
