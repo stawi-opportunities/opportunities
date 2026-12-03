@@ -40,6 +40,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
+	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
 )
 
 // MinIOContainer starts a MinIO server and returns its S3-compatible endpoint URL.
@@ -275,6 +276,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 	models = append(models, savedjobs.Schema()...)
 	models = append(models, billing.Schema()...)
 	models = append(models, candidatestore.Schema()...)
+	models = append(models, whatsappbot.Schema()...)
 	if err := g.AutoMigrate(models...); err != nil {
 		return err
 	}

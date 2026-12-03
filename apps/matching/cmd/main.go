@@ -392,6 +392,15 @@ func main() {
 			return err == nil && ok
 		},
 	}
+	// WhatsApp assistant and daily WhatsApp match alerts (both off unless
+	// their flags are on): apps/matching/cmd/whatsapp.go.
+	waWiring := setupWhatsApp(ctx, svc, &cfg, dbFn, sqlDB, notificationCli, freeGate)
+	if waWiring.alerts != nil {
+		matchAlerts.WhatsApp = waWiring.alerts
+	}
+	if len(waWiring.options) > 0 {
+		svc.Init(ctx, waWiring.options...)
+	}
 	var weekCounter httpv1.WeekCounter
 	if persistStore != nil {
 		weekCounter = persistStore
@@ -1388,7 +1397,8 @@ func main() {
 			return meV1.ReembedCandidate(ctx, reembedDeps, candidateID)
 		},
 	}
-	loops := append(backgroundLoops,
+	loops := append(backgroundLoops, waWiring.loops...)
+	loops = append(loops,
 		matchAlerts.Loop(time.Minute),
 		placementReembed.Loop(time.Minute),
 		// CV sectioning jobs whose queue retries ran out stay processing;

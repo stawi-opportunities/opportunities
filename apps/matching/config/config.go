@@ -322,4 +322,47 @@ type CandidatesConfig struct {
 	// ChatAgentEnabled must be true with a non-empty URI. There is no local
 	// MeChatHandler fallback — misconfig returns 503 on /me/chat.
 	ChatAgentEnabled bool `env:"CHAT_AGENT_ENABLED" envDefault:"false"`
+
+	// --- WhatsApp assistant (pkg/whatsappbot; docs/superpowers/specs/
+	// 2026-12-03-whatsapp-assistant-design.md). Off until the Stawi CV
+	// WhatsApp number is set up in service-notification.
+
+	// WhatsAppAssistantEnabled turns the conversation on: a subscriber on
+	// the WhatsApp rx route's queue (WhatsAppAssistantQueueURL).
+	WhatsAppAssistantEnabled bool `env:"WHATSAPP_ASSISTANT_ENABLED" envDefault:"false"`
+	// WhatsAppAssistantQueueURL is the rx route's queue service-notification
+	// publishes inbound WhatsApp messages to.
+	WhatsAppAssistantQueueURL string `env:"WHATSAPP_ASSISTANT_QUEUE_URL" envDefault:""`
+	// WhatsAppAssistantPartitionID, when set, is the Stawi CV partition;
+	// messages tagged with another partition are dropped.
+	WhatsAppAssistantPartitionID string `env:"WHATSAPP_ASSISTANT_PARTITION_ID" envDefault:""`
+	// WhatsAppAssistantSearchAPIURL is the api service the assistant's job
+	// search calls (GET /api/search), in-cluster.
+	WhatsAppAssistantSearchAPIURL string `env:"WHATSAPP_ASSISTANT_SEARCH_API_URL" envDefault:""`
+	// WhatsAppAssistantPostsEnabled offers "Post a job"; set it from the
+	// same value as ATS POSTS_ENABLED (and ATS post intake on).
+	WhatsAppAssistantPostsEnabled bool `env:"WHATSAPP_ASSISTANT_POSTS_ENABLED" envDefault:"false"`
+	// WhatsAppAssistantPostIntakeURL is the ATS post intake queue
+	// (ATS POSTS_INTAKE_QUEUE_URL) the assistant publishes drafts to.
+	WhatsAppAssistantPostIntakeURL string `env:"WHATSAPP_ASSISTANT_POST_INTAKE_URL" envDefault:""`
+	// WhatsAppAssistantSessionTTL ends an idle conversation.
+	WhatsAppAssistantSessionTTL time.Duration `env:"WHATSAPP_ASSISTANT_SESSION_TTL" envDefault:"30m"`
+	// WhatsAppAssistantWindowLimit / Window / DailyLimit rate-limit each
+	// sender.
+	WhatsAppAssistantWindowLimit int           `env:"WHATSAPP_ASSISTANT_WINDOW_LIMIT" envDefault:"20"`
+	WhatsAppAssistantWindow      time.Duration `env:"WHATSAPP_ASSISTANT_WINDOW" envDefault:"10m"`
+	WhatsAppAssistantDailyLimit  int           `env:"WHATSAPP_ASSISTANT_DAILY_LIMIT" envDefault:"150"`
+
+	// WhatsAppAlertsEnabled sends the daily WhatsApp match alert to
+	// seekers with WhatsApp alerts on (Meta template, see
+	// MessageTemplateMatchesWhatsApp).
+	WhatsAppAlertsEnabled bool `env:"WHATSAPP_ALERTS_ENABLED" envDefault:"false"`
+	// MessageTemplateMatchesWhatsApp is the service-notification template
+	// whose extra.whatsapp names the approved Meta template.
+	MessageTemplateMatchesWhatsApp string `env:"MESSAGE_TEMPLATE_MATCHES_WHATSAPP" envDefault:"template.opportunities.matches.whatsapp"`
+	// WhatsAppAlertsQuietStart / End are local hours with no alerts
+	// (default 21:00 to 07:00) in WhatsAppAlertsTimezone.
+	WhatsAppAlertsQuietStart int    `env:"WHATSAPP_ALERTS_QUIET_START" envDefault:"21"`
+	WhatsAppAlertsQuietEnd   int    `env:"WHATSAPP_ALERTS_QUIET_END" envDefault:"7"`
+	WhatsAppAlertsTimezone   string `env:"WHATSAPP_ALERTS_TIMEZONE" envDefault:"Africa/Nairobi"`
 }

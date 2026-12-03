@@ -88,6 +88,9 @@ type Dispatcher struct {
 	// dropped because every listing in it was marked "not for me", so the
 	// next match keeps the promise (nil: the promise stays used).
 	RestoreFirstMatch func(ctx context.Context, candidateID string) error
+	// WhatsApp, when set, also counts each delivered alert into the
+	// seeker's daily WhatsApp alert (nil: email only).
+	WhatsApp WhatsAppAlerts
 }
 
 // withoutNotForMe drops the listings the candidate marked "not for me". A
@@ -231,14 +234,31 @@ func (d *Dispatcher) deliver(ctx context.Context, a Alert, id string) error {
 	if d.ProfileID != nil {
 		profileID = d.ProfileID(ctx, a.CandidateID)
 	}
-	return notify.Send(ctx, d.Notify, notify.Message{
+	if err := notify.Send(ctx, d.Notify, notify.Message{
 		ID:          id,
 		Template:    template,
 		ProfileID:   profileID,
 		Variables:   vars,
 		Priority:    notificationv1.PRIORITY_HIGH,
 		PrioritySet: true,
-	})
+	}); err != nil {
+		return err
+	}
+	// The WhatsApp alert counts what this alert revealed (after the delay
+	// and the free-tier cut). Best effort: the email went out, and a retry
+	// of this alert would count the matches twice.
+	if d.WhatsApp != nil {
+		if err := d.WhatsApp.Add(ctx, a.CandidateID, profileID, count); err != nil {
+			util.Log(ctx).WithError(err).WithField("candidate_id", a.CandidateID).Warn("alerts: WhatsApp alert not queued")
+		}
+	}
+	return nil
+}
+
+// WhatsAppAlerts takes the match counts of delivered alerts for seekers
+// with WhatsApp alerts on (pkg/whatsappbot.Alerts).
+type WhatsAppAlerts interface {
+	Add(ctx context.Context, candidateID, profileID string, count int) error
 }
 
 // DeliverDue sends up to limit queued alerts whose delay has passed and

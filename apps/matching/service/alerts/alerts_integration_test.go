@@ -342,3 +342,50 @@ func TestDispatcher_NotForMeFailsClosedAndKeepsTheFirstMatchPromise(t *testing.T
 	require.NoError(t, d.Send(ctx, plain))
 	require.Equal(t, []string{"fm-1"}, restored, "only a first-match alert restores the promise")
 }
+
+type whatsAppCounts struct {
+	mu  sync.Mutex
+	got map[string]int
+}
+
+func (w *whatsAppCounts) Add(_ context.Context, candidateID, profileID string, count int) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.got == nil {
+		w.got = map[string]int{}
+	}
+	w.got[candidateID+"|"+profileID] += count
+	return nil
+}
+
+// A delivered alert also counts into the seeker's daily WhatsApp alert:
+// what the alert revealed (the free tier's unlocked matches plus the
+// locked preview), only once it was delivered.
+func TestDispatcher_CountsDeliveredAlertsIntoWhatsApp(t *testing.T) {
+	ctx := context.Background()
+	db := testhelpers.PostgresContainer(t, ctx)
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
+	require.NoError(t, err)
+	_, cli := notifyClient(t)
+	wa := &whatsAppCounts{}
+	limits := freetier.Default()
+	d := &alerts.Dispatcher{
+		Notify:   cli,
+		SiteURL:  "https://site.test",
+		FreeTier: &freetier.Gate{Limits: limits, Tier: freetier.SQLTier{DB: db}, Shortlist: matching.NewStore(db)},
+		DB:       func(context.Context, bool) *gorm.DB { return g },
+		WhatsApp: wa,
+	}
+	paid := seed(t, ctx, db, "wa-paid", "paid", true, 4)
+	require.NoError(t, d.Send(ctx, paid))
+	require.Equal(t, map[string]int{"wa-paid|wa-paid": 4}, wa.got)
+
+	free := seed(t, ctx, db, "wa-free", "free", true, 5)
+	require.NoError(t, d.Send(ctx, free))
+	require.NotContains(t, wa.got, "wa-free|wa-free", "nothing before the free-tier delay")
+	_, err = db.ExecContext(ctx, `UPDATE match_alert_outbox SET next_attempt_at = now() - interval '1 second'`)
+	require.NoError(t, err)
+	_, err = d.DeliverDue(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, limits.VisibleMatches+min(5-limits.VisibleMatches, limits.LockedPreview), wa.got["wa-free|wa-free"])
+}
