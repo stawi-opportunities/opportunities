@@ -343,29 +343,6 @@ func catalog(cfg Templates) []Definition {
 				"text": "You have been invited to join {{if .workspace_name}}{{.workspace_name}}{{else}}a company workspace{{end}} on Stawi CV Hire{{if .role}} as {{.role}}{{end}}.\nAccept: {{.invite_url}}\nThe link works once{{if .expires_at}} and expires on {{.expires_at}}{{end}}.\n",
 			},
 		},
-		{
-			Name:         cfg.PaymentReceiptTemplate(),
-			LanguageCode: "en",
-			Description:  "Receipt of a paid checkout, sent once when the purchase is activated; variables item_name, amount (as charged, e.g. KES 1,300), paid_on, reference, renews (monthly plans), access_until, dashboard_url.",
-			Data: map[string]string{
-				"subject": "Your " + brand.Name + " receipt{{if .item_name}}: {{.item_name}}{{end}}",
-				"html": `<!DOCTYPE html>
-<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#0f172a">
-  <p>Thank you for your payment.</p>
-  <table style="border-collapse:collapse">
-    <tr><td style="padding:4px 12px 4px 0;color:#64748b">Item</td><td style="padding:4px 0"><strong>{{.item_name}}</strong></td></tr>
-    <tr><td style="padding:4px 12px 4px 0;color:#64748b">Amount</td><td style="padding:4px 0"><strong>{{.amount}}</strong></td></tr>
-    <tr><td style="padding:4px 12px 4px 0;color:#64748b">Paid on</td><td style="padding:4px 0">{{.paid_on}}</td></tr>
-    {{if .access_until}}<tr><td style="padding:4px 12px 4px 0;color:#64748b">Paid until</td><td style="padding:4px 0">{{.access_until}}</td></tr>{{end}}
-    <tr><td style="padding:4px 12px 4px 0;color:#64748b">Reference</td><td style="padding:4px 0">{{.reference}}</td></tr>
-  </table>
-  {{if .renews}}<p>Your plan renews every month until you cancel it under Billing on your dashboard.</p>{{end}}
-  <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open your dashboard</a></p>
-  <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · Keep this email as your receipt.</p>
-</body></html>`,
-				"text": "Thank you for your payment.\nItem: {{.item_name}}\nAmount: {{.amount}}\nPaid on: {{.paid_on}}\n{{if .access_until}}Paid until: {{.access_until}}\n{{end}}Reference: {{.reference}}\n{{if .renews}}Your plan renews every month until you cancel it under Billing on your dashboard.\n{{end}}Dashboard: {{.dashboard_url}}\n",
-			},
-		},
 	}
 }
 

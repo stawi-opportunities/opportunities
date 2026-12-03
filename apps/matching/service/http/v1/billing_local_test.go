@@ -1,20 +1,16 @@
 package v1_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/stawi-opportunities/opportunities/apps/matching/service/http/v1"
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
-	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
-	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
 type planPrice struct {
@@ -53,6 +49,7 @@ func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 			rec := httptest.NewRecorder()
 			v1.PlansHandler().ServeHTTP(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, "private", rec.Header().Get("Cache-Control"), "priced per country: never shared")
 			var body struct {
 				Country   string       `json:"country"`
 				Currency  string       `json:"currency"`
@@ -107,47 +104,4 @@ func TestCheckoutHandler_Currency(t *testing.T) {
 	require.Equal(t, "USD", out["currency"])
 	require.InDelta(t, 1000, out["amount_minor"], 0)
 	require.InDelta(t, 10, out["amount"], 0)
-}
-
-type candidateByID map[string]*domain.CandidateProfile
-
-func (c candidateByID) GetByID(_ context.Context, id string) (*domain.CandidateProfile, error) {
-	return c[id], nil
-}
-
-func TestReceiptMailer_Content(t *testing.T) {
-	t.Parallel()
-	end := time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC)
-	cands := candidateByID{"cand_1": {ProfileID: "prof_1", CurrentPeriodEnd: &end}}
-	var sent []notify.Message
-	m := &v1.ReceiptMailer{Candidates: cands, Template: "tpl", PublicSiteURL: "https://stawicv.test/",
-		Send: func(_ context.Context, msg notify.Message) error {
-			sent = append(sent, msg)
-			return nil
-		}}
-	paid := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
-
-	require.NoError(t, m.SendReceipt(context.Background(), billing.PaymentReceipt{PromptID: "sess_1", CandidateID: "cand_1",
-		PlanID: "starter", AmountMinor: 130000, Currency: "KES", PaidAt: paid, Subscription: true}))
-	require.NoError(t, m.SendReceipt(context.Background(), billing.PaymentReceipt{PromptID: "chk_2", CandidateID: "cand_1",
-		PlanID: "ats_report", AmountMinor: 200, Currency: "USD", PaidAt: paid}))
-	require.Len(t, sent, 2)
-
-	require.Equal(t, "receipt_sess_1", sent[0].ID)
-	require.Equal(t, "tpl", sent[0].Template)
-	require.Equal(t, "prof_1", sent[0].ProfileID, "the person's profile, not the seeker row")
-	require.Equal(t, "Starter plan (1 month)", sent[0].Variables["item_name"])
-	require.Equal(t, "KES 1,300", sent[0].Variables["amount"])
-	require.Equal(t, "3 December 2026", sent[0].Variables["paid_on"])
-	require.Equal(t, "3 January 2027", sent[0].Variables["access_until"])
-	require.Equal(t, true, sent[0].Variables["renews"])
-	require.Equal(t, "https://stawicv.test/dashboard/#billing", sent[0].Variables["dashboard_url"])
-
-	require.Equal(t, "CV ATS Report", sent[1].Variables["item_name"])
-	require.Equal(t, "US$2", sent[1].Variables["amount"])
-	require.Empty(t, sent[1].Variables["access_until"], "a one-time product has no paid period")
-
-	err := (&v1.ReceiptMailer{Candidates: candidateByID{}, Send: func(context.Context, notify.Message) error { return nil }}).
-		SendReceipt(context.Background(), billing.PaymentReceipt{PromptID: "x"})
-	require.ErrorIs(t, err, v1.ErrReceiptRecipient)
 }

@@ -1,6 +1,10 @@
 package config
 
-import "github.com/pitabwire/frame/v3/config"
+import (
+	"strings"
+
+	"github.com/pitabwire/frame/v3/config"
+)
 
 // Config drives the employer ATS service (Frame ConfigurationDefault + OIDC).
 type Config struct {
@@ -27,6 +31,11 @@ type Config struct {
 	// templates up there. Required with NOTIFICATION_SERVICE_URI.
 	NotificationSenderTenantID    string `env:"NOTIFICATION_SENDER_TENANT_ID" envDefault:""`
 	NotificationSenderPartitionID string `env:"NOTIFICATION_SENDER_PARTITION_ID" envDefault:""`
+	// BillingTenantID / BillingPartitionID name the Stawi CV partition job
+	// post checkouts are opened in (the same as matching's seeker
+	// payments). Empty falls back to the notification sender partition.
+	BillingTenantID    string `env:"BILLING_TENANT_ID" envDefault:""`
+	BillingPartitionID string `env:"BILLING_PARTITION_ID" envDefault:""`
 	// MessageTemplateInterviewScheduled is the notification template name.
 	MessageTemplateInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
 	// MessageTemplateApplicationUpdated is the application-status template
@@ -144,4 +153,15 @@ type Config struct {
 	// /calendar). The mesh path does the same automatically while the
 	// platform service catalog has no calendar entry.
 	CalendarDirect bool `env:"CALENDAR_SERVICE_DIRECT" envDefault:"false"`
+}
+
+// BillingPartition is the partition post checkouts are opened in:
+// BILLING_TENANT_ID / BILLING_PARTITION_ID, else the notification sender
+// partition (the Stawi CV product partition), as in matching.
+func (c *Config) BillingPartition() (tenantID, partitionID string) {
+	tenantID, partitionID = strings.TrimSpace(c.BillingTenantID), strings.TrimSpace(c.BillingPartitionID)
+	if tenantID == "" && partitionID == "" {
+		return strings.TrimSpace(c.NotificationSenderTenantID), strings.TrimSpace(c.NotificationSenderPartitionID)
+	}
+	return tenantID, partitionID
 }

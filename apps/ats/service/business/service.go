@@ -131,7 +131,7 @@ func NewService(d Deps) *Service {
 	}
 	s := &Service{Deps: d}
 	if d.PostCheckout != nil && d.PostLedger != nil {
-		s.activator = billing.NewActivator(d.PostLedger, refuseSubscriptions{}).WithOneTimeFulfiller(s).WithReceiptSender(s)
+		s.activator = billing.NewActivator(d.PostLedger, refuseSubscriptions{}).WithOneTimeFulfiller(s)
 	}
 	return s
 }

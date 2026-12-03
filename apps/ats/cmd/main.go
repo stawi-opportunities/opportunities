@@ -225,12 +225,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 			return nil, fmt.Errorf("ats: posting ledger: %w", dbErr)
 		}
 		postLedger = billing.NewStore(sqlDB)
+		billingTenant, billingPartition := cfg.BillingPartition()
 		postCheckout = billing.NewPaymentGateway(nil, billing.GatewayOptions{
-			// Posts are paid in the Stawi CV product partition (the
-			// sender partition), as seeker payments are.
-			Partition: billing.Partition{
-				TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID,
-			},
+			// Posts are paid in the Stawi CV product partition, as seeker
+			// payments are.
+			Partition:             billing.Partition{TenantID: billingTenant, PartitionID: billingPartition},
 			PublicSiteURL:         cfg.PublicSiteURL,
 			CheckoutServiceURI:    cfg.CheckoutServiceURI,
 			CheckoutInternalToken: cfg.CheckoutInternalToken,

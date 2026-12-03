@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
@@ -693,57 +692,6 @@ func postExpiringMessage(siteBaseURL string, pj repository.PostedJob) (*models.O
 		Kind: models.OutboxKindPostExpiring, PayloadJSON: string(raw), Status: models.OutboxPending,
 		IdempotencyKey: "post.expiring:" + pj.Job.ID + ":" + strconv.FormatInt(pj.Post.ExpiresAt.Unix(), 10),
 	}, nil
-}
-
-// SendReceipt implements billing.ReceiptSender for posting checkouts: the
-// receipt is queued in the poster's personal workspace partition and the
-// outbox drain mails it (template DefaultTemplatePaymentReceipt). The
-// idempotency key "receipt:<prompt id>" queues it once per checkout.
-func (s *Service) SendReceipt(ctx context.Context, r billing.PaymentReceipt) error {
-	if s.Outbox == nil || strings.TrimSpace(r.CandidateID) == "" {
-		return nil
-	}
-	ws, part, err := s.personalPartition(ctx, r.CandidateID)
-	if err != nil {
-		return err
-	}
-	if ws == nil {
-		return fmt.Errorf("ats: receipt %s: poster %s has no personal workspace", r.PromptID, r.CandidateID)
-	}
-	item := r.PlanID
-	if p, ok := billing.ProductByID(billing.PlanID(r.PlanID)); ok {
-		item = p.Name
-	}
-	raw, err := json.Marshal(map[string]any{
-		"profile_id":    r.CandidateID,
-		"item_name":     item,
-		"amount":        billing.FormatPrice(r.AmountMinor, r.Currency),
-		"paid_on":       r.PaidAt.UTC().Format("2 January 2006"),
-		"reference":     r.PromptID,
-		"renews":        false,
-		"access_until":  "",
-		"dashboard_url": strings.TrimRight(s.SiteBaseURL, "/") + "/post-job/",
-	})
-	if err != nil {
-		return fmt.Errorf("ats: encode receipt: %w", err)
-	}
-	row := &models.OutboxMessage{
-		Kind: models.OutboxKindPaymentReceipt, PayloadJSON: string(raw), Status: models.OutboxPending,
-		IdempotencyKey: "receipt:" + r.PromptID,
-	}
-	row.TenantID, row.PartitionID = part.TenantID, part.PartitionID
-	if err := s.Outbox.CreateFor(ctx, row); err != nil && !data.ErrorIsDuplicateKey(err) {
-		return fmt.Errorf("ats: queue receipt %s: %w", r.PromptID, err)
-	}
-	return nil
-}
-
-// receiptNotice is a queued receipt as a notification.
-func receiptNotice(id string, payload map[string]any) notify.Message {
-	profileID, _ := payload["profile_id"].(string)
-	return notify.Message{
-		ID: id, Template: notify.DefaultTemplatePaymentReceipt, ProfileID: profileID, Variables: payload,
-	}
 }
 
 // ExtendPostURL is the page where a poster adds days to post jobID.

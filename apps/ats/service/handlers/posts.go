@@ -31,13 +31,9 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 	}
 	catalog := billing.Posting()
 	country := edgeCountry(ctx)
-	currency, usdCard := billing.CurrencyUSD, false
 	var prices []*atsv1.PostPrice
 	for _, p := range catalog.Products() {
-		options := billing.PriceOptions(p.Plan, country)
-		local := options[0]
-		currency = local.Currency
-		usdCard = usdCard || len(options) > 1
+		local := billing.PriceFor(p.Plan, country)
 		prices = append(prices, &atsv1.PostPrice{
 			ProductId: string(p.ID), Days: int32(p.Days), Posts: int32(p.Posts), //nolint:gosec // small catalog values
 			UsdCents: int32(p.USDCents), DiscountPercent: int32(p.DiscountPercent), //nolint:gosec // small catalog values
@@ -61,8 +57,8 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 		FreePostDays:        int32(catalog.FreePostDays), //nolint:gosec // a few days
 		Prices:              prices,
 		Credits:             credits,
-		Currency:            currency,
-		UsdCard:             usdCard,
+		Currency:            billing.CurrencyFor(country),
+		UsdCard:             billing.USDCardOffered(country),
 		PostsPerDay:         int32(cfg.Limits.PerPosterPerDay), //nolint:gosec // small configured limit
 		OpenPostsMax:        int32(cfg.Limits.OpenPerPoster),   //nolint:gosec // small configured limit
 		DescriptionMin:      business.PostDescriptionMin,

@@ -2,17 +2,14 @@ package tests
 
 import (
 	"context"
-	"encoding/json"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
 
 	atsv1 "github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1"
 	"github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1/atsv1connect"
-	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/repository"
 )
 
@@ -32,24 +29,8 @@ func (h hireServer) asIn(profile, country string) atsv1connect.AtsServiceClient 
 	return atsv1connect.NewAtsServiceClient(connect.NewClient(connecthttp.NewTransport(h.http, h.url), ic))
 }
 
-// receiptRows is the queued receipts of promptID.
-func (s *PostSuite) receiptRows(ctx context.Context, deps *Deps, promptID string) []map[string]any {
-	t := s.T()
-	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
-	var rows []models.OutboxMessage
-	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), true).
-		Where("kind = ? AND idempotency_key = ?", models.OutboxKindPaymentReceipt, "receipt:"+promptID).Find(&rows).Error)
-	out := make([]map[string]any, 0, len(rows))
-	for _, r := range rows {
-		var m map[string]any
-		require.NoError(t, json.Unmarshal([]byte(r.PayloadJSON), &m))
-		out = append(out, m)
-	}
-	return out
-}
-
 // A Kenyan poster sees and pays job posts in KES (mobile money), may pay a
-// pack by card in USD instead, and gets one receipt per paid checkout.
+// pack by card in USD instead.
 // Nigeria (local cards) is not offered USD.
 func (s *PostSuite) TestPaidPost_LocalPrices() {
 	t := s.T()
@@ -88,15 +69,14 @@ func (s *PostSuite) TestPaidPost_LocalPrices() {
 	require.Equal(t, int64(105000), row.AmountCents)
 	require.Equal(t, "KES", row.Currency)
 
-	// Paid (polled twice: the return page and the reconciler): one receipt.
+	// Paid (polled, then reconciled): the ledger keeps the charged amount.
 	s.pay(ctx, deps, srv, poster, pay.GetPaymentId())
 	_, err = deps.Svc.ReconcilePostPayments(ctx)
 	require.NoError(t, err)
-	receipts := s.receiptRows(ctx, deps, pay.GetPaymentId())
-	require.Len(t, receipts, 1)
-	require.Equal(t, "KES 1,050", receipts[0]["amount"])
-	require.Equal(t, "Job post, 14 days", receipts[0]["item_name"])
-	require.Equal(t, poster, receipts[0]["profile_id"])
+	paid, err := deps.Ledger.GetByPromptID(repository.SystemScope(ctx, "test"), pay.GetPaymentId())
+	require.NoError(t, err)
+	require.Equal(t, "paid", string(paid.Status))
+	require.Equal(t, int64(105000), paid.AmountCents)
 
 	// A pack by card in USD instead.
 	pack, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_14d_x5", Currency: "USD"})
@@ -104,6 +84,16 @@ func (s *PostSuite) TestPaidPost_LocalPrices() {
 	require.Equal(t, "USD", pack.GetPayment().GetCurrency())
 	require.EqualValues(t, 3400, pack.GetPayment().GetAmountMinor())
 	require.Equal(t, "USD", deps.Checkout.Last().Currency)
+
+	// Elsewhere: USD prices, no USD-card switch.
+	fr, err := srv.asIn("poster-fr-"+util.IDString(), "FR").GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+	require.Equal(t, "USD", fr.GetCurrency())
+	require.False(t, fr.GetUsdCard())
+	for _, p := range fr.GetPrices() {
+		require.Equal(t, "USD", p.GetCurrency())
+		require.EqualValues(t, p.GetUsdCents(), p.GetAmountMinor())
+	}
 
 	// Nigeria pays NGN by card; USD is not offered.
 	ng := "poster-ng-" + util.IDString()

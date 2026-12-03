@@ -279,3 +279,18 @@ func TestPaymentGateway_SessionTenancyFallsBackToClaims(t *testing.T) {
 	require.Empty(t, fc.last.TenantID)
 	require.Empty(t, fc.last.PartitionID)
 }
+
+func TestCurrencyFor_AndUSDCardOffered(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		country, currency string
+		usdCard           bool
+	}{
+		{"KE", "KES", true}, {"gh", "GHS", true}, {"UG", "UGX", true},
+		{"NG", "NGN", false}, {"ZA", "ZAR", false}, {"FR", "USD", false}, {"", "USD", false},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.currency, billing.CurrencyFor(tc.country), tc.country)
+		require.Equal(t, tc.usdCard, billing.USDCardOffered(tc.country), tc.country)
+	}
+}

@@ -63,9 +63,8 @@ hosted checkout methods a local payment offers, whether card in USD is
 offered beside it (`usdCard`: KE, GH, UG, where Fincra takes no local-currency
 card) and whole-unit prices per product. Any other country pays the USD price
 by card. Ledger rows (`candidate_checkouts.amount_cents`, `currency`) record
-what was charged, in hundredths of the currency unit. One receipt
-(`template.opportunities.billing.receipt`, notification id
-`receipt_<prompt id>`) is mailed per paid checkout.
+what was charged, in hundredths of the currency unit. Receipts and
+invoices are service-billing's; the product sends none of its own.
 
 Checkout sessions are opened in the Stawi CV partition (`tenant_id` /
 `partition_id` on `POST /internal/v1/sessions`). The deployment's checkout

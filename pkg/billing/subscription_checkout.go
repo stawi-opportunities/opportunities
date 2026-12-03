@@ -21,11 +21,17 @@ type SubscriptionCheckout struct {
 	now        func() time.Time
 }
 
-// PendingSubscriptions finds a candidate's open subscription checkout.
-// *Store implements it.
+// PendingSubscriptions finds a candidate's open subscription checkout and
+// closes one that is replaced. *Store implements it.
 type PendingSubscriptions interface {
 	LatestPendingSubscription(ctx context.Context, candidateID, planID string, since time.Time) (Checkout, bool, error)
+	ResolveStatus(ctx context.Context, promptID string, status Status, subscriptionID, errMsg string) (Checkout, bool, error)
 }
+
+// ErrPaymentInProgress means the candidate's open subscription checkout in
+// another currency is already paid: it is being confirmed, so no second
+// subscription is started.
+var ErrPaymentInProgress = errors.New("billing: an open subscription checkout is already paid")
 
 // WithPending makes Start offer an open checkout of the same candidate and
 // plan (created within PendingReuseWindow) again instead of starting a
@@ -71,7 +77,11 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 	if err != nil {
 		return CheckoutResult{}, err
 	}
-	if res, ok := s.reusePending(ctx, req, price.Currency); ok {
+	res, reused, err := s.reusePending(ctx, req, price.Currency)
+	if err != nil {
+		return CheckoutResult{}, err
+	}
+	if reused {
 		return res, nil
 	}
 	// The subscription is billed, and renews, in the currency it starts in:
@@ -95,7 +105,7 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 	if req.Country != "" {
 		meta["country"] = req.Country
 	}
-	res, err := s.collection.StartSubscription(ctx, StartSubscriptionRequest{
+	started, err := s.collection.StartSubscription(ctx, StartSubscriptionRequest{
 		ProfileID:          profileID,
 		PlanID:             binding.BillingPlanID,
 		CatalogVersionID:   binding.CatalogVersionID,
@@ -109,11 +119,11 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 	if err != nil {
 		return CheckoutResult{}, err
 	}
-	if res.SessionRef == "" || res.PageURL == "" {
+	if started.SessionRef == "" || started.PageURL == "" {
 		// A paid plan always has an upfront charge; already_complete would
 		// mean billing activated it for free, which the catalog never sells.
 		return CheckoutResult{
-			Status: StatusFailed, Route: RouteCheckout, SubscriptionID: res.SubscriptionID,
+			Status: StatusFailed, Route: RouteCheckout, SubscriptionID: started.SubscriptionID,
 			Error:       "billing returned no checkout page for the subscription",
 			AmountMinor: binding.AmountCents, Currency: binding.Currency,
 		}, nil
@@ -121,37 +131,47 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 	return CheckoutResult{
 		Status:           StatusRedirect,
 		Route:            RouteCheckout,
-		PromptID:         res.SessionRef,
-		SubscriptionID:   res.SubscriptionID,
-		RedirectURL:      res.PageURL,
+		PromptID:         started.SessionRef,
+		SubscriptionID:   started.SubscriptionID,
+		RedirectURL:      started.PageURL,
 		Kind:             KindSubscription,
-		BillingInvoiceID: res.InvoiceID,
+		BillingInvoiceID: started.InvoiceID,
 		AmountMinor:      binding.AmountCents,
 		Currency:         binding.Currency,
 	}, nil
 }
 
 // reusePending returns the candidate's open checkout of the plan in
-// currency, if any. A lookup failure is logged and a new checkout is
-// started (the paid mirror still refuses a second subscription).
-func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutRequest, currency string) (CheckoutResult, bool) {
+// currency, if any. An open checkout in another currency (the payer
+// switched to card in USD, or back) is closed first, so at most one
+// subscription checkout is open: its billing subscription is cancelled and
+// its ledger row failed, unless it is already paid (ErrPaymentInProgress).
+// A lookup failure is logged and a new checkout is started (the paid
+// mirror still refuses a second subscription).
+func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutRequest, currency string) (CheckoutResult, bool, error) {
 	if s.pending == nil || strings.TrimSpace(req.CandidateID) == "" {
-		return CheckoutResult{}, false
+		return CheckoutResult{}, false, nil
 	}
 	now := time.Now()
 	if s.now != nil {
 		now = s.now()
 	}
+	log := util.Log(ctx).WithField("candidate_id", req.CandidateID)
 	c, ok, err := s.pending.LatestPendingSubscription(ctx, req.CandidateID, string(req.Plan.ID), now.Add(-PendingReuseWindow))
 	if err != nil {
-		util.Log(ctx).WithError(err).WithField("candidate_id", req.CandidateID).
-			Warn("billing: pending subscription lookup failed; starting a new checkout")
-		return CheckoutResult{}, false
+		log.WithError(err).Warn("billing: pending subscription lookup failed; starting a new checkout")
+		return CheckoutResult{}, false, nil
 	}
-	if !ok || !strings.EqualFold(normCurrency(c.Currency), currency) {
-		// None open, or open in the other currency (the payer switched to
-		// card in USD): a new subscription in the currency asked for.
-		return CheckoutResult{}, false
+	if !ok {
+		return CheckoutResult{}, false, nil
+	}
+	if !strings.EqualFold(normCurrency(c.Currency), currency) {
+		if err := s.retire(ctx, c); err != nil {
+			return CheckoutResult{}, false, err
+		}
+		log.WithField("prompt_id", c.PromptID).WithField("from", normCurrency(c.Currency)).WithField("to", currency).
+			Info("billing: open subscription checkout replaced by one in another currency")
+		return CheckoutResult{}, false, nil
 	}
 	return CheckoutResult{
 		Status:           StatusRedirect,
@@ -163,5 +183,28 @@ func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutReq
 		BillingInvoiceID: c.BillingInvoiceID,
 		AmountMinor:      c.AmountCents,
 		Currency:         normCurrency(c.Currency),
-	}, true
+	}, true, nil
+}
+
+// retire closes an open subscription checkout that is being replaced: a
+// paid one is left to be confirmed (ErrPaymentInProgress); otherwise its
+// pending billing subscription is cancelled (voiding its signup invoice)
+// and its ledger row is failed.
+func (s *SubscriptionCheckout) retire(ctx context.Context, c Checkout) error {
+	confirmed, err := s.collection.ConfirmPayment(ctx, c.PromptID)
+	if err != nil {
+		return fmt.Errorf("billing: check open subscription checkout %s: %w", c.PromptID, err)
+	}
+	if confirmed.Paid {
+		return ErrPaymentInProgress
+	}
+	if subID := firstNonEmpty(c.BillingSubscriptionID, confirmed.SubscriptionID); subID != "" {
+		if _, err := s.collection.CancelSubscription(ctx, subID); err != nil {
+			return fmt.Errorf("billing: cancel replaced subscription %s: %w", subID, err)
+		}
+	}
+	if _, _, err := s.pending.ResolveStatus(ctx, c.PromptID, StatusFailed, "", "replaced by a checkout in another currency"); err != nil {
+		return fmt.Errorf("billing: close replaced checkout %s: %w", c.PromptID, err)
+	}
+	return nil
 }

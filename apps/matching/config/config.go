@@ -301,9 +301,6 @@ type CandidatesConfig struct {
 	// one-month pass reminder (3 days before) and expiry emails.
 	MessageTemplatePassEndingSoon string `env:"MESSAGE_TEMPLATE_PASS_ENDING_SOON" envDefault:"template.opportunities.pass.ending_soon"`
 	MessageTemplatePassEnded      string `env:"MESSAGE_TEMPLATE_PASS_ENDED" envDefault:"template.opportunities.pass.ended"`
-	// MessageTemplatePaymentReceipt is the receipt emailed once per paid
-	// checkout when its purchase is activated.
-	MessageTemplatePaymentReceipt string `env:"MESSAGE_TEMPLATE_PAYMENT_RECEIPT" envDefault:"template.opportunities.billing.receipt"`
 	// MessageTemplateATSApplicationUpdated is created by this setup Job for
 	// the ATS app's application-status mail (received, rejected, hired).
 	MessageTemplateATSApplicationUpdated string `env:"MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED" envDefault:"template.opportunities.ats.application.updated"`

@@ -281,3 +281,19 @@ func PayerFromContext(ctx context.Context) Payer {
 	p, _ := ctx.Value(payerKey{}).(Payer)
 	return p
 }
+
+// CurrencyFor is the default charge currency of a payer in country: the
+// locality's currency, else USD.
+func CurrencyFor(country string) string {
+	if l, ok := localityOf(country); ok {
+		return l.Currency
+	}
+	return CurrencyUSD
+}
+
+// USDCardOffered reports whether a payer in country may pay by card in USD
+// instead of the local price.
+func USDCardOffered(country string) bool {
+	l, ok := localityOf(country)
+	return ok && l.USDCard
+}

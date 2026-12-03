@@ -78,15 +78,21 @@ func TestActivator_DuplicateCancelFailureIsRetried(t *testing.T) {
 
 // fakePending is an in-memory PendingSubscriptions.
 type fakePending struct {
-	row   billing.Checkout
-	found bool
-	err   error
-	since time.Time
+	row      billing.Checkout
+	found    bool
+	err      error
+	since    time.Time
+	resolved []string
 }
 
 func (p *fakePending) LatestPendingSubscription(_ context.Context, _, _ string, since time.Time) (billing.Checkout, bool, error) {
 	p.since = since
 	return p.row, p.found, p.err
+}
+
+func (p *fakePending) ResolveStatus(_ context.Context, id string, st billing.Status, _, msg string) (billing.Checkout, bool, error) {
+	p.resolved = append(p.resolved, id+":"+string(st))
+	return billing.Checkout{PromptID: id, Status: st, Error: msg}, true, nil
 }
 
 func TestSubscriptionCheckout_ReusesOpenCheckout(t *testing.T) {

@@ -25,14 +25,6 @@ type Templates struct {
 	ATSInterviewProposed string
 	// ATSApplicantNew must match MESSAGE_TEMPLATE_ATS_APPLICANT_NEW.
 	ATSApplicantNew string
-	// PaymentReceipt is emailed once per paid checkout when its purchase
-	// is activated.
-	PaymentReceipt string
-}
-
-// PaymentReceiptTemplate returns the payment receipt template.
-func (t Templates) PaymentReceiptTemplate() string {
-	return OrDefault(t.PaymentReceipt, DefaultTemplatePaymentReceipt)
 }
 
 // Ready returns the matches-ready template (every-match alert).

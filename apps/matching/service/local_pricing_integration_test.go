@@ -21,7 +21,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/billing"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
-	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/tests/integration/testhelpers"
 )
@@ -65,9 +64,8 @@ type localEnv struct {
 	sessions *hostedSessions
 	act      *billing.Activator
 	rec      *billing.Reconciler
+	store    *billing.Store
 	mux      *http.ServeMux
-	mu       sync.Mutex
-	mails    []notify.Message
 }
 
 // newLocalEnv wires checkout (hosted sessions + billing subscriptions), the
@@ -93,16 +91,8 @@ func newLocalEnv(t *testing.T) *localEnv {
 	gw := billing.NewPaymentGatewayWithCheckout(nil, e.sessions, billing.GatewayOptions{
 		PublicSiteURL: "https://stawicv.test", Partition: billing.Partition{TenantID: "ten_cv", PartitionID: "part_cv"},
 	})
-	e.act = billing.NewActivator(store, repo).WithSubscriptions(e.bill, e.bill, repo).
-		WithReceiptSender(&httpv1.ReceiptMailer{
-			Candidates: repo, Template: notify.DefaultTemplatePaymentReceipt, PublicSiteURL: "https://stawicv.test",
-			Send: func(_ context.Context, msg notify.Message) error {
-				e.mu.Lock()
-				defer e.mu.Unlock()
-				e.mails = append(e.mails, msg)
-				return nil
-			},
-		})
+	e.act = billing.NewActivator(store, repo).WithSubscriptions(e.bill, e.bill, repo)
+	e.store = store
 	e.rec = billing.NewReconciler(store, gw, e.act, 100)
 	subs := billing.NewSubscriptionCheckout(e.bill, bindings, "https://stawicv.test").WithPending(store)
 	auth := httpmw.NewCandidateAuth(nil)
@@ -141,15 +131,9 @@ func (e *localEnv) ledger(prompt string) (int64, string, string) {
 	return amount, currency, country
 }
 
-func (e *localEnv) receipts() []notify.Message {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return append([]notify.Message(nil), e.mails...)
-}
-
 // A Kenyan seeker sees, is charged and is receipted KES 1,300 for Starter:
 // billing starts the subscription on the KES catalog with mobile money, the
-// ledger records KES, and one receipt goes out however often activation
+// ledger records KES and the seeker is paid once however often activation
 // fires. Card in USD opens a USD, card-only subscription; Nigeria (local
 // cards) is not offered USD.
 func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
@@ -187,13 +171,6 @@ func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
 	cand, err := e.repo.EnsureByProfileID(e.ctx, "prof_ke")
 	require.NoError(t, err)
 	require.Equal(t, domain.SubscriptionPaid, cand.Subscription)
-	mails := e.receipts()
-	require.Len(t, mails, 1, "one receipt per payment")
-	require.Equal(t, "receipt_"+ref, mails[0].ID)
-	require.Equal(t, "prof_ke", mails[0].ProfileID)
-	require.Equal(t, "KES 1,300", mails[0].Variables["amount"])
-	require.Equal(t, true, mails[0].Variables["renews"])
-	require.NotEmpty(t, mails[0].Variables["access_until"])
 
 	// Card in USD instead.
 	code, body, raw = e.call(http.MethodPost, "/billing/checkout", "prof_ke_card", "KE",
@@ -206,23 +183,44 @@ func TestLocalPricing_SubscriptionInTheSeekersCurrency(t *testing.T) {
 	require.Equal(t, "USD", e.bill.starts[1].Currency)
 	require.Equal(t, []string{"card"}, e.bill.starts[1].Methods)
 
+	// A seeker who opens a KES checkout and then switches to card in USD has
+	// one open checkout: the KES subscription is cancelled in billing and
+	// its ledger row failed.
+	code, body, raw = e.call(http.MethodPost, "/billing/checkout", "prof_switch", "KE", map[string]string{"plan_id": "starter"})
+	require.Equal(t, http.StatusOK, code, raw)
+	kesRef := body["prompt_id"].(string)
+	kesSub := e.bill.starts[2].PlanID
+	require.Equal(t, "bp_kes", kesSub)
+	code, body, raw = e.call(http.MethodPost, "/billing/checkout", "prof_switch", "KE",
+		map[string]string{"plan_id": "starter", "currency": "USD"})
+	require.Equal(t, http.StatusOK, code, raw)
+	require.NotEqual(t, kesRef, body["prompt_id"])
+	require.Len(t, e.bill.cancels, 1, "the KES subscription is cancelled")
+	stale, err := e.store.GetByPromptID(e.ctx, kesRef)
+	require.NoError(t, err)
+	require.Equal(t, billing.StatusFailed, stale.Status)
+	var open int
+	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT count(*) FROM candidate_checkouts c JOIN candidate_profiles p
+	  ON p.id = c.candidate_id WHERE p.profile_id = 'prof_switch' AND c.status = 'pending'`).Scan(&open))
+	require.Equal(t, 1, open)
+
 	// Nigeria pays NGN by card: USD is refused before anything is started.
 	code, _, raw = e.call(http.MethodPost, "/billing/checkout", "prof_ng", "NG",
 		map[string]string{"plan_id": "starter", "currency": "USD"})
 	require.Equal(t, http.StatusBadRequest, code, raw)
 	require.Contains(t, raw, "currency_not_offered")
-	require.Len(t, e.bill.starts, 2)
+	require.Len(t, e.bill.starts, 4)
 	// NGN is not published in this test's billing: unavailable, nothing recorded.
 	code, _, raw = e.call(http.MethodPost, "/billing/checkout", "prof_ng", "NG", map[string]string{"plan_id": "starter"})
 	require.Equal(t, http.StatusServiceUnavailable, code, raw)
 	var n int
 	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT count(*) FROM candidate_checkouts`).Scan(&n))
-	require.Equal(t, 2, n)
+	require.Equal(t, 4, n)
 }
 
 // The CV report is a one-time hosted checkout in the local currency (KES
 // 260 on mobile money, in the product partition) or by card in USD; the
-// paid one is receipted once.
+// paid one is activated once with the charged amount on its ledger row.
 func TestLocalPricing_OneTimeReportInLocalCurrency(t *testing.T) {
 	e := newLocalEnv(t)
 	cand, err := e.repo.EnsureByProfileID(e.ctx, "prof_rep")
@@ -265,10 +263,10 @@ func TestLocalPricing_OneTimeReportInLocalCurrency(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.NoError(t, e.act.Activate(e.ctx, ref, billing.StatusPaid, "", ""))
-	mails := e.receipts()
-	require.Len(t, mails, 1)
-	require.Equal(t, "KES 260", mails[0].Variables["amount"])
-	require.Equal(t, "CV ATS Report", mails[0].Variables["item_name"])
-	require.Equal(t, false, mails[0].Variables["renews"])
-	require.Empty(t, mails[0].Variables["access_until"])
+	row, err := e.store.GetByPromptID(e.ctx, ref)
+	require.NoError(t, err)
+	require.Equal(t, billing.StatusPaid, row.Status)
+	require.NotNil(t, row.ActivatedAt)
+	require.Equal(t, int64(26000), row.AmountCents)
+	require.Equal(t, "KES", row.Currency)
 }

@@ -169,8 +169,6 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 		out = intakeReplyMessage(w.IntakeLinkTemplate, w.IntakeHelpTemplate, w.IntakePayTemplate, msg.ID, payload)
 	case models.OutboxKindPostExpiring:
 		out = postExpiringNotice(w.PostExpiringTemplate, msg.ID, payload)
-	case models.OutboxKindPaymentReceipt:
-		out = receiptNotice(msg.ID, payload)
 	default:
 		out = interviewMessage(w.Template, msg.ID, payload)
 	}

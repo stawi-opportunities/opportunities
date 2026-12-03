@@ -312,10 +312,17 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 		}
 		return cause
 	}
+	plan := ""
+	if h.Plans != nil {
+		plan, _ = h.Plans.PlanCodeFor(ctx, evt.PlanID)
+	}
+	// The renewal is paid in the subscription's currency: its methods and
+	// its ledger row follow the same resolution.
+	amount, currency := h.renewalPrice(ctx, evt.PlanID, plan, evt.Currency)
 	pay, err := h.Collection.CollectPayment(ctx, CollectPaymentRequest{
 		InvoiceID: evt.InvoiceID,
 		ReturnURL: h.ReturnURL,
-		Methods:   MethodsFor(evt.Currency),
+		Methods:   MethodsFor(currency),
 	})
 	if err != nil {
 		return release(err)
@@ -324,10 +331,6 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 		log.Info("billing lifecycle: renewal invoice already paid; no reminder")
 		return nil
 	}
-	plan := ""
-	if h.Plans != nil {
-		plan, _ = h.Plans.PlanCodeFor(ctx, evt.PlanID)
-	}
 	if h.Ledger != nil && pay.SessionRef != "" && strings.TrimSpace(evt.ExternalEntityID) != "" {
 		row := Checkout{
 			PromptID:              pay.SessionRef,
@@ -335,13 +338,13 @@ func (h *LifecycleHandler) paymentFailed(ctx context.Context, evt LifecycleEvent
 			PlanID:                plan,
 			Route:                 string(RouteCheckout),
 			Status:                StatusPending,
-			Currency:              strings.ToUpper(evt.Currency),
+			AmountCents:           amount,
+			Currency:              currency,
 			RedirectURL:           pay.PageURL,
 			Kind:                  KindSubscription,
 			BillingSubscriptionID: evt.SubscriptionID,
 			BillingInvoiceID:      evt.InvoiceID,
 		}
-		h.priceRenewal(ctx, &row, evt.PlanID)
 		if err := h.Ledger.Create(ctx, row); err != nil {
 			if !permanentLedgerError(err) {
 				return release(fmt.Errorf("billing lifecycle: record renewal checkout: %w", err))
@@ -378,22 +381,21 @@ func permanentLedgerError(err error) bool {
 	return strings.HasPrefix(code, "22") || strings.HasPrefix(code, "23")
 }
 
-// priceRenewal records what a renewal invoice charges on its ledger row:
-// the monthly price of the billing plan the subscription is on, in that
-// plan's currency (the catalog version it started on). Falls back to the
-// seeker plan's price in the event currency.
-func (h *LifecycleHandler) priceRenewal(ctx context.Context, row *Checkout, billingPlanID string) {
+// renewalPrice is the currency a renewal is paid in and its monthly
+// price: the binding of the billing plan the subscription is on (the
+// catalog version it started on, so its own currency and price), else the
+// event's currency, else USD, priced from the seeker plan (0 when unknown).
+func (h *LifecycleHandler) renewalPrice(ctx context.Context, billingPlanID, planCode, eventCurrency string) (int64, string) {
 	if h.Plans != nil && billingPlanID != "" {
-		if b, err := h.Plans.BindingOf(ctx, billingPlanID); err == nil {
-			row.AmountCents, row.Currency = b.AmountCents, normCurrency(b.Currency)
-			return
+		if b, err := h.Plans.BindingOf(ctx, billingPlanID); err == nil && strings.TrimSpace(b.Currency) != "" {
+			return b.AmountCents, normCurrency(b.Currency)
 		}
 	}
-	p, ok := PlanByID(PlanID(row.PlanID))
-	if !ok {
-		return
+	currency := normCurrency(eventCurrency)
+	if p, ok := PlanByID(PlanID(planCode)); ok {
+		if price, ok := PriceInCurrency(p, currency); ok {
+			return price.AmountMinor, currency
+		}
 	}
-	if price, ok := PriceInCurrency(p, normCurrency(row.Currency)); ok {
-		row.AmountCents, row.Currency = price.AmountMinor, price.Currency
-	}
+	return 0, currency
 }

@@ -117,6 +117,10 @@ func PlansHandler() http.HandlerFunc {
 			out.Currency = out.Plans[0].Price.Currency
 		}
 		w.Header().Set("Content-Type", "application/json")
+		// Priced per caller country: shared caches must not serve one
+		// country's prices to another.
+		w.Header().Set("Cache-Control", "private")
+		w.Header().Set("Vary", "CF-IPCountry")
 		_ = json.NewEncoder(w).Encode(out)
 	}
 }
@@ -259,6 +263,11 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			res, err = deps.Subscriptions.Start(ctx, creq)
 		} else {
 			res, err = deps.Gateway.CreateCheckout(ctx, creq)
+		}
+		if errors.Is(err, billing.ErrPaymentInProgress) {
+			httpmw.ProblemJSON(w, http.StatusConflict, "payment_in_progress",
+				"your payment is being confirmed; your plan starts in a moment")
+			return
 		}
 		if errors.Is(err, billing.ErrGatewayUnavailable) {
 			log.WithError(err).WithField("currency", price.Currency).Warn("billing/checkout: billing unavailable")
