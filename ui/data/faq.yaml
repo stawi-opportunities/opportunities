@@ -50,7 +50,7 @@ categories:
       - q: "How much does it cost to post a job?"
         a: "Your first job post is free for {freePostDays} days. After that a post costs {post7} for 7 days, {post14} for 14 days or {post30} for 30 days, paid once on our secure checkout. Buying 5 or 10 posts of one length at once is cheaper: see the [pricing page](/pricing/). You can add days to a live post at the same prices, and nothing renews on its own."
       - q: "Can I get a refund for a job post?"
-        a: "Yes, the same 14-day money-back guarantee applies. When we refund a job post payment, the posts it paid for come off the board and any unused posts from a pack are cancelled. Your applicants stay in your list. Read the [refund policy](/refunds/)."
+        a: "Yes, the same 14-day money-back guarantee applies. When we refund a job post payment, a post it put up comes off the board, days it added to a post are taken off again, and any unused posts from a pack are cancelled. Your applicants stay in your list. Read the [refund policy](/refunds/)."
       - q: "Do you apply to jobs for me?"
         a: "No. You apply yourself, on the employer's site or the board that published the job, so you control every application."
 

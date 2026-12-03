@@ -90,6 +90,7 @@ func TestParsePostingCatalog_Rejects(t *testing.T) {
 		"pack of one":   `{"posting":{"freePostDays":7,"durations":[{"days":7,"usdCents":500}],"packs":[{"posts":1,"discountPercent":10}]}}`,
 		"free pack":     `{"posting":{"freePostDays":7,"durations":[{"days":7,"usdCents":500}],"packs":[{"posts":5,"discountPercent":100}]}}`,
 		"not json":      `{`,
+		"free not sold": `{"posting":{"freePostDays":5,"durations":[{"days":7,"usdCents":500}]}}`,
 		"negative disc": `{"posting":{"freePostDays":7,"durations":[{"days":7,"usdCents":500}],"packs":[{"posts":5,"discountPercent":-1}]}}`,
 	} {
 		_, err := billing.ParsePostingCatalog([]byte(doc))

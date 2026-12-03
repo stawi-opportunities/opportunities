@@ -14,6 +14,10 @@ const (
 	// DefaultTemplatePostExpiring tells a poster their post ends soon, with
 	// the link to add days (variables job_title, expires_at, extend_url).
 	DefaultTemplatePostExpiring = "template.opportunities.post.expiring"
+	// MetaTemplatePostExpiring is the Meta utility template the expiry
+	// reminder is sent as on WhatsApp (body {{1}} = the job title), owner
+	// checklist docs/ops/whatsapp-owner-checklist.md 8.4.
+	MetaTemplatePostExpiring = "stawi_post_expiring"
 )
 
 // PostingCatalog is the paid-posting templates the ATS ensures at boot.
@@ -38,6 +42,14 @@ func PostingCatalog(payName, expiringName string) []Definition {
 		},
 		{
 			Name: expiringName, LanguageCode: "en",
+			// A phone-only poster gets it on WhatsApp, usually outside the
+			// 24-hour window: the Meta utility template
+			// MetaTemplatePostExpiring (English only, {{1}} = job_title,
+			// static "Add days" button to the post-a-job page).
+			Extra: map[string]any{"whatsapp": map[string]any{
+				"name": MetaTemplatePostExpiring, "language": "en",
+				"languages": whatsAppTemplateLanguages(), "params": []any{"job_title"},
+			}},
 			Description: "Job post ends soon (to the poster; variables job_title, expires_at, extend_url). Email, SMS and WhatsApp bodies.",
 			Data: map[string]string{
 				"subject": "Your job post{{if .job_title}} \"{{.job_title}}\"{{end}} ends on {{.expires_at}}",

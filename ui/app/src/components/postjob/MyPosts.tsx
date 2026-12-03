@@ -102,7 +102,7 @@ function PostRow({
   useEffect(() => {
     if (extend) rowRef.current?.scrollIntoView({ block: 'start' });
   }, [extend]);
-  const cost = costOf(config, Number(days), { newPost: false });
+  const cost = costOf(config, Number(days), { newPost: awaiting });
   const open = post.status === 'open' && state !== 'removed';
   const title = post.title || post.occupation;
   const place = [post.town, post.country].filter(Boolean).join(', ');
@@ -168,7 +168,9 @@ function PostRow({
             value={days}
             options={config.durationDays.map((d) => ({
               value: String(d),
-              label: <DaysLabel days={d} tag={costLabel(costOf(config, d, { newPost: false }))} />,
+              label: (
+                <DaysLabel days={d} tag={costLabel(costOf(config, d, { newPost: awaiting }))} />
+              ),
             }))}
             onChange={setDays}
             name="renew"

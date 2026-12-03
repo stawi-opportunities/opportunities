@@ -19,6 +19,7 @@ type FakeCheckout struct {
 	n        int
 	Sessions []billing.CheckoutRequest
 	status   map[string]billing.Status
+	refunds  map[string]string
 	// Down makes every call fail (the checkout is unreachable).
 	Down bool
 }
@@ -73,4 +74,32 @@ func (f *FakeCheckout) Last() billing.CheckoutRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.Sessions[len(f.Sessions)-1]
+}
+
+// Refund records a refund (billing.RefundFull or RefundPartial) on
+// promptID's payment, as the checkout reports it.
+func (f *FakeCheckout) Refund(promptID, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.refunds == nil {
+		f.refunds = map[string]string{}
+	}
+	f.refunds[promptID] = state
+}
+
+// CheckoutRefund reports the refund the test recorded (none by default).
+func (f *FakeCheckout) CheckoutRefund(_ context.Context, promptID string) (billing.RefundStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Down {
+		return billing.RefundStatus{}, fmt.Errorf("checkout unreachable")
+	}
+	return billing.RefundStatus{State: f.refunds[promptID], Currency: "USD"}, nil
+}
+
+// Opened is how many checkout sessions were opened.
+func (f *FakeCheckout) Opened() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.Sessions)
 }

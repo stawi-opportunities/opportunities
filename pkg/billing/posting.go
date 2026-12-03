@@ -81,6 +81,9 @@ func ParsePostingCatalog(raw []byte) (PostingCatalog, error) {
 		}
 		seen[d.Days] = true
 	}
+	if !seen[c.FreePostDays] {
+		return PostingCatalog{}, fmt.Errorf("posting catalog: freePostDays %d is not one of the durations", c.FreePostDays)
+	}
 	packs := map[int]bool{}
 	for _, p := range c.Packs {
 		if p.Posts <= 1 || p.DiscountPercent < 0 || p.DiscountPercent >= 100 || packs[p.Posts] {

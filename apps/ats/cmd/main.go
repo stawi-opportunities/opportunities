@@ -354,6 +354,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 				} else if n > 0 {
 					util.Log(bgCtx).WithField("expired", n).Info("ats: expired posts closed")
 				}
+				if n, err := biz.PurgeUnpaidPosts(bgCtx, 200); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: unpaid post purge failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("purged", n).Info("ats: abandoned unpaid posts deleted")
+				}
 				if n, err := biz.RemindExpiringPosts(bgCtx, 200); err != nil {
 					util.Log(bgCtx).WithError(err).Warn("ats: post reminder sweep failed")
 				} else if n > 0 {
@@ -375,6 +380,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		}
 		t := time.NewTicker(reconcileEvery)
 		defer t.Stop()
+		// Refunds the checkout reports are checked less often (each paid
+		// checkout of the last 30 days is asked about).
+		refunds := time.NewTicker(10 * time.Minute)
+		defer refunds.Stop()
 		for {
 			select {
 			case <-bgCtx.Done():
@@ -384,6 +393,12 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 					util.Log(bgCtx).WithError(err).Warn("ats: posting payment sweep failed")
 				} else if res.Activated > 0 || res.Failed > 0 {
 					util.Log(bgCtx).WithField("activated", res.Activated).WithField("failed", res.Failed).Info("ats: posting payments resolved")
+				}
+			case <-refunds.C:
+				if n, err := biz.SweepPostRefunds(bgCtx, 500); err != nil {
+					util.Log(bgCtx).WithError(err).Warn("ats: posting refund sweep failed")
+				} else if n > 0 {
+					util.Log(bgCtx).WithField("refunded", n).Info("ats: refunded posting payments applied")
 				}
 			}
 		}

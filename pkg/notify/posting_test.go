@@ -44,6 +44,17 @@ func TestPostingCatalog_Renders(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"en", "sw"}, langs[notify.DefaultTemplatePostIntakePay])
 	require.ElementsMatch(t, []string{"en"}, langs[notify.DefaultTemplatePostExpiring])
+	for _, d := range notify.PostingCatalog("", "") {
+		if d.Name != notify.DefaultTemplatePostExpiring {
+			require.Nil(t, d.Extra, "replies in the 24-hour window need no Meta template")
+			continue
+		}
+		wa, ok := d.Extra["whatsapp"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, notify.MetaTemplatePostExpiring, wa["name"])
+		require.Equal(t, "en", wa["language"])
+		require.Equal(t, []any{"job_title"}, wa["params"])
+	}
 	custom := notify.PostingCatalog("x.pay", "x.exp")
 	require.Equal(t, "x.pay", custom[0].Name)
 	require.Equal(t, "x.exp", custom[2].Name)

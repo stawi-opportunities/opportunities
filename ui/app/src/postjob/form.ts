@@ -384,6 +384,11 @@ export type PostCost =
   | { kind: 'price'; cents: number }
   | { kind: 'unknown' };
 
+/**
+ * What a length costs, in the server's order: the free post (for a new post
+ * or one still awaiting its first payment: newPost), then an unused paid
+ * post of that length, then the price.
+ */
 export function costOf(
   cfg: Pick<PostingConfig, 'freePostAvailable' | 'freePostDays' | 'prices' | 'credits'>,
   days: number,

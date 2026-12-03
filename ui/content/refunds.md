@@ -23,9 +23,10 @@ Stawi Labs Limited ("Stawi", "we", "us"). It forms part of our
   a pack of posts, or days added to a post).
 - **When we refund a pass,** the pass ends and your account goes back to
   the free plan. Your CV and profile stay.
-- **When we refund a job post payment,** the posts it paid for come off
-  the board (including a post it added days to), and any posts of a pack
-  you have not used yet are cancelled. The applicants you already have
+- **When we refund a job post payment,** a post it put up comes off the
+  board; days it added to a post are taken off again (the post stays up
+  until its earlier end, or comes down if that has passed); and any posts
+  of a pack you have not used yet are cancelled. The applicants you already have
   stay in your list. Your one free post is not a payment and is not
   affected.
 - **It does not depend on results.** {{< brand >}} is not an employer or

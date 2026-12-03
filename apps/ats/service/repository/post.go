@@ -18,6 +18,10 @@ type PostLimits struct {
 	PerPosterPerDay int64
 	OpenPerPoster   int64
 	GlobalPerDay    int64
+	// WaitingPerPoster caps the poster's posts awaiting payment (these
+	// count toward no other limit: an abandoned checkout must not use up
+	// the day's posts).
+	WaitingPerPoster int64
 }
 
 // Partition is a tenancy partition rows are written in and read from.
@@ -79,14 +83,28 @@ type PostRepository interface {
 	UnusedCredits(ctx context.Context, part Partition, poster string) (map[int]int, error)
 	// CreditUsedOn reports whether a credit of promptID was spent on postID.
 	CreditUsedOn(ctx context.Context, part Partition, promptID, postID string) (bool, error)
+	// PosterLoad counts the poster's running posts and the posts they
+	// created since since (every partition): the limits, checked before a
+	// checkout is opened for a post (Create checks them again under lock).
+	// Posts awaiting payment count only as waiting.
+	PosterLoad(ctx context.Context, poster string, since time.Time) (open, created, waiting int64, err error)
+	// PurgeUnpaid deletes up to limit posts (and their jobs) that waited
+	// for payment since before before: abandoned checkouts. A payment that
+	// settles later still grants its credit.
+	PurgeUnpaid(ctx context.Context, before time.Time, limit int) (int, error)
 	// PostOfPayment is the first post a credit of promptID was spent on,
 	// or "".
 	PostOfPayment(ctx context.Context, part Partition, promptID string) (string, error)
 	// PendingFor is the post waiting on checkout promptID in part, or nil.
 	PendingFor(ctx context.Context, part Partition, promptID string) (*PostedJob, error)
-	// RevokeCredits withdraws every credit of promptID and returns the
-	// posts that used them.
-	RevokeCredits(ctx context.Context, part Partition, promptID string, now time.Time) ([]string, error)
+	// SpentCredits are promptID's spent credits not withdrawn yet, with
+	// what each did to its post (a refund undoes them one by one, each
+	// withdrawal written with its post change: CreditUse.Revoke).
+	SpentCredits(ctx context.Context, part Partition, promptID string) ([]SpentCredit, error)
+	// RevokeCredit withdraws one credit (already withdrawn: no-op).
+	RevokeCredit(ctx context.Context, part Partition, id string, now time.Time) error
+	// RevokeUnusedCredits withdraws promptID's unused credits.
+	RevokeUnusedCredits(ctx context.Context, part Partition, promptID string, now time.Time) error
 	// DueForReminder is up to limit running posts ending in (now, before]
 	// whose current expiry was not reminded of yet, in any partition.
 	DueForReminder(ctx context.Context, now, before time.Time, limit int) ([]PostedJob, error)
@@ -151,15 +169,25 @@ func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJo
 			return fmt.Errorf("%w: at most %d posts running at once; close one first", models.ErrRateLimited, limits.OpenPerPoster)
 		}
 		var mine int64
-		if err := tx.Model(&models.Post{}).Where("poster_profile_id = ? AND created_at >= ?", poster, now.Add(-24*time.Hour)).
+		if err := tx.Model(&models.Post{}).Where("poster_profile_id = ? AND created_at >= ? AND closed_reason <> ?", poster, now.Add(-24*time.Hour), models.PostUnpaid).
 			Count(&mine).Error; err != nil {
 			return fmt.Errorf("ats: count posts: %w", err)
 		}
 		if mine >= limits.PerPosterPerDay {
 			return fmt.Errorf("%w: at most %d new posts a day; try again tomorrow", models.ErrRateLimited, limits.PerPosterPerDay)
 		}
+		if pj.Post.ClosedReason == models.PostUnpaid {
+			var waiting int64
+			if err := tx.Model(&models.Post{}).Where("poster_profile_id = ? AND closed_reason = ?", poster, models.PostUnpaid).
+				Count(&waiting).Error; err != nil {
+				return fmt.Errorf("ats: count posts awaiting payment: %w", err)
+			}
+			if waiting >= limits.WaitingPerPoster {
+				return fmt.Errorf("%w: you have %d posts waiting for payment; pay for one or close it first", models.ErrRateLimited, waiting)
+			}
+		}
 		var all int64
-		if err := tx.Model(&models.Post{}).Where("created_at >= ?", now.Add(-24*time.Hour)).Count(&all).Error; err != nil {
+		if err := tx.Model(&models.Post{}).Where("created_at >= ? AND closed_reason <> ?", now.Add(-24*time.Hour), models.PostUnpaid).Count(&all).Error; err != nil {
 			return fmt.Errorf("ats: count all posts: %w", err)
 		}
 		if all >= limits.GlobalPerDay {
@@ -180,7 +208,7 @@ func (r *postRepository) Create(ctx context.Context, part Partition, pj PostedJo
 			}
 		}
 		if ent.CreditDays > 0 {
-			if err := spendCredit(tx, poster, pj.Job.ID, CreditUse{Days: ent.CreditDays}, now); err != nil {
+			if err := spendCredit(tx, poster, pj.Job.ID, CreditUse{Days: ent.CreditDays, Effect: models.CreditPutUp}, now); err != nil {
 				return err
 			}
 		}
@@ -202,7 +230,7 @@ func (r *postRepository) CountCreatedSince(ctx context.Context, since time.Time)
 func (r *postRepository) countAllSince(ctx context.Context, since time.Time) (int64, error) {
 	var n int64
 	if err := r.pool.DB(SystemScope(ctx, "posts: site-wide daily cap"), false).Model(&models.Post{}).
-		Where("created_at >= ?", since).Count(&n).Error; err != nil {
+		Where("created_at >= ? AND closed_reason <> ?", since, models.PostUnpaid).Count(&n).Error; err != nil {
 		return 0, fmt.Errorf("ats: count all posts: %w", err)
 	}
 	return n, nil
@@ -287,7 +315,12 @@ func (r *postRepository) Save(ctx context.Context, pj PostedJob, jobFields, post
 				return fmt.Errorf("%w: at most %d posts running at once; close one first", models.ErrRateLimited, reopenLimit)
 			}
 		}
-		if use != nil {
+		switch {
+		case use != nil && len(use.FreeClaimKeys) > 0:
+			if err := insertFreeClaims(tx, part, pj.Post.PosterProfileID, pj.Post.JobID, use.FreeClaimKeys); err != nil {
+				return err
+			}
+		case use != nil:
 			if err := spendCredit(tx, pj.Post.PosterProfileID, pj.Post.JobID, *use, time.Now().UTC()); err != nil {
 				return err
 			}

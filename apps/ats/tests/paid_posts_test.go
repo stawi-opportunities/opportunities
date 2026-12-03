@@ -531,3 +531,311 @@ func (s *PostSuite) outboxPayloads(ctx context.Context, deps *Deps, kind, jobID 
 	}
 	return out
 }
+
+// adminRefund records a refund of paymentID through the operator endpoint.
+func (s *PostSuite) adminRefund(ctx context.Context, deps *Deps, paymentID string) (int, map[string]any) {
+	t := s.T()
+	rec := httptest.NewRecorder()
+	body, _ := json.Marshal(map[string]string{"payment_id": paymentID})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/_admin/posts/refund", bytes.NewReader(body))
+	httpmw.RequireAdmin(httpmw.AdminAuthConfig{AllowUnauthenticated: true}, handlers.PostRefundHandler(deps.Svc)).ServeHTTP(rec, req)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	return rec.Code, out
+}
+
+// Refunding a payment that added days takes back only those days: the
+// post stays up to its earlier end, or comes down when that has passed.
+func (s *PostSuite) TestPaidPost_RefundExtensionTakesBackItsDays() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, newPhone())
+	me := srv.as(poster, "")
+	created, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()}) // free, 7 days
+	require.NoError(t, err)
+	id := created.GetPost().GetId()
+	end := expiresAt(t, created.GetPost())
+
+	ext, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 14})
+	require.NoError(t, err)
+	s.pay(ctx, deps, srv, poster, ext.GetPayment().GetPaymentId())
+	code0, out := s.adminRefund(ctx, deps, ext.GetPayment().GetPaymentId())
+	require.Equal(t, http.StatusOK, code0)
+	require.Empty(t, out["posts_taken_down"])
+	require.Equal(t, []any{id}, out["posts_shortened"])
+	got, err := me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: id})
+	require.NoError(t, err)
+	require.Equal(t, "open", got.GetPost().GetStatus(), "the free post keeps running")
+	require.Equal(t, end, expiresAt(t, got.GetPost()), "back to its end before the extension")
+	ls := s.listing(ctx, deps, id)
+	require.True(t, ls[len(ls)-1].Listed)
+	require.Equal(t, end.Format(time.RFC3339), ls[len(ls)-1].Post.ExpiresAt, "the board learns the earlier end")
+	// Recording it again takes nothing more.
+	_, out = s.adminRefund(ctx, deps, ext.GetPayment().GetPaymentId())
+	require.Empty(t, out["posts_shortened"])
+	got, err = me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: id})
+	require.NoError(t, err)
+	require.Equal(t, end, expiresAt(t, got.GetPost()))
+
+	// Extended in its last day, refunded after the earlier end passed:
+	// it comes down.
+	ext2, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 7})
+	require.NoError(t, err)
+	s.pay(ctx, deps, srv, poster, ext2.GetPayment().GetPaymentId())
+	s.setExpiry(ctx, deps, id, time.Now().Add(6*24*time.Hour)) // 7 days added, earlier end a day ago
+	_, out = s.adminRefund(ctx, deps, ext2.GetPayment().GetPaymentId())
+	require.Equal(t, []any{id}, out["posts_taken_down"])
+	got, err = me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: id})
+	require.NoError(t, err)
+	require.Equal(t, "refunded", got.GetPost().GetStatus())
+}
+
+// A full refund the checkout reports is applied by the sweep, through the
+// same path as the operator endpoint; a partial one is left to an
+// operator; nothing happens without a refund.
+func (s *PostSuite) TestPaidPost_RefundSeenAtCheckout() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, newPhone())
+	me := srv.as(poster, "")
+	_, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	require.NoError(t, err)
+	full, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 14})
+	require.NoError(t, err)
+	s.pay(ctx, deps, srv, poster, full.GetPayment().GetPaymentId())
+	part, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 30})
+	require.NoError(t, err)
+	s.pay(ctx, deps, srv, poster, part.GetPayment().GetPaymentId())
+
+	n, err := deps.Svc.SweepPostRefunds(ctx, 100)
+	require.NoError(t, err)
+	require.Zero(t, n, "no refunds yet")
+
+	deps.Checkout.Refund(full.GetPayment().GetPaymentId(), billing.RefundFull)
+	deps.Checkout.Refund(part.GetPayment().GetPaymentId(), billing.RefundPartial)
+	n, err = deps.Svc.SweepPostRefunds(ctx, 100)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	got, err := me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: full.GetPost().GetId()})
+	require.NoError(t, err)
+	require.Equal(t, "refunded", got.GetPost().GetStatus())
+	got, err = me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: part.GetPost().GetId()})
+	require.NoError(t, err)
+	require.Equal(t, "open", got.GetPost().GetStatus(), "a partial refund is an operator's call")
+	row, err := deps.Ledger.GetByPromptID(repository.SystemScope(ctx, "test"), full.GetPayment().GetPaymentId())
+	require.NoError(t, err)
+	require.Equal(t, billing.StatusRefunded, row.Status)
+
+	n, err = deps.Svc.SweepPostRefunds(ctx, 100)
+	require.NoError(t, err)
+	require.Zero(t, n, "a refunded checkout is not refunded twice")
+}
+
+// A post the limits would refuse opens no checkout: the poster is not sent
+// to pay for something that cannot go up.
+func (s *PostSuite) TestPaidPost_LimitsCheckedBeforeCheckout() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	deps.Svc.PostLimits = repository.PostLimits{PerPosterPerDay: 2, OpenPerPoster: 1, GlobalPerDay: 100}
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, newPhone())
+	me := srv.as(poster, "")
+	first, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()}) // free, running
+	require.NoError(t, err)
+
+	opened := deps.Checkout.Opened()
+	_, err = me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 14})
+	require.Equal(t, connect.CodeResourceExhausted, code(err), "one running post at most")
+	require.Equal(t, opened, deps.Checkout.Opened(), "no checkout opened")
+
+	// Close it: one more may go up, then the daily limit (2) is reached.
+	_, err = me.CloseMyPost(ctx, &atsv1.CloseMyPostRequest{Id: first.GetPost().GetId()})
+	require.NoError(t, err)
+	second, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 14})
+	require.NoError(t, err)
+	require.NotNil(t, second.GetPayment())
+	s.pay(ctx, deps, srv, poster, second.GetPayment().GetPaymentId())
+	opened = deps.Checkout.Opened()
+	_, err = me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 7})
+	require.Equal(t, connect.CodeResourceExhausted, code(err))
+	require.Equal(t, opened, deps.Checkout.Opened())
+
+	// Paying to put an expired post back up is refused at the running limit too.
+	s.setExpiry(ctx, deps, second.GetPost().GetId(), time.Now().Add(-time.Hour))
+	_, err = deps.Svc.ExpirePosts(ctx, 10)
+	require.NoError(t, err)
+	deps.Svc.PostLimits = repository.PostLimits{PerPosterPerDay: 5, OpenPerPoster: 1, GlobalPerDay: 100}
+	third, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_7d_x5"})
+	require.NoError(t, err)
+	s.pay(ctx, deps, srv, poster, third.GetPayment().GetPaymentId())
+	_, err = me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()}) // a paid post, running
+	require.NoError(t, err)
+	opened = deps.Checkout.Opened()
+	_, err = me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: second.GetPost().GetId(), DurationDays: 14})
+	require.Equal(t, connect.CodeResourceExhausted, code(err))
+	require.Equal(t, opened, deps.Checkout.Opened())
+}
+
+// Abandoned checkouts do not use up the day's posts: posts awaiting
+// payment count only against their own cap, and are deleted after a week.
+func (s *PostSuite) TestPaidPost_UnpaidPostsCappedAndPurged() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	deps.Svc.PostLimits = repository.PostLimits{PerPosterPerDay: 2, OpenPerPoster: 5, GlobalPerDay: 100, WaitingPerPoster: 2}
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, newPhone())
+	me := srv.as(poster, "")
+	var waiting []*atsv1.CreatePostResponse
+	for range 2 {
+		w, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 14})
+		require.NoError(t, err)
+		waiting = append(waiting, w)
+	}
+	opened := deps.Checkout.Opened()
+	_, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 30})
+	require.Equal(t, connect.CodeResourceExhausted, code(err), "two posts waiting for payment at most")
+	require.Equal(t, opened, deps.Checkout.Opened())
+
+	// The day's posts are still all there: the free one and one paid.
+	free, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	require.NoError(t, err)
+	require.True(t, free.GetPost().GetFree())
+	s.pay(ctx, deps, srv, poster, waiting[0].GetPayment().GetPaymentId())
+	got, err := me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: waiting[0].GetPost().GetId()})
+	require.NoError(t, err)
+	require.Equal(t, "open", got.GetPost().GetStatus())
+
+	// A week later the abandoned one is gone; a late payment still counts.
+	pool := deps.Frame.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
+	require.NoError(t, pool.DB(repository.SystemScope(ctx, "test"), false).
+		Exec("UPDATE ats_posts SET created_at = ? WHERE job_id IN ?", time.Now().AddDate(0, 0, -8),
+			[]string{waiting[0].GetPost().GetId(), waiting[1].GetPost().GetId()}).Error)
+	n, err := deps.Svc.PurgeUnpaidPosts(ctx, 100)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "only the one still waiting")
+	_, err = me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: waiting[1].GetPost().GetId()})
+	require.Equal(t, connect.CodeNotFound, code(err))
+	s.pay(ctx, deps, srv, poster, waiting[1].GetPayment().GetPaymentId())
+	cfg, err := me.GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+	require.Equal(t, []*atsv1.PostCredits{{Days: 14, Count: 1}}, protoCredits(cfg))
+}
+
+// A post made at a paid length and not paid yet becomes the free post when
+// the poster picks the free length instead.
+func (s *PostSuite) TestPaidPost_UnpaidPostCanBecomeTheFreePost() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, newPhone())
+	me := srv.as(poster, "")
+	w, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 30})
+	require.NoError(t, err)
+	opened := deps.Checkout.Opened()
+	ren, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: w.GetPost().GetId(), DurationDays: 7})
+	require.NoError(t, err)
+	require.Nil(t, ren.GetPayment())
+	require.Equal(t, opened, deps.Checkout.Opened())
+	require.Equal(t, "open", ren.GetPost().GetStatus())
+	require.True(t, ren.GetPost().GetFree())
+	require.WithinDuration(t, time.Now().AddDate(0, 0, 7), expiresAt(t, ren.GetPost()), time.Minute)
+	require.Len(t, s.listing(ctx, deps, w.GetPost().GetId()), 1)
+	cfg, err := me.GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+	require.False(t, cfg.GetFreePostAvailable())
+}
+
+// Days bought for a post whose end passed before the sweep closed it run
+// from the payment, not from the lapsed end.
+func (s *PostSuite) TestPaidPost_ExtensionOfLapsedPostRunsFromNow() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, newPhone())
+	me := srv.as(poster, "")
+	created, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	require.NoError(t, err)
+	id := created.GetPost().GetId()
+	ext, err := me.RenewMyPost(ctx, &atsv1.RenewMyPostRequest{Id: id, DurationDays: 7})
+	require.NoError(t, err)
+	s.setExpiry(ctx, deps, id, time.Now().Add(-3*time.Hour)) // lapsed, not swept yet
+	s.pay(ctx, deps, srv, poster, ext.GetPayment().GetPaymentId())
+	got, err := me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: id})
+	require.NoError(t, err)
+	require.WithinDuration(t, time.Now().AddDate(0, 0, 7), expiresAt(t, got.GetPost()), time.Minute)
+}
+
+// A paid checkout whose activation never completed can be recorded as
+// refunded only with force; after that nothing is granted for it.
+func (s *PostSuite) TestPaidPost_ForceRefundOfStuckActivation() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, newPhone())
+	me := srv.as(poster, "")
+	bought, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_7d_x5"})
+	require.NoError(t, err)
+	prompt := bought.GetPayment().GetPaymentId()
+	// Paid at the provider, activation not run (as after exhausted retries).
+	_, _, err = deps.Ledger.ResolveStatus(repository.SystemScope(ctx, "test"), prompt, billing.StatusPaid, "", "")
+	require.NoError(t, err)
+
+	code0, _ := s.adminRefund(ctx, deps, prompt)
+	require.Equal(t, http.StatusConflict, code0, "it may be being applied")
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", bytes.NewReader([]byte(`{"payment_id":"`+prompt+`","force":true}`)))
+	httpmw.RequireAdmin(httpmw.AdminAuthConfig{AllowUnauthenticated: true}, handlers.PostRefundHandler(deps.Svc)).ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	deps.Checkout.Pay(prompt)
+	_, err = deps.Svc.ReconcilePostPayments(ctx)
+	require.NoError(t, err)
+	st, err := me.GetPostPayment(ctx, &atsv1.GetPostPaymentRequest{PaymentId: prompt})
+	require.NoError(t, err)
+	require.Equal(t, "refunded", st.GetStatus())
+	cfg, err := me.GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+	require.Empty(t, cfg.GetCredits(), "nothing granted for a refunded checkout")
+}
+
+// A credit withdrawn by a refund cannot be spent by a create racing it.
+func (s *PostSuite) TestPaidPost_WithdrawnCreditCannotBeSpent() {
+	t := s.T()
+	ctx, deps, srv := s.start(t)
+	poster := "poster-" + util.IDString()
+	deps.Emails.VerifyPhone(poster, newPhone())
+	me := srv.as(poster, "")
+	_, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp()})
+	require.NoError(t, err)
+	pack, err := me.BuyPostPack(ctx, &atsv1.BuyPostPackRequest{ProductId: "post_14d_x5"})
+	require.NoError(t, err)
+	s.pay(ctx, deps, srv, poster, pack.GetPayment().GetPaymentId())
+	cfg, err := me.GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	results := make(chan *atsv1.CreatePostResponse, 4)
+	for range 4 {
+		wg.Go(func() {
+			if r, err := me.CreatePost(ctx, &atsv1.CreatePostRequest{Post: houseHelp(), DurationDays: 14}); err == nil {
+				results <- r
+			}
+		})
+	}
+	wg.Go(func() { s.adminRefund(ctx, deps, pack.GetPayment().GetPaymentId()) })
+	wg.Wait()
+	close(results)
+	// However the race fell, no post is up on a withdrawn credit.
+	_, _ = s.adminRefund(ctx, deps, pack.GetPayment().GetPaymentId())
+	for r := range results {
+		got, err := me.GetMyPost(ctx, &atsv1.GetMyPostRequest{Id: r.GetPost().GetId()})
+		require.NoError(t, err)
+		require.NotEqual(t, "open", got.GetPost().GetStatus(), "post %s is up on a refunded pack", r.GetPost().GetId())
+	}
+	require.NotNil(t, cfg)
+	cfg, err = me.GetPostingConfig(ctx, &atsv1.GetPostingConfigRequest{})
+	require.NoError(t, err)
+	require.Empty(t, cfg.GetCredits())
+}

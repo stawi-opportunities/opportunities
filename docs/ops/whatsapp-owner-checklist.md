@@ -100,8 +100,8 @@ Messages people send to the "Stawi" number are not answered (it only sends codes
 ## 8. Message templates (submit for approval)
 
 Replies to someone who wrote to us in the last 24 hours need no template. Everything we send
-first — sign-in codes, new-applicant notices, match alerts — must be an approved template,
-and there is no SMS to fall back to. Submit all three in WhatsApp Manager → **Message
+first — sign-in codes, new-applicant notices, match alerts, job post reminders — must be an approved template,
+and there is no SMS to fall back to. Submit all four in WhatsApp Manager → **Message
 templates** → **Create template** (or by API with the system-user token after merge), each in
 **English (`en`) only**. Do not add a Swahili (`sw`) version: the templates are English only
 for now, and the services always request the `en` template, Swahili-speaking contacts
@@ -151,11 +151,27 @@ this template, so it must be approved before WhatsApp routes are switched on (st
 | Footer | `Reply STOP to stop these messages` |
 | Button | Visit website — `See my matches`, static URL `https://stawicv.com/dashboard/#matches` |
 
+### 8.4 `stawi_post_expiring` — a job post ends soon (from the "Stawi CV" number)
+
+The expiry reminder (`template.opportunities.post.expiring`, sent 48 hours before a post
+comes down) names this template in its `extra.whatsapp`, with the post's job title as `{{1}}`;
+the ATS writes it to service-notification at boot when paid posting is configured. A poster
+reached by phone gets it as this template. Submit it before paid posts are switched on.
+
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Your job post {{1}} on Stawi CV ends in 2 days. Add days to keep it up; your applicants stay in your list.` |
+| Sample for {{1}} | `House help` |
+| Footer | `Never ask an applicant for money.` |
+| Button | Visit website — `Add days`, static URL `https://stawicv.com/post-job/#mine` |
+
 Notes:
 
 - Names, the `en` language and the order of `{{1}}` must match exactly: the services send
   these names in `en` with these parameters.
-- The two utility templates are about things the user asked for (their post, their alerts).
+- The utility templates are about things the user asked for (their post, their alerts).
   If Meta re-categorises one as *Marketing*, accept: it still works, costs more, and users who
   block marketing messages will not get it.
 - Until `stawi_login_code` is approved, phone users get sign-in codes only if they messaged us

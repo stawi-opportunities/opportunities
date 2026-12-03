@@ -297,11 +297,25 @@ describe('PostJob: paying for posts', () => {
     expect(unpaid).toHaveTextContent('People cannot see this job yet');
     expect(within(unpaid!).queryByRole('button', { name: 'Edit' })).toBeNull();
     fireEvent.click(within(unpaid!).getByRole('button', { name: 'Pay now' }));
-    expect(within(unpaid!).getByRole('button', { name: 'Pay US$5' })).toBeInTheDocument();
+    // While the free post is unused, a waiting post can still be it (7 days).
+    expect(within(unpaid!).getByRole('button', { name: 'Put the job up' })).toBeInTheDocument();
+    expect(within(unpaid!).getByTestId('renew-panel')).toHaveTextContent('Free');
     expect(within(refunded!).getByTestId('post-state')).toHaveTextContent('Refunded — taken down');
     expect(within(refunded!).queryByRole('button', { name: /Add days|Pay now/ })).toBeNull();
     expect(within(free!).getByTestId('post-free')).toHaveTextContent('Free post');
     expect(within(unpaid!).queryByTestId('post-free')).toBeNull();
+  });
+
+  it('charges a waiting post once the free post is used', async () => {
+    handlers.GetPostingConfig = () => config({ freePostAvailable: false });
+    handlers.ListMyPosts = () => ({
+      posts: [{ id: 'p1', occupation: 'Cook', status: 'awaiting_payment', renewable: true }],
+    });
+    renderAt('/post-job/');
+    const list = await screen.findByTestId('my-posts');
+    const unpaid = list.querySelector('li')!;
+    fireEvent.click(within(unpaid).getByRole('button', { name: 'Pay now' }));
+    expect(within(unpaid).getByRole('button', { name: 'Pay US$5' })).toBeInTheDocument();
   });
 
   it('sells packs from the server prices and lists the paid posts left', async () => {

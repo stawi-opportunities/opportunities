@@ -85,10 +85,20 @@ type PostCredit struct {
 	ProductID string `gorm:"type:varchar(40);not null" json:"product_id"`
 	Days      int    `gorm:"not null;index:ats_post_credits_free,priority:2,where:post_id = '' AND revoked_at IS NULL" json:"days"`
 	// PostID is the post (job id) that used it, "" while unused.
-	PostID    string     `gorm:"type:varchar(50);not null;default:'';index" json:"post_id"`
-	UsedAt    *time.Time `json:"used_at,omitempty"`
+	PostID string     `gorm:"type:varchar(50);not null;default:'';index" json:"post_id"`
+	UsedAt *time.Time `json:"used_at,omitempty"`
+	// Effect is what spending it did to the post: put it up (CreditPutUp)
+	// or added its days to the running post's end (CreditExtended). A
+	// refund undoes exactly that.
+	Effect    string     `gorm:"type:varchar(10);not null;default:''" json:"effect"`
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 }
+
+// What spending a post credit did (PostCredit.Effect).
+const (
+	CreditPutUp    = "up"
+	CreditExtended = "extend"
+)
 
 func (PostCredit) TableName() string { return "ats_post_credits" }
 

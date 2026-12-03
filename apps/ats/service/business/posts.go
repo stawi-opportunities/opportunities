@@ -26,6 +26,11 @@ const (
 	DefaultPostsPerDay      = 3
 	DefaultOpenPostsMax     = 10
 	DefaultPostsGlobalDaily = 500
+	// DefaultPostsWaitingMax caps a poster's posts awaiting payment.
+	DefaultPostsWaitingMax = 3
+	// UnpaidPostRetention: a post still awaiting payment this long after
+	// it was made is deleted (an abandoned checkout).
+	UnpaidPostRetention = 7 * 24 * time.Hour
 	// PostEditsPerDay caps edits per post in 24 hours (each one republishes
 	// the listing and may re-run review).
 	PostEditsPerDay = 10
@@ -55,6 +60,7 @@ func (s *Service) postLimits() repository.PostLimits {
 	l.PerPosterPerDay = orDefault(l.PerPosterPerDay, DefaultPostsPerDay)
 	l.OpenPerPoster = orDefault(l.OpenPerPoster, DefaultOpenPostsMax)
 	l.GlobalPerDay = orDefault(l.GlobalPerDay, DefaultPostsGlobalDaily)
+	l.WaitingPerPoster = orDefault(l.WaitingPerPoster, DefaultPostsWaitingMax)
 	return l
 }
 
@@ -244,8 +250,34 @@ func (s *Service) newPostEntitlement(ctx context.Context, profileID string, part
 	if !ok {
 		return repository.PostEntitlement{}, nil, fmt.Errorf("%w: no price for a %d-day post", models.ErrInvalid, days)
 	}
+	// A post the limits would refuse opens no checkout: refused now, before
+	// the poster is sent to pay (the create checks again under its lock).
+	if err := s.checkPosterLimits(ctx, profileID, true, true, true); err != nil {
+		return repository.PostEntitlement{}, nil, err
+	}
 	payment, err := s.startPostCheckout(ctx, profileID, product)
 	return repository.PostEntitlement{}, payment, err
+}
+
+// checkPosterLimits refuses (ErrRateLimited) what the poster's limits would
+// refuse: a new post today (newPost), one more running post (goesUp) and
+// one more post awaiting payment (waits).
+func (s *Service) checkPosterLimits(ctx context.Context, profileID string, newPost, goesUp, waits bool) error {
+	limits := s.postLimits()
+	open, recent, waiting, err := s.Posts.PosterLoad(ctx, profileID, time.Now().UTC().Add(-24*time.Hour))
+	if err != nil {
+		return err
+	}
+	if waits && waiting >= limits.WaitingPerPoster {
+		return fmt.Errorf("%w: you have %d posts waiting for payment; pay for one or close it first", models.ErrRateLimited, waiting)
+	}
+	if newPost && recent >= limits.PerPosterPerDay {
+		return fmt.Errorf("%w: at most %d new posts a day; try again tomorrow", models.ErrRateLimited, limits.PerPosterPerDay)
+	}
+	if goesUp && open >= limits.OpenPerPoster {
+		return fmt.Errorf("%w: at most %d posts running at once; close one first", models.ErrRateLimited, limits.OpenPerPoster)
+	}
+	return nil
 }
 
 // applyContent copies validated content onto the job and post.
@@ -361,10 +393,10 @@ func (s *Service) CloseMyPost(ctx context.Context, id string) (*repository.Poste
 	if pj.Post.ClosedReason == models.PostClosedByPoster {
 		return pj, nil
 	}
-	return s.closePost(ctx, *pj, models.PostClosedByPoster, time.Now().UTC())
+	return s.closePost(ctx, *pj, models.PostClosedByPoster, time.Now().UTC(), nil)
 }
 
-func (s *Service) closePost(ctx context.Context, pj repository.PostedJob, reason string, now time.Time) (*repository.PostedJob, error) {
+func (s *Service) closePost(ctx context.Context, pj repository.PostedJob, reason string, now time.Time, use *repository.CreditUse) (*repository.PostedJob, error) {
 	wasListed := pj.Post.ClosedReason == ""
 	pj.Post.ClosedReason, pj.Post.ClosedAt = reason, &now
 	pj.Job.Status, pj.Job.Visibility = models.JobStatusClosed, models.VisibilityPrivate
@@ -377,7 +409,7 @@ func (s *Service) closePost(ctx context.Context, pj repository.PostedJob, reason
 		listingReason = ""
 	}
 	return s.savePost(ctx, pj, contentOf(pj), []string{"status", "visibility"},
-		[]string{"closed_reason", "closed_at"}, listingReason, 0, nil)
+		[]string{"closed_reason", "closed_at"}, listingReason, 0, use)
 }
 
 // Renewable reports whether days can be bought for a post at now: it is
@@ -417,6 +449,19 @@ func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32
 	if err != nil {
 		return nil, nil, err
 	}
+	// A post made at a paid length and not paid yet can still be the
+	// poster's free post, at the free length.
+	if pj.Post.ClosedReason == models.PostUnpaid && days == billing.Posting().FreePostDays {
+		free, keys, err := s.freePostAvailable(ctx, pj.Post.PosterProfileID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if free {
+			pj.Post.Free = true
+			out, err := s.addDays(ctx, *pj, days, now, s.postLimits().OpenPerPoster, &repository.CreditUse{FreeClaimKeys: keys})
+			return out, nil, err
+		}
+	}
 	if credits[days] > 0 {
 		// Putting a post back up counts against the running limit.
 		out, err := s.addDays(ctx, *pj, days, now, s.postLimits().OpenPerPoster, &repository.CreditUse{Days: days})
@@ -425,6 +470,13 @@ func (s *Service) RenewMyPost(ctx context.Context, id string, durationDays int32
 	product, ok := billing.PostingProductByID(billing.PostingProductID(days, 1))
 	if !ok {
 		return nil, nil, fmt.Errorf("%w: no price for %d days", models.ErrInvalid, days)
+	}
+	// Paying for a post that is not running puts it (back) up: refused now
+	// when the running-posts limit would refuse it.
+	if pj.Post.ClosedReason != "" {
+		if err := s.checkPosterLimits(ctx, pj.Post.PosterProfileID, false, true, false); err != nil {
+			return nil, nil, err
+		}
 	}
 	payment, err := s.startPostCheckout(ctx, pj.Post.PosterProfileID, product)
 	if err != nil {
@@ -520,7 +572,7 @@ func (s *Service) ExpirePosts(ctx context.Context, batch int) (int, error) {
 	}
 	n := 0
 	for _, pj := range due {
-		if _, err := s.closePost(ctx, pj, models.PostExpired, now); err != nil {
+		if _, err := s.closePost(ctx, pj, models.PostExpired, now, nil); err != nil {
 			// A poster's concurrent edit wins; the next sweep retries.
 			util.Log(ctx).WithError(err).WithField("job_id", pj.Job.ID).Warn("ats: post not expired; retried next sweep")
 			continue
