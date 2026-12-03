@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -449,12 +450,18 @@ func TestAlerts_DailyQuietHoursTemplate(t *testing.T) {
 	a := &whatsappbot.Alerts{
 		DB: func(context.Context, bool) *gorm.DB { return g }, Notify: cli,
 		Template: "template.opportunities.matches.whatsapp", SiteURL: "https://site.test/", Location: nairobi,
-		Wants: func(_ context.Context, cand string) (bool, string) { return wants[cand], "sw" },
-		Now:   func() time.Time { return now },
+		Wants: func(_ context.Context, cand string) (bool, string, error) {
+			if cand == "cand-err" {
+				return false, "", errors.New("db blip")
+			}
+			return wants[cand], "sw", nil
+		},
+		Now: func() time.Time { return now },
 	}
 	require.NoError(t, a.Add(ctx, "cand-a", "profile-a", 2))
 	require.NoError(t, a.Add(ctx, "cand-a", "profile-a", 3))
 	require.NoError(t, a.Add(ctx, "cand-b", "profile-b", 4), "alerts off: nothing queued")
+	require.Error(t, a.Add(ctx, "cand-err", "profile-e", 1), "a failed lookup is not \"off\"")
 	var count int
 	var due time.Time
 	require.NoError(t, db.QueryRow(`SELECT count, next_attempt_at FROM whatsapp_alert_outbox WHERE candidate_id = 'cand-a'`).Scan(&count, &due))

@@ -234,7 +234,7 @@ func (e *Engine) Handle(ctx context.Context, st *State, s Sender, in Input) []Re
 		e.turnOffAlerts(ctx, s)
 		st.reset()
 		return []Reply{{Text: textFor(st.Lang).stopped}}
-	case resumeWords[t]:
+	case resumeWords[t] && st.Flow == flowMenu:
 		st.reset()
 		return append([]Reply{{Text: textFor(st.Lang).resumed}}, e.menu(st))
 	case id == idLanguage || langWords[t] || (st.Flow == flowMenu && (swWords[t] || enWords[t])):
@@ -250,7 +250,9 @@ func (e *Engine) Handle(ctx context.Context, st *State, s Sender, in Input) []Re
 		}
 		st.reset()
 		return append([]Reply{{Text: textFor(st.Lang).languageSet}}, e.menu(st))
-	case menuWords[t] || id == idMenu:
+	// Mid-flow only "menu" leaves: greetings and "sasa"/"anza"/"start" are
+	// ordinary answers there (e.g. the start date "sasa").
+	case id == idMenu || (menuWords[t] && (st.Flow == flowMenu || t == "menu" || t == "menyu")):
 		st.reset()
 		return []Reply{e.menu(st)}
 	case helpWords[t] || id == idHelp:
@@ -440,7 +442,12 @@ func (e *Engine) searchPage(ctx context.Context, st *State, cursor string) []Rep
 	page, err := e.Search.Search(ctx, st.Query, st.Town, cursor, e.pageSize())
 	if err != nil {
 		util.Log(ctx).WithError(err).Warn("whatsappbot: search failed")
+		// Retry the same page: the first page from the town answer, a
+		// later one from MORE (the cursor is kept).
 		st.Step = stepTown
+		if cursor != "" {
+			st.Step = stepResults
+		}
 		return []Reply{{Text: c.searchFailed}}
 	}
 	st.Step, st.Cursor = stepResults, page.Next

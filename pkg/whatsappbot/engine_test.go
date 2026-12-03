@@ -370,3 +370,34 @@ func TestDerivedID_StableValidXID(t *testing.T) {
 	require.Equal(t, "ctbq1g", a[:6], "the timestamp part is the parent's")
 	require.Len(t, DerivedID(parent, "reply", 0), 20)
 }
+
+// Mid-flow, greetings and "sasa" are answers, not "back to the menu".
+func TestEngine_PostStartDateSasaIsAnAnswer(t *testing.T) {
+	h := newHarness(Sender{ContactID: "c1"})
+	h.say("habari")
+	h.tap(idPost, "Tangaza kazi")
+	h.say("Mpishi")
+	h.say("Nakuru")
+	h.say("ruka")
+	rs := h.say("sasa")
+	require.Contains(t, rs[0].Text, "Eleza kazi", "sasa answers the start question")
+	require.Equal(t, "sasa", h.st.Post.Start)
+	rs = h.say("menyu")
+	require.Contains(t, rs[0].Text, "Tafuta kazi", "menu still leaves")
+}
+
+// A failed MORE keeps the place: the next MORE asks for the same page.
+func TestEngine_FailedMoreKeepsTheCursor(t *testing.T) {
+	h := newHarness(Sender{ContactID: "c1"})
+	h.fs.pages["cook|Nairobi|"] = SearchPage{Jobs: []Job{{Title: "Cook", Slug: "c"}}, Next: "p2"}
+	h.fs.pages["cook|Nairobi|p2"] = SearchPage{Jobs: []Job{{Title: "Chef", Slug: "chef"}}}
+	h.say("1")
+	h.say("cook")
+	h.say("Nairobi")
+	h.fs.err = errors.New("down")
+	h.say("more")
+	h.fs.err = nil
+	rs := h.say("more")
+	require.Contains(t, rs[0].Text, "/jobs/chef/")
+	require.Equal(t, "cook|Nairobi|p2|5", h.fs.calls[len(h.fs.calls)-1])
+}

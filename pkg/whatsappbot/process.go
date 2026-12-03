@@ -166,7 +166,7 @@ func (p *Processor) count(rec *SessionRecord, now time.Time) (over, first bool) 
 	if now.Sub(rec.WindowStart) >= window || now.Before(rec.WindowStart) {
 		rec.WindowStart, rec.WindowCount, rec.Throttled = now, 0, false
 	}
-	if y1, m1, d1 := rec.DayStart.Date(); func() bool { y2, m2, d2 := now.Date(); return y1 != y2 || m1 != m2 || d1 != d2 }() {
+	if y1, m1, d1 := rec.DayStart.UTC().Date(); func() bool { y2, m2, d2 := now.UTC().Date(); return y1 != y2 || m1 != m2 || d1 != d2 }() {
 		rec.DayStart, rec.DayCount = now, 0
 	}
 	rec.WindowCount++

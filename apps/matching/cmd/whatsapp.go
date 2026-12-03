@@ -63,12 +63,15 @@ func setupWhatsApp(ctx context.Context, svc *frame.Service, cfg *candidatesconfi
 				Template: notify.OrDefault(cfg.MessageTemplateMatchesWhatsApp, notify.DefaultTemplateMatchesWhatsApp),
 				SiteURL:  cfg.PublicSiteURL, Location: loc,
 				QuietStart: cfg.WhatsAppAlertsQuietStart, QuietEnd: cfg.WhatsAppAlertsQuietEnd,
-				Wants: func(ctx context.Context, candidateID string) (bool, string) {
+				Wants: func(ctx context.Context, candidateID string) (bool, string, error) {
 					var on bool
 					var lang string
 					err := sqlDB.QueryRowContext(ctx, `SELECT comm_whatsapp, comm_whatsapp_lang FROM candidate_profiles
 						WHERE (id = $1 OR profile_id = $1) AND deleted_at IS NULL LIMIT 1`, candidateID).Scan(&on, &lang)
-					return err == nil && on, lang
+					if errors.Is(err, sql.ErrNoRows) {
+						return false, "", nil // the candidate is gone: off
+					}
+					return on, lang, err
 				},
 			}
 			w.loops = append(w.loops, w.alerts.Loop(time.Minute))

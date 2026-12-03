@@ -48,8 +48,9 @@ type Alerts struct {
 	// QuietStart until QuietEnd (default 21 to 7).
 	QuietStart, QuietEnd int
 	// Wants reports whether the candidate still has WhatsApp alerts on and
-	// their language (re-checked when the message is due).
-	Wants func(ctx context.Context, candidateID string) (on bool, lang string)
+	// their language (re-checked when the message is due). An error is a
+	// failed lookup, never "off": the alert is retried.
+	Wants func(ctx context.Context, candidateID string) (on bool, lang string, err error)
 	// Now is the clock (tests).
 	Now func() time.Time
 }
@@ -113,7 +114,10 @@ func (a *Alerts) Add(ctx context.Context, candidateID, profileID string, count i
 	}
 	on, lang := false, ""
 	if a.Wants != nil {
-		on, lang = a.Wants(ctx, candidateID)
+		var err error
+		if on, lang, err = a.Wants(ctx, candidateID); err != nil {
+			return fmt.Errorf("whatsappbot: alert preference: %w", err)
+		}
 	}
 	if !on {
 		return nil
@@ -157,7 +161,12 @@ func (a *Alerts) DeliverDue(ctx context.Context, limit int) (int, error) {
 		}
 		lang := row.Language
 		if a.Wants != nil {
-			on, l := a.Wants(ctx, row.CandidateID)
+			on, l, err := a.Wants(ctx, row.CandidateID)
+			if err != nil {
+				log.WithError(err).Warn("whatsappbot: alert preference lookup failed; will retry")
+				_ = alertOutbox.MarkFailed(db, row.ID, token, leasedoutbox.Backoff(alertRetryBase, alertRetryCap, row.Attempts), nil)
+				continue
+			}
 			if !on {
 				_ = alertOutbox.MarkSent(db, row.ID, token, nil) // turned off while it waited
 				continue
