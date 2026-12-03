@@ -65,6 +65,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/opportunity"
 	"github.com/stawi-opportunities/opportunities/pkg/outbound"
 	"github.com/stawi-opportunities/opportunities/pkg/placement"
+	"github.com/stawi-opportunities/opportunities/pkg/preferences"
 	"github.com/stawi-opportunities/opportunities/pkg/profilecontacts"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 	"github.com/stawi-opportunities/opportunities/pkg/redact"
@@ -333,6 +334,9 @@ func main() {
 		PassEndingSoon:   cfg.MessageTemplatePassEndingSoon,
 		PassEnded:        cfg.MessageTemplatePassEnded,
 	}
+	// Send asks for a recipient's language only where these templates
+	// have text in it (English otherwise); the catalog says which.
+	notify.RegisterCatalog(notifyTemplates)
 	// Soft ensure at runtime so a missed setup Job can self-heal without
 	// blocking boot. Setup path still fails hard if ensure fails.
 	if notificationCli != nil {
@@ -1129,14 +1133,37 @@ func main() {
 		log.Fatal("billing: payment gateway enabled but BILLING_WEBHOOK_SECRET is empty ΓÇö refusing to start (the activation webhook would be unauthenticated)")
 	}
 
-	// Public: catalog only (no identity). Checkout and the rest use authMW.
-	mux.HandleFunc("GET /billing/plans", httpv1.PlansHandler())
+	// Payment currency + message language on the caller's own profile
+	// (service-profile, read and written with the caller's token). Without
+	// PROFILE_SERVICE_URI prices follow the country only and
+	// /me/preferences answers 503.
+	var prefs httpv1.CurrencyPreference
+	prefStore := preferences.NewStore(ctx, cfg.ProfileServiceURI)
+	if prefStore != nil {
+		prefs = prefStore
+	} else {
+		log.Info("preferences: PROFILE_SERVICE_URI unset — prices follow the country only")
+	}
+	var prefHandlerStore httpv1.PreferenceStore
+	if prefStore != nil {
+		prefHandlerStore = prefStore
+	}
+	mux.Handle("GET /me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+	mux.Handle("PUT /me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+	mux.Handle("GET /api/me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+	mux.Handle("PUT /api/me/preferences", authMW(httpv1.MePreferencesHandler(prefHandlerStore)))
+
+	// Public: the catalog answers anyone; a signed-in caller's preferred
+	// currency is the default where their country is offered it.
+	mux.Handle("GET /billing/plans", httpmw.OptionalCandidateAuth(authenticator)(
+		httpv1.PlansHandler(httpv1.PlansDeps{Preferences: prefs})))
 	mux.Handle("POST /billing/checkout", authMW(
 		httpv1.CheckoutHandler(httpv1.CheckoutDeps{
 			Gateway:       billingGateway,
 			Store:         checkoutStore,
 			Candidates:    candidateRepo,
 			Subscriptions: subscriptionCheckout,
+			Preferences:   prefs,
 		}),
 	))
 	// Status enforces ownership via the stored checkout, so it requires the

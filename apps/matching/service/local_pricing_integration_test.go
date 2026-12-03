@@ -97,7 +97,7 @@ func newLocalEnv(t *testing.T) *localEnv {
 	subs := billing.NewSubscriptionCheckout(e.bill, bindings, "https://stawicv.test").WithPending(store)
 	auth := httpmw.NewCandidateAuth(nil)
 	e.mux = http.NewServeMux()
-	e.mux.Handle("GET /billing/plans", httpv1.PlansHandler())
+	e.mux.Handle("GET /billing/plans", httpv1.PlansHandler(httpv1.PlansDeps{}))
 	e.mux.Handle("POST /billing/checkout", auth(httpv1.CheckoutHandler(httpv1.CheckoutDeps{
 		Gateway: gw, Store: store, Candidates: repo, Subscriptions: subs})))
 	e.mux.Handle("POST /me/tools/ats-report", auth(httpv1.ATSReportCheckoutHandler(httpv1.ATSReportDeps{

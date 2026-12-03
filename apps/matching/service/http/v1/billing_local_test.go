@@ -47,7 +47,7 @@ func TestPlansHandler_PricesForTheCallersCountry(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/billing/plans", nil)
 			req.Header.Set("CF-IPCountry", tc.country)
 			rec := httptest.NewRecorder()
-			v1.PlansHandler().ServeHTTP(rec, req)
+			v1.PlansHandler(v1.PlansDeps{}).ServeHTTP(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code)
 			require.Equal(t, "private", rec.Header().Get("Cache-Control"), "priced per country: never shared")
 			var body struct {

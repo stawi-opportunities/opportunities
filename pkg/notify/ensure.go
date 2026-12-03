@@ -42,6 +42,7 @@ func saveAll(ctx context.Context, cli TemplateAdmin, cfg Templates, replace bool
 	}
 	log := util.Log(ctx)
 	defs := Catalog(cfg)
+	RegisterTemplates(defs)
 	var failed []string
 	for _, def := range defs {
 		if err := ensureOne(ctx, cli, def, replace); err != nil {

@@ -27,7 +27,7 @@ func TestPlansHandler_ReturnsCatalogAndRoute(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/billing/plans", nil)
 	req.Header.Set("CF-IPCountry", "KE")
 	rec := httptest.NewRecorder()
-	v1.PlansHandler().ServeHTTP(rec, req)
+	v1.PlansHandler(v1.PlansDeps{}).ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var body struct {

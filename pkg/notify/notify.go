@@ -93,7 +93,9 @@ type Message struct {
 	// profile (a message sender service-notification resolved), never a CV
 	// standalone id.
 	ContactID string
-	// Language optional preferred language code.
+	// Language optional preferred language code. Send asks
+	// service-notification for it only where the template is defined in
+	// it, else English (ResolveLanguage).
 	Language string
 	// Variables become Notification.Payload (template placeholders).
 	Variables map[string]any
@@ -156,7 +158,7 @@ func Send(ctx context.Context, cli notificationv1connect.NotificationServiceClie
 		Id:          msg.ID,
 		Recipient:   recipient,
 		Payload:     payload,
-		Language:    msg.Language,
+		Language:    ResolveLanguage(msg.Template, msg.Language),
 		Template:    msg.Template,
 		Type:        msg.Channel,
 		OutBound:    true,
