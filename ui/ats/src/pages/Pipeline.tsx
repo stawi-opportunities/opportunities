@@ -5,6 +5,7 @@ import { navigate } from "../router";
 import { useAsync } from "../useAsync";
 import { candidateName, errorText, sourceLabel, stageLabel, when } from "../format";
 import { ConfirmDialog, Dialog } from "../components/Dialog";
+import { ApplicantWorkDialog } from "../components/ApplicantWork";
 import { EmptyState, ErrorState, PageHeader, SkeletonList, useToast } from "../components/ui";
 
 const STAGES = ["applied", "screen", "interview", "offer", "hired", "rejected"] as const;
@@ -98,6 +99,7 @@ function JobPipeline({ job }: { job: Job }) {
   const [adding, setAdding] = useState(false);
   const [summary, setSummary] = useState<{ name: string; text: string } | null>(null);
   const [booking, setBooking] = useState<{ id: string; slots: Slot[]; name: string } | null>(null);
+  const [work, setWork] = useState<{ id: string; name: string } | null>(null);
   const toast = useToast();
 
   const apps = appsQ.data ?? [];
@@ -235,6 +237,11 @@ function JobPipeline({ job }: { job: Job }) {
                     >
                       Summarise CV
                     </button>
+                    {a.consent_at && (
+                      <button type="button" className="btn-secondary btn-sm" onClick={() => setWork({ id: a.id, name })}>
+                        Their work
+                      </button>
+                    )}
                     {open && (
                       <button type="button" className="btn-ghost btn-sm text-danger-ink" disabled={busy === a.id} onClick={() => setPending({ kind: "reject", app: a })}>
                         Reject
@@ -326,6 +333,7 @@ function JobPipeline({ job }: { job: Job }) {
       <Dialog open={!!summary} title={`CV summary: ${summary?.name ?? ""}`} onClose={() => setSummary(null)}>
         <p className="whitespace-pre-wrap pb-4 text-main">{summary?.text}</p>
       </Dialog>
+      <ApplicantWorkDialog applicationId={work?.id ?? null} name={work?.name ?? ""} onClose={() => setWork(null)} />
       <SlotDialog
         booking={booking}
         onClose={() => setBooking(null)}

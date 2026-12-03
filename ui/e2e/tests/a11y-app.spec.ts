@@ -53,6 +53,24 @@ const SCREENS: { name: string; next: string; state: () => CandidateState; ready:
     },
   },
   {
+    name: 'CV, My work (photos, past work, links)',
+    next: '/dashboard/#cv',
+    state: () =>
+      candidateState({
+        subscription: 'active',
+        plan: 'starter',
+        portfolio: {
+          photos: [{ id: 'ph-a', caption: 'Braids for a wedding', width: 320, height: 240 }],
+          work: [{ title: 'Cook', where: 'Naivasha', when: '2019 to 2022', description: 'Breakfast for 40 guests.' }],
+          links: [{ url: 'https://instagram.com/mama_salon', label: 'My salon page' }],
+        },
+      }),
+    ready: async (p) => {
+      await p.getByRole('button', { name: 'My work', exact: true }).click();
+      await expect(p.getByTestId('portfolio-tab')).toBeVisible();
+    },
+  },
+  {
     name: 'onboarding step 1',
     next: '/onboarding/',
     state: () => candidateState({ cvPresent: false, draft: { step: 1, fields: {}, messages: [] } }),

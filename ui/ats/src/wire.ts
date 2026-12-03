@@ -9,7 +9,7 @@
  * responses (recorded by apps/ats/tests/wire_record_test.go) and the mappers
  * are tested against it.
  */
-import type { Application, Availability, Dashboard, Interview, Invite, Job, Member, Role, Slot, TalentHit, Workspace } from "./api";
+import type { ApplicantPortfolio, Application, Availability, Dashboard, Interview, Invite, Job, Member, Role, Slot, TalentHit, Workspace } from "./api";
 
 export type WireJob = {
   id?: string;
@@ -213,4 +213,39 @@ export function toInvite(w: WireInvite | undefined): Invite {
     expires_at: opt(x.expiresAt),
     accepted_by: opt(x.acceptedBy),
   };
+}
+
+export type WirePortfolio = {
+  photos?: { id?: string; caption?: string; url?: string; thumbUrl?: string; width?: number; height?: number }[];
+  work?: { title?: string; where?: string; when?: string; description?: string }[];
+  links?: { url?: string; label?: string }[];
+};
+
+/** Empty lists arrive without the field; a photo without a URL cannot be shown. */
+export function toPortfolio(w: WirePortfolio | undefined): ApplicantPortfolio {
+  const p = w ?? {};
+  return {
+    photos: (p.photos ?? [])
+      .map((x) => ({
+        id: s(x.id),
+        caption: s(x.caption),
+        url: s(x.url) || s(x.thumbUrl),
+        thumb_url: s(x.thumbUrl) || s(x.url),
+        width: x.width ?? 0,
+        height: x.height ?? 0,
+      }))
+      .filter((x) => x.url),
+    work: (p.work ?? []).map((x) => ({ title: s(x.title), where: s(x.where), when: s(x.when), description: s(x.description) })),
+    links: (p.links ?? []).map((x) => ({ url: s(x.url), label: s(x.label) })).filter((x) => safeLink(x.url)),
+  };
+}
+
+/** Only http(s) links reach an href (the server checks too; belt and braces). */
+export function safeLink(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return (u.protocol === "http:" || u.protocol === "https:") && !!u.hostname;
+  } catch {
+    return false;
+  }
 }

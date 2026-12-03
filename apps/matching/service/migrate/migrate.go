@@ -17,6 +17,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 )
 
@@ -55,6 +56,7 @@ func Models() []any {
 	models = append(models, billing.Schema()...)
 	models = append(models, candidatestore.Schema()...)
 	models = append(models, destination.Schema()...)
+	models = append(models, portfolio.Schema()...)
 	return models
 }
 

@@ -51,6 +51,7 @@ type Deps struct {
 	Outbox      repository.OutboxRepository
 	Idempotency repository.IdempotencyRepository
 	Talent      *FakeTalent
+	Portfolios  *FakePortfolios
 	Partitions  *FakePartitions
 	Emails      *FakeEmails
 	// cfg is the service config, reused by OwnerDatastore.
@@ -164,6 +165,7 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	idem := repository.NewIdempotencyRepository(ctx, dbPool, workMan)
 
 	talent := NewFakeTalent()
+	portfolios := NewFakePortfolios()
 	partitions := &FakePartitions{TenantID: "stawicv-tenant"}
 	emails := &FakeEmails{}
 	biz := business.NewService(business.Deps{
@@ -182,6 +184,7 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		AiRuns:       repository.NewAiRunRepository(ctx, dbPool, workMan),
 		Idempotency:  idem,
 		Matching:     talent,
+		Portfolios:   portfolios,
 		Billing:      business.LedgerBillingEmitter{Prefix: "result_hire"},
 		Notify: business.NotificationNotifier{
 			Outbox: outbox, Notify: notifyClient, RetryBase: time.Millisecond,
@@ -197,6 +200,7 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		Outbox:      outbox,
 		Idempotency: idem,
 		Talent:      talent,
+		Portfolios:  portfolios,
 		Partitions:  partitions,
 		Emails:      emails,
 		cfg:         cfg,

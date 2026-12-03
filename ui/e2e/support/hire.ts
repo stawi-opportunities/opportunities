@@ -79,6 +79,10 @@ export function hireBackend(
     emailOf?: Record<string, string>;
     /** ListMyInterviews fails (a candidate sees an error, not "none"). */
     failMyInterviews?: boolean;
+    /** GetApplicantPortfolio answers by application id (proto field names). */
+    portfolios?: Record<string, { photos?: object[]; work?: object[]; links?: object[] }>;
+    /** GetApplicantPortfolio fails with this Connect code and HTTP status. */
+    portfolioError?: { code: string; status: number };
   } = {}
 ) {
   const jobs: Job[] = [...(seed.jobs ?? [])];
@@ -192,6 +196,14 @@ export function hireBackend(
     },
     HireApplication: (b) => ({ application: Object.assign(apps.find((x) => x.id === b.id)!, { stage: 'hired' }) }),
     ListMyApplications: () => ({ applications: seed.myApps ?? [] }),
+    // As apps/ats: the application in this workspace, with consent, then matching.
+    GetApplicantPortfolio: (b) => {
+      if (seed.portfolioError) throw new RpcError(seed.portfolioError.code, seed.portfolioError.status, 'portfolio unavailable');
+      const a = apps.find((x) => x.id === b.application_id);
+      if (!a) throw new RpcError('not_found', 404, 'application not found');
+      if (!a.consent_at) throw new RpcError('failed_precondition', 400, 'the candidate has not shared their profile');
+      return seed.portfolios?.[a.id] ?? { photos: [], work: [], links: [] };
+    },
     ListInterviews: (b) => ({ interviews: seed.interviews?.[String(b.application_id)] ?? [] }),
     ListInterviewSlots: (b) => ({ slots: seed.slots?.[String(b.interview_id)] ?? [] }),
     // Candidate side: only the caller's own application (as apps/ats).

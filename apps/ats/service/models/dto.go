@@ -163,3 +163,35 @@ type TalentHit struct {
 	Score       float32 `json:"score,omitempty"`
 	Summary     string  `json:"summary,omitempty"`
 }
+
+// Portfolio is an applicant's "My work" as matching shares it with an
+// employer they applied to. Photo URLs are signed and short-lived.
+type Portfolio struct {
+	Photos []PortfolioPhoto `json:"photos"`
+	Work   []PortfolioWork  `json:"work"`
+	Links  []PortfolioLink  `json:"links"`
+}
+
+// PortfolioPhoto is one photo of an applicant's work.
+type PortfolioPhoto struct {
+	ID       string `json:"id"`
+	Caption  string `json:"caption"`
+	URL      string `json:"url"`
+	ThumbURL string `json:"thumb_url"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+}
+
+// PortfolioWork is one past-work entry.
+type PortfolioWork struct {
+	Title       string `json:"title"`
+	Where       string `json:"where"`
+	When        string `json:"when"`
+	Description string `json:"description"`
+}
+
+// PortfolioLink is a link to the applicant's work.
+type PortfolioLink struct {
+	URL   string `json:"url"`
+	Label string `json:"label"`
+}

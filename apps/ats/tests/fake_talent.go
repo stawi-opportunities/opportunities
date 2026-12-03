@@ -46,3 +46,36 @@ func (f *FakeTalent) ConsentedAt(_ context.Context, profileID string) (*time.Tim
 	}
 	return &t, nil
 }
+
+// FakePortfolios stands in for matching's /_internal/portfolio: it records
+// which profiles were asked for.
+type FakePortfolios struct {
+	mu     sync.Mutex
+	byID   map[string]*models.Portfolio
+	Asked  []string
+	Failed error
+}
+
+func NewFakePortfolios() *FakePortfolios {
+	return &FakePortfolios{byID: map[string]*models.Portfolio{}}
+}
+
+// Set stores a profile's portfolio.
+func (f *FakePortfolios) Set(profileID string, p *models.Portfolio) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.byID[profileID] = p
+}
+
+func (f *FakePortfolios) Portfolio(_ context.Context, profileID string) (*models.Portfolio, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Asked = append(f.Asked, profileID)
+	if f.Failed != nil {
+		return nil, f.Failed
+	}
+	if p, ok := f.byID[profileID]; ok {
+		return p, nil
+	}
+	return &models.Portfolio{}, nil
+}

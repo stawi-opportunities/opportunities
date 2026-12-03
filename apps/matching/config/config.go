@@ -241,6 +241,18 @@ type CandidatesConfig struct {
 	// The token must carry the internal role and this app's audience.
 	TalentServiceCallers string `env:"TALENT_SERVICE_CALLERS" envDefault:"service_ats"`
 
+	// Portfolio ("My work") photos live privately in the archive bucket
+	// (PortfolioBucket overrides it) when R2 credentials are set, else in
+	// the platform files service, and are served through signed URLs.
+	// PortfolioURLSigningKey signs them; empty derives a key (HMAC with a
+	// fixed label) from the first secret the deployment already has (R2,
+	// checkout token, billing webhook, admin, OAuth2 signer), so no new
+	// secret is required. Set it explicitly to rotate photo URLs. PortfolioPhotoBaseURL is the public origin + gateway prefix
+	// the photo route is reachable at.
+	PortfolioBucket        string `env:"PORTFOLIO_BUCKET"          envDefault:""`
+	PortfolioURLSigningKey string `env:"PORTFOLIO_URL_SIGNING_KEY" envDefault:""`
+	PortfolioPhotoBaseURL  string `env:"PORTFOLIO_PHOTO_BASE_URL"  envDefault:"https://api.stawi.org/matching"`
+
 	// Billing / payments. BillingServiceURI points at the co-deployed
 	// service-payment + service-billing pod (set live to
 	// http://service-payment.finance.svc:80). When empty the billing

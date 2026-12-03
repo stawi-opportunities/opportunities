@@ -48,6 +48,9 @@ const (
 	AtsServiceCreateApplicationProcedure = "/ats.v1.AtsService/CreateApplication"
 	// AtsServiceGetApplicationProcedure is the procedure name of the AtsService's GetApplication RPC.
 	AtsServiceGetApplicationProcedure = "/ats.v1.AtsService/GetApplication"
+	// AtsServiceGetApplicantPortfolioProcedure is the procedure name of the AtsService's
+	// GetApplicantPortfolio RPC.
+	AtsServiceGetApplicantPortfolioProcedure = "/ats.v1.AtsService/GetApplicantPortfolio"
 	// AtsServiceAdvanceApplicationProcedure is the procedure name of the AtsService's
 	// AdvanceApplication RPC.
 	AtsServiceAdvanceApplicationProcedure = "/ats.v1.AtsService/AdvanceApplication"
@@ -209,6 +212,14 @@ var (
 			StreamType:       connect.StreamTypeUnary,
 			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetApplication"),
 			Procedure:        AtsServiceGetApplicationProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	atsServiceGetApplicantPortfolioSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_ats_v1_ats_proto.Services().ByName("AtsService").Methods().ByName("GetApplicantPortfolio"),
+			Procedure:        AtsServiceGetApplicantPortfolioProcedure,
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
@@ -479,6 +490,12 @@ type AtsServiceClient interface {
 	ListApplications(context.Context, *v1.ListApplicationsRequest) (*v1.ListApplicationsResponse, error)
 	CreateApplication(context.Context, *v1.CreateApplicationRequest) (*v1.CreateApplicationResponse, error)
 	GetApplication(context.Context, *v1.GetApplicationRequest) (*v1.GetApplicationResponse, error)
+	// GetApplicantPortfolio is the applicant's "My work" (photos, past work,
+	// links) for an application in this workspace. Only for applications
+	// the candidate consented to share (they applied, or opted in as
+	// talent): FAILED_PRECONDITION otherwise. Photo URLs are signed and
+	// expire after 15 minutes; call again to refresh them.
+	GetApplicantPortfolio(context.Context, *v1.GetApplicantPortfolioRequest) (*v1.GetApplicantPortfolioResponse, error)
 	AdvanceApplication(context.Context, *v1.AdvanceApplicationRequest) (*v1.AdvanceApplicationResponse, error)
 	HireApplication(context.Context, *v1.HireApplicationRequest) (*v1.HireApplicationResponse, error)
 	ListTalent(context.Context, *v1.ListTalentRequest) (*v1.ListTalentResponse, error)
@@ -581,6 +598,12 @@ type AtsServiceHandler interface {
 	ListApplications(context.Context, *v1.ListApplicationsRequest) (*v1.ListApplicationsResponse, error)
 	CreateApplication(context.Context, *v1.CreateApplicationRequest) (*v1.CreateApplicationResponse, error)
 	GetApplication(context.Context, *v1.GetApplicationRequest) (*v1.GetApplicationResponse, error)
+	// GetApplicantPortfolio is the applicant's "My work" (photos, past work,
+	// links) for an application in this workspace. Only for applications
+	// the candidate consented to share (they applied, or opted in as
+	// talent): FAILED_PRECONDITION otherwise. Photo URLs are signed and
+	// expire after 15 minutes; call again to refresh them.
+	GetApplicantPortfolio(context.Context, *v1.GetApplicantPortfolioRequest) (*v1.GetApplicantPortfolioResponse, error)
 	AdvanceApplication(context.Context, *v1.AdvanceApplicationRequest) (*v1.AdvanceApplicationResponse, error)
 	HireApplication(context.Context, *v1.HireApplicationRequest) (*v1.HireApplicationResponse, error)
 	ListTalent(context.Context, *v1.ListTalentRequest) (*v1.ListTalentResponse, error)
@@ -679,6 +702,7 @@ func RegisterAtsServiceHandler(server *connect.Server, svc AtsServiceHandler) {
 		connect.Method{Spec: atsServiceListApplicationsSpec(), Handler: adapter.listApplications},
 		connect.Method{Spec: atsServiceCreateApplicationSpec(), Handler: adapter.createApplication},
 		connect.Method{Spec: atsServiceGetApplicationSpec(), Handler: adapter.getApplication},
+		connect.Method{Spec: atsServiceGetApplicantPortfolioSpec(), Handler: adapter.getApplicantPortfolio},
 		connect.Method{Spec: atsServiceAdvanceApplicationSpec(), Handler: adapter.advanceApplication},
 		connect.Method{Spec: atsServiceHireApplicationSpec(), Handler: adapter.hireApplication},
 		connect.Method{Spec: atsServiceListTalentSpec(), Handler: adapter.listTalent},
@@ -761,6 +785,10 @@ func (UnimplementedAtsServiceHandler) CreateApplication(context.Context, *v1.Cre
 
 func (UnimplementedAtsServiceHandler) GetApplication(context.Context, *v1.GetApplicationRequest) (*v1.GetApplicationResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetApplication is not implemented")
+}
+
+func (UnimplementedAtsServiceHandler) GetApplicantPortfolio(context.Context, *v1.GetApplicantPortfolioRequest) (*v1.GetApplicantPortfolioResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "ats.v1.AtsService.GetApplicantPortfolio is not implemented")
 }
 
 func (UnimplementedAtsServiceHandler) AdvanceApplication(context.Context, *v1.AdvanceApplicationRequest) (*v1.AdvanceApplicationResponse, error) {
@@ -986,6 +1014,14 @@ func (c *atsServiceClient) CreateApplication(ctx context.Context, req *v1.Create
 func (c *atsServiceClient) GetApplication(ctx context.Context, req *v1.GetApplicationRequest) (*v1.GetApplicationResponse, error) {
 	var res v1.GetApplicationResponse
 	if err := c.client.CallUnary(ctx, atsServiceGetApplicationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *atsServiceClient) GetApplicantPortfolio(ctx context.Context, req *v1.GetApplicantPortfolioRequest) (*v1.GetApplicantPortfolioResponse, error) {
+	var res v1.GetApplicantPortfolioResponse
+	if err := c.client.CallUnary(ctx, atsServiceGetApplicantPortfolioSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1391,6 +1427,18 @@ func (h atsServiceHandler) getApplication(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.GetApplication(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h atsServiceHandler) getApplicantPortfolio(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetApplicantPortfolioRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetApplicantPortfolio(ctx, &req)
 	if err != nil {
 		return err
 	}

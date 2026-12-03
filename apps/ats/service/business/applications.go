@@ -204,6 +204,29 @@ func (s *Service) GetApplication(ctx context.Context, id string) (*models.Applic
 	return a, nil
 }
 
+// ApplicantPortfolio returns the "My work" of an application's candidate.
+// The application must be in the caller's workspace (another employer gets
+// ErrNotFound) and the candidate must have shared their profile with this
+// employer — applied themselves or opted in as talent (ConsentAt). A
+// profile a recruiter added by hand has no consent: ErrPrecondition.
+func (s *Service) ApplicantPortfolio(ctx context.Context, applicationID string) (*models.Portfolio, error) {
+	a, err := s.GetApplication(ctx, applicationID)
+	if err != nil {
+		return nil, err
+	}
+	if a.ConsentAt == nil {
+		return nil, fmt.Errorf("%w: the candidate has not shared their profile with you", models.ErrPrecondition)
+	}
+	p, err := s.Portfolios.Portfolio(ctx, a.ProfileID)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		p = &models.Portfolio{}
+	}
+	return p, nil
+}
+
 // Advance moves an application to toStage. The stage change, its history
 // row and (for hired) the hire outcome are written in one transaction that
 // fails with ErrConflict if the application changed since it was read, so
