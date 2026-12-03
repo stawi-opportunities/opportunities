@@ -103,8 +103,10 @@ Replies to someone who wrote to us in the last 24 hours need no template. Everyt
 first — sign-in codes, new-applicant notices, match alerts — must be an approved template,
 and there is no SMS to fall back to. Submit all three in WhatsApp Manager → **Message
 templates** → **Create template** (or by API with the system-user token after merge), each in
-**English (`en`)** and **Swahili (`sw`)** under the same name. Variable samples are given
-in brackets.
+**English (`en`) only**. Do not add a Swahili (`sw`) version: the templates are English only
+for now, and the services always request the `en` template, Swahili-speaking contacts
+included. Variable samples are given in brackets. (Replies inside the 24-hour window, such as
+the assistant's Swahili answers, are free-form messages and need no template.)
 
 ### 8.1 `stawi_login_code` — sign-in code (from the "Stawi" number)
 
@@ -112,25 +114,26 @@ in brackets.
 |---|---|
 | Category | **Authentication** |
 | Code delivery | **Copy code** button |
-| Body | Meta's fixed authentication text, the same in both languages: EN "*{{1}} is your verification code.*", SW "*{{1}} ni nambari yako ya uthibitisho.*" (Meta writes it; you only pick the language) |
-| Add security recommendation | On ("For your security, do not share this code." / Meta's Swahili) |
+| Language | English (`en`) |
+| Body | Meta's fixed authentication text: "*{{1}} is your verification code.*" (Meta writes it; you only pick the language) |
+| Add security recommendation | On ("For your security, do not share this code.") |
 | Code expiration | 10 minutes |
 | Sample for {{1}} | `482913` |
-| Button text | EN "Copy code", SW "Nakili nambari" |
+| Button text | "Copy code" |
 
 We send the code both as `{{1}}` and as the copy-code button value; the service already
 does this (service-notification seeds it on the contact verification template).
 
 ### 8.2 `stawi_new_applicant` — someone applied to a free job post (from the "Stawi CV" number)
 
-| Field | English (`en`) | Swahili (`sw`) |
-|---|---|---|
-| Category | Utility | Utility |
-| Header | none | none |
-| Body | `Someone applied for {{1}} on Stawi CV. Open your applicants to see their profile and reply.` | `Mtu ameomba kazi ya {{1}} kwenye Stawi CV. Fungua waombaji wako uone wasifu wao na ujibu.` |
-| Sample for {{1}} | `House help` | `Mfanyakazi wa nyumbani` |
-| Footer | `Never ask an applicant for money.` | `Usimwombe mwombaji pesa.` |
-| Button | Visit website — `See applicants`, static URL `https://stawicv.com/ats/` | Visit website — `Ona waombaji`, static URL `https://stawicv.com/ats/` |
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Someone applied for {{1}} on Stawi CV. Open your applicants to see their profile and reply.` |
+| Sample for {{1}} | `House help` |
+| Footer | `Never ask an applicant for money.` |
+| Button | Visit website — `See applicants`, static URL `https://stawicv.com/ats/` |
 
 ### 8.3 `stawi_job_matches` — job match alert (from the "Stawi CV" number)
 
@@ -139,19 +142,19 @@ this template in their `extra.whatsapp`, with the alert's match count as `{{1}}`
 setup Job writes them to service-notification. A match alert to a phone contact is sent as
 this template, so it must be approved before WhatsApp routes are switched on (step 10.5).
 
-| Field | English (`en`) | Swahili (`sw`) |
-|---|---|---|
-| Category | Utility | Utility |
-| Header | none | none |
-| Body | `Hi! You have {{1}} new job matches on Stawi CV.` | `Habari! Una kazi mpya {{1}} zinazokufaa kwenye Stawi CV.` |
-| Sample for {{1}} | `3` | `3` |
-| Footer | `Reply STOP to stop these messages` | `Jibu ACHA kusitisha ujumbe huu` |
-| Button | Visit website — `See my matches`, static URL `https://stawicv.com/dashboard/#matches` | Visit website — `Ona kazi zangu`, static URL `https://stawicv.com/dashboard/#matches` |
+| Field | English (`en`) |
+|---|---|
+| Category | Utility |
+| Header | none |
+| Body | `Hi! You have {{1}} new job matches on Stawi CV.` |
+| Sample for {{1}} | `3` |
+| Footer | `Reply STOP to stop these messages` |
+| Button | Visit website — `See my matches`, static URL `https://stawicv.com/dashboard/#matches` |
 
 Notes:
 
-- Names, languages and the order of `{{1}}` must match exactly: the services send these
-  names with these parameters.
+- Names, the `en` language and the order of `{{1}}` must match exactly: the services send
+  these names in `en` with these parameters.
 - The two utility templates are about things the user asked for (their post, their alerts).
   If Meta re-categorises one as *Marketing*, accept: it still works, costs more, and users who
   block marketing messages will not get it.
@@ -189,7 +192,7 @@ In this order (each is a commit in the deployment repo unless noted):
    `/readyz`.
 4. Matching: `WHATSAPP_ASSISTANT_ENABLED=true` (creates the inbound stream's consumer).
 5. Only once `stawi_login_code`, `stawi_new_applicant` and `stawi_job_matches` are
-   **Approved** in both languages (step 8): match alerts and new-applicant notices to
+   **Approved** in English (step 8): match alerts and new-applicant notices to
    phone contacts start going out on WhatsApp as soon as the routes exist.
    `WHATSAPP_ENABLED=true` in `envs/prod/vars.env`, then
    `flux reconcile kustomization prod-communications-bootstrap --with-source`: the Job

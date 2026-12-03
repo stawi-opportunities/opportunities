@@ -29,7 +29,7 @@ func TestMatchAlertTemplatesNameTheMetaTemplate(t *testing.T) {
 		wa, ok := d.Extra["whatsapp"].(map[string]any)
 		require.True(t, ok, d.Name)
 		require.Equal(t, notify.MetaTemplateMatches, wa["name"], d.Name)
-		require.Equal(t, map[string]any{"en": "en", "sw": "sw"}, wa["languages"], d.Name)
+		requireEnglishOnly(t, wa, d.Name)
 		require.Equal(t, []any{"count"}, wa["params"], d.Name)
 
 		tmpl, err := template.New(d.Name).Parse(d.Data["whatsapp"])
@@ -80,8 +80,31 @@ func TestApplicantNewNamesTheMetaTemplate(t *testing.T) {
 		wa, ok := d.Extra["whatsapp"].(map[string]any)
 		require.True(t, ok)
 		require.Equal(t, notify.MetaTemplateNewApplicant, wa["name"])
+		requireEnglishOnly(t, wa, d.Name)
 		require.Equal(t, []any{"job_title"}, wa["params"])
 		return
 	}
 	t.Fatal("applicant.new is not in the catalog")
+}
+
+// Meta templates are approved in English only: no catalog template may name a
+// Meta template in another language, or service-notification would ask Meta
+// for a template that was never approved.
+func TestEveryMetaTemplateIsEnglishOnly(t *testing.T) {
+	seen := 0
+	for _, d := range notify.Catalog(notify.Templates{}) {
+		wa, ok := d.Extra["whatsapp"].(map[string]any)
+		if !ok {
+			continue
+		}
+		seen++
+		requireEnglishOnly(t, wa, d.Name)
+	}
+	require.Equal(t, 4, seen, "applicant.new and the three match alert templates name a Meta template")
+}
+
+func requireEnglishOnly(t *testing.T, wa map[string]any, name string) {
+	t.Helper()
+	require.Equal(t, "en", wa["language"], name)
+	require.Equal(t, map[string]any{"en": "en"}, wa["languages"], name)
 }

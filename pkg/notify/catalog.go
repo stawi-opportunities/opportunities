@@ -61,12 +61,22 @@ func escapeHTMLVars(body string) string {
 // matchesWhatsApp is extra.whatsapp of the match alert templates. A match
 // alert names no channel: service-notification sends it on WhatsApp to a
 // seeker reached by phone, usually outside the 24-hour window, so as the
-// Meta template MetaTemplateMatches with the alert's count as {{1}}.
+// Meta template MetaTemplateMatches with the alert's count as {{1}}. Meta
+// templates are English only (whatsAppTemplateLanguages).
 func matchesWhatsApp() map[string]any {
 	return map[string]any{"whatsapp": map[string]any{
 		"name": MetaTemplateMatches, "language": "en",
-		"languages": map[string]any{"en": "en", "sw": "sw"}, "params": []any{"count"},
+		"languages": whatsAppTemplateLanguages(), "params": []any{"count"},
 	}}
+}
+
+// whatsAppTemplateLanguages maps every notification language to the one
+// language the Meta templates are approved in: English. A Swahili recipient
+// is sent the en template; service-notification falls back to "language"
+// for any language missing here, so it never asks Meta for an unapproved sw
+// template.
+func whatsAppTemplateLanguages() map[string]any {
+	return map[string]any{"en": "en"}
 }
 
 // matchesWhatsAppBody is the "whatsapp" body of the match alert templates: the
@@ -242,10 +252,10 @@ func catalog(cfg Templates) []Definition {
 			Name:         cfg.ATSApplicantNewTemplate(),
 			LanguageCode: "en",
 			// A phone-only poster gets it on WhatsApp, usually outside the 24-hour
-			// window: the Meta utility template MetaTemplateNewApplicant (EN, SW).
+			// window: the Meta utility template MetaTemplateNewApplicant (English only).
 			Extra: map[string]any{"whatsapp": map[string]any{
 				"name": MetaTemplateNewApplicant, "language": "en",
-				"languages": map[string]any{"en": "en", "sw": "sw"}, "params": []any{"job_title"},
+				"languages": whatsAppTemplateLanguages(), "params": []any{"job_title"},
 			}},
 			Description: "ATS: someone applied to a free job post (to the poster; variables job_title, applicants_url). Email, SMS and WhatsApp bodies: a phone-only poster gets it by phone.",
 			Data: map[string]string{
