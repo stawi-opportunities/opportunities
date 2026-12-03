@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/models"
@@ -36,6 +37,10 @@ type PostPayment struct {
 	USDCents    int
 	Days        int
 	Posts       int
+	// AmountMinor / Currency are what the poster is charged (hundredths
+	// of the currency unit): the local price of their country, or USD.
+	AmountMinor int64
+	Currency    string
 }
 
 // PostReminderLead is how long before a post ends its poster is told, with
@@ -122,13 +127,20 @@ func (s *Service) freePostAvailable(ctx context.Context, profileID string) (bool
 }
 
 // startPostCheckout opens a hosted checkout for product and records it in
-// the ledger (keyed by the poster's profile id).
+// the ledger (keyed by the poster's profile id). The price is the local
+// price of the payer's country, or USD (the payer on ctx: billing.WithPayer).
 func (s *Service) startPostCheckout(ctx context.Context, profileID string, product billing.PostingProduct) (*PostPayment, error) {
 	if !s.paymentsOn() {
 		return nil, fmt.Errorf("%w: paid posts are not available yet", models.ErrUnavailable)
 	}
+	payer := billing.PayerFromContext(ctx)
+	price, err := billing.PriceIn(product.Plan, payer.Country, payer.Currency)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", models.ErrInvalid, err)
+	}
 	res, err := s.PostCheckout.CreateCheckout(ctx, billing.CheckoutRequest{
 		CandidateID: profileID, ProfileID: profileID, Plan: product.Plan,
+		Country: payer.Country, Currency: price.Currency,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: could not start checkout: %w", models.ErrUnavailable, err)
@@ -136,9 +148,14 @@ func (s *Service) startPostCheckout(ctx context.Context, profileID string, produ
 	if res.PromptID == "" || res.RedirectURL == "" || res.Status == billing.StatusFailed {
 		return nil, fmt.Errorf("%w: could not start checkout: %s", models.ErrUnavailable, res.Error)
 	}
+	amountMinor, currency := price.AmountMinor, price.Currency
+	if res.AmountMinor > 0 && res.Currency != "" {
+		amountMinor, currency = res.AmountMinor, res.Currency
+	}
 	if err := s.PostLedger.Create(ledgerScope(ctx), billing.Checkout{
 		PromptID: res.PromptID, CandidateID: profileID, PlanID: string(product.ID), Route: string(res.Route),
-		Status: billing.StatusPending, AmountCents: int64(product.USDCents), Currency: product.Currency,
+		Status: billing.StatusPending, AmountCents: amountMinor, Currency: currency,
+		Country:     payer.Country,
 		RedirectURL: res.RedirectURL,
 	}); err != nil {
 		return nil, err
@@ -146,6 +163,7 @@ func (s *Service) startPostCheckout(ctx context.Context, profileID string, produ
 	return &PostPayment{
 		PromptID: res.PromptID, ProductID: string(product.ID), RedirectURL: res.RedirectURL,
 		USDCents: product.USDCents, Days: product.Days, Posts: product.Posts,
+		AmountMinor: amountMinor, Currency: currency,
 	}, nil
 }
 
@@ -675,6 +693,57 @@ func postExpiringMessage(siteBaseURL string, pj repository.PostedJob) (*models.O
 		Kind: models.OutboxKindPostExpiring, PayloadJSON: string(raw), Status: models.OutboxPending,
 		IdempotencyKey: "post.expiring:" + pj.Job.ID + ":" + strconv.FormatInt(pj.Post.ExpiresAt.Unix(), 10),
 	}, nil
+}
+
+// SendReceipt implements billing.ReceiptSender for posting checkouts: the
+// receipt is queued in the poster's personal workspace partition and the
+// outbox drain mails it (template DefaultTemplatePaymentReceipt). The
+// idempotency key "receipt:<prompt id>" queues it once per checkout.
+func (s *Service) SendReceipt(ctx context.Context, r billing.PaymentReceipt) error {
+	if s.Outbox == nil || strings.TrimSpace(r.CandidateID) == "" {
+		return nil
+	}
+	ws, part, err := s.personalPartition(ctx, r.CandidateID)
+	if err != nil {
+		return err
+	}
+	if ws == nil {
+		return fmt.Errorf("ats: receipt %s: poster %s has no personal workspace", r.PromptID, r.CandidateID)
+	}
+	item := r.PlanID
+	if p, ok := billing.ProductByID(billing.PlanID(r.PlanID)); ok {
+		item = p.Name
+	}
+	raw, err := json.Marshal(map[string]any{
+		"profile_id":    r.CandidateID,
+		"item_name":     item,
+		"amount":        billing.FormatPrice(r.AmountMinor, r.Currency),
+		"paid_on":       r.PaidAt.UTC().Format("2 January 2006"),
+		"reference":     r.PromptID,
+		"renews":        false,
+		"access_until":  "",
+		"dashboard_url": strings.TrimRight(s.SiteBaseURL, "/") + "/post-job/",
+	})
+	if err != nil {
+		return fmt.Errorf("ats: encode receipt: %w", err)
+	}
+	row := &models.OutboxMessage{
+		Kind: models.OutboxKindPaymentReceipt, PayloadJSON: string(raw), Status: models.OutboxPending,
+		IdempotencyKey: "receipt:" + r.PromptID,
+	}
+	row.TenantID, row.PartitionID = part.TenantID, part.PartitionID
+	if err := s.Outbox.CreateFor(ctx, row); err != nil && !data.ErrorIsDuplicateKey(err) {
+		return fmt.Errorf("ats: queue receipt %s: %w", r.PromptID, err)
+	}
+	return nil
+}
+
+// receiptNotice is a queued receipt as a notification.
+func receiptNotice(id string, payload map[string]any) notify.Message {
+	profileID, _ := payload["profile_id"].(string)
+	return notify.Message{
+		ID: id, Template: notify.DefaultTemplatePaymentReceipt, ProfileID: profileID, Variables: payload,
+	}
 }
 
 // ExtendPostURL is the page where a poster adds days to post jobID.

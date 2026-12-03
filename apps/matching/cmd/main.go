@@ -323,16 +323,7 @@ func main() {
 	} else {
 		log.Warn("notify: NOTIFICATION_SERVICE_URI unset ΓÇö candidate notifications will not be queued")
 	}
-	notifyTemplates := notify.Templates{
-		MatchesReady:     cfg.MessageTemplateMatchesReady,
-		MatchesFree:      cfg.MessageTemplateMatchesFree,
-		MatchesDigest:    cfg.MessageTemplateMatchesDigest,
-		WeeklyJobsDigest: cfg.MessageTemplateWeeklyJobsDigest,
-		CVStaleNudge:     cfg.MessageTemplateCVStaleNudge,
-		ATSReport:        cfg.MessageTemplateATSReport,
-		PassEndingSoon:   cfg.MessageTemplatePassEndingSoon,
-		PassEnded:        cfg.MessageTemplatePassEnded,
-	}
+	notifyTemplates := notifyTemplatesFromConfig(&cfg)
 	// Soft ensure at runtime so a missed setup Job can self-heal without
 	// blocking boot. Setup path still fails hard if ensure fails.
 	if notificationCli != nil {
@@ -1041,6 +1032,7 @@ func main() {
 	billingEnabled := clients != nil && clients.Payment != nil
 	if billingEnabled {
 		billingGateway = billing.NewPaymentGateway(clients.Payment, billing.GatewayOptions{
+			Partition:             billingPartition(&cfg),
 			PublicSiteURL:         cfg.PublicSiteURL,
 			CheckoutServiceURI:    cfg.CheckoutServiceURI,
 			CheckoutInternalToken: cfg.CheckoutInternalToken,
@@ -1054,6 +1046,7 @@ func main() {
 		// Still allow hosted checkout alone when only CHECKOUT_SERVICE_URI is set.
 		if strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
 			billingGateway = billing.NewPaymentGateway(nil, billing.GatewayOptions{
+				Partition:             billingPartition(&cfg),
 				PublicSiteURL:         cfg.PublicSiteURL,
 				CheckoutServiceURI:    cfg.CheckoutServiceURI,
 				CheckoutInternalToken: cfg.CheckoutInternalToken,
@@ -1113,6 +1106,16 @@ func main() {
 				FreeTier:      freeGate,
 			}
 			billingActivator = billingActivator.WithOneTimeFulfiller(&httpv1.ATSReportFulfiller{Deps: atsReportDeps})
+			if notificationCli != nil {
+				// One receipt per paid checkout, sent from the product
+				// partition's support address.
+				billingActivator = billingActivator.WithReceiptSender(&httpv1.ReceiptMailer{
+					Candidates:    candidateRepo,
+					Notify:        notificationCli,
+					Template:      notifyTemplates.PaymentReceiptTemplate(),
+					PublicSiteURL: cfg.PublicSiteURL,
+				})
+			}
 			mux.Handle("POST /me/tools/ats-report", authMW(httpv1.ATSReportCheckoutHandler(atsReportDeps)))
 			log.Info("billing: ATS report one-time product ($2) enabled")
 		} else {
@@ -1915,5 +1918,6 @@ func notifyTemplatesFromConfig(cfg *candidatesconfig.CandidatesConfig) notify.Te
 		ATSWorkspaceInvite:    cfg.MessageTemplateATSWorkspaceInvite,
 		ATSInterviewProposed:  cfg.MessageTemplateATSInterviewProposed,
 		ATSApplicantNew:       cfg.MessageTemplateATSApplicantNew,
+		PaymentReceipt:        cfg.MessageTemplatePaymentReceipt,
 	}
 }

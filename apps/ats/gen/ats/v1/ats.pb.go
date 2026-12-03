@@ -5386,13 +5386,18 @@ func (x *Post) GetPendingPaymentId() string {
 
 // PostPayment is a checkout the poster is sent to (redirect_url).
 type PostPayment struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	PaymentId     string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
-	ProductId     string                 `protobuf:"bytes,2,opt,name=product_id,json=productId,proto3" json:"product_id,omitempty"`
-	RedirectUrl   string                 `protobuf:"bytes,3,opt,name=redirect_url,json=redirectUrl,proto3" json:"redirect_url,omitempty"`
-	UsdCents      int32                  `protobuf:"varint,4,opt,name=usd_cents,json=usdCents,proto3" json:"usd_cents,omitempty"`
-	Days          int32                  `protobuf:"varint,5,opt,name=days,proto3" json:"days,omitempty"`
-	Posts         int32                  `protobuf:"varint,6,opt,name=posts,proto3" json:"posts,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	PaymentId   string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	ProductId   string                 `protobuf:"bytes,2,opt,name=product_id,json=productId,proto3" json:"product_id,omitempty"`
+	RedirectUrl string                 `protobuf:"bytes,3,opt,name=redirect_url,json=redirectUrl,proto3" json:"redirect_url,omitempty"`
+	UsdCents    int32                  `protobuf:"varint,4,opt,name=usd_cents,json=usdCents,proto3" json:"usd_cents,omitempty"`
+	Days        int32                  `protobuf:"varint,5,opt,name=days,proto3" json:"days,omitempty"`
+	Posts       int32                  `protobuf:"varint,6,opt,name=posts,proto3" json:"posts,omitempty"`
+	// What the poster is charged: hundredths of the currency unit, the
+	// currency, and the amount as the poster reads it ("KES 650").
+	AmountMinor   int64  `protobuf:"varint,7,opt,name=amount_minor,json=amountMinor,proto3" json:"amount_minor,omitempty"`
+	Currency      string `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
+	Display       string `protobuf:"bytes,9,opt,name=display,proto3" json:"display,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5469,6 +5474,27 @@ func (x *PostPayment) GetPosts() int32 {
 	return 0
 }
 
+func (x *PostPayment) GetAmountMinor() int64 {
+	if x != nil {
+		return x.AmountMinor
+	}
+	return 0
+}
+
+func (x *PostPayment) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+func (x *PostPayment) GetDisplay() string {
+	if x != nil {
+		return x.Display
+	}
+	return ""
+}
+
 // PostPrice is one posting product.
 type PostPrice struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
@@ -5479,8 +5505,13 @@ type PostPrice struct {
 	Posts           int32 `protobuf:"varint,3,opt,name=posts,proto3" json:"posts,omitempty"`
 	UsdCents        int32 `protobuf:"varint,4,opt,name=usd_cents,json=usdCents,proto3" json:"usd_cents,omitempty"`
 	DiscountPercent int32 `protobuf:"varint,5,opt,name=discount_percent,json=discountPercent,proto3" json:"discount_percent,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The price for the caller's country (local currency where it has one,
+	// else USD): hundredths of the currency unit, currency and display text.
+	AmountMinor   int64  `protobuf:"varint,6,opt,name=amount_minor,json=amountMinor,proto3" json:"amount_minor,omitempty"`
+	Currency      string `protobuf:"bytes,7,opt,name=currency,proto3" json:"currency,omitempty"`
+	Display       string `protobuf:"bytes,8,opt,name=display,proto3" json:"display,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PostPrice) Reset() {
@@ -5546,6 +5577,27 @@ func (x *PostPrice) GetDiscountPercent() int32 {
 		return x.DiscountPercent
 	}
 	return 0
+}
+
+func (x *PostPrice) GetAmountMinor() int64 {
+	if x != nil {
+		return x.AmountMinor
+	}
+	return 0
+}
+
+func (x *PostPrice) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+func (x *PostPrice) GetDisplay() string {
+	if x != nil {
+		return x.Display
+	}
+	return ""
 }
 
 // PostCredits is how many unused paid posts of one length the caller has.
@@ -5769,7 +5821,12 @@ type GetPostingConfigResponse struct {
 	// The posting products, shortest length first.
 	Prices []*PostPrice `protobuf:"bytes,13,rep,name=prices,proto3" json:"prices,omitempty"`
 	// The caller's unused paid posts.
-	Credits       []*PostCredits `protobuf:"bytes,14,rep,name=credits,proto3" json:"credits,omitempty"`
+	Credits []*PostCredits `protobuf:"bytes,14,rep,name=credits,proto3" json:"credits,omitempty"`
+	// The caller's charge currency (the prices' currency).
+	Currency string `protobuf:"bytes,15,opt,name=currency,proto3" json:"currency,omitempty"`
+	// True where the caller may pay by card in USD instead (usd_cents) of the
+	// local price: send currency "USD" with the checkout.
+	UsdCard       bool `protobuf:"varint,16,opt,name=usd_card,json=usdCard,proto3" json:"usd_card,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5895,6 +5952,20 @@ func (x *GetPostingConfigResponse) GetCredits() []*PostCredits {
 	return nil
 }
 
+func (x *GetPostingConfigResponse) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+func (x *GetPostingConfigResponse) GetUsdCard() bool {
+	if x != nil {
+		return x.UsdCard
+	}
+	return false
+}
+
 type CreatePostRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Post  *PostInput             `protobuf:"bytes,1,opt,name=post,proto3" json:"post,omitempty"`
@@ -5902,7 +5973,9 @@ type CreatePostRequest struct {
 	DurationDays int32 `protobuf:"varint,2,opt,name=duration_days,json=durationDays,proto3" json:"duration_days,omitempty"`
 	// The WhatsApp/SMS draft link token the post came from (ClaimPostDraft),
 	// if any: a post that needs paying is also sent its checkout link there.
-	DraftToken    string `protobuf:"bytes,3,opt,name=draft_token,json=draftToken,proto3" json:"draft_token,omitempty"`
+	DraftToken string `protobuf:"bytes,3,opt,name=draft_token,json=draftToken,proto3" json:"draft_token,omitempty"`
+	// "USD" pays by card in USD where usd_card is offered; "" the local price.
+	Currency      string `protobuf:"bytes,4,opt,name=currency,proto3" json:"currency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5954,6 +6027,13 @@ func (x *CreatePostRequest) GetDurationDays() int32 {
 func (x *CreatePostRequest) GetDraftToken() string {
 	if x != nil {
 		return x.DraftToken
+	}
+	return ""
+}
+
+func (x *CreatePostRequest) GetCurrency() string {
+	if x != nil {
+		return x.Currency
 	}
 	return ""
 }
@@ -6389,9 +6469,11 @@ func (x *CloseMyPostResponse) GetPost() *Post {
 }
 
 type RenewMyPostRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	DurationDays  int32                  `protobuf:"varint,2,opt,name=duration_days,json=durationDays,proto3" json:"duration_days,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	DurationDays int32                  `protobuf:"varint,2,opt,name=duration_days,json=durationDays,proto3" json:"duration_days,omitempty"`
+	// "USD" pays by card in USD where usd_card is offered; "" the local price.
+	Currency      string `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6438,6 +6520,13 @@ func (x *RenewMyPostRequest) GetDurationDays() int32 {
 		return x.DurationDays
 	}
 	return 0
+}
+
+func (x *RenewMyPostRequest) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
 }
 
 type RenewMyPostResponse struct {
@@ -6494,8 +6583,10 @@ func (x *RenewMyPostResponse) GetPayment() *PostPayment {
 }
 
 type BuyPostPackRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProductId     string                 `protobuf:"bytes,1,opt,name=product_id,json=productId,proto3" json:"product_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProductId string                 `protobuf:"bytes,1,opt,name=product_id,json=productId,proto3" json:"product_id,omitempty"`
+	// "USD" pays by card in USD where usd_card is offered; "" the local price.
+	Currency      string `protobuf:"bytes,2,opt,name=currency,proto3" json:"currency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6533,6 +6624,13 @@ func (*BuyPostPackRequest) Descriptor() ([]byte, []int) {
 func (x *BuyPostPackRequest) GetProductId() string {
 	if x != nil {
 		return x.ProductId
+	}
+	return ""
+}
+
+func (x *BuyPostPackRequest) GetCurrency() string {
+	if x != nil {
+		return x.Currency
 	}
 	return ""
 }
@@ -7180,7 +7278,7 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\fworkspace_id\x18\x13 \x01(\tR\vworkspaceId\x12\x12\n" +
 	"\x04free\x18\x14 \x01(\bR\x04free\x12,\n" +
 	"\x12pending_payment_id\x18\x15 \x01(\tR\x10pendingPaymentIdJ\x04\b\n" +
-	"\x10\vJ\x04\b\v\x10\fR\rcontact_phoneR\x0econtact_method\"\xb5\x01\n" +
+	"\x10\vJ\x04\b\v\x10\fR\rcontact_phoneR\x0econtact_method\"\x8e\x02\n" +
 	"\vPostPayment\x12\x1d\n" +
 	"\n" +
 	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12\x1d\n" +
@@ -7189,14 +7287,20 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\fredirect_url\x18\x03 \x01(\tR\vredirectUrl\x12\x1b\n" +
 	"\tusd_cents\x18\x04 \x01(\x05R\busdCents\x12\x12\n" +
 	"\x04days\x18\x05 \x01(\x05R\x04days\x12\x14\n" +
-	"\x05posts\x18\x06 \x01(\x05R\x05posts\"\x9c\x01\n" +
+	"\x05posts\x18\x06 \x01(\x05R\x05posts\x12!\n" +
+	"\famount_minor\x18\a \x01(\x03R\vamountMinor\x12\x1a\n" +
+	"\bcurrency\x18\b \x01(\tR\bcurrency\x12\x18\n" +
+	"\adisplay\x18\t \x01(\tR\adisplay\"\xf5\x01\n" +
 	"\tPostPrice\x12\x1d\n" +
 	"\n" +
 	"product_id\x18\x01 \x01(\tR\tproductId\x12\x12\n" +
 	"\x04days\x18\x02 \x01(\x05R\x04days\x12\x14\n" +
 	"\x05posts\x18\x03 \x01(\x05R\x05posts\x12\x1b\n" +
 	"\tusd_cents\x18\x04 \x01(\x05R\busdCents\x12)\n" +
-	"\x10discount_percent\x18\x05 \x01(\x05R\x0fdiscountPercent\"7\n" +
+	"\x10discount_percent\x18\x05 \x01(\x05R\x0fdiscountPercent\x12!\n" +
+	"\famount_minor\x18\x06 \x01(\x03R\vamountMinor\x12\x1a\n" +
+	"\bcurrency\x18\a \x01(\tR\bcurrency\x12\x18\n" +
+	"\adisplay\x18\b \x01(\tR\adisplay\"7\n" +
 	"\vPostCredits\x12\x12\n" +
 	"\x04days\x18\x01 \x01(\x05R\x04days\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x05R\x05count\"\xc8\x02\n" +
@@ -7215,7 +7319,7 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\rbusiness_name\x18\v \x01(\tR\fbusinessNameJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
 	"\x10\vR\rcontact_phoneR\x0econtact_method\"\x19\n" +
-	"\x17GetPostingConfigRequest\"\xad\x04\n" +
+	"\x17GetPostingConfigRequest\"\xe4\x04\n" +
 	"\x18GetPostingConfigResponse\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
 	"\ablocker\x18\x02 \x01(\tR\ablocker\x12!\n" +
@@ -7230,12 +7334,15 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x13free_post_available\x18\v \x01(\bR\x11freePostAvailable\x12$\n" +
 	"\x0efree_post_days\x18\f \x01(\x05R\ffreePostDays\x12)\n" +
 	"\x06prices\x18\r \x03(\v2\x11.ats.v1.PostPriceR\x06prices\x12-\n" +
-	"\acredits\x18\x0e \x03(\v2\x13.ats.v1.PostCreditsR\acreditsJ\x04\b\x03\x10\x04R\x0fverified_phones\"\x80\x01\n" +
+	"\acredits\x18\x0e \x03(\v2\x13.ats.v1.PostCreditsR\acredits\x12\x1a\n" +
+	"\bcurrency\x18\x0f \x01(\tR\bcurrency\x12\x19\n" +
+	"\busd_card\x18\x10 \x01(\bR\ausdCardJ\x04\b\x03\x10\x04R\x0fverified_phones\"\x9c\x01\n" +
 	"\x11CreatePostRequest\x12%\n" +
 	"\x04post\x18\x01 \x01(\v2\x11.ats.v1.PostInputR\x04post\x12#\n" +
 	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\x12\x1f\n" +
 	"\vdraft_token\x18\x03 \x01(\tR\n" +
-	"draftToken\"e\n" +
+	"draftToken\x12\x1a\n" +
+	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"e\n" +
 	"\x12CreatePostResponse\x12 \n" +
 	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\x12-\n" +
 	"\apayment\x18\x02 \x01(\v2\x13.ats.v1.PostPaymentR\apayment\"P\n" +
@@ -7258,16 +7365,18 @@ const file_ats_v1_ats_proto_rawDesc = "" +
 	"\x12CloseMyPostRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"7\n" +
 	"\x13CloseMyPostResponse\x12 \n" +
-	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\"I\n" +
+	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\"e\n" +
 	"\x12RenewMyPostRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
-	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\"f\n" +
+	"\rduration_days\x18\x02 \x01(\x05R\fdurationDays\x12\x1a\n" +
+	"\bcurrency\x18\x03 \x01(\tR\bcurrency\"f\n" +
 	"\x13RenewMyPostResponse\x12 \n" +
 	"\x04post\x18\x01 \x01(\v2\f.ats.v1.PostR\x04post\x12-\n" +
-	"\apayment\x18\x02 \x01(\v2\x13.ats.v1.PostPaymentR\apayment\"3\n" +
+	"\apayment\x18\x02 \x01(\v2\x13.ats.v1.PostPaymentR\apayment\"O\n" +
 	"\x12BuyPostPackRequest\x12\x1d\n" +
 	"\n" +
-	"product_id\x18\x01 \x01(\tR\tproductId\"D\n" +
+	"product_id\x18\x01 \x01(\tR\tproductId\x12\x1a\n" +
+	"\bcurrency\x18\x02 \x01(\tR\bcurrency\"D\n" +
 	"\x13BuyPostPackResponse\x12-\n" +
 	"\apayment\x18\x01 \x01(\v2\x13.ats.v1.PostPaymentR\apayment\"6\n" +
 	"\x15GetPostPaymentRequest\x12\x1d\n" +

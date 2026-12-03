@@ -37,6 +37,11 @@ type CreateHostedSessionRequest struct {
 	// Methods restricts keys on the page; default card-first on checkout service.
 	Methods  []string
 	Metadata map[string]string
+	// TenantID / PartitionID scope the session to the payer's tenancy: the
+	// partition's payment methods and the payment route that turns the
+	// payment into a receipt.
+	TenantID    string
+	PartitionID string
 }
 
 // CreateHostedSessionResult is the pay page the SPA should open.
@@ -107,6 +112,10 @@ func (c *HTTPCheckoutClient) CreateSession(
 		"display_name": req.DisplayName,
 		"email":        req.Email,
 		"phone":        req.Phone,
+	}
+	if req.TenantID != "" && req.PartitionID != "" {
+		body["tenant_id"] = req.TenantID
+		body["partition_id"] = req.PartitionID
 	}
 
 	var resp struct {

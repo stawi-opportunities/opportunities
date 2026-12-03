@@ -933,6 +933,11 @@ message PostPayment {
   int32 usd_cents = 4;
   int32 days = 5;
   int32 posts = 6;
+  // What the poster is charged: hundredths of the currency unit, the
+  // currency, and the amount as the poster reads it ("KES 650").
+  int64 amount_minor = 7;
+  string currency = 8;
+  string display = 9;
 }
 
 // PostPrice is one posting product.
@@ -944,6 +949,11 @@ message PostPrice {
   int32 posts = 3;
   int32 usd_cents = 4;
   int32 discount_percent = 5;
+  // The price for the caller's country (local currency where it has one,
+  // else USD): hundredths of the currency unit, currency and display text.
+  int64 amount_minor = 6;
+  string currency = 7;
+  string display = 8;
 }
 
 // PostCredits is how many unused paid posts of one length the caller has.
@@ -994,6 +1004,11 @@ message GetPostingConfigResponse {
   repeated PostPrice prices = 13;
   // The caller's unused paid posts.
   repeated PostCredits credits = 14;
+  // The caller's charge currency (the prices' currency).
+  string currency = 15;
+  // True where the caller may pay by card in USD instead (usd_cents) of the
+  // local price: send currency "USD" with the checkout.
+  bool usd_card = 16;
 }
 
 message CreatePostRequest {
@@ -1003,6 +1018,8 @@ message CreatePostRequest {
   // The WhatsApp/SMS draft link token the post came from (ClaimPostDraft),
   // if any: a post that needs paying is also sent its checkout link there.
   string draft_token = 3;
+  // "USD" pays by card in USD where usd_card is offered; "" the local price.
+  string currency = 4;
 }
 message CreatePostResponse {
   Post post = 1;
@@ -1045,6 +1062,8 @@ message CloseMyPostResponse {
 message RenewMyPostRequest {
   string id = 1;
   int32 duration_days = 2;
+  // "USD" pays by card in USD where usd_card is offered; "" the local price.
+  string currency = 3;
 }
 message RenewMyPostResponse {
   Post post = 1;
@@ -1054,6 +1073,8 @@ message RenewMyPostResponse {
 
 message BuyPostPackRequest {
   string product_id = 1;
+  // "USD" pays by card in USD where usd_card is offered; "" the local price.
+  string currency = 2;
 }
 message BuyPostPackResponse {
   PostPayment payment = 1;

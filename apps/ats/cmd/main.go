@@ -226,6 +226,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		}
 		postLedger = billing.NewStore(sqlDB)
 		postCheckout = billing.NewPaymentGateway(nil, billing.GatewayOptions{
+			// Posts are paid in the Stawi CV product partition (the
+			// sender partition), as seeker payments are.
+			Partition: billing.Partition{
+				TenantID: cfg.NotificationSenderTenantID, PartitionID: cfg.NotificationSenderPartitionID,
+			},
 			PublicSiteURL:         cfg.PublicSiteURL,
 			CheckoutServiceURI:    cfg.CheckoutServiceURI,
 			CheckoutInternalToken: cfg.CheckoutInternalToken,

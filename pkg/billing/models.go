@@ -77,16 +77,18 @@ type PlanBinding struct {
 	// BillingPlanID is service-billing's plan id.
 	BillingPlanID string `gorm:"primaryKey;type:text"`
 	// PlanCode is the product plan id (starter, managed).
-	PlanCode         string `gorm:"type:text;not null;index:idx_billing_plan_bindings_current,priority:1,where:current"`
+	PlanCode         string `gorm:"type:text;not null;index:idx_billing_plan_bindings_current_currency,priority:1,where:current"`
 	CatalogID        string `gorm:"type:text;not null"`
 	CatalogVersionID string `gorm:"type:text;not null"`
 	// SpecHash fingerprints the plan as published (code, name, price,
 	// currency, interval); a change makes the setup Job publish a new
 	// catalog version.
-	SpecHash    string    `gorm:"type:text;not null"`
+	SpecHash string `gorm:"type:text;not null"`
+	// AmountCents / Currency: the monthly price as published (hundredths of
+	// the currency unit). Each currency has its own catalog version.
 	AmountCents int64     `gorm:"not null"`
-	Currency    string    `gorm:"type:text;not null"`
-	Current     bool      `gorm:"not null;default:false;index:idx_billing_plan_bindings_current,priority:2,where:current"`
+	Currency    string    `gorm:"type:text;not null;index:idx_billing_plan_bindings_current_currency,priority:2,where:current"`
+	Current     bool      `gorm:"not null;default:false;index:idx_billing_plan_bindings_current_currency,priority:3,where:current"`
 	CreatedAt   time.Time `gorm:"not null;default:now()"`
 }
 

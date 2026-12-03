@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"buf.build/gen/go/antinvestor/payment/connectrpc/go/v2/v1/paymentv1connect"
 	paymentv1 "buf.build/gen/go/antinvestor/payment/protocolbuffers/go/v1"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/rs/xid"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -27,10 +27,11 @@ type PaymentClient interface {
 // Compile-time assertion that the generated client satisfies our subset.
 var _ PaymentClient = (paymentv1connect.PaymentServiceClient)(nil)
 
-// CheckoutMethods returns the payment methods a Stawi CV checkout offers
-// (the hosted checkout page's method keys; the deployment maps each to a
+// CheckoutMethods returns the payment methods a USD checkout offers (the
+// hosted checkout page's method keys; the deployment maps each to a
 // provider). ui/data/plans.json repeats them as paymentMethods for the copy
-// the pages show ("Pay by card"); pkg/billing tests that both agree.
+// the pages show ("Pay by card"); pkg/billing tests that both agree. A
+// local-currency checkout offers its locality's methods (MethodsFor).
 func CheckoutMethods() []string { return []string{"card"} }
 
 // GatewayOptions configures the production payment gateway.
@@ -52,6 +53,12 @@ type GatewayOptions struct {
 	// CheckoutPublicBaseURL is optional override when the session response
 	// lacks pageUrl (normally checkout returns PublicBaseURL + /c/{ref}).
 	CheckoutPublicBaseURL string
+
+	// Partition is the payer's tenancy the sessions are opened in (the
+	// Stawi CV product partition): checkout offers that partition's payment
+	// methods and the payment is routed, received and receipted there.
+	// Empty: the tenancy of the request's claims, if any.
+	Partition Partition
 }
 
 // paymentGateway collects through the hosted checkout page:
@@ -99,10 +106,12 @@ func (g *paymentGateway) CreateCheckout(ctx context.Context, req CheckoutRequest
 }
 
 func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutRequest) (CheckoutResult, error) {
+	price, err := PriceIn(req.Plan, req.Country, req.Currency)
+	if err != nil {
+		return CheckoutResult{}, err
+	}
 	sessionID := "chk_" + xid.New().String()
-	amount := formatPlanAmount(req.Plan)
-
-	methods := CheckoutMethods()
+	tenantID, partitionID := g.payerTenancy(ctx)
 
 	// JWT sub === profile_id → ProfileService.GetById → contacts[].detail.
 	profileID := strings.TrimSpace(req.ProfileID)
@@ -155,16 +164,18 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	created, err := g.checkout.CreateSession(ctx, CreateHostedSessionRequest{
 		Name:        sessionName,
 		Description: sessionDesc,
-		Amount:      amount,
-		Currency:    req.Plan.Currency,
+		Amount:      price.Amount(),
+		Currency:    price.Currency,
 		OrderRef:    sessionID,
 		ReturnURL:   returnURL,
 		// GetById(profileID): contacts[].detail = email/phone; properties.au_name.
-		ProfileID: profileID,
-		Email:     req.Email,
-		Phone:     req.Phone,
-		Methods:   methods,
-		Metadata:  meta,
+		ProfileID:   profileID,
+		Email:       req.Email,
+		Phone:       req.Phone,
+		Methods:     price.Methods,
+		Metadata:    meta,
+		TenantID:    tenantID,
+		PartitionID: partitionID,
 	})
 	if err != nil {
 		return CheckoutResult{}, fmt.Errorf("billing: create checkout session: %w", err)
@@ -176,10 +187,12 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 	}
 	if pageURL == "" {
 		return CheckoutResult{
-			Status:   StatusFailed,
-			Route:    RouteCheckout,
-			PromptID: sessionID,
-			Error:    "checkout page url missing",
+			Status:      StatusFailed,
+			Route:       RouteCheckout,
+			PromptID:    sessionID,
+			Error:       "checkout page url missing",
+			AmountMinor: price.AmountMinor,
+			Currency:    price.Currency,
 		}, nil
 	}
 
@@ -190,7 +203,21 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 		Route:       RouteCheckout,
 		PromptID:    sessionID,
 		RedirectURL: pageURL,
+		AmountMinor: price.AmountMinor,
+		Currency:    price.Currency,
 	}, nil
+}
+
+// payerTenancy is the tenancy a session is opened in: the configured
+// product partition, else the request claims' tenancy.
+func (g *paymentGateway) payerTenancy(ctx context.Context) (string, string) {
+	if g.opts.Partition.Validate() == nil {
+		return g.opts.Partition.GetTenantID(), g.opts.Partition.GetPartitionID()
+	}
+	if claims := security.ClaimsFromContext(ctx); claims != nil {
+		return strings.TrimSpace(claims.GetTenantID()), strings.TrimSpace(claims.GetPartitionID())
+	}
+	return "", ""
 }
 
 // successURL is the fixed return target after payment on the hosted checkout page.
@@ -310,11 +337,4 @@ func isOurReturnURL(u, success string) bool {
 	return strings.Contains(u, "billing=success") ||
 		strings.Contains(u, "/dashboard/?billing=") ||
 		strings.Contains(u, "/dashboard?billing=")
-}
-
-func formatPlanAmount(plan Plan) string {
-	// USDCents → major units with 2 decimal places.
-	major := plan.USDCents / 100
-	minor := plan.USDCents % 100
-	return strconv.FormatInt(int64(major), 10) + "." + fmt.Sprintf("%02d", minor)
 }

@@ -138,7 +138,7 @@ func newSubsEnv(t *testing.T) *subsEnv {
 	store := billing.NewStore(db)
 	bill := newBillingFake()
 	bindings := billing.NewBindingStore(dbFn)
-	require.NoError(t, bindings.ReplaceCurrent(ctx, []billing.PlanBinding{
+	require.NoError(t, bindings.ReplaceCurrent(ctx, billing.CurrencyUSD, []billing.PlanBinding{
 		{BillingPlanID: "bp_starter", PlanCode: "starter", CatalogID: billing.SeekerCatalogID, CatalogVersionID: "cv_1",
 			SpecHash: "h", AmountCents: 1000, Currency: "USD"},
 	}))

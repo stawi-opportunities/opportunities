@@ -17,10 +17,24 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// SeekerCatalogID is the logical service-billing catalog the seeker plans
-// are published in. Each published version holds one plan per recurring
-// seeker plan (external_id = plan code).
+// SeekerCatalogID is the logical service-billing catalog the USD seeker
+// plans are published in. Each currency has its own catalog (CatalogIDFor):
+// a billing catalog version has one currency, and a subscription renews in
+// the currency of the catalog version it started on. Each published version
+// holds one plan per recurring seeker plan priced in that currency
+// (external_id = plan code).
 const SeekerCatalogID = "stawi-cv-seekers"
+
+// CatalogIDFor is the billing catalog of the seeker plans in currency:
+// SeekerCatalogID for USD (the catalog published before local prices),
+// "stawi-cv-seekers-kes" for KES.
+func CatalogIDFor(currency string) string {
+	currency = strings.ToUpper(strings.TrimSpace(currency))
+	if currency == "" || currency == CurrencyUSD {
+		return SeekerCatalogID
+	}
+	return SeekerCatalogID + "-" + strings.ToLower(currency)
+}
 
 // subscriptionFeeMetric is the metric key of a plan's flat monthly fee
 // component (FLAT components are rated from their tier's flat fee, not
@@ -33,49 +47,96 @@ var ErrPlanNotBound = errors.New("billing: seeker plan is not published to servi
 
 // PlanBindings persists the seeker plan to billing plan mapping.
 // *BindingStore implements it.
+// Bindings are per currency: each currency has its own catalog version and
+// so its own billing plan ids.
 type PlanBindings interface {
-	CurrentBindings(ctx context.Context) ([]PlanBinding, error)
-	ReplaceCurrent(ctx context.Context, bindings []PlanBinding) error
-	BindingFor(ctx context.Context, planCode string) (PlanBinding, error)
+	CurrentBindings(ctx context.Context, currency string) ([]PlanBinding, error)
+	ReplaceCurrent(ctx context.Context, currency string, bindings []PlanBinding) error
+	BindingFor(ctx context.Context, planCode, currency string) (PlanBinding, error)
 	PlanCodeFor(ctx context.Context, billingPlanID string) (string, error)
+	// BindingOf is the binding of a billing plan id (any catalog version,
+	// current or not), or ErrPlanNotBound.
+	BindingOf(ctx context.Context, billingPlanID string) (PlanBinding, error)
 }
 
-// PlanSpecHash fingerprints what a billing plan sells: when it changes,
-// a new catalog version must be published.
-func PlanSpecHash(p Plan) string {
+// pricedPlan is a seeker plan priced in one currency.
+type pricedPlan struct {
+	Plan
+	Price Price
+}
+
+// pricedIn prices plans in currency, dropping those without a price in it.
+func pricedIn(plans []Plan, currency string) []pricedPlan {
+	out := make([]pricedPlan, 0, len(plans))
+	for _, p := range plans {
+		if price, ok := PriceInCurrency(p, currency); ok {
+			out = append(out, pricedPlan{Plan: p, Price: price})
+		}
+	}
+	return out
+}
+
+// PlanSpecHash fingerprints what a billing plan sells (code, name, amount,
+// currency, interval): when it changes, a new catalog version of that
+// currency must be published. The USD hash is the one published before
+// local prices, so existing USD bindings stay current.
+func PlanSpecHash(p Plan, price Price) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%d|%s|%s|%s",
-		p.ID, p.Name, p.USDCents, strings.ToUpper(p.Currency), p.Interval, p.Recurrence)))
+		p.ID, p.Name, price.AmountMinor, strings.ToUpper(price.Currency), p.Interval, p.Recurrence)))
 	return hex.EncodeToString(sum[:8])
 }
 
-// SyncResult reports what SyncCatalog did.
+// SyncResult reports what SyncCatalog did for one currency.
 type SyncResult struct {
+	Currency         string
 	CatalogVersionID string
 	// Created is true when a new catalog version was published.
 	Created bool
 }
 
-// SyncCatalog ensures service-billing has a published catalog version with
-// one plan per recurring seeker plan (a FLAT monthly fee component priced at
-// the plan's monthly price) and that bindings records its ids by plan code.
+// SyncCatalogs runs SyncCatalog for every charge currency a recurring plan
+// is priced in (ChargeCurrencies), so a seeker subscribes, and renews, in
+// their own currency.
+func SyncCatalogs(ctx context.Context, admin CatalogAdmin, bindings PlanBindings, plans []Plan, now time.Time) ([]SyncResult, error) {
+	var out []SyncResult
+	for _, currency := range ChargeCurrencies() {
+		if len(pricedIn(plans, currency)) == 0 {
+			continue
+		}
+		res, err := SyncCatalog(ctx, admin, bindings, currency, plans, now)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, res)
+	}
+	return out, nil
+}
+
+// SyncCatalog ensures service-billing has a published catalog version of
+// currency's catalog (CatalogIDFor) with one plan per recurring seeker plan
+// priced in currency (a FLAT monthly fee component at the plan's monthly
+// price in that currency) and that bindings records its ids by plan code.
 // Idempotent: when the current bindings already describe plans and their
 // version exists, it only (re)publishes that version if needed. A run cut
 // short leaves an unpublished, unbound version that is never sold; the next
 // run builds a fresh one.
-func SyncCatalog(ctx context.Context, admin CatalogAdmin, bindings PlanBindings, plans []Plan, now time.Time) (SyncResult, error) {
+func SyncCatalog(ctx context.Context, admin CatalogAdmin, bindings PlanBindings, currency string, plans []Plan, now time.Time) (SyncResult, error) {
 	if admin == nil || bindings == nil {
 		return SyncResult{}, fmt.Errorf("%w: catalog sync needs the billing client and the binding store", ErrGatewayUnavailable)
 	}
-	if len(plans) == 0 {
-		return SyncResult{}, errors.New("billing: catalog sync: no recurring plans")
+	currency = strings.ToUpper(strings.TrimSpace(currency))
+	priced := pricedIn(plans, currency)
+	if len(priced) == 0 {
+		return SyncResult{}, fmt.Errorf("billing: catalog sync: no recurring plans priced in %q", currency)
 	}
-	log := util.Log(ctx).WithField("catalog_id", SeekerCatalogID)
+	catalogID := CatalogIDFor(currency)
+	log := util.Log(ctx).WithField("catalog_id", catalogID).WithField("currency", currency)
 
-	current, err := bindings.CurrentBindings(ctx)
+	current, err := bindings.CurrentBindings(ctx, currency)
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("billing: catalog sync: %w", err)
 	}
-	if versionID, ok := bindingsMatch(current, plans); ok {
+	if versionID, ok := bindingsMatch(current, priced); ok {
 		resp, getErr := admin.GetCatalogVersion(ctx, &billingv1.GetCatalogVersionRequest{Id: versionID})
 		switch {
 		case getErr == nil:
@@ -85,7 +146,7 @@ func SyncCatalog(ctx context.Context, admin CatalogAdmin, bindings PlanBindings,
 				}
 				log.WithField("catalog_version_id", versionID).Info("billing: catalog version republished")
 			}
-			return SyncResult{CatalogVersionID: versionID}, nil
+			return SyncResult{Currency: currency, CatalogVersionID: versionID}, nil
 		case connect.CodeOf(getErr) == connect.CodeNotFound:
 			log.WithField("catalog_version_id", versionID).Warn("billing: bound catalog version is gone; publishing a new one")
 		default:
@@ -93,24 +154,24 @@ func SyncCatalog(ctx context.Context, admin CatalogAdmin, bindings PlanBindings,
 		}
 	}
 
-	versionID, created, err := buildVersion(ctx, admin, plans)
+	versionID, created, err := buildVersion(ctx, admin, catalogID, currency, priced)
 	if err != nil {
 		return SyncResult{}, err
 	}
 	if err := publish(ctx, admin, versionID, now); err != nil {
 		return SyncResult{}, err
 	}
-	if err := bindings.ReplaceCurrent(ctx, created); err != nil {
+	if err := bindings.ReplaceCurrent(ctx, currency, created); err != nil {
 		return SyncResult{}, fmt.Errorf("billing: catalog sync: record bindings: %w", err)
 	}
 	log.WithField("catalog_version_id", versionID).WithField("plans", len(created)).
 		Info("billing: seeker plans published to service-billing")
-	return SyncResult{CatalogVersionID: versionID, Created: true}, nil
+	return SyncResult{Currency: currency, CatalogVersionID: versionID, Created: true}, nil
 }
 
 // bindingsMatch reports whether current binds exactly plans, unchanged, in
 // one catalog version (returned).
-func bindingsMatch(current []PlanBinding, plans []Plan) (string, bool) {
+func bindingsMatch(current []PlanBinding, plans []pricedPlan) (string, bool) {
 	if len(current) != len(plans) {
 		return "", false
 	}
@@ -121,7 +182,7 @@ func bindingsMatch(current []PlanBinding, plans []Plan) (string, bool) {
 	version := ""
 	for _, p := range plans {
 		b, ok := byCode[string(p.ID)]
-		if !ok || b.SpecHash != PlanSpecHash(p) {
+		if !ok || b.SpecHash != PlanSpecHash(p.Plan, p.Price) {
 			return "", false
 		}
 		if version == "" {
@@ -134,16 +195,16 @@ func bindingsMatch(current []PlanBinding, plans []Plan) (string, bool) {
 	return version, version != ""
 }
 
-func buildVersion(ctx context.Context, admin CatalogAdmin, plans []Plan) (string, []PlanBinding, error) {
+func buildVersion(ctx context.Context, admin CatalogAdmin, catalogID, currency string, plans []pricedPlan) (string, []PlanBinding, error) {
 	hashes := make([]string, 0, len(plans))
 	for _, p := range plans {
-		hashes = append(hashes, PlanSpecHash(p))
+		hashes = append(hashes, PlanSpecHash(p.Plan, p.Price))
 	}
 	sort.Strings(hashes)
 	cv, err := admin.CreateCatalogVersion(ctx, &billingv1.CreateCatalogVersionRequest{
-		CatalogId: SeekerCatalogID,
-		Name:      "Stawi CV seeker plans",
-		Currency:  "USD",
+		CatalogId: catalogID,
+		Name:      "Stawi CV seeker plans (" + currency + ")",
+		Currency:  currency,
 		Data: structOf(map[string]string{
 			"product":     "stawi_cv",
 			"spec_hashes": strings.Join(hashes, ","),
@@ -159,7 +220,6 @@ func buildVersion(ctx context.Context, admin CatalogAdmin, plans []Plan) (string
 
 	out := make([]PlanBinding, 0, len(plans))
 	for _, p := range plans {
-		currency := strings.ToUpper(strings.TrimSpace(p.Currency))
 		plan, err := admin.CreatePlan(ctx, &billingv1.CreatePlanRequest{
 			CatalogVersionId: versionID,
 			ExternalId:       string(p.ID),
@@ -189,17 +249,17 @@ func buildVersion(ctx context.Context, admin CatalogAdmin, plans []Plan) (string
 		if _, err := admin.CreateTier(ctx, &billingv1.CreateTierRequest{
 			ComponentId: comp.GetData().GetId(),
 			SortOrder:   0,
-			FlatFee:     usdMoney(currency, p.USDCents),
+			FlatFee:     minorMoney(currency, p.Price.AmountMinor),
 		}); err != nil {
 			return "", nil, fmt.Errorf("billing: catalog sync: create fee tier %s: %w", p.ID, err)
 		}
 		out = append(out, PlanBinding{
 			BillingPlanID:    planID,
 			PlanCode:         string(p.ID),
-			CatalogID:        SeekerCatalogID,
+			CatalogID:        catalogID,
 			CatalogVersionID: versionID,
-			SpecHash:         PlanSpecHash(p),
-			AmountCents:      int64(p.USDCents),
+			SpecHash:         PlanSpecHash(p.Plan, p.Price),
+			AmountCents:      p.Price.AmountMinor,
 			Currency:         currency,
 			Current:          true,
 		})
@@ -217,11 +277,11 @@ func publish(ctx context.Context, admin CatalogAdmin, versionID string, now time
 	return nil
 }
 
-// usdMoney converts minor units (cents) to a Money amount.
-func usdMoney(currency string, cents int) *commonv1.Money {
+// minorMoney converts ledger units (hundredths) to a Money amount.
+func minorMoney(currency string, minor int64) *commonv1.Money {
 	return &commonv1.Money{
 		CurrencyCode: currency,
-		Units:        int64(cents / 100),
-		Nanos:        int32(cents%100) * 10_000_000,
+		Units:        minor / minorPerMajor,
+		Nanos:        int32(minor%minorPerMajor) * 10_000_000, //nolint:gosec // 0..99
 	}
 }

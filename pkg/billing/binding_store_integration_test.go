@@ -22,33 +22,33 @@ func TestSyncCatalog_RealBindingStoreIsIdempotent(t *testing.T) {
 	cat := newFakeCatalog()
 	plans := billing.RecurringPlans()
 
-	first, err := billing.SyncCatalog(ctx, cat, store, plans, time.Now())
+	first, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, time.Now())
 	require.NoError(t, err)
 	require.True(t, first.Created)
 	for range 2 {
-		again, err := billing.SyncCatalog(ctx, cat, store, plans, time.Now())
+		again, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, plans, time.Now())
 		require.NoError(t, err)
 		require.False(t, again.Created)
 		require.Equal(t, first.CatalogVersionID, again.CatalogVersionID)
 	}
 	require.Len(t, cat.versions, 1)
 
-	b, err := store.BindingFor(ctx, "starter")
+	b, err := store.BindingFor(ctx, "starter", billing.CurrencyUSD)
 	require.NoError(t, err)
 	require.Equal(t, first.CatalogVersionID, b.CatalogVersionID)
 	code, err := store.PlanCodeFor(ctx, b.BillingPlanID)
 	require.NoError(t, err)
 	require.Equal(t, "starter", code)
-	_, err = store.BindingFor(ctx, "nope")
+	_, err = store.BindingFor(ctx, "nope", billing.CurrencyUSD)
 	require.ErrorIs(t, err, billing.ErrPlanNotBound)
 
 	// A price change publishes a new version; the old plan id still maps.
 	changed := append([]billing.Plan(nil), plans...)
 	changed[0].USDCents = 1500
-	second, err := billing.SyncCatalog(ctx, cat, store, changed, time.Now())
+	second, err := billing.SyncCatalog(ctx, cat, store, billing.CurrencyUSD, changed, time.Now())
 	require.NoError(t, err)
 	require.True(t, second.Created)
-	cur, err := store.CurrentBindings(ctx)
+	cur, err := store.CurrentBindings(ctx, billing.CurrencyUSD)
 	require.NoError(t, err)
 	require.Len(t, cur, len(plans))
 	for _, c := range cur {
@@ -95,4 +95,53 @@ func TestStore_RefundWatchQueries(t *testing.T) {
 	pending, err = s.ListRefundCancelPending(ctx, 10)
 	require.NoError(t, err)
 	require.Empty(t, pending)
+}
+
+// Each currency's bindings are current side by side: publishing a new KES
+// version retires only the KES bindings, and every binding (current or
+// not) still resolves by billing plan id with its own price and currency.
+func TestBindingStore_CurrentPerCurrency(t *testing.T) {
+	_, db, ctx := setupStoreDB(t)
+	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
+	require.NoError(t, err)
+	store := billing.NewBindingStore(func(context.Context, bool) *gorm.DB { return g })
+	cat := newFakeCatalog()
+
+	results, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), time.Now())
+	require.NoError(t, err)
+	require.Len(t, results, len(billing.ChargeCurrencies()))
+	again, err := billing.SyncCatalogs(ctx, cat, store, billing.RecurringPlans(), time.Now())
+	require.NoError(t, err)
+	for _, r := range again {
+		require.False(t, r.Created, "%s re-synced", r.Currency)
+	}
+
+	usd, err := store.BindingFor(ctx, "starter", "usd")
+	require.NoError(t, err)
+	kes, err := store.BindingFor(ctx, "starter", "KES")
+	require.NoError(t, err)
+	require.Equal(t, int64(130000), kes.AmountCents)
+	require.Equal(t, "stawi-cv-seekers-kes", kes.CatalogID)
+
+	// A new KES version (here: a fresh sync after its bindings are gone
+	// from the catalog) leaves USD current.
+	newKES := []billing.PlanBinding{{BillingPlanID: "bp_kes_v2", PlanCode: "starter", CatalogID: kes.CatalogID,
+		CatalogVersionID: "cv_kes_v2", SpecHash: "x", AmountCents: 140000, Currency: "KES"}}
+	require.NoError(t, store.ReplaceCurrent(ctx, "KES", newKES))
+	cur, err := store.BindingFor(ctx, "starter", "KES")
+	require.NoError(t, err)
+	require.Equal(t, "bp_kes_v2", cur.BillingPlanID)
+	stillUSD, err := store.BindingFor(ctx, "starter", "USD")
+	require.NoError(t, err)
+	require.Equal(t, usd.BillingPlanID, stillUSD.BillingPlanID)
+
+	old, err := store.BindingOf(ctx, kes.BillingPlanID)
+	require.NoError(t, err)
+	require.False(t, old.Current)
+	require.Equal(t, int64(130000), old.AmountCents, "existing KES subscribers keep their price")
+	_, err = store.BindingOf(ctx, "nope")
+	require.ErrorIs(t, err, billing.ErrPlanNotBound)
+
+	require.Error(t, store.ReplaceCurrent(ctx, "KES", []billing.PlanBinding{{BillingPlanID: "bp_bad", PlanCode: "starter",
+		CatalogID: "c", CatalogVersionID: "v", SpecHash: "x", Currency: "USD"}}), "a USD binding is not a KES one")
 }

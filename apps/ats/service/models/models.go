@@ -236,6 +236,8 @@ const (
 	// OutboxKindPostExpiring tells a poster their post ends soon, with a
 	// link to add days.
 	OutboxKindPostExpiring = "post.expiring"
+	// OutboxKindPaymentReceipt is the receipt of a paid posting checkout.
+	OutboxKindPaymentReceipt = "billing.receipt"
 	// OutboxKindWorkspaceInvite is a workspace invitation email.
 	OutboxKindWorkspaceInvite = "workspace.invite"
 	// OutboxKindInterviewProposed asks a candidate to pick an interview time.

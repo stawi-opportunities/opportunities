@@ -109,7 +109,7 @@ func TestLifecycleHandler_Events(t *testing.T) {
 			check: func(t *testing.T, f *lifecycleFixture) {
 				require.Len(t, f.coll.collects, 1)
 				require.Equal(t, "inv_2", f.coll.collects[0].InvoiceID)
-				require.Equal(t, billing.SubscriptionMethods(), f.coll.collects[0].Methods)
+				require.Equal(t, billing.CheckoutMethods(), f.coll.collects[0].Methods)
 				require.Len(t, f.notices, 1)
 				require.Equal(t, "https://pay.test/c/renew1", f.notices[0].PayURL)
 				require.Equal(t, "prof_1", f.notices[0].ProfileID)

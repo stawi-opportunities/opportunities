@@ -133,7 +133,7 @@ func TestSubscriptionCheckout_StartsBillingSubscription(t *testing.T) {
 	require.Equal(t, "cv_1", in.CatalogVersionID)
 	require.Equal(t, "USD", in.Currency)
 	require.Equal(t, "https://stawicv.test/dashboard/?billing=success", in.ReturnURL)
-	require.Equal(t, billing.SubscriptionMethods(), in.Methods)
+	require.Equal(t, billing.CheckoutMethods(), in.Methods)
 	require.Equal(t, "cand_1", in.ExternalEntityID)
 	require.Equal(t, "stawi_cv_seeker", in.ExternalEntityType)
 }

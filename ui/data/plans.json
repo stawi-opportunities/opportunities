@@ -61,5 +61,105 @@
         "discountPercent": 25
       }
     ]
+  },
+  "localPrices": {
+    "_comment": "Prices by the payer's country (the edge's CF-IPCountry). A country listed here is charged in its currency, in whole units, at these prices; any other country, or a product missing from prices, is charged the USD price above with the USD paymentMethods. usdCard adds 'Pay by card in USD instead' where the provider takes no card in the local currency. paymentMethods are the hosted checkout methods a local-currency payment offers. Starter and the CV report are the owner's table; every job post price is derived from the Starter ratio (and packs at the pack discount), rounded to a friendly step. PRICES AWAIT OWNER CONFIRMATION. Changing a Starter price makes the matching setup Job publish a new billing catalog version for that currency; existing subscribers keep renewing at the price they subscribed at.",
+    "localities": [
+      {
+        "country": "KE",
+        "currency": "KES",
+        "paymentMethods": ["mobile_money"],
+        "usdCard": true,
+        "prices": {
+          "starter": 1300,
+          "ats_report": 260,
+          "post_7d": 650,
+          "post_7d_x5": 2750,
+          "post_7d_x10": 4900,
+          "post_14d": 1050,
+          "post_14d_x5": 4450,
+          "post_14d_x10": 7900,
+          "post_30d": 1550,
+          "post_30d_x5": 6600,
+          "post_30d_x10": 11650
+        }
+      },
+      {
+        "country": "NG",
+        "currency": "NGN",
+        "paymentMethods": ["card"],
+        "usdCard": false,
+        "prices": {
+          "starter": 15000,
+          "ats_report": 3000,
+          "post_7d": 7500,
+          "post_7d_x5": 32000,
+          "post_7d_x10": 56500,
+          "post_14d": 12000,
+          "post_14d_x5": 51000,
+          "post_14d_x10": 90000,
+          "post_30d": 18000,
+          "post_30d_x5": 76500,
+          "post_30d_x10": 135000
+        }
+      },
+      {
+        "country": "GH",
+        "currency": "GHS",
+        "paymentMethods": ["mobile_money"],
+        "usdCard": true,
+        "prices": {
+          "starter": 150,
+          "ats_report": 30,
+          "post_7d": 75,
+          "post_7d_x5": 320,
+          "post_7d_x10": 565,
+          "post_14d": 120,
+          "post_14d_x5": 510,
+          "post_14d_x10": 900,
+          "post_30d": 180,
+          "post_30d_x5": 765,
+          "post_30d_x10": 1350
+        }
+      },
+      {
+        "country": "UG",
+        "currency": "UGX",
+        "paymentMethods": ["mobile_money"],
+        "usdCard": true,
+        "prices": {
+          "starter": 37000,
+          "ats_report": 7500,
+          "post_7d": 18500,
+          "post_7d_x5": 78500,
+          "post_7d_x10": 139000,
+          "post_14d": 29500,
+          "post_14d_x5": 125500,
+          "post_14d_x10": 221500,
+          "post_30d": 44500,
+          "post_30d_x5": 189000,
+          "post_30d_x10": 334000
+        }
+      },
+      {
+        "country": "ZA",
+        "currency": "ZAR",
+        "paymentMethods": ["card"],
+        "usdCard": false,
+        "prices": {
+          "starter": 190,
+          "ats_report": 38,
+          "post_7d": 95,
+          "post_7d_x5": 405,
+          "post_7d_x10": 715,
+          "post_14d": 150,
+          "post_14d_x5": 640,
+          "post_14d_x10": 1125,
+          "post_30d": 230,
+          "post_30d_x5": 980,
+          "post_30d_x10": 1725
+        }
+      }
+    ]
   }
 }

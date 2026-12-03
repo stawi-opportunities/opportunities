@@ -43,10 +43,14 @@ type CheckoutRequest struct {
 	// properties.au_name = display name. Empty → fall back to CandidateID.
 	ProfileID string
 	Plan      Plan
-	// Country is ledger/analytics only (not used for routing).
+	// Country (ISO 3166-1 alpha-2, the edge's CF-IPCountry) picks the
+	// charge currency and price (PriceFor).
 	Country string
-	Email   string
-	Phone   string
+	// Currency is the payer's choice among PriceOptions: "USD" pays by card
+	// in USD where the locality offers it; "" is the country's default.
+	Currency string
+	Email    string
+	Phone    string
 }
 
 // CheckoutResult is the outcome of starting a payment.
@@ -63,6 +67,10 @@ type CheckoutResult struct {
 	Kind string
 	// BillingInvoiceID is the signup invoice of a subscription checkout.
 	BillingInvoiceID string
+	// AmountMinor and Currency are what the payer is charged (hundredths of
+	// the currency unit); the ledger records them.
+	AmountMinor int64
+	Currency    string
 }
 
 // StatusResult is the outcome of polling a payment.

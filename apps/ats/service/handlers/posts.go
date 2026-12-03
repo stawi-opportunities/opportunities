@@ -2,7 +2,10 @@ package handlers
 
 import (
 	"context"
+	"strings"
 	"time"
+
+	"connectrpc.com/connect/v2"
 
 	atsv1 "github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1"
 	"github.com/stawi-opportunities/opportunities/apps/ats/service/business"
@@ -27,11 +30,19 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 		durations[i] = int32(d) //nolint:gosec // a few days to a month
 	}
 	catalog := billing.Posting()
+	country := edgeCountry(ctx)
+	currency, usdCard := billing.CurrencyUSD, false
 	var prices []*atsv1.PostPrice
 	for _, p := range catalog.Products() {
+		options := billing.PriceOptions(p.Plan, country)
+		local := options[0]
+		currency = local.Currency
+		usdCard = usdCard || len(options) > 1
 		prices = append(prices, &atsv1.PostPrice{
 			ProductId: string(p.ID), Days: int32(p.Days), Posts: int32(p.Posts), //nolint:gosec // small catalog values
 			UsdCents: int32(p.USDCents), DiscountPercent: int32(p.DiscountPercent), //nolint:gosec // small catalog values
+			AmountMinor: local.AmountMinor, Currency: local.Currency,
+			Display: billing.FormatPrice(local.AmountMinor, local.Currency),
 		})
 	}
 	var credits []*atsv1.PostCredits
@@ -50,6 +61,8 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 		FreePostDays:        int32(catalog.FreePostDays), //nolint:gosec // a few days
 		Prices:              prices,
 		Credits:             credits,
+		Currency:            currency,
+		UsdCard:             usdCard,
 		PostsPerDay:         int32(cfg.Limits.PerPosterPerDay), //nolint:gosec // small configured limit
 		OpenPostsMax:        int32(cfg.Limits.OpenPerPoster),   //nolint:gosec // small configured limit
 		DescriptionMin:      business.PostDescriptionMin,
@@ -58,6 +71,7 @@ func (s *ConnectServer) GetPostingConfig(ctx context.Context, _ *atsv1.GetPostin
 }
 
 func (s *ConnectServer) CreatePost(ctx context.Context, req *atsv1.CreatePostRequest) (*atsv1.CreatePostResponse, error) {
+	ctx = withPayer(ctx, req.GetCurrency())
 	pj, payment, err := s.svc.CreatePost(ctx, postInput(req.GetPost()), req.GetDurationDays(), req.GetDraftToken())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
@@ -103,6 +117,7 @@ func (s *ConnectServer) CloseMyPost(ctx context.Context, req *atsv1.CloseMyPostR
 }
 
 func (s *ConnectServer) RenewMyPost(ctx context.Context, req *atsv1.RenewMyPostRequest) (*atsv1.RenewMyPostResponse, error) {
+	ctx = withPayer(ctx, req.GetCurrency())
 	pj, payment, err := s.svc.RenewMyPost(ctx, req.GetId(), req.GetDurationDays())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
@@ -111,6 +126,7 @@ func (s *ConnectServer) RenewMyPost(ctx context.Context, req *atsv1.RenewMyPostR
 }
 
 func (s *ConnectServer) BuyPostPack(ctx context.Context, req *atsv1.BuyPostPackRequest) (*atsv1.BuyPostPackResponse, error) {
+	ctx = withPayer(ctx, req.GetCurrency())
 	payment, err := s.svc.BuyPostPack(ctx, req.GetProductId())
 	if err != nil {
 		return nil, mapConnectErr(ctx, err)
@@ -133,7 +149,25 @@ func paymentProto(p *business.PostPayment) *atsv1.PostPayment {
 	return &atsv1.PostPayment{
 		PaymentId: p.PromptID, ProductId: p.ProductID, RedirectUrl: p.RedirectURL,
 		UsdCents: int32(p.USDCents), Days: int32(p.Days), Posts: int32(p.Posts), //nolint:gosec // small catalog values
+		AmountMinor: p.AmountMinor, Currency: p.Currency, Display: billing.FormatPrice(p.AmountMinor, p.Currency),
 	}
+}
+
+// edgeCountry is the caller's country as the edge reports it
+// (CF-IPCountry: Cloudflare sets it, and the API is reachable only through
+// the Cloudflare tunnel).
+func edgeCountry(ctx context.Context) string {
+	info, ok := connect.CallInfoForServerContext(ctx)
+	if !ok {
+		return ""
+	}
+	return strings.ToUpper(strings.TrimSpace(info.RequestHeader().Get("CF-IPCountry")))
+}
+
+// withPayer puts the caller's country and chosen currency on ctx for the
+// posting checkout.
+func withPayer(ctx context.Context, currency string) context.Context {
+	return billing.WithPayer(ctx, billing.Payer{Country: edgeCountry(ctx), Currency: currency})
 }
 
 func postInput(p *atsv1.PostInput) business.PostInput {

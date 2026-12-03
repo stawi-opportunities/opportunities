@@ -53,6 +53,25 @@ PUBLIC_SITE_URL: https://stawicv.com
 Provider credentials (Fincra for cards) live on the payment platform, not in
 matching.
 
+## Local prices
+
+Prices follow the payer's country, read from the edge's `CF-IPCountry`
+header (Cloudflare sets it and overwrites any client value; the API is
+reachable only through the Cloudflare tunnel, deploy repo docs/edge.md). The
+table is `ui/data/plans.json` → `localPrices`: per country its currency, the
+hosted checkout methods a local payment offers, whether card in USD is
+offered beside it (`usdCard`: KE, GH, UG, where Fincra takes no local-currency
+card) and whole-unit prices per product. Any other country pays the USD price
+by card. Ledger rows (`candidate_checkouts.amount_cents`, `currency`) record
+what was charged, in hundredths of the currency unit. One receipt
+(`template.opportunities.billing.receipt`, notification id
+`receipt_<prompt id>`) is mailed per paid checkout.
+
+Checkout sessions are opened in the Stawi CV partition (`tenant_id` /
+`partition_id` on `POST /internal/v1/sessions`). The deployment's checkout
+must route `mobile_money` to Fincra for KES, GHS and UGX (a `CHECKOUT_METHODS`
+entry), and `card` for USD, NGN and ZAR.
+
 ## Monthly seeker subscriptions (service-billing)
 
 With `BILLING_SUBSCRIPTIONS_URI` set, the seeker plans (Starter, Managed) are
@@ -64,14 +83,21 @@ sold as one-month passes. People holding a one-month pass keep it until it
 ends; nothing is migrated.
 
 ```
-setup Job   bootstrap step → billing.SyncCatalog: one published catalog version
-            (catalog_id stawi-cv-seekers) with a plan per seeker plan
+setup Job   bootstrap step → billing.SyncCatalogs: one published catalog version
+            per charge currency (catalog_id stawi-cv-seekers for USD,
+            stawi-cv-seekers-kes, -ngn, -ghs, -ugx, -zar; version currency =
+            that currency) with a plan per seeker plan priced in it
             (external_id = plan code, FLAT "subscription_fee" component, tier
-            flat_fee = monthly price, USD); ids recorded in billing_plan_bindings
-            (looked up by plan code; new version only when a price/name changes)
-checkout    POST /billing/checkout → CollectionService.StartSubscription
+            flat_fee = monthly price in that currency); ids recorded in
+            billing_plan_bindings (looked up by plan code + currency; a new
+            version of a currency only when its price/name changes)
+checkout    POST /billing/checkout → CollectionService.StartSubscription on the
+            binding of the payer's currency (local price by CF-IPCountry, or
+            {"currency":"USD"} for card in USD where offered); the
+            subscription renews in that currency
             (profile_id = JWT sub, external_entity_id = candidate id,
-            external_entity_type stawi_cv_seeker, methods [card],
+            external_entity_type stawi_cv_seeker, methods = the currency's
+            (KES/GHS/UGX mobile_money; NGN/ZAR/USD card),
             return_url /dashboard/?billing=success) → redirect to page_url;
             candidate_checkouts row keyed by billing's session_ref (kind=subscription)
 confirm     status poll / reconciler: session completed → ConfirmPayment(session_ref)

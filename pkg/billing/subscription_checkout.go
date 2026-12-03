@@ -10,11 +10,6 @@ import (
 	"github.com/pitabwire/util"
 )
 
-// SubscriptionMethods are the payment methods offered on the hosted
-// checkout page for a subscription's first payment and its renewals: the
-// same methods as every checkout (CheckoutMethods).
-func SubscriptionMethods() []string { return CheckoutMethods() }
-
 // SubscriptionCheckout starts monthly seeker plans in service-billing:
 // CollectionService.StartSubscription creates the (pending) subscription,
 // its signup invoice and the hosted checkout session the payer is sent to.
@@ -72,10 +67,16 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 	if !req.Plan.Recurring() {
 		return CheckoutResult{}, fmt.Errorf("billing: %s is not a monthly plan", req.Plan.ID)
 	}
-	if res, ok := s.reusePending(ctx, req); ok {
+	price, err := PriceIn(req.Plan, req.Country, req.Currency)
+	if err != nil {
+		return CheckoutResult{}, err
+	}
+	if res, ok := s.reusePending(ctx, req, price.Currency); ok {
 		return res, nil
 	}
-	binding, err := s.bindings.BindingFor(ctx, string(req.Plan.ID))
+	// The subscription is billed, and renews, in the currency it starts in:
+	// the binding of that currency's catalog version.
+	binding, err := s.bindings.BindingFor(ctx, string(req.Plan.ID), price.Currency)
 	if err != nil {
 		if errors.Is(err, ErrPlanNotBound) {
 			return CheckoutResult{}, fmt.Errorf("%w: %w", ErrGatewayUnavailable, err)
@@ -100,7 +101,7 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 		CatalogVersionID:   binding.CatalogVersionID,
 		Currency:           binding.Currency,
 		ReturnURL:          s.ReturnURL(),
-		Methods:            SubscriptionMethods(),
+		Methods:            price.Methods,
 		ExternalEntityID:   req.CandidateID,
 		ExternalEntityType: ExternalEntityTypeSeeker,
 		Metadata:           meta,
@@ -113,7 +114,8 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 		// mean billing activated it for free, which the catalog never sells.
 		return CheckoutResult{
 			Status: StatusFailed, Route: RouteCheckout, SubscriptionID: res.SubscriptionID,
-			Error: "billing returned no checkout page for the subscription",
+			Error:       "billing returned no checkout page for the subscription",
+			AmountMinor: binding.AmountCents, Currency: binding.Currency,
 		}, nil
 	}
 	return CheckoutResult{
@@ -124,13 +126,15 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 		RedirectURL:      res.PageURL,
 		Kind:             KindSubscription,
 		BillingInvoiceID: res.InvoiceID,
+		AmountMinor:      binding.AmountCents,
+		Currency:         binding.Currency,
 	}, nil
 }
 
-// reusePending returns the candidate's open checkout of the plan, if any.
-// A lookup failure is logged and a new checkout is started (the paid
-// mirror still refuses a second subscription).
-func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutRequest) (CheckoutResult, bool) {
+// reusePending returns the candidate's open checkout of the plan in
+// currency, if any. A lookup failure is logged and a new checkout is
+// started (the paid mirror still refuses a second subscription).
+func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutRequest, currency string) (CheckoutResult, bool) {
 	if s.pending == nil || strings.TrimSpace(req.CandidateID) == "" {
 		return CheckoutResult{}, false
 	}
@@ -144,7 +148,9 @@ func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutReq
 			Warn("billing: pending subscription lookup failed; starting a new checkout")
 		return CheckoutResult{}, false
 	}
-	if !ok {
+	if !ok || !strings.EqualFold(normCurrency(c.Currency), currency) {
+		// None open, or open in the other currency (the payer switched to
+		// card in USD): a new subscription in the currency asked for.
 		return CheckoutResult{}, false
 	}
 	return CheckoutResult{
@@ -155,5 +161,7 @@ func (s *SubscriptionCheckout) reusePending(ctx context.Context, req CheckoutReq
 		RedirectURL:      c.RedirectURL,
 		Kind:             KindSubscription,
 		BillingInvoiceID: c.BillingInvoiceID,
+		AmountMinor:      c.AmountCents,
+		Currency:         normCurrency(c.Currency),
 	}, true
 }

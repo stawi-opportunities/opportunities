@@ -22,46 +22,99 @@ import (
 // billingPlan mirrors ui/app/src/api/billing.ts BillingPlan.
 // Amount is major units (10 = US$10); USDCents is minor units (1000 = US$10).
 // Pricing pages must format with usd_cents/100 (or amount as-is) — never amount/100.
+// Price is what the caller's country is charged by default; Prices lists
+// every way they may pay, the default first (then card in USD where the
+// country offers it).
 type billingPlan struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Interval    string `json:"interval"`
-	Amount      int    `json:"amount"`
-	Currency    string `json:"currency"`
-	USDCents    int    `json:"usd_cents"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Interval    string         `json:"interval"`
+	Amount      int            `json:"amount"`
+	Currency    string         `json:"currency"`
+	USDCents    int            `json:"usd_cents"`
+	Price       billingPrice   `json:"price"`
+	Prices      []billingPrice `json:"prices"`
+}
+
+// billingPrice mirrors ui/app/src/api/billing.ts BillingPrice: a charge in
+// one currency. AmountMinor is hundredths of the currency unit; Display is
+// the amount as the payer reads it ("KES 1,300", "US$10").
+type billingPrice struct {
+	AmountMinor int64    `json:"amount_minor"`
+	Currency    string   `json:"currency"`
+	Display     string   `json:"display"`
+	Methods     []string `json:"methods"`
+}
+
+func priceOf(p billing.Price) billingPrice {
+	return billingPrice{
+		AmountMinor: p.AmountMinor,
+		Currency:    p.Currency,
+		Display:     billing.FormatPrice(p.AmountMinor, p.Currency),
+		Methods:     p.Methods,
+	}
+}
+
+func planOf(p billing.Plan, country string) billingPlan {
+	options := billing.PriceOptions(p, country)
+	prices := make([]billingPrice, len(options))
+	for i, o := range options {
+		prices[i] = priceOf(o)
+	}
+	return billingPlan{
+		ID:          string(p.ID),
+		Name:        p.Name,
+		Description: p.Description,
+		Interval:    p.Interval,
+		Amount:      p.Amount,
+		Currency:    p.Currency,
+		USDCents:    p.USDCents,
+		Price:       prices[0],
+		Prices:      prices,
+	}
 }
 
 // billingPlansResponse mirrors ui/app/src/api/billing.ts BillingPlansResponse.
+// Currency is the caller's default charge currency; ATSReport is the
+// one-time CV report priced for the caller.
 type billingPlansResponse struct {
-	Country string        `json:"country"`
-	Route   string        `json:"route"`
-	Plans   []billingPlan `json:"plans"`
+	Country   string        `json:"country"`
+	Currency  string        `json:"currency"`
+	Route     string        `json:"route"`
+	Plans     []billingPlan `json:"plans"`
+	ATSReport billingPlan   `json:"ats_report"`
+}
+
+// EdgeCountry is the payer's country as the edge reports it (CF-IPCountry,
+// ISO 3166-1 alpha-2). Cloudflare sets the header and overwrites any value
+// a client sends, and the API is reachable only through the Cloudflare
+// tunnel, so it can be trusted to price a checkout.
+func EdgeCountry(r *http.Request) string {
+	return strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry")))
 }
 
 // PlansHandler serves GET /billing/plans. Public (no auth) — the UI fetches
-// it with credentials omitted. Returns the static plan catalog plus the
-// payment route (always the hosted checkout). country is sniffed from CF-IPCountry
-// for display only.
+// it with credentials omitted. Returns the plan catalog priced for the
+// caller's country (CF-IPCountry) plus the payment route (always the hosted
+// checkout).
 func PlansHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		country := strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry")))
+		country := EdgeCountry(r)
 		plans := billing.Catalog()
+		ats := planOf(billing.ATSReportProduct(), country)
 		out := billingPlansResponse{
-			Country: country,
-			Route:   string(billing.RouteCheckout),
-			Plans:   make([]billingPlan, 0, len(plans)),
+			Country:   country,
+			Route:     string(billing.RouteCheckout),
+			Plans:     make([]billingPlan, 0, len(plans)),
+			ATSReport: ats,
 		}
 		for _, p := range plans {
-			out.Plans = append(out.Plans, billingPlan{
-				ID:          string(p.ID),
-				Name:        p.Name,
-				Description: p.Description,
-				Interval:    p.Interval,
-				Amount:      p.Amount,
-				Currency:    p.Currency,
-				USDCents:    p.USDCents,
-			})
+			out.Plans = append(out.Plans, planOf(p, country))
+		}
+		out.Currency = billing.PriceFor(billing.ATSReportProduct(), country).Currency
+		if len(out.Plans) > 0 {
+			out.Currency = out.Plans[0].Price.Currency
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
@@ -95,11 +148,14 @@ type CandidateEnsurer interface {
 	EnsureByProfileID(ctx context.Context, profileID string) (*domain.CandidateProfile, error)
 }
 
-// checkoutInput is the SPA body for POST /billing/checkout.
+// checkoutInput is the SPA body for POST /billing/checkout. Currency is
+// optional: "USD" pays by card in USD where the caller's country offers it
+// (the prices of /billing/plans); empty is the country's default.
 type checkoutInput struct {
-	PlanID string `json:"plan_id"`
-	Email  string `json:"email"`
-	Phone  string `json:"phone"`
+	PlanID   string `json:"plan_id"`
+	Email    string `json:"email"`
+	Phone    string `json:"phone"`
+	Currency string `json:"currency"`
 }
 
 // checkoutResponse is the SPA envelope for POST /billing/checkout.
@@ -112,6 +168,12 @@ type checkoutResponse struct {
 	SubscriptionID string `json:"subscription_id"`
 	PlanID         string `json:"plan_id"`
 	Error          string `json:"error"`
+	// AmountMinor / Currency are what the payer is charged; Amount is the
+	// same in major units.
+	AmountMinor int64   `json:"amount_minor"`
+	Amount      float64 `json:"amount"`
+	Currency    string  `json:"currency"`
+	Country     string  `json:"country"`
 }
 
 // CheckoutHandler serves POST /billing/checkout (auth'd).
@@ -176,12 +238,19 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 		// Platform invariant: JWT sub === profile_id (CandidateFromContext).
 		// Checkout calls ProfileService.GetById(profile_id); contacts[].detail
 		// holds email/phone. Do not invent contact fields here.
-		country := strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry")))
+		country := EdgeCountry(r)
+		price, perr := billing.PriceIn(plan, country, in.Currency)
+		if perr != nil {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered",
+				"pay in "+billing.PriceFor(plan, country).Currency+" or, where offered, by card in USD")
+			return
+		}
 		creq := billing.CheckoutRequest{
 			CandidateID: candidateID, // product-local job seeker (activation key)
 			ProfileID:   profileID,   // JWT sub → ProfileService contacts
 			Plan:        plan,
 			Country:     country,
+			Currency:    price.Currency,
 		}
 		var res billing.CheckoutResult
 		if plan.Recurring() && deps.Subscriptions != nil {
@@ -192,6 +261,7 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			res, err = deps.Gateway.CreateCheckout(ctx, creq)
 		}
 		if errors.Is(err, billing.ErrGatewayUnavailable) {
+			log.WithError(err).WithField("currency", price.Currency).Warn("billing/checkout: billing unavailable")
 			httpmw.ProblemJSON(w, http.StatusServiceUnavailable, "billing_unavailable", "payment provider is not configured")
 			return
 		}
@@ -203,6 +273,7 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			return
 		}
 
+		amountMinor, currency := charged(res, price)
 		// Ledger powers webhook activation + status poll. Without a store row
 		// activation is impossible — fail the request (never return redirect only).
 		if res.PromptID != "" {
@@ -224,8 +295,8 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 				Route:                 string(res.Route),
 				Status:                persistStatus,
 				SubscriptionID:        ledgerSubscriptionOf(res),
-				AmountCents:           int64(plan.USDCents),
-				Currency:              plan.Currency,
+				AmountCents:           amountMinor,
+				Currency:              currency,
 				Country:               country,
 				RedirectURL:           res.RedirectURL,
 				Error:                 res.Error,
@@ -250,8 +321,21 @@ func CheckoutHandler(deps CheckoutDeps) http.HandlerFunc {
 			SubscriptionID: res.SubscriptionID,
 			PlanID:         string(plan.ID),
 			Error:          res.Error,
+			AmountMinor:    amountMinor,
+			Amount:         float64(amountMinor) / 100,
+			Currency:       currency,
+			Country:        country,
 		})
 	}
+}
+
+// charged is what a checkout charges: the gateway's amount, else the price
+// it was asked for.
+func charged(res billing.CheckoutResult, price billing.Price) (int64, string) {
+	if res.AmountMinor > 0 && strings.TrimSpace(res.Currency) != "" {
+		return res.AmountMinor, strings.ToUpper(strings.TrimSpace(res.Currency))
+	}
+	return price.AmountMinor, price.Currency
 }
 
 // billingSubscriptionOf is the billing subscription a checkout started.

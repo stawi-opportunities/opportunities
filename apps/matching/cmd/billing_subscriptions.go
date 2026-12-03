@@ -35,7 +35,8 @@ func newConnectBilling(ctx context.Context, cfg *candidatesconfig.CandidatesConf
 }
 
 // syncBillingCatalog is the setup Job's billing catalog step: it publishes
-// the monthly seeker plans to service-billing and records their ids
+// the monthly seeker plans to service-billing, one catalog per charge
+// currency, and records their ids
 // (billing_plan_bindings). Skipped when subscriptions are not configured.
 func syncBillingCatalog(ctx context.Context, cfg *candidatesconfig.CandidatesConfig, db func(context.Context, bool) *gorm.DB) error {
 	cb, err := newConnectBilling(ctx, cfg)
@@ -46,11 +47,20 @@ func syncBillingCatalog(ctx context.Context, cfg *candidatesconfig.CandidatesCon
 		util.Log(ctx).Info("billing catalog sync: BILLING_SUBSCRIPTIONS_URI unset; skipped")
 		return nil
 	}
-	res, err := billing.SyncCatalog(ctx, cb.Catalog(), billing.NewBindingStore(db), billing.RecurringPlans(), time.Now().UTC())
+	results, err := billing.SyncCatalogs(ctx, cb.Catalog(), billing.NewBindingStore(db), billing.RecurringPlans(), time.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("billing catalog sync: %w", err)
 	}
-	util.Log(ctx).WithField("catalog_version_id", res.CatalogVersionID).WithField("created", res.Created).
-		Info("billing catalog sync: seeker plans published")
+	for _, res := range results {
+		util.Log(ctx).WithField("currency", res.Currency).WithField("catalog_version_id", res.CatalogVersionID).
+			WithField("created", res.Created).Info("billing catalog sync: seeker plans published")
+	}
 	return nil
+}
+
+// billingPartition is the Stawi CV partition payments are taken in: hosted
+// checkout sessions are opened there, like billing's subscriptions.
+func billingPartition(cfg *candidatesconfig.CandidatesConfig) billing.Partition {
+	tenantID, partitionID := cfg.BillingPartition()
+	return billing.Partition{TenantID: tenantID, PartitionID: partitionID}
 }

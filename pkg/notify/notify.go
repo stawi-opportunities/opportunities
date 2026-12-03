@@ -58,6 +58,8 @@ const (
 	// when an application is received, rejected or hired
 	// (apps/ats MESSAGE_TEMPLATE_ATS_APPLICATION_UPDATED).
 	DefaultTemplateATSApplicationUpdated = "template.opportunities.ats.application.updated"
+	// DefaultTemplatePaymentReceipt is the receipt of a paid checkout.
+	DefaultTemplatePaymentReceipt = "template.opportunities.billing.receipt"
 )
 
 // Message is one templated outbound notification — same fields profile uses

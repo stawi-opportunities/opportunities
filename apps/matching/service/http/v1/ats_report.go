@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -70,13 +71,31 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			return
 		}
 
+		// Optional body {"currency":"USD"}: card in USD where the caller's
+		// country offers it; empty pays the local price.
+		var in struct {
+			Currency string `json:"currency"`
+		}
+		if body, rerr := io.ReadAll(io.LimitReader(r.Body, 4*1024)); rerr == nil && len(strings.TrimSpace(string(body))) > 0 {
+			if jerr := json.Unmarshal(body, &in); jerr != nil {
+				httpmw.ProblemJSON(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
+				return
+			}
+		}
 		product := billing.ATSReportProduct()
-		country := strings.ToUpper(strings.TrimSpace(r.Header.Get("CF-IPCountry")))
+		country := EdgeCountry(r)
+		price, perr := billing.PriceIn(product, country, in.Currency)
+		if perr != nil {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "currency_not_offered",
+				"pay in "+billing.PriceFor(product, country).Currency+" or, where offered, by card in USD")
+			return
+		}
 		res, err := deps.Gateway.CreateCheckout(ctx, billing.CheckoutRequest{
 			CandidateID: candidateID,
 			ProfileID:   candidateID,
 			Plan:        product,
 			Country:     country,
+			Currency:    price.Currency,
 		})
 		if err != nil {
 			log.WithError(err).Error("ats-report: create checkout failed")
@@ -89,6 +108,7 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			return
 		}
 
+		amountMinor, currency := charged(res, price)
 		persistStatus := res.Status
 		if persistStatus == billing.StatusRedirect {
 			persistStatus = billing.StatusPending
@@ -99,8 +119,8 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			PlanID:      string(product.ID),
 			Route:       string(res.Route),
 			Status:      persistStatus,
-			AmountCents: int64(product.USDCents),
-			Currency:    product.Currency,
+			AmountCents: amountMinor,
+			Currency:    currency,
 			Country:     country,
 			RedirectURL: res.RedirectURL,
 			Error:       res.Error,
@@ -117,7 +137,9 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			"product_id":   string(product.ID),
 			"amount_usd":   product.Amount,
 			"usd_cents":    product.USDCents,
-			"currency":     product.Currency,
+			"currency":     currency,
+			"amount_minor": amountMinor,
+			"display":      billing.FormatPrice(amountMinor, currency),
 			"status":       string(res.Status),
 			"redirect_url": res.RedirectURL,
 			"prompt_id":    res.PromptID,
