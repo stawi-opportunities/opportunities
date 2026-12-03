@@ -123,9 +123,10 @@ var (
 	_ InvoiceHistory   = (*ConnectBilling)(nil)
 )
 
-// CreateInvoice implements InvoiceCollector: one line, issued at once and
-// not delivered (the customer needs the receipt, which billing sends when
-// the payment settles).
+// CreateInvoice implements InvoiceCollector: one line, issued at once as
+// a cash sale (payment terms of 0 days) with deliver set, so billing sends
+// the customer the receipt when the payment settles, and not the invoice.
+// Without deliver billing would send no document at all.
 func (c *ConnectBilling) CreateInvoice(ctx context.Context, in InvoiceRequest) (Invoice, error) {
 	if err := c.needBilling(); err != nil {
 		return Invoice{}, err
@@ -150,9 +151,10 @@ func (c *ConnectBilling) CreateInvoice(ctx context.Context, in InvoiceRequest) (
 			ItemType:    in.ItemType,
 			ItemRef:     in.ItemRef,
 		}},
-		Issue:   true,
-		Deliver: false,
-		Data:    structOf(in.Data),
+		PaymentTermsDays: 0,
+		Issue:            true,
+		Deliver:          true,
+		Data:             structOf(in.Data),
 	})
 	if err != nil {
 		return Invoice{}, fmt.Errorf("billing: create invoice %s: %w", in.SourceRef, err)
