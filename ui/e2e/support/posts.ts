@@ -3,7 +3,7 @@ import { API } from './mock';
 import { toWire } from './hire';
 
 /**
- * Free job posts and applying in the site, as apps/ats (Connect JSON) and
+ * Job posts (first free, then paid; no checkout in this mock) and applying in the site, as apps/ats (Connect JSON) and
  * apps/api serve them: GetPostingConfig … RenewMyPost, ApplyToJob,
  * ListMyApplications and GET /posts/status. Posts carry no contact details;
  * the removed contact reveal (GET /opportunities/{slug}/contact) answers 404
@@ -26,10 +26,11 @@ export type MockPost = {
   pay?: { min?: number; max?: number; currency?: string; period?: string };
   start_date?: string;
   business_name?: string;
-  status: 'open' | 'closed' | 'expired';
+  status: 'open' | 'closed' | 'expired' | 'awaiting_payment' | 'refunded';
   expires_at: string;
   created_at: string;
   renewable?: boolean;
+  free?: boolean;
 };
 
 export type PostingSeed = {
@@ -55,7 +56,24 @@ export type PostingSeed = {
   apply?: Record<string, 'ok' | 'closed' | 'limit' | 'missing'>;
   /** Applications the seeker already has (job ids). */
   appliedTo?: Record<string, string>;
+  /** GetPostingConfig.free_post_available (default true). */
+  freePost?: boolean;
+  /** Unused paid posts by length (GetPostingConfig.credits). */
+  credits?: { days: number; count: number }[];
 };
+
+/** The server's posting prices (ui/data/plans.json "posting"). */
+export const POSTING_PRICES = [
+  { product_id: 'post_7d', days: 7, posts: 1, usd_cents: 500 },
+  { product_id: 'post_14d', days: 14, posts: 1, usd_cents: 800 },
+  { product_id: 'post_30d', days: 30, posts: 1, usd_cents: 1200 },
+  { product_id: 'post_7d_x5', days: 7, posts: 5, usd_cents: 2125, discount_percent: 15 },
+  { product_id: 'post_14d_x5', days: 14, posts: 5, usd_cents: 3400, discount_percent: 15 },
+  { product_id: 'post_30d_x5', days: 30, posts: 5, usd_cents: 5100, discount_percent: 15 },
+  { product_id: 'post_7d_x10', days: 7, posts: 10, usd_cents: 3750, discount_percent: 25 },
+  { product_id: 'post_14d_x10', days: 14, posts: 10, usd_cents: 6000, discount_percent: 25 },
+  { product_id: 'post_30d_x10', days: 30, posts: 10, usd_cents: 9000, discount_percent: 25 },
+];
 
 export const PHONE = '+254712345678';
 export const WORKSPACE_ID = 'ws_me';
@@ -117,8 +135,12 @@ export function postingBackend(seed: PostingSeed = {}) {
             enabled: true,
             blocker: seed.blocker ?? '',
             workspace_id: posts.length ? workspaceId : '',
-            duration_days: [14, 21, 30],
-            default_duration_days: 21,
+            duration_days: [7, 14, 30],
+            default_duration_days: 7,
+            free_post_available: seed.freePost ?? true,
+            free_post_days: 7,
+            prices: POSTING_PRICES,
+            credits: seed.credits ?? [],
             posts_per_day: 3,
             open_posts_max: 10,
             description_min: 20,
@@ -126,7 +148,8 @@ export function postingBackend(seed: PostingSeed = {}) {
           },
     CreatePost: (b) => {
       const post = checkInput(b);
-      const days = Number(b.duration_days) || 21;
+      // No checkout here: every post is accepted as free or paid by a credit.
+      const days = Number(b.duration_days) || 7;
       const p: MockPost = {
         id: `post_${n++}`,
         occupation: String(post.occupation),
@@ -174,7 +197,7 @@ export function postingBackend(seed: PostingSeed = {}) {
       if (!p.renewable) throw new RpcError('failed_precondition', 412, 'this post cannot be renewed yet');
       p.status = 'open';
       p.renewable = false;
-      p.expires_at = new Date(Date.now() + Number(b.duration_days || 21) * DAY).toISOString();
+      p.expires_at = new Date(Date.now() + Number(b.duration_days || 7) * DAY).toISOString();
       return { post: out(p) };
     },
     ApplyToJob: (b) => {

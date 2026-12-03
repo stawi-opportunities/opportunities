@@ -6,6 +6,10 @@ import type { PostingConfig } from '@/api/posts';
 import { postCopy as c } from '@/postjob/copy';
 import {
   PAY_PERIODS,
+  costLabel,
+  costNote,
+  costOf,
+  formatUsd,
   leakWarning,
   startBounds,
   validate,
@@ -39,6 +43,7 @@ export function PostForm({
   busy,
   serverErrors,
   formError,
+  redirecting,
   onSubmit,
   onCancel,
 }: {
@@ -48,6 +53,8 @@ export function PostForm({
   busy: boolean;
   serverErrors?: FormErrors;
   formError?: string;
+  /** Saved; the browser is on its way to the checkout. */
+  redirecting?: boolean;
   onSubmit: (f: Form) => void;
   onCancel?: () => void;
 }) {
@@ -74,10 +81,12 @@ export function PostForm({
   };
   const warning = leakWarning(f);
   const descLen = f.description.trim().length;
+  const cost = costOf(config, f.durationDays, { newPost: true });
+  const note = costNote(cost, f.durationDays);
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || redirecting) return;
     const errs = validate(f, config);
     setErrors(errs);
     const first = ORDER.find((k) => errs[k]);
@@ -293,17 +302,24 @@ export function PostForm({
       </fieldset>
 
       {mode === 'create' && (
-        <Choices
-          label={c('run.title')}
-          value={String(f.durationDays)}
-          options={config.durationDays.map((d) => ({
-            value: String(d),
-            label: c('run.days', { n: d }),
-          }))}
-          onChange={(v) => set({ durationDays: Number(v) })}
-          name="duration"
-          big
-        />
+        <div className="flex flex-col gap-2">
+          <Choices
+            label={c('run.title')}
+            value={String(f.durationDays)}
+            options={config.durationDays.map((d) => ({
+              value: String(d),
+              label: <DaysLabel days={d} tag={costLabel(costOf(config, d, { newPost: true }))} />,
+            }))}
+            onChange={(v) => set({ durationDays: Number(v) })}
+            name="duration"
+            big
+          />
+          {note && (
+            <p className="text-sm text-secondary" data-testid="cost-note">
+              {note}
+            </p>
+          )}
+        </div>
       )}
 
       <div>
@@ -347,14 +363,18 @@ export function PostForm({
           </p>
         )}
         {mode === 'create' && <p className="text-sm text-secondary">{c('form.review')}</p>}
-        <Button type="submit" size="lg" block loading={busy}>
+        <Button type="submit" size="lg" block loading={busy || redirecting}>
           {mode === 'edit'
             ? busy
               ? c('form.saving')
               : c('form.save')
-            : busy
-              ? c('form.submitting')
-              : c('form.submit')}
+            : redirecting
+              ? c('form.toPayment')
+              : busy
+                ? c('form.submitting')
+                : cost.kind === 'price'
+                  ? c('form.submitPay', { price: formatUsd(cost.cents) })
+                  : c('form.submit')}
         </Button>
         {onCancel && (
           <Button type="button" variant="ghost" block onClick={onCancel}>
@@ -363,6 +383,23 @@ export function PostForm({
         )}
       </div>
     </form>
+  );
+}
+
+/** "14 days" over what it costs (Free / Uses 1 of your paid posts / US$8). */
+export function DaysLabel({ days, tag }: { days: number; tag: string }) {
+  return (
+    <span className="flex flex-col items-center leading-tight">
+      <span>{c('run.days', { n: days })}</span>
+      {tag && (
+        <>
+          {' '}
+          <span className="text-sm font-normal" data-testid="cost-tag">
+            {tag}
+          </span>
+        </>
+      )}
+    </span>
   );
 }
 
@@ -400,7 +437,7 @@ export function Choices<T extends string>({
               role="radio"
               aria-checked={on}
               onClick={() => onChange(o.value)}
-              className={`chip min-h-[48px] px-5 text-base ${big ? 'flex-1 justify-center' : ''}`}
+              className={`chip min-h-[48px] px-5 py-2 text-base ${big ? 'flex-1 justify-center rounded-2xl text-center' : ''}`}
             >
               {o.label}
             </button>

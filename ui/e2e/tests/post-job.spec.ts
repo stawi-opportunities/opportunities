@@ -6,7 +6,7 @@ import { WORKSPACE_ID, postingBackend, type MockPost, type PostingSeed } from '.
 // @ts-ignore -- plain ESM fixture module
 import { BUSINESS_POST_SLUG, HIRE_SLUG, NOW, POST_SLUG } from '../fixtures/data.mjs';
 
-// Free "post a job" on a 360 px phone: hidden until the backend says yes,
+// "Post a job" (first post free, then paid) on a 360 px phone: hidden until the backend says yes,
 // then post → in review → live, close and renew, with applicants in Stawi
 // CV Hire; and applying on a post's (or a Hire job's) page. No phone number
 // or contact method is asked for or shown anywhere (owner decision
@@ -55,7 +55,7 @@ function watchProblems(page: Page): string[] {
   return problems;
 }
 
-/** The "Post a job — free" links in the header menu, footer and home. */
+/** The "Post a job" links in the header menu, footer and home. */
 const entryLinks = (page: Page) => page.locator('[data-post-job-link]');
 
 async function openMenu(page: Page) {
@@ -74,7 +74,7 @@ test.describe('posting not available yet', () => {
     await page.goto('/jobs/');
     const menu = await openMenu(page);
     await expect(menu.getByRole('link', { name: 'My shortlist' })).toBeVisible();
-    await expect(menu.getByRole('link', { name: /Post a job — free/ })).toBeHidden();
+    await expect(menu.getByRole('link', { name: 'Post a job', exact: true })).toBeHidden();
     for (const l of await entryLinks(page).all()) await expect(l).toBeHidden();
     await page.goto('/dashboard/');
     await expect(page.getByTestId('dashboard-post-job')).toHaveCount(0);
@@ -109,7 +109,7 @@ test.describe('posting a job', () => {
     const backend = await signedIn(page, {}, '/dashboard/');
     await expect(page.getByTestId('dashboard-post-job')).toBeVisible();
     const menu = await openMenu(page);
-    await menu.getByRole('link', { name: 'Post a job — free' }).click();
+    await menu.getByRole('link', { name: 'Post a job', exact: true }).click();
     await expect(page).toHaveURL(/\/post-job\/$/);
 
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Post a job for free');
@@ -183,7 +183,7 @@ test.describe('posting a job', () => {
     await expect(mine.locator('li').first().getByRole('button', { name: 'Edit' })).toHaveCount(0);
   });
 
-  test('renew an expired post for a chosen time, and edit an open one', async ({ page }) => {
+  test('add days to an expired post with a paid post, and edit an open one', async ({ page }) => {
     const now = Date.now();
     const seed: MockPost[] = [
       {
@@ -208,13 +208,19 @@ test.describe('posting a job', () => {
         created_at: new Date(now - 11 * DAY).toISOString(),
       },
     ];
-    const backend = await signedIn(page, { posts: seed, board: { post_open: 'live' } }, '/post-job/#mine');
+    // A paid 14-day post the poster already has: adding days uses it (no checkout).
+    const backend = await signedIn(
+      page,
+      { posts: seed, board: { post_open: 'live' }, credits: [{ days: 14, count: 1 }] },
+      '/post-job/#mine'
+    );
     const mine = page.getByTestId('my-posts');
     const old = mine.locator('[data-post-id="post_old"]');
     await expect(old.getByTestId('post-state')).toHaveText('Expired');
-    await old.getByRole('button', { name: 'Renew' }).click();
-    await old.getByRole('radio', { name: '14 days' }).click();
-    await old.getByRole('button', { name: 'Renew' }).click();
+    await old.getByRole('button', { name: 'Add days' }).click();
+    await old.getByRole('radio', { name: /^14 days/ }).click();
+    await expect(old.getByRole('radio', { name: /^14 days/ })).toContainText('Uses 1 of your paid posts');
+    await old.getByRole('button', { name: 'Add days' }).click();
     await expect(mine.locator('[data-post-id="post_old"]')).toContainText('Ends in 14 days');
     expect(backend.calls.find((c) => c.method === 'RenewMyPost')!.body).toEqual({ id: 'post_old', duration_days: 14 });
 

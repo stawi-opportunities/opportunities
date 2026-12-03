@@ -5,6 +5,7 @@ import {
   type PayPeriod,
   type Post,
   type PostInput,
+  type PostPrice,
   type PostingConfig,
 } from '@/api/posts';
 import { postCopy as c, type PostCopyKey } from './copy';
@@ -236,8 +237,15 @@ export function newIdempotencyKey(): string {
  * A server error as something the poster can act on: a message on the
  * field it is about when the server names one, else a form-level message.
  */
-export function mapServerError(err: RpcError): { field?: FieldName; message: string } {
+export function mapServerError(
+  err: RpcError,
+  opts: { paid?: boolean } = {}
+): { field?: FieldName; message: string } {
   const m = err.message.toLowerCase();
+  // A paid action the server answered "unavailable" to: paid posting is off.
+  if (opts.paid && err.code === 'unavailable' && err.connect) {
+    return { message: c('err.paidOff') };
+  }
   switch (err.code) {
     case 'invalid_argument': {
       if (/phone|url|link|email|contact detail/.test(m) && /description|title|text/.test(m)) {
@@ -272,19 +280,26 @@ export function mapServerError(err: RpcError): { field?: FieldName; message: str
   }
 }
 
+/** What a post's row says it is: a board state, or waiting to be paid / refunded. */
+export type DisplayState = BoardState | 'awaiting_payment' | 'refunded';
+
 /**
- * The board state to show for a post: the catalog's answer when there is
- * one, else what the ATS knows (closed/expired), else "in review" (a new
- * post the catalog has not applied yet).
+ * The state to show for a post: unpaid or refunded (the ATS), the catalog's
+ * answer when there is one, else what the ATS knows (closed/expired), else
+ * "in review" (a new post the catalog has not applied yet).
  */
-export function displayState(p: Post, board?: BoardState): BoardState {
+export function displayState(p: Post, board?: BoardState): DisplayState {
+  if (p.status === 'awaiting_payment') return 'awaiting_payment';
+  if (p.status === 'refunded') return 'refunded';
   if (p.status === 'closed') return 'closed';
   if (p.status === 'expired') return 'expired';
   if (!board || board === 'pending') return 'in_review';
   return board;
 }
 
-export const STATE_COPY: Record<BoardState, PostCopyKey> = {
+export const STATE_COPY: Record<DisplayState, PostCopyKey> = {
+  awaiting_payment: 'state.awaiting_payment',
+  refunded: 'state.refunded',
   pending: 'state.pending',
   in_review: 'state.in_review',
   live: 'state.live',
@@ -301,6 +316,8 @@ export function daysLeft(iso: string, now: number = Date.now()): number | null {
 }
 
 export function expiryLabel(p: Post, now: number = Date.now()): string {
+  // Not on the board: no end date to speak of.
+  if (p.status === 'awaiting_payment' || p.status === 'refunded') return '';
   const d = daysLeft(p.expiresAt, now);
   if (d === null) return '';
   if (d < 0 || p.status === 'expired') {
@@ -327,4 +344,106 @@ export function applicantsHref(p: Pick<Post, 'id' | 'workspaceId'>): string {
 /** The backend's "verify an email or phone first" (older: "phone_required"). */
 export function needsVerification(cfg: Pick<PostingConfig, 'blocker'>): boolean {
   return cfg.blocker === 'verification_required' || cfg.blocker === 'phone_required';
+}
+
+// --- Paying for posts ---
+
+/** US$5, US$21.25 (prices come in US cents). */
+export function formatUsd(cents: number): string {
+  return `US$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
+}
+
+/** The single-post price of a length, if the server sells it. */
+export function priceFor(
+  cfg: Pick<PostingConfig, 'prices'>,
+  days: number,
+  posts = 1
+): PostPrice | undefined {
+  return cfg.prices.find((p) => p.days === days && p.posts === posts);
+}
+
+/** Unused paid posts of a length. */
+export function creditsFor(cfg: Pick<PostingConfig, 'credits'>, days: number): number {
+  return cfg.credits.find((c) => c.days === days)?.count ?? 0;
+}
+
+/** Packs (more than one post) the server sells, shortest length first. */
+export function packPrices(cfg: Pick<PostingConfig, 'prices'>): PostPrice[] {
+  return cfg.prices.filter((p) => p.posts > 1);
+}
+
+/**
+ * What a post (or more days) of `days` costs the poster, as the server
+ * decides it: free (a new post of the free length while the free post is
+ * unused), a paid post they have, else a price ("unknown" when the server
+ * sells no such length).
+ */
+export type PostCost =
+  | { kind: 'free' }
+  | { kind: 'credit'; left: number }
+  | { kind: 'price'; cents: number }
+  | { kind: 'unknown' };
+
+export function costOf(
+  cfg: Pick<PostingConfig, 'freePostAvailable' | 'freePostDays' | 'prices' | 'credits'>,
+  days: number,
+  opts: { newPost: boolean }
+): PostCost {
+  if (opts.newPost && cfg.freePostAvailable && days === cfg.freePostDays) return { kind: 'free' };
+  const left = creditsFor(cfg, days);
+  if (left > 0) return { kind: 'credit', left };
+  const p = priceFor(cfg, days);
+  return p ? { kind: 'price', cents: p.usdCents } : { kind: 'unknown' };
+}
+
+/** The short tag under a length choice: Free / Uses 1 of your paid posts / US$5. */
+export function costLabel(cost: PostCost): string {
+  switch (cost.kind) {
+    case 'free':
+      return c('cost.free');
+    case 'credit':
+      return c('cost.credit');
+    case 'price':
+      return formatUsd(cost.cents);
+    default:
+      return '';
+  }
+}
+
+/** The line under the length choice that says what happens next. */
+export function costNote(cost: PostCost, days: number): string {
+  switch (cost.kind) {
+    case 'free':
+      return c('cost.freeNote', { n: days });
+    case 'credit':
+      return c('cost.creditNote', { n: cost.left, days });
+    case 'price':
+      return c('cost.priceNote', { price: formatUsd(cost.cents) });
+    default:
+      return '';
+  }
+}
+
+/** True when the cost is money now (the server answers with a checkout). */
+export const isPaid = (cost: PostCost) => cost.kind === 'price' || cost.kind === 'unknown';
+
+/**
+ * Read a ?<name>= value from the address and drop it from the bar (keeping
+ * the rest), so a reload does not act on it again.
+ */
+export function takeParam(
+  name: string,
+  loc: Pick<Location, 'href'> = window.location,
+  hist: Pick<History, 'replaceState' | 'state'> = window.history
+): string | null {
+  try {
+    const u = new URL(loc.href);
+    const v = u.searchParams.get(name);
+    if (v === null) return null;
+    u.searchParams.delete(name);
+    hist.replaceState(hist.state, '', u.pathname + u.search + u.hash);
+    return /^[A-Za-z0-9_.:-]{1,200}$/.test(v) ? v : null;
+  } catch {
+    return null;
+  }
 }

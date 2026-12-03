@@ -11,22 +11,41 @@ import {
   mapServerError,
   newIdempotencyKey,
   applicantsHref,
+  costLabel,
+  costNote,
+  costOf,
+  formatUsd,
+  isPaid,
   needsVerification,
+  packPrices,
+  takeParam,
   toPostInput,
   validate,
   type PostForm,
 } from '../form';
 
+const PRICES = [
+  { productId: 'post_7d', days: 7, posts: 1, usdCents: 500, discountPercent: 0 },
+  { productId: 'post_14d', days: 14, posts: 1, usdCents: 800, discountPercent: 0 },
+  { productId: 'post_30d', days: 30, posts: 1, usdCents: 1200, discountPercent: 0 },
+  { productId: 'post_14d_x5', days: 14, posts: 5, usdCents: 3400, discountPercent: 15 },
+  { productId: 'post_7d_x10', days: 7, posts: 10, usdCents: 3750, discountPercent: 25 },
+];
+
 const CONFIG: PostingConfig = {
   enabled: true,
   blocker: '',
   workspaceId: '',
-  durationDays: [14, 21, 30],
-  defaultDurationDays: 21,
+  durationDays: [7, 14, 30],
+  defaultDurationDays: 7,
   postsPerDay: 3,
   openPostsMax: 10,
   descriptionMin: 20,
   descriptionMax: 1000,
+  freePostAvailable: true,
+  freePostDays: 7,
+  prices: PRICES,
+  credits: [],
 };
 const NOW = new Date('2026-12-02T10:00:00');
 
@@ -47,7 +66,7 @@ describe('emptyForm', () => {
     expect(f).toMatchObject({
       country: 'KE',
       startMode: 'asap',
-      durationDays: 21,
+      durationDays: 7,
       payPeriod: 'month',
     });
   });
@@ -229,6 +248,9 @@ describe('displayState', () => {
     expect(displayState(post('open'), 'removed')).toBe('removed');
     expect(displayState(post('open'), 'pending')).toBe('in_review');
     expect(displayState(post('open'), undefined)).toBe('in_review');
+    // Not on the board: the ATS says so, whatever the catalog has.
+    expect(displayState(post('awaiting_payment'), undefined)).toBe('awaiting_payment');
+    expect(displayState(post('refunded'), 'live')).toBe('refunded');
   });
 });
 
@@ -264,5 +286,69 @@ describe('labels', () => {
 
   it('makes a fresh idempotency key each time', () => {
     expect(newIdempotencyKey()).not.toBe(newIdempotencyKey());
+  });
+});
+
+describe('paying for posts', () => {
+  it('formats US cents', () => {
+    expect(formatUsd(500)).toBe('US$5');
+    expect(formatUsd(2125)).toBe('US$21.25');
+    expect(formatUsd(3750)).toBe('US$37.50');
+  });
+
+  it('prices a new post: free first (7 days only), then a paid post of that length, then money', () => {
+    expect(costOf(CONFIG, 7, { newPost: true })).toEqual({ kind: 'free' });
+    expect(costOf(CONFIG, 14, { newPost: true })).toEqual({ kind: 'price', cents: 800 });
+    const used = { ...CONFIG, freePostAvailable: false, credits: [{ days: 30, count: 2 }] };
+    expect(costOf(used, 7, { newPost: true })).toEqual({ kind: 'price', cents: 500 });
+    expect(costOf(used, 30, { newPost: true })).toEqual({ kind: 'credit', left: 2 });
+    // More days are never the free post.
+    expect(costOf(CONFIG, 7, { newPost: false })).toEqual({ kind: 'price', cents: 500 });
+    expect(costOf({ ...CONFIG, prices: [] }, 14, { newPost: true })).toEqual({ kind: 'unknown' });
+  });
+
+  it('labels each choice in plain words', () => {
+    expect(costLabel({ kind: 'free' })).toBe('Free');
+    expect(costLabel({ kind: 'credit', left: 1 })).toBe('Uses 1 of your paid posts');
+    expect(costLabel({ kind: 'price', cents: 1200 })).toBe('US$12');
+    expect(costLabel({ kind: 'unknown' })).toBe('');
+    expect(costNote({ kind: 'price', cents: 800 }, 14)).toMatch(/US\$8 once/);
+    expect(costNote({ kind: 'free' }, 7)).toMatch(/free for 7 days/);
+    expect(isPaid({ kind: 'price', cents: 1 })).toBe(true);
+    expect(isPaid({ kind: 'credit', left: 1 })).toBe(false);
+  });
+
+  it('lists only packs', () => {
+    expect(packPrices(CONFIG).map((p) => p.productId)).toEqual(['post_14d_x5', 'post_7d_x10']);
+  });
+
+  it('says paid posts are off only for a paid action the server answered', () => {
+    const off = new RpcError('unavailable', 'ats: a dependent service is unavailable', 503, true);
+    expect(mapServerError(off, { paid: true }).message).toBe(
+      'Paid posts are not available yet. Your first post is free.'
+    );
+    expect(mapServerError(off).message).toMatch(/could not reach/);
+    // No answer at all is the network, paid or not.
+    expect(mapServerError(new RpcError('unavailable', 'x'), { paid: true }).message).toMatch(
+      /could not reach/
+    );
+  });
+
+  it('shows no end date for a post waiting on payment', () => {
+    expect(
+      expiryLabel(toPost({ status: 'awaiting_payment', expiresAt: '2026-12-23T10:00:00Z' }))
+    ).toBe('');
+  });
+
+  it('takes a parameter out of the address bar, keeping the rest', () => {
+    const replaceState = (_s: unknown, _t: string, url: string) => calls.push(url);
+    const calls: string[] = [];
+    const hist = { state: null, replaceState } as unknown as History;
+    expect(
+      takeParam('payment', { href: 'https://x.test/post-job/?payment=pay_1&a=b#mine' }, hist)
+    ).toBe('pay_1');
+    expect(calls).toEqual(['/post-job/?a=b#mine']);
+    expect(takeParam('payment', { href: 'https://x.test/post-job/' }, hist)).toBeNull();
+    expect(takeParam('extend', { href: 'https://x.test/?extend=%3Cscript%3E' }, hist)).toBeNull();
   });
 });

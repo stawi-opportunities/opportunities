@@ -9,6 +9,7 @@ import {
   postStatusPath,
   postsApi,
   toConfig,
+  toPayment,
   toPost,
   toRpcError,
 } from './posts';
@@ -40,6 +41,11 @@ describe('wire mapping', () => {
     expect(p.status).toBe('open');
     expect(p.renewable).toBe(false);
     expect(p.workspaceId).toBe('');
+    expect(p.free).toBe(false);
+    expect(p.pendingPaymentId).toBe('');
+    expect(
+      toPost({ free: true, pendingPaymentId: 'pay_1', status: 'awaiting_payment' })
+    ).toMatchObject({ free: true, pendingPaymentId: 'pay_1', status: 'awaiting_payment' });
   });
   it('keeps the personal workspace and drops anything contact-shaped', () => {
     const p = toPost({ id: 'p1', workspaceId: 'ws-me', contactPhone: '+254712345678' });
@@ -54,23 +60,70 @@ describe('wire mapping', () => {
       durationDays: [14, 30],
       descriptionMin: 30,
     });
+    expect(CONFIG_DEFAULTS).toMatchObject({ durationDays: [7, 14, 30], defaultDurationDays: 7 });
+  });
+  it('reads the free post, prices and paid posts left (ints as numbers or strings)', () => {
+    const c = toConfig({
+      enabled: true,
+      freePostAvailable: true,
+      freePostDays: 7,
+      prices: [
+        { productId: 'post_7d', days: 7, posts: 1, usdCents: 500 },
+        { productId: 'post_14d_x5', days: '14', posts: '5', usdCents: '3400', discountPercent: 15 },
+        { productId: '', days: 7, usdCents: 500 },
+      ],
+      credits: [{ days: 14, count: 2 }, { days: 30 }],
+    });
+    expect(c.freePostAvailable).toBe(true);
+    expect(c.freePostDays).toBe(7);
+    expect(c.prices).toEqual([
+      { productId: 'post_7d', days: 7, posts: 1, usdCents: 500, discountPercent: 0 },
+      { productId: 'post_14d_x5', days: 14, posts: 5, usdCents: 3400, discountPercent: 15 },
+    ]);
+    expect(c.credits).toEqual([{ days: 14, count: 2 }]);
+    expect(toConfig({ enabled: true })).toMatchObject({
+      freePostAvailable: false,
+      freePostDays: 7,
+      prices: [],
+      credits: [],
+    });
+  });
+  it('reads a checkout only when there is somewhere to go', () => {
+    expect(toPayment(undefined)).toBeNull();
+    expect(toPayment({ paymentId: 'pay_1' })).toBeNull();
+    expect(
+      toPayment({
+        paymentId: 'pay_1',
+        redirectUrl: 'https://pay.test/c/1',
+        usdCents: 800,
+        days: 14,
+      })
+    ).toEqual({
+      paymentId: 'pay_1',
+      productId: '',
+      redirectUrl: 'https://pay.test/c/1',
+      usdCents: 800,
+      days: 14,
+      posts: 1,
+    });
   });
 });
 
 describe('postsApi', () => {
   it('posts Connect JSON to the ATS with the idempotency key', async () => {
     fetchMock.mockResolvedValue({ post: { id: 'p9', occupation: 'Cook' } });
-    const p = await postsApi.createPost(
+    const { post: p, payment } = await postsApi.createPost(
       {
         occupation: 'Cook',
         description: 'd',
         town: 't',
         country: 'KE',
       },
-      21,
+      7,
       'key-1'
     );
     expect(p.id).toBe('p9');
+    expect(payment).toBeNull();
     const [path, init] = fetchMock.mock.calls[0]!;
     expect(path).toBe('/ats/ats.v1.AtsService/CreatePost');
     expect(init.method).toBe('POST');
@@ -79,9 +132,63 @@ describe('postsApi', () => {
       'Idempotency-Key': 'key-1',
     });
     expect(JSON.parse(init.body)).toMatchObject({
-      duration_days: 21,
+      duration_days: 7,
       post: { occupation: 'Cook' },
     });
+    expect(JSON.parse(init.body)).not.toHaveProperty('draft_token');
+  });
+
+  it('sends the draft token and returns the checkout of a post that waits for payment', async () => {
+    fetchMock.mockResolvedValue({
+      post: { id: 'p9', status: 'awaiting_payment', pendingPaymentId: 'pay_1' },
+      payment: {
+        paymentId: 'pay_1',
+        productId: 'post_14d',
+        redirectUrl: 'https://pay.test/1',
+        usdCents: 800,
+        days: 14,
+        posts: 1,
+      },
+    });
+    const r = await postsApi.createPost(
+      { occupation: 'Cook', description: 'd', town: 't', country: 'KE' },
+      14,
+      'key-2',
+      'dr_token123'
+    );
+    expect(r.post.status).toBe('awaiting_payment');
+    expect(r.payment).toMatchObject({ paymentId: 'pay_1', redirectUrl: 'https://pay.test/1' });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toMatchObject({
+      duration_days: 14,
+      draft_token: 'dr_token123',
+    });
+  });
+
+  it('adds days, buys a pack and reads a payment', async () => {
+    fetchMock.mockResolvedValueOnce({ post: { id: 'p1' } });
+    expect((await postsApi.renewMyPost('p1', 30)).payment).toBeNull();
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ id: 'p1', duration_days: 30 });
+
+    fetchMock.mockResolvedValueOnce({
+      payment: { paymentId: 'pay_2', redirectUrl: 'https://pay.test/2', posts: 5 },
+    });
+    expect(await postsApi.buyPostPack('post_14d_x5')).toMatchObject({
+      paymentId: 'pay_2',
+      posts: 5,
+    });
+    expect(fetchMock.mock.calls[1]![0]).toBe('/ats/ats.v1.AtsService/BuyPostPack');
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({ product_id: 'post_14d_x5' });
+
+    fetchMock.mockResolvedValueOnce({ status: 'paid', productId: 'post_14d', postId: 'p1' });
+    expect(await postsApi.getPostPayment('pay_2')).toEqual({
+      status: 'paid',
+      productId: 'post_14d',
+      postId: 'p1',
+    });
+    expect(JSON.parse(fetchMock.mock.calls[2]![1].body)).toEqual({ payment_id: 'pay_2' });
+    // Unknown or missing status: still waiting.
+    fetchMock.mockResolvedValueOnce({});
+    expect((await postsApi.getPostPayment('pay_2')).status).toBe('pending');
   });
 
   it('follows next_page_token for my posts', async () => {

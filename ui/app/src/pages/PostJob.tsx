@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
 import { PostForm } from '@/components/postjob/PostForm';
@@ -8,6 +8,7 @@ import {
   postsApi,
   toRpcError,
   type Post,
+  type PostPayment,
   type PostStatus,
   type PostingConfig,
 } from '@/api/posts';
@@ -22,9 +23,15 @@ import {
   formFromDraft,
   formFromPost,
   applicantsHref,
+  costOf,
+  creditsFor,
+  formatUsd,
+  isPaid,
   mapServerError,
   needsVerification,
   newIdempotencyKey,
+  packPrices,
+  takeParam,
   toPostInput,
   type FormErrors,
   type PostForm as Form,
@@ -33,10 +40,19 @@ import { recordPosting } from '@/postjob/probe';
 import { clearDraftToken, takeDraftToken } from '@/postjob/draft';
 
 const PAGE_PATH = '/post-job/';
+/** How often, and how long, to ask about a payment after the checkout. */
+export const paymentPoll = { everyMs: 3_000, forMs: 120_000 };
+
+/** Send the browser to a checkout (a seam for tests). */
+export const paymentNav = {
+  go: (url: string) => window.location.assign(url),
+};
 
 /**
- * /post-job/: post a job for free (households and small businesses), and
- * the poster's own posts under it (#mine).
+ * /post-job/: post a job (households and small businesses; the first post
+ * is free, the rest are paid once each), and the poster's own posts under
+ * it (#mine). The checkout returns to ?payment=<id>; a reminder before a
+ * post ends links to ?extend=<post id>.
  *
  * Shown only once GetPostingConfig says posting is enabled for the signed-in
  * caller; until then (older backend, network error, not configured) the
@@ -84,6 +100,10 @@ type View = { kind: 'form' } | { kind: 'edit'; post: Post } | { kind: 'done'; po
 
 function Poster({ config, draftToken }: { config: PostingConfig; draftToken: string | null }) {
   const qc = useQueryClient();
+  // Read once and taken out of the address bar (a reload does not repeat them).
+  const [paymentId, setPaymentId] = useState(() => takeParam('payment'));
+  const [extendId] = useState(() => takeParam('extend'));
+  const [redirecting, setRedirecting] = useState(false);
   const [useDraft, setUseDraft] = useState(true);
   const draftQ = useQuery({
     queryKey: ['post-draft', draftToken],
@@ -128,20 +148,29 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
     return m;
   }, [statusQ.data]);
 
-  // Arriving at /post-job/#mine: show the list.
+  // Arriving at /post-job/#mine: show the list (an ?extend= row scrolls itself).
   useEffect(() => {
-    if (window.location.hash === '#mine' && postsQ.data) {
+    if (window.location.hash === '#mine' && postsQ.data && !extendId) {
       mineRef.current?.scrollIntoView({ block: 'start' });
     }
-  }, [postsQ.data]);
+  }, [postsQ.data, extendId]);
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['my-posts'] });
     void qc.invalidateQueries({ queryKey: ['my-posts-status'] });
+    // Free post used, paid posts spent or bought.
+    void qc.invalidateQueries({ queryKey: ['posting-config'] });
   };
 
-  const fail = (e: unknown) => {
-    const m = mapServerError(toRpcError(e));
+  /** Off to the checkout; the page is left, so it stays busy until then. */
+  const pay = (payment: PostPayment) => {
+    setRedirecting(true);
+    paymentNav.go(payment.redirectUrl);
+  };
+
+  const fail = (e: unknown, f?: Form) => {
+    const paid = f ? isPaid(costOf(config, f.durationDays, { newPost: true })) : false;
+    const m = mapServerError(toRpcError(e), { paid });
     if (m.field) {
       setServerErrors({ [m.field]: m.message });
       setFormError(c('form.fixErrors'));
@@ -153,19 +182,26 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
 
   const create = useMutation({
     mutationFn: (f: Form) =>
-      postsApi.createPost(toPostInput(f), f.durationDays, attemptKey.current),
+      postsApi.createPost(
+        toPostInput(f),
+        f.durationDays,
+        attemptKey.current,
+        draft ? draftToken : null
+      ),
     onMutate: () => {
       setServerErrors({});
       setFormError('');
     },
-    onSuccess: (post) => {
+    onSuccess: ({ post, payment }) => {
       attemptKey.current = newIdempotencyKey();
       setUseDraft(false);
-      setView({ kind: 'done', post });
       refresh();
+      // Saved, waiting for payment: the checkout comes back to ?payment=.
+      if (payment) return pay(payment);
+      setView({ kind: 'done', post });
       requestAnimationFrame(() => topRef.current?.scrollIntoView({ block: 'start' }));
     },
-    onError: fail,
+    onError: (e, f) => fail(e, f),
   });
 
   const update = useMutation({
@@ -181,21 +217,43 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
       refresh();
       requestAnimationFrame(() => mineRef.current?.scrollIntoView({ block: 'start' }));
     },
-    onError: fail,
+    onError: (e) => fail(e),
   });
 
   const act = useMutation({
-    mutationFn: async (a: { kind: 'close' | 'renew'; post: Post; days?: number }) =>
-      a.kind === 'close'
-        ? postsApi.closeMyPost(a.post.id)
-        : postsApi.renewMyPost(a.post.id, a.days ?? config.defaultDurationDays),
+    mutationFn: async (a: {
+      kind: 'close' | 'renew';
+      post: Post;
+      days?: number;
+    }): Promise<PostPayment | null> => {
+      if (a.kind === 'close') {
+        await postsApi.closeMyPost(a.post.id);
+        return null;
+      }
+      return (await postsApi.renewMyPost(a.post.id, a.days ?? config.defaultDurationDays)).payment;
+    },
     onMutate: (a) => setBusyId(a.post.id),
     onSettled: () => setBusyId(null),
-    onSuccess: (_p, a) => {
-      toast(a.kind === 'close' ? c('mine.closed') : c('mine.renewed'), 'success');
+    onSuccess: (payment, a) => {
       refresh();
+      if (payment) return pay(payment);
+      toast(a.kind === 'close' ? c('mine.closed') : c('mine.renewed'), 'success');
     },
-    onError: (e) => toast(mapServerError(toRpcError(e)).message, 'error'),
+    onError: (e, a) => {
+      const paid =
+        a.kind === 'renew' &&
+        isPaid(costOf(config, a.days ?? config.defaultDurationDays, { newPost: false }));
+      toast(mapServerError(toRpcError(e), { paid }).message, 'error');
+    },
+  });
+
+  const buyPack = useMutation({
+    mutationFn: (productId: string) => postsApi.buyPostPack(productId),
+    onSuccess: (payment) => {
+      if (payment) pay(payment);
+      else toast(c('err.generic'), 'error');
+    },
+    onError: (e) => toast(mapServerError(toRpcError(e), { paid: true }).message, 'error'),
   });
 
   const initial = useMemo(
@@ -211,6 +269,22 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
   return (
     <div className="container-narrow py-6 sm:py-12" ref={topRef}>
       <div className="mx-auto flex max-w-xl flex-col gap-10">
+        {paymentId && (
+          <PaymentReturn
+            paymentId={paymentId}
+            config={config}
+            busy={act.isPending || redirecting}
+            onSettled={refresh}
+            onRetry={(postId, days) =>
+              act.mutate({
+                kind: 'renew',
+                post: (postsQ.data ?? []).find((p) => p.id === postId) ?? toPostStub(postId),
+                days,
+              })
+            }
+            onDismiss={() => setPaymentId(null)}
+          />
+        )}
         {view.kind === 'done' ? (
           <Done
             post={
@@ -226,9 +300,15 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
         ) : (
           <section aria-labelledby="post-heading">
             <header className="mb-6">
-              <p className="eyebrow">{c('page.free')}</p>
+              <p className="eyebrow">
+                {config.freePostAvailable ? c('page.free') : c('page.paid')}
+              </p>
               <h1 id="post-heading" className="mt-1 text-3xl sm:text-4xl">
-                {view.kind === 'edit' ? c('form.editTitle') : c('page.title')}
+                {view.kind === 'edit'
+                  ? c('form.editTitle')
+                  : config.freePostAvailable
+                    ? c('page.title')
+                    : c('page.titlePaid')}
               </h1>
               {view.kind === 'form' && <p className="lead mt-3">{c('page.lead')}</p>}
             </header>
@@ -255,6 +335,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
                 initial={initial}
                 mode={view.kind === 'edit' ? 'edit' : 'create'}
                 busy={create.isPending || update.isPending}
+                redirecting={redirecting}
                 serverErrors={serverErrors}
                 formError={formError}
                 onSubmit={(f) =>
@@ -303,6 +384,7 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
               statuses={statuses}
               config={config}
               busyId={busyId}
+              extendId={extendId}
               onEdit={(p) => {
                 setServerErrors({});
                 setFormError('');
@@ -314,8 +396,231 @@ function Poster({ config, draftToken }: { config: PostingConfig; draftToken: str
             />
           )}
         </section>
+
+        {view.kind !== 'edit' && (
+          <Packs
+            config={config}
+            busy={buyPack.isPending || redirecting}
+            onBuy={(productId) => buyPack.mutate(productId)}
+          />
+        )}
       </div>
     </div>
+  );
+}
+
+/** The bare post RenewMyPost needs when the list has not loaded it. */
+function toPostStub(id: string): Post {
+  return { ...emptyPost, id };
+}
+
+const emptyPost: Post = {
+  id: '',
+  occupation: '',
+  title: '',
+  description: '',
+  town: '',
+  country: '',
+  pay: { min: 0, max: 0, currency: '', period: '' },
+  employmentType: '',
+  startDate: '',
+  businessName: '',
+  status: '',
+  expiresAt: '',
+  createdAt: '',
+  updatedAt: '',
+  holdReason: '',
+  renewable: false,
+  workspaceId: '',
+  free: false,
+  pendingPaymentId: '',
+};
+
+/**
+ * Back from the checkout (?payment=<id>): ask GetPostPayment every few
+ * seconds for up to two minutes, and say where the payment stands.
+ */
+function PaymentReturn({
+  paymentId,
+  config,
+  busy,
+  onSettled,
+  onRetry,
+  onDismiss,
+}: {
+  paymentId: string;
+  config: PostingConfig;
+  busy: boolean;
+  onSettled: () => void;
+  onRetry: (postId: string, days: number) => void;
+  onDismiss: () => void;
+}) {
+  const [started, setStarted] = useState(() => Date.now());
+  const [timedOut, setTimedOut] = useState(false);
+  const q = useQuery({
+    queryKey: ['post-payment', paymentId],
+    queryFn: () => postsApi.getPostPayment(paymentId),
+    retry: 1,
+    refetchInterval: (query) => {
+      const st = query.state.data?.status;
+      if (st && st !== 'pending') return false;
+      if (Date.now() - started >= paymentPoll.forMs) return false;
+      return paymentPoll.everyMs;
+    },
+  });
+  const status = q.data?.status;
+  // Once per final answer (onSettled is a new function every render).
+  useEffect(() => {
+    if (status && status !== 'pending') onSettled();
+  }, [status]);
+  useEffect(() => {
+    if (status && status !== 'pending') return;
+    const t = setTimeout(
+      () => setTimedOut(true),
+      Math.max(0, started + paymentPoll.forMs - Date.now())
+    );
+    return () => clearTimeout(t);
+  }, [started, status]);
+
+  const product = config.prices.find((p) => p.productId === q.data?.productId);
+  const days = product?.days ?? config.defaultDurationDays;
+  const pack = !q.data?.postId && (product?.posts ?? 1) > 1;
+
+  let tone = 'callout';
+  let title = c('paid.pending');
+  let lead = timedOut ? c('paid.slow') : c('paid.pendingLead');
+  let body: ReactNode = null;
+  if (q.isError && !q.data) {
+    tone = 'callout-warn';
+    title = c('paid.error');
+    lead = '';
+  } else if (status === 'paid') {
+    tone = 'callout';
+    title = pack ? c('paid.pack', { n: product?.posts ?? 1 }) : c('paid.post');
+    lead = pack ? c('paid.packLead') : c('paid.postLead');
+  } else if (status === 'failed') {
+    tone = 'callout-warn';
+    title = c('paid.failed');
+    lead = c('paid.failedLead');
+    if (q.data?.postId) {
+      const postId = q.data.postId;
+      body = (
+        <Button size="lg" loading={busy} onClick={() => onRetry(postId, days)}>
+          {c('paid.retry')}
+        </Button>
+      );
+    }
+  } else if (status === 'refunded') {
+    tone = 'callout';
+    title = c('paid.refunded');
+    lead = '';
+  }
+  const waiting = !status || status === 'pending';
+
+  return (
+    <section
+      className={`${tone} flex flex-col gap-3`}
+      role="status"
+      aria-live="polite"
+      data-testid="payment-return"
+      data-status={q.isError && !q.data ? 'error' : (status ?? 'pending')}
+    >
+      <p className="text-xl font-bold">{title}</p>
+      {lead && <p>{lead}</p>}
+      <div className="flex flex-wrap gap-2">
+        {body}
+        {waiting && (timedOut || q.isError) && (
+          <Button
+            variant="secondary"
+            size="lg"
+            onClick={() => {
+              setStarted(Date.now());
+              setTimedOut(false);
+              void q.refetch();
+            }}
+          >
+            {c('paid.check')}
+          </Button>
+        )}
+        {!waiting && (
+          <Button variant="ghost" size="lg" onClick={onDismiss}>
+            {c('paid.ok')}
+          </Button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** The packs on sale (from the server's prices), and the paid posts the poster has. */
+function Packs({
+  config,
+  busy,
+  onBuy,
+}: {
+  config: PostingConfig;
+  busy: boolean;
+  onBuy: (productId: string) => void;
+}) {
+  const packs = packPrices(config);
+  const [buying, setBuying] = useState('');
+  const have = config.durationDays
+    .map((d) => ({ days: d, n: creditsFor(config, d) }))
+    .filter((x) => x.n > 0);
+  if (!packs.length && !have.length) return null;
+  return (
+    <section
+      aria-labelledby="packs-heading"
+      className="border-t border-muted pt-8"
+      data-testid="post-packs"
+    >
+      {have.length > 0 && (
+        <p className="callout mb-6" data-testid="post-credits">
+          {c('packs.have')}{' '}
+          {have.map((x) => c('packs.haveItem', { n: x.n, days: x.days })).join(', ')}
+        </p>
+      )}
+      {packs.length > 0 && (
+        <>
+          <h2 id="packs-heading" className="text-2xl">
+            {c('packs.title')}
+          </h2>
+          <p className="mb-4 mt-1 text-secondary">{c('packs.lead')}</p>
+          <ul className="flex flex-col gap-3">
+            {packs.map((p) => (
+              <li
+                key={p.productId}
+                className="panel flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+                data-product={p.productId}
+              >
+                <div>
+                  <p className="font-bold text-main">
+                    {c('packs.item', { posts: p.posts, days: p.days })}
+                  </p>
+                  {p.discountPercent > 0 && (
+                    <p className="text-sm text-secondary">
+                      {c('packs.save', { pct: p.discountPercent })}
+                    </p>
+                  )}
+                </div>
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  loading={busy && buying === p.productId}
+                  disabled={busy}
+                  onClick={() => {
+                    setBuying(p.productId);
+                    onBuy(p.productId);
+                  }}
+                >
+                  {c('packs.buy', { price: formatUsd(p.usdCents) })}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -416,7 +721,11 @@ function SignInGate({ draft }: { draft: boolean }) {
           onClick={() => {
             setBusy(true);
             setError('');
-            void startLoginReturningTo(login, PAGE_PATH + window.location.hash).then((r) => {
+            void startLoginReturningTo(
+              login,
+              // Keeps ?payment= / ?extend= (the draft token is already out of the URL).
+              PAGE_PATH + window.location.search + window.location.hash
+            ).then((r) => {
               setBusy(false);
               if (!r.ok && r.message) setError(c('gate.signinError'));
             });
