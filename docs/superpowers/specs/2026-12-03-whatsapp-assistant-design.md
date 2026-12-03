@@ -225,7 +225,7 @@ them, at sensible hours, and `STOP` always works.
   "N new job matches" message a day — the alert and digest in one, cheap for users on
   data bundles and for template costs.
 - Due time = now, pushed past quiet hours (21:00–07:00 Africa/Nairobi by default,
-  `WHATSAPP_ALERTS_QUIET_START/END`, `WHATSAPP_ALERTS_TZ`). The drain loop re-checks
+  `WHATSAPP_ALERTS_QUIET_START/END`, `WHATSAPP_ALERTS_TIMEZONE`). The drain loop re-checks
   `comm_whatsapp`, sends template `template.opportunities.matches.whatsapp` to the
   profile over channel whatsapp (Meta template `stawi_job_matches`, EN + SW, params
   count and dashboard link), backoff on failure. Opt-out is enforced by

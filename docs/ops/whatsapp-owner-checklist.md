@@ -71,8 +71,7 @@ App → WhatsApp → **Configuration** → **Webhook** → Edit:
 
 - **Callback URL**:
   `https://api.stawi.org/notification/whatsapp/receive/notification/route-whatsapp-rx-d7gi6lkpf2t67dlsqreg`
-  (the last part is the Stawi CV partition's inbound route; the operator confirms it
-  from `docs/communications.md` in the deployment repo before you save).
+  (the last part is the Stawi CV partition's inbound route, created in step 10).
 - **Verify token**: the value from step 6.
 - Click **Verify and save** only after step 10 (our side must be running to answer the
   check).
@@ -109,29 +108,38 @@ Notes:
 ## 9. Secrets (operator)
 
 Do not paste secrets into chat or tickets. In the deployment repo
-(`stawi-org/deployment.manifests`), follow the "WhatsApp" section of
-`docs/communications.md`:
+(`stawi-org/deployment.manifests`, `docs/communications.md` → "WhatsApp" has the exact
+commands):
 
-- SOPS secret `whatsapp-meta` in `${ENV}-communications`: `WHATSAPP_APP_SECRET` (step
-  5) and `WHATSAPP_VERIFY_TOKEN` (step 6).
-- Connection credentials in the settings service, object `WhatsApp` /
-  `notification.whatsapp`, keyed by the tx route id: `access_token` (step 4) and
-  `phone_number_id` (step 3).
+- SOPS secret `whatsapp-meta` in `prod-communications`
+  (`envs/prod/secrets/whatsapp-meta.sops.yaml`, then list it in that directory's
+  kustomization): `WHATSAPP_APP_SECRET` (step 5) and `WHATSAPP_VERIFY_TOKEN` (step 6).
+  **Create it before the integration runs**: without an app secret the webhook accepts
+  unsigned calls.
+- Per-number credentials in the settings service, object `WhatsApp` / object id
+  `notification.whatsapp`, name = the tx route id `route-whatsapp-tx-d7gi6lkpf2t67dlsqreg`,
+  value `{"access_token": "<step 4>", "phone_number_id": "<step 3>"}`.
 
 ## 10. Turn it on (operator)
 
-In this order (each is a commit in the deployment repo):
+In this order (each is a commit in the deployment repo unless noted):
 
-1. Release the service-notification and opportunities versions that carry the WhatsApp
-   work, and bump their image tags.
-2. Set `replicaCount: 1` on `service-notification-whatsapp`; check `/readyz`.
-3. Save the webhook in Meta (step 7) — Meta calls our verify URL.
-4. Enable the WhatsApp routes (the opt-in switch in the notification routes bootstrap).
-   From this moment phone contacts prefer WhatsApp over SMS for platform messages.
-5. Matching: `WHATSAPP_ASSISTANT_ENABLED=true`. If free posting is on
-   (`POSTS_ENABLED=true` on ATS), also `POSTS_INTAKE_ENABLED=true` on ATS and
+1. Release service-notification (PR antinvestor/service-notification#837) and
+   opportunities (PR stawi-opportunities/opportunities#336), and bump the
+   `service-notification`, `service-notification-whatsapp`, matching and ATS image tags.
+2. Secrets from step 9.
+3. Remove the 0-replicas post-renderer patch on `service-notification-whatsapp`; check
+   `/readyz`.
+4. Matching: `WHATSAPP_ASSISTANT_ENABLED=true` (creates the inbound stream's consumer).
+5. `WHATSAPP_ENABLED=true` in `envs/prod/vars.env`, then
+   `flux reconcile kustomization prod-communications-bootstrap --with-source`: the Job
+   writes the WhatsApp routes. From this moment phone contacts prefer WhatsApp over SMS
+   for platform messages (falling back to SMS when WhatsApp cannot deliver).
+6. Save the webhook in Meta (step 7) — Meta calls our verify URL.
+7. If free posting is on (`POSTS_ENABLED=true` on ATS): `POSTS_INTAKE_ENABLED=true` and
+   `POSTS_INTAKE_PARTITION_ID=d7gi6lkpf2t67dlsqreg` on ATS, and
    `WHATSAPP_ASSISTANT_POSTS_ENABLED=true` on matching.
-6. After the template is **Approved** in both languages: `WHATSAPP_ALERTS_ENABLED=true`
+8. After the template is **Approved** in both languages: `WHATSAPP_ALERTS_ENABLED=true`
    on matching.
 
 ## 11. Smoke test (operator + owner)
@@ -149,9 +157,10 @@ From a phone with WhatsApp:
 
 ## Turning it off
 
-Set `WHATSAPP_ALERTS_ENABLED=false` and `WHATSAPP_ASSISTANT_ENABLED=false` on matching,
-switch the WhatsApp routes off (phone messages go back to SMS), then set the
-integration's `replicaCount: 0`. Messages people send meanwhile are kept in the queue
+Set `WHATSAPP_ENABLED=false` and reconcile the communications bootstrap (the routes are
+removed; phone messages go back to SMS), set `WHATSAPP_ALERTS_ENABLED=false` and
+`WHATSAPP_ASSISTANT_ENABLED=false` on matching, then put the 0-replicas patch back on
+the integration. Messages people send meanwhile are kept in the queue
 for a while; nothing is lost on the user side except replies.
 
 ## Costs and limits to know
