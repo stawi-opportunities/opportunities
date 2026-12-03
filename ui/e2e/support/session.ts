@@ -3,6 +3,20 @@ import { API, ISSUER, mockBackends } from './mock';
 // @ts-ignore -- plain ESM fixture module
 import { JOBS, NOW } from '../fixtures/data.mjs';
 import FREE from '../../data/free_tier.json' with { type: 'json' };
+import { readFileSync } from 'node:fs';
+
+/** A small real JPEG served for every portfolio photo URL. */
+export const WORK_PHOTO = readFileSync(new URL('../fixtures/work-photo.jpg', import.meta.url));
+
+export interface PortfolioState {
+  photos: { id: string; caption: string; width: number; height: number }[];
+  work: { title: string; where: string; when: string; description: string }[];
+  links: { url: string; label: string }[];
+  /** Make the next photo upload fail with this status and problem body. */
+  uploadError?: { status: number; body: Record<string, unknown> };
+  /** Photo URL fetches answer 403 (an expired signature) this many times. */
+  expiredFetches?: number;
+}
 
 /**
  * Hermetic signed-in candidate. Sign-in runs the app's real OIDC code + PKCE
@@ -54,6 +68,11 @@ export interface CandidateState {
   onboarding?: { complete: boolean; missing: string[] };
   /** Answer this many GET /me/subscription calls with a 503 first. */
   subscriptionFailures?: number;
+  /**
+   * "My work" portfolio. Undefined: the endpoint is not deployed (404, as
+   * before the backend ships), so the UI must hide the tab.
+   */
+  portfolio?: PortfolioState;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -300,6 +319,9 @@ async function candidateApi(route: Route, s: CandidateState) {
       });
     }
   }
+  if (path === '/me/portfolio' || path.startsWith('/me/portfolio/') || path.startsWith('/portfolio/photos/')) {
+    return portfolioApi(route, s, path, method);
+  }
   if (path === '/me/profile-fields') return json(200, s.profileFields ?? {});
   if (path === '/me/notifications') return json(200, {});
   if (path.startsWith('/billing/')) return json(200, { items: [] });
@@ -356,6 +378,71 @@ export async function routeSession(page: Page, state: CandidateState) {
       return route.fulfill({ status: 200, headers: cors(), json: {} });
     }
   );
+}
+
+let photoSeq = 0;
+
+/** The matching portfolio routes (apps/matching, design 2026-12-03), from state. */
+async function portfolioApi(route: Route, s: CandidateState, path: string, method: string) {
+  const json = (status: number, data: unknown) => route.fulfill({ status, headers: cors(), json: data });
+  const p = s.portfolio;
+  if (!p) return route.fulfill({ status: 404, headers: cors(), body: '404 page not found' });
+  // A fresh signature on every read, as the server signs per response.
+  const sig = String(++photoSeq).padStart(32, '0');
+  const signed = (id: string, variant: string) => `${API}/matching/portfolio/photos/${id}/${variant}?exp=9999999999&sig=${sig}`;
+  const photoOut = (x: PortfolioState['photos'][number]) => ({ ...x, url: signed(x.id, 'full'), thumb_url: signed(x.id, 'thumb') });
+  const view = () => ({
+    photos: p.photos.map(photoOut),
+    work: p.work.map((w, i) => ({ id: `w${i}`, ...w })),
+    links: p.links.map((l, i) => ({ id: `l${i}`, ...l })),
+    limits: {
+      max_photos: 12, max_work: 20, max_links: 10, max_photo_bytes: 5 * 1024 * 1024,
+      caption_max: 140, title_max: 100, where_max: 100, when_max: 40, description_max: 600, url_max: 500, label_max: 80,
+    },
+  });
+  if (path.startsWith('/portfolio/photos/')) {
+    if ((p.expiredFetches ?? 0) > 0) {
+      p.expiredFetches! -= 1;
+      return route.fulfill({ status: 403, headers: cors(), body: 'expired' });
+    }
+    const id = path.split('/')[3];
+    if (!p.photos.some((x) => x.id === id)) return route.fulfill({ status: 404, headers: cors(), body: 'gone' });
+    return route.fulfill({ status: 200, headers: { ...cors(), 'content-type': 'image/jpeg' }, body: WORK_PHOTO });
+  }
+  if (path === '/me/portfolio' && method === 'GET') return json(200, view());
+  if (path === '/me/portfolio' && method === 'PUT') {
+    const b = (s.posts[path]?.at(-1) ?? {}) as { photos?: { id: string; caption: string }[]; work?: PortfolioState['work']; links?: PortfolioState['links'] };
+    for (const l of b.links ?? []) {
+      if (!/^https?:\/\//i.test(l.url)) return json(400, { title: 'invalid_link', code: 'invalid_link', status: 400 });
+    }
+    const listed = (b.photos ?? []).map((x) => {
+      const ph = p.photos.find((y) => y.id === x.id);
+      return ph ? { ...ph, caption: x.caption } : null;
+    });
+    if (listed.includes(null)) return json(400, { title: 'unknown_photo', code: 'unknown_photo', status: 400 });
+    const ids = new Set((b.photos ?? []).map((x) => x.id));
+    p.photos = [...(listed as PortfolioState['photos']), ...p.photos.filter((x) => !ids.has(x.id))];
+    p.work = b.work ?? [];
+    p.links = b.links ?? [];
+    return json(200, view());
+  }
+  if (path === '/me/portfolio/photos' && method === 'PUT') {
+    if (p.uploadError) {
+      const e = p.uploadError;
+      p.uploadError = undefined;
+      return json(e.status, e.body);
+    }
+    if (p.photos.length >= 12) return json(422, { title: 'photo_limit', code: 'photo_limit', status: 422 });
+    const ph = { id: `ph-${++photoSeq}`, caption: '', width: 320, height: 240 };
+    p.photos.push(ph);
+    return json(201, { photo: photoOut(ph) });
+  }
+  if (path.startsWith('/me/portfolio/photos/') && method === 'DELETE') {
+    const id = decodeURIComponent(path.slice('/me/portfolio/photos/'.length));
+    p.photos = p.photos.filter((x) => x.id !== id);
+    return route.fulfill({ status: 204, headers: cors() });
+  }
+  return json(405, { title: 'method_not_allowed' });
 }
 
 function paid(s: CandidateState): boolean {

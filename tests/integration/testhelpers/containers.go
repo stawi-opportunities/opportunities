@@ -38,16 +38,21 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/frontier"
 	"github.com/stawi-opportunities/opportunities/pkg/jobqueue"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
+	"github.com/stawi-opportunities/opportunities/pkg/portfolio"
 	"github.com/stawi-opportunities/opportunities/pkg/repository"
 	"github.com/stawi-opportunities/opportunities/pkg/savedjobs"
 	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
 )
 
+const minioImage = "cgr.dev/chainguard/minio@sha256:b288eaa709ba2f799a39e9a8ceda71a08fabf90109b12c90badba9afff29485c"
+
 // MinIOContainer starts a MinIO server and returns its S3-compatible endpoint URL.
 // Uses: testcontainers-go/modules/minio (already in go.mod).
 func MinIOContainer(t *testing.T, ctx context.Context) (endpoint, accessKey, secretKey string) {
 	t.Helper()
-	mc, err := tcminio.Run(ctx, "minio/minio:latest")
+	// minio/minio is no longer published on Docker Hub; the Chainguard
+	// image is (pinned, as the platform files service tests pin it).
+	mc, err := tcminio.Run(ctx, minioImage)
 	require.NoError(t, err, "start minio container")
 	t.Cleanup(func() { _ = mc.Terminate(ctx) })
 
@@ -276,6 +281,7 @@ func applyGreenfield(ctx context.Context, g *gorm.DB, db *sql.DB) error {
 	models = append(models, billing.Schema()...)
 	models = append(models, candidatestore.Schema()...)
 	models = append(models, whatsappbot.Schema()...)
+	models = append(models, portfolio.Schema()...)
 	if err := g.AutoMigrate(models...); err != nil {
 		return err
 	}

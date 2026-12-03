@@ -96,6 +96,36 @@ func (m MatchingClient) ConsentedAt(ctx context.Context, profileID string) (*tim
 	return resp.Since, nil
 }
 
+// Portfolio reads a profile's portfolio (GET /_internal/portfolio). Only
+// http(s) photo URLs and links pass through, as a second line of defence
+// behind matching's own validation.
+func (m MatchingClient) Portfolio(ctx context.Context, profileID string) (*models.Portfolio, error) {
+	var resp models.Portfolio
+	if err := m.get(ctx, "/_internal/portfolio", url.Values{"profile_id": {profileID}}, &resp); err != nil {
+		return nil, err
+	}
+	out := &models.Portfolio{Photos: []models.PortfolioPhoto{}, Work: resp.Work, Links: []models.PortfolioLink{}}
+	if out.Work == nil {
+		out.Work = []models.PortfolioWork{}
+	}
+	for _, p := range resp.Photos {
+		if isHTTPURL(p.URL) && isHTTPURL(p.ThumbURL) {
+			out.Photos = append(out.Photos, p)
+		}
+	}
+	for _, l := range resp.Links {
+		if isHTTPURL(l.URL) {
+			out.Links = append(out.Links, l)
+		}
+	}
+	return out, nil
+}
+
+func isHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+}
+
 // ListingLive asks matching (which reads the catalog) whether the listing
 // is on the public board now (GET /_internal/listings/live).
 func (m MatchingClient) ListingLive(ctx context.Context, canonicalID string) (bool, error) {

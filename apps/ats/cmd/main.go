@@ -124,10 +124,11 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	// Suggested candidates: the consented talent pool in matching (S2S,
 	// this app's token). No raw access to matching's database.
 	var matching business.MatchingTalent = business.EmptyTalent{}
+	var portfolios business.ApplicantPortfolios = business.EmptyPortfolios{}
 	var catalog business.CatalogListings
 	if cfg.MatchingServiceURI != "" {
 		mc := business.MatchingClient{HTTP: svc.HTTPClientManager().Client(ctx), BaseURL: cfg.MatchingServiceURI}
-		matching, catalog = mc, mc
+		matching, portfolios, catalog = mc, mc, mc
 		log.Info("ats: consented talent via opportunities-matching")
 	} else {
 		log.Warn("ats: MATCHING_SERVICE_URI unset — no suggested candidates")
@@ -237,6 +238,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		AiRuns:            repository.NewAiRunRepository(ctx, dbPool, workMan),
 		Idempotency:       idem,
 		Matching:          matching,
+		Portfolios:        portfolios,
 		Billing:           business.LedgerBillingEmitter{Prefix: "result_hire"},
 		Notify: business.NotificationNotifier{
 			Outbox:              outbox,

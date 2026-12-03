@@ -241,6 +241,22 @@ type CandidatesConfig struct {
 	// The token must carry the internal role and this app's audience.
 	TalentServiceCallers string `env:"TALENT_SERVICE_CALLERS" envDefault:"service_ats"`
 
+	// Portfolio ("My work") photos live in PortfolioBucket — a dedicated
+	// private R2 bucket, never the CV archive — when it and the R2
+	// credentials are set, else in the platform files service, and are
+	// served only through signed URLs. Bucket lifecycle: private, no public
+	// access, no expiry rule (objects are deleted explicitly when a seeker or
+	// moderator removes a photo), abort incomplete multipart uploads.
+	// PortfolioURLSigningKey is the dedicated secret (>= 32 bytes) that
+	// signs photo URLs. Unset: the portfolio routes are off (the seeker tab
+	// stays hidden; Hire shows "not available yet"). Rotating it only
+	// invalidates outstanding photo URLs, which last 15 minutes anyway.
+	// PortfolioPhotoBaseURL is the public origin + gateway prefix the photo
+	// route is reachable at.
+	PortfolioBucket        string `env:"PORTFOLIO_BUCKET"          envDefault:""`
+	PortfolioURLSigningKey string `env:"PORTFOLIO_URL_SIGNING_KEY" envDefault:""`
+	PortfolioPhotoBaseURL  string `env:"PORTFOLIO_PHOTO_BASE_URL"  envDefault:"https://api.stawi.org/matching"`
+
 	// Billing / payments. BillingServiceURI points at the co-deployed
 	// service-payment + service-billing pod (set live to
 	// http://service-payment.finance.svc:80). When empty the billing

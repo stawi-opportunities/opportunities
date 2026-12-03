@@ -55,7 +55,9 @@ type Deps struct {
 	Idempotency  repository.IdempotencyRepository
 
 	Matching MatchingTalent
-	Billing  BillingEmitter
+	// Portfolios reads an applicant's "My work" from matching (nil: none).
+	Portfolios ApplicantPortfolios
+	Billing    BillingEmitter
 	// Workspaces stores employer workspaces, members and invites.
 	Workspaces repository.WorkspaceRepository
 	// Partitions creates workspace tenancy partitions.
@@ -103,6 +105,9 @@ type Service struct {
 func NewService(d Deps) *Service {
 	if d.Matching == nil {
 		d.Matching = EmptyTalent{}
+	}
+	if d.Portfolios == nil {
+		d.Portfolios = EmptyPortfolios{}
 	}
 	if d.Billing == nil {
 		d.Billing = LedgerBillingEmitter{Prefix: "result_hire"}

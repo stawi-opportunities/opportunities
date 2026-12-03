@@ -180,6 +180,16 @@ service AtsService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (common.v1.method_permissions) = {permissions: ["ats_application_view"]};
   }
+  // GetApplicantPortfolio is the applicant's "My work" (photos, past work,
+  // links) for an application in this workspace. Only on an actual
+  // application — the candidate applied themselves (not a profile added by
+  // hand or from the talent pool) — that is active or hired.
+  // FAILED_PRECONDITION otherwise. Photo URLs are signed and
+  // expire after 15 minutes; call again to refresh them.
+  rpc GetApplicantPortfolio(GetApplicantPortfolioRequest) returns (GetApplicantPortfolioResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {permissions: ["ats_application_view"]};
+  }
   rpc AdvanceApplication(AdvanceApplicationRequest) returns (AdvanceApplicationResponse) {
     option (common.v1.method_permissions) = {permissions: ["ats_application_manage"]};
   }
@@ -569,6 +579,34 @@ message GetApplicationRequest {
 }
 message GetApplicationResponse {
   Application application = 1;
+}
+
+message GetApplicantPortfolioRequest {
+  string application_id = 1;
+}
+message PortfolioPhoto {
+  string id = 1;
+  string caption = 2;
+  // url / thumb_url: signed, short-lived, private (never cache or share).
+  string url = 3;
+  string thumb_url = 4;
+  int32 width = 5;
+  int32 height = 6;
+}
+message PortfolioWork {
+  string title = 1;
+  string where = 2;
+  string when = 3;
+  string description = 4;
+}
+message PortfolioLink {
+  string url = 1;
+  string label = 2;
+}
+message GetApplicantPortfolioResponse {
+  repeated PortfolioPhoto photos = 1;
+  repeated PortfolioWork work = 2;
+  repeated PortfolioLink links = 3;
 }
 
 message AdvanceApplicationRequest {

@@ -145,6 +145,27 @@ func (s *ConnectServer) GetApplication(ctx context.Context, req *atsv1.GetApplic
 	return &atsv1.GetApplicationResponse{Application: appProto(a)}, nil
 }
 
+func (s *ConnectServer) GetApplicantPortfolio(ctx context.Context, req *atsv1.GetApplicantPortfolioRequest) (*atsv1.GetApplicantPortfolioResponse, error) {
+	p, err := s.svc.ApplicantPortfolio(ctx, req.GetApplicationId())
+	if err != nil {
+		return nil, mapConnectErr(ctx, err)
+	}
+	out := &atsv1.GetApplicantPortfolioResponse{}
+	for _, ph := range p.Photos {
+		out.Photos = append(out.Photos, &atsv1.PortfolioPhoto{
+			Id: ph.ID, Caption: ph.Caption, Url: ph.URL, ThumbUrl: ph.ThumbURL,
+			Width: int32(ph.Width), Height: int32(ph.Height), //nolint:gosec // photo dimensions are ≤ 1600
+		})
+	}
+	for _, w := range p.Work {
+		out.Work = append(out.Work, &atsv1.PortfolioWork{Title: w.Title, Where: w.Where, When: w.When, Description: w.Description})
+	}
+	for _, l := range p.Links {
+		out.Links = append(out.Links, &atsv1.PortfolioLink{Url: l.URL, Label: l.Label})
+	}
+	return out, nil
+}
+
 func (s *ConnectServer) AdvanceApplication(ctx context.Context, req *atsv1.AdvanceApplicationRequest) (*atsv1.AdvanceApplicationResponse, error) {
 	a, err := s.svc.Advance(ctx, req.GetId(), req.GetToStage(), req.GetNote())
 	if err != nil {

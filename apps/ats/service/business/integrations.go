@@ -64,6 +64,20 @@ type AIAssistant interface {
 	SuggestDurationMin(ctx context.Context, job *models.Job) (int, error)
 }
 
+// ApplicantPortfolios reads an applicant's "My work" (photos, past work,
+// links) from opportunities-matching. The caller has already checked the
+// applicant shared their profile with this employer.
+type ApplicantPortfolios interface {
+	Portfolio(ctx context.Context, profileID string) (*models.Portfolio, error)
+}
+
+// EmptyPortfolios has no portfolios (no matching service configured).
+type EmptyPortfolios struct{}
+
+func (EmptyPortfolios) Portfolio(context.Context, string) (*models.Portfolio, error) {
+	return &models.Portfolio{}, nil
+}
+
 // EmptyTalent is an empty talent pool (no matching service configured).
 type EmptyTalent struct{}
 

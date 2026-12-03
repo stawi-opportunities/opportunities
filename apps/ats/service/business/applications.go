@@ -243,6 +243,38 @@ func (s *Service) GetApplication(ctx context.Context, id string) (*models.Applic
 	return a, nil
 }
 
+// ApplicantPortfolio returns the "My work" of an application's candidate.
+// The application must be in the caller's workspace (another employer gets
+// ErrNotFound), and only an actual application shares it (ErrPrecondition
+// otherwise):
+//   - the candidate applied themselves (source apply_form, with consent):
+//     a profile a recruiter typed in or added from the discoverable talent
+//     pool does not share photos (owner decision, 2026-12-03); if that
+//     candidate later applies, the application becomes apply_form and
+//     shares from then on;
+//   - the application is active or hired: a withdrawn application stops
+//     sharing, and a rejected applicant's work is no longer needed.
+func (s *Service) ApplicantPortfolio(ctx context.Context, applicationID string) (*models.Portfolio, error) {
+	a, err := s.GetApplication(ctx, applicationID)
+	if err != nil {
+		return nil, err
+	}
+	if a.Source != models.SourceApplyForm || a.ConsentAt == nil {
+		return nil, fmt.Errorf("%w: the candidate has not applied to this job", models.ErrPrecondition)
+	}
+	if a.Status != models.AppStatusActive && a.Status != models.AppStatusHired {
+		return nil, fmt.Errorf("%w: the application is %s", models.ErrPrecondition, a.Status)
+	}
+	p, err := s.Portfolios.Portfolio(ctx, a.ProfileID)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		p = &models.Portfolio{}
+	}
+	return p, nil
+}
+
 // Advance moves an application to toStage. The stage change, its history
 // row and (for hired) the hire outcome are written in one transaction that
 // fails with ErrConflict if the application changed since it was read, so

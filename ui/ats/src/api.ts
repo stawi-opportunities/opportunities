@@ -19,7 +19,9 @@ import {
   toJob,
   toSlot,
   toTalentHit,
+  toPortfolio,
   type WireApplication,
+  type WirePortfolio,
   type WireAvailability,
   type WireDashboard,
   type WireInterview,
@@ -56,6 +58,13 @@ export type Application = {
   /** Applied through the board: the candidate's message and consent time (RFC3339). */
   cover_note?: string;
   consent_at?: string;
+};
+
+/** What an applicant shows of their work (photos are signed URLs, 15-minute TTL). */
+export type ApplicantPortfolio = {
+  photos: { id: string; caption: string; url: string; thumb_url: string; width: number; height: number }[];
+  work: { title: string; where: string; when: string; description: string }[];
+  links: { url: string; label: string }[];
 };
 
 export type TalentHit = {
@@ -423,6 +432,16 @@ export const api = {
       { idempotencyKey: newIdempotencyKey("hire") },
     );
     return { application: toApplication(r.application) };
+  },
+  /**
+   * The applicant's "My work": only for applications they made or consented
+   * to (consent_at); NOT_FOUND / FAILED_PRECONDITION / UNAVAILABLE otherwise.
+   */
+  getApplicantPortfolio: async (applicationId: string) => {
+    const r = await rpc<{ application_id: string }, WirePortfolio>("GetApplicantPortfolio", {
+      application_id: applicationId,
+    });
+    return toPortfolio(r);
   },
   screenSummary: async (appId: string) => {
     const r = await rpc<{ application_id: string }, { summary?: string }>("ScreenSummary", {

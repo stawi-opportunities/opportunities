@@ -691,6 +691,9 @@ func main() {
 	// Platform clients for files + profile contacts (same OAuth machinery).
 	// ProfileService is the canonical contact store (email / MSISDN).
 	var cvFiles placement.FileStore = &placement.ArchiveFileStore{Archive: arch}
+	// platformFiles is the files-service store when configured (portfolio
+	// photos use it when matching has no R2 credentials).
+	var platformFiles *placement.FilesServiceStore
 	var contactDir profilecontacts.Directory = profilecontacts.Nil{}
 	if cfg.FileServiceURI != "" || cfg.ProfileServiceURI != "" {
 		platClients, platErr := services.NewClients(ctx, &cfg, services.ClientConfig{
@@ -702,7 +705,8 @@ func main() {
 			log.WithError(platErr).Warn("platform: files/profile client init reported an error")
 		}
 		if platClients != nil && platClients.Files != nil {
-			cvFiles = &placement.FilesServiceStore{Client: platClients.Files}
+			platformFiles = &placement.FilesServiceStore{Client: platClients.Files}
+			cvFiles = platformFiles
 			log.WithField("uri", redact.URL(cfg.FileServiceURI)).Info("placement: CV binaries via platform files service")
 		} else if cfg.FileServiceURI != "" {
 			log.Warn("placement: FILE_SERVICE_URI set but files client unavailable ΓÇö using R2 archive")
@@ -1368,6 +1372,18 @@ func main() {
 	// takes an application to it.
 	mux.Handle("GET /_internal/listings/live", httpmw.RequireServiceCaller(authenticator, talentCallers,
 		cfg.GetResourceAudience(), httpv1.ListingLiveHandler(sqlDB)))
+
+	// Portfolio ("My work"): seeker photos, past work and links. Photos are
+	// private: served only through signed URLs handed to the owner and,
+	// via the ATS (which checks the application and its consent), to
+	// employers the seeker applied to.
+	httpv1.PortfolioRoutes{
+		Seeker: authMW,
+		Internal: func(h http.Handler) http.Handler {
+			return httpmw.RequireServiceCaller(authenticator, talentCallers, cfg.GetResourceAudience(), h)
+		},
+		Admin: func(h http.Handler) http.Handler { return httpmw.RequireAdmin(adminAuth, h) },
+	}.Register(mux, newPortfolioService(ctx, &cfg, dbFn, platformFiles))
 
 	// definitions.changed.v1 broadcast ΓÇö invalidates the loader cache
 	// and live-rebuilds the kind registry on admin edits. Registered as
