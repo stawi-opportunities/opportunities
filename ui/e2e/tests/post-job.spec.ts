@@ -2,13 +2,15 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { islandReady, mockBackends } from '../support/mock';
 import { candidateState, routeSession, signIn } from '../support/session';
-import { PHONE, postingBackend, type MockPost, type PostingSeed } from '../support/posts';
+import { WORKSPACE_ID, postingBackend, type MockPost, type PostingSeed } from '../support/posts';
 // @ts-ignore -- plain ESM fixture module
-import { BUSINESS_POST_SLUG, NOW, POST_SLUG } from '../fixtures/data.mjs';
+import { BUSINESS_POST_SLUG, HIRE_SLUG, NOW, POST_SLUG } from '../fixtures/data.mjs';
 
 // Free "post a job" on a 360 px phone: hidden until the backend says yes,
-// then post → in review → live, close and renew; and the contact card on a
-// post's page (the number only after a signed-in reveal).
+// then post → in review → live, close and renew, with applicants in Stawi
+// CV Hire; and applying on a post's (or a Hire job's) page. No phone number
+// or contact method is asked for or shown anywhere (owner decision
+// 2026-12-03), and the removed contact reveal is never called.
 
 test.use({ viewport: { width: 360, height: 740 } });
 test.beforeEach(({}, info) => {
@@ -23,23 +25,34 @@ async function signedIn(page: Page, seed: PostingSeed | null, next = '/post-job/
   return backend;
 }
 
-/**
- * Elements whose own text or href shows the poster's number but are not
- * inside a ph-no-capture element (PostHog would autocapture or record them).
- */
-async function phoneOutsideNoCapture(page: Page): Promise<string[]> {
+/** Any contact-reveal UI or phone wording left on the page. */
+async function contactUi(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const out: string[] = [];
-    document.body.querySelectorAll('*').forEach((el) => {
-      const own = Array.from(el.childNodes)
-        .filter((n) => n.nodeType === Node.TEXT_NODE)
-        .map((n) => n.textContent ?? '')
-        .join('');
-      const href = el.getAttribute('href') ?? '';
-      if (/712\s?345\s?678/.test(own + href) && !el.closest('.ph-no-capture')) out.push(el.outerHTML.slice(0, 100));
-    });
+    if (document.getElementById('contact')) out.push('#contact');
+    for (const sel of ['[data-slot="contact"]', '[data-testid^="contact-"]', 'a[href^="tel:"]', 'a[href*="wa.me"]']) {
+      if (document.querySelector(sel)) out.push(sel);
+    }
+    // The listing's own content (the site's header and footer aside).
+    const text = (document.querySelector('[data-ssr="job"]') ?? document.querySelector('main') ?? document.body) as HTMLElement;
+    const shown = text.innerText;
+    for (const re of [/phone number/i, /Contact the employer/i, /WhatsApp/, /\+254/]) {
+      if (re.test(shown)) out.push(String(re));
+    }
     return out;
   });
+}
+
+/** React/hydration trouble in the console or uncaught errors. */
+function watchProblems(page: Page): string[] {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && /hydrat|did not match|Minified React error|createPortal/i.test(m.text())) {
+      problems.push(m.text());
+    }
+  });
+  return problems;
 }
 
 /** The "Post a job — free" links in the header menu, footer and home. */
@@ -92,7 +105,7 @@ test.describe('posting not available yet', () => {
 });
 
 test.describe('posting a job', () => {
-  test('signed in with a phone: entry points show, post → in review → live; my posts, close', async ({ page }) => {
+  test('signed in: entry points show, post (no contact fields) → in review → live; see applicants, close', async ({ page }) => {
     const backend = await signedIn(page, {}, '/dashboard/');
     await expect(page.getByTestId('dashboard-post-job')).toBeVisible();
     const menu = await openMenu(page);
@@ -117,13 +130,16 @@ test.describe('posting a job', () => {
     await form.getByLabel('To', { exact: true }).fill('10,000');
     await form.getByRole('radio', { name: 'Month' }).click();
     await form.getByLabel('Describe the job').fill('Cooking, cleaning and caring for two children. Monday to Saturday.');
-    await form.getByRole('radio', { name: 'WhatsApp' }).click();
-    await expect(form.getByLabel('Your phone number')).toHaveValue(PHONE);
+    // No way to give a phone number or a contact method.
+    await expect(form.getByLabel(/phone/i)).toHaveCount(0);
+    await expect(form.getByRole('radio', { name: /WhatsApp|Call|Both/ })).toHaveCount(0);
+    await expect(form).not.toContainText('How should people reach you');
     await form.getByRole('radio', { name: '30 days' }).click();
     await form.getByRole('button', { name: 'Post the job' }).click();
 
     const done = page.getByTestId('post-done');
     await expect(done.getByRole('heading')).toHaveText('Your job is in review');
+    await expect(done).toContainText('Applicants will appear in Stawi CV Hire');
     const create = backend.calls.find((c) => c.method === 'CreatePost')!;
     expect(create.headers['idempotency-key']).toMatch(/^post_/);
     expect(create.headers['connect-protocol-version']).toBe('1');
@@ -134,24 +150,28 @@ test.describe('posting a job', () => {
         town: 'Kisumu',
         country: 'KE',
         pay: { min: 8000, max: 10000, period: 'month' },
-        contact_phone: PHONE,
-        contact_method: 'whatsapp',
         start_date: '',
       },
     });
+    expect(Object.keys(create.body.post as object)).not.toContain('contact_phone');
+    expect(Object.keys(create.body.post as object)).not.toContain('contact_method');
 
     const mine = page.getByTestId('my-posts');
     const row = mine.locator('li').first();
     await expect(row.getByTestId('post-state')).toHaveText('In review');
     await expect(row).toContainText('Ends in 30 days');
 
-    // A moderator approves; seekers reveal the number.
+    // A moderator approves; applicants are seen in Hire.
     const id = backend.posts[0]!.id;
     backend.board[id] = 'live';
-    backend.reveals[id] = 3;
     await page.reload();
     await expect(row.getByTestId('post-state')).toHaveText('Live');
-    await expect(row.getByTestId('post-reveals')).toHaveText('3 people viewed your number');
+    await expect(row).not.toContainText(/viewed your number/);
+    await expect(row.getByTestId('post-applicants')).toHaveText('See applicants');
+    await expect(row.getByTestId('post-applicants')).toHaveAttribute(
+      'href',
+      `/ats/pipeline/?job=${id}&workspace=${WORKSPACE_ID}`
+    );
     await expect(row.getByRole('link', { name: 'View' })).toHaveAttribute('href', `/jobs/house-help-${id}/`);
 
     // Close asks first.
@@ -172,8 +192,6 @@ test.describe('posting a job', () => {
         description: 'Cook lunch and dinner for a family of five.',
         town: 'Nakuru',
         country: 'KE',
-        contact_phone: PHONE,
-        contact_method: 'call',
         status: 'expired',
         expires_at: new Date(now - 3 * DAY).toISOString(),
         created_at: new Date(now - 24 * DAY).toISOString(),
@@ -185,8 +203,6 @@ test.describe('posting a job', () => {
         description: 'Night watchman for a home in Karen, 6pm to 6am.',
         town: 'Nairobi',
         country: 'KE',
-        contact_phone: PHONE,
-        contact_method: 'both',
         status: 'open',
         expires_at: new Date(now + 10 * DAY).toISOString(),
         created_at: new Date(now - 11 * DAY).toISOString(),
@@ -230,97 +246,209 @@ test.describe('posting a job', () => {
     await expect(form.getByRole('alert').filter({ hasText: 'Remove phone numbers' })).toBeVisible();
   });
 
-  test('signed in with email only: told to sign in with a phone, with a way to sign out', async ({ page }) => {
-    await signedIn(page, { blocker: 'phone_required' });
-    const box = page.getByTestId('post-phone-required');
-    await expect(box.getByRole('heading')).toHaveText('Sign in with your phone number to post');
-    await expect(box.getByRole('button', { name: 'Sign out' })).toBeVisible();
-    await expect(page.getByTestId('post-form')).toHaveCount(0);
-  });
+  for (const blocker of ['verification_required', 'phone_required'] as const) {
+    test(`no confirmed email or phone (${blocker}): told to confirm one, with a way to sign out`, async ({ page }) => {
+      await signedIn(page, { blocker });
+      const box = page.getByTestId('post-verify-required');
+      await expect(box.getByRole('heading')).toHaveText('Confirm your email or phone to post');
+      await expect(box).toContainText('phone number or email address');
+      await expect(box.getByRole('button', { name: 'Sign out' })).toBeVisible();
+      await expect(page.getByTestId('post-form')).toHaveCount(0);
+    });
+  }
 });
 
-test.describe('a post on the job page', () => {
+test.describe('applying on a post\'s page', () => {
   test.beforeEach(async ({ page }) => {
     await page.clock.setFixedTime(new Date(NOW));
   });
 
-  test('signed out: pay, start and poster shown; contact needs sign-in; no number anywhere', async ({ page }) => {
+  test('signed out: pay, start, poster and safety note; apply needs sign-in; no phone or contact UI anywhere', async ({ page }) => {
     await mockBackends(page);
     const backend = postingBackend();
     await backend.install(page);
     const res = await page.goto(`/jobs/${POST_SLUG}/`);
     const html = await res!.text();
-    // The server-rendered page never carries the number (nor JSON-LD for a household).
+    // The server-rendered page carries no contact UI (nor JSON-LD for a household).
     expect(html).not.toContain('712345678');
     expect(html).not.toContain('"@type":"JobPosting"');
-    expect(html).toContain('id="contact"');
+    expect(html).not.toMatch(/id="contact"|data-slot="contact"|phone number|Contact the employer/i);
+    expect(html).toContain('id="apply"');
 
     const facts = page.getByTestId('job-facts');
     await expect(facts).toContainText('KES 8,000–10,000/month');
     await expect(facts).toContainText('5 Dec 2026');
-    const card = page.getByTestId('contact-card');
-    await expect(card).toContainText('Posted by a household');
-    await expect(card.getByTestId('contact-signin')).toHaveText('Sign in to see the phone number');
-    await expect(card).toContainText('Never pay to get a job');
+    const panel = page.getByTestId('apply-panel');
+    await expect(panel).toContainText('Posted by a household');
+    await expect(panel.getByTestId('apply-signin')).toHaveText('Sign in to apply');
+    await expect(panel).toContainText('Never pay to get a job');
     await expect(page.getByTestId('apply-button')).toHaveCount(0);
-    await expect(page.getByTestId('contact-button').filter({ visible: true })).toHaveText('Contact the employer');
-    expect(backend.revealCalls).toHaveLength(0);
+    const bar = page.getByTestId('apply-in-site').filter({ visible: true });
+    await expect(bar).toHaveText('Apply');
+    await expect(bar).toHaveAttribute('href', '#apply');
 
-    // "Report this ad" opens the existing flag dialog.
     await islandReady(page, 'mount-job-detail');
-    await card.getByRole('link', { name: 'report this ad' }).click();
+    expect(await contactUi(page)).toEqual([]);
+    // "Report this ad" opens the existing flag dialog.
+    await panel.getByRole('link', { name: 'report this ad' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
+    expect(backend.contactCalls).toEqual([]);
   });
 
-  test('signed in: Show phone number reveals call and WhatsApp buttons', async ({ page }) => {
+  test('signed out → sign in → back at #apply → apply → applied', async ({ page }) => {
     const backend = postingBackend();
-    const problems: string[] = [];
-    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-    page.on('console', (m) => {
-      if (m.type() === 'error' && /hydrat|did not match|Minified React error|createPortal/i.test(m.text())) {
-        problems.push(m.text());
-      }
-    });
-    await signIn(page, candidateState(), `/jobs/${BUSINESS_POST_SLUG}/`, `/jobs/${BUSINESS_POST_SLUG}/`, backend.install);
-    // The server article is kept and enhanced in place (data-enhance); the
-    // live card replaces the server's signed-out one inside its slot.
+    const problems = watchProblems(page);
+    await mockBackends(page);
+    await routeSession(page, candidateState());
+    await backend.install(page);
+    await page.goto(`/jobs/${POST_SLUG}/`);
     await islandReady(page, 'mount-job-detail');
-    await expect(page.locator('[data-ssr="job"][data-enhance]')).toBeVisible();
-    await expect(page.locator('[data-slot="contact"] [data-testid="contact-card"]')).toHaveCount(1);
-    await expect(page.locator('#contact')).toHaveCount(1);
-    await expect(page.getByTestId('contact-button').filter({ visible: true })).toHaveText('Contact the employer');
-    const card = page.getByTestId('contact-card');
-    await expect(card).toContainText('Posted by Mama Njeri Salon');
-    await expect(card).not.toContainText('712');
-    await card.getByTestId('contact-show').click();
-    await expect(card.getByTestId('contact-revealed')).toContainText('+254 712 345 678');
-    await expect(card.getByTestId('contact-call')).toHaveAttribute('href', `tel:${PHONE}`);
-    await expect(card.getByTestId('contact-whatsapp')).toHaveAttribute('href', 'https://wa.me/254712345678');
-    expect(backend.revealCalls).toEqual([BUSINESS_POST_SLUG]);
-    expect(await phoneOutsideNoCapture(page)).toEqual([]);
+    await page.getByTestId('apply-in-site').filter({ visible: true }).click();
+    await expect(page).toHaveURL(/#apply$/);
+    await page.getByTestId('apply-signin').click();
+    await page.waitForURL((u) => u.pathname === '/auth/callback/', { timeout: 20_000 });
+    await page.waitForURL((u) => u.pathname === `/jobs/${POST_SLUG}/`, { timeout: 20_000, waitUntil: 'load' });
+    await expect(page).toHaveURL(/#apply$/);
+
+    const panel = page.getByTestId('apply-panel');
+    const form = panel.getByTestId('apply-form');
+    await expect(form).toBeVisible();
+    await expect(panel).toBeInViewport();
+    // Consent is required.
+    await form.getByRole('button', { name: 'Send application' }).click();
+    await expect(form.getByRole('alert')).toHaveText('Tick the box to agree before you apply.');
+    expect(backend.calls.filter((c) => c.method === 'ApplyToJob')).toHaveLength(0);
+    const consent = form.getByRole('checkbox', { name: /I agree to share my Stawi CV profile and CV with this employer/ });
+    // The whole statement is the tap target (48 px tall at least).
+    expect((await consent.locator('xpath=..').boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    await consent.check();
+    await form.getByLabel(/A note to the employer/).fill('I have cooked for a family for three years.');
+    await form.getByRole('button', { name: 'Send application' }).click();
+
+    await expect(panel.getByTestId('apply-done')).toContainText('Applied. The employer will contact you through Stawi CV.');
+    await expect(panel.getByRole('link', { name: 'See my applications' })).toHaveAttribute('href', '/dashboard/#applications');
+    const call = backend.calls.find((c) => c.method === 'ApplyToJob')!;
+    expect(call.body).toEqual({ job_id: 'post-1', consent: true, cover_note: 'I have cooked for a family for three years.' });
+    expect(call.headers['idempotency-key']).toMatch(/^apply_/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    expect(await contactUi(page)).toEqual([]);
+    expect(backend.contactCalls).toEqual([]);
     expect(problems).toEqual([]);
   });
 
-  test('signed in over the daily limit: a friendly message, no number', async ({ page }) => {
-    const backend = postingBackend({ contact: { [POST_SLUG]: 'limit' } });
-    await signIn(page, candidateState(), `/jobs/${POST_SLUG}/`, `/jobs/${POST_SLUG}/`, backend.install);
-    const card = page.getByTestId('contact-card');
-    await card.getByTestId('contact-show').click();
-    await expect(card.getByTestId('contact-limit')).toContainText('Try again tomorrow');
-    await expect(card.getByTestId('contact-show')).toHaveCount(0);
-    await expect(card.getByTestId('contact-revealed')).toHaveCount(0);
+  test('signed in without the onboarding minimum: onboarding first, then back to #apply and apply', async ({ page }) => {
+    test.setTimeout(60_000);
+    const backend = postingBackend();
+    const state = candidateState({
+      cvPresent: false,
+      onboarding: { complete: false, missing: ['target_job_title', 'country'] },
+      draft: { step: 1, fields: {}, messages: [] },
+    });
+    await signIn(page, state, '/dashboard/', '/onboarding/', backend.install);
+    await page.goto(`/jobs/${POST_SLUG}/#apply`);
+    const panel = page.getByTestId('apply-panel');
+    await expect(panel.getByTestId('apply-onboard')).toHaveText('Finish your profile');
+    await expect(panel.getByTestId('apply-form')).toHaveCount(0);
+    await panel.getByTestId('apply-onboard').click();
+    await page.waitForURL((u) => u.pathname === '/onboarding/');
+
+    await expect(page.getByText('What work are you looking for?')).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: /^Cook/ }).click();
+    await page.getByTestId('basics-next').click();
+    await page.getByRole('form', { name: 'Tell us the job you want' }).getByLabel('Country').selectOption('KE');
+    await page.getByLabel(/Town or area/).fill('Kisumu');
+    await page.getByTestId('basics-next').click();
+    await expect(page.getByText('When can you start?')).toBeVisible();
+    await page.getByTestId('basics-finish').click();
+
+    await page.waitForURL((u) => u.pathname === `/jobs/${POST_SLUG}/` && u.hash === '#apply', { timeout: 20_000 });
+    const form = page.getByTestId('apply-form');
+    await expect(form).toBeVisible();
+    await form.getByRole('checkbox').check();
+    await form.getByRole('button', { name: 'Send application' }).click();
+    await expect(page.getByTestId('apply-done')).toBeVisible();
+    expect(backend.calls.filter((c) => c.method === 'ApplyToJob').map((c) => c.body.job_id)).toEqual(['post-1']);
   });
 
-  test('a post that stopped taking calls (404) says so', async ({ page }) => {
-    const backend = postingBackend({ contact: { [POST_SLUG]: 'unavailable' } });
+  test('enhanced page: apply on a business post without hydration errors; one #apply', async ({ page }) => {
+    const backend = postingBackend();
+    const problems = watchProblems(page);
+    await signIn(page, candidateState(), `/jobs/${BUSINESS_POST_SLUG}/`, `/jobs/${BUSINESS_POST_SLUG}/`, backend.install);
+    // The server article is kept and enhanced in place (data-enhance); the
+    // live panel replaces the server's signed-out one inside its slot.
+    await islandReady(page, 'mount-job-detail');
+    await expect(page.locator('[data-ssr="job"][data-enhance]')).toBeVisible();
+    await expect(page.locator('[data-slot="apply"] [data-testid="apply-panel"]')).toHaveCount(1);
+    await expect(page.locator('#apply')).toHaveCount(1);
+    const panel = page.getByTestId('apply-panel');
+    await expect(panel).toContainText('Posted by Mama Njeri Salon');
+    await panel.getByRole('checkbox').check();
+    await panel.getByRole('button', { name: 'Send application' }).click();
+    await expect(panel.getByTestId('apply-done')).toBeVisible();
+    expect(await contactUi(page)).toEqual([]);
+    expect(backend.contactCalls).toEqual([]);
+    expect(problems).toEqual([]);
+  });
+
+  test('already applied, a closed post, the hourly limit and no ApplyToJob get plain messages', async ({ page }) => {
+    const backend = postingBackend({
+      appliedTo: { 'post-1': new Date(NOW - 2 * DAY).toISOString() },
+      apply: { 'post-biz-1': 'closed' },
+    });
     await signIn(page, candidateState(), `/jobs/${POST_SLUG}/`, `/jobs/${POST_SLUG}/`, backend.install);
-    const card = page.getByTestId('contact-card');
-    await card.getByTestId('contact-show').click();
-    await expect(card).toContainText('no longer taking calls');
+    const apply = async () => {
+      const panel = page.getByTestId('apply-panel');
+      await panel.getByRole('checkbox').check();
+      await panel.getByRole('button', { name: 'Send application' }).click();
+      return panel;
+    };
+    await expect(await apply().then((p) => p.getByTestId('apply-done'))).toContainText('You applied on 27 Nov 2026.');
+
+    await page.goto(`/jobs/${BUSINESS_POST_SLUG}/`);
+    await expect((await apply()).getByTestId('apply-closed')).toHaveText('This job is no longer taking applications.');
   });
 });
 
-test('no serious or critical accessibility problems on the form, my posts and the contact card', async ({ page }) => {
+test.describe('applying on a Stawi CV Hire job', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(new Date(NOW));
+  });
+
+  test('the same apply panel, with the Hire job id; no outside apply link', async ({ page }) => {
+    const backend = postingBackend();
+    await signIn(page, candidateState(), `/jobs/${HIRE_SLUG}/`, `/jobs/${HIRE_SLUG}/`, backend.install);
+    await expect(page.getByTestId('apply-button')).toHaveCount(0);
+    await expect(page.getByTestId('apply-in-site').filter({ visible: true })).toHaveText('Apply');
+    const panel = page.getByTestId('apply-panel');
+    await expect(panel).not.toContainText(/Posted by|Never pay/);
+    await panel.getByRole('checkbox').check();
+    await panel.getByRole('button', { name: 'Send application' }).click();
+    await expect(panel.getByTestId('apply-done')).toBeVisible();
+    expect(backend.calls.find((c) => c.method === 'ApplyToJob')!.body).toEqual({ job_id: 'hire-job-1', consent: true });
+
+    // Dashboard → Applications lists it.
+    await page.goto('/dashboard/#applications');
+    await expect(page.getByTestId('site-applications')).toContainText('Sent');
+  });
+
+  for (const [mode, text] of [
+    ['limit', 'a lot of applications in the last hour'],
+    ['missing', "Applying isn't available right now"],
+  ] as const) {
+    test(`ApplyToJob ${mode}: "${text}", the page keeps working`, async ({ page }) => {
+      const backend = postingBackend({ apply: { 'hire-job-1': mode } });
+      await signIn(page, candidateState(), `/jobs/${HIRE_SLUG}/`, `/jobs/${HIRE_SLUG}/`, backend.install);
+      const panel = page.getByTestId('apply-panel');
+      await panel.getByRole('checkbox').check();
+      await panel.getByRole('button', { name: 'Send application' }).click();
+      await expect(panel.getByTestId('apply-error')).toContainText(text);
+      await expect(panel.getByTestId('apply-form')).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nurse');
+    });
+  }
+});
+
+test('no serious or critical accessibility problems on the form, my posts and the apply panel', async ({ page }) => {
   const backend = await signedIn(page, {
     posts: [
       {
@@ -329,8 +457,6 @@ test('no serious or critical accessibility problems on the form, my posts and th
         description: 'Look after a two-year-old, weekdays 8 to 5.',
         town: 'Thika',
         country: 'KE',
-        contact_phone: PHONE,
-        contact_method: 'call',
         status: 'open',
         expires_at: new Date(Date.now() + 9 * DAY).toISOString(),
         created_at: new Date().toISOString(),
@@ -344,9 +470,9 @@ test('no serious or critical accessibility problems on the form, my posts and th
   };
   expect(await scan()).toEqual([]);
   await page.goto(`/jobs/${POST_SLUG}/`);
-  await expect(page.getByTestId('contact-show')).toBeVisible();
+  await expect(page.getByTestId('apply-form')).toBeVisible();
   expect(await scan()).toEqual([]);
-  expect(backend.revealCalls).toHaveLength(0);
+  expect(backend.contactCalls).toHaveLength(0);
 });
 
 test.describe('a job sent by WhatsApp (draft link)', () => {
@@ -361,8 +487,6 @@ test.describe('a job sent by WhatsApp (draft link)', () => {
           town: 'Machakos',
           country: 'KE',
           pay: { min: 1000, max: 1200, currency: 'KES', period: 'day' },
-          contact_phone: PHONE,
-          contact_method: 'whatsapp',
         },
       },
     });
@@ -391,8 +515,7 @@ test.describe('a job sent by WhatsApp (draft link)', () => {
     await expect(form.getByLabel('Town or area')).toHaveValue('Machakos');
     await expect(form.getByLabel('From', { exact: true })).toHaveValue('1000');
     await expect(form.getByRole('radio', { name: 'Day', exact: true })).toHaveAttribute('aria-checked', 'true');
-    await expect(form.getByRole('radio', { name: 'WhatsApp' })).toHaveAttribute('aria-checked', 'true');
-    await expect(form.getByLabel('Your phone number')).toHaveValue(PHONE);
+    await expect(form.getByLabel(/phone/i)).toHaveCount(0);
     expect(backend.calls.filter((c) => c.method === 'ClaimPostDraft').map((c) => c.body)).toEqual([{ token: TOKEN }]);
     // Used once, then forgotten; never in a URL or Referer.
     expect(await page.evaluate(() => sessionStorage.getItem('stawi.postDraft'))).toBeNull();
@@ -402,7 +525,7 @@ test.describe('a job sent by WhatsApp (draft link)', () => {
     await form.getByRole('button', { name: 'Post the job' }).click();
     await expect(page.getByTestId('post-done')).toBeVisible();
     expect(backend.calls.find((c) => c.method === 'CreatePost')!.body).toMatchObject({
-      post: { occupation: 'Mjenzi wa ukuta', contact_method: 'whatsapp', pay: { min: 1000, max: 1200, period: 'day' } },
+      post: { occupation: 'Mjenzi wa ukuta', pay: { min: 1000, max: 1200, period: 'day' } },
     });
   });
 
@@ -420,17 +543,18 @@ test.describe('a job sent by WhatsApp (draft link)', () => {
   });
 });
 
-test('a live post: the done screen names the number only inside ph-no-capture', async ({ page }) => {
+test('a live post: the done screen links its applicants in Hire', async ({ page }) => {
   const backend = await signedIn(page, { board: { post_1: 'live' } });
   const form = page.getByTestId('post-form');
-  expect(await phoneOutsideNoCapture(page)).toEqual([]);
   await form.getByRole('radio', { name: /^Cook/ }).click();
   await form.getByLabel('Town or area').fill('Eldoret');
   await form.getByLabel('Describe the job').fill('Cook for a small school kitchen, weekdays.');
   await form.getByRole('button', { name: 'Post the job' }).click();
-  await expect(page.getByTestId('post-done').getByRole('heading')).toHaveText('Your job is live');
-  await expect(page.getByTestId('done-lead')).toContainText('+254 712 345 678');
-  await expect(page.getByTestId('done-lead')).toHaveClass(/ph-no-capture/);
-  expect(await phoneOutsideNoCapture(page)).toEqual([]);
+  const done = page.getByTestId('post-done');
+  await expect(done.getByRole('heading')).toHaveText('Your job is live');
+  await expect(page.getByTestId('done-lead')).toContainText("Applicants will appear in Stawi CV Hire and we will let you know.");
+  await expect(done.getByTestId('done-applicants')).toHaveText('See applicants');
+  await expect(done.getByTestId('done-applicants')).toHaveAttribute('href', `/ats/pipeline/?job=post_1&workspace=${WORKSPACE_ID}`);
+  await expect(done).not.toContainText(/phone|WhatsApp|\+254|call you/i);
   expect(backend.posts[0]!.id).toBe('post_1');
 });
