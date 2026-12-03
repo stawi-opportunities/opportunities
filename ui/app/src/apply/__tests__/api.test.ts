@@ -47,6 +47,10 @@ describe('applyToJob', () => {
     [apiError(500, '{"code":"internal","message":"boom"}'), 'error'],
     [apiError(400, '{"code":"invalid_argument","message":"consent required"}'), 'error'],
     [new TypeError('Failed to fetch'), 'unavailable'],
+    // A post held for review or removed by a moderator is not open.
+    [apiError(404, '{"code":"not_found","message":"job is not open for applications"}'), 'closed'],
+    // The ATS could not check the catalog.
+    [apiError(503, '{"code":"unavailable","message":"catalog unavailable"}'), 'unavailable'],
   ])('maps %s to %s', async (err, kind) => {
     fetchMock.mockRejectedValue(err);
     expect((await applyToJob('j1', '', 'k')).kind).toBe(kind);
