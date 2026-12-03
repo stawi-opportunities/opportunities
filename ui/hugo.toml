@@ -63,6 +63,17 @@ title = "Stawi CV"
   # build time with HUGO_PARAMS_freeTierDashboard.
   freeTierDashboard  = true
 
+  # Paddle (card payments, Merchant of Record). /pay/ is the Paddle payment
+  # link page: service-payment's Paddle worker sends payers there with
+  # ?_ptxn=txn_… and Paddle.js opens the card checkout. paddleClientToken is
+  # Paddle's client-side token (public; Developer tools > Authentication):
+  # "test_…" with paddleEnvironment "sandbox", "live_…" with "production".
+  # Empty keeps /pay/ saying card payments are unavailable. Set at build time
+  # with HUGO_PARAMS_paddleClientToken / HUGO_PARAMS_paddleEnvironment, or
+  # paste the token here once the owner has created it.
+  paddleClientToken  = ""
+  paddleEnvironment  = "sandbox"
+
 [params.nav]
   logo = "/images/logo.svg"
 

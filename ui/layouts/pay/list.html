@@ -1,0 +1,16 @@
+{{ define "main" }}
+<!-- Paddle's payment link page (Paddle > Checkout settings > Default payment
+     link: https://stawicv.com/pay/). Paddle sends payers here with
+     ?_ptxn=txn_…; ui/app/src/components/PaddlePay.tsx loads Paddle.js and
+     opens the card checkout overlay. Payments are confirmed only by Paddle's
+     signed webhook to service-payment, never by this page. -->
+<div id="mount-paddle-pay">
+  <div class="flex min-h-[60vh] items-center justify-center px-4 py-12">
+    <div class="well w-full max-w-md text-center">
+      <h1 class="text-2xl">Secure card payment</h1>
+      <p class="mt-2 text-secondary">Opening the card checkout…</p>
+      <noscript><p class="mt-4 text-secondary">Card checkout needs JavaScript. Please enable it and reload this page.</p></noscript>
+    </div>
+  </div>
+</div>
+{{ end }}

@@ -31,6 +31,8 @@ const islands: Island[] = [
   { id: 'mount-listing', component: () => import('@/components/listing/ListingBrowser') },
   { id: 'mount-auth-callback', component: () => import('@/components/AuthCallback') },
   { id: 'mount-login', component: () => import('@/components/LoginRedirect') },
+  // /pay/ — Paddle's payment link page: Paddle.js card checkout overlay.
+  { id: 'mount-paddle-pay', component: () => import('@/components/PaddlePay') },
 ];
 
 async function hydrate(island: Island, el: HTMLElement) {

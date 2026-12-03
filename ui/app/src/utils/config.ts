@@ -32,6 +32,15 @@ export interface SiteConfig {
    * to restore the hard paywall (unpaid users are sent to /onboarding/).
    */
   freeTierDashboard: boolean;
+
+  /**
+   * Paddle client-side token (public: "test_…" for the sandbox, "live_…"
+   * for production) that lets Paddle.js open card checkouts on /pay/.
+   * Empty: /pay/ says card payments are unavailable.
+   */
+  paddleClientToken: string;
+  /** "sandbox" (default) or "production"; must match the token. */
+  paddleEnvironment: string;
 }
 
 const DEFAULTS: SiteConfig = {
@@ -58,6 +67,8 @@ const DEFAULTS: SiteConfig = {
   posthogApiKey: '',
   posthogHost: '',
   freeTierDashboard: true,
+  paddleClientToken: '',
+  paddleEnvironment: 'sandbox',
 };
 
 let cached: SiteConfig | null = null;
