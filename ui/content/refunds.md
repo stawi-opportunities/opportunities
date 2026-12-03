@@ -55,10 +55,8 @@ Subscription). Within the 14 days that is all we need. We reply within
 
 ## How refunds are paid
 
-- **Card payments** are processed by Paddle.com, which acts as Merchant
-  of Record and authorised reseller for card purchases on {{< brand >}},
-  so your statement may show Paddle. We issue card refunds through
-  Paddle back to the card you paid with. They normally reach your
+- **Card payments** are processed by our payment partner. Card refunds
+  go back to the original card you paid with. They normally reach your
   account within 5 to 10 business days, depending on your bank.
 - **Mobile money payments** are collected through our payment partner.
   Stawi refunds them to the mobile money number that made the payment.

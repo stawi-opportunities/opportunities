@@ -24,9 +24,8 @@ and what we do with it.
 - **Match feedback** — when you mark a match "Good match" or "Not for me",
   the vote, the reason you pick and any words you add. Only you can read
   your votes.
-- **Payment data** — only if you buy a paid product. Card payments are
-  processed by Paddle.com (our Merchant of Record for card purchases)
-  and mobile money payments by our payment partner. We store a reference
+- **Payment data** — only if you buy a paid product. Card and mobile
+  money payments are processed by our payment partner. We store a reference
   to your payment, never card numbers or mobile-money PINs.
 
 ## How we use your data
@@ -44,8 +43,8 @@ We do not sell your data. We share limited data with:
 
 - **Our identity provider** (Ory Hydra operated by Stawi) to authenticate
   you.
-- **Paddle.com and our mobile money payment partner** to process
-  payments and refunds for paid products.
+- **Our payment partner** to process payments and refunds for paid
+  products.
 - **Cloudflare**, our hosting and CDN provider.
 
 We never share your profile or usage data with employers without your

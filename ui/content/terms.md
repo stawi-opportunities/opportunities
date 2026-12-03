@@ -48,11 +48,9 @@ We may suspend or terminate accounts that violate these rules.
   {{< plan-price "starter" >}}, and the one-time CV ATS report at
   {{< plan-price "ats_report" >}}. Prices are in US dollars and are paid
   in advance.
-- Card payments are processed by Paddle.com, which acts as Merchant of
-  Record and authorised reseller for card purchases; Paddle's buyer
-  terms also apply to those purchases. Mobile money payments are
-  collected by Stawi Labs Limited through our payment partner. We never
-  see or store your full card details.
+- Card and mobile money payments are collected by Stawi Labs Limited
+  through our payment partner. We never see or store your full card
+  details.
 - A pass does not renew automatically and we never charge you again
   unless you buy another month. You can buy the next month in the last
   7 days of a pass; it starts when the current pass ends. We email a
