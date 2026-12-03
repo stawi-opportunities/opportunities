@@ -14,16 +14,16 @@ on or off and start a job post without opening the site, and lets Stawi CV reach
 with match alerts on WhatsApp.
 
 Success: a seeker who never installed anything finds a job near them by typing two
-words; a household posts a job from WhatsApp; seekers who asked for WhatsApp alerts get
-them, at sensible hours, and `STOP` always works.
+words; a household posts a job from WhatsApp; seekers reached by phone get their match
+alerts on WhatsApp, and `STOP` always works.
 
 ### Goals
 
 - Two-way WhatsApp on the existing Meta Cloud API integration in service-notification.
 - A stateful EN/SW conversation in opportunities: Search jobs, My matches, Post a job,
   Alerts on/off, Help.
-- Match alerts on WhatsApp for seekers with `comm_whatsapp` on, via Meta-approved
-  templates, respecting quiet hours, opt-out and the free tier.
+- Match alerts reach seekers on WhatsApp when service-notification routes their contact
+  there, via a Meta-approved template, respecting opt-out and the free tier.
 - Everything off by default until the owner provides Meta credentials.
 
 ### Non-goals
@@ -210,26 +210,20 @@ them, at sensible hours, and `STOP` always works.
 - **Apply**: not over WhatsApp. `ApplyToJob` needs the seeker's token and consent in
   the app; the assistant sends the job link (`?apply=1`) instead.
 - **Alerts on/off**: for a known, onboarded profile, sets
-  `candidate_profiles.comm_whatsapp` (on also sets `match_alerts`, what the alerts are
-  about, and `comm_whatsapp_lang`, the language the alert template is sent in). Turning
-  on also explains STOP.
-- **STOP/ACHA**: service-notification records the opt-out; the assistant replies with
-  the confirmation and how to resume, and turns `comm_whatsapp` off for a known profile.
+  `candidate_profiles.match_alerts`, the same setting as on the site. It names no
+  channel.
+- **STOP/ACHA**: service-notification records the WhatsApp opt-out for the contact; the
+  assistant replies with the confirmation and how to resume. Settings are not changed.
 
 ### Outbound alerts
 
-- Hooked into `alerts.Dispatcher.deliver`, after the free-tier view is computed, so
-  WhatsApp inherits the alert delay and paywall exactly. For a candidate with
-  `comm_whatsapp` on, the alert is added to `whatsapp_alert_outbox`, one row per
-  candidate per local day (dedupe key), counts summed: WhatsApp gets at most one
-  "N new job matches" message a day — the alert and digest in one, cheap for users on
-  data bundles and for template costs.
-- Due time = now, pushed past quiet hours (21:00–07:00 Africa/Nairobi by default,
-  `WHATSAPP_ALERTS_QUIET_START/END`, `WHATSAPP_ALERTS_TIMEZONE`). The drain loop re-checks
-  `comm_whatsapp`, sends template `template.opportunities.matches.whatsapp` to the
-  profile over channel whatsapp (Meta template `stawi_job_matches`, EN + SW, params
-  count and dashboard link), backoff on failure. Opt-out is enforced by
-  service-notification. Gated by `WHATSAPP_ALERTS_ENABLED` (default false).
+Revised after #336 (owner's rule: product services address people by contact or profile
+and never choose the channel). There is no WhatsApp alert pipeline in opportunities: the
+normal match alert (`alerts.Dispatcher`, its delay, free-tier cut and cadence) is sent
+once, to the seeker's profile, with no channel. service-notification picks the channel
+from the contact: a phone contact gets WhatsApp, as the Meta template named in the match
+templates' `extra.whatsapp` (`stawi_job_matches`, EN + SW, `{{1}}` = `count`); an email
+contact gets the email. Opt-out is enforced by service-notification.
 
 ### Deploy
 

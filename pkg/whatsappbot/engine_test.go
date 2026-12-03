@@ -40,7 +40,7 @@ func (f *fakeAccounts) Lookup(_ context.Context, s Sender) (Account, error) {
 	return f.accounts[s.ProfileID], nil
 }
 
-func (f *fakeAccounts) SetAlerts(_ context.Context, profileID string, on bool, _ string) error {
+func (f *fakeAccounts) SetAlerts(_ context.Context, profileID string, on bool) error {
 	if f.set == nil {
 		f.set = map[string]bool{}
 	}
@@ -230,7 +230,7 @@ func TestEngine_AlertsToggle(t *testing.T) {
 	rs := h.tap(idAlerts, "Job alerts")
 	require.Contains(t, rs[0].Text, "alerts are OFF")
 	rs = h.tap(idAlertsOn, "Turn on")
-	require.Contains(t, rs[0].Text, "at most one WhatsApp message a day")
+	require.Contains(t, rs[0].Text, "new jobs match your CV")
 	require.Equal(t, map[string]bool{"p-onboarded": true}, h.fa.set)
 
 	unknown := newHarness(Sender{ContactID: "c9"})
@@ -307,14 +307,14 @@ func TestEngine_PostOffSaysSo(t *testing.T) {
 	require.Contains(t, rs[0].Text, "not open yet")
 }
 
-func TestEngine_StopConfirmsAndTurnsAlertsOff(t *testing.T) {
+func TestEngine_StopConfirmsAndLeavesAlerts(t *testing.T) {
 	h := newHarness(Sender{ContactID: "c3", ProfileID: "p-onboarded"})
 	h.fa.accounts["p-onboarded"] = Account{Known: true, ProfileID: "p-onboarded", Onboarded: true, AlertsOn: true}
 	h.tap(idSearch, "Search jobs")
 	rs := h.say("STOP")
 	require.Len(t, rs, 1)
 	require.Contains(t, rs[0].Text, "Reply START")
-	require.Equal(t, map[string]bool{"p-onboarded": false}, h.fa.set)
+	require.Empty(t, h.fa.set, "STOP is a WhatsApp opt-out in service-notification, not \"no alerts\"")
 	require.Equal(t, flowMenu, h.st.Flow)
 
 	rs = h.say("start")

@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -366,8 +365,9 @@ func TestAssistant_MatchesRespectTheFreeTier(t *testing.T) {
 	require.NotContains(t, got, profile)
 }
 
-// Alerts on/off writes the seeker's WhatsApp alert preference, for a
-// linked, onboarded profile only.
+// Alerts on/off writes the seeker's match alert setting (no channel), for
+// a linked, onboarded profile only. STOP leaves it as it is: it is a
+// WhatsApp opt-out, which service-notification enforces.
 func TestAssistant_AlertsToggle(t *testing.T) {
 	e := newEnv(t)
 	profile := "profile-" + xid.New().String()
@@ -376,18 +376,20 @@ func TestAssistant_AlertsToggle(t *testing.T) {
 	e.send(t, contact, profile, "habari", "")
 	require.Contains(t, texts(e.send(t, contact, profile, "Taarifa za kazi", "menu.alerts")), "ZIMEZIMWA")
 	require.Contains(t, texts(e.send(t, contact, profile, "Washa", "alerts.on")), "Tayari")
-	var on, matchAlerts bool
-	var lang string
-	require.NoError(t, e.db.QueryRow(`SELECT comm_whatsapp, comm_whatsapp_lang, match_alerts FROM candidate_profiles WHERE profile_id = $1`,
-		profile).Scan(&on, &lang, &matchAlerts))
-	require.True(t, on)
-	require.True(t, matchAlerts)
-	require.Equal(t, "sw", lang)
+	matchAlerts := func() bool {
+		var on bool
+		require.NoError(t, e.db.QueryRow(`SELECT match_alerts FROM candidate_profiles WHERE profile_id = $1`, profile).Scan(&on))
+		return on
+	}
+	require.True(t, matchAlerts())
 
-	// STOP turns them off again.
 	require.Contains(t, texts(e.send(t, contact, profile, "ACHA", "")), "ENDELEA")
-	require.NoError(t, e.db.QueryRow(`SELECT comm_whatsapp FROM candidate_profiles WHERE profile_id = $1`, profile).Scan(&on))
-	require.False(t, on)
+	require.True(t, matchAlerts(), "STOP does not turn match alerts off")
+
+	e.send(t, contact, profile, "menyu", "")
+	require.Contains(t, texts(e.send(t, contact, profile, "Taarifa za kazi", "menu.alerts")), "ZIMEWASHWA")
+	require.Contains(t, texts(e.send(t, contact, profile, "Zima", "alerts.off")), "zimezimwa")
+	require.False(t, matchAlerts())
 }
 
 // Post a job ends in the ATS post intake with a message the intake parses
@@ -432,82 +434,4 @@ func TestAssistant_DropsForeignAndMalformedMessages(t *testing.T) {
 		Source: &commonv1.ContactLink{ContactId: contact}, Data: "hi"})
 	require.NoError(t, e.handler.Handle(ctx, nil, sms))
 	require.Empty(t, e.capture.take())
-}
-
-// The daily WhatsApp alert: counts of the day's alerts summed, nothing at
-// night, sent as the approved template to the profile over WhatsApp, and
-// dropped when the seeker turned WhatsApp alerts off.
-func TestAlerts_DailyQuietHoursTemplate(t *testing.T) {
-	ctx := context.Background()
-	db := testhelpers.PostgresContainer(t, ctx)
-	g, err := gorm.Open(postgres.New(postgres.Config{Conn: db}), &gorm.Config{})
-	require.NoError(t, err)
-	capture, cli := notifyServer(t)
-	nairobi, err := time.LoadLocation("Africa/Nairobi")
-	require.NoError(t, err)
-	wants := map[string]bool{"cand-a": true, "cand-b": false}
-	now := time.Date(2026, 12, 3, 22, 30, 0, 0, nairobi) // quiet hours
-	a := &whatsappbot.Alerts{
-		DB: func(context.Context, bool) *gorm.DB { return g }, Notify: cli,
-		Template: "template.opportunities.matches.whatsapp", SiteURL: "https://site.test/", Location: nairobi,
-		Wants: func(_ context.Context, cand string) (bool, string, error) {
-			if cand == "cand-err" {
-				return false, "", errors.New("db blip")
-			}
-			return wants[cand], "sw", nil
-		},
-		Now: func() time.Time { return now },
-	}
-	require.NoError(t, a.Add(ctx, "cand-a", "profile-a", 2))
-	require.NoError(t, a.Add(ctx, "cand-a", "profile-a", 3))
-	require.NoError(t, a.Add(ctx, "cand-b", "profile-b", 4), "alerts off: nothing queued")
-	require.Error(t, a.Add(ctx, "cand-err", "profile-e", 1), "a failed lookup is not \"off\"")
-	var count int
-	var due time.Time
-	require.NoError(t, db.QueryRow(`SELECT count, next_attempt_at FROM whatsapp_alert_outbox WHERE candidate_id = 'cand-a'`).Scan(&count, &due))
-	require.Equal(t, 5, count, "one message a day, counts summed")
-	require.True(t, due.Equal(time.Date(2026, 12, 4, 7, 0, 0, 0, nairobi)), "due at the end of quiet hours, got %s", due.In(nairobi))
-	var rows int
-	require.NoError(t, db.QueryRow(`SELECT count(*) FROM whatsapp_alert_outbox`).Scan(&rows))
-	require.Equal(t, 1, rows)
-
-	// Fixture: the row is due by the database clock; the alerts clock is
-	// still at night, so nothing goes out.
-	_, err = db.Exec(`UPDATE whatsapp_alert_outbox SET next_attempt_at = now() - interval '1 second'`)
-	require.NoError(t, err)
-	n, err := a.DeliverDue(ctx, 10)
-	require.NoError(t, err)
-	require.Zero(t, n)
-	require.Empty(t, capture.take())
-
-	now = time.Date(2026, 12, 4, 8, 0, 0, 0, nairobi)
-	_, err = db.Exec(`UPDATE whatsapp_alert_outbox SET next_attempt_at = now() - interval '1 second'`)
-	require.NoError(t, err)
-	n, err = a.DeliverDue(ctx, 10)
-	require.NoError(t, err)
-	require.Equal(t, 1, n)
-	got := capture.take()
-	require.Len(t, got, 1)
-	require.Equal(t, "template.opportunities.matches.whatsapp", got[0].GetTemplate())
-	require.Equal(t, "whatsapp", got[0].GetType())
-	require.Equal(t, "profile-a", got[0].GetRecipient().GetProfileId())
-	require.Equal(t, "sw", got[0].GetLanguage())
-	vars := got[0].GetPayload().AsMap()
-	require.Equal(t, "5", vars["count"])
-	require.Equal(t, "https://site.test/dashboard/#matches", vars["dashboard_url"])
-	n, err = a.DeliverDue(ctx, 10)
-	require.NoError(t, err)
-	require.Zero(t, n, "sent once")
-
-	// Turned off while it waited: settled without a send.
-	now = time.Date(2026, 12, 4, 12, 0, 0, 0, nairobi)
-	wants["cand-b"] = true
-	require.NoError(t, a.Add(ctx, "cand-b", "profile-b", 1))
-	wants["cand-b"] = false
-	_, err = db.Exec(`UPDATE whatsapp_alert_outbox SET next_attempt_at = now() - interval '1 second' WHERE candidate_id = 'cand-b'`)
-	require.NoError(t, err)
-	n, err = a.DeliverDue(ctx, 10)
-	require.NoError(t, err)
-	require.Zero(t, n)
-	require.Empty(t, capture.take())
 }

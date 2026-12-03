@@ -392,12 +392,9 @@ func main() {
 			return err == nil && ok
 		},
 	}
-	// WhatsApp assistant and daily WhatsApp match alerts (both off unless
-	// their flags are on): apps/matching/cmd/whatsapp.go.
+	// WhatsApp assistant (off unless its flag is on):
+	// apps/matching/cmd/whatsapp.go.
 	waWiring := setupWhatsApp(ctx, svc, &cfg, dbFn, sqlDB, notificationCli, freeGate)
-	if waWiring.alerts != nil {
-		matchAlerts.WhatsApp = waWiring.alerts
-	}
 	if len(waWiring.options) > 0 {
 		svc.Init(ctx, waWiring.options...)
 	}

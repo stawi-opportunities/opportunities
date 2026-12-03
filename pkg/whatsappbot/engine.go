@@ -26,14 +26,15 @@ type Account struct {
 	ProfileID string
 	// Onboarded: the profile has a job-seeker profile past onboarding.
 	Onboarded bool
-	// AlertsOn: WhatsApp job alerts (candidate_profiles.comm_whatsapp).
+	// AlertsOn: match alerts (candidate_profiles.match_alerts), on any
+	// channel: service-notification picks it from the contact.
 	AlertsOn bool
 }
 
-// Accounts resolves senders and changes their WhatsApp alerts.
+// Accounts resolves senders and changes their match alerts.
 type Accounts interface {
 	Lookup(ctx context.Context, s Sender) (Account, error)
-	SetAlerts(ctx context.Context, profileID string, on bool, lang string) error
+	SetAlerts(ctx context.Context, profileID string, on bool) error
 }
 
 // Job is one job line in a reply.
@@ -229,9 +230,10 @@ func (e *Engine) Handle(ctx context.Context, st *State, s Sender, in Input) []Re
 
 	switch {
 	case stopWords[t]:
-		// service-notification has recorded the opt-out; this reply is
-		// the confirmation it lets through.
-		e.turnOffAlerts(ctx, s)
+		// service-notification has recorded the opt-out of WhatsApp for
+		// this contact; this reply is the confirmation it lets through.
+		// Match alerts stay as they are: service-notification no longer
+		// sends them to this contact on WhatsApp.
 		st.reset()
 		return []Reply{{Text: textFor(st.Lang).stopped}}
 	case resumeWords[t] && st.Flow == flowMenu:
@@ -608,7 +610,7 @@ func (e *Engine) alerts(ctx context.Context, st *State, s Sender, id, t string) 
 	if !acc.Onboarded {
 		return []Reply{{Text: fmt.Sprintf(c.notOnboarded, e.site("/onboarding/"))}}
 	}
-	if err := e.Accounts.SetAlerts(ctx, acc.ProfileID, on, st.Lang); err != nil {
+	if err := e.Accounts.SetAlerts(ctx, acc.ProfileID, on); err != nil {
 		util.Log(ctx).WithError(err).WithField("contact_id", s.ContactID).Warn("whatsappbot: set alerts failed")
 		return []Reply{{Text: c.alertsFailed}}
 	}
@@ -616,19 +618,6 @@ func (e *Engine) alerts(ctx context.Context, st *State, s Sender, id, t string) 
 		return []Reply{{Text: c.alertsTurnedOn}}
 	}
 	return []Reply{{Text: c.alertsTurnedOff}}
-}
-
-// turnOffAlerts follows a STOP: a known profile's WhatsApp alerts go off
-// too, so the setting matches what the user asked (service-notification
-// already blocks the messages either way).
-func (e *Engine) turnOffAlerts(ctx context.Context, s Sender) {
-	acc, ok := e.lookup(ctx, s)
-	if !ok || !acc.Known || !acc.AlertsOn {
-		return
-	}
-	if err := e.Accounts.SetAlerts(ctx, acc.ProfileID, false, ""); err != nil {
-		util.Log(ctx).WithError(err).WithField("contact_id", s.ContactID).Warn("whatsappbot: alerts off after stop failed")
-	}
 }
 
 // --- post a job ---

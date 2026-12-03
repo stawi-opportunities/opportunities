@@ -9,9 +9,15 @@ What users get once it is on:
 
 - Message the Stawi CV number on WhatsApp (English or Swahili): search jobs, see their
   matches, post a job (free), turn job alerts on/off, help.
-- Seekers who turn alerts on get at most one "N new job matches" WhatsApp a day, never
-  between 21:00 and 07:00 (Nairobi time). `STOP` / `ACHA` stops all WhatsApp messages
-  from the platform; `START` / `ENDELEA` turns them back on.
+- Match alerts are the normal ones (the site's match alerts setting, same timing and
+  free-tier delay); the assistant's "Job alerts" turns that same setting on or off. The
+  matching service addresses the seeker's profile and names no channel:
+  service-notification picks it from the contact. A seeker reached by phone gets the alert
+  on WhatsApp as the approved template `stawi_job_matches` ("N new job matches"); one
+  reached by email gets the email. `STOP` / `ACHA` stops all WhatsApp messages from the
+  platform to that number (service-notification's opt-out; their match alert setting is
+  unchanged, so they still get alerts on another contact, e.g. email); `START` / `ENDELEA`
+  turns WhatsApp back on.
 
 ## 1. Meta Business verification
 
@@ -126,7 +132,12 @@ does this (service-notification seeds it on the contact verification template).
 | Footer | `Never ask an applicant for money.` | `Usimwombe mwombaji pesa.` |
 | Button | Visit website — `See applicants`, static URL `https://stawicv.com/ats/` | Visit website — `Ona waombaji`, static URL `https://stawicv.com/ats/` |
 
-### 8.3 `stawi_job_matches` — daily job alert (from the "Stawi CV" number)
+### 8.3 `stawi_job_matches` — job match alert (from the "Stawi CV" number)
+
+The match alert templates (`template.opportunities.matches.ready`, `.free`, `.digest`) name
+this template in their `extra.whatsapp`, with the alert's match count as `{{1}}`; the matching
+setup Job writes them to service-notification. A match alert to a phone contact is sent as
+this template, so it must be approved before WhatsApp routes are switched on (step 10.5).
 
 | Field | English (`en`) | Swahili (`sw`) |
 |---|---|---|
@@ -169,13 +180,18 @@ kubectl -n prod-communications get secret whatsapp-meta -o jsonpath='{.data.WHAT
 In this order (each is a commit in the deployment repo unless noted):
 
 1. Release service-notification (PR antinvestor/service-notification#837) and
-   opportunities (PR stawi-opportunities/opportunities#336), and bump the
-   `service-notification`, `service-notification-whatsapp`, matching and ATS image tags.
+   opportunities (PR stawi-opportunities/opportunities#336 and the follow-up that sends
+   match alerts by contact), and bump the `service-notification`,
+   `service-notification-whatsapp`, matching and ATS image tags. The matching setup Job
+   saves the match alert templates with their `extra.whatsapp` (step 8.3).
 2. Secrets: done (step 9).
 3. Remove the 0-replicas post-renderer patch on `service-notification-whatsapp`; check
    `/readyz`.
 4. Matching: `WHATSAPP_ASSISTANT_ENABLED=true` (creates the inbound stream's consumer).
-5. `WHATSAPP_ENABLED=true` in `envs/prod/vars.env`, then
+5. Only once `stawi_login_code`, `stawi_new_applicant` and `stawi_job_matches` are
+   **Approved** in both languages (step 8): match alerts and new-applicant notices to
+   phone contacts start going out on WhatsApp as soon as the routes exist.
+   `WHATSAPP_ENABLED=true` in `envs/prod/vars.env`, then
    `flux reconcile kustomization prod-communications-bootstrap --with-source`: the Job
    writes the WhatsApp routes. From this moment phone contacts are reached on WhatsApp
    (there is no SMS provider; a number not on WhatsApp gets nothing and must use email).
@@ -183,8 +199,6 @@ In this order (each is a commit in the deployment repo unless noted):
 7. If free posting is on (`POSTS_ENABLED=true` on ATS): `POSTS_INTAKE_ENABLED=true` and
    `POSTS_INTAKE_PARTITION_ID=d7gi6lkpf2t67dlsqreg` on ATS, and
    `WHATSAPP_ASSISTANT_POSTS_ENABLED=true` on matching.
-8. After the template is **Approved** in both languages: `WHATSAPP_ALERTS_ENABLED=true`
-   on matching.
 
 ## 11. Smoke test (operator + owner)
 
@@ -194,24 +208,26 @@ From a phone with WhatsApp:
 2. Search: `1` → `house help` → `Nairobi` → results with links; `more` → next page.
 3. Send `habari` → Swahili menu.
 4. On a phone number that signed in to stawicv.com: My matches shows your matches.
-5. Alerts → Turn on; the next day after a new match you get one alert (not at night).
-6. `STOP` → confirmation; no alert arrives after; `START` turns it back on.
+5. Alerts → Turn on (a seeker whose sign-in contact is this phone); after a new match the
+   alert arrives on WhatsApp as `stawi_job_matches`, when the normal match alert is due.
+6. `STOP` → confirmation; no WhatsApp alert arrives after; `START` turns WhatsApp back on.
 7. Post a job (if posting is on): answer the questions, Send → a link arrives; open it,
    sign in with the same number, publish.
 
 ## Turning it off
 
 Set `WHATSAPP_ENABLED=false` and reconcile the communications bootstrap (the routes are
-removed; phone contacts then have no channel), set `WHATSAPP_ALERTS_ENABLED=false` and
-`WHATSAPP_ASSISTANT_ENABLED=false` on matching, then put the 0-replicas patch back on
+removed; phone contacts then have no channel), set `WHATSAPP_ASSISTANT_ENABLED=false` on
+matching, then put the 0-replicas patch back on
 the integration. Messages people send meanwhile are kept in the queue
 for a while; nothing is lost on the user side except replies.
 
 ## Costs and limits to know
 
 - Meta charges per message for templates we start (alerts); replies to users inside 24
-  hours are free for service conversations. One alert a day per opted-in seeker caps
-  the cost.
+  hours are free for service conversations. Match alerts follow the normal match alert
+  cadence (opt-in `match_alerts`, free-tier delay), so that cadence sets the cost; there is
+  no separate WhatsApp daily cap.
 - New numbers start at a messaging limit (about 250 business-initiated conversations a
   day) that rises with good quality ratings. Keep the alert opt-in only.
 - Each user can send 20 messages per 10 minutes and 150 a day to the assistant; beyond

@@ -18,7 +18,6 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/background"
 	"github.com/stawi-opportunities/opportunities/pkg/freetier"
 	"github.com/stawi-opportunities/opportunities/pkg/matching"
-	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
 	"github.com/stawi-opportunities/opportunities/pkg/whatsappbot"
 )
@@ -31,53 +30,18 @@ const whatsAppPostIntakeRef = "whatsapp-post-intake"
 type whatsAppWiring struct {
 	options []frame.Option
 	loops   []background.Loop
-	// alerts is the daily WhatsApp match alert (nil when off).
-	alerts *whatsappbot.Alerts
 }
 
-// setupWhatsApp wires the WhatsApp assistant and the WhatsApp match alerts,
-// each only when its flag is on and its configuration is complete; a
-// half-configured feature stays off with a warning rather than failing the
-// service.
+// setupWhatsApp wires the WhatsApp assistant only when its flag is on and
+// its configuration is complete; a half-configured assistant stays off with
+// a warning rather than failing the service. Match alerts are not sent here:
+// the match alert dispatcher addresses the seeker's profile and
+// service-notification picks the channel (WhatsApp for a phone contact).
 func setupWhatsApp(ctx context.Context, svc *frame.Service, cfg *candidatesconfig.CandidatesConfig,
 	dbFn func(context.Context, bool) *gorm.DB, sqlDB *sql.DB,
 	notificationCli notificationv1connect.NotificationServiceClient, freeGate *freetier.Gate) whatsAppWiring {
 	log := util.Log(ctx)
 	var w whatsAppWiring
-
-	if cfg.WhatsAppAlertsEnabled {
-		switch {
-		case notificationCli == nil || sqlDB == nil:
-			log.Warn("whatsapp alerts: WHATSAPP_ALERTS_ENABLED needs NOTIFICATION_SERVICE_URI and the database; alerts stay off")
-		default:
-			loc, err := time.LoadLocation(cfg.WhatsAppAlertsTimezone)
-			if err != nil {
-				log.WithError(err).Warn("whatsapp alerts: unknown WHATSAPP_ALERTS_TIMEZONE; using Africa/Nairobi")
-				loc = nil
-			}
-			if err := notify.EnsureDefinitions(ctx, notificationCli, notify.WhatsAppCatalog(cfg.MessageTemplateMatchesWhatsApp)); err != nil {
-				log.WithError(err).Warn("whatsapp alerts: template not ensured; deliveries retry until it exists")
-			}
-			w.alerts = &whatsappbot.Alerts{
-				DB: dbFn, Notify: notificationCli,
-				Template: notify.OrDefault(cfg.MessageTemplateMatchesWhatsApp, notify.DefaultTemplateMatchesWhatsApp),
-				SiteURL:  cfg.PublicSiteURL, Location: loc,
-				QuietStart: cfg.WhatsAppAlertsQuietStart, QuietEnd: cfg.WhatsAppAlertsQuietEnd,
-				Wants: func(ctx context.Context, candidateID string) (bool, string, error) {
-					var on bool
-					var lang string
-					err := sqlDB.QueryRowContext(ctx, `SELECT comm_whatsapp, comm_whatsapp_lang FROM candidate_profiles
-						WHERE (id = $1 OR profile_id = $1) AND deleted_at IS NULL LIMIT 1`, candidateID).Scan(&on, &lang)
-					if errors.Is(err, sql.ErrNoRows) {
-						return false, "", nil // the candidate is gone: off
-					}
-					return on, lang, err
-				},
-			}
-			w.loops = append(w.loops, w.alerts.Loop(time.Minute))
-			log.Info("whatsapp alerts: enabled")
-		}
-	}
 
 	if !cfg.WhatsAppAssistantEnabled {
 		return w

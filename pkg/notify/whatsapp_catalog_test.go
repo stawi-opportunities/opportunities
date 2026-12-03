@@ -2,7 +2,9 @@ package notify_test
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"text/template"
 
 	notificationv1 "buf.build/gen/go/antinvestor/notification/protocolbuffers/go/notification/v1"
 	"github.com/stretchr/testify/require"
@@ -10,30 +12,49 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 )
 
-// The WhatsApp alert template carries the Meta template service-notification
-// sends, in both languages, with the count as its only parameter.
-func TestWhatsAppCatalog_NamesTheMetaTemplate(t *testing.T) {
-	defs := notify.WhatsAppCatalog("")
-	require.Len(t, defs, 2)
-	langs := map[string]bool{}
-	for _, d := range defs {
-		langs[d.LanguageCode] = true
-		require.Equal(t, notify.DefaultTemplateMatchesWhatsApp, d.Name)
-		wa, ok := d.Extra["whatsapp"].(map[string]any)
-		require.True(t, ok)
-		require.Equal(t, notify.MetaTemplateMatches, wa["name"])
-		require.Equal(t, map[string]any{"en": "en", "sw": "sw"}, wa["languages"])
-		require.Equal(t, []any{"count"}, wa["params"])
-		require.Contains(t, d.Data["whatsapp"], "{{.count}}")
+// Every match alert template carries the Meta template service-notification
+// sends when it delivers the alert on WhatsApp, with the count as {{1}}, and
+// a WhatsApp body that renders the count without decimals.
+func TestMatchAlertTemplatesNameTheMetaTemplate(t *testing.T) {
+	want := map[string]bool{
+		notify.DefaultTemplateMatchesReady:  false,
+		notify.DefaultTemplateMatchesFree:   false,
+		notify.DefaultTemplateMatchesDigest: false,
 	}
-	require.Equal(t, map[string]bool{"en": true, "sw": true}, langs)
+	for _, d := range notify.Catalog(notify.Templates{}) {
+		if _, ok := want[d.Name]; !ok {
+			continue
+		}
+		want[d.Name] = true
+		wa, ok := d.Extra["whatsapp"].(map[string]any)
+		require.True(t, ok, d.Name)
+		require.Equal(t, notify.MetaTemplateMatches, wa["name"], d.Name)
+		require.Equal(t, map[string]any{"en": "en", "sw": "sw"}, wa["languages"], d.Name)
+		require.Equal(t, []any{"count"}, wa["params"], d.Name)
+
+		tmpl, err := template.New(d.Name).Parse(d.Data["whatsapp"])
+		require.NoError(t, err, d.Name)
+		var b strings.Builder
+		require.NoError(t, tmpl.Execute(&b, map[string]any{"count": float64(3), "dashboard_url": "https://site.test/dashboard/#matches"}))
+		require.Contains(t, b.String(), "You have 3 new job matches", d.Name)
+		require.Contains(t, b.String(), "https://site.test/dashboard/#matches", d.Name)
+	}
+	for name, seen := range want {
+		require.True(t, seen, "%s is not in the catalog", name)
+	}
 }
 
 // A definition's extra is saved with the description and product.
 func TestEnsureOne_SavesExtra(t *testing.T) {
 	cli := &extraAdmin{}
-	require.NoError(t, notify.EnsureDefinitions(t.Context(), cli, notify.WhatsAppCatalog("x.wa")))
-	require.Len(t, cli.saved, 2)
+	var defs []notify.Definition
+	for _, d := range notify.Catalog(notify.Templates{}) {
+		if d.Name == notify.DefaultTemplateMatchesReady {
+			defs = append(defs, d)
+		}
+	}
+	require.NoError(t, notify.EnsureDefinitions(t.Context(), cli, defs))
+	require.Len(t, cli.saved, 1)
 	extra := cli.saved[0].GetExtra().AsMap()
 	require.Equal(t, "opportunities", extra["product"])
 	require.Equal(t, notify.MetaTemplateMatches, extra["whatsapp"].(map[string]any)["name"])

@@ -30,7 +30,7 @@ func (a CandidateAccounts) Lookup(ctx context.Context, s Sender) (Account, error
 	}
 	acc := Account{Known: true, ProfileID: s.ProfileID}
 	var status string
-	err := a.DB.QueryRowContext(ctx, `SELECT status, comm_whatsapp FROM candidate_profiles
+	err := a.DB.QueryRowContext(ctx, `SELECT status, match_alerts FROM candidate_profiles
 		WHERE profile_id = $1 AND deleted_at IS NULL ORDER BY created_at LIMIT 1`, s.ProfileID).Scan(&status, &acc.AlertsOn)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -42,18 +42,12 @@ func (a CandidateAccounts) Lookup(ctx context.Context, s Sender) (Account, error
 	return acc, nil
 }
 
-// SetAlerts turns WhatsApp job alerts on or off. Turning them on records
-// the language to send them in and also turns on match alerts (what the
-// alerts are about); turning them off leaves email alerts as they are.
-func (a CandidateAccounts) SetAlerts(ctx context.Context, profileID string, on bool, lang string) error {
-	q := `UPDATE candidate_profiles SET comm_whatsapp = false, updated_at = now() WHERE profile_id = $1 AND deleted_at IS NULL`
-	args := []any{profileID}
-	if on {
-		q = `UPDATE candidate_profiles SET comm_whatsapp = true, comm_whatsapp_lang = $2, match_alerts = true, updated_at = now()
-			WHERE profile_id = $1 AND deleted_at IS NULL`
-		args = append(args, orLang(lang))
-	}
-	res, err := a.DB.ExecContext(ctx, q, args...)
+// SetAlerts turns the seeker's match alerts on or off: the same setting as
+// on the site. It names no channel; service-notification delivers each alert
+// on the channel of the seeker's contact.
+func (a CandidateAccounts) SetAlerts(ctx context.Context, profileID string, on bool) error {
+	res, err := a.DB.ExecContext(ctx, `UPDATE candidate_profiles SET match_alerts = $2, updated_at = now()
+		WHERE profile_id = $1 AND deleted_at IS NULL`, profileID, on)
 	if err != nil {
 		return fmt.Errorf("whatsappbot: set alerts: %w", err)
 	}

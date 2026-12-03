@@ -15,8 +15,6 @@ package whatsappbot
 import (
 	"encoding/json"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 // SessionRecord is one sender's conversation, keyed by contact id. It
@@ -55,32 +53,7 @@ type InboundRecord struct {
 // TableName is the handled-messages table.
 func (InboundRecord) TableName() string { return "whatsapp_inbound_messages" }
 
-// AlertOutboxRecord is one day's WhatsApp match alert for a candidate:
-// every match alert of the day is summed into it, and it is sent once,
-// outside quiet hours. Delivery uses pkg/leasedoutbox.
-type AlertOutboxRecord struct {
-	ID          string `gorm:"primaryKey;type:varchar(20)"`
-	CandidateID string `gorm:"type:text;not null;index"`
-	ProfileID   string `gorm:"type:text;not null"`
-	// DedupeKey is candidate|local date: one message a day.
-	DedupeKey     string `gorm:"type:text;not null;uniqueIndex"`
-	Count         int    `gorm:"not null;default:0"`
-	Language      string `gorm:"type:varchar(8);not null;default:'en'"`
-	Status        string `gorm:"type:varchar(20);not null;default:pending;index:whatsapp_alert_outbox_due_idx,priority:1"`
-	Attempts      int    `gorm:"not null;default:0"`
-	ClaimToken    string `gorm:"type:varchar(40);not null;default:''"`
-	LeaseUntil    *time.Time
-	NextAttemptAt *time.Time     `gorm:"index:whatsapp_alert_outbox_due_idx,priority:2"`
-	CreatedAt     time.Time      `gorm:"not null;default:now()"`
-	ModifiedAt    time.Time      `gorm:"not null;default:now()"`
-	Version       int            `gorm:"not null;default:0"`
-	DeletedAt     gorm.DeletedAt `gorm:"index"`
-}
-
-// TableName is the WhatsApp alert outbox.
-func (AlertOutboxRecord) TableName() string { return "whatsapp_alert_outbox" }
-
 // Schema lists the tables the matching setup Job AutoMigrates.
 func Schema() []any {
-	return []any{&SessionRecord{}, &InboundRecord{}, &AlertOutboxRecord{}}
+	return []any{&SessionRecord{}, &InboundRecord{}}
 }

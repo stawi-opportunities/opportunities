@@ -371,17 +371,4 @@ type CandidatesConfig struct {
 	WhatsAppAssistantWindowLimit int           `env:"WHATSAPP_ASSISTANT_WINDOW_LIMIT" envDefault:"20"`
 	WhatsAppAssistantWindow      time.Duration `env:"WHATSAPP_ASSISTANT_WINDOW" envDefault:"10m"`
 	WhatsAppAssistantDailyLimit  int           `env:"WHATSAPP_ASSISTANT_DAILY_LIMIT" envDefault:"150"`
-
-	// WhatsAppAlertsEnabled sends the daily WhatsApp match alert to
-	// seekers with WhatsApp alerts on (Meta template, see
-	// MessageTemplateMatchesWhatsApp).
-	WhatsAppAlertsEnabled bool `env:"WHATSAPP_ALERTS_ENABLED" envDefault:"false"`
-	// MessageTemplateMatchesWhatsApp is the service-notification template
-	// whose extra.whatsapp names the approved Meta template.
-	MessageTemplateMatchesWhatsApp string `env:"MESSAGE_TEMPLATE_MATCHES_WHATSAPP" envDefault:"template.opportunities.matches.whatsapp"`
-	// WhatsAppAlertsQuietStart / End are local hours with no alerts
-	// (default 21:00 to 07:00) in WhatsAppAlertsTimezone.
-	WhatsAppAlertsQuietStart int    `env:"WHATSAPP_ALERTS_QUIET_START" envDefault:"21"`
-	WhatsAppAlertsQuietEnd   int    `env:"WHATSAPP_ALERTS_QUIET_END" envDefault:"7"`
-	WhatsAppAlertsTimezone   string `env:"WHATSAPP_ALERTS_TIMEZONE" envDefault:"Africa/Nairobi"`
 }

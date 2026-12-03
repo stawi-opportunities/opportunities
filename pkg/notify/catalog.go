@@ -58,12 +58,28 @@ func escapeHTMLVars(body string) string {
 	})
 }
 
+// matchesWhatsApp is extra.whatsapp of the match alert templates. A match
+// alert names no channel: service-notification sends it on WhatsApp to a
+// seeker reached by phone, usually outside the 24-hour window, so as the
+// Meta template MetaTemplateMatches with the alert's count as {{1}}.
+func matchesWhatsApp() map[string]any {
+	return map[string]any{"whatsapp": map[string]any{
+		"name": MetaTemplateMatches, "language": "en",
+		"languages": map[string]any{"en": "en", "sw": "sw"}, "params": []any{"count"},
+	}}
+}
+
+// matchesWhatsAppBody is the "whatsapp" body of the match alert templates: the
+// text of MetaTemplateMatches, which is what a WhatsApp recipient reads.
+const matchesWhatsAppBody = "Hi! You have {{printf \"%.0f\" .count}} new job matches on " + brand.Name + ". See them: {{.dashboard_url}}"
+
 func catalog(cfg Templates) []Definition {
 	return []Definition{
 		{
 			Name:         cfg.Ready(),
 			LanguageCode: "en",
 			Description:  "Per-match alert when match_alerts is enabled (Path A / preference rematch).",
+			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
 				"subject": "A new job matches your CV{{if .title}}: {{.title}}{{end}}",
 				"html": `<!DOCTYPE html>
@@ -75,13 +91,15 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">View matches</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
 </body></html>`,
-				"text": "New match{{if .title}}: {{.title}}{{end}}{{if .company}} at {{.company}}{{end}}.\nOpen: {{.dashboard_url}}\n",
+				"text":     "New match{{if .title}}: {{.title}}{{end}}{{if .company}} at {{.company}}{{end}}.\nOpen: {{.dashboard_url}}\n",
+				"whatsapp": matchesWhatsAppBody,
 			},
 		},
 		{
 			Name:         cfg.Free(),
 			LanguageCode: "en",
 			Description:  "Free-tier match alert (after the free-tier delay): unlocked matches, then a teaser count of the locked ones with an upgrade link.",
+			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
 				"subject": "{{if .matches}}New jobs that match your CV{{else}}{{.teaser}}{{end}}",
 				"html": `<!DOCTYPE html>
@@ -97,13 +115,15 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.upgrade_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Upgrade</a></p>{{end}}
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + `</p>
 </body></html>`,
-				"text": "{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}{{if .matches}}Dashboard: {{.dashboard_url}}\n{{end}}{{if .teaser}}{{.teaser}}: {{.upgrade_url}}\n{{end}}",
+				"text":     "{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}{{if .matches}}Dashboard: {{.dashboard_url}}\n{{end}}{{if .teaser}}{{.teaser}}: {{.upgrade_url}}\n{{end}}",
+				"whatsapp": matchesWhatsAppBody,
 			},
 		},
 		{
 			Name:         cfg.Digest(),
 			LanguageCode: "en",
 			Description:  "Paid/trial match digest: up to 3 highest-scoring unseen matches.",
+			Extra:        matchesWhatsApp(),
 			Data: map[string]string{
 				"subject": "{{if .count}}{{printf \"%.0f\" .count}} new jobs that fit your CV{{else}}New jobs that fit your CV{{end}}",
 				"html": `<!DOCTYPE html>
@@ -123,7 +143,8 @@ func catalog(cfg Templates) []Definition {
   <p><a href="{{.dashboard_url}}" style="display:inline-block;padding:10px 16px;background:#219c3f;color:#fff;text-decoration:none;border-radius:8px">Open dashboard</a></p>
   <p style="font-size:12px;color:#94a3b8">` + brand.Name + ` · You can change digest frequency in Settings</p>
 </body></html>`,
-				"text": "Your top matches ({{if .count}}{{printf \"%.0f\" .count}}{{end}}):\n{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}\nDashboard: {{.dashboard_url}}\n",
+				"text":     "Your top matches ({{if .count}}{{printf \"%.0f\" .count}}{{end}}):\n{{range .matches}}- {{.title}}{{if .company}} @ {{.company}}{{end}}\n{{end}}\nDashboard: {{.dashboard_url}}\n",
+				"whatsapp": matchesWhatsAppBody,
 			},
 		},
 		{
