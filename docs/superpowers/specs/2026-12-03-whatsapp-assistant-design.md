@@ -123,7 +123,7 @@ them, at sensible hours, and `STOP` always works.
   language code; `language` stays as the fixed fallback. Variables are the existing
   ordered `params` / `header_params`.
 - **Opt-out, platform-wide.** An inbound WhatsApp or SMS message whose whole text is an
-  opt-out keyword (`STOP`, `STOP ALL`, `UNSUBSCRIBE`, `CANCEL`, `END`, `QUIT`, `OPT OUT`,
+  opt-out keyword (`STOP`, `STOP ALL`, `UNSUBSCRIBE`, `OPT OUT`, `OPTOUT`,
   `ACHA`, `SITISHA`, `KOMESHA`) records an opt-out for (channel, sender contact id);
   `START`, `UNSTOP`, `RESUME`, `ENDELEA`, `REJEA` removes it. The record is global (not
   per partition): a contact that said STOP gets nothing from the platform on that
@@ -162,16 +162,22 @@ them, at sensible hours, and `STOP` always works.
   are dropped silently. Text over 1,000 characters is cut. Media, stickers and
   locations get the menu. Only text and the ids of our own buttons/lists are acted on.
 - **Logs**: contact id, message id, flow, step and outcome only — never the text.
-- **Identity**: no `source.profile_id` → an unknown contact. With a profile id, profile
-  `GetById`; the sender is a **known user** only when the contact `source.contact_id` is
-  on that profile and verified (the site's phone sign-in verified it by OTP). Then the
-  profile's `candidate_profiles` row decides onboarded. Unknown or unverified senders
-  can Search and start Post a job; My matches / Alerts offer the explicit sign-up path:
-  a "Sign up / Ingia" reply that sends the site's sign-in link (`<site>/auth/`), where
-  phone sign-in sends the OTP to this same number and creates the account only when the
-  user completes it (consent first). The assistant never creates or links a profile.
-  A seeker who signed up by email and never added this number on the site is unknown
-  here until they add it (stated in Help).
+- **Identity**: no `source.profile_id` → an unknown contact. With a profile id the
+  sender is a **known user**: the contact (this number) is linked to that profile, and
+  only the profile's owner links a number (the site's phone sign-in, which proves it
+  with a code, or adding it in their account); the assistant never links or creates
+  anything. The profile's `candidate_profiles` row then decides onboarded (status past
+  `unverified`). Why not "the contact is verified": profile renders every contact with
+  `verified=false` to callers (only the OTP flow knows), and a service account in the
+  Stawi CV partition cannot read root-homed profiles, so the link is the only signal
+  available; a message from the number proves possession (Meta verifies the number)
+  but the platform does not count an inbound message as verification, and neither does
+  the assistant. Unknown senders can Search and start Post a job; My matches / Alerts
+  give the explicit sign-up path: the site's sign-in link (`<site>/auth/`), where phone
+  sign-in sends the OTP to this same number and creates the account only when the user
+  completes it (consent first). Known but not onboarded → the onboarding link. A seeker
+  who signed up by email and never added this number on the site is unknown here until
+  they add it (stated in Help).
 - **Language**: English by default; Swahili when the first message is Swahili
   (habari, mambo, jambo, sasa, nataka, kazi, menyu, msaada…) or the user picks it
   (`Lugha` / `Language` / menu item). Kept in the session.
@@ -203,8 +209,10 @@ them, at sensible hours, and `STOP` always works.
   the post API while it is being reworked.)
 - **Apply**: not over WhatsApp. `ApplyToJob` needs the seeker's token and consent in
   the app; the assistant sends the job link (`?apply=1`) instead.
-- **Alerts on/off**: sets `candidate_profiles.comm_whatsapp` for the verified profile.
-  Turning on also explains STOP.
+- **Alerts on/off**: for a known, onboarded profile, sets
+  `candidate_profiles.comm_whatsapp` (on also sets `match_alerts`, what the alerts are
+  about, and `comm_whatsapp_lang`, the language the alert template is sent in). Turning
+  on also explains STOP.
 - **STOP/ACHA**: service-notification records the opt-out; the assistant replies with
   the confirmation and how to resume, and turns `comm_whatsapp` off for a known profile.
 
