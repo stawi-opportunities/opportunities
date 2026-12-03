@@ -12,6 +12,7 @@ import (
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	atsv1 "github.com/stawi-opportunities/opportunities/apps/ats/gen/ats/v1"
@@ -94,8 +95,9 @@ func (s *PostSuite) TestIntake_MessageToDraftToPost() {
 	require.Equal(t, "KE", p.GetCountry())
 	require.Equal(t, int64(15000), p.GetPay().GetMax())
 	require.Equal(t, "month", p.GetPay().GetPeriod())
-	require.Equal(t, "whatsapp", p.GetContactMethod())
-	require.Equal(t, phone, p.GetContactPhone())
+	raw, err := protojson.Marshal(p)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "711000001", "the sender's number is not carried into the post")
 	// Opening it again is fine for the same person.
 	_, err = srv.as(poster, "").ClaimPostDraft(ctx, &atsv1.ClaimPostDraftRequest{Token: token})
 	require.NoError(t, err)
@@ -103,7 +105,6 @@ func (s *PostSuite) TestIntake_MessageToDraftToPost() {
 	created, err := srv.as(poster, "").CreatePost(ctx, &atsv1.CreatePostRequest{Post: p})
 	require.NoError(t, err)
 	require.Equal(t, "Cook", created.GetPost().GetTitle())
-	require.Equal(t, phone, created.GetPost().GetContactPhone())
 
 	// Another person signed in with the same number cannot take it over.
 	twin := "twin-" + util.IDString()

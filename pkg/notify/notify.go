@@ -48,6 +48,9 @@ const (
 	// for an interview an employer proposed
 	// (apps/ats MESSAGE_TEMPLATE_ATS_INTERVIEW_PROPOSED).
 	DefaultTemplateATSInterviewProposed = "template.opportunities.ats.interview.proposed"
+	// DefaultTemplateATSApplicantNew tells a free post's poster that a
+	// seeker applied (apps/ats MESSAGE_TEMPLATE_ATS_APPLICANT_NEW).
+	DefaultTemplateATSApplicantNew = "template.opportunities.ats.applicant.new"
 	// DefaultTemplateATSWorkspaceInvite is the Hire workspace invitation
 	// (apps/ats MESSAGE_TEMPLATE_ATS_WORKSPACE_INVITE).
 	DefaultTemplateATSWorkspaceInvite = "template.opportunities.ats.workspace.invite"

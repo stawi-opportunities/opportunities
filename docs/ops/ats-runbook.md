@@ -116,14 +116,25 @@ Every employer works in a **workspace**: its own tenancy partition in the Stawi 
 
 ## Free job posts (households and small businesses)
 
-Design: `docs/superpowers/specs/2026-12-02-post-a-job-design.md`.
+Design: `docs/superpowers/specs/2026-12-02-post-a-job-design.md` (revised 2026-12-03: no contact numbers; applications and Hire).
 
-- Self-service RPCs (no workspace, no `service_ats` role): `GetPostingConfig`, `CreatePost`, `ListMyPosts`, `GetMyPost`, `UpdateMyPost`, `CloseMyPost`, `RenewMyPost`. A post is an ATS job with `origin = 'post'` plus an `ats_posts` row, stored in the registry partition (`HIRE_WORKSPACE_REGISTRY_PARTITION_ID`, the Stawi CV partition). Only the poster reads or changes it.
-- The contact number must be one of the poster's verified phones (phone sign-in). Titles and descriptions may not contain phone numbers, emails or links.
-- Limits: `POSTS_PER_POSTER_DAILY` (3), `POSTS_OPEN_MAX` (10), `POSTS_GLOBAL_DAILY_CAP` (500). Posting is **off by default**: set `POSTS_ENABLED=true` in the deploy. While it is off, `GetPostingConfig.enabled=false` and the UI hides every entry point. Edits are limited to 10 per post per day. Renewing an expired post counts against the running limit and re-checks the verified phone.
-- Every change goes to the catalog as an `EmployerListingV1` with a `post` object (the phone travels only on the internal queue). The catalog holds a first post (`held: new poster review`) or a post whose text looks like a scam (`held: suspected scam (fee|mlm|phone_only)`); moderators approve with **Unhide** and reject with **Hide** on the admin Jobs page.
-- The `post-expiry` loop closes posts past `expires_at` every 5 minutes (listing reason `expired`). Posters renew in the last 7 days or up to 60 days after expiry.
-- Posts are never applyable through `ApplyToJob`. Seekers reveal the number on the job page (`apps/api`, signed in). Reveals are capped at `POSTS_CONTACT_REVEALS_PER_DAY` (30) per account and `POSTS_CONTACT_REVEALS_PER_NETWORK_DAY` (300) per IPv4 address or IPv6 /64. The network is stored only as an HMAC keyed with `POSTS_REVEAL_NETWORK_SECRET`, a secret shared by every api replica; without it, the per-network cap is off. The worker deletes reveals after 90 days. The client address is Cloudflare's `CF-Connecting-IP`, believed only when the request's peer is a private or loopback address (the tunnel or gateway inside the cluster). The api origin must stay reachable only through Cloudflare and the cluster gateway.
+- Self-service RPCs (no workspace header, no `service_ats` role): `GetPostingConfig`, `CreatePost`, `ListMyPosts`, `GetMyPost`, `UpdateMyPost`, `CloseMyPost`, `RenewMyPost`. Posting is open to Stawi CV tokens (registry partition) with a verified email or phone, the same rule as creating any workspace.
+- **Personal workspace.** The first post creates the poster's personal Hire workspace (`ats_workspaces.kind = 'personal'`, name "My job posts", one per owner). It gets its own tenancy partition under the Hire container, exactly as a company workspace does (`CreatePartition`, owner role, no hand-written tuples). Each post is an ATS job (`origin = 'post'`) plus an `ats_posts` row in that partition. Personal workspaces have their own site-wide daily cap (`POSTS_GLOBAL_DAILY_CAP`), separate from companies' `HIRE_WORKSPACE_DAILY_CAP`.
+- **No contact details.** A post collects no phone or contact method. Its job type, title, description, town and business name may not contain phone numbers, emails or links.
+- **Applications.** Seekers apply on the job's page through `ApplyToJob`, as for Hire jobs. The site's onboarding gate applies. A post takes applications only while it is live in the catalog, not while held for review and not once a moderator removed it. The ATS asks matching (`GET /_internal/listings/live`, the same service-caller allowlist as talent) and fails closed: without `MATCHING_SERVICE_URI`, posts take no applications. The poster gets a "new applicant" message (`MESSAGE_TEMPLATE_ATS_APPLICANT_NEW`: email, or SMS/WhatsApp for a phone-only account, by their profile contact) with a link to `/ats/pipeline/?job=<id>&workspace=<id>`.
+- **In Hire.** The poster is the owner of the personal workspace. They shortlist, reject, hire and schedule interviews (service_calendar) in Stawi CV Hire like any employer, and see only their own workspace. A post's content and listing are changed only through the post RPCs. Hire's `UpdateJob`, `CloseJob`, `PublishJob` and `UnpublishJob` refuse a post (FAILED_PRECONDITION), and `CreateJob` is refused in a personal workspace.
+- **Limits.** `POSTS_PER_POSTER_DAILY` (3), `POSTS_OPEN_MAX` (10), `POSTS_GLOBAL_DAILY_CAP` (500), and 10 edits per post per day. Renewing an expired post counts against the running limit. Posting is **off by default**; set `POSTS_ENABLED=true` in the deploy. While it is off, `GetPostingConfig.enabled=false` and the UI hides every entry point.
+- **Catalog.** Every change goes to the catalog as an `EmployerListingV1` with a `post` object, from the workspace's partition. The catalog holds a first post (`held: new poster review`) or a post whose text looks like a scam (`held: suspected scam (fee|mlm|phone_only)`). Moderators approve with **Unhide** and reject with **Hide** on the admin Jobs page.
+- **Expiry.** The `post-expiry` loop closes posts past `expires_at` every 5 minutes, across all personal workspaces (listing reason `expired`). Posters renew in the last 7 days, or up to 60 days after expiry.
+- **Schema left for a later migration.** `ats_posts.contact_phone` and `contact_method` are now nullable and unused. `employer_listings.contact_phone` and `contact_method` (default `''`) are no longer written, and the `listing_contact_reveals` table is no longer used. Drop them in a later release once no image that writes them is running:
+
+  ```sql
+  ALTER TABLE ats_posts DROP COLUMN contact_phone, DROP COLUMN contact_method;  -- ATS database
+  ALTER TABLE employer_listings DROP COLUMN contact_phone, DROP COLUMN contact_method;  -- product database
+  DROP TABLE listing_contact_reveals;  -- product database
+  ```
+
+  `GET /opportunities/{slug}/contact`, its caps, `POSTS_CONTACT_REVEALS_PER_DAY`, `POSTS_CONTACT_REVEALS_PER_NETWORK_DAY` and `POSTS_REVEAL_NETWORK_SECRET` are gone; that secret is not needed.
 
 ### Job posts by WhatsApp or SMS (`POSTS_INTAKE_ENABLED`, off by default)
 
@@ -141,7 +152,7 @@ MAELEZO: ...            DETAILS: ...
 1. service-notification receives the message, through Meta's webhook (`/notification/whatsapp/receive/notification/{routeID}`) or the SMS gateway. It publishes the message to the queue of the Stawi CV **rx route** as a binary `notificationv1.Notification`.
 2. The ATS subscribes to that queue (`POSTS_INTAKE_QUEUE_URL`, handler `handlers.IntakeHandler`) and parses the message (`pkg/postintake`).
 3. A complete message becomes an `ats_post_drafts` row: the sender's number and a hashed token, valid 24 hours. Only someone signed in with that number can open it. It is personal to the first profile that opens it, not single-use: that profile may reopen it while it is valid. Drafts are deleted 7 days after they expire. A reply carrying `https://stawicv.com/post-job/?draft=<token>` is queued in the outbox and sent on the same channel, in the message's language. An incomplete message that used at least one label gets a how-to reply instead. The limits are 3 a day per number and 500 a day overall. A message with no label (a bare "hi") gets no reply.
-4. The poster opens the link and signs in with the same phone number. `ClaimPostDraft` prefills the form; nothing is published until they submit it with `CreatePost`, which then goes through the normal review hold.
+4. The poster opens the link and signs in with the same phone number. `ClaimPostDraft` prefills the form; nothing is published until they submit it with `CreatePost`, which then goes through the normal review hold. The sender's number only proves who may open the draft: it is never carried into the post, and a `CONTACT`/`MAWASILIANO` line is ignored.
 
 Limits: 5 drafts per number per day, 1000 a day site-wide. The redelivery of a message makes no second draft. The reply templates (`MESSAGE_TEMPLATE_POST_INTAKE_LINK`, `_HELP`, English and Swahili, `sms` and `whatsapp` bodies) are ensured at boot when intake is on.
 

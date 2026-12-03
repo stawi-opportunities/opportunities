@@ -1,14 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { BRAND } from "@design/brand";
-import { api, type Job } from "../api";
+import { api, isPersonal, MANAGE_POSTS_URL, type Job } from "../api";
+import { useWorkspace } from "../workspace";
 import { navigate } from "../router";
 import { useAsync } from "../useAsync";
 import { errorText } from "../format";
 import { ConfirmDialog, Dialog } from "../components/Dialog";
 import { EmptyState, ErrorState, PageHeader, SkeletonList, useToast } from "../components/ui";
 
-function statusText(j: Job): string {
+function statusText(j: Job, post: boolean): string {
   if (j.status === "closed") return "Closed";
+  if (post) return "Open";
   return j.visibility === "published" ? `Open · Listed on ${BRAND.name}` : "Open · Not listed yet";
 }
 
@@ -18,6 +20,10 @@ export function Jobs() {
   const [closing, setClosing] = useState<Job | null>(null);
   const [busy, setBusy] = useState("");
   const toast = useToast();
+  const { state } = useWorkspace();
+  // A personal workspace holds free job posts: they are created, changed and
+  // closed on the Post a job page (the ATS refuses it here).
+  const posts = state.status === "ready" && isPersonal(state.current);
 
   const act = async (id: string, fn: () => Promise<unknown>, done: string) => {
     setBusy(id);
@@ -37,18 +43,42 @@ export function Jobs() {
   const jobs = data ?? [];
   return (
     <>
-      <PageHeader
-        title="Jobs"
-        intro={`Post a job, then list it on ${BRAND.name} job search when you are ready.`}
-        action={
-          <button type="button" className="btn-primary" onClick={() => setPosting(true)}>
-            Post a job
-          </button>
-        }
-      />
+      {posts ? (
+        <PageHeader
+          title="Jobs"
+          intro="Your free job posts. See who applied, or change a post on the Post a job page."
+          action={
+            <a href={MANAGE_POSTS_URL} className="btn-primary">
+              Manage my posts
+            </a>
+          }
+        />
+      ) : (
+        <PageHeader
+          title="Jobs"
+          intro={`Post a job, then list it on ${BRAND.name} job search when you are ready.`}
+          action={
+            <button type="button" className="btn-primary" onClick={() => setPosting(true)}>
+              Post a job
+            </button>
+          }
+        />
+      )}
       {error && <ErrorState message={error} onRetry={() => void reload()} />}
       {loading && !data && <SkeletonList label="Loading jobs" />}
-      {data && jobs.length === 0 && (
+      {data && jobs.length === 0 && posts && (
+        <EmptyState
+          title="No job posts yet"
+          action={
+            <a href="/post-job/" className="btn-primary btn-sm">
+              Post a job for free
+            </a>
+          }
+        >
+          When you post a job, the people who apply appear here.
+        </EmptyState>
+      )}
+      {data && jobs.length === 0 && !posts && (
         <EmptyState
           title="No jobs yet"
           action={
@@ -68,14 +98,20 @@ export function Jobs() {
                 <div className="min-w-0">
                   <h2 className="text-lg [overflow-wrap:anywhere]">{j.title}</h2>
                   <p className="text-secondary">
-                    {[j.location, statusText(j)].filter(Boolean).join(" · ")}
+                    {[j.location, statusText(j, posts)].filter(Boolean).join(" · ")}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className="btn-primary btn-sm" onClick={() => navigate("pipeline", j.id)}>
                     Candidates
                   </button>
-                  {j.status !== "closed" &&
+                  {posts && (
+                    <a href={MANAGE_POSTS_URL} className="btn-secondary btn-sm">
+                      Manage this post
+                    </a>
+                  )}
+                  {!posts &&
+                    j.status !== "closed" &&
                     (j.visibility === "published" ? (
                       <button
                         type="button"
@@ -95,7 +131,7 @@ export function Jobs() {
                         List on {BRAND.name}
                       </button>
                     ))}
-                  {j.status !== "closed" && (
+                  {!posts && j.status !== "closed" && (
                     <button type="button" className="btn-ghost btn-sm" onClick={() => setClosing(j)}>
                       Close job
                     </button>
@@ -108,7 +144,7 @@ export function Jobs() {
       )}
 
       <PostJobDialog
-        open={posting}
+        open={posting && !posts}
         defaultEmployer={jobs.find((j) => j.employer_name)?.employer_name ?? ""}
         onClose={() => setPosting(false)}
         onPosted={async (job) => {

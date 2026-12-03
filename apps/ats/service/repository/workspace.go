@@ -154,20 +154,20 @@ func (r *workspaceRepository) ReserveWorkspace(ctx context.Context, ws *models.W
 		}
 		since := now.Add(-24 * time.Hour)
 		var mine, owned, all int64
-		if err := tx.Model(&models.Workspace{}).Where("owner_profile_id = ? AND created_at >= ?", ws.OwnerProfileID, since).
+		if err := tx.Model(&models.Workspace{}).Where("owner_profile_id = ? AND created_at >= ? AND kind = ?", ws.OwnerProfileID, since, kindOf(ws)).
 			Count(&mine).Error; err != nil {
 			return fmt.Errorf("ats: count workspaces: %w", err)
 		}
 		if mine >= limits.PerOwnerPerDay {
 			return fmt.Errorf("%w: at most %d new workspaces a day", models.ErrRateLimited, limits.PerOwnerPerDay)
 		}
-		if err := tx.Model(&models.Workspace{}).Where("owner_profile_id = ?", ws.OwnerProfileID).Count(&owned).Error; err != nil {
+		if err := tx.Model(&models.Workspace{}).Where("owner_profile_id = ? AND kind = ?", ws.OwnerProfileID, kindOf(ws)).Count(&owned).Error; err != nil {
 			return fmt.Errorf("ats: count owned workspaces: %w", err)
 		}
 		if owned >= limits.OwnedMax {
 			return fmt.Errorf("%w: at most %d owned workspaces", models.ErrRateLimited, limits.OwnedMax)
 		}
-		if err := tx.Model(&models.Workspace{}).Where("created_at >= ?", since).Count(&all).Error; err != nil {
+		if err := tx.Model(&models.Workspace{}).Where("created_at >= ? AND kind = ?", since, kindOf(ws)).Count(&all).Error; err != nil {
 			return fmt.Errorf("ats: count all workspaces: %w", err)
 		}
 		if all >= limits.GlobalPerDay {
@@ -498,4 +498,15 @@ func (r *workspaceRepository) AcceptInvite(ctx context.Context, tokenHash, profi
 		return nil
 	})
 	return ws, err
+}
+
+// kindOf is ws's kind (company when unset). Every limit counts each kind
+// on its own (per owner per day, owned, site-wide per day), so a personal
+// workspace made for free posts never uses up a company's limits, nor the
+// other way round.
+func kindOf(ws *models.Workspace) string {
+	if ws.Kind == "" {
+		return models.WorkspaceKindCompany
+	}
+	return ws.Kind
 }

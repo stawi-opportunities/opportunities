@@ -95,3 +95,15 @@ func (m MatchingClient) ConsentedAt(ctx context.Context, profileID string) (*tim
 	}
 	return resp.Since, nil
 }
+
+// ListingLive asks matching (which reads the catalog) whether the listing
+// is on the public board now (GET /_internal/listings/live).
+func (m MatchingClient) ListingLive(ctx context.Context, canonicalID string) (bool, error) {
+	var resp struct {
+		Live bool `json:"live"`
+	}
+	if err := m.get(ctx, "/_internal/listings/live", url.Values{"id": {canonicalID}}, &resp); err != nil {
+		return false, err
+	}
+	return resp.Live, nil
+}

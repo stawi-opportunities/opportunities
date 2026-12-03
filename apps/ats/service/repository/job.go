@@ -43,7 +43,7 @@ func (r *jobRepository) GetInPartition(ctx context.Context, tenantID, partitionI
 func (r *jobRepository) GetListed(ctx context.Context, id string) (*models.Job, error) {
 	var j models.Job
 	err := r.Pool().DB(SystemScope(ctx, "candidate apply: public job lookup"), true).
-		Where("id = ? AND status = ? AND visibility = ? AND origin = ?", id, models.JobStatusOpen, models.VisibilityPublished, models.OriginWorkspace).
+		Where("id = ? AND status = ? AND visibility = ?", id, models.JobStatusOpen, models.VisibilityPublished).
 		First(&j).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil

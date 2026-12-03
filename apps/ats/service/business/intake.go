@@ -204,7 +204,7 @@ func (s *Service) ClaimPostDraft(ctx context.Context, token string) (PostInput, 
 	return PostInput{
 		Occupation: draft.Occupation, Description: draft.Description, Town: draft.Town, Country: country,
 		PayMin: draft.PayMin, PayMax: draft.PayMax, PayPeriod: draft.PayPeriod,
-		StartDate: draft.StartDate, ContactPhone: d.Phone, ContactMethod: draft.ContactMethod,
+		StartDate: draft.StartDate,
 	}, d.ExpiresAt, nil
 }
 

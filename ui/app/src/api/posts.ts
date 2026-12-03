@@ -1,9 +1,10 @@
 import { authRuntime } from '@/auth/runtime';
 
 // Free job posts: ats.v1.AtsService over Connect JSON (POST
-// <api>/ats/ats.v1.AtsService/<Method>) and two apps/api routes for the
-// poster's catalog status and a seeker's contact reveal. All need the
-// signed-in user's token (the auth runtime adds it).
+// <api>/ats/ats.v1.AtsService/<Method>) and the apps/api route for the
+// poster's catalog status. All need the signed-in user's token (the auth
+// runtime adds it). Posts carry no contact details: seekers apply in the
+// site and the poster sees applicants in Stawi CV Hire.
 
 const SERVICE = '/ats/ats.v1.AtsService';
 
@@ -32,7 +33,12 @@ export class RpcError extends Error {
     readonly code: RpcCode,
     message: string,
     /** HTTP status when there was an answer (0: none). */
-    readonly status = 0
+    readonly status = 0,
+    /**
+     * True when the server answered with a Connect error body: the RPC
+     * exists. A plain 404 page (false) is a backend without it.
+     */
+    readonly connect = false
   ) {
     super(message);
     this.name = 'RpcError';
@@ -67,7 +73,7 @@ export function toRpcError(e: unknown): RpcError {
     try {
       const body = JSON.parse(m[2] ?? '') as { code?: string; message?: string };
       if (typeof body.code === 'string' && body.code) {
-        return new RpcError(body.code as RpcCode, body.message ?? '', status);
+        return new RpcError(body.code as RpcCode, body.message ?? '', status, true);
       }
     } catch {
       /* not JSON (truncated, a proxy page or a plain 404): use the status */
@@ -94,7 +100,7 @@ export function toRpcError(e: unknown): RpcError {
   return new RpcError('unknown', msg);
 }
 
-async function rpc<TRes>(
+export async function rpc<TRes>(
   method: string,
   body: object,
   opts: { idempotencyKey?: string } = {}
@@ -116,7 +122,6 @@ async function rpc<TRes>(
 }
 
 export type PayPeriod = 'hour' | 'day' | 'week' | 'month' | 'job';
-export type ContactMethod = 'call' | 'whatsapp' | 'both';
 
 export interface Pay {
   min: number;
@@ -136,8 +141,6 @@ export interface Post {
   pay: Pay;
   employmentType: string;
   startDate: string;
-  contactPhone: string;
-  contactMethod: string;
   businessName: string;
   /** open | closed | expired */
   status: string;
@@ -146,6 +149,8 @@ export interface Post {
   updatedAt: string;
   holdReason: string;
   renewable: boolean;
+  /** The poster's personal Hire workspace (its applicants are there). */
+  workspaceId: string;
 }
 
 /** What CreatePost / UpdateMyPost take (proto field names). */
@@ -158,16 +163,18 @@ export interface PostInput {
   pay?: { min?: number; max?: number; currency?: string; period?: string };
   employment_type?: string;
   start_date?: string;
-  contact_phone: string;
-  contact_method: ContactMethod;
   business_name?: string;
 }
 
 export interface PostingConfig {
   enabled: boolean;
-  /** "phone_required" or "". */
+  /**
+   * "verification_required" (verify an email or phone first; an older
+   * backend said "phone_required", read the same way) or "".
+   */
   blocker: string;
-  verifiedPhones: string[];
+  /** The caller's personal Hire workspace ("" before their first post). */
+  workspaceId: string;
   durationDays: number[];
   defaultDurationDays: number;
   postsPerDay: number;
@@ -211,8 +218,6 @@ export function toPost(w: Record<string, unknown> | undefined): Post {
     },
     employmentType: str(p.employmentType),
     startDate: str(p.startDate),
-    contactPhone: str(p.contactPhone),
-    contactMethod: str(p.contactMethod),
     businessName: str(p.businessName),
     status: str(p.status) || 'open',
     expiresAt: str(p.expiresAt),
@@ -220,6 +225,7 @@ export function toPost(w: Record<string, unknown> | undefined): Post {
     updatedAt: str(p.updatedAt),
     holdReason: str(p.holdReason),
     renewable: p.renewable === true,
+    workspaceId: str(p.workspaceId),
   };
 }
 
@@ -231,7 +237,7 @@ export function toConfig(w: Wire<PostingConfig> | undefined): PostingConfig {
   return {
     enabled: c.enabled === true,
     blocker: str(c.blocker),
-    verifiedPhones: Array.isArray(c.verifiedPhones) ? c.verifiedPhones.filter(Boolean) : [],
+    workspaceId: str(c.workspaceId),
     durationDays: durations.length ? durations : CONFIG_DEFAULTS.durationDays,
     defaultDurationDays: num(c.defaultDurationDays) || CONFIG_DEFAULTS.defaultDurationDays,
     postsPerDay: num(c.postsPerDay),
@@ -305,8 +311,6 @@ export interface PostStatus {
   id: string;
   slug: string;
   state: BoardState;
-  /** How many seekers revealed the number. */
-  reveals: number;
 }
 
 export function postStatusPath(ids: readonly string[]): string {
@@ -327,61 +331,8 @@ export async function fetchPostStatuses(ids: readonly string[]): Promise<PostSta
         id: p.id,
         slug: p.slug ?? '',
         state: (p.state ?? 'pending') as BoardState,
-        reveals: num(p.reveals),
       });
     }
   }
   return out;
-}
-
-export function contactPath(slug: string): string {
-  return `/opportunities/opportunities/${encodeURIComponent(slug)}/contact`;
-}
-
-export interface Contact {
-  phone: string;
-  method: string;
-  whatsappUrl?: string;
-  telUrl?: string;
-}
-
-export type RevealResult =
-  | { kind: 'ok'; contact: Contact }
-  | { kind: 'signin' }
-  | { kind: 'limit' }
-  | { kind: 'unavailable' }
-  | { kind: 'error' };
-
-const SAFE_WA = /^https:\/\/wa\.me\/\d{6,15}$/;
-const SAFE_TEL = /^tel:\+?\d{6,15}$/;
-
-/** GET /opportunities/{slug}/contact, as an outcome the card can show. */
-export async function revealContact(slug: string): Promise<RevealResult> {
-  try {
-    const r = await authRuntime().fetch<{
-      phone?: string;
-      method?: string;
-      whatsapp_url?: string;
-      tel_url?: string;
-    }>(contactPath(slug));
-    const phone = str(r.phone);
-    if (!phone) return { kind: 'unavailable' };
-    // Links are built from the server's answer; anything that is not a plain
-    // wa.me or tel: link is dropped rather than rendered.
-    return {
-      kind: 'ok',
-      contact: {
-        phone,
-        method: str(r.method),
-        whatsappUrl: SAFE_WA.test(str(r.whatsapp_url)) ? r.whatsapp_url : undefined,
-        telUrl: SAFE_TEL.test(str(r.tel_url)) ? r.tel_url : undefined,
-      },
-    };
-  } catch (e) {
-    const err = toRpcError(e);
-    if (err.code === 'unauthenticated' || err.status === 401) return { kind: 'signin' };
-    if (err.status === 429 || err.code === 'resource_exhausted') return { kind: 'limit' };
-    if (err.status === 404 || err.code === 'not_found') return { kind: 'unavailable' };
-    return { kind: 'error' };
-  }
 }

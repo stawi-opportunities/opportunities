@@ -5,10 +5,8 @@ import { OccupationPicker } from '@/components/onboarding/OccupationPicker';
 import type { PostingConfig } from '@/api/posts';
 import { postCopy as c } from '@/postjob/copy';
 import {
-  CONTACT_METHODS,
   PAY_PERIODS,
   leakWarning,
-  prettyPhone,
   startBounds,
   validate,
   type FieldName,
@@ -23,14 +21,13 @@ const ORDER: FieldName[] = [
   'country',
   'pay',
   'description',
-  'contactPhone',
   'startDate',
   'businessName',
 ];
 
 /**
  * One screen, top to bottom in the order a household thinks of it: the
- * job, where, pay, what it involves, how to reach them, when, how long to
+ * job, where, pay, what it involves, when, how long to
  * show it. Every control is at least 48 px tall for a thumb on a 360 px
  * phone. Submitting calls `onSubmit`; server-side errors come back through
  * `serverErrors` / `formError`.
@@ -64,7 +61,6 @@ export function PostForm({
     country: `${id}-country`,
     pay: `${id}-paymin`,
     description: `${id}-desc`,
-    contactPhone: `${id}-phone`,
     startDate: `${id}-start`,
     businessName: `${id}-biz`,
   } satisfies Record<FieldName, string>;
@@ -262,49 +258,6 @@ export function PostForm({
         )}
         {err('description')}
       </div>
-
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-1 text-xl font-bold text-main">{c('contact.title')}</legend>
-        <Choices
-          label={c('contact.title')}
-          hideLabel
-          value={f.contactMethod}
-          options={CONTACT_METHODS.map((m) => ({ value: m, label: c(`contact.${m}`) }))}
-          onChange={(v) => set({ contactMethod: v })}
-          name="contact"
-        />
-        <div>
-          <label htmlFor={ids.contactPhone} className="field-label">
-            {c('contact.phone')}
-          </label>
-          {/* ph-no-capture: the verified numbers (option labels) stay out of
-              analytics and session replay. */}
-          <select
-            id={ids.contactPhone}
-            className="ph-no-capture input-field"
-            value={f.contactPhone}
-            onChange={(e) => set({ contactPhone: e.target.value }, 'contactPhone')}
-            aria-describedby={[
-              `${ids.contactPhone}-hint`,
-              shown.contactPhone ? `${ids.contactPhone}-err` : '',
-            ]
-              .filter(Boolean)
-              .join(' ')}
-            aria-invalid={shown.contactPhone ? true : undefined}
-          >
-            {!config.verifiedPhones.includes(f.contactPhone) && <option value="">—</option>}
-            {config.verifiedPhones.map((p) => (
-              <option key={p} value={p}>
-                {prettyPhone(p)}
-              </option>
-            ))}
-          </select>
-          <p id={`${ids.contactPhone}-hint`} className="field-hint">
-            {c('contact.phoneHint')}
-          </p>
-          {err('contactPhone')}
-        </div>
-      </fieldset>
 
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-1 text-xl font-bold text-main">{c('start.title')}</legend>

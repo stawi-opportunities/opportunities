@@ -92,20 +92,6 @@ type apiConfig struct {
 	// IP per minute on each replica. 0 disables the limit.
 	FlagRateLimitPerMinute int `env:"FLAG_RATE_LIMIT_PER_MINUTE" envDefault:"10"`
 
-	// PostsContactRevealsPerDay caps how many distinct free posts one
-	// signed-in seeker can reveal the contact number of in 24 hours
-	// (GET /opportunities/{slug}/contact).
-	PostsContactRevealsPerDay int `env:"POSTS_CONTACT_REVEALS_PER_DAY" envDefault:"30"`
-	// PostsContactRevealsPerNetworkDay caps reveals from one network (an
-	// IPv4 address or IPv6 /64) across every account in 24 hours; mobile
-	// carriers put many people behind one address, so it is set high.
-	// 0 turns it off.
-	PostsContactRevealsPerNetworkDay int `env:"POSTS_CONTACT_REVEALS_PER_NETWORK_DAY" envDefault:"300"`
-	// PostsRevealNetworkSecret keys the stored network of a reveal
-	// (HMAC); unset turns the per-network cap off. A secret, shared by
-	// every replica so they count alike.
-	PostsRevealNetworkSecret string `env:"POSTS_REVEAL_NETWORK_SECRET" envDefault:""`
-
 	// SearchBackend selects how the q text matches:
 	//   tsvector — search_tsv @@ plainto_tsquery on the GIN index,
 	//              ranked by lakebase_bm25 when installed, ts_rank otherwise
@@ -375,7 +361,7 @@ func main() {
 	}
 	svc.AddCleanupMethod(flagLimiter.Close)
 	registerFlagsAdmin(ctx, mux, jm, pool.DB, flagLimiter, svc.SecurityManager(), cfg.SourceAdminEnabled)
-	registerPostRoutes(ctx, mux, jobqueue.New(pool.DB), svc.SecurityManager(), cfg.PostsContactRevealsPerDay, cfg.PostsContactRevealsPerNetworkDay, cfg.PostsRevealNetworkSecret)
+	registerPostRoutes(ctx, mux, jobqueue.New(pool.DB), svc.SecurityManager())
 
 	mux.HandleFunc("GET /admin/variants/rejected", requireAdmin(variantsRejectedHandler(pool.DB)))
 

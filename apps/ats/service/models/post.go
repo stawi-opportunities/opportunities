@@ -8,8 +8,9 @@ import (
 
 // Post is a free job post by a household or small business: the post side
 // of its Job (origin "post"), which carries the title, description, town,
-// status and listing state. Posts live in the Stawi CV partition (the
-// workspace registry partition) and belong to PosterProfileID alone.
+// status and listing state. Both live in the poster's personal workspace
+// partition (models.WorkspaceKindPersonal), so applications, interviews and
+// the Hire screens work on posts as on any job.
 type Post struct {
 	data.BaseModel `gorm:"embedded"`
 
@@ -23,9 +24,13 @@ type Post struct {
 	PayPeriod       string `gorm:"type:varchar(10);not null;default:''" json:"pay_period"`
 	EmploymentType  string `gorm:"type:varchar(20);not null;default:''" json:"employment_type"`
 	// StartDate is the day work starts (nil: as soon as possible).
-	StartDate     *time.Time `gorm:"type:date" json:"start_date,omitempty"`
-	ContactPhone  string     `gorm:"type:varchar(20);not null" json:"contact_phone"`
-	ContactMethod string     `gorm:"type:varchar(10);not null" json:"contact_method"`
+	StartDate *time.Time `gorm:"type:date" json:"start_date,omitempty"`
+	// ContactPhone and ContactMethod are no longer used (seekers apply in
+	// the site; no number is collected). Kept as nullable columns so the
+	// running schema needs no destructive change; drop them in a later
+	// migration (docs/ops/ats-runbook.md).
+	ContactPhone  *string `gorm:"type:varchar(20)" json:"-"`
+	ContactMethod *string `gorm:"type:varchar(10)" json:"-"`
 	// ExpiresAt is when the listing comes off the board (the expiry sweep
 	// closes the job then).
 	ExpiresAt time.Time `gorm:"not null;index:ats_posts_open_expiry,where:closed_reason = ''" json:"expires_at"`

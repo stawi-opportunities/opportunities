@@ -516,7 +516,7 @@ type AtsServiceClient interface {
 	ChangeMemberRole(context.Context, *v1.ChangeMemberRoleRequest) (*v1.ChangeMemberRoleResponse, error)
 	RemoveMember(context.Context, *v1.RemoveMemberRequest) (*v1.RemoveMemberResponse, error)
 	// ApplyToJob applies the caller to a job that is open and published on
-	// the public board. consent must be true. Applying again while the
+	// the public board (a Hire job or a free post). consent must be true. Applying again while the
 	// application is active returns it with created=false (idempotent); a
 	// candidate can apply again after a rejection. At most 20 applications
 	// per candidate per hour (RESOURCE_EXHAUSTED beyond). NOT_FOUND when the
@@ -618,7 +618,7 @@ type AtsServiceHandler interface {
 	ChangeMemberRole(context.Context, *v1.ChangeMemberRoleRequest) (*v1.ChangeMemberRoleResponse, error)
 	RemoveMember(context.Context, *v1.RemoveMemberRequest) (*v1.RemoveMemberResponse, error)
 	// ApplyToJob applies the caller to a job that is open and published on
-	// the public board. consent must be true. Applying again while the
+	// the public board (a Hire job or a free post). consent must be true. Applying again while the
 	// application is active returns it with created=false (idempotent); a
 	// candidate can apply again after a rejection. At most 20 applications
 	// per candidate per hour (RESOURCE_EXHAUSTED beyond). NOT_FOUND when the

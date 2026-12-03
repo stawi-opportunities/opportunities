@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -41,10 +40,9 @@ type EmployerListingRecord struct {
 	// PosterProfileID is the poster of a free post ("" for a Hire job); the
 	// review hold (trusted posters) and the poster's status view key on it.
 	PosterProfileID string `gorm:"type:varchar(50);not null;default:'';index"`
-	// ContactPhone (E.164) and ContactMethod are a post's private contact:
-	// never copied to any public column, served only by RevealPostContact.
-	ContactPhone  string `gorm:"type:text;not null;default:''" json:"-"`
-	ContactMethod string `gorm:"type:varchar(16);not null;default:''"`
+	// The contact_phone and contact_method columns that once held a post's
+	// private contact are no longer written (seekers apply on the site);
+	// they keep their '' defaults and are dropped in a later migration.
 	// ContentHash fingerprints the post's public text; a change re-checks
 	// its content hold.
 	ContentHash string `gorm:"type:varchar(64);not null;default:''"`
@@ -118,20 +116,10 @@ type EmployerListingResult struct {
 	Visible bool
 }
 
-var e164Phone = regexp.MustCompile(`^\+[0-9]{8,15}$`)
-
 // validatePost checks a post's private fields and returns its deadline.
 func validatePost(p *eventsv1.PostListingV1) (time.Time, error) {
 	if strings.TrimSpace(p.PosterProfileID) == "" {
 		return time.Time{}, fmt.Errorf("%w: a post needs its poster", ErrInvalidEmployerListing)
-	}
-	if !e164Phone.MatchString(p.ContactPhone) {
-		return time.Time{}, fmt.Errorf("%w: a post's contact phone must be E.164", ErrInvalidEmployerListing)
-	}
-	switch p.ContactMethod {
-	case eventsv1.PostContactCall, eventsv1.PostContactWhatsApp, eventsv1.PostContactBoth:
-	default:
-		return time.Time{}, fmt.Errorf("%w: unknown contact method %q", ErrInvalidEmployerListing, p.ContactMethod)
 	}
 	expires, err := time.Parse(time.RFC3339, p.ExpiresAt)
 	if err != nil {
@@ -176,7 +164,7 @@ func (o *employerOpportunity) held() bool { return o != nil && o.Hidden && isHel
 // hide stays; a content hold on a new or changed post holds it
 // (HeldHiddenReason); a new post, or one still held, from a poster who is
 // not trusted waits for review (PostReviewHiddenReason); otherwise it is
-// visible. Its contact number is stored only on the employer_listings row.
+// visible.
 func (s *Store) ApplyEmployerListing(ctx context.Context, l eventsv1.EmployerListingV1) (EmployerListingResult, error) {
 	var out EmployerListingResult
 	if _, perr := xid.FromString(l.JobID); perr != nil || l.TenantID == "" || l.PartitionID == "" || l.Revision <= 0 {
@@ -332,10 +320,8 @@ func recordEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1) error {
 	}
 	updates := map[string]any{"revision": l.Revision, "listed": l.Listed, "embed_pending": l.Listed, "updated_at": time.Now().UTC()}
 	if p := l.Post; p != nil {
-		rec.PosterProfileID, rec.ContactPhone, rec.ContactMethod, rec.ContentHash = p.PosterProfileID, p.ContactPhone, p.ContactMethod, p.ContentHash
+		rec.PosterProfileID, rec.ContentHash = p.PosterProfileID, p.ContentHash
 		updates["poster_profile_id"] = p.PosterProfileID
-		updates["contact_phone"] = p.ContactPhone
-		updates["contact_method"] = p.ContactMethod
 		updates["content_hash"] = p.ContentHash
 	}
 	if err := tx.Clauses(clause.OnConflict{
@@ -368,7 +354,6 @@ func employerAttributes(l eventsv1.EmployerListingV1) (attrs map[string]any, rep
 		"employer_verified": false,
 		"apply_channel":     PostApplyChannel,
 		"ats_job_id":        l.JobID,
-		"contact_method":    p.ContactMethod,
 		"poster":            "business",
 	}
 	if strings.TrimSpace(l.EmployerName) == "" {
@@ -452,8 +437,7 @@ func upsertEmployerListing(tx *gorm.DB, l eventsv1.EmployerListingV1, cur *emplo
 	return nil
 }
 
-// updatePostColumns writes a post's structured public fields. The contact
-// number is never among them.
+// updatePostColumns writes a post's structured public fields.
 func updatePostColumns(tx *gorm.DB, id string, p *eventsv1.PostListingV1, deadline time.Time) error {
 	var currency *string
 	var amountMin, amountMax *float64

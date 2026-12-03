@@ -16,7 +16,7 @@ func TestParse_Swahili(t *testing.T) {
 	require.True(t, r.Complete(), r.Missing)
 	assert.Equal(t, Draft{
 		Occupation: "House help", Town: "Kisumu", Description: "Kupika na kufua.\nWatoto wawili.",
-		PayMax: 12000, PayPeriod: "month", StartDate: "2026-12-03", ContactMethod: "whatsapp", Lang: "sw",
+		PayMax: 12000, PayPeriod: "month", StartDate: "2026-12-03", Lang: "sw",
 	}, r.Draft)
 }
 
@@ -29,7 +29,6 @@ func TestParse_English(t *testing.T) {
 	assert.Equal(t, int64(1000), r.Draft.PayMax)
 	assert.Equal(t, "day", r.Draft.PayPeriod)
 	assert.Equal(t, "2027-01-05", r.Draft.StartDate, "5/1 in December is next January")
-	assert.Equal(t, "both", r.Draft.ContactMethod)
 	assert.Equal(t, "en", r.Draft.Lang)
 }
 
@@ -41,7 +40,6 @@ func TestParse_Missing(t *testing.T) {
 	r = Parse("JOB: Mason\nTOWN: Eldoret", day)
 	assert.Equal(t, []string{FieldDetails}, r.Missing)
 	assert.Equal(t, "Mason", r.Draft.Occupation)
-	assert.Equal(t, "both", r.Draft.ContactMethod, "call and WhatsApp unless said")
 }
 
 func TestParse_UnknownOccupationKeptAsWritten(t *testing.T) {
@@ -110,11 +108,6 @@ func TestParse_DetailsKeepTheirLines(t *testing.T) {
 	assert.Equal(t, "House help", r.Draft.Occupation, "a later label does not overwrite the job")
 	assert.Equal(t, "Cooking and cleaning.\nWork - Monday to Saturday\nMust be honest.\nJOB: Driver", r.Draft.Description,
 		"a repeated label stays in the details, for the poster to see on the form")
-}
-
-func TestContactMethod_SwahiliOfIsNotWhatsApp(t *testing.T) {
-	assert.Equal(t, "call", contactMethod("piga simu wakati wa mchana"))
-	assert.Equal(t, "whatsapp", contactMethod("WhatsApp tu"))
 }
 
 // "kesho" is tomorrow in East Africa, even just after midnight there.

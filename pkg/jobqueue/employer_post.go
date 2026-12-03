@@ -2,18 +2,11 @@ package jobqueue
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/netip"
-	"strings"
 	"time"
 
-	"github.com/rs/xid"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
 )
@@ -111,175 +104,6 @@ func liveSQL(a string) string {
 	return "(" + a + ".hidden = false AND " + a + ".status = 'active' AND (" + a + ".deadline IS NULL OR " + a + ".deadline > now()))"
 }
 
-// ListingContactReveal records that a signed-in seeker was shown a post's
-// contact number: one row per seeker and listing (RevealedAt is the
-// latest reveal). It bounds how many listings one seeker can reveal a day
-// and counts the seekers who revealed a post.
-type ListingContactReveal struct {
-	ID          string    `gorm:"primaryKey;type:varchar(20)"`
-	ProfileID   string    `gorm:"type:varchar(50);not null;uniqueIndex:listing_contact_reveals_profile_listing_idx,priority:1;index:listing_contact_reveals_profile_recent_idx,priority:1"`
-	CanonicalID string    `gorm:"type:varchar(20);not null;uniqueIndex:listing_contact_reveals_profile_listing_idx,priority:2;index"`
-	RevealedAt  time.Time `gorm:"not null;default:now();index:listing_contact_reveals_profile_recent_idx,priority:2;index:listing_contact_reveals_network_recent_idx,priority:2"`
-	// NetworkKey is a one-way hash of the network the reveal came from (an
-	// IPv4 address, an IPv6 /64), for the per-network daily cap.
-	NetworkKey string    `gorm:"type:varchar(64);not null;default:'';index:listing_contact_reveals_network_recent_idx,priority:1"`
-	CreatedAt  time.Time `gorm:"not null;default:now()"`
-}
-
-func (ListingContactReveal) TableName() string { return "listing_contact_reveals" }
-
-var (
-	// ErrContactNotAvailable: no visible, active post with a contact
-	// number has that slug.
-	ErrContactNotAvailable = errors.New("jobqueue: no contact number for this listing")
-	// ErrContactRevealLimit: the seeker revealed the most listings allowed
-	// in the last 24 hours.
-	ErrContactRevealLimit = errors.New("jobqueue: contact reveal limit reached")
-	// ErrContactRevealNetworkLimit: the caller's network revealed the most
-	// numbers allowed in the last 24 hours (many accounts, one scraper).
-	ErrContactRevealNetworkLimit = errors.New("jobqueue: contact reveal limit reached for this network")
-)
-
-// contactRevealWindow is the window RevealPostContact's limit counts in.
-const contactRevealWindow = 24 * time.Hour
-
-// RevealPostContact returns the contact number and method of the post at
-// slug for the signed-in seeker profileID, while the post is listed,
-// visible and active (ErrContactNotAvailable otherwise). A seeker can
-// reveal at most perDayLimit distinct listings in 24 hours
-// (ErrContactRevealLimit); revealing one again, or the poster's own post,
-// does not count.
-// RevealRequest is one seeker's request for a post's number.
-type RevealRequest struct {
-	ProfileID, Slug string
-	// NetworkKey is the caller's network, hashed (NetworkKeyOf).
-	NetworkKey string
-	// PerProfileDay and PerNetworkDay are the 24-hour caps (0: none for
-	// the network).
-	PerProfileDay, PerNetworkDay int
-}
-
-// NetworkKeyOf is the network of an IP address, keyed with secret
-// (HMAC-SHA256): the address for IPv4, its /64 for IPv6 (one subscriber's
-// block). It is "" when ip is invalid or secret is empty (no network cap):
-// an unkeyed hash of the small IPv4 space could be reversed.
-func NetworkKeyOf(secret []byte, ip string) string {
-	if len(secret) == 0 {
-		return ""
-	}
-	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
-	if err != nil {
-		return ""
-	}
-	addr = addr.Unmap()
-	key := addr.String()
-	if addr.Is6() {
-		if p, err := addr.Prefix(64); err == nil {
-			key = p.String()
-		}
-	}
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte("contact-reveal:" + key))
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// ContactRevealRetention is how long a reveal is kept: it bounds the daily
-// caps (24 h) and the "people who viewed your number" count of a post,
-// which runs at most 30 days plus renewals.
-const ContactRevealRetention = 90 * 24 * time.Hour
-
-// PurgeContactReveals deletes reveals older than ContactRevealRetention
-// (who looked at which number, and from which network).
-func (s *Store) PurgeContactReveals(ctx context.Context, now time.Time) (int64, error) {
-	res := s.product()(ctx, false).WithContext(ctx).
-		Where("revealed_at < ?", now.Add(-ContactRevealRetention)).Delete(&ListingContactReveal{})
-	if res.Error != nil {
-		return 0, fmt.Errorf("purge contact reveals: %w", res.Error)
-	}
-	return res.RowsAffected, nil
-}
-
-func (s *Store) RevealPostContact(ctx context.Context, req RevealRequest) (phone, method string, err error) {
-	profileID, slug, perDayLimit := req.ProfileID, req.Slug, req.PerProfileDay
-	if profileID == "" || slug == "" {
-		return "", "", ErrContactNotAvailable
-	}
-	err = s.product()(ctx, false).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var rows []struct {
-			CanonicalID     string
-			ContactPhone    string
-			ContactMethod   string
-			PosterProfileID string
-		}
-		if err := tx.Raw(`SELECT o.canonical_id, el.contact_phone, el.contact_method, el.poster_profile_id
-			FROM opportunities o JOIN employer_listings el ON el.job_id = o.canonical_id
-			WHERE o.slug = ? AND o.source_id = ? AND el.listed AND el.contact_phone <> '' AND `+liveSQL("o"),
-			slug, EmployerSourceID).Scan(&rows).Error; err != nil {
-			return fmt.Errorf("read post contact: %w", err)
-		}
-		if len(rows) != 1 {
-			return ErrContactNotAvailable
-		}
-		r := rows[0]
-		phone, method = r.ContactPhone, r.ContactMethod
-		if r.PosterProfileID == profileID {
-			return nil
-		}
-		// One seeker's reveals are counted one at a time.
-		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "contact_reveal:"+profileID).Error; err != nil {
-			return fmt.Errorf("lock contact reveals: %w", err)
-		}
-		since := time.Now().UTC().Add(-contactRevealWindow)
-		var c struct {
-			Recent int64
-			Again  int64
-		}
-		if err := tx.Raw(`SELECT
-				count(*) FILTER (WHERE canonical_id <> ?) AS recent,
-				count(*) FILTER (WHERE canonical_id = ?) AS again
-			FROM listing_contact_reveals WHERE profile_id = ? AND revealed_at > ?`,
-			r.CanonicalID, r.CanonicalID, profileID, since).Scan(&c).Error; err != nil {
-			return fmt.Errorf("count contact reveals: %w", err)
-		}
-		if c.Again > 0 {
-			return nil
-		}
-		if c.Recent >= int64(perDayLimit) {
-			return ErrContactRevealLimit
-		}
-		if req.NetworkKey != "" && req.PerNetworkDay > 0 {
-			// Many accounts on one network (a scraper rotating sign-ins):
-			// capped together. Mobile carriers share addresses (CGNAT), so
-			// the cap is set well above one person's use.
-			if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "contact_reveal_net:"+req.NetworkKey).Error; err != nil {
-				return fmt.Errorf("lock network reveals: %w", err)
-			}
-			var n int64
-			if err := tx.Raw(`SELECT count(*) FROM listing_contact_reveals WHERE network_key = ? AND revealed_at > ?`,
-				req.NetworkKey, since).Scan(&n).Error; err != nil {
-				return fmt.Errorf("count network reveals: %w", err)
-			}
-			if n >= int64(req.PerNetworkDay) {
-				return ErrContactRevealNetworkLimit
-			}
-		}
-		if err := tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "profile_id"}, {Name: "canonical_id"}},
-			DoUpdates: clause.Assignments(map[string]any{"revealed_at": time.Now().UTC(), "network_key": req.NetworkKey}),
-		}).Create(&ListingContactReveal{
-			ID: xid.New().String(), ProfileID: profileID, CanonicalID: r.CanonicalID, RevealedAt: time.Now().UTC(),
-			NetworkKey: req.NetworkKey,
-		}).Error; err != nil {
-			return fmt.Errorf("record contact reveal: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return "", "", err
-	}
-	return phone, method, nil
-}
-
 // States of a post as its poster sees it (PosterPostStatuses).
 const (
 	PostStatePending  = "pending"
@@ -295,10 +119,9 @@ const MaxPostStatusIDs = 50
 
 // PostStatus is one of the poster's posts as the catalog holds it.
 type PostStatus struct {
-	JobID   string `json:"id"`
-	Slug    string `json:"slug,omitempty"`
-	State   string `json:"state"`
-	Reveals int    `json:"reveals"`
+	JobID string `json:"id"`
+	Slug  string `json:"slug,omitempty"`
+	State string `json:"state"`
 }
 
 // PosterPostStatuses returns the catalog state of the poster's posts among
@@ -328,11 +151,9 @@ func (s *Store) PosterPostStatuses(ctx context.Context, posterProfileID string, 
 		Hidden          *bool
 		HiddenReason    *string
 		Live            *bool
-		Reveals         int
 	}
 	if err := s.product()(ctx, true).WithContext(ctx).Raw(`SELECT el.job_id, el.poster_profile_id, el.listed,
-			o.slug, o.hidden, o.hidden_reason, `+liveSQL("o")+` AS live,
-			(SELECT count(*) FROM listing_contact_reveals r WHERE r.canonical_id = el.job_id) AS reveals
+			o.slug, o.hidden, o.hidden_reason, `+liveSQL("o")+` AS live
 		FROM employer_listings el LEFT JOIN opportunities o ON o.canonical_id = el.job_id
 		WHERE el.job_id IN ?`, ids).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("post statuses: %w", err)
@@ -343,7 +164,7 @@ func (s *Store) PosterPostStatuses(ctx context.Context, posterProfileID string, 
 			byID[r.JobID] = PostStatus{} // somebody else's: omitted
 			continue
 		}
-		st := PostStatus{JobID: r.JobID, Reveals: r.Reveals, State: PostStatePending}
+		st := PostStatus{JobID: r.JobID, State: PostStatePending}
 		if r.Slug != nil {
 			st.Slug = *r.Slug
 			cur := &employerOpportunity{Hidden: r.Hidden != nil && *r.Hidden, HiddenReason: r.HiddenReason}

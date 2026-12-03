@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -26,6 +27,14 @@ type MatchingTalent interface {
 	ConsentedAt(ctx context.Context, profileID string) (*time.Time, error)
 }
 
+// CatalogListings answers whether a listing is on the public board now.
+// The ATS asks before taking an application to a free post: the catalog
+// holds a first post for review and moderators remove posts there, and
+// neither state flows back to the ATS job.
+type CatalogListings interface {
+	ListingLive(ctx context.Context, canonicalID string) (bool, error)
+}
+
 // BillingEmitter charges results on hire.
 type BillingEmitter interface {
 	EmitHire(ctx context.Context, outcome *models.HireOutcome) (billingRef string, err error)
@@ -43,6 +52,10 @@ type Notifier interface {
 	// EnqueueInterviewProposed records the "pick a time" email to the
 	// candidate of a newly proposed interview.
 	EnqueueInterviewProposed(ctx context.Context, interview *models.Interview, application *models.Application, job *models.Job) error
+	// EnqueueApplicantNew tells a free post's poster that someone applied,
+	// with a link to the applicants in Hire (workspaceID: the poster's
+	// personal workspace).
+	EnqueueApplicantNew(ctx context.Context, posterProfileID, workspaceID string, application *models.Application, job *models.Job) error
 }
 
 // AIAssistant provides recruiter assist.
@@ -250,6 +263,44 @@ func (n NotificationNotifier) EnqueueApplicationUpdate(ctx context.Context, a *m
 	return nil
 }
 
+// ApplicantsURL is a job's applicants in Stawi CV Hire, in workspace.
+func ApplicantsURL(siteBaseURL, workspaceID, jobID string) string {
+	return strings.TrimRight(siteBaseURL, "/") + "/ats/pipeline/?job=" + url.QueryEscape(jobID) +
+		"&workspace=" + url.QueryEscape(workspaceID)
+}
+
+// EnqueueApplicantNew records the "new applicant" message to a post's
+// poster (by profile: service-notification delivers it by email, or SMS
+// or WhatsApp for a phone-only account). One per application.
+func (n NotificationNotifier) EnqueueApplicantNew(ctx context.Context, posterProfileID, workspaceID string, a *models.Application, job *models.Job) error {
+	if a == nil || posterProfileID == "" || n.Outbox == nil {
+		return nil
+	}
+	payload := map[string]any{
+		"application_id": a.ID, "profile_id": posterProfileID, "job_id": a.JobID,
+		"job_title": "", "applicants_url": "",
+	}
+	if job != nil {
+		payload["job_title"] = job.Title
+	}
+	if n.SiteBaseURL != "" && workspaceID != "" {
+		payload["applicants_url"] = ApplicantsURL(n.SiteBaseURL, workspaceID, a.JobID)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("ats: encode applicant notice: %w", err)
+	}
+	row := &models.OutboxMessage{
+		Kind: models.OutboxKindApplicantNew, PayloadJSON: string(raw), Status: models.OutboxPending,
+		IdempotencyKey: "applicant.new:" + a.ID,
+	}
+	row.TenantID, row.PartitionID = a.TenantID, a.PartitionID
+	if err := n.Outbox.CreateFor(ctx, row); err != nil && !data.ErrorIsDuplicateKey(err) {
+		return err
+	}
+	return nil
+}
+
 // WorkspaceInviteMessage is the invitation email's outbox row (delivered
 // by the outbox drain, to the address: the invitee may have no profile
 // yet). The invite's id must be set.
@@ -389,4 +440,15 @@ func trimRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// applicantMessage is the "new applicant" message to a post's poster.
+func applicantMessage(template, id string, payload map[string]any) notify.Message {
+	profileID, _ := payload["profile_id"].(string)
+	return notify.Message{
+		ID:        id,
+		Template:  notify.OrDefault(template, notify.DefaultTemplateATSApplicantNew),
+		ProfileID: profileID,
+		Variables: payload,
+	}
 }

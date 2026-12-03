@@ -124,8 +124,10 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	// Suggested candidates: the consented talent pool in matching (S2S,
 	// this app's token). No raw access to matching's database.
 	var matching business.MatchingTalent = business.EmptyTalent{}
+	var catalog business.CatalogListings
 	if cfg.MatchingServiceURI != "" {
-		matching = business.MatchingClient{HTTP: svc.HTTPClientManager().Client(ctx), BaseURL: cfg.MatchingServiceURI}
+		mc := business.MatchingClient{HTTP: svc.HTTPClientManager().Client(ctx), BaseURL: cfg.MatchingServiceURI}
+		matching, catalog = mc, mc
 		log.Info("ats: consented talent via opportunities-matching")
 	} else {
 		log.Warn("ats: MATCHING_SERVICE_URI unset — no suggested candidates")
@@ -211,9 +213,13 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	default:
 		drafts = repository.NewPostDraftRepository(dbPool, registry)
 	}
+	if catalog == nil && posts != nil {
+		log.Warn("ats: MATCHING_SERVICE_URI unset — free posts take no applications (their catalog state cannot be read)")
+	}
 	biz := business.NewService(business.Deps{
-		Posts:  posts,
-		Drafts: drafts,
+		Catalog: catalog,
+		Posts:   posts,
+		Drafts:  drafts,
 		PostLimits: repository.PostLimits{
 			PerPosterPerDay: cfg.PostsPerPosterDaily, OpenPerPoster: cfg.PostsOpenMax, GlobalPerDay: cfg.PostsGlobalDaily,
 		},
@@ -270,6 +276,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		ApplicationTemplate: cfg.MessageTemplateApplicationUpdated,
 		InviteTemplate:      cfg.MessageTemplateWorkspaceInvite,
 		ProposedTemplate:    cfg.MessageTemplateInterviewProposed,
+		ApplicantTemplate:   cfg.MessageTemplateApplicantNew,
 		IntakeLinkTemplate:  cfg.MessageTemplatePostIntakeLink,
 		IntakeHelpTemplate:  cfg.MessageTemplatePostIntakeHelp,
 		Listings:            listings,

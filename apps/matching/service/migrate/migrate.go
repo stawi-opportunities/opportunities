@@ -48,7 +48,6 @@ func Models() []any {
 		&jobqueue.OpportunityDedupeKeyRecord{},
 		&jobqueue.OpportunitySourceRecord{},
 		&jobqueue.EmployerListingRecord{},
-		&jobqueue.ListingContactReveal{},
 	}
 	models = append(models, matching.Schema()...)
 	models = append(models, applications.Schema()...)

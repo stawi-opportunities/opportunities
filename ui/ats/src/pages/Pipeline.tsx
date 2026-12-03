@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { BRAND } from "@design/brand";
-import { api, NEXT_STAGE, type Application, type Job, type Slot } from "../api";
+import { api, isPersonal, MANAGE_POSTS_URL, NEXT_STAGE, type Application, type Job, type Slot } from "../api";
+import { useWorkspace } from "../workspace";
 import { navigate } from "../router";
 import { useAsync } from "../useAsync";
 import { candidateName, errorText, sourceLabel, stageLabel, when } from "../format";
@@ -18,6 +19,8 @@ export function Pipeline({ jobId }: { jobId: string }) {
   const jobsQ = useAsync(() => api.listJobs().then((r) => r.jobs), []);
   const jobs = jobsQ.data ?? [];
   const selected = jobs.find((j) => j.id === jobId) ?? jobs.find((j) => j.status !== "closed") ?? jobs[0];
+  const { state } = useWorkspace();
+  const posts = state.status === "ready" && isPersonal(state.current);
 
   // Keep the URL on the job being shown so reload lands in the same place.
   useEffect(() => {
@@ -29,7 +32,19 @@ export function Pipeline({ jobId }: { jobId: string }) {
       <PageHeader title="Pipeline" intro="Candidates for each job, from first look to hired." />
       {jobsQ.error && <ErrorState message={jobsQ.error} onRetry={() => void jobsQ.reload()} />}
       {jobsQ.loading && !jobsQ.data && <SkeletonList label="Loading jobs" />}
-      {jobsQ.data && jobs.length === 0 && (
+      {jobsQ.data && jobs.length === 0 && posts && (
+        <EmptyState
+          title="Post a job to see applicants"
+          action={
+            <a href="/post-job/" className="btn-primary btn-sm">
+              Post a job for free
+            </a>
+          }
+        >
+          The people who apply to your job posts appear here.
+        </EmptyState>
+      )}
+      {jobsQ.data && jobs.length === 0 && !posts && (
         <EmptyState
           title="Post a job to start a pipeline"
           action={
@@ -82,14 +97,15 @@ export function Pipeline({ jobId }: { jobId: string }) {
               ))}
             </ul>
           </div>
-          <JobPipeline key={selected.id} job={selected} />
+          <JobPipeline key={selected.id} job={selected} post={posts} />
         </div>
       )}
     </>
   );
 }
 
-function JobPipeline({ job }: { job: Job }) {
+/** post: a free job post (personal workspace), changed on the Post a job page. */
+function JobPipeline({ job, post }: { job: Job; post: boolean }) {
   const appsQ = useAsync(() => api.listApplications(job.id).then((r) => r.applications), [job.id]);
   const talentQ = useAsync(() => api.listTalent(job.id).then((r) => r.talent).catch(() => []), [job.id]);
   const [stage, setStage] = useState<string>("all");
@@ -150,6 +166,11 @@ function JobPipeline({ job }: { job: Job }) {
           {job.title}
         </h2>
         <p className="mt-1 line-clamp-3 text-secondary">{job.description || "No description yet."}</p>
+        {post && (
+          <a href={MANAGE_POSTS_URL} className="btn-secondary btn-sm mt-3">
+            Manage this post
+          </a>
+        )}
       </div>
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
@@ -178,7 +199,9 @@ function JobPipeline({ job }: { job: Job }) {
         {appsQ.data && shown.length === 0 && (
           <EmptyState title={stage === "all" ? "No candidates yet" : `No one at ${stageLabel(stage)}`}>
             {stage === "all"
-              ? `Add a suggested candidate below, or list the job on ${BRAND.name} so people can apply.`
+              ? post
+                ? "When people apply to this post, they appear here. We will let you know."
+                : `Add a suggested candidate below, or list the job on ${BRAND.name} so people can apply.`
               : "Pick another stage to see the rest of the pipeline."}
           </EmptyState>
         )}

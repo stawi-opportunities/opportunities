@@ -41,10 +41,9 @@ function whenIdle(cb: () => void): void {
 
 /**
  * PostHog options. Privacy: every input's value is masked in session
- * replay (maskAllInputs, which covers the poster's phone picker), and any
+ * replay (maskAllInputs: a note to an employer, a job post's text), and an
  * element with the class ph-no-capture (PostHog's default block class) is
- * neither autocaptured nor recorded: revealed phone numbers, their tel: and
- * wa.me links and the verified-phone labels carry it.
+ * neither autocaptured nor recorded.
  */
 export function posthogOptions(posthogHost: string) {
   return {

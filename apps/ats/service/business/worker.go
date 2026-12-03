@@ -33,6 +33,8 @@ type OutboxWorker struct {
 	InviteTemplate string
 	// ProposedTemplate is the "pick an interview time" template.
 	ProposedTemplate string
+	// ApplicantTemplate tells a free post's poster of an application.
+	ApplicantTemplate string
 	// IntakeLinkTemplate / IntakeHelpTemplate answer a job post sent by
 	// WhatsApp or SMS (the confirm link; how to write the message).
 	IntakeLinkTemplate string
@@ -157,6 +159,8 @@ func (w *OutboxWorker) deliver(ctx context.Context, msg *models.OutboxMessage) e
 		out = inviteMessage(w.InviteTemplate, msg.ID, payload)
 	case models.OutboxKindInterviewProposed:
 		out = proposedMessage(w.ProposedTemplate, msg.ID, payload)
+	case models.OutboxKindApplicantNew:
+		out = applicantMessage(w.ApplicantTemplate, msg.ID, payload)
 	case models.OutboxKindPostIntakeReply:
 		out = intakeReplyMessage(w.IntakeLinkTemplate, w.IntakeHelpTemplate, msg.ID, payload)
 	default:

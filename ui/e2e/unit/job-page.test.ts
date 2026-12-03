@@ -3,7 +3,7 @@ import {
   SITE_NAME,
   buildJobPosting,
   buildMeta,
-  contactCardHtml,
+  applyPanelHtml,
   escapeHtml,
   headTags,
   isExpired,
@@ -487,7 +487,7 @@ describe('free posts (apply_channel stawi_post)', () => {
       slug: 'house-help-kisumu-ab12cd34',
       title: 'House help',
       issuing_entity: '',
-      apply_url: 'https://stawicv.com/jobs/house-help-kisumu-ab12cd34/#contact',
+      apply_url: 'https://stawicv.com/jobs/house-help-kisumu-ab12cd34/#apply',
       amount_min: 8000,
       amount_max: 10000,
       currency: 'KES',
@@ -496,7 +496,6 @@ describe('free posts (apply_channel stawi_post)', () => {
         poster: 'household',
         salary_period: 'month',
         start_date: '2026-12-05',
-        contact_method: 'both',
         employer_verified: false,
         employment_type: 'full_time',
       },
@@ -525,33 +524,75 @@ describe('free posts (apply_channel stawi_post)', () => {
     expect(text).not.toMatch(/tel:|wa\.me/);
   });
 
-  it('renders a contact card that asks to sign in, never a number, and links nowhere external', () => {
+  it('renders an apply panel that asks to sign in, with no contact UI and nothing external', () => {
     const html = renderArticle(
       post({ attributes: { ...post().attributes, contact_phone: PHONE } }),
       '<p>Cook and clean.</p>',
       NOW
     );
-    expect(html).toContain('id="contact"');
+    expect(html).toContain('<div data-slot="apply"><section id="apply"');
+    expect(html).toContain('Apply for this job');
     expect(html).toContain('Posted by a household');
-    expect(html).toContain('Sign in to see the phone number');
-    expect(html).toContain('/login/?next=%2Fjobs%2Fhouse-help-kisumu-ab12cd34%2F%23contact');
+    expect(html).toContain('Sign in to apply');
+    expect(html).toContain('/login/?next=%2Fjobs%2Fhouse-help-kisumu-ab12cd34%2F%23apply');
+    expect(html).toContain('Never pay to get a job');
     expect(html).toContain('<dt class="text-sm font-semibold text-secondary">Start</dt>');
     expect(html).toContain('5 Dec 2026');
     expect(html).toContain('KES 8,000–10,000/month');
-    expect(html).toContain('href="#contact"');
+    // The phone bar and the desktop card point at the panel.
+    expect(html.match(/href="#apply"[^>]*data-testid="apply-in-site"/g)).toHaveLength(2);
+    // The panel comes after the description.
+    expect(html.indexOf('id="apply"')).toBeGreaterThan(html.indexOf('Cook and clean.'));
     expect(html).not.toContain('712345678');
-    expect(html).not.toMatch(/tel:|wa\.me|Apply on/);
+    expect(html).not.toMatch(/tel:|wa\.me|Apply on|#contact|data-slot="contact"|phone number/i);
   });
 
-  it('an expired post takes no calls', () => {
-    const html = contactCardHtml(post(), true);
-    expect(html).toContain('no longer taking calls');
-    expect(html).not.toContain('Sign in to see');
+  it('an expired post takes no applications', () => {
+    const html = applyPanelHtml(post(), true);
+    expect(html).toContain('no longer taking applications');
+    expect(html).not.toContain('Sign in to apply');
+    const article = renderArticle(post({ deadline: '2026-11-01T00:00:00Z' }), '<p>x</p>', NOW);
+    expect(article).not.toContain('data-testid="apply-in-site"');
   });
 
   it('names a business poster', () => {
-    expect(contactCardHtml(post({ issuing_entity: 'Duka <b>Bora</b>', attributes: { ...post().attributes, poster: 'business' } }), false)).toContain(
-      'Posted by Duka &lt;b&gt;Bora&lt;/b&gt;'
+    expect(
+      applyPanelHtml(
+        post({ issuing_entity: 'Duka <b>Bora</b>', attributes: { ...post().attributes, poster: 'business' } }),
+        false
+      )
+    ).toContain('Posted by Duka &lt;b&gt;Bora&lt;/b&gt;');
+  });
+});
+
+describe('Hire jobs (apply_channel stawi_hire)', () => {
+  const hire = () =>
+    snap({
+      slug: 'nurse-nairobi-ff00aa11',
+      title: 'Nurse',
+      issuing_entity: 'Afya Clinic',
+      apply_url: 'https://stawicv.com/jobs/nurse-nairobi-ff00aa11/#apply',
+      attributes: { apply_channel: 'stawi_hire', ats_job_id: 'job_1', employer_verified: true },
+    });
+
+  it('applies on the page: an apply panel, no outside apply link, no poster line or safety note', () => {
+    const html = renderArticle(hire(), '<p>Care for patients.</p>', NOW);
+    expect(html).toContain('id="apply"');
+    expect(html).toContain('Sign in to apply');
+    expect(html).toContain('/login/?next=%2Fjobs%2Fnurse-nairobi-ff00aa11%2F%23apply');
+    expect(html).not.toContain('Apply on stawicv.com');
+    expect(html).not.toContain('?apply=1');
+    expect(html).not.toContain('Posted by');
+    expect(html).not.toContain('Never pay');
+  });
+
+  it('other jobs keep the outside apply link and no panel', () => {
+    const html = renderArticle(
+      snap({ slug: 'dev-x', title: 'Developer', issuing_entity: 'Acme', apply_url: 'https://acme.example/jobs/1' }),
+      '<p>Code.</p>',
+      NOW
     );
+    expect(html).not.toContain('data-slot="apply"');
+    expect(html).toContain('Apply on acme.example');
   });
 });

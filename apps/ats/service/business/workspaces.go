@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/mail"
 	"strings"
@@ -113,6 +114,70 @@ func (s *Service) CreateWorkspace(ctx context.Context, name string) (*models.Wor
 	if err != nil {
 		return nil, false, err
 	}
+	capDay := s.WorkspaceDailyCap
+	if capDay <= 0 {
+		capDay = DefaultWorkspaceDailyCap
+	}
+	return s.createWorkspace(ctx, profileID, &models.Workspace{
+		Name: display, NameKey: key, OwnerProfileID: profileID, Kind: models.WorkspaceKindCompany,
+	}, capDay)
+}
+
+// PersonalWorkspace returns the caller's personal workspace, the one their
+// free job posts and applicants live in, creating it (with its own
+// tenancy partition, exactly as a company workspace is made) the first
+// time. created is true when it was made now.
+func (s *Service) PersonalWorkspace(ctx context.Context) (*models.Workspace, bool, error) {
+	profileID, err := callerProfile(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	capDay := s.PostLimits.GlobalPerDay
+	if capDay <= 0 {
+		capDay = DefaultPostsGlobalDaily
+	}
+	for attempt := 0; ; attempt++ {
+		ws, created, err := s.createWorkspace(ctx, profileID, &models.Workspace{
+			Name: models.PersonalWorkspaceName, NameKey: models.PersonalWorkspaceKey,
+			OwnerProfileID: profileID, Kind: models.WorkspaceKindPersonal,
+		}, capDay)
+		// A parallel first post of the same poster is creating it: wait for
+		// that one rather than fail (a double tap on Post).
+		if !errors.Is(err, models.ErrConflict) || attempt == personalWorkspaceWaits {
+			return ws, created, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		case <-time.After(personalWorkspaceWait):
+		}
+	}
+}
+
+// A parallel create of the same personal workspace is waited for up to
+// personalWorkspaceWaits × personalWorkspaceWait (tenancy takes seconds).
+const (
+	personalWorkspaceWaits = 20
+	personalWorkspaceWait  = 500 * time.Millisecond
+)
+
+// FindPersonalWorkspace is the caller's personal workspace, or nil when
+// they have not posted yet.
+func (s *Service) FindPersonalWorkspace(ctx context.Context, profileID string) (*models.Workspace, error) {
+	return s.Workspaces.GetByOwnerName(ctx, profileID, models.PersonalWorkspaceKey)
+}
+
+// createWorkspace creates ws (Name, NameKey, OwnerProfileID and Kind set),
+// with its own tenancy partition, owned by its owner. The same name again
+// returns the owner's existing workspace (created false). capDay is the
+// site-wide daily cap for ws's kind.
+//
+// The limits are checked and the workspace reserved in one locked
+// transaction before tenancy is called, so parallel creates cannot pass a
+// limit together; a partition created for a reservation that then fails
+// is removed again.
+func (s *Service) createWorkspace(ctx context.Context, profileID string, ws *models.Workspace, capDay int64) (*models.Workspace, bool, error) {
+	display, key := ws.Name, ws.NameKey
 	if s.Partitions == nil {
 		return nil, false, fmt.Errorf("%w: workspace provisioning not configured", models.ErrUnavailable)
 	}
@@ -132,13 +197,8 @@ func (s *Service) CreateWorkspace(ctx context.Context, name string) (*models.Wor
 	// A verified email or phone (a phone-code sign-in) both prove a real
 	// person; invites still need the invited email (AcceptInvite).
 	if len(verified.Emails) == 0 && len(verified.Phones) == 0 {
-		return nil, false, fmt.Errorf("%w: verify your email address or phone number before creating a company workspace", models.ErrForbidden)
+		return nil, false, fmt.Errorf("%w: verify your email address or phone number first", models.ErrForbidden)
 	}
-	capDay := s.WorkspaceDailyCap
-	if capDay <= 0 {
-		capDay = DefaultWorkspaceDailyCap
-	}
-	ws := &models.Workspace{Name: display, NameKey: key, OwnerProfileID: profileID}
 	perOwner := orDefault(s.WorkspacePerOwnerDaily, WorkspaceCreateLimit)
 	existing, err := s.Workspaces.ReserveWorkspace(ctx, ws, repository.CreateLimits{
 		PerOwnerPerDay: perOwner, OwnedMax: orDefault(s.WorkspaceOwnedMax, WorkspaceOwnedLimit),
@@ -433,14 +493,14 @@ func (s *Service) RemoveMember(ctx context.Context, profileID string) error {
 type workspaceCtxKey struct{}
 
 type boundWorkspace struct {
-	id, name, role string
-	created        time.Time
+	id, name, role, kind string
+	created              time.Time
 }
 
 // WithWorkspace records the workspace a request is bound to (set by the
 // handlers' workspace interceptor after it verified membership).
 func WithWorkspace(ctx context.Context, ws *models.Workspace, role string) context.Context {
-	return context.WithValue(ctx, workspaceCtxKey{}, boundWorkspace{id: ws.ID, name: ws.Name, role: role, created: ws.CreatedAt})
+	return context.WithValue(ctx, workspaceCtxKey{}, boundWorkspace{id: ws.ID, name: ws.Name, role: role, kind: ws.Kind, created: ws.CreatedAt})
 }
 
 // WorkspaceIDFromContext is the bound workspace id ("" when none).
@@ -467,4 +527,10 @@ func orDefault(v, def int64) int64 {
 		return def
 	}
 	return v
+}
+
+// WorkspaceKindFromContext is the bound workspace's kind ("" when none).
+func WorkspaceKindFromContext(ctx context.Context) string {
+	b, _ := ctx.Value(workspaceCtxKey{}).(boundWorkspace)
+	return b.kind
 }

@@ -5,11 +5,9 @@ vi.mock('@/auth/runtime', () => ({ authRuntime: () => ({ fetch: fetchMock }) }))
 
 import {
   CONFIG_DEFAULTS,
-  contactPath,
   fetchPostStatuses,
   postStatusPath,
   postsApi,
-  revealContact,
   toConfig,
   toPost,
   toRpcError,
@@ -41,9 +39,16 @@ describe('wire mapping', () => {
     expect(p.pay).toEqual({ min: 8000, max: 10000, currency: '', period: 'month' });
     expect(p.status).toBe('open');
     expect(p.renewable).toBe(false);
+    expect(p.workspaceId).toBe('');
+  });
+  it('keeps the personal workspace and drops anything contact-shaped', () => {
+    const p = toPost({ id: 'p1', workspaceId: 'ws-me', contactPhone: '+254712345678' });
+    expect(p.workspaceId).toBe('ws-me');
+    expect(JSON.stringify(p)).not.toContain('254712345678');
+    expect(toConfig({ enabled: true, workspaceId: 'ws-me' }).workspaceId).toBe('ws-me');
   });
   it('uses the server defaults when the config leaves limits out', () => {
-    expect(toConfig({})).toMatchObject({ enabled: false, ...CONFIG_DEFAULTS, verifiedPhones: [] });
+    expect(toConfig({})).toMatchObject({ enabled: false, ...CONFIG_DEFAULTS, workspaceId: '' });
     expect(toConfig({ enabled: true, durationDays: [14, 30], descriptionMin: 30 })).toMatchObject({
       enabled: true,
       durationDays: [14, 30],
@@ -61,8 +66,6 @@ describe('postsApi', () => {
         description: 'd',
         town: 't',
         country: 'KE',
-        contact_phone: '+1',
-        contact_method: 'call',
       },
       21,
       'key-1'
@@ -91,12 +94,11 @@ describe('postsApi', () => {
 
   it('claims a draft by token', async () => {
     fetchMock.mockResolvedValue({
-      post: { occupation: 'Cook', contactPhone: '+254712345678' },
+      post: { occupation: 'Cook' },
       expiresAt: '2026-12-03T10:00:00Z',
     });
     const r = await postsApi.claimPostDraft('dr_token123');
     expect(r.post.occupation).toBe('Cook');
-    expect(r.post.contactPhone).toBe('+254712345678');
     expect(r.expiresAt).toBe('2026-12-03T10:00:00Z');
     const [path, init] = fetchMock.mock.calls[0]!;
     expect(path).toBe('/ats/ats.v1.AtsService/ClaimPostDraft');
@@ -120,52 +122,8 @@ describe('post status', () => {
     const ids = Array.from({ length: 51 }, (_, i) => `id${i}`);
     const out = await fetchPostStatuses(ids);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(out[0]).toEqual({ id: 'x', slug: 's', state: 'live', reveals: 2 });
+    // An older api's "reveals" count is not kept.
+    expect(out[0]).toEqual({ id: 'x', slug: 's', state: 'live' });
     expect(await fetchPostStatuses([])).toEqual([]);
-  });
-});
-
-describe('revealContact', () => {
-  it('uses the gateway path', () => {
-    expect(contactPath('house-help-kisumu')).toBe(
-      '/opportunities/opportunities/house-help-kisumu/contact'
-    );
-  });
-  it('returns the number with safe links only', async () => {
-    fetchMock.mockResolvedValue({
-      phone: '+254712345678',
-      method: 'both',
-      whatsapp_url: 'https://wa.me/254712345678',
-      tel_url: 'tel:+254712345678',
-    });
-    expect(await revealContact('s')).toEqual({
-      kind: 'ok',
-      contact: {
-        phone: '+254712345678',
-        method: 'both',
-        whatsappUrl: 'https://wa.me/254712345678',
-        telUrl: 'tel:+254712345678',
-      },
-    });
-    fetchMock.mockResolvedValue({
-      phone: '+254712345678',
-      whatsapp_url: 'javascript:alert(1)',
-      tel_url: 'tel:+254712345678;evil',
-    });
-    const r = await revealContact('s');
-    expect(r.kind === 'ok' && [r.contact.whatsappUrl, r.contact.telUrl]).toEqual([
-      undefined,
-      undefined,
-    ]);
-  });
-  it.each([
-    ['API 401: {"error":{"code":"unauthenticated"}}', 'signin'],
-    ['API 429: {"error":{"code":"reveal_limit","message":"try tomorrow"}}', 'limit'],
-    ['API 404: {"error":{"code":"not_available"}}', 'unavailable'],
-    ['API 500: {"error":{"code":"reveal_failed"}}', 'error'],
-    ['API 403: {"error":{"code":"forbidden"}}', 'error'],
-  ])('%s → %s', async (msg, kind) => {
-    fetchMock.mockRejectedValue(new Error(msg));
-    expect((await revealContact('s')).kind).toBe(kind);
   });
 });

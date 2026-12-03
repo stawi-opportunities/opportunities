@@ -158,29 +158,3 @@ func (s *EmployerEmbedSweep) Step(ctx context.Context) (int, error) {
 	}
 	return done, nil
 }
-
-// ContactRevealPurger is the store slice the reveal purge uses.
-type ContactRevealPurger interface {
-	PurgeContactReveals(ctx context.Context, now time.Time) (int64, error)
-}
-
-// ContactRevealPurge deletes old contact reveals (who saw which post's
-// number, and from which network) every interval.
-func ContactRevealPurge(store ContactRevealPurger, interval time.Duration) func(context.Context) error {
-	return func(ctx context.Context) error {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			if n, err := store.PurgeContactReveals(ctx, time.Now().UTC()); err != nil {
-				util.Log(ctx).WithError(err).Warn("contact reveal purge failed; retrying next tick")
-			} else if n > 0 {
-				util.Log(ctx).WithField("deleted", n).Info("contact reveal purge: old reveals deleted")
-			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-ticker.C:
-			}
-		}
-	}
-}

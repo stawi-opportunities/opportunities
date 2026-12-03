@@ -53,6 +53,7 @@ type Deps struct {
 	Talent      *FakeTalent
 	Partitions  *FakePartitions
 	Emails      *FakeEmails
+	Catalog     *FakeCatalog
 	// cfg is the service config, reused by OwnerDatastore.
 	cfg atsconfig.Config
 }
@@ -164,11 +165,13 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 	idem := repository.NewIdempotencyRepository(ctx, dbPool, workMan)
 
 	talent := NewFakeTalent()
+	catalog := &FakeCatalog{}
 	partitions := &FakePartitions{TenantID: "stawicv-tenant"}
 	emails := &FakeEmails{}
 	biz := business.NewService(business.Deps{
 		Workspaces:   repository.NewWorkspaceRepository(dbPool, TestRegistry),
 		Posts:        repository.NewPostRepository(dbPool, PostRegistry),
+		Catalog:      catalog,
 		Drafts:       repository.NewPostDraftRepository(dbPool, PostRegistry),
 		Partitions:   partitions,
 		Emails:       emails,
@@ -199,6 +202,7 @@ func (s *ATSBaseTestSuite) CreateServiceWith(t *testing.T, opts ServiceOptions) 
 		Talent:      talent,
 		Partitions:  partitions,
 		Emails:      emails,
+		Catalog:     catalog,
 		cfg:         cfg,
 	}
 }
