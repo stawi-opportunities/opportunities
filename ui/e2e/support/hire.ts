@@ -1,9 +1,11 @@
 import type { Page, Route } from '@playwright/test';
 import { API } from './mock';
 
-type Job = { id: string; title: string; description: string; location: string; status: string; visibility: string; opportunity_id?: string; employer_name?: string };
+/** workspace_id: the workspace the job is in (left out: every workspace sees it). Never sent. */
+type Job = { id: string; title: string; description: string; location: string; status: string; visibility: string; opportunity_id?: string; employer_name?: string; workspace_id?: string };
 type Role = 'owner' | 'recruiter' | 'interviewer';
-type WS = { id: string; name: string; members: { profile_id: string; role: Role }[] };
+/** kind personal: a poster's workspace for free job posts (left out: company). */
+type WS = { id: string; name: string; kind?: 'company' | 'personal'; members: { profile_id: string; role: Role }[] };
 type Inv = { id: string; workspace_id: string; email: string; role: Role; status: string; token: string; accepted_by?: string };
 
 /** The workspace every signed-in test starts in unless it seeds its own. */
@@ -24,6 +26,8 @@ const SELF_SERVICE = new Set([
 /** What each role may do (apps/ats proto role_bindings, coarsely). */
 const MANAGE = new Set(['InviteMember', 'ListInvites', 'RevokeInvite', 'ChangeMemberRole', 'RemoveMember']);
 const WRITE = new Set(['CreateJob', 'PublishJob', 'UnpublishJob', 'CloseJob', 'AdvanceApplication', 'HireApplication']);
+/** Refused in a personal workspace: posts are managed on the Post a job page (apps/ats). */
+const POST_MANAGED = new Set(['CreateJob', 'UpdateJob', 'PublishJob', 'UnpublishJob', 'CloseJob']);
 
 class RpcError extends Error {
   constructor(
@@ -92,7 +96,16 @@ export function hireBackend(
   let site = '';
   let ws: WS | undefined;
 
-  const wsOut = (w: WS) => ({ id: w.id, name: w.name, partition_id: `part_${w.id}`, role: w.members.find((m) => m.profile_id === caller)?.role });
+  // kind only for a personal workspace: the recorded wire (fixtures/hire-recorded.json) predates it.
+  const wsOut = (w: WS) => ({
+    id: w.id,
+    name: w.name,
+    partition_id: `part_${w.id}`,
+    role: w.members.find((m) => m.profile_id === caller)?.role,
+    ...(w.kind === 'personal' ? { kind: 'personal' } : {}),
+  });
+  const jobOut = ({ workspace_id: _ws, ...j }: Job) => j;
+  const inWs = (j: Job) => !j.workspace_id || j.workspace_id === ws?.id;
   const invOut = (i: Inv) => ({ id: i.id, email: i.email, role: i.role, status: i.status, accepted_by: i.accepted_by });
 
   const listMine = (b: Record<string, unknown>) => ({ interviews: ownApp(String(b.application_id)) ? (seed.interviews?.[String(b.application_id)] ?? []) : [] });
@@ -153,14 +166,14 @@ export function hireBackend(
     },
     GetDashboard: () => ({
       dashboard: {
-        open_jobs: jobs.filter((j) => j.status !== 'closed').length,
+        open_jobs: jobs.filter((j) => inWs(j) && j.status !== 'closed').length,
         active_applications: apps.filter((a) => a.status === 'active').length,
         interviews_this_week: 0,
         upcoming_interviews: [],
         needs_attention: [],
       },
     }),
-    ListJobs: () => ({ jobs }),
+    ListJobs: () => ({ jobs: jobs.filter(inWs).map(jobOut) }),
     CreateJob: (b) => {
       const job = {
         id: `job_${n++}`,
@@ -177,11 +190,11 @@ export function hireBackend(
     PublishJob: (b) => {
       const j = jobs.find((x) => x.id === b.id)!;
       // The listing id is the job id (apps/ats #262).
-      return { job: Object.assign(j, { visibility: 'published', opportunity_id: j.id, status: j.status === 'draft' ? 'open' : j.status }) };
+      return { job: jobOut(Object.assign(j, { visibility: 'published', opportunity_id: j.id, status: j.status === 'draft' ? 'open' : j.status })) };
     },
-    UnpublishJob: (b) => ({ job: Object.assign(jobs.find((j) => j.id === b.id)!, { visibility: 'private' }) }),
+    UnpublishJob: (b) => ({ job: jobOut(Object.assign(jobs.find((j) => j.id === b.id)!, { visibility: 'private' })) }),
     // Closing also takes the job off the board (apps/ats CloseJob).
-    CloseJob: (b) => ({ job: Object.assign(jobs.find((j) => j.id === b.id)!, { status: 'closed', visibility: 'private' }) }),
+    CloseJob: (b) => ({ job: jobOut(Object.assign(jobs.find((j) => j.id === b.id)!, { status: 'closed', visibility: 'private' })) }),
     ListApplications: (b) => ({ applications: apps.filter((a) => a.job_id === b.job_id) }),
     ListTalent: () => ({ talent: [] }),
     AdvanceApplication: (b) => {
@@ -252,6 +265,9 @@ export function hireBackend(
     if (!w || !role) throw new RpcError('permission_denied', 403, 'not a member of this workspace');
     if (MANAGE.has(method) && role !== 'owner') throw new RpcError('permission_denied', 403, 'owners only');
     if (WRITE.has(method) && role === 'interviewer') throw new RpcError('permission_denied', 403, 'recruiters only');
+    if (POST_MANAGED.has(method) && w.kind === 'personal') {
+      throw new RpcError('failed_precondition', 412, 'ats: a job post is changed on the Post a job page');
+    }
     return w;
   }
 

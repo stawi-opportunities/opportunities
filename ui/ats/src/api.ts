@@ -82,8 +82,23 @@ export type Slot = { start: string; end: string };
 
 export type Role = "owner" | "recruiter" | "interviewer";
 
-/** A company workspace and the signed-in person's role in it. */
-export type Workspace = { id: string; name: string; role: Role; created_at?: string };
+/**
+ * company: a Hire workspace. personal: the one made for someone's free job
+ * posts (households, small businesses); its jobs are managed on the Post a
+ * job page, not here.
+ */
+export type WorkspaceKind = "company" | "personal";
+
+/** A workspace and the signed-in person's role in it. */
+export type Workspace = { id: string; name: string; role: Role; kind: WorkspaceKind; created_at?: string };
+
+/** Where a personal workspace's posts are created, edited and closed. */
+export const MANAGE_POSTS_URL = "/post-job/#mine";
+
+export const isPersonal = (w: Pick<Workspace, "kind"> | null | undefined): boolean => w?.kind === "personal";
+
+/** The name shown for a workspace ("My job posts" for a personal one). */
+export const workspaceLabel = (w: Pick<Workspace, "kind" | "name">): string => (isPersonal(w) ? "My job posts" : w.name);
 
 export type Member = { profile_id: string; role: Role; created_at?: string };
 

@@ -14,6 +14,8 @@ import { CreateWorkspace } from "./pages/CreateWorkspace";
 import { InviteAccept } from "./pages/InviteAccept";
 import { WorkspaceProvider, useWorkspace } from "./workspace";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
+import { PostsNote } from "./components/PostsNote";
+import { isPersonal } from "./api";
 
 type Session = { ready: false } | { ready: true; mode: AuthMode; signedIn: boolean };
 
@@ -101,6 +103,7 @@ function Workspaced({ route, onSignedOut }: { route: ReturnType<typeof useRoute>
   // Keyed by workspace: switching reloads every page's data for the new one.
   return (
     <Shell section={route.section} headerExtra={<WorkspaceSwitcher />} key={state.current.id}>
+      {isPersonal(state.current) && <PostsNote />}
       {route.section === "today" && <Today />}
       {route.section === "jobs" && <Jobs />}
       {route.section === "pipeline" && <Pipeline jobId={route.jobId} />}
