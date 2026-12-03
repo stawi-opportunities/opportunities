@@ -28,6 +28,10 @@ var (
 	// BillingDuplicateSubscriptions counts second billing subscriptions
 	// paid while the candidate held another (cancelled, owed a refund).
 	BillingDuplicateSubscriptions metric.Int64Counter
+	// BillingRefundEventsMissed counts refunded subscription payments whose
+	// subscription.refunded event never arrived within the grace window
+	// (the reconciler applied them instead).
+	BillingRefundEventsMissed metric.Int64Counter
 )
 
 // Init registers all pipeline metrics with the global OTel meter provider.
@@ -123,6 +127,14 @@ func Init() error {
 	BillingDuplicateSubscriptions, err = meter.Int64Counter("billing.subscriptions.duplicate",
 		metric.WithDescription("Second seeker billing subscriptions paid while another was active: cancelled in billing, "+
 			"owed a refund (candidate_checkouts.activation_outcome='duplicate_subscription')"),
+	)
+	if err != nil {
+		return err
+	}
+
+	BillingRefundEventsMissed, err = meter.Int64Counter("billing.refund_events.missed",
+		metric.WithDescription("Refunded seeker subscription payments whose subscription.refunded event never arrived "+
+			"within the grace window; the reconciler applied them"),
 	)
 	if err != nil {
 		return err
@@ -305,4 +317,13 @@ func RecordBillingDuplicateSubscription() {
 		return
 	}
 	BillingDuplicateSubscriptions.Add(context.Background(), 1)
+}
+
+// RecordBillingRefundEventMissed counts a refunded subscription payment the
+// reconciler applied because billing's subscription.refunded never came.
+func RecordBillingRefundEventMissed() {
+	if BillingRefundEventsMissed == nil {
+		return
+	}
+	BillingRefundEventsMissed.Add(context.Background(), 1)
 }

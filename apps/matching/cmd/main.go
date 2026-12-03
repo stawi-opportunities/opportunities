@@ -1186,7 +1186,8 @@ func main() {
 			// Refunds of seeker plan payments (passes and subscriptions)
 			// end the paid period: checkout's ?include=refunds signal.
 			refundReader := billing.NewHTTPCheckoutClient(cfg.CheckoutServiceURI, cfg.CheckoutInternalToken, cfg.CheckoutPublicBaseURL)
-			billingReconciler = billingReconciler.WithRefundWatch(refundReader, checkoutStore, candidateRepo, billingCollection)
+			billingReconciler = billingReconciler.WithRefundWatch(refundReader, checkoutStore, candidateRepo, billingCollection).
+				WithRefundEventGrace(cfg.BillingRefundEventGrace)
 		}
 		mux.Handle("POST /_admin/billing/reconcile", httpmw.RequireAdmin(adminAuth, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			res, recErr := billingReconciler.Run(r.Context())

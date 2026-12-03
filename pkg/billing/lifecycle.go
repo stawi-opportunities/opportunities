@@ -199,7 +199,8 @@ func (h *LifecycleHandler) paid(ctx context.Context, evt LifecycleEvent) error {
 // idempotent path as a refunded checkout (SubscriptionMirror) ends the
 // period it paid for, then the subscription is cancelled in billing so it
 // never renews. The cancel runs on every delivery (billing answers
-// FailedPrecondition once it is no longer active), so a failed cancel is
+// FailedPrecondition once it is no longer active, NotFound once it is
+// gone: both are done), so a failed cancel is
 // retried by redelivery even though the refund was already applied. A
 // subscription with no candidate row is still cancelled.
 func (h *LifecycleHandler) refunded(ctx context.Context, evt LifecycleEvent) error {
@@ -236,8 +237,7 @@ func (h *LifecycleHandler) refunded(ctx context.Context, evt LifecycleEvent) err
 	if h.Collection == nil {
 		return fmt.Errorf("%w: cannot cancel refunded subscription %s", ErrGatewayUnavailable, evt.SubscriptionID)
 	}
-	if _, err := h.Collection.CancelSubscription(ctx, evt.SubscriptionID); err != nil &&
-		connect.CodeOf(err) != connect.CodeFailedPrecondition { // not active: nothing left to renew
+	if _, err := h.Collection.CancelSubscription(ctx, evt.SubscriptionID); !CancelDone(err) {
 		return fmt.Errorf("billing lifecycle: cancel refunded subscription: %w", err)
 	}
 	return nil

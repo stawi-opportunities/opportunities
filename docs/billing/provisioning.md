@@ -88,8 +88,9 @@ reconciler  also reads every billing subscriber with GetSubscription (events are
             best-effort) and watches refunds of seeker plan payments for 30 days
             (checkout GET /internal/v1/sessions/{ref}?include=refunds): full →
             a pass ends now (free plan), once; a subscription payment is only
-            recorded (the subscription.refunded event ends its period) and the
-            refunded subscription's CancelSubscription is retried; partial →
+            recorded (the subscription.refunded event ends its period; past
+            BILLING_REFUND_EVENT_GRACE without it the reconciler applies it) and
+            the refunded subscription's CancelSubscription is retried; partial →
             recorded only
 cancel      POST /billing/cancel → CollectionService.CancelSubscription (end of
             period); a one-month pass only turns its reminders off
@@ -113,6 +114,28 @@ seeker plan checkout in the ledger (`candidate_checkouts`) for 30 days
 after payment (a buffer past the 14-day policy for refunds issued late).
 It ends one-month passes itself; on a subscription checkout it only
 records `refund_state = full` and leaves the row to the event.
+
+If the event never comes (billing older than v0.13.5, its refund checks
+off, a refund billing does not publish, invoices paid before the
+upgrade, a lost delivery), the reconciler applies a recorded refund
+itself once it has waited `BILLING_REFUND_EVENT_GRACE` (default 52h, two
+of billing's daily refund checks plus a margin; measured from
+`refund_checked_at`, when the watch recorded it). It reads the
+subscription with GetSubscription and takes the refunded period to be the
+first monthly period end more than 7 days after the payment, then runs
+the event's own path (`ApplySubscriptionRefund`, so a late event is a
+no-op) and cancels the subscription. Each fallback logs an error and
+counts `billing.refund_events.missed`: a steady count means the event is
+not arriving and billing should be checked. Only rows the checkout watch
+has seen are covered: an automatically charged renewal has no ledger row,
+so its refund depends on the event alone.
+
+**Rollout:** deploy service-billing v0.13.5 or later with its refund
+checks on before (or with) this release; the fallback covers misses, not
+a billing that never publishes.
+
+A billing CancelSubscription answered FailedPrecondition (no longer
+active) or NotFound (no such subscription) is done and not retried.
 
 | Payment | In the ledger? | What ends access on a full refund |
 |---|---|---|

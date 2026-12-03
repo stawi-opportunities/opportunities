@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 
 	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
@@ -158,15 +157,14 @@ const BillingSyncAfterEnd = 30 * 24 * time.Hour
 
 // CancelDuplicateSubscription cancels a duplicate billing subscription (see
 // ErrDuplicateSubscription) so it never renews, and counts it. A
-// FailedPrecondition from billing means it is no longer active: nothing is
-// left to cancel. Other errors are returned for a retry.
+// FailedPrecondition (no longer active) or NotFound from billing leaves
+// nothing to cancel. Other errors are returned for a retry.
 func CancelDuplicateSubscription(ctx context.Context, collection CollectionClient, candidateKey, subscriptionID string) error {
 	log := util.Log(ctx).WithField("candidate_id", candidateKey).WithField("subscription_id", subscriptionID)
 	if collection == nil {
 		return fmt.Errorf("%w: cannot cancel duplicate subscription %s", ErrGatewayUnavailable, subscriptionID)
 	}
-	if _, err := collection.CancelSubscription(ctx, subscriptionID); err != nil &&
-		connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if _, err := collection.CancelSubscription(ctx, subscriptionID); !CancelDone(err) {
 		return fmt.Errorf("billing: cancel duplicate subscription %s: %w", subscriptionID, err)
 	}
 	telemetry.RecordBillingDuplicateSubscription()

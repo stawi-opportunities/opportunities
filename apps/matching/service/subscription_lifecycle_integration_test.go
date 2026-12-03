@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -35,6 +36,7 @@ type billingFake struct {
 	refunds   map[string]billing.RefundStatus
 	starts    []billing.StartSubscriptionRequest
 	sessionOf map[string]string // session ref -> subscription id
+	cancelErr error             // CancelSubscription answer (recorded either way)
 }
 
 func newBillingFake() *billingFake {
@@ -76,6 +78,9 @@ func (f *billingFake) CancelSubscription(_ context.Context, id string) (billing.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cancels = append(f.cancels, id)
+	if f.cancelErr != nil {
+		return billing.CancelSubscriptionResult{}, f.cancelErr
+	}
 	s := f.subs[id]
 	s.CancelAtPeriodEnd = true
 	f.subs[id] = s
@@ -481,4 +486,129 @@ func TestSubscriptionLifecycle_PassHoldersKeepTheirPass(t *testing.T) {
 	require.Equal(t, 1, res.RefundsApplied)
 	require.Equal(t, domain.SubscriptionFree, e.row(cand.ID).Subscription)
 	require.Empty(t, e.bill.cancels, "a pass has no billing subscription to cancel")
+}
+
+// deferRefund subscribes profile sub, reports its signup refunded in full
+// at checkout and runs the watch: the refund is recorded and left to
+// billing's subscription.refunded event.
+func (e *subsEnv) deferRefund(sub string) (*domain.CandidateProfile, string, string) {
+	e.t.Helper()
+	cand, billingSub, ref := e.subscribe(sub)
+	e.bill.set(func(f *billingFake) {
+		f.refunds[ref] = billing.RefundStatus{State: billing.RefundFull, Amount: "10.00"}
+	})
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(e.t, err)
+	require.Equal(e.t, domain.SubscriptionPaid, e.row(cand.ID).Subscription, "deferred to the event")
+	return cand, billingSub, ref
+}
+
+func (e *subsEnv) cancelsOf(sub string) int {
+	e.bill.mu.Lock()
+	defer e.bill.mu.Unlock()
+	n := 0
+	for _, c := range e.bill.cancels {
+		if c == sub {
+			n++
+		}
+	}
+	return n
+}
+
+// When billing's subscription.refunded never arrives, the reconciler
+// applies the recorded refund itself after the grace window: once, through
+// the event's own path, with the subscription cancelled; a late event is
+// then a no-op.
+func TestSubscriptionLifecycle_MissedRefundEventFallsBackAfterGrace(t *testing.T) {
+	e := newSubsEnv(t)
+	const sub = "prof_refund_missed"
+	cand, billingSub, ref := e.deferRefund(sub)
+
+	// Within the grace window: untouched.
+	res, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Zero(t, res.RefundEventsMissed)
+	require.Equal(t, domain.SubscriptionPaid, e.row(cand.ID).Subscription)
+	require.Zero(t, e.cancelsOf(billingSub))
+
+	// Past it: applied once, renewal cancelled.
+	e.exec(`UPDATE candidate_checkouts SET refund_checked_at = now() - interval '53 hours' WHERE prompt_id = $1`, ref)
+	res, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, res.RefundEventsMissed)
+	require.Equal(t, 1, res.RefundsApplied)
+	row := e.row(cand.ID)
+	require.Equal(t, domain.SubscriptionFree, row.Subscription)
+	require.False(t, row.CurrentPeriodEnd.After(time.Now()))
+	require.Equal(t, []int{1, 3}, e.caps(sub))
+	require.Equal(t, 1, e.cancelsOf(billingSub))
+
+	res, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Zero(t, res.RefundEventsMissed)
+	require.Equal(t, 1, e.cancelsOf(billingSub), "the cancel is recorded done")
+
+	// The event arriving late changes nothing (its cancel is a no-op for billing).
+	var invoice string
+	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT billing_invoice_id FROM candidate_checkouts WHERE prompt_id=$1`, ref).
+		Scan(&invoice))
+	e.deliver(billing.LifecycleEvent{Event: billing.LifecycleRefunded, SubscriptionID: billingSub, ExternalEntityID: cand.ID,
+		ExternalEntityType: billing.ExternalEntityTypeSeeker, InvoiceID: invoice,
+		Data: map[string]any{"period_end": time.Now().AddDate(0, 1, 0).UTC().Format(time.RFC3339), "refund_state": "full"}})
+	require.Equal(t, domain.SubscriptionFree, e.row(cand.ID).Subscription)
+	var applied int
+	require.NoError(t, e.db.QueryRowContext(e.ctx,
+		`SELECT count(*) FROM billing_lifecycle_receipts WHERE key = $1`,
+		billing.ReceiptKey(billing.LifecycleRefunded, billingSub, invoice)).Scan(&applied))
+	require.Equal(t, 1, applied, "one per-invoice receipt: the fallback's")
+}
+
+// The fallback keeps a later renewal: the refunded signup's period is the
+// first billing period end after it was paid.
+func TestSubscriptionLifecycle_MissedSignupRefundAfterRenewalKeepsIt(t *testing.T) {
+	e := newSubsEnv(t)
+	cand, billingSub, ref := e.deferRefund("prof_refund_missed_renewed")
+	// Billing renewed it a month on; the paid period moved with it.
+	renewed := e.row(cand.ID).BillingPeriodEnd.AddDate(0, 1, 0)
+	e.bill.set(func(f *billingFake) {
+		s := f.subs[billingSub]
+		s.CurrentPeriodEnd = renewed
+		f.subs[billingSub] = s
+	})
+	e.deliver(billing.LifecycleEvent{Event: billing.LifecycleBilled, SubscriptionID: billingSub, ExternalEntityID: cand.ID,
+		ExternalEntityType: billing.ExternalEntityTypeSeeker, InvoiceID: "inv_renewal_1", State: "ACTIVE",
+		Data: map[string]any{"currentPeriodEnd": renewed.Format(time.RFC3339)}})
+	e.exec(`UPDATE candidate_checkouts SET refund_checked_at = now() - interval '53 hours' WHERE prompt_id = $1`, ref)
+
+	res, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, res.RefundEventsMissed)
+	row := e.row(cand.ID)
+	require.Equal(t, domain.SubscriptionPaid, row.Subscription, "the renewed month was not refunded")
+	require.True(t, renewed.Equal(*row.CurrentPeriodEnd))
+	require.Equal(t, 1, e.cancelsOf(billingSub), "it still never renews again")
+}
+
+// Billing answering NotFound to the cancel of a refunded subscription
+// leaves nothing to retry, from the event and from the reconciler.
+func TestSubscriptionLifecycle_RefundCancelNotFoundIsDone(t *testing.T) {
+	e := newSubsEnv(t)
+	cand, billingSub, ref := e.deferRefund("prof_refund_cancel_gone")
+	e.bill.set(func(f *billingFake) { f.cancelErr = connect.NewError(connect.CodeNotFound, "no such subscription") })
+	var invoice string
+	require.NoError(t, e.db.QueryRowContext(e.ctx, `SELECT billing_invoice_id FROM candidate_checkouts WHERE prompt_id=$1`, ref).
+		Scan(&invoice))
+	e.deliver(billing.LifecycleEvent{Event: billing.LifecycleRefunded, SubscriptionID: billingSub, ExternalEntityID: cand.ID,
+		ExternalEntityType: billing.ExternalEntityTypeSeeker, InvoiceID: invoice,
+		Data: map[string]any{"period_end": e.row(cand.ID).BillingPeriodEnd.UTC().Format(time.RFC3339), "refund_state": "full"}})
+	require.Equal(t, domain.SubscriptionFree, e.row(cand.ID).Subscription)
+	require.Equal(t, 1, e.cancelsOf(billingSub))
+
+	res, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Zero(t, res.Errors)
+	require.Equal(t, 2, e.cancelsOf(billingSub), "the retry pass asks once")
+	_, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, e.cancelsOf(billingSub), "then it is done")
 }

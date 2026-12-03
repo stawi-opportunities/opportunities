@@ -160,3 +160,48 @@ func TestLifecycleHandler_RefundedRedeliveryRetriesTheCancelOnly(t *testing.T) {
 		Data: map[string]any{"lastRenewError": billing.ReasonNoSavedInstrument}})))
 	require.Empty(t, f.notices, "no renewal reminder for a refunded subscription")
 }
+
+func TestRefundedPeriodEnd(t *testing.T) {
+	t.Parallel()
+	// Anchored at a signup activated 2027-01-10 12:00, paid a minute before.
+	current := time.Date(2027, 3, 10, 12, 0, 0, 0, time.UTC)
+	at := func(m time.Month, d, h, min int) *time.Time {
+		v := time.Date(2027, m, d, h, min, 0, 0, time.UTC)
+		return &v
+	}
+	tests := []struct {
+		name   string
+		paidAt *time.Time
+		want   time.Time
+	}{
+		{"signup two periods ago: its first month", at(1, 10, 11, 59), time.Date(2027, 2, 10, 12, 0, 0, 0, time.UTC)},
+		{"renewal paid at the boundary: the month it opened", at(2, 10, 12, 1), current},
+		{"renewal paid days late on its hosted page", at(2, 14, 8, 0), current},
+		{"unknown payment time", nil, time.Time{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.True(t, tc.want.Equal(billing.RefundedPeriodEnd(tc.paidAt, current)),
+				"got %s", billing.RefundedPeriodEnd(tc.paidAt, current))
+		})
+	}
+	require.True(t, billing.RefundedPeriodEnd(at(2, 10, 12, 1), time.Time{}).IsZero(), "no current period")
+}
+
+func TestCancelDone(t *testing.T) {
+	t.Parallel()
+	require.True(t, billing.CancelDone(nil))
+	require.True(t, billing.CancelDone(connect.NewError(connect.CodeFailedPrecondition, "not active")))
+	require.True(t, billing.CancelDone(connect.NewError(connect.CodeNotFound, "gone")))
+	require.False(t, billing.CancelDone(connect.NewError(connect.CodeUnavailable, "down")))
+	require.False(t, billing.CancelDone(errors.New("boom")))
+}
+
+func TestLifecycleHandler_RefundedCancelNotFoundIsDone(t *testing.T) {
+	t.Parallel()
+	f := newLifecycleFixture()
+	f.coll.cancelErr = connect.NewError(connect.CodeNotFound, "no such subscription")
+	require.NoError(t, f.h.Handle(context.Background(), nil, refundEvent(t, "inv_nf", nil)))
+	require.Equal(t, []string{"sub_1"}, f.coll.cancels)
+}

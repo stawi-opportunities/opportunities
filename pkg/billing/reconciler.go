@@ -2,11 +2,14 @@ package billing
 
 import (
 	"context"
-
-	"connectrpc.com/connect/v2"
+	"errors"
+	"fmt"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
+
+	"github.com/stawi-opportunities/opportunities/pkg/telemetry"
 )
 
 // SubscriptionFinalizer applies cancel-at-period-end when the paid period
@@ -34,7 +37,11 @@ type Reconciler struct {
 	collection CollectionClient
 	refunds    SessionRefundReader
 	refundRows RefundStore
-	now        func() time.Time
+	// refundEventGrace is how long a subscription checkout's full refund
+	// waits for billing's subscription.refunded event before the watch
+	// applies it itself (DefaultRefundEventGrace when zero).
+	refundEventGrace time.Duration
+	now              func() time.Time
 }
 
 // RefundStore is the refund-watch persistence. *Store implements it.
@@ -42,6 +49,10 @@ type RefundStore interface {
 	ListRefundWatch(ctx context.Context, since time.Time, limit int) ([]Checkout, error)
 	RecordRefundCheck(ctx context.Context, promptID, state, amount string) error
 	ListRefundCancelPending(ctx context.Context, limit int) ([]Checkout, error)
+	// ListRefundDeferred returns subscription checkouts whose full refund
+	// was recorded (deferred to the subscription.refunded event) at or
+	// before before and is still not applied, oldest first.
+	ListRefundDeferred(ctx context.Context, before time.Time, limit int) ([]Checkout, error)
 	MarkRefundCancelled(ctx context.Context, promptID string) error
 }
 
@@ -62,6 +73,28 @@ func (r *Reconciler) WithSubscriptionSync(reader SubscriptionReader, mirror Subs
 func (r *Reconciler) WithRefundWatch(refunds SessionRefundReader, rows RefundStore, mirror SubscriptionMirror, collection CollectionClient) *Reconciler {
 	r.refunds, r.refundRows, r.mirror, r.collection = refunds, rows, mirror, collection
 	return r
+}
+
+// DefaultRefundEventGrace is how long a recorded full refund of a
+// subscription payment waits for billing's subscription.refunded event:
+// two of billing's daily refund checks plus a margin.
+const DefaultRefundEventGrace = 52 * time.Hour
+
+// WithRefundEventGrace sets how long a subscription payment's full refund
+// waits for billing's subscription.refunded event before the reconciler
+// applies it (non-positive keeps DefaultRefundEventGrace).
+func (r *Reconciler) WithRefundEventGrace(d time.Duration) *Reconciler {
+	if d > 0 {
+		r.refundEventGrace = d
+	}
+	return r
+}
+
+func (r *Reconciler) eventGrace() time.Duration {
+	if r.refundEventGrace > 0 {
+		return r.refundEventGrace
+	}
+	return DefaultRefundEventGrace
 }
 
 func (r *Reconciler) clock() time.Time {
@@ -109,6 +142,10 @@ type ReconcileResult struct {
 	// one); RefundsPartial: partial refunds recorded.
 	RefundsApplied int `json:"refunds_applied"`
 	RefundsPartial int `json:"refunds_partial"`
+	// RefundEventsMissed: subscription payment refunds whose
+	// subscription.refunded event never came within the grace window,
+	// applied by the reconciler instead.
+	RefundEventsMissed int `json:"refund_events_missed"`
 }
 
 // Run sweeps pending checkouts once. Per-checkout errors are logged and
@@ -391,7 +428,131 @@ func (r *Reconciler) watchRefunds(ctx context.Context, res *ReconcileResult) {
 			}
 		}
 	}
+	r.applyDeferredRefunds(ctx, res)
 	r.cancelRefundedSubscriptions(ctx, res)
+}
+
+// applyDeferredRefunds is the fallback for a subscription payment's full
+// refund whose subscription.refunded event never arrived within the grace
+// window (older billing, refund checks off, a refund billing does not
+// publish, a lost delivery). The refunded period is the first of billing's
+// monthly period ends after the payment (from GetSubscription's current
+// period end); it is applied through ApplySubscriptionRefund, the event's
+// own path, so a later event is a no-op, and the claimed row's billing
+// cancel is retried by cancelRefundedSubscriptions.
+func (r *Reconciler) applyDeferredRefunds(ctx context.Context, res *ReconcileResult) {
+	log := util.Log(ctx)
+	rows, err := r.refundRows.ListRefundDeferred(ctx, r.clock().Add(-r.eventGrace()), r.batch)
+	if err != nil {
+		res.Errors++
+		log.WithError(err).Warn("billing: reconcile: list deferred refunds failed")
+		return
+	}
+	for _, c := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		l := log.WithField("prompt_id", c.PromptID).WithField("candidate_id", c.CandidateID).
+			WithField("subscription_id", c.BillingSubscriptionID).WithField("invoice_id", c.BillingInvoiceID)
+		if r.subReader == nil {
+			res.Errors++
+			l.Error("billing: reconcile: subscription refund event missed and no billing reader to apply it; refund it by hand")
+			continue
+		}
+		var current time.Time
+		sub, sErr := r.subReader.GetSubscription(ctx, c.BillingSubscriptionID)
+		switch {
+		case sErr == nil:
+			current = sub.CurrentPeriodEnd
+		case errors.Is(sErr, ErrNotFound):
+			// Gone from billing: no period to tell apart; the held one ends.
+		default:
+			res.Errors++
+			l.WithError(sErr).Warn("billing: reconcile: read refunded subscription failed; retrying next run")
+			continue
+		}
+		telemetry.RecordBillingRefundEventMissed()
+		res.RefundEventsMissed++
+		l.Error("billing: reconcile: subscription.refunded never arrived for a refunded subscription payment; applying it")
+		out, aErr := r.mirror.ApplySubscriptionRefund(ctx, SubscriptionRefund{
+			CandidateKey:   c.CandidateID,
+			SubscriptionID: c.BillingSubscriptionID,
+			InvoiceID:      c.BillingInvoiceID,
+			PeriodEnd:      RefundedPeriodEnd(c.PaidAt, current),
+		})
+		if errors.Is(aErr, ErrCandidateUnknown) {
+			// Nothing to end; still stop the subscription renewing, and look
+			// again after another grace window.
+			if cErr := r.cancelRefunded(ctx, c.BillingSubscriptionID); cErr != nil {
+				res.Errors++
+				l.WithError(cErr).Warn("billing: reconcile: cancel refunded subscription failed; retrying")
+			}
+			if tErr := r.refundRows.RecordRefundCheck(ctx, c.PromptID, RefundFull, ""); tErr != nil {
+				res.Errors++
+				l.WithError(tErr).Warn("billing: reconcile: touch deferred refund failed")
+			}
+			continue
+		}
+		if aErr != nil {
+			res.Errors++
+			l.WithError(aErr).Error("billing: reconcile: apply missed subscription refund failed")
+			continue
+		}
+		if out.Applied {
+			res.RefundsApplied++
+			l.WithField("ended_access", out.EndedAccess).Info("billing: reconcile: missed subscription refund applied")
+		}
+	}
+}
+
+// RefundedPeriodEnd is the end of the monthly billing period a payment at
+// paidAt paid for, given billing's current period end: the first period
+// end more than refundPeriodSlack after the payment. A signup pays the
+// month from its activation (whose start, the anchor, falls just after
+// the payment); a renewal paid on its hosted page, at or some days after
+// the old period end, pays the month ending a month later. Zero when
+// either is unknown (the refund is then taken as the current period's).
+func RefundedPeriodEnd(paidAt *time.Time, current time.Time) time.Time {
+	if paidAt == nil || current.IsZero() {
+		return time.Time{}
+	}
+	floor := paidAt.UTC().Add(refundPeriodSlack)
+	end := current.UTC()
+	for end.AddDate(0, -1, 0).After(floor) {
+		end = end.AddDate(0, -1, 0)
+	}
+	return end
+}
+
+// refundPeriodSlack separates the period a payment opened (it ends about a
+// month later) from a period boundary right after the payment (a signup's
+// anchor is set at activation, just after it was paid).
+const refundPeriodSlack = 7 * 24 * time.Hour
+
+// cancelRefunded cancels a refunded subscription in billing; done when
+// billing says it is no longer active or does not exist.
+func (r *Reconciler) cancelRefunded(ctx context.Context, subscriptionID string) error {
+	if r.collection == nil {
+		return fmt.Errorf("%w: cannot cancel refunded subscription %s", ErrGatewayUnavailable, subscriptionID)
+	}
+	if _, err := r.collection.CancelSubscription(ctx, subscriptionID); !CancelDone(err) {
+		return err
+	}
+	return nil
+}
+
+// CancelDone reports whether a billing CancelSubscription answer leaves
+// nothing to retry: accepted, no longer active (FailedPrecondition), or no
+// such subscription (NotFound).
+func CancelDone(err error) bool {
+	if err == nil {
+		return true
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeFailedPrecondition, connect.CodeNotFound:
+		return true
+	}
+	return errors.Is(err, ErrNotFound)
 }
 
 // cancelRefundedSubscriptions cancels the billing subscription of every
@@ -413,8 +574,7 @@ func (r *Reconciler) cancelRefundedSubscriptions(ctx context.Context, res *Recon
 			return
 		}
 		l := log.WithField("prompt_id", c.PromptID).WithField("subscription_id", c.BillingSubscriptionID)
-		if _, cErr := r.collection.CancelSubscription(ctx, c.BillingSubscriptionID); cErr != nil &&
-			connect.CodeOf(cErr) != connect.CodeFailedPrecondition { // not active: nothing left to renew
+		if _, cErr := r.collection.CancelSubscription(ctx, c.BillingSubscriptionID); !CancelDone(cErr) {
 			res.Errors++
 			l.WithError(cErr).Warn("billing: reconcile: cancel refunded subscription failed; retrying next run")
 			continue

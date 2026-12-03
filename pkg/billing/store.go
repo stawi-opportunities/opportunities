@@ -624,6 +624,29 @@ WHERE prompt_id = $1`
 	return nil
 }
 
+// ListRefundDeferred returns subscription checkouts whose full refund was
+// recorded at or before before (refund_checked_at: the watch defers them
+// to billing's subscription.refunded event) and is still not applied,
+// oldest first, up to limit.
+func (s *Store) ListRefundDeferred(ctx context.Context, before time.Time, limit int) ([]Checkout, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	const q = `
+SELECT ` + checkoutColumns + `
+FROM candidate_checkouts
+WHERE status = 'paid' AND refund_state = 'full' AND refund_applied_at IS NULL
+  AND (kind = 'subscription' OR billing_subscription_id <> '')
+  AND refund_checked_at <= $1
+ORDER BY refund_checked_at
+LIMIT $2`
+	rows, err := s.db.QueryContext(ctx, q, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("billing: list deferred refunds: %w", err)
+	}
+	return collectRows(rows, "deferred refunds")
+}
+
 // ListRefundCancelPending returns refunded subscription checkouts whose
 // renewal has not been cancelled in billing yet.
 func (s *Store) ListRefundCancelPending(ctx context.Context, limit int) ([]Checkout, error) {

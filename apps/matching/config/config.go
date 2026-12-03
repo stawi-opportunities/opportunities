@@ -321,6 +321,11 @@ type CandidatesConfig struct {
 	// BillingReconcileBatch bounds how many pending checkouts one
 	// POST /_admin/billing/reconcile sweep examines.
 	BillingReconcileBatch int `env:"BILLING_RECONCILE_BATCH" envDefault:"200"`
+	// BillingRefundEventGrace is how long a full refund of a subscription
+	// payment, seen by the checkout refund watch, waits for billing's
+	// subscription.refunded event before the reconciler applies it itself
+	// (two of billing's daily refund checks plus a margin).
+	BillingRefundEventGrace time.Duration `env:"BILLING_REFUND_EVENT_GRACE" envDefault:"52h"`
 	// BillingSubscriptionsURI is service-billing (BillingService +
 	// CollectionService). When set, seeker plans are sold as monthly
 	// subscriptions kept in billing: checkout calls StartSubscription, the
