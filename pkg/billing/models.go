@@ -45,7 +45,7 @@ type CheckoutRecord struct {
 	// BillingSessionRef is billing's checkout session of a one-time
 	// purchase invoiced in billing (kind "invoice"); prompt_id is then the
 	// purchase id, which is the invoice's source_ref.
-	BillingSessionRef string `gorm:"type:text;not null;default:'';index"`
+	BillingSessionRef string `gorm:"type:text;not null;default:'';uniqueIndex:uidx_candidate_checkouts_session_ref,where:billing_session_ref <> ''"`
 	// RefundState is the checkout refund signal last read for the paid
 	// session: '' (none), partial or full; RefundedAmount its amount.
 	RefundState    string `gorm:"type:text;not null;default:''"`

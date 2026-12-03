@@ -613,6 +613,10 @@ func TestActivator_InvoicedPurchaseResolvesBySessionRef(t *testing.T) {
 		Status: billing.StatusRedirect, AmountCents: 500, Currency: "USD",
 		Kind: billing.KindInvoice, BillingInvoiceID: "inv_wh", BillingSessionRef: "sess_wh",
 	}))
+	require.Error(t, s.Create(ctx, billing.Checkout{
+		PromptID: "chk_inv_dup", CandidateID: "cand_wh", PlanID: string(billing.ProductATSReport),
+		Kind: billing.KindInvoice, BillingSessionRef: "sess_wh",
+	}), "one billing session pays one purchase")
 	// An unrelated pending row with no session ref must never match an empty ref.
 	require.NoError(t, s.Create(ctx, billing.Checkout{PromptID: "chk_other", CandidateID: "c2", PlanID: "pro"}))
 
