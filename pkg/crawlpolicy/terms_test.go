@@ -42,6 +42,19 @@ func TestTermsForbidden(t *testing.T) {
 		{"https://theugandanjobline.com/2026/12/human-resource-officer.html", true},
 		{"https://www.theugandanjobline.com", true},
 		{"https://fuzu.example.org", false},
+		// Sector sources (2026-12-04): employers' career sites whose terms
+		// forbid it.
+		{"https://www.emiratesgroupcareers.com/api/v1/jobs/", true},
+		{"https://careers.qatarairways.com/global/sitemap.xml", true},
+		{"https://jobs.royalcaribbeangroup.com/sitemap.xml", true},
+		{"https://www.royalcaribbean.com/legal", true},
+		{"https://jobs.dsv.com/sitemap.xml", true},
+		{"https://careers.fedex.com/jobs", true},
+		{"https://www.allcruisejobs.com/", true},
+		{"https://www.aviationjobsearch.com/en-GB/sitemap/jobs.xml", false},
+		{"https://www.amazon.jobs/en/search.json", false},
+		{"https://qatarairways.com.evil.test", false},
+		{"https://notdsv.com", false},
 	}
 	for _, tc := range cases {
 		if got := TermsForbidden(tc.in); got != tc.want {

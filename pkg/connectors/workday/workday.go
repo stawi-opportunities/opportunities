@@ -535,6 +535,24 @@ var africaFilteredBoards = map[string]bool{
 	"mastercard/corporatecareers":                 true, // Mastercard
 }
 
+// worldwideSectorBoards are Workday boards added for a sector the owner
+// asked for worldwide (aviation, shipping and logistics, 2026-12-04:
+// "crawl for ... airline opportunities, ... sea or marine opportunities,
+// trucking or general logistics"): modest boards (well under 3,000
+// postings) of employers that hire across borders, so every posting is
+// kept and no market filter applies. Each entry is a deliberate exception
+// to the rule that a Workday board added after the filter is
+// Africa-filtered (pkg/seeds TestWorkdayAfricaFilterOnlyOnBoardsAddedForAfrica).
+var worldwideSectorBoards = map[string]bool{
+	"wilhelmsen/wilhelmsen": true, // Wilhelmsen (ship management, ships agency, maritime services)
+}
+
+// WorldwideSector reports whether the board was added worldwide for a
+// sector (worldwideSectorBoards) rather than for its African postings.
+func (b Board) WorldwideSector() bool {
+	return worldwideSectorBoards[strings.ToLower(b.Tenant+"/"+b.Site)]
+}
+
 // AfricaFiltered reports whether the board keeps only postings someone in
 // Africa can take (africaFilteredBoards).
 func (b Board) AfricaFiltered() bool {

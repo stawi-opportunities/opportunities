@@ -50,9 +50,11 @@ The crawler takes no shortcuts round a site's signals:
   the robots.txt and terms check it was added on.
 - **Terms.** Boards whose terms forbid automated collection are refused at
   the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
-  BrighterMonday, LinkedIn and Indeed, every domain; and the Oracle
+  BrighterMonday, LinkedIn and Indeed, every domain, and the sector
+  employers Emirates Group, Qatar Airways, Royal Caribbean, DSV, FedEx
+  and All Cruise Jobs; and the Oracle
   Recruiting Cloud career sites of IOM, Save the Children, Mr Price,
-  Ecobank, Hilton and Marriott by host, UNDP, UN Women and UNFPA by host and site), and their
+  Ecobank, Hilton, Marriott and DP World by host, UNDP, UN Women and UNFPA by host and site), and their
   seeds insert paused. The admin create, verify and dry-run paths and source
   discovery refuse them too (`sourceverify.IsBlockedURL`). On a host denied
   by site, the path is decoded and cleaned (`//`, `.` and `..`) before the
@@ -481,6 +483,58 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   house helps and drivers for the Gulf, the kind of post scams use. A
   seed edit only reaches new environments; set it on the live row through
   the admin.
+- **Sector sources: aviation, shipping, logistics** (owner, 2026-12-04:
+  "airline opportunities, ... sea or marine opportunities, trucking or
+  general logistics ... all fair meaningful jobs"). Seeds in
+  `seeds/sectors/{aviation,maritime,logistics}.json`. The market rule for
+  sector work: an employer or board whose jobs are open to international
+  applicants (airlines, Gulf employers, shipping and cruise crew) and that
+  holds fewer than about 3,000 postings is crawled **worldwide** (no
+  market filter); a board of national hourly hiring (Amazon, DHL, UPS,
+  FedEx) or of more than about 3,000 postings is Africa-filtered. A
+  Workday board added worldwide is named in
+  `workday.worldwideSectorBoards`, the one exception to "every Workday
+  board added since the filter is Africa-filtered" (the seed guard test
+  checks both lists). Each source re-checked live with the
+  `opportunities-bot` UA.
+
+  | Source | robots.txt | Terms | Verdict |
+  |---|---|---|---|
+  | Aviation Job Search (`aviationjobsearch.com`, worldwide aviation board) | allow (job sitemap and job pages) | terms forbid scraping the CV database only | **Added** worldwide: `aviationjobsearch` |
+  | Saudia Group (`careers.saudia.com`, SuccessFactors) | allow | saudia.com answers an Incapsula challenge (unread); the career site links none | **Added** worldwide: `successfactors-sitemap` |
+  | Amazon Jobs (`amazon.jobs/en/search.json`) | allow (only AhrefsBot is closed) | legal notices page has no clause on robots or reuse | **Added**, African countries only: `amazon-jobs-africa` |
+  | Wilhelmsen (`wilhelmsen.wd3`, Workday) | allow at first; after a few requests the host answered a Cloudflare challenge (429, `cf-mitigated: challenge`) | wilhelmsen.com disclaimer and terms: privacy only | **Paused** (pending review): `worldwideSectorBoards` |
+  | Emirates Group incl. dnata (`emiratesgroupcareers.com/api/v1/jobs/`, 108 jobs) | allow | "not to create and/or publish your own database that features all or any part of the Web Site" | **Not added**: brand deny list |
+  | Qatar Airways (`careers.qatarairways.com`, Avature) | allow | no content "may be ... republished ... or redistributed without the prior written consent" | **Not added**: brand deny list |
+  | Royal Caribbean Group (`jobs.royalcaribbeangroup.com`, SuccessFactors) | allow | no "robot, spider or other automatic device ... including monitoring or copying" | **Not added**: brand deny list |
+  | DSV (`jobs.dsv.com`, SuccessFactors) | allow | "Any reproduction or distribution of material on the DSV website for commercial purposes is prohibited" | **Not added**: brand deny list |
+  | FedEx (`fedex.wd1`, Workday; `careers.fedex.com`) | allow | "non-authorized scripting technologies to obtain information from fedex.com ... strictly prohibited" | **Not added**: brand deny list |
+  | DP World (Oracle pod `ehpv.fa.em2`, 502 jobs) | 404 (allow) | "must not use any part of the content on Our Website for commercial purposes" | **Not added**: pod on the Oracle deny list |
+  | AGL Africa Global Logistics (`acareerbyagl.talent-soft.com`, 647 jobs) | allow | reproduction "only for personal and private use ... any other use expressly forbidden" | **Not added** (Talent-soft host, no brand match) |
+  | All Cruise Jobs | allow | "You may not otherwise copy, display, transmit or distribute any material from the site" | **Not added**: brand deny list |
+  | Seafarer Jobs (`seafarerjobs.com`) | allow | charges candidates without sailing experience | **Not added** (fee-charging) |
+  | flydubai (iCIMS) | `Disallow: /` | - | **Blocked** |
+  | Kenya Airports Authority, CEVA | Cloudflare challenge | - | **Blocked** |
+  | Kenya Airways (`careers.kenya-airways.com`) | `/api/` disallowed | - | not added: client-rendered, its data only behind `/api/` |
+  | Etihad (SmartRecruiters) | - | - | not added: SmartRecruiters is closed by its robots.txt |
+  | DHL, Kuehne+Nagel, UPS, MSC Cruises, Viking (Phenom); Menzies (UKG); V.Group (Pinpoint); BA, Carnival (Radancy) | - | - | not added: no engine for these ATSs (Carnival's 500 shoreside jobs are local US/EU hiring) |
+  | Ethiopian Airlines (`corporate.ethiopianairlines.com/.../vacancies`) | 404 (allow) | none found | not added yet: free-form cards whose ids are positional, so no stable per-advert URL |
+
+  **Aviation Job Search**: its job sitemap (`/en-GB/sitemap/jobs.xml`,
+  about 340 jobs) and each page's JobPosting JSON-LD; a pass reads every
+  job, so it is complete. The address is split over locality, region and
+  country (any of them null), read as one with a `json_ld` field's
+  `join`; the salary the pages print ("1" to "2" a year) is a placeholder
+  and is not read. Recruitment agencies post there (Aeropeople, Flight
+  Crew International); they recruit for airlines and do not charge
+  candidates.
+  **Amazon Jobs**: the search page's own JSON (`/en/search.json`) asked for
+  the 54 African countries (`normalized_country_code[]`), 100 jobs a
+  request from an offset: `pagination.step` multiplies the page index into
+  the value sent (`offset` 0, 100, 200). The Africa filter stays on as a
+  second check. The empty page that ends the list makes the pass
+  ambiguous (`ambiguous_end`), as for every page_param recipe: listings
+  leave by MaxAge.
 - **SAP SuccessFactors career sites** (`successfactors-sitemap`, and
   `successfactors-sitemap-africa` with the Africa filter for global
   employers): the site's own sitemap and the microdata on each job page

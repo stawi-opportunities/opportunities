@@ -525,3 +525,26 @@ func TestListedOutsideAfrica(t *testing.T) {
 		assert.Equal(t, want, listedOutsideAfrica(in), in)
 	}
 }
+
+// A worldwide sector board (aviation, shipping, logistics; owner,
+// 2026-12-04) keeps every posting: it is never also Africa-filtered, and
+// the match is by tenant and site, any case.
+func TestWorldwideSectorBoards(t *testing.T) {
+	cases := map[string]bool{
+		"https://wilhelmsen.wd3.myworkdayjobs.com/Wilhelmsen": true,
+		"https://wilhelmsen.wd3.myworkdayjobs.com/wilhelmsen": true,
+		"https://wilhelmsen.wd3.myworkdayjobs.com/Norsea":     false,
+		"https://maersk.wd3.myworkdayjobs.com/Maersk_Careers": false,
+	}
+	for base, want := range cases {
+		b, err := ParseBoard(base)
+		require.NoError(t, err, base)
+		assert.Equal(t, want, b.WorldwideSector(), base)
+		if want {
+			assert.False(t, b.AfricaFiltered(), base)
+		}
+	}
+	for board := range worldwideSectorBoards {
+		assert.False(t, africaFilteredBoards[board], "%s is on both lists", board)
+	}
+}

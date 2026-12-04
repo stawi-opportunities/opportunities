@@ -1,0 +1,15 @@
+[
+  {
+    "source_type": "api",
+    "base_url": "https://www.amazon.jobs",
+    "name": "Amazon jobs (Africa)",
+    "country": "",
+    "language": "en",
+    "region": "africa",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "amazon-jobs-africa",
+    "status": "active"
+  }
+]

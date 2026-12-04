@@ -324,7 +324,7 @@ func (e *Executor) apiBody(page int) []byte {
 	if e.recipe.List.Pagination.Mode != "page_param" {
 		return []byte(e.recipe.List.Body)
 	}
-	return []byte(strings.ReplaceAll(e.recipe.List.Body, bodyPagePlaceholder, strconv.Itoa(page)))
+	return []byte(strings.ReplaceAll(e.recipe.List.Body, bodyPagePlaceholder, pageValue(e.recipe.List.Pagination, page)))
 }
 
 // apiPage fetches one api-mode page from pageURL, parses the records under
@@ -1397,6 +1397,15 @@ func (e *Executor) htmlPaged(ctx context.Context, src domain.Source, st PageStat
 	}
 }
 
+// pageValue is what page_param sends for a page index: the index, or the
+// index times Pagination.Step for an offset-paged API.
+func pageValue(p Pagination, page int) string {
+	if p.Step > 1 {
+		return strconv.Itoa(page * p.Step)
+	}
+	return strconv.Itoa(page)
+}
+
 func paginationFirstPage(p Pagination) int {
 	if p.FirstPage != nil {
 		return *p.FirstPage
@@ -1417,7 +1426,7 @@ func (e *Executor) apiURL(src domain.Source, page int, cursor string) (string, e
 	}
 	p := e.recipe.List.Pagination
 	if p.Mode == "page_param" && p.Param != "" {
-		q.Set(p.Param, strconv.Itoa(page))
+		q.Set(p.Param, pageValue(p, page))
 	}
 	if p.Mode == "cursor" && p.Param != "" && cursor != "" {
 		q.Set(p.Param, cursor)
@@ -1436,7 +1445,7 @@ func (e *Executor) htmlListURL(src domain.Source, page int) (string, error) {
 	p := e.recipe.List.Pagination
 	if p.Mode == "page_param" && p.Param != "" {
 		q := u.Query()
-		q.Set(p.Param, strconv.Itoa(page))
+		q.Set(p.Param, pageValue(p, page))
 		u.RawQuery = q.Encode()
 	}
 	return u.String(), nil

@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "/en/search.json?normalized_country_code[]=DZA&normalized_country_code[]=AGO&normalized_country_code[]=BEN&normalized_country_code[]=BWA&normalized_country_code[]=BFA&normalized_country_code[]=BDI&normalized_country_code[]=CMR&normalized_country_code[]=CPV&normalized_country_code[]=CAF&normalized_country_code[]=TCD&normalized_country_code[]=COM&normalized_country_code[]=COD&normalized_country_code[]=COG&normalized_country_code[]=CIV&normalized_country_code[]=DJI&normalized_country_code[]=EGY&normalized_country_code[]=GNQ&normalized_country_code[]=ERI&normalized_country_code[]=SWZ&normalized_country_code[]=ETH&normalized_country_code[]=GAB&normalized_country_code[]=GMB&normalized_country_code[]=GHA&normalized_country_code[]=GIN&normalized_country_code[]=GNB&normalized_country_code[]=KEN&normalized_country_code[]=LSO&normalized_country_code[]=LBR&normalized_country_code[]=LBY&normalized_country_code[]=MDG&normalized_country_code[]=MWI&normalized_country_code[]=MLI&normalized_country_code[]=MRT&normalized_country_code[]=MUS&normalized_country_code[]=MAR&normalized_country_code[]=MOZ&normalized_country_code[]=NAM&normalized_country_code[]=NER&normalized_country_code[]=NGA&normalized_country_code[]=RWA&normalized_country_code[]=STP&normalized_country_code[]=SEN&normalized_country_code[]=SYC&normalized_country_code[]=SLE&normalized_country_code[]=SOM&normalized_country_code[]=ZAF&normalized_country_code[]=SSD&normalized_country_code[]=SDN&normalized_country_code[]=TZA&normalized_country_code[]=TGO&normalized_country_code[]=TUN&normalized_country_code[]=UGA&normalized_country_code[]=ZMB&normalized_country_code[]=ZWE",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "params": {
+      "result_limit": "100",
+      "sort": "recent"
+    },
+    "items_path": "$.jobs",
+    "location_filter": "africa",
+    "pagination": {
+      "mode": "page_param",
+      "param": "offset",
+      "first_page": 0,
+      "step": 100,
+      "max_pages": 20,
+      "delay_ms": 2000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.title",
+      "required": true,
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "description": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$[\"description\",\"basic_qualifications\",\"preferred_qualifications\"]",
+      "join": "\n\n",
+      "required": true,
+      "transform": [
+        "html_to_text"
+      ]
+    },
+    "issuing_entity": {
+      "from": [
+        "const"
+      ],
+      "const": "Amazon"
+    },
+    "apply_url": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.job_path",
+      "required": true,
+      "transform": [
+        "absolute_url"
+      ]
+    },
+    "location_text": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.normalized_location",
+      "transform": [
+        "collapse_ws"
+      ]
+    },
+    "anchor_country": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.normalized_location",
+      "transform": [
+        "country_code"
+      ]
+    },
+    "posted_at": {
+      "from": [
+        "record"
+      ],
+      "json_path": "$.posted_date",
+      "transform": [
+        "collapse_ws",
+        "parse_date"
+      ]
+    },
+    "attributes": {
+      "employment_type": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.job_schedule_type"
+      },
+      "job_category": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.job_category"
+      },
+      "legal_entity": {
+        "from": [
+          "record"
+        ],
+        "json_path": "$.company_name"
+      }
+    }
+  }
+}

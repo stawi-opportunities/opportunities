@@ -53,7 +53,9 @@ type FieldExtractor struct {
 	// locationRestrictions: ["Kenya", "Uganda"] → "Kenya; Uganda"; a union
 	// path $["duties","requirements"] joins two fields). Without it a
 	// list resolves to nothing, as before. On an "xpath" source it joins
-	// the text of every node the expression matches (a row's cells).
+	// the text of every node the expression matches (a row's cells); on a
+	// "json_ld" source it joins a union path's values as on "record"
+	// (an address's locality, region and country: Aviation Job Search).
 	Join string `json:"join,omitempty"`
 }
 
@@ -130,6 +132,11 @@ type Pagination struct {
 	// 0-based APIs (e.g. The Muse) set this to 0. Pointer so omitempty
 	// still allows an explicit zero.
 	FirstPage *int `json:"first_page,omitempty"`
+	// Step, in page_param mode, multiplies the page index into the value
+	// sent: an offset-paged API (Amazon Jobs' offset=0,100,200 with
+	// result_limit=100) sets first_page 0 and step to its page size.
+	// Unset (0 or 1): the page index itself.
+	Step int `json:"step,omitempty"`
 	// DelayMs paces a paginated api crawl (politeness). Deep APIs
 	// (himalayas: 1700+ pages) rate-limit an undelayed loop; this sleeps
 	// between pages. A 429 that outlives the HTTP client's retries ends the
@@ -409,6 +416,9 @@ func (r *Recipe) Validate() error {
 	}
 	if !validPaginationMode[r.List.Pagination.Mode] {
 		errs = append(errs, fmt.Errorf("list.pagination.mode %q is invalid", r.List.Pagination.Mode))
+	}
+	if st := r.List.Pagination.Step; st < 0 || (st > 1 && r.List.Pagination.Mode != "page_param") {
+		errs = append(errs, fmt.Errorf("list.pagination.step %d: a positive page size, in page_param mode only", st))
 	}
 	if !validKindMode[r.Kind.Mode] {
 		errs = append(errs, fmt.Errorf("kind.mode %q is invalid", r.Kind.Mode))
