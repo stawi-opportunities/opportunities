@@ -431,6 +431,8 @@ func TestAfricaFilteredBoards(t *testing.T) {
 		"https://maersk.wd3.myworkdayjobs.com/Maersk_Careers":                true,
 		"https://msd.wd5.myworkdayjobs.com/SearchJobs":                       true,
 		"https://theirc.wd1.myworkdayjobs.com/Other_Site":                    false,
+		"https://eacop.wd3.myworkdayjobs.com/EACOP":                          true,
+		"https://shell.wd3.myworkdayjobs.com/ShellCareers":                   false,
 	}
 	for base, want := range cases {
 		b, err := ParseBoard(base)
@@ -526,15 +528,20 @@ func TestListedOutsideAfrica(t *testing.T) {
 	}
 }
 
-// A worldwide sector board (aviation, shipping, logistics; owner,
+// A worldwide sector board (aviation, shipping, logistics, oil and gas; owner,
 // 2026-12-04) keeps every posting: it is never also Africa-filtered, and
 // the match is by tenant and site, any case.
 func TestWorldwideSectorBoards(t *testing.T) {
 	cases := map[string]bool{
-		"https://wilhelmsen.wd3.myworkdayjobs.com/Wilhelmsen": true,
-		"https://wilhelmsen.wd3.myworkdayjobs.com/wilhelmsen": true,
-		"https://wilhelmsen.wd3.myworkdayjobs.com/Norsea":     false,
-		"https://maersk.wd3.myworkdayjobs.com/Maersk_Careers": false,
+		"https://wilhelmsen.wd3.myworkdayjobs.com/Wilhelmsen":                  true,
+		"https://wilhelmsen.wd3.myworkdayjobs.com/wilhelmsen":                  true,
+		"https://wilhelmsen.wd3.myworkdayjobs.com/Norsea":                      false,
+		"https://maersk.wd3.myworkdayjobs.com/Maersk_Careers":                  false,
+		"https://shell.wd3.myworkdayjobs.com/ShellCareers":                     true,
+		"https://shell.wd3.myworkdayjobs.com/en-US/shellcareers":               true,
+		"https://deepwater.wd1.myworkdayjobs.com/GlobalExternalCareerSite":     true,
+		"https://deepwater.wd1.myworkdayjobs.com/WestAfricaExternalCareerSite": false,
+		"https://shell.wd3.myworkdayjobs.com/Fasttrack":                        false,
 	}
 	for base, want := range cases {
 		b, err := ParseBoard(base)

@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": {
+    "mode": "fixed",
+    "fixed": "job"
+  },
+  "list": {
+    "mode": "api",
+    "endpoint": "/api/v1/widget/accounts/rotana-hotels?details=true",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "items_path": "$.jobs",
+    "complete_response": true,
+    "pagination": {
+      "mode": "none",
+      "delay_ms": 1000
+    }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": {
+      "from": ["record"],
+      "json_path": "$.title",
+      "required": true,
+      "transform": ["collapse_ws"]
+    },
+    "description": {
+      "from": ["record"],
+      "json_path": "$.description",
+      "required": true,
+      "transform": ["html_to_text"]
+    },
+    "issuing_entity": {
+      "from": ["const"],
+      "const": "Rotana Hotels",
+      "required": true
+    },
+    "apply_url": {
+      "from": ["record"],
+      "json_path": "$.url",
+      "required": true
+    },
+    "location_text": {
+      "from": ["record"],
+      "json_path": "$[\"city\",\"country\"]",
+      "join": ", ",
+      "transform": ["collapse_ws"]
+    },
+    "anchor_country": {
+      "from": ["record"],
+      "json_path": "$.locations[0].countryCode",
+      "transform": ["country_code"]
+    },
+    "remote": {
+      "from": ["record"],
+      "json_path": "$.telecommuting"
+    },
+    "posted_at": {
+      "from": ["record"],
+      "json_path": "$.published_on",
+      "transform": ["parse_date"]
+    },
+    "attributes": {
+      "employment_type": {
+        "from": ["record"],
+        "json_path": "$.employment_type"
+      },
+      "department": {
+        "from": ["record"],
+        "json_path": "$.department"
+      }
+    }
+  }
+}

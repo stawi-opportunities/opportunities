@@ -72,7 +72,7 @@ The crawler takes no shortcuts round a site's signals:
   employers Emirates Group, Qatar Airways, Royal Caribbean, DSV, FedEx
   and All Cruise Jobs; and the Oracle
   Recruiting Cloud career sites of IOM, Save the Children, Mr Price,
-  Ecobank, Hilton, Marriott and DP World by host, UNDP, UN Women and UNFPA by host and site), and their
+  Ecobank, Hilton, Marriott, DP World, Barrick and Orascom by host, UNDP, UN Women and UNFPA by host and site), and their
   seeds insert paused. The admin create, verify and dry-run paths and source
   discovery refuse them too (`sourceverify.IsBlockedURL`). On a host denied
   by site, the path is decoded and cleaned (`//`, `.` and `..`) before the
@@ -555,6 +555,75 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   house helps and drivers for the Gulf, the kind of post scams use. A
   seed edit only reaches new environments; set it on the live row through
   the admin.
+- **Sector sources: energy, hospitality, engineering** (2026-12-04; owner:
+  "oil and gas … hospitality … engineers and all fair meaningful jobs").
+  Seeds in `seeds/sectors/{energy,hospitality,engineering}.json`.
+  **Worldwide or Africa-filtered.** Employers whose roles are open to
+  international and rotational hires (oil and gas, offshore drilling,
+  miners, Gulf hotel groups) are read worldwide when the board is modest
+  (under about 3,000 postings); large boards of national-only hiring keep
+  the Africa filter. Workday boards read worldwide are listed in
+  `workday.worldwideSectorBoards` (Shell, Transocean's global site), and
+  the seed guard test accepts them as the one exception to "every new
+  Workday seed is Africa-filtered"; African Workday sites (EACOP,
+  Transocean West Africa and Angola, SMEC) are Africa-filtered as before.
+  **Shell, Transocean (global, West Africa, Angola) and SMEC insert
+  paused**: Workday answered 429 to every onboarding dry run (West Africa
+  had no open posting), so none was verified; robots.txt allows each and
+  their terms are unreadable or absent. An operator starts each from the
+  admin once `go run ./cmd/recipe-verify -engine workday -base-url <url>
+  -pages 2` accepts listings.
+  - **Saipem** (`saipem-jobs`): jobs.saipem.com is a static page that reads
+    `/positions_saipem.json`, every open position grouped by hiring
+    company, with an ISO country, closing and posting dates (offset written
+    `+0000`, now parsed) and an nCore apply link. One response is the whole
+    board (`complete_response`): 343 positions on the day, from welders to
+    engineers (Angola 15, Mozambique 9, Algeria 2, Egypt 1). "Offshore"
+    names no country. robots.txt 404; saipem.com answers 403 (terms
+    unreadable).
+  - **AngloGold Ashanti** (`anglogold-ashanti-careers`:
+    `successfactors-sitemap-worldwide` with the employer named "AngloGold
+    Ashanti", since the pages print the tenant id "anglogold"). The worldwide recipe is the
+    SuccessFactors variant that falls back to the address's
+    `addressCountry` when the locality names no country (mine towns such
+    as Geita, Sunrise Dam). Only for tenants whose `addressCountry` was
+    checked correct; the base recipe still never reads it (Dangote).
+  - **Radisson Hotel Group** (`radisson-careers`, Attrax like Accor; Africa
+    link and location filters), **Rotana** (`rotana-workable`, Workable
+    widget feed, worldwide: a Gulf group hiring internationally, 360 jobs)
+    and **Wilderness** safari camps (`simplify-hr`, any `*.simplify.hr`
+    tenant: the list fragment and JobPosting JSON-LD). Radisson's pages put
+    an Organization JSON-LD block before the JobPosting, so the description
+    is read from the page's job description widget first.
+  - **Julius Berger** (Nigeria) joins `recruitee-africa`; its standing
+    open application ("Initiativbewerbung") is not a listing
+    (`exclude_records`).
+
+  | Not added | Why |
+  |---|---|
+  | bp (Workday `bpinternational`) | robots.txt disallows `/bpCareers/` |
+  | ExxonMobil, Halliburton (SuccessFactors) | their career sites link the corporate terms: Exxon "No material from this Site may be copied, reproduced, republished …"; Halliburton no "page scrape, robot, spider" |
+  | TechnipFMC (SuccessFactors) | technipfmc.com legal notice: do not "use automated scripts to collect information from … the Website" |
+  | Equinor, Baker Hughes, Rio Tinto (Workday), Tullow (SuccessFactors) | terms forbid republishing or any commercial use of the content |
+  | SLB | slb.com terms: no robots or spiders "in connection with commercial objectives"; no permission to "copy, scrape" |
+  | Barrick (Oracle pod `ehkn.fa.ca2`), Orascom (pod `fa-esco-saasfaprod1`) | terms allow only non-commercial use: both pods on the Oracle deny list |
+  | Chevron, Worley | Eightfold (no engine) |
+  | Eni | Taleo (no engine) |
+  | Wood, Weatherford, Anglo American, ADNOC, QatarEnergy, Vivo Energy, Kenya Power | 403 to the bot |
+  | TotalEnergies | the board redirects to a login |
+  | Glencore, KenGen, Kenmare | client-rendered, no feed or JSON-LD |
+  | KPC, GDC | no open posts / host resets |
+  | KETRACO | a table of PDF adverts (a `pdf_adverts` profile candidate) |
+  | Rigzone, Energy Jobline | terms forbid robots and reuse (link-out) |
+  | CareerMine | allowed, but about 3,400 job pages at Crawl-delay 10 with no place in the URL |
+  | Four Seasons, Kempinski | terms forbid robots and scraping (link-out) |
+  | IHG, Hyatt, Minor (SmartRecruiters), Jumeirah (Avature) | 403, Taleo, robots-closed or no engine |
+  | Serena, Sarova, Elewana, andBeyond, Asilia, Tamarind, Heritage, Java House, Artcaffe, KFC Kenya | no structured postings (inline cards, empty lists, email only) |
+  | AECOM (SmartRecruiters), Arup, WSP (Taleo), Jacobs, Siemens (Avature), Schneider (403), Stantec, Bechtel, Mott MacDonald, Black & Veatch | no engine, blocked, or no African postings |
+  | ABB | its Workday board is closed by robots.txt |
+  | GE Vernova, Hitachi Energy | terms allow only non-commercial use |
+  | SYSTRA (iCIMS) | terms forbid "any re-use, reproduction or extraction" |
+  | Engineers Board of Kenya, ICE, IET | Cloudflare or 403 |
 - **Sector sources: aviation, shipping, logistics** (owner, 2026-12-04:
   "airline opportunities, ... sea or marine opportunities, trucking or
   general logistics ... all fair meaningful jobs"). Seeds in
@@ -717,7 +786,7 @@ lists only that location, server side). The host must be on
   career-site page, a script-only page with no structured data.
 - **Terms.** Seed every employer whose terms do not clearly forbid it
   (the rule under Politeness and honesty). IOM, Save the
-  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank (and Hilton and Marriott, 2026-12-02) forbid commercial
+  Children, UNDP, UN Women, UNFPA, Mr Price and Ecobank (and Hilton and Marriott, 2026-12-02; DP World, Barrick and Orascom, 2026-12-04) forbid commercial
   reuse or robots (read 2026-11-30): they are on the `crawlpolicy` deny list
   (`ForbiddenOracleSites`), so the shared client refuses them at fetch time
   and the admin refuses to create or verify them; the seed guard test
