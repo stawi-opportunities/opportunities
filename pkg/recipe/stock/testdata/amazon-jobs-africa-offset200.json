@@ -1,0 +1,11 @@
+{
+ "error": null,
+ "hits": 145,
+ "facets": {},
+ "content": {
+  "sidebar": {},
+  "search_results": {}
+ },
+ "jobs": [],
+ "job_posting_search_request": "{\"jobPostingSearchRequest\":{\"query\":null,\"excludeFacets\":[{\"name\":\"businessCategory\",\"values\":[{\"name\":\"a-confidential-job\"}]},{\"name\":\"isPostedExternally\",\"values\":[{\"name\":\"0\"}]},{\"name\":\"isUnsearchable\",\"values\":[{\"name\":\"1\"}]}],\"filterFacets\":[{\"name\":\"normalizedCountryCode\",\"values\":[{\"name\":\"DZA\"},{\"name\":\"AGO\"},{\"name\":\"BEN\"},{\"name\":\"BWA\"},{\"name\":\"BFA\"},{\"name\":\"BDI\"},{\"name\":\"CMR\"},{\"name\":\"CPV\"},{\"name\":\"CAF\"},{\"name\":\"TCD\"},{\"name\":\"COM\"},{\"name\":\"COD\"},{\"name\":\"COG\"},{\"name\":\"CIV\"},{\"name\":\"DJI\"},{\"name\":\"EGY\"},{\"name\":\"GNQ\"},{\"name\":\"ERI\"},{\"name\":\"SWZ\"},{\"name\":\"ETH\"},{\"name\":\"GAB\"},{\"name\":\"GMB\"},{\"name\":\"GHA\"},{\"name\":\"GIN\"},{\"name\":\"GNB\"},{\"name\":\"KEN\"},{\"name\":\"LSO\"},{\"name\":\"LBR\"},{\"name\":\"LBY\"},{\"name\":\"MDG\"},{\"name\":\"MWI\"},{\"name\":\"MLI\"},{\"name\":\"MRT\"},{\"name\":\"MUS\"},{\"name\":\"MAR\"},{\"name\":\"MOZ\"},{\"name\":\"NAM\"},{\"name\":\"NER\"},{\"name\":\"NGA\"},{\"name\":\"RWA\"},{\"name\":\"STP\"},{\"name\":\"SEN\"},{\"name\":\"SYC\"},{\"name\":\"SLE\"},{\"name\":\"SOM\"},{\"name\":\"ZAF\"},{\"name\":\"SSD\"},{\"name\":\"SDN\"},{\"name\":\"TZA\"},{\"name\":\"TGO\"},{\"name\":\"TUN\"},{\"name\":\"UGA\"},{\"name\":\"ZMB\"},{\"name\":\"ZWE\"}]}],\"start\":\"200\",\"size\":\"100\",\"sort\":{\"sortOrder\":\"DESCENDING\",\"sortType\":\"CREATED_DATE\"},\"location\":null,\"accessLevel\":\"EXTERNAL\",\"includeFacets\":[],\"locationFacets\":[],\"jobTypeFacets\":[],\"contentFilterFacets\":[],\"treatment\":\"OM\"}}"
+}

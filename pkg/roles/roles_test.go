@@ -23,6 +23,10 @@ func TestQueryVariants_SwahiliAndEnglishNames(t *testing.T) {
 		{"house help", []string{"housegirl", "nanny"}},
 		{"shamba", []string{"farm worker", "farm hand"}},
 		{"vibarua", []string{"casual worker", "kibarua"}},
+		{"polisi", []string{"police officer", "police constable"}},
+		{"baharia", []string{"seafarer", "seaman"}},
+		{"rubani", []string{"pilot"}},
+		{"mwanajeshi", []string{"soldier"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.q, func(t *testing.T) {

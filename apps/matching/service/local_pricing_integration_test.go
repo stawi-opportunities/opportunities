@@ -102,6 +102,8 @@ func newLocalEnv(t *testing.T) *localEnv {
 		Gateway: gw, Store: store, Candidates: repo, Subscriptions: subs})))
 	e.mux.Handle("POST /me/tools/ats-report", auth(httpv1.ATSReportCheckoutHandler(httpv1.ATSReportDeps{
 		DB: db, Gateway: gw, Store: store})))
+	e.mux.Handle("GET /billing/checkout/alternative", auth(httpv1.CardAlternativeHandler(httpv1.BillingLifecycleDeps{
+		Candidates: repo, Store: store})))
 	return e
 }
 

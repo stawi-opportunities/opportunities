@@ -124,6 +124,10 @@ func ATSReportCheckoutHandler(deps ATSReportDeps) http.HandlerFunc {
 			Country:     country,
 			RedirectURL: res.RedirectURL,
 			Error:       res.Error,
+			// Invoiced in billing: the session the payment is read from.
+			Kind:              res.Kind,
+			BillingInvoiceID:  res.BillingInvoiceID,
+			BillingSessionRef: res.BillingSessionRef,
 		}); perr != nil {
 			log.WithError(perr).Error("ats-report: persist checkout failed")
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "checkout_persist_failed",

@@ -540,19 +540,23 @@ var africaFilteredBoards = map[string]bool{
 	"surbanajurong/careersatsmec":            true, // SMEC (Surbana Jurong)
 }
 
-// worldwideSectorBoards are boards seeded for the sectors the owner asked
-// to cover worldwide (owner request, 2026-12-04: oil and gas, offshore
-// drilling and the like), whose roles are open to international and
-// rotational hires and whose boards are modest (under about 3,000
-// postings): they keep every posting, like the boards crawled before the
-// Africa filter. Large boards of national-only hiring stay Africa-filtered.
+// worldwideSectorBoards are Workday boards added for a sector the owner
+// asked for worldwide (aviation, shipping and logistics, oil and gas and
+// offshore drilling, 2026-12-04: "crawl for ... airline opportunities, ...
+// oil and gas, sea or marine opportunities, trucking or general
+// logistics"): modest boards (well under 3,000
+// postings) of employers that hire across borders, so every posting is
+// kept and no market filter applies. Each entry is a deliberate exception
+// to the rule that a Workday board added after the filter is
+// Africa-filtered (pkg/seeds TestWorkdayAfricaFilterOnlyOnBoardsAddedForAfrica).
 var worldwideSectorBoards = map[string]bool{
+	"wilhelmsen/wilhelmsen":              true, // Wilhelmsen (ship management, ships agency, maritime services)
 	"shell/shellcareers":                 true, // Shell
-	"deepwater/globalexternalcareersite": true, // Transocean
+	"deepwater/globalexternalcareersite": true, // Transocean (offshore drilling)
 }
 
-// WorldwideSector reports whether the board was seeded for worldwide
-// sector coverage (worldwideSectorBoards) and so keeps every posting.
+// WorldwideSector reports whether the board was added worldwide for a
+// sector (worldwideSectorBoards) rather than for its African postings.
 func (b Board) WorldwideSector() bool {
 	return worldwideSectorBoards[strings.ToLower(b.Tenant+"/"+b.Site)]
 }

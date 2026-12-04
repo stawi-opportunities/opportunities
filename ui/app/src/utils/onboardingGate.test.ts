@@ -53,6 +53,8 @@ describe('exempt dashboard routes', () => {
     ['', '?tab=subscription'],
     ['', '?billing=success'],
     ['', '?billing=pending&prompt_id=x'],
+    ['', '?checkout_alternative=card&checkout_ref=chk_1'],
+    ['#cv', '?checkout_alternative=card&checkout_ref=chk_1'],
   ])('%s%s stays open to an incomplete seeker', (hash, search) => {
     expect(isOnboardingExemptDashboardRoute(hash, search)).toBe(true);
   });

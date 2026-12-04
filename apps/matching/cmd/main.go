@@ -1026,6 +1026,16 @@ func main() {
 	//   POST /billing/webhook          (public)  ΓÇö service-payment callback
 	//   POST /_admin/billing/reconcile (Trustage)ΓÇö reconcile pending checkouts
 	//
+	// Monthly seeker subscriptions in service-billing (BILLING_SUBSCRIPTIONS_URI);
+	// one-time purchases are invoiced there too, so billing issues their receipts.
+	billingSubs, bsErr := newConnectBilling(ctx, &cfg)
+	if bsErr != nil {
+		log.WithError(bsErr).Fatal("billing: subscriptions misconfigured")
+	}
+	var billingInvoices billing.InvoiceCollector
+	if billingSubs != nil {
+		billingInvoices = billingSubs
+	}
 	// Construct the payment gateway from BILLING_SERVICE_URI via
 	// services.NewClients (co-deployed service-payment + service-billing pod,
 	// dialled with the service_payment OAuth audience). When the URI is unset
@@ -1050,6 +1060,7 @@ func main() {
 			CheckoutServiceURI:    cfg.CheckoutServiceURI,
 			CheckoutInternalToken: cfg.CheckoutInternalToken,
 			CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+			Invoices:              billingInvoices,
 		})
 		log.WithField("payment_uri", redact.URL(cfg.BillingServiceURI)).
 			WithField("checkout_uri", redact.URL(cfg.CheckoutServiceURI)).
@@ -1064,6 +1075,7 @@ func main() {
 				CheckoutServiceURI:    cfg.CheckoutServiceURI,
 				CheckoutInternalToken: cfg.CheckoutInternalToken,
 				CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+				Invoices:              billingInvoices,
 			})
 			billingEnabled = true
 			log.WithField("checkout_uri", redact.URL(cfg.CheckoutServiceURI)).
@@ -1074,11 +1086,6 @@ func main() {
 		}
 	}
 
-	// Monthly seeker subscriptions in service-billing (BILLING_SUBSCRIPTIONS_URI).
-	billingSubs, bsErr := newConnectBilling(ctx, &cfg)
-	if bsErr != nil {
-		log.WithError(bsErr).Fatal("billing: subscriptions misconfigured")
-	}
 	var subscriptionCheckout *billing.SubscriptionCheckout
 	var billingCollection billing.CollectionClient
 	if billingSubs != nil {
@@ -1187,6 +1194,9 @@ func main() {
 		Store:      checkoutStore,
 		Collection: billingCollection,
 	}
+	if billingSubs != nil {
+		lifecycle.Invoices = billingSubs
+	}
 	mux.Handle("POST /billing/cancel", authMW(httpv1.CancelHandler(lifecycle)))
 	// A paused subscription (period ended unpaid) pays its outstanding
 	// renewal here and is restored at once.
@@ -1207,6 +1217,9 @@ func main() {
 	mux.Handle("POST /billing/renew", authMW(httpv1.RenewHandler(renewDeps)))
 	mux.Handle("POST /billing/change-plan", authMW(httpv1.ChangePlanHandler(lifecycle)))
 	mux.Handle("GET /billing/invoices", authMW(httpv1.InvoicesHandler(lifecycle)))
+	// The hosted checkout hands a payer back to pay by card in USD: what to
+	// start for one of their own pending checkouts.
+	mux.Handle("GET /billing/checkout/alternative", authMW(httpv1.CardAlternativeHandler(lifecycle)))
 	// Usage history reuses the same match summarizer as /me/subscription.
 	mux.Handle("GET /billing/usage-history", authMW(httpv1.UsageHistoryHandler(meSubMatches)))
 	// Webhook carries no candidate JWT (the provider can't); it is gated

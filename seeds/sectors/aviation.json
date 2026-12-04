@@ -1,0 +1,28 @@
+[
+  {
+    "source_type": "sitemap",
+    "base_url": "https://www.aviationjobsearch.com",
+    "name": "Aviation Job Search (worldwide aviation board)",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "aviationjobsearch",
+    "status": "active"
+  },
+  {
+    "source_type": "sitemap",
+    "base_url": "https://careers.saudia.com",
+    "name": "Saudia Group careers",
+    "country": "SA",
+    "language": "en",
+    "region": "mena",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "recipe": "successfactors-sitemap",
+    "status": "active"
+  }
+]

@@ -36,6 +36,12 @@ type Config struct {
 	// payments). Empty falls back to the notification sender partition.
 	BillingTenantID    string `env:"BILLING_TENANT_ID" envDefault:""`
 	BillingPartitionID string `env:"BILLING_PARTITION_ID" envDefault:""`
+	// BillingInvoicesURI is service-billing (BillingService +
+	// CollectionService): set, each paid post is invoiced there and paid on
+	// billing's hosted checkout, and billing sends the receipt. Empty: post
+	// checkouts are opened on the checkout service directly, without an
+	// invoice or receipt.
+	BillingInvoicesURI string `env:"BILLING_INVOICES_URI" envDefault:""`
 	// MessageTemplateInterviewScheduled is the notification template name.
 	MessageTemplateInterviewScheduled string `env:"MESSAGE_TEMPLATE_ATS_INTERVIEW_SCHEDULED" envDefault:"template.opportunities.ats.interview.scheduled"`
 	// MessageTemplateApplicationUpdated is the application-status template

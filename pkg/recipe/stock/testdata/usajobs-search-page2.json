@@ -1,0 +1,228 @@
+{
+ "LanguageCode": "EN",
+ "SearchParameters": {},
+ "SearchResult": {
+  "SearchResultCount": 2,
+  "SearchResultCountAll": 5,
+  "SearchResultItems": [
+   {
+    "MatchedObjectId": "830020100",
+    "MatchedObjectDescriptor": {
+     "PositionID": "NCDQ230601-12345",
+     "PositionTitle": "POLICE OFFICER",
+     "PositionURI": "https://www.usajobs.gov/job/830020100",
+     "ApplyURI": [
+      "https://www.usajobs.gov:443/job/830020100/apply?PostingChannelID=RESTAPI"
+     ],
+     "PositionLocationDisplay": "Ansbach, Germany",
+     "PositionLocation": [
+      {
+       "LocationName": "Ansbach, Germany",
+       "CountryCode": "Germany",
+       "CountrySubDivisionCode": "",
+       "CityName": "Ansbach, Germany",
+       "Longitude": 10.58,
+       "Latitude": 49.3
+      }
+     ],
+     "OrganizationName": "U.S. Army Installation Management Command",
+     "DepartmentName": "Department of the Army",
+     "JobCategory": [
+      {
+       "Name": "Police",
+       "Code": "0083"
+      }
+     ],
+     "JobGrade": [
+      {
+       "Code": "GS"
+      }
+     ],
+     "PositionSchedule": [
+      {
+       "Name": "Full-time",
+       "Code": "1"
+      }
+     ],
+     "PositionOfferingType": [
+      {
+       "Name": "Permanent",
+       "Code": "15317"
+      }
+     ],
+     "QualificationSummary": "You must have one year of specialized experience as a police officer.",
+     "PositionRemuneration": [
+      {
+       "MinimumRange": "52183.0",
+       "MaximumRange": "67836.0",
+       "RateIntervalCode": "PA",
+       "Description": "Per Year"
+      }
+     ],
+     "PositionStartDate": "2026-11-18T00:00:00.0000",
+     "PositionEndDate": "2026-12-02T23:59:59.9970",
+     "PublicationStartDate": "2026-11-18T00:00:00.0000",
+     "ApplicationCloseDate": "2026-12-02T23:59:59.9970",
+     "PositionFormattedDescription": [
+      {
+       "Content": "This position is located in the Directorate of Emergency Services, US Army Garrison Bavaria, Ansbach. Family members of ",
+       "Label": "Dynamic Teaser",
+       "LabelDescription": "Hit highlighting for keyword searches."
+      }
+     ],
+     "UserArea": {
+      "Details": {
+       "JobSummary": "This position is located in the Directorate of Emergency Services, US Army Garrison Bavaria, Ansbach. Family members of U.S. personnel overseas may apply.",
+       "WhoMayApply": {
+        "Name": "Family of overseas employees",
+        "Code": ""
+       },
+       "LowGrade": "07",
+       "HighGrade": "09",
+       "SubAgencyName": "U.S. Army Installation Management Command",
+       "OrganizationCodes": "",
+       "MajorDuties": [
+        "Conduct patrols and respond to incidents.",
+        "Prepare reports."
+       ],
+       "KeyRequirements": [
+        "U.S. Citizenship required.",
+        "Must pass a background investigation."
+       ],
+       "Education": "",
+       "Requirements": "",
+       "Evaluations": "",
+       "HowToApply": "Apply online at USAJOBS.",
+       "WhatToExpectNext": "",
+       "RequiredDocuments": "",
+       "Benefits": "",
+       "BenefitsUrl": "",
+       "OtherInformation": "",
+       "RemoteIndicator": false,
+       "TeleworkEligible": false,
+       "SecurityClearance": "Secret",
+       "AgencyMarketingStatement": "",
+       "TravelCode": "1",
+       "DrugTestRequired": "True",
+       "PositionSensitivitiy": "",
+       "TotalOpenings": "Many"
+      },
+      "IsRadialSearch": false
+     }
+    },
+    "RelevanceRank": 0
+   },
+   {
+    "MatchedObjectId": "830200500",
+    "MatchedObjectDescriptor": {
+     "PositionID": "FAA-ATO-27-OPS-0010",
+     "PositionTitle": "Air Traffic Control Specialist (Trainee)",
+     "PositionURI": "https://www.usajobs.gov/job/830200500",
+     "ApplyURI": [
+      "https://www.usajobs.gov:443/job/830200500/apply?PostingChannelID=RESTAPI"
+     ],
+     "PositionLocationDisplay": "Anywhere in the U.S. (location negotiable after selection)",
+     "PositionLocation": [
+      {
+       "LocationName": "Anywhere in the U.S. (location negotiable after selection)",
+       "CountryCode": "United States",
+       "CountrySubDivisionCode": "",
+       "CityName": "Anywhere in the U.S. (location negotiable after selection)",
+       "Longitude": -98.0,
+       "Latitude": 39.0
+      }
+     ],
+     "OrganizationName": "Federal Aviation Administration",
+     "DepartmentName": "Department of Transportation",
+     "JobCategory": [
+      {
+       "Name": "Air Traffic Control",
+       "Code": "2152"
+      }
+     ],
+     "JobGrade": [
+      {
+       "Code": "GS"
+      }
+     ],
+     "PositionSchedule": [
+      {
+       "Name": "Full-time",
+       "Code": "1"
+      }
+     ],
+     "PositionOfferingType": [
+      {
+       "Name": "Permanent",
+       "Code": "15317"
+      }
+     ],
+     "QualificationSummary": "Applicants must be U.S. citizens and under 31 years old by the closing date.",
+     "PositionRemuneration": [
+      {
+       "MinimumRange": "47321.0",
+       "MaximumRange": "47321.0",
+       "RateIntervalCode": "PA",
+       "Description": "Per Year"
+      }
+     ],
+     "PositionStartDate": "2026-12-01T00:00:00.0000",
+     "PositionEndDate": "2026-12-15T23:59:59.9970",
+     "PublicationStartDate": "2026-12-01T00:00:00.0000",
+     "ApplicationCloseDate": "2026-12-15T23:59:59.9970",
+     "PositionFormattedDescription": [
+      {
+       "Content": "The FAA is hiring Air Traffic Control Specialist trainees. Selectees attend the FAA Academy in Oklahoma City before plac",
+       "Label": "Dynamic Teaser",
+       "LabelDescription": "Hit highlighting for keyword searches."
+      }
+     ],
+     "UserArea": {
+      "Details": {
+       "JobSummary": "The FAA is hiring Air Traffic Control Specialist trainees. Selectees attend the FAA Academy in Oklahoma City before placement at a facility.",
+       "WhoMayApply": {
+        "Name": "United States Citizens",
+        "Code": ""
+       },
+       "LowGrade": "07",
+       "HighGrade": "09",
+       "SubAgencyName": "Federal Aviation Administration",
+       "OrganizationCodes": "",
+       "MajorDuties": [
+        "Conduct patrols and respond to incidents.",
+        "Prepare reports."
+       ],
+       "KeyRequirements": [
+        "U.S. Citizenship required.",
+        "Must pass a background investigation."
+       ],
+       "Education": "",
+       "Requirements": "",
+       "Evaluations": "",
+       "HowToApply": "Apply online at USAJOBS.",
+       "WhatToExpectNext": "",
+       "RequiredDocuments": "",
+       "Benefits": "",
+       "BenefitsUrl": "",
+       "OtherInformation": "",
+       "RemoteIndicator": false,
+       "TeleworkEligible": false,
+       "SecurityClearance": "Not Applicable",
+       "AgencyMarketingStatement": "",
+       "TravelCode": "1",
+       "DrugTestRequired": "True",
+       "PositionSensitivitiy": "",
+       "TotalOpenings": "Many"
+      },
+      "IsRadialSearch": false
+     }
+    },
+    "RelevanceRank": 0
+   }
+  ],
+  "UserArea": {
+   "NumberOfPages": "2",
+   "IsRadialSearch": false
+  }
+ }
+}

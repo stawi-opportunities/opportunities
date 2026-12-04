@@ -38,6 +38,11 @@ var oracleSitesForbidden = []OracleSite{
 	// Marriott's own pod; careers.marriott.com fronts CX.
 	{Host: "ejwl.fa.us2.oraclecloud.com", Employer: "Marriott International",
 		Terms: `marriott.com/about/terms-of-use.mi (owner's review, 2026-12-02; the page answers 403 to the bot): no robot, spider or other automatic device to access or copy the site, other than standard search engines`},
+	// DP World's own pod (its recruitingCESites lists only DP World sites:
+	// CX, CX_1, CX_1001, CX_7001, CX_8001, CX_9001; 2026-12-04);
+	// dpworld.com/en/careers/vacancies fronts CX_1.
+	{Host: "ehpv.fa.em2.oraclecloud.com", Employer: "DP World",
+		Terms: `dpworld.com/en/terms-conditions (read 2026-12-04): "You must not use any part of the content on Our Website for commercial purposes without obtaining a licence to do so from us or our licensors"`},
 	// Barrick's own pod (its recruitingCESites lists only Barrick sites,
 	// CX_5 and CX_1001, 2026-12-04); jobs.barrick.com fronts CX_5.
 	{Host: "ehkn.fa.ca2.oraclecloud.com", Employer: "Barrick Mining Corporation",

@@ -82,6 +82,17 @@ func TestSuccessFactorsWorldwideFallsBackToAddressCountry(t *testing.T) {
 	assert.Equal(t, "Geita", items[0].LocationText)
 	assert.Greater(t, len(items[0].Description), 200)
 
+	assert.Equal(t, "anglogold", items[0].IssuingEntity, "the tenant's own hiringOrganization")
+
+	// AngloGold's seed uses the same recipe with the employer's display
+	// name: the pages print the tenant id ("anglogold").
+	named, trunc := runSitemapRecipe(t, "anglogold-ashanti-careers", srv)
+	assert.Empty(t, trunc)
+	require.Len(t, named, 1)
+	assert.Equal(t, "AngloGold Ashanti", named[0].IssuingEntity)
+	require.NotNil(t, named[0].AnchorLocation)
+	assert.Equal(t, "TZ", named[0].AnchorLocation.Country)
+
 	base, _ := runSitemapRecipe(t, "successfactors-sitemap", srv)
 	require.Len(t, base, 1)
 	assert.Nil(t, base[0].AnchorLocation, "the base recipe never reads addressCountry")

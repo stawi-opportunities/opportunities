@@ -161,6 +161,45 @@ export async function pollCheckoutStatus(promptId: string): Promise<CheckoutStat
   }
 }
 
+// ── Card instead (hand-back from the hosted checkout) ─────────────
+
+/** What to start to pay one of the caller's own pending checkouts by card in USD. */
+export interface CardAlternative {
+  prompt_id: string;
+  /** "plan" → POST /billing/checkout {plan_id, currency}; "ats_report" → POST /me/tools/ats-report {currency}. */
+  product: 'plan' | 'ats_report';
+  plan_id: string;
+  currency: string;
+  /** "US$10" */
+  display: string;
+}
+
+/**
+ * GET /billing/checkout/alternative?ref=… — auth'd. Resolves the ref the
+ * hosted checkout hands back with (?checkout_alternative=card&checkout_ref=)
+ * among the caller's own checkouts only: 404 not theirs, 409 paid or no card
+ * in USD. A subscription's link names its plan instead (checkout_plan): the
+ * caller's newest checkout of that plan.
+ */
+export async function fetchCardAlternative(
+  by: { ref: string } | { plan: string }
+): Promise<CardAlternative> {
+  const query =
+    'ref' in by ? `ref=${encodeURIComponent(by.ref)}` : `plan=${encodeURIComponent(by.plan)}`;
+  const path = `/billing/checkout/alternative?${query}`;
+  try {
+    return await authRuntime().fetch(`/matching${path}`);
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+    const msg = err instanceof Error ? err.message : String(err);
+    if (code !== 'API_NOT_FOUND' && !/404|not found/i.test(msg)) throw err;
+    return authRuntime().fetch(path);
+  }
+}
+
 // ── Plan change ──────────────────────────────────────────────────
 
 export interface ChangePlanInput {

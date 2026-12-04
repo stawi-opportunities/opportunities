@@ -126,9 +126,16 @@ func publicRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if crawlpolicy.TermsForbidden(req.URL.String()) {
 		return fmt.Errorf("httpx: redirect to %s: %w", req.URL.Host, crawlpolicy.ErrTermsForbidden)
 	}
-	// The robots.txt exemption covers the exempt URL itself: a redirect
-	// would carry the crawler past robots.txt onto another host or path.
-	if len(via) > 0 && robotsExempt(via[0].URL.String()) && !robotsExempt(req.URL.String()) {
+	// The robots.txt exemptions cover the exempt URL itself: a redirect
+	// would carry the crawler past robots.txt onto another host or path
+	// (and, for USAJOBS, carry its API key there).
+	if len(via) > 0 && exemptURL(via[0].URL.String()) && !exemptURL(req.URL.String()) {
+		return fmt.Errorf("httpx: redirect of a robots-exempt request to %s refused: %w", req.URL.Redacted(), ErrExemptRedirect)
+	}
+	// A request to a credential's host may carry the credential (Go
+	// forwards custom headers such as Authorization-Key on a redirect): it
+	// never leaves that host.
+	if len(via) > 0 && leavesCredentialHost(via[0].URL, req.URL) {
 		return fmt.Errorf("httpx: redirect of a robots-exempt request to %s refused: %w", req.URL.Redacted(), ErrExemptRedirect)
 	}
 	return nil

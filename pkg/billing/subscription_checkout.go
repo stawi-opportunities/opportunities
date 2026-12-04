@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -115,6 +116,7 @@ func (s *SubscriptionCheckout) Start(ctx context.Context, req CheckoutRequest) (
 		ExternalEntityID:   req.CandidateID,
 		ExternalEntityType: ExternalEntityTypeSeeker,
 		Metadata:           meta,
+		Alternatives:       s.cardAlternatives(req, price),
 	})
 	if err != nil {
 		return CheckoutResult{}, err
@@ -233,4 +235,26 @@ func subscriptionState(raw string) string {
 	st := strings.ToUpper(strings.TrimSpace(raw))
 	st = strings.TrimPrefix(st, "SUBSCRIPTION_STATE_")
 	return strings.TrimPrefix(st, "SUBSCRIPTION_")
+}
+
+// cardAlternatives offers card in USD on a local-currency subscription
+// where the payer's country may pay that way. Billing's session ref is not
+// known until the subscription starts, so the link names the plan: the
+// dashboard resolves it to the payer's own pending checkout of that plan.
+func (s *SubscriptionCheckout) cardAlternatives(req CheckoutRequest, price Price) []HostedAlternative {
+	if s.site == "" || price.Currency == CurrencyUSD {
+		return nil
+	}
+	usd, err := PriceIn(req.Plan, req.Country, CurrencyUSD)
+	if err != nil {
+		return nil
+	}
+	q := url.Values{}
+	q.Set(CardAlternativeParam, "card")
+	q.Set(CardAlternativePlanParam, string(req.Plan.ID))
+	return []HostedAlternative{{
+		MethodType: "card",
+		Label:      "Pay by card in USD (" + FormatPrice(usd.AmountMinor, usd.Currency) + ")",
+		URL:        s.site + "/dashboard/?" + q.Encode(),
+	}}
 }

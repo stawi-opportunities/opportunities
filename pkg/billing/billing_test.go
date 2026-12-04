@@ -893,3 +893,43 @@ func TestActivator_PromptIDKeysGrantWithoutProviderID(t *testing.T) {
 	require.NoError(t, billing.NewActivator(store, subs).Activate(context.Background(), "chk_9", billing.StatusPaid, "", ""))
 	require.Equal(t, "chk_9", subs.lastSub)
 }
+
+// A local-currency checkout links card in USD for the hosted page where the
+// payer's country may pay that way; USD checkouts, job posts and countries
+// not offered USD carry none.
+func TestPaymentGateway_HostedCheckout_CardAlternative(t *testing.T) {
+	t.Parallel()
+	post, ok := billing.PostingProductByID("post_14d_x5")
+	require.True(t, ok)
+	tests := []struct {
+		name     string
+		plan     billing.Plan
+		country  string
+		currency string
+		want     bool
+	}{
+		{name: "KES CV report", plan: billing.ATSReportProduct(), country: "KE", want: true},
+		{name: "the same report in USD", plan: billing.ATSReportProduct(), country: "KE", currency: "USD"},
+		{name: "Nigeria is not offered USD", plan: billing.ATSReportProduct(), country: "NG"},
+		{name: "job posts use the post page", plan: post.Plan, country: "KE"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fc := &fakeCheckout{create: billing.CreateHostedSessionResult{Ref: "sess_a", PageURL: "https://pay.stawi.org/c/sess_a"}}
+			g := billing.NewPaymentGatewayWithCheckout(nil, fc, billing.GatewayOptions{PublicSiteURL: "https://stawicv.com"})
+			res, err := g.CreateCheckout(context.Background(), billing.CheckoutRequest{
+				CandidateID: "cand_1", Plan: tt.plan, Country: tt.country, Currency: tt.currency,
+			})
+			require.NoError(t, err)
+			if !tt.want {
+				require.Empty(t, fc.last.Alternatives)
+				return
+			}
+			require.Len(t, fc.last.Alternatives, 1)
+			alt := fc.last.Alternatives[0]
+			require.Equal(t, "card", alt.MethodType)
+			require.Equal(t, "Pay by card in USD (US$2)", alt.Label)
+			require.Equal(t, "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_ref="+res.PromptID, alt.URL)
+		})
+	}
+}

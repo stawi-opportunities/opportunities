@@ -63,10 +63,15 @@ type CheckoutResult struct {
 	RedirectURL string
 	Error       string
 	// Kind is KindSubscription when the checkout started a billing
-	// subscription (SubscriptionID is then billing's subscription id).
+	// subscription (SubscriptionID is then billing's subscription id), and
+	// KindInvoice when it pays a billing invoice of a one-time purchase.
 	Kind string
-	// BillingInvoiceID is the signup invoice of a subscription checkout.
+	// BillingInvoiceID is the signup invoice of a subscription checkout,
+	// or the invoice of a one-time purchase (KindInvoice).
 	BillingInvoiceID string
+	// BillingSessionRef is billing's checkout session of a one-time
+	// purchase (KindInvoice); PromptID stays the purchase id.
+	BillingSessionRef string
 	// AmountMinor and Currency are what the payer is charged (hundredths of
 	// the currency unit); the ledger records them.
 	AmountMinor int64

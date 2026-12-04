@@ -37,6 +37,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/notify"
 	"github.com/stawi-opportunities/opportunities/pkg/oidcboot"
 	"github.com/stawi-opportunities/opportunities/pkg/queueurl"
+	"github.com/stawi-opportunities/opportunities/pkg/services"
 )
 
 func main() {
@@ -219,6 +220,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 	// checkout ledger in this service's database.
 	var postCheckout billing.Gateway
 	var postLedger *billing.Store
+	var postBilling billing.CollectionClient
 	if posts != nil && strings.TrimSpace(cfg.CheckoutServiceURI) != "" {
 		sqlDB, dbErr := dbPool.DB(ctx, false).DB()
 		if dbErr != nil {
@@ -226,14 +228,32 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		}
 		postLedger = billing.NewStore(sqlDB)
 		billingTenant, billingPartition := cfg.BillingPartition()
+		partition := billing.Partition{TenantID: billingTenant, PartitionID: billingPartition}
+		var invoices billing.InvoiceCollector
+		if uri := strings.TrimSpace(cfg.BillingInvoicesURI); uri != "" {
+			if err := partition.Validate(); err != nil {
+				return nil, fmt.Errorf("ats: BILLING_INVOICES_URI needs the billing partition: %w", err)
+			}
+			clients, err := services.NewBillingSubscriptionClients(ctx, cfg, uri)
+			if err != nil {
+				return nil, fmt.Errorf("ats: billing clients: %w", err)
+			}
+			cb, err := billing.NewConnectBilling(clients.Collection, clients.Billing, partition)
+			if err != nil {
+				return nil, fmt.Errorf("ats: billing clients: %w", err)
+			}
+			invoices, postBilling = cb, cb
+			log.Info("ats: paid posts are invoiced in service-billing")
+		}
 		postCheckout = billing.NewPaymentGateway(nil, billing.GatewayOptions{
 			// Posts are paid in the Stawi CV product partition, as seeker
 			// payments are.
-			Partition:             billing.Partition{TenantID: billingTenant, PartitionID: billingPartition},
+			Partition:             partition,
 			PublicSiteURL:         cfg.PublicSiteURL,
 			CheckoutServiceURI:    cfg.CheckoutServiceURI,
 			CheckoutInternalToken: cfg.CheckoutInternalToken,
 			CheckoutPublicBaseURL: cfg.CheckoutPublicBaseURL,
+			Invoices:              invoices,
 		})
 		log.Info("ats: paid job posts through the hosted checkout")
 	} else if posts != nil {
@@ -248,6 +268,7 @@ func initRuntime(ctx context.Context, svc *frame.Service, cfg *atsconfig.Config)
 		Drafts:       drafts,
 		PostCheckout: postCheckout,
 		PostLedger:   postLedger,
+		PostBilling:  postBilling,
 		PostLimits: repository.PostLimits{
 			PerPosterPerDay: cfg.PostsPerPosterDaily, OpenPerPoster: cfg.PostsOpenMax, GlobalPerDay: cfg.PostsGlobalDaily,
 		},

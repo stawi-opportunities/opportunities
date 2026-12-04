@@ -441,27 +441,6 @@ func TestAfricaFilteredBoards(t *testing.T) {
 	}
 }
 
-// The sector boards read worldwide are named by tenant and site, never
-// both worldwide and Africa-filtered.
-func TestWorldwideSectorBoards(t *testing.T) {
-	cases := map[string]bool{
-		"https://shell.wd3.myworkdayjobs.com/ShellCareers":                     true,
-		"https://shell.wd3.myworkdayjobs.com/en-US/shellcareers":               true,
-		"https://deepwater.wd1.myworkdayjobs.com/GlobalExternalCareerSite":     true,
-		"https://deepwater.wd1.myworkdayjobs.com/WestAfricaExternalCareerSite": false,
-		"https://shell.wd3.myworkdayjobs.com/Fasttrack":                        false,
-		"https://theirc.wd1.myworkdayjobs.com/External_Careers":                false,
-	}
-	for base, want := range cases {
-		b, err := ParseBoard(base)
-		require.NoError(t, err, base)
-		assert.Equal(t, want, b.WorldwideSector(), base)
-	}
-	for key := range worldwideSectorBoards {
-		assert.False(t, africaFilteredBoards[key], key)
-	}
-}
-
 // On a board added for Africa, a posting whose primary place is elsewhere
 // but which also lists an African location (additionalLocations) is kept.
 func TestCrawlKeepsPostingsWithAnAdditionalAfricanLocation(t *testing.T) {
@@ -546,5 +525,33 @@ func TestListedOutsideAfrica(t *testing.T) {
 		"":                                   false,
 	} {
 		assert.Equal(t, want, listedOutsideAfrica(in), in)
+	}
+}
+
+// A worldwide sector board (aviation, shipping, logistics, oil and gas; owner,
+// 2026-12-04) keeps every posting: it is never also Africa-filtered, and
+// the match is by tenant and site, any case.
+func TestWorldwideSectorBoards(t *testing.T) {
+	cases := map[string]bool{
+		"https://wilhelmsen.wd3.myworkdayjobs.com/Wilhelmsen":                  true,
+		"https://wilhelmsen.wd3.myworkdayjobs.com/wilhelmsen":                  true,
+		"https://wilhelmsen.wd3.myworkdayjobs.com/Norsea":                      false,
+		"https://maersk.wd3.myworkdayjobs.com/Maersk_Careers":                  false,
+		"https://shell.wd3.myworkdayjobs.com/ShellCareers":                     true,
+		"https://shell.wd3.myworkdayjobs.com/en-US/shellcareers":               true,
+		"https://deepwater.wd1.myworkdayjobs.com/GlobalExternalCareerSite":     true,
+		"https://deepwater.wd1.myworkdayjobs.com/WestAfricaExternalCareerSite": false,
+		"https://shell.wd3.myworkdayjobs.com/Fasttrack":                        false,
+	}
+	for base, want := range cases {
+		b, err := ParseBoard(base)
+		require.NoError(t, err, base)
+		assert.Equal(t, want, b.WorldwideSector(), base)
+		if want {
+			assert.False(t, b.AfricaFiltered(), base)
+		}
+	}
+	for board := range worldwideSectorBoards {
+		assert.False(t, africaFilteredBoards[board], "%s is on both lists", board)
 	}
 }
