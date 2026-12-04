@@ -148,12 +148,14 @@ var categoryRules = map[string][]categoryRule{
 			"rig manager", "rig supervisor", "offshore installation manager", "drilling engineer", "drilling supervisor",
 			"petroleum engineer", "petroleum engineers", "reservoir engineer", "completions engineer", "subsea engineer",
 			"pipeline engineer", "pipeline technician", "wellsite geologist", "mud logger", "mudlogger",
-			"well test operator", "production operator", "refinery operator", "power plant operator",
+			"well test operator", "oil production operator", "gas production operator", "refinery operator", "power plant operator",
 			"geologist", "geologists", "geophysicist", "geophysicists", "geoscientist", "geoscientists",
 			"miner", "miners", "mine worker", "mine workers", "underground miner", "mining engineer", "mining engineers",
-			"mine surveyor", "blaster", "shot firer", "metallurgist", "wind turbine technician",
+			"mine surveyor", "rock blaster", "mine blaster", "shot firer", "metallurgist", "wind turbine technician",
 			"lineman", "linemen", "lineworker", "lineworkers"}},
-		{"logistics", []string{"warehouse", "storekeeper", "store keeper", "stores clerk", "stores assistant",
+		{"logistics", []string{"warehouse assistant", "warehouse assistants", "warehouse clerk", "warehouse worker",
+			"warehouse workers", "warehouse associate", "warehouse operative", "warehouse operator", "warehouse officer",
+			"warehouse supervisor", "warehouse manager", "warehouse hand", "warehouse hands", "storekeeper", "store keeper", "stores clerk", "stores assistant",
 			"logistics officer", "logistics coordinator", "logistics assistant", "logistician", "logisticians",
 			"supply chain analyst", "freight forwarder", "freight forwarders", "freight agent", "clearing agent",
 			"clearing agents", "clearing and forwarding", "customs clerk", "customs broker", "shipping clerk",
@@ -188,7 +190,7 @@ var categoryRules = map[string][]categoryRule{
 			"special agent", "special agents", "intelligence officer", "intelligence officers", "intelligence analyst",
 			"intelligence analysts", "counterintelligence", "prison officer", "prison officers", "prison warder",
 			"warder", "warders", "corrections officer", "correctional officer", "correctional officers",
-			"border patrol agent", "border guard", "firefighter", "firefighters", "fire fighter", "fire fighters",
+			"border patrol agent", "border guard", "emergency dispatcher", "police dispatcher", "firefighter", "firefighters", "fire fighter", "fire fighters",
 			"fireman", "firemen", "peacekeeper", "peacekeepers", "ranger", "rangers", "wildlife ranger",
 			"askari", "mlinzi", "walinzi", "polisi", "mwanajeshi", "wanajeshi"}},
 		{"hospitality", []string{"cook", "cooks", "chef", "chefs", "sous chef", "commis chef", "kitchen staff",
@@ -285,7 +287,7 @@ var jobDomainRules = []categoryRule{
 	{"energy", []string{"oil and gas", "oil gas", "petroleum", "oilfield", "oil field", "drilling", "offshore", "refinery",
 		"petrochemical", "petrochemicals", "LNG", "geothermal", "mining", "mine", "mines", "energy",
 		"power generation", "renewable energy", "renewables"}},
-	{"logistics", []string{"logistics", "supply chain", "freight", "warehousing", "haulage", "transport"}},
+	{"logistics", []string{"logistics", "supply chain", "freight", "warehouse", "warehousing", "haulage", "transport"}},
 	{"agriculture", []string{"agriculture", "agricultural", "farm", "farming", "agribusiness", "horticulture", "poultry", "livestock"}},
 	{"hospitality", []string{"hospitality", "hotel", "restaurant", "catering", "kitchen", "resort", "resorts", "lodge",
 		"tourism", "cruise"}},
@@ -409,8 +411,8 @@ var jobPhraseUnless = map[string][]string{
 	"ranger":  {"product", "costume"},
 	"rangers": {"product", "costume"},
 	// A data or boot loader is software.
-	"loader":  {"data", "boot", "bulk", "file", "software", "ETL"},
-	"loaders": {"data", "boot", "bulk", "file", "software", "ETL"},
+	"loader":  loaderNotFreightWords,
+	"loaders": loaderNotFreightWords,
 	// A data or CI pipeline is software; a data or crypto miner is not
 	// underground.
 	"pipeline engineer":   softwarePipelineWords,
@@ -418,6 +420,11 @@ var jobPhraseUnless = map[string][]string{
 	"miner":               {"data", "crypto", "bitcoin", "text"},
 	"miners":              {"data", "crypto", "bitcoin", "text"},
 }
+
+// loaderNotFreightWords mark a loader that is software or earth-moving
+// plant, not a person loading freight.
+var loaderNotFreightWords = []string{"data", "boot", "bulk", "file", "software", "ETL", "backhoe", "wheel", "front",
+	"skid", "excavator"}
 
 // softwarePipelineWords mark a pipeline of software or sales, not of oil,
 // gas or water.
