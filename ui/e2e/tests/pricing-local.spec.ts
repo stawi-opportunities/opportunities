@@ -32,9 +32,9 @@ const cases: { name: string; body: unknown; amount: string; hint: string }[] = [
     hint: 'Pay by mobile money, or by card in US dollars, on a secure hosted checkout. Renews every month until you cancel.',
   },
   {
-    name: 'every method the answer lists, in its order',
-    body: plans({ amount_minor: 1500000, currency: 'NGN', display: 'NGN 15,000', methods: ['mobile_money', 'card'] }),
-    amount: 'NGN 15,000',
+    name: 'synthetic: every method the answer lists, in its order',
+    body: plans({ amount_minor: 15000, currency: 'GHS', display: 'GHS 150', methods: ['mobile_money', 'card'] }),
+    amount: 'GHS 150',
     hint: 'Pay by mobile money or card on a secure hosted checkout. Renews every month until you cancel.',
   },
 ];

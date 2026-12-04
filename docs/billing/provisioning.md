@@ -59,7 +59,9 @@ Prices follow the payer's country, read from the edge's `CF-IPCountry`
 header (Cloudflare sets it and overwrites any client value; the API is
 reachable only through the Cloudflare tunnel, deploy repo docs/edge.md). The
 table is `ui/data/plans.json` → `localPrices`: per country its currency, the
-hosted checkout methods a local payment offers, whether card in USD is
+hosted checkout methods a local payment asks for (`liveMethods` among them
+are offered only where the provider's live capability says; see below),
+whether card in USD is
 offered beside it (`usdCard`: KE, GH, UG, where Fincra takes no local-currency
 card) and whole-unit prices per product. Any other country pays the USD price
 by card. Ledger rows (`candidate_checkouts.amount_cents`, `currency`) record
@@ -74,6 +76,8 @@ entry each), and `card` for USD, NGN and ZAR. NGN sessions also ask for
 `mobile_money`, which is live-only there (`liveMethods`): checkout offers it
 only once pawaPay's capability lists Nigeria for our account (channels enabled
 and allowed), and the pages never name it; until then Nigerians see card.
+Fincra's mobile money (`mobile_money_fincra`, KES/GHS/UGX) is a separate key
+that NGN sessions never ask for, so NGN mobile money is pawaPay only.
 
 ## Monthly seeker subscriptions (service-billing)
 

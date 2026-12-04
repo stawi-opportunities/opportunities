@@ -178,6 +178,9 @@ func (l Locality) advertised(methods []string) []string {
 // without the locality's live-only ones (LiveMethods), which checkout
 // offers only where the provider's live capability allows. The hosted
 // checkout page shows what is actually offered.
+//
+// The locality is found by currency: each local currency belongs to one
+// country and USD to none.
 func (p Price) AdvertisedMethods() []string {
 	if l, ok := localityOfCurrency(p.Currency); ok {
 		return l.advertised(p.Methods)
@@ -241,8 +244,9 @@ func PriceInCurrency(plan Plan, currency string) (Price, bool) {
 	return Price{}, false
 }
 
-// MethodsFor lists the hosted checkout methods a payment in currency
-// offers: the locality's methods for a local currency, else the USD ones.
+// MethodsFor lists the hosted checkout methods a payment in currency asks
+// for: the locality's methods (live-only ones included) for a local
+// currency, else the USD ones. For sessions, not copy (AdvertisedMethods).
 func MethodsFor(currency string) []string {
 	if l, ok := localityOfCurrency(currency); ok {
 		return slices.Clone(l.PaymentMethods)

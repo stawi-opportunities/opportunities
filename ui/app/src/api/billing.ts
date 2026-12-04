@@ -31,7 +31,10 @@ export interface BillingPrice {
   currency: string;
   /** The amount as the payer reads it: "KES 1,300", "US$10". */
   display: string;
-  /** Hosted checkout methods: "mobile_money", "card". */
+  /**
+   * Methods the pages may name ("mobile_money", "card"): those checkout
+   * always offers; live-only ones (Nigeria's mobile money) are left out.
+   */
   methods: string[];
   /** The signed-in caller's preferred currency (offered where they are). */
   preferred?: boolean;
