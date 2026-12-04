@@ -4,6 +4,7 @@ import Onboarding from '../Onboarding';
 import * as checkout from '@/utils/checkout';
 import * as profile from '@/api/profile';
 import * as candidates from '@/api/candidates';
+import { resetBillingPlansCache } from '@/utils/localPrice';
 
 // Signed-in, unpaid user whose profile is complete and who came to buy
 // (/onboarding/?plan=starter from the pricing page): the paywall phase.
@@ -40,6 +41,16 @@ vi.mock('@/api/profile', () => ({
   submitOnboarding: vi.fn(),
   fetchProfileFields: vi.fn(async () => null),
 }));
+// Prices come from the billing API, which follows the caller's country: a
+// test must not read them over the network (the live answer differs by
+// machine). Unanswered, the paywall shows the static US$ prices and checks
+// out with no currency.
+vi.mock('@/api/billing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/billing')>()),
+  fetchBillingPlans: vi.fn(async () => {
+    throw new Error('billing plans not served in tests');
+  }),
+}));
 vi.mock('@/api/candidates', () => ({
   fetchOnboardingDraft: vi.fn(),
   saveOnboardingDraft: vi.fn(),
@@ -53,6 +64,7 @@ const saveDraft = candidates.saveOnboardingDraft as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetBillingPlansCache();
   window.history.replaceState({}, '', '/onboarding/?plan=starter');
   fetchDraft.mockResolvedValue({
     step: 2,

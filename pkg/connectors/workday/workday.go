@@ -533,18 +533,26 @@ var africaFilteredBoards = map[string]bool{
 	"pwc/global_campus_careers":                   true, // PwC
 	"unilever/unilever_experienced_professionals": true, // Unilever
 	"mastercard/corporatecareers":                 true, // Mastercard
+	// Sector sources (2026-12-04): African boards of energy and engineering employers.
+	"eacop/eacop":                            true, // EACOP (Uganda, Tanzania)
+	"deepwater/westafricaexternalcareersite": true, // Transocean West Africa
+	"deepwater/angolaexternalcareersite":     true, // Transocean Angola
+	"surbanajurong/careersatsmec":            true, // SMEC (Surbana Jurong)
 }
 
 // worldwideSectorBoards are Workday boards added for a sector the owner
-// asked for worldwide (aviation, shipping and logistics, 2026-12-04:
-// "crawl for ... airline opportunities, ... sea or marine opportunities,
-// trucking or general logistics"): modest boards (well under 3,000
+// asked for worldwide (aviation, shipping and logistics, oil and gas and
+// offshore drilling, 2026-12-04: "crawl for ... airline opportunities, ...
+// oil and gas, sea or marine opportunities, trucking or general
+// logistics"): modest boards (well under 3,000
 // postings) of employers that hire across borders, so every posting is
 // kept and no market filter applies. Each entry is a deliberate exception
 // to the rule that a Workday board added after the filter is
 // Africa-filtered (pkg/seeds TestWorkdayAfricaFilterOnlyOnBoardsAddedForAfrica).
 var worldwideSectorBoards = map[string]bool{
-	"wilhelmsen/wilhelmsen": true, // Wilhelmsen (ship management, ships agency, maritime services)
+	"wilhelmsen/wilhelmsen":              true, // Wilhelmsen (ship management, ships agency, maritime services)
+	"shell/shellcareers":                 true, // Shell
+	"deepwater/globalexternalcareersite": true, // Transocean (offshore drilling)
 }
 
 // WorldwideSector reports whether the board was added worldwide for a

@@ -79,6 +79,9 @@ func TestRecruiteeAfricaRecipeOnRealBoards(t *testing.T) {
 	boards := map[string]string{
 		"medecinssansfrontiereswaca": "testdata/recruitee-medecinssansfrontiereswaca.json",
 		"msf":                        "testdata/recruitee-msf.json",
+		// Julius Berger (2026-12-04), trimmed: two Abuja roles, one in
+		// Germany and its standing open application for Nigeria.
+		"juliusbergerinternationalgmbh": "testdata/recruitee-juliusbergerinternationalgmbh.json",
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenant, ok := strings.CutPrefix(r.URL.Path, "/t/")
@@ -99,7 +102,7 @@ func TestRecruiteeAfricaRecipeOnRealBoards(t *testing.T) {
 	require.NoError(t, LoadDir(repoDir))
 	rec := *Get("recruitee-africa")
 	require.Equal(t, "https://{tenant}.recruitee.com/api/offers/", rec.List.Endpoint)
-	require.ElementsMatch(t, []string{"medecinssansfrontiereswaca", "msf"}, rec.List.Tenants)
+	require.ElementsMatch(t, []string{"medecinssansfrontiereswaca", "msf", "juliusbergerinternationalgmbh"}, rec.List.Tenants)
 	rec.List.Endpoint = srv.URL + "/t/{tenant}/api/offers/"
 	rec.List.Pagination.DelayMs = 0
 	e := recipe.NewExecutor(&rec, recipe.NewHTTPFetcher(httpx.NewClient(5*time.Second, "opportunities-bot/2.0")))
@@ -115,8 +118,22 @@ func TestRecruiteeAfricaRecipeOnRealBoards(t *testing.T) {
 		st = next
 	}
 	assert.Empty(t, e.Truncation(), "every tenant's whole board read")
-	require.Len(t, items, 1)
-	it := items[0]
+	// MSF's one African offer and Julius Berger's two Abuja roles; the
+	// German role is filtered out and the open application
+	// ("Initiativbewerbung") is not a listing (exclude_records).
+	require.Len(t, items, 3)
+	by := map[string]domain.ExternalOpportunity{}
+	for _, it := range items {
+		by[it.Title] = it
+		assert.NotContains(t, it.Title, "Initiativbewerbung")
+	}
+	for _, title := range []string{"Maschinenführer und Einbaumeister (m/w/d)", "(Senior) Accountant (m/f/x)"} {
+		jb, ok := by[title]
+		require.True(t, ok, title)
+		require.NotNil(t, jb.AnchorLocation, title)
+		assert.Equal(t, "NG", jb.AnchorLocation.Country, title)
+	}
+	it := by["LE/LA SPÉCIALISTE RH/ RÉFÉRENT(E) HOMÈRE"]
 	assert.Equal(t, "LE/LA SPÉCIALISTE RH/ RÉFÉRENT(E) HOMÈRE", it.Title)
 	assert.Equal(t, "Medecins Sans Frontières-WaCA", it.IssuingEntity)
 	assert.Equal(t, "CI", it.AnchorLocation.Country)

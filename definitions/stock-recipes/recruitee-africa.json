@@ -15,12 +15,16 @@
     "items_path": "$.offers",
     "tenants": [
       "medecinssansfrontiereswaca",
-      "msf"
+      "msf",
+      "juliusbergerinternationalgmbh"
     ],
     "location_filter": "africa",
     "pagination": {
       "mode": "none",
       "delay_ms": 1000
+    },
+    "exclude_records": {
+      "$.title": "(?i)^initiativbewerbung"
     }
   },
   "detail": {

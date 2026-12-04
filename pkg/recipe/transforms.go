@@ -31,7 +31,11 @@ var moneyValidRe = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 // deliberate default; making it locale/recipe-configurable is a follow-up
 // (the recipe's source typically knows its locale).
 var dateLayouts = []string{
-	time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02",
+	time.RFC3339,
+	// ISO 8601 with a colon-less offset (Saipem's job feed:
+	// "2026-12-03T00:00:00+0000").
+	"2006-01-02T15:04:05-0700",
+	"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02",
 	"02/01/2006", "01/02/2006", "02-01-2006", "January 2, 2006", "Jan 2, 2006", "2 January 2006",
 	// Recruitee's API ("2026-11-27 18:00:40 UTC").
 	"2006-01-02 15:04:05 MST",

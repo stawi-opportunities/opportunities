@@ -21,6 +21,7 @@ func TestApplyTransforms(t *testing.T) {
 		{name: "collapse_ws", in: "a   b\n\tc", names: []string{"collapse_ws"}, want: "a b c"},
 		{name: "parse_date java", in: "Wed Nov 04 02:00:00 UTC 2026", names: []string{"parse_date"}, want: "2026-11-04T02:00:00Z"},
 		{name: "parse_date recruitee", in: "2026-11-27 18:00:40 UTC", names: []string{"parse_date"}, want: "2026-11-27T18:00:40Z"},
+		{name: "parse_date colon-less offset", in: "2026-12-03T03:00:00+0300", names: []string{"parse_date"}, want: "2026-12-03T00:00:00Z"},
 		{name: "country_code bare", in: "ZA", names: []string{"country_code"}, want: "ZA"},
 		{name: "country_code trailing code", in: "National, ZA", names: []string{"country_code"}, want: "ZA"},
 		{name: "country_code code before a postcode", in: "SOKOTO (SKT), NG, 34269", names: []string{"country_code"}, want: "NG"},

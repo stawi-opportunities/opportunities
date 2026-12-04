@@ -43,6 +43,14 @@ var oracleSitesForbidden = []OracleSite{
 	// dpworld.com/en/careers/vacancies fronts CX_1.
 	{Host: "ehpv.fa.em2.oraclecloud.com", Employer: "DP World",
 		Terms: `dpworld.com/en/terms-conditions (read 2026-12-04): "You must not use any part of the content on Our Website for commercial purposes without obtaining a licence to do so from us or our licensors"`},
+	// Barrick's own pod (its recruitingCESites lists only Barrick sites,
+	// CX_5 and CX_1001, 2026-12-04); jobs.barrick.com fronts CX_5.
+	{Host: "ehkn.fa.ca2.oraclecloud.com", Employer: "Barrick Mining Corporation",
+		Terms: `barrick.com/English/legal/default.aspx (read 2026-12-04): "Except for non-commercial, personal or educational purposes … materials may not be copied, reproduced, modified, uploaded, posted, transmitted, or distributed in any way without Barrick’s prior written approval"`},
+	// Orascom Construction's own pod (CX_1 and the private CX_1001,
+	// 2026-12-04); linked from orascom.com.
+	{Host: "fa-esco-saasfaprod1.fa.ocs.oraclecloud.com", Employer: "Orascom Construction",
+		Terms: `orascom.com/terms/ (read 2026-12-04): "may not be published, distributed, modified, transmitted, reused, reposted or used for public, commercial or financial purposes without Orascom Construction’s prior written permission"`},
 	// estm also serves WMO (CX_5001), IARC (CX_10001) and ICAO (CX_3001),
 	// whose terms were not reviewed: deny by site.
 	{Host: "estm.fa.em2.oraclecloud.com", Site: "CX_1", Employer: "UNDP",
