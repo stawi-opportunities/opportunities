@@ -1,4 +1,4 @@
-{{ define "main" }}
+﻿{{ define "main" }}
 {{- $brand := hugo.Data.brand -}}
 {{/* Signed-in visitors go straight to their shortlist. */}}
 <div id="mount-home-redirect"></div>
@@ -6,14 +6,16 @@
 <section id="home-hero" class="block-inset block-brand mt-3" aria-labelledby="hero-h">
   <div class="container-page grid gap-10 py-12 sm:py-16 lg:grid-cols-[1.25fr_1fr] lg:items-end lg:gap-16 lg:py-20">
     <div>
-      <span class="eyebrow">Free to browse. Free to apply.</span>
-      <h1 id="hero-h" class="mt-5 text-5xl text-white sm:text-6xl"><span class="tone-light tone-mint">Jobs that fit your CV,</span><br>without the search.</h1>
+      <h1 id="hero-h" class="text-5xl text-white sm:text-6xl"><span class="tone-light tone-mint">Jobs that fit your CV,</span><br>without the search.</h1>
       <p class="mt-5 max-w-xl text-lg text-white sm:text-xl">{{ $brand.name }} gathers jobs from job boards and employers across Kenya, Nigeria, Ghana, Uganda, South Africa and beyond, removes the duplicates and closed adverts, and shows you the ones that fit.</p>
       <form action="/search/" method="get" role="search" aria-label="Find jobs" class="search-bar search-bar-on-brand mt-8 max-w-2xl">
         <div class="search-field"><label for="home-q">What work?</label><input id="home-q" type="search" name="q" placeholder="Accountant, nurse, driver" autocomplete="off" enterkeyhint="search"></div>
         <div class="search-field"><label for="home-l">Where?</label><input id="home-l" type="text" name="l" placeholder="Town or country"></div>
         <button type="submit" class="btn-primary search-submit">Search jobs</button>
       </form>
+      <div class="mt-4" data-auth="out">
+        <a href="/onboarding/" class="btn-light">Upload your CV</a>
+      </div>
     </div>
     <aside class="rounded-leaf bg-inverse p-6 sm:p-7" aria-labelledby="countries-h">
       <h2 id="countries-h" class="text-2xl text-inverse-on">Open jobs by country</h2>

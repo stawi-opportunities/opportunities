@@ -36,9 +36,11 @@ func TestJazzHRBoardRecipeOnRealPages(t *testing.T) {
 		name      string
 		failing   string
 		wantItems int
+		truncated string
 	}{
-		{"every listed job", "", 11},
-		{"a job page that fails is skipped", "/apply/kzSXpDZu4m/Financial-Analyst", 10},
+		// One unpaginated list: a pass is never complete.
+		{"every listed job", "", 11, recipe.TruncatedUnpaginated},
+		{"a job page that fails is skipped", "/apply/kzSXpDZu4m/Financial-Analyst", 10, recipe.TruncatedDetailFetch},
 	}
 	require.NoError(t, LoadDir(repoDir))
 	for _, tc := range cases {
@@ -70,6 +72,7 @@ func TestJazzHRBoardRecipeOnRealPages(t *testing.T) {
 
 			require.NoError(t, err)
 			require.True(t, done)
+			assert.Equal(t, tc.truncated, e.Truncation(), "never a complete pass")
 			require.Len(t, items, tc.wantItems)
 			for _, it := range items {
 				assert.Equal(t, "Last Mile Health", it.IssuingEntity)

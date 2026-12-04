@@ -10,7 +10,7 @@
   "discover": [
     {
       "link_pattern": "^https://(?:www\\.)?kutrrh\\.go\\.ke/wp-content/uploads/\\d{4}/\\d{2}/[^/?#]*(?i:advert|position|vacanc|job)[^/?#]*\\.pdf$",
-      "exclude": "(?i)form|shortlist|interview|successful|results|tender|policy",
+      "exclude": "(?i)(?:^|[/_-])(?:forms?|shortlist(?:ed)?|interviews?|results|tenders?|policy)(?:[/_.-]|$)|successful",
       "max": 3
     }
   ],

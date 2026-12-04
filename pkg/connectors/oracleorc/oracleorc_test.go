@@ -959,7 +959,8 @@ func TestBoardWorldwide(t *testing.T) {
 		{"https://EIBY.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs", true},
 		{"https://hcdtgccprod-iayeqy.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX", true},
 		{"https://eiby.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001", false},
-		{"https://eiby.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/cx_1", false},
+		{"https://eiby.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/cx_1", true},
+		{"https://hcdtgccprod-iayeqy.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Cx", true},
 		{siteURL, false},
 	}
 	for _, tc := range cases {
@@ -985,6 +986,9 @@ func TestWorldwideSiteKeepsEveryRequisition(t *testing.T) {
 			f.rows[i].PrimaryLocation, f.rows[i].PrimaryLocationCountry = "", ""
 		}
 	}
+	// A row listed without its secondaryLocations: on a market site that
+	// truncates the pass (locations_missing); here every row is wanted.
+	f.rows[1].SecondaryLocations = nil
 	ctx := context.Background()
 	it := newConnector(f).Crawl(ctx, domain.Source{BaseURL: nmc, Name: "NMC Healthcare"})
 	got := drain(ctx, it, 10)

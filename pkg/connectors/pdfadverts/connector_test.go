@@ -552,3 +552,29 @@ func TestSelectLinks_KeepsPageOrderAndCap(t *testing.T) {
 }
 
 func mustRe(s string) *regexp.Regexp { return regexp.MustCompile(s) }
+
+// KUTRRH's exclusion drops forms, shortlists and policies by a whole word
+// of the file name, not a substring: an advert for a "Platform" or
+// "Information" post is still read.
+func TestKUTRRHDiscoveryExclusion(t *testing.T) {
+	p := mustProfile(t, "kutrrh")
+	link := regexp.MustCompile(p.Discover[0].LinkPattern)
+	exclude := regexp.MustCompile(p.Discover[0].Exclude)
+	const up = "https://www.kutrrh.go.ke/wp-content/uploads/2026/11/"
+	cases := []struct {
+		url  string
+		read bool
+	}{
+		{up + "Job-Person-Specifications-for-Advertised-Empannelled-positions-Nov-2026.pdf", true},
+		{up + "Advert-Platform-Informatics-Officer.pdf", true},
+		{up + "Job-Advert-Health-Information-Officers.pdf", true},
+		{up + "Job-Advert-Application-Form.pdf", false},
+		{up + "Shortlisted-Candidates-for-Advertised-Positions.pdf", false},
+		{up + "Interview-Schedule-Advertised-Positions.pdf", false},
+		{"https://kutrrh.go.ke/wp-content/uploads/2021/01/Booking-Form-for-Counties-004.pdf", false},
+	}
+	for _, tc := range cases {
+		read := link.MatchString(tc.url) && !exclude.MatchString(tc.url)
+		require.Equal(t, tc.read, read, tc.url)
+	}
+}

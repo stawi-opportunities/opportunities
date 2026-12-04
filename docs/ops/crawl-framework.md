@@ -26,7 +26,25 @@ The crawler takes no shortcuts round a site's signals:
 - **Identity.** Every request sends only the crawler's own User-Agent
   (`USER_AGENT`, `opportunities-bot/2.0 (+https://stawicv.com)`). There is
   no browser emulation, no headless browser and no unblocker or proxy
-  fallback. A site that blocks the honest bot is not crawled.
+  fallback. A site that blocks the honest bot is not crawled. One
+  host-scoped exception: an authorised USAJOBS Search API request (below)
+  sends the contact email registered with our USAJOBS key, because USAJOBS
+  requires it ("The user-agent parameter tells USAJOBS who is originating
+  the request. This value should be the email address used when requesting
+  the API Key", developer.usajobs.gov/guides/authentication). It is still
+  an honest identity (ours, registered with OPM), only on
+  `https://data.usajobs.gov/api/search` with the configured key; every other
+  request, other data.usajobs.gov paths included, sends the bot User-Agent.
+- **API credentials.** A recipe never holds a secret. A header value
+  `{{secret:<name>}}` names a credential the crawler holds in its own
+  configuration (env, from the cluster secret); the HTTP client fills it in
+  only for the HTTPS host that credential is bound to in code
+  (`pkg/connectors/httpx/credentials.go`; today only `usajobs_api_key` →
+  `data.usajobs.gov`, from `USAJOBS_API_KEY` with `USAJOBS_CONTACT_EMAIL`).
+  A reference on any other URL, or to an unknown name, is refused; a
+  credential that is not configured sends nothing at all (not even
+  robots.txt) and the source waits in `authorization_pending`.
+  `Recipe.Validate` refuses a malformed or unknown reference.
 - **robots.txt.** Every crawler, frontier-worker and admin fetch checks the
   host's robots.txt first (`pkg/robots`: RFC 9309 groups, `*` and `$`,
   path plus query), cached per host for 24h (`CRAWL_RESPECT_ROBOTS`,
@@ -50,10 +68,13 @@ The crawler takes no shortcuts round a site's signals:
   the robots.txt and terms check it was added on.
 - **Terms.** Boards whose terms forbid automated collection are refused at
   the HTTP client for every caller (`pkg/crawlpolicy`: Jobberman,
-  BrighterMonday, LinkedIn and Indeed, every domain, and the brands listed
-  under the boards below; and the Oracle
+  BrighterMonday, LinkedIn and Indeed, every domain, the United Nations
+  domains (un.org, un.int), and the sector employers and boards listed
+  under the boards below (Emirates Group, Qatar Airways, Royal Caribbean,
+  DSV, FedEx, All Cruise Jobs, Nord Anglia, Inspired Education, Mediclinic,
+  Teach Away, Schrole); and the Oracle
   Recruiting Cloud career sites of IOM, Save the Children, Mr Price,
-  Ecobank, Hilton and Marriott by host, UNDP, UN Women, UNFPA and SEHA by host and site), and their
+  Ecobank, Hilton, Marriott and DP World by host, UNDP, UN Women, UNFPA and SEHA by host and site), and their
   seeds insert paused. The admin create, verify and dry-run paths and source
   discovery refuse them too (`sourceverify.IsBlockedURL`). On a host denied
   by site, the path is decoded and cleaned (`//`, `.` and `..`) before the
@@ -86,14 +107,28 @@ The crawler takes no shortcuts round a site's signals:
   backing off). Sitemap and recipe crawls treat a robots.txt or
   sitemap 429 the same way (never a failed leaf). The frontier worker
   defers such a URL for 15 minutes.
-- **robots.txt exemptions.** One, by the owner's explicit decision ("Allow
-  ReliefWeb's API by exception", 2026-11-30, confirmed 2026-12-01):
+- **robots.txt exemptions.** Two. The first, by the owner's explicit
+  decision ("Allow ReliefWeb's API by exception", 2026-11-30, confirmed
+  2026-12-01):
   ReliefWeb's official jobs API, its documented interface for programmatic
   access with an appname ReliefWeb registered for us. It is limited to
   `https://api.reliefweb.int/v2/jobs` with `appname=stawicv`
   (`pkg/connectors/httpx/robots_exempt.go`); the honest User-Agent and
   pacing still apply, and ReliefWeb's HTML site, other API paths and every
-  other host stay under robots.txt.
+  other host stay under robots.txt. The second is the USAJOBS Search API
+  (`https://data.usajobs.gov/api/search`), whose host answers
+  `User-agent: * / Disallow: /` while OPM documents the key-gated API as
+  its interface for "Commercial Job Boards, Mobile Applications and Social
+  Media sites" and licenses the data for redistribution (API terms §2,
+  "Public Data may be copied, stored, reformatted, adapted, analyzed,
+  published, redistributed, and used for lawful commercial or noncommercial
+  purposes"). It applies only to a request carrying the configured USAJOBS
+  key (`Client.usajobsAuthorized`): with no key nothing is sent; other
+  data.usajobs.gov paths, the Search API without the key and every other
+  host stay under robots.txt. It is pending the owner's decision ("Allow
+  USAJOBS' API by exception"): the USAJOBS seeds insert paused, and
+  setting the key and resuming a seed is that decision. A redirect out of
+  either exempt URL is refused (the USAJOBS key never leaves its host).
 - **Redistribution.** Listings of sources whose terms forbid passing them
   on through feeds or JobPosting structured data (Himalayas) are shown and
   link back, but stay out of the public sitemaps (`functions/_lib/sitemap.ts`
@@ -321,6 +356,46 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
 
 ### Board-specific notes
 
+- **Government, security and international organisations** (owner
+  request, 2026-12-04: "security/military/police/fbi/CIA/Mossad
+  opportunities around the world"; seeds in
+  `seeds/sectors/government-security.json`). Worldwide rule for sector
+  work: boards open to international applicants are crawled with no
+  Africa filter while modest (under ~3,000 postings); very large or
+  national-only boards are Africa-filtered. USAJOBS is national-only (US
+  citizens) but scoped by job series to a few thousand postings, and its
+  overseas posts (embassies, bases) are anchored in their own country, so
+  matching shows them only where a seeker can take them.
+  - **USAJOBS** (`usajobs-search`, api, `Page`/`ResultsPerPage=500`,
+    `max_pages` 20 = the API's 10,000-row cap, 2s pacing): three paused
+    seeds by `JobCategoryCode` (security, law enforcement and intelligence
+    0025 0080 0081 0083 0085 0086 0132 1801 1802 1811 1895; aviation 1825
+    2152 2181 8852; education 1701 1710, which includes DoD schools
+    overseas). Health series (0602 0610 0620 0640) are not seeded: several
+    thousand mostly VA postings, national-only. Codes are written `%3B` in
+    the base URL (Go drops a query pair with a bare `;`). A pass ending
+    on an empty page is `ambiguous_end` (never reconciled); listings
+    expire by `ApplicationCloseDate`. Needs `USAJOBS_API_KEY` and
+    `USAJOBS_CONTACT_EMAIL` (see Politeness above).
+  - **African Union** (`jobs.au.int`, SAP SuccessFactors,
+    `african-union-careers`): sitemap + microdata; employer is the AU,
+    duty station from the "Location:" line, else the URL slug. No closing
+    date on the page; the sitemap lists every posting, so passes
+    reconcile.
+  - **Not crawled.** UN Careers / Inspira and every un.org host (terms:
+    personal, non-commercial use only; `crawlpolicy` domains `un.org` and `un.int`, with their subdomains);
+    unjobs.org (robots `Disallow: /`); Civil Service Jobs UK (captcha);
+    MI5, SIS, Met Police, gov.il (Cloudflare); Mossad (Radware); GCHQ's
+    ApplicationTrack (unreachable); CIA (no public job data, own
+    system); FBI (fbijobs.gov lists 33 postings, but each detail is on a
+    PeopleSoft Candidate Gateway that loops on redirects, and the list
+    carries no description). EPSO and NATO are allowed (RSS/HTML, PDF
+    notices) but their pages carry metadata only, the body being a PDF
+    notice: follow-ups. East African uniformed services (KDF, NPS, NYS)
+    publish two- and three-column poster PDFs that the `pdf_adverts`
+    row layout interleaves; Kenya Prisons and Rwanda MoD post scans (no
+    OCR); see the PR for each verdict.
+
 - **Corporate Staffing (KE)** and **Jobweb Kenya** are read from the
   newest pages of their own listing, as window feeds (`list.window`),
   never reconciled; listings expire by their closing date or MaxAge.
@@ -482,6 +557,58 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   house helps and drivers for the Gulf, the kind of post scams use. A
   seed edit only reaches new environments; set it on the live row through
   the admin.
+- **Sector sources: aviation, shipping, logistics** (owner, 2026-12-04:
+  "airline opportunities, ... sea or marine opportunities, trucking or
+  general logistics ... all fair meaningful jobs"). Seeds in
+  `seeds/sectors/{aviation,maritime,logistics}.json`. The market rule for
+  sector work: an employer or board whose jobs are open to international
+  applicants (airlines, Gulf employers, shipping and cruise crew) and that
+  holds fewer than about 3,000 postings is crawled **worldwide** (no
+  market filter); a board of national hourly hiring (Amazon, DHL, UPS,
+  FedEx) or of more than about 3,000 postings is Africa-filtered. A
+  Workday board added worldwide is named in
+  `workday.worldwideSectorBoards`, the one exception to "every Workday
+  board added since the filter is Africa-filtered" (the seed guard test
+  checks both lists). Each source re-checked live with the
+  `opportunities-bot` UA.
+
+  | Source | robots.txt | Terms | Verdict |
+  |---|---|---|---|
+  | Aviation Job Search (`aviationjobsearch.com`, worldwide aviation board) | allow (job sitemap and job pages) | terms forbid scraping the CV database only | **Added** worldwide: `aviationjobsearch` |
+  | Saudia Group (`careers.saudia.com`, SuccessFactors) | allow | saudia.com answers an Incapsula challenge (unread); the career site links none | **Added** worldwide: `successfactors-sitemap` |
+  | Amazon Jobs (`amazon.jobs/en/search.json`) | allow (only AhrefsBot is closed) | legal notices page has no clause on robots or reuse | **Added**, African countries only: `amazon-jobs-africa` |
+  | Wilhelmsen (`wilhelmsen.wd3`, Workday) | allow at first; after a few requests the host answered a Cloudflare challenge (429, `cf-mitigated: challenge`) | wilhelmsen.com disclaimer and terms: privacy only | **Paused** (pending review): `worldwideSectorBoards` |
+  | Emirates Group incl. dnata (`emiratesgroupcareers.com/api/v1/jobs/`, 108 jobs) | allow | "not to create and/or publish your own database that features all or any part of the Web Site" | **Not added**: brand deny list |
+  | Qatar Airways (`careers.qatarairways.com`, Avature) | allow | no content "may be ... republished ... or redistributed without the prior written consent" | **Not added**: brand deny list |
+  | Royal Caribbean Group (`jobs.royalcaribbeangroup.com`, SuccessFactors) | allow | no "robot, spider or other automatic device ... including monitoring or copying" | **Not added**: brand deny list |
+  | DSV (`jobs.dsv.com`, SuccessFactors) | allow | "Any reproduction or distribution of material on the DSV website for commercial purposes is prohibited" | **Not added**: brand deny list |
+  | FedEx (`fedex.wd1`, Workday; `careers.fedex.com`) | allow | "non-authorized scripting technologies to obtain information from fedex.com ... strictly prohibited" | **Not added**: brand deny list covers `careers.fedex.com`; the brand rule cannot match a Workday host (`fedex.wd1.myworkdayjobs.com`), so its boards are simply not seeded |
+  | DP World (Oracle pod `ehpv.fa.em2`, 502 jobs) | 404 (allow) | "must not use any part of the content on Our Website for commercial purposes" | **Not added**: pod on the Oracle deny list |
+  | AGL Africa Global Logistics (`acareerbyagl.talent-soft.com`, 647 jobs) | allow | reproduction "only for personal and private use ... any other use expressly forbidden" | **Not added** (Talent-soft host, no brand match) |
+  | All Cruise Jobs | allow | "You may not otherwise copy, display, transmit or distribute any material from the site" | **Not added**: brand deny list |
+  | Seafarer Jobs (`seafarerjobs.com`) | allow | charges candidates without sailing experience | **Not added** (fee-charging) |
+  | flydubai (iCIMS) | `Disallow: /` | - | **Blocked** |
+  | Kenya Airports Authority, CEVA | Cloudflare challenge | - | **Blocked** |
+  | Kenya Airways (`careers.kenya-airways.com`) | `/api/` disallowed | - | not added: client-rendered, its data only behind `/api/` |
+  | Etihad (SmartRecruiters) | - | - | not added: SmartRecruiters is closed by its robots.txt |
+  | DHL, Kuehne+Nagel, UPS, MSC Cruises, Viking (Phenom); Menzies (UKG); V.Group (Pinpoint); BA, Carnival (Radancy) | - | - | not added: no engine for these ATSs (Carnival's 500 shoreside jobs are local US/EU hiring) |
+  | Ethiopian Airlines (`corporate.ethiopianairlines.com/.../vacancies`) | 404 (allow) | none found | not added yet: free-form cards whose ids are positional, so no stable per-advert URL |
+
+  **Aviation Job Search**: its job sitemap (`/en-GB/sitemap/jobs.xml`,
+  about 340 jobs) and each page's JobPosting JSON-LD; a pass reads every
+  job, so it is complete. The address is split over locality, region and
+  country (any of them null), read as one with a `json_ld` field's
+  `join`; the salary the pages print ("1" to "2" a year) is a placeholder
+  and is not read. Recruitment agencies post there (Aeropeople, Flight
+  Crew International); they recruit for airlines and do not charge
+  candidates.
+  **Amazon Jobs**: the search page's own JSON (`/en/search.json`) asked for
+  the 54 African countries (`normalized_country_code[]`), 100 jobs a
+  request from an offset: `pagination.step` multiplies the page index into
+  the value sent (`offset` 0, 100, 200). The Africa filter stays on as a
+  second check. The empty page that ends the list makes the pass
+  ambiguous (`ambiguous_end`), as for every page_param recipe: listings
+  leave by MaxAge.
 - **Health and education sources** (2026-12-04; owner: "teachers, doctor &
   nurses … all fair meaningful jobs", worldwide, Africa first). Rule for
   sector boards (coordinator's decision, same day): employers whose jobs

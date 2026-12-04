@@ -173,6 +173,22 @@ func TestValidateRejectsIdentityHeaders(t *testing.T) {
 	}
 }
 
+// A recipe names a credential the crawler holds ({{secret:<known name>}}
+// exactly); it cannot hold one in a malformed or unknown reference.
+func TestValidateCredentialReferences(t *testing.T) {
+	r := validRecipeForHeaders()
+	r.List.Headers = map[string]string{"Authorization-Key": "{{secret:usajobs_api_key}}"}
+	if err := r.Validate(); err != nil {
+		t.Errorf("known credential: %v", err)
+	}
+	for _, v := range []string{"{{secret:unknown}}", "Bearer {{secret:usajobs_api_key}}", "{{secret:usajobs api key}}"} {
+		r.List.Headers = map[string]string{"Authorization-Key": v}
+		if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "credential") {
+			t.Errorf("header value %q: Validate() = %v, want a rejection", v, err)
+		}
+	}
+}
+
 func validRecipeForHeaders() Recipe {
 	return Recipe{
 		Acquisition: "api", Kind: KindRule{Mode: "fixed", Fixed: "job"},
@@ -183,5 +199,14 @@ func validRecipeForHeaders() Recipe {
 			IssuingEntity: FieldExtractor{From: []string{"record"}, JSONPath: "$.e"},
 			ApplyURL:      FieldExtractor{From: []string{"record"}, JSONPath: "$.u"},
 		},
+	}
+}
+
+// Header names are case-insensitive: one spelled twice is ambiguous.
+func TestValidateRejectsDuplicateHeaders(t *testing.T) {
+	r := validRecipeForHeaders()
+	r.List.Headers = map[string]string{"Authorization-Key": "{{secret:usajobs_api_key}}", "authorization-key": "x"}
+	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "set twice") {
+		t.Errorf("Validate() = %v, want a rejection", err)
 	}
 }

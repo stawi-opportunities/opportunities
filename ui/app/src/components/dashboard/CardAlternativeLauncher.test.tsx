@@ -44,8 +44,26 @@ describe('CardAlternativeLauncher', () => {
     await waitFor(() =>
       expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter', currency: 'USD' })
     );
-    expect(fetchCardAlternative).toHaveBeenCalledWith('sess_9');
+    expect(fetchCardAlternative).toHaveBeenCalledWith({ ref: 'sess_9' });
     // The checkout-return query is replaced: nothing else polls the KES session.
+    expect(window.location.search).toBe('');
+  });
+
+  it('a subscription link names its plan: the payer’s own checkout of it is used', async () => {
+    visit('/dashboard/?checkout_alternative=card&checkout_plan=starter');
+    fetchCardAlternative.mockResolvedValueOnce({
+      prompt_id: 'sess_b',
+      product: 'plan',
+      plan_id: 'starter',
+      currency: 'USD',
+      display: 'US$10',
+    });
+    render(<CardAlternativeLauncher />);
+
+    await waitFor(() =>
+      expect(startCheckout).toHaveBeenCalledWith({ plan_id: 'starter', currency: 'USD' })
+    );
+    expect(fetchCardAlternative).toHaveBeenCalledWith({ plan: 'starter' });
     expect(window.location.search).toBe('');
   });
 

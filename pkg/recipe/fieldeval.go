@@ -143,7 +143,13 @@ func resolveRaw(src string, fx FieldExtractor, pc *PageContext) (string, error) 
 		return strings.TrimSpace(sel.Text()), nil
 	case "json_ld":
 		for _, blob := range pc.JSONLD {
-			if v := jsonPathScalar(fx.JSONPath, blob); v != "" {
+			v := ""
+			if fx.Join != "" {
+				v = jsonPathJoined(fx.JSONPath, blob, fx.Join)
+			} else {
+				v = jsonPathScalar(fx.JSONPath, blob)
+			}
+			if v != "" {
 				return v, nil
 			}
 		}

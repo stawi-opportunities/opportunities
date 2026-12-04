@@ -1,0 +1,14 @@
+[
+  {
+    "source_type": "workday",
+    "base_url": "https://wilhelmsen.wd3.myworkdayjobs.com/Wilhelmsen",
+    "name": "Wilhelmsen careers (ship management, ships agency, maritime services)",
+    "country": "",
+    "language": "en",
+    "region": "global",
+    "crawl_interval_sec": 43200,
+    "priority": "normal",
+    "kinds": ["job"],
+    "status": "paused"
+  }
+]

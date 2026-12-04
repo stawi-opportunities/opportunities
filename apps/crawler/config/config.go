@@ -41,6 +41,16 @@ type CrawlerConfig struct {
 	// robots.txt for UserAgent. Off only for tests against local fixtures.
 	RespectRobots bool `env:"CRAWL_RESPECT_ROBOTS" envDefault:"true"`
 
+	// USAJOBS Search API credentials (owner-registered, free, at
+	// developer.usajobs.gov): the key and the contact email registered with
+	// it. The usajobs-search stock recipe names the key by reference
+	// ({{secret:usajobs_api_key}}); the HTTP client sends it to
+	// data.usajobs.gov only, with the email as User-Agent as USAJOBS
+	// requires. Unset: a USAJOBS source sends nothing and waits in
+	// authorization_pending. Secrets: from the cluster secret, never seeds.
+	USAJobsAPIKey       string `env:"USAJOBS_API_KEY" envDefault:""`
+	USAJobsContactEmail string `env:"USAJOBS_CONTACT_EMAIL" envDefault:""`
+
 	// InferenceTimeoutSec bounds a single LLM call (extraction / recipe
 	// synthesis). It must be far larger than HTTPTimeoutSec: page fetches want
 	// to fail fast, but an LLM generating full JSON from a long page routinely

@@ -67,14 +67,15 @@ func ParseBoard(baseURL string) (Board, error) {
 // NMC Healthcare (UAE; its CX_1001 site of UAE-national posts is not
 // seeded) and Aster DM Healthcare's GCC hospitals and clinics.
 var worldwideSites = map[string]bool{
-	"eiby.fa.em2.oraclecloud.com/CX_1":             true,
-	"hcdtgccprod-iayeqy.fa.ocs.oraclecloud.com/CX": true,
+	"eiby.fa.em2.oraclecloud.com/cx_1":             true,
+	"hcdtgccprod-iayeqy.fa.ocs.oraclecloud.com/cx": true,
 }
 
 // Worldwide reports whether the site is crawled worldwide (worldwideSites)
-// rather than for the launch market only.
+// rather than for the launch market only. Host and site are matched case
+// insensitively (keys are lower case), as the deny list matches sites.
 func (b Board) Worldwide() bool {
-	return worldwideSites[strings.TrimPrefix(b.Origin, "https://")+"/"+b.Site]
+	return worldwideSites[strings.ToLower(strings.TrimPrefix(b.Origin, "https://")+"/"+b.Site)]
 }
 
 const apiPrefix = "/hcmRestApi/resources/latest/"

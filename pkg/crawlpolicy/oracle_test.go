@@ -22,6 +22,8 @@ func TestOracleSitesForbidden(t *testing.T) {
 		{"https://efet.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1?locationId=300000000228963", true},
 		{"https://efet.fa.us2.oraclecloud.com" + api + "CX_1,limit=100", true},
 		{"https://ejwl.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX?locationId=300000000298145", true},
+		{"https://ehpv.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/28686", true},
+		{"https://ehpv.fa.em2.oraclecloud.com" + api + "CX_1,limit=100", true},
 		// Shared pod: SEHA by site; the PureHealth group's other sites are not denied.
 		{"https://fa-eutv-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1", true},
 		{"https://fa-eutv-saasfaprod1.fa.ocs.oraclecloud.com" + api + "CX_1,limit=25", true},
@@ -97,7 +99,7 @@ func TestOracleSitesForbidden(t *testing.T) {
 
 func TestForbiddenOracleSitesIsACopy(t *testing.T) {
 	list := ForbiddenOracleSites()
-	if len(list) != 10 {
+	if len(list) != 11 {
 		t.Fatalf("got %d entries", len(list))
 	}
 	list[0].Host = "changed.example"

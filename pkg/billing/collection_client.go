@@ -44,6 +44,9 @@ type StartSubscriptionRequest struct {
 	ExternalEntityType string
 	IntegrationRouteID string
 	Metadata           map[string]string
+	// Alternatives are other ways the product takes the first payment,
+	// linked from the hosted page (card in USD for a KES subscription).
+	Alternatives []HostedAlternative
 }
 
 // StartSubscriptionResult is the redirect / already-complete outcome.

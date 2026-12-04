@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "acquisition": "api",
+  "kind": { "mode": "fixed", "fixed": "job" },
+  "list": {
+    "mode": "api",
+    "endpoint": "",
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json",
+      "Authorization-Key": "{{secret:usajobs_api_key}}"
+    },
+    "params": {
+      "ResultsPerPage": "500",
+      "Fields": "Full",
+      "SortField": "opendate",
+      "SortDirection": "Desc"
+    },
+    "items_path": "$.SearchResult.SearchResultItems",
+    "pagination": { "mode": "page_param", "param": "Page", "max_pages": 20, "delay_ms": 2000 }
+  },
+  "detail": {
+    "record_source": "record",
+    "title": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionTitle", "required": true, "transform": ["trim"] },
+    "description": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor..[\"JobSummary\",\"QualificationSummary\"]", "join": "\n\n", "required": true, "transform": ["trim"] },
+    "issuing_entity": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.OrganizationName", "required": true, "transform": ["trim"] },
+    "apply_url": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionURI", "required": true },
+    "location_text": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionLocation[0].LocationName", "transform": ["trim"] },
+    "anchor_country": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionLocation[0].CountryCode", "transform": ["country_code"] },
+    "remote": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.UserArea.Details.RemoteIndicator" },
+    "posted_at": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PublicationStartDate", "transform": ["parse_date"] },
+    "deadline": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.ApplicationCloseDate", "transform": ["parse_date"] },
+    "amount_min": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionRemuneration[0].MinimumRange" },
+    "amount_max": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionRemuneration[0].MaximumRange" },
+    "currency": { "from": ["const"], "const": "USD" },
+    "categories": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.JobCategory[*].Name" },
+    "attributes": {
+      "external_id": { "from": ["record"], "json_path": "$.MatchedObjectId" },
+      "announcement_number": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionID" },
+      "department": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.DepartmentName", "transform": ["trim"] },
+      "sub_agency": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.UserArea.Details.SubAgencyName", "transform": ["trim"] },
+      "locations": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionLocation[*].LocationName", "join": "; " },
+      "employment_type": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionOfferingType[0].Name" },
+      "schedule": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionSchedule[0].Name" },
+      "salary_period": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.PositionRemuneration[0].Description", "transform": ["pay_period"] },
+      "who_may_apply": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.UserArea.Details.WhoMayApply.Name" },
+      "security_clearance": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.UserArea.Details.SecurityClearance" },
+      "application_url": { "from": ["record"], "json_path": "$.MatchedObjectDescriptor.ApplyURI[0]" }
+    }
+  }
+}

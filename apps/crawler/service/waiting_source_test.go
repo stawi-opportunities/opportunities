@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stawi-opportunities/opportunities/pkg/connectors/httpx"
 	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 	"github.com/stawi-opportunities/opportunities/pkg/domain"
 	eventsv1 "github.com/stawi-opportunities/opportunities/pkg/events/v1"
@@ -23,6 +24,8 @@ func TestWaitingCode(t *testing.T) {
 	}{
 		{"none", nil, ""},
 		{"appname not approved", fmt.Errorf("recipe slice: %w", fmt.Errorf("%w: api page x returned status 403", recipe.ErrAuthorizationPending)), CodeAuthorizationPending},
+		{"api key not configured (USAJOBS)", fmt.Errorf("recipe slice: %w", fmt.Errorf("%w: %w", recipe.ErrAuthorizationPending, httpx.ErrCredentialMissing)), CodeAuthorizationPending},
+		{"credential bound to another host is a failure", fmt.Errorf("recipe slice: %w", httpx.ErrCredentialRefused), ""},
 		{"robots", fmt.Errorf("fetch: %w", robots.ErrDisallowed), CodeRobotsDisallowed},
 		{"terms", fmt.Errorf("fetch: %w", crawlpolicy.ErrTermsForbidden), CodeTermsForbidden},
 		{"robots unreachable is a failure, not a wait", fmt.Errorf("fetch: %w", robots.ErrUnreachable), ""},

@@ -75,8 +75,14 @@ func TestConnectBilling_EveryCallRunsInTheProductPartition(t *testing.T) {
 	_, err = cb.StartSubscription(ctx, billing.StartSubscriptionRequest{
 		ProfileID: "prof", PlanID: "bp", CatalogVersionID: "cv", Currency: "usd",
 		ExternalEntityID: "cand", ExternalEntityType: billing.ExternalEntityTypeSeeker,
+		Alternatives: []billing.HostedAlternative{{MethodType: "card", Label: "Pay by card in USD (US$10)",
+			URL: "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_plan=starter"}},
 	})
 	require.NoError(t, err)
+	require.Len(t, coll.last.GetCheckoutAlternatives(), 1, "billing passes the alternative to checkout")
+	require.Equal(t, "card", coll.last.GetCheckoutAlternatives()[0].GetMethodType())
+	require.Equal(t, "https://stawicv.com/dashboard/?checkout_alternative=card&checkout_plan=starter",
+		coll.last.GetCheckoutAlternatives()[0].GetUrl())
 	_, err = cb.ConfirmPayment(ctx, "sess_000001")
 	require.NoError(t, err)
 	_, err = cb.CancelSubscription(ctx, "sub_1")

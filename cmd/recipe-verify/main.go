@@ -114,7 +114,10 @@ func main() {
 
 	// Production's fetch path: the public-only client, no unblocker.
 	httpDoer := outbound.NewClient(30 * time.Second)
-	client := httpx.NewClientFromDoer(httpx.NewPublicClient(30*time.Second), *userAgent)
+	// A recipe naming the USAJOBS key ({{secret:usajobs_api_key}}) reads
+	// it, as the crawler does, from USAJOBS_API_KEY / USAJOBS_CONTACT_EMAIL.
+	client := httpx.NewClientFromDoer(httpx.NewPublicClient(30*time.Second), *userAgent).
+		WithUSAJobs(os.Getenv("USAJOBS_API_KEY"), os.Getenv("USAJOBS_CONTACT_EMAIL"))
 	fetcher := recipe.NewHTTPFetcher(client)
 	robots := sourceverify.NewRobotsHTTPChecker(httpDoer)
 
