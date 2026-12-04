@@ -215,6 +215,10 @@ func (g *paymentGateway) createHostedCheckout(ctx context.Context, req CheckoutR
 const (
 	CardAlternativeParam    = "checkout_alternative"
 	CardAlternativeRefParam = "checkout_ref"
+	// CardAlternativePlanParam names the plan when no checkout ref is known
+	// yet (a subscription's billing session); the payer's own pending
+	// checkout of that plan is used.
+	CardAlternativePlanParam = "checkout_plan"
 )
 
 // cardAlternatives offers card in USD on a local-currency session where the

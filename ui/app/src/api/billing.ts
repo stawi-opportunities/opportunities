@@ -178,10 +178,15 @@ export interface CardAlternative {
  * GET /billing/checkout/alternative?ref=… — auth'd. Resolves the ref the
  * hosted checkout hands back with (?checkout_alternative=card&checkout_ref=)
  * among the caller's own checkouts only: 404 not theirs, 409 paid or no card
- * in USD.
+ * in USD. A subscription's link names its plan instead (checkout_plan): the
+ * caller's newest checkout of that plan.
  */
-export async function fetchCardAlternative(ref: string): Promise<CardAlternative> {
-  const path = `/billing/checkout/alternative?ref=${encodeURIComponent(ref)}`;
+export async function fetchCardAlternative(
+  by: { ref: string } | { plan: string }
+): Promise<CardAlternative> {
+  const query =
+    'ref' in by ? `ref=${encodeURIComponent(by.ref)}` : `plan=${encodeURIComponent(by.plan)}`;
+  const path = `/billing/checkout/alternative?${query}`;
   try {
     return await authRuntime().fetch(`/matching${path}`);
   } catch (err) {

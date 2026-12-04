@@ -87,17 +87,33 @@ func TestCardAlternative_NotWhereCardInUSDIsNotOffered(t *testing.T) {
 }
 
 // TestCardAlternative_SubscriptionCheckoutResolvesToItsPlan: a KES Starter
-// subscription checkout (billing's session) resolves to "start Starter by
-// card in USD".
+// subscription asks billing to link card in USD by plan (billing's session
+// ref is not known yet); the dashboard resolves the plan, or the session
+// ref checkout hands back, to "start Starter by card in USD" for the payer's
+// own checkout only.
 func TestCardAlternative_SubscriptionCheckoutResolvesToItsPlan(t *testing.T) {
 	e := newLocalEnv(t)
 	code, body, raw := e.call(http.MethodPost, "/billing/checkout", "prof_sub", "KE", map[string]string{"plan_id": "starter"})
 	require.Equal(t, http.StatusOK, code, raw)
 	ref := body["prompt_id"].(string)
+	alts := e.bill.starts[0].Alternatives
+	require.Len(t, alts, 1)
+	require.Equal(t, "Pay by card in USD (US$10)", alts[0].Label)
+	require.Equal(t, "https://stawicv.test/dashboard/?checkout_alternative=card&checkout_plan=starter", alts[0].URL)
 
-	code, body, raw = e.call(http.MethodGet, "/billing/checkout/alternative?ref="+url.QueryEscape(ref), "prof_sub", "KE", nil)
+	for _, q := range []string{"ref=" + url.QueryEscape(ref), "plan=starter"} {
+		code, body, raw = e.call(http.MethodGet, "/billing/checkout/alternative?"+q, "prof_sub", "KE", nil)
+		require.Equal(t, http.StatusOK, code, raw)
+		require.Equal(t, "plan", body["product"])
+		require.Equal(t, "starter", body["plan_id"])
+		require.Equal(t, "US$10", body["display"])
+	}
+	code, _, raw = e.call(http.MethodGet, "/billing/checkout/alternative?plan=starter", "prof_nobody", "KE", nil)
+	require.Equal(t, http.StatusNotFound, code, "no checkout of the plan for this payer: %s", raw)
+
+	// A USD subscription carries no alternative.
+	code, _, raw = e.call(http.MethodPost, "/billing/checkout", "prof_sub_usd", "KE",
+		map[string]string{"plan_id": "starter", "currency": "USD"})
 	require.Equal(t, http.StatusOK, code, raw)
-	require.Equal(t, "plan", body["product"])
-	require.Equal(t, "starter", body["plan_id"])
-	require.Equal(t, "US$10", body["display"])
+	require.Empty(t, e.bill.starts[len(e.bill.starts)-1].Alternatives)
 }

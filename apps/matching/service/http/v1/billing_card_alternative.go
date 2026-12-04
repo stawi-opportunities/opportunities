@@ -11,7 +11,7 @@ import (
 	"github.com/stawi-opportunities/opportunities/pkg/httpmw"
 )
 
-// --- GET /billing/checkout/alternative?ref= -----------------------------
+// --- GET /billing/checkout/alternative?ref= | ?plan= ------------------
 
 // cardAlternativeResponse tells the web app how to start a card-in-USD
 // checkout for one of the caller's own pending checkouts: Product is
@@ -35,8 +35,9 @@ func CardAlternativeHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		ref := strings.TrimSpace(r.URL.Query().Get("ref"))
-		if ref == "" || len(ref) > 128 {
-			httpmw.ProblemJSON(w, http.StatusBadRequest, "ref_required", "ref is required")
+		plan := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("plan")))
+		if (ref == "" && plan == "") || len(ref) > 128 || len(plan) > 64 {
+			httpmw.ProblemJSON(w, http.StatusBadRequest, "ref_required", "ref or plan is required")
 			return
 		}
 		if deps.Store == nil {
@@ -61,7 +62,13 @@ func CardAlternativeHandler(deps BillingLifecycleDeps) http.HandlerFunc {
 			httpmw.ProblemJSON(w, http.StatusBadGateway, "list_failed", "could not load checkouts")
 			return
 		}
-		row, ok := checkoutByRef(rows, ref)
+		var row billing.Checkout
+		var ok bool
+		if ref != "" {
+			row, ok = checkoutByRef(rows, ref)
+		} else {
+			row, ok = latestPendingOfPlan(rows, plan)
+		}
 		if !ok {
 			httpmw.ProblemJSON(w, http.StatusNotFound, "not_found", "no such checkout of yours")
 			return
@@ -113,6 +120,19 @@ func checkoutByRef(rows []billing.Checkout, ref string) (billing.Checkout, bool)
 	for _, c := range rows {
 		page := strings.TrimRight(strings.SplitN(c.RedirectURL, "?", 2)[0], "/")
 		if page != "" && strings.HasSuffix(page, "/c/"+ref) {
+			return c, true
+		}
+	}
+	return billing.Checkout{}, false
+}
+
+// latestPendingOfPlan is the caller's newest checkout of a plan, for a
+// hand-back that names the plan (a subscription whose billing session ref
+// was not known when its link was made); the caller refuses it when paid.
+// rows are newest first.
+func latestPendingOfPlan(rows []billing.Checkout, plan string) (billing.Checkout, bool) {
+	for _, c := range rows {
+		if strings.EqualFold(c.PlanID, plan) {
 			return c, true
 		}
 	}

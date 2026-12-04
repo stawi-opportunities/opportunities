@@ -7,11 +7,13 @@ import type { PlanId } from '@/utils/plans';
 /** Query the hosted checkout (or our own card link on it) returns with. */
 export const CARD_ALTERNATIVE_PARAM = 'checkout_alternative';
 export const CARD_ALTERNATIVE_REF_PARAM = 'checkout_ref';
+export const CARD_ALTERNATIVE_PLAN_PARAM = 'checkout_plan';
 
 /** Checkout-return params the card switch replaces (so nothing else polls them). */
 const RETURN_PARAMS = [
   CARD_ALTERNATIVE_PARAM,
   CARD_ALTERNATIVE_REF_PARAM,
+  CARD_ALTERNATIVE_PLAN_PARAM,
   'billing',
   'prompt_id',
   'session',
@@ -42,16 +44,18 @@ export function CardAlternativeLauncher() {
   useEffect(() => {
     if (started.current || !isCardAlternativeReturn()) return;
     started.current = true;
-    const ref = new URLSearchParams(window.location.search).get(CARD_ALTERNATIVE_REF_PARAM) ?? '';
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get(CARD_ALTERNATIVE_REF_PARAM) ?? '';
+    const plan = params.get(CARD_ALTERNATIVE_PLAN_PARAM) ?? '';
     const u = new URL(window.location.href);
     RETURN_PARAMS.forEach((p) => u.searchParams.delete(p));
     window.history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
-    if (!ref) return;
+    if (!ref && !plan) return;
 
     setState({ kind: 'starting' });
     void (async () => {
       try {
-        const alt = await fetchCardAlternative(ref);
+        const alt = await fetchCardAlternative(ref ? { ref } : { plan });
         if (alt.product === 'ats_report') {
           const res = await purchaseATSReport(alt.currency);
           if (!res.redirect_url) throw new Error('The card payment page did not open.');

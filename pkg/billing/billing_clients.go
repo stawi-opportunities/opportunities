@@ -182,17 +182,18 @@ func (c *ConnectBilling) StartSubscription(ctx context.Context, in StartSubscrip
 		return StartSubscriptionResult{}, fmt.Errorf("billing: start subscription: %w", err)
 	}
 	resp, err := c.collection.StartSubscription(c.partition.ctx(ctx), &collectionv1.StartSubscriptionRequest{
-		ProfileId:          in.ProfileID,
-		PlanId:             in.PlanID,
-		CatalogVersionId:   in.CatalogVersionID,
-		Currency:           strings.ToUpper(strings.TrimSpace(in.Currency)),
-		ReturnUrl:          in.ReturnURL,
-		PayerDisplayName:   in.PayerDisplayName,
-		Methods:            in.Methods,
-		ExternalEntityId:   in.ExternalEntityID,
-		ExternalEntityType: in.ExternalEntityType,
-		IntegrationRouteId: in.IntegrationRouteID,
-		Metadata:           in.Metadata,
+		ProfileId:            in.ProfileID,
+		PlanId:               in.PlanID,
+		CatalogVersionId:     in.CatalogVersionID,
+		Currency:             strings.ToUpper(strings.TrimSpace(in.Currency)),
+		ReturnUrl:            in.ReturnURL,
+		PayerDisplayName:     in.PayerDisplayName,
+		Methods:              in.Methods,
+		ExternalEntityId:     in.ExternalEntityID,
+		ExternalEntityType:   in.ExternalEntityType,
+		IntegrationRouteId:   in.IntegrationRouteID,
+		Metadata:             in.Metadata,
+		CheckoutAlternatives: checkoutAlternatives(in.Alternatives),
 	})
 	if err != nil {
 		return StartSubscriptionResult{}, fmt.Errorf("billing: start subscription: %w", err)
@@ -384,4 +385,12 @@ func structOf(m map[string]string) *structpb.Struct {
 		return nil
 	}
 	return s
+}
+
+func checkoutAlternatives(in []HostedAlternative) []*collectionv1.CheckoutAlternative {
+	out := make([]*collectionv1.CheckoutAlternative, 0, len(in))
+	for _, a := range in {
+		out = append(out, &collectionv1.CheckoutAlternative{MethodType: a.MethodType, Label: a.Label, Url: a.URL})
+	}
+	return out
 }
