@@ -2,12 +2,16 @@ package sourcediscovery
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/stawi-opportunities/opportunities/pkg/crawlpolicy"
 )
 
 // runIndex is a fake index for a whole run.
@@ -110,4 +114,27 @@ func TestLoadEmployers(t *testing.T) {
 	seeds, err = LoadEmployers("../../definitions/discovery/employers.json")
 	require.NoError(t, err)
 	require.NotEmpty(t, seeds)
+}
+
+// The curated employer list names each host once, as a bare lower-case
+// host, and none whose terms forbid crawling (discovery would skip it every
+// run).
+func TestCuratedEmployersAreDistinctCrawlableHosts(t *testing.T) {
+	raw, err := os.ReadFile("../../definitions/discovery/employers.json")
+	require.NoError(t, err)
+	var rows []struct {
+		Host, Name, Country string
+	}
+	require.NoError(t, json.Unmarshal(raw, &rows))
+	seen := map[string]bool{}
+	for _, r := range rows {
+		require.NotEmptyf(t, r.Name, "%s: name", r.Host)
+		require.Lenf(t, r.Country, 2, "%s: ISO-2 country", r.Host)
+		require.Equalf(t, strings.ToLower(strings.TrimSpace(r.Host)), r.Host, "%s: bare lower-case host", r.Host)
+		require.NotContainsf(t, r.Host, "/", "%s: a host, not a URL", r.Host)
+		require.Falsef(t, strings.HasPrefix(r.Host, "www."), "%s: without www.", r.Host)
+		require.Falsef(t, seen[r.Host], "%s listed twice", r.Host)
+		require.Falsef(t, crawlpolicy.TermsForbidden("https://"+r.Host), "%s: terms forbid crawling", r.Host)
+		seen[r.Host] = true
+	}
 }

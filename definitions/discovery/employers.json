@@ -133,5 +133,110 @@
     "host": "ethiopianairlines.com",
     "name": "Ethiopian Airlines",
     "country": "ET"
+  },
+  {
+    "host": "kaa.go.ke",
+    "name": "Kenya Airports Authority",
+    "country": "KE"
+  },
+  {
+    "host": "rwandair.com",
+    "name": "RwandAir",
+    "country": "RW"
+  },
+  {
+    "host": "airtanzania.co.tz",
+    "name": "Air Tanzania",
+    "country": "TZ"
+  },
+  {
+    "host": "ugandairlines.co.ug",
+    "name": "Uganda Airlines",
+    "country": "UG"
+  },
+  {
+    "host": "kpa.co.ke",
+    "name": "Kenya Ports Authority",
+    "country": "KE"
+  },
+  {
+    "host": "ports.go.tz",
+    "name": "Tanzania Ports Authority",
+    "country": "TZ"
+  },
+  {
+    "host": "sgr.co.ke",
+    "name": "Kenya Railways SGR",
+    "country": "KE"
+  },
+  {
+    "host": "kpc.co.ke",
+    "name": "Kenya Pipeline Company",
+    "country": "KE"
+  },
+  {
+    "host": "gdc.co.ke",
+    "name": "Geothermal Development Company",
+    "country": "KE"
+  },
+  {
+    "host": "ketraco.co.ke",
+    "name": "Kenya Electricity Transmission Company",
+    "country": "KE"
+  },
+  {
+    "host": "unoc.co.ug",
+    "name": "Uganda National Oil Company",
+    "country": "UG"
+  },
+  {
+    "host": "uetcl.go.ug",
+    "name": "Uganda Electricity Transmission Company",
+    "country": "UG"
+  },
+  {
+    "host": "tpdc.co.tz",
+    "name": "Tanzania Petroleum Development Corporation",
+    "country": "TZ"
+  },
+  {
+    "host": "tanesco.co.tz",
+    "name": "TANESCO",
+    "country": "TZ"
+  },
+  {
+    "host": "reg.rw",
+    "name": "Rwanda Energy Group",
+    "country": "RW"
+  },
+  {
+    "host": "serenahotels.com",
+    "name": "Serena Hotels",
+    "country": "KE"
+  },
+  {
+    "host": "sarovahotels.com",
+    "name": "Sarova Hotels",
+    "country": "KE"
+  },
+  {
+    "host": "tsc.go.ke",
+    "name": "Teachers Service Commission",
+    "country": "KE"
+  },
+  {
+    "host": "kutrrh.go.ke",
+    "name": "Kenyatta University Teaching, Referral and Research Hospital",
+    "country": "KE"
+  },
+  {
+    "host": "nationalpolice.go.ke",
+    "name": "National Police Service",
+    "country": "KE"
+  },
+  {
+    "host": "mod.go.ke",
+    "name": "Kenya Ministry of Defence",
+    "country": "KE"
   }
 ]
