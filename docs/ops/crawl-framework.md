@@ -508,7 +508,7 @@ deny list, and callers (recipes, connectors) cannot set `User-Agent` or
   | Qatar Airways (`careers.qatarairways.com`, Avature) | allow | no content "may be ... republished ... or redistributed without the prior written consent" | **Not added**: brand deny list |
   | Royal Caribbean Group (`jobs.royalcaribbeangroup.com`, SuccessFactors) | allow | no "robot, spider or other automatic device ... including monitoring or copying" | **Not added**: brand deny list |
   | DSV (`jobs.dsv.com`, SuccessFactors) | allow | "Any reproduction or distribution of material on the DSV website for commercial purposes is prohibited" | **Not added**: brand deny list |
-  | FedEx (`fedex.wd1`, Workday; `careers.fedex.com`) | allow | "non-authorized scripting technologies to obtain information from fedex.com ... strictly prohibited" | **Not added**: brand deny list |
+  | FedEx (`fedex.wd1`, Workday; `careers.fedex.com`) | allow | "non-authorized scripting technologies to obtain information from fedex.com ... strictly prohibited" | **Not added**: brand deny list covers `careers.fedex.com`; the brand rule cannot match a Workday host (`fedex.wd1.myworkdayjobs.com`), so its boards are simply not seeded |
   | DP World (Oracle pod `ehpv.fa.em2`, 502 jobs) | 404 (allow) | "must not use any part of the content on Our Website for commercial purposes" | **Not added**: pod on the Oracle deny list |
   | AGL Africa Global Logistics (`acareerbyagl.talent-soft.com`, 647 jobs) | allow | reproduction "only for personal and private use ... any other use expressly forbidden" | **Not added** (Talent-soft host, no brand match) |
   | All Cruise Jobs | allow | "You may not otherwise copy, display, transmit or distribute any material from the site" | **Not added**: brand deny list |
