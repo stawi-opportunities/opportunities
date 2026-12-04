@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -19,7 +20,9 @@ type fakeSubReader struct {
 	mu    sync.Mutex
 	reads []billing.BillingSubscription
 	err   error
-	n     int
+	// errs, when set, is the error of each read in turn (nil: the read).
+	errs []error
+	n    int
 }
 
 func (r *fakeSubReader) GetSubscription(context.Context, string) (billing.BillingSubscription, error) {
@@ -28,9 +31,12 @@ func (r *fakeSubReader) GetSubscription(context.Context, string) (billing.Billin
 	if r.err != nil {
 		return billing.BillingSubscription{}, r.err
 	}
-	i := min(r.n, len(r.reads)-1)
+	i := r.n
 	r.n++
-	return r.reads[i], nil
+	if i < len(r.errs) && r.errs[i] != nil {
+		return billing.BillingSubscription{}, r.errs[i]
+	}
+	return r.reads[min(i, len(r.reads)-1)], nil
 }
 
 type memLedger struct {
@@ -235,4 +241,64 @@ func TestRenewer_WithoutALedgerStillOpensThePayPage(t *testing.T) {
 	require.Equal(t, billing.RenewRedirect, res.Status)
 	require.Equal(t, "https://pay.test/c/r1", res.PageURL)
 	require.Empty(t, f.ledger.rows)
+}
+
+// Billing ending or losing the subscription releases the paused row and
+// answers ErrPlanEnded; an invoice it no longer collects is not "in flight".
+func TestRenewer_EndedLostOrUnpayable(t *testing.T) {
+	t.Parallel()
+	notFound := fmt.Errorf("billing: subscription sub_1: %w", billing.ErrNotFound)
+	refused := connect.NewError(connect.CodeFailedPrecondition, "invoice cannot be collected")
+	void := connect.NewError(connect.CodeFailedPrecondition, "invoice is void")
+	oldBilling := billing.BillingSubscription{ID: "sub_1", PlanID: "bp_kes", State: billing.BillingStateActive,
+		CurrentPeriodEnd: renewNow.AddDate(0, 0, -3)}
+	moved := suspended("inv_new")
+	tests := []struct {
+		name     string
+		reads    []billing.BillingSubscription
+		readErrs []error
+		setup    func(f *renewFixture)
+		wantErr  error
+		wantKind billing.ChangeKind
+	}{
+		{name: "billing has no such subscription", reads: []billing.BillingSubscription{{}},
+			readErrs: []error{notFound}, wantErr: billing.ErrPlanEnded, wantKind: billing.ChangeGone},
+		{name: "lost between the read and the collection", reads: []billing.BillingSubscription{suspended("inv_r")},
+			readErrs: []error{nil, notFound}, setup: func(f *renewFixture) { f.coll.collectErr = refused },
+			wantErr: billing.ErrPlanEnded, wantKind: billing.ChangeGone},
+		{name: "cancelled in billing", reads: []billing.BillingSubscription{{ID: "sub_1", State: billing.BillingStateCancelled,
+			CurrentPeriodEnd: renewNow.AddDate(0, 0, -5)}}, wantErr: billing.ErrPlanEnded, wantKind: billing.ChangeCancelled},
+		{name: "an old pay link's invoice was voided (older billing)", reads: []billing.BillingSubscription{oldBilling},
+			setup: func(f *renewFixture) {
+				f.r.Pending = pendingInvoice("inv_old")
+				f.coll.collectErr = refused
+			}, wantErr: billing.ErrNoOutstandingRenewal},
+		{name: "billing moved on to another renewal invoice", reads: []billing.BillingSubscription{suspended("inv_r"), moved},
+			setup: func(f *renewFixture) { f.coll.collectErr = refused }, wantErr: billing.ErrNoOutstandingRenewal},
+		{name: "billing says the invoice is void", reads: []billing.BillingSubscription{suspended("inv_r")},
+			setup: func(f *renewFixture) { f.coll.collectErr = void }, wantErr: billing.ErrNoOutstandingRenewal},
+		{name: "billing has no such invoice", reads: []billing.BillingSubscription{suspended("inv_r")},
+			setup:   func(f *renewFixture) { f.coll.collectErr = connect.NewError(connect.CodeNotFound, "no invoice") },
+			wantErr: billing.ErrNoOutstandingRenewal},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newRenewFixture(tc.reads...)
+			f.reader.errs = tc.readErrs
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			_, err := f.r.Renew(context.Background(), renewTarget)
+			require.ErrorIs(t, err, tc.wantErr)
+			require.NotErrorIs(t, err, billing.ErrRenewalInFlight)
+			if tc.wantKind == "" {
+				require.Empty(t, f.mirror.changes)
+				return
+			}
+			require.Len(t, f.mirror.changes, 1)
+			require.Equal(t, tc.wantKind, f.mirror.changes[0].Kind)
+			require.Equal(t, "sub_1", f.mirror.changes[0].SubscriptionID)
+		})
+	}
 }

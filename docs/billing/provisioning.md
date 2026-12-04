@@ -109,7 +109,9 @@ lifecycle   queue consumer (BILLING_LIFECYCLE_QUEUE_URI): activated/billed → p
             first payment, covered by the refund watch); past_due (or
             SUSPENDED) → paused once the paid period has ended, never earlier;
             cancelled → no renewal, plan ends at period end (EXPIRED /
-            CANCELLED also end a paused plan); refunded (full refund of one
+            CANCELLED, or GetSubscription NotFound, release a paused plan:
+            free, plan and billing link cleared, so a new subscription can
+            start; /billing/renew then answers 409 plan_ended); refunded (full refund of one
             invoice) → that paid period ends now + CancelSubscription, once
             per invoice
 pause       no grace: at current_period_end (with any carried pass days) an

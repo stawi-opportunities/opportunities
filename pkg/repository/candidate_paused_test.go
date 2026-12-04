@@ -105,33 +105,86 @@ func TestPaused_LateRenewalRestoresAtOnce(t *testing.T) {
 	require.Equal(t, []int{2, 5}, e.capsOf("prof_late"))
 }
 
-func TestPaused_BillingEndingItEndsThePlan(t *testing.T) {
+// requireReleased checks a paused row was ended by billing: free plan,
+// plan and billing link cleared, free caps.
+func (e *passEnv) requireReleased(id, profile string) {
+	e.t.Helper()
+	got := e.get(id)
+	require.Equal(e.t, domain.SubscriptionFree, got.Subscription)
+	require.Empty(e.t, got.PlanID)
+	require.Empty(e.t, got.BillingSubscriptionID)
+	require.Nil(e.t, got.BillingPeriodEnd)
+	require.Zero(e.t, got.BillingCarrySeconds)
+	require.False(e.t, got.CancelAtPeriodEnd)
+	require.False(e.t, got.HasBillingSubscription())
+	require.Equal(e.t, []int{1, 3}, e.capsOf(profile))
+}
+
+// Billing ending a paused subscription (expired unpaid, cancelled while
+// suspended, a soft cancel, or no longer known) releases the row, so the
+// seeker can start a new subscription; it is no longer read from billing.
+func TestPaused_BillingEndingItReleasesTheRow(t *testing.T) {
 	e := newPassEnv(t)
-	for _, tc := range []struct{ name, profile, sub string }{
-		{"expired unpaid", "prof_exp", "sub_exp"},
-		{"cancelled while suspended", "prof_cxl", "sub_cxl"},
+	for _, tc := range []struct {
+		name, profile, sub string
+		change             func(sub string, ended time.Time) billing.SubscriptionChange
+	}{
+		{"expired unpaid", "prof_exp", "sub_exp", func(sub string, ended time.Time) billing.SubscriptionChange {
+			return billing.SubscriptionChange{Kind: billing.ChangeCancelled, SubscriptionID: sub, PeriodEnd: ended, Ended: true}
+		}},
+		{"cancelled while suspended", "prof_cxl", "sub_cxl", func(sub string, _ time.Time) billing.SubscriptionChange {
+			return billing.SubscriptionChange{Kind: billing.ChangeCancelled, SubscriptionID: sub, Ended: true}
+		}},
+		{"soft cancel of a paused plan", "prof_soft", "sub_soft", func(sub string, _ time.Time) billing.SubscriptionChange {
+			return billing.SubscriptionChange{Kind: billing.ChangeCancelled, SubscriptionID: sub}
+		}},
+		{"billing has no such subscription", "prof_gone", "sub_gone", func(sub string, _ time.Time) billing.SubscriptionChange {
+			return billing.SubscriptionChange{Kind: billing.ChangeGone, SubscriptionID: sub}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := e.pausedSubscriber(tc.profile, tc.sub)
-			applied, err := e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
-				Kind: billing.ChangeCancelled, SubscriptionID: tc.sub, PeriodEnd: *c.CurrentPeriodEnd, Ended: true})
+			applied, err := e.repo.ApplySubscriptionChange(e.ctx, tc.change(tc.sub, *c.CurrentPeriodEnd))
 			require.NoError(t, err)
 			require.True(t, applied)
-			got := e.get(c.ID)
-			require.Equal(t, domain.SubscriptionCancelled, got.Subscription)
-			require.Empty(t, got.PlanID)
-			require.Equal(t, []int{1, 3}, e.capsOf(tc.profile))
-
-			// Ended long ago: no longer read from billing.
-			e.exec(`UPDATE candidate_profiles SET current_period_end = $2 WHERE id = $1`,
-				c.ID, time.Now().UTC().Add(-billing.BillingSyncAfterEnd-time.Hour))
+			e.requireReleased(c.ID, tc.profile)
 			subs, err := e.repo.ListBillingSubscribers(e.ctx, 100)
 			require.NoError(t, err)
 			for _, s := range subs {
-				require.NotEqual(t, c.ID, s.CandidateID)
+				require.NotEqual(t, c.ID, s.CandidateID, "no longer read from billing")
 			}
+
+			// A new subscription takes over the released row.
+			end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+			applied, err = e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+				Kind: billing.ChangePaid, CandidateKey: c.ID, SubscriptionID: tc.sub + "_new", PlanCode: "starter", PeriodEnd: end})
+			require.NoError(t, err)
+			require.True(t, applied)
+			got := e.get(c.ID)
+			require.Equal(t, domain.SubscriptionPaid, got.Subscription)
+			require.Equal(t, tc.sub+"_new", got.BillingSubscriptionID)
 		})
 	}
+}
+
+// Billing losing a subscription never ends paid time, and only the held
+// subscription's loss touches the row.
+func TestGone_LeavesPaidAndOtherSubscriptionsAlone(t *testing.T) {
+	e := newPassEnv(t)
+	paid := e.subscribe("prof_gone_paid", "sub_gone_paid", time.Now().UTC().Add(48*time.Hour))
+	applied, err := e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+		Kind: billing.ChangeGone, SubscriptionID: "sub_gone_paid"})
+	require.NoError(t, err)
+	require.False(t, applied)
+	require.Equal(t, domain.SubscriptionPaid, e.get(paid.ID).Subscription)
+	require.Equal(t, "sub_gone_paid", e.get(paid.ID).BillingSubscriptionID)
+
+	paused := e.pausedSubscriber("prof_gone_other", "sub_gone_held")
+	applied, err = e.repo.ApplySubscriptionChange(e.ctx, billing.SubscriptionChange{
+		Kind: billing.ChangeGone, CandidateKey: paused.ID, SubscriptionID: "sub_gone_older"})
+	require.NoError(t, err)
+	require.False(t, applied)
+	require.Equal(t, domain.SubscriptionPastDue, e.get(paused.ID).Subscription)
 }
 
 // Cancelling the renewal still keeps access to the period end, then ends

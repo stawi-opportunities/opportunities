@@ -26,8 +26,15 @@ const (
 	// sweep pauses the row when that time runs out).
 	ChangePastDue ChangeKind = "past_due"
 	// ChangeCancelled: the subscription will not renew. Access runs to the
-	// period end (Ended=false) or is over now (Ended=true).
+	// period end (Ended=false) or is over now (Ended=true). A paused row is
+	// released at once (see ChangeGone).
 	ChangeCancelled ChangeKind = "cancelled"
+	// ChangeGone: billing no longer has the subscription (GetSubscription
+	// NotFound). A paused row is released: free plan, plan and billing ids
+	// cleared, free caps, so the seeker can start a new subscription. An
+	// entitled row keeps its paid period (the sweep pauses it at its end,
+	// and the next read releases it).
+	ChangeGone ChangeKind = "gone"
 )
 
 // SubscriptionChange is one billing subscription change mirrored onto the

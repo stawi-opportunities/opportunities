@@ -32,8 +32,8 @@ var (
 	// ErrRenewalInFlight means a payment of the renewal is already in
 	// progress (a mobile money PIN prompt awaiting approval).
 	ErrRenewalInFlight = errors.New("billing: renewal payment already in progress")
-	// ErrPlanEnded means billing cancelled or expired the subscription: it
-	// can no longer be renewed, only a new plan bought.
+	// ErrPlanEnded means billing cancelled, expired or no longer has the
+	// subscription: it can no longer be renewed, only a new plan bought.
 	ErrPlanEnded = errors.New("billing: subscription has ended")
 )
 
@@ -95,10 +95,10 @@ func (r *Renewer) now() time.Time {
 
 // Renew opens the payment of t's outstanding renewal invoice. A
 // subscription billing already reactivated (an event the mirror missed)
-// is restored at once instead. ErrPlanEnded when billing cancelled or
-// expired it (the row is ended too), ErrNoOutstandingRenewal when there is
-// no invoice to pay, ErrRenewalInFlight while a payment of it is in
-// progress.
+// is restored at once instead. ErrPlanEnded when billing cancelled,
+// expired or no longer has it (the paused row is released, so the seeker
+// can subscribe again), ErrNoOutstandingRenewal when there is no payable
+// invoice, ErrRenewalInFlight while a payment of it is in progress.
 func (r *Renewer) Renew(ctx context.Context, t RenewTarget) (RenewResult, error) {
 	if r == nil || r.Reader == nil || r.Collection == nil || r.Mirror == nil {
 		return RenewResult{}, ErrGatewayUnavailable
@@ -109,6 +109,9 @@ func (r *Renewer) Renew(ctx context.Context, t RenewTarget) (RenewResult, error)
 	}
 	log := util.Log(ctx).WithField("candidate_id", t.CandidateID).WithField("subscription_id", subID)
 	sub, err := r.Reader.GetSubscription(ctx, subID)
+	if errors.Is(err, ErrNotFound) {
+		return r.gone(ctx, t)
+	}
 	if err != nil {
 		return RenewResult{}, fmt.Errorf("billing: renew: read subscription: %w", err)
 	}
@@ -116,6 +119,7 @@ func (r *Renewer) Renew(ctx context.Context, t RenewTarget) (RenewResult, error)
 		return res, err
 	}
 	invoice := strings.TrimSpace(sub.LastRenewInvoiceID)
+	fromLedger := invoice == ""
 	if invoice == "" && r.Pending != nil {
 		if invoice, err = r.Pending.LatestPendingRenewalInvoice(ctx, subID); err != nil {
 			return RenewResult{}, fmt.Errorf("billing: renew: find renewal invoice: %w", err)
@@ -139,16 +143,8 @@ func (r *Renewer) Renew(ctx context.Context, t RenewTarget) (RenewResult, error)
 		ReturnURL: r.ReturnURL,
 		Methods:   MethodsFor(currency),
 	})
-	if connect.CodeOf(err) == connect.CodeFailedPrecondition {
-		// In-flight PIN prompt, or an invoice billing no longer collects:
-		// read the subscription again to tell them apart.
-		if again, getErr := r.Reader.GetSubscription(ctx, subID); getErr == nil {
-			if res, done, sErr := r.settled(ctx, t, again, invoice); done || sErr != nil {
-				return res, sErr
-			}
-		}
-		log.WithError(err).Info("billing: renew: renewal payment already in progress")
-		return RenewResult{}, fmt.Errorf("%w: %w", ErrRenewalInFlight, err)
+	if code := connect.CodeOf(err); code == connect.CodeFailedPrecondition || code == connect.CodeNotFound {
+		return r.notCollectable(ctx, t, invoice, fromLedger, err)
 	}
 	if err != nil {
 		return RenewResult{}, fmt.Errorf("billing: renew: collect payment of %s: %w", invoice, err)
@@ -183,6 +179,65 @@ func (r *Renewer) Renew(ctx context.Context, t RenewTarget) (RenewResult, error)
 	}
 	log.WithField("invoice_id", invoice).Info("billing: renew: renewal pay page opened")
 	return RenewResult{Status: RenewRedirect, PageURL: pay.PageURL, SessionRef: pay.SessionRef}, nil
+}
+
+// notCollectable explains a CollectPayment refusal (FailedPrecondition or
+// NotFound) from billing's state, read again: the subscription gone,
+// cancelled or expired is ErrPlanEnded (the row is released); paid and
+// reactivated meanwhile is restored. Still suspended, the invoice is the
+// outstanding one when billing names it (a PIN prompt in flight,
+// ErrRenewalInFlight) unless billing says it is void; an invoice taken
+// from an old pay link, or one billing no longer names, is not payable
+// (ErrNoOutstandingRenewal).
+func (r *Renewer) notCollectable(ctx context.Context, t RenewTarget, invoice string, fromLedger bool, cause error) (RenewResult, error) {
+	log := util.Log(ctx).WithField("candidate_id", t.CandidateID).
+		WithField("subscription_id", t.BillingSubscriptionID).WithField("invoice_id", invoice)
+	again, getErr := r.Reader.GetSubscription(ctx, t.BillingSubscriptionID)
+	switch {
+	case errors.Is(getErr, ErrNotFound):
+		return r.gone(ctx, t)
+	case getErr != nil:
+		log.WithError(getErr).Warn("billing: renew: re-read after a refused collection failed")
+	default:
+		if res, done, sErr := r.settled(ctx, t, again, invoice); done || sErr != nil {
+			return res, sErr
+		}
+		current := strings.TrimSpace(again.LastRenewInvoiceID)
+		if fromLedger || (current != "" && current != invoice) {
+			log.WithError(cause).Info("billing: renew: the pay link's invoice is no longer payable")
+			return RenewResult{}, fmt.Errorf("%w: %w", ErrNoOutstandingRenewal, cause)
+		}
+	}
+	if connect.CodeOf(cause) == connect.CodeNotFound || voidMessage(cause) {
+		return RenewResult{}, fmt.Errorf("%w: %w", ErrNoOutstandingRenewal, cause)
+	}
+	log.WithError(cause).Info("billing: renew: renewal payment already in progress")
+	return RenewResult{}, fmt.Errorf("%w: %w", ErrRenewalInFlight, cause)
+}
+
+// voidMessage reports whether billing's refusal says the invoice itself
+// cannot be paid (the last resort when its state does not tell).
+func voidMessage(err error) bool {
+	msg := strings.ToLower(err.Error())
+	if ce := new(connect.Error); errors.As(err, &ce) {
+		msg = strings.ToLower(ce.Message())
+	}
+	for _, w := range []string{"void", "not payable", "cannot be paid", "uncollectible"} {
+		if strings.Contains(msg, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// gone releases the paused row of a subscription billing no longer has.
+func (r *Renewer) gone(ctx context.Context, t RenewTarget) (RenewResult, error) {
+	if _, err := r.Mirror.ApplySubscriptionChange(ctx, SubscriptionChange{
+		Kind: ChangeGone, CandidateKey: t.CandidateID, SubscriptionID: t.BillingSubscriptionID,
+	}); err != nil {
+		return RenewResult{}, fmt.Errorf("billing: renew: release a subscription billing no longer has: %w", err)
+	}
+	return RenewResult{}, ErrPlanEnded
 }
 
 // settled mirrors a subscription billing no longer holds suspended: ACTIVE

@@ -306,8 +306,10 @@ func (r *Reconciler) Run(ctx context.Context) (ReconcileResult, error) {
 // ACTIVE with a future period end is paid to that end (a paused row whose
 // renewal was paid is restored); SUSPENDED pauses the row once its paid
 // period is over; CANCELLED/EXPIRED (or cancel at period end) will not
-// renew. PENDING and an ACTIVE period already over (renewal in collection;
-// the period-end sweep pauses the row) are left to the lifecycle events.
+// renew (a paused row is released); a subscription billing no longer has
+// releases a paused row. PENDING and an ACTIVE period already over (renewal
+// in collection; the period-end sweep pauses the row) are left to the
+// lifecycle events.
 func (r *Reconciler) syncSubscriptions(ctx context.Context, res *ReconcileResult) {
 	if r.subReader == nil || r.mirror == nil {
 		return
@@ -326,12 +328,21 @@ func (r *Reconciler) syncSubscriptions(ctx context.Context, res *ReconcileResult
 		}
 		l := log.WithField("candidate_id", s.CandidateID).WithField("subscription_id", s.BillingSubscriptionID)
 		sub, getErr := r.subReader.GetSubscription(ctx, s.BillingSubscriptionID)
-		if getErr != nil {
+		var ch SubscriptionChange
+		var ok bool
+		switch {
+		case errors.Is(getErr, ErrNotFound):
+			// Billing has no such subscription: a paused row is released so
+			// the seeker can subscribe again; a paid one keeps its period.
+			l.Warn("billing: reconcile: billing has no such subscription")
+			ch, ok = SubscriptionChange{Kind: ChangeGone, CandidateKey: s.CandidateID, SubscriptionID: s.BillingSubscriptionID}, true
+		case getErr != nil:
 			res.Errors++
 			l.WithError(getErr).Warn("billing: reconcile: get subscription failed")
 			continue
+		default:
+			ch, ok = changeFromSubscription(s, sub, now)
 		}
-		ch, ok := changeFromSubscription(s, sub, now)
 		if ok {
 			if _, applyErr := r.mirror.ApplySubscriptionChange(ctx, ch); applyErr != nil {
 				res.Errors++

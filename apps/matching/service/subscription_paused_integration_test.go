@@ -210,17 +210,16 @@ func TestSubscriptionPaused_NothingToRenewAndEndings(t *testing.T) {
 	require.Equal(t, http.StatusConflict, code, raw)
 	require.Contains(t, raw, "no_outstanding_invoice")
 
-	// Unpaid past billing's expiry: EXPIRED ends the paused plan.
+	// Unpaid past billing's expiry: EXPIRED releases the paused plan.
 	e.deliver(e.lifecycleEvent(billing.LifecycleCancelled, billingSub, cand, "EXPIRED", "",
 		map[string]any{"currentPeriodEnd": ended.Format(time.RFC3339)}))
-	row := e.row(cand.ID)
-	require.Equal(t, domain.SubscriptionCancelled, row.Subscription)
-	require.Empty(t, row.PlanID)
+	e.requireReleased(cand.ID, sub)
 	code, body, _ := e.call(http.MethodGet, "/me/subscription", sub, nil)
 	require.Equal(t, http.StatusOK, code)
-	require.Equal(t, "cancelled", body["status"])
+	require.Equal(t, "none", body["status"])
+	e.requireCheckoutOpens(sub)
 
-	// Cancelling while paused ends the plan at once.
+	// Cancelling while paused ends the plan at once, and a new one can start.
 	const sub2 = "prof_paused_cancel"
 	cand2, billingSub2, _ := e.subscribe(sub2)
 	e.suspendAtPeriodEnd(cand2, billingSub2, "inv_c2")
@@ -229,5 +228,128 @@ func TestSubscriptionPaused_NothingToRenewAndEndings(t *testing.T) {
 	code, _, raw = e.call(http.MethodPost, "/billing/cancel", sub2, map[string]string{})
 	require.Equal(t, http.StatusOK, code, raw)
 	require.Equal(t, 1, e.cancelsOf(billingSub2))
-	require.Equal(t, domain.SubscriptionCancelled, e.row(cand2.ID).Subscription)
+	e.requireReleased(cand2.ID, sub2)
+	e.requireCheckoutOpens(sub2)
+}
+
+// requireReleased checks a paused row that billing ended: free plan, no
+// plan or billing link, free caps.
+func (e *subsEnv) requireReleased(candidateID, profile string) {
+	e.t.Helper()
+	row := e.row(candidateID)
+	require.Equal(e.t, domain.SubscriptionFree, row.Subscription)
+	require.Empty(e.t, row.PlanID)
+	require.Empty(e.t, row.BillingSubscriptionID)
+	require.Nil(e.t, row.BillingPeriodEnd)
+	require.Equal(e.t, []int{1, 3}, e.caps(profile))
+}
+
+// requireCheckoutOpens checks the seeker can start a new subscription.
+func (e *subsEnv) requireCheckoutOpens(profile string) {
+	e.t.Helper()
+	code, body, raw := e.call(http.MethodPost, "/billing/checkout", profile, map[string]string{"plan_id": "starter"})
+	require.Equal(e.t, http.StatusOK, code, raw)
+	require.Equal(e.t, "redirect", body["status"])
+}
+
+// A paused subscriber whose subscription billing has lost or ended is not
+// stuck: renew answers plan_ended (never 502), the row is released, and a
+// new checkout opens; the reconciler releases such rows on its own.
+func TestSubscriptionPaused_EndedOrLostInBillingIsReleased(t *testing.T) {
+	e := newSubsEnv(t)
+
+	// Renew finds billing has no such subscription.
+	const lost = "prof_paused_lost"
+	cand, billingSub, _ := e.subscribe(lost)
+	e.suspendAtPeriodEnd(cand, billingSub, "inv_lost")
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, domain.SubscriptionPastDue, e.row(cand.ID).Subscription)
+	e.bill.set(func(f *billingFake) { delete(f.subs, billingSub) })
+	code, _, raw := e.call(http.MethodPost, "/billing/renew", lost, nil)
+	require.Equal(t, http.StatusConflict, code, raw)
+	require.Contains(t, raw, "plan_ended")
+	e.requireReleased(cand.ID, lost)
+	e.requireCheckoutOpens(lost)
+
+	// The reconciler finds billing has no such subscription.
+	const synced = "prof_paused_lost_sync"
+	cand2, billingSub2, _ := e.subscribe(synced)
+	e.suspendAtPeriodEnd(cand2, billingSub2, "inv_lost2")
+	_, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, domain.SubscriptionPastDue, e.row(cand2.ID).Subscription)
+	e.bill.set(func(f *billingFake) { delete(f.subs, billingSub2) })
+	res, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Zero(t, res.Errors, "a lost subscription is handled, not an error")
+	e.requireReleased(cand2.ID, synced)
+	e.requireCheckoutOpens(synced)
+
+	// The reconciler reads CANCELLED and EXPIRED (their events were lost).
+	for _, state := range []string{billing.BillingStateCancelled, billing.BillingStateExpired} {
+		profile := "prof_paused_" + state
+		c, s, _ := e.subscribe(profile)
+		ended := e.suspendAtPeriodEnd(c, s, "inv_"+state)
+		_, err = e.rec.Run(e.ctx)
+		require.NoError(t, err)
+		require.Equal(t, domain.SubscriptionPastDue, e.row(c.ID).Subscription)
+		e.bill.set(func(f *billingFake) {
+			b := f.subs[s]
+			b.State, b.CurrentPeriodEnd, b.SuspendedAt = state, ended, ""
+			f.subs[s] = b
+		})
+		_, err = e.rec.Run(e.ctx)
+		require.NoError(t, err)
+		e.requireReleased(c.ID, profile)
+		e.requireCheckoutOpens(profile)
+	}
+
+	// Renew reads EXPIRED: plan_ended, released.
+	const expired = "prof_paused_renew_expired"
+	c3, s3, _ := e.subscribe(expired)
+	ended3 := e.suspendAtPeriodEnd(c3, s3, "inv_exp3")
+	_, err = e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	e.bill.set(func(f *billingFake) {
+		b := f.subs[s3]
+		b.State, b.CurrentPeriodEnd = billing.BillingStateExpired, ended3
+		f.subs[s3] = b
+	})
+	code, _, raw = e.call(http.MethodPost, "/billing/renew", expired, nil)
+	require.Equal(t, http.StatusConflict, code, raw)
+	require.Contains(t, raw, "plan_ended")
+	e.requireReleased(c3.ID, expired)
+	e.requireCheckoutOpens(expired)
+}
+
+// An old renewal pay link's invoice that billing voided is not a payment
+// "in progress": renew says there is nothing payable.
+func TestSubscriptionPaused_VoidedPayLinkIsNotInProgress(t *testing.T) {
+	e := newSubsEnv(t)
+	const sub = "prof_paused_void"
+	cand, billingSub, _ := e.subscribe(sub)
+	// Older billing: no lastRenewInvoiceID, ACTIVE with the period over; the
+	// pay link from the payment_failed reminder is the only invoice known.
+	ended := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	e.exec(`UPDATE candidate_profiles SET current_period_end = $2, billing_period_end = $2 WHERE id = $1`, cand.ID, ended)
+	e.bill.set(func(f *billingFake) {
+		b := f.subs[billingSub]
+		b.CurrentPeriodEnd = ended
+		f.subs[billingSub] = b
+	})
+	e.deliver(e.lifecycleEvent(billing.LifecyclePaymentFailed, billingSub, cand, "ACTIVE", "inv_voided",
+		map[string]any{"lastRenewError": billing.ReasonNoSavedInstrument}))
+	_, err := e.rec.Run(e.ctx)
+	require.NoError(t, err)
+	require.Equal(t, domain.SubscriptionPastDue, e.row(cand.ID).Subscription)
+
+	e.bill.set(func(f *billingFake) {
+		f.collectErr = connect.NewError(connect.CodeFailedPrecondition, "invoice is not open")
+	})
+	code, _, raw := e.call(http.MethodPost, "/billing/renew", sub, nil)
+	require.Equal(t, http.StatusConflict, code, raw)
+	require.Contains(t, raw, "no_outstanding_invoice")
+	require.NotContains(t, raw, "payment_in_progress")
+	require.Equal(t, domain.SubscriptionPastDue, e.row(cand.ID).Subscription, "still paused: billing still holds it")
 }
